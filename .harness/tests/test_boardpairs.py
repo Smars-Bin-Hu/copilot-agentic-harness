@@ -148,7 +148,8 @@ class ServedTests(test_boardserve.ServeCase):
 
     def test_every_endpoint_but_the_reads_refuses_an_unpaired_browser(self) -> None:
         # review 1 of 1.8.11: every POST path of the server, not a sample; a new path that acts must be refused too, or named here as a read
-        reads = {"/api/pair", "/api/reopen", "/api/status", "/api/ready", "/api/live", "/api/board", "/api/desk", "/api/file", "/api/super", "/api/super/history", "/api/super/talk", "/api/super/pulse", "/api/wall"}  # /api/super/pulse (1.8.47): a mark of the bound chats from memory, a read
+        reads = {"/api/pair", "/api/reopen", "/api/status", "/api/ready", "/api/live", "/api/board", "/api/desk", "/api/file", "/api/super", "/api/super/history", "/api/super/talk", "/api/super/pulse", "/api/wall", "/api/meter"}  # /api/super/pulse (1.8.47): a mark of the bound chats from memory, a read; /api/meter (1.9): counts and times by endpoint name for `harness speed`, which has no pairing cookie: no task name, no path
+        tells = {"/api/notice"}  # 1.9: a command of this repository says "this task changed" (it has no pairing cookie either). It carries no content and changes nothing: the hub looks at the disk again. Its own tests: test_boardstream
         source = Path(boardserve.__file__).read_text(encoding="utf-8")
         handler = source[source.index("def do_POST"):]
         paths = set()
@@ -156,9 +157,10 @@ class ServedTests(test_boardserve.ServeCase):
             if re.search(r"\bpath (==|in) ", line):
                 paths.update(re.findall(r'"(/api/[a-z/_-]+)"', line))
         self.assertTrue({"/api/send", "/api/steer", "/api/confirm", "/api/answer", "/api/autorun/on"} <= paths)
-        for path in sorted(paths - reads):
+        for path in sorted(paths - reads - tells):
             status, data, _ = self.request("POST", path, {"task": test_boardserve.TASK, "text": "hi"})
-            self.assertEqual(status, 403, (path, data))
+            self.assertEqual(status, 403, (path, str(data)[:200]))
+        self.assertTrue({"/api/stream", "/api/state"} <= paths - reads - tells)  # the two that carry the rows are refused like every other
 
     def test_reopen_needs_no_pairing_and_the_button_is_in_the_page_files(self) -> None:
         self.assertEqual(self.request("POST", "/api/reopen", {})[0], 200)

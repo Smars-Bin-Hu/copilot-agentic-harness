@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-import logging
+import contextlib
+import io
 import os
 import tempfile
 import threading
@@ -46,8 +47,9 @@ class HubTests(unittest.TestCase):
     def setUp(self) -> None:
         self.f = Fake()
         self.addCleanup(meter.enable, False)
-        logging.disable(logging.CRITICAL)  # the builds that raise on purpose log a traceback
-        self.addCleanup(logging.disable, logging.NOTSET)
+        quiet = mock.patch.object(statehub, "trouble", lambda what: None)  # the builds that raise on purpose print a traceback
+        quiet.start()
+        self.addCleanup(quiet.stop)
         meter.enable(True)
 
     def count(self, name: str) -> int:
@@ -553,13 +555,34 @@ class TwoLooksTests(unittest.TestCase):
             self.assertEqual(statehub.compare_every(value), want, value)
 
 
+class TroubleTests(unittest.TestCase):
+    def test_a_failed_step_goes_to_the_terminal_with_its_traceback(self) -> None:
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            try:
+                raise ValueError("boom")
+            except ValueError:
+                statehub.trouble("statehub build failed")
+        self.assertIn("statehub build failed", err.getvalue())
+        self.assertIn("ValueError: boom", err.getvalue())
+
+    def test_a_closed_terminal_does_not_raise(self) -> None:
+        class Closed:
+            def write(self, text: str) -> None:
+                raise OSError("closed")
+
+        with mock.patch.object(statehub.sys, "stderr", Closed()):
+            statehub.trouble("statehub step failed")
+
+
 class CheckerTests(unittest.TestCase):
     def setUp(self) -> None:
         self.f = Fake()
         self.addCleanup(meter.enable, False)
         meter.enable(True)
-        logging.disable(logging.CRITICAL)
-        self.addCleanup(logging.disable, logging.NOTSET)
+        quiet = mock.patch.object(statehub, "trouble", lambda what: None)  # the builds that raise on purpose print a traceback
+        quiet.start()
+        self.addCleanup(quiet.stop)
 
     def count(self, name: str) -> int:
         for row in meter.snapshot().get("rows", []):

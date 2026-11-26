@@ -11,11 +11,12 @@ the gate and the hooks must not read it. A touch is a flag and a wake-up: no dis
 
 from __future__ import annotations
 
-import logging
 import os
 import secrets
+import sys
 import threading
 import time
+import traceback
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from core import meter
@@ -34,7 +35,13 @@ LOOK_GAP = 2.0  # the least wait between the two looks of a check
 LOOK_MAX = 10.0  # the most it waits for the hub to build again
 NAMED = 10  # pairs named in the log line
 
-LOG = logging.getLogger("harness.statehub")
+
+def trouble(what: str) -> None:
+    """A step that failed: one line and the traceback on the board's terminal. Called inside an `except` only. Not the logging module: the engine keeps to a short list of the standard library (doctor checks it)."""
+    try:
+        sys.stderr.write(what + "\n" + traceback.format_exc())
+    except Exception:  # noqa: BLE001 - a closed terminal must not stop the refresher
+        pass
 
 
 def _paths(a: Any, b: Any, path: str = "", skip: Tuple[str, ...] = ()) -> List[str]:
@@ -112,7 +119,7 @@ class Hub:
             try:
                 delay = self.step()
             except Exception:  # noqa: BLE001 - the refresher must not die
-                LOG.exception("statehub step failed")
+                trouble("statehub step failed")
                 delay = RETRY_EVERY
             self._wake.wait(max(0.01, delay))
             self._wake.clear()
@@ -201,7 +208,7 @@ class Hub:
                 data = self._build()
             self._built += 1
         except Exception:  # noqa: BLE001 - keep the last snapshot, try again later
-            LOG.exception("statehub build failed")
+            trouble("statehub build failed")
             self._dirty = True
             self._dirty_at = now
             self._retry_at = now + RETRY_EVERY
@@ -420,7 +427,7 @@ class Checker:
             with meter.timed("hub.compare"):
                 found = two_looks(self._hub, sleep=self._halt.wait, stop=self._halt.is_set)
         except Exception:  # noqa: BLE001 - the check must not break anything
-            LOG.exception("hub compare failed")
+            trouble("hub compare failed")
             return []
         with self._lock:
             self._info["rounds"] += 1

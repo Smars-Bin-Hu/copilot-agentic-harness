@@ -194,10 +194,12 @@ assert.ok(marks.textContent.includes("waits.stage.notmade") && marks.textContent
 assert.strictEqual(marks.byClass("spin").length, 0);            // no spinner: it is not being made
 const retry = marks.byClass("mk-retry")[0], remove = marks.byClass("mk-x")[0];
 assert.ok(retry && remove);
+assert.ok(marks.textContent.indexOf("A task of this name exists") < marks.textContent.indexOf("waits.pending.retry"));   // the reason, then Retry and the x: a x in front of the reason read as its icon
 retry.click();                                                  // Retry: the row goes and the form opens again with what was typed
 assert.ok(!api.STORE.rows().some((r) => r.pending));
 assert.strictEqual(api.created.length, 1);
-assert.deepStrictEqual([api.created[0].name, api.created[0].text, api.created[0].kind, api.created[0].links, api.created[0].grill, api.created[0].lang, api.created[0].note], ["new-one", "do the thing", "dev", "ado:1", true, "zh", "A task of this name exists"]);
+assert.deepStrictEqual([api.created[0].name, api.created[0].text, api.created[0].kind, api.created[0].links, api.created[0].grill, api.created[0].lang, api.created[0].failed], ["new-one", "do the thing", "dev", "ado:1", true, "zh", "A task of this name exists"]);
+assert.strictEqual(api.created[0].note, undefined);              // not a plain remark: the form says it as an error
 assert.deepStrictEqual(api.created[0].domains, ["kb1"]);
 // Remove: nothing was made, so only the row goes and no /api/making call is made
 api.press(); await frame(); posts[1].no("host said no", {}); await settle(); await frame();
@@ -360,7 +362,8 @@ assert.strictEqual(api.feed.children.length, 1);
         self.assertIn("    retry,\n", reply)
         self.assertIn('if (typeof STORE !== "undefined" && STORE.on() && typeof ACTIONS !== "undefined") { place(); return; }', chat)
         self.assertIn("act === \"create\"", board)  # a pending New task is drawn through the `making` list
-        for name in ("waits.stage.notmade", "waits.pending.retry", "waits.pending.remove", "waits.pending.retry.tip", "waits.pending.remove.tip", "desk.live.pending.sending", "desk.live.pending.failed", "desk.live.pending.retry", "desk.live.pending.remove"):
+        self.assertIn('if (filled.failed) blocked.after(h("p", {class: "bad", role: "alert"}, t("waits.pending.failed.form", {error: filled.failed})));', chat)  # Retry: the reason on top of the form, as an error
+        for name in ("waits.stage.notmade", "waits.pending.retry", "waits.pending.remove", "waits.pending.retry.tip", "waits.pending.remove.tip", "waits.pending.failed.form", "desk.live.pending.sending", "desk.live.pending.failed", "desk.live.pending.retry", "desk.live.pending.remove"):
             for language in ("en", "zh"):
                 table = json.loads((WEB.parents[2] / "core" / f"messages.{language}.json").read_text(encoding="utf-8"))
                 self.assertIn(name, table, (name, language))

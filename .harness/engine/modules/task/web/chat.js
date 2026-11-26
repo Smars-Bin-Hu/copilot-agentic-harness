@@ -441,6 +441,7 @@ const CHAT = (function () {
           state.skill = filled.skill || "";  // the server makes "Use the skill", or the /<skill> it sends once the task is open (1.8.2)
           if (filled.thinking && [...thinking.options].some((option) => option.value === filled.thinking)) thinking.value = filled.thinking;  // a skill that needs it sets the thinking; the model stays the person's
           if (filled.note) blocked.after(h("p", {class: "sub"}, filled.note));
+          if (filled.failed) blocked.after(h("p", {class: "bad", role: "alert"}, t("waits.pending.failed.form", {error: filled.failed})));  // 1.9.x: Retry of a row that was not created: why, in the words and the colour of an error
         }
       }
       if (!found.ready) blocked.replaceChildren(h("p", null, t("board.new.off")), h("p", {class: "sub"}, t("board.vs.why." + (found.why || "starting"))));

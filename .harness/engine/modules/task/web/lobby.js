@@ -38,7 +38,7 @@ function makingRetry(item) {
   go.addEventListener("click", (event) => {
     event.stopPropagation();
     STORE.drop(item.cid);
-    if (typeof CHAT !== "undefined" && CHAT.create) CHAT.create(Object.assign({}, item.form, {note: item.error || ""}));
+    if (typeof CHAT !== "undefined" && CHAT.create) CHAT.create(Object.assign({}, item.form, {failed: item.error || ""}));  // `failed`: the form says it in red, as an error; `note` is a plain remark
   });
   return go;
 }
@@ -53,8 +53,10 @@ function makingMarks(item, short) {
   if (info.timed) node.append(h("span", {class: "mk-time", "data-since": info.stamp}, makingClock(makingSecs(info.stamp))));
   if (item.slow) node.append(h("span", {class: "mk-slow", "aria-hidden": "true"}));
   if (item.warn) node.append(h("span", {class: "mk-note", "aria-hidden": "true"}, "i"));
-  if (item.pending && info.stage === "refused" && item.form) node.append(makingRetry(item));
-  if ((info.stage === "refused" || info.stage === "lost") && typeof SERVE !== "undefined" && SERVE.post) { node.append(makingDismiss(item)); if (!short && info.stage === "refused" && item.error) node.append(h("span", {class: "mk-err"}, item.error)); }
+  const mine = Boolean(item.pending) && info.stage === "refused";  // 1.9.x: the person's own row that failed: the reason first, then Retry and the x (a x in front of the reason read as its icon)
+  if (mine && !short && item.error) node.append(h("span", {class: "mk-err"}, item.error));
+  if (mine && item.form) node.append(makingRetry(item));
+  if ((info.stage === "refused" || info.stage === "lost") && typeof SERVE !== "undefined" && SERVE.post) { node.append(makingDismiss(item)); if (!mine && !short && info.stage === "refused" && item.error) node.append(h("span", {class: "mk-err"}, item.error)); }
   return node;
 }
 Status.every(() => { const nodes = document.querySelectorAll(".mk-time[data-since]"); for (const node of nodes) { const secs = makingSecs(node.dataset.since); if (secs !== null) node.textContent = makingClock(secs); } return nodes.length > 0; });  // the one timer of status.js (1.8.9)

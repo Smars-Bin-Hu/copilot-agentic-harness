@@ -687,6 +687,7 @@ function homeMark() {
   }
   if (typeof SERVE !== "undefined") {
     SERVE.start(app);
+    STORE.start(DATA);  // 1.9: does nothing unless the server sent `core: "hub"`
     SERVE.onChange(refresh);  // after a click the board is asked again in place, and the robots slide (a reload draws them from nothing)
     if (DATA.serve.refresh) pollEvery(DATA.serve.refresh, () => (SERVE.busy() ? null : refresh(true)));
   }

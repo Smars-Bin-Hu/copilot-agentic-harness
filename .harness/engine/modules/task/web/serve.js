@@ -81,6 +81,10 @@ const SERVE = (function () {
     return Promise.reject(Object.assign(new Error(data.error || response.status), {data}));
   }), () => Promise.reject(Object.assign(new Error(t("board.serve.stopped")), {offline: true}))));
 
+  // A POST whose answer is not read here (1.9.x): the Response itself, once the pairing is done, for a body read as a stream (store.js) or a long wait. `signal` ends it. No answer at all is `offline`.
+  const open = (path, body, signal) => ready.then(() => fetch(path, {method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json", "X-Harness-Board": "1"}, body: JSON.stringify(body || {}), signal}))
+    .catch((error) => Promise.reject(Object.assign(new Error(t("board.serve.stopped")), {offline: true, aborted: Boolean(error && error.name === "AbortError")})));
+
   // A POST with a deadline and nothing else: no bar for an unpaired browser, no reload. The Enter screen asks with it: a stalled server is an error line there, never a hang.
   function call(path, body, seconds) {
     return waitOn(callNow(path, body, seconds), path);
@@ -487,5 +491,5 @@ const SERVE = (function () {
     if (kpis) kpis.after(banner(true));
   }
 
-  return {call, read, file, stay, pairMark, pairControl, runs: (action) => serve.actions.includes(action), running, act, archive, start, banner, post, ready, dialog, reasons, failed, done, busy: () => busy, open: () => stack.length > 0, onChange: (call) => { after = call; }};
+  return {call, open, read, file, stay, pairMark, pairControl, runs: (action) => serve.actions.includes(action), running, act, archive, start, banner, post, ready, dialog, reasons, failed, done, busy: () => busy, open: () => stack.length > 0, onChange: (call) => { after = call; }};
 })();

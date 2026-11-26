@@ -3001,6 +3001,7 @@
   }
   if (typeof SERVE !== "undefined" && DATA.serve.refresh) {
     Run.attach(desk.name);
+    STORE.start(DATA);  // 1.9: does nothing unless the server sent `core: "hub"`
     SERVE.onChange(() => pull());  // after a click that changed something (a setting, a message sent): in place, so the reply panel and what was typed stay; a reload would drop them. 1.8.50: the promise goes back to `SERVE.done`, so a card can stay until the page shows what the click did
     if (current === "trace") pull();  // opened on this tab: the page came without the tree
     const typing = () => document.activeElement && ["TEXTAREA", "INPUT"].includes(document.activeElement.tagName);  // a redraw would take the focus from what the person is typing

@@ -6,8 +6,10 @@ import logging
 import os
 import tempfile
 import threading
+import time
 import unittest
 from typing import Any, Dict, List
+from unittest import mock
 
 import support  # noqa: F401  (puts the engine on sys.path)
 from core import meter
@@ -342,6 +344,192 @@ class HubTests(unittest.TestCase):
         names = {row.get("name") for row in meter.snapshot().get("rows", [])}
         for name in ("hub.build", "hub.touch", "hub.diff", "hub.events"):
             self.assertIn(name, names)
+
+
+class Scripted:
+    """A stand-in hub for the two looks: `compare` gives the next answer in the list; the clock moves with every sleep."""
+
+    def __init__(self, looks: List[List[Dict[str, str]]], rebuild_at: float = 0.0) -> None:
+        self.looks, self.now, self.rebuild_at, self.compares = list(looks), 0.0, rebuild_at, 0
+
+    def builds(self) -> int:
+        return 1 if self.now >= self.rebuild_at and self.compares else 0
+
+    def compare(self) -> List[Dict[str, str]]:
+        self.compares += 1
+        return self.looks.pop(0) if self.looks else []
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+    def clock(self) -> float:
+        return self.now
+
+
+class TwoLooksTests(unittest.TestCase):
+    def run_looks(self, hub: Scripted, **kw: Any) -> List[Dict[str, str]]:
+        return statehub.two_looks(hub, sleep=hub.sleep, clock=hub.clock, **kw)
+
+    def test_no_difference_is_one_look(self) -> None:
+        hub = Scripted([[]])
+        self.assertEqual(self.run_looks(hub), [])
+        self.assertEqual(hub.compares, 1)
+
+    def test_a_difference_gone_at_the_second_look_does_not_count(self) -> None:
+        hub = Scripted([[{"task": "a", "field": "stage"}], []])
+        self.assertEqual(self.run_looks(hub), [])
+        self.assertEqual(hub.compares, 2)
+
+    def test_a_difference_in_both_counts_once_and_only_what_stays(self) -> None:
+        stays = {"task": "a", "field": "stage"}
+        hub = Scripted([[stays, {"task": "b", "field": "todo"}], [stays, {"task": "c", "field": "x"}]])
+        self.assertEqual(self.run_looks(hub), [stays])
+
+    def test_it_waits_at_least_two_seconds_and_for_a_build(self) -> None:
+        hub = Scripted([[{"task": "a", "field": "f"}], [{"task": "a", "field": "f"}]], rebuild_at=5.0)
+        self.run_looks(hub)
+        self.assertGreaterEqual(hub.now, 5.0)
+        quick = Scripted([[{"task": "a", "field": "f"}], []], rebuild_at=0.0)
+        self.run_looks(quick)
+        self.assertGreaterEqual(quick.now, statehub.LOOK_GAP)
+        self.assertLess(quick.now, statehub.LOOK_GAP + 0.5)
+
+    def test_it_never_waits_over_ten_seconds(self) -> None:
+        hub = Scripted([[{"task": "a", "field": "f"}], []], rebuild_at=1e9)
+        self.run_looks(hub)
+        self.assertGreaterEqual(hub.now, statehub.LOOK_MAX)
+        self.assertLess(hub.now, statehub.LOOK_MAX + 0.5)
+
+    def test_a_stop_in_the_wait_gives_nothing(self) -> None:
+        hub = Scripted([[{"task": "a", "field": "f"}], [{"task": "a", "field": "f"}]], rebuild_at=1e9)
+        self.assertEqual(self.run_looks(hub, stop=lambda: hub.now > 1.0), [])
+        self.assertEqual(hub.compares, 1)
+
+    def test_the_variable_range(self) -> None:
+        for value, want in (("5", 5.0), ("3600", 3600.0), (" 60 ", 60.0), ("4", None), ("3601", None), ("", None), ("x", None), (None, None)):
+            self.assertEqual(statehub.compare_every(value), want, value)
+
+
+class CheckerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.f = Fake()
+        self.addCleanup(meter.enable, False)
+        meter.enable(True)
+        logging.disable(logging.CRITICAL)
+        self.addCleanup(logging.disable, logging.NOTSET)
+
+    def count(self, name: str) -> int:
+        for row in meter.snapshot().get("rows", []):
+            if row.get("name") == name:
+                return int(row.get("n", 0))
+        return 0
+
+    def threads(self) -> int:
+        return sum(1 for thread in threading.enumerate() if thread.name == "hubcompare")
+
+    def test_a_stale_row_counts_once_with_task_and_field_and_the_line_has_names_only(self) -> None:
+        hub = self.f.hub()
+        self.f.rows[1]["stage"] = "secret words of a person"  # memory still says "run"
+        self.f.rows[0]["waited_s"] = 500  # a time field: never counts
+        lines: List[str] = []
+        checker = statehub.Checker(hub, 5.0, lines.append)
+        with mock.patch.object(statehub, "LOOK_GAP", 0.0), mock.patch.object(statehub, "LOOK_MAX", 0.2):
+            found = checker.round()
+        self.assertEqual(found, [{"task": "b", "field": "stage"}])
+        self.assertEqual(lines, ["hub compare: 1 fields differ: b:stage"])
+        self.assertNotIn("secret", lines[0])
+        self.assertEqual(self.count("hub.mismatch"), 1)
+        self.assertEqual(self.count("hub.compare"), 1)
+        info = checker.info()
+        self.assertEqual((info["rounds"], info["mismatch_rounds"], info["last"]), (1, 1, [{"task": "b", "field": "stage"}]))
+        self.assertGreater(info["at"], 0)
+
+    def test_the_line_names_ten_pairs_at_most(self) -> None:
+        found = [{"task": "t%d" % i, "field": "f"} for i in range(14)]
+        line = statehub.mismatch_line(found)
+        self.assertTrue(line.startswith("hub compare: 14 fields differ: t0:f, t1:f"))
+        self.assertEqual(line.count(":f"), 10)
+        self.assertNotIn("t10:f", line)
+
+    def test_a_clean_round_is_counted_and_not_logged(self) -> None:
+        hub = self.f.hub()
+        lines: List[str] = []
+        checker = statehub.Checker(hub, 5.0, lines.append)
+        self.assertEqual(checker.round(), [])
+        self.assertEqual((checker.info()["rounds"], checker.info()["mismatch_rounds"], lines), (1, 0, []))
+        self.assertEqual(self.count("hub.mismatch"), 0)
+        self.assertEqual(self.count("hub.compare"), 1)
+
+    def test_a_compare_that_raises_breaks_nothing(self) -> None:
+        hub = self.f.hub()
+        self.f.fail = True
+        checker = statehub.Checker(hub, 5.0)
+        self.assertEqual(checker.round(), [])
+
+    def test_the_thread_runs_rounds_and_stops_with_stop(self) -> None:
+        hub = self.f.hub()
+        before = self.threads()
+        checker = statehub.Checker(hub, 0.01)
+        checker.start()
+        deadline = time.time() + 5
+        while checker.info()["rounds"] < 2 and time.time() < deadline:
+            time.sleep(0.01)
+        self.assertGreaterEqual(checker.info()["rounds"], 2)
+        self.assertEqual(self.threads(), before + 1)
+        checker.stop()
+        self.assertEqual(self.threads(), before)
+
+    def test_a_compare_and_a_build_never_run_the_build_twice_at_once(self) -> None:
+        inside, worst, mark = [0], [0], threading.Lock()
+
+        def build() -> Dict[str, Any]:
+            with mark:
+                inside[0] += 1
+                worst[0] = max(worst[0], inside[0])
+            time.sleep(0.02)
+            with mark:
+                inside[0] -= 1
+            return {"rows": [{"name": "a", "n": 1}]}
+
+        hub = Hub(build)
+        hub.step()
+        stop = threading.Event()
+
+        def refresh() -> None:
+            while not stop.is_set():
+                hub.touch()
+                hub._refresh(time.monotonic())  # noqa: SLF001 - what the refresher does
+
+        worker = threading.Thread(target=refresh, daemon=True)
+        worker.start()
+        for _ in range(8):
+            hub.compare()
+        stop.set()
+        worker.join(3)
+        self.assertEqual(worst[0], 1)
+
+    def test_readers_do_not_wait_for_a_build_that_compare_holds(self) -> None:
+        gate, entered = threading.Event(), threading.Event()
+        calls = [0]
+
+        def build() -> Dict[str, Any]:
+            calls[0] += 1
+            if calls[0] == 2:
+                entered.set()
+                gate.wait(3)
+            return {"rows": [{"name": "a", "n": 1}]}
+
+        hub = Hub(build)
+        hub.step()
+        worker = threading.Thread(target=hub.compare, daemon=True)
+        worker.start()
+        self.assertTrue(entered.wait(3))
+        began = time.monotonic()
+        hub.current()
+        hub.answer()
+        self.assertLess(time.monotonic() - began, 0.5)
+        gate.set()
+        worker.join(3)
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import re
 import threading
 import time
@@ -28,6 +29,12 @@ class FakeHub:
         self.touched: List[Any] = []
         self.started = self.stopped = False
         self.changed = threading.Condition()
+
+    def builds(self) -> int:
+        return 1
+
+    def compare(self) -> List[Dict[str, str]]:
+        return list(getattr(self, "differs", []))
 
     def start(self) -> None:
         self.started = True
@@ -286,3 +293,61 @@ class WiringTests(HubCase):
         self.assertFalse(self.hub.stopped)
         self.stop()
         self.assertTrue(self.hub.stopped)
+
+
+def checker_threads() -> int:
+    return sum(1 for thread in threading.enumerate() if thread.name == "hubcompare")
+
+
+class CompareOffTests(HubCase):
+    def test_without_the_variable_no_thread_and_the_meter_has_the_hub_without_compare(self) -> None:
+        self.assertEqual(checker_threads(), 0)
+        result = self.request("POST", "/api/meter")[1]["result"]
+        self.assertEqual(result["hub"], {"epoch": "e1", "seq": 1, "rows": 1})
+
+
+class CompareOnTests(HubCase):
+    def make_link(self) -> Any:
+        from modules.task import statehub
+        real = boardserve.new_checker
+        seen: List[Any] = []
+
+        def quick(hub: Any, every: float) -> Any:
+            self.every = every
+            hub.differs = [{"task": NAME, "field": "stage"}]  # memory and a fresh build differ in both looks
+            seen.append(real(hub, 0.05))
+            return seen[0]
+
+        patches = [mock.patch.dict(os.environ, {"HARNESS_HUB_COMPARE": "5"}), mock.patch.object(boardserve, "new_checker", quick),
+                   mock.patch.object(statehub, "LOOK_GAP", 0.0), mock.patch.object(statehub, "LOOK_MAX", 0.1)]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        return super().make_link()
+
+    def test_the_checker_runs_the_meter_shows_its_result_and_it_stops_with_the_board(self) -> None:
+        self.assertEqual(self.every, 5.0)
+        self.assertEqual(checker_threads(), 1)
+        deadline = time.time() + 10
+        compare: Dict[str, Any] = {}
+        while time.time() < deadline and not compare.get("rounds"):
+            time.sleep(0.05)
+            compare = self.request("POST", "/api/meter")[1]["result"]["hub"].get("compare", {})
+        self.assertGreaterEqual(compare["rounds"], 1)
+        self.assertEqual(compare["mismatch_rounds"], compare["rounds"])
+        self.assertEqual(compare["last"], [{"task": NAME, "field": "stage"}])
+        self.assertGreater(compare["at"], 0)
+        self.stop()
+        self.assertEqual(checker_threads(), 0)
+
+
+class CompareClassicTests(ServeCase):
+    def make_link(self) -> Any:
+        patch = mock.patch.dict(os.environ, {"HARNESS_HUB_COMPARE": "5"})
+        patch.start()
+        self.addCleanup(patch.stop)
+        return None
+
+    def test_the_classic_core_has_no_thread_and_no_hub_key(self) -> None:
+        self.assertEqual(checker_threads(), 0)
+        self.assertNotIn("hub", self.request("POST", "/api/meter")[1]["result"])

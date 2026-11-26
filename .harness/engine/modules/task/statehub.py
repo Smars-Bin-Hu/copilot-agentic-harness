@@ -1,0 +1,287 @@
+"""The state hub (1.9.x): the board's rows are computed in one place, kept in memory, and told to readers as numbered events.
+
+One refresher thread is the only writer. It calls `build()` (the dict `Board.rows()` gives today) when something is marked dirty (`touch`), when a
+watched file changed without a notice (`hub.missed`), or every IDLE_EVERY seconds (state changes with time). Then it compares row by row: a row that
+changed gets `v + 1` and goes into one event; a row that did not change keeps its object and its `v`. Readers get a snapshot that is never changed
+afterwards: the refresher builds new dicts and swaps one reference, so nobody sees half a snapshot.
+
+The hub knows nothing about HTTP, the board class or the browser. This is what the board shows, never what decides whether a call is allowed:
+the gate and the hooks must not read it. A touch is a flag and a wake-up: no disk, no long lock.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import secrets
+import threading
+import time
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from core import meter
+
+TIME_FIELDS = ("as_of", "waited_s", "waiting_s", "unheld_s")  # change with the clock: sent now and then, never raise `v`
+TIME_EVERY = 30.0  # the most often a change in time fields only is sent
+COALESCE = 0.2  # touches inside this time make one build
+IDLE_EVERY = 30.0  # a build even with no touch (state changes with time)
+WATCH_EVERY = 3.0  # how often the watched files are checked
+KEEP_EVENTS = 500  # events kept for `since`
+RETRY_EVERY = 2.0  # after a build that raised
+
+LOG = logging.getLogger("harness.statehub")
+
+
+def _same(a: Dict[str, Any], b: Dict[str, Any], skip: Tuple[str, ...]) -> bool:
+    keys = (set(a) | set(b)) - set(skip)
+    return all(a.get(key) == b.get(key) for key in keys)
+
+
+class Hub:
+    def __init__(self, build: Callable[[], Dict[str, Any]], watch: Optional[Callable[[], Optional[List[str]]]] = None, clock: Callable[[], float] = time.monotonic) -> None:
+        self._build = build
+        self._watch = watch
+        self._clock = clock
+        self.epoch = secrets.token_hex(8)
+        self._state: Optional[Tuple[Dict[str, Any], List[Dict[str, Any]]]] = None  # (snapshot, events): one reference, swapped whole
+        self._cond = threading.Condition()
+        self._step_lock = threading.RLock()  # the refresher and the first build in `current` do not overlap
+        self._dirty = False
+        self._dirty_at = 0.0
+        self._retry_at = 0.0
+        self._last_try = 0.0
+        self._last_watch = 0.0
+        self._time_at = 0.0
+        self._sigs: Optional[Dict[str, Any]] = None
+        self._wake = threading.Event()
+        self._stopping = False
+        self._thread: Optional[threading.Thread] = None
+
+    # ---- life
+    def start(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stopping = False
+        self._thread = threading.Thread(target=self._loop, name="statehub", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stopping = True
+        self._wake.set()
+        thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(2.0)
+        self._thread = None
+
+    def _loop(self) -> None:
+        while not self._stopping:
+            try:
+                delay = self.step()
+            except Exception:  # noqa: BLE001 - the refresher must not die
+                LOG.exception("statehub step failed")
+                delay = RETRY_EVERY
+            self._wake.wait(max(0.01, delay))
+            self._wake.clear()
+
+    def touch(self, task: str = "", part: str = "state") -> None:
+        """Mark dirty and wake the refresher. No disk, no lock."""
+        if not self._dirty:
+            self._dirty_at = self._clock()
+            self._dirty = True
+        self._wake.set()
+        meter.add("hub.touch")
+
+    # ---- the one cycle
+    def step(self) -> float:
+        """One cycle of the refresher: build if due, check the watched files. Returns the seconds until the next thing is due."""
+        with self._step_lock:
+            now = self._clock()
+            if self._state is None:
+                self._refresh(now)
+                return self._next(now)
+            if self._watch is not None and now - self._last_watch >= WATCH_EVERY:
+                self._last_watch = now
+                if self._files_changed() and not self._dirty:
+                    meter.add("hub.missed")
+                    self._dirty = True
+                    self._dirty_at = now - COALESCE  # no one is going to add more: build now
+            if (self._dirty and now >= self._dirty_at + COALESCE and now >= self._retry_at) or now - self._last_try >= IDLE_EVERY:
+                self._refresh(now)
+            return self._next(now)
+
+    def _next(self, now: float) -> float:
+        due = [self._last_try + IDLE_EVERY - now]
+        if self._watch is not None:
+            due.append(self._last_watch + WATCH_EVERY - now)
+        if self._dirty:
+            due.append(max(self._dirty_at + COALESCE, self._retry_at) - now)
+        return max(0.0, min(due))
+
+    def _signatures(self) -> Dict[str, Any]:
+        sigs: Dict[str, Any] = {}
+        try:
+            paths = self._watch() if self._watch is not None else None
+        except Exception:  # noqa: BLE001
+            paths = None
+        for path in paths or []:
+            try:
+                info = os.stat(path)
+                sigs[str(path)] = (info.st_mtime_ns, info.st_size)
+            except OSError:
+                sigs[str(path)] = None
+        return sigs
+
+    def _files_changed(self) -> bool:
+        now_sigs = self._signatures()
+        changed = self._sigs is not None and now_sigs != self._sigs
+        self._sigs = now_sigs
+        return changed
+
+    def _refresh(self, now: float) -> None:
+        self._dirty = False  # a touch during the build sets it again
+        self._last_try = now
+        if self._watch is not None:
+            self._sigs = self._signatures()  # taken before the build: a change during it is seen at the next check
+        try:
+            with meter.timed("hub.build"):
+                data = self._build()
+        except Exception:  # noqa: BLE001 - keep the last snapshot, try again later
+            LOG.exception("statehub build failed")
+            self._dirty = True
+            self._dirty_at = now
+            self._retry_at = now + RETRY_EVERY
+            if self._state is None:
+                raise
+            return
+        self._retry_at = 0.0
+        with meter.timed("hub.diff"):
+            self._publish(data, now)
+
+    # ---- diff and publish
+    def _publish(self, data: Dict[str, Any], now: float) -> None:
+        new_rows = [dict(row) for row in (data.get("rows") or []) if isinstance(row, dict) and row.get("name") is not None]
+        new_order = [str(row["name"]) for row in new_rows]
+        new_extra = {key: value for key, value in data.items() if key != "rows"}
+        if self._state is None:
+            rows = {str(row["name"]): dict(row, v=1) for row in new_rows}
+            snap = {"epoch": self.epoch, "seq": 0, "rows": rows, "order": new_order, "extra": new_extra, "built_at": now}
+            self._time_at = now
+            with self._cond:
+                self._state = (snap, [])
+                self._cond.notify_all()
+            return
+        old, events = self._state
+        time_due = now - self._time_at >= TIME_EVERY
+        rows = dict(old["rows"])
+        put: Dict[str, Any] = {}
+        timed = False
+        for row in new_rows:
+            name = str(row["name"])
+            before = old["rows"].get(name)
+            if before is None:
+                rows[name] = put[name] = dict(row, v=1)
+            elif not _same(before, row, TIME_FIELDS + ("v",)):
+                rows[name] = put[name] = dict(row, v=int(before.get("v", 0)) + 1)
+            elif time_due and not _same(before, row, ("v",)):
+                rows[name] = put[name] = dict(row, v=before.get("v", 1))
+                timed = True
+        gone = [name for name in old["order"] if name not in rows or name not in new_order]
+        for name in gone:
+            rows.pop(name, None)
+        extra = dict(old["extra"])
+        extra_put: Dict[str, Any] = {}
+        for key, value in new_extra.items():
+            if key in old["extra"] and old["extra"][key] == value:
+                continue
+            if key in TIME_FIELDS and key in old["extra"]:
+                if not time_due:
+                    continue
+                timed = True
+            extra[key] = extra_put[key] = value
+        for key in [key for key in old["extra"] if key not in new_extra]:
+            del extra[key]
+            extra_put[key] = None
+        order = new_order if new_order != old["order"] else old["order"]
+        event: Dict[str, Any] = {"t": "ev", "seq": old["seq"] + 1, "topic": "rows"}
+        if put:
+            event["put"] = put
+        if gone:
+            event["del"] = gone
+        if order is not old["order"]:
+            event["order"] = list(order)
+        if extra_put:
+            event["extra"] = extra_put
+        if len(event) == 3:
+            return
+        if timed:
+            self._time_at = now
+        snap = {"epoch": self.epoch, "seq": event["seq"], "rows": rows, "order": list(order), "extra": extra, "built_at": now}
+        with self._cond:
+            self._state = (snap, (events + [event])[-KEEP_EVENTS:])
+            self._cond.notify_all()
+        meter.add("hub.events")
+
+    # ---- readers
+    def current(self) -> Dict[str, Any]:
+        """The snapshot as it is. Treat it as read-only. Before the first build, builds one here."""
+        state = self._state
+        if state is None:
+            with self._step_lock:
+                if self._state is None:
+                    self._refresh(self._clock())
+            state = self._state
+        assert state is not None
+        return state[0]
+
+    def answer(self) -> Dict[str, Any]:
+        """What `Board.rows()` gives today, from memory: the rows in order, each with its `v`."""
+        snap = self.current()
+        out = dict(snap["extra"])
+        out["rows"] = [dict(snap["rows"][name]) for name in snap["order"] if name in snap["rows"]]
+        return out
+
+    def since(self, seq: int, epoch: str) -> Optional[List[Dict[str, Any]]]:
+        """The events after `seq`; `[]` when there are none; None when they cannot be given (other epoch, too old)."""
+        state = self._state
+        if state is None or epoch != self.epoch:
+            return None
+        snap, events = state
+        if seq > snap["seq"]:
+            return None
+        if seq == snap["seq"]:
+            return []
+        if not events or seq < events[0]["seq"] - 1:
+            return None
+        return [event for event in events if event["seq"] > seq]
+
+    def wait(self, seq: int, timeout: float) -> bool:
+        """True as soon as there is something newer than `seq`; False at the timeout."""
+        def newer() -> bool:
+            state = self._state
+            return state is not None and state[0]["seq"] > seq
+
+        with self._cond:
+            return self._cond.wait_for(newer, timeout=max(0.0, timeout))
+
+    def compare(self) -> List[Dict[str, str]]:
+        """Build from the start now and list what differs from memory (the time fields do not count)."""
+        snap = self.current()
+        data = self._build()
+        fresh = {str(row["name"]): row for row in (data.get("rows") or []) if isinstance(row, dict) and row.get("name") is not None}
+        found: List[Dict[str, str]] = []
+        for name, row in fresh.items():
+            before = snap["rows"].get(name)
+            if before is None:
+                found.append({"task": name, "field": "(missing)"})
+                continue
+            for key in sorted((set(row) | set(before)) - set(TIME_FIELDS) - {"v"}):
+                if row.get(key) != before.get(key):
+                    found.append({"task": name, "field": key})
+        for name in snap["rows"]:
+            if name not in fresh:
+                found.append({"task": name, "field": "(gone)"})
+        if [str(row["name"]) for row in (data.get("rows") or []) if isinstance(row, dict) and row.get("name") is not None] != snap["order"]:
+            found.append({"task": "", "field": "order"})
+        for key in sorted((set(data) | set(snap["extra"])) - {"rows"} - set(TIME_FIELDS)):
+            if data.get(key) != snap["extra"].get(key):
+                found.append({"task": "", "field": key})
+        return found

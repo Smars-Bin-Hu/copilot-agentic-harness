@@ -176,6 +176,7 @@
         ".harness/tests/test_board_patch.py",
         ".harness/tests/test_board_store.py",
         ".harness/tests/test_board_views.py",
+        ".harness/tests/test_board_framehead.py",
         ".harness/tests/test_boardterm.py",
         ".harness/tests/test_board_look.py",
         ".harness/tests/test_board_shell.py",

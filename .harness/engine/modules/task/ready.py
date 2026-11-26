@@ -30,7 +30,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from core import config, ghauth, launchenv, messages, pace, readyitems, shortcmd, targets, tasks
+from core import config, ghauth, launchenv, messages, meter, pace, readyitems, shortcmd, targets, tasks
 from core import connections as conn_core
 from core import reach, setup as setup_core, systems as outside
 
@@ -801,7 +801,8 @@ class Ready:
             gen = self.confirmed
             self.dirty = False
         try:
-            found = self.answer(True)
+            with meter.timed("bg.ready"):
+                found = self.answer(True)
         except Exception as error:  # noqa: BLE001 - the page shows that the check itself failed
             broken = [{"id": "doctor", "blocking": True, "group": "required", "kind": "run", "state": "fail", "why": "failed", "level": "red", "detail": short(f"{type(error).__name__}: {error}")}]
             found = {"ready": False, "checks": broken, "optional": {"items": [], "problems": [], "count": 0, "notes": []}, "problems": {"required": self.required_problems(broken), "optional": []},

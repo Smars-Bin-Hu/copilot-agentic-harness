@@ -190,6 +190,7 @@
         ".harness/tests/test_pace.py",
         ".harness/tests/test_pace_limits.py",
         ".harness/tests/test_speed.py",
+        ".harness/tests/test_meter.py",
         ".harness/tests/test_speedhist.py",
         ".harness/tests/test_speedhost.py",
         ".harness/tests/test_speednet.py",

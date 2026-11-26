@@ -42,9 +42,9 @@ def load(name):  # a file of this folder as a module; what it raises is the call
     module = importlib.util.module_from_spec(spec)
     return spec.loader.exec_module(module) or module
 
-def service(raw, info=None):  # (the output, "") of the board's judging service, or (None, why); a hookclient.py that cannot be loaded is a service that does not answer. `info` gets the nonce of the question, when one was made
+def service(raw, info=None, due=None):  # (the output, "") of the board's judging service, or (None, why); a hookclient.py that cannot be loaded is a service that does not answer. `info` gets the nonce of the question, when one was made
     try:
-        return load("hookclient").ask(raw.decode("utf-8-sig", errors="replace"), os.path.abspath(os.environ.get("HARNESS_ROOT") or os.path.dirname(os.path.dirname(HERE))), began=BEGAN, sink=info)
+        return load("hookclient").ask(raw.decode("utf-8-sig", errors="replace"), os.path.abspath(os.environ.get("HARNESS_ROOT") or os.path.dirname(os.path.dirname(HERE))), began=BEGAN, sink=info, due=due)
     except BaseException as error:  # noqa: BLE001
         return None, "client:" + type(error).__name__
 
@@ -69,7 +69,7 @@ def main():
         return 0
     if guard.arm(raw, BEGAN): return 0
     info, asking = {}, time.monotonic()
-    output, why = service(raw, info)
+    output, why = service(raw, info, guard.CALL.get("due"))
     if not isinstance(output, dict): os.environ["HARNESS_HOOK_ORIGIN"] = "local:" + str(why or "none")
     guard.finish(json.dumps(output) if isinstance(output, dict) else judge(raw, guard, asking, info))
     return 0

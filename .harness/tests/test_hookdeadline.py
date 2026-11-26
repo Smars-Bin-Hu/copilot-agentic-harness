@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -23,6 +24,7 @@ from unittest import mock
 
 from support import ENGINE, REPO, HarnessTestCase, post_tool, pre_tool
 
+import hookclient
 import hookdeadline as deadline
 from core import logs
 from core import state as state_module
@@ -36,7 +38,8 @@ LOADING = "import time\n\ntime.sleep(120)\n\n\ndef main():\n    return 0\n"
 FAST = "import sys\n\n\ndef main():\n    sys.stdin.read()\n    sys.stdout.write('{\"fast\": true}\\n')\n    return 0\n"
 LOCK = "import os, time\n\n\ndef main():\n    while os.path.exists(os.path.join(os.path.dirname(__file__), 'lockfile')):  # the session lock of the stub: held by the test\n        time.sleep(0.05)\n    time.sleep(120)\n"
 READING = "import os, time\n\n\ndef main():\n    with open(os.path.join(os.path.dirname(__file__), 'slow-file'), 'rb') as handle:  # a pipe that nobody writes: a read that does not come back\n        handle.read()\n"
-SERVICE = "import time\n\n\ndef ask(raw, root, began=None, sink=None):\n    time.sleep(120)\n"
+MARKER = "import os, sys\n\n\ndef main():\n    sys.stdin.read()\n    open(os.path.join(os.path.dirname(__file__), 'judged'), 'a').write('x\\n')  # a judgment in this process\n    sys.stdout.write('{\"local\": true}\\n')\n    return 0\n"
+SERVICE = "import time\n\n\ndef ask(raw, root, began=None, sink=None, due=None):\n    time.sleep(120)\n"
 
 
 def iso(offset: float = 0.0) -> str:
@@ -167,6 +170,72 @@ class TheEngineRunsWithTheRealLock(HarnessTestCase, Copy):
         self.assertNotIn("deadline", [row.get("why") for row in self.rows()])
 
 
+class TheServiceHasBegun(Copy):
+    """C2: once the service has said `start`, the hook process does not judge the call itself while the service may still answer: the timer answers at `due`, the process ends, and the engine of this process was never run. A connection that ends after `start` is judged here."""
+
+    KEY = "k" * 64
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.shut = False
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(8)
+        self.addCleanup(self.sock.close)
+        info = {"v": 2, "port": self.sock.getsockname()[1], "pid": os.getpid(), "born": hookclient.born(os.getpid()), "key": self.KEY, "started": "", "wait": 1.0}
+        path = self.root / ".harness" / "runtime" / "hookserve.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps(info), encoding="utf-8")
+        self.install(MARKER, (ENGINE / "hookclient.py").read_text(encoding="utf-8"))
+
+    def serve(self, then: Any) -> None:
+        def run() -> None:
+            conn, _ = self.sock.accept()
+            with conn:
+                reader = conn.makefile("rb")
+                nonce = json.loads(reader.readline())["nonce"]
+                conn.sendall((json.dumps({"hello": hookclient.sign(self.KEY, nonce, "hello")}) + "\n").encode("utf-8"))
+                reader.readline()
+                conn.sendall((json.dumps({"queued": True, "mac": hookclient.sign(self.KEY, nonce, "queued")}) + "\n").encode("utf-8"))
+                conn.sendall((json.dumps({"start": True, "mac": hookclient.sign(self.KEY, nonce, "start")}) + "\n").encode("utf-8"))
+                then()
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def test_a_service_that_began_and_does_not_answer_is_refused_at_due_and_the_call_is_not_judged_again(self) -> None:
+        self.serve(lambda: time.sleep(30))
+        data = pre_tool(SESSION, "create_file", {"filePath": "a.txt"})
+        data["timestamp"] = iso(-2)
+        stamp = time.time() - 2
+        done, took = self.start(data)
+        output = self.one_line(done)
+        self.assertEqual(output.get("permissionDecision"), "deny")
+        self.assertIn("too slow", output["permissionDecisionReason"])
+        self.assertEqual([row["why"] for row in self.rows()], ["deadline"])
+        self.assertFalse((self.engine / "judged").exists(), "the call was judged here as well")
+        self.assertLess(time.time() - stamp, LIMIT, "the process ended before Copilot stops waiting")
+        self.assertGreater(took, 1.5, "it waited for the service until `due`, not for the window of the start line")
+
+    def test_a_connection_that_ends_after_start_is_judged_here(self) -> None:
+        self.serve(lambda: None)
+        data = pre_tool(SESSION, "create_file", {"filePath": "a.txt"})
+        data["timestamp"] = iso(-2)
+        done, _ = self.start(data)
+        self.assertEqual(self.one_line(done), {"local": True})
+        self.assertEqual((self.engine / "judged").read_text(encoding="utf-8"), "x\n")
+        self.assertEqual(self.rows(), [])
+
+    def test_the_due_time_is_the_one_the_timer_answers_at(self) -> None:
+        timer = mock.Mock()
+        with mock.patch.object(deadline, "CALL", {}), mock.patch.object(deadline, "BEGAN", deadline.BEGAN), mock.patch.object(deadline.threading, "Timer", timer):
+            sent = time.time() - 2
+            deadline.arm(json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Read", "timestamp": iso(-2)}).encode("utf-8"), time.time())
+            self.assertAlmostEqual(deadline.CALL["due"], sent + deadline.LIMIT - deadline.MARGIN, delta=0.01)
+            self.assertAlmostEqual(timer.call_args[0][0], deadline.CALL["due"] - time.time(), delta=0.5)
+            deadline.arm(b"{}", time.time())  # no stamp: counted from the start of this process
+            self.assertAlmostEqual(deadline.CALL["due"], time.time() + deadline.LIMIT - deadline.MARGIN - deadline.START, delta=1)
+
+
 class TheTimestamp(Copy):
     """DESIGN 2.1: believed when it can be read and is not from the future; else the process counts from its own start, with `START` seconds less."""
 
@@ -214,7 +283,7 @@ class TheTimestamp(Copy):
         self.assertEqual(self.one_line(self.start(data)[0]), {"fast": True})
 
     def test_one_between_the_deadline_and_the_limit_is_answered_at_once_and_nothing_is_asked_or_loaded(self) -> None:
-        self.install("open(__file__ + '.loaded', 'w').write('x')\n\n\ndef main():\n    return 0\n", "open(__file__ + '.asked', 'w').write('x')\n\n\ndef ask(raw, root, began=None, sink=None):\n    return None, 'x'\n")
+        self.install("open(__file__ + '.loaded', 'w').write('x')\n\n\ndef main():\n    return 0\n", "open(__file__ + '.asked', 'w').write('x')\n\n\ndef ask(raw, root, began=None, sink=None, due=None):\n    return None, 'x'\n")
         data = pre_tool(SESSION, "Read", {"path": "a.txt"})
         data["timestamp"] = iso(-(LIMIT - MARGIN + 3))  # 7 s old: the answer was due 3 s ago, Copilot waits 5 s more
         row = self.expect_refusal(data, why="deadline-start")
@@ -333,7 +402,7 @@ class TheGuardCannotBeLoaded(Copy):
     """`hookdeadline.py` missing or broken: a hook that cannot start. It answers as `launch.py` does when `hook.py` cannot be loaded, and judges nothing with no deadline."""
 
     def refused(self, guard: Optional[str]) -> None:
-        self.install("open(__file__ + '.loaded', 'w').write('x')\n\n\ndef main():\n    return 0\n", "open(__file__ + '.asked', 'w').write('x')\n\n\ndef ask(raw, root, began=None, sink=None):\n    return None, 'x'\n", guard=guard)
+        self.install("open(__file__ + '.loaded', 'w').write('x')\n\n\ndef main():\n    return 0\n", "open(__file__ + '.asked', 'w').write('x')\n\n\ndef ask(raw, root, began=None, sink=None, due=None):\n    return None, 'x'\n", guard=guard)
         if guard is None:
             (self.engine / "hookdeadline.py").unlink()
         for data, key in ((pre_tool(SESSION, "create_file", {"filePath": "a.txt"}), "permissionDecision"), (pre_tool(SESSION, "Bash", {"command": "ls"}), "permissionDecision"), (pre_tool(SESSION, "Read", {"path": "a.txt"}), None),

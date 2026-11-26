@@ -16,7 +16,7 @@ LIMIT, MARGIN, START, RECORD = 120, 20, 30, 10  # seconds. No setting and no env
 
 SAID = []  # one entry once an answer is out
 SPEAK = threading.Lock()
-CALL = {}  # what the timer needs of the payload (`read`)
+CALL = {}  # what the timer needs of the payload (`read`), and `due` (`arm`: epoch seconds, for `hookclient.ask`)
 TOO_SLOW = ("The harness could not finish checking this call in time: this computer is busy, and %d of the %d seconds that Copilot gives a hook had passed. The call is refused only for that; nothing is wrong with it. Run it again as it was. "
             "If this keeps happening, tell the user that the harness hook is too slow on this computer; `harness doctor` shows it.")
 
@@ -125,6 +125,7 @@ def arm(raw, began):  # `began`: when the hook process began (`launch.py` measur
     except BaseException:  # noqa: BLE001 - a payload that cannot be read: counted from the start of this process
         CALL.pop("sent", None)
         due = BEGAN + LIMIT - MARGIN - START
+    CALL["due"] = due  # the client tells the service when this process answers by itself
     try:
         wait = due - time.time()
         if wait <= 0:

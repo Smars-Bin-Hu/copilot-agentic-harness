@@ -423,6 +423,7 @@ class Board:
         self.server: Any = None
         self.hub_check: Any = None  # 1.9.x: the checker thread, only with HARNESS_HUB_COMPARE
         self.hub: Any = None  # 1.9.x: the state hub, only with `board.core` = hub (`start_hub`); None is the classic board
+        self.hub_told: Dict[str, str] = {}  # 1.9.x: task name -> what its page said when the hub was last told that it is behind (`hub_behind`)
         self.notices = boardstream.Limit()  # the rate limit of /api/notice
         self.stop_asked = threading.Event()  # 1.8.11: set by POST /api/shutdown; the main loop of `serve` then ends as after Ctrl+C
         self.page_served = False  # the page (/) was sent since the launch or the last reopen ...
@@ -860,7 +861,37 @@ class Board:
 
     def desk(self, name: str, trace_tree: bool = False) -> Dict[str, Any]:
         with filecache.one_pass():  # 1.8.60: as in `rows`: a file is checked once for the whole page
-            return self._desk(name, trace_tree)
+            found = self._desk(name, trace_tree)
+        self.hub_behind(name, found)
+        return found
+
+    HUB_SAME = ("state", "waiting", "waiting_why")  # what a task page and the row of its task both say
+
+    def hub_behind(self, name: str, found: Dict[str, Any]) -> None:
+        """1.9.x: a task page reads the task's files itself, so it can know a change before the hub has looked (a hook of a process that sends no notice: the hub's
+        own look is every few seconds). Slow-copy measurement, 2026-11-26: the header of the task page was up to 2.5 s ahead of the List, the Lobby and the badge.
+        When the page just built says something else than the hub's row, the hub is told at once and every other place follows within one build.
+        Once for each difference: a pair that never agrees must not make the hub build at every poll of the page. No disk, no lock; a read stays a read."""
+        if self.hub is None:
+            return
+        try:
+            row = self.hub.current()["rows"].get(name)
+            if row is None:
+                return
+            mine = [found.get(key) for key in self.HUB_SAME]
+            if mine == [row.get(key) for key in self.HUB_SAME]:
+                self.hub_told.pop(name, None)
+                return
+            mark = json.dumps(mine, sort_keys=True, default=str)
+            if self.hub_told.get(name) == mark:
+                return
+            if len(self.hub_told) > 500:
+                self.hub_told.clear()
+            self.hub_told[name] = mark
+            meter.add("hub.behind")
+            self.hub.touch(name)
+        except Exception:  # noqa: BLE001 - telling the hub is a help, never a reason for a task page to fail
+            return
 
     def _desk(self, name: str, trace_tree: bool = False) -> Dict[str, Any]:
         found = taskdesk.desk(self.root, name, self.served, trace_tree)  # the tree reads whole logs: only for a Trace tab that is open

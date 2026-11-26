@@ -360,6 +360,32 @@ class WiringTests(HubCase):
         self.request("POST", "/api/act", {"action": "pause", "task": TASK}, cookie=cookie)
         self.assertEqual(self.hub.touched, [("", "state")])
 
+    def test_a_task_page_that_knows_more_than_the_hub_tells_it_once(self) -> None:
+        cookie = self.pair()
+        desk = self.request("POST", "/api/desk", {"task": NAME}, cookie=cookie)[1]["desk"]
+        self.assertIn("state", desk)
+        same = {key: desk.get(key) for key in boardserve.Board.HUB_SAME}
+        self.hub.rows = {NAME: {"name": NAME, "v": 1, **same}}
+        self.hub.touched.clear()
+        self.request("POST", "/api/desk", {"task": NAME}, cookie=cookie)
+        self.assertEqual(self.hub.touched, [])  # the page and the row agree: a read stays a read
+        self.hub.rows = {NAME: {"name": NAME, "v": 1, **same, "state": "something-older"}}
+        for _ in range(3):  # the page is polled: the hub is told once for this difference, not at every poll
+            self.request("POST", "/api/desk", {"task": NAME}, cookie=cookie)
+        self.assertEqual(self.hub.touched, [(NAME, "state")])
+        self.hub.rows = {NAME: {"name": NAME, "v": 2, **same}}  # the hub caught up
+        self.request("POST", "/api/desk", {"task": NAME}, cookie=cookie)
+        self.hub.rows = {NAME: {"name": NAME, "v": 2, **same, "state": "something-older"}}  # and falls behind again
+        self.request("POST", "/api/desk", {"task": NAME}, cookie=cookie)
+        self.assertEqual(self.hub.touched, [(NAME, "state"), (NAME, "state")])
+
+    def test_a_hub_that_raises_does_not_break_the_task_page(self) -> None:
+        cookie = self.pair()
+        with mock.patch.object(self.hub, "current", side_effect=RuntimeError("down")):
+            status, desk, _ = self.request("POST", "/api/desk", {"task": NAME}, cookie=cookie)
+        self.assertEqual(status, 200)
+        self.assertIn("state", desk["desk"])
+
     def test_the_page_embeds_the_numbers_of_the_snapshot_its_rows_came_from(self) -> None:
         self.hub.drift = True  # an event comes right after each answer
         page = self.request("GET", "/")[1]["text"]

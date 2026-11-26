@@ -108,6 +108,72 @@ class KeepTests(TaskCase):
         self.assertFalse(chatlink.keep(self.root, TASK, None))
         self.assertFalse(chatlink.keep(self.root, ".workspace/sandbox/tasks/nope", binding))
 
+    def binding(self, **more: Any) -> Dict[str, Any]:
+        return dict({"session": "ahp-session:/a", "chat": "ahp-chat:/a", "title": "A", "how": "sdk", "bound_at": "2026-10-31T00:00:00+00:00", "sdk": SESSION}, **more)
+
+    def test_an_unchanged_binding_never_touches_the_lock(self) -> None:
+        self.new()
+        self.assertTrue(chatlink.keep(self.root, TASK, self.binding()))
+        with mock.patch.object(chatlink, "state_lock", side_effect=AssertionError("locked")) as lock:
+            self.assertFalse(chatlink.keep(self.root, TASK, self.binding(title="Other")))
+            self.assertFalse(chatlink.keep(self.root, ".workspace/sandbox/tasks/nope", self.binding()))
+        lock.assert_not_called()
+        self.assertTrue(chatlink.keep(self.root, TASK, None))
+        with mock.patch.object(chatlink, "state_lock", side_effect=AssertionError("locked")):
+            self.assertFalse(chatlink.keep(self.root, TASK, None))
+
+    def test_a_changed_binding_takes_the_lock_and_writes_with_the_model_kept(self) -> None:
+        self.new()
+        self.assertTrue(chatlink.keep(self.root, TASK, self.binding(model="gpt-x")))
+        locks = []
+        real = chatlink.state_lock
+
+        def spy(path: Any) -> Any:
+            locks.append(path)
+            return real(path)
+        with mock.patch.object(chatlink, "state_lock", spy):
+            self.assertTrue(chatlink.keep(self.root, TASK, self.binding(chat="ahp-chat:/b")))
+        self.assertEqual(len(locks), 1)
+        self.assertEqual(self.data()["chat"], self.binding(chat="ahp-chat:/b", model="gpt-x"))
+
+    def other_writer(self, chat: Optional[Dict[str, Any]]) -> Any:
+        """A state_lock that, as it is asked for, lets another process write the task first (what the lock is there for)."""
+        real = chatlink.state_lock
+        root = self.root
+
+        def lock(path: Any) -> Any:
+            data = tasks.read(root, TASK)
+            if chat is None:
+                data.pop("chat", None)
+            else:
+                data["chat"] = chat
+            chatlink.atomic_write(path, data)
+            return real(path)
+        return lock
+
+    def test_a_binding_changed_by_another_writer_before_the_lock_is_read_again(self) -> None:
+        self.new()
+        theirs = self.binding(chat="ahp-chat:/b", model="mine")
+        with mock.patch.object(chatlink, "state_lock", self.other_writer(theirs)):
+            self.assertFalse(chatlink.keep(self.root, TASK, self.binding(chat="ahp-chat:/b")))  # it holds what we wanted: no write
+        self.assertEqual(self.data()["chat"], theirs)
+        third = self.binding(chat="ahp-chat:/c")
+        with mock.patch.object(chatlink, "state_lock", self.other_writer(theirs)):
+            self.assertTrue(chatlink.keep(self.root, TASK, third))  # a different one: written, with the model read inside the lock
+        self.assertEqual(self.data()["chat"], dict(third, model="mine"))
+
+    def test_a_task_file_gone_before_the_lock_is_false(self) -> None:
+        self.new()
+        real = chatlink.state_lock
+        path = tasks.state_file(self.root, TASK)
+
+        def lock(p: Any) -> Any:
+            p.unlink()
+            return real(p)
+        with mock.patch.object(chatlink, "state_lock", lock):
+            self.assertFalse(chatlink.keep(self.root, TASK, self.binding()))
+        self.assertFalse(path.exists())
+
 
 class SubLineTests(TaskCase):
     def test_a_running_tool_shows_its_target_and_never_the_command(self) -> None:
@@ -728,6 +794,61 @@ class LinkTests(LinkCase):
         self.link.start()
         self.assertTrue(until(lambda: self.link.status()["bound"] == 1))
         self.assertNotIn("chat", self.data())
+
+
+class ModelsPaceTests(LinkCase):
+    """1.8.x: the models are read every MODELS_EVERY only while a reader asked lately, else every MODELS_IDLE (the loop's clock is driven here)."""
+
+    def run_loop(self, seconds: float, readers: Dict[float, str] = {}) -> List[float]:
+        now = [1000.0]
+        reads: List[float] = []
+        fired = set()
+        link = self.link
+        link.models_wanted_at = -1e9
+
+        class Fake:
+            def next_notice(self, wait: float) -> None:
+                now[0] += 1.0
+                if now[0] - 1000.0 >= seconds:
+                    link.stop_flag.set()
+                for at, name in readers.items():
+                    if at not in fired and now[0] - 1000.0 >= at:
+                        fired.add(at)
+                        getattr(link, name)()
+                return None
+
+            def reading(self) -> bool:
+                return True
+
+        link.listed_at = now[0]  # the first list and read were just made
+        with mock.patch.object(vslink.time, "monotonic", lambda: now[0]), \
+                mock.patch.object(link, "_models", lambda _l: reads.append(now[0] - 1000.0)), \
+                mock.patch.object(link, "_list"), mock.patch.object(link, "_look"), mock.patch.object(link, "_autorun"), \
+                mock.patch.object(link, "_starts"), mock.patch.object(link, "_follow"), mock.patch.object(link, "_login_done"):
+            link.stop_flag.clear()
+            link._background(Fake(), True)
+        return reads
+
+    def test_with_no_reader_there_is_no_read_for_a_minute_after_the_first(self) -> None:
+        reads = self.run_loop(60.0)
+        self.assertEqual(reads, [])  # the first read is made by `_serve`, not by the loop
+
+    def test_with_no_reader_the_next_read_comes_after_the_idle_time(self) -> None:
+        reads = self.run_loop(250.0)
+        self.assertEqual(int(reads[0]), int(vslink.MODELS_IDLE))  # (a later one at 180 s is the whole new list, as before)
+
+    def test_a_reader_called_brings_the_reads_back_every_fifteen_seconds(self) -> None:
+        for name in ("model_list", "model_table", "copilot"):
+            reads = self.run_loop(60.0, {1.0: name})
+            self.assertEqual(reads, [15.0, 30.0, 45.0, 60.0], name)
+
+    def test_the_status_reader_the_page_polls_does_not_count(self) -> None:
+        self.assertEqual(self.run_loop(60.0, {1.0: "status"}), [])
+
+    def test_the_quick_reads_after_a_token_are_unchanged(self) -> None:
+        self.link.models_quick_until = 1000.0 + 10.0
+        reads = self.run_loop(20.0)
+        self.assertEqual(reads[:4], [2.0, 4.0, 6.0, 8.0])  # until the quick time is over (10 s)
 
 
 class NotReadyTests(LinkCase):

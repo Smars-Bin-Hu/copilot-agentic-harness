@@ -387,12 +387,13 @@ class DoctorTests(unittest.TestCase):
         self.assertIn("（9 天前）", result.stdout)
         self.assertIn("Reload Window", result.stdout)
 
-    def test_a_gate_close_to_the_timeout_is_a_warning_because_a_timeout_lets_the_call_through(self) -> None:
+    def test_a_gate_close_to_the_timeout_is_a_warning_because_a_slow_hook_refuses_the_call(self) -> None:
         self.write_log([self.call(ms=25), self.call(ms=61000)])
         result = self.doctor()
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("最慢 61000 毫秒", result.stdout)
-        self.assertIn("超时的调用会被直接放行", result.stdout)
+        self.assertIn("还没判完就自己拒绝这次调用", result.stdout)  # since the hook's own deadline a slow hook refuses; only a hook process that never answered lets the call through
+        self.assertIn("到超时还完全没有回答，调用才会被放行", result.stdout)
 
     def test_the_gate_is_measured_against_the_timeout_of_the_hook_config(self) -> None:
         def change(data: dict) -> None:

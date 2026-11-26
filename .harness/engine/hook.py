@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
 import time
 import traceback
 from pathlib import Path
@@ -46,6 +47,19 @@ try:  # nothing of the engine may stop this file from answering: a failure here 
     ENGINE_FAULT: Optional[BaseException] = None
 except BaseException as _error:  # noqa: BLE001 - including SystemExit and KeyboardInterrupt from a file that was changed
     ENGINE_FAULT = _error
+
+
+MARKS = threading.local()  # (1.8.59) what `process` measured in this thread for the record of the call (`lock_wait`, `lock_hold`): a measure only, read by `answer` even when the judgment failed
+
+
+def mark(key: str, started: float) -> None:
+    """Keep the milliseconds since `started` (a `time.monotonic()`) under `key` in this thread. Never raises: a measure that fails is a key that is missing."""
+    try:
+        if not hasattr(MARKS, "values"):
+            MARKS.values = {}
+        MARKS.values[key] = (time.monotonic() - started) * 1000
+    except BaseException:  # noqa: BLE001
+        pass
 
 
 class GuardFailed(Exception):
@@ -107,8 +121,12 @@ def process(raw: str, root: Path) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     denial = None
     admin = False
     parent_session_id = None
+    waiting = time.monotonic()
+    got: List[float] = []
     try:
         with state_module.session(root, event.surface, event.session_id) as state:
+            got.append(time.monotonic())
+            mark("lock_wait", waiting)
             state_module.track_before(state, event)
             if link:
                 state.update(link)  # a subagent session: it inherits the task its parent holds, and its first prompt is not the user
@@ -132,6 +150,11 @@ def process(raw: str, root: Path) -> Tuple[Dict[str, Any], Dict[str, Any]]:
             raise  # nothing was decided: the call does not pass (`main`)
         log_error(root, f"hook:after:{event.event}", error)
         decision = made["decision"]
+    finally:
+        if got:
+            mark("lock_hold", got[0])
+        else:
+            mark("lock_wait", waiting)  # no lock was had (it timed out, or the state could not be read): the time spent waiting is all there is to tell
     record: Dict[str, Any] = {}
     try:
         read = kbreads.of_event(root, event)
@@ -153,7 +176,7 @@ def process(raw: str, root: Path) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     return adapter.render(event, decision), record
 
 
-KEPT_WHEN_OBSERVE_FAILS = ("surface", "engine", "event", "session_id", "tool_name", "decision", "ms", "pid", "via", "why", "nonce")  # nothing that could hold a command or a password
+KEPT_WHEN_OBSERVE_FAILS = ("surface", "engine", "event", "session_id", "tool_name", "decision", "ms", "pid", "via", "why", "nonce", "t", "asked")  # nothing that could hold a command or a password
 
 
 def observe(root: Path, record: Dict[str, Any], raw: str, output: Dict[str, Any]) -> None:
@@ -373,18 +396,71 @@ def leftover(raw: str) -> Dict[str, Any]:
     return {}
 
 
-def answer(raw: str, root: Path, origin: str = "local", pid: Optional[int] = None, nonce: str = "") -> Dict[str, Any]:
+def sent_at(raw: str) -> Optional[float]:
+    """The `timestamp` of the payload (when Copilot made the call) as epoch seconds: a number (seconds or milliseconds) or an ISO text. None when there is none or it cannot be read (3.9 does not read a trailing `Z`)."""
+    try:
+        value = _payload(raw).get("timestamp")
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, (int, float)):
+            return float(value) / 1000 if value > 1e11 else float(value)
+        if isinstance(value, str) and value.strip():
+            from datetime import datetime, timezone
+
+            text = value.strip()
+            text = text[:-1] + "+00:00" if text[-1:] in ("Z", "z") else text
+            when = datetime.fromisoformat(text)
+            return (when if when.tzinfo else when.replace(tzinfo=timezone.utc)).timestamp()
+    except BaseException:  # noqa: BLE001 - a measure is never a reason to change the answer
+        pass
+    return None
+
+
+def stage_times(raw: str, times: Optional[Dict[str, Any]], seen: Dict[str, float]) -> Dict[str, float]:
+    """The `t` of a record (milliseconds, one decimal, never below 0; a stage that was not measured has no key): `times` are the stages measured before `answer` (`began`, `ask`, `load`, `recv`, `queue`, `check`), `seen` those of
+    `answer` itself. `pre` and `since` need the `timestamp` of the payload. Never raises."""
+    found: Dict[str, float] = {}
+    try:
+        def number(value: Any) -> bool:
+            return isinstance(value, (int, float)) and not isinstance(value, bool) and value == value and abs(value) < 1e15
+
+        given = times if isinstance(times, dict) else {}
+        for key in ("ask", "load", "recv", "queue", "check"):
+            if number(given.get(key)):
+                found[key] = given[key]
+        found.update({key: value for key, value in seen.items() if number(value)})
+        sent = sent_at(raw)
+        if sent is not None:
+            if number(given.get("began")):
+                found["pre"] = (given["began"] - sent) * 1000
+            found["since"] = (time.time() - sent) * 1000
+        return {key: round(max(0.0, float(value)), 1) for key, value in found.items()}
+    except BaseException:  # noqa: BLE001
+        return {}
+
+
+def answer(raw: str, root: Path, origin: str = "local", pid: Optional[int] = None, nonce: str = "", times: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """The whole judgment of one hook call: payload text in, the output of the runtime out (the log of the call is written here too). The one place that judges: the hook process runs it (`main`), and so does the
     board's judging service for a hook process that asked it (`hookserve.py`, `origin="service"`), so no line of judgment exists twice. Never raises: what cannot be decided is refused as before (`fail_closed`).
 
     `nonce` is the one the hook process made for its question to the service: it is written in the record, and the hook process writes the same one in its own trace (`hookclient.jsonl`), so a doctor can match the two.
+    `times` are the stages that were measured before this call (`began` and `ask` and `load` of the hook process, `recv` and `queue` and `check` of the service, `asked`): with those that `answer` measures itself they are the `t` of
+    the record (`stage_times`), and `asked` (the nonce of a question to the service that did not judge) is a field of a local record. It is measured and written down only: nothing of it changes an answer.
     `origin` goes into the record of the call: `via` is `service` or `local`; `why` is what is after the colon of `local:<why>` (the reason the hook process judged itself: no board, a late answer, ...), empty for a plain
     `local`. `pid` is the hook process that asked, when the service judges for it (the record names that process, not the board)."""
     started = time.monotonic()
+    seen: Dict[str, float] = {}
+    try:
+        MARKS.values = {}
+        cpu = time.thread_time()
+    except BaseException:  # noqa: BLE001
+        cpu = None
     output: Dict[str, Any] = {}
     record: Dict[str, Any] = {}
     try:
+        checking = time.monotonic()
         changed, why = integrity_problem(root, raw)
+        seen["integrity"] = (time.monotonic() - checking) * 1000
         key = "hook.integrity.upgrade" if why == "upgrade" else "hook.integrity"
         if ENGINE_FAULT is not None:
             raise ENGINE_FAULT
@@ -414,6 +490,17 @@ def answer(raw: str, root: Path, origin: str = "local", pid: Optional[int] = Non
     record["why"] = origin.partition(":")[2] if origin.startswith("local:") else ""
     if nonce:
         record["nonce"] = nonce
+    try:
+        if cpu is not None:
+            seen["cpu"] = (time.thread_time() - cpu) * 1000
+        seen.update(getattr(MARKS, "values", None) or {})
+        stages = stage_times(raw, times, seen)
+        if stages:
+            record["t"] = stages
+        if isinstance(times, dict) and isinstance(times.get("asked"), str) and times["asked"] and record["via"] == "local":
+            record["asked"] = times["asked"][:64]
+    except BaseException:  # noqa: BLE001 - a measure is never a reason to change the answer
+        pass
     if ENGINE_FAULT is None:
         observe(root, record, raw, output)
     return output
@@ -421,11 +508,21 @@ def answer(raw: str, root: Path, origin: str = "local", pid: Optional[int] = Non
 
 def main() -> int:
     """Read stdin, judge (`answer`), write stdout. `launch.py` sets `HARNESS_HOOK_ORIGIN=local:<why>` when it asked the board's judging service first and had to judge here (`hookclient.py`)."""
+    entered = time.time()
     try:
         raw = sys.stdin.buffer.read().decode("utf-8-sig", errors="replace")
     except BaseException:  # noqa: BLE001 - what cannot be read is judged as nothing: the call is refused like any call that cannot be decided
         raw = ""
-    output = answer(raw, _root(), os.environ.get("HARNESS_HOOK_ORIGIN") or "local")
+    times = None
+    try:  # what `launch.py` measured before this line (a measure only: any doubt is no times)
+        given = json.loads(os.environ.pop("HARNESS_HOOK_TIMES", "") or "null")
+        if isinstance(given, dict):
+            times = {key: given[key] for key in ("began", "ask", "asked") if key in given}
+            if isinstance(given.get("loading"), (int, float)) and not isinstance(given.get("loading"), bool):
+                times["load"] = (entered - given["loading"]) * 1000
+    except BaseException:  # noqa: BLE001
+        times = None
+    output = answer(raw, _root(), os.environ.get("HARNESS_HOOK_ORIGIN") or "local", times=times)
     sys.stdout.write(json.dumps(output))
     sys.stdout.write("\n")
     return 0

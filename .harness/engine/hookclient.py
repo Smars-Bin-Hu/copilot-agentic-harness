@@ -189,15 +189,16 @@ def trace(root, nonce, raw):
         pass
 
 
-def ask(raw, root):
-    """`(the output, "")` when the service judged the call and signed its answer; else `(None, why)`: the caller judges it itself. Never raises."""
+def ask(raw, root, began=None, sink=None):
+    """`(the output, "")` when the service judged the call and signed its answer; else `(None, why)`: the caller judges it itself. Never raises.
+    `began` (epoch seconds, when the hook process began) goes to the service in the request, so it can tell how long the call took to get there; `sink`, a dict, gets `nonce` once the question has one: both only for the record of the call."""
     try:
-        return _ask(raw, root)
+        return _ask(raw, root, began, sink)
     except BaseException as error:  # noqa: BLE001 - whatever goes wrong here, the call is judged by the caller
         return None, "client:" + type(error).__name__
 
 
-def _ask(raw, root):
+def _ask(raw, root, began=None, sink=None):
     try:
         with open(os.path.join(str(root), *FILE), "r", encoding="utf-8") as handle:
             info = json.load(handle)
@@ -226,6 +227,8 @@ def _ask(raw, root):
         except OSError:
             pass
         nonce = hashlib.sha256(os.urandom(32)).hexdigest()[:32]
+        if isinstance(sink, dict):
+            sink["nonce"] = nonce
         buffer = [b""]
         try:
             sock.sendall(canonical({"v": 2, "nonce": nonce}).encode("utf-8") + b"\n")
@@ -244,6 +247,8 @@ def _ask(raw, root):
         if not same(first["hello"], sign(key, nonce, "hello")):
             return None, "mac"
         request = {"v": 2, "nonce": nonce, "raw": raw, "env": dict(os.environ), "cwd": os.getcwd(), "py": [sys.version_info[0], sys.version_info[1]], "pid": os.getpid(), "deadline": time.time() + window}
+        if isinstance(began, (int, float)) and not isinstance(began, bool):
+            request["began"] = round(float(began), 3)
         request["mac"] = sign(key, nonce, hashlib.sha256(canonical(request).encode("utf-8")).hexdigest())  # signed over everything but itself
         try:
             sock.sendall(canonical(request).encode("utf-8") + b"\n")

@@ -79,7 +79,7 @@ class HubCase(ServeCase):
         made: List[FakeHub] = []
         self.fakes = made
 
-        def new(build: Any, watch: Any) -> FakeHub:
+        def new(build: Any, watch: Any, marks: Any = None) -> FakeHub:
             made.append(FakeHub(build, watch))
             return made[0]
 
@@ -389,6 +389,47 @@ class RealHubMeterTests(ServeCase):
         self.assertIn("result", answer)
         self.assertEqual((answer["hub"]["rows"], sorted(answer["hub"])), (1, ["epoch", "rows", "seq"]))
         self.assertEqual(checker_threads(), 0)
+
+
+class RealHubMarksTests(RealHubMeterTests):
+    """The hub builds by itself when what the link keeps in memory changes (no touch, no file)."""
+
+    def make_link(self) -> Any:
+        found: List[Any] = []
+        self.boards = found
+        original = boardserve.Board.start_hub
+
+        def start_hub(board: Any) -> None:
+            found.append(board)
+            original(board)
+
+        patch = mock.patch.object(boardserve.Board, "start_hub", start_hub)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return super().make_link()
+
+    def test_changed_pulse_makes_the_hub_build(self) -> None:
+        board = self.boards[0]
+        hub = board.hub
+        hub.stop()  # the test steps the hub with its own clock
+        mark = ["one"]
+        board.link.pulse = lambda: mark[0]
+        now = [time.monotonic() + 100.0]
+        hub._clock = lambda: now[0]
+        hub.step()
+        before = hub.builds()
+        now[0] += 0.3
+        hub.step()
+        self.assertEqual(hub.builds(), before)  # nothing changed: no build
+        mark[0] = "two"
+        now[0] += 0.3
+        hub.step()
+        now[0] += 0.3
+        hub.step()
+        self.assertEqual(hub.builds(), before + 1)
+        now[0] += 0.3
+        hub.step()
+        self.assertEqual(hub.builds(), before + 1)
 
 
 class RealHubMeterCheckedTests(RealHubMeterTests):

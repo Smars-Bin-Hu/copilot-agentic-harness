@@ -24,6 +24,7 @@ TIME_FIELDS = ("as_of", "waited_s", "waiting_s", "unheld_s")  # change with the 
 TIME_EVERY = 30.0  # the most often a change in time fields only is sent
 COALESCE = 0.2  # touches inside this time make one build
 IDLE_EVERY = 30.0  # a build even with no touch (state changes with time)
+MARKS_EVERY = 0.25  # how often `marks` is read (memory only, so cheap)
 WATCH_EVERY = 3.0  # how often the watched files are checked
 KEEP_EVENTS = 500  # events kept for `since`
 RETRY_EVERY = 2.0  # after a build that raised
@@ -64,9 +65,12 @@ def _same_exact(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
 
 
 class Hub:
-    def __init__(self, build: Callable[[], Dict[str, Any]], watch: Optional[Callable[[], Optional[List[str]]]] = None, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(self, build: Callable[[], Dict[str, Any]], watch: Optional[Callable[[], Optional[List[str]]]] = None, marks: Optional[Callable[[], Any]] = None, clock: Callable[[], float] = time.monotonic) -> None:
         self._build = build
         self._watch = watch
+        self._marks = marks  # something cheap and comparable made from memory only: what changes in the board with no file and no notice
+        self._mark_seen: Any = None
+        self._last_marks = 0.0
         self._clock = clock
         self.epoch = secrets.token_hex(8)
         self._state: Optional[Tuple[Dict[str, Any], List[Dict[str, Any]]]] = None  # (snapshot, events): one reference, swapped whole
@@ -127,6 +131,13 @@ class Hub:
             if self._state is None:
                 self._refresh(now)
                 return self._next(now)
+            if self._marks is not None and now - self._last_marks >= MARKS_EVERY:
+                self._last_marks = now
+                seen = self._mark_seen
+                if self._read_marks() != seen and not self._dirty:
+                    meter.add("hub.marks")
+                    self._dirty = True
+                    self._dirty_at = now
             if self._watch is not None and now - self._last_watch >= WATCH_EVERY:
                 self._last_watch = now
                 if self._files_changed() and not self._dirty:
@@ -141,9 +152,20 @@ class Hub:
         due = [self._last_try + IDLE_EVERY - now]
         if self._watch is not None:
             due.append(self._last_watch + WATCH_EVERY - now)
+        if self._marks is not None:
+            due.append(self._last_marks + MARKS_EVERY - now)
         if self._dirty:
             due.append(max(self._dirty_at + COALESCE, self._retry_at) - now)
         return max(0.0, min(due))
+
+    def _read_marks(self) -> Any:
+        """The marks now; a `marks` that raises changes nothing this round (the last mark stays)."""
+        try:
+            found = self._marks()  # type: ignore[misc]
+        except Exception:  # noqa: BLE001
+            return self._mark_seen
+        self._mark_seen = found
+        return found
 
     def _signatures(self) -> Dict[str, Any]:
         sigs: Dict[str, Any] = {}
@@ -168,6 +190,8 @@ class Hub:
     def _refresh(self, now: float) -> None:
         self._dirty = False  # a touch during the build sets it again
         self._last_try = now
+        if self._marks is not None:
+            self._read_marks()  # before the build: a change during it is seen at the next look
         if self._watch is not None:
             self._sigs = self._signatures()  # taken before the build: a change during it is seen at the next check
         try:

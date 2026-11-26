@@ -171,6 +171,40 @@ class HubTests(unittest.TestCase):
         self.f.rows[0]["brief"] = {"waiting_s": 77, "note": "y"}
         self.assertEqual(hub.compare(), [{"task": "a", "field": "brief.note"}])
 
+    def test_changed_mark_gives_one_build_unchanged_none_raising_is_skipped(self) -> None:
+        mark = [1]
+        hub = Hub(self.f.build, marks=lambda: mark[0], clock=self.f.clock)
+        hub.step()
+        before, marks = self.f.calls, self.count("hub.marks")
+        for _ in range(20):  # nothing changed: no build in a long time (under IDLE_EVERY)
+            self.f.now += statehub.MARKS_EVERY
+            hub.step()
+        self.assertEqual((self.f.calls, self.count("hub.marks")), (before, marks))
+        mark[0] = 2
+        self.f.rows[0]["stage"] = "from memory"
+        waited = 0.0
+        while self.f.calls == before and waited < 2:
+            self.f.now += 0.05
+            waited += 0.05
+            hub.step()
+        self.assertLessEqual(waited, statehub.MARKS_EVERY + statehub.COALESCE + 0.11)
+        self.assertEqual(self.f.calls, before + 1)
+        self.assertEqual(self.count("hub.marks"), marks + 1)
+        self.assertEqual(hub.current()["rows"]["a"]["stage"], "from memory")
+        for _ in range(10):
+            self.f.now += statehub.MARKS_EVERY
+            hub.step()
+        self.assertEqual(self.f.calls, before + 1)
+
+        def bad() -> Any:
+            raise OSError("x")
+
+        hub2 = Hub(self.f.build, marks=bad, clock=self.f.clock)
+        hub2.step()
+        self.f.now += 1
+        hub2.step()
+        self.assertEqual(hub2.current()["seq"], 0)
+
     def test_real_change_does_not_send_time_only_rows_early(self) -> None:
         hub = self.f.hub()
         self.f.rows[0]["waited_s"] = 9

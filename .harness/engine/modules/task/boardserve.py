@@ -160,10 +160,10 @@ def settings(root: Path) -> Dict[str, Any]:
     return {"port": config.whole(found.get("port"), 8765), "hook_service": found.get("hook_service") is not False, "core": "hub" if found.get("core") == "hub" else "classic", "refresh": refresh_seconds(found.get("refresh_seconds")), "actions": list(actions) if isinstance(actions, list) else ["pause", "resume", "confirm-req", "approve-plan", "approve-promote", "review extend", "review waive", "review dismiss", "review set", "test runner", "task allow", "task link", "approve-action", "dismiss action", "autorun on", "recover", "archive", "close", "accept", "reopen"]}
 
 
-def new_hub(build: Callable[[], Dict[str, Any]], watch: Callable[[], List[str]]) -> Any:
+def new_hub(build: Callable[[], Dict[str, Any]], watch: Callable[[], List[str]], marks: Optional[Callable[[], Any]] = None) -> Any:
     """1.9.x: the state hub. Imported here, so a board on `classic` never loads it; the tests put a small one in its place."""
     from . import statehub
-    return statehub.Hub(build=build, watch=watch)
+    return statehub.Hub(build=build, watch=watch, marks=marks)
 
 
 def new_checker(hub: Any, every: float) -> Any:
@@ -589,7 +589,7 @@ class Board:
 
     def start_hub(self) -> None:
         """1.9.x (`board.core` = hub): the rows are worked out in one place, by the hub, when something changed. Told by the commands (`notify`) and by a look at the key files."""
-        self.hub = new_hub(self._rows_once, self.watched)
+        self.hub = new_hub(self._rows_once, self.watched, self.marks)
         listen_notices(self.hub.touch)
         self.hub.start()
         every = None
@@ -599,6 +599,12 @@ class Board:
         if every is not None:
             self.hub_check = new_checker(self.hub, every)
             self.hub_check.start()
+
+    def marks(self) -> Any:
+        """What changes in the board's memory with no file written and no notice: the chats' pulse (an agent starts or stops), the link's status, the tasks being made, and the size
+        measure arriving. All four are read from memory (no disk, no call to the host); the hub reads this every 0.25 s and builds at once when it differs."""
+        found = self.space.found
+        return (self.link.pulse(), tuple(sorted(self.link.status().items())), tuple((item["name"], item["stage"]) for item in self.link.making()), found["at"] if found else None)
 
     def hub_meter(self) -> Dict[str, Any]:
         """What `/api/meter` adds with the hub: where it stands, and the last result of the check when it runs."""

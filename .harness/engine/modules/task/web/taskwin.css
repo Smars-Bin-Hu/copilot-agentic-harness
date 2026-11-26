@@ -20,9 +20,11 @@
 .tw-body{flex:1;min-height:0;position:relative;background:var(--bg)}
 .tw-frame{position:absolute;inset:0;width:100%;height:100%;border:0;background:var(--bg)}
 .tw-frame[hidden]{display:none}
-.tw-wait{position:absolute;inset:0;display:none;align-items:center;justify-content:center;pointer-events:none;color:var(--soft);font-size:26px}
+.tw-wait{position:absolute;inset:0;display:none;flex-direction:column;gap:14px;align-items:center;justify-content:center;pointer-events:none;color:var(--soft);font-size:26px}
 .tw-frame:not([hidden])+.tw-wait{display:flex}
 .tw-wait .spin{margin:0}
+.tw-wait-h{display:flex;flex-direction:column;align-items:center;gap:6px;max-width:min(100%,28em);padding:0 16px;box-sizing:border-box;font-size:13px}  /* 1.9.x: the task's name and state while its page loads; nothing to press */
+.tw-wait-n{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:650;color:var(--ink)}
 .tw-grip{position:absolute;right:0;bottom:0;width:18px;height:18px;cursor:nwse-resize;touch-action:none;background:linear-gradient(-45deg,var(--soft) 0 1.5px,transparent 1.5px 4px,var(--soft) 4px 5.5px,transparent 5.5px) no-repeat 100% 100%/10px 10px;opacity:.6}
 .tw-grip:hover{opacity:1}
 .tw.max .tw-grip{display:none}

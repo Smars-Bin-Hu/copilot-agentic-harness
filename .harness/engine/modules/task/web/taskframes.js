@@ -2,7 +2,7 @@
 // A frame that is not shown is hidden, never destroyed or moved (a moved iframe reloads), so a tab switch is instant; a hidden frame asks nothing (common.js `unseen`) and looks again when it shows (`wake`).
 // At most MAX frames stay loaded: past it, the one seen longest ago is unloaded and its tab stays, faded (`cold`); a click loads it again. `warm(name)` loads one page ahead (a hover), kept WARM_MS unless it is opened.
 // The caller gives the two nodes (the tab strip, the box of the frames) and the class prefix of its look (`wb` or `tw`: `<p>-tab`, `<p>-tab-n`, `<p>-tab-x`, `<p>-frame`).
-// Needs common.js (h, t, spinner).
+// Needs common.js (h, t, spinner, shownName, stateTag), and store.js when the board runs the 1.9 core.
 "use strict";
 
 const TASKFRAMES = (function () {
@@ -20,15 +20,32 @@ const TASKFRAMES = (function () {
     const changed = () => { if (options.changed) options.changed(); };
     const find = (name) => tabs.find((tab) => tab.name === name) || null;
 
+    // 1.9.x: with the store on, the overlay also tells the board's last known name and state of the task (the List's own state tag, common.js `stateTag`), so a click shows who it is at once; a change of the row while the page loads draws it again
+    const stored = () => typeof STORE !== "undefined" && STORE.on();
+    const waiting = new Set();
+    function head(frame) {
+      if (!frame.wait) return;
+      const row = stored() ? STORE.get(frame.taskName) : null;
+      const old = frame.wait.querySelector("." + p + "-wait-h");
+      if (!row) { if (old) old.remove(); return; }
+      const node = h("div", {class: p + "-wait-h"}, h("span", {class: p + "-wait-n"}, shownName(row)), stateTag(row, true));
+      if (old) old.replaceWith(node); else frame.wait.prepend(node);
+    }
+    function settled(frame) { waiting.delete(frame); if (frame.wait) { frame.wait.remove(); frame.wait = null; } }
+    if (typeof STORE !== "undefined" && STORE.on()) STORE.watch(() => { for (const frame of waiting) head(frame); });
+
     // F8: until the page of a frame has loaded, the board's turning circle shows over it (`<p>-wait`, shown only beside a frame that is not hidden): the first load of a task page can take many seconds on a slow computer
     function makeFrame(name) {
       const frame = h("iframe", {class: p + "-frame", src: url(name) + "?embed=1", "aria-label": options.title ? options.title(name) : name, hidden: ""});  // aria-label, not title: a title shows as a tooltip anywhere over the page
       frame.wait = h("div", {class: p + "-wait", role: "status", "aria-label": t("board.serve.working")}, spinner());
-      frame.addEventListener("load", () => { if (frame.wait) { frame.wait.remove(); frame.wait = null; } });
+      frame.taskName = name;
+      frame.addEventListener("load", () => settled(frame));
+      waiting.add(frame);
+      head(frame);
       options.frames.append(frame, frame.wait);
       return frame;
     }
-    function drop(frame) { if (frame.wait) { frame.wait.remove(); frame.wait = null; } frame.remove(); }
+    function drop(frame) { settled(frame); frame.remove(); }
     function load(tab) {
       if (tab.frame) return;
       if (warm && warm.name === tab.name) { tab.frame = warm.frame; clearTimeout(warm.timer); warm = null; } else tab.frame = makeFrame(tab.name);

@@ -33,6 +33,10 @@ class MeterCase(unittest.TestCase):
         meter.clock = self.clock
         meter.enable()
 
+    def names(self) -> list:
+        """The rows the test made: the `fc.` rows come from the file cache's counters, which may or may not exist."""
+        return [row["name"] for row in meter.snapshot()["rows"] if not row["name"].startswith("fc.")]
+
     def row(self, name: str) -> dict:
         return next(row for row in meter.snapshot()["rows"] if row["name"] == name)
 
@@ -69,7 +73,7 @@ class CountTests(MeterCase):
         meter.add("big", 2.0)
         self.clock.now += 300
         meter.add("middle", 1.0)  # "big" and "small" are older than a minute now
-        self.assertEqual([row["name"] for row in meter.snapshot()["rows"]], ["middle", "big", "small"])
+        self.assertEqual(self.names(), ["middle", "big", "small"])
 
 
 class WindowTests(MeterCase):
@@ -127,7 +131,7 @@ class WatchTests(MeterCase):
 
         meter.watch("bad", lambda: 1)
         meter._watched["bad"] = (broken, meter._watched["bad"][1])
-        self.assertEqual([row["name"] for row in meter.snapshot()["rows"]], [])
+        self.assertEqual([name for name in self.names() if name == "bad"], [])
 
     def test_filecache_counts_are_watched_when_they_exist(self) -> None:
         from core import filecache
@@ -158,7 +162,7 @@ class OffTests(unittest.TestCase):
         self.addCleanup(meter.enable, False)
         meter.add("a")
         meter.enable()
-        self.assertEqual(meter.snapshot()["rows"], [])
+        self.assertEqual([row for row in meter.snapshot()["rows"] if not row["name"].startswith("fc.")], [])
 
 
 class NameTests(unittest.TestCase):

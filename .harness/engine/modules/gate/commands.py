@@ -18,12 +18,12 @@ import json
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from core import approval, config, guardrails, messages, tasks
+from core import config, messages, tasks
+from core.lazywork import LazyModule
 from core.paths import cli_command, repo_root, state_dir, utc_now
-from core.state import admin_on, session, state_path
 
-from . import approvals, external, outbox
-from .policy import POLICY_NAME
+
+approval, guardrails, core_state, approvals, external, outbox, policy = (LazyModule(name, __package__) for name in "core.approval core.guardrails core.state .approvals .external .outbox .policy".split())
 
 
 class CommandError(Exception):
@@ -46,7 +46,7 @@ def approve(
         interactive = approval.terminal_person()
     if not interactive:
         raise CommandError(say("gate.approve.terminal_only"))
-    minutes = approvals.minutes(config.load_policy(root, POLICY_NAME))
+    minutes = approvals.minutes(config.load_policy(root, policy.POLICY_NAME))
     waiting = approvals.pending(root, minutes)
     if not waiting:
         raise CommandError(say("gate.approve.none", minutes=minutes))
@@ -77,7 +77,7 @@ SURFACES = ("vscode",)
 
 
 def _known_session(root: Path, surface: str, session_id: str) -> None:
-    if not state_path(root, surface, session_id).exists():
+    if not core_state.state_path(root, surface, session_id).exists():
         raise CommandError(say("gate.session.missing", session_id=session_id))
 
 
@@ -96,13 +96,13 @@ def admin_switch_on(
     except approval.Refused as error:
         raise CommandError(str(error)) from error
     _known_session(root, surface, session_id)
-    locked = guardrails.admin_locked(config.load_policy(root, POLICY_NAME))
-    with session(root, surface, session_id) as state:
+    locked = guardrails.admin_locked(config.load_policy(root, policy.POLICY_NAME))
+    with core_state.session(root, surface, session_id) as state:
         if state.get("parent_session_id"):
             raise CommandError(say("gate.admin.subagent"))
         if tasks.open_of(root, state) is not None:
             raise CommandError(say("gate.admin.has_task", task=state.get("active_task")))
-        if admin_on(state):
+        if core_state.admin_on(state):
             return {"admin": True, "session_id": session_id, "note": say("gate.admin.already")}
         approval.say(
             out,
@@ -121,8 +121,8 @@ def admin_switch_on(
 
 def admin_switch_off(root: Path, session_id: str, surface: str = "vscode") -> Dict[str, Any]:
     _known_session(root, surface, session_id)
-    with session(root, surface, session_id) as state:
-        was = admin_on(state)
+    with core_state.session(root, surface, session_id) as state:
+        was = core_state.admin_on(state)
         if "admin" in state:
             state["admin"] = {"on": False, "at": utc_now()}
     kept = ""
@@ -146,7 +146,7 @@ def admin_sessions(root: Path) -> List[Dict[str, Any]]:
                 state = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
-            if isinstance(state, dict) and admin_on(state):
+            if isinstance(state, dict) and core_state.admin_on(state):
                 found.append({"surface": surface, "session_id": state.get("session_id", path.stem), "since": state["admin"].get("at", ""), "updated_at": state.get("updated_at", "")})
     return sorted(found, key=lambda item: item["updated_at"], reverse=True)
 

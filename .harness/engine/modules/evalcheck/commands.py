@@ -10,10 +10,12 @@ from __future__ import annotations
 import argparse
 from typing import Any, Dict
 
-from core import messages, render
+from core import messages
+from core.lazywork import LazyModule
 from core.paths import cli_command, repo_root
 
-from . import checks, scenario
+
+render, checks, scenario = (LazyModule(name, __package__) for name in "core.render .checks .scenario".split())
 
 
 def cmd_list(args: argparse.Namespace) -> Dict[str, Any]:

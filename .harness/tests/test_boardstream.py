@@ -14,8 +14,8 @@ from unittest import mock
 from taskcase import NAME, TASK
 from test_boardserve import ServeCase
 
-from core import config
-from modules.task import boardserve, boardstream
+from core import config, notify
+from modules.task import boardserve, boardstream, task as task_ops
 
 
 class FakeHub:
@@ -226,6 +226,21 @@ class PairingTests(HubCase):
 
 
 class NoticeTests(HubCase):
+    def test_a_command_changing_a_task_touches_the_hub_over_the_port(self) -> None:
+        """End to end: `task.locked` in this process with `outbound`, the port file where notify reads it, the real server, the fake hub."""
+        runtime = self.root / ".harness" / "runtime"
+        runtime.mkdir(parents=True, exist_ok=True)
+        (runtime / "board-serve.json").write_text(json.dumps({"port": self.port}), encoding="utf-8")
+        self.hub.touched.clear()
+        self.addCleanup(notify.outbound, False)
+        notify.outbound(True)
+        with task_ops.locked(self.root, TASK) as data:
+            data["waiting"] = None
+        deadline = time.time() + 5
+        while (NAME, "state") not in self.hub.touched and time.time() < deadline:
+            time.sleep(0.02)
+        self.assertIn((NAME, "state"), self.hub.touched)
+
     def test_it_touches_the_hub_for_a_task_that_exists(self) -> None:
         self.assertEqual(self.notice({"task": NAME, "part": "calls"})["ok"], True)
         self.assertIn((NAME, "calls"), self.hub.touched)

@@ -13,6 +13,8 @@ from unittest import mock
 
 import support  # noqa: F401  (puts the engine on sys.path)
 from core import notify
+from modules.task import task as task_ops
+from taskcase import NAME, TASK, TaskCase
 
 
 class NotifyTests(unittest.TestCase):
@@ -115,6 +117,72 @@ class NotifyTests(unittest.TestCase):
         notify.unlisten(fn)
         notify.changed(self.root, "t")
         self.assertEqual(seen, [])
+
+
+class LockedNoticeTests(TaskCase):
+    """`task.locked` tells the board once, after the file is written, and only in a command (outbound) that finished its block."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.new()
+        self.addCleanup(setattr, notify, "_listeners", list(notify._listeners))
+        self.addCleanup(notify.outbound, False)
+        notify._listeners = []
+        notify.outbound(False)
+        self.helper = NotifyTests("test_unlisten")
+        self.helper.root = str(self.root)
+        self.helper.addCleanup = self.addCleanup
+        os.makedirs(self.root / ".harness" / "runtime", exist_ok=True)
+
+    def listening(self):
+        srv, thread, got = self.helper.server()
+        with open(self.root / ".harness" / "runtime" / "board-serve.json", "w") as handle:
+            json.dump({"port": srv.getsockname()[1]}, handle)
+        return srv, thread, got
+
+    def test_a_block_that_ends_well_sends_one_notice_naming_the_task(self) -> None:
+        srv, thread, got = self.listening()
+        notify.outbound(True)
+        with task_ops.locked(self.root, TASK) as data:
+            data["waiting"] = None
+        thread.join(5)
+        self.assertEqual(len(got), 1)
+        head, body = got[0]
+        self.assertTrue(head.startswith("POST /api/notice HTTP/1.1"))
+        self.assertEqual(json.loads(body), {"task": NAME, "part": "state"})
+
+    def test_a_block_that_raises_sends_nothing(self) -> None:
+        srv, thread, got = self.listening()
+        notify.outbound(True)
+        with self.assertRaises(ValueError):
+            with task_ops.locked(self.root, TASK):
+                raise ValueError("x")
+        srv.settimeout(0.3)
+        with self.assertRaises(socket.timeout):
+            srv.accept()
+        thread.join(1)
+        self.assertEqual(got, [])
+
+    def test_without_outbound_and_listener_nothing_is_sent_and_no_socket_is_loaded(self) -> None:
+        self.listening()
+        with mock.patch("socket.create_connection", side_effect=AssertionError("socket")):
+            with task_ops.locked(self.root, TASK):
+                pass
+        import subprocess
+        import sys
+        from support import ENGINE
+        code = "import sys; sys.path.insert(0, %r); from core import notify; notify.changed('.', 't'); print('socket' in sys.modules)" % str(ENGINE)
+        done = subprocess.run([sys.executable, "-S", "-c", code], capture_output=True, text=True, check=False)
+        self.assertEqual(done.stdout.strip(), "False", done.stderr)
+
+    def test_a_listener_is_called_and_nothing_goes_over_a_socket(self) -> None:
+        seen = []
+        notify.listen(lambda task, part: seen.append((task, part)))
+        notify.outbound(True)
+        with mock.patch("socket.create_connection", side_effect=AssertionError("socket")):
+            with task_ops.locked(self.root, TASK):
+                pass
+        self.assertEqual(seen, [(NAME, "state")])
 
 
 if __name__ == "__main__":

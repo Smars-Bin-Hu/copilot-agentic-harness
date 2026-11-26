@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 from urllib.parse import quote
 
-from core import approval, filecache, messages, standards, targets, tasks
+from core import approval, filecache, messages, notify, standards, targets, tasks
 from core.paths import board_serve_port, cli_command, utc_now
 from core.state import admin_on, atomic_write, move_aside, session, state_lock, state_path
 
@@ -90,6 +90,7 @@ def locked(root: Path, task: str) -> Iterator[Dict[str, Any]]:
         yield data
         data["updated_at"] = utc_now()
         atomic_write(path, data)
+    notify.changed(root, name_of(task))  # 1.9.x: after the lock is gone, only for a block that ended well; the notice names the folder, not the path; never raises
 
 
 def note(data: Dict[str, Any], what: str, detail: str = "", **facts: Any) -> None:

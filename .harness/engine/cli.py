@@ -227,6 +227,10 @@ def main(argv=None) -> int:
     ARGV = argv
     if argv is None:  # the `harness` command itself (not a test calling main): run on the Python the policy names, if one is
         pinpython.restart_if_pinned(repo_root())
+    if argv is None:  # 1.9.x: a real command may tell the board a task changed (core/notify.py); a test calling main must not
+        from core import notify
+
+        notify.outbound(True)
     safe_streams()
     words = list(sys.argv[1:] if argv is None else argv)
     forced_json = JSON_FLAG in words

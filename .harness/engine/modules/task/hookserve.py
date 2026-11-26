@@ -32,7 +32,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
-from core import pace, state
+from core import pace, state, treewatch
 from core.paths import runtime_dir, utc_now
 
 FILE = "hookserve.json"
@@ -91,6 +91,13 @@ def snapshot(root: Path, engine: Optional[Path] = None) -> Stamp:
                     add(Path(here) / name)
     add(root / ".harness" / "registry.json")
     return found
+
+
+def watch_spec(root: Path, engine: Optional[Path] = None) -> treewatch.Spec:
+    """What `snapshot` looks at, for `core/treewatch.py`: the same folders, the same skips, the same names for the files."""
+    root = Path(root)
+    return treewatch.Spec(trees=tuple(str(folder) for folder in (engine if engine is not None else root / ".harness" / "engine", root / ".github" / "hooks", root / ".harness" / "toolpacks")),
+                          files=(str(root / ".harness" / "registry.json"),), skip_dirs=SKIP_DIRS, skip_suffixes=SKIP_SUFFIXES, key=lambda path: str(Path(path)), require_file=False)
 
 
 def write_file(path: Path, data: Dict[str, Any]) -> None:
@@ -153,6 +160,7 @@ class HookService:
         self.born = ""
         self.port = 0
         self.loaded: Stamp = {}
+        self.tree: Optional[treewatch.Tree] = None  # the memory of what `snapshot` lists: a call that finds no folder changed does not list them again
         self.server: Optional[Listener] = None
         self.thread: Optional[threading.Thread] = None
         self.judging = threading.Lock()  # one call is judged at a time: the engine's own memory (`targets`, `messages`) is not locked
@@ -179,6 +187,9 @@ class HookService:
             self.engine = self.engine if self.engine is not None else Path(hook.__file__).resolve().parent
             self.key = secrets.token_hex(32)
             self.loaded = snapshot(self.root, self.engine)
+            treewatch.enable()  # from here this process remembers its walks (`integrity.py` too): the judgment of each call stats the files it knows and lists no folder when none changed
+            self.tree = treewatch.Tree(watch_spec(self.root, self.engine))
+            self.tree.files()
             server = Listener(("127.0.0.1", 0), Handler, bind_and_activate=False)
             try:
                 server.server_bind()
@@ -388,9 +399,15 @@ class HookService:
             return "closed"
         return ""
 
+    def current(self) -> Stamp:
+        """`snapshot` now: from the memory of the last walk when no folder or file in it changed, else by walking."""
+        tree = self.tree
+        got = tree.files() if tree is not None else None
+        return got[0] if got is not None else snapshot(self.root, self.engine)
+
     def differs(self, request: Dict[str, Any]) -> str:
         """"" when this process would judge as a hook process of the asker would; else why not."""
-        if snapshot(self.root, self.engine) != self.loaded:
+        if self.current() != self.loaded:
             return "stale"
         env = request.get("env") or {}
         for name in ("TMPDIR", "TEMP", "TMP"):  # where the session locks are made: the board and the hook process must find the same ones

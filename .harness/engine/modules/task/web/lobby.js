@@ -20,16 +20,27 @@ function makingInfo(item) {
   if (item.slow) tips.push(t("waits.stage.slow", {min: Math.max(3, Math.floor((secs || 0) / 60))}));
   if (secs !== null && ["asking", "sent", "opening"].includes(stage)) tips.push(t("waits.stage.since", {time: makingClock(secs)}));
   if (item.warn) tips.push(item.warn);
-  return {stage, tone, tips, text: stage === "asking" ? t("waits.stage.asking") : stage === "sent" ? t("waits.stage.sent") : stage === "opening" ? t("waits.stage.opening") : stage === "refused" ? t("waits.stage.refused") : t("waits.stage.lost"), timed: secs !== null && ["asking", "sent", "opening"].includes(stage), stamp: item.stage_since};
+  return {stage, tone, tips, text: stage === "asking" ? t("waits.stage.asking") : stage === "sent" ? t("waits.stage.sent") : stage === "opening" ? t("waits.stage.opening") : stage === "refused" ? t(item.pending ? "waits.stage.notmade" : "waits.stage.refused") : t("waits.stage.lost"), timed: secs !== null && ["asking", "sent", "opening"].includes(stage), stamp: item.stage_since};
 }
 function makingTip(item) { return makingInfo(item).tips.join("\n"); }
 function makingDismiss(item) {
-  const x = h("button", {type: "button", class: "mk-x", title: t("waits.stage.dismiss"), "aria-label": t("waits.stage.dismiss") + ": " + item.name}, "\u00d7");
+  const x = h("button", {type: "button", class: "mk-x", title: t(item.pending ? "waits.pending.remove.tip" : "waits.stage.dismiss"), "aria-label": t(item.pending ? "waits.pending.remove" : "waits.stage.dismiss") + ": " + item.name}, "\u00d7");
   x.addEventListener("click", (event) => {
     event.stopPropagation(); x.disabled = true;
+    if (item.pending) { STORE.drop(item.cid); return; }  // 1.9.x: the person's own pending row that failed: nothing was made, only this row goes
     SERVE.post("/api/making", {op: "dismiss", name: item.name}).then(() => SERVE.done(), (error) => { x.disabled = false; x.title = t("waits.stage.dismiss.failed", {error: error && error.message ? error.message : String(error)}); });
   });
   return x;
+}
+// 1.9.x: Retry on a pending row that failed: the row goes and New task opens again with what was typed, and why it failed on top.
+function makingRetry(item) {
+  const go = h("button", {type: "button", class: "act mk-retry", title: t("waits.pending.retry.tip")}, t("waits.pending.retry"));
+  go.addEventListener("click", (event) => {
+    event.stopPropagation();
+    STORE.drop(item.cid);
+    if (typeof CHAT !== "undefined" && CHAT.create) CHAT.create(Object.assign({}, item.form, {note: item.error || ""}));
+  });
+  return go;
 }
 // The marks of a being-created item as one inline node: [circle or red dot] [words] [m:ss] [yellow mark] [note mark] [x].
 function makingMarks(item, short) {
@@ -42,6 +53,7 @@ function makingMarks(item, short) {
   if (info.timed) node.append(h("span", {class: "mk-time", "data-since": info.stamp}, makingClock(makingSecs(info.stamp))));
   if (item.slow) node.append(h("span", {class: "mk-slow", "aria-hidden": "true"}));
   if (item.warn) node.append(h("span", {class: "mk-note", "aria-hidden": "true"}, "i"));
+  if (item.pending && info.stage === "refused" && item.form) node.append(makingRetry(item));
   if ((info.stage === "refused" || info.stage === "lost") && typeof SERVE !== "undefined" && SERVE.post) { node.append(makingDismiss(item)); if (!short && info.stage === "refused" && item.error) node.append(h("span", {class: "mk-err"}, item.error)); }
   return node;
 }

@@ -275,6 +275,19 @@ const REPLY = (function () {
     const now = mode();
     if (!box.value.trim()) return;  // a quote alone is not a message: the person says what they want of it
     if (!text || mine.busy || now.kind === "off" || files.reading() || (queue && now.kind !== "steer")) return;
+    if (!queue && now.kind !== "steer" && typeof STORE !== "undefined" && STORE.on() && typeof ACTIONS !== "undefined") {  // 1.9.x: the box clears and the message shows at once as a pending bubble in Live
+      const typed = box.value.trim();
+      const body = {task: info.name, kind: "answer", lang: mine.lang, note: "", body: text, step: "act", attachments: files.list()};
+      said.replaceChildren();
+      box.value = "";
+      mine.quote = null;
+      paintQuote();
+      files.clear();
+      shut(false);
+      sync();
+      placeSend({path: "/api/send", body}, typed);
+      return;
+    }
     mine.busy = true;
     said.replaceChildren();
     sync();
@@ -296,6 +309,23 @@ const REPLY = (function () {
       said.replaceChildren(...SERVE.reasons((error && error.message) || String(error)), ...(fallback ? [h("p", {class: "sub"}, t("desk.send.copy.hint")), copyFallback(fallback)] : []));
       sync();
     });
+  }
+
+  // 1.9.x: one send through ACTIONS.run: the pending item (the person's words, the call to make again) is in the store at once and Live draws it as a bubble. An ok answer tells Live (`LIVE.sent`: the
+  // bubble loses its "Sending" line and goes when the real message comes); a failed one leaves the bubble red with the reason (the store holds it) and the words come back into the box if it is empty.
+  function placeSend(call, typed) {
+    const uid = "u" + Math.random().toString(36).slice(2, 10);
+    ACTIONS.run({path: call.path, body: call.body, pending: {act: "send", task: call.body.task, text: typed, uid, call}}).then(() => {
+      if (typeof LIVE !== "undefined" && LIVE.sent) LIVE.sent(uid);
+      SERVE.done();
+    }, () => {
+      if (!box.value.trim() && typed) { box.value = typed; sync(); }
+    });
+  }
+  function retry(item) {  // the Retry of a bubble that failed: the same call again, as a new pending item
+    STORE.drop(item.cid);
+    if (box.value.trim() === item.text) { box.value = ""; sync(); }
+    placeSend(item.call, item.text);
   }
 
   function open() {
@@ -402,5 +432,6 @@ const REPLY = (function () {
     shown: () => info.show,
     open,
     restore,
+    retry,
   };
 })();

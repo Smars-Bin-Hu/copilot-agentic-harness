@@ -615,6 +615,10 @@ class Board:
         self.close_promoted()
         result, _problems = taskboard.board_rows(self.root, self.everything, 0, self.served, rewrite=False, hold=False)
         self.link.overlay(result["tasks"])
+        for row in result["tasks"]:  # 1.9.x: the row of a task the page made carries the cid of that call, so the page's pending row goes in the frame the real one comes
+            cid = self.link.cid_of(str(row.get("name") or ""))
+            if cid:
+                row["cid"] = cid
         moved = False
         for row in result["tasks"]:
             if row.get("pending_checks") is not None:  # 1.8.17: the person asked for checks with a message that reopens the task; it is open now
@@ -2168,7 +2172,7 @@ class Board:
         text = chatnew.first_message(plan)
         files = self.files_of(data)
         try:
-            done = self.link.create(plan, text, files)
+            done = self.link.create(plan, text, files, cid=str(data.get("cid") or ""))  # 1.9.x: the page's cid goes into `making` and the row, a malformed one is dropped there
         except vslink.Refused as error:
             raise CommandError(say(f"create.refused.{error.why}")) from None
         except Exception as error:  # noqa: BLE001 - the host said no: what kind of error, and the host's own words (not those of another error: they may hold a path)

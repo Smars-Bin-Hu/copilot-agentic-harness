@@ -286,9 +286,10 @@ const CHAT = (function () {
     const kbBox = h("div", {class: "new-kb"});  // the knowledge base domains a task may be about: ticks, and "None" (a choice of its own). Drawn when the options come.
     const go = h("button", {type: "button", class: "act hot primary", disabled: "disabled"}, t("board.new.go"));
     const no = h("button", {type: "button", class: "act"}, t("board.serve.cancel"));
+    const pickLang = (lang) => { state.lang = lang; langChips.forEach((item, at) => { const on = ["en", "zh"][at] === lang; item.classList.toggle("on", on); item.setAttribute("aria-pressed", on ? "true" : "false"); }); };
     const langChips = ["en", "zh"].map((lang) => {
       const chip = h("button", {type: "button", class: "chip" + (lang === "en" ? " on" : ""), "aria-pressed": lang === "en" ? "true" : "false"}, t("desk.send.lang." + lang));
-      chip.addEventListener("click", () => { state.lang = lang; langChips.forEach((item, at) => { const on = ["en", "zh"][at] === lang; item.classList.toggle("on", on); item.setAttribute("aria-pressed", on ? "true" : "false"); }); refresh(); });
+      chip.addEventListener("click", () => { pickLang(lang); refresh(); });
       return chip;
     });
     const view = SERVE.dialog([h("h2", null, t("board.new.title")), blocked,
@@ -371,6 +372,7 @@ const CHAT = (function () {
     thinking.addEventListener("change", () => { state.touched.thinking = true; keepPick(); });
     room.addEventListener("change", keepPick);
     go.addEventListener("click", () => {
+      if (typeof STORE !== "undefined" && STORE.on() && typeof ACTIONS !== "undefined") { place(); return; }
       state.busy = true; go.textContent = t("board.new.working"); sync(); said.replaceChildren();
       ask("/api/create", {...body("act"), attachments: files.list()}).then((found) => {
         clearTimeout(state.timer);
@@ -386,6 +388,15 @@ const CHAT = (function () {
         done.focus();
       }, (error) => { state.busy = false; go.textContent = t("board.new.go"); sync(); said.replaceChildren(...SERVE.reasons(shown(error))); });
     });
+    // 1.9.x, with the store on: the form closes at the press and the task is a pending row ("Being created") in the List and the Lobby at once. What was typed rides on the row (`form`), so Retry opens
+    // the form again with it. An answer that fails turns the row red with the server's reason (ACTIONS.run); one that is ok changes nothing here: the server's `making` entry or the row takes the place.
+    function place() {
+      const sent = {...body("act"), attachments: files.list()};
+      const form = {name: name.value.trim(), kind: kind.value, domains: Array.from(state.domains), text: text.value, skill: state.skill, thinking: thinking.value, source: source.value, links: links.value, lang: state.lang, grill: grill.checked};
+      const at = new Date().toISOString();
+      close();
+      ACTIONS.run({path: "/api/create", body: sent, pending: {name: form.name, kind: form.kind, act: "create", since: at, form}}).then(() => SERVE.done(), () => { /* the row says it */ });
+    }
     // The options answer fills source, model, thinking, the knowledge base and the link types. It never resets what the person has already picked (kind, source, model, thinking), and it can come again (F4).
     function fill(found) {
       const first = !state.options;
@@ -423,6 +434,10 @@ const CHAT = (function () {
           }
           drawKb();
           text.value = filled.text || "";
+          if (filled.source && [...source.options].some((option) => option.value === filled.source)) source.value = filled.source;  // 1.9.x: a form opened again by Retry
+          if (filled.links) links.value = filled.links;
+          if (filled.lang) pickLang(filled.lang);
+          if (filled.grill) grill.checked = true;
           state.skill = filled.skill || "";  // the server makes "Use the skill", or the /<skill> it sends once the task is open (1.8.2)
           if (filled.thinking && [...thinking.options].some((option) => option.value === filled.thinking)) thinking.value = filled.thinking;  // a skill that needs it sets the thinking; the model stays the person's
           if (filled.note) blocked.after(h("p", {class: "sub"}, filled.note));

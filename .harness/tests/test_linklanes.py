@@ -12,12 +12,13 @@ from typing import Any, Dict, List, Optional
 from unittest import mock
 
 import support  # noqa: F401 - HARNESS_VSCODE_CLI=off
+from support import HarnessTestCase
 from test_ahp import FakeHost, TOKEN
 from test_chatsend import ROOT_STATE, SendCase
 from test_vslink import until
 
 from core import ahp
-from modules.task import vslink
+from modules.task import boardserve, vslink
 from taskcase import TASK
 
 
@@ -325,3 +326,63 @@ class MakingEndpointTests(LaneCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CidTests(HarnessTestCase):
+    """1.9.x: the `cid` the page gives a New task call (`c-` and 16 hex characters) is kept in the `making` entry and then in the row of the task, so the page's pending row can be told from the real one.
+    Anything else is dropped, never repaired."""
+
+    GOOD = "c-0123456789abcdef"
+
+    def plan(self, name: str) -> Dict[str, Any]:
+        return {"name": name, "kind": "dev", "source": "", "lang": "en", "permission": "allow-all", "model": None, "approve": "autoApprove"}
+
+    def link(self) -> vslink.VsLink:
+        link = vslink.VsLink(self.root, enabled=False)
+        patcher = mock.patch.object(link, "create_blocked", return_value="")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return link
+
+    def test_only_c_and_16_hex_characters_is_a_cid(self) -> None:
+        self.assertEqual(vslink.clean_cid(self.GOOD), self.GOOD)
+        for bad in ("", "c-0123", "c-0123456789abcdeg", "C-0123456789abcdef", "x-0123456789abcdef", "c-0123456789abcdef0", "c-0123456789abcdef\n", None, 7, ["c-0123456789abcdef"]):
+            self.assertEqual(vslink.clean_cid(bad), "", repr(bad))
+
+    def test_a_good_cid_is_in_the_making_entry_and_the_task_name_keeps_it_for_the_row(self) -> None:
+        link = self.link()
+        link.create(self.plan("one"), "words", None, cid=self.GOOD)
+        self.assertEqual(link.making()[0]["cid"], self.GOOD)
+        self.assertEqual(link.cid_of("one"), self.GOOD)
+        self.assertEqual(link.cid_of("two"), "")
+
+    def test_a_malformed_cid_or_none_leaves_no_key_and_no_name(self) -> None:
+        link = self.link()
+        link.create(self.plan("one"), "words", None, cid="c-short")
+        link.create(self.plan("two"), "words")
+        self.assertTrue(all("cid" not in item for item in link.making()))
+        self.assertEqual((link.cid_of("one"), link.cid_of("two")), ("", ""))
+
+    def test_the_names_that_keep_a_cid_are_few(self) -> None:
+        link = self.link()
+        with mock.patch.object(vslink, "CID_KEEP", 2):
+            for at, name in enumerate(("a", "b", "c")):
+                link.create(self.plan(name), "words", None, cid="c-%016x" % at)
+        self.assertEqual((link.cid_of("a"), link.cid_of("b"), link.cid_of("c")), ("", "c-%016x" % 1, "c-%016x" % 2))
+
+    def test_the_row_of_the_task_carries_the_cid_of_the_call_that_made_it(self) -> None:
+        board = boardserve.Board(self.root, False, 0, [])
+        board.link.cids["a"] = self.GOOD
+        fake = {"tasks": [{"name": "a", "task": "a", "status": "closed"}, {"name": "b", "task": "b", "status": "closed"}], "closed_hidden": 0}
+        with mock.patch.object(boardserve.taskboard, "board_rows", return_value=(fake, [])):
+            got = board._rows()
+        self.assertEqual([row.get("cid") for row in got["rows"]], [self.GOOD, None])
+
+    def test_the_create_call_hands_the_cid_of_its_body_on(self) -> None:
+        board = boardserve.Board(self.root, False, 0, [])
+        plan = {"name": "one", "kind": "dev", "source": "", "lang": "en", "permission": "allow-all", "model": None, "approve": "autoApprove"}
+        with mock.patch.object(board.link, "create_blocked", return_value=""), mock.patch.object(boardserve.chatnew, "validate", return_value=plan), \
+                mock.patch.object(boardserve.chatnew, "first_message", return_value="words"), mock.patch.object(board.link, "create", return_value={"pending": True}) as made:
+            board.create({"step": "act", "cid": self.GOOD})
+            board.create({"step": "act"})
+        self.assertEqual([call.kwargs["cid"] for call in made.call_args_list], [self.GOOD, ""])

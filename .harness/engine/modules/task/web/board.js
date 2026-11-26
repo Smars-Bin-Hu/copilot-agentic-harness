@@ -511,11 +511,19 @@ function homeMark() {
   // 1.9.x views: begin
   // With the store on (the server sent `core: "hub"`), the rows come from STORE in the frame they change, and nothing asks /api/board. With it off, none of this runs.
   const stored = () => typeof STORE !== "undefined" && STORE.on();
-  // What a /api/board answer holds, made from the store: the other keys keep what the page has until the stream brings them (meta.extra). A pending item is not a row yet: the next step draws it.
+  // What a /api/board answer holds, made from the store: the other keys keep what the page has until the stream brings them (meta.extra).
+  // A pending item is not a row: one made by New task (`act: "create"`) is drawn as the "Being created" entry the server's `making` list makes (same element, spinner and words), red when it failed.
+  // It goes in the frame the server's `making` entry with its cid, or the row with its cid, comes: the store drops it with the row; here the entry is left out as soon as `making` holds the cid.
+  function madeOf(item) {
+    const failed = item.state === "failed";
+    return {name: item.name, kind: item.kind || "", since: item.since, stage: failed ? "refused" : "asking", stage_since: item.since, slow: false, error: failed ? item.why || "" : "", warn: "", cid: item.cid, pending: true, form: item.form};
+  }
   function storeData() {
-    const meta = STORE.meta();
+    const meta = STORE.meta(), all = STORE.rows(), made = meta.making || [];
+    const cids = new Set(made.map((item) => item && item.cid).filter(Boolean)), names = new Set(all.filter((row) => !row.pending).map((row) => row.name));
+    const mine = all.filter((row) => row.pending && row.act === "create" && !cids.has(row.cid) && !(row.state !== "failed" && names.has(row.name))).map(madeOf);
     return Object.assign({as_of: asOf, archive_to: archiveTo, vscode, kb_found: DATA.serve && DATA.serve.kb_found, space: DATA.serve && DATA.serve.space}, meta.extra,
-      {rows: STORE.rows().filter((row) => !row.pending), hidden: meta.hidden === undefined ? hidden : meta.hidden, making: meta.making || []});
+      {rows: all.filter((row) => !row.pending), hidden: meta.hidden === undefined ? hidden : meta.hidden, making: made.concat(mine)});
   }
   function follow() {
     const data = storeData();

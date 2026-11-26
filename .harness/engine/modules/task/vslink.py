@@ -25,6 +25,7 @@ import copy
 import datetime
 import hashlib
 import queue
+import re
 import threading
 import time
 import uuid
@@ -113,6 +114,15 @@ def chat_state(summary: Dict[str, Any], cached: Dict[str, Any]) -> str:
     return state
 
 
+CID_KEEP = 200  # 1.9.x: how many task names keep the cid of the call that made them
+_CID = re.compile(r"c-[0-9a-f]{16}\Z")
+
+
+def clean_cid(value: Any) -> str:
+    """1.9.x: the cid of a page's call (`c-` and 16 hex characters), or "" for anything else: a malformed one is dropped, never repaired."""
+    return value if isinstance(value, str) and _CID.match(value) else ""
+
+
 class Refused(Exception):
     """A send, steer or stop that was not done, and why (`why` is a key of `send.refused.*`): off, not-ready, unbound, unsure, changed, not-idle, not-busy, no-turn, timeout."""
 
@@ -189,6 +199,7 @@ class VsLink:
         self.gates: Dict[str, threading.RLock] = {}  # 1.8.7: one per task: what is sent to a task's chat goes one at a time, whichever lane sends it
         self.just_sent: Dict[str, Tuple[str, float, str]] = {}  # 1.8.7: chat -> (the turn the board started, when, its session); gone when VS Code says anything new of it
         self.super_making = False  # 1.8.7: the super agent chat is being made (no limit): a second is not made beside it
+        self.cids: Dict[str, str] = {}  # 1.9.x: task name -> the cid of the call that made it (kept after the chat is made, so the row can carry it); memory only, the last CID_KEEP
         self.created: List[Dict[str, Any]] = []  # chats this board made whose task does not exist yet (`chatnew.pending`); memory only
         self.expect: Dict[str, Dict[str, Any]] = {}  # session resource of a chat this board made that the host has not listed yet -> {stub, until}; memory only
         self.listed_at = 0.0
@@ -672,6 +683,11 @@ class VsLink:
         with self.lock:
             return [item["name"] for item in self.created]
 
+    def cid_of(self, name: str) -> str:
+        """1.9.x: the cid the page gave the call that made the task `name`, or "" (the row and the `making` entry hold it, so the page's pending row can be told from the real one)."""
+        with self.lock:
+            return self.cids.get(name, "")
+
     def making(self) -> List[Dict[str, Any]]:
         """The tasks the board made a chat for that are not there yet, for the board's placeholders, oldest first (1.8.5): `{name, kind, since, stage, stage_since, slow, error}`.
         `stage` (1.8.7): `asking` (VS Code is making the chat), `sent` (made, the first message went), `opening` (VS Code lists it: its first turn runs), `refused` (with `error`),
@@ -686,6 +702,8 @@ class VsLink:
                 out.append({"name": str(item.get("name") or ""), "kind": str(item.get("kind") or ""), "since": str(item.get("made_at") or ""), "stage": stage,
                             "stage_since": str(item.get("stage_at") or item.get("made_at") or ""), "slow": stage == "asking" and now - float(item.get("stage_clock") or now) > STAGE_SLOW,
                             "error": str(item.get("error") or ""), "initiator": str(item.get("initiator") or "")})
+                if item.get("cid"):
+                    out[-1]["cid"] = str(item["cid"])
             return out
 
     def made_stage(self, name: str) -> str:
@@ -722,7 +740,7 @@ class VsLink:
         with self.lock:
             return "off" if not self.enabled else "" if self.ready else "not-ready"
 
-    def create(self, plan: Dict[str, Any], text: str, attachments: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+    def create(self, plan: Dict[str, Any], text: str, attachments: Optional[List[Dict[str, Any]]] = None, cid: str = "") -> Dict[str, Any]:
         """Make a chat for the task of `plan` and send `text` to it, on a thread of its own, with no time limit (1.8.7): a VS Code that answers late still gets its first message,
         so no empty chat is left. A chat for a task (`plan["name"]`) is handed over and this returns at once: `{session, pending: True}`; the board's "being created" shows how it
         goes (`making`). A chat with no task (a one-click skill) is waited for as before: {session, chat, initiator, turn}, or Refused (`off`, `not-ready`, `timeout`) or the host's
@@ -734,10 +752,15 @@ class VsLink:
         made = {"name": plan["name"], "kind": plan["kind"], "source": plan["source"], "lang": plan["lang"], "permission": plan["permission"], "model": plan["model"], "text": text,
                 "files": chatsend.listed(attachments or []), "session": resource, "chat": "", "title": "", "made_at": utc_now(), "clock": time.monotonic(),
                 "keep_model": plan.get("keep_model", True), "then": plan.get("then") or "", "stage": "asking", "stage_at": utc_now(), "stage_clock": time.monotonic(), "error": "",
-                "approve": plan["approve"], "initiator": ""}
+                "approve": plan["approve"], "initiator": "", "cid": clean_cid(cid)}
         job = Job("create", "", text, plan["model"], dict(plan, session=resource, made=made), attachments)
         if made["name"]:
             with self.lock:
+                if made["cid"]:
+                    self.cids.pop(made["name"], None)
+                    self.cids[made["name"]] = made["cid"]
+                    while len(self.cids) > CID_KEEP:
+                        self.cids.pop(next(iter(self.cids)))
                 self.created.append(made)  # before anything is asked: a chat that is being made is never lost track of
                 self.dirty = True
         self.jobs.put(job)

@@ -822,6 +822,43 @@ const LIVE = (function () {
       feed.append(li);  // last, in the order they were sent
     }
   }
+  // 1.9.x, store on: a message the person sent from the reply box (`/api/send`) is a pending item in the store from the press, and is drawn here at once as a "You" line with a small line "Sending…"
+  // (the same line as the steering one above). An ok answer (`LIVE.sent`) takes the small line away; the bubble goes in the same call that draws the real message, the first message of the person the
+  // page had not seen when the bubble was made: never both, and never one that was not asked for. A failed answer leaves it red, with the server's reason, Retry (the same call again) and Remove.
+  const sends = new Map(), sentOk = new Set();
+  function paintSends(order) {
+    const here = st.task ? st.task.split("/").pop() : "";
+    const list = here && typeof STORE !== "undefined" && STORE.on() ? STORE.rows().filter((item) => item.pending && item.act === "send" && item.task === here) : [];
+    const cids = new Set(list.map((item) => item.cid));
+    for (const [cid, one] of sends) if (!cids.has(cid)) { one.li.remove(); sends.delete(cid); }
+    const heard = [...st.full.values()].filter((item) => item.k === "me").map((item) => item.id), used = new Set();
+    for (const item of list) {
+      let one = sends.get(item.cid);
+      if (!one) {
+        const tx = h("div", {class: "me-tx me-clamp"}), line = h("div", {class: "sub me-pend"});
+        tx.textContent = item.text;
+        one = {li: h("li", {class: "fi fi-me fi-pending", "data-id": "sending." + item.cid}, h("i", {class: "dot"}), h("div", {class: "fb"}, h("span", {class: "me-tag"}, t("desk.live.you")), h("div", {class: "me-box"}, tx, line))), line, sig: "", known: new Set(heard)};
+        sends.set(item.cid, one);
+      }
+      const failed = item.state === "failed", ok = sentOk.has(item.uid) && !failed;
+      const came = ok ? heard.find((id) => !one.known.has(id) && !used.has(id)) : undefined;
+      if (came !== undefined) { used.add(came); one.li.remove(); sends.delete(item.cid); sentOk.delete(item.uid); STORE.drop(item.cid); continue; }
+      const sig = failed ? "f" + item.why : ok ? "o" : "s";
+      if (one.sig !== sig) {
+        one.sig = sig;
+        one.line.className = "sub me-pend" + (failed ? " bad" : "");
+        one.line.hidden = ok;
+        if (failed) {
+          const again = h("button", {type: "button", class: "act"}, t("desk.live.pending.retry")), drop = h("button", {type: "button", class: "act"}, t("desk.live.pending.remove"));
+          again.addEventListener("click", () => { if (typeof REPLY !== "undefined" && REPLY.retry) REPLY.retry(item); });
+          drop.addEventListener("click", () => STORE.drop(item.cid));
+          one.line.replaceChildren(t("desk.live.pending.failed") + (item.why ? ": " + item.why : ""), again, drop);
+        } else one.line.replaceChildren(t("desk.live.pending.sending"));
+      }
+      if (order || one.li.parentNode !== feed) feed.append(one.li);
+    }
+  }
+  if (typeof STORE !== "undefined") STORE.watch(() => { if (STORE.on()) paintSends(false); });  // the bubble is drawn in the frame the store changes, not at the next second of Live
   // Takes an answer into the record. Returns the ids to draw again, or null when the answer cannot be used (a stub of an item the page does not hold: it asks again for everything).
   function absorb(data) {
     if (!data.bound) { forget(); st.turn = ""; return new Set(); }
@@ -881,6 +918,7 @@ const LIVE = (function () {
       if (node !== expected) feed.insertBefore(node, expected); else expected = expected.nextSibling;
     }
     paintPending(data);
+    paintSends(true);
     earlierLi.hidden = !(data && data.bound && ids.length && st.reach > 0) || Boolean(st.filter && st.filter !== "all");
     paintSince();
     if (!findRow.hidden && fd.q && ids.length !== fd.size) refreshFind();
@@ -1829,6 +1867,7 @@ const LIVE = (function () {
       list.append(...fold(recs, false, new Map()));
       return list;
     },
+    sent(uid) { sentOk.add(uid); paintSends(false); },  // 1.9.x: the server said ok to a message of the reply box (see paintSends)
     visible(on) { const was = root.hidden; root.hidden = !on; if (on && was) st.arriveDue = true; if (on) kick(); },
   };
 })();

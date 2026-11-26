@@ -70,7 +70,7 @@ from core.paths import board_serve_file, board_serve_port, utc_now
 from core import company, programs as core_programs, reinstall, setup as core_setup, shortcmd, skillboard, wizard as core_wizard
 
 from . import chatrounds, testrecord
-from . import hookserve
+from . import boardstream, hookserve
 from . import kbview
 from . import bundlejob, setupjob
 from . import taskfileedit
@@ -95,8 +95,15 @@ KNOWN_POST = frozenset((
     "/api/setup", "/api/shutdown", "/api/skill", "/api/status", "/api/steer", "/api/stop", "/api/super", "/api/super/ask", "/api/super/history",
     "/api/super/history/act", "/api/super/preview", "/api/super/pulse", "/api/super/recharge", "/api/super/route", "/api/super/send",
     "/api/super/talk", "/api/tell", "/api/term", "/api/title", "/api/undo", "/api/unqueue", "/api/verdict", "/api/void", "/api/wall",
-    "/api/wallfolder", "/api/wallpick",
+    "/api/wallfolder", "/api/wallpick", "/api/stream", "/api/state", "/api/notice",
 ))  # 1.8.60: the POST paths the handler answers; the meter names any other path `http POST other` (test_meter checks this list against the handler)
+READ_ONLY = frozenset((
+    "/api/board", "/api/callrecord", "/api/company", "/api/connections", "/api/copilot-account", "/api/desk", "/api/doctor-again", "/api/file", "/api/gh", "/api/kb", "/api/live", "/api/machine", "/api/meter",
+    "/api/notice", "/api/pair", "/api/reach", "/api/ready", "/api/reopen", "/api/rounds", "/api/shutdown", "/api/state", "/api/status", "/api/stream", "/api/super", "/api/super/history", "/api/super/preview",
+    "/api/super/pulse", "/api/super/talk", "/api/term", "/api/wall", "/api/wallfolder", "/api/wallpick",
+))  # 1.9.x: the POST paths that change no task file, approval, queue or chat (they read, or change a setting of the person): the board calls `hub.touch()` after every other POST.
+# A path missing here costs a rebuild of every task each time it is called, so a path the pages poll (/api/desk, /api/super, /api/super/talk, /api/super/pulse) must never be missing.
+PREVIEWS = ("/api/act", "/api/batch", "/api/close")  # these read when the body says `step`: preview (or steps): the call changes nothing
 SHORT_KEEP = 60.0  # seconds the answer "the short command is found" is good for
 SHORT_RETRY = 5.0  # and "not found": the person is about to run the line
 COOKIE = "harness_board"
@@ -150,7 +157,19 @@ def refresh_seconds(value: Any) -> int:
 def settings(root: Path) -> Dict[str, Any]:
     found = config.policy_or_empty(root, "task").get("board") or {}
     actions = found.get("actions")
-    return {"port": config.whole(found.get("port"), 8765), "hook_service": found.get("hook_service") is not False, "refresh": refresh_seconds(found.get("refresh_seconds")), "actions": list(actions) if isinstance(actions, list) else ["pause", "resume", "confirm-req", "approve-plan", "approve-promote", "review extend", "review waive", "review dismiss", "review set", "test runner", "task allow", "task link", "approve-action", "dismiss action", "autorun on", "recover", "archive", "close", "accept", "reopen"]}
+    return {"port": config.whole(found.get("port"), 8765), "hook_service": found.get("hook_service") is not False, "core": "hub" if found.get("core") == "hub" else "classic", "refresh": refresh_seconds(found.get("refresh_seconds")), "actions": list(actions) if isinstance(actions, list) else ["pause", "resume", "confirm-req", "approve-plan", "approve-promote", "review extend", "review waive", "review dismiss", "review set", "test runner", "task allow", "task link", "approve-action", "dismiss action", "autorun on", "recover", "archive", "close", "accept", "reopen"]}
+
+
+def new_hub(build: Callable[[], Dict[str, Any]], watch: Callable[[], List[str]]) -> Any:
+    """1.9.x: the state hub. Imported here, so a board on `classic` never loads it; the tests put a small one in its place."""
+    from . import statehub
+    return statehub.Hub(build=build, watch=watch)
+
+
+def listen_notices(fn: Callable[..., None]) -> None:
+    """1.9.x: the commands tell the board (`core/notify.py`) that a task changed; `fn` only marks it."""
+    from core import notify
+    notify.listen(fn)
 
 
 class Fallback(CommandError):
@@ -390,6 +409,8 @@ class Board:
         self.started: Dict[str, Dict[str, Any]] = {}  # 1.8.5: task -> what the board sent and how the chat stood then, until the agent is seen to start (`settle`). Memory only
         self.started_lock = threading.Lock()
         self.server: Any = None
+        self.hub: Any = None  # 1.9.x: the state hub, only with `board.core` = hub (`start_hub`); None is the classic board
+        self.notices = boardstream.Limit()  # the rate limit of /api/notice
         self.stop_asked = threading.Event()  # 1.8.11: set by POST /api/shutdown; the main loop of `serve` then ends as after Ctrl+C
         self.page_served = False  # the page (/) was sent since the launch or the last reopen ...
         self.page_seen = self.restarted  # ... and a page asked /api/status after that (`page_seen`), and a paired page did (`page_paired`): the launcher of `--background` waits for them (a restart: the page is there already)
@@ -554,7 +575,39 @@ class Board:
         return self.pairs.has(token)
 
     def rows(self) -> Dict[str, Any]:
-        """The rows of the board as the page draws them, and how many older closed tasks are left out."""
+        """The rows of the board as the page draws them, and how many older closed tasks are left out. With the hub: the last answer it holds, from memory."""
+        if self.hub is not None:
+            return self.hub.answer()
+        return self._rows_once()
+
+    def start_hub(self) -> None:
+        """1.9.x (`board.core` = hub): the rows are worked out in one place, by the hub, when something changed. Told by the commands (`notify`) and by a look at the key files."""
+        self.hub = new_hub(self._rows_once, self.watched)
+        listen_notices(self.hub.touch)
+        self.hub.start()
+
+    def hub_start(self) -> Optional[Dict[str, Any]]:
+        """What a page embeds with the hub: `core`, `epoch` and `seq` of its first snapshot (the numbers of the stream that starts after it); None on the classic board."""
+        if self.hub is None:
+            return None
+        now = self.hub.current()
+        return {"core": "hub", "epoch": now["epoch"], "seq": now["seq"]}
+
+    def stop_hub(self) -> None:
+        if self.hub is not None:
+            self.hub.stop()
+
+    def watched(self) -> List[str]:
+        """The key files of the open tasks and the approvals file: the hub looks at their signatures to find a change that nobody told it of."""
+        found = [str(approvals.path(self.root, approvals.ACTIONS))]
+        for folder in tasks.folders(self.root):
+            if self.task_is_open(folder):
+                base = self.root / folder
+                found.extend(str(base / name) for name in (f"{tasks.STATE_DIR}/{tasks.STATE_NAME}", tasks.TODO_FILE, tasks.REQ_FILE, tasks.PLAN_NAME))
+        return found
+
+    def _rows_once(self) -> Dict[str, Any]:
+        """The full work of the rows, from the files, whatever the hub holds."""
         with filecache.one_pass():  # 1.8.25: a file is read once for all the rows, even one that changes every few seconds
             return self._rows()
 
@@ -761,7 +814,8 @@ class Board:
 
     def page(self) -> str:
         found = self.rows()
-        return taskhtml.board_page(found["rows"], found["as_of"], 0, serve=self.serve_info({"archive_to": found["archive_to"], "vscode": found["vscode"], "kb_found": found["kb_found"], "space": found["space"]}, self.refresh), hidden=found["hidden"], linked=True)
+        start = self.hub_start()
+        return taskhtml.board_page(found["rows"], found["as_of"], 0, serve=self.serve_info({"archive_to": found["archive_to"], "vscode": found["vscode"], "kb_found": found["kb_found"], "space": found["space"]}, self.refresh), hidden=found["hidden"], linked=True, start=start)
 
     def desk(self, name: str, trace_tree: bool = False) -> Dict[str, Any]:
         with filecache.one_pass():  # 1.8.60: as in `rows`: a file is checked once for the whole page
@@ -855,7 +909,7 @@ class Board:
         marks["desk"], began = time.monotonic() - began, time.monotonic()
         info = self.serve_info({}, DESK_REFRESH)
         marks["info"], began = time.monotonic() - began, time.monotonic()
-        page = taskhtml.desk_page(data, info, linked=True)
+        page = taskhtml.desk_page(data, info, linked=True, start=self.hub_start())
         marks["html"] = time.monotonic() - began
         return page
 
@@ -2433,6 +2487,11 @@ def handler_for(board: Board) -> type:
             if not isinstance(data, dict):
                 return self.answer(400, {"error": say("serve.refused.body")})
             path = urlparse(self.path).path
+            self.quiet = path in READ_ONLY or (path in PREVIEWS and data.get("step") in ("preview", "steps"))  # 1.9.x: no touch of the hub after this request (see `touching`)
+            if path in ("/api/stream", "/api/state") and not board.paired(self.token()):  # 1.9.x: like /api/board
+                return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
+            if path in ("/api/stream", "/api/state", "/api/notice"):  # 1.9.x: reads of the state hub; /api/notice has no pairing (the `harness` command has none) and can only mark a task to look at again
+                return {"/api/stream": boardstream.stream, "/api/state": boardstream.state, "/api/notice": boardstream.notice}[path](self, board, data)
             if path == "/api/pair":
                 if self.embedded():  # checked first: the code is not used up
                     return self.answer(403, {"error": say("serve.pair.embedded")})
@@ -2957,6 +3016,16 @@ def handler_for(board: Board) -> type:
             print(say("serve.did", action=action, task=task_ops.name_of(task) if task else "-"), flush=True)
             return self.answer(200, {"result": result})
 
+    def touching(inner: Callable[[Any], None]) -> Callable[[Any], None]:
+        """1.9.x: after the board handled a POST that can change a task, the hub is told to look again (what it holds is from the files; a read changes nothing)."""
+        def run(self: Any) -> None:
+            try:
+                return inner(self)
+            finally:
+                if board.hub is not None and not getattr(self, "quiet", False):
+                    board.hub.touch()
+        return run
+
     def metered(inner: Callable[[Any], None]) -> Callable[[Any], None]:
         """1.8.60: every request is counted under `http <METHOD> <path>` (the path only, cut at what names a task or a file). Off, it costs one test."""
         def run(self: Any) -> None:
@@ -2971,7 +3040,7 @@ def handler_for(board: Board) -> type:
         return run
 
     Handler.do_GET = metered(Handler.do_GET)  # type: ignore[method-assign]
-    Handler.do_POST = metered(Handler.do_POST)  # type: ignore[method-assign]
+    Handler.do_POST = metered(touching(Handler.do_POST))  # type: ignore[method-assign]
     return Handler
 
 
@@ -3188,6 +3257,8 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
         if running:
             return already_running(root, running, out, opener)
         raise CommandError(say("serve.port.busy", port=board.port, error=error))
+    if found["core"] == "hub":  # 1.9.x: read once, here; a change of the setting needs a new start
+        board.start_hub()
     taskarchive.prune_transcripts(root, taskarchive.remembered(root))
     sync_on_start(root)
     link.start()  # the thread only; the board does not wait for VS Code
@@ -3246,7 +3317,8 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
         if hooks is not None:
             hooks.stop()  # first: a hook process then finds no service and judges itself
         server.shutdown()
-        board.sweeping.set()
+        board.sweeping.set()  # the streams end with this
+        board.stop_hub()
         board.runner.stop_all()
         board.terminal.stop_all()
         keep_host = bool(board.next_code) or reason == "update"  # Restart board, or a start that found a newer release: the next board takes the host over and its chats go on

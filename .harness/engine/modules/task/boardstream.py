@@ -1,0 +1,181 @@
+"""1.9.x: the three paths of the board's change stream (`/api/stream`, `/api/state`, `/api/notice`). Each is a function the request handler calls.
+
+They read the state hub (`statehub.Hub`) of the board: one place that works out the rows, many readers. With `board.core` = `classic` the hub is
+not there and each path answers `{"off": true}`. A stream is a response that is not closed (the server answers HTTP/1.0: the end of the stream is the end of
+the connection). Each stream has its own thread, so a slow or dead reader holds up no other reader and not the hub."""
+
+from __future__ import annotations
+
+import json
+import re
+import select
+import socket
+import threading
+import time
+from typing import Any, Callable, Dict, List, Optional
+
+from core import tasks
+
+BEAT = 15.0  # seconds without any other line, then a `beat` line (the page treats 30 s of silence as a dead stream)
+SLICE = 0.5  # seconds a stream waits on the hub at most: it then looks at the client and at the stop of the board
+WRITE_LIMIT = 5.0  # seconds one write to a reader may take: a reader that does not read is dropped, not waited for
+STATE_WAIT = 25.0  # the longest `/api/state` holds an answer
+TOPICS = ("rows", "acts")  # the topics of tonight; others in a request are left out
+PARTS = ("state", "files", "calls", "approvals", "log")  # what a notice may say changed
+NAME = re.compile(r'[^\\/:*?"<>|\x00-\x1f]{1,200}')  # a task folder name: no path, no characters a folder cannot have
+NOTICES_PER_SECOND = 50
+LOCAL = ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+
+class Limit:
+    """At most `count` calls in each second; the rest are dropped (the next reconcile finds what they meant). One lock, no disk."""
+
+    def __init__(self, count: int = 0, clock: Callable[[], float] = time.monotonic) -> None:
+        self.count = count or NOTICES_PER_SECOND  # read when made, so a test can change it
+        self.clock = clock
+        self.lock = threading.Lock()
+        self.second = 0
+        self.used = 0
+
+    def take(self) -> bool:
+        now = int(self.clock())
+        with self.lock:
+            if now != self.second:
+                self.second, self.used = now, 0
+            if self.used >= self.count:
+                return False
+            self.used += 1
+            return True
+
+
+def wanted(data: Dict[str, Any]) -> List[str]:
+    """The topics the request asks for, only those this release knows."""
+    found = data.get("topics")
+    return [topic for topic in found if topic in TOPICS] if isinstance(found, list) else []
+
+
+def whole(value: Any) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+
+
+def snapshot(current: Dict[str, Any], topics: List[str]) -> Dict[str, Any]:
+    """The snap (section 4.1) of the topics asked for."""
+    snap: Dict[str, Any] = {}
+    if "rows" in topics:
+        extra = current.get("extra") or {}
+        snap.update({"rows": current.get("rows") or {}, "order": current.get("order") or [], "hidden": extra.get("hidden", 0), "making": extra.get("making") or []})
+    return snap
+
+
+def catch_up(hub: Any, current: Dict[str, Any], since: Any, epoch: Any) -> Optional[List[Dict[str, Any]]]:
+    """The events after `since` when the page's epoch is the hub's and the hub still has them all, else None (the page needs a snap)."""
+    if since < 1 or epoch != current.get("epoch"):
+        return None
+    return hub.since(since, epoch)
+
+
+def alive(connection: Any) -> bool:
+    """False when the client closed its side. A readable socket with nothing to read is a closed one."""
+    try:
+        readable, _w, _x = select.select([connection], [], [], 0)
+        return not (readable and connection.recv(1, socket.MSG_PEEK) == b"")
+    except (OSError, ValueError):
+        return False
+
+
+def put(handler: Any, line: Dict[str, Any]) -> bool:
+    """One line to the reader. False when it is gone or too slow."""
+    try:
+        handler.wfile.write(json.dumps(line, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n")
+        handler.wfile.flush()
+        return True
+    except (OSError, ValueError):  # a timeout is an OSError too
+        return False
+
+
+def stream(handler: Any, board: Any, data: Dict[str, Any]) -> None:
+    """`POST /api/stream` (3.1). Returns when the client goes away, the board stops, or the reader falls behind."""
+    hub = getattr(board, "hub", None)
+    if hub is None:
+        return handler.answer(200, {"off": True})
+    topics, since, epoch = wanted(data), whole(data.get("since")), data.get("epoch")
+    current = hub.current()
+    missed = catch_up(hub, current, since, epoch)
+    handler.send_response(200)
+    handler.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+    handler.send_header("Cache-Control", "no-store")
+    handler.send_header("X-Content-Type-Options", "nosniff")
+    handler.send_header("X-Accel-Buffering", "no")
+    handler.end_headers()
+    handler.close_connection = True
+    try:
+        handler.connection.settimeout(WRITE_LIMIT)
+    except OSError:
+        return None
+    if missed is None:
+        last = current["seq"]
+        first: Dict[str, Any] = {"t": "hello", "epoch": current["epoch"], "seq": last, "snap": snapshot(current, topics)}
+    else:
+        last = since
+        first = {"t": "hello", "epoch": current["epoch"], "seq": last}
+    if not put(handler, first):
+        return None
+    spoke = time.monotonic()
+    epoch = current["epoch"]
+    while not (board.sweeping.is_set() or board.stop_asked.is_set()):
+        if not alive(handler.connection):
+            return None
+        news = hub.since(last, epoch)
+        if news is None:  # more happened than the hub keeps: the page connects again from nothing
+            put(handler, {"t": "resync"})
+            return None
+        for event in news:  # every event goes out, whatever the topics: a page that skipped one would see a gap in the numbers
+            if not put(handler, {**event, "t": "ev"}):
+                return None
+            last = max(last, whole(event.get("seq")))
+            spoke = time.monotonic()
+        if news:
+            continue
+        hub.wait(last, min(SLICE, max(0.01, BEAT - (time.monotonic() - spoke))))
+        if time.monotonic() - spoke >= BEAT:
+            if not put(handler, {"t": "beat", "seq": last}):
+                return None
+            spoke = time.monotonic()
+    return None
+
+
+def state(handler: Any, board: Any, data: Dict[str, Any]) -> None:
+    """`POST /api/state` (3.2): the long poll. At once when something newer is there, else it holds up to `wait` seconds."""
+    hub = getattr(board, "hub", None)
+    if hub is None:
+        return handler.answer(200, {"off": True})
+    topics, since, epoch = wanted(data), whole(data.get("since")), data.get("epoch")
+    asked = data.get("wait")
+    limit = min(STATE_WAIT, max(0.0, float(asked))) if isinstance(asked, (int, float)) and not isinstance(asked, bool) else 0.0
+    current = hub.current()
+    missed = catch_up(hub, current, since, epoch)
+    if missed is None:
+        return handler.answer(200, {"epoch": current["epoch"], "seq": current["seq"], "snap": snapshot(current, topics)})
+    end = time.monotonic() + limit
+    while not missed and time.monotonic() < end and not (board.sweeping.is_set() or board.stop_asked.is_set()):
+        hub.wait(since, min(SLICE, max(0.01, end - time.monotonic())))
+        missed = hub.since(since, current["epoch"])
+        if missed is None:
+            current = hub.current()
+            return handler.answer(200, {"epoch": current["epoch"], "seq": current["seq"], "snap": snapshot(current, topics)})
+    seq = max([since] + [whole(event.get("seq")) for event in missed])
+    return handler.answer(200, {"epoch": current["epoch"], "seq": seq, "events": [{**event, "t": "ev"} for event in missed]})
+
+
+def notice(handler: Any, board: Any, data: Dict[str, Any]) -> None:
+    """`POST /api/notice` (3.6): no pairing, because the `harness` command has none. It can do one thing: tell the hub that a task is worth a new look.
+    The input is never sent back and never logged. Order: the shape (memory), the rate limit, then the one look at the disk (does the task exist)."""
+    hub = getattr(board, "hub", None)
+    if hub is None:
+        return handler.answer(200, {"off": True})
+    name, part = data.get("task"), data.get("part")
+    shaped = handler.client_address[0] in LOCAL and isinstance(name, str) and isinstance(part, str) and part in PARTS and NAME.fullmatch(name) is not None and not name.startswith(".")
+    if not shaped or not board.notices.take() or not tasks.find(board.root, name):
+        return handler.answer(200, {"ok": False})
+    hub.touch(name, part)
+    return handler.answer(200, {"ok": True})

@@ -1,0 +1,288 @@
+"""1.9.x: the change stream of the board (`/api/stream`, `/api/state`, `/api/notice`) with a small fake state hub, and the switch `board.core`."""
+
+from __future__ import annotations
+
+import http.client
+import json
+import re
+import threading
+import time
+from typing import Any, Dict, List, Optional
+from unittest import mock
+
+from taskcase import NAME, TASK
+from test_boardserve import ServeCase
+
+from core import config
+from modules.task import boardserve, boardstream
+
+
+class FakeHub:
+    """The methods of `statehub.Hub` (section 11.1 of the design), with events made by the test."""
+
+    def __init__(self, build: Any, watch: Any = None) -> None:
+        self.build, self.watch = build, watch
+        self.epoch, self.seq = "e1", 1
+        self.events: List[Dict[str, Any]] = []
+        self.rows: Dict[str, Any] = {"alpha": {"name": "alpha", "v": 1}}
+        self.touched: List[Any] = []
+        self.started = self.stopped = False
+        self.changed = threading.Condition()
+
+    def start(self) -> None:
+        self.started = True
+
+    def stop(self) -> None:
+        self.stopped = True
+
+    def touch(self, task: str = "", part: str = "state") -> None:
+        self.touched.append((task, part))
+
+    def current(self) -> Dict[str, Any]:
+        return {"epoch": self.epoch, "seq": self.seq, "rows": self.rows, "order": list(self.rows), "extra": {"hidden": 2, "making": []}, "built_at": 0.0}
+
+    def answer(self) -> Dict[str, Any]:
+        return self.build()
+
+    def since(self, seq: int, epoch: str) -> Optional[list]:
+        if epoch != self.epoch:
+            return None
+        return [event for event in self.events if event["seq"] > seq]
+
+    def wait(self, seq: int, timeout: float) -> bool:
+        with self.changed:
+            return self.changed.wait_for(lambda: self.seq > seq, timeout)
+
+    def emit(self, name: str = "beta") -> None:
+        with self.changed:
+            self.seq += 1
+            self.events.append({"t": "ev", "seq": self.seq, "topic": "rows", "put": {name: {"name": name, "v": 1}}})
+            self.changed.notify_all()
+
+
+class HubCase(ServeCase):
+    core = "hub"
+    rate = 0
+
+    def make_link(self) -> Any:
+        """Called while the server is made: the setting and the hub are put in place first."""
+        override = config.override_path(self.root, "task")
+        override.parent.mkdir(parents=True, exist_ok=True)
+        override.write_text(json.dumps({"board": {"core": self.core}}), encoding="utf-8")
+        made: List[FakeHub] = []
+        self.fakes = made
+
+        def new(build: Any, watch: Any) -> FakeHub:
+            made.append(FakeHub(build, watch))
+            return made[0]
+
+        patches = [mock.patch.object(boardserve, "new_hub", new), mock.patch.object(boardserve, "listen_notices", lambda fn: None),
+                   mock.patch.object(boardstream, "BEAT", 0.3), mock.patch.object(boardstream, "SLICE", 0.05)]
+        if self.rate:
+            patches.append(mock.patch.object(boardstream, "NOTICES_PER_SECOND", self.rate))
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        return None
+
+    def pair(self) -> str:
+        """A pairing code works once: the cookie is kept for the test."""
+        if not getattr(self, "cookie", ""):
+            self.cookie = super().pair()
+        return self.cookie
+
+    @property
+    def hub(self) -> FakeHub:
+        return self.fakes[0]
+
+    def open_stream(self, body: Optional[Dict[str, Any]] = None) -> Any:
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        connection.request("POST", "/api/stream", body=json.dumps(body or {"topics": ["rows"], "since": 0}), headers={"Host": f"127.0.0.1:{self.port}", boardserve.HEADER: "1", "Cookie": self.pair()})
+        response = connection.getresponse()
+        self.addCleanup(connection.close)
+        return connection, response
+
+    def line(self, response: Any) -> Dict[str, Any]:
+        return json.loads(response.readline().decode("utf-8"))
+
+    def serving(self) -> int:
+        """The threads that answer a request (the server starts one for each connection; the name of a thread differs between Pythons, its target does not)."""
+        return sum(1 for thread in threading.enumerate() if getattr(getattr(thread, "_target", None), "__name__", "") == "process_request_thread")
+
+    def notice(self, body: Dict[str, Any], header: bool = True) -> Dict[str, Any]:
+        return self.request("POST", "/api/notice", body, header=header)[1]
+
+
+class ClassicTests(ServeCase):
+    def test_the_three_paths_are_off_and_the_board_answers_as_before(self) -> None:
+        cookie = self.pair()
+        for path in ("/api/stream", "/api/state", "/api/notice"):
+            status, data, _headers = self.request("POST", path, {"task": NAME, "part": "state"}, cookie=cookie)
+            self.assertEqual((status, data.get("off")), (200, True), path)
+        status, data, _headers = self.request("POST", "/api/board")
+        self.assertEqual(status, 200)
+        self.assertEqual([row["name"] for row in data["rows"]], [NAME])
+        page = self.request("GET", "/")[1]["text"]
+        embedded = json.loads(re.search(r'<script type="application/json" id="data">(.*?)</script>', page, re.S).group(1))
+        self.assertNotIn("core", embedded)
+
+
+class StreamTests(HubCase):
+    def test_hello_has_the_snapshot_then_an_event_then_a_beat(self) -> None:
+        _connection, response = self.open_stream()
+        self.assertEqual(response.getheader("Content-Type").split(";")[0], "application/x-ndjson")
+        hello = self.line(response)
+        self.assertEqual((hello["t"], hello["epoch"], hello["seq"]), ("hello", "e1", 1))
+        self.assertEqual(hello["snap"]["rows"], self.hub.rows)
+        self.assertEqual((hello["snap"]["order"], hello["snap"]["hidden"]), (["alpha"], 2))
+        self.hub.emit("beta")
+        event = self.line(response)
+        self.assertEqual((event["t"], event["seq"], event["topic"]), ("ev", 2, "rows"))
+        self.assertIn("beta", event["put"])
+        started = time.monotonic()
+        beat = self.line(response)
+        self.assertEqual((beat["t"], beat["seq"]), ("beat", 2))
+        self.assertGreaterEqual(time.monotonic() - started, 0.2)
+
+    def test_a_page_that_missed_nothing_gets_no_snapshot(self) -> None:
+        self.hub.emit("beta")
+        _connection, response = self.open_stream({"topics": ["rows"], "since": 1, "epoch": "e1"})
+        hello = self.line(response)
+        self.assertEqual((hello["t"], hello["seq"], "snap" in hello), ("hello", 1, False))
+        self.assertEqual(self.line(response)["seq"], 2)
+
+    def test_another_epoch_gets_a_snapshot(self) -> None:
+        _connection, response = self.open_stream({"topics": ["rows"], "since": 5, "epoch": "other"})
+        hello = self.line(response)
+        self.assertEqual((hello["epoch"], hello["seq"]), ("e1", 1))
+        self.assertIn("snap", hello)
+
+    def test_a_slow_reader_is_given_resync(self) -> None:
+        cut = []
+        with mock.patch.object(self.hub, "since", lambda seq, epoch: None if cut else []):
+            _connection, response = self.open_stream()
+            self.assertEqual(self.line(response)["t"], "hello")
+            cut.append(1)  # the hub no longer holds what this reader missed
+            self.assertEqual(self.line(response), {"t": "resync"})
+            self.assertEqual(response.readline(), b"")  # and the connection is closed
+
+    def test_closing_the_client_ends_the_thread_of_the_stream(self) -> None:
+        before = self.serving()
+        connection, response = self.open_stream()
+        self.line(response)
+        deadline = time.time() + 5
+        while self.serving() <= before and time.time() < deadline:
+            time.sleep(0.02)
+        self.assertGreater(self.serving(), before)
+        response.close()
+        connection.close()
+        deadline = time.time() + 5
+        while self.serving() > before and time.time() < deadline:
+            time.sleep(0.02)
+        self.assertEqual(self.serving(), before)
+
+
+class StateTests(HubCase):
+    def state(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        return self.request("POST", "/api/state", body, cookie=self.pair())[1]
+
+    def test_it_answers_at_once_when_behind_and_holds_when_not(self) -> None:
+        self.hub.emit("beta")
+        started = time.monotonic()
+        data = self.state({"topics": ["rows"], "since": 1, "epoch": "e1", "wait": 5})
+        self.assertLess(time.monotonic() - started, 1.0)
+        self.assertEqual((data["seq"], [event["seq"] for event in data["events"]]), (2, [2]))
+        started = time.monotonic()
+        data = self.state({"topics": ["rows"], "since": 2, "epoch": "e1", "wait": 0.4})
+        self.assertGreaterEqual(time.monotonic() - started, 0.3)
+        self.assertEqual((data["seq"], data["events"]), (2, []))
+
+    def test_a_new_event_ends_the_hold(self) -> None:
+        threading.Timer(0.2, self.hub.emit).start()
+        started = time.monotonic()
+        data = self.state({"topics": ["rows"], "since": 1, "epoch": "e1", "wait": 5})
+        self.assertLess(time.monotonic() - started, 3.0)
+        self.assertEqual(len(data["events"]), 1)
+
+    def test_another_epoch_gets_a_snapshot(self) -> None:
+        data = self.state({"topics": ["rows"], "since": 1, "epoch": "old"})
+        self.assertEqual((data["epoch"], data["seq"], data["snap"]["order"]), ("e1", 1, ["alpha"]))
+        self.assertNotIn("events", data)
+
+
+class PairingTests(HubCase):
+    def test_stream_and_state_need_the_pairing_and_notice_does_not(self) -> None:
+        for path in ("/api/stream", "/api/state"):
+            status, data, _headers = self.request("POST", path, {"topics": ["rows"], "since": 0})
+            self.assertEqual((status, data.get("unpaired")), (403, True), path)
+        self.assertEqual(self.notice({"task": NAME, "part": "state"})["ok"], True)
+
+
+class NoticeTests(HubCase):
+    def test_it_touches_the_hub_for_a_task_that_exists(self) -> None:
+        self.assertEqual(self.notice({"task": NAME, "part": "calls"})["ok"], True)
+        self.assertIn((NAME, "calls"), self.hub.touched)
+
+    def test_it_refuses_what_it_should_and_never_echoes(self) -> None:
+        before = len(self.hub.touched)
+        for body in ({"task": NAME, "part": "everything"}, {"task": "nothing-here", "part": "state"}, {"task": "../" + NAME, "part": "state"}, {"task": f"a/{NAME}", "part": "state"},
+                     {"task": "..", "part": "state"}, {"task": 5, "part": "state"}, {"part": "state"}, {"task": NAME * 100, "part": "log"}):
+            data = self.notice(body)
+            self.assertEqual((data["ok"], sorted(set(data) - {"language"})), (False, ["ok"]), body)
+        self.assertEqual(len(self.hub.touched), before)
+
+    def test_it_needs_the_header_and_no_pairing(self) -> None:
+        status, _data, _headers = self.request("POST", "/api/notice", {"task": NAME, "part": "state"}, header=False)
+        self.assertEqual(status, 403)
+        self.assertNotIn((NAME, "state"), self.hub.touched)
+        status, data, _headers = self.request("POST", "/api/notice", {"task": NAME, "part": "state"})  # no cookie
+        self.assertEqual((status, data["ok"]), (200, True))
+
+
+class RateTests(HubCase):
+    rate = 3
+
+    def test_what_is_over_the_limit_is_dropped(self) -> None:
+        answers = [self.notice({"task": NAME, "part": "state"})["ok"] for _ in range(20)]
+        self.assertLessEqual(answers.count(True), 6)  # 3 a second; the run may cross one second
+        self.assertIn(False, answers)
+        self.assertEqual(len([item for item in self.hub.touched if item == (NAME, "state")]), answers.count(True))
+
+
+class WiringTests(HubCase):
+    def test_the_hub_lives_with_the_board_and_the_page_embeds_its_numbers(self) -> None:
+        self.assertTrue(self.hub.started)
+        page = self.request("GET", "/")[1]["text"]
+        embedded = json.loads(re.search(r'<script type="application/json" id="data">(.*?)</script>', page, re.S).group(1))
+        self.assertEqual((embedded["core"], embedded["epoch"], embedded["seq"]), ("hub", "e1", 1))
+        data = self.request("POST", "/api/board")[1]
+        self.assertEqual([row["name"] for row in data["rows"]], [NAME])  # from the hub's answer, which is the build here
+
+    def test_a_post_that_can_change_a_task_touches_the_hub_and_a_read_does_not(self) -> None:
+        self.hub.touched.clear()
+        for path in ("/api/board", "/api/ready", "/api/status", "/api/state"):
+            self.request("POST", path, {"topics": ["rows"]})
+        self.assertEqual(self.hub.touched, [])
+        self.request("POST", "/api/act", {"action": "pause", "task": TASK})
+        self.assertEqual(self.hub.touched, [("", "state")])
+
+    def test_the_polled_reads_do_not_touch_the_hub_and_a_write_does(self) -> None:
+        cookie = self.pair()
+        self.hub.touched.clear()
+        for path, body in (("/api/desk", {"task": NAME}), ("/api/super", {}), ("/api/super/talk", {}), ("/api/super/pulse", {}), ("/api/act", {"action": "pause", "task": TASK, "step": "preview"}),
+                           ("/api/batch", {"step": "preview"}), ("/api/close", {"task": TASK, "step": "steps"})):
+            self.request("POST", path, body, cookie=cookie)
+        self.assertEqual(self.hub.touched, [])
+        self.request("POST", "/api/act", {"action": "pause", "task": TASK}, cookie=cookie)
+        self.assertEqual(self.hub.touched, [("", "state")])
+
+    def test_the_page_of_a_task_embeds_the_numbers_too(self) -> None:
+        page = self.request("GET", f"/task/{NAME}")[1]["text"]
+        embedded = json.loads(re.search(r'<script type="application/json" id="data">(.*?)</script>', page, re.S).group(1))
+        self.assertEqual((embedded["core"], embedded["epoch"], embedded["seq"]), ("hub", "e1", 1))
+        self.assertIn("desk", embedded)
+
+    def test_the_hub_stops_with_the_board(self) -> None:
+        self.assertFalse(self.hub.stopped)
+        self.stop()
+        self.assertTrue(self.hub.stopped)

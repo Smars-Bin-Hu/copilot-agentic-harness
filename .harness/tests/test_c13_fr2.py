@@ -734,6 +734,23 @@ class LauncherTests(unittest.TestCase):
         registry = json.loads((self.repo / ".harness" / "registry.json").read_text(encoding="utf-8"))
         self.assertIn(".harness/engine/launch.py", registry["engine"]["files"])
 
+    def test_the_deadline_file_is_standard_library_only_never_imports_the_engine_and_is_listed(self) -> None:
+        import ast
+        import importlib.util
+        import sys
+
+        path = self.repo / ".harness" / "engine" / "hookdeadline.py"
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        imported = {alias.name.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names} | {node.module.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module}
+        self.assertTrue(imported)
+        for name in imported:
+            spec = importlib.util.find_spec(name)
+            self.assertTrue(name in sys.builtin_module_names or (spec is not None and spec.origin is not None and "site-packages" not in spec.origin), name)
+        for name in ("core", "modules", "adapters", "hook", "hookclient", "launch", "doctor", "integrity", "cli"):
+            self.assertNotIn(name, imported, "it works when the engine does not")
+        registry = json.loads((self.repo / ".harness" / "registry.json").read_text(encoding="utf-8"))
+        self.assertIn(".harness/engine/hookdeadline.py", registry["engine"]["files"])
+
 
 class HookStartDoctorTests(unittest.TestCase):
     """What `harness doctor` (and so Enter on the board) says when the hook start files or the hook configuration are broken: red, with the file and the line."""

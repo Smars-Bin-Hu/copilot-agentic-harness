@@ -7,7 +7,8 @@ computer), so the number of modules is what these tests keep down:
   1. after `import cli` and building the parser, the board server, the link to the agent host and the readiness check are not loaded;
   2. dispatching `task list` loads fewer engine modules than a bound a little above what it needs now;
   3. the few values the parser shows from a work module (copied, so the module is not loaded to build the parser) are what the module says;
-  4. a work module that cannot be loaded stops its command with the same sentence as a faulty engine file at start, and does not stop the others.
+  4. `task status` of a real task, the way a person runs it, loads at most 220 modules of any kind beyond a bare interpreter (220: the goal's acceptance; measured 203 on 3.12 and 208 on 3.9);
+  5. a work module that cannot be loaded stops its command with the same sentence as a faulty engine file at start, and does not stop the others.
 """
 
 from __future__ import annotations
@@ -58,6 +59,24 @@ class CliImportTests(HarnessTestCase):
         for name in ("modules.task.boardserve", "modules.task.vslink", "modules.task.ready"):
             self.assertNotIn(name, found)
         self.assertLessEqual(len(found), LIST_BOUND, f"{len(found)} engine modules for `task list`; sorted: {found}")
+
+    def test_task_status_loads_at_most_220_modules(self) -> None:
+        self.hook(support.payload("UserPromptSubmit", "s-status", prompt="hello"))  # a session, so that the task can be made
+        self.cli_json("task", "new", "job", "--kind", "qa", "--session-id", "s-status")
+        bare = subprocess.run([sys.executable, "-c", "import sys; print(len(sys.modules))"], capture_output=True, text=True, env=self.env, check=False)
+        code = (
+            "import sys\nbase = len(sys.modules)\nsys.path.insert(0, %r)\nimport cli, io, contextlib\n"
+            "with contextlib.redirect_stdout(io.StringIO()):\n    code = cli.main(['task', 'status', '--task', 'job'])\n"
+            "print('COUNT', len(sys.modules), 'modules.task.boardserve' in sys.modules, code)" % str(ENGINE)
+        )
+        done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8", env=self.env, check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        _, total, board, exit_code = [line for line in done.stdout.splitlines() if line.startswith("COUNT ")][-1].split()
+        extra = int(total) - int(bare.stdout.strip())
+        self.assertEqual(exit_code, "0")
+        self.assertEqual(board, "False", "task status loaded the board server")
+        self.assertLessEqual(extra, 220, f"{extra} modules beyond a bare interpreter ({total} in all)")
+        print(f"[task status: {extra} modules beyond a bare interpreter]", file=sys.stderr)
 
     def test_values_the_parser_shows_are_the_modules_values(self) -> None:
         from core import kbaudit, kblearn

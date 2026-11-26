@@ -7,6 +7,7 @@ as a whole); `"<key>+": [...]` appends to the default array `<key>`.
 
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
@@ -97,6 +98,16 @@ def _hold(root: Path, found: Dict[str, Any], who: str, error: BaseException) -> 
 
 
 def load_policy(root: Path, name: str) -> Dict[str, Any]:
+    """The merged policy `name`. In a board drawing (`filecache.one_pass`) it is merged once per name and each caller gets its own copy (1.8.x): a drawing asks for the same policy many times and each merge looks at every layer file.
+    Outside a pass every call merges again, so a hook and the gate see the files as they are. A policy that cannot be read raises, and is tried again by the next caller."""
+    from . import filecache
+
+    if not filecache.passing():
+        return _merged(root, name)
+    return copy.deepcopy(filecache.in_pass(f"policy\0{root}\0{name}", lambda: _merged(root, name)))
+
+
+def _merged(root: Path, name: str) -> Dict[str, Any]:
     found = read_json(policies_dir(root) / f"{name}.json")
     for suffix in LAYERS:
         if name == "tools" and suffix == OVERRIDE_SUFFIX:  # the installed tool packs' systems: after the company pack's, before the person's own (1.7.12)

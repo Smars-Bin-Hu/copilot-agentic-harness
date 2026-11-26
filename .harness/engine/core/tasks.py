@@ -46,7 +46,11 @@ def find(root: Path, name: str) -> str:
 
 
 def folders(root: Path) -> list:
-    """Every task folder, as repository-relative paths."""
+    """Every task folder, as repository-relative paths. In a board drawing (`filecache.one_pass`) the folder is listed once (1.8.x); each caller gets its own list."""
+    return list(filecache.in_pass(f"task_folders\0{root}", lambda: _folders(root)))
+
+
+def _folders(root: Path) -> list:
     directory = root / TASKS_DIR
     if not directory.is_dir():
         return []

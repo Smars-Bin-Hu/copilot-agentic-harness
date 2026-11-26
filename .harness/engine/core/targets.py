@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import config, gitread, messages, pace, repo_paths, schema
+from . import config, filecache, gitread, messages, pace, repo_paths, schema
 from .paths import policies_dir
 from . import procenv, procrun
 
@@ -223,6 +223,11 @@ def kb_fault(root: Path) -> Optional[Tuple[str, str]]:
 
 
 def knowledge_bases(root: Path) -> List[Tuple[str, Path]]:
+    """(name, folder) of every knowledge base (see `_knowledge_bases`). In a board drawing (`filecache.one_pass`) it is worked out once (1.8.x); each caller gets its own list (the pairs are tuples of a string and a Path)."""
+    return list(filecache.in_pass(f"knowledge_bases\0{root}", lambda: _knowledge_bases(root)))
+
+
+def _knowledge_bases(root: Path) -> List[Tuple[str, Path]]:
     """(name, folder) of every knowledge base: the registered ones and `knowledge-base/` of the harness folder.
 
     Reads the policy only (no git, no listing of repos_root): a hook calls it for every tool call. Never raises. A policy that cannot be read gives `knowledge-base/` only: `kb_fault` says so, and the gate does not let that

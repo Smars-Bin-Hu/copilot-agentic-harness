@@ -7,6 +7,10 @@ one tick of a coarse clock (Windows: about 15 ms; there `st_ctime` is the creati
 
 Off by default: only the board server turns it on (`enable`). A hook, the gate and the command line are short processes and read the file every time, as before.
 What is kept is the text (or the sha256); a JSON value is parsed again for each caller (a caller may change what it gets). At most MAX_FILES entries; a text is kept up to MAX_BYTES.
+
+Inside `one_pass` (one drawing of the board) a file is checked once: the first read stats it, a later read of the same (kind, path) gets the pass's value with no stat (1.8.x).
+A write made by this process (`forget`, called by `state.atomic_write`) drops the file from the pass, so the next read looks again. A change made by another process is seen in the next pass.
+`counts` says what the cache did (stat, hit, miss, pass_hit); it is only read by tests and measuring scripts.
 """
 
 from __future__ import annotations
@@ -32,6 +36,7 @@ _pass = threading.local()  # one_pass(): what this thread read in the pass, fres
 MAX_LISTINGS = 500
 _listed: "OrderedDict[str, Tuple[Tuple[int, int, int], Tuple[Tuple[str, bool], ...]]]" = OrderedDict()
 _kept: "OrderedDict[str, Tuple[Tuple[int, int, int, int], Any]]" = OrderedDict()
+counts = {"stat": 0, "hit": 0, "miss": 0, "pass_hit": 0}  # stat: an os.stat made by the cache; hit: served from the kept store after a stat; miss: read from disk; pass_hit: served from the pass with no stat. Plain `+=`: a lost count under threads is fine
 
 
 def enable(on: bool = True) -> None:
@@ -51,8 +56,9 @@ def enabled() -> bool:
 
 @contextlib.contextmanager
 def one_pass() -> Iterator[None]:
-    """One drawing of the board (every task's row): a file is read once in it, even a file that changes all the time (`action-approvals.json` gets the beat of every
-    `harness wait` every few seconds, and each task's row asked for it). Still keyed on the stamp, so a change within the pass is read; forgotten when the pass ends. Only while the cache is on."""
+    """One drawing of the board (every task's row, or a task page): a file is checked once in it, even a file that changes all the time (`action-approvals.json` gets the beat of every
+    `harness wait` every few seconds, and each task's row asked for it). The first read of a (kind, path) stats the file; the later reads of the pass get that value with no stat. A write by this process
+    (`forget`) drops the file, so the next read looks again; a change by another process is seen in the next pass. Forgotten when the pass ends. Only while the cache is on."""
     outer = getattr(_pass, "kept", None)
     if outer is None:
         _pass.kept = {}
@@ -65,7 +71,7 @@ def one_pass() -> Iterator[None]:
 
 def in_pass(key: str, make: Callable[[], Any]) -> Any:
     """`make()`, run once per `one_pass` for `key` (what a listing of a folder gave). Outside a pass (the command line, a hook, a task page's own draw) `make` runs every time, so what it gives is current.
-    What `make` gives is shared by the callers of the pass: they must not change it."""
+    What `make` gives is shared by the callers of the pass: they must not change it (give a caller that changes it a copy)."""
     store = getattr(_pass, "kept", None)
     if store is None:
         return make()
@@ -75,21 +81,49 @@ def in_pass(key: str, make: Callable[[], Any]) -> Any:
     return store[marked][1]
 
 
+def passing() -> bool:
+    """True while this thread is inside a `one_pass`."""
+    return getattr(_pass, "kept", None) is not None
+
+
+def forget(path: Union[str, Path]) -> None:
+    """This process wrote `path` (or made it, or moved it): the pass forgets what it read of that file, of the folder it is in, and every value `in_pass` made (it may rest on the file), so the next read looks again.
+    Outside a pass: nothing to do (every read stats). Never raises."""
+    store = getattr(_pass, "kept", None)
+    if not store:
+        return
+    try:
+        where = os.path.abspath(os.fspath(path))
+        folder = os.path.dirname(where)
+        for key in [key for key in store if key.startswith("pass\0") or key.endswith("\0" + where) or key.endswith("\0" + folder)]:
+            store.pop(key, None)
+    except Exception:  # noqa: BLE001 - a note to the cache must never stop a write
+        return
+
+
 def _kept_or(target: Path, kind: str, make: Callable[[Path], Any], size_limit: int = MAX_BYTES) -> Any:
-    """What `make(target)` gives, kept under (kind, path) while the file does not change."""
-    info = os.stat(target)
-    stamp = (info.st_mtime_ns, info.st_size, info.st_ino, info.st_ctime_ns)
-    key = f"{kind}\0{target}"
+    """What `make(target)` gives, kept under (kind, path) while the file does not change. In a pass: stat once, then the pass's value."""
+    key = f"{kind}\0{os.path.abspath(target)}"
     in_pass = getattr(_pass, "kept", None)
-    if in_pass is not None and in_pass.get(key, (None,))[0] == stamp:
-        return in_pass[key][1]
+    if in_pass is not None:
+        seen = in_pass.get(key)
+        if seen is not None:
+            counts["pass_hit"] += 1
+            return seen[1]
+    info = os.stat(target)
+    counts["stat"] += 1
+    stamp = (info.st_mtime_ns, info.st_size, info.st_ino, info.st_ctime_ns)
     with _lock:
         found = _kept.get(key)
         if found is not None and found[0] == stamp:
             _kept.move_to_end(key)
+            counts["hit"] += 1
+            if in_pass is not None:
+                in_pass[key] = (stamp, found[1])
             return found[1]
     global _size
     value = make(target)
+    counts["miss"] += 1
     if in_pass is not None and info.st_size <= size_limit:
         in_pass[key] = (stamp, value)
     if info.st_size <= size_limit and time.time_ns() - info.st_mtime_ns > FRESH_NS:
@@ -150,14 +184,26 @@ def names(path: Union[str, Path]) -> List[Tuple[str, bool]]:
 
     if not _on:
         return listing()
+    in_pass = getattr(_pass, "kept", None)
+    key = "names\0" + os.path.abspath(target)
+    if in_pass is not None and key in in_pass:  # 1.8.x: a folder is looked at once in a pass
+        counts["pass_hit"] += 1
+        return list(in_pass[key][1])
     info = os.stat(target)
+    counts["stat"] += 1
     stamp = (info.st_mtime_ns, info.st_ino, info.st_ctime_ns)
     with _lock:
         found_before = _listed.get(target)
         if found_before is not None and found_before[0] == stamp:
             _listed.move_to_end(target)
+            counts["hit"] += 1
+            if in_pass is not None:
+                in_pass[key] = (stamp, found_before[1])
             return list(found_before[1])
     found = listing()
+    counts["miss"] += 1
+    if in_pass is not None:
+        in_pass[key] = (stamp, tuple(found))
     if time.time_ns() - info.st_mtime_ns > FRESH_NS:
         with _lock:
             _listed[target] = (stamp, tuple(found))

@@ -752,6 +752,10 @@ class Board:
         return taskhtml.board_page(found["rows"], found["as_of"], 0, serve=self.serve_info({"archive_to": found["archive_to"], "vscode": found["vscode"], "kb_found": found["kb_found"], "space": found["space"]}, self.refresh), hidden=found["hidden"], linked=True)
 
     def desk(self, name: str, trace_tree: bool = False) -> Dict[str, Any]:
+        with filecache.one_pass():  # 1.8.x: as in `rows`: a file is checked once for the whole page
+            return self._desk(name, trace_tree)
+
+    def _desk(self, name: str, trace_tree: bool = False) -> Dict[str, Any]:
         found = taskdesk.desk(self.root, name, self.served, trace_tree)  # the tree reads whole logs: only for a Trace tab that is open
         chat = self.link.chat_of(found["task"], name)
         recent = chat.pop("recent", "")

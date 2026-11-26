@@ -35,9 +35,32 @@ NAMED = 10  # pairs named in the log line
 LOG = logging.getLogger("harness.statehub")
 
 
+def _paths(a: Any, b: Any, path: str = "", skip: Tuple[str, ...] = ()) -> List[str]:
+    """The deepest paths where two values differ. A key of TIME_FIELDS is ignored at any depth (and `skip` at the top)."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        found: List[str] = []
+        for key in sorted((set(a) | set(b)) - set(TIME_FIELDS) - set(skip), key=str):
+            if key not in a or key not in b:
+                found.append("%s.%s" % (path, key) if path else str(key))
+            else:
+                found.extend(_paths(a[key], b[key], "%s.%s" % (path, key) if path else str(key)))
+        return found
+    if isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
+        found = []
+        for index, (x, y) in enumerate(zip(a, b)):
+            found.extend(_paths(x, y, "%s[%d]" % (path, index)))
+        return found
+    return [] if a == b else [path]
+
+
 def _same(a: Dict[str, Any], b: Dict[str, Any], skip: Tuple[str, ...]) -> bool:
-    keys = (set(a) | set(b)) - set(skip)
-    return all(a.get(key) == b.get(key) for key in keys)
+    """Equal when time fields are ignored at any depth; `skip` names top-level keys to ignore as well."""
+    return not _paths(a, b, "", skip)
+
+
+def _same_exact(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
+    """Equal in every key but `v` (time fields count)."""
+    return all(a.get(key) == b.get(key) for key in (set(a) | set(b)) - {"v"})
 
 
 class Hub:
@@ -186,9 +209,9 @@ class Hub:
             before = old["rows"].get(name)
             if before is None:
                 rows[name] = put[name] = dict(row, v=1)
-            elif not _same(before, row, TIME_FIELDS + ("v",)):
+            elif not _same(before, row, ("v",)):
                 rows[name] = put[name] = dict(row, v=int(before.get("v", 0)) + 1)
-            elif time_due and not _same(before, row, ("v",)):
+            elif time_due and not _same_exact(before, row):
                 rows[name] = put[name] = dict(row, v=before.get("v", 1))
                 timed = True
         gone = [name for name in old["order"] if name not in rows or name not in new_order]
@@ -285,9 +308,8 @@ class Hub:
             if before is None:
                 found.append({"task": name, "field": "(missing)"})
                 continue
-            for key in sorted((set(row) | set(before)) - set(TIME_FIELDS) - {"v"}):
-                if row.get(key) != before.get(key):
-                    found.append({"task": name, "field": key})
+            for field in _paths(before, row, "", ("v",)):
+                found.append({"task": name, "field": field})
         for name in snap["rows"]:
             if name not in fresh:
                 found.append({"task": name, "field": "(gone)"})

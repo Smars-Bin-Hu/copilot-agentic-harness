@@ -146,6 +146,31 @@ class HubTests(unittest.TestCase):
         self.settle(hub)
         self.assertEqual(hub.current()["seq"], 1)
 
+    def test_nested_time_field_keeps_v_and_is_held_back_other_nested_key_raises_v(self) -> None:
+        self.f.rows[0]["brief"] = {"waiting_s": 1, "note": "x"}
+        hub = self.f.hub()
+        self.f.rows[0]["brief"] = {"waiting_s": 40, "note": "x"}
+        self.settle(hub)
+        self.assertEqual(hub.current()["seq"], 0)
+        self.assertEqual(hub.current()["rows"]["a"]["v"], 1)
+        self.f.rows[0]["brief"] = {"waiting_s": 41, "note": "y"}
+        self.settle(hub)
+        self.assertEqual(hub.current()["rows"]["a"]["v"], 2)
+        self.assertEqual(hub.current()["seq"], 1)
+        self.f.rows[0]["brief"] = {"waiting_s": 90, "note": "y"}
+        self.f.now += statehub.TIME_EVERY
+        self.settle(hub)
+        snap = hub.current()
+        self.assertEqual((snap["seq"], snap["rows"]["a"]["v"], snap["rows"]["a"]["brief"]["waiting_s"]), (2, 2, 90))
+
+    def test_compare_names_the_nested_path_and_ignores_nested_time_field(self) -> None:
+        self.f.rows[0]["brief"] = {"waiting_s": 1, "note": "x"}
+        hub = self.f.hub()
+        self.f.rows[0]["brief"] = {"waiting_s": 77, "note": "x"}
+        self.assertEqual(hub.compare(), [])
+        self.f.rows[0]["brief"] = {"waiting_s": 77, "note": "y"}
+        self.assertEqual(hub.compare(), [{"task": "a", "field": "brief.note"}])
+
     def test_real_change_does_not_send_time_only_rows_early(self) -> None:
         hub = self.f.hub()
         self.f.rows[0]["waited_s"] = 9

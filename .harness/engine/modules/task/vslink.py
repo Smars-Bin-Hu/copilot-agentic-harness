@@ -40,7 +40,7 @@ from . import autorun, autorun_relay, autorun_start, chatask, chatctx, chatlink,
 TASKS_EVERY = 3.0  # seconds between two looks at the tasks and their chats
 RELIST_EVERY = 180.0  # a whole new list of chats, in case a notification was missed
 MODELS_EVERY = 15.0  # the models again: the host says no event when Copilot signs out or in, it only lists none or some; so this read is also how a sign-out or sign-in is noticed
-MODELS_IDLE = 120.0  # 1.8.x: ... but while no page asked for the models for MODELS_WANTED_FOR, only this often
+MODELS_IDLE = 120.0  # 1.8.60: ... but while no page asked for the models for MODELS_WANTED_FOR, only this often
 MODELS_WANTED_FOR = 60.0
 EXPECT_EVERY = 2.0  # a chat the board made that the host does not list yet: asked again this often ...
 EXPECT_FOR = 120.0  # ... for this long
@@ -207,7 +207,7 @@ class VsLink:
         self.trust = ""  # 1.8.x: declared / refused: did the board's own host take the workspace as trusted (VS Code 1.148 runs the hooks only then)
         self.signin: Dict[str, Any] = {"state": "", "login": "", "at": 0.0}  # 1.8.x: the last hand-over of gh's token: handed, no-gh, not-signed-in, cannot-run, slow, refused
         self.models_quick_until = 0.0
-        self.models_wanted_at = -1e9  # 1.8.x: when a reader of the models (`model_list`, `model_table`, `copilot`) was last called; a plain float, set under `self.lock`
+        self.models_wanted_at = -1e9  # 1.8.60: when a reader of the models (`model_list`, `model_table`, `copilot`) was last called; a plain float, set under `self.lock`
         self.gh_login: Optional[ghauth.Login] = None  # 1.8.x: the sign-in the Enter page started (`gh auth login --web`)
         self.gh_login_handed = False
 

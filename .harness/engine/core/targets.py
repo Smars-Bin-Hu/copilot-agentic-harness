@@ -223,7 +223,7 @@ def kb_fault(root: Path) -> Optional[Tuple[str, str]]:
 
 
 def knowledge_bases(root: Path) -> List[Tuple[str, Path]]:
-    """(name, folder) of every knowledge base (see `_knowledge_bases`). In a board drawing (`filecache.one_pass`) it is worked out once (1.8.x); each caller gets its own list (the pairs are tuples of a string and a Path)."""
+    """(name, folder) of every knowledge base (see `_knowledge_bases`). In a board drawing (`filecache.one_pass`) it is worked out once (1.8.60); each caller gets its own list (the pairs are tuples of a string and a Path)."""
     return list(filecache.in_pass(f"knowledge_bases\0{root}", lambda: _knowledge_bases(root)))
 
 

@@ -98,7 +98,7 @@ def _hold(root: Path, found: Dict[str, Any], who: str, error: BaseException) -> 
 
 
 def load_policy(root: Path, name: str) -> Dict[str, Any]:
-    """The merged policy `name`. In a board drawing (`filecache.one_pass`) it is merged once per name and each caller gets its own copy (1.8.x): a drawing asks for the same policy many times and each merge looks at every layer file.
+    """The merged policy `name`. In a board drawing (`filecache.one_pass`) it is merged once per name and each caller gets its own copy (1.8.60): a drawing asks for the same policy many times and each merge looks at every layer file.
     Outside a pass every call merges again, so a hook and the gate see the files as they are. A policy that cannot be read raises, and is tried again by the next caller."""
     from . import filecache
 

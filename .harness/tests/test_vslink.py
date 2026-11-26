@@ -797,7 +797,7 @@ class LinkTests(LinkCase):
 
 
 class ModelsPaceTests(LinkCase):
-    """1.8.x: the models are read every MODELS_EVERY only while a reader asked lately, else every MODELS_IDLE (the loop's clock is driven here)."""
+    """1.8.60: the models are read every MODELS_EVERY only while a reader asked lately, else every MODELS_IDLE (the loop's clock is driven here)."""
 
     def run_loop(self, seconds: float, readers: Dict[float, str] = {}) -> List[float]:
         now = [1000.0]

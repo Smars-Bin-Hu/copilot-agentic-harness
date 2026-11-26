@@ -51,7 +51,7 @@ BOARD_WAIT = 3.0  # seconds to wait for the running board's meter (scaled on a s
 
 
 def board_meter(root: Path) -> Optional[Dict[str, Any]]:
-    """1.8.x: the meter of the board that runs for this copy (`/api/meter`; `/api/status` first names the folder), or None: no board, another copy's board, or no answer."""
+    """1.8.60: the meter of the board that runs for this copy (`/api/meter`; `/api/status` first names the folder), or None: no board, another copy's board, or no answer."""
     from urllib.request import Request, urlopen
 
     from core.paths import board_serve_port

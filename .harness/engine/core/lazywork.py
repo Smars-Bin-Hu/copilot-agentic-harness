@@ -1,4 +1,4 @@
-"""A module imported when it is first used (1.8.x): `harness task list` loads what it needs, not every module of the engine. Imports only importlib."""
+"""A module imported when it is first used (1.8.60): `harness task list` loads what it needs, not every module of the engine. Imports only importlib."""
 
 from __future__ import annotations
 

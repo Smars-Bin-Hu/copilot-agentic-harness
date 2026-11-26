@@ -1,4 +1,4 @@
-"""The command line loads only the modules a command needs (1.8.x).
+"""The command line loads only the modules a command needs (1.8.60).
 
 `harness <command>` runs cli.py. Building the parser must not import the modules that do the work (the board server, the link to the agent host, the
 task code): each command imports its own when it is dispatched. Every process pays for each file it opens (security software checks them on the work
@@ -32,7 +32,7 @@ import cli
 print("LOADED " + json.dumps(sorted(m for m in sys.modules if m.split(".")[0] in {own!r})))
 """
 
-# Engine modules loaded to dispatch `task list`: 97 when this was written (1.8.x), 77 after `import cli`. A bound a little above, so that one new import
+# Engine modules loaded to dispatch `task list`: 97 when this was written (1.8.60), 77 after `import cli`. A bound a little above, so that one new import
 # is a decision, not an accident; raise it with a reason when a command really needs more.
 LIST_BOUND = 105
 PARSER_BOUND = 85

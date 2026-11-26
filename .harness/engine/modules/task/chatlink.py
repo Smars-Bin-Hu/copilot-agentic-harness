@@ -104,7 +104,7 @@ def same(left: Optional[Dict[str, Any]], right: Optional[Dict[str, Any]]) -> boo
 
 def keep(root: Any, task: str, binding: Optional[Dict[str, Any]]) -> bool:
     """Write the binding into the task state (or take it out); True when the file changed. `updated_at` stays. The person's `model` stays whatever happens to the binding.
-    1.8.x: the same binding is looked for first with no lock (the board asks every few seconds, and hooks wait on that lock); only a write takes it, and what it writes comes from a read made inside it."""
+    1.8.60: the same binding is looked for first with no lock (the board asks every few seconds, and hooks wait on that lock); only a write takes it, and what it writes comes from a read made inside it."""
     path = tasks.state_file(root, task)
     if not path.exists():
         return False

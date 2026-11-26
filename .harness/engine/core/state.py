@@ -155,7 +155,7 @@ def _replace(source: str, target: str, seconds: float = REPLACE_RETRY_SECONDS) -
     while True:
         try:
             os.replace(source, target)
-            filecache.forget(target)  # 1.8.x: a drawing of the board that already read this file reads it again
+            filecache.forget(target)  # 1.8.60: a drawing of the board that already read this file reads it again
             return
         except PermissionError:
             if time.monotonic() >= deadline:

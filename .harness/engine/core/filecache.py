@@ -8,7 +8,7 @@ one tick of a coarse clock (Windows: about 15 ms; there `st_ctime` is the creati
 Off by default: only the board server turns it on (`enable`). A hook, the gate and the command line are short processes and read the file every time, as before.
 What is kept is the text (or the sha256); a JSON value is parsed again for each caller (a caller may change what it gets). At most MAX_FILES entries; a text is kept up to MAX_BYTES.
 
-Inside `one_pass` (one drawing of the board) a file is checked once: the first read stats it, a later read of the same (kind, path) gets the pass's value with no stat (1.8.x).
+Inside `one_pass` (one drawing of the board) a file is checked once: the first read stats it, a later read of the same (kind, path) gets the pass's value with no stat (1.8.60).
 A write made by this process (`forget`, called by `state.atomic_write`) drops the file from the pass, so the next read looks again. A change made by another process is seen in the next pass.
 `counts` says what the cache did (stat, hit, miss, pass_hit); it is only read by tests and measuring scripts.
 """
@@ -186,7 +186,7 @@ def names(path: Union[str, Path]) -> List[Tuple[str, bool]]:
         return listing()
     in_pass = getattr(_pass, "kept", None)
     key = "names\0" + os.path.abspath(target)
-    if in_pass is not None and key in in_pass:  # 1.8.x: a folder is looked at once in a pass
+    if in_pass is not None and key in in_pass:  # 1.8.60: a folder is looked at once in a pass
         counts["pass_hit"] += 1
         return list(in_pass[key][1])
     info = os.stat(target)

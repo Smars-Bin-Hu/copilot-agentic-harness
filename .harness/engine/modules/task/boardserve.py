@@ -96,7 +96,7 @@ KNOWN_POST = frozenset((
     "/api/super/history/act", "/api/super/preview", "/api/super/pulse", "/api/super/recharge", "/api/super/route", "/api/super/send",
     "/api/super/talk", "/api/tell", "/api/term", "/api/title", "/api/undo", "/api/unqueue", "/api/verdict", "/api/void", "/api/wall",
     "/api/wallfolder", "/api/wallpick",
-))  # 1.8.x: the POST paths the handler answers; the meter names any other path `http POST other` (test_meter checks this list against the handler)
+))  # 1.8.60: the POST paths the handler answers; the meter names any other path `http POST other` (test_meter checks this list against the handler)
 SHORT_KEEP = 60.0  # seconds the answer "the short command is found" is good for
 SHORT_RETRY = 5.0  # and "not found": the person is about to run the line
 COOKIE = "harness_board"
@@ -764,7 +764,7 @@ class Board:
         return taskhtml.board_page(found["rows"], found["as_of"], 0, serve=self.serve_info({"archive_to": found["archive_to"], "vscode": found["vscode"], "kb_found": found["kb_found"], "space": found["space"]}, self.refresh), hidden=found["hidden"], linked=True)
 
     def desk(self, name: str, trace_tree: bool = False) -> Dict[str, Any]:
-        with filecache.one_pass():  # 1.8.x: as in `rows`: a file is checked once for the whole page
+        with filecache.one_pass():  # 1.8.60: as in `rows`: a file is checked once for the whole page
             return self._desk(name, trace_tree)
 
     def _desk(self, name: str, trace_tree: bool = False) -> Dict[str, Any]:
@@ -2716,7 +2716,7 @@ def handler_for(board: Board) -> type:
                     return self.answer(200, {"result": result})
                 except Exception as error:  # noqa: BLE001 - a refusal is shown in the settings panel
                     return self.answer(409, {"error": str(error)})
-            if path == "/api/meter":  # 1.8.x: the meter of this process (requests, loops, file checks), read only like /api/ready; no task name or body is in it
+            if path == "/api/meter":  # 1.8.60: the meter of this process (requests, loops, file checks), read only like /api/ready; no task name or body is in it
                 return self.answer(200, {"result": meter.snapshot()})
             if path == "/api/wall":  # the pictures of the wallpaper folder: a read, as /api/board is
                 try:
@@ -2958,7 +2958,7 @@ def handler_for(board: Board) -> type:
             return self.answer(200, {"result": result})
 
     def metered(inner: Callable[[Any], None]) -> Callable[[Any], None]:
-        """1.8.x: every request is counted under `http <METHOD> <path>` (the path only, cut at what names a task or a file). Off, it costs one test."""
+        """1.8.60: every request is counted under `http <METHOD> <path>` (the path only, cut at what names a task or a file). Off, it costs one test."""
         def run(self: Any) -> None:
             if not meter.enabled():
                 return inner(self)
@@ -3234,7 +3234,7 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
     if hooks is not None:
         hooks.start()  # never raises: without it every hook process judges its own calls, as before
     try:
-        meter.enable()  # 1.8.x: counts and times for `harness speed` and /api/meter; the only place it is turned on
+        meter.enable()  # 1.8.60: counts and times for `harness speed` and /api/meter; the only place it is turned on
         filecache.enable()  # 1.8.25: a file read before is read again only when it changed (a task page read some 360 files every 3 s); off again in the finally below
         while serving.is_alive():
             reason = stop_wanted(root)

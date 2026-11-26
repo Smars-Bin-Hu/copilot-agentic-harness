@@ -49,7 +49,7 @@ def home() -> Path:
 
 
 def events_path(session_id: str, hint: str = "") -> Optional[Path]:
-    """The events file of a session. `hint`: the transcript path a hook was given, when the log kept one. In a board drawing (`filecache.one_pass`) it is looked for once per session and hint (1.8.x)."""
+    """The events file of a session. `hint`: the transcript path a hook was given, when the log kept one. In a board drawing (`filecache.one_pass`) it is looked for once per session and hint (1.8.60)."""
     return filecache.in_pass(f"events_path\0{home()}\0{session_id}\0{hint}", lambda: _events_path(session_id, hint))
 
 

@@ -91,7 +91,7 @@ class FileCacheTests(unittest.TestCase):
         self.file.write_text('{"b": 1}', encoding="utf-8")
         self.assertNotEqual(filecache.sha256(self.file), before)
 
-    def test_in_one_pass_a_fresh_file_is_read_once_and_a_change_is_still_read(self) -> None:
+    def test_in_one_pass_a_fresh_file_is_read_once_and_a_write_of_this_process_is_still_read(self) -> None:
         """1.8.25: action-approvals.json gets the beat of every `harness wait` every few seconds, and each task's row of one board drawing asked for it."""
         filecache.enable()
         self.file.write_text('{"a": 5}', encoding="utf-8")  # fresh: never kept across passes
@@ -100,11 +100,104 @@ class FileCacheTests(unittest.TestCase):
             filecache.read_text(self.file)
             filecache.read_text(self.file)
             self.assertEqual(opened(self.file), 1)
-            self.file.write_text('{"a": 66}', encoding="utf-8")
-            self.assertEqual(filecache.read_text(self.file), '{"a": 66}')
+            state.atomic_write(self.file, {"a": 66})
+            self.assertEqual(json.loads(filecache.read_text(self.file)), {"a": 66})
         OPENS.clear()
         filecache.read_text(self.file)
         self.assertEqual(opened(self.file), 1)  # the pass is over: a fresh file is read again
+
+    def counted(self) -> dict:
+        return dict(filecache.counts)
+
+    def moved(self, before: dict) -> dict:
+        return {key: filecache.counts[key] - before[key] for key in before}
+
+    def test_in_one_pass_a_file_is_checked_once_and_the_second_read_makes_no_stat(self) -> None:
+        filecache.enable()
+        stats: List[str] = []
+        real = os.stat
+        with filecache.one_pass():
+            before = self.counted()
+            os.stat = lambda *args, **kwargs: (stats.append(str(args[0])), real(*args, **kwargs))[1]  # type: ignore[assignment]
+            try:
+                filecache.read_text(self.file)
+                filecache.read_text(self.file)
+                filecache.sha256(self.file)  # another kind of the same path: its own first check
+                filecache.sha256(self.file)
+            finally:
+                os.stat = real  # type: ignore[assignment]
+            self.assertEqual(stats.count(str(self.file)), 2)
+            self.assertEqual(self.moved(before), {"stat": 2, "hit": 0, "miss": 2, "pass_hit": 2})
+
+    def test_in_one_pass_a_change_by_another_process_waits_for_the_next_pass(self) -> None:
+        filecache.enable()
+        with filecache.one_pass():
+            self.assertEqual(filecache.read_text(self.file), '{"a": 1}')
+            self.file.write_text('{"a": 2}', encoding="utf-8")  # not through `state.atomic_write`: the pass does not know
+            self.assertEqual(filecache.read_text(self.file), '{"a": 1}')
+        with filecache.one_pass():
+            self.assertEqual(filecache.read_text(self.file), '{"a": 2}')  # a change between two passes is seen
+
+    def test_a_write_through_atomic_write_in_the_pass_is_seen_by_the_next_read_of_the_pass(self) -> None:
+        filecache.enable()
+        with filecache.one_pass():
+            self.assertEqual(json.loads(filecache.read_text(self.file)), {"a": 1})
+            digest = filecache.sha256(self.file)
+            state.atomic_write(self.file, {"a": 7})
+            self.assertEqual(json.loads(filecache.read_text(self.file)), {"a": 7})
+            self.assertNotEqual(filecache.sha256(self.file), digest)
+
+    def test_a_write_in_the_pass_drops_the_listing_of_its_folder_and_what_in_pass_made(self) -> None:
+        filecache.enable()
+        made: List[int] = []
+        with filecache.one_pass():
+            self.assertEqual(sorted(filecache.names(self.folder)), [("a.json", False)])
+            filecache.in_pass("k", lambda: made.append(1))
+            filecache.in_pass("k", lambda: made.append(2))
+            self.assertEqual(made, [1])
+            state.atomic_write(self.folder / "b.json", {})
+            self.assertEqual(sorted(filecache.names(self.folder)), [("a.json", False), ("b.json", False)])
+            filecache.in_pass("k", lambda: made.append(3))
+            self.assertEqual(made, [1, 3])
+
+    def test_outside_a_pass_every_read_still_stats(self) -> None:
+        filecache.enable()
+        self.age(self.folder)  # a folder changed a moment ago is listed every time
+        before = self.counted()
+        filecache.read_text(self.file)
+        filecache.read_text(self.file)
+        filecache.names(self.folder)
+        filecache.names(self.folder)
+        self.assertEqual(self.moved(before), {"stat": 4, "hit": 2, "miss": 2, "pass_hit": 0})
+
+    def test_off_nothing_is_counted(self) -> None:
+        before = self.counted()
+        filecache.read_text(self.file)
+        self.assertEqual(self.moved(before), {"stat": 0, "hit": 0, "miss": 0, "pass_hit": 0})
+
+    def test_a_policy_is_merged_once_in_a_pass_and_each_caller_gets_its_own_copy(self) -> None:
+        root = Path(tempfile.mkdtemp())
+        (root / ".harness" / "policies").mkdir(parents=True)
+        (root / ".harness" / "policies" / "demo.json").write_text('{"list": [1], "deep": {"x": 1}}', encoding="utf-8")
+        filecache.enable()
+        with filecache.one_pass():
+            first = config.load_policy(root, "demo")
+            first["list"].append(2)
+            first["deep"]["x"] = 9
+            (root / ".harness" / "policies" / "demo.json").write_text('{"list": [5]}', encoding="utf-8")  # another process: seen next pass
+            self.assertEqual(config.load_policy(root, "demo"), {"list": [1], "deep": {"x": 1}})
+        self.assertEqual(config.load_policy(root, "demo"), {"list": [5]})  # outside a pass: every call reads
+
+    def test_the_folder_list_of_the_tasks_is_made_once_in_a_pass_and_each_caller_gets_its_own(self) -> None:
+        root = Path(tempfile.mkdtemp())
+        (root / tasks.TASKS_DIR / "t1").mkdir(parents=True)
+        filecache.enable()
+        with filecache.one_pass():
+            first = tasks.folders(root)
+            first.append("x")
+            (root / tasks.TASKS_DIR / "t2").mkdir()
+            self.assertEqual(tasks.folders(root), [f"{tasks.TASKS_DIR}/t1"])
+        self.assertEqual(tasks.folders(root), [f"{tasks.TASKS_DIR}/t1", f"{tasks.TASKS_DIR}/t2"])
 
     def test_a_log_line_with_a_line_separator_in_its_text_stays_one_row(self) -> None:
         from core import logs

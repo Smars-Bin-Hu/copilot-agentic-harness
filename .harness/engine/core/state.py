@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, Optional
 
-from . import breaker, schema
+from . import breaker, filecache, schema
 from .events import Decision, HookEvent
 from .paths import state_dir, utc_now
 
@@ -155,6 +155,7 @@ def _replace(source: str, target: str, seconds: float = REPLACE_RETRY_SECONDS) -
     while True:
         try:
             os.replace(source, target)
+            filecache.forget(target)  # 1.8.x: a drawing of the board that already read this file reads it again
             return
         except PermissionError:
             if time.monotonic() >= deadline:

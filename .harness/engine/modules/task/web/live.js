@@ -1326,6 +1326,20 @@ const LIVE = (function () {
   }
   function kick() { if (wanted() && !document.hidden && !st.timer && !st.busy) st.timer = setTimeout(loop, 0); }
   document.addEventListener("visibilitychange", () => { if (document.hidden) { clearTimeout(st.timer); st.timer = 0; } else { st.arriveDue = true; kick(); } });
+  // 1.9.x: with the store on, a change of this task's row asks the Live state at once, not at the next second. A question in flight asks again right after it.
+  if (typeof STORE !== "undefined") {
+    STORE.watch(() => {
+      if (!STORE.on() || !st.task) return;
+      const name = st.task.split("/").pop(), row = STORE.get(name);
+      if (st.storeName !== name) { st.storeName = name; st.storeV = row ? row.v : undefined; return; }
+      if (!row || row.pending || row.v === st.storeV) return;
+      st.storeV = row.v;
+      if (!wanted() || document.hidden || unseen()) return;
+      if (st.busy) { st.hurry = true; return; }
+      clearTimeout(st.timer); st.timer = 0;
+      loop();
+    });
+  }
 
   // --- B19: show only some steps of the round (prototype 6 pin 3) ------------------------------------------------------------------------------------------
   // The chips count the steps of the whole round: those on the page, and those the page has not loaded yet (the server counts them once per place: they are over and do not change). A chip

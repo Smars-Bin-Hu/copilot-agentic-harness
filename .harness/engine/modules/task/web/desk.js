@@ -2974,6 +2974,18 @@
   SHELL.provide(() => ({here: desk.name, tabs: tabs.filter(visible).map((tab) => ({id: tab, label: t("desk.tab." + tab), group: groupOf(tab).tabs.filter(visible).length > 1 && groupName(groupOf(tab).id) !== t("desk.tab." + tab) ? groupName(groupOf(tab).id) : "", current: tab === current,
     run: () => goTab(tab)}))}));
   draw(false);
+  // 1.9.x views: begin
+  // The state in the header, drawn from the store's row of this task in the frame the row changes, before /api/desk answers. The next drawing of the page puts the server's own state back.
+  const STATE_KEYS = ["state", "waiting", "waiting_why", "waiting_tip", "ask", "waited_s", "starting", "unheld_s"];
+  function paintStoreState(row) {
+    if (desk.past || !ui.state) return;
+    const over = {};
+    for (const key of STATE_KEYS) if (key in row) over[key] = row[key];
+    const state = stateTag(Object.assign({}, desk, over), served());
+    if (!state.title) state.title = state.textContent;
+    ui.state.set(state.className + "|" + state.textContent + "|" + state.title, () => state);
+  }
+  // 1.9.x views: end
   // Ask the server for the task again and draw what changed (keeping the open tab, the scroll, and every node that did not change).
   function pull() {
     return SERVE.post("/api/desk", {task: desk.name, trace: current === "trace"}).then((data) => {
@@ -3013,6 +3025,16 @@
         const changed = Boolean(chat);
         chat = now;
         if (changed && !SERVE.busy() && !typing()) pull();
+      });
+    }
+    if (STORE.on()) {  // 1.9.x: the row of this task changed in the store (its v): draw its state now and pull the page at once; the timer below stays as the fallback
+      let seenV = (STORE.get(desk.name) || {}).v;
+      STORE.watch(() => {
+        const row = STORE.get(desk.name);
+        if (!row || row.pending || row.v === seenV) return;
+        seenV = row.v;
+        paintStoreState(row);
+        if (!SERVE.busy() && !typing()) pull();
       });
     }
     pollEvery(DATA.serve.refresh, () => {

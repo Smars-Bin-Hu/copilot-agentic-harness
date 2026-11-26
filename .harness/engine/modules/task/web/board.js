@@ -487,7 +487,7 @@ function homeMark() {
     newSlot.replaceChildren(...[rows.length ? newTask() : null].filter(Boolean));
     paintFound(DATA.serve && DATA.serve.kb_found);
     paintSpace(DATA.serve && DATA.serve.space);
-    statusBox.replaceChildren(...[SHELL.vsPill(vscode), typeof SERVE !== "undefined" ? SERVE.pairMark() : null, kbMark].filter(Boolean));
+    statusBox.replaceChildren(...[SHELL.vsPill(vscode), typeof SERVE !== "undefined" ? SERVE.pairMark() : null, kbMark, stored() ? linkMark : null].filter(Boolean));
   }
   const kbTip = h("span", {class: "kb-tip"});
   const kbMark = h("span", {class: "kb-mark", tabindex: "0", hidden: ""}, h("i"), t("board.kb.mark"), kbTip);
@@ -508,6 +508,34 @@ function homeMark() {
     kbMark.dataset.sig = sig;
     kbTip.replaceChildren(h("b", null, t("board.kb.found")), h("ul", null, items.map((text) => h("li", null, text.replace(/[.\u3002]$/, "")))));
   }
+  // 1.9.x views: begin
+  // With the store on (the server sent `core: "hub"`), the rows come from STORE in the frame they change, and nothing asks /api/board. With it off, none of this runs.
+  const stored = () => typeof STORE !== "undefined" && STORE.on();
+  // What a /api/board answer holds, made from the store: the other keys keep what the page has until the stream brings them (meta.extra). A pending item is not a row yet: the next step draws it.
+  function storeData() {
+    const meta = STORE.meta();
+    return Object.assign({as_of: asOf, archive_to: archiveTo, vscode, kb_found: DATA.serve && DATA.serve.kb_found, space: DATA.serve && DATA.serve.space}, meta.extra,
+      {rows: STORE.rows().filter((row) => !row.pending), hidden: meta.hidden === undefined ? hidden : meta.hidden, making: meta.making || []});
+  }
+  function follow() {
+    const data = storeData();
+    if (openMenu) { later = data; return; }  // as a poll answer does: drawn when the menu closes
+    later = null;
+    apply(data);
+  }
+  // The link mark: after 10 s without the stream, one mark beside the others (amber: asks every 20 s, red: no answer). It goes at once when the stream is back.
+  const linkMark = h("span", {class: "kb-mark link-mark", tabindex: "0", hidden: ""}, h("i"), h("span"));
+  let linkTimer = 0;
+  function paintLink() {
+    const state = stored() ? STORE.link() : "stream";
+    if (state === "stream") { clearTimeout(linkTimer); linkTimer = 0; linkMark.hidden = true; return; }
+    if (linkMark.hidden && !linkTimer) linkTimer = setTimeout(() => { linkTimer = 0; if (stored() && STORE.link() !== "stream") { linkMark.hidden = false; paintLink(); } }, 10000);
+    linkMark.classList.toggle("down", state === "down");
+    linkMark.lastChild.textContent = t(state === "down" ? "board.link.down" : "board.link.poll");
+    linkMark.title = t(state === "down" ? "board.link.down.tip" : "board.link.poll.tip");
+  }
+  function onStore() { follow(); paintLink(); }
+  // 1.9.x views: end
   // The task folders over `board.archive_over_mb` (1.6.109, tasksize.py, measured once an hour): how much, the largest closed tasks, and a button that ticks
   // the largest closed ones until the rest is under the limit, in the list, where the person unticks any and archives the rest. "Later" hides it in this
   // browser until the folders grow by another tenth.
@@ -666,8 +694,9 @@ function homeMark() {
     filters: FILTERS.map((name) => ({id: name, label: t("board.filter." + name), run: () => { view.filter = name; keep.set("filter", name); setMode("list"); drawControls(); drawTable(); }}))}));
 
   function refresh(strict) {  // strict: an unanswered request is thrown (the poll counts it); a click's refresh ignores it
-    if (typeof SERVE === "undefined") return Promise.resolve();
+    if (typeof SERVE === "undefined" || stored()) return Promise.resolve();  // with the store on the stream brings the rows
     return SERVE.post("/api/board", {}).then((data) => {
+      if (stored()) return;  // an answer still in flight never goes over a newer state of the store
       if (openMenu && strict === true) { later = data; return; }  // the poll waits; a click's refresh is the person's own act, the menu goes
       closeMenu(false);
       later = null;
@@ -675,7 +704,7 @@ function homeMark() {
     }, (error) => { if (strict === true) throw error; });
   }
   function apply(data) {
-    asOf = data.as_of;
+    if (data.as_of !== undefined) asOf = data.as_of;
     if (typeof CHAT !== "undefined") CHAT.seen(data.rows);  // the New task notice may be waiting for its task
     archiveTo = data.archive_to || "";
     paintElsewhere(DATA.serve ? data.held_elsewhere || [] : []);
@@ -688,7 +717,8 @@ function homeMark() {
   if (typeof SERVE !== "undefined") {
     SERVE.start(app);
     STORE.start(DATA);  // 1.9: does nothing unless the server sent `core: "hub"`
+    if (stored()) STORE.watch(onStore);
     SERVE.onChange(refresh);  // after a click the board is asked again in place, and the robots slide (a reload draws them from nothing)
-    if (DATA.serve.refresh) pollEvery(DATA.serve.refresh, () => (SERVE.busy() ? null : refresh(true)));
+    if (DATA.serve.refresh && !stored()) pollEvery(DATA.serve.refresh, () => (SERVE.busy() ? null : refresh(true)));
   }
 })();

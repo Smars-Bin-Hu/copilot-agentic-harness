@@ -188,6 +188,8 @@
         ".harness/tests/test_page_assets.py",
         ".harness/tests/test_boardpairs.py",
         ".harness/tests/test_pace.py",
+      ".harness/tests/test_statehub.py",
+      ".harness/tests/test_notify.py",
         ".harness/tests/test_pace_limits.py",
         ".harness/tests/test_speed.py",
         ".harness/tests/test_meter.py",

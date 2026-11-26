@@ -5,7 +5,8 @@ itself, so a lost notice costs time and nothing else. This is what the board sho
 hooks must not read anything from here.
 
 - In the board process, `listen(fn)` was called: `changed` calls each `fn(task, part)`. A listener must only set a flag or queue (no disk, no long lock).
-- In a `harness` command, the entry point called `outbound(True)`: `changed` sends one small HTTP request to the board's port and does not read the answer.
+- In a `harness` command, the entry point called `outbound(True)`: `changed` sends one small HTTP request to the board's port and does not read the answer, only when the
+  board's file `board-serve.json` says `core: hub`. The board's own process calls `outbound(False)`: it never sends to itself.
 - Anywhere else (a hook that judges on its own) `changed` does nothing at all: no file read, no socket. That time would be added to the hook's.
 
 It imports only `json` and `os` at the top (`socket` is loaded by the function that sends, so a command that changes no task never loads it), and it never raises and never waits longer than CONNECT_S.
@@ -59,8 +60,12 @@ def changed(root, task: str, part: str = "state") -> None:
 
 
 def _port(root) -> int:
+    """The port of the board, only when that board runs the hub core (the file says `core: hub`): a classic board is told nothing, as before."""
     with open(os.path.join(str(root), ".harness", "runtime", "board-serve.json"), encoding="utf-8") as handle:
-        return int(json.load(handle)["port"])
+        found = json.load(handle)
+    if found.get("core") != "hub":
+        raise ValueError("not a hub board")
+    return int(found["port"])
 
 
 def _send(root, task: str, part: str) -> None:

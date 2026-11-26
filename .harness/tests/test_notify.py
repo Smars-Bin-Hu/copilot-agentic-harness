@@ -26,9 +26,9 @@ class NotifyTests(unittest.TestCase):
         self.root = tempfile.mkdtemp()
         os.makedirs(os.path.join(self.root, ".harness", "runtime"))
 
-    def write_port(self, port: int) -> None:
+    def write_port(self, port: int, core: str = "hub") -> None:
         with open(os.path.join(self.root, ".harness", "runtime", "board-serve.json"), "w") as handle:
-            json.dump({"port": port}, handle)
+            json.dump({"port": port, "core": core}, handle)
 
     def server(self):
         srv = socket.socket()
@@ -89,6 +89,18 @@ class NotifyTests(unittest.TestCase):
         self.assertIn("X-Harness-Board: 1", lines)
         self.assertEqual(json.loads(body), {"task": "my-task", "part": "calls"})
 
+    def test_a_classic_board_is_told_nothing(self) -> None:
+        self.write_port(1, "classic")
+        notify.outbound(True)
+        with mock.patch("socket.create_connection") as conn:
+            notify.changed(self.root, "t")
+        conn.assert_not_called()
+        with open(os.path.join(self.root, ".harness", "runtime", "board-serve.json"), "w") as handle:
+            json.dump({"port": 1}, handle)  # a file of an older board: no `core` key
+        with mock.patch("socket.create_connection") as conn:
+            notify.changed(self.root, "t")
+        conn.assert_not_called()
+
     def test_plain_process_reads_no_file_and_opens_no_socket(self) -> None:
         self.write_port(1)
         with mock.patch.object(builtins, "open", side_effect=AssertionError("read a file")) as opened, mock.patch("socket.create_connection", side_effect=AssertionError("socket")), mock.patch("socket.socket", side_effect=AssertionError("socket")):
@@ -137,7 +149,7 @@ class LockedNoticeTests(TaskCase):
     def listening(self):
         srv, thread, got = self.helper.server()
         with open(self.root / ".harness" / "runtime" / "board-serve.json", "w") as handle:
-            json.dump({"port": srv.getsockname()[1]}, handle)
+            json.dump({"port": srv.getsockname()[1], "core": "hub"}, handle)
         return srv, thread, got
 
     def test_a_block_that_ends_well_sends_one_notice_naming_the_task(self) -> None:

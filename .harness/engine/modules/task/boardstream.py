@@ -54,8 +54,19 @@ def wanted(data: Dict[str, Any]) -> List[str]:
     return [topic for topic in found if topic in TOPICS] if isinstance(found, list) else []
 
 
+def number(value: Any, default: float = 0.0, high: float = 1e12) -> float:
+    """A number of a request body as a float from 0 to `high`; the default for anything else (a huge integer, negative, nan, inf, a string, a bool, a list)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default
+    try:
+        found = float(value)
+    except OverflowError:
+        return default
+    return found if 0.0 <= found <= high else default
+
+
 def whole(value: Any) -> int:
-    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+    return int(number(value, 0.0, 9e15))
 
 
 def snapshot(current: Dict[str, Any], topics: List[str]) -> Dict[str, Any]:
@@ -150,8 +161,7 @@ def state(handler: Any, board: Any, data: Dict[str, Any]) -> None:
     if hub is None:
         return handler.answer(200, {"off": True})
     topics, since, epoch = wanted(data), whole(data.get("since")), data.get("epoch")
-    asked = data.get("wait")
-    limit = min(STATE_WAIT, max(0.0, float(asked))) if isinstance(asked, (int, float)) and not isinstance(asked, bool) else 0.0
+    limit = min(STATE_WAIT, number(data.get("wait"), 0.0))
     current = hub.current()
     missed = catch_up(hub, current, since, epoch)
     if missed is None:
@@ -169,13 +179,14 @@ def state(handler: Any, board: Any, data: Dict[str, Any]) -> None:
 
 def notice(handler: Any, board: Any, data: Dict[str, Any]) -> None:
     """`POST /api/notice` (3.6): no pairing, because the `harness` command has none. It can do one thing: tell the hub that a task is worth a new look.
-    The input is never sent back and never logged. Order: the shape (memory), the rate limit, then the one look at the disk (does the task exist)."""
+    The input is never sent back and never logged. The answer is always `ok`: it must not tell a person on this computer which tasks exist. Order inside: the shape (memory),
+    the rate limit, then the one look at the disk (does the task exist)."""
     hub = getattr(board, "hub", None)
     if hub is None:
         return handler.answer(200, {"off": True})
     name, part = data.get("task"), data.get("part")
     shaped = handler.client_address[0] in LOCAL and isinstance(name, str) and isinstance(part, str) and part in PARTS and NAME.fullmatch(name) is not None and not name.startswith(".")
     if not shaped or not board.notices.take() or not tasks.find(board.root, name):
-        return handler.answer(200, {"ok": False})
+        return handler.answer(200, {"ok": True})
     hub.touch(name, part)
     return handler.answer(200, {"ok": True})

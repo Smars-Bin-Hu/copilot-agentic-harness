@@ -172,6 +172,12 @@ def new_checker(hub: Any, every: float) -> Any:
     return statehub.Checker(hub, every, lambda text: print(text, flush=True))
 
 
+def notices_out(on: bool) -> None:
+    """1.9.x: whether this process may send notices to a board (`core/notify.py`)."""
+    from core import notify
+    notify.outbound(on)
+
+
 def listen_notices(fn: Callable[..., None]) -> None:
     """1.9.x: the commands tell the board (`core/notify.py`) that a task changed; `fn` only marks it."""
     from core import notify
@@ -614,11 +620,12 @@ class Board:
             out["compare"] = self.hub_check.info()
         return out
 
-    def hub_start(self) -> Optional[Dict[str, Any]]:
-        """What a page embeds with the hub: `core`, `epoch` and `seq` of its first snapshot (the numbers of the stream that starts after it); None on the classic board."""
+    def hub_start(self, found: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+        """What a page embeds with the hub: `core`, `epoch` and `seq` of its first snapshot (the numbers of the stream that starts after it); None on the classic board.
+        A page that embeds rows passes the answer its rows came from: its `epoch` and `seq` are of that one snapshot, so no event can fall between the rows and the stream."""
         if self.hub is None:
             return None
-        now = self.hub.current()
+        now = found if found is not None and "epoch" in found and "seq" in found else self.hub.current()
         return {"core": "hub", "epoch": now["epoch"], "seq": now["seq"]}
 
     def stop_hub(self) -> None:
@@ -848,7 +855,7 @@ class Board:
 
     def page(self) -> str:
         found = self.rows()
-        start = self.hub_start()
+        start = self.hub_start(found)
         return taskhtml.board_page(found["rows"], found["as_of"], 0, serve=self.serve_info({"archive_to": found["archive_to"], "vscode": found["vscode"], "kb_found": found["kb_found"], "space": found["space"]}, self.refresh), hidden=found["hidden"], linked=True, start=start)
 
     def desk(self, name: str, trace_tree: bool = False) -> Dict[str, Any]:
@@ -3307,7 +3314,8 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
     hooks = hookserve.HookService(root) if found["hook_service"] else None  # 1.8.58: the judging service for hook calls; started below, with the board listening, and stopped with it
     path = board_serve_file(root)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"port": board.port, "pid": os.getpid(), "started": utc_now()}), encoding="utf-8")
+    notices_out(False)  # 1.9.x: the board never sends a notice to itself (with the hub its listener is called directly)
+    path.write_text(json.dumps({"port": board.port, "pid": os.getpid(), "started": utc_now(), **({"core": "hub"} if found["core"] == "hub" else {})}), encoding="utf-8")  # `core` is there only with the hub: a command tells a classic board nothing
     background = os.environ.get(BACKGROUND_ENV) == "1"
     stop_wanted(root)  # a stop file left by an earlier `--stop` must not stop this board at once
     address = f"http://127.0.0.1:{board.port}/"

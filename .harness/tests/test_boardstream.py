@@ -27,6 +27,8 @@ class FakeHub:
         self.events: List[Dict[str, Any]] = []
         self.rows: Dict[str, Any] = {"alpha": {"name": "alpha", "v": 1}}
         self.touched: List[Any] = []
+        self.answered: List[int] = []  # the seq of each answer
+        self.drift = False  # an event is published right after each answer
         self.started = self.stopped = False
         self.changed = threading.Condition()
 
@@ -49,7 +51,11 @@ class FakeHub:
         return {"epoch": self.epoch, "seq": self.seq, "rows": self.rows, "order": list(self.rows), "extra": {"hidden": 2, "making": []}, "built_at": 0.0}
 
     def answer(self) -> Dict[str, Any]:
-        return self.build()
+        out = {**self.build(), "epoch": self.epoch, "seq": self.seq}  # the numbers of the snapshot the rows come from
+        self.answered.append(self.seq)
+        if self.drift:
+            self.emit("drift")
+        return out
 
     def since(self, seq: int, epoch: str) -> Optional[list]:
         if epoch != self.epoch:
@@ -225,12 +231,67 @@ class PairingTests(HubCase):
         self.assertEqual(self.notice({"task": NAME, "part": "state"})["ok"], True)
 
 
+class NumberTests(HubCase):
+    def test_a_number_of_a_body_is_bounded_or_the_default(self) -> None:
+        number = boardstream.number
+        self.assertEqual((number(5), number(2.5), number(0)), (5.0, 2.5, 0.0))
+        for bad in (10 ** 400, -1, float("nan"), float("inf"), "5", True, [3], None, {}):
+            self.assertEqual(number(bad, 7.0), 7.0, repr(bad))
+        self.assertEqual(boardstream.whole(10 ** 400), 0)
+
+    def test_state_survives_a_silly_wait(self) -> None:
+        cookie = self.pair()
+        for wait in (10 ** 400, -5, float("1e999"), "x", True, [1]):
+            body = '{"topics": ["rows"], "since": 1, "epoch": "e1", "wait": %s}' % (json.dumps(wait) if not isinstance(wait, float) else "1e999")
+            connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            connection.request("POST", "/api/state", body=body, headers={"Host": f"127.0.0.1:{self.port}", boardserve.HEADER: "1", "Cookie": cookie})
+            response = connection.getresponse()
+            self.assertEqual((response.status, json.loads(response.read())["events"]), (200, []), wait)
+            connection.close()
+
+
+class NoticeOutTests(ServeCase):
+    """What a `harness` command's write does to the board, by the core the board runs."""
+
+    def command_writes(self) -> int:
+        from core import notify
+        self.addCleanup(notify.outbound, False)
+        notify.outbound(True)  # as the entry point of a command
+        with mock.patch("socket.create_connection") as connect:
+            notify.changed(self.root, TASK)
+        return connect.call_count
+
+    def test_a_classic_board_is_not_told(self) -> None:
+        self.assertNotIn("core", json.loads((self.root / ".harness" / "runtime" / "board-serve.json").read_text(encoding="utf-8")))
+        self.assertEqual(self.command_writes(), 0)
+
+    def test_the_board_own_process_never_sends(self) -> None:
+        from core import notify
+        with mock.patch("socket.create_connection") as connect:
+            notify.changed(self.root, TASK)
+        self.assertEqual(connect.call_count, 0)
+
+
+class HubNoticeOutTests(HubCase):
+    def test_a_hub_board_is_told_once_and_not_by_its_own_process(self) -> None:
+        from core import notify
+        self.assertEqual(json.loads((self.root / ".harness" / "runtime" / "board-serve.json").read_text(encoding="utf-8"))["core"], "hub")
+        with mock.patch("socket.create_connection") as connect:
+            notify.changed(self.root, TASK)  # the board's own process: outbound was switched off by `serve`
+        self.assertEqual(connect.call_count, 0)
+        self.addCleanup(notify.outbound, False)
+        notify.outbound(True)  # a command
+        with mock.patch("socket.create_connection") as connect:
+            notify.changed(self.root, TASK)
+        self.assertEqual(connect.call_count, 1)
+
+
 class NoticeTests(HubCase):
     def test_a_command_changing_a_task_touches_the_hub_over_the_port(self) -> None:
         """End to end: `task.locked` in this process with `outbound`, the port file where notify reads it, the real server, the fake hub."""
         runtime = self.root / ".harness" / "runtime"
         runtime.mkdir(parents=True, exist_ok=True)
-        (runtime / "board-serve.json").write_text(json.dumps({"port": self.port}), encoding="utf-8")
+        (runtime / "board-serve.json").write_text(json.dumps({"port": self.port, "core": "hub"}), encoding="utf-8")
         self.hub.touched.clear()
         self.addCleanup(notify.outbound, False)
         notify.outbound(True)
@@ -250,7 +311,7 @@ class NoticeTests(HubCase):
         for body in ({"task": NAME, "part": "everything"}, {"task": "nothing-here", "part": "state"}, {"task": "../" + NAME, "part": "state"}, {"task": f"a/{NAME}", "part": "state"},
                      {"task": "..", "part": "state"}, {"task": 5, "part": "state"}, {"part": "state"}, {"task": NAME * 100, "part": "log"}):
             data = self.notice(body)
-            self.assertEqual((data["ok"], sorted(set(data) - {"language"})), (False, ["ok"]), body)
+            self.assertEqual((data["ok"], sorted(set(data) - {"language"})), (True, ["ok"]), body)  # the same answer whatever it did inside
         self.assertEqual(len(self.hub.touched), before)
 
     def test_it_needs_the_header_and_no_pairing(self) -> None:
@@ -266,9 +327,10 @@ class RateTests(HubCase):
 
     def test_what_is_over_the_limit_is_dropped(self) -> None:
         answers = [self.notice({"task": NAME, "part": "state"})["ok"] for _ in range(20)]
-        self.assertLessEqual(answers.count(True), 6)  # 3 a second; the run may cross one second
-        self.assertIn(False, answers)
-        self.assertEqual(len([item for item in self.hub.touched if item == (NAME, "state")]), answers.count(True))
+        self.assertEqual(answers, [True] * 20)
+        touches = len([item for item in self.hub.touched if item == (NAME, "state")])
+        self.assertLessEqual(touches, 6)  # 3 a second; the run may cross one second
+        self.assertGreater(touches, 0)
 
 
 class WiringTests(HubCase):
@@ -297,6 +359,13 @@ class WiringTests(HubCase):
         self.assertEqual(self.hub.touched, [])
         self.request("POST", "/api/act", {"action": "pause", "task": TASK}, cookie=cookie)
         self.assertEqual(self.hub.touched, [("", "state")])
+
+    def test_the_page_embeds_the_numbers_of_the_snapshot_its_rows_came_from(self) -> None:
+        self.hub.drift = True  # an event comes right after each answer
+        page = self.request("GET", "/")[1]["text"]
+        embedded = json.loads(re.search(r'<script type="application/json" id="data">(.*?)</script>', page, re.S).group(1))
+        self.assertEqual(embedded["seq"], self.hub.answered[-1])
+        self.assertLess(embedded["seq"], self.hub.seq)
 
     def test_the_page_of_a_task_embeds_the_numbers_too(self) -> None:
         page = self.request("GET", f"/task/{NAME}")[1]["text"]

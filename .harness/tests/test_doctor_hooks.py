@@ -405,7 +405,26 @@ class DeadlineRowsTests(Case):
         self.assertEqual(self.report.errors, 0)
         self.assertIn("[WARN]", text)
         self.assertIn(messages.text("doctor.hook.deadline", count=4, reasons="deadline 2, deadline-arm 1, deadline-start 1", when="2026-11-25 11:55:00 UTC"), text)
+        self.assertIn(messages.text("doctor.hook.deadline_refused", count=4), text)
+        self.assertNotIn(messages.text("doctor.hook.deadline_other", count=1)[:20], text)
         self.assertIn(messages.text("doctor.hook.deadline_stage", stage="lock_hold", seconds="70"), text)  # the middle value of each stage: lock_hold 70 s beats pre 0.5 s
+
+    def test_rows_of_other_events_are_not_called_refused_tool_calls(self) -> None:
+        rows = [dict(self.row("deadline", 5), event="PostToolUse"), dict(self.row("deadline", 4), event="UserPromptSubmit"), dict(self.row("deadline-start", 3), event="Stop")]
+        doctor.check_hook_deadline(self.report, self.root, rows)
+        text = self.lines()
+        self.assertIn("[WARN]", text)
+        self.assertIn(messages.text("doctor.hook.deadline", count=3, reasons="deadline 2, deadline-start 1", when="2026-11-25 11:57:00 UTC"), text)
+        self.assertIn(messages.text("doctor.hook.deadline_other", count=3), text)
+        self.assertNotIn(messages.text("doctor.hook.deadline_refused", count=1)[:20], text)
+        self.assertNotIn("none ran without the gate", text)
+
+    def test_tool_calls_and_other_calls_are_counted_apart(self) -> None:
+        rows = [self.row("deadline", 5), self.row("deadline", 4), dict(self.row("deadline", 3), event="Stop")]
+        doctor.check_hook_deadline(self.report, self.root, rows)
+        text = self.lines()
+        self.assertIn(messages.text("doctor.hook.deadline_refused", count=2), text)
+        self.assertIn(messages.text("doctor.hook.deadline_other", count=1), text)
 
     def test_the_stage_is_left_out_when_no_row_has_one(self) -> None:
         doctor.check_hook_deadline(self.report, self.root, [{"at": stamp(5), "event": "PreToolUse", "via": "local", "why": "deadline"}])
@@ -420,7 +439,7 @@ class DeadlineRowsTests(Case):
         self.assertEqual(self.report.lines, [])
 
     def test_the_messages_and_the_step_exist_in_both_languages(self) -> None:
-        for key in ("deadline", "deadline_stage", "deadline_none", "timeouts_late"):
+        for key in ("deadline", "deadline_stage", "deadline_none", "deadline_refused", "deadline_other", "timeouts_late"):
             for language in ("en", "zh"):
                 self.assertTrue(messages.table(language).get(f"doctor.hook.{key}"), (key, language))
         self.assertTrue(messages.table("zh").get("doctor.hookstart.deadline"))

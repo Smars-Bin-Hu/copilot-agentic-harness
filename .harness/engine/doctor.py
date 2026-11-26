@@ -584,7 +584,8 @@ def slowest_stage(rows: List[Dict[str, Any]]) -> str:
 
 def check_hook_deadline(report: Report, root: Path, rows: Optional[List[Dict[str, Any]]] = None) -> None:
     """(1.8.60) Hook calls that the hook process answered by its own deadline (`why` = `deadline`: ran out of time while judging; `deadline-start`: the process began 100 to 120 s late; `deadline-arm`: the timer could not be started).
-    A PreToolUse call was refused with "run it again", so no call went ungated, but the hook is too slow on this computer: a warning with the count of each reason, the newest time and the slowest stage of those rows (`t` of the row)."""
+    A PreToolUse call was refused with "run it again", so no call went ungated; a UserPromptSubmit or SessionStart went on with a note to the agent; any other event got an empty answer and its work was skipped. The hook is too
+    slow on this computer: a warning with the count of each reason, the newest time and the slowest stage of those rows (`t` of the row), and how many of them were tool calls and how many other calls."""
     try:
         found = recent_calls(root) if rows is None else rows
     except Exception:  # noqa: BLE001 - check_hook_activity says that the logs cannot be read
@@ -600,6 +601,11 @@ def check_hook_deadline(report: Report, root: Path, rows: Optional[List[Dict[str
     reasons = ", ".join(f"{name} {count}" for name, count in sorted(counts.items(), key=lambda item: (-item[1], item[0])))
     newest = max(str(row.get("at") or "") for row in late)
     text = say("doctor.hook.deadline", count=len(late), reasons=reasons, when=newest[:19].replace("T", " ") + " UTC" if newest else "?")
+    refused = sum(1 for row in late if row.get("event") == "PreToolUse")
+    if refused:
+        text += " " + say("doctor.hook.deadline_refused", count=refused)
+    if len(late) > refused:
+        text += " " + say("doctor.hook.deadline_other", count=len(late) - refused)
     stage = slowest_stage(late)
     if stage:
         text += " " + say("doctor.hook.deadline_stage", stage=stage.split()[0], seconds=stage.split()[1])

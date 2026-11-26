@@ -6,7 +6,7 @@ judgment and it is not copied. The protocol is in `hookclient.py`.
 
 A request that is signed and well formed is answered at once with a signed `queued` line (the hook process then knows the board is alive and has the call, and waits for its turn: far longer than it waits for a first
 sign of life); the `start` line comes when the judging lock is free. `deadline` of the request is the last moment to begin, `due` (version 3) is when the hook process answers by itself: a call that cannot be finished
-before `due` (the time left is under MARGIN plus what the last judgment took) is refused as `late` and not begun. The hook process does not judge a call again after `start` unless the connection ends. A request of version 2
+before `due` (the time left is under MARGIN plus what a judgment usually takes: the median of the last 9, at most TOOK_CAP) is refused as `late` and not begun. The hook process does not judge a call again after `start` unless the connection ends. A request of version 2
 (a hook process of the older protocol: no `due`, and it would take `queued` for something it does not know and judge the call itself) is refused as `request` before anything else is said, so that it cannot be judged here as well.
 
 The service only ever makes the answer quicker. It refuses (`{"ok": false, "why": ...}`, and the hook process judges the call itself) whenever it is not sure its answer would be the one a hook process would give:
@@ -22,6 +22,7 @@ service starts (mode 0600) and removed when it stops. Nothing here may stop the 
 
 from __future__ import annotations
 
+import collections
 import hashlib
 import hmac
 import json
@@ -35,7 +36,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Deque, Dict, Optional, Tuple
 
 from core import pace, state, treewatch
 from core.paths import runtime_dir, utc_now
@@ -48,6 +49,7 @@ READ_SECONDS = 10.0  # a client that sent no whole request line in this time is 
 HELLO_LIMIT = 1024  # bytes of the hello line
 HELLO_SECONDS = 2.0  # the hello is a few bytes: a client that takes longer is not a hook process
 SLOTS = 64  # connections served at once: a call waits for its turn up to half a minute, so many wait together (they cost a thread each and nothing else)
+TOOK_CAP = 30.0  # seconds: what a judgment is thought to take never counts for more (one stuck judgment must not make the service refuse every call)
 MARGIN = 0.3  # seconds that must be left before the deadline of the request when the start line is sent: a call that the hook process is about to give up on is not begun
 NONCE = re.compile(r"[0-9a-f]{32}\Z")
 WAIT = 3.0  # seconds a hook process waits for the queued line (the service is alive and has the call), before the pace factor; the start line is waited for far longer (hookclient.QUEUE)
@@ -171,7 +173,7 @@ class HookService:
         self.judging = threading.Lock()  # one call is judged at a time: the engine's own memory (`targets`, `messages`) is not locked
         self.filing = threading.Lock()  # `start()` and the pace measure write the one file (and its one `.part`): not both at once
         self.counting = threading.Lock()
-        self.took = 0.0  # seconds the last judgment took (`serve`, under the judging lock): a call is not begun when less than this is left before its `due`
+        self.times_taken: Deque[float] = collections.deque(maxlen=9)  # seconds the last 9 judgments took (`serve` writes it and `not_worth_starting` reads it, both under the judging lock)
         self.busy = 0  # connections being served: a test waits for it to be 0 before it counts the records
         self.hook: Any = None
         self.local = threading.local()  # the measures of the request this thread serves (`serve_one`, `serve`)
@@ -373,7 +375,7 @@ class HookService:
             judging = time.monotonic()
             with procenv.using(env, cwd):
                 output = self.hook.answer(raw, self.root, origin="service", pid=pid if isinstance(pid, int) and not isinstance(pid, bool) else None, nonce=nonce, times=self.times(request, mark))
-            self.took = time.monotonic() - judging
+            self.times_taken.append(time.monotonic() - judging)
             if not isinstance(output, dict):
                 return
             self.say(sock, {"ok": True, "output": output, "mac": sign(self.key, nonce, canonical(output))})
@@ -384,6 +386,22 @@ class HookService:
                 self.refuse(sock, "error:" + type(error).__name__, mark)
         finally:
             self.judging.release()
+
+    @property
+    def took(self) -> float:
+        """Seconds a judgment usually takes: the median of the last 9, at most TOOK_CAP (0 with no history). A call is not begun when less than this is left before its `due`."""
+        found = sorted(list(self.times_taken))
+        if not found:
+            return 0.0
+        middle = len(found) // 2
+        value = found[middle] if len(found) % 2 else (found[middle - 1] + found[middle]) / 2
+        return min(value, TOOK_CAP)
+
+    @took.setter
+    def took(self, seconds: float) -> None:
+        """The history becomes this one value (a test sets it; `serve` appends to `times_taken`)."""
+        self.times_taken.clear()
+        self.times_taken.append(float(seconds))
 
     def times(self, request: Dict[str, Any], mark: Dict[str, Any]) -> Dict[str, Any]:
         """The stages measured here, and when the hook process began (`began` of the request), for the `t` of the record `hook.answer` writes. Never raises."""
@@ -397,8 +415,8 @@ class HookService:
             return {}
 
     def not_worth_starting(self, sock: socket.socket, deadline: float, due: Optional[float] = None) -> str:
-        """"" when the call may begin; else why not. It does not when the time left before `deadline` is under MARGIN, when the time left before `due` (when the hook process answers by itself) is under MARGIN plus what the last
-        judgment took, when the hook process has closed the connection (it gave up waiting), and on any doubt about either."""
+        """"" when the call may begin; else why not. It does not when the time left before `deadline` is under MARGIN, when the time left before `due` (when the hook process answers by itself) is under MARGIN plus what a judgment usually
+        takes (`took`), when the hook process has closed the connection (it gave up waiting), and on any doubt about either."""
         if time.time() + MARGIN > deadline or (due is not None and time.time() + MARGIN + self.took > due):
             return "late"
         try:

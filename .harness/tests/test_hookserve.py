@@ -707,6 +707,37 @@ class WaitingTests(Rig):
         self.service.took = 0.0
         self.assertEqual(self.talk(due=time.time() + 3, raw=json.dumps(REFUSED))[0].get("start"), True)
 
+    def keep(self, *seconds: float) -> None:
+        self.service.times_taken.clear()
+        self.service.times_taken.extend(seconds)
+
+    @needs_procenv
+    def test_one_very_slow_judgment_among_quick_ones_does_not_stop_the_service(self) -> None:
+        self.keep(0.2, 0.3, 95.0, 0.2, 0.4)
+        self.assertEqual(self.talk(due=time.time() + 98, raw=json.dumps(REFUSED))[0].get("start"), True)
+        self.drain()
+        self.assertTrue(self.log_exists())
+
+    @needs_procenv
+    def test_a_call_is_refused_late_or_begun_by_the_usual_time_of_a_judgment(self) -> None:
+        self.keep(*([10.0] * 9))
+        self.assertEqual(self.talk(due=time.time() + 5, raw=json.dumps(REFUSED)), [{"ok": False, "why": "late"}])
+        self.assertEqual(self.talk(due=time.time() + 60, raw=json.dumps(REFUSED))[0].get("start"), True)
+        self.drain()
+
+    @needs_procenv
+    def test_what_a_judgment_takes_never_counts_for_more_than_the_cap(self) -> None:
+        self.keep(*([80.0] * 9))
+        self.assertEqual(self.service.took, hookserve.TOOK_CAP)
+        self.assertEqual(self.talk(due=time.time() + 40, raw=json.dumps(REFUSED))[0].get("start"), True)
+        self.drain()
+
+    def test_only_the_last_nine_judgments_are_kept(self) -> None:
+        self.keep(*([50.0] * 20))
+        self.assertEqual(len(self.service.times_taken), 9)
+        self.keep(1.0, 3.0)
+        self.assertEqual(self.service.took, 2.0)
+
     @needs_procenv
     def test_a_service_that_took_a_call_remembers_how_long_it_took(self) -> None:
         self.assertEqual(self.service.took, 0.0)

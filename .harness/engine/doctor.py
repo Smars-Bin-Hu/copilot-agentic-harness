@@ -210,13 +210,13 @@ def start_tools(line: str, starts: Dict[str, List[Tuple[str, str]]]) -> None:
 
 
 def unanswered_calls(calls: Optional[List[Tuple[str, str]]], output: Any) -> Tuple[List[str], int]:
-    """`(names of the calls that got no answer, number of calls answered)` for a timed-out preToolUse invocation. A call is answered when its id is a key of `output` (the refusals the hook processes gave before Copilot stopped
-    waiting). `output` of any other shape than an object, or no known calls, means no call is known to be answered: all the known calls ran without the gate."""
+    """`(names of the calls that got no answer, number of calls refused)` for a timed-out preToolUse invocation. A call was refused when its id is a key of `output` and the value is Copilot's line for a refusal
+    (text that begins with "Denied": the refusals the hook processes gave before Copilot stopped waiting). `output` of any other shape than an object, a value that is not such a line, or no known calls, means the call is
+    not known to be refused: it counts as one that ran without the gate (unknown is not a pass)."""
     calls = calls or []
-    if not isinstance(output, dict):
-        return [name for _id, name in calls], 0
-    answered = [name for call, name in calls if call and call in output]
-    return [name for call, name in calls if not (call and call in output)], len(answered)
+    given = output if isinstance(output, dict) else {}
+    refused = lambda call: bool(call) and isinstance(given.get(call), str) and given[call].startswith("Denied")  # noqa: E731
+    return [name for call, name in calls if not refused(call)], sum(1 for call, _name in calls if refused(call))
 
 
 def scan_hook_timeouts(root: Path) -> Any:
@@ -475,7 +475,7 @@ def check_hook_timeouts(report: Report, root: Path, now: Optional[float] = None)
         pass  # the warning above is the line: not an OK next to it
     else:
         report.ok(say("doctor.hook.timeouts_none", sessions=read, seconds=f"{limit:.0f}"))
-    if fresh and os.environ.get(TOPICS) and all(can_acknowledge(event, now) for event in fresh) and len(fresh) <= MAX_ACK:  # the board's own run: the identities to hand back with the Acknowledge button (an event that cannot be acknowledged keeps the button away)
+    if fresh and ran and os.environ.get(TOPICS) and all(can_acknowledge(event, now) for event in fresh) and len(fresh) <= MAX_ACK:  # the board's own run: the identities to hand back with the Acknowledge button (an event that cannot be acknowledged keeps the button away)
         report.mark("hook-timeouts " + json.dumps(sorted({event["key"] for event in fresh}), separators=(",", ":")))
 
 

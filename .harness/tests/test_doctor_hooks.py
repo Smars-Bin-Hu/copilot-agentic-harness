@@ -507,6 +507,29 @@ class BatchTests(Case):
         self.assertIn("edit 3, view 3", text)
         self.assertNotIn("secret", text)
 
+    def test_an_answer_that_is_not_a_refusal_does_not_count_as_refused(self) -> None:
+        calls = [("c0", "view"), ("c1", "bash"), ("c2", "edit"), ("c3", "view")]
+        self.record(calls, {"c0": "Denied by preToolUse hook: too slow", "c1": "", "c2": {"permissionDecision": "deny"}, "c3": "Allowed"})
+        text = self.check()
+        self.assertEqual(self.report.errors, 1)
+        self.assertIn("3 calls ran without the gate", text)
+        self.assertIn("The hook refused 1 other calls", text)
+
+    def test_a_batch_that_was_all_refused_has_nothing_to_acknowledge(self) -> None:
+        calls = [("c%d" % number, "view") for number in range(3)]
+        self.record(calls, {cid: "Denied by preToolUse hook: too slow" for cid, _name in calls})
+        with mock.patch.dict(os.environ, {doctor.TOPICS: "1"}):
+            text = self.check()
+        self.assertEqual(self.report.errors, 0)
+        self.assertNotIn("hook-timeouts", text)
+
+    def test_a_batch_with_a_call_that_ran_can_be_acknowledged(self) -> None:
+        self.record([("c0", "view"), ("c1", "view")], {"c0": "Denied by preToolUse hook: too slow"})
+        with mock.patch.dict(os.environ, {doctor.TOPICS: "1"}):
+            text = self.check()
+        self.assertEqual(self.report.errors, 1)
+        self.assertIn("[MARK]  hook-timeouts ", text)
+
     def test_a_batch_that_was_all_refused_is_a_warning(self) -> None:
         calls = [("c%d" % number, "view") for number in range(4)]
         self.record(calls, {cid: "Denied" for cid, _name in calls})

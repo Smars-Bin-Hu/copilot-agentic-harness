@@ -239,6 +239,24 @@ class BoardBlockTests(unittest.TestCase):
             self.assertIsNone(speed.board_meter(Path(".")))
 
 
+    def test_a_peer_that_answers_garbage_gives_none(self) -> None:
+        import socket
+        import threading
+
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(1)
+
+            def garbage() -> None:
+                connection, _address = listener.accept()
+                connection.recv(4096)
+                connection.sendall(b"not http at all\r\n\r\n")
+                connection.close()
+
+            threading.Thread(target=garbage, daemon=True).start()
+            with mock.patch("core.paths.board_serve_port", return_value=listener.getsockname()[1]):
+                self.assertIsNone(speed.board_meter(Path(".")))
+
     def test_a_board_of_another_copy_gives_no_block(self) -> None:
         def fake(path: str) -> dict:
             return {"/api/status": {"root": "/somewhere/else"}, "/api/meter": {"result": {"on": True, "rows": [{"name": "x", "min1": {}}]}}}[path]

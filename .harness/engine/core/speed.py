@@ -15,6 +15,7 @@ names only: no prompt, no code, nothing leaves this computer. A part that fails 
 
 from __future__ import annotations
 
+import http.client
 import json
 import time
 import unicodedata
@@ -69,7 +70,7 @@ def board_meter(root: Path) -> Optional[Dict[str, Any]]:
         if not theirs or Path(theirs).resolve() != root.resolve():
             return None
         found = ask("/api/meter")
-    except (OSError, ValueError):
+    except (OSError, ValueError, http.client.HTTPException):  # a peer that answers garbage raises BadStatusLine, which is no OSError
         return None
     found = found.get("result") if isinstance(found, dict) else None
     return found if isinstance(found, dict) and found.get("on") and isinstance(found.get("rows"), list) else None

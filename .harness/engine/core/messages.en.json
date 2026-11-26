@@ -5329,7 +5329,7 @@
   "speed.now.memory": "memory: {used} of {total} used, {free} free",
   "speed.now.top": "busiest: {list}",
   "speed.board": "Board, last minute",
-  "speed.board.sum": "{requests} requests · CPU {cpu} · {checks} file checks",
+  "speed.board.sum": "{requests} requests · CPU {cpu} · {checks} file-cache checks",
   "speed.board.name": "name",
   "speed.board.n": "count",
   "speed.board.wall": "time",

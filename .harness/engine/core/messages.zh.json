@@ -5329,7 +5329,7 @@
   "speed.now.memory": "内存：已用 {used}，共 {total}，可用 {free}",
   "speed.now.top": "最忙的：{list}",
   "speed.board": "看板，最近一分钟",
-  "speed.board.sum": "{requests} 个请求 · CPU {cpu} · {checks} 次文件检查",
+  "speed.board.sum": "{requests} 个请求 · CPU {cpu} · {checks} 次文件缓存检查",
   "speed.board.name": "名称",
   "speed.board.n": "次数",
   "speed.board.wall": "耗时",

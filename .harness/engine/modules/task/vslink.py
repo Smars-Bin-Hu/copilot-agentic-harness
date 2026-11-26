@@ -39,7 +39,9 @@ from . import autorun, autorun_relay, autorun_start, chatask, chatctx, chatlink,
 
 TASKS_EVERY = 3.0  # seconds between two looks at the tasks and their chats
 RELIST_EVERY = 180.0  # a whole new list of chats, in case a notification was missed
-MODELS_EVERY = 15.0  # the models again: the host says no event when Copilot signs out or in, it only lists none or some
+MODELS_EVERY = 15.0  # the models again: the host says no event when Copilot signs out or in, it only lists none or some; so this read is also how a sign-out or sign-in is noticed
+MODELS_IDLE = 120.0  # 1.8.x: ... but while no page asked for the models for MODELS_WANTED_FOR, only this often
+MODELS_WANTED_FOR = 60.0
 EXPECT_EVERY = 2.0  # a chat the board made that the host does not list yet: asked again this often ...
 EXPECT_FOR = 120.0  # ... for this long
 SCAN_PER_TURN = 3  # chats read in one turn to find their Copilot session id
@@ -205,6 +207,7 @@ class VsLink:
         self.trust = ""  # 1.8.x: declared / refused: did the board's own host take the workspace as trusted (VS Code 1.148 runs the hooks only then)
         self.signin: Dict[str, Any] = {"state": "", "login": "", "at": 0.0}  # 1.8.x: the last hand-over of gh's token: handed, no-gh, not-signed-in, cannot-run, slow, refused
         self.models_quick_until = 0.0
+        self.models_wanted_at = -1e9  # 1.8.x: when a reader of the models (`model_list`, `model_table`, `copilot`) was last called; a plain float, set under `self.lock`
         self.gh_login: Optional[ghauth.Login] = None  # 1.8.x: the sign-in the Enter page started (`gh auth login --web`)
         self.gh_login_handed = False
 
@@ -233,6 +236,7 @@ class VsLink:
     def copilot(self) -> Dict[str, Any]:
         """For the Enter screen, from the cache: how many models the host lists (those the policy allows)."""
         with self.lock:
+            self.models_wanted_at = time.monotonic()
             return {"models": len(self.models) if self.ready else 0}
 
     def chat_of(self, task: str, name: str = "") -> Dict[str, Any]:
@@ -637,11 +641,13 @@ class VsLink:
 
     def model_list(self) -> List[Dict[str, Any]]:
         with self.lock:
+            self.models_wanted_at = time.monotonic()
             return [dict(item) for item in self.models] if self.ready else []
 
     def model_table(self) -> Dict[str, Any]:
         """(1.8.38) Settings > Copilot, "N models" opened: `{on: [{name, price, window}], off: [{name, price}]}`. Empty when the link is not up."""
         with self.lock:
+            self.models_wanted_at = time.monotonic()
             if not self.ready:
                 return {"on": [], "off": []}
             on = [{"name": item.get("name") or item.get("id"), "price": item.get("price") or "", "window": (self.limits.get(item.get("id")) or {}).get("window")} for item in self.models]
@@ -1107,8 +1113,15 @@ class VsLink:
                 else:
                     self._do(link, job)
 
+    def _models_every(self, now: float) -> float:
+        """Seconds between two reads of the models: quick after a token was handed, MODELS_EVERY while a reader asked lately, else MODELS_IDLE."""
+        if now < self.models_quick_until:
+            return MODELS_QUICK
+        return MODELS_EVERY if now - self.models_wanted_at < MODELS_WANTED_FOR else MODELS_IDLE
+
     def _models(self, link: ahp.Connection) -> None:
         """The models of the host, read from its root state once and then with every new list. One read, then we let go of the channel."""
+        meter.add("bg.models")
         try:
             root_state = link.subscribe("ahp-root:/")
             found, limits, off = ahp.models_of(root_state), ahp.limits_of(root_state), ahp.models_off(root_state)
@@ -1253,7 +1266,7 @@ class VsLink:
                 self._calm(lambda: self._list(link))
                 self._models(link)
                 read_models = now
-            elif now - read_models >= (MODELS_QUICK if now < self.models_quick_until else MODELS_EVERY):
+            elif now - read_models >= self._models_every(now):
                 read_models = now
                 self._models(link)
             self._login_done(link)

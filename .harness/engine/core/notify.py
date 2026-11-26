@@ -8,14 +8,13 @@ hooks must not read anything from here.
 - In a `harness` command, the entry point called `outbound(True)`: `changed` sends one small HTTP request to the board's port and does not read the answer.
 - Anywhere else (a hook that judges on its own) `changed` does nothing at all: no file read, no socket. That time would be added to the hook's.
 
-It imports only `json`, `os` and `socket`, and it never raises and never waits longer than CONNECT_S.
+It imports only `json` and `os` at the top (`socket` is loaded by the function that sends, so a command that changes no task never loads it), and it never raises and never waits longer than CONNECT_S.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import socket
 from typing import Callable, List
 
 CONNECT_S = 0.05  # the longest a command waits for the board to accept the connection
@@ -67,6 +66,8 @@ def _port(root) -> int:
 def _send(root, task: str, part: str) -> None:
     """One hand-written request; the answer is not read. Board not there, file not there, any error: nothing."""
     try:
+        import socket  # here, not at the top: only a command that really tells the board pays for it
+
         port = _port(root)
         body = json.dumps({"task": str(task), "part": str(part)}).encode("utf-8")
         head = ("POST /api/notice HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nX-Harness-Board: 1\r\nContent-Type: application/json\r\n"

@@ -1,5 +1,5 @@
 """store.js and actions.js (1.9.x): the page's one state, the numbered lines that move it, pending items, and the iframe way.
-They run in node with a fake SERVE.open whose answer is a stream the test feeds line by line, and a fake clock."""
+They run in node with a fake SERVE.wire whose answer is a stream the test feeds line by line, and a fake clock."""
 
 from __future__ import annotations
 
@@ -27,9 +27,9 @@ let frames = [];
 const frame = async () => { await settle(); const q = frames.splice(0); q.forEach((f) => f()); };
 const enc = new TextEncoder();
 let calls = [], posts = [], listeners = [], sent = [];
-// a call of SERVE.open waits until the test answers it
+// a call of SERVE.wire waits until the test answers it
 const SERVE = {
-  open: (path, body, signal) => new Promise((res, rej) => calls.push({path, body, signal, res, rej})),
+  wire: (path, body, signal) => new Promise((res, rej) => calls.push({path, body, signal, res, rej})),
   post: (path, body) => new Promise((res, rej) => posts.push({path, body, ok: res, no: (message, data) => rej(Object.assign(new Error(message), {data}))})),
 };
 // answers a call with a stream: feed(object) sends one line, end() ends it
@@ -261,10 +261,71 @@ class ShapeTests(unittest.TestCase):
 
     def test_the_header_and_the_pairing_wait_are_serve_js_own(self) -> None:
         serve = (WEB / "serve.js").read_text(encoding="utf-8")
-        self.assertIn('const open = (path, body, signal) => ready.then(() => fetch(path, {method: "POST"', serve)
-        self.assertIn('"X-Harness-Board": "1"', serve[serve.index("const open ="):serve.index("function call(")])
+        self.assertIn('const wire = (path, body, signal) => ready.then(() => fetch(path, {method: "POST"', serve)
+        self.assertIn('"X-Harness-Board": "1"', serve[serve.index("const wire ="):serve.index("function call(")])
         for name in ("store.js", "actions.js"):
             self.assertNotIn("X-Harness-Board", (WEB / name).read_text(encoding="utf-8"))
+
+
+REAL = r"""
+const assert = require("assert"), fs = require("fs");
+const dir = process.argv[2];
+const read = (name) => fs.readFileSync(dir + "/" + name, "utf8");
+const settle = () => new Promise((r) => setImmediate(r));
+const fetched = [], statuses = [];
+// the pairing: every /api/status waits until the test answers it
+const fetch_ = (path, opts) => {
+  fetched.push({path, opts: opts || {}});
+  if (path === "/api/status") return new Promise((res) => statuses.push(() => res({ok: true, json: () => Promise.resolve({paired: true, started: "", now: ""})})));
+  return new Promise(() => {});   // the stream or a call that never answers
+};
+const answerPairing = async () => { for (let i = 0; i < 10; i++) { await settle(); statuses.splice(0).forEach((f) => f()); } };
+const win = {addEventListener() {}}; win.parent = win;
+const node = () => ({lastChild: {}, append() {}, remove() {}, addEventListener() {}, setAttribute() {}, classList: {add() {}, remove() {}, toggle() {}}, replaceChildren() {}, dataset: {}, textContent: "", querySelector: () => null});
+const document = {body: node(), activeElement: null, addEventListener() {}, removeEventListener() {}, querySelector: () => null, documentElement: {lang: "en"}};
+function load(names, data) {
+  const make = new Function("DATA", "document", "window", "location", "history", "fetch", "t", "h", "isEnter", "plainWords", "copyCommand", "CHAT", "AUTORUN", "DOCK", "TERM", "requestAnimationFrame", "addEventListener",
+    names.map(read).join("\n") + "\nreturn {SERVE, " + (names.includes("store.js") ? "STORE" : "") + "};");
+  return make(data, document, win, {hash: "", pathname: "/", origin: "http://board", reload() {}}, {replaceState() {}}, fetch_, (k) => k, () => node(), () => false, (x) => x, () => {}, {}, {}, {}, {}, (f) => setTimeout(f, 0), () => {});
+}
+"""
+
+
+class RealServeTests(unittest.TestCase):
+    def run_js(self, body: str) -> None:
+        if not NODE:
+            self.skipTest("node is not installed")
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "check.js"
+            file.write_text(REAL + "\n(async () => {\n" + body + "\n})().then(() => (console.log('ok'), process.exit(0)), (e) => { console.error(e); process.exit(1); });\n", encoding="utf-8")
+            done = subprocess.run([NODE, str(file), str(WEB)], capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        self.assertIn("ok", done.stdout)
+
+    def test_the_real_serve_js_wire_is_a_promise_waits_for_the_pairing_and_sends_the_header(self) -> None:
+        self.run_js(r"""
+const {SERVE} = load(["serve.js"], {serve: {actions: []}});
+const call = SERVE.wire("/api/stream", {topics: ["rows"]}, undefined);
+assert.ok(call instanceof Promise); assert.strictEqual(typeof call.then, "function");
+await settle(); assert.ok(!fetched.some((f) => f.path === "/api/stream"));      // the pairing has not answered: nothing is sent yet
+await answerPairing();
+const sent = fetched.find((f) => f.path === "/api/stream"); assert.ok(sent);
+assert.strictEqual(sent.opts.method, "POST"); assert.strictEqual(sent.opts.headers["X-Harness-Board"], "1");
+assert.deepStrictEqual(JSON.parse(sent.opts.body), {topics: ["rows"]});
+assert.strictEqual(SERVE.open(), false);                                            // `open` is still the question "is a window open"
+assert.strictEqual(typeof SERVE.open(), "boolean");
+""")
+
+    def test_the_real_store_opens_the_stream_through_the_real_serve_js(self) -> None:
+        self.run_js(r"""
+const data = {core: "hub", epoch: "e1", seq: 4, rows: [], serve: {actions: []}};
+const {SERVE, STORE} = load(["serve.js", "store.js"], data);
+STORE.start(data);
+await answerPairing();
+const sent = fetched.find((f) => f.path === "/api/stream"); assert.ok(sent, "no request to /api/stream");
+assert.strictEqual(sent.opts.headers["X-Harness-Board"], "1");
+assert.deepStrictEqual(JSON.parse(sent.opts.body), {topics: ["rows", "acts"], since: 4, epoch: "e1"});
+""")
 
 
 if __name__ == "__main__":

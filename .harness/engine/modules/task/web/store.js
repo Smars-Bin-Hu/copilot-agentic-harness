@@ -1,5 +1,5 @@
 // One state of the board in the browser (1.9.x, interface 1.9 sections 3, 4, 5): the rows of the tasks, kept once, and the numbered changes that move them.
-// Needs serve.js (SERVE.open: the pairing wait and the header). Only a page the server sends with `core: "hub"` in its data does anything; a page saved as a file, or a board that
+// Needs serve.js (SERVE.wire: the pairing wait and the header). Only a page the server sends with `core: "hub"` in its data does anything; a page saved as a file, or a board that
 // runs the classic core, has no STORE: `STORE.on()` is false and no request is ever made. No view reads from it yet.
 //   The outermost page opens POST /api/stream and reads lines. A line `ev` is taken only when its seq is the one held plus 1; an older one is dropped; a gap, `resync` or a new epoch
 //   connects again. A stream that cannot open, breaks or is silent for 30 s changes to the long poll POST /api/state; the stream is tried again every 60 s.
@@ -123,7 +123,7 @@ const STORE = (function () {
     changed();
   }
   function openStream(full) {
-    if (!on || framed || typeof fetch !== "function" || typeof SERVE === "undefined" || !SERVE.open) { if (on && !framed) setLink("down"); return; }
+    if (!on || framed || typeof fetch !== "function" || typeof SERVE === "undefined" || !SERVE.wire) { if (on && !framed) setLink("down"); return; }
     const mine = ++sgen;
     stop(ctl); clearTimeout(idle); clearTimeout(retry);
     ctl = typeof AbortController === "function" ? new AbortController() : null;
@@ -134,7 +134,7 @@ const STORE = (function () {
       openStream(fullAgain);
     };
     quiet();
-    SERVE.open("/api/stream", body(full), ctl ? ctl.signal : undefined).then((response) => {
+    SERVE.wire("/api/stream", body(full), ctl ? ctl.signal : undefined).then((response) => {
       if (mine !== sgen) return;
       if (!response.ok || !response.body || !response.body.getReader) throw new Error("no stream");
       const reader = response.body.getReader(), decoder = new TextDecoder();
@@ -178,7 +178,7 @@ const STORE = (function () {
       pctl = typeof AbortController === "function" ? new AbortController() : null;
       const ask = Object.assign(body(full), {wait: WAIT});
       full = false;
-      SERVE.open("/api/state", ask, pctl ? pctl.signal : undefined).then((response) => response.json().then((data) => {
+      SERVE.wire("/api/state", ask, pctl ? pctl.signal : undefined).then((response) => response.json().then((data) => {
         if (mine !== pgen) return;
         if (!response.ok || !data || data.off) throw new Error("no answer");
         if (link === "down") setLink("poll");

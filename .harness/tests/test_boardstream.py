@@ -317,7 +317,7 @@ def checker_threads() -> int:
 class CompareOffTests(HubCase):
     def test_without_the_variable_no_thread_and_the_meter_has_the_hub_without_compare(self) -> None:
         self.assertEqual(checker_threads(), 0)
-        result = self.request("POST", "/api/meter")[1]["result"]
+        result = self.request("POST", "/api/meter")[1]
         self.assertEqual(result["hub"], {"epoch": "e1", "seq": 1, "rows": 1})
 
 
@@ -347,7 +347,7 @@ class CompareOnTests(HubCase):
         compare: Dict[str, Any] = {}
         while time.time() < deadline and not compare.get("rounds"):
             time.sleep(0.05)
-            compare = self.request("POST", "/api/meter")[1]["result"]["hub"].get("compare", {})
+            compare = self.request("POST", "/api/meter")[1]["hub"].get("compare", {})
         self.assertGreaterEqual(compare["rounds"], 1)
         self.assertEqual(compare["mismatch_rounds"], compare["rounds"])
         self.assertEqual(compare["last"], [{"task": NAME, "field": "stage"}])
@@ -365,4 +365,37 @@ class CompareClassicTests(ServeCase):
 
     def test_the_classic_core_has_no_thread_and_no_hub_key(self) -> None:
         self.assertEqual(checker_threads(), 0)
-        self.assertNotIn("hub", self.request("POST", "/api/meter")[1]["result"])
+        self.assertNotIn("hub", self.request("POST", "/api/meter")[1])
+
+
+class RealHubMeterTests(ServeCase):
+    """The real `start_hub` with the real `statehub.Hub` and a tiny build: the key comes from the real endpoint."""
+    check = ""
+
+    def make_link(self) -> Any:
+        override = config.override_path(self.root, "task")
+        override.parent.mkdir(parents=True, exist_ok=True)
+        override.write_text(json.dumps({"board": {"core": "hub"}}), encoding="utf-8")
+        env = {"HARNESS_HUB_COMPARE": self.check} if self.check else {}
+        for patch in (mock.patch.dict(os.environ, env), mock.patch.object(boardserve.Board, "_rows_once", lambda self: {"rows": [{"name": "alpha"}], "hidden": 0})):
+            patch.start()
+            self.addCleanup(patch.stop)
+        return None
+
+    def test_hub_key_without_the_checker(self) -> None:
+        if self.check:
+            self.skipTest("the checked class has its own test")
+        answer = self.request("POST", "/api/meter")[1]
+        self.assertIn("result", answer)
+        self.assertEqual((answer["hub"]["rows"], sorted(answer["hub"])), (1, ["epoch", "rows", "seq"]))
+        self.assertEqual(checker_threads(), 0)
+
+
+class RealHubMeterCheckedTests(RealHubMeterTests):
+    check = "30"
+
+    def test_hub_key_with_the_checker(self) -> None:
+        answer = self.request("POST", "/api/meter")[1]
+        self.assertEqual(sorted(answer["hub"]), ["compare", "epoch", "rows", "seq"])
+        self.assertEqual(answer["hub"]["compare"]["rounds"], 0)
+        self.assertEqual(checker_threads(), 1)

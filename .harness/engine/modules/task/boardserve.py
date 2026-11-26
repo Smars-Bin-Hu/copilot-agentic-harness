@@ -2804,13 +2804,13 @@ def handler_for(board: Board) -> type:
                 except Exception as error:  # noqa: BLE001 - a refusal is shown in the settings panel
                     return self.answer(409, {"error": str(error)})
             if path == "/api/meter":  # 1.8.60: the meter of this process (requests, loops, file checks), read only like /api/ready; no task name or body is in it
-                result = meter.snapshot()
-                if board.hub is not None:
+                extra: Dict[str, Any] = {}
+                if board.hub is not None:  # next to `result`, not inside it
                     try:
-                        result = dict(result, hub=board.hub_meter())
+                        extra["hub"] = board.hub_meter()
                     except Exception:  # noqa: BLE001 - a note about the hub must not break the meter
                         pass
-                return self.answer(200, {"result": result})
+                return self.answer(200, {"result": meter.snapshot(), **extra})
             if path == "/api/wall":  # the pictures of the wallpaper folder: a read, as /api/board is
                 try:
                     return self.answer(200, {"wall": wallpaper.listing(board.root)})

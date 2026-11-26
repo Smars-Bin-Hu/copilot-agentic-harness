@@ -101,6 +101,16 @@ def run_modules(root: Path, event: HookEvent, ctx: Context, names: List[str], gu
     return sources, ran, facts
 
 
+def preload(names: List[str]) -> None:
+    """(1.8.59, C3) Read the code of the modules of this event before the session lock is taken, so the lock is held for the judgment and not for the disk. A module that cannot be loaded is not dealt with here:
+    `run_modules` imports it again inside the lock, meets the same fault and ends as it always did (the guardrail refuses, the log has its line)."""
+    for name in names:
+        try:
+            importlib.import_module(f"modules.{name}")
+        except BaseException:  # noqa: BLE001 - only the load is tried here; `run_modules` meets the fault again
+            pass
+
+
 def process(raw: str, root: Path) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Payload text in, (runtime output, call record) out. Raises on any failure to decide; a failure after the decision was made (the state written back, the record of the call) leaves the decision as it is."""
     payload = json.loads(raw)
@@ -121,6 +131,7 @@ def process(raw: str, root: Path) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     denial = None
     admin = False
     parent_session_id = None
+    preload(names)
     waiting = time.monotonic()
     got: List[float] = []
     try:

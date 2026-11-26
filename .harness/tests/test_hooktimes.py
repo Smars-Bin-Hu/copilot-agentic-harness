@@ -167,5 +167,71 @@ class InProcess(HarnessTestCase):
         self.assertEqual(self.rows()[-1]["t"]["since"], 0)
 
 
+class LoadBeforeLock(HarnessTestCase):
+    """(1.8.59, C3) The code of the modules is read before the session lock is taken, so the lock is held for the judgment only."""
+
+    def modules_of(self, data: Dict[str, Any]) -> List[str]:
+        event = hook.adapters.detect(data).parse(data)
+        return hook.registry_module.modules_for(hook.registry_module.load_registry(self.root), event.event)
+
+    def unload(self, names: List[str]) -> None:
+        for name in names:
+            sys.modules.pop(f"modules.{name}", None)
+
+    def test_every_module_of_the_event_is_loaded_when_the_lock_is_entered(self) -> None:
+        for data in (CALL, payload("UserPromptSubmit", SESSION, prompt="hello")):
+            names = self.modules_of(data)
+            self.assertTrue(names)
+            self.unload(names)
+            seen: List[List[str]] = []
+            real = state_module.session
+
+            def looking(*args: Any, **kwargs: Any) -> Any:
+                seen.append([name for name in names if f"modules.{name}" not in sys.modules])
+                return real(*args, **kwargs)
+
+            with mock.patch.object(state_module, "session", looking):
+                hook.answer(json.dumps(data), self.root)
+            self.assertEqual(seen, [[]], "a module was still on disk when the lock was entered")
+
+    def failing(self, broken: str) -> Any:
+        real = hook.importlib.import_module
+
+        def load(name: str, *args: Any, **kwargs: Any) -> Any:
+            if name == f"modules.{broken}":
+                raise ImportError("cannot load " + broken)
+            return real(name, *args, **kwargs)
+
+        return mock.patch.object(hook.importlib, "import_module", load)
+
+    def lines(self, session: str) -> List[Dict[str, Any]]:
+        path = self.root / ".harness" / "runtime" / "logs" / "vscode" / f"{session}.jsonl"
+        rows = [json.loads(text) for text in path.read_text(encoding="utf-8").splitlines() if text.strip()]
+        return [{key: value for key, value in row.items() if key not in ("ms", "pid", "t", "at", "ts", "time", "timestamp", "nonce")} for row in rows]
+
+    def test_a_module_that_cannot_be_loaded_ends_as_it_did_before_the_early_load(self) -> None:
+        cases = (
+            ("gate", pre_tool("lb-1", "Bash", {"command": "echo hi"})),  # a guardrail on a PreToolUse call: refused
+            ("gate", payload("UserPromptSubmit", "lb-2", prompt="hello")),  # another event: not refused, the agent is told
+            ("observe", payload("PostToolUseFailure", "lb-3", tool_name="Bash", tool_input={"command": "x"}, tool_result={"result_type": "failure", "text_result_for_llm": "no"})),
+        )
+        for broken, data in cases:
+            session = data["session_id"]
+            with self.failing(broken), mock.patch.object(hook, "preload", lambda names: None):
+                before = hook.answer(json.dumps(data), self.root)
+            lines_before = self.lines(session)
+            (self.root / ".harness" / "runtime" / "logs" / "vscode" / f"{session}.jsonl").unlink()
+            state_module.state_path(self.root, "vscode", session).unlink(missing_ok=True)
+            with self.failing(broken):
+                after = hook.answer(json.dumps(data), self.root)
+            self.assertEqual(after, before, broken)
+            self.assertEqual(self.lines(session), lines_before, broken)
+            if data["hook_event_name"] == "PreToolUse" and broken == "gate":
+                self.assertEqual(after.get("permissionDecision"), "deny", after)
+            elif broken == "gate":
+                self.assertNotIn("permissionDecision", after, after)
+                self.assertIn("gate", json.dumps(after) + json.dumps(lines_before), "the agent or the log tells which module failed")
+
+
 if __name__ == "__main__":
     unittest.main()

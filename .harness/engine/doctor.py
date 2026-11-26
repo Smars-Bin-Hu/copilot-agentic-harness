@@ -50,6 +50,9 @@ SCRIPT_SUFFIXES = (".bat", ".cmd", ".ps1")  # (1.8.58) Copilot's `exec` starts o
 SERVICE_SAMPLE = 40  # the newest hook calls whose `via` says who judged them
 SERVICE_QUIET = ("absent", "dead", "")  # the board was not running: not a fault of the service. `born` is not here: the system would not tell this process whether the board runs (Windows: access denied), which is a problem to report
 SERVICE_MIN = 3  # the calls judged by the hook process for a reason of its own (not `SERVICE_QUIET`) that make a warning, however few the calls are
+DEADLINE_WHY = ("deadline", "deadline-start", "deadline-arm")  # `why` of a row that the hook process answered by its own deadline (`hookdeadline.py`)
+DEADLINE_STAGES = ("pre", "ask", "load", "lock_wait", "lock_hold")  # the stage times `t` of a row that can be what took the time
+LATE_START_MS = 120000  # a hook process that began this long after Copilot started it is past saving: its row has `t.pre` of at least this
 SERVICE_START_SECONDS = 30  # a board that began less ago has not written `hookserve.json` yet (the service starts after the page is listening, and the doctor of the Enter screen runs in between)
 CLIENT_DAYS = 7  # the hook client's own trace is checked for this long
 CLIENT_GRACE_SECONDS = 60  # a line this new may be ahead of the board's own record
@@ -440,7 +443,7 @@ def check_hook_timeouts(report: Report, root: Path, now: Optional[float] = None)
     ask = hook_ack_words(fresh, now)
     shown = lambda found: ", ".join(f"{kind} {count}" for kind, count in sorted(found.items()))  # noqa: E731
     if counts.get("preToolUse"):  # a call ran without the gate
-        report.error(say("doctor.hook.timeouts", sessions=read, seconds=f"{limit:.0f}", counts=shown(counts), gate=counts["preToolUse"]) + ask)
+        report.error(say("doctor.hook.timeouts", sessions=read, seconds=f"{limit:.0f}", counts=shown(counts), gate=counts["preToolUse"], late=late_start_words(root)) + ask)
     elif counts:  # (1.8.52) another hook only records or adds words: Copilot went on without them, and no call passed the gate unjudged. The board's red "cannot work" box was wrong for it (work PC, 2026-11-24)
         report.warn(say("doctor.hook.timeouts_record", sessions=read, seconds=f"{limit:.0f}", counts=shown(counts)))
     elif older:
@@ -451,6 +454,15 @@ def check_hook_timeouts(report: Report, root: Path, now: Optional[float] = None)
         report.ok(say("doctor.hook.timeouts_none", sessions=read, seconds=f"{limit:.0f}"))
     if fresh and os.environ.get(TOPICS) and all(can_acknowledge(event, now) for event in fresh) and len(fresh) <= MAX_ACK:  # the board's own run: the identities to hand back with the Acknowledge button (an event that cannot be acknowledged keeps the button away)
         report.mark("hook-timeouts " + json.dumps(sorted({event["key"] for event in fresh}), separators=(",", ":")))
+
+
+def late_start_words(root: Path) -> str:
+    """(1.8.60) The end of the error about calls that ran without the gate: how many hook rows of the recent sessions began 120 s or more after Copilot started them (`t.pre`), the hook processes that were too late for the deadline. "" when none or the rows cannot be read."""
+    try:
+        late = sum(1 for row in recent_calls(root) if (stage_of(row, "pre") or 0.0) >= LATE_START_MS)
+    except Exception:  # noqa: BLE001 - the error stands without it
+        return ""
+    return say("doctor.hook.timeouts_late", late=late) if late else ""
 
 
 def hook_ack_words(fresh: List[Dict[str, Any]], now: Optional[float] = None) -> str:
@@ -550,6 +562,47 @@ def check_hook_service(report: Report, root: Path, rows: Optional[List[Dict[str,
         text += " " + say("doctor.hook.service_stale")
     if "born" in counts:
         text += " " + say("doctor.hook.service_born")
+    report.warn(text)
+
+
+def stage_of(row: Dict[str, Any], key: str) -> Optional[float]:
+    """A stage time `t[key]` (milliseconds) of a hook row, or None when it is not a number."""
+    stages = row.get("t")
+    value = stages.get(key) if isinstance(stages, dict) else None
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def slowest_stage(rows: List[Dict[str, Any]]) -> str:
+    """The stage that took longest, from the middle value of each `t` key in the rows (`pre`, `ask`, `load`, `lock_wait`, `lock_hold`), as `name N s`; "" when no row says."""
+    best = ("", 0.0)
+    for key in DEADLINE_STAGES:
+        values = sorted(value for value in (stage_of(row, key) for row in rows) if value is not None)
+        if values and values[len(values) // 2] > best[1]:
+            best = (key, values[len(values) // 2])
+    return f"{best[0]} {best[1] / 1000:.0f}" if best[0] else ""
+
+
+def check_hook_deadline(report: Report, root: Path, rows: Optional[List[Dict[str, Any]]] = None) -> None:
+    """(1.8.60) Hook calls that the hook process answered by its own deadline (`why` = `deadline`: ran out of time while judging; `deadline-start`: the process began 100 to 120 s late; `deadline-arm`: the timer could not be started).
+    A PreToolUse call was refused with "run it again", so no call went ungated, but the hook is too slow on this computer: a warning with the count of each reason, the newest time and the slowest stage of those rows (`t` of the row)."""
+    try:
+        found = recent_calls(root) if rows is None else rows
+    except Exception:  # noqa: BLE001 - check_hook_activity says that the logs cannot be read
+        return
+    late = [row for row in found if row.get("why") in DEADLINE_WHY]
+    if not late:
+        if any(row.get("via") in ("service", "local") for row in found):
+            report.ok(say("doctor.hook.deadline_none"))
+        return
+    counts: Dict[str, int] = {}
+    for row in late:
+        counts[str(row["why"])] = counts.get(str(row["why"]), 0) + 1
+    reasons = ", ".join(f"{name} {count}" for name, count in sorted(counts.items(), key=lambda item: (-item[1], item[0])))
+    newest = max(str(row.get("at") or "") for row in late)
+    text = say("doctor.hook.deadline", count=len(late), reasons=reasons, when=newest[:19].replace("T", " ") + " UTC" if newest else "?")
+    stage = slowest_stage(late)
+    if stage:
+        text += " " + say("doctor.hook.deadline_stage", stage=stage.split()[0], seconds=stage.split()[1])
     report.warn(text)
 
 
@@ -857,20 +910,23 @@ def check_hook_config(report: Report, root: Path, registry: Dict[str, Any]) -> N
         report.ok(say("doctor.hookcfg.ok", count=len(configured & needed)))
 
 
+HOOK_START_CONSEQUENCE = {"launch.py": "doctor.hookstart.launch", "hookdeadline.py": "doctor.hookstart.deadline", "hook.py": "doctor.hookstart.hook"}
+
+
 def check_hook_start(report: Report, root: Path) -> None:
-    """(1.7.38, C13 FR2 4) The two files the hook starts from, `launch.py` and `hook.py`, can be compiled. A syntax error in `hook.py` made the hook exit with no answer; the launcher now refuses commands and writes in its place,
-    and this says which file and line so that the person can put it back. A fault in `launch.py` itself cannot be covered: Copilot cannot start it."""
+    """(1.7.38, C13 FR2 4) The files the hook starts from, `launch.py`, `hookdeadline.py` and `hook.py`, can be compiled. A syntax error in `hook.py` made the hook exit with no answer; the launcher now refuses commands and writes in its place,
+    and this says which file and line so that the person can put it back. (1.8.60) `hookdeadline.py` is the same: the launcher cannot load it and refuses in its place. A fault in `launch.py` itself cannot be covered: Copilot cannot start it."""
     folder = root / ".harness" / "engine"
     bad = 0
-    for name in ("launch.py", "hook.py"):
+    for name in ("launch.py", "hookdeadline.py", "hook.py"):
         try:
             compile((folder / name).read_text(encoding="utf-8-sig"), str(folder / name), "exec")
         except SyntaxError as error:
             bad += 1
-            report.error(say("doctor.hookstart.broken", file=f".harness/engine/{name}", line=error.lineno or 0, error=" ".join(str(error.msg).split()), consequence=say("doctor.hookstart.launch" if name == "launch.py" else "doctor.hookstart.hook")))
+            report.error(say("doctor.hookstart.broken", file=f".harness/engine/{name}", line=error.lineno or 0, error=" ".join(str(error.msg).split()), consequence=say(HOOK_START_CONSEQUENCE[name])))
         except (OSError, ValueError) as error:
             bad += 1
-            report.error(say("doctor.hookstart.unreadable", file=f".harness/engine/{name}", error=" ".join(str(error).split())[:200], consequence=say("doctor.hookstart.launch" if name == "launch.py" else "doctor.hookstart.hook")))
+            report.error(say("doctor.hookstart.unreadable", file=f".harness/engine/{name}", error=" ".join(str(error).split())[:200], consequence=say(HOOK_START_CONSEQUENCE[name])))
     if not bad:
         report.ok(say("doctor.hookstart.ok"))
 
@@ -1581,7 +1637,7 @@ def check_integrity(report: Report, root: Path) -> None:
 
 PROGRESS = "HARNESS_DOCTOR_PROGRESS"  # set by the board (1.7.43): each step is told on stderr as it starts, for the Enter screen's progress bar
 PROGRESS_MARK = "harness-doctor-step"
-STEPS = ('python', 'interpreter', 'short_command', 'files', 'tool_kinds', 'hook_config', 'hook_matcher', 'hook_start', 'messages', 'hook_activity', 'hook_timeouts', 'hook_idle', 'hook_python', 'hook_service', 'hook_client_trace', 'hooks_ran', 'agents', 'logs', 'unseen', 'overrides', 'output', 'user', 'targets', 'location', 'knowledge_base', 'skills', 'company', 'toolpacks', 'integrity', 'standards', 'task_names', 'optional_packages', 'vscode', 'systems', 'modules')
+STEPS = ('python', 'interpreter', 'short_command', 'files', 'tool_kinds', 'hook_config', 'hook_matcher', 'hook_start', 'messages', 'hook_activity', 'hook_timeouts', 'hook_idle', 'hook_python', 'hook_service', 'hook_deadline', 'hook_client_trace', 'hooks_ran', 'agents', 'logs', 'unseen', 'overrides', 'output', 'user', 'targets', 'location', 'knowledge_base', 'skills', 'company', 'toolpacks', 'integrity', 'standards', 'task_names', 'optional_packages', 'vscode', 'systems', 'modules')
 
 
 def tick(name: str) -> None:
@@ -1664,6 +1720,8 @@ def run(root: Path, accept: bool = False, accept_hooks: bool = False) -> int:
     check_hook_python(report)
     tick('check_hook_service')
     check_hook_service(report, root)
+    tick('check_hook_deadline')
+    check_hook_deadline(report, root)
     tick('check_hook_client_trace')
     check_hook_client_trace(report, root, registry=registry)
     tick('check_hooks_ran')

@@ -279,7 +279,7 @@ Every text the engine prints is in `.harness/engine/core/messages.en.json` and `
 
 ## Hook events
 
-They are set in [.github/hooks/harness.json](../.github/hooks/harness.json), and all start `launch.py`, which loads `hook.py`.
+They are set in [.github/hooks/harness.json](../.github/hooks/harness.json), and all start `launch.py`, which loads `hookdeadline.py` (the hook answers by itself 20 seconds before the 120-second `timeoutSec`: a PreToolUse is refused with "busy, run it again") and `hook.py`.
 
 | Event | Who handles it |
 | --- | --- |

@@ -362,6 +362,94 @@ class HooksRanTests(Case):
         self.assertEqual(self.report.lines, [])
 
 
+class HookStartFilesTests(Case):
+    """(1.8.60) `hookdeadline.py` is one of the files the hook starts from."""
+
+    def copy_engine(self) -> Path:
+        import shutil
+
+        folder = self.root / ".harness" / "engine"
+        shutil.copytree(support.REPO / ".harness" / "engine", folder, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
+        return folder
+
+    def test_a_syntax_error_in_hookdeadline_is_red_with_its_own_words(self) -> None:
+        folder = self.copy_engine()
+        doctor.check_hook_start(self.report, self.root)
+        self.assertEqual(self.report.errors, 0, self.lines())
+        self.assertIn("hookdeadline.py", self.lines())
+        self.report = doctor.Report()
+        (folder / "hookdeadline.py").write_text("def broken(:\n    pass\n", encoding="utf-8")
+        doctor.check_hook_start(self.report, self.root)
+        self.assertEqual(self.report.errors, 1)
+        self.assertIn(".harness/engine/hookdeadline.py", self.lines())
+        self.assertIn(messages.text("doctor.hookstart.deadline"), self.lines())
+
+    def test_a_missing_hookdeadline_is_red(self) -> None:
+        folder = self.copy_engine()
+        (folder / "hookdeadline.py").unlink()
+        doctor.check_hook_start(self.report, self.root)
+        self.assertEqual(self.report.errors, 1)
+        self.assertIn(messages.text("doctor.hookstart.deadline"), self.lines())
+
+
+class DeadlineRowsTests(Case):
+    def row(self, why: str, minutes_ago: float, **stages: float) -> Dict[str, Any]:
+        return {"at": stamp(minutes_ago), "event": "PreToolUse", "via": "local", "why": why, "decision": "deny", "kind": "engine", "t": dict(stages)}
+
+    def test_each_reason_is_counted_with_the_newest_time_and_the_slowest_stage(self) -> None:
+        rows = [self.row("deadline", 30, pre=500.0, lock_hold=60000.0), self.row("deadline", 20, pre=400.0, lock_hold=70000.0), self.row("deadline-start", 10, pre=105000.0), self.row("deadline-arm", 5, pre=300.0)]
+        rows += [{"at": stamp(40), "event": "PreToolUse", "via": "service", "why": ""}]
+        self.session_log("s1", rows)
+        doctor.check_hook_deadline(self.report, self.root)
+        text = self.lines()
+        self.assertEqual(self.report.errors, 0)
+        self.assertIn("[WARN]", text)
+        self.assertIn(messages.text("doctor.hook.deadline", count=4, reasons="deadline 2, deadline-arm 1, deadline-start 1", when="2026-11-25 11:55:00 UTC"), text)
+        self.assertIn(messages.text("doctor.hook.deadline_stage", stage="lock_hold", seconds="70"), text)  # the middle value of each stage: lock_hold 70 s beats pre 0.5 s
+
+    def test_the_stage_is_left_out_when_no_row_has_one(self) -> None:
+        doctor.check_hook_deadline(self.report, self.root, [{"at": stamp(5), "event": "PreToolUse", "via": "local", "why": "deadline"}])
+        self.assertIn("[WARN]", self.lines())
+        self.assertNotIn(messages.text("doctor.hook.deadline_stage", stage="pre", seconds="0")[:6], self.lines())
+
+    def test_no_such_row_is_ok_and_no_rows_say_nothing(self) -> None:
+        doctor.check_hook_deadline(self.report, self.root, [{"at": stamp(5), "event": "PreToolUse", "via": "local", "why": "absent"}])
+        self.assertIn("[OK]", self.lines())
+        self.report = doctor.Report()
+        doctor.check_hook_deadline(self.report, self.root, [])
+        self.assertEqual(self.report.lines, [])
+
+    def test_the_messages_and_the_step_exist_in_both_languages(self) -> None:
+        for key in ("deadline", "deadline_stage", "deadline_none", "timeouts_late"):
+            for language in ("en", "zh"):
+                self.assertTrue(messages.table(language).get(f"doctor.hook.{key}"), (key, language))
+        self.assertTrue(messages.table("zh").get("doctor.hookstart.deadline"))
+        self.assertIn("hook_deadline", doctor.STEPS)
+
+
+class LateStartTests(Case):
+    """The error about calls that ran without the gate says how many hook processes began 120 s or more late."""
+
+    def run_check(self, rows: List[Dict[str, Any]]) -> str:
+        self.session_log("s1", rows)
+        pre = [{"stamp": "2026-11-25T11:00:00.000Z", "at": NOW.timestamp() - 3600, "tools": ["view"], "key": "s1:h1"}]
+        with mock.patch.object(doctor, "scan_hook_timeouts", return_value=(1, 120.0, {"preToolUse": 1}, {}, pre)):
+            doctor.check_hook_timeouts(self.report, self.root, NOW.timestamp())
+        return self.lines()
+
+    def test_it_stays_an_error_and_says_what_is_true_now(self) -> None:
+        text = self.run_check([{"at": stamp(5), "event": "PreToolUse", "via": "local", "why": "", "t": {"pre": 130000.0}}, {"at": stamp(4), "event": "PreToolUse", "via": "local", "why": "", "t": {"pre": 120000}}, {"at": stamp(3), "event": "PreToolUse", "via": "local", "why": "", "t": {"pre": 5000.0}}])
+        self.assertEqual(self.report.errors, 1)
+        self.assertIn(messages.text("doctor.hook.timeouts", sessions=1, seconds="120", counts="preToolUse 1", gate=1, late=messages.text("doctor.hook.timeouts_late", late=2)), text)
+        self.assertIn("--accept-hooks", text)
+
+    def test_with_no_such_row_the_count_is_not_said(self) -> None:
+        text = self.run_check([{"at": stamp(5), "event": "PreToolUse", "via": "local", "why": "", "t": {"pre": 900.0}}])
+        self.assertEqual(self.report.errors, 1)
+        self.assertIn(messages.text("doctor.hook.timeouts", sessions=1, seconds="120", counts="preToolUse 1", gate=1, late=""), text)
+        self.assertNotIn(messages.text("doctor.hook.timeouts_late", late=0)[:12], text)
+
+
 class ConfigTests(unittest.TestCase):
     def test_the_hook_arguments_have_no_isolated_flag(self) -> None:
         self.assertEqual(doctor.HOOK_ARGS, ["-S", doctor.HOOK_ENTRY])

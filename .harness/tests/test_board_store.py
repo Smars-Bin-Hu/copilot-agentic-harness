@@ -1,0 +1,271 @@
+"""store.js and actions.js (1.9.x): the page's one state, the numbered lines that move it, pending items, and the iframe way.
+They run in node with a fake SERVE.open whose answer is a stream the test feeds line by line, and a fake clock."""
+
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+import support  # noqa: F401 - the engine on sys.path
+
+WEB = Path(__file__).resolve().parents[1] / "engine" / "modules" / "task" / "web"
+NODE = shutil.which("node")
+
+PRELUDE = r"""
+const assert = require("assert"), fs = require("fs");
+const code = ["store.js", "actions.js"].map((name) => fs.readFileSync(process.argv[2] + "/" + name, "utf8")).join("\n");
+let now = 0; const timers = [];
+const fakeSet = (f, ms) => { const t = {f, at: now + ms, on: true}; timers.push(t); return t; };
+const fakeClear = (t) => { if (t) t.on = false; };
+const advance = async (ms) => { const end = now + ms; for (;;) { await settle(); const next = timers.filter((t) => t.on && t.at <= end).sort((a, b) => a.at - b.at)[0]; if (!next) break; now = next.at; next.on = false; next.f(); } now = end; await settle(); };
+const settle = () => new Promise((r) => setImmediate(r));
+let frames = [];
+const frame = async () => { await settle(); const q = frames.splice(0); q.forEach((f) => f()); };
+const enc = new TextEncoder();
+let calls = [], posts = [], listeners = [], sent = [];
+// a call of SERVE.open waits until the test answers it
+const SERVE = {
+  open: (path, body, signal) => new Promise((res, rej) => calls.push({path, body, signal, res, rej})),
+  post: (path, body) => new Promise((res, rej) => posts.push({path, body, ok: res, no: (message, data) => rej(Object.assign(new Error(message), {data}))})),
+};
+// answers a call with a stream: feed(object) sends one line, end() ends it
+function stream(call, ok = true) {
+  const waits = []; const chunks = []; let ended = false;
+  const reader = {read: () => new Promise((res) => { if (chunks.length) res({done: false, value: chunks.shift()}); else if (ended) res({done: true}); else waits.push(res); }), cancel() {}};
+  const push = (chunk) => { if (waits.length) waits.shift()({done: false, value: chunk}); else chunks.push(chunk); };
+  call.res({ok, body: {getReader: () => reader}});
+  return {feed: (obj) => push(enc.encode(JSON.stringify(obj) + "\n")), raw: (text) => push(enc.encode(text)), end: () => { ended = true; while (waits.length) waits.shift()({done: true}); }};
+}
+const answer = (call, data, ok = true) => call.res({ok, json: () => Promise.resolve(data)});
+function boot(data, framed) {
+  const win = {}; const par = framed ? {postMessage: (msg, origin) => sent.push({msg, origin})} : win; win.parent = par;
+  const make = new Function("DATA", "SERVE", "window", "location", "setTimeout", "clearTimeout", "requestAnimationFrame", "addEventListener", "console",
+    code + "\nreturn {STORE, ACTIONS};");
+  const api = make(data, SERVE, win, {origin: "http://board"}, fakeSet, fakeClear, (f) => frames.push(f), (type, fn) => listeners.push({type, fn}), {error(e) { throw e; }});
+  api.STORE.start(data); api.parent = par;
+  return api;
+}
+const post = (fn, data, source) => listeners.filter((l) => l.type === "message").forEach((l) => l.fn({data, origin: "http://board", source}));
+const row = (name, v, more) => Object.assign({name, v, status: "open"}, more || {});
+const E = {core: "hub", epoch: "e1", seq: 7, rows: [row("a", 1), row("b", 1)]};
+const names = (api) => api.STORE.rows().map((r) => r.name).join(",");
+const lastCall = (path) => calls.filter((c) => c.path === path).pop();
+"""
+
+
+class StoreTests(unittest.TestCase):
+    def run_js(self, body: str) -> None:
+        if not NODE:
+            self.skipTest("node is not installed")
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "check.js"
+            file.write_text(PRELUDE + "\n(async () => {\n" + body + "\n})().then(() => console.log('ok'), (e) => { console.error(e); process.exit(1); });\n", encoding="utf-8")
+            done = subprocess.run([NODE, str(file), str(WEB)], capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        self.assertIn("ok", done.stdout)
+
+    def test_without_core_nothing_is_asked_and_the_store_is_off(self) -> None:
+        self.run_js(r"""
+for (const data of [{}, {core: "classic", rows: [row("a", 1)], epoch: "e", seq: 1}]) {
+  calls = []; posts = [];
+  const api = boot(data);
+  assert.strictEqual(api.STORE.on(), false); assert.strictEqual(calls.length, 0); assert.deepStrictEqual(api.STORE.rows(), []);
+  assert.strictEqual(api.STORE.link(), "down");
+  api.STORE.pend({cid: "c-1", name: "x"}); assert.deepStrictEqual(api.STORE.rows(), []);   // nothing pends in a page without a core
+  api.ACTIONS.run({path: "/api/create", body: {title: "t"}, pending: {name: "t"}});         // it just posts, as before: no cid, no pending item
+  assert.deepStrictEqual(posts[0].body, {title: "t"}); assert.deepStrictEqual(api.STORE.rows(), []);
+  await advance(120000); assert.strictEqual(calls.length, 0);
+}
+""")
+
+    def test_rows_come_at_once_from_the_embedded_data_and_the_stream_starts_from_its_numbers(self) -> None:
+        self.run_js(r"""
+const api = boot(E);
+assert.strictEqual(api.STORE.on(), true); assert.strictEqual(names(api), "a,b"); assert.strictEqual(api.STORE.get("b").v, 1);
+assert.strictEqual(calls.length, 1); assert.strictEqual(calls[0].path, "/api/stream");
+assert.deepStrictEqual(calls[0].body, {topics: ["rows", "acts"], since: 7, epoch: "e1"});
+assert.strictEqual(api.STORE.link(), "down");                                              // not yet: a stream is not there until it said hello
+const s = stream(calls[0]); s.feed({t: "hello", epoch: "e1", seq: 7}); await settle();
+assert.strictEqual(api.STORE.link(), "stream");
+""")
+
+    def test_an_event_with_the_next_seq_changes_the_rows_and_the_watchers_hear_once_per_frame(self) -> None:
+        self.run_js(r"""
+const api = boot(E); let heard = [];
+api.STORE.watch((rows) => heard.push(rows.map((r) => r.name + r.v).join(",")));
+const s = stream(calls[0]); s.feed({t: "hello", epoch: "e1", seq: 7});
+s.feed({t: "ev", seq: 8, topic: "rows", put: {a: row("a", 2)}});
+s.feed({t: "ev", seq: 9, topic: "rows", put: {c: row("c", 1)}, order: ["c", "a", "b"]});
+s.feed({t: "ev", seq: 10, topic: "rows", del: ["b"]});
+await settle(); await frame();
+assert.deepStrictEqual(heard, ["c1,a2"]);                                                  // three events, one frame, one call
+assert.strictEqual(api.STORE.seq(), 10);
+s.feed({t: "beat", seq: 10}); await settle(); await frame(); assert.strictEqual(heard.length, 1);
+""")
+
+    def test_an_older_seq_is_dropped_and_a_gap_connects_again_with_the_seq_held(self) -> None:
+        self.run_js(r"""
+const api = boot(E); let n = 0; api.STORE.watch(() => n++);
+const s = stream(calls[0]); s.feed({t: "hello", epoch: "e1", seq: 7});
+s.feed({t: "ev", seq: 8, topic: "rows", put: {a: row("a", 2)}});
+s.feed({t: "ev", seq: 8, topic: "rows", put: {a: row("a", 99)}});                          // the same number again
+s.feed({t: "ev", seq: 3, topic: "rows", put: {a: row("a", 98)}});                          // an old one
+await settle();
+assert.strictEqual(api.STORE.get("a").v, 2); assert.strictEqual(calls.length, 1);
+s.feed({t: "ev", seq: 11, topic: "rows", put: {a: row("a", 5)}});                           // 9 and 10 are missing
+await settle();
+assert.strictEqual(api.STORE.get("a").v, 2);
+assert.strictEqual(calls.length, 2); assert.strictEqual(calls[1].path, "/api/stream");
+assert.deepStrictEqual(calls[1].body, {topics: ["rows", "acts"], since: 8, epoch: "e1"});
+""")
+
+    def test_another_epoch_or_resync_starts_from_zero(self) -> None:
+        self.run_js(r"""
+const api = boot(E);
+let s = stream(calls[0]); s.feed({t: "hello", epoch: "e2", seq: 3});                         // another board process, and no snapshot with it
+await settle();
+assert.strictEqual(calls.length, 2); assert.deepStrictEqual(calls[1].body, {topics: ["rows", "acts"], since: 0, epoch: ""});
+s = stream(calls[1]); s.feed({t: "hello", epoch: "e2", seq: 3, snap: {rows: {z: row("z", 1)}, order: ["z"]}});
+await settle(); assert.strictEqual(names(api), "z"); assert.strictEqual(api.STORE.epoch(), "e2"); assert.strictEqual(api.STORE.seq(), 3);
+s.feed({t: "resync"}); await settle();
+assert.strictEqual(calls.length, 3); assert.deepStrictEqual(calls[2].body, {topics: ["rows", "acts"], since: 0, epoch: ""});
+""")
+
+    def test_a_stream_silent_for_30_s_changes_to_the_long_poll_and_is_tried_again_after_60_s(self) -> None:
+        self.run_js(r"""
+const api = boot(E);
+let s = stream(calls[0]); s.feed({t: "hello", epoch: "e1", seq: 7}); await settle();
+await advance(29000); assert.strictEqual(api.STORE.link(), "stream");
+s.feed({t: "beat", seq: 7}); await advance(29000); assert.strictEqual(api.STORE.link(), "stream");   // a line starts the 30 s again
+await advance(2000);
+assert.strictEqual(api.STORE.link(), "poll");
+const poll = lastCall("/api/state"); assert.ok(poll);
+assert.deepStrictEqual(poll.body, {topics: ["rows", "acts"], since: 7, epoch: "e1", wait: 20});
+answer(poll, {epoch: "e1", seq: 8, events: [{seq: 8, topic: "rows", put: {a: row("a", 4)}}]}); await settle();
+assert.strictEqual(api.STORE.get("a").v, 4); assert.strictEqual(api.STORE.link(), "poll");
+const again = lastCall("/api/state"); assert.notStrictEqual(again, poll); assert.strictEqual(again.body.since, 8);   // asks again with what it holds
+const before = calls.filter((c) => c.path === "/api/stream").length;
+await advance(60000);
+assert.strictEqual(calls.filter((c) => c.path === "/api/stream").length, before + 1);
+s = stream(lastCall("/api/stream")); s.feed({t: "hello", epoch: "e1", seq: 8}); await settle();
+assert.strictEqual(api.STORE.link(), "stream");                                            // taken back
+const stray = calls.filter((c) => c.path === "/api/state").length;
+answer(lastCall("/api/state"), {epoch: "e1", seq: 9, events: [{seq: 9, topic: "rows", put: {a: row("a", 9)}}]}); await settle();
+assert.strictEqual(api.STORE.get("a").v, 4);                                               // a late answer of the poll is not used any more
+assert.strictEqual(calls.filter((c) => c.path === "/api/state").length, stray);
+""")
+
+    def test_a_stream_that_cannot_open_or_breaks_uses_the_poll_and_a_poll_that_fails_says_down(self) -> None:
+        self.run_js(r"""
+const api = boot(E);
+calls[0].rej(new Error("offline")); await settle();
+assert.strictEqual(api.STORE.link(), "poll");
+lastCall("/api/state").rej(new Error("offline")); await settle();
+assert.strictEqual(api.STORE.link(), "down");
+await advance(5000); assert.strictEqual(lastCall("/api/state").body.wait, 20);
+answer(lastCall("/api/state"), {epoch: "e1", seq: 7, events: []}); await settle();
+assert.strictEqual(api.STORE.link(), "poll");
+// a snapshot older than what is held does not go over it
+answer(lastCall("/api/state"), {epoch: "e1", seq: 2, snap: {rows: {q: row("q", 1)}, order: ["q"]}}); await settle();
+assert.strictEqual(names(api), "a,b");
+""")
+
+    def test_a_pending_item_is_in_the_rows_fails_with_its_reason_and_goes_when_the_real_row_comes(self) -> None:
+        self.run_js(r"""
+const api = boot(E); let n = 0; api.STORE.watch(() => n++);
+const s = stream(calls[0]); s.feed({t: "hello", epoch: "e1", seq: 7});
+api.STORE.pend({cid: "c-1", name: "new one"});
+let rows = api.STORE.rows();
+assert.strictEqual(rows.length, 3); assert.strictEqual(rows[2].pending, true); assert.strictEqual(rows[2].state, "sending");
+assert.strictEqual(api.STORE.get("new one").cid, "c-1");
+api.STORE.fail("c-1", "no room"); rows = api.STORE.rows();
+assert.strictEqual(rows[2].state, "failed"); assert.strictEqual(rows[2].why, "no room");
+await frame(); assert.strictEqual(n, 1);
+s.feed({t: "ev", seq: 8, topic: "rows", put: {"new one": row("new one", 1, {cid: "c-1"})}}); await settle();
+rows = api.STORE.rows(); assert.strictEqual(rows.length, 3); assert.ok(!rows.some((r) => r.pending));   // the real row took its place
+api.STORE.pend({cid: "c-2", name: "x"}); api.STORE.drop("c-2"); assert.strictEqual(api.STORE.rows().length, 3);
+// another epoch keeps the pending item and marks it unsure
+api.STORE.pend({cid: "c-3", name: "y"});
+s.feed({t: "resync"}); await settle();
+const s2 = stream(calls[1]); s2.feed({t: "hello", epoch: "e9", seq: 1, snap: {rows: {}, order: []}}); await settle();
+assert.strictEqual(api.STORE.rows().length, 1); assert.strictEqual(api.STORE.rows()[0].uncertain, true);
+""")
+
+    def test_actions_run_puts_a_cid_in_the_body_and_fails_the_pending_item_on_an_error_answer(self) -> None:
+        self.run_js(r"""
+const api = boot(E);
+const done = api.ACTIONS.run({path: "/api/create", body: {title: "t"}, pending: {name: "t"}});
+const p = posts[0]; assert.ok(/^c-[0-9a-f]{16}$/.test(p.body.cid)); assert.strictEqual(p.body.title, "t");
+let item = api.STORE.rows()[2]; assert.strictEqual(item.cid, p.body.cid); assert.strictEqual(item.state, "sending");
+p.no("the folder is full", {fallback: "copy me"});
+await assert.rejects(done, /the folder is full/);
+item = api.STORE.rows()[2]; assert.strictEqual(item.state, "failed"); assert.strictEqual(item.why, "the folder is full"); assert.strictEqual(item.fallback, "copy me");
+// an answer that works leaves the item for the real row
+const ok = api.ACTIONS.run({path: "/api/send", body: {m: 1}, pending: {name: "m"}}); posts[1].ok({accepted: true});
+assert.deepStrictEqual(await ok, {accepted: true}); assert.strictEqual(api.STORE.rows().length, 4);
+// an acts event
+api.ACTIONS.run({path: "/api/send", body: {m: 2}, pending: {name: "n"}});
+const cid = posts[2].body.cid, s = stream(calls[0]); s.feed({t: "hello", epoch: "e1", seq: 7});
+s.feed({t: "ev", seq: 8, topic: "acts", cid, state: "done"}); await settle();
+assert.strictEqual(api.STORE.rows().find((r) => r.cid === cid).state, "sending");
+s.feed({t: "ev", seq: 9, topic: "acts", cid, state: "failed", why: "refused", fallback: "text"}); await settle();
+const bad = api.STORE.rows().find((r) => r.cid === cid); assert.strictEqual(bad.state, "failed"); assert.strictEqual(bad.why, "refused"); assert.strictEqual(bad.fallback, "text");
+""")
+
+    def test_in_an_iframe_nothing_is_asked_and_the_lines_of_the_outer_page_move_the_rows(self) -> None:
+        self.run_js(r"""
+const api = boot(E, true);
+assert.strictEqual(calls.length, 0); assert.strictEqual(sent[0].msg.harness, "want"); assert.deepStrictEqual(sent[0].msg.topics, ["rows", "acts"]);
+const from = (source, msg) => listeners.forEach((l) => l.fn({data: {harness: "store", msg}, origin: "http://board", source}));
+from({}, {t: "hello", epoch: "x", seq: 1, snap: {rows: {q: row("q", 1)}, order: ["q"]}});          // not from the parent window: not taken
+assert.strictEqual(names(api), "a,b");
+from(api.parent, {t: "hello", epoch: "e1", seq: 7, snap: {rows: {a: row("a", 1), b: row("b", 1)}, order: ["a", "b"]}});
+assert.strictEqual(api.STORE.link(), "stream");
+from(api.parent, {t: "ev", seq: 8, topic: "rows", put: {a: row("a", 2)}});
+assert.strictEqual(api.STORE.get("a").v, 2);
+from(api.parent, {t: "ev", seq: 8, topic: "rows", put: {a: row("a", 9)}});                         // dropped
+assert.strictEqual(api.STORE.get("a").v, 2);
+const asked = sent.length; from(api.parent, {t: "ev", seq: 12, topic: "rows", put: {a: row("a", 9)}});   // a gap: it asks the outer page again
+assert.strictEqual(sent.length, asked + 1); assert.strictEqual(sent[asked].msg.harness, "want");
+await advance(120000); assert.strictEqual(calls.length, 0);                                            // never a request of its own
+""")
+
+    def test_the_outer_page_hands_the_lines_to_an_iframe_that_asks(self) -> None:
+        self.run_js(r"""
+const api = boot(E); const got = [];
+const frameWin = {postMessage: (msg, origin) => got.push(msg)};
+listeners.forEach((l) => l.fn({data: {harness: "want", topics: ["rows"]}, origin: "http://board", source: frameWin}));
+assert.strictEqual(got[0].harness, "store"); assert.strictEqual(got[0].msg.t, "hello"); assert.deepStrictEqual(Object.keys(got[0].msg.snap.rows), ["a", "b"]);
+const s = stream(calls[0]); s.feed({t: "hello", epoch: "e1", seq: 7});
+s.feed({t: "ev", seq: 8, topic: "rows", put: {a: row("a", 2)}}); await settle();
+assert.ok(got.some((g) => g.msg.t === "ev" && g.msg.seq === 8));
+""")
+
+
+class ShapeTests(unittest.TestCase):
+    def test_the_page_scripts_are_listed_after_serve_and_the_pages_start_the_store(self) -> None:
+        from modules.task import taskhtml
+
+        board = taskhtml.board_page([], "now", 3, {"actions": [], "refresh": 3})
+        for page in (board,):
+            self.assertLess(page.index("const SERVE = "), page.index("const STORE = "))
+            self.assertLess(page.index("const STORE = "), page.index("const ACTIONS = "))
+        self.assertIn("STORE.start(DATA)", (WEB / "board.js").read_text(encoding="utf-8"))
+        self.assertIn("STORE.start(DATA)", (WEB / "desk.js").read_text(encoding="utf-8"))
+        source = (WEB.parent / "taskhtml.py").read_text(encoding="utf-8")
+        self.assertEqual(len(re.findall(r'"serve.js", "store.js", "actions.js"', source)), 2)
+
+    def test_the_header_and_the_pairing_wait_are_serve_js_own(self) -> None:
+        serve = (WEB / "serve.js").read_text(encoding="utf-8")
+        self.assertIn('const open = (path, body, signal) => ready.then(() => fetch(path, {method: "POST"', serve)
+        self.assertIn('"X-Harness-Board": "1"', serve[serve.index("const open ="):serve.index("function call(")])
+        for name in ("store.js", "actions.js"):
+            self.assertNotIn("X-Harness-Board", (WEB / name).read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main()

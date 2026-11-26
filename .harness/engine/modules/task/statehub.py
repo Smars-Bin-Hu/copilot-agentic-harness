@@ -27,6 +27,10 @@ IDLE_EVERY = 30.0  # a build even with no touch (state changes with time)
 WATCH_EVERY = 3.0  # how often the watched files are checked
 KEEP_EVENTS = 500  # events kept for `since`
 RETRY_EVERY = 2.0  # after a build that raised
+COMPARE_MIN, COMPARE_MAX = 5.0, 3600.0  # HARNESS_HUB_COMPARE: seconds between two checks
+LOOK_GAP = 2.0  # the least wait between the two looks of a check
+LOOK_MAX = 10.0  # the most it waits for the hub to build again
+NAMED = 10  # pairs named in the log line
 
 LOG = logging.getLogger("harness.statehub")
 
@@ -45,6 +49,8 @@ class Hub:
         self._state: Optional[Tuple[Dict[str, Any], List[Dict[str, Any]]]] = None  # (snapshot, events): one reference, swapped whole
         self._cond = threading.Condition()
         self._step_lock = threading.RLock()  # the refresher and the first build in `current` do not overlap
+        self._build_lock = threading.Lock()  # `build` never runs twice at once (the refresher and `compare`); readers never take it
+        self._built = 0  # builds that gave an answer
         self._dirty = False
         self._dirty_at = 0.0
         self._retry_at = 0.0
@@ -142,8 +148,9 @@ class Hub:
         if self._watch is not None:
             self._sigs = self._signatures()  # taken before the build: a change during it is seen at the next check
         try:
-            with meter.timed("hub.build"):
+            with meter.timed("hub.build"), self._build_lock:
                 data = self._build()
+            self._built += 1
         except Exception:  # noqa: BLE001 - keep the last snapshot, try again later
             LOG.exception("statehub build failed")
             self._dirty = True
@@ -262,10 +269,15 @@ class Hub:
         with self._cond:
             return self._cond.wait_for(newer, timeout=max(0.0, timeout))
 
+    def builds(self) -> int:
+        """How many builds have given an answer (the check waits for this to grow)."""
+        return self._built
+
     def compare(self) -> List[Dict[str, str]]:
         """Build from the start now and list what differs from memory (the time fields do not count)."""
         snap = self.current()
-        data = self._build()
+        with self._build_lock:
+            data = self._build()
         fresh = {str(row["name"]): row for row in (data.get("rows") or []) if isinstance(row, dict) and row.get("name") is not None}
         found: List[Dict[str, str]] = []
         for name, row in fresh.items():
@@ -284,4 +296,90 @@ class Hub:
         for key in sorted((set(data) | set(snap["extra"])) - {"rows"} - set(TIME_FIELDS)):
             if data.get(key) != snap["extra"].get(key):
                 found.append({"task": "", "field": key})
+        return found
+
+
+def compare_every(value: Any) -> Optional[float]:
+    """HARNESS_HUB_COMPARE: seconds from 5 to 3600; anything else means the check is off."""
+    try:
+        seconds = float(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return seconds if COMPARE_MIN <= seconds <= COMPARE_MAX else None
+
+
+def two_looks(hub: Any, sleep: Callable[[float], Any] = time.sleep, clock: Callable[[], float] = time.monotonic, stop: Callable[[], bool] = lambda: False) -> List[Dict[str, str]]:
+    """Compare; when something differs, wait for the hub to build again (at least LOOK_GAP, at most LOOK_MAX seconds) and compare once more.
+    A difference counts only when it is in both looks: a task may really change between the snapshot and the rebuild."""
+    seen = hub.builds()
+    first = hub.compare()
+    if not first:
+        return []
+    began = clock()
+    while not stop():
+        spent = clock() - began
+        if spent >= LOOK_MAX or (spent >= LOOK_GAP and hub.builds() > seen):
+            break
+        sleep(min(0.1, LOOK_MAX - spent))
+    if stop():
+        return []
+    again = {(item["task"], item["field"]) for item in hub.compare()}
+    return [item for item in first if (item["task"], item["field"]) in again]
+
+
+def mismatch_line(found: List[Dict[str, str]]) -> str:
+    """The log line: names of tasks and fields only."""
+    named = ", ".join(f"{item['task']}:{item['field']}" for item in found[:NAMED])
+    more = f" (+{len(found) - NAMED} more)" if len(found) > NAMED else ""
+    return f"hub compare: {len(found)} fields differ: {named}{more}"
+
+
+class Checker:
+    """Runs `two_looks` every `every` seconds in a daemon thread until `stop`. A helper: nothing it does may reach a request."""
+
+    def __init__(self, hub: Any, every: float, log: Callable[[str], Any] = lambda text: None) -> None:
+        self._hub, self._every, self._log = hub, every, log
+        self._halt = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+        self._lock = threading.Lock()
+        self._info: Dict[str, Any] = {"rounds": 0, "mismatch_rounds": 0, "last": [], "at": 0.0}
+
+    def start(self) -> None:
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._loop, name="hubcompare", daemon=True)
+            self._thread.start()
+
+    def stop(self) -> None:
+        self._halt.set()
+        thread, self._thread = self._thread, None
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(3.0)
+
+    def info(self) -> Dict[str, Any]:
+        with self._lock:
+            return dict(self._info, last=[dict(item) for item in self._info["last"]])
+
+    def _loop(self) -> None:
+        while not self._halt.wait(self._every):
+            self.round()
+
+    def round(self) -> List[Dict[str, str]]:
+        try:
+            with meter.timed("hub.compare"):
+                found = two_looks(self._hub, sleep=self._halt.wait, stop=self._halt.is_set)
+        except Exception:  # noqa: BLE001 - the check must not break anything
+            LOG.exception("hub compare failed")
+            return []
+        with self._lock:
+            self._info["rounds"] += 1
+            self._info["at"] = time.time()
+            self._info["last"] = found[:NAMED]
+            if found:
+                self._info["mismatch_rounds"] += 1
+        if found:
+            meter.add("hub.mismatch", n=len(found))
+            try:
+                self._log(mismatch_line(found))
+            except Exception:  # noqa: BLE001
+                pass
         return found

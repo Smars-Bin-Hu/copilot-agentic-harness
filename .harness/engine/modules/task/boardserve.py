@@ -166,6 +166,12 @@ def new_hub(build: Callable[[], Dict[str, Any]], watch: Callable[[], List[str]])
     return statehub.Hub(build=build, watch=watch)
 
 
+def new_checker(hub: Any, every: float) -> Any:
+    """1.9.x: the check of the hub against a build from the start (`HARNESS_HUB_COMPARE`); its log line goes to the board's log."""
+    from . import statehub
+    return statehub.Checker(hub, every, lambda text: print(text, flush=True))
+
+
 def listen_notices(fn: Callable[..., None]) -> None:
     """1.9.x: the commands tell the board (`core/notify.py`) that a task changed; `fn` only marks it."""
     from core import notify
@@ -409,6 +415,7 @@ class Board:
         self.started: Dict[str, Dict[str, Any]] = {}  # 1.8.5: task -> what the board sent and how the chat stood then, until the agent is seen to start (`settle`). Memory only
         self.started_lock = threading.Lock()
         self.server: Any = None
+        self.hub_check: Any = None  # 1.9.x: the checker thread, only with HARNESS_HUB_COMPARE
         self.hub: Any = None  # 1.9.x: the state hub, only with `board.core` = hub (`start_hub`); None is the classic board
         self.notices = boardstream.Limit()  # the rate limit of /api/notice
         self.stop_asked = threading.Event()  # 1.8.11: set by POST /api/shutdown; the main loop of `serve` then ends as after Ctrl+C
@@ -585,6 +592,21 @@ class Board:
         self.hub = new_hub(self._rows_once, self.watched)
         listen_notices(self.hub.touch)
         self.hub.start()
+        every = None
+        if os.environ.get("HARNESS_HUB_COMPARE"):  # off unless asked: no thread, no cost
+            from . import statehub
+            every = statehub.compare_every(os.environ.get("HARNESS_HUB_COMPARE"))
+        if every is not None:
+            self.hub_check = new_checker(self.hub, every)
+            self.hub_check.start()
+
+    def hub_meter(self) -> Dict[str, Any]:
+        """What `/api/meter` adds with the hub: where it stands, and the last result of the check when it runs."""
+        now = self.hub.current()
+        out: Dict[str, Any] = {"epoch": now["epoch"], "seq": now["seq"], "rows": len(now["rows"])}
+        if self.hub_check is not None:
+            out["compare"] = self.hub_check.info()
+        return out
 
     def hub_start(self) -> Optional[Dict[str, Any]]:
         """What a page embeds with the hub: `core`, `epoch` and `seq` of its first snapshot (the numbers of the stream that starts after it); None on the classic board."""
@@ -594,6 +616,8 @@ class Board:
         return {"core": "hub", "epoch": now["epoch"], "seq": now["seq"]}
 
     def stop_hub(self) -> None:
+        if self.hub_check is not None:
+            self.hub_check.stop()
         if self.hub is not None:
             self.hub.stop()
 
@@ -2776,7 +2800,13 @@ def handler_for(board: Board) -> type:
                 except Exception as error:  # noqa: BLE001 - a refusal is shown in the settings panel
                     return self.answer(409, {"error": str(error)})
             if path == "/api/meter":  # 1.8.60: the meter of this process (requests, loops, file checks), read only like /api/ready; no task name or body is in it
-                return self.answer(200, {"result": meter.snapshot()})
+                result = meter.snapshot()
+                if board.hub is not None:
+                    try:
+                        result = dict(result, hub=board.hub_meter())
+                    except Exception:  # noqa: BLE001 - a note about the hub must not break the meter
+                        pass
+                return self.answer(200, {"result": result})
             if path == "/api/wall":  # the pictures of the wallpaper folder: a read, as /api/board is
                 try:
                     return self.answer(200, {"wall": wallpaper.listing(board.root)})

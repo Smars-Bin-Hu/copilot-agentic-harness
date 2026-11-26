@@ -27,6 +27,7 @@ IDLE_EVERY = 30.0  # a build even with no touch (state changes with time)
 MARKS_EVERY = 0.25  # how often `marks` is read (memory only, so cheap)
 WATCH_EVERY = 3.0  # how often the watched files are checked
 KEEP_EVENTS = 500  # events kept for `since`
+BUILD_GAP_MAX = 5.0  # after a build the next one waits as long as the last took (at least COALESCE), but never longer than this
 RETRY_EVERY = 2.0  # after a build that raised
 COMPARE_MIN, COMPARE_MAX = 5.0, 3600.0  # HARNESS_HUB_COMPARE: seconds between two checks
 LOOK_GAP = 2.0  # the least wait between the two looks of a check
@@ -81,6 +82,7 @@ class Hub:
         self._dirty = False
         self._dirty_at = 0.0
         self._retry_at = 0.0
+        self._gap_until = 0.0  # no build before this time: the disk gets a pause as long as the last build took
         self._last_try = 0.0
         self._last_watch = 0.0
         self._time_at = 0.0
@@ -144,7 +146,7 @@ class Hub:
                     meter.add("hub.missed")
                     self._dirty = True
                     self._dirty_at = now - COALESCE  # no one is going to add more: build now
-            if (self._dirty and now >= self._dirty_at + COALESCE and now >= self._retry_at) or now - self._last_try >= IDLE_EVERY:
+            if (self._dirty and now >= self._dirty_at + COALESCE and now >= self._retry_at and now >= self._gap_until) or now - self._last_try >= IDLE_EVERY:
                 self._refresh(now)
             return self._next(now)
 
@@ -155,7 +157,7 @@ class Hub:
         if self._marks is not None:
             due.append(self._last_marks + MARKS_EVERY - now)
         if self._dirty:
-            due.append(max(self._dirty_at + COALESCE, self._retry_at) - now)
+            due.append(max(self._dirty_at + COALESCE, self._retry_at, self._gap_until) - now)
         return max(0.0, min(due))
 
     def _read_marks(self) -> Any:
@@ -207,6 +209,9 @@ class Hub:
                 raise
             return
         self._retry_at = 0.0
+        ended = self._clock()
+        self._last_try = ended  # the idle time counts from the end of a build
+        self._gap_until = ended + min(max(COALESCE, ended - now), BUILD_GAP_MAX)
         with meter.timed("hub.diff"):
             self._publish(data, now)
 
@@ -287,9 +292,10 @@ class Hub:
         return state[0]
 
     def answer(self) -> Dict[str, Any]:
-        """What `Board.rows()` gives today, from memory: the rows in order, each with its `v`."""
+        """What `Board.rows()` gives today, from memory: the rows in order, each with its `v`; and `epoch` and `seq` of the very snapshot they come from (read once)."""
         snap = self.current()
         out = dict(snap["extra"])
+        out["epoch"], out["seq"] = snap["epoch"], snap["seq"]
         out["rows"] = [dict(snap["rows"][name]) for name in snap["order"] if name in snap["rows"]]
         return out
 

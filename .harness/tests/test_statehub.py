@@ -205,6 +205,90 @@ class HubTests(unittest.TestCase):
         hub2.step()
         self.assertEqual(hub2.current()["seq"], 0)
 
+    def test_answer_carries_epoch_and_seq_of_its_own_snapshot(self) -> None:
+        hub = self.f.hub()
+        first = hub.answer()
+        self.assertEqual((first["epoch"], first["seq"]), (hub.epoch, 0))
+        stop = threading.Event()
+        bad: List[Any] = []
+
+        def read() -> None:
+            while not stop.is_set():
+                got = hub.answer()
+                stage = got["rows"][0]["stage"]
+                want = "plan" if got["seq"] == 0 else "s%d" % got["seq"]
+                if stage != want:
+                    bad.append((got["seq"], stage))
+
+        thread = threading.Thread(target=read)
+        thread.start()
+        for i in range(1, 200):
+            self.f.rows[0]["stage"] = "s%d" % i
+            self.settle(hub)
+        stop.set()
+        thread.join(5)
+        self.assertEqual(bad, [])
+
+    def build_taking(self, seconds: float) -> None:
+        if not hasattr(self, "_plain"):
+            self._plain = self.f.build
+        plain = self._plain
+
+        def build() -> Dict[str, Any]:
+            self.f.now += seconds
+            return plain()
+
+        self.f.build = build  # type: ignore[method-assign]
+
+    def test_next_build_waits_as_long_as_the_last_took(self) -> None:
+        hub = Hub(lambda: self.f.build(), clock=self.f.clock)
+        hub.step()
+        self.build_taking(1.0)
+        self.f.rows[0]["stage"] = "x"
+        hub.touch()
+        self.f.now += statehub.COALESCE
+        hub.step()  # a build of 1 s
+        ended = self.f.now
+        calls = self.f.calls
+        for _ in range(100):
+            hub.touch()
+        while self.f.now < ended + 0.99:
+            self.f.now += 0.01
+            hub.touch()
+            hub.step()
+        self.assertEqual(self.f.calls, calls)
+        self.f.now = ended + 1.0
+        hub.step()
+        self.assertEqual(self.f.calls, calls + 1)
+
+    def test_gap_is_capped_and_a_quick_build_waits_only_coalesce(self) -> None:
+        hub = Hub(lambda: self.f.build(), clock=self.f.clock)
+        hub.step()
+        self.build_taking(30.0)
+        hub.touch()
+        self.f.now += statehub.COALESCE
+        hub.step()
+        ended, calls = self.f.now, self.f.calls
+        hub.touch()
+        self.f.now = ended + statehub.BUILD_GAP_MAX - 0.01
+        hub.step()
+        self.assertEqual(self.f.calls, calls)
+        self.f.now = ended + statehub.BUILD_GAP_MAX
+        hub.step()
+        self.assertEqual(self.f.calls, calls + 1)
+        self.build_taking(0.05)
+        hub.touch()
+        self.f.now += statehub.BUILD_GAP_MAX + 1
+        hub.step()  # a quick build ...
+        ended, calls = self.f.now, self.f.calls
+        hub.touch()
+        self.f.now = ended + statehub.COALESCE - 0.01
+        hub.step()
+        self.assertEqual(self.f.calls, calls)
+        self.f.now = ended + statehub.COALESCE
+        hub.step()
+        self.assertEqual(self.f.calls, calls + 1)
+
     def test_real_change_does_not_send_time_only_rows_early(self) -> None:
         hub = self.f.hub()
         self.f.rows[0]["waited_s"] = 9
@@ -342,7 +426,7 @@ class HubTests(unittest.TestCase):
         for got, want in zip(answer["rows"], built["rows"]):
             self.assertEqual({k: v for k, v in got.items() if k != "v"}, want)
             self.assertIn("v", got)
-        self.assertEqual({k: v for k, v in answer.items() if k != "rows"}, {k: v for k, v in built.items() if k != "rows"})
+        self.assertEqual({k: v for k, v in answer.items() if k not in ("rows", "epoch", "seq")}, {k: v for k, v in built.items() if k != "rows"})
         answer["rows"][0]["stage"] = "changed by a caller"
         self.assertEqual(hub.current()["rows"]["a"]["stage"], "x")
 

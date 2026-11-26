@@ -178,6 +178,18 @@ class TextTests(Speak, unittest.TestCase):
         self.assertIn("（上次 1.5 s）", text)
         self.assertIn("一次 hook：从 1 个 agent 时的 400 ms 变成同时 4 个以上 agent 时的 3.1 s", text)
 
+    def test_the_board_block_shows_only_when_a_board_answered(self) -> None:
+        self.speak("en")
+        found = self.full()
+        self.assertNotIn("Board", speed.render(found))
+        found["board"] = {"on": True, "rows": [{"name": "http POST /api/board", "n": 7, "wall_ms": 70.0, "cpu_ms": 40.0, "max_ms": 20.0, "min1": {"n": 7, "wall_ms": 70.0, "cpu_ms": 40.0}}]}
+        text = speed.render(found)
+        self.assertIn("Board, last minute", text)
+        self.assertIn("7 requests", text)
+        self.assertIn("http POST /api/board", text)
+        self.speak("zh")
+        self.assertIn("看板，最近一分钟", speed.render(found))
+
     def test_an_empty_run_still_reads(self) -> None:
         self.speak("en")
         text = speed.render({"verdict": speed.verdict({})})

@@ -31,7 +31,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
-from core import agenthost, ahp, config, ghauth, launchenv, messages, pace, shortcmd, tasks
+from core import agenthost, ahp, config, ghauth, launchenv, messages, meter, pace, shortcmd, tasks
 from core.paths import utc_now
 from core import connections as conn_core
 
@@ -1260,7 +1260,8 @@ class VsLink:
             if self.dirty or now - last >= TASKS_EVERY:
                 last = now
                 self.dirty = False
-                self._look(link)
+                with meter.timed("bg.link_look"):
+                    self._look(link)
                 self._autorun(link)
             self._starts(link)  # its own pace (RELAY_EVERY): a Start order does not wait for the next look at the tasks
             self._follow(link)

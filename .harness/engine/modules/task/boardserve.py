@@ -63,7 +63,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 from urllib.request import Request, urlopen
 
 from core import ahp, approvals, company, config, messages, outbox, reach, registry, state, targets, tasks, toolpacks, user
-from core import agenthost, copilotacct, filecache, ghauth, launchenv, pace
+from core import agenthost, copilotacct, filecache, ghauth, launchenv, meter, pace
 from core import connections as conn_core
 from core.paths import board_serve_file, board_serve_port, utc_now
 
@@ -86,6 +86,17 @@ from . import callrecord, perfreview, reachcheck
 from .common import CommandError
 
 HEADER = "X-Harness-Board"
+KNOWN_POST = frozenset((
+    "/api/act", "/api/answer", "/api/archive", "/api/autorun/on", "/api/autorun/stop", "/api/batch", "/api/bgstop", "/api/board", "/api/callrecord",
+    "/api/chatconfig", "/api/close", "/api/compact", "/api/company", "/api/confirm", "/api/connections", "/api/copilot-account", "/api/create",
+    "/api/desk", "/api/doctor-again", "/api/draft", "/api/export", "/api/file", "/api/fileop", "/api/gh", "/api/hook-ack", "/api/host", "/api/inbox",
+    "/api/intake", "/api/integrity", "/api/kb", "/api/language", "/api/live", "/api/machine", "/api/making", "/api/meter", "/api/pair", "/api/queue",
+    "/api/reach", "/api/ready", "/api/reboard", "/api/reopen", "/api/resume", "/api/rewind", "/api/rounds", "/api/run", "/api/send", "/api/setting",
+    "/api/setup", "/api/shutdown", "/api/skill", "/api/status", "/api/steer", "/api/stop", "/api/super", "/api/super/ask", "/api/super/history",
+    "/api/super/history/act", "/api/super/preview", "/api/super/pulse", "/api/super/recharge", "/api/super/route", "/api/super/send",
+    "/api/super/talk", "/api/tell", "/api/term", "/api/title", "/api/undo", "/api/unqueue", "/api/verdict", "/api/void", "/api/wall",
+    "/api/wallfolder", "/api/wallpick",
+))  # 1.8.x: the POST paths the handler answers; the meter names any other path `http POST other` (test_meter checks this list against the handler)
 SHORT_KEEP = 60.0  # seconds the answer "the short command is found" is good for
 SHORT_RETRY = 5.0  # and "not found": the person is about to run the line
 COOKIE = "harness_board"
@@ -625,14 +636,15 @@ class Board:
         open left the task open. `wait` gives the time between two looks (it returns True when the server stops); the tests pass their own."""
         wait = wait or self.sweeping.wait
         while not wait(self.SWEEP_EVERY):
-            try:
-                self.close_promoted()
-            except Exception:  # noqa: BLE001 - a look at the tasks must not end the thread
-                continue
-            try:
-                self.apply_local()  # H5: Local settings changed while a chat worked: the host is restarted once none works
-            except Exception:  # noqa: BLE001 - a helper: the next look tries again
-                continue
+            with meter.timed("bg.sweep"):
+                try:
+                    self.close_promoted()
+                except Exception:  # noqa: BLE001 - a look at the tasks must not end the thread
+                    continue
+                try:
+                    self.apply_local()  # H5: Local settings changed while a chat worked: the host is restarted once none works
+                except Exception:  # noqa: BLE001 - a helper: the next look tries again
+                    continue
 
     def apply_local(self) -> Dict[str, Any]:
         """H5: the board's agent host gets Local's tool folders, CA bundle and proxy only when it starts. After a change, restart it, but only while no chat works (a restart stops a running
@@ -2700,6 +2712,8 @@ def handler_for(board: Board) -> type:
                     return self.answer(200, {"result": result})
                 except Exception as error:  # noqa: BLE001 - a refusal is shown in the settings panel
                     return self.answer(409, {"error": str(error)})
+            if path == "/api/meter":  # 1.8.x: the meter of this process (requests, loops, file checks), read only like /api/ready; no task name or body is in it
+                return self.answer(200, {"result": meter.snapshot()})
             if path == "/api/wall":  # the pictures of the wallpaper folder: a read, as /api/board is
                 try:
                     return self.answer(200, {"wall": wallpaper.listing(board.root)})
@@ -2939,6 +2953,21 @@ def handler_for(board: Board) -> type:
             print(say("serve.did", action=action, task=task_ops.name_of(task) if task else "-"), flush=True)
             return self.answer(200, {"result": result})
 
+    def metered(inner: Callable[[Any], None]) -> Callable[[Any], None]:
+        """1.8.x: every request is counted under `http <METHOD> <path>` (the path only, cut at what names a task or a file). Off, it costs one test."""
+        def run(self: Any) -> None:
+            if not meter.enabled():
+                return inner(self)
+            try:
+                name = meter.request_name(self.command, unquote(urlparse(self.path).path), KNOWN_POST)
+            except Exception:  # noqa: BLE001 - the meter never breaks a request
+                return inner(self)
+            with meter.timed(name):
+                return inner(self)
+        return run
+
+    Handler.do_GET = metered(Handler.do_GET)  # type: ignore[method-assign]
+    Handler.do_POST = metered(Handler.do_POST)  # type: ignore[method-assign]
     return Handler
 
 
@@ -3201,6 +3230,7 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
     if hooks is not None:
         hooks.start()  # never raises: without it every hook process judges its own calls, as before
     try:
+        meter.enable()  # 1.8.x: counts and times for `harness speed` and /api/meter; the only place it is turned on
         filecache.enable()  # 1.8.25: a file read before is read again only when it changed (a task page read some 360 files every 3 s); off again in the finally below
         while serving.is_alive():
             reason = stop_wanted(root)
@@ -3222,6 +3252,7 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
             board.end_host(busy, out)
         server.server_close()
         filecache.enable(False)
+        meter.enable(False)
         restore_signals()
         try:
             path.unlink()

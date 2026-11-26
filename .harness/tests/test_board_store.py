@@ -107,6 +107,23 @@ assert.strictEqual(api.STORE.seq(), 10);
 s.feed({t: "beat", seq: 10}); await settle(); await frame(); assert.strictEqual(heard.length, 1);
 """)
 
+    def test_an_event_carries_making_and_hidden_in_extra_and_the_views_read_them_at_the_top(self) -> None:
+        self.run_js(r"""
+const api = boot(Object.assign({}, E, {hidden: 2, making: [{name: "old", cid: "c-1"}]}));
+const s = stream(calls[0]); s.feed({t: "hello", epoch: "e1", seq: 7});
+await settle(); await frame();
+assert.deepStrictEqual(api.STORE.meta().making.map((m) => m.name), ["old"]);
+s.feed({t: "ev", seq: 8, topic: "rows", extra: {making: [{name: "new", cid: "c-2"}], hidden: 3, space: {mb: 5}}});  // nothing but extra: a task being made in another tab
+await settle(); await frame();
+assert.deepStrictEqual(api.STORE.meta().making.map((m) => m.name), ["new"]);
+assert.strictEqual(api.STORE.meta().hidden, 3);
+assert.deepStrictEqual(api.STORE.meta().extra.space, {mb: 5});
+s.feed({t: "ev", seq: 9, topic: "rows", extra: {making: [], hidden: null}});                                       // made: the entry goes; a key that is gone comes as null
+await settle(); await frame();
+assert.deepStrictEqual(api.STORE.meta().making, []);
+assert.strictEqual(api.STORE.meta().hidden, 0);
+""")
+
     def test_an_older_seq_is_dropped_and_a_gap_connects_again_with_the_seq_held(self) -> None:
         self.run_js(r"""
 const api = boot(E); let n = 0; api.STORE.watch(() => n++);

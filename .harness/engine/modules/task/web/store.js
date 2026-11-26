@@ -76,7 +76,13 @@ const STORE = (function () {
       for (const name of line.del || []) delete byName[name];
       if (Array.isArray(line.order)) order = line.order.slice(); else order = order.filter((name) => byName[name]);
       for (const key of ["hidden", "making"]) if (line[key] !== undefined) meta[key] = line[key];
-      if (line.extra && typeof line.extra === "object") meta.extra = Object.assign({}, meta.extra, line.extra);
+      if (line.extra && typeof line.extra === "object") {
+        meta.extra = Object.assign({}, meta.extra, line.extra);
+        // The hub sends `hidden` and `making` inside `extra` (everything of a build but its rows); the views read them at the top, where the first snapshot puts them.
+        // Without this a task being made in another tab never showed, and one that was done stayed "being created" until the stream connected again (slow copy, 2026-11-26). null: the key is gone.
+        if (line.extra.hidden !== undefined) meta.hidden = line.extra.hidden === null ? 0 : line.extra.hidden;
+        if (line.extra.making !== undefined) meta.making = Array.isArray(line.extra.making) ? line.extra.making : [];
+      }
       settle(Object.values(put));
     }
     changed();

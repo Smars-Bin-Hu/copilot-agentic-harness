@@ -1665,6 +1665,20 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       }, () => { pulseOff = Date.now() + 60000; });  // an older board has no pulse: the 5 s poll alone, look again in a minute
     }
     document.addEventListener("visibilitychange", () => { if (live() && !document.hidden) poll().then(schedule, schedule); });
+    // 1.9.x: with the store on, a change of the rows asks for the queue at once; the timer stays as the fallback. Never two at a time: a change that comes meanwhile asks once more.
+    if (typeof STORE !== "undefined") {
+      let seen = "", asking = false, more = false;
+      const ask = () => { asking = true; more = false; poll().then(schedule, schedule).then(() => { asking = false; if (more) ask(); }); };
+      STORE.watch((list) => {
+        if (!STORE.on()) return;
+        const sig = JSON.stringify(list.filter((row) => !row.pending).map((row) => [row.name, row.v]));
+        if (sig === seen) return;
+        const first = seen === "";
+        seen = sig;
+        if (first || !live() || document.hidden) return;
+        if (asking) more = true; else ask();
+      });
+    }
     addEventListener("resize", () => {
       if (!shown) return;
       fit();

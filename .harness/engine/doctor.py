@@ -11,7 +11,7 @@ import shutil
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from core import ahp, clip, pace, company, config, govern, kbstd, messages, output, postmatch, render, skillcheck, standards, targets, tasks, unseen, user
 from core.logs import read_lines, safe_name, session_files
@@ -193,13 +193,13 @@ SHOWN_CALLS = 5  # kinds of call named in a message
 MAX_STARTS = 500  # hook.start rows of preToolUse kept to find the calls of a timed-out one
 
 
-def start_tools(line: str, starts: Dict[str, List[str]]) -> None:
-    """(1.8.x, F13) The names of the calls a preToolUse hook was asked about (names only: the arguments can hold secrets), by the id of the invocation. A line that is too long or not understood is one bad item."""
+def start_tools(line: str, starts: Dict[str, List[Tuple[str, str]]]) -> None:
+    """(1.8.x, F13) The calls a preToolUse hook was asked about, as `(id, name)` (names only: the arguments can hold secrets), by the id of the invocation. A line that is too long or not understood is one bad item."""
     if len(line) > MAX_RECORD_LINE:
         return
     try:
         data = json.loads(line).get("data") or {}
-        names = [str(call.get("name") or "?")[:40] for call in (data.get("input") or {}).get("toolCalls") or [] if isinstance(call, dict)]
+        names = [(str(call.get("id") or "")[:100], str(call.get("name") or "?")[:40]) for call in (data.get("input") or {}).get("toolCalls") or [] if isinstance(call, dict)]
         key = str(data.get("hookInvocationId") or "")
     except (ValueError, AttributeError, TypeError, RecursionError):
         return
@@ -209,10 +209,20 @@ def start_tools(line: str, starts: Dict[str, List[str]]) -> None:
         starts[key] = names
 
 
+def unanswered_calls(calls: Optional[List[Tuple[str, str]]], output: Any) -> Tuple[List[str], int]:
+    """`(names of the calls that got no answer, number of calls answered)` for a timed-out preToolUse invocation. A call is answered when its id is a key of `output` (the refusals the hook processes gave before Copilot stopped
+    waiting). `output` of any other shape than an object, or no known calls, means no call is known to be answered: all the known calls ran without the gate."""
+    calls = calls or []
+    if not isinstance(output, dict):
+        return [name for _id, name in calls], 0
+    answered = [name for call, name in calls if call and call in output]
+    return [name for call, name in calls if not (call and call in output)], len(answered)
+
+
 def scan_hook_timeouts(root: Path) -> Any:
     """(1.8.x, F13) The record of the newest sessions read for hooks that timed out: `(sessions read, limit, counts, older, pre)`, or None when the report of Copilot's record is switched off. `counts` and `older`: the
-    number of each hook kind that timed out at or after / before today's limit. `pre`: `[{stamp, at, tools, key}]` for each preToolUse event of `counts`: the time as written, as seconds (None when it cannot be read), its identity (`core/hookack.py`, None when it has none) and the names of the
-    calls that ran without the gate. Raises when the record cannot be read: the caller says so."""
+    number of each hook kind that timed out at or after / before today's limit. `pre`: `[{stamp, at, tools, refused, key}]` for each preToolUse event of `counts`: the time as written, as seconds (None when it cannot be read), its identity (`core/hookack.py`, None when it has none), the names of the
+    calls that ran without the gate (those the hook never answered; [] when the calls are not known) and `refused`: how many calls of the invocation the hook had already refused by itself (its own deadline). Raises when the record cannot be read: the caller says so."""
     if not (config.policy_or_empty(root, "task").get("report") or {}).get("copilot_events", True):
         return None
     from core import copilot_events, hookack
@@ -229,7 +239,7 @@ def scan_hook_timeouts(root: Path) -> Any:
         if path is None:
             continue
         read += 1
-        starts: Dict[str, List[str]] = {}
+        starts: Dict[str, List[Tuple[str, str]]] = {}
         with path.open(encoding="utf-8", errors="replace") as handle:
             for line in handle:
                 if '"hook.start"' in line and "preToolUse" in line:
@@ -252,7 +262,8 @@ def scan_hook_timeouts(root: Path) -> Any:
                         stamp = row.get("timestamp")
                         stamp = stamp if isinstance(stamp, str) else ""
                         invocation = str(data.get("hookInvocationId") or "")
-                        pre.append({"stamp": stamp, "at": copilot_events.seconds(stamp), "tools": starts.get(invocation, []), "key": hookack.identity(session, invocation, stamp)})
+                        tools, refused = unanswered_calls(starts.get(invocation), data.get("output"))
+                        pre.append({"stamp": stamp, "at": copilot_events.seconds(stamp), "tools": tools, "refused": refused, "key": hookack.identity(session, invocation, stamp)})
     return read, limit, counts, older, pre
 
 
@@ -417,6 +428,13 @@ def calls_of(events: List[Dict[str, Any]]) -> str:
     return ", ".join(f"{name} {count}" for name, count in ordered[:SHOWN_CALLS]) + (f" (+{len(ordered) - SHOWN_CALLS} more)" if len(ordered) > SHOWN_CALLS else "")
 
 
+def ungated_calls(event: Dict[str, Any]) -> int:
+    """The calls of one timed-out preToolUse event that ran without the gate: those the hook never answered. An event whose calls are all known and all answered is 0; one whose calls are not known (or none answered and none known) is at least 1: unknown is not a pass."""
+    if event["tools"]:
+        return len(event["tools"])
+    return 0 if int(event.get("refused") or 0) > 0 else 1
+
+
 def check_hook_timeouts(report: Report, root: Path, now: Optional[float] = None) -> None:
     """(1.8.48) The hooks Copilot stopped waiting for, from its own record of the newest sessions (`hook.end` with `HookTimeoutError`). A preToolUse hook that timed out is a call
     the gate never judged: Copilot ran it. The hook log cannot show this: a hook that was given up on still writes its line, later. Timeouts under an older, shorter limit are
@@ -442,8 +460,13 @@ def check_hook_timeouts(report: Report, root: Path, now: Optional[float] = None)
         report.topic = ""
     ask = hook_ack_words(fresh, now)
     shown = lambda found: ", ".join(f"{kind} {count}" for kind, count in sorted(found.items()))  # noqa: E731
-    if counts.get("preToolUse"):  # a call ran without the gate
-        report.error(say("doctor.hook.timeouts", sessions=read, seconds=f"{limit:.0f}", counts=shown(counts), gate=counts["preToolUse"], late=late_start_words(root)) + ask)
+    ran = sum(ungated_calls(event) for event in fresh) if fresh else counts.get("preToolUse", 0)
+    if counts.get("preToolUse") and ran:  # a call ran without the gate
+        refused = sum(int(event.get("refused") or 0) for event in fresh)
+        by_itself = say("doctor.hook.timeouts_refused", refused=refused) if refused else ""
+        report.error(say("doctor.hook.timeouts", sessions=read, seconds=f"{limit:.0f}", counts=shown(counts), gate=ran, late=late_start_words(root), refused=by_itself) + ask)
+    elif counts.get("preToolUse"):  # every call of every timed-out invocation was refused by the hook itself before Copilot stopped waiting: none ran ungated, the hook is still too slow
+        report.warn(say("doctor.hook.timeouts_refused_all", sessions=read, seconds=f"{limit:.0f}", counts=shown(counts)))
     elif counts:  # (1.8.52) another hook only records or adds words: Copilot went on without them, and no call passed the gate unjudged. The board's red "cannot work" box was wrong for it (work PC, 2026-11-24)
         report.warn(say("doctor.hook.timeouts_record", sessions=read, seconds=f"{limit:.0f}", counts=shown(counts)))
     elif older:

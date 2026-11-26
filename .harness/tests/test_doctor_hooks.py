@@ -459,14 +459,102 @@ class LateStartTests(Case):
     def test_it_stays_an_error_and_says_what_is_true_now(self) -> None:
         text = self.run_check([{"at": stamp(5), "event": "PreToolUse", "via": "local", "why": "", "t": {"pre": 130000.0}}, {"at": stamp(4), "event": "PreToolUse", "via": "local", "why": "", "t": {"pre": 120000}}, {"at": stamp(3), "event": "PreToolUse", "via": "local", "why": "", "t": {"pre": 5000.0}}])
         self.assertEqual(self.report.errors, 1)
-        self.assertIn(messages.text("doctor.hook.timeouts", sessions=1, seconds="120", counts="preToolUse 1", gate=1, late=messages.text("doctor.hook.timeouts_late", late=2)), text)
+        self.assertIn(messages.text("doctor.hook.timeouts", sessions=1, seconds="120", counts="preToolUse 1", gate=1, refused="", late=messages.text("doctor.hook.timeouts_late", late=2)), text)
         self.assertIn("--accept-hooks", text)
 
     def test_with_no_such_row_the_count_is_not_said(self) -> None:
         text = self.run_check([{"at": stamp(5), "event": "PreToolUse", "via": "local", "why": "", "t": {"pre": 900.0}}])
         self.assertEqual(self.report.errors, 1)
-        self.assertIn(messages.text("doctor.hook.timeouts", sessions=1, seconds="120", counts="preToolUse 1", gate=1, late=""), text)
+        self.assertIn(messages.text("doctor.hook.timeouts", sessions=1, seconds="120", counts="preToolUse 1", gate=1, refused="", late=""), text)
         self.assertNotIn(messages.text("doctor.hook.timeouts_late", late=0)[:12], text)
+
+
+class BatchTests(Case):
+    """One preToolUse invocation covers a batch of calls; the hook refuses the slow ones itself, so only the calls without an answer ran without the gate."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        home = self.root / "copilot-home"
+        patcher = mock.patch.dict(os.environ, {"COPILOT_HOME": str(home), "HARNESS_LANGUAGE": "en"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.home = home
+
+    def record(self, calls: List[Any], output: Any = "absent", start: bool = True, session: str = "s1") -> None:
+        self.session_log(session, [{"at": stamp(5), "event": "PreToolUse", "via": "local", "why": "", "t": {"pre": 900.0}}])
+        rows: List[Dict[str, Any]] = []
+        if start:
+            rows.append({"type": "hook.start", "timestamp": "2026-11-25T11:00:00.000Z", "data": {"hookInvocationId": "inv1", "hookType": "preToolUse", "input": {"toolCalls": [{"id": cid, "name": name, "args": {"secret": "x"}} for cid, name in calls]}}})
+        data: Dict[str, Any] = {"hookInvocationId": "inv1", "hookType": "preToolUse", "success": False, "error": {"message": "HookTimeoutError: Hook command timed out after 120 seconds: python -S .harness/engine/launch.py"}}
+        if output != "absent":
+            data["output"] = output
+        rows.append({"type": "hook.end", "timestamp": "2026-11-25T11:02:00.000Z", "data": data})
+        folder = self.home / "session-state" / session
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "events.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+    def check(self) -> str:
+        doctor.check_hook_timeouts(self.report, self.root, NOW.timestamp())
+        return self.lines()
+
+    def test_a_batch_names_only_the_calls_without_an_answer(self) -> None:
+        calls = [("c%d" % number, "view" if number < 8 else "edit") for number in range(11)]
+        self.record(calls, {"c%d" % number: "Denied by preToolUse hook: too slow" for number in range(5)})
+        text = self.check()
+        self.assertEqual(self.report.errors, 1)
+        self.assertIn("6 calls ran without the gate", text)
+        self.assertIn("The hook refused 5 other calls", text)
+        self.assertIn("edit 3, view 3", text)
+        self.assertNotIn("secret", text)
+
+    def test_a_batch_that_was_all_refused_is_a_warning(self) -> None:
+        calls = [("c%d" % number, "view") for number in range(4)]
+        self.record(calls, {cid: "Denied" for cid, _name in calls})
+        text = self.check()
+        self.assertEqual(self.report.errors, 0)
+        self.assertTrue(text.startswith("[WARN]"))
+        self.assertIn(messages.text("doctor.hook.timeouts_refused_all", sessions=1, seconds=f"{doctor.hook_timeout(self.root):.0f}", counts="preToolUse 1"), text)
+        self.assertNotIn("calls ran without the gate", text)
+
+    def test_no_output_counts_every_call(self) -> None:
+        self.record([("a", "view"), ("b", "edit"), ("c", "view")])
+        text = self.check()
+        self.assertEqual(self.report.errors, 1)
+        self.assertIn("3 calls ran without the gate", text)
+        self.assertNotIn("refused 0", text)
+        self.assertNotIn("The hook refused", text)
+
+    def test_an_output_of_the_wrong_shape_answers_no_call(self) -> None:
+        for output in ("Denied by preToolUse hook", ["a", "b"], None, 7):
+            with self.subTest(output=output):
+                self.report = doctor.Report()
+                self.record([("a", "view"), ("b", "edit")], output)
+                text = self.check()
+                self.assertEqual(self.report.errors, 1)
+                self.assertIn("2 calls ran without the gate", text)
+
+    def test_a_missing_start_row_counts_one_unknown_call(self) -> None:
+        for output in ("absent", {"a": "Denied"}):
+            with self.subTest(output=output):
+                self.report = doctor.Report()
+                self.record([], output, start=False)
+                found = doctor.scan_hook_timeouts(self.root)
+                self.assertEqual(found[4][0]["tools"], [])
+                self.assertEqual(found[4][0]["refused"], 0)
+                text = self.check()
+                self.assertEqual(self.report.errors, 1)
+                self.assertIn("1 calls ran without the gate", text)
+
+    def test_the_scan_keeps_names_and_counts_never_arguments(self) -> None:
+        self.record([("a", "view"), ("b", "x" * 80)], {"a": "Denied"})
+        event = doctor.scan_hook_timeouts(self.root)[4][0]
+        self.assertEqual(event["tools"], ["x" * 40])
+        self.assertEqual(event["refused"], 1)
+
+    def test_the_messages_exist_in_both_languages(self) -> None:
+        for key in ("timeouts_refused", "timeouts_refused_all"):
+            for language in ("en", "zh"):
+                self.assertTrue(messages.table(language).get(f"doctor.hook.{key}"), (key, language))
 
 
 class ConfigTests(unittest.TestCase):

@@ -1725,6 +1725,7 @@
   "desk.forked.from": "Forked from",
   "desk.forked.to": "Forked to",
   "desk.footer": "As of {as_of}. The page follows the task by itself while the board runs.",
+  "desk.part.failed": "This part did not load ({why}). The page tries again in half a minute; opening the tab again tries at once.",
   "desk.loading": "Loading",
   "desk.footer.checking": "As of {as_of} · checking",
   "desk.save": "Save as HTML",

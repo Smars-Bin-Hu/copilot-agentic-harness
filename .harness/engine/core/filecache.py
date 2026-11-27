@@ -81,6 +81,69 @@ def in_pass(key: str, make: Callable[[], Any]) -> Any:
     return store[marked][1]
 
 
+_keep_s = 0.0  # 1.9: how long `held` keeps a value across passes; 0: not at all (the classic board, a hook, the command line)
+_held: "OrderedDict[str, Tuple[float, Any]]" = OrderedDict()
+_drops = 0  # counts every drop of kept values: a value made while a drop happened is not kept (its walk may have begun before the change)
+MAX_HELD = 400
+
+
+def keep(seconds: float) -> None:
+    """The board with the hub core keeps what `held` made for `seconds` across its drawings (0: off, and what was kept is dropped)."""
+    global _keep_s, _drops
+    _keep_s = max(0.0, float(seconds))
+    if not _keep_s:
+        with _lock:
+            _drops += 1
+            _held.clear()
+
+
+def held(key: str, make: Callable[[], Any]) -> Any:
+    """`in_pass`, and with `keep` on the value also serves the later drawings of the board for that long (the walk of a task folder: on a task of 700 files it is
+    some 2,000 file checks, and a page that is open asked for it every 3 s). Only inside a pass: the command line, a hook and the gate always get `make()`.
+    What is kept is dropped by `unhold` (the hub was told of a change), by a write of this process (`forget`), and when the time is over. The callers must not change it."""
+    store = getattr(_pass, "kept", None)
+    if store is None:
+        return make()
+    if not _keep_s:
+        return in_pass(key, make)
+    marked = "pass\0" + key
+    if marked in store:
+        return store[marked][1]
+    now = time.monotonic()
+    with _lock:
+        got = _held.get(key)
+        drops = _drops
+    if got is not None and now - got[0] < _keep_s:
+        value = got[1]
+        counts["held_hit"] = counts.get("held_hit", 0) + 1
+    else:
+        value = make()
+        with _lock:
+            if drops == _drops:  # nobody said "changed" while it was made; its age counts from before the walk
+                _held[key] = (now, value)
+                _held.move_to_end(key)
+                while len(_held) > MAX_HELD:
+                    _held.popitem(last=False)
+    store[marked] = (None, value)
+    return value
+
+
+def unhold(word: str = "") -> None:
+    """Drop what `held` keeps for the task called `word` (the last part of the path in the key), or everything when `word` is empty or names nothing kept:
+    somebody said the task changed, so the next drawing walks again."""
+    global _drops
+    with _lock:
+        _drops += 1
+        if not _held:
+            return
+        mine = [key for key in _held if word and key.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1] == word]
+        if not mine:
+            _held.clear()
+            return
+        for key in mine:
+            del _held[key]
+
+
 def passing() -> bool:
     """True while this thread is inside a `one_pass`."""
     return getattr(_pass, "kept", None) is not None
@@ -89,6 +152,11 @@ def passing() -> bool:
 def forget(path: Union[str, Path]) -> None:
     """This process wrote `path` (or made it, or moved it): the pass forgets what it read of that file, of the folder it is in, and every value `in_pass` made (it may rest on the file), so the next read looks again.
     Outside a pass: nothing to do (every read stats). Never raises."""
+    global _drops
+    if _keep_s:  # a write by the board itself: nothing kept across drawings is trusted any more, nor what a walk that runs now will give
+        with _lock:
+            _drops += 1
+            _held.clear()
     store = getattr(_pass, "kept", None)
     if not store:
         return

@@ -61,9 +61,14 @@ const TASKFRAMES = (function () {
       parked.push({name: frame.taskName, frame, at: Date.now()});
       while (parked.length > PARKED_MAX) drop(parked.shift().frame);
     }
+    // a parked frame is taken back only while its document is still the task's page: one that navigated away (a link, the home page) or that cannot be read is dropped
+    function still(frame) {
+      try { return decodeURIComponent(frame.contentWindow.location.pathname) === decodeURIComponent(url(frame.taskName)); } catch (error) { return false; }
+    }
     function load(tab) {
       if (tab.frame) return;
-      const back = unpark(tab.name);
+      let back = unpark(tab.name);
+      if (back && !still(back)) { drop(back); back = null; }
       if (back) { tab.frame = back; back.retaken = true; } else if (warm && warm.name === tab.name) { tab.frame = warm.frame; clearTimeout(warm.timer); warm = null; } else tab.frame = makeFrame(tab.name);
       tab.node.classList.remove("cold");
       for (;;) {  // the frames of the other tabs and the parked ones are at most MAX - 1: the parked one longest ago goes first, a frame of an open tab only when none is parked

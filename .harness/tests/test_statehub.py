@@ -341,6 +341,40 @@ class HubTests(unittest.TestCase):
         self.assertEqual(self.f.calls, before + 1)
         self.assertEqual(self.count("hub.missed"), missed + 1)
 
+    def test_whoever_asked_is_told_of_each_touch_and_of_a_watched_file_that_moved(self) -> None:
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "task.json")
+        with open(path, "w") as handle:
+            handle.write("1")
+        hub = self.f.hub(watch=lambda: [path])
+        told: List[str] = []
+        hub.on_touch = told.append
+        hub.touch("job1", "files")
+        hub.touch()
+        self.assertEqual(told, ["job1", ""])
+        self.settle(hub, touched=False)
+        del told[:]
+        with open(path, "w") as handle:
+            handle.write("22")
+        self.f.now += statehub.WATCH_EVERY + 0.1
+        hub.step()
+        self.assertEqual(told, [""])  # nobody said which task: everything
+        del told[:]
+        hub.compare()
+        self.assertEqual(told, [""])  # a build from the start is a build from the files
+
+    def test_a_listener_that_raises_does_not_stop_a_touch(self) -> None:
+        hub = self.f.hub()
+
+        def bad(task: str) -> None:
+            raise RuntimeError("x")
+
+        hub.on_touch = bad
+        before = hub.current()["seq"]
+        self.f.rows[0]["stage"] = "run"
+        self.settle(hub)
+        self.assertGreater(hub.current()["seq"], before)
+
     def test_change_with_a_touch_is_not_missed(self) -> None:
         folder = tempfile.mkdtemp()
         path = os.path.join(folder, "task.json")

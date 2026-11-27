@@ -17,6 +17,7 @@ const PARTS = (function () {
   const OWN = {access: ["allow", "links", "link_types"], docs: ["docs"], changes: ["changes", "commit"], files: ["files"], scripts: ["scripts"], runs: ["evidence", "calls"], review: ["review"], trace: ["trace"], test: ["test"], intake: ["intake"], rounds: ["rounds"]};
   const OWNED = new Set([].concat(...Object.values(OWN)));
   const EVERY = 30000;
+  const SKIP = 30000;  // a part whose ask failed is left out for this long: the parts after it still come, and a builder that keeps failing is not run every 3 s
 
   // ---- which tab needs which parts -----------------------------------------------------------------------------------------------------------------------------------
   const needs = (tab, past) => (past ? ["rounds"] : (NEEDS[tab] || []).slice());  // an earlier round is drawn from `rounds` alone
@@ -34,9 +35,10 @@ const PARTS = (function () {
 
   // env: {task, target (the desk object, changed in place), parts ({name: v} as the first HTML said), post(path, body) -> Promise, rowV() (the v of the task's row in STORE, or undefined), epoch() (the board's, or ""),
   //       seen() (false while the page is hidden: nothing is asked for a part nobody waits for), onPart(part, {forced, v}) (a new value was merged), onSame(part, {forced}), onError(error) (an error of a request nobody waits for),
-  //       later(fn, ms) -> handle, cancel(handle)}
+  //       onFail(part, error) (any request that failed, asked for by someone or not), now() (ms, for the time a failed part is skipped), later(fn, ms) -> handle, cancel(handle)}
   function create(env) {
     const target = env.target, task = env.task;
+    const clock = env.now || (() => Date.now());
     const later = env.later || ((fn, ms) => setTimeout(fn, ms)), cancel = env.cancel || ((handle) => clearTimeout(handle));
     const given = env.parts || {};
     const known = new Set(["core"].concat(Object.keys(given)));
@@ -47,7 +49,9 @@ const PARTS = (function () {
     let coreKeys = new Set(Object.keys(target).filter((key) => !OWNED.has(key)));
     let docsHeld = held.docs && held.docs.has ? target.docs || [] : null;
     target.docs = overlay(docsHeld, target.docs_core);
-    let focusTab = "", focusPast = false, started = false, busy = false, dead = false, blocked = false, rowAt, epochAt = "", cycle = 0, timer = null;
+    let focusTab = "", focusPast = false, started = false, busy = false, dead = false, blocked = false, deadError = null, rowAt, epochAt = "", cycle = 0, timer = null;
+    const skipped = {};  // part -> when it may be asked again by the page itself (a click asks at once)
+    const failed = {};  // part -> why its last ask failed (not: the board cannot be reached); gone when it comes
     const forced = [];  // asked for by a poll, a click or a re-show: {part, forced: true, promise, resolve, reject}; a background ask has no entry, it is picked
     const noop = () => {};
 
@@ -55,6 +59,7 @@ const PARTS = (function () {
     const loaded = (part) => !known.has(part) || held[part].has;
     const ready = (list) => list.every(loaded);
     const loading = (tab, past) => !ready(blocking(tab, past));
+    const failedOf = (list) => { const part = list.find((name) => known.has(name) && !held[name].has && name in failed); return part ? {part, why: failed[part]} : null; };  // a part of these that is not here because its ask failed
     const version = (part) => (held[part] ? held[part].v : 0);
 
     function markStale() { for (const name of Object.keys(held)) if (name !== "core" && held[name].has) held[name].stale = true; }
@@ -72,7 +77,9 @@ const PARTS = (function () {
     }
 
     // ---- the queue: one request at a time ------------------------------------------------------------------------------------------------------------------------------
+    const deadAnswer = () => Promise.reject(deadError || new Error("the loader has stopped"));
     function force(part, front) {
+      if (dead) return deadAnswer();  // nothing will ever answer: the caller must not wait
       let entry = forced.find((item) => item.part === part);
       if (entry) { if (front) { forced.splice(forced.indexOf(entry), 1); forced.unshift(entry); } return entry.promise; }
       entry = {part, forced: true};
@@ -81,11 +88,12 @@ const PARTS = (function () {
       return entry.promise;
     }
     const want = (part) => known.has(part) && (!held[part].has || held[part].stale);
+    const resting = (part) => skipped[part] > clock();
     function background() {
       if (!started || blocked || !(env.seen ? env.seen() : true)) return null;
-      const here = needs(focusTab, focusPast).filter(want)[0];
+      const here = needs(focusTab, focusPast).filter((part) => want(part) && !resting(part))[0];
       if (here) return {part: here, forced: false};
-      const next = ORDER.concat(["tree"]).filter((part) => want(part) && (part !== "tree" || held.tree.has))[0];  // `tree` only when it was asked for before: it is big
+      const next = ORDER.concat(["tree"]).filter((part) => want(part) && !resting(part) && (part !== "tree" || held.tree.has))[0];  // `tree` only when it was asked for before: it is big
       return next ? {part: next, forced: false} : null;
     }
     function pump() {
@@ -108,11 +116,17 @@ const PARTS = (function () {
           merge(part, answer.value);
           if (env.onPart) env.onPart(part, {forced: entry.forced, v: one.v});
         } else one.stale = false;  // not newer than what is held: dropped
+        delete skipped[part]; delete failed[part];
         if (entry.resolve) entry.resolve();
       }).catch((error) => {  // an error of the request, or of drawing what came: nobody waits for a background ask, so the page is told
         if (entry.reject) entry.reject(error);
-        if (error && error.data && error.data.gone) { dead = true; for (const item of forced.splice(0)) item.reject(error); }
-        if (!entry.forced) { blocked = true; if (env.onError) env.onError(error); }
+        if (error && error.data && error.data.gone) { dead = true; deadError = error; for (const item of forced.splice(0)) item.reject(error); }  // only a task that is really not there; any other error of a builder is not "gone"
+        const offline = Boolean(error && error.offline);
+        if (!offline && !dead) failed[part] = String((error && error.message) || "");
+        if (!entry.forced || !offline) skipped[part] = clock() + SKIP;  // asked for or not: the same failing build is not repeated every round
+        if (!offline) for (const item of forced.filter((one) => one.part === part)) { forced.splice(forced.indexOf(item), 1); item.reject(error); }  // whoever waits in the queue for the same part has its answer: not built a second time
+        if (env.onFail) { try { env.onFail(part, error); } catch (again) { /* the page's own hook must not break the queue */ } }
+        if (!entry.forced) { blocked = true; if (env.onError) env.onError(error, part); }
       });
     }
 
@@ -142,9 +156,11 @@ const PARTS = (function () {
     // ---- what the page calls ---------------------------------------------------------------------------------------------------------------------------------------------
     // The 3-second poll, and a click that changed something: `core` and the open tab's parts, with `have`. The promise ends when they have all come (and been drawn); it fails with the first error.
     function poll() {
+      if (dead) return deadAnswer();
+      if (env.seen && !env.seen()) return Promise.resolve();  // nobody looks: nothing is asked (the page asks once when it is shown again)
       checkRow(); checkEpoch();
       blocked = false;
-      const all = ["core"].concat(needs(focusTab, focusPast).filter((part) => known.has(part))).map((part) => force(part, false));
+      const all = ["core"].concat(needs(focusTab, focusPast).filter((part) => known.has(part) && !resting(part))).map((part) => force(part, false));  // a part that just failed rests; `core` is always asked
       pump();
       return Promise.all(all).then(noop);
     }
@@ -153,6 +169,7 @@ const PARTS = (function () {
       const change = tab !== focusTab || past !== focusPast;
       focusTab = tab; focusPast = Boolean(past);
       if (!started) return;
+      if (change) for (const part of needs(focusTab, focusPast)) delete skipped[part];  // a click tries a failed part again
       if (change) { const list = needs(focusTab, focusPast).filter((part) => known.has(part)); for (let at = list.length - 1; at >= 0; at--) force(list[at], true).catch(noop); }
       pump();
     }
@@ -175,7 +192,7 @@ const PARTS = (function () {
     }
     function stop() { if (timer) cancel(timer); timer = null; }
 
-    return {start, stop, focus, poll, check, loaded, ready, loading, version, stale: markStale, state: () => ({held: JSON.parse(JSON.stringify(held)), queued: forced.map((item) => item.part), busy, dead})};
+    return {start, stop, focus, poll, check, loaded, ready, loading, version, stale: markStale, state: () => ({held: JSON.parse(JSON.stringify(held)), queued: forced.map((item) => item.part), busy, dead}), dead: () => dead, failed: (tab, past) => failedOf(blocking(tab, past)), failedOf};
   }
 
   return {create, needs, blocking, strip, hinted, reads, overlay, ORDER, EVERY};

@@ -169,15 +169,16 @@ assert.strictEqual(mark.hidden, true);
     def test_desk_header_state_before_the_pull_and_pull_at_once(self) -> None:
         text = source("desk.js")
         head = between(text, "  // 1.9.x views: begin", "  // 1.9.x views: end")
-        watch = between(text, "    if (STORE.on()) {  // 1.9.x", "    pollEvery(DATA.serve.refresh")
+        watch = between(text, "    if (STORE.on()) {  // 1.9.x", "    poller = pollEvery(DATA.serve.refresh")
         for on in ("true", "false"):
             self.run_js("const STORE = fakeStore(" + on + ", [row('t1', 1, {state: 'quiet'})]);\n"
                         "const sets = [], pulls = []; let busy = false, typingNow = false;\n"
                         "const desk = {name: 't1', state: 'quiet', status: 'open'}, ui = {state: {set: (key, fn) => sets.push(fn())}};\n"
                         "const served = () => true, stateTag = (r) => ({className: 'tag', textContent: r.state, title: ''});\n"
-                        "const SERVE = {busy: () => busy}, typing = () => typingNow, pull = () => { pulls.push(sets.length); return Promise.resolve(); };\n"
-                        "const run = new Function('STORE', 'desk', 'ui', 'served', 'stateTag', 'SERVE', 'typing', 'pull', 'row', " + json.dumps(head + "\n" + watch) + ");\n"
-                        "run(STORE, desk, ui, served, stateTag, SERVE, typing, pull, row);\n"
+                        "let hiddenNow = false;\n"
+                        "const SERVE = {busy: () => busy}, typing = () => typingNow, pull = () => { pulls.push(sets.length); return Promise.resolve(); }, pullIfSeen = () => (hiddenNow ? null : pull());  // desk.js: nothing is asked while nobody looks\n"
+                        "const run = new Function('STORE', 'desk', 'ui', 'served', 'stateTag', 'SERVE', 'typing', 'pull', 'pullIfSeen', 'row', " + json.dumps(head + "\n" + watch) + ");\n"
+                        "run(STORE, desk, ui, served, stateTag, SERVE, typing, pull, pullIfSeen, row);\n"
                         + ("STORE.ping(); assert.strictEqual(pulls.length, 0);                    // same v: nothing\n"
                            "STORE._rows = [row('t1', 2, {state: 'working'})]; STORE.ping();\n"
                            "assert.strictEqual(sets.length, 1); assert.strictEqual(sets[0].textContent, 'working');  // the header first\n"

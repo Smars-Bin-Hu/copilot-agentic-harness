@@ -196,6 +196,133 @@ assert.strictEqual(await p, "gone"); await settle();
 const count = posts.length; await advance(60000); assert.strictEqual(posts.length, count);   // gone: nothing more
 """)
 
+    # ---- review 1 of delivery 2 ----
+    def test_a_failed_background_part_is_skipped_for_30_seconds_and_the_next_one_comes(self) -> None:
+        self.run_js(r"""
+const L = make({now: () => now}); L.focus("overview", false); L.start(); await settle();
+assert.strictEqual(last().body.part, "access"); const first = last(); first.done = true; first.no(new Error("broken builder")); await settle();
+assert.strictEqual(posts.length, 1);                                                  // still: nothing more until the poll
+const p = L.poll(); await settle(); await answer({}, 2); await p; await settle();
+assert.strictEqual(last().body.part, "trace");                                        // access failed: the loader goes on with the next part, not access again
+while (posts.some((x) => !x.done)) await answer({}, 1);
+assert.deepStrictEqual(sent().filter((x) => x === "access"), ["access"]);
+await advance(31000); const q = L.poll(); await settle(); while (posts.some((x) => !x.done)) await answer({}, 3); await q; await settle();
+assert.strictEqual(sent().filter((x) => x === "access").length, 2);                   // later it is tried again
+""")
+
+    def test_a_click_on_the_tab_of_a_failed_part_asks_it_again_at_once(self) -> None:
+        self.run_js(r"""
+const L = make({now: () => now}); L.focus("review", false); L.start(); await settle();
+assert.strictEqual(last().body.part, "review"); const first = last(); first.done = true; first.no(new Error("broken")); await settle();
+L.focus("overview", false); await settle(); assert.strictEqual(posts.length, 1);              // blocked and resting: nothing asked
+L.focus("review", false); await settle();                                                     // the click: asked again at once
+assert.strictEqual(posts.length, 2); assert.strictEqual(last().body.part, "review");
+""")
+
+    # ---- review 2 of delivery 2 ----
+    def test_a_part_the_open_tab_waits_for_that_fails_says_why_and_rests_for_30_seconds(self) -> None:
+        self.run_js(r"""
+const L = make({now: () => now}); L.focus("review", false); L.start(); await settle();
+assert.strictEqual(L.failed("review", false), null);                                       // not here yet is not "failed"
+const fail = async (part) => { const x = posts.find((y) => !y.done); assert.strictEqual(x.body.part, part); x.done = true; x.no(Object.assign(new Error("builder broke"), {data: {error: "builder broke"}})); await settle(); };
+await fail("review");
+assert.deepStrictEqual(L.failed("review", false), {part: "review", why: "builder broke"}); assert.deepStrictEqual(L.failedOf(["review"]), {part: "review", why: "builder broke"});
+assert.strictEqual(L.failed("overview", false), null); assert.strictEqual(L.loading("review", false), true); assert.strictEqual(L.state().dead, false);
+for (let round = 0; round < 3; round++) {                                                // the 3 s poll: the core, not the failing build again
+  const p = L.poll(); await settle(); while (posts.some((y) => !y.done)) await answer({}, 2); await p; await settle();
+}
+assert.strictEqual(sent().filter((x) => x === "review").length, 1);
+await advance(31000); const q = L.poll().catch(() => {}); await settle();                 // half a minute later it is tried again
+while (posts.some((y) => !y.done)) { const x = posts.find((y) => !y.done); if (x.body.part === "review") await fail("review"); else await answer({}, 3); }
+await q; assert.strictEqual(sent().filter((x) => x === "review").length, 2); assert.ok(L.failed("review", false));
+L.focus("overview", false); L.focus("review", false); await settle();                      // a click on the tab: at once
+assert.strictEqual(last().body.part, "review"); await answer({review: {n: 1, passes: 1, rounds: []}}, 9);
+assert.strictEqual(L.failed("review", false), null); assert.strictEqual(L.loading("review", false), false);   // it came: the note is gone
+""")
+
+    def test_a_board_that_cannot_be_reached_is_not_a_failed_part(self) -> None:
+        self.run_js(r"""
+const L = make({now: () => now}); L.focus("review", false); L.start(); await settle();
+const p = L.poll().catch((e) => e.offline); await settle();
+while (posts.some((y) => !y.done)) { const x = posts.find((y) => !y.done); x.done = true; x.no(Object.assign(new Error("no board"), {offline: true})); await settle(); }
+assert.strictEqual(await p, true); assert.strictEqual(L.failed("review", false), null);   // the stopped-board note is the poll's business, not a note in the tab
+""")
+
+    def test_a_builder_error_is_not_gone_and_a_dead_loader_never_leaves_a_waiter_hanging(self) -> None:
+        self.run_js(r"""
+const L = make(); L.focus("review", false); L.start(); await settle();
+const p = L.poll().catch((e) => e.message); await settle();
+while (posts.some((y) => !y.done)) { const x = posts.find((y) => !y.done); x.done = true; x.no(Object.assign(new Error("builder broke"), {data: {error: "builder broke"}})); await settle(); }
+assert.strictEqual(await p, "builder broke"); assert.strictEqual(L.state().dead, false);   // 404 {error} without gone: not dead
+const again = L.poll(); await settle(); await answer({}, 9); await answer({}, 9); await again;
+const g = L.poll().catch((e) => e.message); await settle();
+{ const x = posts.find((y) => !y.done); x.done = true; x.no(Object.assign(new Error("gone"), {data: {gone: true}})); } await settle();
+assert.strictEqual(await g, "gone"); assert.strictEqual(L.state().dead, true);
+const waits = [L.poll().catch((e) => e.message), L.poll().catch((e) => e.message)];       // after the end: they settle at once
+assert.deepStrictEqual(await Promise.race([Promise.all(waits), new Promise((r) => setTimeout(() => r("hung"), 200))]), ["gone", "gone"]);
+L.focus("trace", false); L.focus("overview", false); assert.strictEqual(L.dead(), true);
+""")
+
+    def test_poll_asks_nothing_while_nobody_looks(self) -> None:
+        self.run_js(r"""
+let looking = false; const L = make({seen: () => looking}); L.focus("overview", false); L.start();
+await L.poll(); assert.strictEqual(posts.length, 0);                                  // settles, asks nothing
+looking = true; const p = L.poll(); await settle(); assert.strictEqual(last().body.part, "core"); await answer({}, 2); await p;
+""")
+
+    def test_a_tab_that_goes_away_when_its_part_comes_makes_the_body_draw_again(self) -> None:
+        self.desk_block(r"""
+current = "scripts"; away.add("scripts");
+api.partArrived("scripts", {forced: false});                                           // the new current (overview) does not read `scripts`
+assert.strictEqual(api.current, "overview"); assert.deepStrictEqual(drawn, [[true, false]]);   // the body is drawn, not only the strip
+""")
+
+    def test_an_earlier_round_that_waits_for_rounds_draws_the_body_when_it_comes_and_when_it_does_not_fit(self) -> None:
+        self.desk_block(r"""
+route = ["#r1/plan", "1"]; current = "plan";
+api.setRouteWait(true); api.desk.rounds = []; api.partArrived("rounds", {forced: false});   // the round is not in the list: back to the current round, the Loading line goes
+assert.strictEqual(api.state().routeWait, false); assert.deepStrictEqual(drawn.pop(), [true, false]);
+api.setRouteWait(true); api.desk.rounds = [{round: 1}]; api.partArrived("rounds", {forced: false});
+assert.strictEqual(api.state().routeWait, false); assert.ok(api.desk.past); assert.deepStrictEqual(drawn.pop(), [true, false]);
+""")
+
+    def test_when_rounds_fails_the_page_falls_back_to_the_current_round_and_does_not_stick(self) -> None:
+        self.desk_block(r"""
+current = "plan"; api.setRouteWait(true); const L = api.loader; L.focus("plan", true); L.start(); await settle();
+assert.strictEqual(last().body.part, "rounds");
+const x = last(); x.done = true; x.no(new Error("no rounds")); await settle();
+assert.strictEqual(api.state().routeWait, false); assert.deepStrictEqual(drawn.pop(), [true, false]);   // asked again as the open tab's own parts: the draw focuses the loader on the tab
+L.focus("review", false); await settle(); assert.strictEqual(last().body.part, "review");
+""")
+        text = source("desk.js")
+        self.assertIn("if (loader && !desk.past && (routeWait || loader.loading(current))) return loadingBody();", text)  # the Loading line while rounds is awaited
+
+    def test_a_page_that_cannot_recover_loads_itself_again_when_shown_after_a_park(self) -> None:
+        self.desk_block(r"""
+api.reshownPage(); await settle(); assert.strictEqual(reloads.length, 0); assert.strictEqual(posts.filter((p) => !p.done)[0].body.part, "core");   // healthy: asks for parts
+for (const p of posts.filter((y) => !y.done)) { p.done = true; p.ok({same: true}); } await settle();
+ui.gone = true; api.reshownPage(); assert.strictEqual(reloads.length, 1); ui.gone = false;                              // archived or removed
+api.setPoller({stopped: () => false}); api.reshownPage(); assert.strictEqual(reloads.length, 1);
+api.setPoller({stopped: () => true}); api.reshownPage(); assert.strictEqual(reloads.length, 2);                          // its poll stopped after three offline misses
+api.setPoller(null); const L = api.loader; const p = L.poll().catch(() => 0); await settle();
+for (const y of posts.filter((q) => !q.done)) { y.done = true; y.no(Object.assign(new Error("gone"), {data: {gone: true}})); } await p; await settle();
+api.reshownPage(); assert.strictEqual(reloads.length, 3);                                                                // its loader is dead
+""")
+
+    def test_a_hidden_or_parked_page_does_not_pull_and_the_pollevery_handle_says_when_it_stopped(self) -> None:
+        self.desk_block(r"""
+api.pullIfSeen(); assert.strictEqual(pulled.length, 1);
+looks.hidden = true; assert.strictEqual(api.pullIfSeen(), null); assert.strictEqual(pulled.length, 1);               // the frame is hidden or parked
+looks.hidden = false; document.hidden = true; assert.strictEqual(api.pullIfSeen(), null); assert.strictEqual(pulled.length, 1);
+""")
+        text = source("desk.js")
+        self.assertIn("if (!SERVE.busy() && !typing()) pullIfSeen();", text)  # the STORE.watch handler
+        self.assertIn("startingNow() && !SERVE.busy() && !typing()) pullIfSeen();", text)  # the 1.5 s timer
+        common = source("common.js")
+        self.assertIn("return {stopped: () => stopped};", common)
+        self.assertLess(common.index("stopped = true;"), common.index("stopped: () => stopped"))
+        self.assertIn("poller = pollEvery(", text)
+
     def test_what_a_tab_needs_and_reads(self) -> None:
         self.run_js(r"""
 const need = (t) => PARTS.needs(t, false);
@@ -220,15 +347,16 @@ assert.deepStrictEqual(PARTS.overlay([{name: "a", v: 1}], [{name: "a", v: 2}, {n
         block = text[a:text.index("  // 1.9.x parts: end", a)]
         code = (
             "const DATA = {core: " + ("'hub'" if hub else "'classic'") + ", serve: {refresh: 3}, desk: " + ("Object.assign(placeholder(), {parts: placeholder().parts})" if parts else "Object.assign(placeholder(), {parts: undefined})") + "};\n"
-            "let full = DATA.desk, desk = full, current = 'overview', route = null; const asked = '', tabs = [], saved = false, ui = {foot: null};\n"
+            "let full = DATA.desk, desk = full, current = 'overview', route = null; const asked = '', tabs = [], saved = false, ui = {foot: null, gone: false};\n"
             "const store = {on: () => true, get: () => ({name: 't1', v: 1}), epoch: () => 'e1'}; const STORE = store;\n"
             "let busy = false, typed = false; const SERVE = {post, busy: () => busy}; const drawn = [], shell = [], drafts = {stale: false};\n"
             "global.document = {hidden: false, activeElement: null, querySelectorAll: () => []};\n"
-            "const unseen = () => false, pastView = (f, n) => Object.assign({}, f, {past: {round: n}}), SHELL = {vs: (x) => shell.push(x)};\n"
-            "const visible = () => true, firstTab = () => 'overview', draw = (keep, chrome) => drawn.push([keep, Boolean(chrome)]), pullFailed = (e) => { throw e; };\n"
+            "const looks = {hidden: false}, pulled = [], reloads = [], pull = () => { pulled.push(1); return Promise.resolve(); }; global.location = {reload: () => reloads.push(1)};\n"
+            "const unseen = () => looks.hidden, pastView = (f, n) => Object.assign({}, f, {past: {round: n}}), SHELL = {vs: (x) => shell.push(x)};\n"
+            "const away = new Set(), visible = (tab) => !away.has(tab), firstTab = () => 'overview', draw = (keep, chrome) => drawn.push([keep, Boolean(chrome)]), pullFailed = (e) => { throw e; };\n"
             "const when = (s) => String(s), t = (k, v) => k + JSON.stringify(v || {}), h = (tag, a, ...k) => ({tag, a, k}), spinner = () => ({spin: true}), clock = (s) => String(s);\n"
             "const api = (function () {\n" + block + "\n"
-            "  return {loader, partArrived, partSame, flushLate, pullParts, footText, hubWait, setFoot, loadingBody, state: () => ({checking, late, checkedAt, routeWait}), get desk() { return desk; }, setChecking: (v) => { checking = v; }, type: (v) => { document.activeElement = v ? {tagName: 'TEXTAREA'} : null; }};\n"
+            "  return {loader, partArrived, partSame, flushLate, pullParts, pullIfSeen, reshownPage, setPoller: (v) => { poller = v; }, setRouteWait: (v) => { routeWait = v; }, footText, hubWait, setFoot, loadingBody, state: () => ({checking, late, checkedAt, routeWait}), get desk() { return desk; }, get current() { return current; }, setChecking: (v) => { checking = v; }, type: (v) => { document.activeElement = v ? {tagName: 'TEXTAREA'} : null; }};\n"
             "})();\n" + body + "\nif (api.loader) api.loader.stop();\n"
         )
         self.run_js(code)
@@ -261,6 +389,23 @@ api.type(false); api.flushLate(); assert.deepStrictEqual(drawn, [[true, false]])
 api.flushLate(); assert.strictEqual(drawn.length, 1);
 api.type(true); api.partArrived("review", {forced: true}); assert.strictEqual(drawn.length, 2);                                         // a pull draws as the poll always did
 """)
+
+    def test_the_tab_of_a_part_that_failed_shows_the_reason_where_the_spinner_was(self) -> None:
+        self.desk_block(r"""
+const L = api.loader; current = "review"; L.focus("review", false); L.start(); await settle();
+assert.deepStrictEqual(api.loadingBody().a.class, "tk-loading");                            // waiting: the spinner line
+const x = posts.find((y) => !y.done); x.done = true; x.no(Object.assign(new Error("builder broke"), {data: {error: "builder broke"}})); await settle();
+assert.deepStrictEqual(drawn.pop(), [true, false]);                                         // drawn again, with the body
+const note = api.loadingBody(); assert.ok(note.a.class.includes("hint bad")); assert.strictEqual(note.a.role, "alert");
+assert.deepStrictEqual(note.k, ['desk.part.failed{"why":"builder broke"}']);
+busy = true; drawn.length = 0; L.focus("overview", false); L.focus("review", false); await settle();
+{ const y = posts.find((z) => !z.done); y.done = true; y.no(new Error("again")); } await settle();
+assert.strictEqual(drawn.length, 0); assert.deepStrictEqual(api.state().late, {body: true});   // a dialog is open: the drawing waits
+""")
+        text = source("desk.js")
+        info = text[text.index("  function tabInfo(tab) {"):text.index('    if (tab === "req") return {name, bang:')]
+        self.assertIn("loader.failedOf(PARTS.strip(tab))", info)  # the strip: a mark with the reason, not a spinner for ever
+        self.assertIn('bangTip: t("desk.part.failed", {why: failed.why})', info)
 
     def test_reshown_footer_says_checking_then_goes_back(self) -> None:
         self.desk_block(r"""
@@ -306,6 +451,7 @@ api.setChecking(false); assert.strictEqual(api.footText(before), 'desk.footer{"a
             messages = json.loads((CORE / f"messages.{lang}.json").read_text(encoding="utf-8"))
             self.assertIn("{as_of}", messages["desk.footer.checking"])
             self.assertTrue(messages["desk.loading"])
+            self.assertIn("{why}", messages["desk.part.failed"])
         self.assertIn("checking", json.loads((CORE / "messages.en.json").read_text(encoding="utf-8"))["desk.footer.checking"])
         css = source("desk.css")
         for rule in (".tk-n-wait", ".tk-loading", ".tk-keep"):

@@ -168,7 +168,7 @@ function copyCommand(button, command) {
 const unseen = () => { try { const frame = window.frameElement; return Boolean(frame) && (frame.hidden || !frame.getClientRects().length); } catch (error) { return false; } };
 function pollEvery(seconds, tick) {
   let misses = 0;
-  let waiting = false;
+  let waiting = false, stopped = false;
   const timer = setInterval(go, seconds * 1000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) go(); });
   function go() {
@@ -181,9 +181,11 @@ function pollEvery(seconds, tick) {
       if (!error || !error.offline) { misses = 0; return; }
       if (++misses < 3) return;
       clearInterval(timer);
+      stopped = true;
       document.body.prepend(h("div", {class: "stopped-note", role: "alert"}, t("board.stopped")));
     });
   }
+  return {stopped: () => stopped};  // a page that was parked asks this when it is shown again: a poll that stopped for good needs a reload
 }
 
 // What the task waits for, not what the person may do any time (nor a check they may say judged wrong): such an action is "hot".

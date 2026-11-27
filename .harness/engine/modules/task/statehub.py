@@ -76,6 +76,7 @@ class Hub:
     def __init__(self, build: Callable[[], Dict[str, Any]], watch: Optional[Callable[[], Optional[List[str]]]] = None, marks: Optional[Callable[[], Any]] = None, clock: Callable[[], float] = time.monotonic) -> None:
         self._build = build
         self._watch = watch
+        self.on_touch: Optional[Callable[[str], None]] = None  # told of every touch (the task's name, or "" for "something"): the board drops what it kept of that task's folder
         self._marks = marks  # something cheap and comparable made from memory only: what changes in the board with no file and no notice
         self._mark_seen: Any = None
         self._last_marks = 0.0
@@ -126,11 +127,19 @@ class Hub:
 
     def touch(self, task: str = "", part: str = "state") -> None:
         """Mark dirty and wake the refresher. No disk, no lock."""
+        self._tell(task)
         if not self._dirty:
             self._dirty_at = self._clock()
             self._dirty = True
         self._wake.set()
         meter.add("hub.touch")
+
+    def _tell(self, task: str) -> None:
+        if self.on_touch is not None:
+            try:
+                self.on_touch(str(task or ""))
+            except Exception:  # noqa: BLE001 - a helper of the board: it never stops a touch
+                pass
 
     # ---- the one cycle
     def step(self) -> float:
@@ -149,7 +158,10 @@ class Hub:
                     self._dirty_at = now
             if self._watch is not None and now - self._last_watch >= WATCH_EVERY:
                 self._last_watch = now
-                if self._files_changed() and not self._dirty:
+                moved = self._files_changed()
+                if moved:
+                    self._tell("")  # a watched file moved and nobody said which task
+                if moved and not self._dirty:
                     meter.add("hub.missed")
                     self._dirty = True
                     self._dirty_at = now - COALESCE  # no one is going to add more: build now
@@ -336,6 +348,7 @@ class Hub:
     def compare(self) -> List[Dict[str, str]]:
         """Build from the start now and list what differs from memory (the time fields do not count)."""
         snap = self.current()
+        self._tell("")  # from the start means from the files: nothing the board kept of a task's folder serves this build
         with self._build_lock:
             data = self._build()
         fresh = {str(row["name"]): row for row in (data.get("rows") or []) if isinstance(row, dict) and row.get("name") is not None}

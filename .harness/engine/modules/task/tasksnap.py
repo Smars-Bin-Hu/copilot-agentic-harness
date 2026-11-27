@@ -58,7 +58,7 @@ def is_result(relative: str) -> bool:
 def result_files(root: Path, task: str) -> List[Tuple[str, Path]]:
     """Every result file of the task, as (path inside the task, file), sorted. In one drawing of the board the folder is walked once (1.9): the row asks for the
     files (is there a result yet) and for their digests (the dots of the checks), the stage ribbon and the Review data ask again. Outside a pass: walked every time."""
-    return list(filecache.in_pass("snap.files\0" + str(root) + "\0" + task, lambda: found_files(root, task)))
+    return list(filecache.held("snap.files\0" + str(root) + "\0" + task, lambda: found_files(root, task)))
 
 
 def found_files(root: Path, task: str) -> List[Tuple[str, Path]]:
@@ -80,8 +80,9 @@ def file_digest(path: Path) -> str:
 def listing(root: Path, task: str) -> List[Dict[str, Any]]:
     """Every result file with its sha256 and size. In one drawing of the board (`filecache.one_pass`) the task folder is walked once (1.9): a row asked for
     it twice (the dots of the checks), the stage ribbon once and the Review tab once, and on a task of 700 files each walk was some 3,500 file checks.
-    Each caller gets its own copy. Outside a pass (the command line, a hook, the gate) the folder is walked every time, as before."""
-    made = filecache.in_pass("snap.listing\0" + str(root) + "\0" + task, lambda: walked(root, task))
+    Each caller gets its own copy. Outside a pass (the command line, a hook, the gate) the folder is walked every time, as before.
+    A board with the hub core keeps the walk a few seconds across its drawings (`filecache.held`), until the hub is told the task changed."""
+    made = filecache.held("snap.listing\0" + str(root) + "\0" + task, lambda: walked(root, task))
     return [dict(item) for item in made]
 
 

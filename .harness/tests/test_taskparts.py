@@ -172,20 +172,20 @@ class VersionTests(Staged):
 
     def test_the_same_value_is_the_same_version_and_a_changed_file_a_higher_one(self) -> None:
         first = self.board.part(NAME, "files", 0)
-        self.assertEqual(first["v"], 1)
-        self.assertEqual(self.board.part(NAME, "files", 1), {"same": True})
-        self.assertEqual(self.board.part(NAME, "files", 0)["v"], 1, "no version held: the value, not `same`")
+        self.assertGreater(first["v"], 0)
+        self.assertEqual(self.board.part(NAME, "files", first["v"]), {"same": True})
+        self.assertEqual(self.board.part(NAME, "files", 0)["v"], first["v"], "no version held: the value, not `same`")
         (self.task / "new_note.txt").write_text("x", encoding="utf-8")
-        second = self.board.part(NAME, "files", 1)
-        self.assertEqual(second["v"], 2)
+        second = self.board.part(NAME, "files", first["v"])
+        self.assertGreater(second["v"], first["v"])
         self.assertIn("new_note.txt", [item["path"] for item in second["value"]["files"]])
-        self.assertEqual(self.board.part(NAME, "files", 2), {"same": True})
+        self.assertEqual(self.board.part(NAME, "files", second["v"]), {"same": True})
 
     def test_a_version_the_board_does_not_know_gets_the_value(self) -> None:
-        self.board.part(NAME, "review", 0)
-        for have in (7, -1, "x", None, True, 1.5):
+        v = self.board.part(NAME, "review", 0)["v"]
+        for have in (v + 7, -1, "x", None, True, v + 0.5):
             got = self.board.part(NAME, "review", have)
-            self.assertEqual(got["v"], 1, have)
+            self.assertEqual(got["v"], v, have)
             self.assertIn("review", got["value"])
 
     def test_each_part_reads_its_own_files(self) -> None:
@@ -198,17 +198,69 @@ class VersionTests(Staged):
             self.assertEqual(self.board.part(NAME, part, v), {"same": True}, part)
             change()
             got = self.board.part(NAME, part, v)
-            self.assertEqual(got.get("v"), v + 1, part)
+            self.assertGreater(got.get("v") or 0, v, part)
 
     def test_the_value_of_the_core_carries_the_versions_known_now(self) -> None:
-        self.board.part(NAME, "files", 0)
+        files = self.board.part(NAME, "files", 0)["v"]
         core = self.board.part(NAME, "core", 0)
-        self.assertEqual((core["value"]["parts"]["core"], core["value"]["parts"]["files"], core["value"]["parts"]["trace"]), (core["v"], 1, 0))
+        self.assertEqual((core["value"]["parts"]["core"], core["value"]["parts"]["files"], core["value"]["parts"]["trace"]), (core["v"], files, 0))
         self.board.part(NAME, "files", 0)
         self.assertEqual(self.board.part(NAME, "core", core["v"]), {"same": True}, "asking for another part does not change the core")
 
 
+class HubRowTests(Staged):
+    """A part but `core` takes the task's folder and whether it is open from the row the hub holds: building the row again walks the whole task folder."""
+
+    def test_with_the_hubs_row_every_part_is_the_same_and_the_row_is_not_built_again(self) -> None:
+        self.stage_job()
+        row = taskdesk.row_of(self.root, NAME)
+        plain = {part: taskparts.part_value(self.root, NAME, part, self.board.served) for part in taskparts.KEYS}
+        with mock.patch.object(taskdesk, "row_of", side_effect=AssertionError("the row was built again")):
+            for part in taskparts.KEYS:
+                self.assertEqual(json.dumps(taskparts.steady(taskparts.part_value(self.root, NAME, part, self.board.served, dict(row))), sort_keys=True, default=str),
+                                 json.dumps(taskparts.steady(plain[part]), sort_keys=True, default=str), part)
+
+    def test_a_row_of_another_name_or_of_a_folder_that_is_gone_is_not_trusted(self) -> None:
+        self.stage_job()
+        row = taskdesk.row_of(self.root, NAME)
+        calls: List[str] = []
+        real = taskdesk.row_of
+        with mock.patch.object(taskdesk, "row_of", side_effect=lambda root, name: (calls.append(name), real(root, name))[1]):
+            taskparts.part_value(self.root, NAME, "files", self.board.served, dict(row, name="another"))
+            taskparts.part_value(self.root, NAME, "files", self.board.served, dict(row, task="tasks/not-there"))
+            taskparts.part_value(self.root, NAME, "files", self.board.served, {})
+            taskparts.part_value(self.root, NAME, "files", self.board.served, None)
+        self.assertEqual(calls, [NAME] * 4)
+
+    def test_the_board_gives_the_hubs_row_and_none_without_a_hub(self) -> None:
+        self.stage_job()
+        self.assertIsNone(boardserve.Board(self.root, False, 0, []).hub_row(NAME))
+        row = taskdesk.row_of(self.root, NAME)
+
+        class Hub:
+            def current(self) -> Dict[str, Any]:
+                return {"rows": {NAME: row}}
+
+        board = boardserve.Board(self.root, False, 0, [])
+        board.hub = Hub()
+        self.assertEqual(board.hub_row(NAME)["task"], row["task"])
+        self.assertIsNone(board.hub_row("nobody"))
+
+
 class VersionUnitTests(unittest.TestCase):
+    def test_the_numbers_start_where_the_board_says_so_a_run_never_gives_a_number_of_the_run_before(self) -> None:
+        before, after = taskparts.Versions(base=1000), taskparts.Versions(base=5000)
+        self.assertEqual(before.note("a", "core", {"x": 1}), 1001)
+        self.assertEqual(before.note("a", "core", {"x": 2}), 1002)
+        self.assertEqual(after.note("a", "core", {"x": 3}), 5001)  # the page held 1001 or 1002: neither is "the same"
+        self.assertGreater(taskparts.answer(after, "a", "docs", {"docs": []}, 1001)["v"], 5001)
+
+    def test_a_task_dropped_from_the_store_and_asked_again_gets_a_higher_number_than_any_before(self) -> None:
+        versions = taskparts.Versions(kept=1)
+        first = [versions.note("a", "core", {"x": n}) for n in range(5)][-1]
+        versions.note("b", "core", {"x": 0})  # `a` is dropped
+        self.assertGreater(versions.note("a", "core", {"x": 4}), first)  # a page of `a` that still holds `first` takes this answer
+
     def test_the_clock_alone_is_no_change(self) -> None:
         versions = taskparts.Versions()
         self.assertEqual(versions.note("a", "core", {"as_of": "1", "waited_s": 1.0, "chat": {"waiting_s": 2, "x": 1}, "unheld_s": 3}), 1)
@@ -364,10 +416,10 @@ class EndpointTests(Staged):
 
     def test_the_answers_over_http(self) -> None:
         status, data, _ = self.post("/api/part", {"task": NAME, "part": "files", "have": 0})
-        self.assertEqual((status, data["v"]), (200, 1))
+        self.assertEqual(status, 200)
         self.assertTrue(data["value"]["files"])
-        self.assertEqual(self.post("/api/part", {"task": NAME, "part": "files", "have": 1})[1], {"same": True})
-        self.assertEqual(self.post("/api/part", {"task": NAME, "part": "files", "have": 9})[1]["v"], 1)
+        self.assertEqual(self.post("/api/part", {"task": NAME, "part": "files", "have": data["v"]})[1], {"same": True})
+        self.assertEqual(self.post("/api/part", {"task": NAME, "part": "files", "have": data["v"] + 9})[1]["v"], data["v"])
         self.assertEqual(self.post("/api/part", {"task": NAME, "part": "tree"})[1]["value"].keys(), {"tree"})
 
     def test_the_path_is_a_read_and_the_hub_is_not_touched(self) -> None:

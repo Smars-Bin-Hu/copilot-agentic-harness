@@ -1725,6 +1725,7 @@
   "desk.forked.from": "fork 自",
   "desk.forked.to": "已 fork 到",
   "desk.footer": "截至 {as_of}。看板运行时，本页会随任务自动更新。",
+  "desk.part.failed": "这一块没有加载出来（{why}）。页面半分钟后再试；重新点开这个标签会立刻再试。",
   "desk.loading": "加载中",
   "desk.footer.checking": "截至 {as_of} · 正在核对",
   "desk.save": "另存为 HTML",

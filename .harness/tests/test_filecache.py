@@ -87,6 +87,92 @@ class SnapListingTests(unittest.TestCase):
         self.assertEqual(self.walks, ["t", "t"])
 
 
+class HeldTests(unittest.TestCase):
+    """1.9, hub core: what `held` made serves the board's later drawings for a short time, and is dropped when the task is said to have changed."""
+
+    def setUp(self) -> None:
+        filecache.enable()
+        self.made: List[int] = []
+        self.addCleanup(filecache.enable, False)
+        self.addCleanup(filecache.keep, 0)
+
+    def make(self) -> int:
+        self.made.append(1)
+        return len(self.made)
+
+    def ask(self, key: str = "snap\0/root\0tasks/one") -> int:
+        with filecache.one_pass():
+            return filecache.held(key, self.make)
+
+    def test_off_by_default_it_is_one_value_per_pass(self) -> None:
+        self.assertEqual([self.ask(), self.ask()], [1, 2])
+
+    def test_kept_across_passes_while_the_time_runs_and_made_again_after(self) -> None:
+        filecache.keep(30)
+        self.assertEqual([self.ask(), self.ask()], [1, 1])
+        filecache.keep(0.01)
+        time.sleep(0.03)
+        self.assertEqual(self.ask(), 2)
+
+    def test_a_value_made_while_the_task_was_said_to_have_changed_is_not_kept(self) -> None:
+        # the walk began before the change; the "changed" came while it ran and found nothing to drop: the old walk must not serve the next drawing
+        filecache.keep(30)
+        for drop in (lambda: filecache.unhold("one"), lambda: filecache.unhold(), lambda: filecache.forget("/root/tasks/one/x.md")):
+            del self.made[:]
+
+            def slow() -> int:
+                drop()
+                return self.make()
+
+            with filecache.one_pass():
+                self.assertEqual(filecache.held("snap\0/root\0tasks/one", slow), 1)
+            self.assertEqual(self.ask(), 2)  # made again
+            self.assertEqual(self.ask(), 2)  # and that one is kept
+            filecache.unhold()
+
+    def test_the_age_of_a_kept_value_counts_from_before_it_was_made(self) -> None:
+        filecache.keep(0.05)
+
+        def slow() -> int:
+            time.sleep(0.08)
+            return self.make()
+
+        with filecache.one_pass():
+            filecache.held("snap\0/root\0tasks/one", slow)
+        self.assertEqual(self.ask(), 2)  # older than the time already
+
+    def test_outside_a_pass_it_is_always_made(self) -> None:
+        filecache.keep(30)
+        self.ask()
+        self.assertEqual(filecache.held("snap\0/root\0tasks/one", self.make), 2)
+
+    def test_unhold_drops_the_named_task_only_and_everything_for_a_name_nobody_has(self) -> None:
+        filecache.keep(30)
+        self.ask("snap\0/root\0tasks/one")
+        self.ask("snap\0/root\0tasks/two")
+        filecache.unhold("one")
+        self.assertEqual(self.ask("snap\0/root\0tasks/two"), 2)  # still the kept one
+        self.assertEqual(self.ask("snap\0/root\0tasks/one"), 3)  # made again
+        filecache.unhold("a name the board shows that is no folder")
+        self.assertEqual(self.ask("snap\0/root\0tasks/two"), 4)
+        filecache.unhold()
+        self.assertEqual(self.ask("snap\0/root\0tasks/two"), 5)
+
+    def test_a_write_by_this_process_drops_what_is_kept(self) -> None:
+        filecache.keep(30)
+        self.ask()
+        folder = Path(tempfile.mkdtemp())
+        state.atomic_write(folder / "b.json", {})
+        self.assertEqual(self.ask(), 2)
+
+    def test_turning_it_off_drops_what_is_kept(self) -> None:
+        filecache.keep(30)
+        self.ask()
+        filecache.keep(0)
+        filecache.keep(30)
+        self.assertEqual(self.ask(), 2)
+
+
 class FileCacheTests(unittest.TestCase):
     def setUp(self) -> None:
         self.folder = Path(tempfile.mkdtemp())

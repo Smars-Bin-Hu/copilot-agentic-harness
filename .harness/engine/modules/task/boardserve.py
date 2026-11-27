@@ -160,6 +160,9 @@ def settings(root: Path) -> Dict[str, Any]:
     return {"port": config.whole(found.get("port"), 8765), "hook_service": found.get("hook_service") is not False, "core": "hub" if found.get("core") == "hub" else "classic", "refresh": refresh_seconds(found.get("refresh_seconds")), "actions": list(actions) if isinstance(actions, list) else ["pause", "resume", "confirm-req", "approve-plan", "approve-promote", "review extend", "review waive", "review dismiss", "review set", "test runner", "task allow", "task link", "approve-action", "dismiss action", "autorun on", "recover", "archive", "close", "accept", "reopen"]}
 
 
+WALK_KEEP_S = 10.0  # 1.9.x, hub core: the walk of a task folder (its result files and their digests) serves the board's drawings this long, unless the hub is told the task changed
+
+
 def new_hub(build: Callable[[], Dict[str, Any]], watch: Callable[[], List[str]], marks: Optional[Callable[[], Any]] = None) -> Any:
     """1.9.x: the state hub. Imported here, so a board on `classic` never loads it; the tests put a small one in its place."""
     from . import statehub
@@ -424,6 +427,8 @@ class Board:
         self.hub_check: Any = None  # 1.9.x: the checker thread, only with HARNESS_HUB_COMPARE
         self.hub: Any = None  # 1.9.x: the state hub, only with `board.core` = hub (`start_hub`); None is the classic board
         self.versions = taskparts.Versions()  # 1.9.x: the version of each part of each task page (`/api/part`)
+        self.part_locks: Dict[Tuple[str, str], threading.Lock] = {}  # 1.9.x: one build of a part of a task at a time; a slow part of one task never holds up another task (never pruned: a few small locks per task this board was asked about)
+        self.part_guard = threading.Lock()
         self.hub_told: Dict[str, str] = {}  # 1.9.x: task name -> what its page said when the hub was last told that it is behind (`hub_behind`)
         self.notices = boardstream.Limit()  # the rate limit of /api/notice
         self.stop_asked = threading.Event()  # 1.8.11: set by POST /api/shutdown; the main loop of `serve` then ends as after Ctrl+C
@@ -598,6 +603,9 @@ class Board:
     def start_hub(self) -> None:
         """1.9.x (`board.core` = hub): the rows are worked out in one place, by the hub, when something changed. Told by the commands (`notify`) and by a look at the key files."""
         self.hub = new_hub(self._rows_once, self.watched, self.marks)
+        self.hub.on_touch = filecache.unhold  # a task the hub is told of is walked again at the next drawing
+        filecache.keep(WALK_KEEP_S)
+        self.versions = taskparts.Versions(base=int(time.time() * 1000))  # a version of this run is never one of the run before
         listen_notices(self.hub.touch)
         self.hub.start()
         every = None
@@ -635,6 +643,7 @@ class Board:
             self.hub_check.stop()
         if self.hub is not None:
             self.hub.stop()
+        filecache.keep(0)
 
     def watched(self) -> List[str]:
         """The key files of the open tasks and the approvals file: the hub looks at their signatures to find a change that nobody told it of."""
@@ -939,7 +948,10 @@ class Board:
         """The answer of `/api/part`: `{"same": true}`, or `{"v", "value"}` (a version is kept for each part of each task). Raises KeyError for a part not known, CommandError for a task not there."""
         if not taskparts.known(part):
             raise KeyError(part)
-        return taskparts.answer(self.versions, name, part, self.part_value(name, part), have)
+        with self.part_guard:
+            lock = self.part_locks.setdefault((name, part), threading.Lock())
+        with lock:  # one build of a part of a task at a time: a value built earlier never gets the higher number
+            return taskparts.answer(self.versions, name, part, self.part_value(name, part), have)
 
     def first_desk(self, name: str) -> Dict[str, Any]:
         """`DATA.desk` of the first HTML in hub mode: `core` and the placeholders of the other parts."""
@@ -2604,7 +2616,7 @@ def handler_for(board: Board) -> type:
                     return self.answer(200, board.part(str(data.get("task", "")), str(data.get("part", "")), data.get("have", 0)))
                 except KeyError:
                     return self.answer(400, {"error": say("serve.refused.body")})
-                except CommandError as error:  # no such task any more: archived or removed while the page was open
+                except taskparts.Gone as error:  # no such task any more: archived or removed while the page was open; any other error is not "gone" (below)
                     return self.answer(404, {"error": str(error), "gone": True})
                 except Exception as error:  # noqa: BLE001 - the page keeps what it shows
                     return self.answer(404, {"error": str(error)})

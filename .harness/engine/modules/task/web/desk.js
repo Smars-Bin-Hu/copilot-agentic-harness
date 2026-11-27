@@ -43,14 +43,26 @@
     onPart: (part, info) => partArrived(part, info),
     onSame: (part) => partSame(part),
     onError: (error) => { if (!(error && error.offline)) pullFailed(error); },
+    onFail: (part) => partFailed(part),
   }) : null;
+  let poller = null;  // pollEvery's handle: it says when its poll has stopped for good
   let checking = false, checkedAt = "", waitedAt = Date.now(), late = null, routeWait = false;  // checking: the footer says "checking" (the page was shown again); checkedAt: the last answer for the core; late: a drawing put off while the person types
   const typingNow = () => document.activeElement && ["TEXTAREA", "INPUT"].includes(document.activeElement.tagName);
   const notLoaded = (part) => Boolean(loader) && !desk.past && !loader.loaded(part);
   // A tab whose part has not come: it is there when `hints` says so (the strip shows it with a spinner where the count will be). undefined: no waiting, the page decides as before.
   const hubWait = (tab) => (loader && !desk.past && PARTS.hinted(tab) && !loader.ready(PARTS.strip(tab)) ? Boolean((full.hints || {})[tab]) : undefined);
   const footText = (stamp) => t(saved ? "desk.snapshot.footer" : checking ? "desk.footer.checking" : "desk.footer", {as_of: when(stamp || desk.as_of, 0, 19)});
-  const loadingBody = () => h("p", {class: "tk-loading", role: "status"}, spinner(), t("desk.loading"));
+  const loadingBody = () => {  // not here yet; or its ask failed: said, with the reason, not a spinner for ever
+    const failed = !routeWait && loader.failed(current, false);
+    return failed ? h("p", {class: "hint bad tk-part-failed", role: "alert"}, t("desk.part.failed", {why: failed.why})) : h("p", {class: "tk-loading", role: "status"}, spinner(), t("desk.loading"));
+  };
+  // An ask for a part failed. `rounds` for a link to an earlier round: the page falls back to the current round and asks for the open tab's parts as usual. A part the open tab or the strip waits for: drawn again, so the reason stands where the spinner was.
+  function partFailed(part) {
+    if (part === "rounds" && routeWait) { routeWait = false; draw(true, false); return; }
+    if (ui.gone || desk.past || loader.loaded(part)) return;
+    if (SERVE.busy() || typingNow()) { late = {body: true}; return; }
+    draw(true, false);
+  }
   function setFoot() {
     const foot = ui.foot && ui.foot.querySelector("footer");
     if (foot && foot.firstChild) foot.firstChild.textContent = footText(checkedAt);
@@ -60,9 +72,11 @@
   function partArrived(part, info) {
     desk = desk.past ? pastView(full, desk.past.round) : full;
     if (part === "core") { SHELL.vs(full.vscode); drafts.stale = true; waitedAt = Date.now(); checkedAt = new Date().toISOString(); }
-    if (part === "rounds" && routeWait) routeRound();
-    if (!visible(current)) current = firstTab();
-    const body = PARTS.reads(current, Boolean(desk.past), part);
+    const routed = part === "rounds" && routeWait;
+    if (routed) routeRound();
+    let body = routed;  // the Loading line stood where the body is: it is drawn again, whether the round was found or not
+    if (!visible(current)) { current = firstTab(); body = true; }  // the open tab is not there after all: the pane shows the new one, not the old spinner
+    body = PARTS.reads(current, Boolean(desk.past), part) || body;
     if (!info.forced && (SERVE.busy() || typingNow())) { late = {body: Boolean(late && late.body) || body}; return; }
     late = null;
     draw(true, !body);
@@ -90,6 +104,17 @@
   function pullParts() {
     flushLate();
     return loader.poll().then(setFoot, pullFailed);
+  }
+  // Nobody looks (the page is hidden, or its frame is hidden or parked): nothing is asked; the page looks when it is shown again (visibilitychange wake, harness:reshown)
+  const nobodyLooks = () => document.hidden || unseen();
+  function pullIfSeen() { return nobodyLooks() ? null : pull(); }
+  // A parked frame is shown again. A page that can never recover on its own (archived or removed when it was parked, its loader dead, its poll stopped after three offline misses) loads itself again.
+  function reshownPage() {
+    if (ui.gone || loader.dead() || (poller && poller.stopped())) { location.reload(); return; }
+    checking = true;
+    setFoot();
+    const done = () => { checking = false; setFoot(); };
+    pullParts().then(done, done);
   }
   // 1.9.x parts: end
   // The tabs are in five groups (1.6.16): the top row has Live and the groups, the open group has a second row. A group with no tab is not there; a group with one goes straight to it.
@@ -1723,7 +1748,11 @@
   function tabInfo(tab) {
     const name = t("desk.tab." + tab);
     const mine = canAct();
-    if (loader && !desk.past && !loader.ready(PARTS.strip(tab))) return {name, loading: true, bang: tab === "changes" && mine && desk.waiting_why === "promote"};  // 1.9.x parts: a spinner where the count will be
+    if (loader && !desk.past && !loader.ready(PARTS.strip(tab))) {  // 1.9.x parts: a spinner where the count will be; a mark when the part did not load
+      const failed = loader.failedOf(PARTS.strip(tab));
+      if (failed) return {name, bang: true, bangTip: t("desk.part.failed", {why: failed.why})};
+      return {name, loading: true, bang: tab === "changes" && mine && desk.waiting_why === "promote"};
+    }
     if (tab === "req") return {name, bang: desk.req_unconfirmed || desk.req_sections.length > 0, bangTip: desk.req_sections.length ? t("desk.tab.bang.unfinished", {sections: desk.req_sections.join(", ")}) : ""};  // waits for the person's confirmation, or is not written to the end
     if (tab === "plan") return {name, bang: mine && desk.waiting_why === "plan"};
     if (tab === "todo") return {name, count: desk.todo.total ? desk.todo.done + "/" + desk.todo.total : ""};
@@ -2958,7 +2987,7 @@
   }
 
   function body() {
-    if (loader && !desk.past && loader.loading(current)) return loadingBody();  // 1.9.x parts: not "nothing here" but "not here yet"
+    if (loader && !desk.past && (routeWait || loader.loading(current))) return loadingBody();  // 1.9.x parts: not "nothing here" but "not here yet"
     if (current === "live") return livePane();
     if (current === "overview") {
       return [h("p", {class: "hint top"}, t("desk.overview.hint") + (doc("REQ.md") ? " " + t("desk.overview.req") : "")), markdown("TASK.md", t("desk.missing.task"))];
@@ -3091,13 +3120,7 @@
     if (loader) {  // the parts come one at a time from here (the open tab's first); a change of the task's row marks them stale; a page shown again looks at once
       loader.start();
       if (STORE.on()) STORE.watch(() => loader.check());
-      document.addEventListener("harness:reshown", () => {
-        if (ui.gone) return;
-        checking = true;
-        setFoot();
-        const done = () => { checking = false; setFoot(); };
-        pullParts().then(done, done);
-      });
+      document.addEventListener("harness:reshown", reshownPage);
     }
     // 1.9.x parts: end
     if (current === "trace" && !loader) pull();  // opened on this tab: the page came without the tree
@@ -3119,13 +3142,13 @@
         if (!row || row.pending || row.v === seenV) return;
         seenV = row.v;
         paintStoreState(row);
-        if (!SERVE.busy() && !typing()) pull();
+        if (!SERVE.busy() && !typing()) pullIfSeen();
       });
     }
-    pollEvery(DATA.serve.refresh, () => {
+    poller = pollEvery(DATA.serve.refresh, () => {
       if (SERVE.busy() || typing()) return null;
       return pull();
     });
-    setInterval(() => { if (startingNow() && !SERVE.busy() && !typing()) pull(); }, STARTING_PULL);  // 1.8.50: while the agent is starting, the page follows it closely: the card goes as soon as the agent works
+    setInterval(() => { if (startingNow() && !SERVE.busy() && !typing()) pullIfSeen(); }, STARTING_PULL);  // 1.8.50: while the agent is starting, the page follows it closely: the card goes as soon as the agent works
   }
 })();

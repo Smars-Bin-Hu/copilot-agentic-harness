@@ -35,8 +35,12 @@ HINT_FILES = {"req": tasks.REQ_FILE, "todo": tasks.TODO_FILE, "log": tasks.LOG_F
 OWN_DOCS = {tasks.TASK_FILE, tasks.REQ_FILE, tasks.TODO_FILE, tasks.LOG_FILE, "DESIGN.md", "RCA.md"}  # a document with a tab of its own, whatever the kind of the task
 
 
+class Gone(common.CommandError):
+    """The task the page asks for is not there (archived, removed, renamed). Any other error of a builder is not this: the page then keeps what it shows and asks again."""
+
+
 def unknown(name: str) -> "common.CommandError":
-    return common.CommandError(taskdesk.say("desk.unknown", name=name))
+    return Gone(taskdesk.say("desk.unknown", name=name))
 
 
 def known(part: str) -> bool:
@@ -249,20 +253,26 @@ def digest(value: Any) -> str:
 
 class Versions:
     """The version of each (task, part): the digest of the last value and the number that grew each time it changed. In memory, for the KEPT_TASKS tasks asked for last; thread-safe
-    (the server answers on threads). After a restart the numbers start again: the page drops what it holds when the board's `epoch` changes."""
+    (the server answers on threads). `base`: where the numbers start. The board gives the time it started, so a number of this run is never one of the run before:
+    a page that still holds `v` from before a restart can not be told "same" for a value it never saw."""
 
-    def __init__(self, kept: int = KEPT_TASKS) -> None:
+    def __init__(self, kept: int = KEPT_TASKS, base: int = 0) -> None:
         self.kept = kept
+        self.last = int(base)  # one counter for every task and part: a task dropped from the store and asked for again gets a higher number, never one a page may still hold
         self.lock = threading.Lock()
         self.tasks: "OrderedDict[str, Dict[str, Tuple[str, int]]]" = OrderedDict()
 
     def note(self, task: str, part: str, value: Any) -> int:
-        """The version of `value` as the part of `task`: the same as last time when it is the same, else one more (1 for the first)."""
+        """The version of `value` as the part of `task`: the same as last time when it is the same, else the next number of the store (higher than every number it gave)."""
         found = digest(value)
         with self.lock:
             held = self.tasks.pop(task, {})
             old = held.get(part)
-            number = old[1] if old is not None and old[0] == found else (old[1] + 1 if old is not None else 1)
+            if old is not None and old[0] == found:
+                number = old[1]
+            else:
+                self.last += 1
+                number = self.last
             held[part] = (found, number)
             self.tasks[task] = held  # the newest at the end
             while len(self.tasks) > self.kept:

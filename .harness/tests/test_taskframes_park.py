@@ -13,7 +13,7 @@ PRELUDE_PARK = PRELUDE.replace(
     "const h = (tag, attrs, ...kids) => { const n = mk(tag, attrs); n.append(...kids.flat()); return n; };",
     """global.Event = class { constructor(type) { this.type = type; } };
 const h = (tag, attrs, ...kids) => { const n = mk(tag, attrs); n.append(...kids.flat());
-  if (tag === "iframe") { n.events = []; n.contentDocument = {dispatchEvent(e) { n.events.push(e.type); }}; }
+  if (tag === "iframe") { n.contentWindow = {location: {pathname: String(attrs.src).split("?")[0]}}; n.events = []; n.contentDocument = {dispatchEvent(e) { n.events.push(e.type); }}; }
   return n; };
 const iframes = (m) => m.frames.children.filter((n) => n.tag === "iframe");
 const loadIt = (f) => f.listeners.load();
@@ -115,6 +115,20 @@ class ParkedFrameTests(FrameHeadTests):
         assert.strictEqual(iframes(m).length, 0);
         m.c.open("a");
         assert.notStrictEqual(m.frame("a"), f);
+        """)
+
+    def test_a_parked_frame_that_left_the_task_page_or_cannot_be_read_is_not_taken_back(self) -> None:
+        self.run_js("""
+        const m = make(fakeStore(false, []));
+        const a = openLoaded(m, "a"), b = openLoaded(m, "b"), c = openLoaded(m, "c d");
+        a.contentWindow.location.pathname = "/";  // the page inside navigated (the gone link, any link)
+        Object.defineProperty(b, "contentWindow", {get() { throw new Error("cross-origin"); }});
+        m.c.close("a"); m.c.close("b"); m.c.close("c d");
+        m.c.open("a"); m.c.open("b"); m.c.open("c d");
+        assert.notStrictEqual(m.frame("a"), a); assert.notStrictEqual(m.frame("b"), b);
+        assert.strictEqual(m.frame("c d"), c);  // still its page (a name with a space is compared decoded): taken back
+        assert.ok(!m.frames.children.includes(a) && !m.frames.children.includes(b));
+        assert.strictEqual(iframes(m).length, 3);
         """)
 
     def test_a_warm_frame_and_a_parked_frame_of_the_same_task_never_both_exist(self) -> None:

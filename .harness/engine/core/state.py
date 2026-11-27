@@ -43,18 +43,17 @@ MOVE_RETRY_SECONDS = 5.0
 SUBAGENT_ACTIVE_TTL_SECONDS = 1800.0
 PENDING_PROMPT_TTL_SECONDS = 300.0
 PENDING_PROMPT_MAX = 8
-# After a Stop block the SDK engine sends the reason back as a new UserPromptSubmit, within moments. The hook that judges it may begin up to
-# 540 s after Copilot started it (the deadline of `hookdeadline.py`, limit 600 s), so this is the longest time between the answer and that next judgment.
-CONTINUATION_TTL_SECONDS = 600.0
+# After a Stop block the SDK engine sends the reason back as a new UserPromptSubmit, within moments. (1.8.60) The time is counted to when Copilot SENT that prompt (`sent_at`: the `timestamp` of the payload), not
+# to when its hook is judged: a hook may now be judged up to 540 s after Copilot started it (`hookdeadline.py`), and a window that long would take a short prompt the person types minutes later for the harness's own.
+CONTINUATION_TTL_SECONDS = 120.0
 # A subagent session sends its first UserPromptSubmit within moments of its SubagentStart.
 CHILD_CLAIM_SECONDS = 10.0
 CHILD_SCAN_FILES = 30
 CHILD_SCAN_AGE_SECONDS = 600.0
 # Events core needs even when no module subscribes (subagent tracking). The hook config must cover them.
 TRACKED_EVENTS = ("SessionStart", "UserPromptSubmit", "UserPromptTransformed", "PreToolUse", "SubagentStart", "SubagentStop", "Stop")
-# UserPromptTransformed comes within moments of the UserPromptSubmit of the same prompt (recorded 2026-10-22: a few ms). Its hook may be judged up to
-# 540 s after Copilot started it (limit 600 s of `hookdeadline.py`), so this is the longest time between the answer and that next judgment.
-PROMPT_CONTEXT_TTL_SECONDS = 600.0
+# UserPromptTransformed comes within moments of the UserPromptSubmit of the same prompt (recorded 2026-10-22: a few ms). Counted to when Copilot sent it, as above.
+PROMPT_CONTEXT_TTL_SECONDS = 120.0
 
 STATE_SCHEMA = {
     "type": "object",
@@ -157,7 +156,9 @@ def merge_changes(latest: Dict[str, Any], before: Dict[str, Any], after: Dict[st
 _ABSENT = object()
 
 
-def _merge(latest: Dict[str, Any], before: Dict[str, Any], after: Dict[str, Any], top: bool = False) -> None:
+def _merge(latest: Dict[str, Any], before: Dict[str, Any], after: Dict[str, Any], top: bool = False, made: bool = False) -> None:
+    """`made`: the dict these keys are in did not exist before this call (the call made it, with its defaults: `relay` of the task module is made as three marks that are off). Another call may have made it at the same
+    moment, with the same defaults and its own mark on: so a default of this call (a value that is false) does not take a mark of the other call away, and a list both made keeps the items of both."""
     for key in before:
         if key not in after and not (top and key in MERGE_NEVER):
             latest.pop(key, None)  # the module deleted it
@@ -171,15 +172,17 @@ def _merge(latest: Dict[str, Any], before: Dict[str, Any], after: Dict[str, Any]
             target = latest.get(key)
             if not isinstance(target, dict):
                 target = latest[key] = {}
-            _merge(target, old if isinstance(old, dict) else {}, value)
-        elif isinstance(old, list) and isinstance(value, list) and len(value) >= len(old) and value[:len(old)] == old:
+            _merge(target, old if isinstance(old, dict) else {}, value, made=old is _ABSENT)
+        elif isinstance(value, list) and (isinstance(old, list) and len(value) >= len(old) and value[:len(old)] == old or old is _ABSENT):  # a list that only grew, or one this call made: the new items are added
             target = latest.get(key)
             if isinstance(target, list):
-                for item in value[len(old):]:
+                for item in value[len(old) if isinstance(old, list) else 0:]:
                     if item not in target:
                         target.append(copy.deepcopy(item))
             else:
                 latest[key] = copy.deepcopy(value)
+        elif made and old is _ABSENT and key in latest and not value:
+            continue  # a default of a dict this call made, and another call has the key already: its value stays
         else:
             latest[key] = copy.deepcopy(value)
 
@@ -341,6 +344,31 @@ def _prune(state: Dict[str, Any], now: float) -> None:
     ]
 
 
+def sent_at(event: HookEvent, now: Optional[float] = None) -> float:
+    """(1.8.60) When Copilot made this call, in seconds since 1970: the `timestamp` of the payload (a number of seconds or milliseconds, or an ISO text). `now` when there is none, when it cannot be read, when it is later
+    than now, or when it is over an hour old (a clock that was set meanwhile): any doubt is the time it is now, as before."""
+    now = time.time() if now is None else now
+    try:
+        value = (event.raw or {}).get("timestamp")
+        if isinstance(value, bool) or value is None:
+            return now
+        if isinstance(value, (int, float)):
+            sent = float(value) / 1000 if value > 1e11 else float(value)
+        else:
+            text = str(value).strip()
+            if text.isdigit():
+                sent = float(text) / 1000 if float(text) > 1e11 else float(text)
+            else:
+                from datetime import datetime, timezone
+
+                text = text[:-1] + "+00:00" if text[-1:] in ("Z", "z") else text
+                when = datetime.fromisoformat(text)
+                sent = (when if when.tzinfo else when.replace(tzinfo=timezone.utc)).timestamp()
+        return sent if now - 3600 <= sent <= now else now
+    except Exception:  # noqa: BLE001
+        return now
+
+
 def track_before(state: Dict[str, Any], event: HookEvent) -> None:
     """Update subagent bookkeeping before modules run. Sets event.from_subagent."""
     now = time.time()
@@ -373,7 +401,7 @@ def track_before(state: Dict[str, Any], event: HookEvent) -> None:
             return
         text = event.prompt.strip()
         waiting = state.get("continuation")
-        if waiting and now - waiting["at"] <= CONTINUATION_TTL_SECONDS:
+        if waiting and sent_at(event, now) - waiting["at"] <= CONTINUATION_TTL_SECONDS:  # from the answer of the Stop to when Copilot sent this prompt
             reason = waiting["prompt"].strip()
             if text and reason and (text in reason or reason in text):
                 state["continuation"] = None
@@ -466,7 +494,7 @@ def restored_prompt(state: Dict[str, Any], event: HookEvent) -> Decision:
     told = state.get("prompt_context") or {}
     text = str(told.get("text") or "").strip()
     whole = event.transformed_prompt
-    if not text or not whole or time.time() - float(told.get("at") or 0) > PROMPT_CONTEXT_TTL_SECONDS:
+    if not text or not whole or sent_at(event) - float(told.get("at") or 0) > PROMPT_CONTEXT_TTL_SECONDS:
         return Decision()
     if str(told.get("prompt") or "") != prompt_digest(event.prompt):
         return Decision()  # not the prompt that was told

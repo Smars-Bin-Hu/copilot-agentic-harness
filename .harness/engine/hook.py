@@ -64,6 +64,7 @@ def mark(key: str, started: float) -> None:
 
 OPTIMISTIC = ("PreToolUse", "PostToolUse", "PostToolUseFailure")  # (1.8.60) the events judged on a snapshot of the session state and committed under a short lock (`judge_optimistic`); every other event holds the lock for the whole judgment
 LOCKED_KINDS = ("subagent", "ask")  # (1.8.60) tool calls that keep the lock for the whole judgment: the mapper cap and the worker ledger read, check and count in the state; `track_after` keeps the prompt a child's first prompt is matched with; the ask tool sets and clears `ask_since`. They are rare and not sent in big batches
+WRITE_KINDS = ("edit", "create")  # (1.8.60) after a write the task module notes what was written (`relay`: wrote, TASK.md, the documents of this prompt, and one row of `doc_writes` in the task): once a prompt, so the call that follows a write keeps the lock too. The judgment BEFORE a write changes nothing there and does not
 WATCHED_KEYS = ("admin", "active_task", "parent_session_id")  # (1.8.60) what a person's own command changes under the session lock (`admin on|off`, `task open|close`): a judgment that read these before the change must not answer after it
 
 
@@ -137,7 +138,7 @@ def process(raw: str, root: Path) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     admin = False
     parent_session_id = None
     preload(names)
-    if event.event in OPTIMISTIC and event.tool_kind not in LOCKED_KINDS:
+    if optimistic(event):
         decision, sources, ran, facts, denial, admin, parent_session_id = judge_optimistic(root, event, names, guards)
         return finish(root, event, adapter, payload, decision, sources, ran, facts, denial, admin, parent_session_id)
     waiting = time.monotonic()
@@ -177,12 +178,30 @@ def process(raw: str, root: Path) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     return finish(root, event, adapter, payload, decision, sources, ran, facts, denial, admin, parent_session_id)
 
 
+def optimistic(event: HookEvent) -> bool:
+    """(1.8.60) Is this call judged on a snapshot of the session state (`judge_optimistic`)? A tool call, not one that calls a subagent or asks the person (`LOCKED_KINDS`), and not the call after a write (`WRITE_KINDS`).
+    The one rule for `process` and for the judging service (`takes_no_lock`), so the two cannot disagree."""
+    if event.event not in OPTIMISTIC or event.tool_kind in LOCKED_KINDS:
+        return False
+    return event.event == "PreToolUse" or event.tool_kind not in WRITE_KINDS
+
+
+def takes_no_lock(payload: Any) -> bool:
+    """(1.8.60) `optimistic` for a payload that is not parsed yet: the judging service asks before it lets a call wait for the window of its session. Never raises: a payload that cannot be read keeps its window."""
+    try:
+        return isinstance(payload, dict) and ENGINE_FAULT is None and optimistic(adapters.detect(payload).parse(payload))
+    except BaseException:  # noqa: BLE001
+        return False
+
+
 def judge_optimistic(root: Path, event: HookEvent, names: List[str], guards: set) -> Tuple[Decision, List[Tuple[str, Decision]], List[str], Dict[str, Any], Optional[Dict[str, Any]], bool, Optional[str]]:
     """(1.8.60) Judge a tool call on a snapshot of the session state, with no lock, and take the lock only to commit what the call changed. An agent sends up to ten parallel calls in one session; each judgment takes seconds
     on a work computer, and under the file lock the last of them waited over 30 s. Most tool calls change nothing in the state, so they take no lock and write no file. A call that must be written (the state file does not
     exist yet, a module or the prune changed the state, a refusal the breaker counts, a subagent prompt `track_after` remembers) takes the lock, prunes the latest state, puts its own changes on it (`state_module.merge_changes`),
     counts the refusal and remembers the prompt there: the count is exact because it is made on the latest state under the lock. The modules run once, never again to settle a conflict: they write other files.
-    Raises when nothing was decided (the call does not pass), as `process` does; a failure after the breaker ran leaves the decision as it was. Returns what `process` needs for the record of the call."""
+    A refusal the modules made stands whatever happens after it (the lock not had, the write failed, the session changed meanwhile): only its count may be lost. A call the modules let through is answered only when the
+    session is still what the judgment read (`WATCHED_KEYS`) and its changes could be written: else it raises `TimeoutError`, which `answer` turns into "busy, run the same call again" for every tool (`fail_closed`).
+    Returns what `process` needs for the record of the call."""
     made: Dict[str, Any] = {}
     sources: List[Tuple[str, Decision]] = []
     ran: List[str] = []
@@ -201,16 +220,18 @@ def judge_optimistic(root: Path, event: HookEvent, names: List[str], guards: set
         sources, ran, facts = run_modules(root, event, ctx, names, guards)
         decision = merge([item for _name, item in sources])
         facts.pop("guard_failed", "")  # a guardrail module that failed on another event than these is told to the agent at the start (`process`); on a tool call it refused already (`run_modules`)
-        refused = decision.permission == "deny"
+        refused = event.event == "PreToolUse" and decision.permission == "deny"
+        if refused or event.event != "PreToolUse":
+            made["decision"] = decision  # a refusal stands whatever follows (review 2026-11-27: a refused read turned into a pass when the session changed meanwhile); and a call that has run cannot be refused
         committing = (
             not existed
             or state != base
-            or (event.event == "PreToolUse" and refused and bool(decision.reason))  # the breaker counts it
+            or (refused and bool(decision.reason))  # the breaker counts it
         )
         if not committing:
-            moved = changed_since(root, event, path, seen, base)
+            moved = [] if refused else changed_since(root, event, path, seen, base)
             if moved:
-                raise TimeoutError("the session changed while this call was judged: " + ", ".join(moved))  # `answer` refuses it as busy: run the same call again
+                raise TimeoutError("the session changed while this call was judged: " + ", ".join(moved))  # `answer` refuses it as busy, whatever the tool: run the same call again
             made["decision"] = decision
             mark("lock_wait", time.monotonic())
             mark("lock_hold", time.monotonic())
@@ -224,9 +245,9 @@ def judge_optimistic(root: Path, event: HookEvent, names: List[str], guards: set
                 got.append(time.monotonic())
                 mark("lock_wait", waiting)
                 state_module.track_before(latest, event)
-                moved = [key for key in WATCHED_KEYS if latest.get(key) != base.get(key)] if event.event == "PreToolUse" else []
+                moved = [key for key in WATCHED_KEYS if latest.get(key) != base.get(key)] if event.event == "PreToolUse" and not refused else []
                 if moved:
-                    raise TimeoutError("the session changed while this call was judged: " + ", ".join(moved))  # before the breaker: nothing is counted or written, the call is refused as busy
+                    raise TimeoutError("the session changed while this call was judged: " + ", ".join(moved))  # a call that was let through on what the session was: nothing is written, it is refused as busy
                 unexpected = state_module.merge_changes(latest, mid, state)
                 if unexpected:
                     log_error(root, "hook:optimistic", RuntimeError(f"{event.event} changed the session state key(s): {', '.join(unexpected)}"))
@@ -237,8 +258,8 @@ def judge_optimistic(root: Path, event: HookEvent, names: List[str], guards: set
                 parent_session_id = latest.get("parent_session_id")
         except BaseException as error:  # noqa: BLE001
             if "decision" not in made:
-                raise  # the lock was not had, or something failed before the breaker ran: the call does not pass (`main`)
-            log_error(root, f"hook:after:{event.event}", error)
+                raise  # a call that was let through, and its changes could not be written (the lock was not had, the session changed): it does not pass (`answer`: busy)
+            log_error(root, f"hook:after:{event.event}", error)  # a refusal, or a call that has run: the answer stands, the count or the mark is lost
         finally:
             if got:
                 mark("lock_hold", got[0])
@@ -427,16 +448,16 @@ def may_pass(name: str, given: Any) -> bool:
     return name in SAFE_TOOLS
 
 
-def emergency(root: Path, raw: str, why: str, kind: str = "hook.emergency") -> Dict[str, Any]:
+def emergency(root: Path, raw: str, why: str, kind: str = "hook.emergency", reads: bool = True) -> Dict[str, Any]:
     """The answer when the engine cannot decide (or a guardrail file changed): standard library only. A PreToolUse call that may change something is refused with the words; reads pass; a prompt or a session start
-    gets the words as context; every other event, nothing. Always valid output, never raises."""
+    gets the words as context; every other event, nothing. `reads=False` (the hook was busy): no tool passes. Always valid output, never raises."""
     try:
         payload = _payload(raw)
         event = event_of(payload)
         text = _say(root, kind, why)
         if event == "PreToolUse":
             name, given = tool_of(payload)
-            return {} if may_pass(name, given) else {"permissionDecision": "deny", "permissionDecisionReason": text}
+            return {} if reads and may_pass(name, given) else {"permissionDecision": "deny", "permissionDecisionReason": text}
         if event in ("UserPromptSubmit", "SessionStart"):
             return {"additionalContext": text}
     except BaseException:  # noqa: BLE001 - this is the last net: a call that cannot be read as a tool call is not one
@@ -457,7 +478,10 @@ def note(root: Path, where_: str, error: BaseException, raw: str = "") -> None:
 
 def fail_closed(root: Path, raw: str, error: BaseException) -> Dict[str, Any]:
     """The output when the whole hook failed to decide. A PreToolUse call that names a program or an MCP tool of a tool pack is refused with its own words (modules/gate/failclosed.py); every other call that may run a command or
-    change a file is refused by `emergency`; reads and the other events pass (1.7.38, C13 FR 16 and 18)."""
+    change a file is refused by `emergency`; reads and the other events pass (1.7.38, C13 FR 16 and 18).
+    (1.8.60) Not when the hook was only busy (a `TimeoutError`: the session's lock was not had in time, or the session changed while the call was judged): then every tool call is refused with "run the same call again",
+    a read and a subagent call too. A broken engine lets reads through so that the agent can still look and tell the person; a busy one has nothing to look at, the same call simply works a moment later, and a read the gate
+    would have refused (the key of the hook service), or a subagent call over its limit, must not pass because the session was busy."""
     try:
         from modules.gate import failclosed
 
@@ -467,7 +491,7 @@ def fail_closed(root: Path, raw: str, error: BaseException) -> Dict[str, Any]:
     except BaseException:  # noqa: BLE001 - the engine is what failed: the standard library answers
         pass
     busy = isinstance(error, TimeoutError)
-    return emergency(root, raw, where(error), "hook.busy" if busy else "hook.emergency")
+    return emergency(root, raw, where(error), "hook.busy" if busy else "hook.emergency", reads=not busy)
 
 
 def integrity_problem(root: Path, raw: str) -> Tuple[str, str]:

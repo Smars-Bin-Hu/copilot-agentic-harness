@@ -761,6 +761,16 @@ class OneSessionBatchTests(unittest.TestCase):
             self.assertEqual((decisions.count(""), decisions.count("deny")), (4, 6), round_)
             self.assertEqual(state_of(out.root, MAP)["modules"]["task"]["mapreduce"]["used"], 4, round_)
 
+    def test_slow_mapper_calls_wait_for_their_turn_and_none_passes_unjudged(self) -> None:
+        """Calls that keep the session lock wait in the service for the window of their session (review 2026-11-27: with no window they met on the file lock, and after its 20 s the call of a subagent was let through
+        unjudged, over the limit). Here the lock gives up after 1 s and each judgment takes half a second: six calls one after another need three."""
+        with mock.patch.object(state_module, "LOCK_TIMEOUT_SECONDS", 1.0):
+            out = self.run_batch(lambda root: [tool(MAP, root, "Agent", **MAPPER) for _ in range(6)], pause=0.5)
+        decisions = [answer.get("permissionDecision", "") for answer in out.answers]
+        self.assertEqual((decisions.count(""), decisions.count("deny")), (4, 2))
+        self.assertEqual(state_of(out.root, MAP)["modules"]["task"]["mapreduce"]["used"], 4)
+        self.assertEqual(out.watch.most[(MAP, "subagent")], 1)
+
     def test_a_mixed_batch_ends_as_the_same_calls_one_after_another(self) -> None:
         for round_ in range(BATCH_ROUNDS):
             out = self.run_batch(mixed_calls)
@@ -784,10 +794,11 @@ class OneSessionBatchTests(unittest.TestCase):
                 seen += 1
         self.assertGreater(seen, 0, "the lost update was never seen in the rounds: this comparison cannot see one")
 
-    def test_a_commit_that_cannot_get_the_lock_is_refused_as_busy_with_one_row(self) -> None:
+    def with_the_lock_held(self, session: str, data_of: Any) -> Tuple[Dict[str, Any], Path, int]:
+        """One call through the service while another process holds the file lock of its session for longer than the lock is waited for: `(the answer, the root, the rows the call added to the log)`."""
         root = copy_of(self.base)
         self.addCleanup(shutil.rmtree, root, True)
-        path = state_file(root, BATCH)
+        path = state_file(root, session)
         held, release = threading.Event(), threading.Event()
 
         def hold() -> None:
@@ -800,7 +811,7 @@ class OneSessionBatchTests(unittest.TestCase):
         self.addCleanup(thread.join, 30)
         self.addCleanup(release.set)
         self.assertTrue(held.wait(10))
-        rows_then = len(log_rows(root, BATCH))
+        rows_then = len(log_rows(root, session))
         service = hookserve.HookService(root, engine=self.watch)
         self.assertTrue(service.start())
         self.addCleanup(service.stop)
@@ -810,15 +821,35 @@ class OneSessionBatchTests(unittest.TestCase):
         shim = ThreadOS()
         shim.local.env = dict(os.environ, HARNESS_LANGUAGE="en")
         with mock.patch.object(state_module, "LOCK_TIMEOUT_SECONDS", 0.3), mock.patch.object(hookclient, "os", shim):
-            answer, why = hookclient.ask(json.dumps(tool(BATCH, root, "Bash", command="rm -rf /")), root)
+            answer, why = hookclient.ask(json.dumps(data_of(root)), root)
         self.assertEqual(why, "")
-        self.assertEqual(answer.get("permissionDecision"), "deny")
-        self.assertIn("busy", answer.get("permissionDecisionReason", ""))
         until = time.monotonic() + 10
         while service.busy and time.monotonic() < until:
             time.sleep(0.02)
-        self.assertEqual(len(log_rows(root, BATCH)) - rows_then, 1)
+        return answer, root, len(log_rows(root, session)) - rows_then
+
+    def test_a_refusal_whose_count_cannot_be_written_stays_the_refusal_it_was(self) -> None:
+        """The gate refused the command; the lock to count it was not had. The answer is the gate's refusal, in its own words (not "busy", and never a pass): only the count is lost."""
+        alone = judge(tool(BATCH, self.base, "Bash", command="rm -rf /"), copy_of(self.base), "en")
+        answer, root, rows = self.with_the_lock_held(BATCH, lambda root: tool(BATCH, root, "Bash", command="rm -rf /"))
+        self.assertEqual(answer.get("permissionDecision"), "deny")
+        self.assertEqual(answer.get("permissionDecisionReason"), alone.get("permissionDecisionReason"))
+        self.assertEqual(rows, 1)
         self.assertEqual(state_of(root, BATCH).get("denials"), {})
+
+    def test_a_refused_read_whose_count_cannot_be_written_stays_refused(self) -> None:
+        answer, _root, rows = self.with_the_lock_held(BATCH, lambda root: tool(BATCH, root, "Read", path=".harness/runtime/hookserve.json"))
+        self.assertEqual(answer.get("permissionDecision"), "deny")
+        self.assertNotIn("busy", answer.get("permissionDecisionReason", ""))
+        self.assertEqual(rows, 1)
+
+    def test_a_call_that_was_let_through_and_cannot_be_written_is_refused_as_busy_a_read_too(self) -> None:
+        """The first call of a session writes its state file. With the lock not had, nothing is written: the call is refused as busy, whatever the tool (a read too), and never passes."""
+        for name, given in (("Read", {"path": "a.txt"}), ("Write", {"path": f"{tasks.TASKS_DIR}/job-batch/n.md", "file_text": "x\n"})):
+            answer, root, _rows = self.with_the_lock_held("cc-fresh", lambda root: tool("cc-fresh", root, name, **given))
+            self.assertEqual(answer.get("permissionDecision"), "deny", name)
+            self.assertIn("busy", answer.get("permissionDecisionReason", ""), name)
+            self.assertFalse(state_file(root, "cc-fresh").exists(), name)
 
     def test_a_session_with_no_state_file_gets_one_from_its_first_tool_call(self) -> None:
         out = self.run_batch(lambda root: [tool(FRESH, root, "Read", path="a.txt")])
@@ -882,15 +913,40 @@ class ChangedMeanwhileTests(unittest.TestCase):
         self.assert_busy(answer, "active_task")
         self.assertIsNone(state_of(self.base, FLIP)["active_task"])
 
-    def test_a_refusal_that_is_to_be_counted_is_checked_inside_the_lock_and_not_counted(self) -> None:
+    def test_a_refusal_stands_with_its_own_words_and_is_counted_when_the_session_changed_meanwhile(self) -> None:
+        """A refusal the modules made is never turned into anything else by what happens to the session after it (review 2026-11-27)."""
+        alone = judge(tool(FLIP, self.base, "Bash", command="rm -rf /"), copy_of(self.base), "en")
         answer = self.judge_with(tool(FLIP, self.base, "Bash", command="rm -rf /"), lambda state: state.update(admin={"on": True}))
-        self.assert_busy(answer, "admin")
-        self.assertEqual(state_of(self.base, FLIP).get("denials"), {})
-
-    def test_a_read_still_passes(self) -> None:
-        answer = self.judge_with(tool(FLIP, self.base, "Read", path="a.txt"), lambda state: state.update(admin={"on": True}))
-        self.assertNotEqual(answer.get("permissionDecision"), "deny")
+        self.assertEqual(answer, alone)
+        self.assertNotIn("busy", answer.get("permissionDecisionReason", ""))
+        self.assertEqual(sum(state_of(self.base, FLIP).get("denials", {}).values()), 1)
         self.assertEqual(len(log_rows(self.base, FLIP)) - self.rows, 1)
+
+    def test_a_refused_read_stays_refused_when_the_task_changed_meanwhile(self) -> None:
+        """The read of the hook service's key is refused by the gate. Before the fix, a change of the session during its judgment sent it down the way of an engine that cannot decide, which lets reads through: it passed."""
+        key = tool(FLIP, self.base, "Read", path=".harness/runtime/hookserve.json")
+        alone = judge(key, copy_of(self.base), "en")
+        self.assertEqual(alone.get("permissionDecision"), "deny")
+        for change in (lambda state: state.update(active_task=None), lambda state: state.update(admin={"on": True})):
+            answer = self.judge_with(key, change)
+            self.assertEqual(answer.get("permissionDecision"), "deny")
+            self.assertEqual(answer.get("permissionDecisionReason"), alone.get("permissionDecisionReason"))
+
+    def test_a_read_that_was_let_through_is_refused_as_busy_too(self) -> None:
+        """Busy is not a broken engine: the same call works a moment later, so no tool passes on it, a read neither."""
+        answer = self.judge_with(tool(FLIP, self.base, "Read", path="a.txt"), lambda state: state.update(admin={"on": True}))
+        self.assert_busy(answer, "admin")
+
+    def test_busy_refuses_every_tool_and_a_broken_engine_still_lets_reads_through(self) -> None:
+        read, agent = tool(FLIP, self.base, "Read", path="a.txt"), tool(FLIP, self.base, "Agent", agent_type="mapper", prompt="x", description="x")
+        with procenv.using(dict(os.environ, HARNESS_LANGUAGE="en"), os.getcwd()):
+            messages.reset()
+            for data in (read, agent, self.write()):
+                answer = hook.fail_closed(self.base, json.dumps(data), TimeoutError("Timed out waiting for state lock: x"))
+                self.assertEqual(answer.get("permissionDecision"), "deny", data["tool_name"])
+                self.assertIn("busy", answer.get("permissionDecisionReason", ""))
+            self.assertEqual(hook.fail_closed(self.base, json.dumps(read), RuntimeError("the engine broke")), {})
+            self.assertEqual(hook.fail_closed(self.base, json.dumps(self.write()), RuntimeError("the engine broke")).get("permissionDecision"), "deny")
 
     def test_a_change_of_another_key_meanwhile_refuses_nothing(self) -> None:
         answer = self.judge_with(self.write(), lambda state: state.update(denials={"other": 1}))

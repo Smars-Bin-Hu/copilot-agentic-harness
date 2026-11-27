@@ -49,6 +49,7 @@ class ParkedFrameTests(FrameHeadTests):
         assert.strictEqual(iframes(m).length, 1);
         assert.strictEqual(f.hidden, false);
         assert.strictEqual(f.wait, null);  // loaded: no overlay again
+        assert.ok(!f.events.includes("harness:reshown"));  // not inside the call: the window around the frame may not be laid out yet, and the page would take itself for unseen
         await tick();
         assert.deepStrictEqual(f.events, ["harness:reshown", "visibilitychange"]);  // reshown first, then wake
         """)

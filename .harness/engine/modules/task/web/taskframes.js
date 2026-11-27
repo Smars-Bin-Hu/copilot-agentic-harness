@@ -14,7 +14,8 @@ const TASKFRAMES = (function () {
 
   // A hidden frame asked nothing: it looks again at once when it shows (common.js pollEvery listens to visibilitychange).
   // A parked frame is shown again: its page is told once (it looks again at once and says how old its numbers are).
-  function reshown(frame) { try { frame.contentDocument.dispatchEvent(new Event("harness:reshown")); } catch (error) { /* not reachable: wake still makes it look */ } }
+  // Told after the caller has laid the frame out (as `wake`, and before it): at the moment of the call the window around the frame may still be hidden, and a page that takes itself for unseen asks nothing.
+  function reshown(frame) { setTimeout(() => { try { frame.contentDocument.dispatchEvent(new Event("harness:reshown")); } catch (error) { /* not reachable: wake still makes it look */ } }, 0); }
   function wake(frame) { setTimeout(() => { try { frame.contentDocument.dispatchEvent(new Event("visibilitychange")); } catch (error) { /* not loaded yet: it asks on its next round */ } }, 0); }
 
   // options: {tabs, frames, prefix, changed(), closed(name), title(name)}

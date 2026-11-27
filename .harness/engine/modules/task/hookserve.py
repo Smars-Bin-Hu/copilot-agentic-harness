@@ -14,7 +14,7 @@ the request is not signed with the key of this board, it came too late (or the h
 restart, a file edited), the temp folder or the Python of the hook process is not ours (the session locks and the text rules would not be the same), or `core.procenv` (the environment and folder of the asking
 process for the judgment) is not there.
 
-(1.8.60) The calls of one session are judged one at a time, in the order they come to the window, and the calls of different sessions are judged side by side (a thread each: every connection has its own). One judging
+(1.8.60) The calls of one session are judged one at a time (in no promised order: a batch of parallel calls has none), and the calls of different sessions are judged side by side (a thread each: every connection has its own). One judging
 lock for the whole board meant that with ten agent sessions at once one slow judgment, or a burst, made the calls of all the others wait, and a call that waited 30 s ended at 80 to 100 s in the hook process. It is safe
 because everything the judgment keeps in files was already written for concurrent judgments (before the service every hook call was a process of its own: `core.state.state_lock` has its own handle for each
 acquisition, `atomic_write` its own temporary file), the environment, folder and language of the asking process are per thread (`core.procenv`), and the engine's memory is safe for threads. The window of a session is

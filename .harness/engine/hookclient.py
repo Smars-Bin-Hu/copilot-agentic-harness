@@ -12,7 +12,7 @@ The protocol (local TCP, one JSON object on a line each way, UTF-8):
      the last moment the service may begin the call; `due` (epoch seconds) is when this process answers by itself (`hookdeadline.py`), so the service does not begin a call it cannot finish before. (The hello stays `v` 2 and so does
      the file: a service that only knows `v` 2 answers a `v` 3 request with `ok: false`, and this service answers a request of `v` 2, which has no `due`, with `ok: false` too: both end in a local judgment.)
   3. the service answers `{"ok":false,"why":...}` when it will not judge (only ever read as "judge it yourself"); else at once `{"queued":true,"mac"}` (the mac of the nonce and "queued": it has the call and is waiting for its turn); then
-     `{"start":true,"mac"}` (the mac of the nonce and "start") once it has the lock; then `{"ok":true,"output":{...},"mac"}` (the mac of the nonce and the output as canonical JSON). A line whose mac is not right, or that is not what it should
+     `{"start":true,"mac"}` (the mac of the nonce and "start") once it is the turn of the call; then `{"ok":true,"output":{...},"mac"}` (the mac of the nonce and the output as canonical JSON). A line whose mac is not right, or that is not what it should
      be, is not an answer. The waits: for `queued`, `wait` of the file (at most MOST); for `start`, QUEUE seconds from the request, less than that when `due` is near (LOCAL seconds are kept for the judgment in this process, never under `wait`);
      after `start`, until AFTER seconds after `due`: the call is being judged by the board, so it is not judged a second time here, and `hookdeadline.py` refuses it at `due` when the service has not answered. A connection that ends
      after `start` is the one case that is judged here again (`lost-after-start`).
@@ -30,7 +30,7 @@ import time
 LIMIT = 8 * 1024 * 1024  # bytes of one line, either way
 CONNECT = 1.0  # seconds to connect (a closed port on Windows takes 1 to 2 s to say so)
 MOST = 5.0  # most seconds to wait for the hello and for the start line, whatever the file says
-QUEUE = 30.0  # most seconds to wait for the start line once the service has said `queued` (it judges one call at a time, and falling back costs far more than waiting)
+QUEUE = 30.0  # most seconds to wait for the start line once the service has said `queued` (it judges one call of a session at a time, and falling back costs far more than waiting)
 LOCAL = 40.0  # seconds that stay for the judgment in this process: the wait for the start line ends this long before `due`
 AFTER = 15.0  # seconds after `due` that the answer is waited for once the start line has come: `hookdeadline.py` has answered and ended the process by then (it writes its line for at most RECORD = 10 s), so a call that the service is judging is never judged here too
 ENDS = 100.0  # seconds from now that `due` is taken to be when the caller gives none (LIMIT - MARGIN of `hookdeadline.py`)

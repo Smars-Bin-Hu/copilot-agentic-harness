@@ -1168,6 +1168,105 @@ class TraceTests(Rig):
         self.assertIn("[ERROR]", "\n".join(report.lines))
 
 
+class LongEventTests(Rig):
+    """(1.8.60) A Stop or a UserPromptSubmit does many file operations. While another session is at work the service leaves it to the hook process, so that it does not hold the judging lock."""
+
+    OTHER = "hs-other"
+
+    def stop(self, session: str = SESSION) -> Dict[str, Any]:
+        return payload("Stop", session)
+
+    def prompt(self, session: str = SESSION) -> Dict[str, Any]:
+        return payload("UserPromptSubmit", session, prompt="hello")
+
+    def other_asks(self) -> None:
+        self.assertEqual(self.call(pre_tool(self.OTHER, "Read", {"path": "a.txt"}))[1], "")
+
+    def refusal_rows(self) -> List[Dict[str, Any]]:
+        path = self.root / ".harness" / "runtime" / "logs" / hookserve.LOG
+        return [json.loads(text) for text in path.read_text(encoding="utf-8").splitlines() if text.strip()] if path.exists() else []
+
+    def left_to_the_hook_process(self, data: Dict[str, Any]) -> None:
+        expected = self.plain(data)
+        before = self.count(data["session_id"])
+        output, why = self.call(data)
+        self.assertEqual(why, "long")
+        self.assertEqual(output, expected)
+        self.drain()
+        rows = self.rows(session=data["session_id"])
+        self.assertEqual(len(rows) - before, 1, [(row["via"], row["why"]) for row in rows])
+        self.assertEqual((rows[-1]["via"], rows[-1]["why"]), ("local", "long"))
+        found = [row for row in self.refusal_rows() if row["why"] == "long"]
+        self.assertEqual(len(found), 1)  # `asked` of the record is written by `launch.py` (the in-process call here has none): the matching by nonce is tested in test_hooktimes
+        self.assertRegex(found[0]["nonce"], r"^[0-9a-f]{32}$")
+
+    def judged_by_the_service(self, data: Dict[str, Any]) -> None:
+        before = self.count(data["session_id"])
+        self.assertEqual(self.call(data)[1], "")
+        self.drain()
+        rows = self.rows(session=data["session_id"])
+        self.assertEqual(len(rows) - before, 1)
+        self.assertEqual((rows[-1]["via"], rows[-1]["why"]), ("service", ""))
+
+    def test_one_session_alone_is_judged_by_the_service_for_a_stop_and_a_prompt(self) -> None:
+        self.judged_by_the_service(self.stop())
+        self.judged_by_the_service(self.prompt())
+        self.assertEqual(self.refusal_rows(), [])
+
+    def test_a_stop_while_another_session_is_at_work_is_left_to_the_hook_process(self) -> None:
+        self.other_asks()
+        self.left_to_the_hook_process(self.stop())
+
+    def test_a_prompt_while_another_session_is_at_work_is_left_to_the_hook_process(self) -> None:
+        self.other_asks()
+        self.left_to_the_hook_process(self.prompt())
+
+    def test_the_other_events_are_still_judged_by_the_service_while_another_session_is_at_work(self) -> None:
+        self.other_asks()
+        self.judged_by_the_service(ALLOWED)
+        self.judged_by_the_service(post_tool(SESSION, "Read", {"path": "a.txt"}))
+        self.judged_by_the_service(payload("SessionStart", SESSION))
+        self.assertEqual(self.refusal_rows(), [])
+
+    def test_after_the_window_the_stop_is_judged_by_the_service_again(self) -> None:
+        self.other_asks()
+        self.service.asked[self.OTHER] = time.monotonic() - self.service.crowd - 1
+        self.judged_by_the_service(self.stop())
+
+    def test_the_same_session_asking_twice_is_not_a_crowd(self) -> None:
+        self.assertEqual(self.call(ALLOWED)[1], "")
+        self.judged_by_the_service(self.stop())
+        self.judged_by_the_service(self.prompt())
+
+    def test_with_a_crowd_of_zero_a_call_is_never_left_to_the_hook_process(self) -> None:
+        self.service.crowd = 0
+        self.other_asks()
+        self.judged_by_the_service(self.stop())
+        self.judged_by_the_service(self.prompt())
+
+    def test_a_payload_that_is_not_a_call_is_not_noted_and_does_not_raise(self) -> None:
+        for raw in ("not json", "[1]", json.dumps({"hook_event_name": "Stop"}), json.dumps({"hook_event_name": "Stop", "session_id": ""}), json.dumps({"hook_event_name": "Stop", "session_id": 5})):
+            self.assertFalse(self.service.long_in_a_crowd(raw), raw)
+        self.assertEqual(self.service.asked, {})
+
+    def test_the_camel_case_session_id_is_read_too(self) -> None:
+        self.assertFalse(self.service.long_in_a_crowd(json.dumps({"hook_event_name": "PreToolUse", "sessionId": "camel"})))
+        self.assertTrue(self.service.long_in_a_crowd(json.dumps({"hook_event_name": "Stop", "session_id": "snake"})))
+
+    def test_the_sessions_remembered_are_bounded(self) -> None:
+        for number in range(1000):
+            self.service.long_in_a_crowd(json.dumps({"hook_event_name": "PreToolUse", "session_id": f"s{number}"}))
+        self.assertLessEqual(len(self.service.asked), 256)
+        self.assertIn("s999", self.service.asked)
+
+    def test_a_request_that_fails_the_signature_is_not_noted_as_another_session_at_work(self) -> None:
+        self.assertEqual(self.talk(sign=False, data=pre_tool(self.OTHER, "Read", {"path": "a.txt"})), [{"ok": False, "why": "key"}])
+        self.assertEqual(self.talk(key="0" * 64, data=pre_tool(self.OTHER, "Read", {"path": "a.txt"})), [{"ok": False, "why": "key"}])
+        self.assertEqual(self.talk(data=pre_tool(self.OTHER, "Read", {"path": "a.txt"}), v=2), [{"ok": False, "why": "request"}])
+        self.assertEqual(self.service.asked, {})
+        self.judged_by_the_service(self.stop())
+
+
 class RaceTests(Rig):
     """A call is judged once, by the service or by the hook process, never by both (equivalence F1)."""
 

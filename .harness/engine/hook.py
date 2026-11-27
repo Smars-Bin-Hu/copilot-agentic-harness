@@ -62,6 +62,11 @@ def mark(key: str, started: float) -> None:
         pass
 
 
+OPTIMISTIC = ("PreToolUse", "PostToolUse", "PostToolUseFailure")  # (1.8.60) the events judged on a snapshot of the session state and committed under a short lock (`judge_optimistic`); every other event holds the lock for the whole judgment
+LOCKED_KINDS = ("subagent", "ask")  # (1.8.60) tool calls that keep the lock for the whole judgment: the mapper cap and the worker ledger read, check and count in the state; `track_after` keeps the prompt a child's first prompt is matched with; the ask tool sets and clears `ask_since`. They are rare and not sent in big batches
+WATCHED_KEYS = ("admin", "active_task", "parent_session_id")  # (1.8.60) what a person's own command changes under the session lock (`admin on|off`, `task open|close`): a judgment that read these before the change must not answer after it
+
+
 class GuardFailed(Exception):
     """A module of the guardrails raised on a PreToolUse call: the call cannot be judged, so it does not pass (`main` answers with `emergency`)."""
 
@@ -132,6 +137,9 @@ def process(raw: str, root: Path) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     admin = False
     parent_session_id = None
     preload(names)
+    if event.event in OPTIMISTIC and event.tool_kind not in LOCKED_KINDS:
+        decision, sources, ran, facts, denial, admin, parent_session_id = judge_optimistic(root, event, names, guards)
+        return finish(root, event, adapter, payload, decision, sources, ran, facts, denial, admin, parent_session_id)
     waiting = time.monotonic()
     got: List[float] = []
     try:
@@ -166,6 +174,104 @@ def process(raw: str, root: Path) -> Tuple[Dict[str, Any], Dict[str, Any]]:
             mark("lock_hold", got[0])
         else:
             mark("lock_wait", waiting)  # no lock was had (it timed out, or the state could not be read): the time spent waiting is all there is to tell
+    return finish(root, event, adapter, payload, decision, sources, ran, facts, denial, admin, parent_session_id)
+
+
+def judge_optimistic(root: Path, event: HookEvent, names: List[str], guards: set) -> Tuple[Decision, List[Tuple[str, Decision]], List[str], Dict[str, Any], Optional[Dict[str, Any]], bool, Optional[str]]:
+    """(1.8.60) Judge a tool call on a snapshot of the session state, with no lock, and take the lock only to commit what the call changed. An agent sends up to ten parallel calls in one session; each judgment takes seconds
+    on a work computer, and under the file lock the last of them waited over 30 s. Most tool calls change nothing in the state, so they take no lock and write no file. A call that must be written (the state file does not
+    exist yet, a module or the prune changed the state, a refusal the breaker counts, a subagent prompt `track_after` remembers) takes the lock, prunes the latest state, puts its own changes on it (`state_module.merge_changes`),
+    counts the refusal and remembers the prompt there: the count is exact because it is made on the latest state under the lock. The modules run once, never again to settle a conflict: they write other files.
+    Raises when nothing was decided (the call does not pass), as `process` does; a failure after the breaker ran leaves the decision as it was. Returns what `process` needs for the record of the call."""
+    made: Dict[str, Any] = {}
+    sources: List[Tuple[str, Decision]] = []
+    ran: List[str] = []
+    facts: Dict[str, Any] = {}
+    denial = None
+    path = state_module.state_path(root, event.surface, event.session_id)
+    committing = False
+    try:
+        seen = state_stat(path)
+        existed = path.exists()
+        state = state_module.read_snapshot(path, event.surface, event.session_id)
+        base = copy.deepcopy(state)
+        state_module.track_before(state, event)
+        mid = copy.deepcopy(state)
+        ctx = Context(root, state)
+        sources, ran, facts = run_modules(root, event, ctx, names, guards)
+        decision = merge([item for _name, item in sources])
+        facts.pop("guard_failed", "")  # a guardrail module that failed on another event than these is told to the agent at the start (`process`); on a tool call it refused already (`run_modules`)
+        refused = decision.permission == "deny"
+        committing = (
+            not existed
+            or state != base
+            or (event.event == "PreToolUse" and refused and bool(decision.reason))  # the breaker counts it
+        )
+        if not committing:
+            moved = changed_since(root, event, path, seen, base)
+            if moved:
+                raise TimeoutError("the session changed while this call was judged: " + ", ".join(moved))  # `answer` refuses it as busy: run the same call again
+            made["decision"] = decision
+            mark("lock_wait", time.monotonic())
+            mark("lock_hold", time.monotonic())
+            return decision, sources, ran, facts, None, ctx.admin, state.get("parent_session_id")
+        waiting = time.monotonic()
+        got: List[float] = []
+        admin = False
+        parent_session_id = None
+        try:
+            with state_module.session(root, event.surface, event.session_id) as latest:
+                got.append(time.monotonic())
+                mark("lock_wait", waiting)
+                state_module.track_before(latest, event)
+                moved = [key for key in WATCHED_KEYS if latest.get(key) != base.get(key)] if event.event == "PreToolUse" else []
+                if moved:
+                    raise TimeoutError("the session changed while this call was judged: " + ", ".join(moved))  # before the breaker: nothing is counted or written, the call is refused as busy
+                unexpected = state_module.merge_changes(latest, mid, state)
+                if unexpected:
+                    log_error(root, "hook:optimistic", RuntimeError(f"{event.event} changed the session state key(s): {', '.join(unexpected)}"))
+                denial = call_safely(root, "breaker", breaker.apply, root, latest, event, decision)  # a refusal stays a refusal
+                made["decision"] = decision  # decided: what follows is the state written back and the log
+                state_module.track_after(latest, event, decision)
+                admin = state_module.admin_on(latest)
+                parent_session_id = latest.get("parent_session_id")
+        except BaseException as error:  # noqa: BLE001
+            if "decision" not in made:
+                raise  # the lock was not had, or something failed before the breaker ran: the call does not pass (`main`)
+            log_error(root, f"hook:after:{event.event}", error)
+        finally:
+            if got:
+                mark("lock_hold", got[0])
+            else:
+                mark("lock_wait", waiting)
+        return made["decision"], sources, ran, facts, denial, admin, parent_session_id
+    finally:
+        if not committing:
+            for key in ("lock_wait", "lock_hold"):
+                if key not in getattr(MARKS, "values", {}):
+                    mark(key, time.monotonic())  # the judgment failed before any lock was thought of: the keys of the stage times stay present
+
+
+def state_stat(path: Path) -> Optional[Tuple[int, int, int]]:
+    """What tells that the state file was replaced since: modification time, size, inode. None for a file that does not exist (or cannot be looked at)."""
+    try:
+        found = os.stat(str(path))
+        return (found.st_mtime_ns, found.st_size, found.st_ino)
+    except OSError:
+        return None
+
+
+def changed_since(root: Path, event: HookEvent, path: Path, seen: Optional[Tuple[int, int, int]], base: Dict[str, Any]) -> List[str]:
+    """(1.8.60) The watched keys (`WATCHED_KEYS`) that a person's command changed in the state file since the snapshot, for a PreToolUse call only (a call that has run cannot be refused). The file is looked at again, and read again
+    only when it is not the file of the snapshot: another call's `denials` or a mark of a module is no reason to refuse. A state that cannot be read now raises, as at the snapshot (the call does not pass)."""
+    if event.event != "PreToolUse" or state_stat(path) == seen:
+        return []
+    now = state_module.read_snapshot(path, event.surface, event.session_id)
+    return [key for key in WATCHED_KEYS if now.get(key) != base.get(key)]
+
+
+def finish(root: Path, event: HookEvent, adapter: Any, payload: Dict[str, Any], decision: Decision, sources: List[Tuple[str, Decision]], ran: List[str], facts: Dict[str, Any], denial: Optional[Dict[str, Any]], admin: bool, parent_session_id: Optional[str]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """What follows the judgment, whichever way the session state was handled: the knowledge base reads, the record of the call, the runtime's output. A failure of the record of a call is logged and never changes the answer."""
     record: Dict[str, Any] = {}
     try:
         read = kbreads.of_event(root, event)

@@ -48,6 +48,14 @@ REFUSED = pre_tool(SESSION, "Bash", {"command": "rm -rf /"})  # a call that the 
 ALLOWED = pre_tool(SESSION, "Read", {"path": "a.txt"})
 
 
+def prompt_of(session: str) -> Dict[str, Any]:
+    """A call that keeps the window of its session (1.8.60: a tool call takes no window, a prompt does): the held-window tests send it."""
+    return payload("UserPromptSubmit", session, prompt="hello")
+
+
+PROMPT = prompt_of(SESSION)
+
+
 def refused(session: str) -> Dict[str, Any]:
     """The same refused call in another session (the gate's breaker counts the refusals of one session)."""
     return pre_tool(session, "Bash", {"command": "rm -rf /"})
@@ -206,7 +214,8 @@ class Rig(HarnessTestCase):
         data = data or REFUSED
         why = why if isinstance(why, tuple) else (why,)
         expected = self.plain(data)
-        self.assertEqual(expected.get("permissionDecision"), "deny")
+        if data.get("hook_event_name") == "PreToolUse":
+            self.assertEqual(expected.get("permissionDecision"), "deny")
         before = self.count(data["session_id"])
         output, got = self.call(data)
         self.assertIn(got, why)
@@ -366,7 +375,7 @@ class FailureTests(Rig):
         self.set_wait(1.0)
         began = time.monotonic()
         with self.holding(), mock.patch.object(hookclient, "QUEUE", 1.5):  # the service is judging another call: the start line cannot come (the service gives up at the same moment the client does: `late`)
-            self.failed_the_same_way(("wait", "late"))
+            self.failed_the_same_way(("wait", "late"), PROMPT)
         self.assertLess(time.monotonic() - began, 10)
 
     def test_a_program_that_never_answers(self) -> None:
@@ -463,7 +472,7 @@ class FailureTests(Rig):
 
     def test_a_request_that_waited_for_the_lock_past_its_deadline(self) -> None:
         with self.holding():
-            self.assertEqual(self.talk(deadline=time.time() + 0.5), [{"ok": False, "why": "late"}])
+            self.assertEqual(self.talk(data=PROMPT, deadline=time.time() + 0.5), [{"ok": False, "why": "late"}])
 
     @needs_procenv
     def test_a_request_that_is_not_signed_or_not_well_formed(self) -> None:
@@ -658,9 +667,9 @@ class WaitingTests(Rig):
         self.set_wait(1.0)  # the window of the old client: 1 s (5 s at most)
         self.hold(5.5)
         began = time.monotonic()
-        output, why = hookclient.ask(json.dumps(REFUSED), self.root, due=time.time() + hookclient.ENDS)
+        output, why = hookclient.ask(json.dumps(PROMPT), self.root, due=time.time() + hookclient.ENDS)
         self.assertEqual(why, "")
-        self.assertEqual(output, self.plain(REFUSED))
+        self.assertEqual(output, self.plain(PROMPT))
         self.assertGreater(time.monotonic() - began, 5.0)
         self.drain()
         self.assertEqual([(row["via"], row["why"]) for row in self.rows()], [("service", "")])
@@ -668,7 +677,7 @@ class WaitingTests(Rig):
     @needs_procenv
     def test_the_queue_time_is_counted_from_the_queued_line(self) -> None:
         self.hold(1.0)
-        self.assertEqual(self.call(ALLOWED)[1], "")
+        self.assertEqual(self.call(PROMPT)[1], "")
         self.assertGreater(self.rows()[-1]["t"]["queue"], 500)
 
     def test_a_service_that_never_sends_start_is_given_up_on_after_the_queue_limit(self) -> None:
@@ -1552,20 +1561,57 @@ class SessionWindowTests(Rig):
         self.drain()
         self.assertEqual([(row["via"], row["why"]) for row in self.rows(session="hs-b")], [("service", "")])
 
-    def test_two_calls_of_one_session_are_never_judged_together_and_two_sessions_are(self) -> None:
+    def test_two_calls_of_one_session_that_keep_the_window_are_never_judged_together_and_two_sessions_are(self) -> None:
         self.set_wait(30)
         seen = self.watch_answer()
         with concurrent.futures.ThreadPoolExecutor(4) as pool:
-            done = list(pool.map(lambda data: self.call(data), [ALLOWED, ALLOWED, pre_tool("hs-b", "Read", {"path": "a.txt"}), pre_tool("hs-b", "Read", {"path": "a.txt"})]))
+            done = list(pool.map(lambda data: self.call(data), [PROMPT, PROMPT, prompt_of("hs-b"), payload("Stop", "hs-b", stop_hook_active=False)]))
         self.assertEqual([why for _output, why in done], [""] * 4)
         self.assertEqual(seen["most"], {SESSION: 1, "hs-b": 1})
         self.assertGreaterEqual(seen["most_all"], 2)
+
+    def test_two_tool_calls_of_one_session_are_judged_together(self) -> None:
+        """(1.8.60) A batch of parallel tool calls of one session takes no window: the session state is merged under a short lock at the end of each judgment."""
+        self.set_wait(30)
+        seen = self.watch_answer(pause=0.4)
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            done = list(pool.map(lambda data: self.call(data), [ALLOWED, ALLOWED, pre_tool(SESSION, "Read", {"path": "b.txt"}), dict(post_tool(SESSION, "Read", {"path": "a.txt"}, "ok"))]))
+        self.assertEqual([why for _output, why in done], [""] * 4)
+        self.assertGreaterEqual(seen["most"][SESSION], 2)
+        self.drain()
+        self.assertEqual(self.service.windows, {})
+
+    def test_a_tool_call_is_judged_at_once_while_the_window_of_its_session_is_held_and_a_stop_waits(self) -> None:
+        self.set_wait(5)
+        with self.holding(SESSION):
+            began = time.monotonic()
+            output, why = self.call(ALLOWED)
+            self.assertEqual(why, "")  # not `late`: it took no window
+            self.assertLess(time.monotonic() - began, 3)
+            self.assertEqual(output, self.plain(ALLOWED))
+            self.drain()
+            row = self.rows()[-1]
+            self.assertEqual((row["via"], row["why"], row["t"]["queue"]), ("service", "", 0))
+            self.assertEqual(self.talk(data=payload("Stop", SESSION, stop_hook_active=False), deadline=time.time() + 0.5), [{"ok": False, "why": "late"}])  # a Stop of the same session still waits for the window
+        self.drain()
+        self.assertEqual(self.service.windows, {})
+
+    def test_the_event_of_a_payload_that_cannot_be_read_keeps_the_window(self) -> None:
+        found = hookserve.HookService.window_of
+        for raw in ("not json", "[]", "{}", json.dumps({"session_id": "s"}), json.dumps({"session_id": "s", "hook_event_name": 5}), "\udcff"):
+            self.assertEqual(found(raw, hook)[1], False, raw)
+        self.assertEqual(found(json.dumps(ALLOWED), hook), (SESSION, True))
+        self.assertEqual(found(json.dumps(ALLOWED), None), (SESSION, False))
+        for event in ("PreToolUse", "PostToolUse", "PostToolUseFailure"):
+            self.assertTrue(found(json.dumps({"session_id": "s", "hook_event_name": event}), hook)[1], event)
+        for event in ("UserPromptSubmit", "Stop", "SessionStart", "SubagentStart", "SubagentStop", "UserPromptTransformed"):
+            self.assertFalse(found(json.dumps({"session_id": "s", "hook_event_name": event}), hook)[1], event)
 
     def test_a_call_that_waits_past_its_deadline_behind_its_own_session_is_late_and_another_session_is_not_disturbed(self) -> None:
         self.set_wait(1.0)
         with self.holding(SESSION), mock.patch.object(hookclient, "QUEUE", 1.5):
             self.assertEqual(self.call(refused("hs-b"))[1], "")
-            self.failed_the_same_way(("wait", "late"))  # one record for the call of the held session, made by the hook process
+            self.failed_the_same_way(("wait", "late"), PROMPT)  # one record for the call of the held session, made by the hook process
         self.drain()
         self.assertEqual(self.count("hs-b"), 1)
 
@@ -1581,7 +1627,7 @@ class SessionWindowTests(Rig):
         self.assertEqual(self.talk(deadline=time.time() - 1), [{"ok": False, "why": "late"}])
         self.assertEqual(self.talk(py=[2, 7]), [{"ok": False, "why": "python"}])
         with self.holding(SESSION):
-            self.assertEqual(self.talk(deadline=time.time() + 0.5), [{"ok": False, "why": "late"}])  # gave up waiting for the window
+            self.assertEqual(self.talk(data=PROMPT, deadline=time.time() + 0.5), [{"ok": False, "why": "late"}])  # gave up waiting for the window
             self.assertEqual(set(self.service.windows), {SESSION})  # only the one that is held
         self.drain()
         self.assertEqual(self.service.windows, {})
@@ -1591,7 +1637,7 @@ class SessionWindowTests(Rig):
             with self.holding(SESSION):
                 sock.sendall(line({"v": 2, "nonce": "a" * 32}))
                 reader.readline()
-                sock.sendall(line(self.request_of(deadline=time.time() + 30)))
+                sock.sendall(line(self.request_of(data=PROMPT, deadline=time.time() + 30)))
                 reader.readline()  # queued
                 reader.close()
             sock.close()

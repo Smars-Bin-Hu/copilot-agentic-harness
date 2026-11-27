@@ -13,6 +13,7 @@ switch interval of 10 microseconds, several rounds) and it is shown able to catc
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import shutil
@@ -32,7 +33,8 @@ import hookclient
 import integrity
 import test_hookequiv as equiv  # the masking of the one-judgment proof: `content` (what a file holds, masked), `differences`
 from core import filecache, messages, procenv, tasks
-from core.state import update_state
+from core import state as state_module
+from core.state import state_lock, update_state
 from core.logs import safe_name
 from modules.task import hookserve, tasklife
 from test_hookserve import needs_procenv
@@ -507,6 +509,393 @@ class SharedTaskTests(unittest.TestCase):
                 self.assertTrue((folder / f"shared-{session}.md").exists(), where)
             errors = runtime / "logs" / "hook-errors.jsonl"
             self.assertFalse(errors.exists() and errors.read_text(encoding="utf-8").strip(), where)
+
+
+# --- one session, a batch of parallel calls (1.8.60) -----------------------------------------------------------------------------------------------
+
+BATCH, MAP, FRESH, FLIP = "cc-batch", "cc-map", "cc-fresh", "cc-flip"
+BATCH_ROUNDS = 4
+STOP_TEXT = "Stop retrying"  # the breaker's text (`breaker.stop` in the English messages)
+from test_mapreduce import MAPPER, TYPED  # noqa: E402 - the prompt that opens the grant of the mapper, as `test_mapreduce` sends it
+
+
+def batch_root() -> Path:
+    """A root where the sessions of this part have had a prompt (so a state file exists); BATCH holds a task of its own, MAP has typed the skill that grants four mapper calls."""
+    base = new_root()
+    make_root(base)
+    integrity.accept(base)
+    for session in (BATCH, MAP, FLIP):
+        judge(payload("UserPromptSubmit", session, prompt=TYPED if session == MAP else "start", cwd=str(base)), base, "en")
+    tasklife.new(base, "job-batch", "rca", "", BATCH)
+    judge(payload("UserPromptSubmit", BATCH, prompt=TYPED, cwd=str(base)), base, "en")  # the person typed the skill: four calls of the mapper (a subagent call) are allowed
+    tasklife.new(base, "job-flip", "rca", "", FLIP)
+    return base
+
+
+def tool(session: str, root: Path, tool_name: str, **tool_input: Any) -> Dict[str, Any]:
+    return dict(pre_tool(session, tool_name, tool_input), cwd=str(root))
+
+
+def log_rows(root: Path, session: str) -> List[Dict[str, Any]]:
+    path = root / ".harness" / "runtime" / "logs" / "vscode" / f"{safe_name(session)}.jsonl"
+    return [json.loads(text) for text in path.read_text(encoding="utf-8").splitlines() if text.strip()] if path.exists() else []
+
+
+def state_file(root: Path, session: str) -> Path:
+    return root / ".harness" / "runtime" / "state" / "vscode" / f"{safe_name(session)}.json"
+
+
+def state_of(root: Path, session: str) -> Dict[str, Any]:
+    return json.loads(state_file(root, session).read_text(encoding="utf-8"))
+
+
+class Watch:
+    """`hook.run_modules`, counting how many judgments are inside it at once (altogether, for each session, and for each kind of tool) and holding each one for `pause` seconds, so that parallel calls really overlap."""
+
+    def __init__(self, pause: float = 0.03) -> None:
+        self.real = hook.run_modules
+        self.pause = pause
+        self.lock = threading.Lock()
+        self.now: Dict[Any, int] = {}
+        self.most: Dict[Any, int] = {}
+
+    def __call__(self, root: Path, event: Any, ctx: Any, names: List[str], guards: Any = None) -> Any:
+        keys = (event.session_id, (event.session_id, event.tool_kind))
+        with self.lock:
+            for key in keys:
+                self.now[key] = self.now.get(key, 0) + 1
+                self.most[key] = max(self.most.get(key, 0), self.now[key])
+        try:
+            time.sleep(self.pause)
+            return self.real(root, event, ctx, names, guards)
+        finally:
+            with self.lock:
+                for key in keys:
+                    self.now[key] -= 1
+
+
+class Batch:
+    """The outcome of one batch: the answers in the order of the calls, the calls the service did not judge, and the root the batch ran on."""
+
+    def __init__(self) -> None:
+        self.answers: List[Any] = []
+        self.whys: List[str] = []
+        self.errors: List[str] = []
+        self.root: Optional[Path] = None
+        self.watch: Optional[Watch] = None
+
+
+def run_batch(base: Path, watch_dir: Path, make_calls: Any, pause: float = 0.03, language: str = "en") -> Batch:
+    """All calls (`make_calls(root)` gives the payloads) of a batch at once through a service on a copy of `base`, each by a thread of its own, begun together by a barrier. The root is left for the caller (`shutil.rmtree`)."""
+    root = copy_of(base)
+    out = Batch()
+    out.root = root
+    datas = make_calls(root)
+    shim, barrier = ThreadOS(), threading.Barrier(len(datas))
+    out.answers = [None] * len(datas)
+    out.whys = [""] * len(datas)
+    filecache.enable()
+    service = hookserve.HookService(root, engine=watch_dir)
+    out.watch = Watch(pause)
+    try:
+        if not service.start():
+            raise AssertionError("the service did not start")
+        info = json.loads(hookserve.file_of(root).read_text(encoding="utf-8"))
+        info["wait"] = 60
+        hookserve.write_file(hookserve.file_of(root), info)
+
+        def send(index: int) -> None:
+            try:
+                barrier.wait(60)
+                shim.local.env = dict(os.environ, HARNESS_LANGUAGE=language)
+                answer, why = hookclient.ask(json.dumps(datas[index]), root)
+                out.answers[index], out.whys[index] = answer, why
+            except BaseException as error:  # noqa: BLE001
+                out.errors.append(f"call {index}: {type(error).__name__}: {error}")
+                try:
+                    barrier.abort()
+                except BaseException:  # noqa: BLE001
+                    pass
+
+        with mock.patch.object(hookclient, "QUEUE", 120.0), mock.patch.object(hookclient, "os", shim), mock.patch.object(hook, "run_modules", out.watch):
+            threads = [threading.Thread(target=send, args=(index,)) for index in range(len(datas))]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(300)
+        until = time.monotonic() + 20
+        while service.busy and time.monotonic() < until:
+            time.sleep(0.02)
+        if service.windows != {}:
+            out.errors.append(f"windows left: {sorted(service.windows)}")
+        return out
+    finally:
+        service.stop()
+        filecache.enable(False)
+
+
+def serial_batch(base: Path, make_calls: Any) -> Batch:
+    """The same calls judged one after another by `hook.answer` on a copy of `base`."""
+    root = copy_of(base)
+    out = Batch()
+    out.root = root
+    filecache.enable(False)
+    out.answers = [judge(data, root, "en") for data in make_calls(root)]
+    return out
+
+
+def mixed_calls(root: Path) -> List[Dict[str, Any]]:
+    """Reads, an allowed write inside the task, a refused write outside, a refusal twice, a subagent call twice, and the end of a write."""
+    inside = f"{tasks.TASKS_DIR}/job-batch/notes.md"
+
+    def pre(tool_name: str, **tool_input: Any) -> Dict[str, Any]:
+        return tool(BATCH, root, tool_name, **tool_input)
+
+    return [
+        pre("Read", path="a.txt"), pre("Read", path="b.txt"), pre("Read", path=f"{tasks.TASKS_DIR}/job-batch/TASK.md"),
+        pre("Bash", command="echo hi"),
+        pre("Write", path=inside, file_text="x\n"),
+        pre("Write", path="/tmp/outside-batch.md", file_text="x"),
+        pre("Bash", command="rm -rf /"), pre("Bash", command="rm -rf /"),
+        pre("Agent", agent_type="mapper", prompt="question one", description="one"),
+        pre("Agent", agent_type="mapper", prompt="question two", description="two"),
+        dict(post_tool(BATCH, "Write", {"path": inside, "file_text": "x"}, "ok"), cwd=str(root)),
+    ]
+
+
+def outcome(root: Path, session: str, answers: List[Any], before_rows: int) -> Dict[str, Any]:
+    """What a batch left, to compare two ways of judging it: the decision of each call, the counts of refusals, the prompts remembered for subagents, the marks of the modules, the rows added to the log."""
+    state = state_of(root, session)
+    return {"decisions": [(answer or {}).get("permissionDecision", "") for answer in answers],
+            "denials": state.get("denials"), "prompts": sorted(item["prompt"] for item in state["subagents"]["pending_prompts"]),
+            "modules": scrub(state["modules"], root), "rows": len(log_rows(root, session)) - before_rows}
+
+
+def wholesale(latest: Dict[str, Any], before: Dict[str, Any], after: Dict[str, Any]) -> List[str]:
+    """The lost-update bug: the state this call read, copied over the latest one."""
+    latest.clear()
+    latest.update(copy.deepcopy(after))
+    return []
+
+
+@needs_procenv
+class OneSessionBatchTests(unittest.TestCase):
+    """(1.8.60) A batch of parallel tool calls of one session is judged at once and the session state ends as it does when the same calls are judged one after another."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.base = batch_root()
+        cls.watch = new_root()
+        (cls.watch / "a.py").write_text("x = 1\n", encoding="utf-8")
+        cls.rows = {session: len(log_rows(cls.base, session)) for session in (BATCH, MAP, FLIP)}
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        shutil.rmtree(cls.base, True)
+        shutil.rmtree(cls.watch, True)
+
+    def setUp(self) -> None:
+        before = sys.getswitchinterval()
+        sys.setswitchinterval(SWITCH)
+        self.addCleanup(sys.setswitchinterval, before)
+
+    def run_batch(self, make_calls: Any, **options: Any) -> Batch:
+        out = run_batch(self.base, self.watch, make_calls, **options)
+        self.addCleanup(shutil.rmtree, out.root, True)
+        self.assertEqual(out.errors, [])
+        self.assertEqual(out.whys, [""] * len(out.whys), "a call the service did not judge")
+        errors = out.root / ".harness" / "runtime" / "logs" / "hook-errors.jsonl"
+        self.assertFalse(errors.exists() and errors.read_text(encoding="utf-8").strip(), errors.read_text(encoding="utf-8")[:600] if errors.exists() else "")
+        return out
+
+    def test_ten_allowed_reads_overlap_and_the_state_file_is_not_rewritten(self) -> None:
+        for round_ in range(BATCH_ROUNDS):
+            def reads(root: Path) -> List[Dict[str, Any]]:
+                return [tool(BATCH, root, "Read", path=f"file-{number}.txt") for number in range(10)]
+
+            before_bytes = state_file(self.base, BATCH).read_bytes()
+            before_time = state_file(self.base, BATCH).stat().st_mtime_ns
+            # the state file of the copy is compared with itself before the batch: take it from a copy
+            root = copy_of(self.base)
+            self.addCleanup(shutil.rmtree, root, True)
+            path = state_file(root, BATCH)
+            bytes_then, time_then, rows_then = path.read_bytes(), path.stat().st_mtime_ns, len(log_rows(root, BATCH))
+            out = run_batch_on(root, self.watch, reads(root))
+            self.assertEqual(out.errors, [], round_)
+            self.assertEqual(out.whys, [""] * 10, round_)
+            self.assertEqual(out.answers, [{}] * 10, round_)
+            rows = log_rows(root, BATCH)[rows_then:]
+            self.assertEqual(len(rows), 10, round_)
+            self.assertFalse([row for row in rows if "error" in row], round_)
+            self.assertEqual((path.read_bytes(), path.stat().st_mtime_ns), (bytes_then, time_then), f"round {round_}: the state file was rewritten")
+            self.assertGreaterEqual(out.watch.most[BATCH], 2, f"round {round_}: the judgments did not overlap")
+            self.assertEqual(state_file(self.base, BATCH).read_bytes(), before_bytes)
+            self.assertEqual(state_file(self.base, BATCH).stat().st_mtime_ns, before_time)
+
+    def test_ten_identical_refusals_are_counted_exactly(self) -> None:
+        for round_ in range(BATCH_ROUNDS):
+            out = self.run_batch(lambda root: [tool(BATCH, root, "Bash", command="rm -rf /") for _ in range(10)])
+            self.assertEqual([answer.get("permissionDecision") for answer in out.answers], ["deny"] * 10, round_)
+            state = state_of(out.root, BATCH)
+            self.assertEqual(list(state["denials"].values()), [10], round_)
+            stopped = [answer for answer in out.answers if STOP_TEXT in answer.get("permissionDecisionReason", "")]
+            self.assertEqual(len(stopped), 8, f"round {round_}: answers with the breaker's stop text")  # the limit is 3: from the third on
+            rows = log_rows(out.root, BATCH)[self.rows[BATCH]:]
+            self.assertEqual(sorted(row["denial"]["count"] for row in rows), list(range(1, 11)), round_)
+            self.assertFalse([row for row in rows if "error" in row], round_)
+            self.assertGreaterEqual(out.watch.most[BATCH], 2, round_)
+
+    def test_three_allowed_subagent_calls_keep_the_lock_and_all_three_prompts_are_kept(self) -> None:
+        prompts = ["check the first", "check the second", "check the third"]
+        for round_ in range(BATCH_ROUNDS):
+            out = self.run_batch(lambda root: [tool(BATCH, root, "Agent", agent_type="mapper", prompt=text, description=text) for text in prompts])
+            self.assertEqual(out.answers, [{}] * 3, round_)
+            state = state_of(out.root, BATCH)
+            self.assertEqual(sorted(item["prompt"] for item in state["subagents"]["pending_prompts"]), sorted(prompts), round_)
+            self.assertEqual(out.watch.most[(BATCH, "subagent")], 1, f"round {round_}: subagent calls kept the session lock, their judgments never overlap")
+
+    def test_ten_parallel_mapper_calls_are_four_allowed_and_six_refused(self) -> None:
+        for round_ in range(BATCH_ROUNDS):
+            out = self.run_batch(lambda root: [tool(MAP, root, "Agent", **MAPPER) for _ in range(10)])
+            decisions = [answer.get("permissionDecision", "") for answer in out.answers]
+            self.assertEqual((decisions.count(""), decisions.count("deny")), (4, 6), round_)
+            self.assertEqual(state_of(out.root, MAP)["modules"]["task"]["mapreduce"]["used"], 4, round_)
+
+    def test_a_mixed_batch_ends_as_the_same_calls_one_after_another(self) -> None:
+        for round_ in range(BATCH_ROUNDS):
+            out = self.run_batch(mixed_calls)
+            reference = serial_batch(self.base, mixed_calls)
+            self.addCleanup(shutil.rmtree, reference.root, True)
+            found, expected = outcome(out.root, BATCH, out.answers, self.rows[BATCH]), outcome(reference.root, BATCH, reference.answers, self.rows[BATCH])
+            self.assertEqual(found, expected, f"round {round_}")
+            self.assertGreaterEqual(found["decisions"].count("deny"), 3)
+            self.assertEqual(len(found["prompts"]), 2)
+
+    def test_canary_a_lost_update_in_the_merge_is_found_by_the_comparison(self) -> None:
+        """`merge_changes` is replaced by a copy of the whole state the call read over the latest one. The comparison of the mixed batch must see it at least once, else it cannot see a lost update."""
+        reference = serial_batch(self.base, mixed_calls)
+        self.addCleanup(shutil.rmtree, reference.root, True)
+        expected = outcome(reference.root, BATCH, reference.answers, self.rows[BATCH])
+        seen = 0
+        for _round in range(BATCH_ROUNDS + 2):
+            with mock.patch.object(hook.state_module, "merge_changes", wholesale):
+                out = self.run_batch(mixed_calls, pause=0.05)
+            if outcome(out.root, BATCH, out.answers, self.rows[BATCH]) != expected:
+                seen += 1
+        self.assertGreater(seen, 0, "the lost update was never seen in the rounds: this comparison cannot see one")
+
+    def test_a_commit_that_cannot_get_the_lock_is_refused_as_busy_with_one_row(self) -> None:
+        root = copy_of(self.base)
+        self.addCleanup(shutil.rmtree, root, True)
+        path = state_file(root, BATCH)
+        held, release = threading.Event(), threading.Event()
+
+        def hold() -> None:
+            with state_lock(path):
+                held.set()
+                release.wait(30)
+
+        thread = threading.Thread(target=hold)
+        thread.start()
+        self.addCleanup(thread.join, 30)
+        self.addCleanup(release.set)
+        self.assertTrue(held.wait(10))
+        rows_then = len(log_rows(root, BATCH))
+        service = hookserve.HookService(root, engine=self.watch)
+        self.assertTrue(service.start())
+        self.addCleanup(service.stop)
+        info = json.loads(hookserve.file_of(root).read_text(encoding="utf-8"))
+        info["wait"] = 60
+        hookserve.write_file(hookserve.file_of(root), info)
+        shim = ThreadOS()
+        shim.local.env = dict(os.environ, HARNESS_LANGUAGE="en")
+        with mock.patch.object(state_module, "LOCK_TIMEOUT_SECONDS", 0.3), mock.patch.object(hookclient, "os", shim):
+            answer, why = hookclient.ask(json.dumps(tool(BATCH, root, "Bash", command="rm -rf /")), root)
+        self.assertEqual(why, "")
+        self.assertEqual(answer.get("permissionDecision"), "deny")
+        self.assertIn("busy", answer.get("permissionDecisionReason", ""))
+        until = time.monotonic() + 10
+        while service.busy and time.monotonic() < until:
+            time.sleep(0.02)
+        self.assertEqual(len(log_rows(root, BATCH)) - rows_then, 1)
+        self.assertEqual(state_of(root, BATCH).get("denials"), {})
+
+    def test_a_session_with_no_state_file_gets_one_from_its_first_tool_call(self) -> None:
+        out = self.run_batch(lambda root: [tool(FRESH, root, "Read", path="a.txt")])
+        self.assertEqual(out.answers, [{}])
+        found = state_of(out.root, FRESH)
+        self.assertEqual((found["session_id"], found["surface"]), (FRESH, "vscode"))
+        self.assertEqual(len(log_rows(out.root, FRESH)), 1)
+
+
+def run_batch_on(root: Path, watch_dir: Path, datas: List[Dict[str, Any]], pause: float = 0.03) -> Batch:
+    """`run_batch` on a root that is already a copy (the caller looks at its files before the batch)."""
+    with mock.patch(__name__ + ".copy_of", lambda base: root):
+        return run_batch(root, watch_dir, lambda _root: datas, pause)
+
+
+@needs_procenv
+class ChangedMeanwhileTests(unittest.TestCase):
+    """(1.8.60) A person's own command (`admin off`, `task close`) changes the session state under its lock. A judgment that read the state before it must not answer after it: a call that may change a file is refused as busy."""
+
+    def setUp(self) -> None:
+        self.base = batch_root()
+        self.addCleanup(shutil.rmtree, self.base, True)
+        self.rows = len(log_rows(self.base, FLIP))
+
+    def judge_with(self, data: Dict[str, Any], change: Any) -> Dict[str, Any]:
+        """The call is judged on a thread; its modules wait on an event, `change` is done to the state file meanwhile, and the answer is returned."""
+        entered, go = threading.Event(), threading.Event()
+        real = hook.run_modules
+
+        def waiting(root: Path, event: Any, ctx: Any, names: List[str], guards: Any = None) -> Any:
+            entered.set()
+            go.wait(30)
+            return real(root, event, ctx, names, guards)
+
+        found: List[Any] = []
+        with mock.patch.object(hook, "run_modules", waiting):
+            thread = threading.Thread(target=lambda: found.append(judge(data, self.base, "en")))
+            thread.start()
+            self.assertTrue(entered.wait(30))
+            update_state(self.base, "vscode", FLIP, change)
+            go.set()
+            thread.join(60)
+        self.assertEqual(len(found), 1)
+        return found[0]
+
+    def write(self) -> Dict[str, Any]:
+        return tool(FLIP, self.base, "Write", path=f"{tasks.TASKS_DIR}/job-flip/n.md", file_text="x\n")
+
+    def assert_busy(self, answer: Dict[str, Any], key: str) -> None:
+        self.assertEqual(answer.get("permissionDecision"), "deny")
+        self.assertIn("busy", answer.get("permissionDecisionReason", ""))
+        self.assertEqual(len(log_rows(self.base, FLIP)) - self.rows, 1)
+
+    def test_a_write_is_refused_when_admin_was_flipped_meanwhile(self) -> None:
+        answer = self.judge_with(self.write(), lambda state: state.update(admin={"on": True}))
+        self.assert_busy(answer, "admin")
+        self.assertEqual(state_of(self.base, FLIP)["admin"], {"on": True})
+
+    def test_a_write_is_refused_when_the_task_changed_meanwhile(self) -> None:
+        answer = self.judge_with(self.write(), lambda state: state.update(active_task=None))
+        self.assert_busy(answer, "active_task")
+        self.assertIsNone(state_of(self.base, FLIP)["active_task"])
+
+    def test_a_refusal_that_is_to_be_counted_is_checked_inside_the_lock_and_not_counted(self) -> None:
+        answer = self.judge_with(tool(FLIP, self.base, "Bash", command="rm -rf /"), lambda state: state.update(admin={"on": True}))
+        self.assert_busy(answer, "admin")
+        self.assertEqual(state_of(self.base, FLIP).get("denials"), {})
+
+    def test_a_read_still_passes(self) -> None:
+        answer = self.judge_with(tool(FLIP, self.base, "Read", path="a.txt"), lambda state: state.update(admin={"on": True}))
+        self.assertNotEqual(answer.get("permissionDecision"), "deny")
+        self.assertEqual(len(log_rows(self.base, FLIP)) - self.rows, 1)
+
+    def test_a_change_of_another_key_meanwhile_refuses_nothing(self) -> None:
+        answer = self.judge_with(self.write(), lambda state: state.update(denials={"other": 1}))
+        self.assertEqual(answer, {})
+        self.assertEqual(state_of(self.base, FLIP)["denials"], {"other": 1})
 
 
 if __name__ == "__main__":

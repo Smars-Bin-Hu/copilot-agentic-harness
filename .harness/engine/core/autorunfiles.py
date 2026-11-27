@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from . import tasks
-from .state import atomic_write
+from .state import atomic_write, state_lock
 
 STEP = re.compile(r"^\s*[-*]\s+\[( |x|X|\?)\]\s*(.*)$")
 MODEL = re.compile(r"\s*\(model:\s*([^\s()]+)\)\s*$")
@@ -114,14 +114,16 @@ def tally_of(root: Path, task: str) -> Dict[str, Any]:
 def tally_add(root: Path, task: str, key: str, value: Any = 1) -> None:
     """`key` is `files` (a path is added once), `denied` or `held` (a count). Never raises."""
     try:
-        found = tally_of(root, task)
-        if key == "files":
-            files = found.setdefault("files", [])
-            if value not in files:
-                files.append(value)
-        else:
-            found[key] = int(found.get(key, 0)) + int(value)
-        atomic_write(state_dir(root, task) / TALLY_FILE, found)
+        path = state_dir(root, task) / TALLY_FILE
+        with state_lock(path):  # (1.8.60) the calls of a worker session are judged at once: read, change and write back is one step. Nothing inside takes another lock
+            found = tally_of(root, task)
+            if key == "files":
+                files = found.setdefault("files", [])
+                if value not in files:
+                    files.append(value)
+            else:
+                found[key] = int(found.get(key, 0)) + int(value)
+            atomic_write(path, found)
     except Exception:  # noqa: BLE001
         pass
 
@@ -145,23 +147,26 @@ def park_held_call(root: Path, task: str, tool: str, summary: str, denied: bool 
     try:
         tally_add(root, task, "denied" if denied else "held")
         what = f"[held: {one_line(tool, 60)}] {one_line(summary)}"
-        asked = questions_of(root, task)
-        if asked and asked[-1]["text"] == what:
-            return
-        started = open_call(root, task)
-        step = started.get("step") if started else None
-        if not isinstance(step, int):
-            open_ones = open_steps_of(steps_of(root, task))
-            step = open_ones[0]["n"] if open_ones else 0
-        number = max([item["n"] for item in asked], default=0) + 1
         path = tasks.task_dir(root, task) / QUESTIONS_FILE
-        try:
-            existing = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            existing = ""
-        head = existing if existing.strip() else "# Open questions\n\n"
-        if not head.endswith("\n"):
-            head += "\n"
-        path.write_bytes(f"{head}- [ ] Q{number} (step {step}) {what} | took: held\n".encode("utf-8"))  # the text as written: Windows must not turn \n into \r\n
+        if not path.parent.is_dir():
+            return  # no folder of the task: the write could not be made (the lock must not make the folder)
+        with state_lock(path):  # (1.8.60) the check of the last line and the write are one step, for held calls that are judged at once. The count in the tally was made above, outside: this lock is the innermost
+            asked = questions_of(root, task)
+            if asked and asked[-1]["text"] == what:
+                return
+            started = open_call(root, task)
+            step = started.get("step") if started else None
+            if not isinstance(step, int):
+                open_ones = open_steps_of(steps_of(root, task))
+                step = open_ones[0]["n"] if open_ones else 0
+            number = max([item["n"] for item in asked], default=0) + 1
+            try:
+                existing = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                existing = ""
+            head = existing if existing.strip() else "# Open questions\n\n"
+            if not head.endswith("\n"):
+                head += "\n"
+            path.write_bytes(f"{head}- [ ] Q{number} (step {step}) {what} | took: held\n".encode("utf-8"))  # the text as written: Windows must not turn \n into \r\n
     except Exception:  # noqa: BLE001
         pass

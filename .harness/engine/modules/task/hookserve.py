@@ -18,11 +18,7 @@ A program that connects first has to prove nothing and is given nothing: the hel
 the board before it sends its environment; only then is the request read. At most `SLOTS` connections are served at once (they mostly wait for the judging lock); the others are closed at once (the hook process judges for itself).
 
 The file `.harness/runtime/hookserve.json` holds the port, the pid of this board, when that process was created (`born`: a pid used again by another process is not the board), and the key; it is written when the
-service starts (mode 0600) and removed when it stops. Nothing here may stop the board: every failure of a request is an answer of `ok: false`, or a closed connection (the hook process then judges the call itself).
-
-(1.8.60) One judgment holds the judging lock, and a `Stop` (the checks at the end of a turn) or the `UserPromptSubmit` of a session with a task (its rewind point) does many file operations: 5 to 38 seconds with ten sessions at once, while the calls of every
-other session waited. So when another session asked within `CROWD` seconds, such a call is refused as `long` before it is queued and its hook process judges it itself, in parallel with the board. With one session nothing changes: starting the engine in
-the hook process costs 4 to 8 seconds on a work computer, which the service saves."""
+service starts (mode 0600) and removed when it stops. Nothing here may stop the board: every failure of a request is an answer of `ok: false`, or a closed connection (the hook process then judges the call itself)."""
 
 from __future__ import annotations
 
@@ -57,9 +53,6 @@ TOOK_CAP = 30.0  # seconds: what a judgment is thought to take never counts for 
 MARGIN = 0.3  # seconds that must be left before the deadline of the request when the start line is sent: a call that the hook process is about to give up on is not begun
 NONCE = re.compile(r"[0-9a-f]{32}\Z")
 WAIT = 3.0  # seconds a hook process waits for the queued line (the service is alive and has the call), before the pace factor; the start line is waited for far longer (hookclient.QUEUE)
-LONG = frozenset(("Stop", "UserPromptSubmit"))  # the events whose judgment does many file operations (the checks at the end of a turn; the rewind point of a prompt in a task)
-CROWD = 60.0  # seconds: another session that asked within this time is still at work
-ASKED_LIMIT = 256  # sessions remembered in `asked`
 SKIP_DIRS = frozenset(["__pycache__", ".pytest_cache", ".git"])
 SKIP_SUFFIXES = (".pyc", ".pyo", ".lock", ".tmp")
 Stamp = Dict[str, Tuple[int, int]]
@@ -181,8 +174,6 @@ class HookService:
         self.filing = threading.Lock()  # `start()` and the pace measure write the one file (and its one `.part`): not both at once
         self.counting = threading.Lock()
         self.times_taken: Deque[float] = collections.deque(maxlen=9)  # seconds the last 9 judgments took (`serve` writes it and `not_worth_starting` reads it, both under the judging lock)
-        self.crowd = CROWD  # a test (and `test_hookequiv`) sets it; 0 means a call is never left to the hook process for this reason
-        self.asked: Dict[str, float] = {}  # session id -> `time.monotonic()` of its last well-formed request
         self.busy = 0  # connections being served: a test waits for it to be 0 before it counts the records
         self.hook: Any = None
         self.local = threading.local()  # the measures of the request this thread serves (`serve_one`, `serve`)
@@ -271,30 +262,6 @@ class HookService:
         except BaseException:  # noqa: BLE001
             pass
 
-    def long_in_a_crowd(self, raw: str) -> bool:
-        """True when the call is an event of `LONG` and another session asked within `crowd` seconds (the hook process then judges it itself, and the judging lock stays free for the others). It notes that this session asked now.
-        A payload that is not an object or names no session is not noted. Never raises."""
-        try:
-            payload = json.loads(raw)
-            if not isinstance(payload, dict):
-                return False
-            session = payload.get("session_id") or payload.get("sessionId")
-            if not isinstance(session, str) or not session:
-                return False
-            event = self.hook.event_of(payload)
-            now = time.monotonic()
-            with self.counting:
-                busy = any(name != session and now - when <= self.crowd for name, when in self.asked.items())
-                self.asked[session] = now
-                if len(self.asked) > ASKED_LIMIT:
-                    for name in [name for name, when in self.asked.items() if now - when > self.crowd]:
-                        del self.asked[name]
-                    for name in sorted(self.asked, key=lambda key: self.asked[key])[:max(0, len(self.asked) - ASKED_LIMIT)]:
-                        del self.asked[name]
-            return self.crowd > 0 and busy and event in LONG
-        except BaseException:  # noqa: BLE001
-            return False
-
     def serve_one(self, sock: socket.socket) -> None:
         mark: Dict[str, Any] = {"t": {}}
         with self.counting:
@@ -378,8 +345,6 @@ class HookService:
             return self.refuse(sock, "request", mark)
         sock.settimeout(READ_SECONDS)  # what is written from here (a short line each) must not wait for ever either
         mark["t"]["recv"] = (time.monotonic() - began) * 1000
-        if self.long_in_a_crowd(raw):
-            return self.refuse(sock, "long", mark)
         self.say(sock, {"queued": True, "mac": sign(self.key, nonce, "queued")})  # the hook process may wait for the lock now
         queued = time.monotonic()
         if not self.judging.acquire(timeout=max(0.0, deadline - time.time())):

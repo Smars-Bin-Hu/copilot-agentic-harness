@@ -212,7 +212,7 @@ def judge_optimistic(root: Path, event: HookEvent, names: List[str], guards: set
     committing = False
     try:
         seen = state_stat(path)
-        existed = path.exists()
+        existed = seen is not None  # (review 2026-11-27) not `path.exists()`: on Windows that raises while another call replaces the file, and the error ended as an engine that cannot decide, which lets reads through. A file that cannot be looked at counts as not there: the call then commits under the lock
         state = state_module.read_snapshot(path, event.surface, event.session_id)
         base = copy.deepcopy(state)
         state_module.track_before(state, event)

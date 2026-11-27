@@ -68,6 +68,7 @@ EXCLUDED: Dict[str, str] = {
     "test_task": "7 minutes (90 calls: plans, rounds and the report)",
     "test_autorun": "6 minutes (107 calls of the autorun worker)",
     "test_c13_f1": "5 minutes (88 calls: unreadable packs, unknown kinds, the queue at the gate)",
+    "test_cli_imports": "one prompt call, only to have a session for the task; what it tests is which modules a command loads, counted in child processes that never go through the service",
     "test_c13_f3": "4 minutes (83 calls: held calls with their delivery, model and effort)",
     "test_perfreview": "3.5 minutes (36 calls, most of the time is the review reading Copilot's record)",
     "test_boardserve": "3 minutes; it starts boards",

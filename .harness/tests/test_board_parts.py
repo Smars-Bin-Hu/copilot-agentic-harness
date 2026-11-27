@@ -412,6 +412,7 @@ assert.strictEqual(drawn.length, 0); assert.deepStrictEqual(api.state().late, {b
         block = text[text.index("  function roundNumbers() {"):text.index("  // On an earlier round:")]
         self.run_js(
             "let loaded = false, routeWait = false, wantRound = 0, wantTab = '', current = 'plan';\n"
+            "const PAST_TABS = ['req', 'plan', 'changes', 'review', 'history', 'files'], visible = (tab) => tab !== 'req';\n"
             "const full = {round: 3, rounds: []}; let desk = full; const loader = {loaded: () => loaded}, drawn = [], shown = [];\n"
             "const draw = (keep) => drawn.push(keep), showRound = (n, tab) => shown.push([n, tab]);\n"
             "const h = (tag, a, ...k) => ({tag, a, k: k.flat(), on: {}, addEventListener(what, fn) { this.on[what] = fn; }}), t = (k, v) => k + ':' + v.round;\n"
@@ -427,7 +428,8 @@ assert.strictEqual(drawn.length, 0); assert.deepStrictEqual(api.state().late, {b
             "assert.deepStrictEqual(shown.pop(), [2, 'plan']); assert.strictEqual(routeWait, false);         // `rounds` is here: shown at once, as before\n"
             "full.rounds = []; assert.strictEqual(roundSwitch(), null);                                      // it came and there is none: no row\n"
             "full.round = 1; loaded = false; assert.strictEqual(roundSwitch(), null);                        // a task in its first round never has the row\n"
-            "{ const loader = null; }\n"
+            "full.round = 3; current = 'live'; drawn.length = 0; roundSwitch().k[1].on.click();\n"
+            "assert.strictEqual(current, 'plan'); assert.strictEqual(wantTab, ''); assert.strictEqual(wantRound, 2); assert.deepStrictEqual(drawn, [false]);   // from Live: the wait shows on the first tab a round has that is there\n"
         )
         self.assertIn("ui.rounds.set(JSON.stringify([roundNumbers(), desk.past && desk.past.round, routeWait && wantRound])", text)  # the key is the numbers, never the rounds themselves
 

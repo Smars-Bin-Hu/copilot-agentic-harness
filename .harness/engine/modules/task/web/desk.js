@@ -451,7 +451,11 @@
     return null;
   }
   function pickRound(number) {
-    if (number !== full.round && loader && !loader.loaded("rounds")) { wantRound = number; wantTab = current; routeWait = true; draw(false); return; }
+    if (number !== full.round && loader && !loader.loaded("rounds")) {
+      wantRound = number; wantTab = PAST_TABS.includes(current) ? current : "";
+      if (!wantTab) current = PAST_TABS.find((tab) => visible(tab)) || current;  // Live and the task's own tabs are not a round's: the wait shows on a tab a round has, so the body says Loading
+      routeWait = true; draw(false); return;
+    }
     routeWait = false; wantRound = 0;
     showRound(number, current);
   }

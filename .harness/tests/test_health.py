@@ -362,7 +362,7 @@ class TraceTests(Logs):
         desk = (Path(tasktrace.__file__).parent / "web" / "desk.js").read_text(encoding="utf-8")
         self.assertIn('trace: current === "trace"', desk)
         self.assertIn("data.desk.trace.tree = desk.trace.tree", desk)
-        self.assertIn('if (current === "trace") pull();', desk)  # a page opened on this tab does not wait for the next round
+        self.assertIn('if (current === "trace" && !loader) pull();', desk)  # a page opened on this tab does not wait for the next round (1.9, hub core: the loader asks for the open tab's parts first, `tree` with them)
 
     def test_calls_before_the_task_began_are_left_out(self) -> None:
         self.hook_rows([dict(self.call(1), at="2026-10-30T00:00:00+00:00"), self.call(1)])

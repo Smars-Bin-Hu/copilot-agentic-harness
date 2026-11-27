@@ -326,7 +326,7 @@ def session(root: Path, surface: str, session_id: str) -> Iterator[Dict[str, Any
     """Lock the session, yield its state, write it back if the block finishes without an exception."""
     path = state_path(root, surface, session_id)
     with state_lock(path, SESSION_LOCK_SECONDS):
-        state = read_state(path, surface, session_id)
+        state = read_snapshot(path, surface, session_id)  # (1.8.60) a file that is there and cannot be opened is busy here too (a lock-free reader of another call has it open): tried again, then a TimeoutError, so a subagent call is refused and not let through as by a broken engine
         yield state
         state["updated_at"] = utc_now()
         atomic_write(path, state)

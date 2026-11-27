@@ -843,13 +843,14 @@ class OneSessionBatchTests(unittest.TestCase):
         self.assertNotIn("busy", answer.get("permissionDecisionReason", ""))
         self.assertEqual(rows, 1)
 
-    def test_a_call_that_was_let_through_and_cannot_be_written_is_refused_as_busy_a_read_too(self) -> None:
-        """The first call of a session writes its state file. With the lock not had, nothing is written: the call is refused as busy, whatever the tool (a read too), and never passes."""
-        for name, given in (("Read", {"path": "a.txt"}), ("Write", {"path": f"{tasks.TASKS_DIR}/job-batch/n.md", "file_text": "x\n"})):
-            answer, root, _rows = self.with_the_lock_held("cc-fresh", lambda root: tool("cc-fresh", root, name, **given))
-            self.assertEqual(answer.get("permissionDecision"), "deny", name)
-            self.assertIn("busy", answer.get("permissionDecisionReason", ""), name)
-            self.assertFalse(state_file(root, "cc-fresh").exists(), name)
+    def test_a_call_that_was_let_through_and_cannot_be_written_is_busy_a_write_is_refused_and_a_read_passes(self) -> None:
+        """The first call of a session writes its state file. With the lock not had, nothing is written: a write is refused as busy; a read passes, as it does whenever the hook cannot decide (the person's decision)."""
+        answer, root, _rows = self.with_the_lock_held("cc-fresh", lambda root: tool("cc-fresh", root, "Write", path=f"{tasks.TASKS_DIR}/job-batch/n.md", file_text="x\n"))
+        self.assertEqual(answer.get("permissionDecision"), "deny")
+        self.assertIn("busy", answer.get("permissionDecisionReason", ""))
+        self.assertFalse(state_file(root, "cc-fresh").exists())
+        answer, root, _rows = self.with_the_lock_held("cc-fresh", lambda root: tool("cc-fresh", root, "Read", path="a.txt"))
+        self.assertEqual(answer, {})
 
     def test_a_session_with_no_state_file_gets_one_from_its_first_tool_call(self) -> None:
         out = self.run_batch(lambda root: [tool(FRESH, root, "Read", path="a.txt")])
@@ -932,60 +933,37 @@ class ChangedMeanwhileTests(unittest.TestCase):
             self.assertEqual(answer.get("permissionDecision"), "deny")
             self.assertEqual(answer.get("permissionDecisionReason"), alone.get("permissionDecisionReason"))
 
-    def test_a_read_that_was_let_through_is_refused_as_busy_too(self) -> None:
-        """Busy is not a broken engine: the same call works a moment later, so no tool passes on it, a read neither."""
+    def test_a_read_that_was_let_through_passes_when_the_session_changed_meanwhile(self) -> None:
         answer = self.judge_with(tool(FLIP, self.base, "Read", path="a.txt"), lambda state: state.update(admin={"on": True}))
-        self.assert_busy(answer, "admin")
+        self.assertEqual(answer, {})
 
-    def test_a_state_file_that_cannot_be_opened_is_busy_and_no_read_passes(self) -> None:
-        """(review 2026-11-27) The lock-free read of the state meets the commits of the same session (on Windows an open can fail while the file is replaced). When it keeps failing the call was let through as by a broken
-        engine, which passes reads: the read of the hook service's key passed with no module having run."""
-        key = tool(FLIP, self.base, "Read", path=".harness/runtime/hookserve.json")
-        plain = tool(FLIP, self.base, "Read", path="a.txt")
+    def test_a_state_file_that_cannot_be_opened_is_busy_a_write_and_a_subagent_call_are_refused_and_a_read_passes(self) -> None:
+        """The lock-free read of the state meets the commits of the same session (on Windows an open can fail while the file is replaced). That is busy. A read passes unjudged then: the known risk the person accepted
+        (the read of the hook service's key would pass too)."""
+        agent = tool(FLIP, self.base, "Agent", agent_type="mapper", prompt="x", description="x")
         with mock.patch.object(state_module, "read_state", side_effect=PermissionError(13, "the file is in use")), mock.patch.object(state_module, "SNAPSHOT_PAUSE_SECONDS", 0.001):
-            for data in (key, plain, self.write()):
+            for data in (self.write(), agent):
                 answer = judge(data, self.base, "en")
-                self.assertEqual(answer.get("permissionDecision"), "deny", data["tool_input"])
+                self.assertEqual(answer.get("permissionDecision"), "deny", data["tool_name"])
                 self.assertIn("busy", answer.get("permissionDecisionReason", ""))
+            self.assertEqual(judge(tool(FLIP, self.base, "Read", path="a.txt"), self.base, "en"), {})
 
-    def test_a_state_file_that_cannot_be_looked_at_lets_no_guarded_read_through(self) -> None:
-        """(review 2026-11-27, round 3) `Path.exists()` of the state file raised while another call replaced it (Windows: access denied), outside every retry: the read of the hook service's key passed with no module having run."""
-        key = tool(FLIP, self.base, "Read", path=".harness/runtime/hookserve.json")
-        alone = judge(key, copy_of(self.base), "en")
-        self.assertEqual(alone.get("permissionDecision"), "deny")
-        target = state_file(self.base, FLIP)
-        real_exists, real_stat = Path.exists, os.stat
-
-        def exists(path: Path, *args: Any, **kwargs: Any) -> bool:
-            if Path(path) == target:
-                raise PermissionError(13, "access is denied")
-            return real_exists(path, *args, **kwargs)
-
-        with mock.patch.object(Path, "exists", exists):
-            self.assertEqual(judge(key, self.base, "en").get("permissionDecision"), "deny")
-            self.assertEqual(judge(tool(FLIP, self.base, "Bash", command="rm -rf /"), self.base, "en").get("permissionDecision"), "deny")
-            plain = judge(tool(FLIP, self.base, "Read", path="a.txt"), self.base, "en")  # the read of the state looks the same way (`read_state`): busy, and so refused: never a pass with no judgment
-            self.assertEqual(plain.get("permissionDecision"), "deny")
-            self.assertIn("busy", plain.get("permissionDecisionReason", ""))
-
-        def stat(path: Any, *args: Any, **kwargs: Any) -> Any:
-            if Path(str(path)) == target:
-                raise PermissionError(13, "access is denied")
-            return real_stat(path, *args, **kwargs)
-
-        with mock.patch.object(hook.os, "stat", stat):  # the stat of the snapshot fails: the call commits under the lock, and a refused read is still refused
-            self.assertEqual(judge(key, self.base, "en").get("permissionDecision"), "deny")
-
-    def test_busy_refuses_every_tool_and_a_broken_engine_still_lets_reads_through(self) -> None:
+    def test_busy_refuses_writes_and_subagent_calls_and_lets_reads_through_and_a_broken_engine_lets_subagent_calls_through_too(self) -> None:
         read, agent = tool(FLIP, self.base, "Read", path="a.txt"), tool(FLIP, self.base, "Agent", agent_type="mapper", prompt="x", description="x")
         with procenv.using(dict(os.environ, HARNESS_LANGUAGE="en"), os.getcwd()):
             messages.reset()
-            for data in (read, agent, self.write()):
+            for data in (agent, self.write()):
                 answer = hook.fail_closed(self.base, json.dumps(data), TimeoutError("Timed out waiting for state lock: x"))
                 self.assertEqual(answer.get("permissionDecision"), "deny", data["tool_name"])
                 self.assertIn("busy", answer.get("permissionDecisionReason", ""))
+            self.assertEqual(hook.fail_closed(self.base, json.dumps(read), TimeoutError("Timed out waiting for state lock: x")), {})
             self.assertEqual(hook.fail_closed(self.base, json.dumps(read), RuntimeError("the engine broke")), {})
+            self.assertEqual(hook.fail_closed(self.base, json.dumps(agent), RuntimeError("the engine broke")), {})
             self.assertEqual(hook.fail_closed(self.base, json.dumps(self.write()), RuntimeError("the engine broke")).get("permissionDecision"), "deny")
+
+    def test_the_subagent_tools_are_the_ones_of_that_kind(self) -> None:
+        kinds = json.loads((Path(hook.__file__).parent / "adapters" / "tool_kinds.json").read_text(encoding="utf-8"))
+        self.assertEqual(hook.SUBAGENT_TOOLS, {name for surface in kinds["surfaces"].values() for name, kind in (surface.get("tools") or {}).items() if kind == "subagent"})
 
     def test_a_change_of_another_key_meanwhile_refuses_nothing(self) -> None:
         answer = self.judge_with(self.write(), lambda state: state.update(denials={"other": 1}))

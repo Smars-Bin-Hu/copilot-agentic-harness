@@ -449,16 +449,19 @@ def may_pass(name: str, given: Any) -> bool:
     return name in SAFE_TOOLS
 
 
-def emergency(root: Path, raw: str, why: str, kind: str = "hook.emergency", reads: bool = True) -> Dict[str, Any]:
+SUBAGENT_TOOLS = frozenset("Agent runSubagent".split())  # the tools of kind `subagent` (adapters/tool_kinds.json; a test keeps the two together)
+
+
+def emergency(root: Path, raw: str, why: str, kind: str = "hook.emergency", agents: bool = True) -> Dict[str, Any]:
     """The answer when the engine cannot decide (or a guardrail file changed): standard library only. A PreToolUse call that may change something is refused with the words; reads pass; a prompt or a session start
-    gets the words as context; every other event, nothing. `reads=False` (the hook was busy): no tool passes. Always valid output, never raises."""
+    gets the words as context; every other event, nothing. `agents=False` (the hook was busy): a subagent call does not pass either. Always valid output, never raises."""
     try:
         payload = _payload(raw)
         event = event_of(payload)
         text = _say(root, kind, why)
         if event == "PreToolUse":
             name, given = tool_of(payload)
-            return {} if reads and may_pass(name, given) else {"permissionDecision": "deny", "permissionDecisionReason": text}
+            return {} if may_pass(name, given) and (agents or name not in SUBAGENT_TOOLS) else {"permissionDecision": "deny", "permissionDecisionReason": text}
         if event in ("UserPromptSubmit", "SessionStart"):
             return {"additionalContext": text}
     except BaseException:  # noqa: BLE001 - this is the last net: a call that cannot be read as a tool call is not one
@@ -480,9 +483,10 @@ def note(root: Path, where_: str, error: BaseException, raw: str = "") -> None:
 def fail_closed(root: Path, raw: str, error: BaseException) -> Dict[str, Any]:
     """The output when the whole hook failed to decide. A PreToolUse call that names a program or an MCP tool of a tool pack is refused with its own words (modules/gate/failclosed.py); every other call that may run a command or
     change a file is refused by `emergency`; reads and the other events pass (1.7.38, C13 FR 16 and 18).
-    (1.8.60) Not when the hook was only busy (a `TimeoutError`: the session's lock was not had in time, or the session changed while the call was judged): then every tool call is refused with "run the same call again",
-    a read and a subagent call too. A broken engine lets reads through so that the agent can still look and tell the person; a busy one has nothing to look at, the same call simply works a moment later, and a read the gate
-    would have refused (the key of the hook service), or a subagent call over its limit, must not pass because the session was busy."""
+    (1.8.60) When the hook was only busy (a `TimeoutError`: the session's lock was not had in time, its state file could not be opened, or the session changed while the call was judged) a subagent call is refused
+    too, with "run the same call again": it keeps the session's lock, so it was not judged at all, and its limits (the mapper's, the worker's) would not be counted. A read still passes, as with a broken engine
+    (the person's decision, 2026-11-27: refusing reads whenever a session is busy costs more in daily use than the rare case it guards). The known risk: a read that passes this way was not judged, so a read the
+    gate would have refused (the key of the hook service) passes while the session is busy. A refusal the modules already made is not affected: it stands (`judge_optimistic`)."""
     try:
         from modules.gate import failclosed
 
@@ -492,7 +496,7 @@ def fail_closed(root: Path, raw: str, error: BaseException) -> Dict[str, Any]:
     except BaseException:  # noqa: BLE001 - the engine is what failed: the standard library answers
         pass
     busy = isinstance(error, TimeoutError)
-    return emergency(root, raw, where(error), "hook.busy" if busy else "hook.emergency", reads=not busy)
+    return emergency(root, raw, where(error), "hook.busy" if busy else "hook.emergency", agents=not busy)
 
 
 def integrity_problem(root: Path, raw: str) -> Tuple[str, str]:

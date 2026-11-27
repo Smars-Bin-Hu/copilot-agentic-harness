@@ -197,6 +197,24 @@ class ReadSnapshotTests(unittest.TestCase):
             with self.assertRaises(json.JSONDecodeError):
                 state_module.read_snapshot(self.path, "vscode", "s")
 
+    def test_a_file_that_cannot_be_opened_is_tried_for_as_long_as_a_writer_tries_and_then_is_busy(self) -> None:
+        """The reader gave up after 5 tries (0.25 s) while the writer tried to replace the file for 5 s: 12 refused opens in a row are still a moment's fault."""
+        real, calls = state_module.read_state, []
+
+        def flaky(*args):
+            calls.append(1)
+            if len(calls) <= 12:
+                raise PermissionError(13, "the file is in use")
+            return real(*args)
+
+        with mock.patch.object(state_module, "read_state", flaky), mock.patch.object(state_module, "SNAPSHOT_PAUSE_SECONDS", 0):
+            self.assertEqual(state_module.read_snapshot(self.path, "vscode", "s")["session_id"], "s")
+        self.assertEqual(len(calls), 13)
+        self.assertEqual(state_module.SNAPSHOT_RETRY_SECONDS, state_module.REPLACE_RETRY_SECONDS)
+        with mock.patch.object(state_module, "read_state", side_effect=PermissionError(13, "the file is in use")), mock.patch.object(state_module, "SNAPSHOT_PAUSE_SECONDS", 0.001), mock.patch.object(state_module, "SNAPSHOT_RETRY_SECONDS", 0.02):
+            with self.assertRaises(TimeoutError):
+                state_module.read_snapshot(self.path, "vscode", "s")
+
     def test_a_state_of_another_session_raises_at_once(self) -> None:
         state_module.atomic_write(self.path, self.good())
         with mock.patch.object(state_module.time, "sleep", side_effect=AssertionError("tried again")):

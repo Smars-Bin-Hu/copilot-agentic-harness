@@ -941,7 +941,7 @@ class ChangedMeanwhileTests(unittest.TestCase):
         """The lock-free read of the state meets the commits of the same session (on Windows an open can fail while the file is replaced). That is busy. A read passes unjudged then: the known risk the person accepted
         (the read of the hook service's key would pass too)."""
         agent = tool(FLIP, self.base, "Agent", agent_type="mapper", prompt="x", description="x")
-        with mock.patch.object(state_module, "read_state", side_effect=PermissionError(13, "the file is in use")), mock.patch.object(state_module, "SNAPSHOT_PAUSE_SECONDS", 0.001):
+        with mock.patch.object(state_module, "read_state", side_effect=PermissionError(13, "the file is in use")), mock.patch.object(state_module, "SNAPSHOT_PAUSE_SECONDS", 0.001), mock.patch.object(state_module, "SNAPSHOT_RETRY_SECONDS", 0.02):
             for data in (self.write(), agent):
                 answer = judge(data, self.base, "en")
                 self.assertEqual(answer.get("permissionDecision"), "deny", data["tool_name"])

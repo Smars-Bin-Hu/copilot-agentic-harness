@@ -123,30 +123,32 @@ def read_state(path: Path, surface: str, session_id: str) -> Dict[str, Any]:
     return state
 
 
-SNAPSHOT_TRIES = 5
+SNAPSHOT_TRIES = 5  # a state that does not parse
 SNAPSHOT_PAUSE_SECONDS = 0.05
+SNAPSHOT_RETRY_SECONDS = 5.0  # a state file that is there and cannot be opened: as long as a writer keeps trying to replace it (REPLACE_RETRY_SECONDS)
 
 
 def read_snapshot(path: Path, surface: str, session_id: str) -> Dict[str, Any]:
-    """(1.8.60) Read a session's state without its lock. A writer replaces the file atomically, so a reader sees a whole old or a whole new file; but on Windows an open can fail for a moment while the replace happens.
-    So an `OSError` (not "no such file", which is a new state as in `read_state`) and a JSON error are tried again SNAPSHOT_TRIES times, SNAPSHOT_PAUSE_SECONDS apart, and then raised: a state that cannot be read ends as it
-    does under the lock (the judgment raises and the call is refused)."""
-    for attempt in range(SNAPSHOT_TRIES):
+    """(1.8.60) Read a session's state without its lock. A writer replaces the file atomically, so a reader sees a whole old or a whole new file; but on Windows an open can fail for a moment while the replace happens
+    or while a scanner has the file. So an `OSError` (not "no such file", which is a new state as in `read_state`) is tried again every SNAPSHOT_PAUSE_SECONDS for SNAPSHOT_RETRY_SECONDS, and a JSON error SNAPSHOT_TRIES
+    times; then it is raised. The reader waited 0.25 s at first while the writer tried for 5 s: with Copilot's limit of 600 s a call that gives up after a quarter of a second is refused ("busy") for nothing."""
+    until = time.monotonic() + SNAPSHOT_RETRY_SECONDS
+    parses = 0
+    while True:
         try:
             return read_state(path, surface, session_id)
         except FileNotFoundError:
             return new_state(surface, session_id)  # removed between the check and the open: the same as a session with no state yet
         except json.JSONDecodeError:  # a state that parses but is not valid is not a moment's fault: it raises at once
-            if attempt == SNAPSHOT_TRIES - 1:
+            parses += 1
+            if parses >= SNAPSHOT_TRIES:
                 raise
-            time.sleep(SNAPSHOT_PAUSE_SECONDS)
         except OSError as error:
-            if attempt == SNAPSHOT_TRIES - 1:
+            if time.monotonic() >= until:
                 # (review 2026-11-27) The file is there and could not be opened: somebody has it (a commit of the same session replacing it, a scan). That is busy, not a broken engine: as a TimeoutError the call is
-                # refused whatever the tool (`hook.fail_closed`). As a plain OSError a read of a guarded file passed unjudged.
-                raise TimeoutError(f"The session state could not be opened: {type(error).__name__}: {error}") from error
-            time.sleep(SNAPSHOT_PAUSE_SECONDS)
-    raise RuntimeError("unreachable")  # pragma: no cover
+                # judged busy (`hook.fail_closed`). As a plain OSError a read of a guarded file passed as "the engine cannot decide".
+                raise TimeoutError(f"The session state could not be opened in {SNAPSHOT_RETRY_SECONDS:g} s: {type(error).__name__}: {error}") from error
+        time.sleep(SNAPSHOT_PAUSE_SECONDS)
 
 
 MERGE_NEVER = ("denials", "updated_at")  # the breaker counts `denials` again on the latest state; the write sets `updated_at`

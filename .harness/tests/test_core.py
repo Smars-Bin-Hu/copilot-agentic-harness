@@ -203,9 +203,9 @@ class StateTests(unittest.TestCase):
     def test_a_live_holder_is_waited_for_until_the_timeout_however_long_it_holds(self) -> None:
         path = state.state_path(self.root, "vscode", "s")
         self._hold_in_child(path, self.root / "ready")
-        original = state.LOCK_TIMEOUT_SECONDS
-        state.LOCK_TIMEOUT_SECONDS = 0.3
-        self.addCleanup(setattr, state, "LOCK_TIMEOUT_SECONDS", original)
+        original = state.SESSION_LOCK_SECONDS
+        state.SESSION_LOCK_SECONDS = 0.3
+        self.addCleanup(setattr, state, "SESSION_LOCK_SECONDS", original)
         with self.assertRaises(TimeoutError):
             state.update_state(self.root, "vscode", "s", lambda data: None)
 
@@ -229,6 +229,13 @@ class StateTests(unittest.TestCase):
         self.assertTrue(timeouts)
         self.assertGreaterEqual(state.LOCK_TIMEOUT_SECONDS, 15)
         self.assertLessEqual(state.LOCK_TIMEOUT_SECONDS, min(timeouts) - 5)
+        import hookclient
+        import hookdeadline
+
+        self.assertEqual(state.SESSION_LOCK_SECONDS, 120.0)  # (1.8.60) the lock of a session is waited for as long as a hook process keeps for its own judgment, and far under the deadline of the hook
+        self.assertGreater(state.SESSION_LOCK_SECONDS, state.LOCK_TIMEOUT_SECONDS)
+        self.assertLessEqual(state.SESSION_LOCK_SECONDS, hookclient.LOCAL)
+        self.assertLess(state.SESSION_LOCK_SECONDS, hookdeadline.LIMIT - hookdeadline.MARGIN)
 
     # --- subagent tracking --------------------------------------------------------------------
 

@@ -124,7 +124,7 @@ class InProcess(HarnessTestCase):
 
     def test_a_lock_wait_that_times_out_has_lock_wait_and_no_lock_hold(self) -> None:
         path = state_module.state_path(self.root, "vscode", SESSION)
-        with mock.patch.object(state_module, "LOCK_TIMEOUT_SECONDS", 0.3):
+        with mock.patch.object(state_module, "SESSION_LOCK_SECONDS", 0.3):
             with state_module.state_lock(path):
                 output = hook.answer(json.dumps(CALL), self.root, times={"began": time.time()})
         self.assertEqual(output.get("permissionDecision"), "deny", output)

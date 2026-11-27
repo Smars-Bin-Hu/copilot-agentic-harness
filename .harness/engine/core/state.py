@@ -31,6 +31,10 @@ SCHEMA_VERSION = 3
 # every module decides, which takes seconds on a slow computer (a work PC scans each file read): 7 s refused calls queued behind three others
 # (2026-11-17). It stays well under the hook timeout (600 s in .github/hooks/harness.json, deadline 540 s: Copilot lets a call through when its hook times out), which also pays the start of the process.
 LOCK_TIMEOUT_SECONDS = 20.0
+# (1.8.60) The lock of a SESSION is waited for longer. 20 s was set when Copilot stopped waiting for a hook after 120 s; it waits 600 s now and the hook answers by itself at second 540 (`hookdeadline.py`), so a call
+# that keeps the session's lock (a prompt, a Stop, a subagent call, the call after a write: seconds each, a minute for a prompt that saves a rewind point with ten tasks at work) is waited for, not refused as "busy"
+# after 20 s. Two minutes: what a hook process keeps for its own judgment (`hookclient.LOCAL`). Every other lock (a task, the outbox: held for a moment, and a page of the board waits for it) keeps the 20 s.
+SESSION_LOCK_SECONDS = 120.0
 # The lock files: one per locked path, named by a hash of it, so no lock file lies next to the data (a task folder, the outbox).
 LOCK_DIR_NAME = "copilot-harness-locks"
 # Windows refuses a file for a moment while another process still has it open (WinError 5): the board reading a state file, an antivirus scan.
@@ -294,14 +298,14 @@ def _unlock(handle: Any) -> None:
 
 
 @contextmanager
-def state_lock(path: Path) -> Iterator[None]:
+def state_lock(path: Path, seconds: Optional[float] = None) -> Iterator[None]:
     """One writer at a time for `path`, across processes. The lock file is kept: removing it while another process waits on it would let a third take a new one."""
     path.parent.mkdir(parents=True, exist_ok=True)  # the old lock made it, and callers write there next
     lock = lock_file(path)
     lock.parent.mkdir(parents=True, exist_ok=True)
     handle = open(str(lock), "a+b")
     try:
-        deadline = time.monotonic() + LOCK_TIMEOUT_SECONDS
+        deadline = time.monotonic() + (LOCK_TIMEOUT_SECONDS if seconds is None else seconds)  # `seconds`: the wait of `session`
         while not _try_lock(handle):
             if time.monotonic() >= deadline:
                 raise TimeoutError(f"Timed out waiting for state lock: {path}")
@@ -321,7 +325,7 @@ def state_lock(path: Path) -> Iterator[None]:
 def session(root: Path, surface: str, session_id: str) -> Iterator[Dict[str, Any]]:
     """Lock the session, yield its state, write it back if the block finishes without an exception."""
     path = state_path(root, surface, session_id)
-    with state_lock(path):
+    with state_lock(path, SESSION_LOCK_SECONDS):
         state = read_state(path, surface, session_id)
         yield state
         state["updated_at"] = utc_now()

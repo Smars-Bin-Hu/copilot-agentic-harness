@@ -764,7 +764,7 @@ class OneSessionBatchTests(unittest.TestCase):
     def test_slow_mapper_calls_wait_for_their_turn_and_none_passes_unjudged(self) -> None:
         """Calls that keep the session lock wait in the service for the window of their session (review 2026-11-27: with no window they met on the file lock, and after its 20 s the call of a subagent was let through
         unjudged, over the limit). Here the lock gives up after 1 s and each judgment takes half a second: six calls one after another need three."""
-        with mock.patch.object(state_module, "LOCK_TIMEOUT_SECONDS", 1.0):
+        with mock.patch.object(state_module, "SESSION_LOCK_SECONDS", 1.0):
             out = self.run_batch(lambda root: [tool(MAP, root, "Agent", **MAPPER) for _ in range(6)], pause=0.5)
         decisions = [answer.get("permissionDecision", "") for answer in out.answers]
         self.assertEqual((decisions.count(""), decisions.count("deny")), (4, 2))
@@ -820,7 +820,7 @@ class OneSessionBatchTests(unittest.TestCase):
         hookserve.write_file(hookserve.file_of(root), info)
         shim = ThreadOS()
         shim.local.env = dict(os.environ, HARNESS_LANGUAGE="en")
-        with mock.patch.object(state_module, "LOCK_TIMEOUT_SECONDS", 0.3), mock.patch.object(hookclient, "os", shim):
+        with mock.patch.object(state_module, "SESSION_LOCK_SECONDS", 0.3), mock.patch.object(hookclient, "os", shim):
             answer, why = hookclient.ask(json.dumps(data_of(root)), root)
         self.assertEqual(why, "")
         until = time.monotonic() + 10

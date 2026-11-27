@@ -30,10 +30,10 @@ import time
 LIMIT = 8 * 1024 * 1024  # bytes of one line, either way
 CONNECT = 1.0  # seconds to connect (a closed port on Windows takes 1 to 2 s to say so)
 MOST = 5.0  # most seconds to wait for the hello and for the start line, whatever the file says
-QUEUE = 30.0  # most seconds to wait for the start line once the service has said `queued` (it judges one call of a session at a time, and falling back costs far more than waiting)
-LOCAL = 40.0  # seconds that stay for the judgment in this process: the wait for the start line ends this long before `due`
+QUEUE = 180.0  # most seconds to wait for the start line once the service has said `queued` (it judges one call of a session at a time; with 540 s before `due` a call may wait three minutes, and falling back costs far more than waiting)
+LOCAL = 120.0  # seconds that stay for the judgment in this process: the wait for the start line ends this long before `due` (on a busy computer the fallback needs well over 40 s: measured 35 to 60 s; a test keeps QUEUE + LOCAL under ENDS)
 AFTER = 15.0  # seconds after `due` that the answer is waited for once the start line has come: `hookdeadline.py` has answered and ended the process by then (it writes its line for at most RECORD = 10 s), so a call that the service is judging is never judged here too
-ENDS = 100.0  # seconds from now that `due` is taken to be when the caller gives none (LIMIT - MARGIN of `hookdeadline.py`)
+ENDS = 540.0  # seconds from now that `due` is taken to be when the caller gives none (LIMIT - MARGIN of `hookdeadline.py`)
 TRACED = ("PreToolUse", "UserPromptSubmit", "SessionStart")  # the events whose used answer is traced: for these the service's record of the call always exists and has the nonce (`hook.answer`)
 FILE = (".harness", "runtime", "hookserve.json")
 TRACE = (".harness", "runtime", "logs", "hookclient.jsonl")

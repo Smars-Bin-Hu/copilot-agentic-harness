@@ -12,7 +12,7 @@ import time
 BEGAN = time.time()  # set again by `arm`
 STDOUT = sys.stdout  # `say` writes here: while `hook.main` runs, `sys.stdout` is a buffer
 HERE = os.path.dirname(os.path.abspath(__file__))
-LIMIT, MARGIN, START, RECORD = 120, 20, 30, 10  # seconds. No setting and no environment variable changes them: an agent can set one. START: what a hook process that cannot trust the `timestamp` assumes it lost before it started
+LIMIT, MARGIN, START, RECORD = 600, 60, 30, 10  # seconds. No setting and no environment variable changes them: an agent can set one. START: what a hook process that cannot trust the `timestamp` assumes it lost before it started
 
 SAID = []  # one entry once an answer is out
 SPEAK = threading.Lock()

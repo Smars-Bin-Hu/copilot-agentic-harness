@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+import hookdeadline  # standard library only: the limit and the margin of the hook process, so that no number here says them a second time
 from core import ahp, clip, pace, company, config, govern, kbstd, messages, output, postmatch, render, skillcheck, standards, targets, tasks, unseen, user
 from core.logs import read_lines, safe_name, session_files
 from core.paths import board_serve_file, cli_command, hook_serve_file, logs_dir, policies_dir, python_command
@@ -42,7 +43,7 @@ RECENT_LOG_FILES = 20  # the hook self-check reads only the newest session logs
 STALE_HOOK_DAYS = 7
 SLOW_GATE_SHARE = 0.5  # of the PreToolUse timeout: the SDK engine lets a call through when the hook times out
 DEFAULT_HOOK_TIMEOUT = 30
-MIN_HOOK_TIMEOUT = 120  # (1.8.48) seconds: Copilot lets a call through when its hook times out, and a work PC measured hooks up to 111 s (2026-11-24); a lower timeout is an error
+MIN_HOOK_TIMEOUT = hookdeadline.LIMIT  # seconds (600): Copilot lets a call through when its hook times out, and the limit exists only to keep a stuck hook from hanging the agent; a long one makes a hook process that did not start in time, so that the call ran unguarded, practically impossible, and the deadline of the hook is late (`hookdeadline.MARGIN` before it), so far fewer calls are refused and run again on a busy computer. A lower timeout is an error
 MAX_ACK = 200  # events one acknowledgement can hold (core/hookack.py MAX_EVENTS)
 TIMEOUT_SESSIONS = 5  # the newest sessions whose Copilot record is read for hooks that timed out
 TIMED_OUT = re.compile(r"timed out after (\d+) seconds", re.I)
@@ -52,7 +53,7 @@ SERVICE_QUIET = ("absent", "dead", "")  # the board was not running: not a fault
 SERVICE_MIN = 3  # the calls judged by the hook process for a reason of its own (not `SERVICE_QUIET`) that make a warning, however few the calls are
 DEADLINE_WHY = ("deadline", "deadline-start", "deadline-arm")  # `why` of a row that the hook process answered by its own deadline (`hookdeadline.py`)
 DEADLINE_STAGES = ("pre", "ask", "load", "lock_wait", "lock_hold")  # the stage times `t` of a row that can be what took the time
-LATE_START_MS = 120000  # a hook process that began this long after Copilot started it is past saving: its row has `t.pre` of at least this
+LATE_START_MS = hookdeadline.LIMIT * 1000  # a hook process that began this long after Copilot started it is past saving: its row has `t.pre` of at least this
 SERVICE_START_SECONDS = 30  # a board that began less ago has not written `hookserve.json` yet (the service starts after the page is listening, and the doctor of the Enter screen runs in between)
 CLIENT_DAYS = 7  # the hook client's own trace is checked for this long
 CLIENT_GRACE_SECONDS = 60  # a line this new may be ahead of the board's own record
@@ -183,7 +184,7 @@ def check_hook_activity(report: Report, root: Path, registry: Dict[str, Any]) ->
     middle = sorted(gate)[len(gate) // 2]
     text = say("doctor.gate.speed", count=len(gate), middle=f"{middle:.0f}", slowest=f"{max(gate):.0f}", timeout=f"{timeout:.0f}")
     if slowest >= timeout * SLOW_GATE_SHARE:
-        report.warn(say("doctor.gate.slow", text=text))
+        report.warn(say("doctor.gate.slow", text=text, margin=hookdeadline.MARGIN))
     else:
         report.ok(text)
 
@@ -480,12 +481,12 @@ def check_hook_timeouts(report: Report, root: Path, now: Optional[float] = None)
 
 
 def late_start_words(root: Path) -> str:
-    """(1.8.60) The end of the error about calls that ran without the gate: how many hook rows of the recent sessions began 120 s or more after Copilot started them (`t.pre`), the hook processes that were too late for the deadline. "" when none or the rows cannot be read."""
+    """(1.8.60) The end of the error about calls that ran without the gate: how many hook rows of the recent sessions began `hookdeadline.LIMIT` seconds (600) or more after Copilot started them (`t.pre`), the hook processes that were too late for the deadline. "" when none or the rows cannot be read."""
     try:
         late = sum(1 for row in recent_calls(root) if (stage_of(row, "pre") or 0.0) >= LATE_START_MS)
     except Exception:  # noqa: BLE001 - the error stands without it
         return ""
-    return say("doctor.hook.timeouts_late", late=late) if late else ""
+    return say("doctor.hook.timeouts_late", late=late, seconds=hookdeadline.LIMIT) if late else ""
 
 
 def hook_ack_words(fresh: List[Dict[str, Any]], now: Optional[float] = None) -> str:
@@ -606,7 +607,7 @@ def slowest_stage(rows: List[Dict[str, Any]]) -> str:
 
 
 def check_hook_deadline(report: Report, root: Path, rows: Optional[List[Dict[str, Any]]] = None) -> None:
-    """(1.8.60) Hook calls that the hook process answered by its own deadline (`why` = `deadline`: ran out of time while judging; `deadline-start`: the process began 100 to 120 s late; `deadline-arm`: the timer could not be started).
+    """(1.8.60) Hook calls that the hook process answered by its own deadline (`why` = `deadline`: ran out of time while judging; `deadline-start`: the process began 540 to 600 s late; `deadline-arm`: the timer could not be started).
     A PreToolUse call was refused with "run it again", so no call went ungated; a UserPromptSubmit or SessionStart went on with a note to the agent; any other event got an empty answer and its work was skipped. The hook is too
     slow on this computer: a warning with the count of each reason, the newest time and the slowest stage of those rows (`t` of the row), and how many of them were tool calls and how many other calls."""
     try:

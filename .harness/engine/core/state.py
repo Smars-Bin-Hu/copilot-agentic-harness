@@ -28,7 +28,7 @@ from .paths import state_dir, utc_now
 SCHEMA_VERSION = 3
 # How long a call waits for a lock before it gives up (the hook then refuses the call: it could not decide). A hook holds the session lock while
 # every module decides, which takes seconds on a slow computer (a work PC scans each file read): 7 s refused calls queued behind three others
-# (2026-11-17). It stays well under the hook timeout (120 s in .github/hooks/harness.json since 1.8.48: a work PC measured hooks up to 111 s, and Copilot lets a call through when its hook times out), which also pays the start of the process.
+# (2026-11-17). It stays well under the hook timeout (600 s in .github/hooks/harness.json, deadline 540 s: Copilot lets a call through when its hook times out), which also pays the start of the process.
 LOCK_TIMEOUT_SECONDS = 20.0
 # The lock files: one per locked path, named by a hash of it, so no lock file lies next to the data (a task folder, the outbox).
 LOCK_DIR_NAME = "copilot-harness-locks"
@@ -42,16 +42,18 @@ MOVE_RETRY_SECONDS = 5.0
 SUBAGENT_ACTIVE_TTL_SECONDS = 1800.0
 PENDING_PROMPT_TTL_SECONDS = 300.0
 PENDING_PROMPT_MAX = 8
-# After a Stop block the SDK engine sends the reason back as a new UserPromptSubmit, within moments.
-CONTINUATION_TTL_SECONDS = 120.0
+# After a Stop block the SDK engine sends the reason back as a new UserPromptSubmit, within moments. The hook that judges it may begin up to
+# 540 s after Copilot started it (the deadline of `hookdeadline.py`, limit 600 s), so this is the longest time between the answer and that next judgment.
+CONTINUATION_TTL_SECONDS = 600.0
 # A subagent session sends its first UserPromptSubmit within moments of its SubagentStart.
 CHILD_CLAIM_SECONDS = 10.0
 CHILD_SCAN_FILES = 30
 CHILD_SCAN_AGE_SECONDS = 600.0
 # Events core needs even when no module subscribes (subagent tracking). The hook config must cover them.
 TRACKED_EVENTS = ("SessionStart", "UserPromptSubmit", "UserPromptTransformed", "PreToolUse", "SubagentStart", "SubagentStop", "Stop")
-# UserPromptTransformed comes within moments of the UserPromptSubmit of the same prompt (recorded 2026-10-22: a few ms).
-PROMPT_CONTEXT_TTL_SECONDS = 120.0
+# UserPromptTransformed comes within moments of the UserPromptSubmit of the same prompt (recorded 2026-10-22: a few ms). Its hook may be judged up to
+# 540 s after Copilot started it (limit 600 s of `hookdeadline.py`), so this is the longest time between the answer and that next judgment.
+PROMPT_CONTEXT_TTL_SECONDS = 600.0
 
 STATE_SCHEMA = {
     "type": "object",

@@ -45,6 +45,29 @@ class Case(unittest.TestCase):
         return path
 
 
+class HookTimeoutTests(Case):
+    def test_a_configured_timeout_of_120_seconds_is_an_error_now(self) -> None:
+        path = self.root / ".github" / "hooks" / "harness.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = json.loads((Path(__file__).resolve().parents[2] / ".github" / "hooks" / "harness.json").read_text(encoding="utf-8"))
+        for entries in data["hooks"].values():
+            for entry in entries:
+                entry["timeout"] = entry["timeoutSec"] = 120
+        path.write_text(json.dumps(data), encoding="utf-8")
+        doctor.check_hook_config(self.report, self.root, {"modules": {"observe": {"enabled": True, "status": "active", "events": []}}})
+        self.assertEqual(doctor.MIN_HOOK_TIMEOUT, 600)
+        self.assertIn(messages.text("doctor.hookcfg.timeout_low", name="harness.json", event="SessionStart", seconds=120, least=600), self.lines())
+        self.assertGreaterEqual(self.report.errors, 1)
+
+    def test_the_shipped_timeout_is_not_an_error(self) -> None:
+        path = self.root / ".github" / "hooks" / "harness.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text((Path(__file__).resolve().parents[2] / ".github" / "hooks" / "harness.json").read_text(encoding="utf-8"), encoding="utf-8")
+        doctor.check_hook_config(self.report, self.root, {"modules": {"observe": {"enabled": True, "status": "active", "events": []}}})
+        self.assertNotIn("doctor.hookcfg.timeout_low", self.lines())
+        self.assertNotIn(messages.text("doctor.hookcfg.timeout_low", name="harness.json", event="SessionStart", seconds=600, least=600), self.lines())
+
+
 class PythonScriptTests(Case):
     def test_a_script_python_on_windows_is_a_warning(self) -> None:
         for found in ("C:\\bin\\python.bat", "C:\\bin\\PYTHON.CMD", "C:\\bin\\python.ps1"):
@@ -447,26 +470,26 @@ class DeadlineRowsTests(Case):
 
 
 class LateStartTests(Case):
-    """The error about calls that ran without the gate says how many hook processes began 120 s or more late."""
+    """The error about calls that ran without the gate says how many hook processes began 600 s or more late."""
 
     def run_check(self, rows: List[Dict[str, Any]]) -> str:
         self.session_log("s1", rows)
         pre = [{"stamp": "2026-11-25T11:00:00.000Z", "at": NOW.timestamp() - 3600, "tools": ["view"], "key": "s1:h1"}]
-        with mock.patch.object(doctor, "scan_hook_timeouts", return_value=(1, 120.0, {"preToolUse": 1}, {}, pre)):
+        with mock.patch.object(doctor, "scan_hook_timeouts", return_value=(1, 600.0, {"preToolUse": 1}, {}, pre)):
             doctor.check_hook_timeouts(self.report, self.root, NOW.timestamp())
         return self.lines()
 
     def test_it_stays_an_error_and_says_what_is_true_now(self) -> None:
-        text = self.run_check([{"at": stamp(5), "event": "PreToolUse", "via": "local", "why": "", "t": {"pre": 130000.0}}, {"at": stamp(4), "event": "PreToolUse", "via": "local", "why": "", "t": {"pre": 120000}}, {"at": stamp(3), "event": "PreToolUse", "via": "local", "why": "", "t": {"pre": 5000.0}}])
+        text = self.run_check([{"at": stamp(5), "event": "PreToolUse", "via": "local", "why": "", "t": {"pre": 630000.0}}, {"at": stamp(4), "event": "PreToolUse", "via": "local", "why": "", "t": {"pre": 600000}}, {"at": stamp(3), "event": "PreToolUse", "via": "local", "why": "", "t": {"pre": 5000.0}}])
         self.assertEqual(self.report.errors, 1)
-        self.assertIn(messages.text("doctor.hook.timeouts", sessions=1, seconds="120", counts="preToolUse 1", gate=1, refused="", late=messages.text("doctor.hook.timeouts_late", late=2)), text)
+        self.assertIn(messages.text("doctor.hook.timeouts", sessions=1, seconds="600", counts="preToolUse 1", gate=1, refused="", late=messages.text("doctor.hook.timeouts_late", late=2, seconds=600)), text)
         self.assertIn("--accept-hooks", text)
 
     def test_with_no_such_row_the_count_is_not_said(self) -> None:
         text = self.run_check([{"at": stamp(5), "event": "PreToolUse", "via": "local", "why": "", "t": {"pre": 900.0}}])
         self.assertEqual(self.report.errors, 1)
-        self.assertIn(messages.text("doctor.hook.timeouts", sessions=1, seconds="120", counts="preToolUse 1", gate=1, refused="", late=""), text)
-        self.assertNotIn(messages.text("doctor.hook.timeouts_late", late=0)[:12], text)
+        self.assertIn(messages.text("doctor.hook.timeouts", sessions=1, seconds="600", counts="preToolUse 1", gate=1, refused="", late=""), text)
+        self.assertNotIn(messages.text("doctor.hook.timeouts_late", late=0, seconds=600)[:12], text)
 
 
 class BatchTests(Case):
@@ -485,7 +508,7 @@ class BatchTests(Case):
         rows: List[Dict[str, Any]] = []
         if start:
             rows.append({"type": "hook.start", "timestamp": "2026-11-25T11:00:00.000Z", "data": {"hookInvocationId": "inv1", "hookType": "preToolUse", "input": {"toolCalls": [{"id": cid, "name": name, "args": {"secret": "x"}} for cid, name in calls]}}})
-        data: Dict[str, Any] = {"hookInvocationId": "inv1", "hookType": "preToolUse", "success": False, "error": {"message": "HookTimeoutError: Hook command timed out after 120 seconds: python -S .harness/engine/launch.py"}}
+        data: Dict[str, Any] = {"hookInvocationId": "inv1", "hookType": "preToolUse", "success": False, "error": {"message": "HookTimeoutError: Hook command timed out after 600 seconds: python -S .harness/engine/launch.py"}}
         if output != "absent":
             data["output"] = output
         rows.append({"type": "hook.end", "timestamp": "2026-11-25T11:02:00.000Z", "data": data})

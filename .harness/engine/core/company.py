@@ -24,6 +24,7 @@ import json
 import re
 import shutil
 import subprocess
+import threading
 import time
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -503,6 +504,7 @@ def skills_part(company: Path) -> List[Dict[str, Any]]:
 FOUND_FOR = 10.0  # seconds a "found in place" answer is kept in the board server, at most
 FOUND_KEPT = 8
 _found: Dict[str, Tuple[float, Tuple[Any, ...], List[str]]] = {}
+_FOUND_LOCK = threading.Lock()  # (1.8.60) the board judges calls of several sessions in threads of one process; `_found` is read and trimmed under it, never while `layout` runs
 
 
 def _looks(kb: Path) -> Tuple[Any, ...]:
@@ -528,13 +530,15 @@ def found_in_place(root: Path) -> List[str]:
             if not filecache.enabled():
                 return [item["text"] for item in layout(path) if item["ok"]]
             key, looks, now = str(path), _looks(path), time.monotonic()
-            held = _found.get(key)
+            with _FOUND_LOCK:
+                held = _found.get(key)
             if held is not None and held[1] == looks and now - held[0] < FOUND_FOR:
                 return list(held[2])
             lines = [item["text"] for item in layout(path) if item["ok"]]
-            if len(_found) >= FOUND_KEPT and key not in _found:
-                _found.pop(next(iter(_found)))
-            _found[key] = (now, looks, lines)
+            with _FOUND_LOCK:
+                while len(_found) >= FOUND_KEPT and key not in _found:
+                    _found.pop(next(iter(_found)))
+                _found[key] = (now, looks, lines)
             return list(lines)
     return []
 

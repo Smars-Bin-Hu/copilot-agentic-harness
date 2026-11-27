@@ -9,7 +9,10 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 from pathlib import Path
@@ -345,6 +348,76 @@ class DoctorTests(HarnessTestCase):
     def test_a_broken_policy_is_an_error(self) -> None:
         self.override({"repos_root": 3})
         self.assertEqual(self.doctor().returncode, 1)
+
+
+class SharedCacheTests(unittest.TestCase):
+    """(1.8.60) The board judges the calls of several sessions in threads of one process. The caches of this module are filled and trimmed by all of them, so they take a lock; here many threads ask for more keys than the caches hold."""
+
+    THREADS = 12
+    SECONDS = 1.0
+
+    def hammer(self, ask) -> list:
+        """Run `ask(n)` for ever-changing n in many threads for a second with the thread switch interval at its smallest; return what went wrong (an exception, or an answer for the wrong key)."""
+        problems: list = []
+        stop = time.monotonic() + self.SECONDS
+
+        def work(start: int) -> None:
+            n = start
+            try:
+                while time.monotonic() < stop:
+                    n += 1
+                    wrong = ask(n)
+                    if wrong:
+                        problems.append(wrong)
+                        return
+            except BaseException as error:  # noqa: BLE001 - any error in any thread is a failure of the cache
+                problems.append(f"{type(error).__name__}: {error}")
+
+        old = sys.getswitchinterval()
+        sys.setswitchinterval(1e-5)
+        try:
+            threads = [threading.Thread(target=work, args=(index * 7,)) for index in range(self.THREADS)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        finally:
+            sys.setswitchinterval(old)
+        return problems
+
+    def test_trees_asked_by_many_threads_are_the_trees_asked_for(self) -> None:
+        repo = targets.Repo(name="r", path=Path("/nowhere"), base_ref="main")
+
+        def fake_git(_repo, *arguments, **_more) -> bytes:
+            commit = arguments[-1]
+            return "".join(f"100644 blob {commit}\tdir/file-{commit}-{index}\0" for index in range(40)).encode()
+
+        def ask(n: int) -> str:
+            commit = f"c{n % 23}"
+            found = targets.tree(repo, commit)
+            return "" if f"dir/file-{commit}-39" in found.entries else f"tree of {commit} is another one"
+
+        with mock.patch.object(targets, "git", fake_git), mock.patch.object(targets, "TREES_KEPT", 2), mock.patch.dict(targets._TREES, clear=True):
+            self.assertEqual(self.hammer(ask), [])
+
+    def test_blobs_read_by_many_threads_are_the_blobs_asked_for(self) -> None:
+        repo = targets.Repo(name="r", path=Path("/nowhere"), base_ref="main")
+
+        def fake_git(_repo, *arguments, **_more) -> bytes:
+            return f"content-{arguments[-1]}".encode()
+
+        def fake_blobs(_path, _name, wanted, _timeout) -> dict:
+            return {blob: f"content-{blob}".encode() for blob in wanted}
+
+        def ask(n: int) -> str:
+            blob = f"b{n % 31}"
+            if n % 3 == 0:
+                targets.read_blobs(repo, [blob, f"b{(n + 1) % 31}"])
+            got = targets.read_blob(repo, blob)
+            return "" if got == f"content-{blob}".encode() else f"blob {blob} is {got!r}"
+
+        with mock.patch.object(targets, "git", fake_git), mock.patch.object(targets.gitread, "blobs", fake_blobs), mock.patch.object(targets, "BLOBS_KEPT_BYTES", 40), mock.patch.dict(targets._BLOBS, clear=True):
+            self.assertEqual(self.hammer(ask), [])
 
 
 if __name__ == "__main__":

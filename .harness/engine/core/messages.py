@@ -39,14 +39,16 @@ def _linked(words: Dict[str, str]) -> Dict[str, str]:
 
 
 def table(language: str = DEFAULT_LANGUAGE) -> Dict[str, str]:
-    if language not in _TABLES:
+    found = _TABLES.get(language)  # one look, and the answer is the one that was looked at: `fresh_table` may drop the kept table from a page's thread between a check and a second look (1.8.60)
+    if found is None:
         try:
             with table_path(language).open(encoding="utf-8-sig") as handle:
                 data = json.load(handle)
-            _TABLES[language] = _linked({key: value for key, value in data.items() if isinstance(value, str)} if isinstance(data, dict) else {})
+            found = _linked({key: value for key, value in data.items() if isinstance(value, str)} if isinstance(data, dict) else {})
         except (OSError, ValueError):
-            _TABLES[language] = {}
-    return _TABLES[language]
+            found = {}
+        _TABLES[language] = found
+    return found
 
 
 _STAMPS: Dict[str, float] = {}

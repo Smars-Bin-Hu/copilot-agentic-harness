@@ -614,7 +614,8 @@ def answer(raw: str, root: Path, origin: str = "local", pid: Optional[int] = Non
             output = emergency(root, raw, changed, key)
             record = refusal_record(raw, output, "integrity") or {"error": f"integrity: {changed}"}  # the refusal is in the log of the session, with a kind the pages name
         else:
-            output, record = process(raw, root)
+            with state_module.hook_waits():  # the locks of the judgment (approvals, autorun files, a task) are waited for as long as the session's, not the 20 s of a page
+                output, record = process(raw, root)
             if changed:  # a prompt or a session start: the agent hears of it at once
                 output = dict(output, additionalContext=(output.get("additionalContext", "") + "\n" if output.get("additionalContext") else "") + _say(root, key, changed))
     except BaseException as error:  # noqa: BLE001 - including SystemExit: a guardrail that cannot decide does not pass (`fail_closed`)

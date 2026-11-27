@@ -236,6 +236,56 @@ class StateTests(unittest.TestCase):
         self.assertGreater(state.SESSION_LOCK_SECONDS, state.LOCK_TIMEOUT_SECONDS)
         self.assertLessEqual(state.SESSION_LOCK_SECONDS, hookclient.LOCAL)
         self.assertLess(state.SESSION_LOCK_SECONDS, hookdeadline.LIMIT - hookdeadline.MARGIN)
+        self.assertEqual(state.HOOK_LOCK_SECONDS, state.SESSION_LOCK_SECONDS)
+        self.assertLess(state.SESSION_LOCK_SECONDS + state.HOOK_LOCK_SECONDS, hookdeadline.LIMIT - hookdeadline.MARGIN)  # a call that waits for both still answers before its own deadline
+
+    def test_inside_a_hook_judgment_a_lock_is_waited_for_longer_and_only_in_that_thread(self) -> None:
+        import threading
+
+        self.assertEqual(state.lock_wait(), state.LOCK_TIMEOUT_SECONDS)
+        self.assertEqual(state.lock_wait(3.0), 3.0)
+        seen = {}
+        with state.hook_waits():
+            self.assertEqual(state.lock_wait(), state.HOOK_LOCK_SECONDS)
+            self.assertEqual(state.lock_wait(3.0), 3.0)  # a caller's own wait is kept
+            thread = threading.Thread(target=lambda: seen.update(other=state.lock_wait()))  # a page of the board, served by another thread of the same process
+            thread.start()
+            thread.join()
+            with state.hook_waits():
+                pass
+            self.assertEqual(state.lock_wait(), state.HOOK_LOCK_SECONDS)  # a nested block does not end the outer one
+        self.assertEqual(seen["other"], state.LOCK_TIMEOUT_SECONDS)
+        self.assertEqual(state.lock_wait(), state.LOCK_TIMEOUT_SECONDS)
+        with self.assertRaises(RuntimeError):
+            with state.hook_waits():
+                raise RuntimeError("x")
+        self.assertEqual(state.lock_wait(), state.LOCK_TIMEOUT_SECONDS)
+
+    def test_a_lock_held_by_another_is_waited_for_by_a_hook_judgment_past_the_wait_of_a_page(self) -> None:
+        import threading
+
+        path = self.root / "approvals.json"
+        original = (state.LOCK_TIMEOUT_SECONDS, state.HOOK_LOCK_SECONDS)
+        state.LOCK_TIMEOUT_SECONDS, state.HOOK_LOCK_SECONDS = 0.2, 5.0
+        self.addCleanup(lambda: (setattr(state, "LOCK_TIMEOUT_SECONDS", original[0]), setattr(state, "HOOK_LOCK_SECONDS", original[1])))
+        held, free = threading.Event(), threading.Event()
+
+        def holder():
+            with state.state_lock(path):
+                held.set()
+                free.wait(5)
+
+        thread = threading.Thread(target=holder)
+        thread.start()
+        self.assertTrue(held.wait(5))
+        with self.assertRaises(TimeoutError):  # a page: 0.2 s
+            with state.state_lock(path):
+                pass
+        threading.Timer(0.6, free.set).start()
+        with state.hook_waits():  # a hook judgment waits past the 0.2 s and gets it
+            with state.state_lock(path):
+                pass
+        thread.join()
 
     # --- subagent tracking --------------------------------------------------------------------
 

@@ -17,6 +17,7 @@ import json
 import os
 import re
 import tempfile
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -33,8 +34,32 @@ SCHEMA_VERSION = 3
 LOCK_TIMEOUT_SECONDS = 20.0
 # (1.8.60) The lock of a SESSION is waited for longer. 20 s was set when Copilot stopped waiting for a hook after 120 s; it waits 600 s now and the hook answers by itself at second 540 (`hookdeadline.py`), so a call
 # that keeps the session's lock (a prompt, a Stop, a subagent call, the call after a write: seconds each, a minute for a prompt that saves a rewind point with ten tasks at work) is waited for, not refused as "busy"
-# after 20 s. Two minutes: what a hook process keeps for its own judgment (`hookclient.LOCAL`). Every other lock (a task, the outbox: held for a moment, and a page of the board waits for it) keeps the 20 s.
+# after 20 s. Two minutes: what a hook process keeps for its own judgment (`hookclient.LOCAL`). Every other lock (a task, the outbox: held for a moment, and a page of the board waits for it) keeps the 20 s,
+# except inside a hook judgment (HOOK_LOCK_SECONDS below).
 SESSION_LOCK_SECONDS = 120.0
+# (1.8.60) The other locks a hook judgment takes (the approvals of the repository: one file for every task; the files of an autorun; a task) were waited for 20 s too, and a call that did not get one was "busy"
+# (a write refused, to be run again). With ten tasks at work on a slow computer they queue for the one approvals file. Inside a hook judgment (`hook_waits`, set by `hook.answer` for its thread) they are waited for as
+# long as the session's lock. A page of the board and a command line keep the 20 s: a page that waits two minutes looks dead. The service judges in threads of the board's process, so the wait is kept per thread.
+HOOK_LOCK_SECONDS = 120.0
+_WAITS = threading.local()
+
+
+@contextmanager
+def hook_waits() -> Iterator[None]:
+    """Inside this block, in this thread, a lock that names no wait of its own is waited for HOOK_LOCK_SECONDS and not LOCK_TIMEOUT_SECONDS."""
+    before = getattr(_WAITS, "hook", False)
+    _WAITS.hook = True
+    try:
+        yield
+    finally:
+        _WAITS.hook = before
+
+
+def lock_wait(seconds: Optional[float] = None) -> float:
+    """Seconds a lock is waited for: the caller's own, else the hook's inside a hook judgment, else LOCK_TIMEOUT_SECONDS."""
+    if seconds is not None:
+        return seconds
+    return HOOK_LOCK_SECONDS if getattr(_WAITS, "hook", False) else LOCK_TIMEOUT_SECONDS
 # The lock files: one per locked path, named by a hash of it, so no lock file lies next to the data (a task folder, the outbox).
 LOCK_DIR_NAME = "copilot-harness-locks"
 # Windows refuses a file for a moment while another process still has it open (WinError 5): the board reading a state file, an antivirus scan.
@@ -307,7 +332,7 @@ def state_lock(path: Path, seconds: Optional[float] = None) -> Iterator[None]:
     lock.parent.mkdir(parents=True, exist_ok=True)
     handle = open(str(lock), "a+b")
     try:
-        deadline = time.monotonic() + (LOCK_TIMEOUT_SECONDS if seconds is None else seconds)  # `seconds`: the wait of `session`
+        deadline = time.monotonic() + lock_wait(seconds)  # `seconds`: the wait of `session`; else 20 s, or 120 s inside a hook judgment
         while not _try_lock(handle):
             if time.monotonic() >= deadline:
                 raise TimeoutError(f"Timed out waiting for state lock: {path}")

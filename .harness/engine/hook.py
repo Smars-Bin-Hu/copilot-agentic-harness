@@ -200,7 +200,8 @@ def judge_optimistic(root: Path, event: HookEvent, names: List[str], guards: set
     exist yet, a module or the prune changed the state, a refusal the breaker counts, a subagent prompt `track_after` remembers) takes the lock, prunes the latest state, puts its own changes on it (`state_module.merge_changes`),
     counts the refusal and remembers the prompt there: the count is exact because it is made on the latest state under the lock. The modules run once, never again to settle a conflict: they write other files.
     A refusal the modules made stands whatever happens after it (the lock not had, the write failed, the session changed meanwhile): only its count may be lost. A call the modules let through is answered only when the
-    session is still what the judgment read (`WATCHED_KEYS`) and its changes could be written: else it raises `TimeoutError`, which `answer` turns into "busy, run the same call again" for every tool (`fail_closed`).
+    session is still what the judgment read (`WATCHED_KEYS`) and the lock for its changes was had: else it raises `TimeoutError`, which `answer` turns into "busy, run the same call again" for every tool (`fail_closed`).
+    A state file that is there and cannot be opened is busy too (`read_snapshot`). A write that fails after the decision was made is logged and the decision stands, as on the locked path.
     Returns what `process` needs for the record of the call."""
     made: Dict[str, Any] = {}
     sources: List[Tuple[str, Decision]] = []
@@ -211,7 +212,7 @@ def judge_optimistic(root: Path, event: HookEvent, names: List[str], guards: set
     committing = False
     try:
         seen = state_stat(path)
-        existed = path.exists()
+        existed = seen is not None  # (review 2026-11-27) not `path.exists()`: on Windows that raises while another call replaces the file, and the error ended as an engine that cannot decide, which lets reads through. A file that cannot be looked at counts as not there: the call then commits under the lock
         state = state_module.read_snapshot(path, event.surface, event.session_id)
         base = copy.deepcopy(state)
         state_module.track_before(state, event)

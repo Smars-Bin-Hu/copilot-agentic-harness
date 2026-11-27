@@ -937,6 +937,45 @@ class ChangedMeanwhileTests(unittest.TestCase):
         answer = self.judge_with(tool(FLIP, self.base, "Read", path="a.txt"), lambda state: state.update(admin={"on": True}))
         self.assert_busy(answer, "admin")
 
+    def test_a_state_file_that_cannot_be_opened_is_busy_and_no_read_passes(self) -> None:
+        """(review 2026-11-27) The lock-free read of the state meets the commits of the same session (on Windows an open can fail while the file is replaced). When it keeps failing the call was let through as by a broken
+        engine, which passes reads: the read of the hook service's key passed with no module having run."""
+        key = tool(FLIP, self.base, "Read", path=".harness/runtime/hookserve.json")
+        plain = tool(FLIP, self.base, "Read", path="a.txt")
+        with mock.patch.object(state_module, "read_state", side_effect=PermissionError(13, "the file is in use")), mock.patch.object(state_module, "SNAPSHOT_PAUSE_SECONDS", 0.001):
+            for data in (key, plain, self.write()):
+                answer = judge(data, self.base, "en")
+                self.assertEqual(answer.get("permissionDecision"), "deny", data["tool_input"])
+                self.assertIn("busy", answer.get("permissionDecisionReason", ""))
+
+    def test_a_state_file_that_cannot_be_looked_at_lets_no_guarded_read_through(self) -> None:
+        """(review 2026-11-27, round 3) `Path.exists()` of the state file raised while another call replaced it (Windows: access denied), outside every retry: the read of the hook service's key passed with no module having run."""
+        key = tool(FLIP, self.base, "Read", path=".harness/runtime/hookserve.json")
+        alone = judge(key, copy_of(self.base), "en")
+        self.assertEqual(alone.get("permissionDecision"), "deny")
+        target = state_file(self.base, FLIP)
+        real_exists, real_stat = Path.exists, os.stat
+
+        def exists(path: Path, *args: Any, **kwargs: Any) -> bool:
+            if Path(path) == target:
+                raise PermissionError(13, "access is denied")
+            return real_exists(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "exists", exists):
+            self.assertEqual(judge(key, self.base, "en").get("permissionDecision"), "deny")
+            self.assertEqual(judge(tool(FLIP, self.base, "Bash", command="rm -rf /"), self.base, "en").get("permissionDecision"), "deny")
+            plain = judge(tool(FLIP, self.base, "Read", path="a.txt"), self.base, "en")  # the read of the state looks the same way (`read_state`): busy, and so refused: never a pass with no judgment
+            self.assertEqual(plain.get("permissionDecision"), "deny")
+            self.assertIn("busy", plain.get("permissionDecisionReason", ""))
+
+        def stat(path: Any, *args: Any, **kwargs: Any) -> Any:
+            if Path(str(path)) == target:
+                raise PermissionError(13, "access is denied")
+            return real_stat(path, *args, **kwargs)
+
+        with mock.patch.object(hook.os, "stat", stat):  # the stat of the snapshot fails: the call commits under the lock, and a refused read is still refused
+            self.assertEqual(judge(key, self.base, "en").get("permissionDecision"), "deny")
+
     def test_busy_refuses_every_tool_and_a_broken_engine_still_lets_reads_through(self) -> None:
         read, agent = tool(FLIP, self.base, "Read", path="a.txt"), tool(FLIP, self.base, "Agent", agent_type="mapper", prompt="x", description="x")
         with procenv.using(dict(os.environ, HARNESS_LANGUAGE="en"), os.getcwd()):

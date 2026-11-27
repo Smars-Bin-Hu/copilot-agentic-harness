@@ -102,7 +102,8 @@ class OutboxTests(OutboxCase):
         reason = self.term(COMMENT)["permissionDecisionReason"]
         code = code_of(reason)
         self.assertIn(f"wait --approval {code}", reason)
-        self.assertIn("9 分钟", reason)
+        self.assertIn("一次等几分钟", reason)  # one lap at a time (wait.lap_seconds); it said 9 minutes before, longer than the cache lives
+        self.assertIn("TASK.md", reason)
         for command in (f"harness wait --approval {code}", f"harness wait --approval {code} --timeout 540", f"harness.cmd wait --approval {code}",
                         f".harness/bin/harness wait --approval {code}", f"python3 .harness/engine/cli.py wait --approval {code}", f"cd {self.root} && harness wait --approval {code}"):
             self.assertEqual(self.term(command), {}, command)

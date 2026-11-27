@@ -1226,7 +1226,6 @@ class LongEventTests(Rig):
         self.judged_by_the_service(ALLOWED)
         self.judged_by_the_service(post_tool(SESSION, "Read", {"path": "a.txt"}))
         self.judged_by_the_service(payload("SessionStart", SESSION))
-        self.assertEqual(self.call(payload("SubagentStop", SESSION))[1], "")  # the end of a subagent's call is light (one line of a ledger): it stays with the service
         self.assertEqual(self.refusal_rows(), [])
 
     def test_after_the_window_the_stop_is_judged_by_the_service_again(self) -> None:

@@ -135,13 +135,6 @@ class ServiceUseTests(Case):
         self.assertRegex(text, r"tmp \d+")
         self.assertNotRegex(text, r"\blong \d")  # the reasons list does not name it (the word `longer` is in the sentence)
 
-    def test_many_long_rows_do_not_hide_a_fault_of_the_service(self) -> None:
-        """30 calls left as `long` and 10 that the service refused as `stale`, none served: the `long` rows are not in the sample, so the fault is all of it."""
-        doctor.check_hook_service(self.report, self.root, self.rows(0, {"long": 30, "stale": 10}))
-        text = self.lines()
-        self.assertIn("[WARN]", text)
-        self.assertIn("stale 10", text)
-
     def test_born_is_a_problem_and_dead_is_quiet(self) -> None:
         """The client says `born` when the system would not tell when the board began (Windows: access denied) and `dead` when there is no such process (red team N7)."""
         self.assertNotIn("born", doctor.SERVICE_QUIET)

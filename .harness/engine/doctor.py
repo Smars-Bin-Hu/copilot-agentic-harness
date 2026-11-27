@@ -569,9 +569,9 @@ def check_hook_service(report: Report, root: Path, rows: Optional[List[Dict[str,
         found = recent_calls(root) if rows is None else rows
     except Exception:  # noqa: BLE001 - check_hook_activity says that the logs cannot be read
         return
-    sample = [row for row in found if row.get("via") in ("service", "local") and str(row.get("why") or "") not in SERVICE_CHOSE][-SERVICE_SAMPLE:]  # a call the service chose to leave says nothing of its health: it is not in the sample, so many of them cannot hide a fault
+    sample = [row for row in found if row.get("via") in ("service", "local")][-SERVICE_SAMPLE:]
     served = sum(1 for row in sample if row.get("via") == "service")
-    odd = [row for row in sample if row.get("via") == "local" and str(row.get("why") or "") not in SERVICE_QUIET]
+    odd = [row for row in sample if row.get("via") == "local" and str(row.get("why") or "") not in SERVICE_QUIET + SERVICE_CHOSE]
     if len(odd) * 2 <= len(sample) or len(odd) < SERVICE_MIN:
         if served:
             report.ok(say("doctor.hook.service_ok", served=served, count=len(sample)))

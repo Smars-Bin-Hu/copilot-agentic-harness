@@ -132,9 +132,15 @@ def read_snapshot(path: Path, surface: str, session_id: str) -> Dict[str, Any]:
             return read_state(path, surface, session_id)
         except FileNotFoundError:
             return new_state(surface, session_id)  # removed between the check and the open: the same as a session with no state yet
-        except (OSError, json.JSONDecodeError):  # a state that parses but is not valid is not a moment's fault: it raises at once
+        except json.JSONDecodeError:  # a state that parses but is not valid is not a moment's fault: it raises at once
             if attempt == SNAPSHOT_TRIES - 1:
                 raise
+            time.sleep(SNAPSHOT_PAUSE_SECONDS)
+        except OSError as error:
+            if attempt == SNAPSHOT_TRIES - 1:
+                # (review 2026-11-27) The file is there and could not be opened: somebody has it (a commit of the same session replacing it, a scan). That is busy, not a broken engine: as a TimeoutError the call is
+                # refused whatever the tool (`hook.fail_closed`). As a plain OSError a read of a guarded file passed unjudged.
+                raise TimeoutError(f"The session state could not be opened: {type(error).__name__}: {error}") from error
             time.sleep(SNAPSHOT_PAUSE_SECONDS)
     raise RuntimeError("unreachable")  # pragma: no cover
 

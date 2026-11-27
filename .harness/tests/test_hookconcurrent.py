@@ -937,6 +937,17 @@ class ChangedMeanwhileTests(unittest.TestCase):
         answer = self.judge_with(tool(FLIP, self.base, "Read", path="a.txt"), lambda state: state.update(admin={"on": True}))
         self.assert_busy(answer, "admin")
 
+    def test_a_state_file_that_cannot_be_opened_is_busy_and_no_read_passes(self) -> None:
+        """(review 2026-11-27) The lock-free read of the state meets the commits of the same session (on Windows an open can fail while the file is replaced). When it keeps failing the call was let through as by a broken
+        engine, which passes reads: the read of the hook service's key passed with no module having run."""
+        key = tool(FLIP, self.base, "Read", path=".harness/runtime/hookserve.json")
+        plain = tool(FLIP, self.base, "Read", path="a.txt")
+        with mock.patch.object(state_module, "read_state", side_effect=PermissionError(13, "the file is in use")), mock.patch.object(state_module, "SNAPSHOT_PAUSE_SECONDS", 0.001):
+            for data in (key, plain, self.write()):
+                answer = judge(data, self.base, "en")
+                self.assertEqual(answer.get("permissionDecision"), "deny", data["tool_input"])
+                self.assertIn("busy", answer.get("permissionDecisionReason", ""))
+
     def test_busy_refuses_every_tool_and_a_broken_engine_still_lets_reads_through(self) -> None:
         read, agent = tool(FLIP, self.base, "Read", path="a.txt"), tool(FLIP, self.base, "Agent", agent_type="mapper", prompt="x", description="x")
         with procenv.using(dict(os.environ, HARNESS_LANGUAGE="en"), os.getcwd()):

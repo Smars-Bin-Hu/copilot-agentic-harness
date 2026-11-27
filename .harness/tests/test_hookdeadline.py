@@ -491,9 +491,9 @@ class BothWantToAnswer(unittest.TestCase):
         self.assertEqual(self.lines(), [])
 
     def test_the_words_say_how_long_it_took(self) -> None:
-        deadline.CALL["sent"] = time.time() - 100
+        deadline.CALL["sent"] = time.time() - (deadline.LIMIT - deadline.MARGIN)
         deadline.expire("deadline")
-        self.assertRegex(self.lines()[0]["permissionDecisionReason"], r"\b10[01] of the %d seconds" % deadline.LIMIT)
+        self.assertRegex(self.lines()[0]["permissionDecisionReason"], r"\b%d of the %d seconds" % (deadline.LIMIT - deadline.MARGIN, deadline.LIMIT))
 
     def test_an_empty_output_is_nothing_and_still_the_answer(self) -> None:
         self.assertTrue(deadline.say(""))
@@ -546,7 +546,7 @@ class TheLine(HarnessTestCase):
     def test_the_pages_read_it_as_a_refusal(self) -> None:
         """`kind` engine and `judge` rule are what `callrecord.build` gives a refusal of the engine; the reason is the words the agent was told."""
         with mock.patch.dict(os.environ, {"HARNESS_ROOT": str(self.root)}), mock.patch.object(deadline, "CALL", {"event": "PreToolUse", "tool": "Bash", "session": SESSION}):
-            deadline.record("deadline", {"permissionDecision": "deny", "permissionDecisionReason": deadline.TOO_SLOW % (100, 120)})
+            deadline.record("deadline", {"permissionDecision": "deny", "permissionDecisionReason": deadline.TOO_SLOW % (deadline.LIMIT - deadline.MARGIN, deadline.LIMIT)})
         row = logs.read_lines(logs.session_log_path(self.root, "vscode", SESSION))[0]
         self.assertEqual((row["decision"], row["judge"], row["kind"], row["surface"]), ("deny", "rule", "engine", "vscode"))
         self.assertIn("Run it again", row["reason"])
@@ -556,7 +556,7 @@ class TheLine(HarnessTestCase):
         from modules.task import common, gatereview, taskagents, tasktrace
 
         with mock.patch.dict(os.environ, {"HARNESS_ROOT": str(self.root)}), mock.patch.object(deadline, "CALL", {"event": "PreToolUse", "tool": "run_in_terminal", "session": SESSION}):
-            deadline.record("deadline", {"permissionDecision": "deny", "permissionDecisionReason": deadline.TOO_SLOW % (100, 120)})
+            deadline.record("deadline", {"permissionDecision": "deny", "permissionDecisionReason": deadline.TOO_SLOW % (deadline.LIMIT - deadline.MARGIN, deadline.LIMIT)})
         data = {"session_id": SESSION, "surface": "vscode", "created_at": "2000-01-01T00:00:00"}
         [block] = gatereview.denies(self.root, data)  # the Gate blocks of the report page
         self.assertIn("Run it again", block["reason"])
@@ -577,9 +577,17 @@ class TheLimit(unittest.TestCase):
         self.assertTrue(seen)
         self.assertEqual({value for _, _, value in seen}, {deadline.LIMIT}, sorted(seen))
         self.assertEqual(sum(1 for entries in configured.values() for _ in entries) * 2, len(seen), "each entry has both keys")
+        self.assertEqual(deadline.LIMIT, 600, "the owner's decision: Copilot waits 600 s, the hook answers by itself at second 540")
+        self.assertEqual({value for _, _, value in seen}, {600})
+
+    def test_the_client_waits_are_fitted_to_the_deadline(self) -> None:
+        self.assertEqual(hookclient.ENDS, deadline.LIMIT - deadline.MARGIN)
+        self.assertEqual(hookclient.ENDS, 540.0)
+        self.assertLess(hookclient.QUEUE + hookclient.LOCAL, hookclient.ENDS, "a call that waits the whole queue still has the time for a local judgment well before the deadline")
+        self.assertEqual((hookclient.QUEUE, hookclient.LOCAL), (180.0, 120.0))
 
     def test_the_constants_are_what_the_design_says_and_nothing_reads_them_from_outside(self) -> None:
-        self.assertEqual((deadline.LIMIT, deadline.MARGIN, deadline.START, deadline.RECORD), (120, 20, 30, 10))
+        self.assertEqual((deadline.LIMIT, deadline.MARGIN, deadline.START, deadline.RECORD), (600, 60, 30, 10))
         text = (ENGINE / "hookdeadline.py").read_text(encoding="utf-8")
         self.assertEqual(len(CONSTANTS.findall(text)), 1)
         for name in ("LIMIT", "MARGIN", "START", "RECORD"):

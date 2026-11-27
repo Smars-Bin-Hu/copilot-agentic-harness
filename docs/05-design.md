@@ -167,7 +167,7 @@ The rule is in [AGENTS.md](../AGENTS.md) (Core limits). Local work (reads, write
 There are two cases the hook itself cannot handle; the platform decides them (measured in a Copilot session on 2026-10-10):
 
 - **The hook cannot start** (Python is not found, say): the platform counts it as a refusal, every tool call fails, and the screen only says `hook errored`.
-- **The hook gives no answer before the platform stops waiting** (120 seconds): the platform lets the call through, with no notice. The gate normally takes a few dozen milliseconds, and a hook that is only slow does not get there: `hookdeadline.py` makes it refuse the call 20 seconds before the limit ("busy, run it again"). A call runs without the gate only when the hook process did not start in time or was stopped.
+- **The hook gives no answer before the platform stops waiting** (600 seconds): the platform lets the call through, with no notice. The gate normally takes a few dozen milliseconds, and a hook that is only slow does not get there: `hookdeadline.py` makes it refuse the call 60 seconds before the limit, at second 540 ("busy, run it again"). A call runs without the gate only when the hook process did not start in time or was stopped.
 
 Also, the VS Code setting `chat.useHooks` does not reach Copilot (SDK) sessions: with it off in both the user and the workspace settings, the hooks run all the same. The hook configuration file is read when the window starts; after a change, Reload Window.
 

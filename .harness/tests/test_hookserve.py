@@ -658,7 +658,7 @@ class WaitingTests(Rig):
         self.set_wait(1.0)  # the window of the old client: 1 s (5 s at most)
         self.hold(5.5)
         began = time.monotonic()
-        output, why = hookclient.ask(json.dumps(REFUSED), self.root, due=time.time() + 100)
+        output, why = hookclient.ask(json.dumps(REFUSED), self.root, due=time.time() + hookclient.ENDS)
         self.assertEqual(why, "")
         self.assertEqual(output, self.plain(REFUSED))
         self.assertGreater(time.monotonic() - began, 5.0)
@@ -682,7 +682,7 @@ class WaitingTests(Rig):
         self.assertLess(time.monotonic() - began, 6)
 
     def test_with_little_time_before_due_the_client_waits_less(self) -> None:
-        for seconds, least, most in ((100, 4.9, 7.5), (1000, 4.9, 7.5), (20, 0.9, 3.0)):  # the limit is the plain window (1 s) when LOCAL seconds do not stay before `due`
+        for seconds, least, most in ((hookclient.ENDS, 4.9, 7.5), (1000, 4.9, 7.5), (hookclient.LOCAL - 20, 0.9, 3.0)):  # the limit is the plain window (1 s) when LOCAL seconds do not stay before `due`
             fake = Fake(lambda conn, request: (conn.sendall(line(queued_of(request))), time.sleep(8)))  # (one connection at a time)
             self.addCleanup(fake.close)
             self.plant(fake.port, wait=1.0)
@@ -699,14 +699,14 @@ class WaitingTests(Rig):
         fake = Fake(lambda conn, request: conn.sendall(begun(request) + line(answer_of(request, {"fine": True}))))
         self.addCleanup(fake.close)
         self.plant(fake.port, wait=1.0)
-        due = time.time() + 100
+        due = time.time() + hookclient.ENDS
         self.assertEqual(hookclient.ask(json.dumps(ALLOWED), self.root, due=due), ({"fine": True}, ""))
         request = fake.seen[-1]
         self.assertEqual((request["v"], request["due"]), (3, due))
-        self.assertTrue(29 < request["deadline"] - time.time() < 31, request["deadline"] - time.time())  # QUEUE
+        self.assertTrue(hookclient.QUEUE - 1 < request["deadline"] - time.time() < hookclient.QUEUE + 1, request["deadline"] - time.time())  # QUEUE
         self.assertEqual(fake.seen[0]["v"], 2)  # the hello is the one of the old protocol: an old service goes on to the request and refuses it
-        self.assertEqual(hookclient.ask(json.dumps(ALLOWED), self.root, due=time.time() + 50)[1], "")
-        self.assertTrue(9 < fake.seen[-1]["deadline"] - time.time() < 11, fake.seen[-1]["deadline"] - time.time())  # 50 - LOCAL
+        self.assertEqual(hookclient.ask(json.dumps(ALLOWED), self.root, due=time.time() + hookclient.LOCAL + 10)[1], "")
+        self.assertTrue(9 < fake.seen[-1]["deadline"] - time.time() < 11, fake.seen[-1]["deadline"] - time.time())  # 10 s more than LOCAL before due
 
     @needs_procenv
     def test_the_service_does_not_begin_a_call_it_cannot_finish_before_due(self) -> None:
@@ -1237,7 +1237,7 @@ class TimeTests(Rig):
     """What the hook process waits for, and for how long (Windows review F1, F2; red team F5): it must be able to judge the call itself well before Copilot gives up on the hook."""
 
     def test_the_limits(self) -> None:
-        self.assertEqual((hookclient.CONNECT, hookclient.MOST, hookclient.QUEUE, hookclient.LOCAL, hookclient.AFTER), (1.0, 5.0, 30.0, 40.0, 15.0))  # the start line: at most 30 s, and 40 s before `due` stay for the local judgment; the answer: until 15 s after `due`
+        self.assertEqual((hookclient.CONNECT, hookclient.MOST, hookclient.QUEUE, hookclient.LOCAL, hookclient.AFTER), (1.0, 5.0, 180.0, 120.0, 15.0))  # the start line: at most 180 s, and 120 s before `due` stay for the local judgment; the answer: until 15 s after `due`
         self.assertFalse(hasattr(hookclient, "TOTAL"))
         seen: List[Any] = []
 

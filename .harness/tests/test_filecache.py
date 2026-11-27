@@ -24,6 +24,53 @@ def opened(path: Path) -> int:
     return sum(1 for item in OPENS if item == str(path))
 
 
+class SnapListingTests(unittest.TestCase):
+    """1.9: the result files of a task are walked once in a drawing of the board, not once per asker (row, ribbon, Review tab)."""
+
+    def setUp(self) -> None:
+        from modules.task import tasksnap
+
+        self.snap = tasksnap
+        self.walks: List[str] = []
+        self.real = tasksnap.result_files
+        self.folder = Path(tempfile.mkdtemp())
+        (self.folder / "a.md").write_text("a", encoding="utf-8")
+        tasksnap.result_files = lambda root, task: (self.walks.append(task), [("a.md", self.folder / "a.md")])[1]  # type: ignore[assignment]
+        filecache.enable()
+
+    def tearDown(self) -> None:
+        self.snap.result_files = self.real  # type: ignore[assignment]
+        filecache.enable(False)
+
+    def test_one_walk_in_a_pass_and_each_caller_gets_its_own_copy(self) -> None:
+        with filecache.one_pass():
+            first = self.snap.listing(self.folder, "t")
+            first[0]["path"] = "changed by a caller"
+            first.append({"path": "added by a caller"})
+            second = self.snap.listing(self.folder, "t")
+            self.snap.results_digest(self.folder, "t")
+            self.snap.listing(self.folder, "other")
+        self.assertEqual(self.walks, ["t", "other"])
+        self.assertEqual([item["path"] for item in second], ["a.md"])
+
+    def test_outside_a_pass_and_in_the_next_pass_the_folder_is_walked_again(self) -> None:
+        self.snap.listing(self.folder, "t")
+        self.snap.listing(self.folder, "t")
+        self.assertEqual(self.walks, ["t", "t"])
+        with filecache.one_pass():
+            self.snap.listing(self.folder, "t")
+        with filecache.one_pass():
+            self.snap.listing(self.folder, "t")
+        self.assertEqual(len(self.walks), 4)
+
+    def test_a_write_by_this_process_in_the_pass_makes_the_next_asker_walk_again(self) -> None:
+        with filecache.one_pass():
+            self.snap.listing(self.folder, "t")
+            state.atomic_write(self.folder / "b.json", {})
+            self.snap.listing(self.folder, "t")
+        self.assertEqual(self.walks, ["t", "t"])
+
+
 class FileCacheTests(unittest.TestCase):
     def setUp(self) -> None:
         self.folder = Path(tempfile.mkdtemp())

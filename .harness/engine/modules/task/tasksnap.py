@@ -73,6 +73,14 @@ def file_digest(path: Path) -> str:
 
 
 def listing(root: Path, task: str) -> List[Dict[str, Any]]:
+    """Every result file with its sha256 and size. In one drawing of the board (`filecache.one_pass`) the task folder is walked once (1.9): a row asked for
+    it twice (the dots of the checks), the stage ribbon once and the Review tab once, and on a task of 700 files each walk was some 3,500 file checks.
+    Each caller gets its own copy. Outside a pass (the command line, a hook, the gate) the folder is walked every time, as before."""
+    made = filecache.in_pass("snap.listing\0" + str(root) + "\0" + task, lambda: walked(root, task))
+    return [dict(item) for item in made]
+
+
+def walked(root: Path, task: str) -> List[Dict[str, Any]]:
     return [{"path": relative, "sha256": file_digest(path), "bytes": path.stat().st_size} for relative, path in result_files(root, task)]
 
 

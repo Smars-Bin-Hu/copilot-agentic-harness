@@ -371,6 +371,64 @@ class HeldCallTests(HookCase):
         self.assertTrue(all(item["held"] and item["open"] for item in self.questions() if item["id"] != "Q7"))
         autorun.park_held_call(Path("/nonexistent/x"), "no/task", "bash", "x")  # never raises
 
+    def test_parallel_tally_adds_lose_nothing(self) -> None:
+        """(1.8.60) Tool calls of one session are judged at once: the tally file has a lock of its own."""
+        import sys
+        import threading
+
+        self.prepare()
+        self.on()
+        before = sys.getswitchinterval()
+        sys.setswitchinterval(1e-6)
+        self.addCleanup(sys.setswitchinterval, before)
+        for _round in range(3):
+            barrier = threading.Barrier(16)
+
+            def work(number: int) -> None:
+                barrier.wait(30)
+                autorun.tally_add(self.root, TASK, "files", f"f{_round}-{number}.sql")
+                autorun.tally_add(self.root, TASK, "denied")
+
+            threads = [threading.Thread(target=work, args=(number,)) for number in range(16)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(60)
+            found = autorun.tally_of(self.root, TASK)
+            self.assertEqual(sorted(name for name in found["files"] if name.startswith(f"f{_round}-")), sorted(f"f{_round}-{number}.sql" for number in range(16)))
+            self.assertEqual(found["denied"], 16 * (_round + 1))
+
+    def test_parallel_held_calls_make_one_line_each_and_the_same_call_one_line(self) -> None:
+        import sys
+        import threading
+
+        self.prepare()
+        self.on()
+        before = sys.getswitchinterval()
+        sys.setswitchinterval(1e-6)
+        self.addCleanup(sys.setswitchinterval, before)
+
+        def run(summaries: List[str]) -> None:
+            barrier = threading.Barrier(len(summaries))
+
+            def work(text: str) -> None:
+                barrier.wait(30)
+                autorun.park_held_call(self.root, TASK, "bash", text)
+
+            threads = [threading.Thread(target=work, args=(text,)) for text in summaries]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(60)
+
+        run([f"distinct call {number}" for number in range(8)])
+        found = self.questions()
+        self.assertEqual(sorted(item["text"] for item in found), sorted(f"[held: bash] distinct call {number}" for number in range(8)))
+        self.assertEqual(sorted(item["id"] for item in found), sorted(f"Q{number}" for number in range(1, 9)))
+        (self.task / "QUESTIONS.md").unlink()
+        run(["the same call"] * 8)
+        self.assertEqual(len(self.questions()), 1)
+
 
 class NothingWhenOffTests(HookCase):
     def test_no_file_of_the_task_is_touched_when_autorun_is_off(self) -> None:

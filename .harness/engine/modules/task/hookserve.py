@@ -331,16 +331,28 @@ class HookService:
     def session_key(raw: str) -> str:
         """The session the payload names (`session_id`, else `sessionId`), or "" for anything else: not JSON, not an object, no session. All calls with no session share the key "" (they are judged one at a time).
         Never raises."""
+        return HookService.window_of(raw, None)[0]
+
+    @staticmethod
+    def window_of(raw: str, hook: Any) -> Tuple[str, bool]:
+        """(1.8.60) The session key of the payload (as `session_key`) and whether its event is one that takes no window (`hook.OPTIMISTIC`), from one reading of the payload. Never raises: a payload or a `hook` that cannot be read
+        gives the key it would have had and a window."""
+        key = ""
         try:
             data = json.loads(raw)
             if isinstance(data, dict):
                 for name in ("session_id", "sessionId"):
                     value = data.get(name)
                     if isinstance(value, str) and value:
-                        return value
+                        key = value
+                        break
+                try:
+                    return key, hook is not None and hook.event_of(data) in hook.OPTIMISTIC
+                except BaseException:  # noqa: BLE001
+                    pass
         except BaseException:  # noqa: BLE001
             pass
-        return ""
+        return key, False
 
     def take_window(self, key: str) -> threading.Lock:
         """The lock of the session `key` (made when no call of it is in the service), counted as in use until `give_window`. This lock is for order and fairness inside the service: what keeps two judgments of one session
@@ -362,6 +374,8 @@ class HookService:
                     del self.windows[key]
 
     def serve(self, sock: socket.socket) -> None:
+        """Judge one request. (1.8.60) A call waits for the window of its session, except a tool call (`hook.OPTIMISTIC`): a batch of parallel calls of one session waited for each other here, and the session state is now merged
+        under a short lock at the end of each judgment (`hook.judge_optimistic`), so they are judged at once."""
         mark = getattr(self.local, "mark", None)
         mark = mark if mark is not None else {"t": {}}
         began = time.monotonic()
@@ -388,15 +402,18 @@ class HookService:
         mark["t"]["recv"] = (time.monotonic() - began) * 1000
         self.say(sock, {"queued": True, "mac": sign(self.key, nonce, "queued")})  # the hook process may wait for the lock now
         queued = time.monotonic()
-        key = self.session_key(raw)
-        window = self.take_window(key)
+        key, at_once = self.window_of(raw, self.hook)
+        window = None if at_once else self.take_window(key)
         had = False
         started = False
         try:
-            had = window.acquire(timeout=max(0.0, deadline - time.time()))
-            mark["t"]["queue"] = (time.monotonic() - queued) * 1000
-            if not had:
-                return self.refuse(sock, "late", mark)
+            if window is None:
+                mark["t"]["queue"] = 0.0
+            else:
+                had = window.acquire(timeout=max(0.0, deadline - time.time()))
+                mark["t"]["queue"] = (time.monotonic() - queued) * 1000
+                if not had:
+                    return self.refuse(sock, "late", mark)
             checking = time.monotonic()
             if time.time() > deadline:
                 return self.refuse(sock, "late", mark)
@@ -432,7 +449,8 @@ class HookService:
         finally:
             if had:
                 window.release()
-            self.give_window(key)
+            if window is not None:
+                self.give_window(key)
 
     @property
     def took(self) -> float:

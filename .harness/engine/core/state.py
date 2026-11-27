@@ -11,6 +11,7 @@ Module state lives in state["modules"][<name>].
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -19,7 +20,7 @@ import tempfile
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional
 
 from . import breaker, schema
 from .events import Decision, HookEvent
@@ -33,8 +34,8 @@ LOCK_TIMEOUT_SECONDS = 20.0
 # The lock files: one per locked path, named by a hash of it, so no lock file lies next to the data (a task folder, the outbox).
 LOCK_DIR_NAME = "copilot-harness-locks"
 # Windows refuses a file for a moment while another process still has it open (WinError 5): the board reading a state file, an antivirus scan.
-# Seen on a work PC (2026-11-17): a hook that met it could not decide, and its call was refused. `atomic_write` tries `os.replace` again for this long.
-REPLACE_RETRY_SECONDS = 1.0
+# Seen on a work PC (2026-11-17): a hook that met it could not decide, and its call was refused. `atomic_write` tries `os.replace` again for this long. (1.8.60) 5 s and not 1: a tool call is judged on a lock-free read of the file, so ten parallel readers on a slow computer can have it open when the writer replaces it.
+REPLACE_RETRY_SECONDS = 5.0
 # A folder moved aside (`DEV/` to `DEV_r<n>/` when a promoted task is opened again) is refused while anything has a file in it open; a scan of a
 # whole folder takes longer than one file's (WinError 5 on a work PC, 2026-11-20), so `move_aside` waits longer.
 MOVE_RETRY_SECONDS = 5.0
@@ -110,10 +111,75 @@ def read_state(path: Path, surface: str, session_id: str) -> Dict[str, Any]:
     if not path.exists():
         return new_state(surface, session_id)
     with path.open(encoding="utf-8") as handle:
-        state = json.load(handle)
+        text = handle.read()  # (1.8.60) the file is open for as short as possible: a lock-free reader that has it open makes the writer's replace fail on Windows
+    state = json.loads(text)
     upgrade(state)
     validate_state(state, surface, session_id)
     return state
+
+
+SNAPSHOT_TRIES = 5
+SNAPSHOT_PAUSE_SECONDS = 0.05
+
+
+def read_snapshot(path: Path, surface: str, session_id: str) -> Dict[str, Any]:
+    """(1.8.60) Read a session's state without its lock. A writer replaces the file atomically, so a reader sees a whole old or a whole new file; but on Windows an open can fail for a moment while the replace happens.
+    So an `OSError` (not "no such file", which is a new state as in `read_state`) and a JSON error are tried again SNAPSHOT_TRIES times, SNAPSHOT_PAUSE_SECONDS apart, and then raised: a state that cannot be read ends as it
+    does under the lock (the judgment raises and the call is refused)."""
+    for attempt in range(SNAPSHOT_TRIES):
+        try:
+            return read_state(path, surface, session_id)
+        except FileNotFoundError:
+            return new_state(surface, session_id)  # removed between the check and the open: the same as a session with no state yet
+        except (OSError, json.JSONDecodeError):  # a state that parses but is not valid is not a moment's fault: it raises at once
+            if attempt == SNAPSHOT_TRIES - 1:
+                raise
+            time.sleep(SNAPSHOT_PAUSE_SECONDS)
+    raise RuntimeError("unreachable")  # pragma: no cover
+
+
+MERGE_NEVER = ("denials", "updated_at")  # the breaker counts `denials` again on the latest state; the write sets `updated_at`
+MERGE_EXPECTED = ("modules",)  # the only top-level key a module changes in a tool call; any other changed key is reported
+
+
+def merge_changes(latest: Dict[str, Any], before: Dict[str, Any], after: Dict[str, Any]) -> List[str]:
+    """(1.8.60) Put what the modules changed in one call (`after` against `before`, both copies taken around them) onto `latest`, the state as it is now, which other calls of the same session may have changed meanwhile.
+    What the call did not change is left as `latest` has it. A list that only grew gets its new items appended (two calls that both append keep both); anything else the call changed is set to the call's value, as if
+    this call had been judged last. `denials` and `updated_at` are never touched. Returns the top-level keys other than `modules` that the call changed (no known code does this in a tool call: `process` logs them)."""
+    unexpected = [key for key in after if key not in MERGE_NEVER and key not in MERGE_EXPECTED and before.get(key, _ABSENT) != after[key]]
+    unexpected += [key for key in before if key not in after and key not in MERGE_NEVER and key not in MERGE_EXPECTED]
+    _merge(latest, before, after, top=True)
+    return unexpected
+
+
+_ABSENT = object()
+
+
+def _merge(latest: Dict[str, Any], before: Dict[str, Any], after: Dict[str, Any], top: bool = False) -> None:
+    for key in before:
+        if key not in after and not (top and key in MERGE_NEVER):
+            latest.pop(key, None)  # the module deleted it
+    for key, value in after.items():
+        if top and key in MERGE_NEVER:
+            continue
+        old = before.get(key, _ABSENT)
+        if old is not _ABSENT and old == value:
+            continue
+        if isinstance(value, dict) and (old is _ABSENT or isinstance(old, dict)):  # a dict that is new to this call may have been made by another call meanwhile (an empty `modules.<name>` made by a read): its marks stay
+            target = latest.get(key)
+            if not isinstance(target, dict):
+                target = latest[key] = {}
+            _merge(target, old if isinstance(old, dict) else {}, value)
+        elif isinstance(old, list) and isinstance(value, list) and len(value) >= len(old) and value[:len(old)] == old:
+            target = latest.get(key)
+            if isinstance(target, list):
+                for item in value[len(old):]:
+                    if item not in target:
+                        target.append(copy.deepcopy(item))
+            else:
+                latest[key] = copy.deepcopy(value)
+        else:
+            latest[key] = copy.deepcopy(value)
 
 
 def upgrade(state: Any) -> None:

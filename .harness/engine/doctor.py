@@ -49,6 +49,7 @@ TIMED_OUT = re.compile(r"timed out after (\d+) seconds", re.I)
 SCRIPT_SUFFIXES = (".bat", ".cmd", ".ps1")  # (1.8.58) Copilot's `exec` starts only .exe and .com programs: a `python` found as one of these is not what it starts
 SERVICE_SAMPLE = 40  # the newest hook calls whose `via` says who judged them
 SERVICE_QUIET = ("absent", "dead", "")  # the board was not running: not a fault of the service. `born` is not here: the system would not tell this process whether the board runs (Windows: access denied), which is a problem to report
+SERVICE_CHOSE = ("long",)  # (1.8.60) the service left a Stop or a prompt to the hook process because other sessions were at work: its own choice, not a fault
 SERVICE_MIN = 3  # the calls judged by the hook process for a reason of its own (not `SERVICE_QUIET`) that make a warning, however few the calls are
 DEADLINE_WHY = ("deadline", "deadline-start", "deadline-arm")  # `why` of a row that the hook process answered by its own deadline (`hookdeadline.py`)
 DEADLINE_STAGES = ("pre", "ask", "load", "lock_wait", "lock_hold")  # the stage times `t` of a row that can be what took the time
@@ -570,7 +571,7 @@ def check_hook_service(report: Report, root: Path, rows: Optional[List[Dict[str,
         return
     sample = [row for row in found if row.get("via") in ("service", "local")][-SERVICE_SAMPLE:]
     served = sum(1 for row in sample if row.get("via") == "service")
-    odd = [row for row in sample if row.get("via") == "local" and str(row.get("why") or "") not in SERVICE_QUIET]
+    odd = [row for row in sample if row.get("via") == "local" and str(row.get("why") or "") not in SERVICE_QUIET + SERVICE_CHOSE]
     if len(odd) * 2 <= len(sample) or len(odd) < SERVICE_MIN:
         if served:
             report.ok(say("doctor.hook.service_ok", served=served, count=len(sample)))

@@ -121,6 +121,20 @@ class ServiceUseTests(Case):
             self.assertIn("[WARN]", self.lines(), why)
             self.assertIn(f"{why} 12", self.lines(), why)
 
+    def test_calls_the_service_left_to_the_hook_process_as_long_are_not_a_fault(self) -> None:
+        """(1.8.60) `long` is the service's own choice (a Stop or a prompt while other sessions are at work), so rows with it do not make a warning."""
+        self.assertIn("long", doctor.SERVICE_CHOSE)
+        doctor.check_hook_service(self.report, self.root, self.rows(5, {"long": 40}))
+        self.assertNotIn("[WARN]", self.lines())
+        self.assertEqual(self.report.errors, 0)
+
+    def test_a_real_fault_still_warns_among_long_rows_and_the_reasons_do_not_name_long(self) -> None:
+        doctor.check_hook_service(self.report, self.root, self.rows(5, {"long": 8, "tmp": 30}))
+        text = self.lines()
+        self.assertIn("[WARN]", text)
+        self.assertRegex(text, r"tmp \d+")
+        self.assertNotRegex(text, r"\blong \d")  # the reasons list does not name it (the word `longer` is in the sentence)
+
     def test_born_is_a_problem_and_dead_is_quiet(self) -> None:
         """The client says `born` when the system would not tell when the board began (Windows: access denied) and `dead` when there is no such process (red team N7)."""
         self.assertNotIn("born", doctor.SERVICE_QUIET)

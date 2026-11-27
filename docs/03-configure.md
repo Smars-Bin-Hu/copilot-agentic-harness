@@ -313,7 +313,7 @@ A skill is `.github/skills/<name>/SKILL.md`; the rules are in [skills.instructio
 
 ## Agents and models
 
-The custom agents are in `.github/agents/`: `reviewer`, `mapper` and `worker` (subagents only). You always use the default agent; to extend the harness, switch its session to admin mode (`harness admin on`, skill `harness-admin`).
+The custom agents are in `.github/agents/`: `reviewer`, `mapper` and `worker` (subagents only), `super` (the board's own chat) and `task` (the default agent with a short tool list; nothing uses it yet). You always use the default agent; to extend the harness, switch its session to admin mode (`harness admin on`, skill `harness-admin`).
 
 - Which model the main conversation uses is your pick in the drop-down. The harness cannot change the model.
 - The `model` list of every agent file falls back in order. [agents.json](../.harness/policies/agents.json) rules: a fallback stays within one series, except for the agents under `any_series` (`doctor` checks this).

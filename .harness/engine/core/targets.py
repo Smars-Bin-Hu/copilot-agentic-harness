@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -283,7 +284,8 @@ def tracked_files(repo: Repo, commit: str, relative: str, timeout: int = DEFAULT
 
 def read_blob(repo: Repo, blob: str, timeout: int = DEFAULT_GIT_TIMEOUT) -> bytes:
     """The bytes of a file as git stores it: no line-ending conversion. One read in `read_blobs` before is not asked again."""
-    kept = _BLOBS.get((str(repo.path), blob))
+    with _KEPT_LOCK:
+        kept = _BLOBS.get((str(repo.path), blob))
     if kept is not None:
         return kept
     return _keep_blob(repo, blob, git(repo, "cat-file", "blob", blob, timeout=timeout))
@@ -297,6 +299,7 @@ TREES_KEPT = 8  # the trees of the newest commits read: a board that runs for da
 BLOBS_KEPT_BYTES = 64 * 1024 * 1024
 _TREES: Dict[Tuple[str, str], "Tree"] = {}
 _BLOBS: Dict[Tuple[str, str], bytes] = {}
+_KEPT_LOCK = threading.Lock()  # (1.8.60) the board judges calls of several sessions in threads of one process; both dicts are read, filled and trimmed under it. Never held while git runs: two threads may read the same commit once each, which is harmless
 
 
 class Tree:
@@ -332,24 +335,31 @@ class Tree:
 def tree(repo: Repo, commit: str, timeout: int = DEFAULT_GIT_TIMEOUT) -> Tree:
     """Everything `commit` holds, read with one git process the first time."""
     key = (str(repo.path), commit)
-    if key not in _TREES:
-        raw = git(repo, "ls-tree", "-r", "-t", "-z", "--full-tree", commit, timeout=timeout).decode("utf-8", errors="replace")
-        while len(_TREES) >= TREES_KEPT:
+    with _KEPT_LOCK:
+        held = _TREES.get(key)
+    if held is not None:
+        return held
+    raw = git(repo, "ls-tree", "-r", "-t", "-z", "--full-tree", commit, timeout=timeout).decode("utf-8", errors="replace")
+    made = Tree(raw)
+    with _KEPT_LOCK:
+        while len(_TREES) >= TREES_KEPT and key not in _TREES:
             _TREES.pop(next(iter(_TREES)))
-        _TREES[key] = Tree(raw)
-    return _TREES[key]
+        _TREES[key] = made
+    return made
 
 
 def _keep_blob(repo: Repo, blob: str, content: bytes) -> bytes:
-    if sum(len(item) for item in _BLOBS.values()) + len(content) > BLOBS_KEPT_BYTES:
-        _BLOBS.clear()
-    _BLOBS[(str(repo.path), blob)] = content
+    with _KEPT_LOCK:
+        if sum(len(item) for item in _BLOBS.values()) + len(content) > BLOBS_KEPT_BYTES:
+            _BLOBS.clear()
+        _BLOBS[(str(repo.path), blob)] = content
     return content
 
 
 def read_blobs(repo: Repo, blobs: List[str], timeout: int = DEFAULT_GIT_TIMEOUT) -> None:
     """Read these blobs with one `git cat-file --batch` (a few hundred per process), so that `read_blob` has them without a process each."""
-    wanted = [blob for blob in dict.fromkeys(blobs) if blob and (str(repo.path), blob) not in _BLOBS]
+    with _KEPT_LOCK:
+        wanted = [blob for blob in dict.fromkeys(blobs) if blob and (str(repo.path), blob) not in _BLOBS]
     if not wanted:
         return
     for blob, content in gitread.blobs(repo.path, repo.name, wanted, max(timeout, DEFAULT_GIT_TIMEOUT)).items():

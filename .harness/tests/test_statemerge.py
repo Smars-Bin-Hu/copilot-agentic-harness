@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -201,6 +202,96 @@ class ReadSnapshotTests(unittest.TestCase):
         with mock.patch.object(state_module.time, "sleep", side_effect=AssertionError("tried again")):
             with self.assertRaises(ValueError):
                 state_module.read_snapshot(self.path, "vscode", "other")
+
+
+class BothMadeItTests(unittest.TestCase):
+    """(review 2026-11-27) Two calls of one batch that each made the same key (it was in neither snapshot): the second commit must not take away what the first put there."""
+
+    def commit(self, latest, after, before=None):
+        state_module.merge_changes(latest, before if before is not None else {"modules": {}}, after)
+        return latest
+
+    def test_a_list_both_calls_made_keeps_the_items_of_both(self) -> None:
+        latest = {"modules": {}}
+        self.commit(latest, {"modules": {"gate": {"told": ["x"]}}})
+        self.commit(latest, {"modules": {"gate": {"told": ["y"]}}})
+        self.assertEqual(latest["modules"]["gate"]["told"], ["x", "y"])
+
+    def test_an_empty_list_made_by_one_call_does_not_wipe_the_items_of_another(self) -> None:
+        latest = {"modules": {}}
+        self.commit(latest, {"modules": {"gate": {"told": ["x"]}}})
+        self.commit(latest, {"modules": {"gate": {"told": []}}})
+        self.assertEqual(latest["modules"]["gate"]["told"], ["x"])
+
+    def test_the_documents_of_a_prompt_written_by_two_calls_are_both_kept(self) -> None:
+        latest = {"modules": {"task": {}}}
+        before = {"modules": {"task": {}}}
+        self.commit(latest, {"modules": {"task": {"relay": {"wrote": True, "task_file": False, "reminded": False, "docs": ["req"]}}}}, before)
+        self.commit(latest, {"modules": {"task": {"relay": {"wrote": True, "task_file": False, "reminded": False, "docs": ["plan"]}}}}, before)
+        self.assertEqual(latest["modules"]["task"]["relay"]["docs"], ["req", "plan"])
+
+    def test_a_mark_one_call_set_in_a_dict_both_made_is_not_taken_back_by_the_default_of_the_other(self) -> None:
+        latest = {"modules": {"task": {}}}
+        before = {"modules": {"task": {}}}
+        self.commit(latest, {"modules": {"task": {"relay": {"wrote": True, "task_file": True, "reminded": False}}}}, before)
+        self.commit(latest, {"modules": {"task": {"relay": {"wrote": True, "task_file": False, "reminded": False}}}}, before)
+        self.assertEqual(latest["modules"]["task"]["relay"], {"wrote": True, "task_file": True, "reminded": False})
+
+    def test_a_value_a_call_changed_in_a_dict_that_was_there_still_wins_when_it_is_false(self) -> None:
+        """The rule above is only for a dict the call made: a mark that was on in the snapshot and that the call switched off is switched off."""
+        before = {"modules": {"task": {"relay": {"wrote": True, "reminded": True}}}}
+        latest = copy.deepcopy(before)
+        self.commit(latest, {"modules": {"task": {"relay": {"wrote": True, "reminded": False}}}}, before)
+        self.assertEqual(latest["modules"]["task"]["relay"], {"wrote": True, "reminded": False})
+
+
+class SentAtTests(unittest.TestCase):
+    """(1.8.60) The two short windows of the session state (the prompt that answers a held Stop; the transformed prompt that follows a prompt) are counted to when Copilot sent the event, not to when its hook is judged."""
+
+    def event(self, name: str, stamp, **fields):
+        from adapters import detect
+
+        data = dict(support.payload(name, "s-sent", **fields), timestamp=stamp)
+        return detect(data).parse(data)
+
+    def test_the_time_copilot_sent_the_call_is_read_in_its_three_shapes_and_doubt_is_now(self) -> None:
+        now = 1_800_000_000.0
+        iso = "2027-01-15T07:59:30.000Z"  # 30 s before `now`
+        self.assertAlmostEqual(state_module.sent_at(self.event("UserPromptSubmit", iso, prompt="x"), now), now - 30, places=3)
+        self.assertAlmostEqual(state_module.sent_at(self.event("UserPromptSubmit", (now - 5) * 1000, prompt="x"), now), now - 5, places=3)
+        self.assertAlmostEqual(state_module.sent_at(self.event("UserPromptSubmit", str(int((now - 7) * 1000)), prompt="x"), now), now - 7, places=3)
+        for doubt in (None, "", "yesterday", True, now + 60, "2026-01-01T00:00:00.000Z", []):
+            self.assertEqual(state_module.sent_at(self.event("UserPromptSubmit", doubt, prompt="x"), now), now, doubt)
+
+    def held(self, ago: float):
+        state = state_module.new_state("vscode", "s-sent")
+        state["continuation"] = {"prompt": "Update TASK.md before you stop.", "at": time.time() - ago}
+        return state
+
+    def stamp(self, ago: float) -> str:
+        from datetime import datetime, timezone
+
+        return datetime.fromtimestamp(time.time() - ago, timezone.utc).isoformat().replace("+00:00", "Z")
+
+    def test_the_prompt_that_answers_a_held_stop_is_known_when_its_hook_is_judged_minutes_later(self) -> None:
+        """The Stop was held 300 s ago; Copilot sent the reason back 2 s after that; the hook of that prompt is judged only now (a busy computer). It is the harness's own prompt."""
+        state = self.held(300)
+        event = self.event("UserPromptSubmit", self.stamp(298), prompt="Update TASK.md before you stop.")
+        state_module.track_before(state, event)
+        self.assertTrue(event.continuation)
+        self.assertIsNone(state["continuation"])
+
+    def test_a_short_prompt_the_person_types_minutes_after_a_held_stop_is_theirs(self) -> None:
+        """Sent 200 s after the Stop was held (over the 120 s window), with words that are in the reason: not the harness's own prompt, and the count of refusals starts again as for any prompt of the person."""
+        state = self.held(210)
+        state["denials"] = {"abc": 2}
+        event = self.event("UserPromptSubmit", self.stamp(10), prompt="Update TASK.md")
+        state_module.track_before(state, event)
+        self.assertFalse(event.continuation)
+        self.assertEqual(state["denials"], {})
+
+    def test_the_limits_are_two_minutes_again(self) -> None:
+        self.assertEqual((state_module.CONTINUATION_TTL_SECONDS, state_module.PROMPT_CONTEXT_TTL_SECONDS), (120.0, 120.0))
 
 
 if __name__ == "__main__":

@@ -1596,6 +1596,20 @@ class SessionWindowTests(Rig):
         self.drain()
         self.assertEqual(self.service.windows, {})
 
+    def test_a_subagent_call_a_question_and_the_call_after_a_write_keep_their_window(self) -> None:
+        """(review 2026-11-27) These calls hold the session's lock for the whole judgment, so in the service they wait for the window of their session as every other event does: with no window a batch of them met on the file
+        lock, and the ones that did not get it in 20 s were let through unjudged."""
+        found = hookserve.HookService.window_of
+        for data in (pre_tool(SESSION, "Agent", {"agent_type": "mapper", "prompt": "x", "description": "x"}), pre_tool(SESSION, "AskUserQuestion", {"questions": []}),
+                     post_tool(SESSION, "Write", {"path": "a.md", "file_text": "x"}, "ok"), post_tool(SESSION, "Edit", {"path": "a.md", "old_string": "x", "new_string": "y"}, "ok")):
+            self.assertEqual(found(json.dumps(data), hook), (SESSION, False), data["tool_name"])
+        for data in (ALLOWED, REFUSED, pre_tool(SESSION, "Write", {"path": "a.md", "file_text": "x"}), post_tool(SESSION, "Read", {"path": "a.txt"}, "ok"), post_tool(SESSION, "Bash", {"command": "ls"}, "ok")):
+            self.assertEqual(found(json.dumps(data), hook), (SESSION, True), data["tool_name"])
+        with self.holding(SESSION):
+            self.assertEqual(self.talk(data=pre_tool(SESSION, "Agent", {"agent_type": "mapper", "prompt": "x", "description": "x"}), deadline=time.time() + 0.5), [{"ok": False, "why": "late"}])
+        self.drain()
+        self.assertEqual(self.service.windows, {})
+
     def test_the_event_of_a_payload_that_cannot_be_read_keeps_the_window(self) -> None:
         found = hookserve.HookService.window_of
         for raw in ("not json", "[]", "{}", json.dumps({"session_id": "s"}), json.dumps({"session_id": "s", "hook_event_name": 5}), "\udcff"):

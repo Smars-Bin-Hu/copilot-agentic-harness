@@ -335,7 +335,7 @@ class HookService:
 
     @staticmethod
     def window_of(raw: str, hook: Any) -> Tuple[str, bool]:
-        """(1.8.60) The session key of the payload (as `session_key`) and whether its event is one that takes no window (`hook.OPTIMISTIC`), from one reading of the payload. Never raises: a payload or a `hook` that cannot be read
+        """(1.8.60) The session key of the payload (as `session_key`) and whether the call takes no window (`hook.takes_no_lock`: a tool call judged on a snapshot of the session state; a subagent call, a question to the person and the call after a write keep their window, as every other event does), from one reading of the payload. Never raises: a payload or a `hook` that cannot be read
         gives the key it would have had and a window."""
         key = ""
         try:
@@ -347,7 +347,7 @@ class HookService:
                         key = value
                         break
                 try:
-                    return key, hook is not None and hook.event_of(data) in hook.OPTIMISTIC
+                    return key, hook is not None and hook.takes_no_lock(data)
                 except BaseException:  # noqa: BLE001
                     pass
         except BaseException:  # noqa: BLE001
@@ -374,7 +374,7 @@ class HookService:
                     del self.windows[key]
 
     def serve(self, sock: socket.socket) -> None:
-        """Judge one request. (1.8.60) A call waits for the window of its session, except a tool call (`hook.OPTIMISTIC`): a batch of parallel calls of one session waited for each other here, and the session state is now merged
+        """Judge one request. (1.8.60) A call waits for the window of its session, except a tool call that is judged on a snapshot of the session state (`hook.takes_no_lock`): a batch of parallel calls of one session waited for each other here, and the session state is now merged
         under a short lock at the end of each judgment (`hook.judge_optimistic`), so they are judged at once."""
         mark = getattr(self.local, "mark", None)
         mark = mark if mark is not None else {"t": {}}

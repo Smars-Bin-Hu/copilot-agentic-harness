@@ -407,6 +407,30 @@ assert.strictEqual(drawn.length, 0); assert.deepStrictEqual(api.state().late, {b
         self.assertIn("loader.failedOf(PARTS.strip(tab))", info)  # the strip: a mark with the reason, not a spinner for ever
         self.assertIn('bangTip: t("desk.part.failed", {why: failed.why})', info)
 
+    def test_the_row_of_rounds_stands_before_rounds_came_and_a_click_on_an_earlier_one_waits(self) -> None:
+        text = source("desk.js")
+        block = text[text.index("  function roundNumbers() {"):text.index("  // On an earlier round:")]
+        self.run_js(
+            "let loaded = false, routeWait = false, wantRound = 0, wantTab = '', current = 'plan';\n"
+            "const full = {round: 3, rounds: []}; let desk = full; const loader = {loaded: () => loaded}, drawn = [], shown = [];\n"
+            "const draw = (keep) => drawn.push(keep), showRound = (n, tab) => shown.push([n, tab]);\n"
+            "const h = (tag, a, ...k) => ({tag, a, k: k.flat(), on: {}, addEventListener(what, fn) { this.on[what] = fn; }}), t = (k, v) => k + ':' + v.round;\n"
+            + block + "\n"
+            "let row = roundSwitch();\n"
+            "assert.deepStrictEqual(row.k.map((b) => b.k[0]), ['desk.round.pick:1', 'desk.round.pick:2', 'desk.round.pick.current:3']);   // from the core alone: the row is there at once\n"
+            "assert.deepStrictEqual(row.k.map((b) => b.a.class.includes(' on')), [false, false, true]);\n"
+            "row.k[0].on.click(); assert.strictEqual(routeWait, true); assert.strictEqual(wantRound, 1); assert.strictEqual(wantTab, 'plan');\n"
+            "assert.deepStrictEqual(drawn, [false]); assert.strictEqual(shown.length, 0);                    // Loading, and `rounds` is asked for first (draw focuses the loader)\n"
+            "row = roundSwitch(); assert.deepStrictEqual(row.k.map((b) => b.a.class.includes(' on')), [true, false, false]);   // the one waited for is marked\n"
+            "row.k[2].on.click(); assert.strictEqual(routeWait, false); assert.strictEqual(wantRound, 0); assert.deepStrictEqual(shown, [[3, 'plan']]);   // back to the current round: no more waiting\n"
+            "loaded = true; full.rounds = [{round: 1}, {round: 2}]; row = roundSwitch(); row.k[1].on.click();\n"
+            "assert.deepStrictEqual(shown.pop(), [2, 'plan']); assert.strictEqual(routeWait, false);         // `rounds` is here: shown at once, as before\n"
+            "full.rounds = []; assert.strictEqual(roundSwitch(), null);                                      // it came and there is none: no row\n"
+            "full.round = 1; loaded = false; assert.strictEqual(roundSwitch(), null);                        // a task in its first round never has the row\n"
+            "{ const loader = null; }\n"
+        )
+        self.assertIn("ui.rounds.set(JSON.stringify([roundNumbers(), desk.past && desk.past.round, routeWait && wantRound])", text)  # the key is the numbers, never the rounds themselves
+
     def test_reshown_footer_says_checking_then_goes_back(self) -> None:
         self.desk_block(r"""
 const L = api.loader; L.focus("review", false); L.start(); await settle(); while (posts.some((p) => !p.done)) await answer({}, 1);

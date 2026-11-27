@@ -46,7 +46,7 @@
     onFail: (part) => partFailed(part),
   }) : null;
   let poller = null;  // pollEvery's handle: it says when its poll has stopped for good
-  let checking = false, checkedAt = "", waitedAt = Date.now(), late = null, routeWait = false;  // checking: the footer says "checking" (the page was shown again); checkedAt: the last answer for the core; late: a drawing put off while the person types
+  let checking = false, checkedAt = "", waitedAt = Date.now(), late = null, routeWait = false, wantRound = 0, wantTab = "";  // wantRound, wantTab: the earlier round (and tab) the page waits to show while `rounds` has not come; checking: the footer says "checking" (the page was shown again); checkedAt: the last answer for the core; late: a drawing put off while the person types
   const typingNow = () => document.activeElement && ["TEXTAREA", "INPUT"].includes(document.activeElement.tagName);
   const notLoaded = (part) => Boolean(loader) && !desk.past && !loader.loaded(part);
   // A tab whose part has not come: it is there when `hints` says so (the strip shows it with a spinner where the count will be). undefined: no waiting, the page decides as before.
@@ -58,7 +58,7 @@
   };
   // An ask for a part failed. `rounds` for a link to an earlier round: the page falls back to the current round and asks for the open tab's parts as usual. A part the open tab or the strip waits for: drawn again, so the reason stands where the spinner was.
   function partFailed(part) {
-    if (part === "rounds" && routeWait) { routeWait = false; draw(true, false); return; }
+    if (part === "rounds" && routeWait) { routeWait = false; wantRound = 0; draw(true, false); return; }
     if (ui.gone || desk.past || loader.loaded(part)) return;
     if (SERVE.busy() || typingNow()) { late = {body: true}; return; }
     draw(true, false);
@@ -96,10 +96,11 @@
   }
   // #r1/plan on a page that has not got `rounds` yet: asked first, the round is drawn when it comes
   function routeRound() {
-    routeWait = false;
-    if (!route || !(full.rounds || []).some((item) => item.round === Number(route[1]))) return;
-    desk = pastView(full, Number(route[1]));
-    current = tabs.includes(asked) && visible(asked) ? asked : firstTab();
+    const number = wantRound || (route ? Number(route[1]) : 0), tab = wantRound ? wantTab : asked;
+    routeWait = false; wantRound = 0;
+    if (!number || !(full.rounds || []).some((item) => item.round === number)) return;
+    desk = pastView(full, number);
+    current = tabs.includes(tab) && visible(tab) ? tab : firstTab();
   }
   function pullParts() {
     flushLate();
@@ -194,6 +195,7 @@
   let current = "overview";
   let leavingMode = false;  // "Back to Interactive" was pressed: see otherMode
   routeWait = Boolean(loader && route);  // 1.9.x parts: `rounds` has not come, the page asks for it first
+  if (routeWait) { wantRound = Number(route[1]); wantTab = asked; }
   if (route && (full.rounds || []).some((item) => item.round === Number(route[1]))) desk = pastView(full, Number(route[1]));
   current = tabs.includes(asked) && visible(asked) ? asked : firstTab();
 
@@ -441,13 +443,25 @@
   const taskLink = (name) => (saved ? h("b", null, name) : h("a", {href: "/task/" + encodeURIComponent(name)}, name));  // a saved page links to no board
 
   // "Round 1 · Round 2 (current)": only a task that was written back and opened again has more than one.
+  // 1.9.x parts: before `rounds` has come the core already says which round this is, so the row stands from the first drawing (it does not push the page down when the part comes);
+  // a click on an earlier round then shows Loading until the part is here (the way of a #r1/plan link).
+  function roundNumbers() {
+    if ((full.rounds || []).length) return [...full.rounds.map((item) => item.round), full.round];
+    if (loader && !loader.loaded("rounds") && Number(full.round) > 1) return Array.from({length: Number(full.round)}, (unused, at) => at + 1);
+    return null;
+  }
+  function pickRound(number) {
+    if (number !== full.round && loader && !loader.loaded("rounds")) { wantRound = number; wantTab = current; routeWait = true; draw(false); return; }
+    routeWait = false; wantRound = 0;
+    showRound(number, current);
+  }
   function roundSwitch() {
-    if (!(full.rounds || []).length) return null;
-    const numbers = [...full.rounds.map((item) => item.round), full.round];
-    const shownRound = desk.past ? desk.past.round : full.round;
+    const numbers = roundNumbers();
+    if (!numbers) return null;
+    const shownRound = routeWait && wantRound ? wantRound : desk.past ? desk.past.round : full.round;
     return h("nav", {class: "subtabs small round-switch"}, numbers.map((number) => {
       const button = h("button", {type: "button", class: "subtab" + (number === shownRound ? " on" : "")}, t(number === full.round ? "desk.round.pick.current" : "desk.round.pick", {round: number}));
-      button.addEventListener("click", () => { if (number !== shownRound) showRound(number, current); });
+      button.addEventListener("click", () => { if (number !== shownRound) pickRound(number); });
       return button;
     }));
   }
@@ -773,7 +787,7 @@
       }
       return nodes;
     });
-    ui.rounds.set(JSON.stringify([full.rounds, full.round, desk.past && desk.past.round]), () => roundSwitch());
+    ui.rounds.set(JSON.stringify([roundNumbers(), desk.past && desk.past.round, routeWait && wantRound]), () => roundSwitch());  // the numbers, not the rounds themselves (hundreds of KB on a long task, on every drawing)
     const canReopen = served() && full.status === "closed" && !desk.past && !handedOff(desk) && Boolean(desk.reopen) && SERVE.runs("reopen") && typeof REOPEN !== "undefined";  // 1.8.21: a closed task, not an earlier round's view
     ui.reopen.set(canReopen ? JSON.stringify(desk.reopen) : "", () => (canReopen ? REOPEN.pill(desk.name, desk.reopen) : null));
     ui.review.set(JSON.stringify([full.settings && [full.settings.n, full.settings.max_n], full.status, desk.past && full.round]), () => reviewButton());

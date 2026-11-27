@@ -353,7 +353,7 @@ class WiringTests(HubCase):
     def test_the_polled_reads_do_not_touch_the_hub_and_a_write_does(self) -> None:
         cookie = self.pair()
         self.hub.touched.clear()
-        for path, body in (("/api/desk", {"task": NAME}), ("/api/super", {}), ("/api/super/talk", {}), ("/api/super/pulse", {}), ("/api/act", {"action": "pause", "task": TASK, "step": "preview"}),
+        for path, body in (("/api/desk", {"task": NAME}), ("/api/part", {"task": NAME, "part": "core"}), ("/api/part", {"task": NAME, "part": "files"}), ("/api/super", {}), ("/api/super/talk", {}), ("/api/super/pulse", {}), ("/api/act", {"action": "pause", "task": TASK, "step": "preview"}),
                            ("/api/batch", {"step": "preview"}), ("/api/close", {"task": TASK, "step": "steps"})):
             self.request("POST", path, body, cookie=cookie)
         self.assertEqual(self.hub.touched, [])

@@ -53,6 +53,22 @@ class SnapListingTests(unittest.TestCase):
         self.assertEqual(self.walks, ["t", "other"])
         self.assertEqual([item["path"] for item in second], ["a.md"])
 
+    def test_the_files_and_their_digests_share_one_walk_in_a_pass(self) -> None:
+        self.snap.result_files = self.real  # type: ignore[assignment]
+        real_found, walks = self.snap.found_files, []
+        self.snap.found_files = lambda root, task: (walks.append(task), [("a.md", self.folder / "a.md")])[1]  # type: ignore[assignment]
+        try:
+            with filecache.one_pass():
+                files = self.snap.result_files(self.folder, "t")
+                files.append(("added by a caller", self.folder))
+                self.assertEqual([item["path"] for item in self.snap.listing(self.folder, "t")], ["a.md"])
+                self.assertEqual(len(self.snap.result_files(self.folder, "t")), 1)
+            self.assertEqual(walks, ["t"])
+            self.snap.result_files(self.folder, "t")
+            self.assertEqual(walks, ["t", "t"])
+        finally:
+            self.snap.found_files = real_found  # type: ignore[assignment]
+
     def test_outside_a_pass_and_in_the_next_pass_the_folder_is_walked_again(self) -> None:
         self.snap.listing(self.folder, "t")
         self.snap.listing(self.folder, "t")

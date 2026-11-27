@@ -160,7 +160,7 @@ class ServedTests(test_boardserve.ServeCase):
         for path in sorted(paths - reads - tells):
             status, data, _ = self.request("POST", path, {"task": test_boardserve.TASK, "text": "hi"})
             self.assertEqual(status, 403, (path, str(data)[:200]))
-        self.assertTrue({"/api/stream", "/api/state"} <= paths - reads - tells)  # the two that carry the rows are refused like every other
+        self.assertTrue({"/api/stream", "/api/state", "/api/part"} <= paths - reads - tells)  # the two that carry the rows and the one that carries a part of a task page are refused like every other (/api/part is no read here: it needs the pairing)
 
     def test_reopen_needs_no_pairing_and_the_button_is_in_the_page_files(self) -> None:
         self.assertEqual(self.request("POST", "/api/reopen", {})[0], 200)

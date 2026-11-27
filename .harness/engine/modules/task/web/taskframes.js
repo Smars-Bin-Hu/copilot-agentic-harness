@@ -1,6 +1,7 @@
 // Task pages in tabs, one iframe of `/task/<name>?embed=1` each (1.8.36): what the workbench's Task pane and the board's task window (taskwin.js) share.
 // A frame that is not shown is hidden, never destroyed or moved (a moved iframe reloads), so a tab switch is instant; a hidden frame asks nothing (common.js `unseen`) and looks again when it shows (`wake`).
 // At most MAX frames stay loaded: past it, the one seen longest ago is unloaded and its tab stays, faded (`cold`); a click loads it again. `warm(name)` loads one page ahead (a hover), kept WARM_MS unless it is opened.
+// 1.9: a closed tab does not destroy its loaded frame: it is parked (hidden, with the time) and opening the task again takes that frame back, no reload, and tells its page with `harness:reshown`. At most PARKED_MAX parked, counted inside MAX with the frames of open tabs; the one parked longest ago goes first, and a frame of an open tab never goes for a parked one.
 // The caller gives the two nodes (the tab strip, the box of the frames) and the class prefix of its look (`wb` or `tw`: `<p>-tab`, `<p>-tab-n`, `<p>-tab-x`, `<p>-frame`).
 // Needs common.js (h, t, spinner, shownName, stateTag), and store.js when the board runs the 1.9 core.
 "use strict";
@@ -8,15 +9,19 @@
 const TASKFRAMES = (function () {
   const MAX = 6;
   const WARM_MS = 20000;
+  const PARKED_MAX = 4;
   const url = (name) => "/task/" + encodeURIComponent(name);
 
   // A hidden frame asked nothing: it looks again at once when it shows (common.js pollEvery listens to visibilitychange).
+  // A parked frame is shown again: its page is told once (it looks again at once and says how old its numbers are).
+  function reshown(frame) { try { frame.contentDocument.dispatchEvent(new Event("harness:reshown")); } catch (error) { /* not reachable: wake still makes it look */ } }
   function wake(frame) { setTimeout(() => { try { frame.contentDocument.dispatchEvent(new Event("visibilitychange")); } catch (error) { /* not loaded yet: it asks on its next round */ } }, 0); }
 
   // options: {tabs, frames, prefix, changed(), closed(name), title(name)}
   function create(options) {
     const p = options.prefix;
     let tabs = [], active = "", warm = null, shown = true;
+    let parked = [];  // {name, frame, at}, the one parked longest ago first
     const changed = () => { if (options.changed) options.changed(); };
     const find = (name) => tabs.find((tab) => tab.name === name) || null;
 
@@ -39,23 +44,37 @@ const TASKFRAMES = (function () {
       const frame = h("iframe", {class: p + "-frame", src: url(name) + "?embed=1", "aria-label": options.title ? options.title(name) : name, hidden: ""});  // aria-label, not title: a title shows as a tooltip anywhere over the page
       frame.wait = h("div", {class: p + "-wait", role: "status", "aria-label": t("board.serve.working")}, spinner());
       frame.taskName = name;
-      frame.addEventListener("load", () => settled(frame));
+      frame.addEventListener("load", () => { frame.loaded = true; settled(frame); });
       waiting.add(frame);
       head(frame);
       options.frames.append(frame, frame.wait);
       return frame;
     }
     function drop(frame) { settled(frame); frame.remove(); }
+    // parking: only a frame whose page has loaded is worth keeping (one that never fired `load` failed or is still loading: it is dropped, and a reopen starts clean)
+    function unpark(name) { const i = parked.findIndex((one) => one.name === name); return i < 0 ? null : parked.splice(i, 1)[0].frame; }
+    function park(frame) {
+      if (!frame.loaded) { drop(frame); return; }
+      const old = unpark(frame.taskName);
+      if (old) drop(old);
+      frame.hidden = true;
+      parked.push({name: frame.taskName, frame, at: Date.now()});
+      while (parked.length > PARKED_MAX) drop(parked.shift().frame);
+    }
     function load(tab) {
       if (tab.frame) return;
-      if (warm && warm.name === tab.name) { tab.frame = warm.frame; clearTimeout(warm.timer); warm = null; } else tab.frame = makeFrame(tab.name);
+      const back = unpark(tab.name);
+      if (back) { tab.frame = back; back.retaken = true; } else if (warm && warm.name === tab.name) { tab.frame = warm.frame; clearTimeout(warm.timer); warm = null; } else tab.frame = makeFrame(tab.name);
       tab.node.classList.remove("cold");
-      const loaded = tabs.filter((one) => one.frame && one !== tab);
-      if (loaded.length < MAX) return;
-      const oldest = loaded.sort((a, b) => a.seen - b.seen)[0];
-      drop(oldest.frame);
-      oldest.frame = null;
-      oldest.node.classList.add("cold");
+      for (;;) {  // the frames of the other tabs and the parked ones are at most MAX - 1: the parked one longest ago goes first, a frame of an open tab only when none is parked
+        const loaded = tabs.filter((one) => one.frame && one !== tab);
+        if (loaded.length + parked.length < MAX) return;
+        if (parked.length) { drop(parked.shift().frame); continue; }
+        const oldest = loaded.sort((a, b) => a.seen - b.seen)[0];
+        drop(oldest.frame);
+        oldest.frame = null;
+        oldest.node.classList.add("cold");
+      }
     }
     function sync() {
       const one = find(active);
@@ -65,7 +84,10 @@ const TASKFRAMES = (function () {
         if (tab.frame) {
           const was = tab.frame.hidden;
           tab.frame.hidden = !on;
-          if (on && was && shown) wake(tab.frame);
+          if (on && was && shown) {
+            if (tab.frame.retaken) { tab.frame.retaken = false; reshown(tab.frame); }
+            wake(tab.frame);
+          }
         }
         tab.node.classList.toggle("on", on);
         tab.label.setAttribute("aria-selected", on ? "true" : "false");
@@ -76,7 +98,7 @@ const TASKFRAMES = (function () {
     function close(name) {
       const tab = find(name);
       if (!tab) return;
-      if (tab.frame) drop(tab.frame);
+      if (tab.frame) park(tab.frame);
       tab.node.remove();
       tabs = tabs.filter((one) => one !== tab);
       if (active === name) active = tabs.length ? tabs[tabs.length - 1].name : "";
@@ -99,10 +121,10 @@ const TASKFRAMES = (function () {
     function select(name) { if (find(name)) { active = name; sync(); } }
     return {
       open, select, close,
-      closeAll() { for (const tab of tabs.slice()) { if (tab.frame) drop(tab.frame); tab.node.remove(); } tabs = []; active = ""; changed(); },
+      closeAll() { for (const tab of tabs.slice().sort((a, b) => a.seen - b.seen)) { if (tab.frame) park(tab.frame); tab.node.remove(); } tabs = []; active = ""; changed(); },  // the last seen are parked last: they stay when more than PARKED_MAX
       restore(names, at) { for (const name of names) if (name && !find(name)) add(name); if (find(at)) active = at; else if (tabs.length && !find(active)) active = tabs[tabs.length - 1].name; for (const tab of tabs) tab.node.classList.toggle("on", tab.name === active); },  // tabs only: nothing loads until one shows
       warm(name) {  // load a page ahead of a click; one at a time
-        if (!name || find(name) || (warm && warm.name === name)) return;
+        if (!name || find(name) || (warm && warm.name === name) || parked.some((one) => one.name === name)) return;  // a parked frame of the task is already loaded: never both
         if (warm) { clearTimeout(warm.timer); drop(warm.frame); }
         const frame = makeFrame(name);
         warm = {name, frame, timer: setTimeout(() => { if (warm && warm.frame === frame) { drop(frame); warm = null; } }, WARM_MS)};
@@ -114,5 +136,5 @@ const TASKFRAMES = (function () {
       count: () => tabs.length,
     };
   }
-  return {create, url, wake, MAX};
+  return {create, url, wake, MAX, PARKED_MAX};
 })();

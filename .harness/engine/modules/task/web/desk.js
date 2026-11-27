@@ -31,6 +31,67 @@
   let shown = JSON.stringify(full);
   const steady = (text) => text.replace(/"as_of":"[^"]*"/, "").replace(/"waited_s":[\d.]+/g, "");  // the time of asking and the time waited are not a change: a redraw would close a card the pointer is on
   const same = (a, b) => steady(a) === steady(b);
+  // 1.9.x parts: begin
+  // The page in parts (parts.js, design 12): only in hub mode and when the server sent `desk.parts`. The first HTML holds the core and an empty placeholder for every other part; `loader` asks for the rest
+  // and puts it into `full` in place. With no `loader` (classic core, a saved copy) nothing below runs and the page is what it was.
+  const loader = typeof PARTS !== "undefined" && DATA.core === "hub" && DATA.desk.parts && typeof SERVE !== "undefined" && DATA.serve && DATA.serve.refresh ? PARTS.create({
+    task: DATA.desk.name, target: full, parts: DATA.desk.parts,
+    post: (path, body) => SERVE.post(path, body),
+    rowV: () => { const row = STORE.on() ? STORE.get(DATA.desk.name) : null; return row && !row.pending ? row.v : undefined; },
+    epoch: () => (STORE.on() ? STORE.epoch() : ""),
+    seen: () => !document.hidden && !unseen(),
+    onPart: (part, info) => partArrived(part, info),
+    onSame: (part) => partSame(part),
+    onError: (error) => { if (!(error && error.offline)) pullFailed(error); },
+  }) : null;
+  let checking = false, checkedAt = "", waitedAt = Date.now(), late = null, routeWait = false;  // checking: the footer says "checking" (the page was shown again); checkedAt: the last answer for the core; late: a drawing put off while the person types
+  const typingNow = () => document.activeElement && ["TEXTAREA", "INPUT"].includes(document.activeElement.tagName);
+  const notLoaded = (part) => Boolean(loader) && !desk.past && !loader.loaded(part);
+  // A tab whose part has not come: it is there when `hints` says so (the strip shows it with a spinner where the count will be). undefined: no waiting, the page decides as before.
+  const hubWait = (tab) => (loader && !desk.past && PARTS.hinted(tab) && !loader.ready(PARTS.strip(tab)) ? Boolean((full.hints || {})[tab]) : undefined);
+  const footText = (stamp) => t(saved ? "desk.snapshot.footer" : checking ? "desk.footer.checking" : "desk.footer", {as_of: when(stamp || desk.as_of, 0, 19)});
+  const loadingBody = () => h("p", {class: "tk-loading", role: "status"}, spinner(), t("desk.loading"));
+  function setFoot() {
+    const foot = ui.foot && ui.foot.querySelector("footer");
+    if (foot && foot.firstChild) foot.firstChild.textContent = footText(checkedAt);
+  }
+  // A part came and was merged: draw the header, the strip and the open tab again; the body only when the tab reads the part. Not while a dialog is open or the person types, unless a pull asked for it (as the poll
+  // always did): then the drawing waits for the next round of the timer (flushLate).
+  function partArrived(part, info) {
+    desk = desk.past ? pastView(full, desk.past.round) : full;
+    if (part === "core") { SHELL.vs(full.vscode); drafts.stale = true; waitedAt = Date.now(); checkedAt = new Date().toISOString(); }
+    if (part === "rounds" && routeWait) routeRound();
+    if (!visible(current)) current = firstTab();
+    const body = PARTS.reads(current, Boolean(desk.past), part);
+    if (!info.forced && (SERVE.busy() || typingNow())) { late = {body: Boolean(late && late.body) || body}; return; }
+    late = null;
+    draw(true, !body);
+  }
+  function partSame(part) {
+    if (part !== "core") return;
+    checkedAt = new Date().toISOString();
+    const waited = desk.waited_s;
+    if (waited !== null && waited !== undefined) document.querySelectorAll(".tk-waited:not(.st-run)").forEach((node) => { node.textContent = t("desk.waited", {time: clock(waited + (Date.now() - waitedAt) / 1000)}); });
+    setFoot();
+  }
+  function flushLate() {
+    if (!late || SERVE.busy() || typingNow()) return;
+    const body = late.body;
+    late = null;
+    draw(true, !body);
+  }
+  // #r1/plan on a page that has not got `rounds` yet: asked first, the round is drawn when it comes
+  function routeRound() {
+    routeWait = false;
+    if (!route || !(full.rounds || []).some((item) => item.round === Number(route[1]))) return;
+    desk = pastView(full, Number(route[1]));
+    current = tabs.includes(asked) && visible(asked) ? asked : firstTab();
+  }
+  function pullParts() {
+    flushLate();
+    return loader.poll().then(setFoot, pullFailed);
+  }
+  // 1.9.x parts: end
   // The tabs are in five groups (1.6.16): the top row has Live and the groups, the open group has a second row. A group with no tab is not there; a group with one goes straight to it.
   const GROUPS = [
     {id: "live", tabs: ["live"]},
@@ -69,7 +130,7 @@
   const hashOf = (tab) => "#" + (desk.past ? "r" + desk.past.round + "/" : "") + tab;
   // The tab a task opens on: Live for a task of a served page that is open or not started, else Overview.
   const firstTab = () => (ownTab("live") && desk.status !== "closed" ? "live" : tabs.find((tab) => ownTab(tab) && tab !== "docs" && tab !== "live") || "overview");
-  const visible = (tab) => (tab === "docs" ? extra().length > 0 : ownTab(tab));
+  const visible = (tab) => { const wait = hubWait(tab); return wait !== undefined ? wait : tab === "docs" ? extra().length > 0 : ownTab(tab); };
   // The server sent the task again: draw the round that is open from the new data.
   function setDesk(next) {
     full = next;
@@ -86,6 +147,8 @@
   }
   // A tab is there when the kind of the task has it, or when its file is there (M40-1): a test task has no plan and no diff; a question has no log.
   const ownTab = (tab) => {
+    const wait = hubWait(tab);  // 1.9.x parts: a part that has not come is told apart from an empty one
+    if (wait !== undefined) return wait;
     if (tab === "live") return served() && !desk.past;  // a saved copy and an earlier round have no live chat
     if (desk.past && !PAST_TABS.includes(tab)) return false;
     if (desk.past && tab === "plan") return Boolean(doc(FILES.plan));
@@ -102,9 +165,10 @@
     if (tab === "intake") return Boolean(desk.intake) && served();  // a saved copy has no server to write to
     return true;
   };
-  const extra = () => desk.docs.filter((item) => !Object.keys(FILES).some((tab) => FILES[tab] === item.name && ownTab(tab)) && item.name !== "REQ.md" && !(desk.test && item.name === "TEST-GUIDE.md") && !(desk.commit && item.name === "COMMIT-MESSAGE.md"));  // these have a tab of their own
+  const extra = () => desk.docs.filter((item) => !Object.keys(FILES).some((tab) => FILES[tab] === item.name && ownTab(tab)) && item.name !== "REQ.md" && !((desk.test || notLoaded("test")) && item.name === "TEST-GUIDE.md") && !((desk.commit || notLoaded("changes")) && item.name === "COMMIT-MESSAGE.md"));  // these have a tab of their own
   let current = "overview";
   let leavingMode = false;  // "Back to Interactive" was pressed: see otherMode
+  routeWait = Boolean(loader && route);  // 1.9.x parts: `rounds` has not come, the page asks for it first
   if (route && (full.rounds || []).some((item) => item.round === Number(route[1]))) desk = pastView(full, Number(route[1]));
   current = tabs.includes(asked) && visible(asked) ? asked : firstTab();
 
@@ -146,7 +210,7 @@
     return chip;
   }
   function withEvidence(text) {
-    if (!desk.evidence || !text.includes("[E")) return text;
+    if (!desk.evidence || !text.includes("[E") || notLoaded("runs")) return text;  // runs that have not come are not "no such run"
     const out = [];
     let from = 0;
     for (const found of text.matchAll(CITED)) {
@@ -1659,6 +1723,7 @@
   function tabInfo(tab) {
     const name = t("desk.tab." + tab);
     const mine = canAct();
+    if (loader && !desk.past && !loader.ready(PARTS.strip(tab))) return {name, loading: true, bang: tab === "changes" && mine && desk.waiting_why === "promote"};  // 1.9.x parts: a spinner where the count will be
     if (tab === "req") return {name, bang: desk.req_unconfirmed || desk.req_sections.length > 0, bangTip: desk.req_sections.length ? t("desk.tab.bang.unfinished", {sections: desk.req_sections.join(", ")}) : ""};  // waits for the person's confirmation, or is not written to the end
     if (tab === "plan") return {name, bang: mine && desk.waiting_why === "plan"};
     if (tab === "todo") return {name, count: desk.todo.total ? desk.todo.done + "/" + desk.todo.total : ""};
@@ -1677,7 +1742,8 @@
     if (tab === "intake") { const reads = desk.intake.files.filter((item) => !item.original && !item.report && !item.path.startsWith("media/")).length; return {name, count: reads ? String(reads) : ""}; }  // the same set as "What the agent reads"
     return {name};
   }
-  const tabText = (info) => info.name + (info.count ? " " + info.count : "") + (info.bang ? " !" : "");
+  const tabText = (info) => info.name + (info.count ? " " + info.count : "") + (info.loading ? " " + t("desk.loading") : "") + (info.bang ? " !" : "");
+  const countMark = (info) => (info.loading ? h("span", {class: "tk-n tk-keep tk-n-wait"}, spinner()) : info.count ? h("span", {class: "tk-n" + (loader ? " tk-keep" : "")}, info.count) : null);  // 1.9.x parts: the width of a count is kept while a spinner stands in its place
 
   // The groups that have a tab to show: {id, tabs (the visible ones), single (a group of one goes straight to its tab)}.
   function shownGroups() {
@@ -1696,7 +1762,7 @@
       const target = single ? group.tabs[0] : (group.tabs.includes(lastTab[group.id]) ? lastTab[group.id] : group.tabs[0]);
       const summary = single ? tabText(infos[0]) : t("desk.tab.group", {group: info.name, tabs: infos.map(tabText).join(", ")});
       const button = h("button", {type: "button", role: "tab", class: "tk-tab" + (on ? " on" : "") + (single ? "" : " has-sub"), "aria-selected": on ? "true" : "false", tabindex: on ? "0" : "-1", "data-key": "g:" + group.id, title: summary, "aria-label": summary},
-        info.name, info.count ? h("span", {class: "tk-n"}, info.count) : null, info.bang ? h("i", {class: "tk-bang", title: info.bangTip || t("desk.tab.bang")}) : null);
+        info.name, countMark(info), info.bang ? h("i", {class: "tk-bang", title: info.bangTip || t("desk.tab.bang")}) : null);
       button.addEventListener("click", () => goTab(on && !single ? current : target));
       return button;
     }));
@@ -1707,7 +1773,7 @@
         const info = tabInfo(tab);
         const on = tab === current;
         const button = h("button", {type: "button", role: "tab", class: "tk-tab" + (on ? " on" : ""), "aria-selected": on ? "true" : "false", tabindex: on ? "0" : "-1", "data-key": "t:" + tab, "aria-label": tabText(info)},
-          info.name, info.count ? h("span", {class: "tk-n"}, info.count) : null, info.bang ? h("i", {class: "tk-bang", title: info.bangTip || t("desk.tab.bang")}) : null);
+          info.name, countMark(info), info.bang ? h("i", {class: "tk-bang", title: info.bangTip || t("desk.tab.bang")}) : null);
         button.addEventListener("click", () => goTab(tab));
         return button;
       })));
@@ -2892,6 +2958,7 @@
   }
 
   function body() {
+    if (loader && !desk.past && loader.loading(current)) return loadingBody();  // 1.9.x parts: not "nothing here" but "not here yet"
     if (current === "live") return livePane();
     if (current === "overview") {
       return [h("p", {class: "hint top"}, t("desk.overview.hint") + (doc("REQ.md") ? " " + t("desk.overview.req") : "")), markdown("TASK.md", t("desk.missing.task"))];
@@ -2923,7 +2990,8 @@
   // A redraw changes the parts of the page that depend on the data: the header is changed in place (paintHead), the card of waits, the tabs and the open tab are made again. A list or a code window that
   // scrolls by itself (marked `data-keep`) is put back where it was, and so is the focus on a tab. A text box marked `data-keep` that the person is typing in gets its focus and its caret back too
   // (1.6.107: a picture pasted into the results made the box start again at its top, with no focus).
-  function draw(keepScroll) {
+  function draw(keepScroll, chromeOnly) {
+    if (loader) loader.focus(current, Boolean(desk.past) || routeWait);  // 1.9.x parts: the parts of the open tab come first
     docOutputs = 0;  // the same block keeps the same id from one drawing to the next
     shell();
     remember(current);
@@ -2938,11 +3006,13 @@
     paintLive();
     if (typeof AUTORUN !== "undefined") AUTORUN.watch({task: desk.name, run: served() && !saved && !desk.past && Boolean(desk.autorun || desk.autorun_run), on: Boolean(desk.autorun), onTrace: traceAt});
     fill(ui.tabs, nav());
-    fill(ui.pane, body());
-    ui.pane.hidden = !ui.pane.firstChild;
+    if (!chromeOnly) {  // 1.9.x parts: a part the open tab does not read draws the header and the strip only
+      fill(ui.pane, body());
+      ui.pane.hidden = !ui.pane.firstChild;
+    }
     fill(ui.foot, [typeof SERVE === "undefined" && !saved ? h("p", {class: "sub"}, t("board.copy.hint")) : saved ? null : SERVE.banner(true),  // quiet: the mark beside the VS Code pill says it is paired
 
-      h("footer", null, t(saved ? "desk.snapshot.footer" : "desk.footer", {as_of: when(desk.as_of, 0, 19)}), copyright())]);  // a null would be drawn as the word "null"
+      h("footer", null, footText(checkedAt), copyright())]);  // a null would be drawn as the word "null"
     if (focusKey) { const again = ui.tabs.querySelector('[data-key="' + focusKey + '"]'); if (again) again.focus({preventScroll: true}); }
     if (typing) {
       const again = [...app.querySelectorAll("[data-keep]")].find((node) => node.dataset.keep === typing.key);
@@ -2988,6 +3058,7 @@
   // 1.9.x views: end
   // Ask the server for the task again and draw what changed (keeping the open tab, the scroll, and every node that did not change).
   function pull() {
+    if (loader) return pullParts();  // 1.9.x parts: the core and the open tab's parts, by their own numbers
     return SERVE.post("/api/desk", {task: desk.name, trace: current === "trace"}).then((data) => {
       SHELL.vs(data.desk.vscode);
       if (!data.desk.trace.tree && desk.trace.tree) data.desk.trace.tree = desk.trace.tree;  // asked for only while its tab is open
@@ -3002,20 +3073,34 @@
       setDesk(data.desk);
       shown = text;
       draw(true);
-    }, (error) => {
-      if (error && error.offline) throw error;
-      if (error && error.data && error.data.gone && !ui.gone) {  // archived or removed while this page was open: what it shows is no longer there
-        ui.gone = true;
-        ui.wait.hidden = false;
-        ui.wait.replaceChildren(h("section", {class: "tk-need strong"}, h("p", {class: "tk-need-p"}, error.message), h("a", {class: "act", href: "/"}, t("desk.gone.back"))));
-      }
-    });
+    }, pullFailed);
+  }
+  function pullFailed(error) {
+    if (error && error.offline) throw error;
+    if (error && error.data && error.data.gone && !ui.gone) {  // archived or removed while this page was open: what it shows is no longer there
+      ui.gone = true;
+      ui.wait.hidden = false;
+      ui.wait.replaceChildren(h("section", {class: "tk-need strong"}, h("p", {class: "tk-need-p"}, error.message), h("a", {class: "act", href: "/"}, t("desk.gone.back"))));
+    }
   }
   if (typeof SERVE !== "undefined" && DATA.serve.refresh) {
     Run.attach(desk.name);
     STORE.start(DATA);  // 1.9: does nothing unless the server sent `core: "hub"`
     SERVE.onChange(() => pull());  // after a click that changed something (a setting, a message sent): in place, so the reply panel and what was typed stay; a reload would drop them. 1.8.50: the promise goes back to `SERVE.done`, so a card can stay until the page shows what the click did
-    if (current === "trace") pull();  // opened on this tab: the page came without the tree
+    // 1.9.x parts: begin
+    if (loader) {  // the parts come one at a time from here (the open tab's first); a change of the task's row marks them stale; a page shown again looks at once
+      loader.start();
+      if (STORE.on()) STORE.watch(() => loader.check());
+      document.addEventListener("harness:reshown", () => {
+        if (ui.gone) return;
+        checking = true;
+        setFoot();
+        const done = () => { checking = false; setFoot(); };
+        pullParts().then(done, done);
+      });
+    }
+    // 1.9.x parts: end
+    if (current === "trace" && !loader) pull();  // opened on this tab: the page came without the tree
     const typing = () => document.activeElement && ["TEXTAREA", "INPUT"].includes(document.activeElement.tagName);  // a redraw would take the focus from what the person is typing
     if (typeof LIVE !== "undefined") {  // the stream is asked every second, the page every few: when the chat starts or stops waiting the rest follows at once, or the two say different things for a moment
       let chat = "";

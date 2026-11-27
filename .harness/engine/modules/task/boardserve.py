@@ -70,7 +70,7 @@ from core.paths import board_serve_file, board_serve_port, utc_now
 from core import company, programs as core_programs, reinstall, setup as core_setup, shortcmd, skillboard, wizard as core_wizard
 
 from . import chatrounds, testrecord
-from . import boardstream, hookserve
+from . import boardstream, hookserve, taskparts
 from . import kbview
 from . import bundlejob, setupjob
 from . import taskfileedit
@@ -95,11 +95,11 @@ KNOWN_POST = frozenset((
     "/api/setup", "/api/shutdown", "/api/skill", "/api/status", "/api/steer", "/api/stop", "/api/super", "/api/super/ask", "/api/super/history",
     "/api/super/history/act", "/api/super/preview", "/api/super/pulse", "/api/super/recharge", "/api/super/route", "/api/super/send",
     "/api/super/talk", "/api/tell", "/api/term", "/api/title", "/api/undo", "/api/unqueue", "/api/verdict", "/api/void", "/api/wall",
-    "/api/wallfolder", "/api/wallpick", "/api/stream", "/api/state", "/api/notice",
+    "/api/wallfolder", "/api/wallpick", "/api/stream", "/api/state", "/api/notice", "/api/part",
 ))  # 1.8.60: the POST paths the handler answers; the meter names any other path `http POST other` (test_meter checks this list against the handler)
 READ_ONLY = frozenset((
     "/api/board", "/api/callrecord", "/api/company", "/api/connections", "/api/copilot-account", "/api/desk", "/api/doctor-again", "/api/file", "/api/gh", "/api/kb", "/api/live", "/api/machine", "/api/meter",
-    "/api/notice", "/api/pair", "/api/reach", "/api/ready", "/api/reopen", "/api/rounds", "/api/shutdown", "/api/state", "/api/status", "/api/stream", "/api/super", "/api/super/history", "/api/super/preview",
+    "/api/notice", "/api/pair", "/api/part", "/api/reach", "/api/ready", "/api/reopen", "/api/rounds", "/api/shutdown", "/api/state", "/api/status", "/api/stream", "/api/super", "/api/super/history", "/api/super/preview",
     "/api/super/pulse", "/api/super/talk", "/api/term", "/api/wall", "/api/wallfolder", "/api/wallpick",
 ))  # 1.9.x: the POST paths that change no task file, approval, queue or chat (they read, or change a setting of the person): the board calls `hub.touch()` after every other POST.
 # A path missing here costs a rebuild of every task each time it is called, so a path the pages poll (/api/desk, /api/super, /api/super/talk, /api/super/pulse) must never be missing.
@@ -423,6 +423,7 @@ class Board:
         self.server: Any = None
         self.hub_check: Any = None  # 1.9.x: the checker thread, only with HARNESS_HUB_COMPARE
         self.hub: Any = None  # 1.9.x: the state hub, only with `board.core` = hub (`start_hub`); None is the classic board
+        self.versions = taskparts.Versions()  # 1.9.x: the version of each part of each task page (`/api/part`)
         self.hub_told: Dict[str, str] = {}  # 1.9.x: task name -> what its page said when the hub was last told that it is behind (`hub_behind`)
         self.notices = boardstream.Limit()  # the rate limit of /api/notice
         self.stop_asked = threading.Event()  # 1.8.11: set by POST /api/shutdown; the main loop of `serve` then ends as after Ctrl+C
@@ -895,7 +896,11 @@ class Board:
 
     def _desk(self, name: str, trace_tree: bool = False) -> Dict[str, Any]:
         found = taskdesk.desk(self.root, name, self.served, trace_tree)  # the tree reads whole logs: only for a Trace tab that is open
-        chat = self.link.chat_of(found["task"], name)
+        return self.decorated(found)
+
+    def decorated(self, found: Dict[str, Any]) -> Dict[str, Any]:
+        """What the board adds to the task's keys: its chat, the sub-agent line, the host's state, the wait and the ask, the steer and stop buttons, the settings. Shared by `_desk` and the `core` part."""
+        chat = self.link.chat_of(found["task"], found["name"])
         recent = chat.pop("recent", "")
         sub = chat.pop("sub", None) or tasksub.from_hooklog(self.root, tasks.read(self.root, found["task"]) or {})  # the chat's own line; else the hook log's
         if chat.get("bound"):
@@ -910,6 +915,36 @@ class Board:
         found["settings"] = self.settings_of(found["task"])
         found["reply_lang"] = chatsend.reply_of(self.root, found["task"])
         return found
+
+    def part_value(self, name: str, part: str) -> Dict[str, Any]:
+        """The keys of one part of the task page (1.9.x, taskparts). `core` is decorated like the desk and tells the hub when the page is behind its row."""
+        with filecache.one_pass():
+            if part != taskparts.CORE:
+                return taskparts.part_value(self.root, name, part, self.served, self.hub_row(name))
+            found = self.decorated(taskparts.core(self.root, name, self.served))
+        self.hub_behind(name, found)
+        return found
+
+    def hub_row(self, name: str) -> Optional[Dict[str, Any]]:
+        """The row the hub holds for the task, or None: a part of the task page takes the task's folder and whether it is open from it, with no walk of the folder."""
+        if self.hub is None:
+            return None
+        try:
+            found = self.hub.current()["rows"].get(name)
+            return dict(found) if isinstance(found, dict) else None
+        except Exception:  # noqa: BLE001 - the part then builds the row itself
+            return None
+
+    def part(self, name: str, part: str, have: Any = 0) -> Dict[str, Any]:
+        """The answer of `/api/part`: `{"same": true}`, or `{"v", "value"}` (a version is kept for each part of each task). Raises KeyError for a part not known, CommandError for a task not there."""
+        if not taskparts.known(part):
+            raise KeyError(part)
+        return taskparts.answer(self.versions, name, part, self.part_value(name, part), have)
+
+    def first_desk(self, name: str) -> Dict[str, Any]:
+        """`DATA.desk` of the first HTML in hub mode: `core` and the placeholders of the other parts."""
+        found = self.part(name, taskparts.CORE, 0)
+        return taskparts.first(found["value"], found["v"])
 
     def settings_of(self, task: str) -> Dict[str, Any]:
         """The row `Task settings` of the task page: the checks (0 to the cap), and the model and thinking level of the messages the board sends, from the models the host lists."""
@@ -977,7 +1012,7 @@ class Board:
         """The page of a task. `took`, when given, gets the seconds of each part (F8: the log line for a page slower than SLOW_CALL)."""
         marks = took if took is not None else {}
         began = time.monotonic()
-        data = self.desk(name)
+        data = self.desk(name) if self.hub is None else self.first_desk(name)  # 1.9.x: with the hub the page loads in parts (taskparts)
         marks["desk"], began = time.monotonic() - began, time.monotonic()
         info = self.serve_info({}, DESK_REFRESH)
         marks["info"], began = time.monotonic() - began, time.monotonic()
@@ -2560,8 +2595,19 @@ def handler_for(board: Board) -> type:
                 return self.answer(400, {"error": say("serve.refused.body")})
             path = urlparse(self.path).path
             self.quiet = path in READ_ONLY or (path in PREVIEWS and data.get("step") in ("preview", "steps"))  # 1.9.x: no touch of the hub after this request (see `touching`)
-            if path in ("/api/stream", "/api/state") and not board.paired(self.token()):  # 1.9.x: like /api/board
+            if path in ("/api/stream", "/api/state", "/api/part") and not board.paired(self.token()):  # 1.9.x: like /api/board
                 return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
+            if path == "/api/part":  # 1.9.x: one part of a task page (taskparts); only with the hub core, the classic board has the whole desk in the page and at /api/desk
+                if board.hub is None:
+                    return self.answer(404, {"error": say("serve.refused.request")})
+                try:
+                    return self.answer(200, board.part(str(data.get("task", "")), str(data.get("part", "")), data.get("have", 0)))
+                except KeyError:
+                    return self.answer(400, {"error": say("serve.refused.body")})
+                except CommandError as error:  # no such task any more: archived or removed while the page was open
+                    return self.answer(404, {"error": str(error), "gone": True})
+                except Exception as error:  # noqa: BLE001 - the page keeps what it shows
+                    return self.answer(404, {"error": str(error)})
             if path in ("/api/stream", "/api/state", "/api/notice"):  # 1.9.x: reads of the state hub; /api/notice has no pairing (the `harness` command has none) and can only mark a task to look at again
                 return {"/api/stream": boardstream.stream, "/api/state": boardstream.state, "/api/notice": boardstream.notice}[path](self, board, data)
             if path == "/api/pair":

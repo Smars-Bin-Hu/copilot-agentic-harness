@@ -1725,6 +1725,8 @@
   "desk.forked.from": "Forked from",
   "desk.forked.to": "Forked to",
   "desk.footer": "As of {as_of}. The page follows the task by itself while the board runs.",
+  "desk.loading": "Loading",
+  "desk.footer.checking": "As of {as_of} · checking",
   "desk.save": "Save as HTML",
   "desk.save.hint": "Saves this task as one file you can send. It is a copy of now: it does not change and has no buttons.",
   "desk.snapshot.footer": "A saved copy of the task as of {as_of}. It does not change and has no buttons.",

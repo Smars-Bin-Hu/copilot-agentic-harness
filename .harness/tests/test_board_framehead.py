@@ -53,13 +53,15 @@ EXPORT = "\n;global.TASKFRAMES = TASKFRAMES;\n"
 
 
 class FrameHeadTests(unittest.TestCase):
+    PRELUDE = PRELUDE
+
     def run_js(self, body: str) -> None:
         if not NODE:
             self.skipTest("node is not installed")
         code = (WEB / "taskframes.js").read_text(encoding="utf-8").replace('"use strict";', "", 1)
         with tempfile.TemporaryDirectory() as folder:
             file = Path(folder) / "check.js"
-            file.write_text(PRELUDE + code + EXPORT + "\n(async () => {\n" + body + "\n})().then(() => console.log('ok'), (e) => { console.error(e); process.exit(1); });\n", encoding="utf-8")
+            file.write_text(self.PRELUDE + code + EXPORT + "\n(async () => {\n" + body + "\n})().then(() => console.log('ok'), (e) => { console.error(e); process.exit(1); });\n", encoding="utf-8")
             done = subprocess.run([NODE, str(file)], capture_output=True, text=True, check=False)
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
         self.assertIn("ok", done.stdout)

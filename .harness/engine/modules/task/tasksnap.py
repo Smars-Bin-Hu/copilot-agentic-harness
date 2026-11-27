@@ -56,7 +56,12 @@ def is_result(relative: str) -> bool:
 
 
 def result_files(root: Path, task: str) -> List[Tuple[str, Path]]:
-    """Every result file of the task, as (path inside the task, file), sorted."""
+    """Every result file of the task, as (path inside the task, file), sorted. In one drawing of the board the folder is walked once (1.9): the row asks for the
+    files (is there a result yet) and for their digests (the dots of the checks), the stage ribbon and the Review data ask again. Outside a pass: walked every time."""
+    return list(filecache.in_pass("snap.files\0" + str(root) + "\0" + task, lambda: found_files(root, task)))
+
+
+def found_files(root: Path, task: str) -> List[Tuple[str, Path]]:
     folder = tasks.task_dir(root, task)
     found = []
     for path in sorted(folder.rglob("*")) if folder.is_dir() else []:

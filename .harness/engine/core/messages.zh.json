@@ -1725,6 +1725,8 @@
   "desk.forked.from": "fork 自",
   "desk.forked.to": "已 fork 到",
   "desk.footer": "截至 {as_of}。看板运行时，本页会随任务自动更新。",
+  "desk.loading": "加载中",
+  "desk.footer.checking": "截至 {as_of} · 正在核对",
   "desk.save": "另存为 HTML",
   "desk.save.hint": "把这个任务存成一个可以发给别人的文件。它是此刻的副本：不会再变，也没有按钮。",
   "desk.snapshot.footer": "这是任务在 {as_of} 的存档副本。不会再变，也没有按钮。",

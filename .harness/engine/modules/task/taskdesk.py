@@ -39,16 +39,18 @@ def row_of(root: Path, name: str) -> Optional[Dict[str, Any]]:
 def documents(root: Path, task: str) -> List[Dict[str, Any]]:
     folder = tasks.task_dir(root, task)
     names = sorted((path.name for path in folder.glob("*.md") if path.is_file()), key=lambda name: (FIRST.index(name) if name in FIRST else len(FIRST), name.lower()))
-    out = []
-    for name in names:
-        data = (folder / name).read_bytes()
-        text = data[:MAX_DOC_BYTES].decode("utf-8", errors="replace")
-        if name == tasks.TASK_FILE:
-            text = task_ops.without_placeholders(text)  # 1.7.38: the template's `<...>` lines are not an answer
-        tree = mdtree.parse(text)
-        tree["blocks"] = mdtree.resolve_images(tree["blocks"], "")
-        out.append({"name": name, "blocks": tree["blocks"], "cut": tree["cut"] or len(data) > MAX_DOC_BYTES})
-    return out
+    return [document_of(folder, name) for name in names]
+
+
+def document_of(folder: Path, name: str) -> Dict[str, Any]:
+    """One `.md` file at the root of the task folder as the page's element (`documents` and the first part of the page, 1.9.x, build it the same way)."""
+    data = (folder / name).read_bytes()
+    text = data[:MAX_DOC_BYTES].decode("utf-8", errors="replace")
+    if name == tasks.TASK_FILE:
+        text = task_ops.without_placeholders(text)  # 1.7.38: the template's `<...>` lines are not an answer
+    tree = mdtree.parse(text)
+    tree["blocks"] = mdtree.resolve_images(tree["blocks"], "")
+    return {"name": name, "blocks": tree["blocks"], "cut": tree["cut"] or len(data) > MAX_DOC_BYTES}
 
 
 def read_doc(path: Path, base: str = "") -> Optional[Dict[str, Any]]:

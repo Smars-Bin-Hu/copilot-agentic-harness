@@ -5,24 +5,26 @@ not the board's page: no pairing, no cookie) and a hook process asks it to judge
 judgment and it is not copied. The protocol is in `hookclient.py`.
 
 A request that is signed and well formed is answered at once with a signed `queued` line (the hook process then knows the board is alive and has the call, and waits for its turn: far longer than it waits for a first
-sign of life); the `start` line comes when the judging lock is free. `deadline` of the request is the last moment to begin, `due` (version 3) is when the hook process answers by itself: a call that cannot be finished
+sign of life); the `start` line comes when the window of its session is free. `deadline` of the request is the last moment to begin, `due` (version 3) is when the hook process answers by itself: a call that cannot be finished
 before `due` (the time left is under MARGIN plus what a judgment usually takes: the median of the last 9, at most TOOK_CAP) is refused as `late` and not begun. The hook process does not judge a call again after `start` unless the connection ends. A request of version 2
 (a hook process of the older protocol: no `due`, and it would take `queued` for something it does not know and judge the call itself) is refused as `request` before anything else is said, so that it cannot be judged here as well.
 
 The service only ever makes the answer quicker. It refuses (`{"ok": false, "why": ...}`, and the hook process judges the call itself) whenever it is not sure its answer would be the one a hook process would give:
 the request is not signed with the key of this board, it came too late (or the hook process has already gone: a call is never judged twice), the engine files are not the ones this process loaded (an upgrade without a
 restart, a file edited), the temp folder or the Python of the hook process is not ours (the session locks and the text rules would not be the same), or `core.procenv` (the environment and folder of the asking
-process for the judgment) is not there. One call is judged at a time.
+process for the judgment) is not there.
+
+(1.8.60) The calls of one session are judged one at a time, in the order they come to the window, and the calls of different sessions are judged side by side (a thread each: every connection has its own). One judging
+lock for the whole board meant that with ten agent sessions at once one slow judgment, or a burst, made the calls of all the others wait, and a call that waited 30 s ended at 80 to 100 s in the hook process. It is safe
+because everything the judgment keeps in files was already written for concurrent judgments (before the service every hook call was a process of its own: `core.state.state_lock` has its own handle for each
+acquisition, `atomic_write` its own temporary file), the environment, folder and language of the asking process are per thread (`core.procenv`), and the engine's memory is safe for threads. The window of a session is
+for order and fairness inside the service; what keeps two judgments of one session apart is still the session's file lock (`core.state.session`), so a payload whose session the judgment reads differently is safe too.
 
 A program that connects first has to prove nothing and is given nothing: the hello (a small line, read for 2 seconds at most) is answered with a signature of the client's nonce, so the hook process knows it is talking to
-the board before it sends its environment; only then is the request read. At most `SLOTS` connections are served at once (they mostly wait for the judging lock); the others are closed at once (the hook process judges for itself).
+the board before it sends its environment; only then is the request read. At most `SLOTS` connections are served at once (they mostly wait for their window); the others are closed at once (the hook process judges for itself).
 
 The file `.harness/runtime/hookserve.json` holds the port, the pid of this board, when that process was created (`born`: a pid used again by another process is not the board), and the key; it is written when the
-service starts (mode 0600) and removed when it stops. Nothing here may stop the board: every failure of a request is an answer of `ok: false`, or a closed connection (the hook process then judges the call itself).
-
-(1.8.60) One judgment holds the judging lock, and a `Stop` (the checks at the end of a turn) or the `UserPromptSubmit` of a session with a task (its rewind point) does many file operations: 5 to 38 seconds with ten sessions at once, while the calls of every
-other session waited. So when another session asked within `CROWD` seconds, such a call is refused as `long` before it is queued and its hook process judges it itself, in parallel with the board. With one session nothing changes: starting the engine in
-the hook process costs 4 to 8 seconds on a work computer, which the service saves."""
+service starts (mode 0600) and removed when it stops. Nothing here may stop the board: every failure of a request is an answer of `ok: false`, or a closed connection (the hook process then judges the call itself)."""
 
 from __future__ import annotations
 
@@ -40,7 +42,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any, Deque, Dict, Optional, Tuple
+from typing import Any, Deque, Dict, List, Optional, Tuple
 
 from core import pace, state, treewatch
 from core.paths import runtime_dir, utc_now
@@ -57,9 +59,6 @@ TOOK_CAP = 30.0  # seconds: what a judgment is thought to take never counts for 
 MARGIN = 0.3  # seconds that must be left before the deadline of the request when the start line is sent: a call that the hook process is about to give up on is not begun
 NONCE = re.compile(r"[0-9a-f]{32}\Z")
 WAIT = 3.0  # seconds a hook process waits for the queued line (the service is alive and has the call), before the pace factor; the start line is waited for far longer (hookclient.QUEUE)
-LONG = frozenset(("Stop", "UserPromptSubmit"))  # the events whose judgment does many file operations (the checks at the end of a turn; the rewind point of a prompt in a task)
-CROWD = 60.0  # seconds: another session that asked within this time is still at work
-ASKED_LIMIT = 256  # sessions remembered in `asked`
 SKIP_DIRS = frozenset(["__pycache__", ".pytest_cache", ".git"])
 SKIP_SUFFIXES = (".pyc", ".pyo", ".lock", ".tmp")
 Stamp = Dict[str, Tuple[int, int]]
@@ -177,12 +176,11 @@ class HookService:
         self.tree: Optional[treewatch.Tree] = None  # the memory of what `snapshot` lists: a call that finds no folder changed does not list them again
         self.server: Optional[Listener] = None
         self.thread: Optional[threading.Thread] = None
-        self.judging = threading.Lock()  # one call is judged at a time: the engine's own memory (`targets`, `messages`) is not locked
+        self.windows: Dict[str, List[Any]] = {}  # (1.8.60) session key -> [lock, calls using it]: one entry for each session that has a call in the service right now, read and written under `counting` only
         self.filing = threading.Lock()  # `start()` and the pace measure write the one file (and its one `.part`): not both at once
         self.counting = threading.Lock()
-        self.times_taken: Deque[float] = collections.deque(maxlen=9)  # seconds the last 9 judgments took (`serve` writes it and `not_worth_starting` reads it, both under the judging lock)
-        self.crowd = CROWD  # a test (and `test_hookequiv`) sets it; 0 means a call is never left to the hook process for this reason
-        self.asked: Dict[str, float] = {}  # session id -> `time.monotonic()` of its last well-formed request
+        self.timing = threading.Lock()  # guards `times_taken`: judgments of different sessions end at the same time
+        self.times_taken: Deque[float] = collections.deque(maxlen=9)  # seconds the last 9 judgments took (`serve` writes it and `not_worth_starting` reads it, both under `timing`)
         self.busy = 0  # connections being served: a test waits for it to be 0 before it counts the records
         self.hook: Any = None
         self.local = threading.local()  # the measures of the request this thread serves (`serve_one`, `serve`)
@@ -271,30 +269,6 @@ class HookService:
         except BaseException:  # noqa: BLE001
             pass
 
-    def long_in_a_crowd(self, raw: str) -> bool:
-        """True when the call is an event of `LONG` and another session asked within `crowd` seconds (the hook process then judges it itself, and the judging lock stays free for the others). It notes that this session asked now.
-        A payload that is not an object or names no session is not noted. Never raises."""
-        try:
-            payload = json.loads(raw)
-            if not isinstance(payload, dict):
-                return False
-            session = payload.get("session_id") or payload.get("sessionId")
-            if not isinstance(session, str) or not session:
-                return False
-            event = self.hook.event_of(payload)
-            now = time.monotonic()
-            with self.counting:
-                busy = any(name != session and now - when <= self.crowd for name, when in self.asked.items())
-                self.asked[session] = now
-                if len(self.asked) > ASKED_LIMIT:
-                    for name in [name for name, when in self.asked.items() if now - when > self.crowd]:
-                        del self.asked[name]
-                    for name in sorted(self.asked, key=lambda key: self.asked[key])[:max(0, len(self.asked) - ASKED_LIMIT)]:
-                        del self.asked[name]
-            return self.crowd > 0 and busy and event in LONG
-        except BaseException:  # noqa: BLE001
-            return False
-
     def serve_one(self, sock: socket.socket) -> None:
         mark: Dict[str, Any] = {"t": {}}
         with self.counting:
@@ -313,7 +287,7 @@ class HookService:
                 sock.close()
             except OSError:
                 pass
-            self.log_refusal(mark)  # the answer is given and the judging lock is let go (`serve` has ended)
+            self.log_refusal(mark)  # the answer is given and the window is given back (`serve` has ended)
             with self.counting:
                 self.busy -= 1
 
@@ -353,6 +327,40 @@ class HookService:
             return {}, True
         return (data if isinstance(data, dict) else {}), True
 
+    @staticmethod
+    def session_key(raw: str) -> str:
+        """The session the payload names (`session_id`, else `sessionId`), or "" for anything else: not JSON, not an object, no session. All calls with no session share the key "" (they are judged one at a time).
+        Never raises."""
+        try:
+            data = json.loads(raw)
+            if isinstance(data, dict):
+                for name in ("session_id", "sessionId"):
+                    value = data.get(name)
+                    if isinstance(value, str) and value:
+                        return value
+        except BaseException:  # noqa: BLE001
+            pass
+        return ""
+
+    def take_window(self, key: str) -> threading.Lock:
+        """The lock of the session `key` (made when no call of it is in the service), counted as in use until `give_window`. This lock is for order and fairness inside the service: what keeps two judgments of one session
+        apart is the session's file lock (`core.state.session`)."""
+        with self.counting:
+            entry = self.windows.get(key)
+            if entry is None:
+                entry = self.windows[key] = [threading.Lock(), 0]
+            entry[1] += 1
+            return entry[0]
+
+    def give_window(self, key: str) -> None:
+        """The call is done with the window (whether it had the lock or not): the entry goes when no call uses it, so the table never holds more than the connections served at once."""
+        with self.counting:
+            entry = self.windows.get(key)
+            if entry is not None:
+                entry[1] -= 1
+                if entry[1] <= 0:
+                    del self.windows[key]
+
     def serve(self, sock: socket.socket) -> None:
         mark = getattr(self.local, "mark", None)
         mark = mark if mark is not None else {"t": {}}
@@ -378,17 +386,18 @@ class HookService:
             return self.refuse(sock, "request", mark)
         sock.settimeout(READ_SECONDS)  # what is written from here (a short line each) must not wait for ever either
         mark["t"]["recv"] = (time.monotonic() - began) * 1000
-        if self.long_in_a_crowd(raw):
-            return self.refuse(sock, "long", mark)
         self.say(sock, {"queued": True, "mac": sign(self.key, nonce, "queued")})  # the hook process may wait for the lock now
         queued = time.monotonic()
-        if not self.judging.acquire(timeout=max(0.0, deadline - time.time())):
-            mark["t"]["queue"] = (time.monotonic() - queued) * 1000
-            return self.refuse(sock, "late", mark)
-        mark["t"]["queue"] = (time.monotonic() - queued) * 1000
-        checking = time.monotonic()
+        key = self.session_key(raw)
+        window = self.take_window(key)
+        had = False
         started = False
         try:
+            had = window.acquire(timeout=max(0.0, deadline - time.time()))
+            mark["t"]["queue"] = (time.monotonic() - queued) * 1000
+            if not had:
+                return self.refuse(sock, "late", mark)
+            checking = time.monotonic()
             if time.time() > deadline:
                 return self.refuse(sock, "late", mark)
             problem = self.differs(request)
@@ -410,7 +419,8 @@ class HookService:
             judging = time.monotonic()
             with procenv.using(env, cwd):
                 output = self.hook.answer(raw, self.root, origin="service", pid=pid if isinstance(pid, int) and not isinstance(pid, bool) else None, nonce=nonce, times=self.times(request, mark))
-            self.times_taken.append(time.monotonic() - judging)
+            with self.timing:
+                self.times_taken.append(time.monotonic() - judging)
             if not isinstance(output, dict):
                 return
             self.say(sock, {"ok": True, "output": output, "mac": sign(self.key, nonce, canonical(output))})
@@ -420,12 +430,15 @@ class HookService:
             if not started:
                 self.refuse(sock, "error:" + type(error).__name__, mark)
         finally:
-            self.judging.release()
+            if had:
+                window.release()
+            self.give_window(key)
 
     @property
     def took(self) -> float:
         """Seconds a judgment usually takes: the median of the last 9, at most TOOK_CAP (0 with no history). A call is not begun when less than this is left before its `due`."""
-        found = sorted(list(self.times_taken))
+        with self.timing:
+            found = sorted(list(self.times_taken))
         if not found:
             return 0.0
         middle = len(found) // 2
@@ -435,8 +448,9 @@ class HookService:
     @took.setter
     def took(self, seconds: float) -> None:
         """The history becomes this one value (a test sets it; `serve` appends to `times_taken`)."""
-        self.times_taken.clear()
-        self.times_taken.append(float(seconds))
+        with self.timing:
+            self.times_taken.clear()
+            self.times_taken.append(float(seconds))
 
     def times(self, request: Dict[str, Any], mark: Dict[str, Any]) -> Dict[str, Any]:
         """The stages measured here, and when the hook process began (`began` of the request), for the `t` of the record `hook.answer` writes. Never raises."""

@@ -302,7 +302,6 @@ def inner(module: str, out: Path) -> int:
             service.stop()
             started.pop(id(case), None)
         service = hookserve.HookService(root)
-        service.crowd = 0  # every call is judged both ways and compared; a call left to the hook process as `long` is the plain local judgment and would not be compared
         if not service.start():
             return None
         started[id(case)] = service

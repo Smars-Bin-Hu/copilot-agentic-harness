@@ -1,4 +1,4 @@
-"""The agent files of `.github/agents/` as a set, and the `task` agent (the default agent with a short tool list).
+"""The agent files of `.github/agents/` as a set, and the `taskmain` agent (the default agent with a short tool list).
 
 Copilot ignores a tool name it does not know and says nothing: a misspelt name in `tools` takes a tool away without an error. So every name is checked here.
 """
@@ -16,8 +16,10 @@ from support import REPO
 
 AGENTS = REPO / ".github" / "agents"
 ALIASES = {"read", "search", "edit", "execute", "agent", "web", "todo"}  # the tool sets Copilot knows by name (GitHub docs: Custom agents configuration, Tool aliases)
+NAMED = {"ask_user"}  # tools Copilot takes by their own name (measured on the board's agent host, 2026-11-26: with it in the list the chat has the question tool, without it none)
 MCP_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*/(\*|[A-Za-z0-9_.-]+)$")  # `<server>/*` or `<server>/<tool>`: the tools of one MCP server
-TASK_TOOLS = ["read", "search", "edit", "execute", "agent"]
+BUILT_IN = {"explore", "task", "general-purpose", "rubber-duck", "code-review", "research", "security-review"}  # Copilot's own agent types (what a chat lists, 2026-11-26)
+TASK_TOOLS = ["read", "search", "edit", "execute", "agent", "ask_user"]
 BODY_LIMIT = 600  # characters: the body is sent with every model call of the chat
 
 
@@ -53,6 +55,10 @@ class EveryAgentFileTests(unittest.TestCase):
         for path in files():
             self.assertEqual(field(path, "name"), path.name[: -len(".agent.md")], path.name)
 
+    def test_no_file_has_the_name_of_an_agent_type_of_copilot(self) -> None:
+        for path in files():
+            self.assertNotIn(field(path, "name"), BUILT_IN, path.name)  # that name starts Copilot's own agent: a file called `task` was never offered under its name
+
     def test_every_file_is_registered_indexed_and_in_the_agents_rules(self) -> None:
         registered = json.loads((REPO / ".harness" / "registry.json").read_text(encoding="utf-8"))["modules"]["task"]["files"]
         index = [line for line in (REPO / ".harness" / "INDEX.md").read_text(encoding="utf-8").splitlines() if line.startswith("| `.github/agents/`")]
@@ -70,12 +76,12 @@ class EveryAgentFileTests(unittest.TestCase):
             if tools is None:
                 continue  # no list: every tool
             self.assertIsInstance(tools, list, path.name)
-            unknown = [name for name in tools if name not in ALIASES and not MCP_NAME.match(str(name))]
+            unknown = [name for name in tools if name not in ALIASES | NAMED and not MCP_NAME.match(str(name))]
             self.assertEqual(unknown, [], path.name)
 
 
-class TaskAgentTests(unittest.TestCase):
-    PATH = AGENTS / "task.agent.md"
+class TaskMainTests(unittest.TestCase):
+    PATH = AGENTS / "taskmain.agent.md"
 
     def test_the_tool_list_is_the_short_one(self) -> None:
         self.assertEqual(field(self.PATH, "tools"), TASK_TOOLS)
@@ -83,6 +89,9 @@ class TaskAgentTests(unittest.TestCase):
     def test_it_can_call_the_subagents(self) -> None:
         self.assertIn("agent", field(self.PATH, "tools"))  # the reviewer, the worker and the mapper are called with the `task` tool, which this tool set brings
         self.assertIsNone(field(self.PATH, "agents"))  # `agents: []` is what a subagent has
+
+    def test_it_can_ask_the_person(self) -> None:
+        self.assertIn("ask_user", field(self.PATH, "tools"))  # no tool set brings the question tool, and the board's answer cards need it
 
     def test_the_person_picks_the_model(self) -> None:
         self.assertIsNone(field(self.PATH, "model"))

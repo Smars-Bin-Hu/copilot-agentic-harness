@@ -1,11 +1,11 @@
 ---
-name: task
-description: The main agent of one task's chat. It is the default agent with a short tool list (read, search, edit, terminal, subagents). It is never called as a subagent.
+name: taskmain
+description: The main agent of a task's chat, with a short tool list. Never called as a subagent.
 user-invocable: false
-tools: ['read', 'search', 'edit', 'execute', 'agent']
+tools: ['read', 'search', 'edit', 'execute', 'agent', 'ask_user']
 ---
 
-# Task
+# Task main
 
 You are the main agent of one task's chat. Work as the default agent does: `AGENTS.md` holds the rules.
 

@@ -51,6 +51,7 @@ const setTimeout_ = (f, ms) => { const t = {f, at: now + ms, on: true}; timers.p
 const clearTimeout_ = (t) => { if (t) t.on = false; };
 const advance = (ms) => { const end = now + ms; for (;;) { const next = timers.filter((t) => t.on && t.at <= end).sort((a, b) => a.at - b.at)[0]; if (!next) break; now = next.at; next.on = false; next.f(); } now = end; };
 const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+const calls = [], markedNow = new Set();  // the marks the page's calls were given; the (task|act) pairs the store would say are on their way
 const acts = [];  // the pending POSTs to /api/act: {body, ok(data), no(message)}
 const fetch_ = (path, opts) => {
   const body = JSON.parse(opts.body || "{}");
@@ -60,7 +61,7 @@ const fetch_ = (path, opts) => {
 const code = fs.readFileSync(process.argv[2], "utf8");
 const make = new Function("DATA", "document", "window", "location", "history", "fetch", "Node", "h", "t", "plainWords", "isEnter", "copyCommand", "requestAnimationFrame", "setTimeout", "clearTimeout", "CHAT", "AUTORUN", "DOCK", "TERM", "ACTIONS",
   code + "\nreturn SERVE;");
-const SERVE = make({serve: {actions: ["approve-plan", "confirm-req", "accept"]}}, document, {addEventListener() {}}, {hash: "", pathname: "/", reload() {}}, {replaceState() {}}, fetch_, Node_, h, (k) => k, (s) => String(s), () => false, () => {}, (f) => f(), setTimeout_, clearTimeout_, {}, {}, {}, {}, {call: (path, body) => SERVE.post(path, body), marked: () => false});  // ACTIONS: the store is off here, so a marked call is the plain post
+const SERVE = make({serve: {actions: ["approve-plan", "confirm-req", "accept"]}}, document, {addEventListener() {}}, {hash: "", pathname: "/", reload() {}}, {replaceState() {}}, fetch_, Node_, h, (k) => k, (s) => String(s), () => false, () => {}, (f) => f(), setTimeout_, clearTimeout_, {}, {}, {}, {}, {call: (path, body, mark) => { calls.push(mark); return SERVE.post(path, body); }, marked: (task, act) => markedNow.has(task + "|" + act)});  // ACTIONS: the store is off here, so a marked call is the plain post
 let refreshed = 0; SERVE.onChange(() => { refreshed++; });
 const row = {name: "task-one"}, item = {action: "approve-plan"};
 const button = () => h("button", {class: "act", "data-label": "Approve plan"}, "Approve plan");
@@ -166,6 +167,35 @@ advance(300); acts.shift().no("still not right"); await flush();
 assert.strictEqual(windows().length, 1);                            // it comes back: a refusal nobody sees must not happen
 assert.ok(windows()[0].textContent.includes("still not right")); assert.strictEqual(field().value, "NOPE");
 """)
+
+    def test_pause_and_resume_are_worked_out_behind_with_a_mark_and_a_redrawn_button_says_working(self) -> None:
+        self.run_js(r"""
+const b = button(); b.setAttribute("data-label", "Pause"); BODY.append(b);
+SERVE.act(b, row, {action: "pause"}); await flush();
+const p = acts.shift(); assert.strictEqual(p.body.action, "pause"); assert.strictEqual(p.body.step, "act"); assert.deepStrictEqual(calls[0], {act: "pause"});
+assert.strictEqual(b.disabled, true); assert.strictEqual(b.textContent, "board.serve.working");     // pending: the click's own frame
+SERVE.act(b, row, {action: "pause"}); await flush(); assert.strictEqual(acts.length, 0);            // not twice
+p.ok({result: {}}); await flush();
+assert.strictEqual(refreshed, 1);
+markedNow.add("task-one|pause");                                                                      // the store's mark is on until the row shows it
+const redrawn = button(); BODY.append(redrawn); assert.strictEqual(SERVE.running("task-one", "pause", redrawn), true);
+assert.strictEqual(redrawn.disabled, true); assert.strictEqual(redrawn.textContent, "board.serve.working");
+assert.strictEqual(SERVE.running("task-two", "pause"), false);
+markedNow.clear(); assert.strictEqual(SERVE.running("task-one", "pause"), false);
+// a refusal: the button has its words back and the reason is told as it always was
+const c = button(); c.setAttribute("data-label", "Resume"); c.textContent = "Resume"; BODY.append(c);
+SERVE.act(c, row, {action: "resume"}); await flush();
+acts.shift().no("the task is not paused"); await flush();
+assert.strictEqual(c.disabled, false); assert.strictEqual(c.textContent, "Resume"); assert.ok(windows()[0].textContent.includes("the task is not paused"));
+""")
+
+    def test_the_dialogs_of_close_and_archive_and_the_code_window_run_through_actions(self) -> None:
+        serve = (WEB / "serve.js").read_text(encoding="utf-8")
+        self.assertIn('ACTIONS.call("/api/close"', serve)
+        self.assertIn('ACTIONS.call("/api/archive"', serve)
+        self.assertIn('ACTIONS.call("/api/act", {...body, step: "act", code', serve)
+        self.assertNotIn('post("/api/close", {task: row.name, reason', serve)
+        self.assertNotIn('post("/api/archive", body("act"))', serve)
 
     def test_accept_with_held_calls_goes_on_behind_after_the_second_yes(self) -> None:
         self.run_js(r"""

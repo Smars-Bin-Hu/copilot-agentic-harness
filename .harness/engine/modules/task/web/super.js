@@ -258,8 +258,12 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     // ---------- the menu of an avatar (1.8.2): right click or the menu key. Steer and Stop, only while the task works ----------
     let mateMenuNode = null, mateMenuFrom = null;
     const mateMenuWorks = (task) => Boolean(["work", "stuck"].includes((mates.find((mate) => mate.task === task) || {}).state) || rowFor(task).state === "working");
-    const mateSteer = (task, text) => SERVE.post("/api/steer", {task, text, lang: ""});  // the menu's and the pop-out's
-    const mateStop = (task) => SERVE.post("/api/stop", {task});
+    // 1.9.x (batch b): the calls of this view are worked out behind the page (actions.js: the server answers at once, the outcome comes as an `acts` event) and leave a mark for the task in the store, so the task page, the
+    // list and the other copy of this card (the pop-out) show it as on its way too. A button that was pressed says "Working…" (the board's own word) until the call ends, and gets its words back on a refusal.
+    const mateSteer = (task, text) => ACTIONS.call("/api/steer", {task, text, lang: ""}, {act: "steer"});  // the menu's and the pop-out's
+    const mateStop = (task) => ACTIONS.call("/api/stop", {task}, {act: "stop"});
+    const working = (button) => { if (!button) return; button.dataset.was = button.textContent; button.disabled = true; button.textContent = t("board.serve.working"); button.setAttribute("aria-busy", "true"); };
+    const rested = (button) => { if (!button || !button.isConnected) return; if (button.dataset.was !== undefined) button.textContent = button.dataset.was; delete button.dataset.was; button.disabled = false; button.removeAttribute("aria-busy"); };
     function mateMenuClose(back) {
       if (!mateMenuNode) return;
       mateMenuNode.remove();
@@ -291,16 +295,17 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       };
       const said = h("div", {class: "bad sa-matebad"});
       let busy = false;
-      const send = (call, line) => {
+      const send = (call, line, node) => {
         if (busy) return;
         busy = true;
+        working(node);
         said.replaceChildren();
-        call.then(() => { mateMenuClose(true); addSys(line); }, (error) => { busy = false; said.replaceChildren(...SERVE.reasons((error && error.message) || String(error))); });
+        call().then(() => { mateMenuClose(true); addSys(line); }, (error) => { busy = false; rested(node); said.replaceChildren(...SERVE.reasons((error && error.message) || String(error))); });
       };
-      const steerIn = steerBox(task, (words) => send(mateSteer(task, words), t("super.mate.steered", {task})), "sa-materow");
+      const steerIn = steerBox(task, (words) => send(() => mateSteer(task, words), t("super.mate.steered", {task}), steerIn.go), "sa-materow");
       const lineRow = steerIn.row;
       const steer = item("super.mate.steer", () => steerIn.open());
-      const stop = item("super.mate.stop", () => send(mateStop(task), t("super.mate.stopped", {task})));
+      const stop = item("super.mate.stop", () => send(() => mateStop(task), t("super.mate.stopped", {task}), stop));
       mateMenuNode = h("div", {class: "sa-skins sa-matemenu", role: "menu", "aria-label": t("super.mate.menu", {task})}, h("div", {class: "sa-skins-head"}, task), steer, lineRow, stop, said);
       mateMenuFrom = mate;
       sv.append(mateMenuNode);
@@ -416,14 +421,14 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       if (one.action === "retry") return SERVE.post("/api/resume", {task});
       if (one.action === "rename") return SERVE.post("/api/title", {task, title: one.title});
       if (one.action === "autorun off") return SERVE.post("/api/autorun/stop", {task});
-      if (one.action === "task link") return SERVE.post("/api/act", {action: "task link", task, env: one.ref, runner: "on", step: "act"});
+      if (one.action === "task link") return ACTIONS.call("/api/act", {action: "task link", task, env: one.ref, runner: "on", step: "act"}, {act: "task link"});
       const codes = heldCodes(task);
       if (!codes.length) return Promise.reject(new Error(t("super.act.dismiss.none")));
-      return codes.reduce((chain, code) => chain.then(() => SERVE.post("/api/act", {action: "dismiss action", task, step: "act", code, reason: "", note: ""})), Promise.resolve());
+      return codes.reduce((chain, code) => chain.then(() => ACTIONS.call("/api/act", {action: "dismiss action", task, step: "act", code, reason: "", note: ""}, {act: "dismiss", key: code})), Promise.resolve());
     }
     // The resume of a send chain: the board's own call, then wait (15 s at most) until the row is not paused any more.
     async function resumeStep(task) {
-      try { await SERVE.post("/api/act", {action: "resume", task, step: "act"}); } catch (error) { return {ok: false, text: (error && error.message) || String(error)}; }
+      try { await ACTIONS.call("/api/act", {action: "resume", task, step: "act"}, {act: "resume"}); } catch (error) { return {ok: false, text: (error && error.message) || String(error)}; }
       SERVE.done(); poll();
       for (let tries = 0; tries < 30; tries++) {
         const row = (rowsOf() || []).find((one) => one.name === task || one.task === task);
@@ -451,8 +456,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         return h("div", {class: "sa-actrow no"}, one.task ? taskLink(one.task) : null, h("span", {class: "sa-actwhy"}, t(ACT_WHY[one.why] || ACT_WHY.bad)));
       }
       const post = (button, call) => {
-        button.disabled = true; said.replaceChildren();
-        call().then(mark, (error) => { button.disabled = false; said.replaceChildren(...actBad(error)); });
+        working(button); said.replaceChildren();
+        call().then(mark, (error) => { rested(button); said.replaceChildren(...actBad(error)); });
       };
       if (one.kind === "new") {
         const go = h("button", {type: "button", class: "act hot live"}, t("super.act.new.go"));
@@ -550,7 +555,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       let button;
       if (one.action === "review set") {
         button = h("button", {type: "button", class: "act hot live"}, t("super.act.set", {n: one.n}));
-        button.addEventListener("click", () => post(button, () => SERVE.post("/api/act", {action: "review set", task: one.task, n: one.n, step: "act"})));
+        button.addEventListener("click", () => post(button, () => ACTIONS.call("/api/act", {action: "review set", task: one.task, n: one.n, step: "act"}, {act: "review set"})));
       } else if (one.action === "steer") {
         button = h("button", {type: "button", class: "act hot live"}, t("super.act.steer"));
         button.addEventListener("click", () => post(button, () => mateSteer(one.task, one.text || "")));
@@ -577,7 +582,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         go.disabled = true; said.replaceChildren();
         if (found[0][0].action === "archive") { SERVE.archive(found.map(([one]) => one.task), ""); go.disabled = false; return; }  // one dialog for all names, as the board's
         for (const [one, at] of found) {
-          try { await SERVE.post("/api/act", {action: one.action, task: one.task, ...(one.action === "review set" ? {n: one.n} : {}), step: "act"}); state.done.set(at, stamp()); }
+          try { await ACTIONS.call("/api/act", {action: one.action, task: one.task, ...(one.action === "review set" ? {n: one.n} : {}), step: "act"}, {act: one.action}); state.done.set(at, stamp()); }
           catch (error) { said.replaceChildren(h("b", null, one.task + ": "), ...actBad(error)); go.disabled = false; actDraw(state); emit(); return; }
         }
         actDraw(state); emit();
@@ -707,7 +712,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const send = () => {
         if (!ready()) return;
         yes.disabled = true; yes.textContent = t("board.serve.working"); said.replaceChildren();
-        SERVE.post("/api/act", {action: "approve-action", task: item.task, step: "act", code: input.value.trim(), seen: {code, files: VIEWED.get(code) || {}}}).then(() => {
+        ACTIONS.call("/api/act", {action: "approve-action", task: item.task, step: "act", code: input.value.trim(), seen: {code, files: VIEWED.get(code) || {}}}, {act: "approve", key: code}).then(() => {  // 1.9.x: the same mark as the task page's Approve (its card shows "working" too)
           const entry = known.get(item.id);
           if (entry) entry.clicked = receiptFor("approve-action");
           TYPED.delete(code); VIEWED.delete(code);
@@ -742,7 +747,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); return; }
         if (isEnter(event) && !event.shiftKey) { event.preventDefault(); push(); }
       });
-      return {row, line, open, close, toggle: () => { if (row.hidden) open(); else if (text()) line.focus(); else close(); }};  // a second press hides the box only when it is empty
+      return {row, line, go, open, close, toggle: () => { if (row.hidden) open(); else if (text()) line.focus(); else close(); }};  // a second press hides the box only when it is empty
     }
     // ---------- an error and a stuck chat (1.8.4) ----------
     function errorButtons(item) {
@@ -760,14 +765,15 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const steer = h("button", {type: "button", class: "act hot live", "data-act": "steer"}, t("super.mate.steer"));
       const stop = h("button", {type: "button", class: "act live", "data-act": "stop"}, t("super.mate.stop"));
       let busy = false;
-      const send = (call, receipt, said_) => {  // the mate menu's own calls (mateSteer, mateStop)
+      const send = (call, receipt, said_, node) => {  // the mate menu's own calls (mateSteer, mateStop)
         if (busy) return;
         busy = true; said.replaceChildren();
-        call.then(() => { busy = false; box.close(); const entry = known.get(item.id); if (entry) entry.clicked = t(receipt); addSys(said_); poll(); emit(); }, (error) => { busy = false; said.replaceChildren(...actBad(error)); });
+        working(node);
+        call().then(() => { busy = false; rested(node); box.close(); const entry = known.get(item.id); if (entry) entry.clicked = t(receipt); addSys(said_); poll(); emit(); }, (error) => { busy = false; rested(node); said.replaceChildren(...actBad(error)); });
       };
-      const box = steerBox(item.task, (words) => send(mateSteer(item.task, words), "super.done.steered", t("super.mate.steered", {task: item.task})));
+      const box = steerBox(item.task, (words) => send(() => mateSteer(item.task, words), "super.done.steered", t("super.mate.steered", {task: item.task}), box.go));
       steer.addEventListener("click", box.toggle);
-      stop.addEventListener("click", () => send(mateStop(item.task), "super.done.stopped", t("super.mate.stopped", {task: item.task})));
+      stop.addEventListener("click", () => send(() => mateStop(item.task), "super.done.stopped", t("super.mate.stopped", {task: item.task}), stop));
       return [steer, stop, box.row, said];
     }
 
@@ -781,7 +787,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const state = COUNT.get(item.id);
       if (!state) return;
       state.sending = true;
-      SERVE.post("/api/act", {action: "accept", task: item.task, step: "act"}).then(() => {
+      ACTIONS.call("/api/act", {action: "accept", task: item.task, step: "act"}, {act: "accept"}).then(() => {  // 1.9.x: worked out behind (actions.js); the countdown line stays ("sending") until the server says done
         COUNT.delete(item.id);
         const entry = known.get(item.id);
         if (entry) entry.clicked = receiptFor("accept");
@@ -871,7 +877,9 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         busy = true;
         send.disabled = true;
         said.replaceChildren();
-        SERVE.post("/api/send", {task: entry.item.task, kind: "answer", lang: "", note: "", body: text, step: "act"}).then(() => {
+        send.textContent = t("board.serve.working");
+        ACTIONS.call("/api/send", {task: entry.item.task, kind: "answer", lang: "", note: "", body: text, step: "act"}, {act: "reply"}).then(() => {  // 1.9.x: worked out behind (actions.js)
+          send.textContent = t("super.reply.send");
           busy = false;
           entry.clicked = t("super.done.sent");
           reply.classList.add("sent");  // the same box in the pop-out goes too
@@ -880,6 +888,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         }, (error) => {
           busy = false;
           send.disabled = false;
+          send.textContent = t("super.reply.send");
           said.replaceChildren(...SERVE.reasons((error && error.message) || String(error)));
         });
       };
@@ -1345,7 +1354,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     async function reopenCall(task) {
       try {
         const info = reopenOf(task);  // what the mark and the card said: a task in another state now is refused, and the person looks again
-        const answer = await SERVE.post("/api/act", {action: "reopen", task, step: "act", ...(info ? {seen: {mode: info.mode, round: info.round}} : {})});
+        const answer = await ACTIONS.call("/api/act", {action: "reopen", task, step: "act", ...(info ? {seen: {mode: info.mode, round: info.round}} : {})}, {act: "reopen"});  // 1.9.x: worked out behind (actions.js)
         const found = (answer && (answer.result || answer)) || {};
         poll().then(schedule, schedule);
         return {ok: true, new_round: Boolean(found.new_round), text: found.new_round ? t("super.reopen.done.new", {task, n: found.round}) : t("super.reopen.done.same", {task})};

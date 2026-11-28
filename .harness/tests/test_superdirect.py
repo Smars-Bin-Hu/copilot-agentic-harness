@@ -475,9 +475,21 @@ class PageWords(unittest.TestCase):
     def test_reopen_only_is_a_click_on_the_board_action_and_nothing_else_makes_it(self) -> None:
         page = self.source("super.js")
         self.assertEqual(len(re.findall(r'action: "reopen"', page)), 1)  # one place posts it: reopenCall
-        self.assertIn('SERVE.post("/api/act", {action: "reopen", task, step: "act", ...(info ? {seen: {mode: info.mode, round: info.round}} : {})})', page)
+        self.assertIn('ACTIONS.call("/api/act", {action: "reopen", task, step: "act", ...(info ? {seen: {mode: info.mode, round: info.round}} : {})}, {act: "reopen"})', page)
         self.assertEqual(len(re.findall(r"reopenCall\(", page)), 3)  # its definition, the mark's click and the card's click
         self.assertNotIn("/api/act", self.source("superdirect.js"))
+
+    def test_the_calls_of_the_view_are_worked_out_behind_the_page_and_leave_a_mark(self) -> None:
+        """1.9.x batch b: none of the view's own controls posts a call that changes something with `SERVE.post`/`SERVE.call` any more (the ones the server does not take behind yet are named here)."""
+        page = self.source("super.js")
+        for call in ('ACTIONS.call("/api/steer", {task, text, lang: ""}, {act: "steer"})', 'ACTIONS.call("/api/stop", {task}, {act: "stop"})',
+                     'ACTIONS.call("/api/act", {action: "approve-action"', '{act: "approve", key: code}', 'ACTIONS.call("/api/act", {action: "accept", task: item.task, step: "act"}, {act: "accept"})',
+                     'ACTIONS.call("/api/send", {task: entry.item.task, kind: "answer"', '{act: "reply"}', '{act: "review set"}'):
+            self.assertIn(call, page)
+        self.assertIn('ACTIONS.raw("/api/super/send"', self.source("superdirect.js"))
+        self.assertIn('ACTIONS.raw("/api/super/history/act"', self.source("superhist.js"))
+        posted = sorted(set(re.findall(r'SERVE\.(?:post|call)\("(/api/[a-z/]+)"', page)))
+        self.assertEqual(posted, ["/api/act", "/api/autorun/stop", "/api/compact", "/api/resume", "/api/super", "/api/super/ask", "/api/super/preview", "/api/super/pulse", "/api/super/talk", "/api/title"])  # reads (Accept's preview), the super agent's own chat, and four calls the server does not take behind yet
 
     def test_the_checks_of_a_closed_task_are_named_checks_after_the_close(self) -> None:
         menu = self.source("superdirect.js")

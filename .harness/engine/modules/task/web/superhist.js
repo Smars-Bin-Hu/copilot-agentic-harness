@@ -1,6 +1,6 @@
 // The history of the super agent chat (1.8.1): a panel over the messages of the super view with the earlier days (`/api/super/history`), each one read back as it was,
 // and archived (hidden from the list, restored from "Archived"), or deleted for good after a second click (`/api/super/history/act`, the paired browser only). Today is not in it:
-// the view itself shows today. Needs common.js (h, t, when), serve.js (SERVE.call) and pet.js (PET.face); super.js calls `SUPERHIST.create`.
+// the view itself shows today. Needs common.js (h, t, when), serve.js, actions.js (ACTIONS.raw) and pet.js (PET.face); super.js calls `SUPERHIST.create`.
 "use strict";
 
 const SUPERHIST = (function () {
@@ -46,21 +46,23 @@ const SUPERHIST = (function () {
         h("span", null, t(one.turns === 1 ? "super.hist.turns.one" : "super.hist.turns", {n: one.turns})), h("span", null, t("super.hist.spent", {n: amount(one.spent || 0)})));
       open.addEventListener("click", () => read(one.day));
       const keep = h("button", {type: "button", class: "sa-hist-act"}, one.archived ? t("super.hist.restore") : t("super.hist.archive"));
-      keep.addEventListener("click", () => act(one.day, one.archived ? "restore" : "archive"));
+      keep.addEventListener("click", () => act(one.day, one.archived ? "restore" : "archive", [keep, drop]));
       const drop = h("button", {type: "button", class: "sa-hist-act bad"}, t("super.hist.delete"));
       let armed = 0;
       drop.addEventListener("click", () => {  // a delete cannot be undone: the first click asks, the second one (within 4 s) deletes
-        if (armed) { clearTimeout(armed); armed = 0; act(one.day, "delete"); return; }
+        if (armed) { clearTimeout(armed); armed = 0; act(one.day, "delete", [keep, drop]); return; }
         drop.textContent = t("super.hist.sure"); drop.classList.add("armed");
         armed = setTimeout(() => { armed = 0; drop.textContent = t("super.hist.delete"); drop.classList.remove("armed"); }, 4000);
       });
       return h("div", {class: "sa-hrow"}, open, keep, drop);
     }
-    async function act(day, action) {
+    async function act(day, action, buttons) {
       say("");
+      const off = (on) => { for (const one of buttons || []) if (one.isConnected) one.disabled = on; };
+      off(true);  // 1.9.x: worked out behind (actions.js): the day's buttons are off until the server says done; the list is drawn again then
       let answer;
-      try { answer = await SERVE.call("/api/super/history/act", {day, action}, 8); } catch (error) { say(t("super.hist.failed", {why: failure(error)})); return; }
-      if (!answer.ok) { say(t("super.hist.failed", {why: answer.why || ""})); return; }
+      try { answer = await ACTIONS.raw("/api/super/history/act", {day, action}, {act: "history", key: day, task: "super"}); } catch (error) { off(false); say(t("super.hist.failed", {why: failure(error)})); return; }
+      if (!answer.ok) { off(false); say(t("super.hist.failed", {why: answer.why || ""})); return; }
       list();
     }
     async function read(day) {

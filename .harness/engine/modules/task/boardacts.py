@@ -17,8 +17,12 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import vslink
 
-ACT_ACTIONS = ("approve-action", "dismiss action", "task allow", "accept", "reopen")  # the `action` of `/api/act` that is worked out behind: a decision on a held call, Accept, Reopen only
-PATHS = ("/api/act", "/api/batch", "/api/confirm", "/api/answer", "/api/stop", "/api/steer", "/api/queue", "/api/draft")
+ACT_ACTIONS = ("approve-action", "dismiss action", "task allow", "accept", "reopen",  # the `action` of `/api/act` that is worked out behind: a decision on a held call, Accept, Reopen,
+               "pause", "resume", "confirm-req", "approve-plan", "approve-promote", "recover", "review extend", "review waive", "review dismiss", "review set", "task link")  # and (batch b) what the List's row buttons and the Super view's cards press
+PATHS = ("/api/act", "/api/batch", "/api/confirm", "/api/answer", "/api/stop", "/api/steer", "/api/queue", "/api/draft",
+         "/api/close", "/api/archive", "/api/send", "/api/super/send", "/api/super/history/act")  # batch b: Close, Archive, a message to the chat (`/api/send`), the Super view's direct message and its history panel
+RAW_PATHS = ("/api/super/send", "/api/super/history/act")  # these answer `{ok, why ...}` (not `{result}`) with status 200: an `ok: false` is the call's failure, and the whole answer goes in the event (`answer`) so the page's own code reads it as it always did
+QUIET_PATHS = ("/api/super/history/act",)  # a change of the chat's old days, no task: no touch of the hub
 DRAFT_OPS = ("add",)  # the notes the page saves from a panel; the other operations of the box answer with the list the page draws, and stay as they were
 RESULT_MAX = 12000  # the biggest `result` an event carries (as JSON text); a bigger one is left out and the page asks for what it needs
 RUNNING_MAX = 12  # calls worked out at once; one more is answered the old way
@@ -53,8 +57,8 @@ class Acts:
         cid = vslink.clean_cid(data.get("cid"))
         if not cid:
             return ""
-        if path in ("/api/act", "/api/batch"):
-            if str(data.get("step", "act")) != "act":
+        if path in ("/api/act", "/api/batch", "/api/close", "/api/archive", "/api/send"):
+            if str(data.get("step", "act")) != "act":  # a preview, the steps of the close dialog: a read
                 return ""
             if path == "/api/act" and str(data.get("action", "")) not in ACT_ACTIONS:
                 return ""
@@ -62,7 +66,7 @@ class Acts:
             return ""
         return cid
 
-    def start(self, cid: str, data: Dict[str, Any], work: Callable[[], Tuple[int, Dict[str, Any], List[str], bool]]) -> bool:
+    def start(self, cid: str, data: Dict[str, Any], work: Callable[[], Tuple[int, Dict[str, Any], List[str], bool]], raw: bool = False) -> bool:
         """Take the call: True when it is answered "accepted" (worked out now, or it was before); False when the caller must work it out itself."""
         with self.lock:
             if cid in self.seen:
@@ -74,7 +78,7 @@ class Acts:
                 self.seen.popitem(last=False)
             self.running += 1
         try:
-            threading.Thread(target=self._run, args=(cid, str(data.get("task") or "")[:200], work), name="board-act", daemon=True).start()
+            threading.Thread(target=self._run, args=(cid, str(data.get("task") or "")[:200], work, raw), name="board-act", daemon=True).start()
         except Exception:  # noqa: BLE001 - no thread to be had: the caller works it out itself
             with self.lock:
                 self.running -= 1
@@ -87,13 +91,24 @@ class Acts:
         with self.lock:
             return self.locks.setdefault(name, threading.Lock())
 
-    def _run(self, cid: str, key: str, work: Callable[[], Tuple[int, Dict[str, Any], List[str], bool]]) -> None:
+    def _run(self, cid: str, key: str, work: Callable[[], Tuple[int, Dict[str, Any], List[str], bool]], raw: bool = False) -> None:
         names: List[str] = []
         line: Dict[str, Any]
         try:
             with self._gate(key):
                 status, body, names, touch = work()
-            if status == 200:
+            if raw and isinstance(body, dict):  # the answer of a call of the Super view: `{ok, ...}`; `ok: false` is a refusal with a `why` the card shows (batch b)
+                try:
+                    answer = body if len(json.dumps(body, ensure_ascii=False)) <= RESULT_MAX else None
+                except (TypeError, ValueError):
+                    answer = None
+                if status == 200 and body.get("ok") is not False:
+                    line = {"state": "done", "result": None, "answer": answer}
+                else:
+                    line = {"state": "failed", "why": _clip(body.get("why") or body.get("error")), "status": status, "answer": answer}
+                    if body.get("unpaired"):
+                        line["unpaired"] = True
+            elif status == 200:
                 result = body.get("result") if isinstance(body, dict) else None
                 try:
                     kept = result if result is None or len(json.dumps(result, ensure_ascii=False)) <= RESULT_MAX else None
@@ -105,7 +120,7 @@ class Acts:
                 for key in ("fallback", "changed", "unpaired"):
                     if isinstance(body, dict) and body.get(key):
                         line[key] = body[key]
-            if touch and names and status == 200:
+            if touch and names and line["state"] == "done":
                 self.stamp(names, cid)  # the row built after this touch says which call it answers
             hub = getattr(self.board, "hub", None)
             if hub is not None and touch:

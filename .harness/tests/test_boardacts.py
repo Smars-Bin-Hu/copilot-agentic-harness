@@ -79,6 +79,35 @@ class AcceptedTests(ActsCase):
         self.assertIn(CID, self.board_acts().cids_of(boardserve.Board.row_name(TASK)))
         self.assertIn(boardserve.Board.row_name(TASK), [name for name, _part in self.hub.touched])  # the hub is told so the row is built with the cid
 
+    def test_pause_and_resume_are_taken_and_say_how_they_ended(self) -> None:
+        for number, action in enumerate(("pause", "resume")):
+            cid = "c-%016x" % (number + 7)
+            status, data, _ = self.post("/api/act", {"action": action, "task": TASK, "step": "act", "cid": cid})
+            self.assertEqual((status, data.get("accepted"), data.get("cid")), (200, True, cid))
+            line = self.outcome(cid)
+            self.assertEqual(line["state"], "done", line)  # the same function as the terminal's `task pause` / `task resume`
+        self.assertIn("c-%016x" % 8, self.board_acts().cids_of(boardserve.Board.row_name(TASK)))
+
+    def test_the_super_views_refusal_is_a_failed_line_with_its_why_and_the_whole_answer(self) -> None:
+        body = {"task": "no-such-task", "text": "hello"}
+        status, data, _ = self.post("/api/super/send", dict(body, cid=CID))
+        self.assertEqual((status, data.get("accepted"), data.get("cid")), (200, True, CID))
+        line = self.outcome()
+        old = self.post("/api/super/send", body)[1]  # the same call with no cid: the old answer, ok false with the same why
+        self.assertIs(old.get("ok"), False)
+        self.assertEqual((line["state"], line["why"], line["status"]), ("failed", old["why"], 200))
+        self.assertEqual(line["answer"], {key: value for key, value in old.items() if key != "language"})  # the real handler adds the page's language to an answer; the event carries what the work answered
+        self.assertNotIn(CID, self.board_acts().cids_of(boardserve.Board.row_name(TASK)))
+
+    def test_the_history_panels_call_is_answered_whole_and_touches_no_task(self) -> None:
+        status, data, _ = self.post("/api/super/history/act", {"day": "2020-01-02", "action": "archive", "cid": CID})
+        self.assertEqual((status, data.get("accepted")), (200, True))
+        line = self.outcome()
+        self.assertEqual(self.hub.touched, [])  # (the call with no cid below touches every task, as it always did)
+        old = self.post("/api/super/history/act", {"day": "2020-01-02", "action": "archive"})[1]
+        self.assertEqual(line["answer"], {key: value for key, value in old.items() if key != "language"})
+        self.assertEqual(line["state"], "done" if old.get("ok") else "failed")
+
     def test_a_call_with_no_cid_or_a_bad_one_gets_the_old_answer(self) -> None:
         for body in ({"task": TASK, "op": "add", "text": "x"}, {"task": TASK, "op": "add", "text": "y", "cid": "c-short"}, {"task": TASK, "op": "add", "text": "z", "cid": 5}):
             status, data, _ = self.post("/api/draft", body)
@@ -89,7 +118,11 @@ class AcceptedTests(ActsCase):
 
     def test_a_preview_a_read_and_an_other_action_are_not_taken(self) -> None:
         for path, body in (("/api/act", {"action": "dismiss action", "task": TASK, "code": "ZZZZZZ", "step": "preview"}),
-                           ("/api/act", {"action": "pause", "task": TASK, "step": "act"}),
+                           ("/api/act", {"action": "promote", "task": TASK, "step": "act"}),
+                           ("/api/close", {"task": TASK, "step": "preview"}),
+                           ("/api/close", {"task": TASK, "step": "steps"}),
+                           ("/api/archive", {"tasks": [TASK], "step": "preview"}),
+                           ("/api/send", {"task": TASK, "kind": "answer", "body": "x", "step": "preview"}),
                            ("/api/batch", {"task": TASK, "step": "preview", "codes": []}),
                            ("/api/draft", {"task": TASK, "op": "list"})):
             status, data, _ = self.post(path, dict(body, cid=CID))
@@ -194,7 +227,19 @@ class BoundsTests(unittest.TestCase):
         self.assertEqual(acts.cid_for("/api/act", {"cid": CID, "action": "accept", "step": "act"}), CID)
         self.assertEqual(acts.cid_for("/api/act", {"cid": CID, "action": "accept", "step": "preview"}), "")
         self.assertEqual(acts.cid_for("/api/act", {"cid": CID, "action": "promote", "step": "act"}), "")
-        self.assertEqual(acts.cid_for("/api/send", {"cid": CID}), "")
+        self.assertEqual(acts.cid_for("/api/send", {"cid": CID, "step": "preview"}), "")
+        self.assertEqual(acts.cid_for("/api/send", {"cid": CID, "step": "act"}), CID)  # batch b: a message to the chat, Close, Archive, Pause and Resume, the Super view's own calls
+        self.assertEqual(acts.cid_for("/api/close", {"cid": CID}), CID)
+        self.assertEqual(acts.cid_for("/api/close", {"cid": CID, "step": "steps"}), "")
+        self.assertEqual(acts.cid_for("/api/archive", {"cid": CID, "step": "act"}), CID)
+        self.assertEqual(acts.cid_for("/api/archive", {"cid": CID, "step": "preview"}), "")
+        self.assertEqual(acts.cid_for("/api/act", {"cid": CID, "action": "pause", "step": "act"}), CID)
+        self.assertEqual(acts.cid_for("/api/act", {"cid": CID, "action": "resume", "step": "act"}), CID)
+        self.assertEqual(acts.cid_for("/api/act", {"cid": CID, "action": "approve-plan", "step": "act"}), CID)
+        self.assertEqual(acts.cid_for("/api/super/send", {"cid": CID, "task": "t", "text": "x"}), CID)
+        self.assertEqual(acts.cid_for("/api/super/history/act", {"cid": CID, "day": "2026-01-01", "action": "archive"}), CID)
+        self.assertEqual(acts.cid_for("/api/super/ask", {"cid": CID, "text": "x"}), "")  # the super agent's own chat is not a plain action
+        self.assertEqual(acts.cid_for("/api/super/route", {"cid": CID, "task": "t"}), "")
         self.assertEqual(acts.cid_for("/api/stop", {"cid": "nope"}), "")
         acts.on = False
         self.assertEqual(acts.cid_for("/api/stop", {"cid": CID}), "")

@@ -279,6 +279,34 @@ const bad = api.ACTIONS.call("/api/stop", {task: "a"}, {act: "stop"}); const bad
 await badOne; assert.strictEqual(api.STORE.marks("a").length, 0);
 """)
 
+    def test_a_call_of_the_super_view_gives_its_own_answer_an_ok_false_is_an_answer_not_an_error(self) -> None:
+        self.run_js(r"""
+const api = boot(E);
+const s = stream(calls[0]); s.feed({t: "hello", epoch: "e1", seq: 7}); await settle();
+// done: the whole answer the call without a cid gave
+const one = api.ACTIONS.raw("/api/super/send", {task: "a", text: "hi"}, {act: "direct"}); const p = posts[0]; p.ok({accepted: true, cid: p.body.cid});
+assert.ok(api.ACTIONS.marked("a", "direct"));
+s.feed({t: "ev", seq: 8, topic: "acts", cid: p.body.cid, state: "done", result: null, answer: {ok: true, how: "sent", task: "a"}}); await settle();
+assert.deepStrictEqual(await one, {ok: true, how: "sent", task: "a"});
+// a refusal: state failed with the why, and the answer is still the answer (resolves, ok false); the mark goes at once
+const two = api.ACTIONS.raw("/api/super/send", {task: "a", text: "hi"}, {act: "direct"}); const q = posts[1]; q.ok({accepted: true, cid: q.body.cid}); await settle();
+s.feed({t: "ev", seq: 9, topic: "acts", cid: q.body.cid, state: "failed", why: "paused", status: 200, answer: {ok: false, why: "paused"}}); await settle();
+assert.deepStrictEqual(await two, {ok: false, why: "paused"});
+assert.strictEqual(api.STORE.marks("a", "direct").length, 1);                       // only the first (done, in its grace) is left
+assert.ok(!api.STORE.marks("a", "direct").some((m) => m.cid === q.body.cid));
+// a call that could not be made at all rejects with the server's own body as `data`
+const three = api.ACTIONS.raw("/api/super/send", {task: "a", text: "hi"}, {act: "direct"}); const r = posts[2]; r.ok({accepted: true, cid: r.body.cid}); await settle();
+const caught = three.then(() => null, (e) => e);
+s.feed({t: "ev", seq: 10, topic: "acts", cid: r.body.cid, state: "failed", why: "it broke", status: 500, answer: {error: "it broke"}}); await settle();
+const error = await caught; assert.strictEqual(error.message, "it broke"); assert.deepStrictEqual(error.data, {error: "it broke"}); assert.strictEqual(error.status, 500);
+// the old answer (a classic board, a busy server) is passed on as it is
+const old = api.ACTIONS.raw("/api/super/history/act", {day: "d", action: "archive"}, {act: "history", key: "d", task: "super"}); assert.ok(api.ACTIONS.marked("super", "history", "d"));
+posts[3].ok({ok: true}); assert.deepStrictEqual(await old, {ok: true});
+// one call for several tasks (Archive) is a mark of each of them
+api.ACTIONS.call("/api/archive", {tasks: ["a", "b"], step: "act"}, {act: "archive", tasks: ["a", "b"], task: "a"});
+assert.ok(api.ACTIONS.marked("a", "archive")); assert.ok(api.ACTIONS.marked("b", "archive")); assert.ok(!api.ACTIONS.marked("c", "archive"));
+""")
+
     def test_with_the_store_off_a_marked_call_is_just_the_post_without_a_cid(self) -> None:
         self.run_js(r"""
 const api = boot({});

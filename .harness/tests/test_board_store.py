@@ -57,7 +57,7 @@ const E = {core: "hub", epoch: "e1", seq: 7, rows: [row("a", 1), row("b", 1)]};
 const names = (api) => api.STORE.rows().map((r) => r.name).join(",");
 const lastCall = (path) => calls.filter((c) => c.path === path).pop();
 // every request of the stream names the page and says whether it is in front (the board's timers run only while a page looks)
-const asked = (call, body) => { assert.ok(typeof call.body.page === "string" && call.body.page.length >= 6, "no page name"); return Object.assign({}, body, {page: call.body.page, visible: true}); };
+const asked = (call, body) => { assert.ok(typeof call.body.page === "string" && call.body.page.length >= 6, "no page name"); assert.ok(Number.isInteger(call.body.n) && call.body.n > 0, "no number"); return Object.assign({}, body, {page: call.body.page, visible: true, n: call.body.n}); };
 """
 
 
@@ -82,10 +82,10 @@ const api = boot(E);
 assert.strictEqual(calls[0].path, "/api/stream"); assert.strictEqual(calls[0].body.visible, false);   // opened in a background tab
 const page = calls[0].body.page; assert.ok(page.length >= 6);
 document.visibilityState = "visible"; fire();
-let look = lastCall("/api/look"); assert.deepStrictEqual(look.body, {page, visible: true});   // the person came back: the board builds once
+let look = lastCall("/api/look"); assert.deepStrictEqual(look.body, {page, visible: true, n: look.body.n}); assert.ok(look.body.n > calls[0].body.n);   // the person came back: the board builds once; every word has a higher number
 look.res({ok: true, json: () => Promise.resolve({ok: true})});
 document.visibilityState = "hidden"; fire();
-assert.strictEqual(calls.filter((c) => c.path === "/api/look").length, 2); assert.deepStrictEqual(lastCall("/api/look").body, {page, visible: false});
+assert.strictEqual(calls.filter((c) => c.path === "/api/look").length, 2); assert.deepStrictEqual(lastCall("/api/look").body, {page, visible: false, n: look.body.n + 1});
 lastCall("/api/look").rej(new Error("down")); await advance(10);   // a failed look is one lost word: nothing breaks, the next change says it again
 document.visibilityState = "visible"; fire();
 assert.strictEqual(calls.filter((c) => c.path === "/api/look").length, 3);
@@ -95,6 +95,29 @@ const poll = lastCall("/api/state"); assert.deepStrictEqual([poll.body.page, pol
 docs.length = 0; calls = [];
 boot(E, true);
 assert.strictEqual(docs.length, 0); assert.strictEqual(calls.length, 0);
+delete globalThis.document;
+""")
+
+    def test_a_page_in_the_background_gives_its_stream_back_and_takes_it_again_from_its_number(self) -> None:
+        self.run_js(r"""
+const docs = [];
+globalThis.document = {visibilityState: "visible", addEventListener: (type, fn) => docs.push({type, fn})};
+const fire = () => docs.filter((d) => d.type === "visibilitychange").forEach((d) => d.fn());
+calls = []; posts = [];
+const api = boot(E), S = api.STORE;
+const s = stream(calls[0]); s.feed({t: "hello", epoch: "e1", seq: 7, snap: {}}); await settle();
+assert.strictEqual(S.link(), "stream");
+const streams = () => calls.filter((c) => c.path === "/api/stream").length, polls = () => calls.filter((c) => c.path === "/api/state").length;
+document.visibilityState = "hidden"; fire();
+await advance(4000); assert.strictEqual(S.link(), "stream");                       // a short look away keeps it
+document.visibilityState = "visible"; fire(); await advance(10);
+assert.strictEqual(streams(), 1);
+document.visibilityState = "hidden"; fire();
+await advance(5100); assert.strictEqual(S.link(), "down");                         // five seconds in the background: given back
+await advance(180000); assert.strictEqual(streams(), 1); assert.strictEqual(polls(), 0);   // no retry, no long poll while hidden
+document.visibilityState = "visible"; fire(); await advance(10);
+assert.strictEqual(streams(), 2);
+const again = lastCall("/api/stream"); assert.deepStrictEqual([again.body.since, again.body.epoch, again.body.visible], [7, "e1", true]);   // from the number it holds: the events of meanwhile come
 delete globalThis.document;
 """)
 
@@ -127,7 +150,7 @@ assert.ok(look, "no report");
 const pg = look.body.pg;
 assert.strictEqual(pg.lt, 2); assert.strictEqual(pg.ltsum, 280); assert.strictEqual(pg.ltmax, 200);
 assert.strictEqual(pg.lag, 2); assert.ok(pg.lagmax >= 250 && pg.lagmax <= 400, JSON.stringify(pg));
-assert.deepStrictEqual(Object.keys(look.body).sort(), ["page", "pg", "visible"]);
+assert.deepStrictEqual(Object.keys(look.body).sort(), ["n", "page", "pg", "visible"]);
 look.res({ok: true, json: () => Promise.resolve({ok: true})});
 await advance(31000);
 assert.strictEqual(calls.filter((c) => c.path === "/api/look").length, 1);   // nothing new: no second report
@@ -729,7 +752,7 @@ await answerPairing();
 const sent = fetched.find((f) => f.path === "/api/stream"); assert.ok(sent, "no request to /api/stream");
 assert.strictEqual(sent.opts.headers["X-Harness-Board"], "1");
 const body = JSON.parse(sent.opts.body);
-assert.deepStrictEqual(body, {topics: ["rows", "acts"], since: 4, epoch: "e1", page: body.page, visible: true}); assert.ok(body.page.length >= 6);
+assert.deepStrictEqual(body, {topics: ["rows", "acts"], since: 4, epoch: "e1", page: body.page, visible: true, n: body.n}); assert.ok(body.page.length >= 6); assert.ok(Number.isInteger(body.n));
 """)
 
 

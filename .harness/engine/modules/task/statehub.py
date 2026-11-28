@@ -19,7 +19,7 @@ and then the whole table is built. A build of everything is made when anything u
 1.9.x, the timers and the scan: the file watch, the light build and the scan run only while a page looks (`looking`: connected and in front, `boardlook`); what the board is told (a touch, a mark) is built whatever. The scan is the
 insurance for what nobody tells the board of (a file edited by hand, a hook call a hook process judged itself, a notice not wired): every SCAN_LADDER interval it builds again the rows `scan_set` names (open tasks that are
 not paused) and counts as a difference a row that changed in a field that is not a time field and that no mark explains. After the ladder's count of scans with no difference the interval goes up (15 min, 30 min, 1 h, 2 h);
-a difference sends it back to 15 min. A page that connects or comes to the front asks for one scan (`look_again`, at most one in WAKE_GAP seconds). In memory only: a restart starts at 15 min.
+a difference sends it back to 15 min. A page that connects or comes to the front asks for one scan (`look_again`): always after a time when no page looked, else at most one in WAKE_GAP seconds. While no page looks the file signatures are kept, so the first look after one comes back sees what moved meanwhile. In memory only: a restart starts at 15 min.
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ TIME_EVERY = 30.0  # the most often a change in time fields only is sent
 COALESCE = 0.2  # touches inside this time make one build
 SCAN_LADDER = ((900.0, 10), (1800.0, 5), (3600.0, 2), (7200.0, 0))  # 1.9.x: the safety-net scan: (seconds between two scans, scans in a row with no difference before the next step); the last step stays. A scan that finds a difference goes back to the first step
 IDLE_EVERY = SCAN_LADDER[0][0]  # the first step of the ladder (it was 120 s, then a build of everything; the scan checks the open tasks that are not paused)
-WAKE_GAP = 10.0  # a page that comes to the front asks for one scan; a scan that ended less than this ago is enough
+WAKE_GAP = 10.0  # a page that comes to the front asks for one scan; when other pages looked all the time, a scan that ended less than this ago is enough
 IDLE_SLEEP = 30.0  # what the refresher sleeps when no page looks and nothing else is due
 LIGHT_EVERY = 30.0  # 1.9.x: with a `part`, a build with no touch behind it builds only the rows a clock can change (state changes with time), and puts the time fields of the others forward
 MARKS_EVERY = 0.25  # how often `marks` is read (memory only, so cheap)
@@ -117,6 +117,7 @@ class Hub:
         self._quiet = 0  # scans in a row with no difference at this step
         self._last_scan = 0.0  # when the last scan (or the first build) ended
         self._wake_full = False  # a page came to the front: one scan at the next step
+        self._away = False  # 1.9.x: a time came when no page looked (`step` saw it): the next page that comes asks a scan whatever the time since the last one
         self._scan_stats: Dict[str, Any] = {"scans": 0, "diffs": 0, "wakes": 0, "last_diff": []}
         self._clock = clock
         self.epoch = secrets.token_hex(8)
@@ -227,7 +228,7 @@ class Hub:
                 return self._next(now)
             looking = self._looking()
             if not looking:
-                self._sigs = None  # the files are looked at again from nothing when a page comes back: what moved meanwhile is in the scan that page asks for
+                self._away = True  # nobody looks: the files are not looked at; the signatures of the last look stay, so the first look after a page comes back sees what moved meanwhile
             if self._marks is not None and now - self._last_marks >= MARKS_EVERY:
                 self._last_marks = now
                 if self._look_marks() and not self._dirty:
@@ -265,7 +266,7 @@ class Hub:
         or quick switches make one scan. True when a scan was asked for."""
         now = self._clock()
         with self._mlock:
-            if self._wake_full or (self._state is not None and now - self._last_scan < WAKE_GAP):
+            if self._wake_full or (self._state is not None and not self._away and now - self._last_scan < WAKE_GAP):  # nobody was away since the last scan (another page looked all the time) and it is recent: nothing to catch up
                 return False
             self._wake_full = True
         meter.add("hub.look")
@@ -308,6 +309,7 @@ class Hub:
         counts too when it had to build everything (its `part` gave nothing): that build is a look at every row."""
         with self._mlock:
             wake, self._wake_full = self._wake_full, False
+            self._away = False  # what this scan builds covers the time nobody looked
         if wake:
             self._tell("")  # a page came back: what the board kept of the task folders (their walks) is not trusted
         covered = self._covered()

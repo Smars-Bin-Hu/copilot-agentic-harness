@@ -55,16 +55,21 @@ class Looks:
         while len(self.pages) > MAX_PAGES:  # the oldest go first: a flood of names costs a page that looks nothing but its own count
             del self.pages[min(self.pages, key=lambda name: self.pages[name]["at"])]
 
-    def seen(self, name: str, visible: bool, stream: bool = False, poll: bool = False) -> bool:
-        """A page's word: it is here (`stream`: it just opened its stream, `poll`: it just polled) or it says whether it is in front. True when it came in front (it was not counted a moment ago and is now)."""
+    def seen(self, name: str, visible: bool, stream: bool = False, poll: bool = False, number: Any = None) -> bool:
+        """A page's word: it is here (`stream`: it just opened its stream, `poll`: it just polled) or it says whether it is in front. True when it came in front (it was not counted a moment ago and is now).
+        `number`: the page numbers its words (1.9.x); one older than the newest seen is late (two requests of a busy board may be answered out of order) and does not change whether the page is in front."""
         now = self.clock()
         with self.lock:
             self._prune(now)
             entry = self.pages.get(name)
             was = entry is not None and self._counts(entry, now)
             if entry is None:
-                entry = self.pages[name] = {"visible": visible, "streams": 0, "at": now, "poll_at": -1e9, "gone_at": -1e9}
-            entry["visible"] = bool(visible)
+                entry = self.pages[name] = {"visible": visible, "streams": 0, "at": now, "poll_at": -1e9, "gone_at": -1e9, "n": -1}
+            late = isinstance(number, int) and not isinstance(number, bool) and number < entry.get("n", -1)
+            if isinstance(number, int) and not isinstance(number, bool) and not late:
+                entry["n"] = number
+            if not late:
+                entry["visible"] = bool(visible)
             entry["at"] = now
             if stream:
                 entry["streams"] += 1

@@ -98,6 +98,15 @@ class LooksTests(unittest.TestCase):
         self.now[0] += boardlook.STREAM_GRACE_S + 1
         self.assertFalse(self.looks.watching())
 
+    def test_a_late_word_of_a_page_does_not_change_whether_it_is_in_front(self) -> None:
+        looks = self.looks
+        looks.seen("p", True, stream=True, number=1)
+        looks.seen("p", True, number=3)   # the newest word: in front
+        looks.seen("p", False, number=2)  # the word before it, arriving late: dropped
+        self.assertTrue(looks.watching())
+        looks.seen("p", False, number=4)
+        self.assertFalse(looks.watching())
+
     def test_the_names_are_bound_and_a_flood_of_names_cannot_grow_the_memory(self) -> None:
         for number in range(boardlook.MAX_PAGES * 3):
             self.looks.seen("n%d" % number, True, stream=True)
@@ -376,7 +385,10 @@ class RealScanTests(RealHubCase):
         self.assertEqual(self.row("job2")["title"], "by hand")
         self.assertEqual(self.hub.scan_info()["wakes"], 1)
         self.step(statehub.WATCH_EVERY + 0.1)
-        self.assertEqual(self.count("hub.missed"), 0)  # the watch started again from the files as they are
+        missed = self.count("hub.missed")
+        self.assertLessEqual(missed, 2)  # the signatures of before stay while nobody looks: the watch sees the edit too, on its fast and its slow round (a build of that task each)
+        self.step(statehub.WATCH_EVERY * 6)
+        self.assertEqual(self.count("hub.missed"), missed)  # and never again
 
     def test_a_notice_is_built_at_once_with_no_page(self) -> None:
         self.page(False)

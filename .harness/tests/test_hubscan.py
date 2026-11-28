@@ -284,7 +284,24 @@ class LookingTests(Base):
         self.later(hub, 0.1)
         self.assertEqual(hub.current()["rows"]["a"]["stage"], "by hand")
         self.later(hub, statehub.WATCH_EVERY + 0.1)
-        self.assertEqual(self.count("hub.missed"), 0)  # the watch started from what the file is now: no second build for the same edit
+        self.assertLessEqual(self.count("hub.missed"), 1)  # the signatures of before stay while nobody looks: the watch sees the edit too (one build), never again after
+
+    def test_a_short_absence_right_after_a_scan_still_scans_when_the_page_is_back(self) -> None:
+        # the breaker's case: a scan has just ended, the page hides a second, an edit nobody tells the board of comes, the page is back: it must not wait for the next scan of the ladder
+        hub = self.make()  # its first build counts as a scan that just ended
+        self.later(hub, 0.1)
+        self.front[0] = False
+        self.later(hub, 1.0)
+        self.f.rows[0]["stage"] = "edited while away"  # no file of the watch moved: only a scan finds it
+        self.front[0] = True
+        self.assertTrue(hub.look_again())
+        self.later(hub, 0.1)
+        self.assertEqual(hub.current()["rows"]["a"]["stage"], "edited while away")
+
+    def test_a_page_coming_while_another_looked_all_the_time_does_not_scan_again_at_once(self) -> None:
+        hub = self.make()  # its first build counts as a scan that just ended
+        self.later(hub, 0.1)
+        self.assertFalse(hub.look_again())  # nobody was away and a scan just ended: the second page is shown what the first one sees
 
     def test_a_touch_is_built_with_no_page(self) -> None:
         hub = self.make()

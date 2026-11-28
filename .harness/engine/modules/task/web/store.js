@@ -219,11 +219,12 @@ const STORE = (function () {
     for (const key of Object.keys(out)) out[key] = Math.round(out[key]);
     return out;
   }
-  const body = (full, topics) => Object.assign({topics: topics || TOPICS, since: full ? 0 : seq, epoch: full ? "" : epoch, page: PAGE, visible: front()}, withReport());
+  let lookNo = 0;  // 1.9.x: each word of this page about being in front has a number, so the board drops one that arrives after a newer one (two looks are two requests, and a busy board may answer them out of order)
+  const body = (full, topics) => Object.assign({topics: topics || TOPICS, since: full ? 0 : seq, epoch: full ? "" : epoch, page: PAGE, visible: front(), n: ++lookNo}, withReport());
   function withReport() { const found = report(); return found ? {pg: found} : {}; }
   function lookNow() {
     if (!on || framed || typeof fetch !== "function" || typeof SERVE === "undefined" || !SERVE.wire) return;
-    try { SERVE.wire("/api/look", Object.assign({page: PAGE, visible: front()}, withReport())).catch(() => {}); } catch (error) { /* the next change tries again */ }
+    try { SERVE.wire("/api/look", Object.assign({page: PAGE, visible: front(), n: ++lookNo}, withReport())).catch(() => {}); } catch (error) { /* the next change tries again */ }
   }
   // A page that stays on one stream for hours has no other request to carry its numbers: while it is in front and has something to say, /api/look says it every 30 s (the same state, so the board counts no new look).
   function reportLater() {
@@ -231,6 +232,26 @@ const STORE = (function () {
     lookNow();
   }
   const stop = (c) => { try { if (c) c.abort(); } catch (error) { /* gone already */ } };
+  // 1.9.x: a page in the background gives its connection back. A browser opens at most six connections to one board, and every page held one stream: a seventh tab could not load and every
+  // button of the others waited for a free connection. PARK_AFTER ms after the page went to the background its stream (or long poll) is closed; when it comes to the front it opens again from the number it
+  // holds, so the events of meanwhile (the outcome of a call the person made included) come in order. The board does no work for a page that is not in front anyway.
+  const PARK_AFTER = 5000;
+  let parked = false, parkTimer = 0;
+  function park() {
+    parkTimer = 0;
+    if (!on || framed || front() || parked) return;
+    parked = true;
+    sgen++; pgen++; polling = false;
+    stop(ctl); stop(pctl); clearTimeout(idle); clearTimeout(retry);
+    openSig = "";
+    for (const key of Object.keys(sideSeen)) delete sideSeen[key];
+    setLink("down");
+  }
+  function onVisibility() {
+    clearTimeout(parkTimer); parkTimer = 0;
+    if (!front()) { if (!framed) parkTimer = setTimeout(park, PARK_AFTER); return; }
+    if (parked) { parked = false; again = 0; openStream(false); }
+  }
 
   function streamFailed(mine) {
     if (mine !== sgen) return;
@@ -243,6 +264,7 @@ const STORE = (function () {
     changed();
   }
   function openStream(full) {
+    if (parked) return;  // in the background: it opens again when the page comes to the front
     if (!on || framed || typeof fetch !== "function" || typeof SERVE === "undefined" || !SERVE.wire) { if (on && !framed) setLink("down"); return; }
     const mine = ++sgen;
     const topics = topicsNow();
@@ -361,7 +383,7 @@ const STORE = (function () {
       for (const key of ["hidden", "making"]) if (data[key] !== undefined) meta[key] = data[key];
     }
     listen();
-    if (!framed && typeof document !== "undefined" && document.addEventListener) { document.addEventListener("visibilitychange", lookNow); }
+    if (!framed && typeof document !== "undefined" && document.addEventListener) { document.addEventListener("visibilitychange", lookNow); document.addEventListener("visibilitychange", onVisibility); if (!front()) parkTimer = setTimeout(park, PARK_AFTER); }  // a page opened in the background parks too
     if (data.meter === true) measure();
     if (framed) ask(); else openStream(false);
     changed();

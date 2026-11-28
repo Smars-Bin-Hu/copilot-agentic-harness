@@ -173,7 +173,7 @@ def stream(handler: Any, board: Any, data: Dict[str, Any]) -> None:
     name = page_of(handler, data)
     meter.add("stream.open")
     page_report(data)
-    looks.seen(name, data.get("visible") is not False, stream=True)
+    looks.seen(name, data.get("visible") is not False, stream=True, number=data.get("n"))
     try:
         return serve(handler, board, data, newest(name) if boardlook.page_id(data.get("page")) else None)
     finally:
@@ -186,7 +186,7 @@ def look(handler: Any, board: Any, data: Dict[str, Any]) -> None:
     if getattr(board, "hub", None) is None or looks is None:
         return handler.answer(200, {"off": True})
     page_report(data)
-    looks.seen(page_of(handler, data), data.get("visible") is not False)  # a repeat of the same state is no new look: `seen` fires only when the page comes in front
+    looks.seen(page_of(handler, data), data.get("visible") is not False, number=data.get("n"))  # a repeat of the same state is no new look: `seen` fires only when the page comes in front
     return handler.answer(200, {"ok": True})
 
 
@@ -258,7 +258,7 @@ def state(handler: Any, board: Any, data: Dict[str, Any]) -> None:
     page_report(data)
     looks = getattr(board, "looks", None)
     if looks is not None:
-        looks.seen(page_of(handler, data), data.get("visible") is not False, poll=True)
+        looks.seen(page_of(handler, data), data.get("visible") is not False, poll=True, number=data.get("n"))
     topics, since, epoch = wanted(data), whole(data.get("since")), data.get("epoch")
     limit = min(STATE_WAIT, number(data.get("wait"), 0.0))
     current = hub.current()

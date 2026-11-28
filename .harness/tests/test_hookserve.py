@@ -829,6 +829,54 @@ class WaitingTests(Rig):
         self.assertEqual((hookserve.SLOTS, hookserve.Listener.request_queue_size), (64, 64))
 
 
+class JudgedCallbackTests(Rig):
+    """1.9.x: `on_judged`, the note the board's state hub gets after a call was judged by the service."""
+
+    @needs_procenv
+    def test_a_judged_call_tells_its_session_after_the_answer(self) -> None:
+        seen: List[str] = []
+        self.service.on_judged = seen.append
+        output, why = self.call(REFUSED)
+        self.assertEqual(why, "")
+        self.drain()
+        self.assertEqual(seen, [SESSION])
+        self.assertEqual(output.get("permissionDecision"), "deny")  # a refusal of the gate is a judged call too
+
+    @needs_procenv
+    def test_a_callback_that_raises_changes_nothing(self) -> None:
+        expected = self.plain(REFUSED)
+        calls: List[int] = []
+
+        def boom(session: str) -> None:
+            calls.append(1)
+            raise RuntimeError("boom")
+
+        self.service.on_judged = boom
+        output, why = self.call(REFUSED)
+        self.drain()
+        self.assertEqual(calls, [1])
+        self.assertEqual(why, "")
+        self.assertEqual(output, expected)
+        self.assertEqual(self.rows()[-1]["via"], "service")
+
+    @needs_procenv
+    def test_a_call_with_no_session_tells_nothing(self) -> None:
+        seen: List[str] = []
+        self.service.on_judged = seen.append
+        data = {key: value for key, value in ALLOWED.items() if key not in ("session_id", "sessionId")}
+        self.call(data)
+        self.drain()
+        self.assertEqual(seen, [])
+
+    def test_a_call_that_was_refused_before_the_start_line_tells_nothing(self) -> None:
+        seen: List[str] = []
+        self.service.on_judged = seen.append
+        with mock.patch.object(hookserve.HookService, "differs", side_effect=RuntimeError("boom")):
+            self.call(REFUSED)
+        self.drain()
+        self.assertEqual(seen, [])  # the hook process judged it itself: its effect is not there yet
+
+
 class LaunchTests(HarnessTestCase):
     """`launch.py` as Copilot starts it (`python -S`: not `-I`, whose `-E` turns off the system Python's bytecode cache on macOS and ignores PYTHONUTF8), on a copy of the engine, with the service of a board on that root."""
 

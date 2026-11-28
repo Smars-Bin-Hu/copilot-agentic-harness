@@ -434,6 +434,8 @@ class Board:
         self.part_guard = threading.Lock()
         self.surfaces: Dict[Tuple[str, str], str] = {}  # 1.9.x: (task folder, session id) -> the surface of that session, for the path of its hook log (`surface_of`)
         self.approval_seen: Optional[Dict[str, str]] = None  # 1.9.x: task name ("" = entries with no task) -> digest of its entries in the approvals file at the last look (`approvals_moved`)
+        self.hook_touching = False  # 1.9.x: True while the hook service runs and tells the hub of each call it judged (`judged`, set in `serve`); `watched` then looks at the hook log and session state file slowly
+        self.session_rows: Tuple[Any, Dict[str, str]] = (None, {})  # the hub snapshot `judged` last read and its session id -> row name
         self.hub_told: Dict[str, str] = {}  # 1.9.x: task name -> what its page said when the hub was last told that it is behind (`hub_behind`)
         self.notices = boardstream.Limit()  # the rate limit of /api/notice
         self.stop_asked = threading.Event()  # 1.8.11: set by POST /api/shutdown; the main loop of `serve` then ends as after Ctrl+C
@@ -691,11 +693,29 @@ class Board:
             found[str(base / tasks.STATE_DIR / tasks.STATE_NAME)] = name
             if session:
                 surface = self.surface_of(folder, session)
-                found[str(session_log_path(self.root, surface, session))] = name
-                found[str(session_state_path(self.root, surface, session))] = name  # the session's state file says whether it still holds the task (`held`) and what it waits for; a hook writes it with the log, but a session that opens another task, a restore or a hand does not touch the log (seen on a real board with the hub checker on)
+                tier: Any = (name, "slow") if self.hook_touching else name  # the hook service tells the hub of each call it judged (`judged`), so the watch only has to catch a call a hook process judged itself; `task.json` stays fast: no hook tells of it
+                found[str(session_log_path(self.root, surface, session))] = tier
+                found[str(session_state_path(self.root, surface, session))] = tier  # the session's state file says whether it still holds the task (`held`) and what it waits for; a hook writes it with the log, but a session that opens another task, a restore or a hand does not touch the log (seen on a real board with the hub checker on)
             for part in self.SLOW_PARTS:
                 found[str(base / part)] = (name, "slow")
         return found
+
+    def judged(self, session: str) -> None:
+        """1.9.x: the hook service's `on_judged`: it judged a call of `session` and its answer is given, so the task that holds the session is marked at once (the hook log and the state file moved). A session no open row holds: nothing,
+        the watch stays the net. Memory only: the rows come from the hub's snapshot, the dict is made again only when the snapshot is another one."""
+        hub = self.hub
+        snap = hub.peek() if hub is not None and hasattr(hub, "peek") else None
+        if snap is None:
+            return
+        held = self.session_rows
+        if held[0] is not snap:
+            held = self.session_rows = (snap, {str(row.get("session_id")): name for name, row in snap["rows"].items() if row.get("session_id") and row.get("status") == "open"})
+        name = held[1].get(session)
+        if name is None:
+            meter.add("hub.touch.hook.unknown")
+            return
+        meter.add("hub.touch.hook")
+        hub.touch(name)
 
     def hub_rows(self) -> Optional[List[Dict[str, Any]]]:
         """1.9.x: the rows of the state hub's last snapshot, from memory (`peek` never builds), for the board's own background loops; None without a hub or before its first build (they then read the disk as before)."""
@@ -3742,7 +3762,9 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
     reason = ""
     restore_signals = stop_on_signal(board)
     if hooks is not None:
-        hooks.start()  # never raises: without it every hook process judges its own calls, as before
+        if hooks.start() and board.hub is not None:  # never raises: without it every hook process judges its own calls, as before
+            hooks.on_judged = board.judged  # 1.9.x: the hub learns of a judged call at once; the watch of the hook log and state file is slow while this holds
+            board.hook_touching = True
     try:
         meter.enable()  # 1.9.x: counts and times for `harness speed` and /api/meter; the only place it is turned on
         filecache.enable()  # 1.8.25: a file read before is read again only when it changed (a task page read some 360 files every 3 s); off again in the finally below
@@ -3754,6 +3776,8 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
         pass
     finally:
         if hooks is not None:
+            board.hook_touching = False
+            hooks.on_judged = None
             hooks.stop()  # first: a hook process then finds no service and judges itself
         server.shutdown()
         board.sweeping.set()  # the streams end with this

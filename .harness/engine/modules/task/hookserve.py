@@ -42,7 +42,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any, Deque, Dict, List, Optional, Tuple
+from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
 from core import pace, state, treewatch
 from core.paths import runtime_dir, utc_now
@@ -184,6 +184,7 @@ class HookService:
         self.busy = 0  # connections being served: a test waits for it to be 0 before it counts the records
         self.hook: Any = None
         self.local = threading.local()  # the measures of the request this thread serves (`serve_one`, `serve`)
+        self.on_judged: Optional[Callable[[str], None]] = None  # 1.9.x: the board sets it; called with the session key after a call was judged and its answer given (`serve_one`). A mark for the board's state hub only, never read by the judgment
 
     # --- life ---------------------------------------------------------------------------------
 
@@ -278,6 +279,7 @@ class HookService:
                 sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)  # a small line must not wait for the next one (Windows holds it for up to 200 ms)
             except OSError:
                 pass
+            self.local.judged = ""
             self.local.mark = mark  # `serve` keeps what it measured here (its signature is the socket only)
             self.serve(sock)
         except BaseException:  # noqa: BLE001 - nothing of a request may reach the board; the hook process judges the call itself
@@ -288,8 +290,20 @@ class HookService:
             except OSError:
                 pass
             self.log_refusal(mark)  # the answer is given and the window is given back (`serve` has ended)
+            self.tell_judged()
             with self.counting:
                 self.busy -= 1
+
+    def tell_judged(self) -> None:
+        """1.9.x: after the answer is given (the socket is closed, the window is back), tell the board which session a judged call was, so its state hub looks at the task at once and not at its next watch. Only a call that got the start line
+        counts (before it the hook process judges itself, and its effect is not there yet); no session, no call. Never raises and never waits: the callback is a mark in memory."""
+        try:
+            session = getattr(self.local, "judged", "")
+            callback = self.on_judged
+            if session and callback is not None:
+                callback(session)
+        except BaseException:  # noqa: BLE001 - a note for the board must never reach the judging path
+            pass
 
     def say(self, sock: socket.socket, data: Dict[str, Any]) -> None:
         sock.sendall(json.dumps(data).encode("utf-8") + b"\n")
@@ -431,6 +445,7 @@ class HookService:
             mark["t"]["check"] = (time.monotonic() - checking) * 1000
             self.say(sock, {"start": True, "mac": sign(self.key, nonce, "start")})  # from here the call may leave state and a record: a failure ends the connection, and the hook process judges (`lost-after-start`)
             started = True
+            self.local.judged = key  # 1.9.x: `serve_one` tells the board after the answer
             pid = request.get("pid")
             messages.reset()  # the language of this call is read again (it may be the environment of the asking process)
             judging = time.monotonic()

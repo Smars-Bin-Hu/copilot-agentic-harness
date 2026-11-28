@@ -637,7 +637,7 @@ class WatchedTests(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp())
         self.snap: Any = None
-        stub = types.SimpleNamespace(root=self.root, lock=threading.Lock(), surfaces={}, approval_seen=None, SLOW_PARTS=boardserve.Board.SLOW_PARTS, row_name=boardserve.Board.row_name)
+        stub = types.SimpleNamespace(root=self.root, lock=threading.Lock(), surfaces={}, approval_seen=None, hook_touching=False, SLOW_PARTS=boardserve.Board.SLOW_PARTS, row_name=boardserve.Board.row_name)
         stub.hub = types.SimpleNamespace(peek=lambda: self.snap)
         stub.task_is_open = lambda folder: (tasks.read(self.root, folder) or {}).get("status") == "open"
         for name in ("watched", "open_tasks", "surface_of", "approvals_moved", "watch_explain"):
@@ -670,6 +670,33 @@ class WatchedTests(unittest.TestCase):
         self.assertFalse(any("s3" in path for path in found))  # a closed task is not watched at all
         self.assertEqual(len([path for path, who in found.items() if who == "beta"]), 1)  # task.json only
         self.assertEqual(found[str(session_state_path(self.root, "vscode", "s1"))], "alpha")  # whether the session still holds the task, and its waits: a restore or another task's open moves no log
+
+    def test_the_hook_log_and_the_state_file_are_slow_while_the_service_tells_the_hub(self) -> None:
+        folder = self.make("alpha", "s1")
+        self.board.hook_touching = True
+        found = self.board.watched()
+        self.assertEqual(found[str(session_log_path(self.root, "vscode", "s1"))], ("alpha", "slow"))
+        self.assertEqual(found[str(session_state_path(self.root, "vscode", "s1"))], ("alpha", "slow"))
+        self.assertEqual(found[str(self.root / folder / ".task" / "task.json")], "alpha")  # no hook tells of a change of task.json
+        self.board.hook_touching = False
+        self.assertEqual(self.board.watched()[str(session_log_path(self.root, "vscode", "s1"))], "alpha")
+
+    def test_a_judged_call_touches_the_row_of_its_session_only(self) -> None:
+        touched: List[str] = []
+        self.snap = {"rows": {"shown": {"task": "t/shown", "status": "open", "session_id": "s1"}, "off": {"task": "t/off", "status": "done", "session_id": "s2"}}}
+        self.board.hub = types.SimpleNamespace(peek=lambda: self.snap, touch=touched.append)
+        self.board.session_rows = (None, {})
+        judged = boardserve.Board.judged.__get__(self.board)
+        judged("s1")
+        judged("s2")  # a closed task holds no session
+        judged("nobody")
+        self.assertEqual(touched, ["shown"])
+        self.snap = {"rows": {"later": {"task": "t/later", "status": "open", "session_id": "s9"}}}  # another snapshot: the dict is made again
+        judged("s9")
+        self.assertEqual(touched, ["shown", "later"])
+        self.board.hub = None
+        judged("s9")  # no hub: nothing, no error
+        self.assertEqual(touched, ["shown", "later"])
 
     def test_the_surface_of_the_session_names_the_log_folder(self) -> None:
         self.make("alpha", "s1", surface="cli")

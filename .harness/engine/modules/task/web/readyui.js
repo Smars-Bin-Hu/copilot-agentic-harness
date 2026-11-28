@@ -91,7 +91,7 @@ const READY = (function () {
 
   // The answer of /api/ready (1.9.x). With the board's store, the stream carries it as the side topics `ready` (the kept answer, for a reader that does not watch the checks) and `ready:live` (it keeps the checks
   // fresh: the Enter screen, the wizard, Settings > Copilot): `fetch` then answers from the last line and asks nothing. Until the first line comes, with no store, or while the stream is down, it asks as it always did.
-  // A live reader holds `ready:live` for LIVE_HOLD ms after its last `fetch(true)` (a screen that closes stops asking, so the topic goes and the board stops keeping the checks fresh). `onAnswer(fn)`: told at each pushed answer.
+  // A live reader holds `ready:live` for LIVE_HOLD ms after its last `READY.fetch(true)` (a screen that closes stops asking, so the topic goes and the board stops keeping the checks fresh). `onAnswer(fn)`: told at each pushed answer.
   const LIVE_HOLD = 30000;
   const held = {"ready": null, "ready:live": null}, answerers = [];
   let liveTimer = 0, liveGen = 0, tied = false;

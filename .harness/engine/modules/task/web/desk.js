@@ -519,9 +519,9 @@
     const dialog = SERVE.dialog([h("h2", null, t("desk.compact.title", {name: desk.name})), h("p", null, t("desk.compact.warn")), h("div", {class: "row"}, yes, no), said]);
     no.addEventListener("click", dialog.close);
     yes.addEventListener("click", () => {
-      yes.disabled = true;
-      SERVE.post("/api/compact", {task: desk.name}).then(() => { dialog.close(); SERVE.done(); },
-        (error) => { said.replaceChildren(...SERVE.reasons(error.message)); yes.disabled = false; });
+      yes.disabled = true; yes.textContent = t("board.serve.working");  // 1.9.x: worked out behind (actions.js): the button says so until the outcome
+      ACTIONS.call("/api/compact", {task: desk.name}, {act: "compact"}).then(() => { dialog.close(); SERVE.done(); },
+        (error) => { said.replaceChildren(...SERVE.reasons(error.message)); yes.disabled = false; yes.textContent = t("desk.compact.confirm"); });
     });
   }
 
@@ -742,7 +742,7 @@
       if (event.key !== "Enter" || busy || event.isComposing) return;
       event.preventDefault();
       busy = true; input.disabled = true; said.textContent = "";
-      SERVE.post("/api/title", {task: desk.name, title: input.value.trim()}).then(() => { end(); SERVE.done(); },
+      ACTIONS.call("/api/title", {task: desk.name, title: input.value.trim()}, {act: "title"}).then(() => { end(); SERVE.done(); },
         (error) => { busy = false; input.disabled = false; said.textContent = t("desk.waits.name.fail", {why: String((error && error.message) || error)}); input.focus(); });
     });
     input.addEventListener("blur", () => { if (!busy && !said.textContent) end(); });
@@ -816,7 +816,7 @@
   const linking = {open: false, error: "", busy: false};
   function linkCall(ref, on) {
     linking.busy = true; linking.error = "";
-    return SERVE.post("/api/act", {action: "task link", task: desk.name, env: ref, runner: on ? "on" : "off", step: "act"}).then(() => { linking.busy = false; if (on) linking.open = false; SERVE.done(); },
+    return ACTIONS.call("/api/act", {action: "task link", task: desk.name, env: ref, runner: on ? "on" : "off", step: "act"}, {act: "task link"}).then(() => { linking.busy = false; if (on) linking.open = false; SERVE.done(); },
       (error) => { linking.busy = false; linking.error = error && error.message ? error.message : String(error); SERVE.done(); });
   }
   function linkChip(item, can) {
@@ -882,7 +882,7 @@
       room.disabled = !sizes.length;
     }
     fillFor(now, info.thinking || (desk.chat && (desk.chat.fusion || desk.chat.effort)) || "", info.context);
-    const save = (id, thinking, context) => SERVE.post("/api/setting", {task: desk.name, id, thinking, context}).then(() => SERVE.done(), (error) => { SERVE.failed(error); SERVE.done(); });
+    const save = (id, thinking, context) => ACTIONS.call("/api/setting", {task: desk.name, id, thinking, context}, {act: "setting"}).then(() => SERVE.done(), (error) => { SERVE.failed(error); SERVE.done(); });
     const switching = h("p", {class: "set-warn", hidden: true});
     const warnSwitch = () => {  // the next message moves the chat to another model: its cache is of no use there
       const from = running, to = pick.value, name = (id) => (models.find((item) => item.id === id) || {}).name || id;
@@ -897,7 +897,7 @@
       const found = (info.options || {})[key];
       if (!found) return null;
       const select = h("select", {"aria-label": label}, found.choices.map((item) => h("option", {value: item.id, selected: item.id === found.value ? "" : null}, item.label)));
-      select.addEventListener("change", () => SERVE.post("/api/chatconfig", {task: desk.name, [key]: select.value}).then(() => SERVE.done(), (error) => { SERVE.failed(error); SERVE.done(); }));
+      select.addEventListener("change", () => ACTIONS.call("/api/chatconfig", {task: desk.name, [key]: select.value}, {act: "chatconfig"}).then(() => SERVE.done(), (error) => { SERVE.failed(error); SERVE.done(); }));
       return h("label", {class: "set-field"}, h("span", {class: "sub"}, label), select);
     };
     const otherMode = () => {  // Plan and Autopilot are not offered here: a task has its own plan and autorun. One set in VS Code is shown, with the way back
@@ -909,7 +909,7 @@
       back.addEventListener("click", () => {
         leavingMode = true;
         field.remove();
-        SERVE.post("/api/chatconfig", {task: desk.name, mode: "interactive"}).then(() => SERVE.done(), (error) => { leavingMode = false; SERVE.failed(error); SERVE.done(); });
+        ACTIONS.call("/api/chatconfig", {task: desk.name, mode: "interactive"}, {act: "chatconfig"}).then(() => SERVE.done(), (error) => { leavingMode = false; SERVE.failed(error); SERVE.done(); });
       });
       return field;
     };
@@ -976,7 +976,7 @@
     })) : null;
     apply.addEventListener("click", () => {
       buttons.forEach((one) => { one.disabled = true; });
-      SERVE.post("/api/act", {action: "task allow", task: desk.name, env: wanted().join(","), runner: "set", step: "act"}).then(() => { keepEnvs(true); SERVE.done(); }, (error) => { recount(); SERVE.failed(error); });
+      ACTIONS.call("/api/act", {action: "task allow", task: desk.name, env: wanted().join(","), runner: "set", step: "act"}, {act: "allow"}).then(() => { keepEnvs(true); SERVE.done(); }, (error) => { recount(); SERVE.failed(error); });
     });
     cancel.addEventListener("click", () => { boxes.forEach((box, name) => { box.checked = before.has(name); }); recount(); show(false); });
     const linksRow = () => {
@@ -986,7 +986,7 @@
       buttons.push(toggle);
       toggle.addEventListener("click", () => {
         buttons.forEach((one) => { one.disabled = true; });
-        SERVE.post("/api/act", {action: "task allow", task: desk.name, env: "links", runner: links.open ? "off" : "on", step: "act"}).then(() => { keepEnvs(true); SERVE.done(); }, (error) => { buttons.forEach((one) => { one.disabled = false; }); recount(); SERVE.failed(error); });
+        ACTIONS.call("/api/act", {action: "task allow", task: desk.name, env: "links", runner: links.open ? "off" : "on", step: "act"}, {act: "allow"}).then(() => { keepEnvs(true); SERVE.done(); }, (error) => { buttons.forEach((one) => { one.disabled = false; }); recount(); SERVE.failed(error); });
       });
       return h("div", {class: "open-row" + (links.open ? "" : " pick"), "data-conn": "links"}, h("b", null, t("desk.set.open.links")), h("span", {class: "sub"}, links.open ? t("desk.set.open.links.row", {refs}) : t("desk.set.open.links.off.row", {refs})), toggle);
     };
@@ -1032,7 +1032,7 @@
       choice.addEventListener("click", () => {
         if (n === now) return;
         choices.forEach((item) => { item.disabled = true; });
-        SERVE.post("/api/act", {action: "review set", task: desk.name, n, step: "act"}).then(() => SERVE.done(), (error) => { SERVE.failed(error); SERVE.done(); });
+        ACTIONS.call("/api/act", {action: "review set", task: desk.name, n, step: "act"}, {act: "review set"}).then(() => SERVE.done(), (error) => { SERVE.failed(error); SERVE.done(); });
       });
       choices.push(choice);
     }
@@ -1051,7 +1051,7 @@
 
   function draftCall(body) {
     drafts.busy = true; drafts.error = ""; paintDrafts();
-    const call = body.op === "add" ? ACTIONS.call("/api/draft", {task: desk.name, ...body}, {act: "draft"}) : SERVE.post("/api/draft", {task: desk.name, ...body});  // 1.9.x: a new note is worked out behind (actions.js)
+    const call = body.op !== "list" ? ACTIONS.call("/api/draft", {task: desk.name, ...body}, {act: "draft"}) : SERVE.post("/api/draft", {task: desk.name, ...body});  // 1.9.x: a change of the notes is worked out behind (actions.js); reading the list is a read
     return call.then((data) => (data && data.result && Array.isArray(data.result.items) ? data : SERVE.post("/api/draft", {task: desk.name, op: "list"}))).then((data) => {  // the event leaves a long list out: then it is read
       drafts.busy = false;
       drafts.items = data.result.items; drafts.max = data.result.max || drafts.max;
@@ -1160,7 +1160,7 @@
         form.images.forEach((item) => URL.revokeObjectURL(item.url));
         Object.assign(form, {text: "", ran: "", images: []});
         if (!(desk.chat && desk.chat.bound)) return Object.assign(form, {busy: false, gave: data.result, told: false});
-        return (form.pick ? form.pick.apply() : Promise.resolve()).then(() => SERVE.post("/api/send", {task: desk.name, kind: "answer", lang: "", note: "", body: data.result.message, step: "act"}))  // not sent: the saved results stay, and the message is there to copy
+        return (form.pick ? form.pick.apply() : Promise.resolve()).then(() => ACTIONS.call("/api/send", {task: desk.name, kind: "answer", lang: "", note: "", body: data.result.message, step: "act"}, {act: "inbox"}))  // not sent: the saved results stay, and the message is there to copy
           .then(() => Object.assign(form, {busy: false, gave: data.result, told: true}), () => Object.assign(form, {busy: false, gave: data.result, told: false}));
       }, (error) => { form.busy = false; form.error = error.message; })
       .then(() => draw(true));
@@ -1317,7 +1317,7 @@
   const canRetry = () => Boolean((desk.chat && desk.chat.error && desk.chat.error.resumable) || (desk.error && desk.error.resumable) || (typeof LIVE !== "undefined" && LIVE.data() && LIVE.data().retry));
   function retryButton() {
     const button = h("button", {type: "button", class: "act chat-act", title: t("desk.reply.retry.tip")}, t("desk.waits.retry"));
-    button.addEventListener("click", () => { SERVE.post("/api/resume", {task: desk.name}).then(() => SERVE.done(), (error) => SERVE.failed(error, t("desk.reply.retry"))); });
+    button.addEventListener("click", () => { button.disabled = true; button.textContent = t("board.serve.working"); ACTIONS.call("/api/resume", {task: desk.name}, {act: "retry"}).then(() => SERVE.done(), (error) => { button.disabled = false; button.textContent = t("desk.waits.retry"); SERVE.failed(error, t("desk.reply.retry")); }); });
     return button;
   }
 
@@ -1528,7 +1528,7 @@
       const said = h("div", {class: "bad"});
       tell.addEventListener("click", () => {  // the board tells it the way it can take it now: a steer while it works, a message when its chat is idle (1.8.55)
         tell.disabled = true; tell.textContent = t("board.serve.working");
-        SERVE.post("/api/tell", {task: desk.name, codes, opened: kind === "opened"})
+        ACTIONS.call("/api/tell", {task: desk.name, codes, opened: kind === "opened"}, {act: "tell"})
           .then(() => { codes.forEach((code) => tellingNow.set(code, Date.now())); paintLive(); SERVE.done(); }, (error) => { said.replaceChildren(...SERVE.reasons(error.message)); tell.disabled = false; tell.textContent = label; });
       });
       parts.push(h("p", {class: "sub"}, why, kind === "approved" && !asking ? " " + t("desk.outbox.tell.lasts", {minutes: TELL_MINUTES}) : ""), h("div", {class: "tk-need-go tk-call-go"}, tell, said));
@@ -2053,7 +2053,7 @@
       const button = h("button", {type: "button", class: "chip" + (who.granted ? "" : " on"), title: t("desk.test.runner.hint", {env: env.name})}, who.granted ? t("desk.test.runner.back") : t("desk.test.runner.let", {env: env.name}));
       button.addEventListener("click", () => {
         button.disabled = true;
-        SERVE.post("/api/act", {action: "test runner", task: desk.name, env: env.name, runner: who.granted ? "person" : "agent", step: "act"}).then(() => SERVE.done(), (error) => { SERVE.failed(error); SERVE.done(); });
+        ACTIONS.call("/api/act", {action: "test runner", task: desk.name, env: env.name, runner: who.granted ? "person" : "agent", step: "act"}, {act: "test runner", key: env.name}).then(() => SERVE.done(), (error) => { SERVE.failed(error); SERVE.done(); });
       });
       line.append(" ", button);
     }
@@ -2175,7 +2175,7 @@
   const roundDir = (path) => /^DEV_R\d+(\/|$)/i.test(path);
   const changeable = () => served() && !desk.past && desk.status === "open";
   const fixed = (path, folder) => roundDir(path) || (!path.includes("/") && (folder ? CORE_DIRS : CORE_FILES).includes(path.toUpperCase()));
-  const fileOp = (body) => SERVE.post("/api/fileop", {task: desk.name, ...body}).then((data) => data.result);
+  const fileOp = (body) => (body.op === "raw" ? SERVE.post("/api/fileop", {task: desk.name, ...body}) : ACTIONS.call("/api/fileop", {task: desk.name, ...body}, {act: "file"})).then((data) => data.result);  // 1.9.x: a change of a file is worked out behind; reading one is a read
   const filesAgain = (open) => intakeRefresh().then(() => { if (open !== undefined) fileOpen = open; draw(true); });
   function fileDialog(title, hint, value, run, label) {  // a path to type, or only a yes; the dialog stays with the reason when the server says no
     const input = value === null ? null : h("input", {type: "text", class: "file-path", value, spellcheck: "false", autocomplete: "off", "aria-label": title});

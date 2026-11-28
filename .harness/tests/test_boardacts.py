@@ -129,6 +129,26 @@ class AcceptedTests(ActsCase):
             self.assertNotIn("accepted", data, path)
         self.assertEqual(self.told, [])
 
+    def test_batch_c_a_title_a_file_change_and_off_work_are_taken_and_say_how_they_ended(self) -> None:
+        title = {"task": TASK, "title": "A new name"}
+        status, data, _ = self.post("/api/title", dict(title, cid=CID))
+        self.assertEqual((status, data.get("accepted")), (200, True))
+        self.assertEqual(self.outcome()["state"], "done")
+        cid = "c-%016x" % 21
+        status, data, _ = self.post("/api/fileop", {"task": TASK, "op": "delete", "path": "NOPE.md", "cid": cid})  # a change of a file that is not there: the same refusal the old call gives
+        self.assertEqual((status, data.get("accepted")), (200, True))
+        line = self.outcome(cid)
+        old = self.post("/api/fileop", {"task": TASK, "op": "delete", "path": "NOPE.md"})
+        self.assertEqual((line["state"], old[0], line["why"]), ("failed", 409, old[1]["error"]))
+        cid = "c-%016x" % 22
+        status, data, _ = self.post("/api/act", {"action": "offwork", "task": "", "step": "act", "cid": cid})  # names no task: every task
+        self.assertEqual((status, data.get("accepted")), (200, True))
+        self.assertIn(self.outcome(cid)["state"], ("done", "failed"))
+        cid = "c-%016x" % 23
+        self.assertEqual(self.post("/api/fileop", {"task": TASK, "op": "raw", "path": "TASK.MD", "cid": cid})[1].get("accepted"), None)  # reading a file is a read: the old answer
+        self.assertEqual(self.post("/api/draft", {"task": TASK, "op": "delete", "id": "none", "cid": "c-%016x" % 24})[1].get("accepted"), True)
+        self.assertEqual(self.outcome("c-%016x" % 24)["state"], "failed")
+
     def test_the_same_cid_twice_is_worked_out_once(self) -> None:
         body = {"task": TASK, "op": "add", "text": "once", "cid": CID}
         first = self.post("/api/draft", body)[1]
@@ -243,6 +263,38 @@ class BoundsTests(unittest.TestCase):
         self.assertEqual(acts.cid_for("/api/stop", {"cid": "nope"}), "")
         acts.on = False
         self.assertEqual(acts.cid_for("/api/stop", {"cid": CID}), "")
+
+    def test_batch_c_cid_for_takes_the_buttons_and_leaves_the_reads_and_the_waiting_steps(self) -> None:
+        board = mock.Mock()
+        board.hub = object()
+        acts = boardacts.Acts(board)
+        for path, body in (("/api/compact", {}), ("/api/resume", {}), ("/api/title", {}), ("/api/bgstop", {}), ("/api/setting", {}), ("/api/chatconfig", {}), ("/api/tell", {}), ("/api/void", {}), ("/api/hook-ack", {}),
+                           ("/api/autorun/stop", {}), ("/api/autorun/on", {"step": "act"}), ("/api/autorun/on", {}), ("/api/skill", {"step": "act"}), ("/api/setup", {"step": "save"}), ("/api/integrity", {"step": "accept"}),
+                           ("/api/fileop", {"op": "write"}), ("/api/fileop", {"op": "rename"}), ("/api/run", {"op": "stop"}), ("/api/making", {"op": "dismiss"}),
+                           ("/api/draft", {"op": "edit"}), ("/api/draft", {"op": "delete"}), ("/api/draft", {"op": "use"}),
+                           ("/api/act", {"action": "test runner", "step": "act"}), ("/api/act", {"action": "offwork", "step": "act"}), ("/api/act", {"action": "onwork", "step": "act"})):
+            self.assertEqual(acts.cid_for(path, dict(body, cid=CID)), CID, (path, body))
+        for path, body in (("/api/autorun/on", {"step": "preview"}), ("/api/skill", {"step": "preview"}), ("/api/skill", {"step": "list"}), ("/api/skill", {}), ("/api/setup", {"step": "state"}), ("/api/setup", {"step": "probe"}),
+                           ("/api/setup", {}), ("/api/integrity", {"step": "preview"}), ("/api/integrity", {}), ("/api/fileop", {"op": "raw"}), ("/api/fileop", {}), ("/api/run", {"op": "start"}), ("/api/run", {"op": "read"}),
+                           ("/api/making", {"op": "other"}), ("/api/draft", {"op": "list"}),
+                           ("/api/unqueue", {}), ("/api/undo", {}), ("/api/rewind", {"step": "act"}), ("/api/verdict", {}), ("/api/export", {}), ("/api/inbox", {}), ("/api/intake", {"action": "upload"}),
+                           ("/api/language", {}), ("/api/connections", {"step": "save"}), ("/api/machine", {"step": "update"}), ("/api/company", {"op": "sync"}), ("/api/gh", {"do": "logout"}), ("/api/host", {"do": "restart"}),
+                           ("/api/reboard", {}), ("/api/shutdown", {}), ("/api/pair", {}), ("/api/wallfolder", {}), ("/api/wallpick", {}), ("/api/term", {}), ("/api/kb", {"op": "forget"}), ("/api/super/recharge", {})):
+            self.assertEqual(acts.cid_for(path, dict(body, cid=CID)), "", (path, body))  # a read, a preview, or an answer the page cannot go on without
+
+    def test_calls_that_name_no_task_do_not_wait_for_a_task_or_for_each_other(self) -> None:
+        board = mock.Mock()
+        acts = boardacts.Acts(board)
+        gate, ran = threading.Event(), []
+        slow = lambda: (gate.wait(5), (200, {"result": None}, [], False))[1]
+        quick = lambda: (ran.append(1), (200, {"result": None}, [], False))[1]
+        self.assertTrue(acts.start("c-%016x" % 1, {"task": ""}, slow, path="/api/act"))  # Off work: no task
+        self.assertTrue(acts.start("c-%016x" % 2, {"codes": []}, quick, path="/api/void"))  # another unnamed call
+        self.assertTrue(acts.start("c-%016x" % 3, {"task": "some-task"}, quick))  # and a task's call
+        self.assertTrue(wait_for(lambda: len(ran) == 2), ran)  # both ran while the first one still held its place
+        gate.set()
+        self.assertTrue(acts.start("c-%016x" % 4, {"task": ""}, quick, path="/api/act"))
+        self.assertTrue(wait_for(lambda: len(ran) == 3), ran)  # the same unnamed path goes after the first one
 
     def test_too_many_at_once_is_not_taken_and_the_stamps_are_bounded(self) -> None:
         board = mock.Mock()

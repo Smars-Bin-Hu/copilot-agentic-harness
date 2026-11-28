@@ -271,12 +271,12 @@ const SETTINGS = (function () {
           paintRules();
           const save = h("button", {type: "button", class: "wz-btn primary"}, t("settings.save"));
           save.addEventListener("click", () => {
-            said.hidden = true; done.textContent = ""; save.disabled = true;
+            said.hidden = true; done.textContent = ""; save.disabled = true; save.textContent = t("board.serve.working");  // 1.9.x: the save is worked out behind (actions.js)
             const values = {part: "advanced", skill_prefix: state.skill_prefix || "",  /* the field is gone: the server writes the prefix on every Advanced save, so the one it holds goes back unchanged */ install_command: install.value, refused, rules, stamp: state.stamp};  // three fields: no knowledge base sync and no doctor
-            ask("/api/setup", "save", values).then(() => {
+            ACTIONS.call("/api/setup", {step: "save", ...values}, {act: "setup"}).then(() => {
               saved(); done.textContent = "✓ " + t("settings.saved");
               return ask("/api/setup", "state").then((now) => { state.stamp = now.stamp; refused.splice(0); rules.splice(0, rules.length, ...now.rules); paintRules(); });
-            }).catch((error) => { said.textContent = errorText(error); said.hidden = false; }).then(() => { save.disabled = false; });
+            }).catch((error) => { said.textContent = errorText(error); said.hidden = false; }).then(() => { save.disabled = false; save.textContent = t("settings.save"); });
           });
           const older = h("button", {type: "button", class: "wz-btn sm"}, t("settings.adv.older.go"));
           older.addEventListener("click", () => olderDialog(saved));

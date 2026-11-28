@@ -59,10 +59,10 @@ const AUTORUN = (function () {
       const chosen = (view.box.querySelector("input[name=ar-budget]:checked") || {}).value;
       yes.disabled = true;
       yes.textContent = t("board.serve.working");
-      SERVE.post("/api/autorun/on", {
+      ACTIONS.raw("/api/autorun/on", {
         task: row.name, step: "act", code: code.value.trim(), manager_model: manager.value, worker: {default: worker.value},
         compact_percent: number(percent), minutes: number(minutes), budget: chosen === "none" || chosen === undefined ? null : {add_credits: Number(chosen)},
-      }).then(() => { view.close(); refresh(); SERVE.done(); }, (error) => { said.replaceChildren(...SERVE.reasons(error.message)); yes.disabled = noClaude; yes.textContent = t("desk.autorun.start.go"); });
+      }, {act: "autorun"}).then(() => { view.close(); refresh(); SERVE.done(); }, (error) => { said.replaceChildren(...SERVE.reasons(error.message)); yes.disabled = noClaude; yes.textContent = t("desk.autorun.start.go"); });
     };
     yes.addEventListener("click", send);
     code.addEventListener("keydown", (event) => { if (isEnter(event)) send(); });
@@ -83,7 +83,7 @@ const AUTORUN = (function () {
     button.addEventListener("click", () => {
       button.disabled = true;
       button.textContent = t("board.serve.working");
-      SERVE.post("/api/autorun/stop", {task: card.task}).then(() => { refresh(); SERVE.done(); }, (error) => { button.disabled = false; button.textContent = button.dataset.label; SERVE.failed(error); });
+      ACTIONS.raw("/api/autorun/stop", {task: card.task}, {act: "autorun"}).then(() => { refresh(); SERVE.done(); }, (error) => { button.disabled = false; button.textContent = button.dataset.label; SERVE.failed(error); });
     });
     return button;
   }

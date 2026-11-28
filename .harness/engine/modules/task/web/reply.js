@@ -372,7 +372,7 @@ const REPLY = (function () {
   back.addEventListener("click", () => { shut(false); CHAT.withdraw({name: info.name}, restore); });
   again.addEventListener("click", () => {
     again.disabled = true;
-    SERVE.post("/api/resume", {task: info.name}).then(() => { again.disabled = false; SERVE.done(); }, (error) => { again.disabled = false; SERVE.failed(error, t("desk.reply.retry")); });
+    ACTIONS.call("/api/resume", {task: info.name}, {act: "retry"}).then(() => { again.disabled = false; SERVE.done(); }, (error) => { again.disabled = false; SERVE.failed(error, t("desk.reply.retry")); });
   });
   files.zone(panel);
   box.addEventListener("input", () => { sync(); previewSoon(); said.replaceChildren(); });

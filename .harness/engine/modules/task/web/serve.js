@@ -263,9 +263,10 @@ const SERVE = (function () {
       tell.addEventListener("click", () => {
         const text = t("board.close.words", {task: row.name, words: words.value.trim().replace(/\s+/g, " ")});
         if (!row.chat.bound) { view.close(); return DOCK.start("harness-my-task", text, null, row.name); }
-        tell.disabled = true;
-        (pick ? pick.apply() : Promise.resolve()).then(() => post("/api/send", {task: row.name, kind: "answer", lang: "", note: "", body: "/harness-my-task " + text, step: "act"})).then(() => { view.close(); done(); },
-          (error) => { said.replaceChildren(...reasons(error.message)); tell.disabled = false; });
+        const label = tell.textContent;
+        tell.disabled = true; tell.textContent = t("board.serve.working");
+        (pick ? pick.apply() : Promise.resolve()).then(() => ACTIONS.call("/api/send", {task: row.name, kind: "answer", lang: "", note: "", body: "/harness-my-task " + text, step: "act"}, {act: "closetell"})).then(() => { view.close(); done(); },  // 1.9.x: worked out behind (actions.js)
+          (error) => { said.replaceChildren(...reasons(error.message)); tell.disabled = false; tell.textContent = label; });
       });
     }
     go.addEventListener("click", () => {

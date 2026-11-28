@@ -417,10 +417,10 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const heldCodes = (task) => ((data && data.items) || []).filter((item) => item.task === task && item.why === "outbox").flatMap((item) => callsOf(item).map((one) => one.code));
     function actCall(one) {
       const task = one.task;
-      if (one.action === "compact") return SERVE.post("/api/compact", {task});
-      if (one.action === "retry") return SERVE.post("/api/resume", {task});
-      if (one.action === "rename") return SERVE.post("/api/title", {task, title: one.title});
-      if (one.action === "autorun off") return SERVE.post("/api/autorun/stop", {task});
+      if (one.action === "compact") return ACTIONS.call("/api/compact", {task}, {act: "compact"});  // 1.9.x (batch c): worked out behind, as the task page's own buttons
+      if (one.action === "retry") return ACTIONS.call("/api/resume", {task}, {act: "retry"});
+      if (one.action === "rename") return ACTIONS.call("/api/title", {task, title: one.title}, {act: "title"});
+      if (one.action === "autorun off") return ACTIONS.raw("/api/autorun/stop", {task}, {act: "autorun"});
       if (one.action === "task link") return ACTIONS.call("/api/act", {action: "task link", task, env: one.ref, runner: "on", step: "act"}, {act: "task link"});
       const codes = heldCodes(task);
       if (!codes.length) return Promise.reject(new Error(t("super.act.dismiss.none")));
@@ -754,9 +754,9 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const retry = h("button", {type: "button", class: "act hot live", "data-act": "retry", title: t(item.resumable === false ? "super.retry.no" : "super.retry.tip")}, t("super.retry"));
       const said = h("div", {class: "bad sa-actbad"});
       retry.addEventListener("click", () => {
-        retry.disabled = true; said.replaceChildren();
-        SERVE.post("/api/resume", {task: item.task}).then(() => { const entry = known.get(item.id); if (entry) entry.clicked = t("super.done.retried"); retry.disabled = false; SERVE.done(); poll(); emit(); },
-          (error) => { retry.disabled = false; said.replaceChildren(...actBad(error)); });  // a refusal says why, here
+        retry.disabled = true; retry.textContent = t("board.serve.working"); said.replaceChildren();
+        ACTIONS.call("/api/resume", {task: item.task}, {act: "retry"}).then(() => { const entry = known.get(item.id); if (entry) entry.clicked = t("super.done.retried"); retry.disabled = false; retry.textContent = t("super.retry"); SERVE.done(); poll(); emit(); },
+          (error) => { retry.disabled = false; retry.textContent = t("super.retry"); said.replaceChildren(...actBad(error)); });  // a refusal says why, here
       });
       return [retry, said];
     }

@@ -480,7 +480,7 @@ class PageWords(unittest.TestCase):
         self.assertNotIn("/api/act", self.source("superdirect.js"))
 
     def test_the_calls_of_the_view_are_worked_out_behind_the_page_and_leave_a_mark(self) -> None:
-        """1.9.x batch b: none of the view's own controls posts a call that changes something with `SERVE.post`/`SERVE.call` any more (the ones the server does not take behind yet are named here)."""
+        """1.9.x batch b: none of the view's own controls posts a call that changes something with `SERVE.post`/`SERVE.call` any more."""
         page = self.source("super.js")
         for call in ('ACTIONS.call("/api/steer", {task, text, lang: ""}, {act: "steer"})', 'ACTIONS.call("/api/stop", {task}, {act: "stop"})',
                      'ACTIONS.call("/api/act", {action: "approve-action"', '{act: "approve", key: code}', 'ACTIONS.call("/api/act", {action: "accept", task: item.task, step: "act"}, {act: "accept"})',
@@ -489,7 +489,7 @@ class PageWords(unittest.TestCase):
         self.assertIn('ACTIONS.raw("/api/super/send"', self.source("superdirect.js"))
         self.assertIn('ACTIONS.raw("/api/super/history/act"', self.source("superhist.js"))
         posted = sorted(set(re.findall(r'SERVE\.(?:post|call)\("(/api/[a-z/]+)"', page)))
-        self.assertEqual(posted, ["/api/act", "/api/autorun/stop", "/api/compact", "/api/resume", "/api/super", "/api/super/ask", "/api/super/preview", "/api/super/pulse", "/api/super/talk", "/api/title"])  # reads (Accept's preview), the super agent's own chat, and four calls the server does not take behind yet
+        self.assertEqual(posted, ["/api/act", "/api/super", "/api/super/ask", "/api/super/preview", "/api/super/pulse", "/api/super/talk"])  # reads (Accept's preview), the super agent's own chat; batch c took Compact, Try again, Rename and Autorun off behind
 
     def test_the_checks_of_a_closed_task_are_named_checks_after_the_close(self) -> None:
         menu = self.source("superdirect.js")

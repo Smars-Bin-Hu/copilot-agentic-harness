@@ -18,12 +18,17 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from . import vslink
 
 ACT_ACTIONS = ("approve-action", "dismiss action", "task allow", "accept", "reopen",  # the `action` of `/api/act` that is worked out behind: a decision on a held call, Accept, Reopen,
-               "pause", "resume", "confirm-req", "approve-plan", "approve-promote", "recover", "review extend", "review waive", "review dismiss", "review set", "task link")  # and (batch b) what the List's row buttons and the Super view's cards press
+               "pause", "resume", "confirm-req", "approve-plan", "approve-promote", "recover", "review extend", "review waive", "review dismiss", "review set", "task link",  # and (batch b) what the List's row buttons and the Super view's cards press
+               "test runner", "offwork", "onwork")  # and (batch c) the test-runner switch of a task, and Off work / On work (they name no task: every task)
 PATHS = ("/api/act", "/api/batch", "/api/confirm", "/api/answer", "/api/stop", "/api/steer", "/api/queue", "/api/draft",
-         "/api/close", "/api/archive", "/api/send", "/api/super/send", "/api/super/history/act")  # batch b: Close, Archive, a message to the chat (`/api/send`), the Super view's direct message and its history panel
-RAW_PATHS = ("/api/super/send", "/api/super/history/act")  # these answer `{ok, why ...}` (not `{result}`) with status 200: an `ok: false` is the call's failure, and the whole answer goes in the event (`answer`) so the page's own code reads it as it always did
+         "/api/close", "/api/archive", "/api/send", "/api/super/send", "/api/super/history/act",  # batch b: Close, Archive, a message to the chat (`/api/send`), the Super view's direct message and its history panel
+         "/api/compact", "/api/resume", "/api/title", "/api/bgstop", "/api/setting", "/api/chatconfig", "/api/tell", "/api/void", "/api/making", "/api/hook-ack",  # batch c: the buttons that change something and draw nothing from the answer
+         "/api/autorun/on", "/api/autorun/stop", "/api/fileop", "/api/run", "/api/skill", "/api/setup", "/api/integrity")  # (`ONLY` names the steps and ops of seven of them that change something; the others of those paths read, preview or wait for their answer)
+RAW_PATHS = ("/api/super/send", "/api/super/history/act", "/api/autorun/on", "/api/autorun/stop")  # these answer `{ok, why ...}` (not `{result}`) with status 200: an `ok: false` is the call's failure, and the whole answer goes in the event (`answer`) so the page's own code reads it as it always did
 QUIET_PATHS = ("/api/super/history/act",)  # a change of the chat's old days, no task: no touch of the hub
-DRAFT_OPS = ("add",)  # the notes the page saves from a panel; the other operations of the box answer with the list the page draws, and stay as they were
+DRAFT_OPS = ("add", "edit", "delete", "use")  # the notes the page saves from a panel (batch c: also a change of one note; the answer's list rides in the event, and a list over the cap is read again by the page); `list` is a read and stays as it was
+ONLY = {"/api/autorun/on": ("step", ("act",), True), "/api/skill": ("step", ("act",), False), "/api/setup": ("step", ("save",), False), "/api/integrity": ("step", ("accept",), False),
+        "/api/fileop": ("op", ("write", "file", "folder", "rename", "delete"), False), "/api/run": ("op", ("stop",), False), "/api/making": ("op", ("dismiss",), False)}  # path -> (key, the values that change something, a missing key counts as the first value): the other steps and ops read, preview or wait for their answer
 RESULT_MAX = 12000  # the biggest `result` an event carries (as JSON text); a bigger one is left out and the page asks for what it needs
 RUNNING_MAX = 12  # calls worked out at once; one more is answered the old way
 SEEN_MAX = 400  # cids remembered, so a repeat of one is not worked out twice
@@ -64,9 +69,14 @@ class Acts:
                 return ""
         elif path == "/api/draft" and str(data.get("op", "add")) not in DRAFT_OPS:
             return ""
+        elif path in ONLY:
+            key, values, missing = ONLY[path]
+            got = data.get(key)
+            if not (got in values if got is not None else missing):
+                return ""
         return cid
 
-    def start(self, cid: str, data: Dict[str, Any], work: Callable[[], Tuple[int, Dict[str, Any], List[str], bool]], raw: bool = False) -> bool:
+    def start(self, cid: str, data: Dict[str, Any], work: Callable[[], Tuple[int, Dict[str, Any], List[str], bool]], raw: bool = False, path: str = "") -> bool:
         """Take the call: True when it is answered "accepted" (worked out now, or it was before); False when the caller must work it out itself."""
         with self.lock:
             if cid in self.seen:
@@ -78,7 +88,7 @@ class Acts:
                 self.seen.popitem(last=False)
             self.running += 1
         try:
-            threading.Thread(target=self._run, args=(cid, str(data.get("task") or "")[:200], work, raw), name="board-act", daemon=True).start()
+            threading.Thread(target=self._run, args=(cid, (str(data.get("task") or "")[:200] if isinstance(data.get("task"), str) and data.get("task") else "path:" + path), work, raw), name="board-act", daemon=True).start()
         except Exception:  # noqa: BLE001 - no thread to be had: the caller works it out itself
             with self.lock:
                 self.running -= 1

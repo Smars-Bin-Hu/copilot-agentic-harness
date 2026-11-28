@@ -22,7 +22,7 @@ const READY = (function () {
     else if (fix.to === "copilot" && fix.kind === "signin") return SERVE.post("/api/gh", {do: "login"}).then(() => { if (given.done) given.done(); });  // 1.8.x: gh's web sign-in; the Enter screen shows its code
     else if (fix.to === "copilot" && fix.url) window.open(fix.url, "_blank", "noopener");  // GitHub's or VS Code's own download page: the board downloads nothing
     else if (fix.to === "identities" && typeof SERVERS !== "undefined") SERVERS.choose(() => { if (given.done) given.done(); });
-    else if (fix.to === "hookack") return SERVE.post("/api/hook-ack", {events: fix.events}).then(() => { if (given.done) given.done(); });  // F13: the person has seen the timed-out hook; an error (a timeout the page did not show) is said on the button
+    else if (fix.to === "hookack") return ACTIONS.call("/api/hook-ack", {events: fix.events}, {act: "hook-ack"}).then(() => { if (given.done) given.done(); });  // F13: the person has seen the timed-out hook; an error (a timeout the page did not show) is said on the button
     else if (fix.to === "doctor") return SERVE.post("/api/doctor-again", {}).then(() => { if (given.done) given.done(); });  // 1.7.45: doctor runs now; the line shows its progress at the next look
     return undefined;
   }
@@ -51,7 +51,7 @@ const READY = (function () {
   // Accept the guardrail files as they are now (1.7.39): the files are listed first; the person accepts in a window. After a new zip of the same version, or a change the person made on purpose.
   // `done`: called after the accept. The board does it, not the terminal window: there `doctor --accept` is refused, because a pipe cannot tell a person from an agent.
   function acceptFiles(done) {
-    const call = (step) => SERVE.post("/api/integrity", {step}).then((data) => data.result);
+    const call = (step) => (step === "accept" ? ACTIONS.call("/api/integrity", {step}, {act: "integrity"}) : SERVE.post("/api/integrity", {step})).then((data) => data.result);  // 1.9.x: the accept is worked out behind (actions.js); the list is a read
     return call("preview").then((found) => {
       const files = found.changed || [];
       if (!files.length) { if (done) done(); return; }

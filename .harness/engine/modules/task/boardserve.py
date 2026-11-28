@@ -2998,7 +2998,7 @@ def handler_for(board: Board) -> type:
                     Handler.route(echo, path, data)
                     return echo.status, echo.body, list(echo.told), bool(echo.handled and not echo.quiet and not echo.refused and path not in boardacts.QUIET_PATHS)
 
-                if board.acts.start(cid, data, work, raw=path in boardacts.RAW_PATHS):
+                if board.acts.start(cid, data, work, raw=path in boardacts.RAW_PATHS, path=path):
                     return self.answer(200, {"accepted": True, "cid": cid})
             return self.route(path, data)
 

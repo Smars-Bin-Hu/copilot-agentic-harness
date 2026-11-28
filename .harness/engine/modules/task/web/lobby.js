@@ -28,7 +28,7 @@ function makingDismiss(item) {
   x.addEventListener("click", (event) => {
     event.stopPropagation(); x.disabled = true;
     if (item.pending) { STORE.drop(item.cid); return; }  // 1.9.x: the person's own pending row that failed: nothing was made, only this row goes
-    SERVE.post("/api/making", {op: "dismiss", name: item.name}).then(() => SERVE.done(), (error) => { x.disabled = false; x.title = t("waits.stage.dismiss.failed", {error: error && error.message ? error.message : String(error)}); });
+    ACTIONS.call("/api/making", {op: "dismiss", name: item.name}, {act: "making"}).then(() => SERVE.done(), (error) => { x.disabled = false; x.title = t("waits.stage.dismiss.failed", {error: error && error.message ? error.message : String(error)}); });
   });
   return x;
 }

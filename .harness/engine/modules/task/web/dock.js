@@ -5,6 +5,7 @@ const DOCK = (function () {
   const ENTERED = "harness.entered";  // enter.js: the Enter screen was seen in this tab
   const MAX_WORDS = 2000;  // skillsend.MAX_WORDS: the server refuses longer words
   const ask = (step, body) => SERVE.post("/api/skill", {step, ...body}).then((data) => data.result);
+  const sendSkill = (body) => ACTIONS.call("/api/skill", {step: "act", ...body}, {act: "skill"}).then((data) => data.result);  // 1.9.x: the chat the skill starts is made behind (actions.js); preview and list are reads
 
   function done() {
     const close = h("button", {type: "button", class: "act hot"}, t("board.new.close"));
@@ -51,8 +52,8 @@ const DOCK = (function () {
     let typing = 0;
     if (more) more.addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(check, 300); });
     go.addEventListener("click", () => {
-      go.disabled = true;
-      (pick ? pick.apply() : Promise.resolve({})).then((chosen) => ask("act", {...body, words: wordsNow(), ...chosen})).then(() => { view.close(); done(); }, (error) => { go.disabled = false; said.replaceChildren(...SERVE.reasons(error.message || error)); });
+      go.disabled = true; go.textContent = t("board.serve.working");
+      (pick ? pick.apply() : Promise.resolve({})).then((chosen) => sendSkill({...body, words: wordsNow(), ...chosen})).then(() => { view.close(); done(); }, (error) => { go.disabled = false; go.textContent = t("dock.send"); said.replaceChildren(...SERVE.reasons(error.message || error)); });
     });
   }
 

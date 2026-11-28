@@ -211,6 +211,33 @@ send.no("a call changed"); await flush();
 assert.strictEqual(windows().length, 1); assert.ok(windows()[0].textContent.includes("a call changed")); assert.strictEqual(b.disabled, false);
 """)
 
+    def test_batch_c_the_rest_of_the_buttons_run_through_actions_and_the_waiting_ones_stay_as_they_were(self) -> None:
+        def page(name: str) -> str:
+            return (WEB / name).read_text(encoding="utf-8")
+
+        moved = {"desk.js": ["/api/compact", "/api/title", "/api/setting", "/api/chatconfig", "/api/resume", "/api/tell", "/api/fileop"], "super.js": ["/api/compact", "/api/resume", "/api/title", "/api/autorun/stop"],
+                 "autorun.js": ["/api/autorun/on", "/api/autorun/stop"], "live.js": ["/api/bgstop"], "run.js": ["/api/run", "/api/send"], "reply.js": ["/api/resume"], "lobby.js": ["/api/making"], "readyui.js": ["/api/hook-ack", "/api/integrity"],
+                 "board.js": ["/api/void", "/api/act"], "dock.js": ["/api/skill"], "settings.js": ["/api/setup"], "serve.js": ["/api/send"]}
+        for name, paths in moved.items():
+            text = page(name)
+            for path in paths:
+                self.assertRegex(text, r'ACTIONS\.(call|raw)\("' + path + '"', (name, path))
+        for name, path in (("desk.js", "/api/compact"), ("desk.js", "/api/title"), ("desk.js", "/api/resume"), ("desk.js", "/api/tell"), ("live.js", "/api/bgstop"), ("autorun.js", "/api/autorun/stop"), ("board.js", "/api/void"), ("lobby.js", "/api/making")):
+            self.assertNotIn('SERVE.post("' + path + '"', page(name), (name, path))
+        self.assertIn('ask("/api/setting", {task, id: model.value, thinking: level.value, context}, {act: "setting"})', page("chat.js"))  # `ask` takes the mark: actions.js
+        self.assertIn('ACTIONS.raw("/api/autorun/on"', page("autorun.js"))  # these answer {ok, ...}: raw
+        self.assertIn('SERVE.post("/api/autorun/on", {task: row.name, step: "preview"})', page("autorun.js"))  # the preview is a read
+        self.assertIn('op === "raw" ? SERVE.post("/api/fileop"', page("desk.js"))  # reading a file is a read
+        self.assertIn('body.op !== "list" ? ACTIONS.call("/api/draft"', page("desk.js"))
+        for text in ("desk.js", "super.js", "dock.js", "run.js", "settings.js", "board.js"):  # the existing word, and no new message key
+            self.assertIn('t("board.serve.working")', page(text), text)
+        # what must be answered before the page can go on stays as it was: the answer's content is drawn, or the pairing, the restart or a picker is the point
+        for name, path in (("reply.js", "/api/unqueue"), ("chat.js", "/api/undo"), ("rounds.js", "/api/rewind"), ("task.js", "/api/verdict"), ("task.js", "/api/export"), ("desk.js", "/api/inbox"), ("desk.js", "/api/intake"),
+                           ("servers.js", "/api/connections"), ("machine.js", "/api/machine"), ("wizard.js", "/api/language"), ("shell.js", "/api/reboard"), ("stop.js", "/api/shutdown"), ("wall.js", "/api/wallpick"), ("wall.js", "/api/wallfolder"),
+                           ("term.js", "/api/term"), ("settings.js", "/api/gh"), ("workbench.js", "/api/super/recharge")):
+            self.assertNotRegex(page(name), r'ACTIONS\.(call|raw|run)\([^)]{0,40}"' + path + '"', (name, path))
+        self.assertIn('"actions.js"', (WEB.parent / "taskhtml.py").read_text(encoding="utf-8").split('build("setup.html"')[1].split("\n")[0])  # the setup page uses readyui.js and dock.js, which now call it
+
     def test_the_buttons_of_the_page_ask_the_registry(self) -> None:
         common = (WEB / "common.js").read_text(encoding="utf-8")
         self.assertIn("SERVE.running(row.name, item.action, button)", common)

@@ -67,7 +67,7 @@ const CHAT = (function () {
           const context = sizes.chosen();
           if (!task) return {model: model.value, thinking: level.value, ...(context ? {context} : {})};
           if ((state.current.id || "") === model.value && (state.current.thinking || "") === level.value && sizes.same(of(model.value), state.current.context)) return {};
-          return ask("/api/setting", {task, id: model.value, thinking: level.value, context}).then(() => { state.current = {id: model.value, thinking: level.value, context}; return {}; });
+          return ask("/api/setting", {task, id: model.value, thinking: level.value, context}, {act: "setting"}).then(() => { state.current = {id: model.value, thinking: level.value, context}; return {}; });
         });
       },
     };
@@ -207,7 +207,7 @@ const CHAT = (function () {
     });
     send.addEventListener("click", () => {
       state.busy = true; send.textContent = t("board.serve.working"); sync();
-      pick.apply().then(() => ask("/api/send", {task: row.name, kind: "go", lang: state.lang, note: state.note, body: "", step: "act"})).then(() => { close(); SERVE.done(); }, (error) => {
+      pick.apply().then(() => ask("/api/send", {task: row.name, kind: "go", lang: state.lang, note: state.note, body: "", step: "act"}, {act: "go"})).then(() => { close(); SERVE.done(); }, (error) => {
         state.busy = false; send.textContent = t("desk.send.go"); sync();
         if (error.data && error.data.fallback) state.text = error.data.fallback;  // the text that was refused stays in the copy button
         said.replaceChildren(...SERVE.reasons(shown(error)), h("p", {class: "sub"}, t("desk.send.copy.hint")));

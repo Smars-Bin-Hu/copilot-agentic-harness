@@ -325,13 +325,14 @@ function homeMark() {
       const rowOf = new Map();
       const count = () => { title.textContent = t(left.length === 1 ? "board.held.title.one" : "board.held.title", {n: left.length}); all.textContent = t(left.length === 1 ? "board.held.void.one" : "board.held.void_all", {n: left.length}); };
       const voidThem = (codes, button) => {
-        button.disabled = true;
-        SERVE.post("/api/void", {codes}).then(() => {
+        const label = button.textContent;
+        button.disabled = true; button.textContent = t("board.serve.working");  // 1.9.x: worked out behind (actions.js)
+        ACTIONS.call("/api/void", {codes}, {act: "void"}).then(() => {
           codes.forEach((code) => { const row = rowOf.get(code); if (row) row.remove(); });
           left = left.filter((item) => !codes.includes(item.code));
           if (!left.length) { view.close(); } else { count(); button.disabled = false; }
           SERVE.done();
-        }, (error) => { said.replaceChildren(...SERVE.reasons(error.message)); button.disabled = false; });
+        }, (error) => { said.replaceChildren(...SERVE.reasons(error.message)); button.disabled = false; button.textContent = label; });
       };
       all.addEventListener("click", () => voidThem(left.map((item) => item.code), all));
       const close = h("button", {type: "button", class: "act"}, t("connections.close"));
@@ -470,13 +471,13 @@ function homeMark() {
     const button = (action, count, icon, label, hint) => {
       const words = t(label, {count});
       const node = h("button", {type: "button", class: "shift-btn" + (count ? "" : " zero"), title: words + "\n" + t(hint), "aria-label": words, "data-label": icon + " " + count}, h("span", {class: "ic", "aria-hidden": "true"}, icon), String(count));
-      if (!count) node.disabled = true;
+      if (!count || (typeof STORE !== "undefined" && STORE.on() && STORE.marks("", action).some((item) => item.state === "sending"))) node.disabled = true;  // 1.9.x: the call is on its way (the store's mark), also in a pill drawn again meanwhile; a call that names no task has no row to end its mark, so the pill is free again at `done`
       node.addEventListener("click", () => {
         if (!canShift) { copyCommand(node, cli + " task " + action); return; }
         node.disabled = true;
-        SERVE.post("/api/act", {action, task: "", step: "act"}).then((data) => {
-          const board = data.result.board || {};
-          said.textContent = board.text || data.result.next || ""; said.title = board.tip || "";
+        ACTIONS.call("/api/act", {action, task: "", step: "act"}, {act: action}).then((data) => {  // 1.9.x: worked out behind (actions.js); a result over the event's cap is left out, then the line says nothing and the rows show it
+          const board = (data && data.result && data.result.board) || {};
+          said.textContent = board.text || (data && data.result && data.result.next) || ""; said.title = board.tip || "";
           return refresh();
         }, (error) => { said.textContent = error.message || String(error); said.title = ""; node.disabled = false; });
       });

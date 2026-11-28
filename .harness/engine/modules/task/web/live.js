@@ -1294,8 +1294,8 @@ const LIVE = (function () {
         const stop = shell ? h("button", {type: "button", class: "act lt-bstop"}, t("desk.live.background.stop")) : null;
         const said = h("span", {class: "bad lt-bsaid"});
         if (stop) stop.addEventListener("click", () => {
-          stop.disabled = true;
-          SERVE.post("/api/bgstop", {task: st.task.split("/").pop(), id: work.id}).then(() => { setText(said, ""); kick(); }, (error) => { stop.disabled = false; setText(said, (error && error.message) || String(error)); });
+          stop.disabled = true; stop.textContent = t("board.serve.working");  // 1.9.x: worked out behind (actions.js)
+          ACTIONS.call("/api/bgstop", {task: st.task.split("/").pop(), id: work.id}, {act: "bgstop", key: work.id}).then(() => { setText(said, ""); kick(); }, (error) => { stop.disabled = false; stop.textContent = t("desk.live.background.stop"); setText(said, (error && error.message) || String(error)); });
         });
         return h("li", null, h("span", {class: shell ? "lt-bcmd" : "lt-bname"}, shell ? "$ " + (work.command || work.label || "") : (work.label || work.kind || "")), stop, said);
       }));

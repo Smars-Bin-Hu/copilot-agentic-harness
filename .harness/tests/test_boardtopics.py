@@ -212,10 +212,104 @@ class ConnTests(unittest.TestCase):
         said.assert_called_once()
 
 
+class TaskTopicTests(unittest.TestCase):
+    """`task:<name>`: a line when the hub's mark, the row's version, the stream file or the chat link of the task moved; nothing otherwise."""
+
+    def setUp(self) -> None:
+        import tempfile
+        from pathlib import Path
+
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.board, self.clock = fake_board(), Clock()
+        self.board.root = Path(self.dir.name)
+        self.board.marks = {"alpha": 1}
+        self.board.row = {"name": "alpha", "task": "tasks/alpha", "v": 3}
+        self.board.hub = types.SimpleNamespace(epoch="e1", mark=lambda name: self.board.marks.get(name, 0) + (self.board.marks.get("", 0) if name else 0), peek=lambda: {"rows": {"alpha": self.board.row}})
+        self.board.link_state = {"chat": "idle"}
+        self.board.part_link_view = lambda task, name: self.board.link_state
+        self.conn = boardtopics.Conn(self.board, ["rows", "task:alpha"], self.clock)
+
+    def test_it_says_once_at_subscribe_and_then_nothing_while_nothing_moves(self) -> None:
+        self.assertTrue(self.conn.wants())
+        self.assertTrue(self.conn.slow() and not self.conn.fast())
+        first = self.conn.lines()
+        self.assertEqual(len(first), 1)
+        self.assertEqual((first[0]["t"], first[0]["topic"], "seq" in first[0]), ("ev", "task:alpha", False))
+        self.assertEqual((first[0]["epoch"], first[0]["mark"], first[0]["v"]), ("e1", 1, 3))
+        self.assertEqual(first[0]["any"], 0)
+        for _ in range(5):
+            self.clock.now += 1
+            self.assertEqual(self.conn.lines(), [])
+
+    def test_each_thing_that_moves_makes_a_line_and_only_that(self) -> None:
+        self.conn.lines()
+        self.clock.now += 1
+        self.board.marks["alpha"] = 2
+        self.assertEqual(self.conn.lines()[0]["mark"], 2)
+        self.clock.now += 1
+        self.board.row = dict(self.board.row, v=4)
+        self.assertEqual(self.conn.lines()[0]["v"], 4)
+        self.clock.now += 1
+        self.board.link_state = {"chat": "busy"}
+        self.assertEqual(len(self.conn.lines()), 1)
+        self.clock.now += 1
+        self.board.marks["other"] = 9  # another task: not this reader's line
+        self.assertEqual(self.conn.lines(), [])
+        self.clock.now += 1
+        self.board.marks[""] = 1  # a change nobody could name: in the mark of every task, and said apart
+        found = self.conn.lines()
+        self.assertEqual((len(found), found[0]["any"], found[0]["mark"]), (1, 1, 3))
+
+    def test_the_stream_file_is_one_stat_and_its_change_is_a_line(self) -> None:
+        from modules.task import taskparts
+
+        path = self.board.root / "stream.jsonl"
+        with mock.patch.object(taskparts.chatstream, "stream_file", lambda root, task: path):
+            first = self.conn.lines()[0]
+            self.assertEqual(first["stream"], [0, -1])  # the file is not there: a value of its own
+            path.write_text("{}\n", encoding="utf-8")
+            self.clock.now += 1
+            found = self.conn.lines()
+            self.assertEqual(len(found), 1)
+            self.assertEqual(found[0]["stream"][1], 3)
+            self.clock.now += 1
+            self.assertEqual(self.conn.lines(), [])
+
+    def test_it_is_looked_at_no_more_often_than_the_gap(self) -> None:
+        self.conn.lines()
+        self.board.marks["alpha"] = 2
+        self.clock.now += boardtopics.TASK_GAP / 2
+        self.assertEqual(self.conn.lines(), [])
+        self.clock.now += boardtopics.TASK_GAP
+        self.assertEqual(len(self.conn.lines()), 1)
+
+    def test_a_task_the_hub_does_not_hold_still_answers_and_a_fault_stops_nothing(self) -> None:
+        other = boardtopics.Conn(self.board, ["task:ghost", "super"], self.clock)
+        self.board.side = boardtopics.Side(self.board, self.clock)
+        found = [line for line in other.lines() if line["topic"] == "task:ghost"]
+        self.assertEqual((found[0]["v"], found[0]["stream"]), (None, None))
+        self.board.part_link_view = lambda task, name: (_ for _ in ()).throw(RuntimeError("x"))
+        self.clock.now += 1
+        with mock.patch.object(boardtopics, "trouble") as said:
+            self.assertEqual(self.conn.lines(), [])
+        said.assert_called_once()
+
+    def test_a_classic_board_follows_no_task(self) -> None:
+        board = types.SimpleNamespace(hub=None, link=object())
+        conn = boardtopics.Conn(board, ["task:a"])
+        self.assertEqual((conn.tasks, conn.wants(), conn.lines()), ({}, False, []))
+
+
 class WantedTests(unittest.TestCase):
     def test_the_side_topics_are_known_once_and_in_order_and_a_bad_name_is_left_out(self) -> None:
         got = boardstream.wanted({"topics": ["rows", "super", "super", "live:ok-1", "live:", "live:../x", "live:.hid", "live:a/b", "other", 5, "acts", "live:ok-1"]})
         self.assertEqual(got, ["rows", "super", "live:ok-1", "acts"])
+
+    def test_task_topics_are_known_with_a_good_name_and_at_most_a_few(self) -> None:
+        got = boardstream.wanted({"topics": ["task:ok-1", "task:", "task:../x", "task:.hid", "task:a/b", "task:ok-1"] + ["task:t%d" % number for number in range(9)]})
+        self.assertEqual(got[0], "task:ok-1")
+        self.assertEqual(len(got), boardtopics.MAX_TASK)
 
     def test_the_most_live_topics_one_reader_may_have(self) -> None:
         got = boardstream.wanted({"topics": ["live:t%d" % number for number in range(30)]})
@@ -267,6 +361,18 @@ class StreamTopicTests(HubCase):
         answer = self.request("POST", "/api/live", {"task": "alpha"})[1]["live"]
         self.assertEqual(found["live"], answer)
         self.assertEqual(self.line(response)["t"], "beat")  # nothing changed: nothing more
+
+    def test_a_task_topic_says_where_the_task_stands_once_and_again_when_the_hub_marks_it(self) -> None:
+        marks = {"alpha": 0}  # the fake hub keeps no marks (other tests rely on that: no memo): this test gives it some
+        self.hub.mark = lambda name: marks.get(name, 0)
+        _connection, response = self.open_stream({"topics": ["rows", "task:alpha"], "since": 0})
+        self.assertEqual(self.line(response)["t"], "hello")
+        first = self.line(response)
+        self.assertEqual((first["topic"], "seq" in first, first["mark"], first["v"]), ("task:alpha", False, 0, 1))
+        self.assertEqual(self.line(response)["t"], "beat")  # nothing moved: nothing more
+        marks["alpha"] += 1
+        found = self.line(response)
+        self.assertEqual((found["topic"], found["mark"]), ("task:alpha", 1))
 
     def test_nothing_is_looked_at_for_a_topic_nobody_asked_for(self) -> None:
         with mock.patch.object(boardtopics.Conn, "_live") as live, mock.patch.object(boardtopics.Conn, "_super") as queue:

@@ -427,6 +427,20 @@ t.end(); await advance(10); assert.strictEqual(S.link() === "stream", false); as
 const poll = lastCall("/api/state"); assert.deepStrictEqual(poll.body.topics, ["rows", "acts"]);   // the long poll carries only the numbered topics
 """)
 
+    def test_a_task_topic_is_a_side_topic_with_lines_and_no_number(self) -> None:
+        self.run_js(r"""
+const api = boot(E), S = api.STORE;
+let s = stream(calls[0]); s.feed({t: "hello", epoch: "e1", seq: 7}); await settle();
+const got = []; S.onSide((topic, data, line) => got.push([topic, line.mark]));
+assert.strictEqual(S.sideOk("task:alpha"), false);
+S.want("task:alpha", true); await advance(100);
+assert.deepStrictEqual(lastCall("/api/stream").body.topics, ["rows", "acts", "task:alpha"]);
+s = stream(lastCall("/api/stream")); s.feed({t: "hello", epoch: "e1", seq: 7});
+s.feed({t: "ev", topic: "task:alpha", mark: 3, v: 2}); await settle();
+assert.deepStrictEqual(got, [["task:alpha", 3]]); assert.strictEqual(S.sideOk("task:alpha"), true); assert.strictEqual(S.seq(), 7);
+s.end(); await advance(10); assert.strictEqual(S.sideOk("task:alpha"), false);              // the stream is gone: the page's timers ask again
+""")
+
     def test_an_iframe_asks_for_a_side_topic_and_the_outer_page_gives_it_only_that_frame_its_lines(self) -> None:
         self.run_js(r"""
 const api = boot(E), S = api.STORE; const got = [], other = [];

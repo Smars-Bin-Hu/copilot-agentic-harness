@@ -40,12 +40,14 @@
     rowV: () => { const row = STORE.on() ? STORE.get(DATA.desk.name) : null; return row && !row.pending ? row.v : undefined; },
     epoch: () => (STORE.on() ? STORE.epoch() : ""),
     seen: () => !document.hidden && !unseen(),
+    told: () => STORE.on() && STORE.sideOk("task:" + DATA.desk.name),  // the stream tells when the task changed: no part is asked for by the clock
     onPart: (part, info) => partArrived(part, info),
     onSame: (part) => partSame(part),
     onError: (error) => { if (!(error && error.offline)) pullFailed(error); },
     onFail: (part) => partFailed(part),
   }) : null;
   let poller = null;  // pollEvery's handle: it says when its poll has stopped for good
+  let owed = false, wake = false, pulledAt = 0;  // 1.9.x told: a pull that was put off (the person typed, a call ran, nobody looked) and is still due; the page was shown again; when the last pull began
   let checking = false, checkedAt = "", waitedAt = Date.now(), late = null, routeWait = false, wantRound = 0, wantTab = "";  // wantRound, wantTab: the earlier round (and tab) the page waits to show while `rounds` has not come; checking: the footer says "checking" (the page was shown again); checkedAt: the last answer for the core; late: a drawing put off while the person types
   const typingNow = () => document.activeElement && ["TEXTAREA", "INPUT"].includes(document.activeElement.tagName);
   const notLoaded = (part) => Boolean(loader) && !desk.past && !loader.loaded(part);
@@ -3116,6 +3118,7 @@
   // 1.9.x views: end
   // Ask the server for the task again and draw what changed (keeping the open tab, the scroll, and every node that did not change).
   function pull() {
+    pulledAt = Date.now();
     if (loader) return pullParts();  // 1.9.x parts: the core and the open tab's parts, by their own numbers
     return SERVE.post("/api/desk", {task: desk.name, trace: current === "trace"}).then((data) => {
       SHELL.vs(data.desk.vscode);
@@ -3162,8 +3165,43 @@
         if (now === chat) return;
         const changed = Boolean(chat);
         chat = now;
-        if (changed && !SERVE.busy() && !typing()) pull();
+        if (changed && !SERVE.busy() && !typing()) pull(); else if (changed) owed = true;
       });
+    }
+    // 1.9.x told (parts.js, boardtopics.py): while the stream carries `task:<name>` the page asks for its parts only when that topic says the task changed. The three timers below ask only while it does not
+    // (the stream is down, or its first line has not come), or when a pull was put off (`owed`), the page was shown again (`wake`) or a drawing waits (`late`).
+    const TOPIC = "task:" + DATA.desk.name, START_LATE = 120000;  // START_LATE: boardserve.START_LATE, the seconds after which the card of the start says the agent was not seen to start
+    const streamed = () => Boolean(loader) && STORE.on() && STORE.sideOk(TOPIC);
+    if (loader && STORE.on()) {
+      const wantTopic = () => STORE.want(TOPIC, !document.hidden && !unseen());
+      let was = null, timer = 0;
+      const kinds = new Set();
+      const run = () => {
+        timer = 0;
+        if (nobodyLooks() || SERVE.busy() || typing()) { owed = true; kinds.clear(); return; }
+        const all = kinds.has("all"), near = kinds.has("near"), stream = kinds.has("stream");
+        kinds.clear();
+        if (all) loader.told("all"); else if (stream) loader.told("stream");
+        if (all || near) pull();
+      };
+      const ask = (what) => {  // `all` (the row, the chat link, a new start): at most one ask a second. `near` (the task's own mark moved) and `stream` (the chat's file): at most one every 3 s, the pace of the poll they replace
+        kinds.add(what);
+        clearTimeout(timer);
+        timer = setTimeout(run, Math.max(0, (kinds.has("all") ? 1000 : 3000) - (Date.now() - pulledAt)));
+      };
+      STORE.onSide((topic, unused, line) => {
+        if (topic !== TOPIC || !line) return;
+        const named = Number(line.mark) - Number(line.any || 0);  // the changes of this task by name; the board's changes nobody could name (`any`) are in every task's mark and say nothing of this one
+        const rest = JSON.stringify([line.epoch, line.v, line.link]), stream = JSON.stringify(line.stream);
+        const before = was;
+        was = {rest, named, stream};
+        if (!before || before.rest !== rest) ask("all");  // the first line has nothing to compare with: one look, as the page was made some time ago
+        else if (before.named !== named) ask("near");  // something of this task moved but not its row: what the poll asked before (the core, the open tab's parts), not every part
+        else if (before.stream !== stream) ask("stream");
+      });
+      wantTopic();
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) wake = true; wantTopic(); });
+      document.addEventListener("harness:reshown", () => { wake = true; wantTopic(); });
     }
     if (STORE.on()) {  // 1.9.x: the row of this task changed in the store (its v): draw its state now and pull the page at once; the timer below stays as the fallback
       let seenV = (STORE.get(desk.name) || {}).v;
@@ -3172,13 +3210,21 @@
         if (!row || row.pending || row.v === seenV) return;
         seenV = row.v;
         paintStoreState(row);
-        if (!SERVE.busy() && !typing()) pullIfSeen();
+        if (!SERVE.busy() && !typing()) pullIfSeen(); else owed = true;  // a pull put off is owed to the poll below (a page nobody looks at asks when it is shown again)
       });
     }
     poller = pollEvery(DATA.serve.refresh, () => {
       if (SERVE.busy() || typing()) return null;
+      if (streamed() && !owed && !wake && !late) return null;  // the board tells when the task changed
+      owed = false; wake = false;
       return pull();
     });
-    setInterval(() => { if (startingNow() && !SERVE.busy() && !typing()) pullIfSeen(); }, STARTING_PULL);  // 1.8.50: while the agent is starting, the page follows it closely: the card goes as soon as the agent works
+    let lateAsked = "";
+    const lateLook = () => {  // told: the seconds on the card run on the page's own clock; the board's "late" mark turns after START_LATE, so one look is made then
+      if (!startingNow() || SERVE.busy() || typing()) return;
+      const began = Date.parse(desk.starting.since);
+      if (!isNaN(began) && Date.now() - began > START_LATE + 1000 && lateAsked !== desk.starting.since) { lateAsked = desk.starting.since; pullIfSeen(); }
+    };
+    setInterval(() => { if (streamed()) return lateLook(); if (startingNow() && !SERVE.busy() && !typing()) pullIfSeen(); }, STARTING_PULL);  // 1.8.50: while the agent is starting, the page follows it closely: the card goes as soon as the agent works
   }
 })();

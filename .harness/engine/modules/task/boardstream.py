@@ -20,6 +20,7 @@ from . import boardlook, boardtopics
 
 BEAT = 15.0  # seconds without any other line, then a `beat` line (the page treats 30 s of silence as a dead stream)
 LIVE_SLICE = 0.15  # the same with a Live tab followed: a chat changes between the hub's events, and the link's memory is looked at this often
+TASK_SLICE = 0.25  # the same with only a task page's topic followed (boardtopics.TASK_GAP)
 SLICE = 0.5  # seconds a stream waits on the hub at most: it then looks at the client and at the stop of the board
 WRITE_LIMIT = 5.0  # seconds one write to a reader may take: a reader that does not read is dropped, not waited for
 STATE_WAIT = 25.0  # the longest `/api/state` holds an answer
@@ -61,6 +62,8 @@ def wanted(data: Dict[str, Any]) -> List[str]:
             continue
         if topic in TOPICS or topic in SIDE:
             out.append(topic)
+        elif topic.startswith("task:") and NAME.fullmatch(topic[5:]) is not None and not topic.startswith("task:.") and sum(1 for one in out if one.startswith("task:")) < boardtopics.MAX_TASK:
+            out.append(topic)  # 1.9.x: a task page asks to be told when its task changed
         elif topic.startswith("live:") and NAME.fullmatch(topic[5:]) is not None and not topic.startswith("live:.") and sum(1 for one in out if one.startswith("live:")) < boardtopics.MAX_LIVE:
             out.append(topic)
     return out
@@ -192,7 +195,7 @@ def serve(handler: Any, board: Any, data: Dict[str, Any]) -> None:
             spoke = time.monotonic()
         if news or more:
             continue
-        hub.wait(last, min(LIVE_SLICE if side.fast() else SLICE, max(0.01, BEAT - (time.monotonic() - spoke))))
+        hub.wait(last, min(LIVE_SLICE if side.fast() else TASK_SLICE if side.slow() else SLICE, max(0.01, BEAT - (time.monotonic() - spoke))))
         if time.monotonic() - spoke >= BEAT:
             if not put(handler, {"t": "beat", "seq": last}):
                 return None

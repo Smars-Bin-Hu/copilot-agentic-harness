@@ -5,6 +5,7 @@
 //   connects again. A stream that cannot open, breaks or is silent for 30 s changes to the long poll POST /api/state; the stream is tried again every 60 s.
 //   A page in an iframe asks the outer page with postMessage and gets the lines the same way.
 //   Side topics (boardtopics.py): `super` (the Super queue and talk) and `live:<name>` (a Live tab) are asked for with STORE.want(topic, on); the stream then opens again with the new list. Their lines have
+//   `task:<name>` (a task page): one small line when that task changed (the hub's mark, the row's v, the stream file, the chat link); the page asks for its parts only then (desk.js). Their lines have
 //   no number (they are made for this reader, not events of the hub), so they never move `seq` and never make a gap. STORE.sideOk(topic) says whether the stream carries a topic now (the stream is
 //   up and the first line of that topic came): then the page does not poll for it; else it polls as before.
 //   A pending item (the person did something, the server has not said yes) lives only here: it is in rows(), may fail with a reason, and goes when the real row with its cid arrives.
@@ -38,7 +39,7 @@ const STORE = (function () {
   function setLink(value) { if (value !== link) { link = value; if (!framed) send({t: "link", link}); changed(); } }
 
   // ---- the side topics ----------------------------------------------------------------------------------------------------------------------------------------------
-  const isSide = (topic) => topic === "super" || (typeof topic === "string" && topic.indexOf("live:") === 0 && topic.length > 5);
+  const isSide = (topic) => topic === "super" || (typeof topic === "string" && (topic.indexOf("live:") === 0 || topic.indexOf("task:") === 0) && topic.length > 5);
   const sideOk = (topic) => on && link === "stream" && sideSeen[topic] === true;
   // The talk of the Super view comes as changes: scalars that differ, and for each list {ids, put} (all ids in order, the entries that are new or changed) or the whole array.
   function mergeTalk(held, delta) {

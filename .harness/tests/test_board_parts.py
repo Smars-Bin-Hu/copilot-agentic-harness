@@ -152,6 +152,21 @@ await advance(30000); await drain();                                            
 assert.deepStrictEqual(flags(), [["access", false, false]]);
 """)
 
+    def test_told_the_round_does_not_ask_while_the_board_tells_and_a_told_change_marks_what_changed(self) -> None:
+        self.run_js(r"""
+let told = true; const full = Object.fromEntries(ALL.map((n) => [n, n === "tree" ? 0 : 5]));
+const L = make({parts: full, told: () => told, now: () => now}); L.focus("overview", false); L.start(); await settle();
+await advance(120000); assert.strictEqual(posts.length, 0);                    // told: nothing by the clock, however long it takes
+L.told("stream"); await settle();                                              // only the file the chat link appends to changed
+const asked = sent(); assert.deepStrictEqual(asked.slice(0, 1), ["trace"]); assert.ok(asked.every((x) => ["scripts", "runs", "trace"].includes(x)));
+while (posts.some((p) => !p.done)) await answer("same");
+assert.deepStrictEqual(sent().sort(), ["runs", "scripts", "trace"]);           // not the core, not the other parts
+const before = posts.length; L.told("all"); await settle(); while (posts.some((p) => !p.done)) await answer("same");
+assert.strictEqual(new Set(sent().slice(before)).size, ALL.length - 2);        // every held part but `core` (the page's pull asks it) and `tree` (never held)
+told = false; const again = posts.length; await advance(30000); await settle();
+assert.strictEqual(posts.length, again + 1);                                    // the stream is down: the round asks as before
+""")
+
     def test_a_hidden_page_asks_nothing_and_looks_when_it_is_shown_again(self) -> None:
         self.run_js(r"""
 let seen = true; const L = make({parts: heldParts({files: 2}), now: () => now, seen: () => seen}); L.focus("files", false); L.start(); await settle();

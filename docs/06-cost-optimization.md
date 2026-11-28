@@ -321,19 +321,21 @@ This is about time on your machine, not model credits: a board that is slow whil
 
 Measured on a Mac copy slowed down to behave like a slow office machine: a file read or listing costs 2 ms, a write 30 ms, a rename 100 ms, a Python start 0.55 s, and at most two file operations run at a time. The copy has 21 tasks (one with 712 result files). The load is a replay of a real capture of 10 agents working at once (222 hook calls). File checks are counted by the board's own meter, per minute.
 
-| | 1.8 board | 1.9 before the marks | 1.9 |
-| --- | ---: | ---: | ---: |
-| Every page closed: file checks | 4,713 | 19,621 | 5,345 |
-| Four pages open, nothing running: the board's own file checks | 268,522 | 42,869 | 8,373 |
-| During the replay: the board's own file checks | 45,798 | 30,832 | 6,905 |
-| During the replay: one request of the task page | (one `/api/board`: 25 s) | 2,030 ms | 186 ms |
-| During the replay: one rebuild of every task | | 24.4 s | 6.5 s |
-| During the replay: a hook's PreToolUse, median | 33.1 s | 24.3 s | 7.2 s |
-| During the replay: hook calls that timed out and ran without a judgment | 3 | 0 | 0 |
+| | 1.8 board | 1.9 before the marks | 1.9, first step | 1.9 |
+| --- | ---: | ---: | ---: | ---: |
+| Every page closed: file checks | 4,713 | 19,621 | 5,345 | 591 |
+| Every page in the background: file checks | | | 5,521 | 688 |
+| Four pages open, nothing running: the board's own file checks | 268,522 | 42,869 | 8,373 | 3,514 |
+| During the replay: the board's own file checks | 45,798 | 30,832 | 6,905 | 3,562 |
+| During the replay: requests of an open task page, per minute | | | | 3 |
+| During the replay: one request of the task page, average | (one `/api/board`: 25 s) | 2,030 ms | 186 ms | 235 ms |
+| During the replay: one request of the task page, slowest | | | 51.9 s | 5.3 s |
+| During the replay: a hook's PreToolUse, median | 33.1 s | 24.3 s | 7.2 s | 8.1 s |
+| During the replay: hook calls that timed out and ran without a judgment | 3 | 0 | 0 | 0 |
 
-- "1.9 before the marks" is the new serving core as it was before the work above: every view already shares one state, but every task is still rebuilt.
-- The hook times also contain the work on judging hook calls side by side, which landed at the same time. With the board's changes alone the median went from 24.3 s to 18.7 s.
-- A task changed by a hook reaches the task List in 1.6 to 2.4 s (median, worst 2.9 s) when the machine is quiet, and in about 3 s (worst about 9 s) during the replay.
+- "1.9 before the marks" is the new serving core as it was before the work above: every view already shares one state, but every task is still rebuilt. "1.9, first step" is the marks, the rebuild of marked rows and the task page's memo; "1.9" adds the safety-net scan, the pages that are told instead of asking, and the buttons that answer at once.
+- The hook times also contain the work on judging hook calls side by side, which landed with the first step. With the board's changes alone the median went from 24.3 s to 18.7 s. Since then the median moved from 7.2 s to about 8 s: at that load the hooks and the board share two file lanes of the slowed copy, and most of the work in them is now the hooks' own.
+- A page that is open takes about 0.25 s to show a task a hook changed, in all five places (the List, the Lobby, the Super queue, its badge and the task's own page), when the machine is quiet. During the replay the median is 0.5 to 2.5 s and the worst about 8.6 s.
 
 ### The safety-net scan
 

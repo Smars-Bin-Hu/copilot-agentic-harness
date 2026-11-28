@@ -590,6 +590,18 @@ assert.deepStrictEqual(wants.filter((w) => w[1] === false), [["ready:live", fals
 const again = await READY.fetch(true, 8); assert.strictEqual(again.asked, true);                    // the held answer is gone with the topic: asked
 """)
 
+    def test_a_closed_enter_screen_lets_the_live_topic_go_at_once(self) -> None:
+        self.run_js(r"""
+await READY.fetch(true, 8);
+assert.deepStrictEqual(wants, [["ready:live", true]]);
+READY.release();                                                                                     // the Enter screen closed
+assert.deepStrictEqual(wants.filter((w) => w[1] === false), [["ready:live", false]]);
+advance(31000);                                                                                      // the hold's timer was cleared: no second let-go
+assert.deepStrictEqual(wants.filter((w) => w[1] === false), [["ready:live", false]]);
+""")
+        enter = (WEB / "enter.js").read_text(encoding="utf-8")
+        self.assertIn("READY.release()", enter[enter.index("function finish("):enter.index("function finish(") + 400])
+
     def test_with_no_store_it_is_the_plain_call(self) -> None:
         if not NODE:
             self.skipTest("node is not installed")

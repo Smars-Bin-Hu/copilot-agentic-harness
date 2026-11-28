@@ -118,6 +118,8 @@ const READY = (function () {
     return SERVE.call("/api/ready", live ? {live: true} : {}, seconds || 8);
   }
   function onAnswer(fn) { if (typeof fn === "function") { answerers.push(fn); tie(); } }
+  // The screen that asked for the live answer is gone (the Enter screen closed): let it go now, not LIVE_HOLD later, so the board stops keeping the checks fresh. Another live reader (Settings, the wizard) asks again at its next look.
+  function release() { clearTimeout(liveTimer); liveTimer = 0; if (stored()) letGo(liveGen); }
 
-  return {go, button, link, acceptFiles, acceptButton, notes, onNotes, current: () => current, fetch: fetchReady, onAnswer};
+  return {go, button, link, acceptFiles, acceptButton, notes, onNotes, current: () => current, fetch: fetchReady, onAnswer, release};
 })();

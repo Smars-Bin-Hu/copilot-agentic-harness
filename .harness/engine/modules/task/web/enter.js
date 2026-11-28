@@ -561,6 +561,7 @@
   function finish(quick) {  // the screen goes; the page under it was never held back
     if (!open) return;
     open = false; remember();
+    if (typeof READY !== "undefined" && READY.release) READY.release();  // 1.9.x: the live checks were for this screen: the board stops keeping them fresh at once
     clearInterval(chk0.timer); clearInterval(chk0.tick); clearTimeout(chk0.soon); cancelAnimationFrame(wm.raf); wm.raf = 0; FX.down = false; FX.rel = null; fxClear(); tremble(0, 0);
     app.inert = false;
     if (typeof SPACE !== "undefined") { SPACE.hosted = null; SPACE.onTilt = null; SPACE.set(SPACE.tx / 2, SPACE.ty / 2); }

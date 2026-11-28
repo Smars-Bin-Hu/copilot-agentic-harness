@@ -1,6 +1,6 @@
 """The integrity list of the guardrail files (1.7.38, C13 FR 17a). Standard library only: the hook reads it before it imports any of the engine.
 
-The files that hold the guardrails' code and policy (`.harness/engine/**`, `.harness/bin/**`, `.github/hooks/**`, `.github/extensions/harness/**`, `.harness/toolpacks/**`, `.harness/registry.json`, the shipped files of `.harness/policies/`) are
+The files that hold the guardrails' code and policy (`.harness/engine/**`, `.harness/bin/**`, `.github/hooks/**`, `.github/extensions/**`, `.harness/toolpacks/**`, `.harness/registry.json`, the shipped files of `.harness/policies/`) are
 listed with their size, time and SHA-256 when the person accepts them: at the first start of the board, at the start of the board after an upgrade (another version in `registry.json`), with `harness doctor --accept`, and
 when admin mode ends. The list is kept in the person's home, outside the workspace (`~/.copilot-harness/integrity/`), one file for each copy of the harness. The hook asks `problem()` before every call: size and time first,
 the hash only of a file whose size or time changed. A file that is not what was accepted, a new file and a missing one are a problem; the hook then refuses commands and writes (hook.py) and says which files.
@@ -24,7 +24,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from core import procenv, treewatch  # standard library only itself, so this file still needs none of the engine that can be broken
 
-DIRS = (".harness/engine", ".harness/bin", ".github/hooks", ".github/extensions/harness", ".harness/toolpacks")  # walked: every file, but the cache of Python
+DIRS = (".harness/engine", ".harness/bin", ".github/hooks", ".github/extensions", ".harness/toolpacks")  # walked: every file, but the cache of Python
 FILES = (".harness/registry.json",)
 POLICIES = ".harness/policies"  # the files of the folder itself, but not the settings the person's tools write (`*.override.json`) and the company's (`*.company.json`)
 SKIP_DIRS = frozenset(["__pycache__", ".pytest_cache", ".git"])

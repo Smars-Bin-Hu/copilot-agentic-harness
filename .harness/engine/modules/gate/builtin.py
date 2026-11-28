@@ -18,7 +18,7 @@ _JSON = r'''
  "schema_version": 1,
  "guardrail_paths": [
   ".github/hooks/**",
-  ".github/extensions/harness/**",
+  ".github/extensions/**",
   ".harness/policies/**",
   ".harness/engine/**",
   ".harness/bin/**",

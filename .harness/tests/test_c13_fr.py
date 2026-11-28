@@ -400,6 +400,14 @@ class IntegrityTests(unittest.TestCase):
         self.assertIn("extensions/harness/hooks.mjs", self.integrity.problem(self.root))
         self.assertEqual(self.integrity.changes(self.root), [".github/extensions/harness/hooks.mjs (changed)"])
 
+    def test_a_new_file_in_another_extension_folder_is_told_by_name(self) -> None:
+        self.integrity.accept(self.root)
+        path = self.change(".github/extensions/other/x.mjs", "export {}\n")
+        self.assertIn("extensions/other/x.mjs", self.integrity.problem(self.root))
+        self.assertEqual(self.integrity.changes(self.root), [".github/extensions/other/x.mjs (new)"])
+        path.unlink()
+        self.assertEqual(self.integrity.problem(self.root), "")
+
     def test_a_changed_a_new_and_a_missing_file_are_told_by_name(self) -> None:
         self.integrity.accept(self.root)
         self.change(".harness/engine/modules/gate/pin.py", "\n# a slip\n")

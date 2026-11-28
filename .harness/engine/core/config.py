@@ -98,13 +98,17 @@ def _hold(root: Path, found: Dict[str, Any], who: str, error: BaseException) -> 
 
 
 def load_policy(root: Path, name: str) -> Dict[str, Any]:
-    """The merged policy `name`. In a board drawing (`filecache.one_pass`) it is merged once per name and each caller gets its own copy (1.8.60): a drawing asks for the same policy many times and each merge looks at every layer file.
-    Outside a pass every call merges again, so a hook and the gate see the files as they are. A policy that cannot be read raises, and is tried again by the next caller."""
-    from . import filecache
+    """The merged policy `name` (the tool packs' and connections' systems for `tools`). Each caller gets its own copy: a caller may change what it gets.
+    Merged once per judgment of a tool call (`once`, hook concurrency) and once per name in a board drawing (`filecache.one_pass`, 1.9 delivery 0): both ask for the same policy many
+    times and each merge looks at every layer file. Outside both, every call merges again, so a command and the gate see the files as they are. A policy that cannot be read raises,
+    and is tried again by the next caller."""
+    from . import filecache, once
 
-    if not filecache.passing():
-        return _merged(root, name)
-    return copy.deepcopy(filecache.in_pass(f"policy\0{root}\0{name}", lambda: _merged(root, name)))
+    if once.active():
+        return copy.deepcopy(once.value(("load_policy", str(root), name), lambda: _merged(root, name)))
+    if filecache.passing():
+        return copy.deepcopy(filecache.in_pass(f"policy\0{root}\0{name}", lambda: _merged(root, name)))
+    return _merged(root, name)
 
 
 def _merged(root: Path, name: str) -> Dict[str, Any]:

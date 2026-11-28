@@ -46,7 +46,7 @@ def find(root: Path, name: str) -> str:
 
 
 def folders(root: Path) -> list:
-    """Every task folder, as repository-relative paths. In a board drawing (`filecache.one_pass`) the folder is listed once (1.8.60); each caller gets its own list."""
+    """Every task folder, as repository-relative paths. In a board drawing (`filecache.one_pass`) the folder is listed once (1.9.x); each caller gets its own list."""
     return list(filecache.in_pass(f"task_folders\0{root}", lambda: _folders(root)))
 
 

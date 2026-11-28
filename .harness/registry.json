@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "version": "1.8.60",
-  "released": "2026-11-25",
+  "version": "1.8.61",
+  "released": "2026-11-27",
   "copyright": "Smars Hu",
   "contributors": [
     "Claude Code"
@@ -11,6 +11,7 @@
       ".harness/engine/hook.py",
       ".harness/engine/launch.py",
       ".harness/engine/hookclient.py",
+      ".harness/engine/hookdeadline.py",
    ".harness/engine/integrity.py",
       ".harness/engine/cli.py",
       ".harness/engine/doctor.py",
@@ -254,9 +255,15 @@
         ".harness/tests/test_chatstream.py",
         ".harness/tests/test_callmatch.py",
         ".harness/tests/test_procenv.py",
+        ".harness/tests/test_treewatch.py",
         ".harness/tests/test_hookserve.py",
         ".harness/tests/test_cli_imports.py",
         ".harness/tests/test_hookequiv.py",
+        ".harness/tests/test_hookconcurrent.py",
+        ".harness/tests/test_statemerge.py",
+        ".harness/tests/test_once.py",
+        ".harness/tests/test_hooktimes.py",
+        ".harness/tests/test_hookdeadline.py",
         ".harness/tests/test_keyguard.py",
         ".harness/tests/test_keyguard_fuzz.py",
         ".harness/tests/test_gate_dynamic.py",

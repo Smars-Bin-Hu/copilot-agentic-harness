@@ -68,6 +68,56 @@ class PointTests(RewindCase):
         self.policy(points=0)
         self.assertIsNone(rewind.take(self.root, TASK, SESSION), "0 switches them off")
 
+    def objects(self) -> set:
+        return {path.name for path in (rewind.folder(self.root, TASK) / rewind.OBJECTS).rglob("*") if path.is_file()}
+
+    def test_a_dropped_point_takes_away_only_the_copies_no_kept_point_names(self) -> None:
+        """(hook concurrency) Only the copies of the dropped points are looked at, not the whole store: the same copies go as when every copy was looked at."""
+        self.policy(points=3)
+        self.write("STAYS.md", "never changes")
+        for number in range(6):
+            self.write("PLAN.md", f"plan {number}")
+            if number == 1:
+                self.write("OLD.md", "written once, changed at the next point")
+            if number == 2:
+                self.write("OLD.md", "changed")
+            if number == 3:
+                self.write("PLAN.md", "plan 1")  # the same text as an old point: its copy is named again
+            rewind.take(self.root, TASK, SESSION)
+        named = set()
+        for item in rewind.index(self.root, TASK):
+            named.update(info["sha"] for info in rewind.manifest(self.root, TASK, item["seq"])["files"].values() if "sha" in info)
+        self.assertEqual([item["seq"] for item in rewind.index(self.root, TASK)], [4, 5, 6])
+        self.assertEqual(self.objects(), named, "every copy a kept point names is there, and no other")
+
+    def test_a_copy_no_point_names_goes_at_the_sweep_of_every_30th_point(self) -> None:
+        self.policy(points=2)
+        self.write("PLAN.md", "plan")
+        rewind.take(self.root, TASK, SESSION)
+        stray = rewind.object_path(rewind.folder(self.root, TASK), "ab" + "0" * 62)  # a copy made by a take that ended before its list was written
+        stray.parent.mkdir(parents=True, exist_ok=True)
+        stray.write_text("x", encoding="utf-8")
+        for number in range(rewind.SWEEP_EVERY - 2):
+            self.write("PLAN.md", f"plan {number}")
+            rewind.take(self.root, TASK, SESSION)
+        self.assertTrue(stray.exists(), "between two sweeps only the copies of dropped points are looked at")
+        self.write("PLAN.md", "the 30th")
+        self.assertEqual(rewind.take(self.root, TASK, SESSION)["seq"], rewind.SWEEP_EVERY)
+        self.assertFalse(stray.exists())
+        self.assertIn(rewind.manifest(self.root, TASK, rewind.SWEEP_EVERY)["files"]["PLAN.md"]["sha"], self.objects())
+
+    def test_a_copy_taken_away_by_hand_is_said_to_be_lost_and_comes_back_when_the_file_changes(self) -> None:
+        """(hook concurrency) An unchanged file is not checked for its copy (only `prune` takes copies away). A copy removed by hand: going back names the file as lost; a change makes a new copy."""
+        self.write("PLAN.md", "plan")
+        first = rewind.take(self.root, TASK, SESSION)
+        sha = rewind.manifest(self.root, TASK, first["seq"])["files"]["PLAN.md"]["sha"]
+        rewind.object_path(rewind.folder(self.root, TASK), sha).unlink()
+        second = rewind.take(self.root, TASK, SESSION)
+        self.write("PLAN.md", "plan, changed")
+        third = rewind.take(self.root, TASK, SESSION)
+        self.assertIn("PLAN.md", rewind.preview(self.root, TASK, second["seq"])["lost"])
+        self.assertTrue(rewind.object_path(rewind.folder(self.root, TASK), rewind.manifest(self.root, TASK, third["seq"])["files"]["PLAN.md"]["sha"]).exists())
+
     def test_the_hook_takes_a_point_at_each_message_of_the_person(self) -> None:
         before = len(rewind.index(self.root, TASK))  # the reason of a blocked Stop fed back is no message of the person: on_user_prompt returns before it
         self.hook(payload("UserPromptSubmit", SESSION, prompt="go on"))

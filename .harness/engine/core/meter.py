@@ -1,4 +1,4 @@
-"""The meter of the board process (1.8.60): for each name how many times, how long (wall) and how much CPU, and the same for the last minute.
+"""The meter of the board process (1.9.x): for each name how many times, how long (wall) and how much CPU, and the same for the last minute.
 
 Off by default. Only the board server turns it on (`enable()`), so a hook process and a command-line process pay nothing: while it is off every
 function here returns at once. Names are short and fixed (`http GET /task/*`, `bg.sweep`): never a query, a body or a task name. At most MAX_NAMES

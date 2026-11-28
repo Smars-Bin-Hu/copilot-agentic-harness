@@ -11,15 +11,17 @@ Module state lives in state["modules"][<name>].
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
 import re
 import tempfile
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional
 
 from . import breaker, filecache, schema
 from .events import Decision, HookEvent
@@ -28,13 +30,41 @@ from .paths import state_dir, utc_now
 SCHEMA_VERSION = 3
 # How long a call waits for a lock before it gives up (the hook then refuses the call: it could not decide). A hook holds the session lock while
 # every module decides, which takes seconds on a slow computer (a work PC scans each file read): 7 s refused calls queued behind three others
-# (2026-11-17). It stays well under the hook timeout (120 s in .github/hooks/harness.json since 1.8.48: a work PC measured hooks up to 111 s, and Copilot lets a call through when its hook times out), which also pays the start of the process.
+# (2026-11-17). It stays well under the hook timeout (600 s in .github/hooks/harness.json, deadline 540 s: Copilot lets a call through when its hook times out), which also pays the start of the process.
 LOCK_TIMEOUT_SECONDS = 20.0
+# (hook concurrency) The lock of a SESSION is waited for longer. 20 s was set when Copilot stopped waiting for a hook after 120 s; it waits 600 s now and the hook answers by itself at second 540 (`hookdeadline.py`), so a call
+# that keeps the session's lock (a prompt, a Stop, a subagent call, the call after a write: seconds each, a minute for a prompt that saves a rewind point with ten tasks at work) is waited for, not refused as "busy"
+# after 20 s. Two minutes: what a hook process keeps for its own judgment (`hookclient.LOCAL`). Every other lock (a task, the outbox: held for a moment, and a page of the board waits for it) keeps the 20 s,
+# except inside a hook judgment (HOOK_LOCK_SECONDS below).
+SESSION_LOCK_SECONDS = 120.0
+# (hook concurrency) The other locks a hook judgment takes (the approvals of the repository: one file for every task; the files of an autorun; a task) were waited for 20 s too, and a call that did not get one was "busy"
+# (a write refused, to be run again). With ten tasks at work on a slow computer they queue for the one approvals file. Inside a hook judgment (`hook_waits`, set by `hook.answer` for its thread) they are waited for as
+# long as the session's lock. A page of the board and a command line keep the 20 s: a page that waits two minutes looks dead. The service judges in threads of the board's process, so the wait is kept per thread.
+HOOK_LOCK_SECONDS = 120.0
+_WAITS = threading.local()
+
+
+@contextmanager
+def hook_waits() -> Iterator[None]:
+    """Inside this block, in this thread, a lock that names no wait of its own is waited for HOOK_LOCK_SECONDS and not LOCK_TIMEOUT_SECONDS."""
+    before = getattr(_WAITS, "hook", False)
+    _WAITS.hook = True
+    try:
+        yield
+    finally:
+        _WAITS.hook = before
+
+
+def lock_wait(seconds: Optional[float] = None) -> float:
+    """Seconds a lock is waited for: the caller's own, else the hook's inside a hook judgment, else LOCK_TIMEOUT_SECONDS."""
+    if seconds is not None:
+        return seconds
+    return HOOK_LOCK_SECONDS if getattr(_WAITS, "hook", False) else LOCK_TIMEOUT_SECONDS
 # The lock files: one per locked path, named by a hash of it, so no lock file lies next to the data (a task folder, the outbox).
 LOCK_DIR_NAME = "copilot-harness-locks"
 # Windows refuses a file for a moment while another process still has it open (WinError 5): the board reading a state file, an antivirus scan.
-# Seen on a work PC (2026-11-17): a hook that met it could not decide, and its call was refused. `atomic_write` tries `os.replace` again for this long.
-REPLACE_RETRY_SECONDS = 1.0
+# Seen on a work PC (2026-11-17): a hook that met it could not decide, and its call was refused. `atomic_write` tries `os.replace` again for this long. (hook concurrency) 5 s and not 1: a tool call is judged on a lock-free read of the file, so ten parallel readers on a slow computer can have it open when the writer replaces it.
+REPLACE_RETRY_SECONDS = 5.0
 # A folder moved aside (`DEV/` to `DEV_r<n>/` when a promoted task is opened again) is refused while anything has a file in it open; a scan of a
 # whole folder takes longer than one file's (WinError 5 on a work PC, 2026-11-20), so `move_aside` waits longer.
 MOVE_RETRY_SECONDS = 5.0
@@ -42,7 +72,8 @@ MOVE_RETRY_SECONDS = 5.0
 SUBAGENT_ACTIVE_TTL_SECONDS = 1800.0
 PENDING_PROMPT_TTL_SECONDS = 300.0
 PENDING_PROMPT_MAX = 8
-# After a Stop block the SDK engine sends the reason back as a new UserPromptSubmit, within moments.
+# After a Stop block the SDK engine sends the reason back as a new UserPromptSubmit, within moments. (hook concurrency) The time is counted to when Copilot SENT that prompt (`sent_at`: the `timestamp` of the payload), not
+# to when its hook is judged: a hook may now be judged up to 540 s after Copilot started it (`hookdeadline.py`), and a window that long would take a short prompt the person types minutes later for the harness's own.
 CONTINUATION_TTL_SECONDS = 120.0
 # A subagent session sends its first UserPromptSubmit within moments of its SubagentStart.
 CHILD_CLAIM_SECONDS = 10.0
@@ -50,7 +81,7 @@ CHILD_SCAN_FILES = 30
 CHILD_SCAN_AGE_SECONDS = 600.0
 # Events core needs even when no module subscribes (subagent tracking). The hook config must cover them.
 TRACKED_EVENTS = ("SessionStart", "UserPromptSubmit", "UserPromptTransformed", "PreToolUse", "SubagentStart", "SubagentStop", "Stop")
-# UserPromptTransformed comes within moments of the UserPromptSubmit of the same prompt (recorded 2026-10-22: a few ms).
+# UserPromptTransformed comes within moments of the UserPromptSubmit of the same prompt (recorded 2026-10-22: a few ms). Counted to when Copilot sent it, as above.
 PROMPT_CONTEXT_TTL_SECONDS = 120.0
 
 STATE_SCHEMA = {
@@ -110,10 +141,87 @@ def read_state(path: Path, surface: str, session_id: str) -> Dict[str, Any]:
     if not path.exists():
         return new_state(surface, session_id)
     with path.open(encoding="utf-8") as handle:
-        state = json.load(handle)
+        text = handle.read()  # (hook concurrency) the file is open for as short as possible: a lock-free reader that has it open makes the writer's replace fail on Windows
+    state = json.loads(text)
     upgrade(state)
     validate_state(state, surface, session_id)
     return state
+
+
+SNAPSHOT_TRIES = 5  # a state that does not parse
+SNAPSHOT_PAUSE_SECONDS = 0.05
+SNAPSHOT_RETRY_SECONDS = 5.0  # a state file that is there and cannot be opened: as long as a writer keeps trying to replace it (REPLACE_RETRY_SECONDS)
+
+
+def read_snapshot(path: Path, surface: str, session_id: str) -> Dict[str, Any]:
+    """(hook concurrency) Read a session's state without its lock. A writer replaces the file atomically, so a reader sees a whole old or a whole new file; but on Windows an open can fail for a moment while the replace happens
+    or while a scanner has the file. So an `OSError` (not "no such file", which is a new state as in `read_state`) is tried again every SNAPSHOT_PAUSE_SECONDS for SNAPSHOT_RETRY_SECONDS, and a JSON error SNAPSHOT_TRIES
+    times; then it is raised. The reader waited 0.25 s at first while the writer tried for 5 s: with Copilot's limit of 600 s a call that gives up after a quarter of a second is refused ("busy") for nothing."""
+    until = time.monotonic() + SNAPSHOT_RETRY_SECONDS
+    parses = 0
+    while True:
+        try:
+            return read_state(path, surface, session_id)
+        except FileNotFoundError:
+            return new_state(surface, session_id)  # removed between the check and the open: the same as a session with no state yet
+        except json.JSONDecodeError:  # a state that parses but is not valid is not a moment's fault: it raises at once
+            parses += 1
+            if parses >= SNAPSHOT_TRIES:
+                raise
+        except OSError as error:
+            if time.monotonic() >= until:
+                # (review 2026-11-27) The file is there and could not be opened: somebody has it (a commit of the same session replacing it, a scan). That is busy, not a broken engine: as a TimeoutError the call is
+                # judged busy (`hook.fail_closed`). As a plain OSError a read of a guarded file passed as "the engine cannot decide".
+                raise TimeoutError(f"The session state could not be opened in {SNAPSHOT_RETRY_SECONDS:g} s: {type(error).__name__}: {error}") from error
+        time.sleep(SNAPSHOT_PAUSE_SECONDS)
+
+
+MERGE_NEVER = ("denials", "updated_at")  # the breaker counts `denials` again on the latest state; the write sets `updated_at`
+MERGE_EXPECTED = ("modules",)  # the only top-level key a module changes in a tool call; any other changed key is reported
+
+
+def merge_changes(latest: Dict[str, Any], before: Dict[str, Any], after: Dict[str, Any]) -> List[str]:
+    """(hook concurrency) Put what the modules changed in one call (`after` against `before`, both copies taken around them) onto `latest`, the state as it is now, which other calls of the same session may have changed meanwhile.
+    What the call did not change is left as `latest` has it. A list that only grew gets its new items appended (two calls that both append keep both); anything else the call changed is set to the call's value, as if
+    this call had been judged last. `denials` and `updated_at` are never touched. Returns the top-level keys other than `modules` that the call changed (no known code does this in a tool call: `process` logs them)."""
+    unexpected = [key for key in after if key not in MERGE_NEVER and key not in MERGE_EXPECTED and before.get(key, _ABSENT) != after[key]]
+    unexpected += [key for key in before if key not in after and key not in MERGE_NEVER and key not in MERGE_EXPECTED]
+    _merge(latest, before, after, top=True)
+    return unexpected
+
+
+_ABSENT = object()
+
+
+def _merge(latest: Dict[str, Any], before: Dict[str, Any], after: Dict[str, Any], top: bool = False, made: bool = False) -> None:
+    """`made`: the dict these keys are in did not exist before this call (the call made it, with its defaults: `relay` of the task module is made as three marks that are off). Another call may have made it at the same
+    moment, with the same defaults and its own mark on: so a default of this call (a value that is false) does not take a mark of the other call away, and a list both made keeps the items of both."""
+    for key in before:
+        if key not in after and not (top and key in MERGE_NEVER):
+            latest.pop(key, None)  # the module deleted it
+    for key, value in after.items():
+        if top and key in MERGE_NEVER:
+            continue
+        old = before.get(key, _ABSENT)
+        if old is not _ABSENT and old == value:
+            continue
+        if isinstance(value, dict) and (old is _ABSENT or isinstance(old, dict)):  # a dict that is new to this call may have been made by another call meanwhile (an empty `modules.<name>` made by a read): its marks stay
+            target = latest.get(key)
+            if not isinstance(target, dict):
+                target = latest[key] = {}
+            _merge(target, old if isinstance(old, dict) else {}, value, made=old is _ABSENT)
+        elif isinstance(value, list) and (isinstance(old, list) and len(value) >= len(old) and value[:len(old)] == old or old is _ABSENT):  # a list that only grew, or one this call made: the new items are added
+            target = latest.get(key)
+            if isinstance(target, list):
+                for item in value[len(old) if isinstance(old, list) else 0:]:
+                    if item not in target:
+                        target.append(copy.deepcopy(item))
+            else:
+                latest[key] = copy.deepcopy(value)
+        elif made and old is _ABSENT and key in latest and not value:
+            continue  # a default of a dict this call made, and another call has the key already: its value stays
+        else:
+            latest[key] = copy.deepcopy(value)
 
 
 def upgrade(state: Any) -> None:
@@ -155,7 +263,7 @@ def _replace(source: str, target: str, seconds: float = REPLACE_RETRY_SECONDS) -
     while True:
         try:
             os.replace(source, target)
-            filecache.forget(target)  # 1.8.60: a drawing of the board that already read this file reads it again
+            filecache.forget(target)  # 1.9.x: a drawing of the board that already read this file reads it again
             return
         except PermissionError:
             if time.monotonic() >= deadline:
@@ -218,14 +326,14 @@ def _unlock(handle: Any) -> None:
 
 
 @contextmanager
-def state_lock(path: Path) -> Iterator[None]:
+def state_lock(path: Path, seconds: Optional[float] = None) -> Iterator[None]:
     """One writer at a time for `path`, across processes. The lock file is kept: removing it while another process waits on it would let a third take a new one."""
     path.parent.mkdir(parents=True, exist_ok=True)  # the old lock made it, and callers write there next
     lock = lock_file(path)
     lock.parent.mkdir(parents=True, exist_ok=True)
     handle = open(str(lock), "a+b")
     try:
-        deadline = time.monotonic() + LOCK_TIMEOUT_SECONDS
+        deadline = time.monotonic() + lock_wait(seconds)  # `seconds`: the wait of `session`; else 20 s, or 120 s inside a hook judgment
         while not _try_lock(handle):
             if time.monotonic() >= deadline:
                 raise TimeoutError(f"Timed out waiting for state lock: {path}")
@@ -245,8 +353,8 @@ def state_lock(path: Path) -> Iterator[None]:
 def session(root: Path, surface: str, session_id: str) -> Iterator[Dict[str, Any]]:
     """Lock the session, yield its state, write it back if the block finishes without an exception."""
     path = state_path(root, surface, session_id)
-    with state_lock(path):
-        state = read_state(path, surface, session_id)
+    with state_lock(path, SESSION_LOCK_SECONDS):
+        state = read_snapshot(path, surface, session_id)  # (hook concurrency) a file that is there and cannot be opened is busy here too (a lock-free reader of another call has it open): tried again, then a TimeoutError, so a subagent call is refused and not let through as by a broken engine
         yield state
         state["updated_at"] = utc_now()
         atomic_write(path, state)
@@ -272,6 +380,31 @@ def _prune(state: Dict[str, Any], now: float) -> None:
     subagents["pending_prompts"] = [
         p for p in subagents["pending_prompts"] if now - p["at"] <= PENDING_PROMPT_TTL_SECONDS
     ]
+
+
+def sent_at(event: HookEvent, now: Optional[float] = None) -> float:
+    """(hook concurrency) When Copilot made this call, in seconds since 1970: the `timestamp` of the payload (a number of seconds or milliseconds, or an ISO text). `now` when there is none, when it cannot be read, when it is later
+    than now, or when it is over an hour old (a clock that was set meanwhile): any doubt is the time it is now, as before."""
+    now = time.time() if now is None else now
+    try:
+        value = (event.raw or {}).get("timestamp")
+        if isinstance(value, bool) or value is None:
+            return now
+        if isinstance(value, (int, float)):
+            sent = float(value) / 1000 if value > 1e11 else float(value)
+        else:
+            text = str(value).strip()
+            if text.isdigit():
+                sent = float(text) / 1000 if float(text) > 1e11 else float(text)
+            else:
+                from datetime import datetime, timezone
+
+                text = text[:-1] + "+00:00" if text[-1:] in ("Z", "z") else text
+                when = datetime.fromisoformat(text)
+                sent = (when if when.tzinfo else when.replace(tzinfo=timezone.utc)).timestamp()
+        return sent if now - 3600 <= sent <= now else now
+    except Exception:  # noqa: BLE001
+        return now
 
 
 def track_before(state: Dict[str, Any], event: HookEvent) -> None:
@@ -306,7 +439,7 @@ def track_before(state: Dict[str, Any], event: HookEvent) -> None:
             return
         text = event.prompt.strip()
         waiting = state.get("continuation")
-        if waiting and now - waiting["at"] <= CONTINUATION_TTL_SECONDS:
+        if waiting and sent_at(event, now) - waiting["at"] <= CONTINUATION_TTL_SECONDS:  # from the answer of the Stop to when Copilot sent this prompt
             reason = waiting["prompt"].strip()
             if text and reason and (text in reason or reason in text):
                 state["continuation"] = None
@@ -399,7 +532,7 @@ def restored_prompt(state: Dict[str, Any], event: HookEvent) -> Decision:
     told = state.get("prompt_context") or {}
     text = str(told.get("text") or "").strip()
     whole = event.transformed_prompt
-    if not text or not whole or time.time() - float(told.get("at") or 0) > PROMPT_CONTEXT_TTL_SECONDS:
+    if not text or not whole or sent_at(event) - float(told.get("at") or 0) > PROMPT_CONTEXT_TTL_SECONDS:
         return Decision()
     if str(told.get("prompt") or "") != prompt_digest(event.prompt):
         return Decision()  # not the prompt that was told

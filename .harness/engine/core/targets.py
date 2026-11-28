@@ -17,13 +17,14 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import config, filecache, gitread, messages, pace, repo_paths, schema
 from .paths import policies_dir
-from . import procenv, procrun
+from . import once, procenv, procrun
 
 POLICY_NAME = "target"
 REPO_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
@@ -189,7 +190,11 @@ def kb_registered(root: Path) -> bool:
 
 
 def company_folder(root: Path) -> Optional[Path]:
-    """`company/` of the first knowledge base that has one. Reads the policy only, as `knowledge_bases` does."""
+    """`company/` of the first knowledge base that has one. Reads the policy only, as `knowledge_bases` does. Once per judgment of a tool call (`once`): the gate asks for it many times."""
+    return once.value(("company_folder", str(root)), lambda: _company_folder(root))
+
+
+def _company_folder(root: Path) -> Optional[Path]:
     return next((path / COMPANY_DIR for _name, path in knowledge_bases(root) if (path / COMPANY_DIR).is_dir()), None)
 
 
@@ -223,7 +228,7 @@ def kb_fault(root: Path) -> Optional[Tuple[str, str]]:
 
 
 def knowledge_bases(root: Path) -> List[Tuple[str, Path]]:
-    """(name, folder) of every knowledge base (see `_knowledge_bases`). In a board drawing (`filecache.one_pass`) it is worked out once (1.8.60); each caller gets its own list (the pairs are tuples of a string and a Path)."""
+    """(name, folder) of every knowledge base (see `_knowledge_bases`). In a board drawing (`filecache.one_pass`) it is worked out once (1.9.x); each caller gets its own list (the pairs are tuples of a string and a Path)."""
     return list(filecache.in_pass(f"knowledge_bases\0{root}", lambda: _knowledge_bases(root)))
 
 
@@ -231,8 +236,12 @@ def _knowledge_bases(root: Path) -> List[Tuple[str, Path]]:
     """(name, folder) of every knowledge base: the registered ones and `knowledge-base/` of the harness folder.
 
     Reads the policy only (no git, no listing of repos_root): a hook calls it for every tool call. Never raises. A policy that cannot be read gives `knowledge-base/` only: `kb_fault` says so, and the gate does not let that
-    pass in silence (`govern.kb_systems`).
+    pass in silence (`govern.kb_systems`). Once per judgment of a tool call (`once`); each caller gets its own list.
     """
+    return list(once.value(("knowledge_bases", str(root)), lambda: _knowledge_bases(root)))
+
+
+def _knowledge_bases(root: Path) -> List[Tuple[str, Path]]:
     try:
         found = _registered(root)
     except Exception:  # noqa: BLE001 - a broken policy must not stop a hook; `kb_fault` reports it
@@ -288,7 +297,8 @@ def tracked_files(repo: Repo, commit: str, relative: str, timeout: int = DEFAULT
 
 def read_blob(repo: Repo, blob: str, timeout: int = DEFAULT_GIT_TIMEOUT) -> bytes:
     """The bytes of a file as git stores it: no line-ending conversion. One read in `read_blobs` before is not asked again."""
-    kept = _BLOBS.get((str(repo.path), blob))
+    with _KEPT_LOCK:
+        kept = _BLOBS.get((str(repo.path), blob))
     if kept is not None:
         return kept
     return _keep_blob(repo, blob, git(repo, "cat-file", "blob", blob, timeout=timeout))
@@ -302,6 +312,7 @@ TREES_KEPT = 8  # the trees of the newest commits read: a board that runs for da
 BLOBS_KEPT_BYTES = 64 * 1024 * 1024
 _TREES: Dict[Tuple[str, str], "Tree"] = {}
 _BLOBS: Dict[Tuple[str, str], bytes] = {}
+_KEPT_LOCK = threading.Lock()  # (hook concurrency) the board judges calls of several sessions in threads of one process; both dicts are read, filled and trimmed under it. Never held while git runs: two threads may read the same commit once each, which is harmless
 
 
 class Tree:
@@ -337,24 +348,31 @@ class Tree:
 def tree(repo: Repo, commit: str, timeout: int = DEFAULT_GIT_TIMEOUT) -> Tree:
     """Everything `commit` holds, read with one git process the first time."""
     key = (str(repo.path), commit)
-    if key not in _TREES:
-        raw = git(repo, "ls-tree", "-r", "-t", "-z", "--full-tree", commit, timeout=timeout).decode("utf-8", errors="replace")
-        while len(_TREES) >= TREES_KEPT:
+    with _KEPT_LOCK:
+        held = _TREES.get(key)
+    if held is not None:
+        return held
+    raw = git(repo, "ls-tree", "-r", "-t", "-z", "--full-tree", commit, timeout=timeout).decode("utf-8", errors="replace")
+    made = Tree(raw)
+    with _KEPT_LOCK:
+        while len(_TREES) >= TREES_KEPT and key not in _TREES:
             _TREES.pop(next(iter(_TREES)))
-        _TREES[key] = Tree(raw)
-    return _TREES[key]
+        _TREES[key] = made
+    return made
 
 
 def _keep_blob(repo: Repo, blob: str, content: bytes) -> bytes:
-    if sum(len(item) for item in _BLOBS.values()) + len(content) > BLOBS_KEPT_BYTES:
-        _BLOBS.clear()
-    _BLOBS[(str(repo.path), blob)] = content
+    with _KEPT_LOCK:
+        if sum(len(item) for item in _BLOBS.values()) + len(content) > BLOBS_KEPT_BYTES:
+            _BLOBS.clear()
+        _BLOBS[(str(repo.path), blob)] = content
     return content
 
 
 def read_blobs(repo: Repo, blobs: List[str], timeout: int = DEFAULT_GIT_TIMEOUT) -> None:
     """Read these blobs with one `git cat-file --batch` (a few hundred per process), so that `read_blob` has them without a process each."""
-    wanted = [blob for blob in dict.fromkeys(blobs) if blob and (str(repo.path), blob) not in _BLOBS]
+    with _KEPT_LOCK:
+        wanted = [blob for blob in dict.fromkeys(blobs) if blob and (str(repo.path), blob) not in _BLOBS]
     if not wanted:
         return
     for blob, content in gitread.blobs(repo.path, repo.name, wanted, max(timeout, DEFAULT_GIT_TIMEOUT)).items():

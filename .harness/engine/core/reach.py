@@ -25,6 +25,8 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -52,12 +54,24 @@ def read(root: Path) -> Dict[str, Dict[str, Any]]:
     return found if isinstance(found, dict) else {}
 
 
+_NOTING = threading.Lock()  # (hook concurrency) the board judges calls of several sessions in threads of one process: `note_call` reads the file, changes one line and writes it under this lock, so two calls that end together both keep their line
+
+
 def _write(root: Path, found: Dict[str, Dict[str, Any]]) -> None:
+    """Put the file in place whole. The temporary file has a name of its own (hook concurrency): with the one name `reach.tmp`, two writers at once (two hooks, or two judgments in the board) could put a mixed text in place, which reads as nothing known."""
     target = path(root)
     target.parent.mkdir(parents=True, exist_ok=True)
-    temp = target.with_suffix(".tmp")
-    temp.write_text(json.dumps(found, indent=2, ensure_ascii=False), encoding="utf-8")
-    os.replace(temp, target)
+    handle = tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=str(target.parent), prefix="reach.", suffix=".tmp", delete=False)
+    try:
+        with handle:
+            handle.write(json.dumps(found, indent=2, ensure_ascii=False))
+        os.replace(handle.name, target)
+    except BaseException:
+        try:
+            os.unlink(handle.name)
+        except OSError:
+            pass
+        raise
 
 
 probes = outside.probes
@@ -184,17 +198,18 @@ def note_call(root: Path, system_name: str, system: Dict[str, Any], env: str, an
     environment was not known to be ok already (it keeps the `who` of the probe). A call that failed for another reason says nothing about the way in."""
     needs = system.get("needs") or {}
     key = f"{system_name}:{env}"
-    found = read(root)
-    line = found.get(key) or {}
-    if needs.get("denied") and re.search(needs["denied"], answer or "", re.IGNORECASE):
-        found[key] = {"state": DENIED, "at": utc_now(), "why": "identity", "who": "", "source": "call"}
-    elif needs.get("down") and re.search(needs["down"], answer or "", re.IGNORECASE):
-        found[key] = {"state": FAILED, "at": utc_now(), "why": "no-answer", "who": line.get("who", ""), "source": "call"}  # the server did not answer: no word on the identity
-    elif not failed and answer.strip() and line.get("state") != OK:
-        found[key] = {"state": OK, "at": utc_now(), "why": "", "who": line.get("who", ""), "source": "call"}
-    else:
-        return
-    _write(root, found)
+    with _NOTING:
+        found = read(root)
+        line = found.get(key) or {}
+        if needs.get("denied") and re.search(needs["denied"], answer or "", re.IGNORECASE):
+            found[key] = {"state": DENIED, "at": utc_now(), "why": "identity", "who": "", "source": "call"}
+        elif needs.get("down") and re.search(needs["down"], answer or "", re.IGNORECASE):
+            found[key] = {"state": FAILED, "at": utc_now(), "why": "no-answer", "who": line.get("who", ""), "source": "call"}  # the server did not answer: no word on the identity
+        elif not failed and answer.strip() and line.get("state") != OK:
+            found[key] = {"state": OK, "at": utc_now(), "why": "", "who": line.get("who", ""), "source": "call"}
+        else:
+            return
+        _write(root, found)
 
 
 def view(root: Path, listed: Dict[str, Any]) -> List[Dict[str, Any]]:

@@ -4,19 +4,31 @@ Starting Python and loading the engine takes a hook process 4 to 8 seconds on a 
 not the board's page: no pairing, no cookie) and a hook process asks it to judge the call (`hookclient.py`, started by `launch.py`). The judgment is `hook.answer`, the same function the hook process runs, so there is one
 judgment and it is not copied. The protocol is in `hookclient.py`.
 
+A request that is signed and well formed is answered at once with a signed `queued` line (the hook process then knows the board is alive and has the call, and waits for its turn: far longer than it waits for a first
+sign of life); the `start` line comes when the window of its session is free. `deadline` of the request is the last moment to begin, `due` (version 3) is when the hook process answers by itself: a call that cannot be finished
+before `due` (the time left is under MARGIN plus what a judgment usually takes: the median of the last 9, at most TOOK_CAP) is refused as `late` and not begun. The hook process does not judge a call again after `start` unless the connection ends. A request of version 2
+(a hook process of the older protocol: no `due`, and it would take `queued` for something it does not know and judge the call itself) is refused as `request` before anything else is said, so that it cannot be judged here as well.
+
 The service only ever makes the answer quicker. It refuses (`{"ok": false, "why": ...}`, and the hook process judges the call itself) whenever it is not sure its answer would be the one a hook process would give:
 the request is not signed with the key of this board, it came too late (or the hook process has already gone: a call is never judged twice), the engine files are not the ones this process loaded (an upgrade without a
 restart, a file edited), the temp folder or the Python of the hook process is not ours (the session locks and the text rules would not be the same), or `core.procenv` (the environment and folder of the asking
-process for the judgment) is not there. One call is judged at a time.
+process for the judgment) is not there.
+
+(hook concurrency) The calls of one session are judged one at a time (in no promised order: a batch of parallel calls has none), and the calls of different sessions are judged side by side (a thread each: every connection has its own). One judging
+lock for the whole board meant that with ten agent sessions at once one slow judgment, or a burst, made the calls of all the others wait, and a call that waited 30 s ended at 80 to 100 s in the hook process. It is safe
+because everything the judgment keeps in files was already written for concurrent judgments (before the service every hook call was a process of its own: `core.state.state_lock` has its own handle for each
+acquisition, `atomic_write` its own temporary file), the environment, folder and language of the asking process are per thread (`core.procenv`), and the engine's memory is safe for threads. The window of a session is
+for order and fairness inside the service; what keeps two judgments of one session apart is still the session's file lock (`core.state.session`), so a payload whose session the judgment reads differently is safe too.
 
 A program that connects first has to prove nothing and is given nothing: the hello (a small line, read for 2 seconds at most) is answered with a signature of the client's nonce, so the hook process knows it is talking to
-the board before it sends its environment; only then is the request read. At most `SLOTS` connections are served at once; the others are closed at once (the hook process judges for itself).
+the board before it sends its environment; only then is the request read. At most `SLOTS` connections are served at once (they mostly wait for their window); the others are closed at once (the hook process judges for itself).
 
 The file `.harness/runtime/hookserve.json` holds the port, the pid of this board, when that process was created (`born`: a pid used again by another process is not the board), and the key; it is written when the
 service starts (mode 0600) and removed when it stops. Nothing here may stop the board: every failure of a request is an answer of `ok: false`, or a closed connection (the hook process then judges the call itself)."""
 
 from __future__ import annotations
 
+import collections
 import hashlib
 import hmac
 import json
@@ -30,20 +42,23 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Deque, Dict, List, Optional, Tuple
 
-from core import pace, state
+from core import pace, state, treewatch
 from core.paths import runtime_dir, utc_now
 
 FILE = "hookserve.json"
+LOG = "hookserve.jsonl"  # (1.8.59) one line for each call the service read and did not judge, in the logs folder: its nonce is the `asked` of the record the hook process wrote when it judged the call itself
+LOG_LIMIT = 1024 * 1024  # bytes: past this the file is renamed `hookserve.jsonl.1` (over the old one) and a new one begins
 LIMIT = 8 * 1024 * 1024  # bytes of a request: a payload with a long file in it
 READ_SECONDS = 10.0  # a client that sent no whole request line in this time is dropped (a thread must not wait for ever)
 HELLO_LIMIT = 1024  # bytes of the hello line
 HELLO_SECONDS = 2.0  # the hello is a few bytes: a client that takes longer is not a hook process
-SLOTS = 16  # connections served at once; a hook process is never more than a few
+SLOTS = 64  # connections served at once: a call waits for its turn up to half a minute, so many wait together (they cost a thread each and nothing else)
+TOOK_CAP = 30.0  # seconds: what a judgment is thought to take never counts for more (one stuck judgment must not make the service refuse every call)
 MARGIN = 0.3  # seconds that must be left before the deadline of the request when the start line is sent: a call that the hook process is about to give up on is not begun
 NONCE = re.compile(r"[0-9a-f]{32}\Z")
-WAIT = 3.0  # seconds a hook process waits for the start line, before the pace factor
+WAIT = 3.0  # seconds a hook process waits for the queued line (the service is alive and has the call), before the pace factor; the start line is waited for far longer (hookclient.QUEUE)
 SKIP_DIRS = frozenset(["__pycache__", ".pytest_cache", ".git"])
 SKIP_SUFFIXES = (".pyc", ".pyo", ".lock", ".tmp")
 Stamp = Dict[str, Tuple[int, int]]
@@ -91,6 +106,13 @@ def snapshot(root: Path, engine: Optional[Path] = None) -> Stamp:
     return found
 
 
+def watch_spec(root: Path, engine: Optional[Path] = None) -> treewatch.Spec:
+    """What `snapshot` looks at, for `core/treewatch.py`: the same folders, the same skips, the same names for the files."""
+    root = Path(root)
+    return treewatch.Spec(trees=tuple(str(folder) for folder in (engine if engine is not None else root / ".harness" / "engine", root / ".github" / "hooks", root / ".harness" / "toolpacks")),
+                          files=(str(root / ".harness" / "registry.json"),), skip_dirs=SKIP_DIRS, skip_suffixes=SKIP_SUFFIXES, key=lambda path: str(Path(path)), require_file=False)
+
+
 def write_file(path: Path, data: Dict[str, Any]) -> None:
     """Atomically, readable by this user only (the key is in it). On Windows the mode does not apply: the folder is the user's."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -104,7 +126,7 @@ def write_file(path: Path, data: Dict[str, Any]) -> None:
 class Listener(socketserver.ThreadingTCPServer):
     allow_reuse_address = False  # never: a second program must not be able to take the port over (on Windows `SO_REUSEADDR` allows exactly that)
     daemon_threads = True
-    request_queue_size = 32
+    request_queue_size = 64
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         self.slots = threading.BoundedSemaphore(SLOTS)
@@ -151,13 +173,17 @@ class HookService:
         self.born = ""
         self.port = 0
         self.loaded: Stamp = {}
+        self.tree: Optional[treewatch.Tree] = None  # the memory of what `snapshot` lists: a call that finds no folder changed does not list them again
         self.server: Optional[Listener] = None
         self.thread: Optional[threading.Thread] = None
-        self.judging = threading.Lock()  # one call is judged at a time: the engine's own memory (`targets`, `messages`) is not locked
+        self.windows: Dict[str, List[Any]] = {}  # (hook concurrency) session key -> [lock, calls using it]: one entry for each session that has a call in the service right now, read and written under `counting` only
         self.filing = threading.Lock()  # `start()` and the pace measure write the one file (and its one `.part`): not both at once
         self.counting = threading.Lock()
+        self.timing = threading.Lock()  # guards `times_taken`: judgments of different sessions end at the same time
+        self.times_taken: Deque[float] = collections.deque(maxlen=9)  # seconds the last 9 judgments took (`serve` writes it and `not_worth_starting` reads it, both under `timing`)
         self.busy = 0  # connections being served: a test waits for it to be 0 before it counts the records
         self.hook: Any = None
+        self.local = threading.local()  # the measures of the request this thread serves (`serve_one`, `serve`)
 
     # --- life ---------------------------------------------------------------------------------
 
@@ -176,6 +202,9 @@ class HookService:
             self.engine = self.engine if self.engine is not None else Path(hook.__file__).resolve().parent
             self.key = secrets.token_hex(32)
             self.loaded = snapshot(self.root, self.engine)
+            treewatch.enable()  # from here this process remembers its walks (`integrity.py` too): the judgment of each call stats the files it knows and lists no folder when none changed
+            self.tree = treewatch.Tree(watch_spec(self.root, self.engine))
+            self.tree.files()
             server = Listener(("127.0.0.1", 0), Handler, bind_and_activate=False)
             try:
                 server.server_bind()
@@ -222,7 +251,26 @@ class HookService:
 
     # --- one request --------------------------------------------------------------------------
 
+    def log_refusal(self, mark: Dict[str, Any]) -> None:
+        """A call that was read and not judged leaves one line: when it asked (`nonce`), why not, and the stages that were reached (`t`, milliseconds). A log: it fails silently and never changes what the service answered."""
+        try:
+            if not mark.get("why") or not isinstance(mark.get("nonce"), str):
+                return
+            path = runtime_dir(self.root) / "logs" / LOG
+            path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                if path.stat().st_size > LOG_LIMIT:
+                    os.replace(str(path), str(path) + ".1")
+            except OSError:
+                pass
+            row = {"at": utc_now(), "nonce": mark["nonce"], "why": str(mark["why"])[:60], "t": {key: round(max(0.0, value), 1) for key, value in (mark.get("t") or {}).items()}}
+            with path.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(row) + "\n")
+        except BaseException:  # noqa: BLE001
+            pass
+
     def serve_one(self, sock: socket.socket) -> None:
+        mark: Dict[str, Any] = {"t": {}}
         with self.counting:
             self.busy += 1
         try:
@@ -230,6 +278,7 @@ class HookService:
                 sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)  # a small line must not wait for the next one (Windows holds it for up to 200 ms)
             except OSError:
                 pass
+            self.local.mark = mark  # `serve` keeps what it measured here (its signature is the socket only)
             self.serve(sock)
         except BaseException:  # noqa: BLE001 - nothing of a request may reach the board; the hook process judges the call itself
             pass
@@ -238,13 +287,16 @@ class HookService:
                 sock.close()
             except OSError:
                 pass
+            self.log_refusal(mark)  # the answer is given and the window is given back (`serve` has ended)
             with self.counting:
                 self.busy -= 1
 
     def say(self, sock: socket.socket, data: Dict[str, Any]) -> None:
         sock.sendall(json.dumps(data).encode("utf-8") + b"\n")
 
-    def refuse(self, sock: socket.socket, why: str) -> None:
+    def refuse(self, sock: socket.socket, why: str, mark: Optional[Dict[str, Any]] = None) -> None:
+        if mark is not None:
+            mark["why"] = why
         try:
             self.say(sock, {"ok": False, "why": why})
         except OSError:
@@ -275,7 +327,58 @@ class HookService:
             return {}, True
         return (data if isinstance(data, dict) else {}), True
 
+    @staticmethod
+    def session_key(raw: str) -> str:
+        """The session the payload names (`session_id`, else `sessionId`), or "" for anything else: not JSON, not an object, no session. All calls with no session share the key "" (they are judged one at a time).
+        Never raises."""
+        return HookService.window_of(raw, None)[0]
+
+    @staticmethod
+    def window_of(raw: str, hook: Any) -> Tuple[str, bool]:
+        """(hook concurrency) The session key of the payload (as `session_key`) and whether the call takes no window (`hook.takes_no_lock`: a tool call judged on a snapshot of the session state; a subagent call, a question to the person and the call after a write keep their window, as every other event does), from one reading of the payload. Never raises: a payload or a `hook` that cannot be read
+        gives the key it would have had and a window."""
+        key = ""
+        try:
+            data = json.loads(raw)
+            if isinstance(data, dict):
+                for name in ("session_id", "sessionId"):
+                    value = data.get(name)
+                    if isinstance(value, str) and value:
+                        key = value
+                        break
+                try:
+                    return key, hook is not None and hook.takes_no_lock(data)
+                except BaseException:  # noqa: BLE001
+                    pass
+        except BaseException:  # noqa: BLE001
+            pass
+        return key, False
+
+    def take_window(self, key: str) -> threading.Lock:
+        """The lock of the session `key` (made when no call of it is in the service), counted as in use until `give_window`. This lock is for order and fairness inside the service: what keeps two judgments of one session
+        apart is the session's file lock (`core.state.session`)."""
+        with self.counting:
+            entry = self.windows.get(key)
+            if entry is None:
+                entry = self.windows[key] = [threading.Lock(), 0]
+            entry[1] += 1
+            return entry[0]
+
+    def give_window(self, key: str) -> None:
+        """The call is done with the window (whether it had the lock or not): the entry goes when no call uses it, so the table never holds more than the connections served at once."""
+        with self.counting:
+            entry = self.windows.get(key)
+            if entry is not None:
+                entry[1] -= 1
+                if entry[1] <= 0:
+                    del self.windows[key]
+
     def serve(self, sock: socket.socket) -> None:
+        """Judge one request. (hook concurrency) A call waits for the window of its session, except a tool call that is judged on a snapshot of the session state (`hook.takes_no_lock`): a batch of parallel calls of one session waited for each other here, and the session state is now merged
+        under a short lock at the end of each judgment (`hook.judge_optimistic`), so they are judged at once."""
+        mark = getattr(self.local, "mark", None)
+        mark = mark if mark is not None else {"t": {}}
+        began = time.monotonic()
         buffer = [b""]
         hello, whole = self.read(sock, buffer, HELLO_LIMIT, HELLO_SECONDS)  # nothing private is read before the other side has heard that this is the board
         if hello is None:
@@ -283,40 +386,58 @@ class HookService:
         nonce = hello.get("nonce")
         if hello.get("v") != 2 or not isinstance(nonce, str) or not NONCE.match(nonce) or len(hello) != 2:
             return self.refuse(sock, "request")
+        mark["nonce"] = nonce
         self.say(sock, {"hello": sign(self.key, nonce, "hello")})
         request, whole = self.read(sock, buffer, LIMIT, READ_SECONDS)
         if not request:
-            return self.refuse(sock, "request") if whole else None
+            return self.refuse(sock, "request", mark) if whole else None
         sent = request.pop("mac", None)
         if not isinstance(sent, str) or request.get("nonce") != nonce or not same(sent, sign(self.key, nonce, hashlib.sha256(canonical(request).encode("utf-8")).hexdigest())):
-            return self.refuse(sock, "key")
-        deadline = request.get("deadline")
+            return self.refuse(sock, "key", mark)
+        deadline, due = request.get("deadline"), request.get("due")
         raw, env, cwd = request.get("raw"), request.get("env"), request.get("cwd")
-        if request.get("v") != 2 or not isinstance(deadline, (int, float)) or not isinstance(raw, str) or not isinstance(cwd, str) or not isinstance(env, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in env.items()):
-            return self.refuse(sock, "request")
+        if request.get("v") != 3 or not (isinstance(due, (int, float)) and not isinstance(due, bool)) or not isinstance(deadline, (int, float)) or not isinstance(raw, str) or not isinstance(cwd, str) or not isinstance(env, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in env.items()):
+            return self.refuse(sock, "request", mark)
         sock.settimeout(READ_SECONDS)  # what is written from here (a short line each) must not wait for ever either
-        if not self.judging.acquire(timeout=max(0.0, deadline - time.time())):
-            return self.refuse(sock, "late")
+        mark["t"]["recv"] = (time.monotonic() - began) * 1000
+        self.say(sock, {"queued": True, "mac": sign(self.key, nonce, "queued")})  # the hook process may wait for the lock now
+        queued = time.monotonic()
+        key, at_once = self.window_of(raw, self.hook)
+        window = None if at_once else self.take_window(key)
+        had = False
         started = False
         try:
+            if window is None:
+                mark["t"]["queue"] = 0.0
+            else:
+                had = window.acquire(timeout=max(0.0, deadline - time.time()))
+                mark["t"]["queue"] = (time.monotonic() - queued) * 1000
+                if not had:
+                    return self.refuse(sock, "late", mark)
+            checking = time.monotonic()
             if time.time() > deadline:
-                return self.refuse(sock, "late")
+                return self.refuse(sock, "late", mark)
             problem = self.differs(request)
             if problem:
-                return self.refuse(sock, problem)
+                return self.refuse(sock, problem, mark)
             try:
                 from core import messages, procenv
             except ImportError:
-                return self.refuse(sock, "procenv")  # the environment of the asking process cannot be given to the judgment: it judges itself
-            problem = self.not_worth_starting(sock, deadline)  # the work above took time: the hook process may have given up, and it then judges the call itself; a call is not judged twice
+                return self.refuse(sock, "procenv", mark)  # the environment of the asking process cannot be given to the judgment: it judges itself
+            problem = self.not_worth_starting(sock, deadline, due)  # the work above took time: the hook process may have given up, and it then judges the call itself; a call is not judged twice
             if problem:
-                return self.refuse(sock, problem)
+                mark["t"]["check"] = (time.monotonic() - checking) * 1000
+                return self.refuse(sock, problem, mark)
+            mark["t"]["check"] = (time.monotonic() - checking) * 1000
             self.say(sock, {"start": True, "mac": sign(self.key, nonce, "start")})  # from here the call may leave state and a record: a failure ends the connection, and the hook process judges (`lost-after-start`)
             started = True
             pid = request.get("pid")
             messages.reset()  # the language of this call is read again (it may be the environment of the asking process)
+            judging = time.monotonic()
             with procenv.using(env, cwd):
-                output = self.hook.answer(raw, self.root, origin="service", pid=pid if isinstance(pid, int) and not isinstance(pid, bool) else None, nonce=nonce)
+                output = self.hook.answer(raw, self.root, origin="service", pid=pid if isinstance(pid, int) and not isinstance(pid, bool) else None, nonce=nonce, times=self.times(request, mark))
+            with self.timing:
+                self.times_taken.append(time.monotonic() - judging)
             if not isinstance(output, dict):
                 return
             self.say(sock, {"ok": True, "output": output, "mac": sign(self.key, nonce, canonical(output))})
@@ -324,13 +445,46 @@ class HookService:
             return
         except BaseException as error:  # noqa: BLE001 - before the start line: the hook process judges; after it (`hook.answer` never raises) the connection just ends
             if not started:
-                self.refuse(sock, "error:" + type(error).__name__)
+                self.refuse(sock, "error:" + type(error).__name__, mark)
         finally:
-            self.judging.release()
+            if had:
+                window.release()
+            if window is not None:
+                self.give_window(key)
 
-    def not_worth_starting(self, sock: socket.socket, deadline: float) -> str:
-        """"" when the call may begin; else why not. It does not when the time left is under MARGIN, when the hook process has closed the connection (it gave up waiting), and on any doubt about either."""
-        if time.time() + MARGIN > deadline:
+    @property
+    def took(self) -> float:
+        """Seconds a judgment usually takes: the median of the last 9, at most TOOK_CAP (0 with no history). A call is not begun when less than this is left before its `due`."""
+        with self.timing:
+            found = sorted(list(self.times_taken))
+        if not found:
+            return 0.0
+        middle = len(found) // 2
+        value = found[middle] if len(found) % 2 else (found[middle - 1] + found[middle]) / 2
+        return min(value, TOOK_CAP)
+
+    @took.setter
+    def took(self, seconds: float) -> None:
+        """The history becomes this one value (a test sets it; `serve` appends to `times_taken`)."""
+        with self.timing:
+            self.times_taken.clear()
+            self.times_taken.append(float(seconds))
+
+    def times(self, request: Dict[str, Any], mark: Dict[str, Any]) -> Dict[str, Any]:
+        """The stages measured here, and when the hook process began (`began` of the request), for the `t` of the record `hook.answer` writes. Never raises."""
+        try:
+            found = dict(mark.get("t") or {})
+            began = request.get("began")
+            if isinstance(began, (int, float)) and not isinstance(began, bool):
+                found["began"] = began
+            return found
+        except BaseException:  # noqa: BLE001
+            return {}
+
+    def not_worth_starting(self, sock: socket.socket, deadline: float, due: Optional[float] = None) -> str:
+        """"" when the call may begin; else why not. It does not when the time left before `deadline` is under MARGIN, when the time left before `due` (when the hook process answers by itself) is under MARGIN plus what a judgment usually
+        takes (`took`), when the hook process has closed the connection (it gave up waiting), and on any doubt about either."""
+        if time.time() + MARGIN > deadline or (due is not None and time.time() + MARGIN + self.took > due):
             return "late"
         try:
             ready, _, _ = select.select([sock], [], [], 0)
@@ -340,9 +494,15 @@ class HookService:
             return "closed"
         return ""
 
+    def current(self) -> Stamp:
+        """`snapshot` now: from the memory of the last walk when no folder or file in it changed, else by walking."""
+        tree = self.tree
+        got = tree.files() if tree is not None else None
+        return got[0] if got is not None else snapshot(self.root, self.engine)
+
     def differs(self, request: Dict[str, Any]) -> str:
         """"" when this process would judge as a hook process of the asker would; else why not."""
-        if snapshot(self.root, self.engine) != self.loaded:
+        if self.current() != self.loaded:
             return "stale"
         env = request.get("env") or {}
         for name in ("TMPDIR", "TEMP", "TMP"):  # where the session locks are made: the board and the hook process must find the same ones

@@ -84,6 +84,37 @@ class ReachTests(unittest.TestCase):
         self.assertTrue(any("not an environment" in error for error in outside.validate(bad_env)))
 
 
+class SharedFileTests(unittest.TestCase):
+    """(hook concurrency) The board judges calls of several sessions in threads of one process: calls of listed systems that end together each keep their line, and the file is never a mixed text."""
+
+    def test_calls_that_end_together_all_keep_their_line(self) -> None:
+        import threading
+
+        root = Path(tempfile.mkdtemp())
+        names = [f"env{number}" for number in range(24)]
+        errors = []
+        kept, now = sys.getswitchinterval(), 1e-5
+        sys.setswitchinterval(now)
+        self.addCleanup(sys.setswitchinterval, kept)
+
+        def one(env: str) -> None:
+            try:
+                reach.note_call(root, "sql", SYSTEMS["sql"], env, "n\n-\n4\n(1 row affected)", False)
+            except BaseException as error:  # noqa: BLE001
+                errors.append(error)
+
+        threads = [threading.Thread(target=one, args=(env,)) for env in names]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(30)
+        self.assertEqual(errors, [])
+        found = reach.read(root)
+        self.assertEqual(sorted(found), sorted(f"sql:{env}" for env in names))
+        self.assertEqual({line["state"] for line in found.values()}, {"ok"})
+        self.assertEqual([path.name for path in reach.path(root).parent.iterdir()], ["reach.json"])  # no temporary file is left
+
+
 if __name__ == "__main__":
     unittest.main()
 

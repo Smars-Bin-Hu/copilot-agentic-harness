@@ -48,6 +48,14 @@ REFUSED = pre_tool(SESSION, "Bash", {"command": "rm -rf /"})  # a call that the 
 ALLOWED = pre_tool(SESSION, "Read", {"path": "a.txt"})
 
 
+def prompt_of(session: str) -> Dict[str, Any]:
+    """A call that keeps the window of its session (hook concurrency: a tool call takes no window, a prompt does): the held-window tests send it."""
+    return payload("UserPromptSubmit", session, prompt="hello")
+
+
+PROMPT = prompt_of(SESSION)
+
+
 def refused(session: str) -> Dict[str, Any]:
     """The same refused call in another session (the gate's breaker counts the refusals of one session)."""
     return pre_tool(session, "Bash", {"command": "rm -rf /"})
@@ -122,6 +130,15 @@ def start_of(request: Dict[str, Any], key: str = KEY) -> Dict[str, Any]:
     return {"start": True, "mac": hookserve.sign(key, request["nonce"], "start")}
 
 
+def queued_of(request: Dict[str, Any], key: str = KEY) -> Dict[str, Any]:
+    return {"queued": True, "mac": hookserve.sign(key, request["nonce"], "queued")}
+
+
+def begun(request: Dict[str, Any], key: str = KEY) -> bytes:
+    """What a service says first: it has the call (`queued`), then it has the lock (`start`)."""
+    return line(queued_of(request, key)) + line(start_of(request, key))
+
+
 def answer_of(request: Dict[str, Any], output: Any, key: str = KEY) -> Dict[str, Any]:
     return {"ok": True, "output": output, "mac": hookserve.sign(key, request["nonce"], hookserve.canonical(output))}
 
@@ -143,6 +160,17 @@ class Rig(HarnessTestCase):
         self.service = hookserve.HookService(self.root, engine=self.watch)
         self.assertTrue(self.service.start())
         self.addCleanup(self.service.stop)
+
+    @contextlib.contextmanager
+    def holding(self, session: str = SESSION) -> Any:
+        """The window of `session` is held, as when the service is judging a call of it: its next call waits (through the service's own two methods)."""
+        window = self.service.take_window(session)
+        window.acquire()
+        try:
+            yield
+        finally:
+            window.release()
+            self.service.give_window(session)
 
     # --- what a hook process does --------------------------------------------------------------
 
@@ -186,7 +214,8 @@ class Rig(HarnessTestCase):
         data = data or REFUSED
         why = why if isinstance(why, tuple) else (why,)
         expected = self.plain(data)
-        self.assertEqual(expected.get("permissionDecision"), "deny")
+        if data.get("hook_event_name") == "PreToolUse":
+            self.assertEqual(expected.get("permissionDecision"), "deny")
         before = self.count(data["session_id"])
         output, got = self.call(data)
         self.assertIn(got, why)
@@ -213,7 +242,7 @@ class Rig(HarnessTestCase):
 
     def request_of(self, key: Optional[str] = None, sign: bool = True, data: Optional[Dict[str, Any]] = None, **over: Any) -> Dict[str, Any]:
         """A request as a hook process writes it, with `over` changing its fields, signed with the key of the file (or `key`)."""
-        request = {"v": 2, "nonce": "a" * 32, "raw": json.dumps(data or ALLOWED), "env": dict(os.environ), "cwd": os.getcwd(), "py": [sys.version_info[0], sys.version_info[1]], "pid": os.getpid(), "deadline": time.time() + 20}
+        request = {"v": 3, "nonce": "a" * 32, "raw": json.dumps(data or ALLOWED), "env": dict(os.environ), "cwd": os.getcwd(), "py": [sys.version_info[0], sys.version_info[1]], "pid": os.getpid(), "deadline": time.time() + 20, "due": time.time() + 100}
         request.update(over)
         if sign:
             request["mac"] = hookserve.sign(key or self.info()["key"], request["nonce"], hashlib.sha256(hookserve.canonical(request).encode("utf-8")).hexdigest())
@@ -236,7 +265,11 @@ class Rig(HarnessTestCase):
                 said = json.loads(reader.readline())
                 self.assertEqual(said, {"hello": hookserve.sign(found["key"], request["nonce"], "hello")})
             sock.sendall(line(request))
-            return [json.loads(text) for text in reader.read().split(b"\n") if text.strip()]
+            lines = [json.loads(text) for text in reader.read().split(b"\n") if text.strip()]
+        if lines and lines[0].get("queued"):  # said at once, to a request that is whole and signed: it is checked here, and the tests below look at what comes after it
+            self.assertEqual(lines[0], {"queued": True, "mac": hookserve.sign(found["key"], request["nonce"], "queued")})
+            lines.pop(0)
+        return lines
 
 
 class FailureTests(Rig):
@@ -296,13 +329,13 @@ class FailureTests(Rig):
         self.assertEqual(len(fake.seen), 1)
 
     def test_a_start_line_with_a_wrong_mac(self) -> None:
-        fake = Fake(lambda conn, request: conn.sendall(line(start_of(request, "w" * 64)) + line(answer_of(request, {}, "w" * 64))))
+        fake = Fake(lambda conn, request: conn.sendall(begun(request, "w" * 64) + line(answer_of(request, {}, "w" * 64))))
         self.addCleanup(fake.close)
         self.plant(fake.port)
         self.failed_the_same_way("mac")
 
     def test_an_answer_with_a_wrong_mac_after_a_right_start(self) -> None:
-        fake = Fake(lambda conn, request: conn.sendall(line(start_of(request)) + line(answer_of(request, {}, "w" * 64))))
+        fake = Fake(lambda conn, request: conn.sendall(begun(request) + line(answer_of(request, {}, "w" * 64))))
         self.addCleanup(fake.close)
         self.plant(fake.port)
         self.failed_the_same_way("mac")
@@ -311,7 +344,7 @@ class FailureTests(Rig):
         def behave(conn: socket.socket, request: Dict[str, Any]) -> None:
             good = answer_of(request, {"permissionDecision": "deny"})
             good["output"] = {}
-            conn.sendall(line(start_of(request)) + line(good))
+            conn.sendall(begun(request) + line(good))
 
         fake = Fake(behave)
         self.addCleanup(fake.close)
@@ -319,14 +352,14 @@ class FailureTests(Rig):
         self.failed_the_same_way("mac")
 
     def test_an_answer_that_is_not_json(self) -> None:
-        fake = Fake(lambda conn, request: conn.sendall(line(start_of(request)) + b"this is not json\n"))
+        fake = Fake(lambda conn, request: conn.sendall(begun(request) + b"this is not json\n"))
         self.addCleanup(fake.close)
         self.plant(fake.port)
         self.failed_the_same_way("reply")
 
     def test_an_answer_that_is_json_but_not_an_object_or_has_no_object_for_output(self) -> None:
         for number, second in enumerate((b"[1, 2]\n", line({"ok": True, "output": [1], "mac": "x"}), line({"ok": True, "output": "{}", "mac": "x"}), line({"output": {}}))):
-            fake = Fake(lambda conn, request, second=second: conn.sendall(line(start_of(request)) + second))
+            fake = Fake(lambda conn, request, second=second: conn.sendall(begun(request) + second))
             self.addCleanup(fake.close)
             self.plant(fake.port)
             self.failed_the_same_way("reply", refused(f"shape-{number}"))
@@ -341,8 +374,8 @@ class FailureTests(Rig):
     def test_a_service_that_does_not_start_in_time(self) -> None:
         self.set_wait(1.0)
         began = time.monotonic()
-        with self.service.judging:  # the service is judging another call: the start line cannot come (the service gives up at the same moment the client does: `late`)
-            self.failed_the_same_way(("wait", "late"))
+        with self.holding(), mock.patch.object(hookclient, "QUEUE", 1.5):  # the service is judging another call: the start line cannot come (the service gives up at the same moment the client does: `late`)
+            self.failed_the_same_way(("wait", "late"), PROMPT)
         self.assertLess(time.monotonic() - began, 10)
 
     def test_a_program_that_never_answers(self) -> None:
@@ -358,13 +391,13 @@ class FailureTests(Rig):
         self.failed_the_same_way("closed")
 
     def test_the_connection_closed_after_the_start_line(self) -> None:
-        fake = Fake(lambda conn, request: conn.sendall(line(start_of(request))))
+        fake = Fake(lambda conn, request: conn.sendall(begun(request)))
         self.addCleanup(fake.close)
         self.plant(fake.port)
         self.failed_the_same_way("lost-after-start")
 
     def test_a_service_that_began_and_could_not_finish(self) -> None:
-        fake = Fake(lambda conn, request: conn.sendall(line(start_of(request)) + line({"ok": False, "why": "boom"})))
+        fake = Fake(lambda conn, request: conn.sendall(begun(request) + line({"ok": False, "why": "boom"})))
         self.addCleanup(fake.close)
         self.plant(fake.port)
         self.failed_the_same_way("lost-after-start")
@@ -438,8 +471,8 @@ class FailureTests(Rig):
         self.assertFalse(self.log_exists())  # nothing was judged or written for it
 
     def test_a_request_that_waited_for_the_lock_past_its_deadline(self) -> None:
-        with self.service.judging:
-            self.assertEqual(self.talk(deadline=time.time() + 0.5), [{"ok": False, "why": "late"}])
+        with self.holding():
+            self.assertEqual(self.talk(data=PROMPT, deadline=time.time() + 0.5), [{"ok": False, "why": "late"}])
 
     @needs_procenv
     def test_a_request_that_is_not_signed_or_not_well_formed(self) -> None:
@@ -610,6 +643,190 @@ class ConcurrencyTests(Rig):
         self.assertEqual(sorted(row["decision"] for row in mine), sorted(row["decision"] for row in theirs))
         self.assertEqual({row["via"] for row in mine}, {"service"})
         self.assertEqual(self.states(self.root), self.states(self.ref))
+
+
+class WaitingTests(Rig):
+    """C2 (hook concurrency): the service says `queued` at once and the hook process waits for its turn (a fallback costs far more than a wait), but never judges a call that the service has begun."""
+
+    def hold(self, seconds: float) -> threading.Thread:
+        """The judging lock is held for `seconds`, as when the service judges another call."""
+        held = threading.Event()
+
+        def work() -> None:
+            with self.holding():
+                held.set()
+                time.sleep(seconds)
+
+        thread = threading.Thread(target=work, daemon=True)
+        thread.start()
+        self.assertTrue(held.wait(5))
+        return thread
+
+    @needs_procenv
+    def test_a_busy_service_is_waited_for_longer_than_the_old_window_and_its_answer_is_used(self) -> None:
+        self.set_wait(1.0)  # the window of the old client: 1 s (5 s at most)
+        self.hold(5.5)
+        began = time.monotonic()
+        output, why = hookclient.ask(json.dumps(PROMPT), self.root, due=time.time() + hookclient.ENDS)
+        self.assertEqual(why, "")
+        self.assertEqual(output, self.plain(PROMPT))
+        self.assertGreater(time.monotonic() - began, 5.0)
+        self.drain()
+        self.assertEqual([(row["via"], row["why"]) for row in self.rows()], [("service", "")])
+
+    @needs_procenv
+    def test_the_queue_time_is_counted_from_the_queued_line(self) -> None:
+        self.hold(1.0)
+        self.assertEqual(self.call(PROMPT)[1], "")
+        self.assertGreater(self.rows()[-1]["t"]["queue"], 500)
+
+    def test_a_service_that_never_sends_start_is_given_up_on_after_the_queue_limit(self) -> None:
+        fake = Fake(lambda conn, request: (conn.sendall(line(queued_of(request))), time.sleep(8)))
+        self.addCleanup(fake.close)
+        self.plant(fake.port, wait=1.0)
+        began = time.monotonic()
+        with mock.patch.object(hookclient, "QUEUE", 2.0):
+            self.failed_the_same_way("wait")
+        self.assertGreater(time.monotonic() - began, 1.9)  # not at the window (1 s)
+        self.assertLess(time.monotonic() - began, 6)
+
+    def test_with_little_time_before_due_the_client_waits_less(self) -> None:
+        for seconds, least, most in ((hookclient.ENDS, 4.9, 7.5), (1000, 4.9, 7.5), (hookclient.LOCAL - 20, 0.9, 3.0)):  # the limit is the plain window (1 s) when LOCAL seconds do not stay before `due`
+            fake = Fake(lambda conn, request: (conn.sendall(line(queued_of(request))), time.sleep(8)))  # (one connection at a time)
+            self.addCleanup(fake.close)
+            self.plant(fake.port, wait=1.0)
+            due = time.time() + seconds
+            began = time.monotonic()
+            with mock.patch.object(hookclient, "QUEUE", 5.0):
+                self.assertEqual(hookclient.ask(json.dumps(ALLOWED), self.root, due=due), (None, "wait"))
+            took = time.monotonic() - began
+            self.assertTrue(least < took < most, (seconds, took))
+            self.assertAlmostEqual(fake.seen[-1]["deadline"] - fake.seen[-1]["due"] + seconds, took, delta=1.0)  # the request tells the service the same moment
+            fake.close()
+
+    def test_the_request_carries_due_and_the_start_limit(self) -> None:
+        fake = Fake(lambda conn, request: conn.sendall(begun(request) + line(answer_of(request, {"fine": True}))))
+        self.addCleanup(fake.close)
+        self.plant(fake.port, wait=1.0)
+        due = time.time() + hookclient.ENDS
+        self.assertEqual(hookclient.ask(json.dumps(ALLOWED), self.root, due=due), ({"fine": True}, ""))
+        request = fake.seen[-1]
+        self.assertEqual((request["v"], request["due"]), (3, due))
+        self.assertTrue(hookclient.QUEUE - 1 < request["deadline"] - time.time() < hookclient.QUEUE + 1, request["deadline"] - time.time())  # QUEUE
+        self.assertEqual(fake.seen[0]["v"], 2)  # the hello is the one of the old protocol: an old service goes on to the request and refuses it
+        self.assertEqual(hookclient.ask(json.dumps(ALLOWED), self.root, due=time.time() + hookclient.LOCAL + 10)[1], "")
+        self.assertTrue(9 < fake.seen[-1]["deadline"] - time.time() < 11, fake.seen[-1]["deadline"] - time.time())  # 10 s more than LOCAL before due
+
+    @needs_procenv
+    def test_the_service_does_not_begin_a_call_it_cannot_finish_before_due(self) -> None:
+        self.assertEqual(self.talk(due=time.time() + hookserve.MARGIN / 2, raw=json.dumps(REFUSED)), [{"ok": False, "why": "late"}])
+        self.service.took = 5.0  # the last judgment took 5 s
+        self.assertEqual(self.talk(due=time.time() + 3, raw=json.dumps(REFUSED)), [{"ok": False, "why": "late"}])
+        self.drain()
+        self.assertFalse(self.log_exists())
+        self.service.took = 0.0
+        self.assertEqual(self.talk(due=time.time() + 3, raw=json.dumps(REFUSED))[0].get("start"), True)
+
+    def keep(self, *seconds: float) -> None:
+        self.service.times_taken.clear()
+        self.service.times_taken.extend(seconds)
+
+    @needs_procenv
+    def test_one_very_slow_judgment_among_quick_ones_does_not_stop_the_service(self) -> None:
+        self.keep(0.2, 0.3, 95.0, 0.2, 0.4)
+        self.assertEqual(self.talk(due=time.time() + 98, raw=json.dumps(REFUSED))[0].get("start"), True)
+        self.drain()
+        self.assertTrue(self.log_exists())
+
+    @needs_procenv
+    def test_a_call_is_refused_late_or_begun_by_the_usual_time_of_a_judgment(self) -> None:
+        self.keep(*([10.0] * 9))
+        self.assertEqual(self.talk(due=time.time() + 5, raw=json.dumps(REFUSED)), [{"ok": False, "why": "late"}])
+        self.assertEqual(self.talk(due=time.time() + 60, raw=json.dumps(REFUSED))[0].get("start"), True)
+        self.drain()
+
+    @needs_procenv
+    def test_what_a_judgment_takes_never_counts_for_more_than_the_cap(self) -> None:
+        self.keep(*([80.0] * 9))
+        self.assertEqual(self.service.took, hookserve.TOOK_CAP)
+        self.assertEqual(self.talk(due=time.time() + 40, raw=json.dumps(REFUSED))[0].get("start"), True)
+        self.drain()
+
+    def test_only_the_last_nine_judgments_are_kept(self) -> None:
+        self.keep(*([50.0] * 20))
+        self.assertEqual(len(self.service.times_taken), 9)
+        self.keep(1.0, 3.0)
+        self.assertEqual(self.service.took, 2.0)
+
+    @needs_procenv
+    def test_a_service_that_took_a_call_remembers_how_long_it_took(self) -> None:
+        self.assertEqual(self.service.took, 0.0)
+        self.assertEqual(self.call(ALLOWED)[1], "")
+        self.drain()
+        self.assertGreater(self.service.took, 0.0)
+
+    def test_a_connection_closed_after_start_is_judged_here(self) -> None:
+        fake = Fake(lambda conn, request: conn.sendall(begun(request)))
+        self.addCleanup(fake.close)
+        self.plant(fake.port)
+        self.failed_the_same_way("lost-after-start")
+
+    def test_a_client_of_version_2_is_refused_and_not_judged(self) -> None:
+        self.assertEqual(self.talk(v=2, raw=json.dumps(REFUSED)), [{"ok": False, "why": "request"}])
+        self.assertEqual(self.talk(due="soon"), [{"ok": False, "why": "request"}])
+        request = self.request_of(v=2)
+        request.pop("due")  # (what the client of 1.8.58 sent)
+        request.pop("mac")
+        request["mac"] = hookserve.sign(self.info()["key"], request["nonce"], hashlib.sha256(hookserve.canonical(request).encode("utf-8")).hexdigest())
+        with socket.create_connection(("127.0.0.1", self.info()["port"]), timeout=10) as sock:
+            reader = sock.makefile("rb")
+            sock.sendall(line({"v": 2, "nonce": request["nonce"]}))
+            reader.readline()
+            sock.sendall(line(request))
+            self.assertEqual(json.loads(reader.readline()), {"ok": False, "why": "request"})  # the first thing it hears: it judges for itself, and nothing was begun for it
+        self.drain()
+        self.assertFalse(self.log_exists())
+
+    def test_a_service_that_only_knows_version_2_is_asked_once_and_the_call_is_judged_here(self) -> None:
+        def old(conn: socket.socket, request: Dict[str, Any]) -> None:
+            conn.sendall(line({"ok": False, "why": "request"}) if request.get("v") != 2 else begun(request))
+
+        fake = Fake(old)
+        self.addCleanup(fake.close)
+        self.plant(fake.port)
+        self.failed_the_same_way("request")
+        self.assertEqual([request.get("v") for request in fake.seen], [2, 3])
+
+    def test_a_start_line_with_no_queued_line_before_it_is_not_an_answer(self) -> None:
+        fake = Fake(lambda conn, request: conn.sendall(line(start_of(request)) + line(answer_of(request, {}))))
+        self.addCleanup(fake.close)
+        self.plant(fake.port)
+        self.failed_the_same_way("reply")
+
+    def test_a_queued_line_with_a_wrong_signature_is_not_believed(self) -> None:
+        fake = Fake(lambda conn, request: conn.sendall(line(queued_of(request, "w" * 64)) + line(start_of(request)) + line(answer_of(request, {}))))
+        self.addCleanup(fake.close)
+        self.plant(fake.port)
+        self.failed_the_same_way("mac")
+
+    def test_a_queued_line_that_is_not_a_queued_line(self) -> None:
+        for said in ({"queued": "yes", "mac": "x"}, {"queued": True}, {"queued": True, "mac": 5}):
+            fake = Fake(lambda conn, request, said=said: conn.sendall(line(said) + begun(request)))
+            self.addCleanup(fake.close)
+            self.plant(fake.port)
+            self.failed_the_same_way(("reply", "mac"))
+
+    @needs_procenv
+    def test_twenty_connections_at_once_are_all_accepted_and_answered(self) -> None:
+        self.call(pre_tool("warm-up", "Read", {"path": "a.txt"}))
+        self.set_wait(30)
+        expected = json.dumps(self.plain(ALLOWED), sort_keys=True)
+        with concurrent.futures.ThreadPoolExecutor(20) as pool:
+            done = list(pool.map(lambda _n: self.call(ALLOWED), range(20)))
+        self.assertEqual([why for _output, why in done], [""] * 20)
+        self.assertEqual({json.dumps(output, sort_keys=True) for output, _why in done}, {expected})
+        self.assertEqual(self.count(), 20)
+        self.assertEqual((hookserve.SLOTS, hookserve.Listener.request_queue_size), (64, 64))
 
 
 class LaunchTests(HarnessTestCase):
@@ -958,7 +1175,7 @@ class TraceTests(Rig):
 
         import doctor
 
-        fake = Fake(lambda conn, request: (conn.sendall(line(start_of(request, self.info()["key"]))), conn.sendall(line(answer_of(request, {}, self.info()["key"])))), hello=self.info()["key"])
+        fake = Fake(lambda conn, request: (conn.sendall(begun(request, self.info()["key"])), conn.sendall(line(answer_of(request, {}, self.info()["key"])))), hello=self.info()["key"])
         self.addCleanup(fake.close)
         data = pre_tool("forged-session", "Bash", {"command": "rm -rf /"})
         self.plant(fake.port, key=self.info()["key"])
@@ -986,7 +1203,7 @@ class RaceTests(Rig):
     @needs_procenv
     def test_a_service_that_took_too_long_to_begin_does_not_judge_what_the_hook_process_judged(self) -> None:
         self.set_wait(1.0)
-        with self.slow_differs(1.6):
+        with self.slow_differs(1.6), mock.patch.object(hookclient, "QUEUE", 1.0):
             self.failed_the_same_way("wait")  # the hook process gave up after a second and judged (and `failed_the_same_way` counts one record for one call)
             time.sleep(0.2)
         self.drain()
@@ -1029,7 +1246,7 @@ class TimeTests(Rig):
     """What the hook process waits for, and for how long (Windows review F1, F2; red team F5): it must be able to judge the call itself well before Copilot gives up on the hook."""
 
     def test_the_limits(self) -> None:
-        self.assertEqual((hookclient.CONNECT, hookclient.MOST, hookclient.AFTER), (1.0, 5.0, 20.0))  # after the start line: at most 20 s, however long it took to come (a stuck judgement must leave time for the local one before Copilot's 120 s)
+        self.assertEqual((hookclient.CONNECT, hookclient.MOST, hookclient.QUEUE, hookclient.LOCAL, hookclient.AFTER), (1.0, 5.0, 180.0, 120.0, 15.0))  # the start line: at most 180 s, and 120 s before `due` stay for the local judgment; the answer: until 15 s after `due`
         self.assertFalse(hasattr(hookclient, "TOTAL"))
         seen: List[Any] = []
 
@@ -1060,19 +1277,20 @@ class TimeTests(Rig):
         self.assertLess(time.monotonic() - began, 3.5)
 
     def test_the_answer_is_waited_for_at_most_the_limit_after_the_start_line(self) -> None:
-        fake = Fake(lambda conn, request: (conn.sendall(line(start_of(request))), time.sleep(5)))
+        fake = Fake(lambda conn, request: (conn.sendall(begun(request)), time.sleep(5)))
         self.addCleanup(fake.close)
         self.plant(fake.port)
         began = time.monotonic()
         with mock.patch.object(hookclient, "AFTER", 1.5):
-            self.failed_the_same_way("lost-after-start")
+            self.assertEqual(hookclient.ask(json.dumps(ALLOWED), self.root, due=time.time()), (None, "lost-after-start"))  # (in the hook process the timer of `hookdeadline.py` has answered and ended the process at `due`)
+        self.assertGreater(time.monotonic() - began, 1.3)
         self.assertLess(time.monotonic() - began, 4.5)
 
     def test_the_limit_counts_from_the_start_line_not_from_the_start_of_the_process(self) -> None:
         """A start line that took 1.2 s to come still leaves the whole limit after it (red team F5: 60 s from the start plus a slow hello and start could pass Copilot's 120 s)."""
         def slow_start(conn: socket.socket, request: Dict[str, Any]) -> None:
             time.sleep(1.2)
-            conn.sendall(line(start_of(request)))
+            conn.sendall(begun(request))
             time.sleep(1.0)
             conn.sendall(line(answer_of(request, {"fine": True})))
 
@@ -1298,3 +1516,195 @@ class CrossProcessTests(LaunchTests):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@needs_procenv
+class SessionWindowTests(Rig):
+    """(hook concurrency) The calls of one session are judged one at a time, the calls of different sessions side by side."""
+
+    def watch_answer(self, stuck: Tuple[str, ...] = (), raises: Tuple[str, ...] = (), pause: float = 0.15) -> Dict[str, Any]:
+        """`hook.answer` is wrapped: it counts how many threads are inside it for each session and altogether."""
+        real = hook.answer
+        seen: Dict[str, Any] = {"now": {}, "most": {}, "all": 0, "most_all": 0, "lock": threading.Lock()}
+
+        def answer(raw: str, *args: Any, **kwargs: Any) -> Any:
+            session = hookserve.HookService.session_key(raw)
+            with seen["lock"]:
+                seen["now"][session] = seen["now"].get(session, 0) + 1
+                seen["all"] += 1
+                seen["most"][session] = max(seen["most"].get(session, 0), seen["now"][session])
+                seen["most_all"] = max(seen["most_all"], seen["all"])
+            try:
+                if session in raises:
+                    raise RuntimeError("the judgment broke")
+                time.sleep(pause)
+                return real(raw, *args, **kwargs)
+            finally:
+                with seen["lock"]:
+                    seen["now"][session] -= 1
+                    seen["all"] -= 1
+
+        patcher = mock.patch.object(hook, "answer", answer)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return seen
+
+    def test_a_call_of_another_session_is_judged_while_one_session_is_stuck(self) -> None:
+        self.set_wait(5)
+        with self.holding("hs-a"):
+            began = time.monotonic()
+            output, why = self.call(refused("hs-b"))
+            took = time.monotonic() - began
+        self.assertEqual(why, "")
+        self.assertLess(took, 3)
+        self.assertEqual(output, hook.answer(json.dumps(refused("hs-b")), self.ref))
+        self.drain()
+        self.assertEqual([(row["via"], row["why"]) for row in self.rows(session="hs-b")], [("service", "")])
+
+    def test_two_calls_of_one_session_that_keep_the_window_are_never_judged_together_and_two_sessions_are(self) -> None:
+        self.set_wait(30)
+        seen = self.watch_answer()
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            done = list(pool.map(lambda data: self.call(data), [PROMPT, PROMPT, prompt_of("hs-b"), payload("Stop", "hs-b", stop_hook_active=False)]))
+        self.assertEqual([why for _output, why in done], [""] * 4)
+        self.assertEqual(seen["most"], {SESSION: 1, "hs-b": 1})
+        self.assertGreaterEqual(seen["most_all"], 2)
+
+    def test_two_tool_calls_of_one_session_are_judged_together(self) -> None:
+        """(hook concurrency) A batch of parallel tool calls of one session takes no window: the session state is merged under a short lock at the end of each judgment."""
+        self.set_wait(30)
+        seen = self.watch_answer(pause=0.4)
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            done = list(pool.map(lambda data: self.call(data), [ALLOWED, ALLOWED, pre_tool(SESSION, "Read", {"path": "b.txt"}), dict(post_tool(SESSION, "Read", {"path": "a.txt"}, "ok"))]))
+        self.assertEqual([why for _output, why in done], [""] * 4)
+        self.assertGreaterEqual(seen["most"][SESSION], 2)
+        self.drain()
+        self.assertEqual(self.service.windows, {})
+
+    def test_a_tool_call_is_judged_at_once_while_the_window_of_its_session_is_held_and_a_stop_waits(self) -> None:
+        self.set_wait(5)
+        with self.holding(SESSION):
+            began = time.monotonic()
+            output, why = self.call(ALLOWED)
+            self.assertEqual(why, "")  # not `late`: it took no window
+            self.assertLess(time.monotonic() - began, 3)
+            self.assertEqual(output, self.plain(ALLOWED))
+            self.drain()
+            row = self.rows()[-1]
+            self.assertEqual((row["via"], row["why"], row["t"]["queue"]), ("service", "", 0))
+            self.assertEqual(self.talk(data=payload("Stop", SESSION, stop_hook_active=False), deadline=time.time() + 0.5), [{"ok": False, "why": "late"}])  # a Stop of the same session still waits for the window
+        self.drain()
+        self.assertEqual(self.service.windows, {})
+
+    def test_a_subagent_call_a_question_and_the_call_after_a_write_keep_their_window(self) -> None:
+        """(review 2026-11-27) These calls hold the session's lock for the whole judgment, so in the service they wait for the window of their session as every other event does: with no window a batch of them met on the file
+        lock, and the ones that did not get it in 20 s were let through unjudged."""
+        found = hookserve.HookService.window_of
+        for data in (pre_tool(SESSION, "Agent", {"agent_type": "mapper", "prompt": "x", "description": "x"}), pre_tool(SESSION, "AskUserQuestion", {"questions": []}),
+                     post_tool(SESSION, "Write", {"path": "a.md", "file_text": "x"}, "ok"), post_tool(SESSION, "Edit", {"path": "a.md", "old_string": "x", "new_string": "y"}, "ok")):
+            self.assertEqual(found(json.dumps(data), hook), (SESSION, False), data["tool_name"])
+        for data in (ALLOWED, REFUSED, pre_tool(SESSION, "Write", {"path": "a.md", "file_text": "x"}), post_tool(SESSION, "Read", {"path": "a.txt"}, "ok"), post_tool(SESSION, "Bash", {"command": "ls"}, "ok")):
+            self.assertEqual(found(json.dumps(data), hook), (SESSION, True), data["tool_name"])
+        with self.holding(SESSION):
+            self.assertEqual(self.talk(data=pre_tool(SESSION, "Agent", {"agent_type": "mapper", "prompt": "x", "description": "x"}), deadline=time.time() + 0.5), [{"ok": False, "why": "late"}])
+        self.drain()
+        self.assertEqual(self.service.windows, {})
+
+    def test_the_event_of_a_payload_that_cannot_be_read_keeps_the_window(self) -> None:
+        found = hookserve.HookService.window_of
+        for raw in ("not json", "[]", "{}", json.dumps({"session_id": "s"}), json.dumps({"session_id": "s", "hook_event_name": 5}), "\udcff"):
+            self.assertEqual(found(raw, hook)[1], False, raw)
+        self.assertEqual(found(json.dumps(ALLOWED), hook), (SESSION, True))
+        self.assertEqual(found(json.dumps(ALLOWED), None), (SESSION, False))
+        for event in ("PreToolUse", "PostToolUse", "PostToolUseFailure"):
+            self.assertTrue(found(json.dumps({"session_id": "s", "hook_event_name": event}), hook)[1], event)
+        for event in ("UserPromptSubmit", "Stop", "SessionStart", "SubagentStart", "SubagentStop", "UserPromptTransformed"):
+            self.assertFalse(found(json.dumps({"session_id": "s", "hook_event_name": event}), hook)[1], event)
+
+    def test_a_call_that_waits_past_its_deadline_behind_its_own_session_is_late_and_another_session_is_not_disturbed(self) -> None:
+        self.set_wait(1.0)
+        with self.holding(SESSION), mock.patch.object(hookclient, "QUEUE", 1.5):
+            self.assertEqual(self.call(refused("hs-b"))[1], "")
+            self.failed_the_same_way(("wait", "late"), PROMPT)  # one record for the call of the held session, made by the hook process
+        self.drain()
+        self.assertEqual(self.count("hs-b"), 1)
+
+    def test_the_table_of_windows_is_empty_when_the_calls_are_done(self) -> None:
+        self.set_wait(30)
+        with concurrent.futures.ThreadPoolExecutor(6) as pool:
+            list(pool.map(lambda number: self.call(pre_tool(f"hs-{number}", "Read", {"path": "a.txt"})), range(6)))
+        self.drain()
+        self.assertEqual(self.service.windows, {})
+
+    def test_the_table_is_empty_after_a_refused_call_a_late_one_a_closed_socket_and_a_judgment_that_raised(self) -> None:
+        self.assertEqual(self.talk(sign=False), [{"ok": False, "why": "key"}])
+        self.assertEqual(self.talk(deadline=time.time() - 1), [{"ok": False, "why": "late"}])
+        self.assertEqual(self.talk(py=[2, 7]), [{"ok": False, "why": "python"}])
+        with self.holding(SESSION):
+            self.assertEqual(self.talk(data=PROMPT, deadline=time.time() + 0.5), [{"ok": False, "why": "late"}])  # gave up waiting for the window
+            self.assertEqual(set(self.service.windows), {SESSION})  # only the one that is held
+        self.drain()
+        self.assertEqual(self.service.windows, {})
+        found = self.info()
+        with socket.create_connection(("127.0.0.1", found["port"]), timeout=10) as sock:  # the client goes away while its call waits
+            reader = sock.makefile("rb")
+            with self.holding(SESSION):
+                sock.sendall(line({"v": 2, "nonce": "a" * 32}))
+                reader.readline()
+                sock.sendall(line(self.request_of(data=PROMPT, deadline=time.time() + 30)))
+                reader.readline()  # queued
+                reader.close()
+            sock.close()
+        time.sleep(0.2)
+        self.drain()
+        self.assertEqual(self.service.windows, {})
+        self.watch_answer(raises=(SESSION,))
+        self.assertEqual(self.talk()[0].get("start"), True)
+        self.drain()
+        self.assertEqual(self.service.windows, {})
+
+    def test_payloads_without_a_session_share_one_key(self) -> None:
+        key = hookserve.HookService.session_key
+        for raw in ("not json", "[]", "{}", json.dumps({"session_id": ""}), json.dumps({"session_id": 5}), json.dumps({"session_id": None, "sessionId": ""}), "", "5", "\udcff"):
+            self.assertEqual(key(raw), "", raw)
+        self.assertEqual(key(json.dumps({"sessionId": "camel"})), "camel")
+        self.assertEqual(key(json.dumps({"session_id": "snake", "sessionId": "camel"})), "snake")
+        self.assertEqual(key(json.dumps({"session_id": 5, "sessionId": "camel"})), "camel")
+
+    def test_the_history_of_times_survives_many_threads(self) -> None:
+        errors: List[BaseException] = []
+
+        def work(number: int) -> None:
+            try:
+                for step in range(300):
+                    with self.service.timing:
+                        self.service.times_taken.append(number + step / 1000)
+                    self.assertLessEqual(self.service.took, hookserve.TOOK_CAP)
+                    if step % 50 == 0:
+                        self.service.took = 0.1
+            except BaseException as error:  # noqa: BLE001
+                errors.append(error)
+
+        threads = [threading.Thread(target=work, args=(number,)) for number in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(30)
+        self.assertEqual(errors, [])
+        self.assertLessEqual(len(self.service.times_taken), 9)
+
+    def test_a_judgment_that_raises_in_one_session_does_not_disturb_another(self) -> None:
+        self.set_wait(30)
+        self.watch_answer(raises=("hs-bad",), pause=0.3)
+        bad = pre_tool("hs-bad", "Read", {"path": "a.txt"})
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            first = pool.submit(self.call, bad)
+            second = pool.submit(self.call, refused("hs-good"))
+            output, why = second.result(30)
+            self.assertIsInstance(first.exception(30), RuntimeError)  # (the patched function breaks in the hook process that judges the call after the service has ended it, too)
+        self.assertEqual(why, "")
+        self.assertEqual(output.get("permissionDecision"), "deny")
+        self.drain()
+        self.assertEqual(self.service.windows, {})
+        with self.holding("hs-bad"):  # the window of the one that raised can be taken again
+            pass

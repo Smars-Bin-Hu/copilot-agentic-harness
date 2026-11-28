@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sys
 import tempfile
+import threading
 import time
 import unittest
 import zipfile
@@ -670,6 +672,48 @@ class PickerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             found = setupjob.browse(str(Path(folder) / "no" / "such" / "place"))
         self.assertEqual((Path(found["path"]), found["error"]), (Path(folder), ""))
+
+
+class FoundInPlaceSharedTests(unittest.TestCase):
+    """(hook concurrency) The board asks `found_in_place` for several sessions at once, in threads of one process: the kept answers are read and trimmed under a lock."""
+
+    def test_many_threads_with_more_folders_than_kept_get_their_own_answer(self) -> None:
+        problems: list = []
+        stop = time.monotonic() + 1.0
+
+        def fake_bases(root):
+            return [("kb", Path(f"kb-{root.name}"))]
+
+        def fake_layout(path):
+            return [{"ok": True, "text": f"in place: {path.name}"}]
+
+        def work(start: int) -> None:
+            n = start
+            try:
+                while time.monotonic() < stop:
+                    n += 1
+                    name = f"r{n % 19}"
+                    got = company.found_in_place(Path(name))
+                    if got != [f"in place: kb-{name}"]:
+                        problems.append(f"{name} got {got}")
+                        return
+            except BaseException as error:  # noqa: BLE001 - any error in any thread is a failure of the cache
+                problems.append(f"{type(error).__name__}: {error}")
+
+        old = sys.getswitchinterval()
+        sys.setswitchinterval(1e-5)
+        try:
+            with mock.patch.object(company, "FOUND_KEPT", 2), mock.patch.object(company, "FOUND_FOR", 0.0005), mock.patch.object(company, "layout", fake_layout), mock.patch.object(company, "_looks", lambda kb: ()), \
+                    mock.patch.object(company.targets, "knowledge_bases", fake_bases), mock.patch.object(company.targets, "knowledge_base_content", lambda path: True), \
+                    mock.patch.object(company.filecache, "enabled", lambda: True), mock.patch.dict(company._found, clear=True):
+                threads = [threading.Thread(target=work, args=(index * 7,)) for index in range(12)]
+                for thread in threads:
+                    thread.start()
+                for thread in threads:
+                    thread.join()
+        finally:
+            sys.setswitchinterval(old)
+        self.assertEqual(problems, [])
 
 
 if __name__ == "__main__":

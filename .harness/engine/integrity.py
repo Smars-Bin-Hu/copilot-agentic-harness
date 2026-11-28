@@ -16,11 +16,13 @@ import json
 import os
 import re
 import tempfile
+import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from core import procenv  # standard library only itself, so this file still needs none of the engine that can be broken
+from core import procenv, treewatch  # standard library only itself, so this file still needs none of the engine that can be broken
 
 DIRS = (".harness/engine", ".harness/bin", ".github/hooks", ".harness/toolpacks")  # walked: every file, but the cache of Python
 FILES = (".harness/registry.json",)
@@ -30,6 +32,10 @@ SKIP_SUFFIXES = (".pyc", ".pyo", ".lock", ".tmp")
 SKIP_POLICY = re.compile(r"\.(?:override|company)\.json$")
 SHOWN = 5  # files named in a message
 VERSION = 1
+_trees: Dict[str, treewatch.Tree] = {}  # the memory of the walk of each root, only in a process that asked for it (`treewatch.enable()`: the board's service); a hook process of its own has none and walks as it always did
+_lists: Dict[str, Tuple[Any, Dict[str, Any]]] = {}  # the accepted list as it was read last, with the stat it had
+_memo: Dict[str, Tuple[Any, int, List[str]]] = {}  # the last conclusion of `changes`, with the list and the walk it came from
+_memory = threading.Lock()
 
 
 def home_dir() -> Optional[Path]:
@@ -84,6 +90,57 @@ def walk(root: Path) -> Dict[str, Tuple[int, int]]:
     return found
 
 
+def _tree(root: Path) -> treewatch.Tree:
+    root = Path(root)
+    with _memory:
+        tree = _trees.get(str(root))
+        if tree is None:
+            def key(path: str) -> str:
+                return Path(path).relative_to(root).as_posix()
+
+            spec = treewatch.Spec(trees=tuple(str(root / relative) for relative in DIRS), files=tuple(str(root / relative) for relative in FILES), flats=((str(root / POLICIES), lambda name: not _skip_policy(name)),),
+                                  skip_dirs=SKIP_DIRS, skip_suffixes=SKIP_SUFFIXES, key=key)
+            tree = _trees[str(root)] = treewatch.Tree(spec)
+        return tree
+
+
+def watched(root: Path) -> Tuple[Dict[str, Tuple[int, int]], int]:
+    """`(walk(root), generation)`. In a process with the memory on (`treewatch.enable()`) the folders are not listed again when none of them changed (`core/treewatch.py`); the generation is then a number that stays the same
+    for as long as the answer is the remembered one. 0 (and a walk, as always) in every other process and whenever the memory cannot answer."""
+    if treewatch.enabled():
+        try:
+            got = _tree(root).files()
+        except Exception:  # noqa: BLE001 - a doubt is a full walk
+            got = None
+        if got is not None:
+            return got
+    return walk(root), 0
+
+
+def _listed(root: Path) -> Tuple[Optional[Dict[str, Any]], Optional[Tuple[str, Any]]]:
+    """`(read(root), token)`. With the memory on, the list is not opened again while its stat is the one it was read with; the token names that stat (None: nothing may be built on it)."""
+    if not treewatch.enabled():
+        return read(root), None
+    try:
+        path = list_path(root)
+        if path is None:
+            return None, None
+        sig = treewatch.signature(str(path))
+    except Exception:  # noqa: BLE001
+        return read(root), None
+    if sig is None:
+        return None, None
+    hit = _lists.get(str(path))
+    if hit is not None and hit[0] == sig:
+        return hit[1], (str(path), sig)
+    began = time.time_ns()
+    listed = read(root)
+    if listed is None or sig[1] >= began - int(treewatch.RACY * 1_000_000_000):
+        return listed, None  # a list written this moment may be written again in the same tick of the clock: read it again next time
+    _lists[str(path)] = (sig, listed)
+    return listed, (str(path), sig)
+
+
 def _digest(path: Path) -> str:
     hasher = hashlib.sha256()
     with path.open("rb") as handle:
@@ -132,11 +189,22 @@ def accept(root: Path) -> Dict[str, Any]:
 
 def changes(root: Path, listed: Optional[Dict[str, Any]] = None) -> List[str]:
     """The files that are not as accepted: `<path> (changed | new | gone)`, in path order. Empty when all are, or when there is no list. Size and time first: only a file whose size or time differs is hashed."""
-    listed = read(root) if listed is None else listed
+    token = None
+    if listed is None:
+        listed, token = _listed(root)
+    return _changes(root, listed, token)
+
+
+def _changes(root: Path, listed: Optional[Dict[str, Any]], token: Optional[Tuple[str, Any]]) -> List[str]:
     if not listed:
         return []
     files = listed.get("files") or {}
-    now = walk(root)
+    now, generation = watched(root)
+    memo = (token, generation) if token is not None and generation else None
+    if memo is not None:
+        hit = _memo.get(str(root))
+        if hit is not None and hit[0] == memo[0] and hit[1] == memo[1]:
+            return list(hit[2])  # the same list, the same walk: the same answer (a file whose stat is the same is not hashed again either)
     out: List[str] = []
     for relative in sorted(set(files) | set(now)):
         if relative not in now:
@@ -156,6 +224,8 @@ def changes(root: Path, listed: Optional[Dict[str, Any]] = None) -> List[str]:
                     out.append(f"{relative} (changed)")
             except OSError:
                 out.append(f"{relative} (changed)")
+    if memo is not None:
+        _memo[str(root)] = (memo[0], memo[1], list(out))
     return out
 
 
@@ -175,8 +245,8 @@ def status(root: Path) -> Tuple[str, str]:
     board has not been started since: starting it accepts the new version), `changed` when it is the same version (a file was changed by hand or a repackaged copy was put over it: the person accepts or puts it back). `("", "")` when
     all is as accepted (or nothing was accepted yet)."""
     try:
-        listed = read(root)
-        found = changes(root, listed)
+        listed, token = _listed(root)
+        found = _changes(root, listed, token)
     except Exception:  # noqa: BLE001 - a check that fails itself says nothing
         return "", ""
     if not found:

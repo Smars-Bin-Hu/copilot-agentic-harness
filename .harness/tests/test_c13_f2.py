@@ -621,7 +621,9 @@ class FaultInjectionTests(SqlCase):
                 self.assertEqual(self.inject(target, self.event(line)), {}, (target, line))
 
     def test_a_failure_of_the_whole_hook_refuses_a_governed_call_and_leaves_local_work(self) -> None:
-        for target in ("hook.registry_module.load_registry", "hook.state_module.session", "hook.adapters.detect"):
+        # (hook concurrency) a tool call reads the session state without its lock (`read_snapshot`) and takes `session` only to write: the reading is what fails the whole hook for it now. A `session` that fails
+        # when nothing is to be written is not met at all, and the call is judged as ever (the last lines below).
+        for target in ("hook.registry_module.load_registry", "hook.state_module.read_snapshot", "hook.adapters.detect"):
             self.closed(self.inject(target, self.event(self.GOVERNED)), target)
             for line in self.LOCAL:
                 self.closed(self.inject(target, self.event(line)), (target, line))  # 1.7.38, C13 FR 16 and 18: a hook that cannot decide lets no command through, local ones neither
@@ -629,6 +631,8 @@ class FaultInjectionTests(SqlCase):
                 self.closed(self.inject(target, self.event("", tool, given)), (target, tool))
             for tool, given in (("read_file", {"filePath": "notes.txt"}), ("Read", {"path": "a.txt"}), ("grep_search", {"query": "x"}), ("ask_user", {"question": "x"})):
                 self.assertEqual(self.inject(target, self.event("", tool, given)), {}, (target, tool))  # a read stays allowed
+        # the lock of the session is broken: a call that keeps it for its whole judgment (a write just made, a question to the person) cannot be judged; a read that changes nothing needs no lock and is judged as ever
+        self.assertEqual(self.inject("hook.state_module.session", self.event("", "Read", {"path": "a.txt"})), {})
 
     def test_what_hook_prints_when_it_cannot_read_the_payload(self) -> None:
         import hook

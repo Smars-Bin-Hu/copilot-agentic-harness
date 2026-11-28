@@ -378,7 +378,7 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("[OK]    Hook 最近一次被调用", result.stdout)
         self.assertIn("[OK]    最近的会话是 Copilot（SDK）会话", result.stdout)
-        self.assertIn("[OK]    gate 最近 3 次调用：一般 30 毫秒，最慢 40 毫秒（超时是 120 秒）", result.stdout)
+        self.assertIn("[OK]    gate 最近 3 次调用：一般 30 毫秒，最慢 40 毫秒（超时是 600 秒）", result.stdout)
 
     def test_a_hook_that_was_last_called_long_ago_is_a_warning(self) -> None:
         self.write_log([self.call(days_ago=9)])
@@ -387,12 +387,14 @@ class DoctorTests(unittest.TestCase):
         self.assertIn("（9 天前）", result.stdout)
         self.assertIn("Reload Window", result.stdout)
 
-    def test_a_gate_close_to_the_timeout_is_a_warning_because_a_timeout_lets_the_call_through(self) -> None:
-        self.write_log([self.call(ms=25), self.call(ms=61000)])
+    def test_a_gate_close_to_the_timeout_is_a_warning_because_a_slow_hook_refuses_the_call(self) -> None:
+        self.write_log([self.call(ms=25), self.call(ms=301000)])
         result = self.doctor()
         self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertIn("最慢 61000 毫秒", result.stdout)
-        self.assertIn("超时的调用会被直接放行", result.stdout)
+        self.assertIn("最慢 301000 毫秒", result.stdout)
+        self.assertIn("还没判完就自己拒绝这次调用", result.stdout)
+        self.assertIn("在超时前 60 秒还没判完", result.stdout)  # since the hook's own deadline a slow hook refuses; only a hook process that never answered lets the call through
+        self.assertIn("到超时还完全没有回答，调用才会被放行", result.stdout)
 
     def test_the_gate_is_measured_against_the_timeout_of_the_hook_config(self) -> None:
         def change(data: dict) -> None:
@@ -412,11 +414,11 @@ class DoctorTests(unittest.TestCase):
         self.edit_json(".github/hooks/harness.json", change)
         result = self.doctor()
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("超时是 30 秒，至少要 120 秒", result.stdout)
+        self.assertIn("超时是 30 秒，至少要 600 秒", result.stdout)
 
     def test_the_shipped_hook_config_waits_long_enough(self) -> None:
         result = self.doctor()
-        self.assertNotIn("至少要 120 秒", result.stdout)
+        self.assertNotIn("至少要 600 秒", result.stdout)
 
     def copilot_record(self, rows: list, session: str = "s1") -> Path:
         home = self.root / "copilot-home"
@@ -443,10 +445,10 @@ class DoctorTests(unittest.TestCase):
 
     def test_hooks_copilot_stopped_waiting_for_are_an_error_with_the_calls_that_ran_ungated(self) -> None:
         self.write_log([self.call()])
-        home = self.copilot_record([self.hook_end("preToolUse", 120), self.hook_end("preToolUse", 120), self.hook_end("postToolUse", 120), self.hook_end("preToolUse")])
+        home = self.copilot_record([self.hook_end("preToolUse", 600), self.hook_end("preToolUse", 600), self.hook_end("postToolUse", 600), self.hook_end("preToolUse")])
         result = self.doctor(COPILOT_HOME=str(home))
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("在 120 秒超时后不再等 Hook：postToolUse 1, preToolUse 2。有 2 个调用没经过 gate", result.stdout)
+        self.assertIn("在 600 秒超时后不再等 Hook：postToolUse 1, preToolUse 2。有 2 个调用没经过 gate", result.stdout)
 
     # (1.8.x) VS Code 1.148: the agent host runs the hooks only in a folder it holds as trusted; elsewhere every hook "ends" in milliseconds with no answer.
     def idle_session(self, began: str = "2026-11-25T14:10:15.000Z", took_ms: int = 5, said: bool = False, cwd: str = "", session: str = "idle") -> Path:
@@ -522,7 +524,7 @@ class DoctorTests(unittest.TestCase):
 
     def timed_out_record(self, *more: dict) -> Path:
         self.write_log([self.call()])
-        return self.copilot_record([self.hook_start("h1", "view", "view", "edit"), self.hook_end("preToolUse", 120, invocation="h1"), *more])
+        return self.copilot_record([self.hook_start("h1", "view", "view", "edit"), self.hook_end("preToolUse", 600, invocation="h1"), *more])
 
     def test_an_unacknowledged_pretooluse_timeout_is_an_error_with_its_time_and_calls(self) -> None:
         home = self.timed_out_record()
@@ -543,7 +545,7 @@ class DoctorTests(unittest.TestCase):
         self.assertNotIn("没有 Hook 超时", result.stdout, "never an OK line for a timeout that happened")
 
     def test_a_newer_timeout_after_the_acknowledgement_is_an_error_again(self) -> None:
-        home = self.timed_out_record(self.hook_end("preToolUse", 120, stamp="2026-11-24T17:00:01.000Z", invocation="h2"))
+        home = self.timed_out_record(self.hook_end("preToolUse", 600, stamp="2026-11-24T17:00:01.000Z", invocation="h2"))
         self.acknowledge("s1:h1@2026-11-24T17:00:00.000Z")
         result = self.doctor(COPILOT_HOME=str(home), **self.ack_env())
         self.assertEqual(result.returncode, 1, result.stdout)
@@ -558,7 +560,7 @@ class DoctorTests(unittest.TestCase):
         from core import hookack
 
         for stamp in ("", "yesterday"):
-            home = self.timed_out_record(self.hook_end("preToolUse", 120, stamp=stamp, invocation="h3"))
+            home = self.timed_out_record(self.hook_end("preToolUse", 600, stamp=stamp, invocation="h3"))
             self.acknowledge("s1:h1@2026-11-24T17:00:00.000Z")
             with mock.patch.dict(os.environ, self.ack_env()):  # even an acknowledgement that names the unreadable event
                 file = hookack.path_of(self.root)
@@ -590,7 +592,7 @@ class DoctorTests(unittest.TestCase):
             self.assertNotIn("你已确认", result.stdout)
 
     def test_the_boards_run_hands_the_newest_time_to_its_button(self) -> None:
-        home = self.timed_out_record(self.hook_end("preToolUse", 120, stamp="2026-11-24T17:05:00.000Z", invocation="h2"))
+        home = self.timed_out_record(self.hook_end("preToolUse", 600, stamp="2026-11-24T17:05:00.000Z", invocation="h2"))
         result = self.doctor(COPILOT_HOME=str(home), HARNESS_DOCTOR_TOPICS="1", **self.ack_env())
         self.assertIn('[MARK]  hook-timeouts ["s1:h1","s1:h2"]', result.stdout)
         self.assertNotIn("--accept-hooks", result.stdout, "no command text on the board")
@@ -633,7 +635,7 @@ class DoctorTests(unittest.TestCase):
         import doctor
         from core import hookack
 
-        home = self.timed_out_record(self.hook_end("preToolUse", 120, stamp="2026-11-24T17:05:00.000Z", invocation="h2"))
+        home = self.timed_out_record(self.hook_end("preToolUse", 600, stamp="2026-11-24T17:05:00.000Z", invocation="h2"))
         with mock.patch.dict(os.environ, {**self.ack_env(), "COPILOT_HOME": str(home)}):
             with self.assertRaises(ValueError):
                 doctor.acknowledge_hooks(self.root, ["s1:h1"])  # the page showed the older one
@@ -698,7 +700,7 @@ class DoctorTests(unittest.TestCase):
         import doctor
         from core import hookack
 
-        home = self.timed_out_record(self.hook_end("preToolUse", 120, stamp="2026-11-24T17:05:00.000Z", invocation="h2"))
+        home = self.timed_out_record(self.hook_end("preToolUse", 600, stamp="2026-11-24T17:05:00.000Z", invocation="h2"))
         with mock.patch.dict(os.environ, {**self.ack_env(), "COPILOT_HOME": str(home), "HARNESS_ROOT": str(self.root)}), mock.patch.object(hookack, "MAX_EVENTS", 1), \
                 mock.patch.object(hookack, "now", return_value=time.time()):
             done = doctor.acknowledge_hooks(self.root, via="terminal")
@@ -708,7 +710,7 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(kept, {"s1:h2"})
 
     def test_an_event_nobody_was_shown_is_an_error_even_when_it_is_older_than_the_one_acknowledged(self) -> None:
-        home = self.timed_out_record(self.hook_end("preToolUse", 120, stamp="2026-11-24T16:00:00.000Z", invocation="old"))  # a session that came back into the window
+        home = self.timed_out_record(self.hook_end("preToolUse", 600, stamp="2026-11-24T16:00:00.000Z", invocation="old"))  # a session that came back into the window
         self.acknowledge("s1:h1@2026-11-24T17:00:00.000Z")
         lines = self.in_process(home)
         self.assertEqual([line[:7] for line in lines], ["[WARN] ", "[ERROR]"], lines)
@@ -734,7 +736,7 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(hookack.identity("s1", "", "2026-11-24T17:00:00.000Z"), "s1|2026-11-24T17:00:00.000Z|preToolUse")
         self.assertIsNone(hookack.identity("s1", "", "yesterday"), "neither an id nor a time")
         self.assertIsNone(hookack.identity("s1", "", ""))
-        home = self.timed_out_record(self.hook_end("preToolUse", 120, stamp="2026-11-24T17:07:00.000Z", invocation=""))
+        home = self.timed_out_record(self.hook_end("preToolUse", 600, stamp="2026-11-24T17:07:00.000Z", invocation=""))
         self.assertIn('hook-timeouts ["s1:h1","s1|2026-11-24T17:07:00.000Z|preToolUse"]', self.doctor(COPILOT_HOME=str(home), HARNESS_DOCTOR_TOPICS="1", **self.ack_env()).stdout)
         self.acknowledge("s1|2026-11-24T17:07:00.000Z|preToolUse@2026-11-24T17:07:00.000Z")
         lines = self.in_process(home)
@@ -754,10 +756,10 @@ class DoctorTests(unittest.TestCase):
 
     def test_timeouts_of_hooks_that_decide_nothing_are_a_warning(self) -> None:
         self.write_log([self.call()])
-        home = self.copilot_record([self.hook_end("postToolUse", 120), self.hook_end("userPromptSubmitted", 120), self.hook_end("preToolUse")])
+        home = self.copilot_record([self.hook_end("postToolUse", 600), self.hook_end("userPromptSubmitted", 600), self.hook_end("preToolUse")])
         result = self.doctor(COPILOT_HOME=str(home))
         self.assertNotIn("[ERROR]", result.stdout)
-        self.assertIn("[WARN]  最近 1 个会话里，Copilot 在 120 秒超时后不再等 Hook：postToolUse 1, userPromptSubmitted 1。没有调用绕过 gate", result.stdout)
+        self.assertIn("[WARN]  最近 1 个会话里，Copilot 在 600 秒超时后不再等 Hook：postToolUse 1, userPromptSubmitted 1。没有调用绕过 gate", result.stdout)
 
     def test_timeouts_under_an_older_shorter_limit_are_a_warning(self) -> None:
         self.write_log([self.call()])
@@ -769,7 +771,7 @@ class DoctorTests(unittest.TestCase):
         self.write_log([self.call()])
         home = self.copilot_record([self.hook_end("preToolUse")])
         result = self.doctor(COPILOT_HOME=str(home))
-        self.assertIn("最近 1 个会话里没有 Hook 超时（超时 120 秒", result.stdout)
+        self.assertIn("最近 1 个会话里没有 Hook 超时（超时 600 秒", result.stdout)
 
     def test_a_local_session_is_a_warning(self) -> None:
         self.write_log([self.call(engine="legacy")])
@@ -1107,7 +1109,7 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(loose, [])
 
     def test_engine_code_uses_only_the_standard_library(self) -> None:
-        local = {"core", "adapters", "modules", "doctor", "hook", "hookclient", "cli", "integrity"}
+        local = {"core", "adapters", "modules", "doctor", "hook", "hookclient", "hookdeadline", "cli", "integrity"}
         stdlib = {
             "__future__", "argparse", "ast", "bisect", "codecs", "signal", "winreg", "statistics", "base64", "csv", "zipfile", "collections", "contextlib", "copy", "ctypes", "dataclasses", "datetime", "difflib", "hashlib", "hmac", "html", "http", "importlib", "io", "secrets", "threading", "xml",
             "concurrent", "contextvars", "functools", "json", "locale", "math", "msvcrt", "fcntl", "ntpath", "os", "pathlib", "pickle", "posixpath", "pwd", "queue", "random", "re", "select", "shlex", "shutil", "socket", "socketserver", "ssl", "stat", "string", "struct", "subprocess", "sys", "tempfile", "time",

@@ -9,6 +9,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
+import threading
+import time
 import unittest
 from pathlib import Path
 from typing import Dict, List
@@ -245,6 +248,39 @@ class TemplateTests(unittest.TestCase):
 
     def test_no_template_is_left_outside_a_language_folder(self) -> None:
         self.assertEqual(sorted(path.name for path in self.FOLDER.glob("*.md")), [])
+
+
+class TableSharedTests(unittest.TestCase):
+    """(hook concurrency) A page of the board drops the kept table of a language when its file changed (`fresh_table`) while a judgment in another thread asks for a text: `table` must not find the table gone between its check and its return."""
+
+    def test_a_table_dropped_by_another_thread_is_never_a_key_error(self) -> None:
+        problems: List[str] = []
+        stop = time.monotonic() + 1.0
+        old = sys.getswitchinterval()
+
+        def ask() -> None:
+            try:
+                while time.monotonic() < stop:
+                    if not messages.table("en"):
+                        problems.append("empty table")
+                        return
+            except BaseException as error:  # noqa: BLE001 - any error in any thread is a failure
+                problems.append(f"{type(error).__name__}: {error}")
+
+        def drop() -> None:
+            while time.monotonic() < stop:
+                messages._TABLES.pop("en", None)  # noqa: SLF001 - what `fresh_table` does when the file changed
+
+        sys.setswitchinterval(1e-5)
+        try:
+            threads = [threading.Thread(target=ask) for _ in range(6)] + [threading.Thread(target=drop) for _ in range(2)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        finally:
+            sys.setswitchinterval(old)
+        self.assertEqual(problems, [])
 
 
 if __name__ == "__main__":

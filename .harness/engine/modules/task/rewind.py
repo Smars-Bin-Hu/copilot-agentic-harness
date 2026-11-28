@@ -129,7 +129,8 @@ def take(root: Path, task: str, session: str, kind: str = "prompt") -> Optional[
             if size > limits["max_file_mb"] * 1024 * 1024:
                 files[relative] = {"size": size, "mtime": mtime, "big": True}
                 continue
-            if before.get("sha") and before.get("size") == size and before.get("mtime") == mtime and object_path(store, before["sha"]).exists():
+            if before.get("sha") and before.get("size") == size and before.get("mtime") == mtime:  # (hook concurrency) its copy is there: only `prune` takes copies away, and it keeps every copy a kept point names
+
                 files[relative] = {"sha": before["sha"], "size": size, "mtime": mtime}
                 continue
             try:
@@ -145,7 +146,7 @@ def take(root: Path, task: str, session: str, kind: str = "prompt") -> Optional[
         head = {"seq": seq, "at": utc_now(), "session": session, "kind": kind, "round": int(data.get("round") or 1)}
         atomic_write(store / POINTS / f"{seq}.json", dict(head, files=files, dirs=sorted(dirs)))
         points.append(head)
-        points = prune(store, points, limits["points"])
+        points = prune(store, points, limits["points"], files)
         atomic_write(store / INDEX, points)
     return head
 
@@ -164,34 +165,59 @@ def note_harness(root: Path, task: str, session: str) -> None:
         atomic_write(store / INDEX, points)
 
 
-def prune(store: Path, points: List[Dict[str, Any]], keep: int) -> List[Dict[str, Any]]:
-    """Keep the newest `keep` points of the person's messages, and the points taken before a rewind that are newer than the oldest of them; drop the contents no point names."""
+SWEEP_EVERY = 30  # (hook concurrency) every this many points `prune` looks at every copy kept, for copies no point names (a point that was never written: the process ended between the copy and the list)
+
+
+def prune(store: Path, points: List[Dict[str, Any]], keep: int, newest: Optional[Dict[str, Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
+    """Keep the newest `keep` points of the person's messages, and the points taken before a rewind that are newer than the oldest of them; drop the contents no point names.
+    (hook concurrency) A copy goes when a dropped point named it and no kept point does. It looked at every copy kept at every message once 30 points were kept (some 400 file operations of a task of 300 files);
+    now only the copies of the dropped points are looked at, and the lists of the kept points are read only for a copy the newest point (`newest`, the files of the point just taken) does not name.
+    Every SWEEP_EVERY points the whole store is looked at as before, for copies that no point names."""
     prompts = [item for item in points if item.get("kind") == "prompt"][-keep:] if keep else []
     oldest = prompts[0]["seq"] if prompts else None
     kept = [item for item in points if oldest is not None and item["seq"] >= oldest]
-    for item in points:
-        if item not in kept:
-            try:
-                (store / POINTS / f"{item['seq']}.json").unlink()
-            except OSError:
-                pass
     if len(kept) == len(points):
         return kept
-    used = set()
-    for item in kept:
-        try:
-            found = json.loads((store / POINTS / f"{item['seq']}.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        used.update(info.get("sha") for info in (found.get("files") or {}).values() if isinstance(info, dict))
-    for bucket in (store / OBJECTS).glob("*"):
-        for kept_file in bucket.glob("*"):
-            if kept_file.name not in used:
-                try:
-                    kept_file.unlink()
-                except OSError:
-                    pass
+    dropped: set = set()
+    for item in points:
+        if item not in kept:
+            path = store / POINTS / f"{item['seq']}.json"
+            dropped.update(_shas(path))
+            try:
+                path.unlink()
+            except OSError:
+                pass
+    sweep = bool(points) and points[-1]["seq"] % SWEEP_EVERY == 0
+    if not sweep:
+        dropped -= {info.get("sha") for info in (newest or {}).values() if isinstance(info, dict)}
+        if not dropped:
+            return kept
+    used: set = set()
+    for item in reversed(kept):
+        used.update(_shas(store / POINTS / f"{item['seq']}.json"))
+        if not sweep and dropped <= used:
+            return kept
+    if sweep:
+        candidates = [kept_file for bucket in (store / OBJECTS).glob("*") for kept_file in bucket.glob("*")]
+    else:
+        candidates = [object_path(store, sha) for sha in dropped if sha not in used]
+    for kept_file in candidates:
+        if kept_file.name not in used:
+            try:
+                kept_file.unlink()
+            except OSError:
+                pass
     return kept
+
+
+def _shas(path: Path) -> set:
+    """The copies a point's list names; none when the list cannot be read (a point with no list names nothing, as before)."""
+    try:
+        found = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    files = found.get("files") if isinstance(found, dict) else None
+    return {info.get("sha") for info in (files or {}).values() if isinstance(info, dict) and isinstance(info.get("sha"), str)}
 
 
 def seconds(stamp: Any) -> Optional[float]:

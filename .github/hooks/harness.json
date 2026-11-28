@@ -10,8 +10,8 @@
           ".harness/engine/launch.py"
         ],
         "cwd": ".",
-        "timeout": 120,
-        "timeoutSec": 120
+        "timeout": 600,
+        "timeoutSec": 600
       }
     ],
     "UserPromptSubmit": [
@@ -23,8 +23,8 @@
           ".harness/engine/launch.py"
         ],
         "cwd": ".",
-        "timeout": 120,
-        "timeoutSec": 120
+        "timeout": 600,
+        "timeoutSec": 600
       }
     ],
     "userPromptTransformed": [
@@ -36,8 +36,8 @@
           ".harness/engine/launch.py"
         ],
         "cwd": ".",
-        "timeout": 120,
-        "timeoutSec": 120
+        "timeout": 600,
+        "timeoutSec": 600
       }
     ],
     "PreToolUse": [
@@ -49,8 +49,8 @@
           ".harness/engine/launch.py"
         ],
         "cwd": ".",
-        "timeout": 120,
-        "timeoutSec": 120
+        "timeout": 600,
+        "timeoutSec": 600
       }
     ],
     "PostToolUse": [
@@ -63,8 +63,8 @@
           ".harness/engine/launch.py"
         ],
         "cwd": ".",
-        "timeout": 120,
-        "timeoutSec": 120
+        "timeout": 600,
+        "timeoutSec": 600
       }
     ],
     "PostToolUseFailure": [
@@ -76,8 +76,8 @@
           ".harness/engine/launch.py"
         ],
         "cwd": ".",
-        "timeout": 120,
-        "timeoutSec": 120
+        "timeout": 600,
+        "timeoutSec": 600
       }
     ],
     "SubagentStart": [
@@ -89,8 +89,8 @@
           ".harness/engine/launch.py"
         ],
         "cwd": ".",
-        "timeout": 120,
-        "timeoutSec": 120
+        "timeout": 600,
+        "timeoutSec": 600
       }
     ],
     "SubagentStop": [
@@ -102,8 +102,8 @@
           ".harness/engine/launch.py"
         ],
         "cwd": ".",
-        "timeout": 120,
-        "timeoutSec": 120
+        "timeout": 600,
+        "timeoutSec": 600
       }
     ],
     "Stop": [
@@ -115,8 +115,8 @@
           ".harness/engine/launch.py"
         ],
         "cwd": ".",
-        "timeout": 120,
-        "timeoutSec": 120
+        "timeout": 600,
+        "timeoutSec": 600
       }
     ]
   }

@@ -91,10 +91,13 @@ EXCLUDED: Dict[str, str] = {
     # not routed: these send their calls another way, so the service cannot be asked about the same ones here
     "test_copilot_sdk": "calls `hook.process` in its own process (the recorded Copilot payloads), not the hook process",
     "test_hookserve": "its subject is the service itself: it builds its own services and clients, and sends its calls by `hook.answer` and `run_script(HOOK, ...)`",
+    "test_once": "its subject is the scope of one judgment (`core/once.py`): it wraps `hook.process` to see whether the scope is open, which says nothing through the service",
+    "test_hookconcurrent": "its subject is judgments at once in the service: it has its own service and its own comparison (one session after another against all at once), and sends its calls by `hook.answer` and `hookclient.ask`",
+    "test_hooktimes": "its subject is the stage times of the record: it runs `launch.py` and `hook.answer` itself, with a lock held or the engine changed under the service",
     "test_procenv": "its subject is the environment of the asking process: it runs the hook process itself with environments of its own",
 }
 MASK_KEYS = {"at", "created_at", "updated_at", "started", "ts", "time", "timestamp", "captured_at", "stamp", "reason_hash"}  # times, and a hash that has an approval code in it: by name, wherever they are
-ROW_KEYS = {"ms", "pid", "via", "why", "nonce"}  # in the rows of the hook logs (`logs/<surface>/<session>.jsonl`) only: who judged, how long it took, the process that asked, the mark that ties the record to the trace of the hook process
+ROW_KEYS = {"ms", "pid", "via", "why", "nonce", "t", "asked"}  # in the rows of the hook logs (`logs/<surface>/<session>.jsonl`) only: who judged, how long it took, the process that asked, the mark that ties the record to the trace of the hook process
 ISO = re.compile(r"\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:?\d\d)?")
 AT = re.compile(r"@\d+\.\d+")
 HEX12 = re.compile(r"^[0-9a-f]{12}$")
@@ -136,7 +139,7 @@ def content(path: Path, data: bytes, rel: Optional[Path] = None) -> Any:
             rows = [json.loads(text) for text in data.decode("utf-8").splitlines() if text.strip()]
             if rel is not None and is_hook_log(rel):
                 # `nonce` is left out (a record the service judged has one, a local one has none: the trace is checked apart); the others are masked
-                return [norm({key: ("<masked>" if key in ROW_KEYS else item) for key, item in row.items() if key != "nonce"} if isinstance(row, dict) else row) for row in rows]
+                return [norm({key: ("<masked>" if key in ROW_KEYS else item) for key, item in row.items() if key not in ("nonce", "asked")} if isinstance(row, dict) else row) for row in rows]
             if rel is not None and rel.parts == (".harness", "runtime", "logs", "hook-errors.jsonl"):
                 return [norm(dict(row, traceback="<masked>") if isinstance(row, dict) and "traceback" in row else row) for row in rows]  # the stack of an error has the frames of whoever called: the service's, or the hook process's
             return [norm(row) for row in rows]

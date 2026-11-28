@@ -14,7 +14,7 @@ from taskcase import TASK
 from test_boardserve import ServeCase
 from test_boardstream import FakeHub, HubCase
 
-from core import config
+from core import config, meter
 from modules.task import boardacts, boardserve, statehub
 
 CID = "c-0123456789abcdef"
@@ -148,6 +148,24 @@ class AcceptedTests(ActsCase):
         self.assertEqual(self.post("/api/fileop", {"task": TASK, "op": "raw", "path": "TASK.MD", "cid": cid})[1].get("accepted"), None)  # reading a file is a read: the old answer
         self.assertEqual(self.post("/api/draft", {"task": TASK, "op": "delete", "id": "none", "cid": "c-%016x" % 24})[1].get("accepted"), True)
         self.assertEqual(self.outcome("c-%016x" % 24)["state"], "failed")
+
+    def test_the_meter_counts_done_failed_and_the_calls_answered_the_old_way(self) -> None:
+        deadline = time.time() + 10
+        while not meter.enabled() and time.time() < deadline:
+            time.sleep(0.02)
+        self.assertTrue(meter.enabled())
+        rows = lambda: {row["name"]: row for row in meter.snapshot()["rows"]}  # noqa: E731
+        before = {name: rows().get(name, {"n": 0})["n"] for name in ("acts.done", "acts.failed", "acts.fallback")}
+        self.post("/api/draft", {"task": TASK, "op": "add", "text": "m", "cid": CID})
+        self.outcome()
+        self.post("/api/act", {"action": "dismiss action", "task": TASK, "code": "ZZZZZZ", "step": "act", "cid": "c-%016x" % 77})
+        self.outcome("c-%016x" % 77)
+        self.assertTrue(wait_for(lambda: rows().get("acts.failed", {"n": 0})["n"] == before["acts.failed"] + 1))
+        self.assertEqual(rows()["acts.done"]["n"], before["acts.done"] + 1)
+        self.assertIn("acts.running", rows())  # watched: calls being worked out now
+        with mock.patch.object(boardacts, "RUNNING_MAX", 0):
+            self.assertNotIn("accepted", self.post("/api/draft", {"task": TASK, "op": "add", "text": "old", "cid": "c-%016x" % 78})[1])
+        self.assertEqual(rows()["acts.fallback"]["n"], before["acts.fallback"] + 1)
 
     def test_the_same_cid_twice_is_worked_out_once(self) -> None:
         body = {"task": TASK, "op": "add", "text": "once", "cid": CID}

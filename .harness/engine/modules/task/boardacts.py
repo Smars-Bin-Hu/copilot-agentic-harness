@@ -12,8 +12,11 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from collections import OrderedDict
 from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from core import meter
 
 from . import vslink
 
@@ -78,21 +81,24 @@ class Acts:
 
     def start(self, cid: str, data: Dict[str, Any], work: Callable[[], Tuple[int, Dict[str, Any], List[str], bool]], raw: bool = False, path: str = "") -> bool:
         """Take the call: True when it is answered "accepted" (worked out now, or it was before); False when the caller must work it out itself."""
+        since = time.monotonic() if meter.enabled() else 0.0  # no clock read while the meter is off
         with self.lock:
             if cid in self.seen:
                 return True  # the same call again (a page that sent it twice): the first one's outcome is the answer
             if self.running >= RUNNING_MAX:
+                meter.add("acts.fallback")
                 return False
             self.seen[cid] = True
             while len(self.seen) > SEEN_MAX:
                 self.seen.popitem(last=False)
             self.running += 1
         try:
-            threading.Thread(target=self._run, args=(cid, (str(data.get("task") or "")[:200] if isinstance(data.get("task"), str) and data.get("task") else "path:" + path), work, raw), name="board-act", daemon=True).start()
+            threading.Thread(target=self._run, args=(cid, (str(data.get("task") or "")[:200] if isinstance(data.get("task"), str) and data.get("task") else "path:" + path), work, raw, since), name="board-act", daemon=True).start()
         except Exception:  # noqa: BLE001 - no thread to be had: the caller works it out itself
             with self.lock:
                 self.running -= 1
                 self.seen.pop(cid, None)
+            meter.add("acts.fallback")
             return False
         return True
 
@@ -101,7 +107,7 @@ class Acts:
         with self.lock:
             return self.locks.setdefault(name, threading.Lock())
 
-    def _run(self, cid: str, key: str, work: Callable[[], Tuple[int, Dict[str, Any], List[str], bool]], raw: bool = False) -> None:
+    def _run(self, cid: str, key: str, work: Callable[[], Tuple[int, Dict[str, Any], List[str], bool]], raw: bool = False, since: float = 0.0) -> None:
         names: List[str] = []
         line: Dict[str, Any]
         try:
@@ -141,6 +147,8 @@ class Acts:
         finally:
             with self.lock:
                 self.running -= 1
+        if since:
+            meter.add("acts." + ("done" if line.get("state") == "done" else "failed"), max(0.0, time.monotonic() - since))  # from accepted to outcome (the thread's wait for its task's gate is in it)
         hub = getattr(self.board, "hub", None)
         if hub is not None:
             try:

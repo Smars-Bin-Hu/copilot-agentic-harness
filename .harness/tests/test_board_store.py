@@ -21,6 +21,7 @@ const code = ["store.js", "actions.js"].map((name) => fs.readFileSync(process.ar
 let now = 0; const timers = [];
 const fakeSet = (f, ms) => { const t = {f, at: now + ms, on: true}; timers.push(t); return t; };
 const fakeClear = (t) => { if (t) t.on = false; };
+const fakeEvery = (f, ms) => { const t = {f: () => { t.on = true; t.at = now + ms; f(); }, at: now + ms, on: true, every: true}; timers.push(t); return t; };
 const advance = async (ms) => { const end = now + ms; for (;;) { await settle(); const next = timers.filter((t) => t.on && t.at <= end).sort((a, b) => a.at - b.at)[0]; if (!next) break; now = next.at; next.on = false; next.f(); } now = end; await settle(); };
 const settle = () => new Promise((r) => setImmediate(r));
 let frames = [];
@@ -43,9 +44,9 @@ function stream(call, ok = true) {
 const answer = (call, data, ok = true) => call.res({ok, json: () => Promise.resolve(data)});
 function boot(data, framed) {
   const win = {}; const par = framed ? {postMessage: (msg, origin) => sent.push({msg, origin})} : win; win.parent = par;
-  const make = new Function("DATA", "SERVE", "window", "location", "setTimeout", "clearTimeout", "requestAnimationFrame", "addEventListener", "console",
+  const make = new Function("DATA", "SERVE", "window", "location", "setTimeout", "clearTimeout", "setInterval", "requestAnimationFrame", "addEventListener", "console",
     code + "\nreturn {STORE, ACTIONS};");
-  const api = make(data, SERVE, win, {origin: "http://board"}, fakeSet, fakeClear, (f) => frames.push(f), (type, fn) => listeners.push({type, fn}), {error(e) { throw e; }});
+  const api = make(data, SERVE, win, {origin: "http://board"}, fakeSet, fakeClear, fakeEvery, (f) => frames.push(f), (type, fn) => listeners.push({type, fn}), {error(e) { throw e; }});
   api.STORE.start(data); api.parent = par;
   return api;
 }
@@ -94,6 +95,46 @@ docs.length = 0; calls = [];
 boot(E, true);
 assert.strictEqual(docs.length, 0); assert.strictEqual(calls.length, 0);
 delete globalThis.document;
+""")
+
+    def test_the_page_reports_long_tasks_and_late_lines_on_requests_it_makes_anyway(self) -> None:
+        self.run_js(r"""
+const docs = [], watchers = [];
+globalThis.document = {visibilityState: "visible", addEventListener: (type, fn) => docs.push({type, fn})};
+globalThis.PerformanceObserver = function (fn) { watchers.push(fn); this.observe = () => {}; };
+globalThis.PerformanceObserver.supportedEntryTypes = ["longtask"];
+const longtask = (ms) => watchers.forEach((fn) => fn({getEntries: () => [{duration: ms}]}));
+calls = []; posts = [];
+boot(Object.assign({}, E, {epoch: "off"}));   // the board's meter is off: the page watches nothing and starts no timer
+assert.strictEqual(watchers.length, 0); assert.strictEqual(timers.filter((t) => t.every).length, 0);
+calls = [];
+const api = boot(Object.assign({}, E, {meter: true}));
+assert.strictEqual(calls[0].body.pg, undefined);   // nothing to say yet: the body is what it was
+const feed = stream(calls[0]);
+feed.feed({t: "hello", epoch: "e1", seq: 7, snap: {}});
+await advance(5);
+longtask(80); longtask(200);
+// the first line of a connection is the baseline: it is never late; one that came 300 ms later than its best is
+const here = performance.now();
+feed.feed({t: "ev", seq: 8, topic: "rows", put: {}, ts: here - 50});       // age 50 ms (plus whatever the clocks differ by)
+await advance(5);
+feed.feed({t: "ev", seq: 9, topic: "rows", put: {}, ts: performance.now() - 350});   // age 350 ms: 300 later than the best
+await advance(5);
+now += 31000; await advance(0);                                              // the 30 s report: it is visible and has something to say
+const look = lastCall("/api/look");
+assert.ok(look, "no report");
+const pg = look.body.pg;
+assert.strictEqual(pg.lt, 2); assert.strictEqual(pg.ltsum, 280); assert.strictEqual(pg.ltmax, 200);
+assert.strictEqual(pg.lag, 2); assert.ok(pg.lagmax >= 250 && pg.lagmax <= 400, JSON.stringify(pg));
+assert.deepStrictEqual(Object.keys(look.body).sort(), ["page", "pg", "visible"]);
+look.res({ok: true, json: () => Promise.resolve({ok: true})});
+await advance(31000);
+assert.strictEqual(calls.filter((c) => c.path === "/api/look").length, 1);   // nothing new: no second report
+longtask(60);
+document.visibilityState = "hidden"; docs.filter((d) => d.type === "visibilitychange").forEach((d) => d.fn());
+assert.strictEqual(lastCall("/api/look").body.pg.lt, 1);                      // the visibility change carries what there is
+assert.strictEqual(lastCall("/api/look").body.visible, false);
+delete globalThis.document; delete globalThis.PerformanceObserver;
 """)
 
     def test_without_core_nothing_is_asked_and_the_store_is_off(self) -> None:

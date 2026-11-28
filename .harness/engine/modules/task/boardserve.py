@@ -708,7 +708,7 @@ class Board:
         if self.hub is None:
             return None
         now = found if found is not None and "epoch" in found and "seq" in found else self.hub.current()
-        return {"core": "hub", "epoch": now["epoch"], "seq": now["seq"]}
+        return {"core": "hub", "epoch": now["epoch"], "seq": now["seq"], **({"meter": True} if meter.enabled() else {})}  # `meter`: the page then measures itself (long tasks, late lines) and reports
 
     def stop_hub(self) -> None:
         if self.hub_check is not None:
@@ -3893,6 +3893,9 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
             board.hook_touching = True
     try:
         meter.enable()  # 1.9.x: counts and times for `harness speed` and /api/meter; the only place it is turned on
+        meter.watch("acts.running", lambda: int(board.acts.running))  # calls being worked out behind now
+        if hooks is not None:
+            meter.watch("hookserve.busy", lambda: int(hooks.busy))  # connections the judging service is serving now
         filecache.enable()  # 1.8.25: a file read before is read again only when it changed (a task page read some 360 files every 3 s); off again in the finally below
         while serving.is_alive():
             reason = stop_wanted(root, stop_path)

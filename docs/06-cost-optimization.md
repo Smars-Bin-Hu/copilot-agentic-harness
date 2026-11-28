@@ -311,7 +311,7 @@ This is about time on your machine, not model credits: a board that is slow whil
 ### What 1.9 does
 
 - **One "changed" mark per task.** What writes a task (a hook judgment, a `harness` command, a file the board watches) marks it.
-- **Only the marked rows are rebuilt.** A full rebuild still runs every 2 minutes as a safety net, and a light one every 30 s for rows whose text depends on the clock.
+- **Only the marked rows are rebuilt.** A safety-net scan builds the open tasks that are not paused again every 15 minutes (30 minutes after 10 scans in a row that found nothing, then 1 hour, then 2 hours; a difference sends it back to 15 minutes), and a light build every 30 s covers rows whose text depends on the clock. The file watch, the light build and the scan run only while a page of the board is connected and in front; a page that comes to the front makes one scan.
 - **The task page comes in parts.** A part of a task with no new mark answers "same" without reading a file. A walk of a task folder uses the directory entries, and a file that did not change is not opened again.
 - **Background loops ask the file system only when something they depend on changed.**
 - **The hook judging service tells the board which session it judged**, so the board looks at the hook log only every 15 s, as a fallback.

@@ -1105,7 +1105,7 @@ class PartTests(unittest.TestCase):
         self.assertEqual((self.f.calls, hub._building), (calls + 1, (False, frozenset({"a"}))))  # noqa: SLF001
 
 
-IDLE_SHOULD_BE = 120.0  # the safety net of the spec of step 33; a change of it is a decision
+IDLE_SHOULD_BE = 900.0  # the first step of the scan ladder (it was 120 s until 2026-11-28, then a decision of the person: the scan is insurance for what nobody tells the board of); a change of it is a decision
 
 
 class TwoLooksTests(unittest.TestCase):

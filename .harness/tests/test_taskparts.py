@@ -289,6 +289,16 @@ class MemoUnitTests(unittest.TestCase):
         self.now[0] += taskparts.PART_KEEP_FAR_S
         self.assertFalse(self.hit())
 
+    def test_with_a_scan_interval_every_part_is_kept_that_long_and_only_the_core_of_a_clock_row_is_kept_less(self) -> None:
+        memo = taskparts.Memo(clock=lambda: self.now[0], keep=900.0)
+        self.assertEqual([memo.keep_for(part, shown) for part, shown in (("core", False), ("core", True), ("files", True), ("files", False))], [900.0] * 4)
+        self.assertEqual(memo.keep_for("core", False, clock=True), taskparts.PART_KEEP_S)
+        self.assertEqual(memo.keep_for("files", False, clock=True), 900.0)  # only the core has clock-driven fields
+        memo.keep = 60.0
+        self.assertEqual(memo.keep_for("core", False, clock=True), 60.0)
+        none = taskparts.Memo()
+        self.assertEqual((none.keep_for("core", False), none.keep_for("files", True), none.keep_for("files", False)), (taskparts.PART_KEEP_S, taskparts.PART_KEEP_S, taskparts.PART_KEEP_FAR_S))  # no interval: as before
+
     def test_the_store_keeps_the_last_sixty_tasks_and_a_hit_renews_a_task(self) -> None:
         memo = taskparts.Memo(kept=3)
         for number in range(3):
@@ -393,23 +403,35 @@ class MemoBoardTests(Staged):
         self.assertEqual(self.built("files", v)[1], 0, "no row, remembered as none")
         self.hub.rows[NAME] = self.row
         self.assertEqual(self.built("files", v)[1], 1)
-        self.now[0] += taskparts.PART_KEEP_FAR_S + 1
+        self.now[0] += self.board.part_memo.keep + 1
         self.assertEqual(self.built("files", v)[1], 1, "too old")
 
-    def test_look_always_builds_and_shown_shortens_the_keep_time(self) -> None:
+    def test_look_always_builds_and_the_keep_time_is_the_scan_interval_except_for_the_core_of_a_task_a_clock_can_change(self) -> None:
         first, _ = self.built("files", 0)
         v = first["v"]
         self.assertEqual(self.built("files", v, look=True), ({"same": True}, 1))
         self.assertEqual(self.built("files", v, look=True)[1], 1, "every time")
         self.assertEqual(self.built("files", v)[1], 0)
+        keep = self.board.part_memo.keep
+        self.assertEqual(keep, boardserve.WALK_KEEP_S)  # 1.9.x: the insurance for a file changed by hand is the scan's interval
         self.now[0] += taskparts.PART_KEEP_S + 1
-        self.assertEqual(self.built("files", v)[1], 0, "not shown: the long keep time")
-        self.assertEqual(self.built("files", v, shown=True)[1], 1, "shown: the short one")
-        self.now[0] += taskparts.PART_KEEP_S + 1
+        self.assertEqual(self.built("files", v)[1], 0, "not shown: kept")
+        self.assertEqual(self.built("files", v, shown=True)[1], 0, "shown: kept as long (it used to be two minutes)")
         self.assertEqual(self.built("core", 0)[1], 1)
         self.assertEqual(self.built("core", self.board.versions.current(NAME)["core"])[1], 0)
         self.now[0] += taskparts.PART_KEEP_S + 1
-        self.assertEqual(self.built("core", self.board.versions.current(NAME)["core"])[1], 1, "the core: always the short one")
+        self.assertEqual(self.built("core", self.board.versions.current(NAME)["core"])[1], 0, "the core of a task no clock changes is kept as long")
+        self.now[0] += keep
+        self.assertEqual(self.built("files", v)[1], 1, "after the interval")
+        self.assertEqual(self.built("core", self.board.versions.current(NAME)["core"])[1], 1)
+
+    def test_the_core_of_a_task_a_clock_can_change_is_kept_two_minutes_only(self) -> None:
+        self.row.update(state="working", active=True)  # at work: it turns idle by the clock, with no file moving
+        self.built("core", 0)
+        number = self.board.versions.current(NAME)["core"]
+        self.assertEqual(self.built("core", number)[1], 0)
+        self.now[0] += taskparts.PART_KEEP_S + 1
+        self.assertEqual(self.built("core", number)[1], 1, "the clock-driven fields of the core and the late mark of `starting`")
 
     def test_a_mark_that_moves_during_a_build_makes_the_next_ask_build(self) -> None:
         real = self.board.part_value

@@ -72,7 +72,7 @@ from core.paths import board_serve_file, board_serve_port, utc_now
 from core import company, programs as core_programs, reinstall, setup as core_setup, shortcmd, skillboard, wizard as core_wizard
 
 from . import chatrounds, testrecord
-from . import boardstream, boardtopics, hookserve, taskparts
+from . import boardlook, boardstream, boardtopics, hookserve, taskparts
 from . import kbview
 from . import bundlejob, setupjob
 from . import taskfileedit
@@ -97,11 +97,11 @@ KNOWN_POST = frozenset((
     "/api/setup", "/api/shutdown", "/api/skill", "/api/status", "/api/steer", "/api/stop", "/api/super", "/api/super/ask", "/api/super/history",
     "/api/super/history/act", "/api/super/preview", "/api/super/pulse", "/api/super/recharge", "/api/super/route", "/api/super/send",
     "/api/super/talk", "/api/tell", "/api/term", "/api/title", "/api/undo", "/api/unqueue", "/api/verdict", "/api/void", "/api/wall",
-    "/api/wallfolder", "/api/wallpick", "/api/stream", "/api/state", "/api/notice", "/api/part",
+    "/api/wallfolder", "/api/wallpick", "/api/stream", "/api/state", "/api/notice", "/api/part", "/api/look",
 ))  # 1.9.x: the POST paths the handler answers; the meter names any other path `http POST other` (test_meter checks this list against the handler)
 READ_ONLY = frozenset((
     "/api/board", "/api/callrecord", "/api/company", "/api/connections", "/api/copilot-account", "/api/desk", "/api/doctor-again", "/api/file", "/api/gh", "/api/kb", "/api/live", "/api/machine", "/api/meter",
-    "/api/notice", "/api/pair", "/api/part", "/api/reach", "/api/ready", "/api/reopen", "/api/rounds", "/api/shutdown", "/api/state", "/api/status", "/api/stream", "/api/super", "/api/super/history", "/api/super/preview",
+    "/api/look", "/api/notice", "/api/pair", "/api/part", "/api/reach", "/api/ready", "/api/reopen", "/api/rounds", "/api/shutdown", "/api/state", "/api/status", "/api/stream", "/api/super", "/api/super/history", "/api/super/preview",
     "/api/super/pulse", "/api/super/talk", "/api/term", "/api/wall", "/api/wallfolder", "/api/wallpick",
 ))  # 1.9.x: the POST paths that change no task file, approval, queue or chat (they read, or change a setting of the person): the board calls `hub.touch()` after every other POST.
 # A path missing here costs a rebuild of every task each time it is called, so a path the pages poll (/api/desk, /api/super, /api/super/talk, /api/super/pulse) must never be missing.
@@ -163,7 +163,7 @@ def settings(root: Path) -> Dict[str, Any]:
 
 
 READ_ONLY_KINDS = frozenset(("read", "search", "meta", "web", "skill"))  # 1.9.x: tool kinds that cannot change a file or run a command (hook.py SAFE_TOOLS; adapters/tool_kinds.json): a judged call of one of these keeps the task's kept walk. Anything else, "" and unknown kinds included, may have written
-WALK_KEEP_S = 120.0  # 1.9.x, hub core: the walk of a task folder (its result files and their digests) serves the board's drawings this long, unless the hub is told the task changed (a notice, a POST, a watched file of the task: its hook log moves at every call of the agent) or this process wrote into the folder. What no signal covers is a file changed by hand: seen after this time at the latest
+WALK_KEEP_S = 900.0  # 1.9.x, hub core: the walk of a task folder (its result files and their digests) serves the board's drawings this long, unless the hub is told the task changed (a notice, a POST, a watched file of the task: its hook log moves at every call of the agent) or this process wrote into the folder, or a page comes back to the front (the hub's scan drops it). What no signal covers is a file changed by hand: seen after this time at the latest. This is the first step of the hub's scan ladder (`statehub.SCAN_LADDER`); the board sets it to the scan's interval whenever that changes
 
 
 def new_hub(build: Callable[[], Dict[str, Any]], watch: Callable[[], List[str]], marks: Optional[Callable[[], Any]] = None) -> Any:
@@ -431,6 +431,7 @@ class Board:
         self.started_lock = threading.Lock()
         self.server: Any = None
         self.hub_check: Any = None  # 1.9.x: the checker thread, only with HARNESS_HUB_COMPARE
+        self.looks: Any = None  # 1.9.x: which pages look (`boardlook.Looks`), only with the hub: its timers run only while one is connected and in front
         self.hub: Any = None  # 1.9.x: the state hub, only with `board.core` = hub (`start_hub`); None is the classic board
         self.side: Any = None  # 1.9.x: the Super queue and talk the streams share (`boardtopics.Side`), only with the hub
         self.versions = taskparts.Versions()  # 1.9.x: the version of each part of each task page (`/api/part`)
@@ -620,9 +621,13 @@ class Board:
         self.approvals_moved(str(approvals.path(self.root, approvals.ACTIONS)))  # the first look: a baseline to compare with
         self.hub.on_touch = self.drop_walk  # a task the hub is told of is walked again at the next drawing
         self.hub.part = self._rows_part  # 1.9.x: the tasks that are marked are built again alone when that is safe; the hub builds all otherwise
+        self.looks = boardlook.Looks(on_view=getattr(self.hub, "look_again", None))  # 1.9.x: the hub's timers (the file watch, the light build, the scan) run only while a page is connected and in front
+        self.hub.looking = self.looks.watching
+        self.hub.scan_set = self.scan_names
+        self.hub.on_scan_every = self.scan_every_is
         filecache.keep(WALK_KEEP_S)
         self.versions = taskparts.Versions(base=int(time.time() * 1000))  # a version of this run is never one of the run before
-        self.part_memo = taskparts.Memo()  # 1.9.x: what each part was when last built; with the versions, so a number of the run before can never be matched
+        self.part_memo = taskparts.Memo(keep=WALK_KEEP_S)  # 1.9.x: what each part was when last built; with the versions, so a number of the run before can never be matched
         listen_notices(self.hub.touch)
         self.side = boardtopics.Side(self)
         self.hub.start()
@@ -663,10 +668,36 @@ class Board:
         out.update(self.link.pulses())
         return out
 
+    def scan_names(self, snap: Dict[str, Any]) -> set:
+        """The hub's `scan_set`: the rows a safety-net scan builds again, from the snapshot. Open tasks that are not paused. A paused task is not scanned, but the list must stay in sync: its task.json (only that file)
+        is read, and when it is no longer paused (or no longer open) its row is built again, so it joins the watch at once. Closed tasks are not looked at."""
+        names = set()
+        for name, row in snap["rows"].items():
+            if row.get("status") != "open":
+                continue
+            if not row.get("paused_since"):
+                names.add(name)
+                continue
+            data = tasks.read(self.root, str(row.get("task") or ""))
+            if data is None or data.get("status") != "open" or not tasklife.paused_since(data):
+                names.add(name)
+        return names
+
+    def scan_every_is(self, seconds: float) -> None:
+        """The hub's scan interval changed: the insurance caches of the task page follow it (a kept walk, a part's memo)."""
+        filecache.keep(seconds)
+        memo = getattr(self, "part_memo", None)
+        if memo is not None:
+            memo.keep = float(seconds)
+
     def hub_meter(self) -> Dict[str, Any]:
         """What `/api/meter` adds with the hub: where it stands, and the last result of the check when it runs."""
         now = self.hub.current()
         out: Dict[str, Any] = {"epoch": now["epoch"], "seq": now["seq"], "rows": len(now["rows"])}
+        if hasattr(self.hub, "scan_info"):
+            out["scan"] = self.hub.scan_info()
+        if self.looks is not None:
+            out["looks"] = self.looks.info()
         if self.hub_check is not None:
             out["compare"] = self.hub_check.info()
         return out
@@ -770,11 +801,13 @@ class Board:
         as the rows are made. Memory has a task only after a build: one that was just made is found by the next build (a touch or the idle build), as a task page asks for it anyway."""
         snap = self.hub.peek() if self.hub is not None and hasattr(self.hub, "peek") else None
         if snap is not None:
-            return [(str(row.get("task") or name), name, str(row.get("session_id") or "")) for name, row in snap["rows"].items() if row.get("status") == "open"]
+            return [(str(row.get("task") or name), name, str(row.get("session_id") or "")) for name, row in snap["rows"].items() if row.get("status") == "open" and not row.get("paused_since")]  # 1.9.x: a paused task is not watched (the scan reads its task.json)
         out: List[Tuple[str, str, str]] = []
         for folder in tasks.folders(self.root):
             if self.task_is_open(folder):
                 data = tasks.read(self.root, folder) or {}
+                if tasklife.paused_since(data):
+                    continue
                 out.append((folder, self.row_name(folder), str(data.get("session_id") or "")))
         return out
 
@@ -1324,7 +1357,7 @@ class Board:
                     seen = (mark, row_v, sig)
                 except Exception:  # noqa: BLE001 - no memo this time, the part is built
                     seen = None
-            if seen is not None and memo.hit(name, part, have, seen[0], seen[1], seen[2], shown=shown is True, look=look is True):
+            if seen is not None and memo.hit(name, part, have, seen[0], seen[1], seen[2], shown=shown is True, look=look is True, clock=bool(part == taskparts.CORE and row and self._clock_names({name: row}))):
                 meter.add("part.same.memo")
                 return {"same": True}
             found = taskparts.answer(self.versions, name, part, self.part_value(name, part), have)
@@ -3005,7 +3038,7 @@ def handler_for(board: Board) -> type:
         def route(self, path: str, data: Dict[str, Any]) -> None:
             """What the POST of `path` does, once its body is read and the front checks passed (split from `do_POST` in 1.9.x so that a call with a `cid` can be worked out on another thread by `Echo`)."""
             self.quiet = path in READ_ONLY or (path in PREVIEWS and data.get("step") in ("preview", "steps"))  # 1.9.x: no touch of the hub after this request (see `touching`)
-            if path in ("/api/stream", "/api/state", "/api/part") and not board.paired(self.token()):  # 1.9.x: like /api/board
+            if path in ("/api/stream", "/api/state", "/api/part", "/api/look") and not board.paired(self.token()):  # 1.9.x: like /api/board
                 return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
             self.handled = True  # 1.9.x: past the front checks, a handler has it; what it may have changed is what the body names
             self.told = [name for name in (board.row_name(item) for item in ([data.get("task")] if isinstance(data.get("task"), str) else []) + [item for item in (data.get("tasks") if isinstance(data.get("tasks"), list) else []) if isinstance(item, str)]) if name]
@@ -3020,8 +3053,8 @@ def handler_for(board: Board) -> type:
                     return self.answer(404, {"error": str(error), "gone": True})
                 except Exception as error:  # noqa: BLE001 - the page keeps what it shows
                     return self.answer(404, {"error": str(error)})
-            if path in ("/api/stream", "/api/state", "/api/notice"):  # 1.9.x: reads of the state hub; /api/notice has no pairing (the `harness` command has none) and can only mark a task to look at again
-                return {"/api/stream": boardstream.stream, "/api/state": boardstream.state, "/api/notice": boardstream.notice}[path](self, board, data)
+            if path in ("/api/stream", "/api/state", "/api/notice", "/api/look"):  # 1.9.x: reads of the state hub; /api/notice has no pairing (the `harness` command has none) and can only mark a task to look at again; /api/look: whether the page is in front
+                return {"/api/stream": boardstream.stream, "/api/state": boardstream.state, "/api/notice": boardstream.notice, "/api/look": boardstream.look}[path](self, board, data)
             if path == "/api/pair":
                 if self.embedded():  # checked first: the code is not used up
                     return self.answer(403, {"error": say("serve.pair.embedded")})

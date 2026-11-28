@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
 from unittest import mock
-from typing import List
+from typing import Dict, List
 
 import support  # noqa: F401  (puts the engine on sys.path)
 from core import config, filecache, state, tasks
@@ -621,6 +623,141 @@ class TaskPageReadsTests(TaskCase):
         self.addCleanup(setattr, config, "policy_or_empty", real)
         taskdesk.desk(self.root, NAME, (), False)
         self.assertEqual(len(calls), 1)
+
+
+class ChangesUnderKeepingTests(unittest.TestCase):
+    """1.9.x: the Changes part in a pass of the board that keeps its walks compares a file with its fetched copy by stamp and kept digest; the result is the one of the plain read."""
+
+    TASK = ".workspace/sandbox/tasks/t"
+
+    def setUp(self) -> None:
+        from modules.task import task as task_ops
+
+        self.ops = task_ops
+        self.root = Path(tempfile.mkdtemp())
+        self.folder = self.root / self.TASK
+        self.dev = self.folder / "DEV"
+        self.base = self.folder / ".task" / "base"
+        old = time.time_ns() - 10 * filecache.FRESH_NS
+        self.keys: List[str] = []
+        for key, fetched, edited in (
+            ("repo/same.sql", "select 1\n", "select 1\n"), ("repo/sub/same2.sql", "a\nb\n", "a\nb\n"), ("repo/empty.txt", "", ""),
+            ("repo/size.sql", "one\ntwo\n", "one\ntwo\nthree\n"), ("repo/samesize.sql", "abc\ndef\n", "abc\ndeg\n"), ("repo/newer.sql", "keep\n", "keep\n"),
+            ("repo/becomes_folder.sql", "x\n", "x\n"), ("repo/missing_dev.sql", "x\n", None), ("repo/new.sql", None, "created\n"), ("repo/no_base.sql", None, "created too\n"),
+            ("repo/bin.dat", "\xff\xfe", "\xff\xfd"),
+        ):
+            if fetched is not None:
+                self.put(self.base / key, fetched, old)
+            if edited is not None:
+                self.put(self.dev / key, edited, old)
+            self.keys.append(key)
+        os.utime(self.dev / "repo/newer.sql", ns=(old + 5_000_000_000, old + 5_000_000_000))  # another time, the same content
+        (self.dev / "repo/becomes_folder.sql").unlink()
+        (self.dev / "repo/becomes_folder.sql").mkdir()
+        self.put(self.dev / "repo/becomes_folder.sql/inner.sql", "x\n", old)
+        try:
+            os.symlink(str(self.dev / "repo/same.sql"), self.dev / "repo/link.sql")  # a link to a file with no copy fetched: a new file
+        except (OSError, NotImplementedError):
+            pass
+        self.data = {"round": 1, "target_files": [key for key in self.keys if key != "repo/new.sql"], "manual_files": {}, "deletes": ["repo/gone.sql"]}
+        self.put(self.base / "repo/gone.sql", "bye\n", old)
+        self.addCleanup(filecache.enable, False)
+        self.addCleanup(filecache.keep, 0)
+        self.addCleanup(shutil.rmtree, str(self.root), True)
+
+    @staticmethod
+    def put(path: Path, text: str, when: int) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode("latin-1") if "\xff" in text else text.encode("utf-8"))
+        os.utime(path, ns=(when, when))
+
+    def build(self):  # type: ignore[no-untyped-def]
+        try:
+            return self.ops.changes(self.root, self.TASK, self.data)
+        except OSError as error:  # a broken link: the plain read raises, so must the other
+            return "raised", type(error).__name__
+
+    def test_the_result_is_the_one_of_the_plain_read_for_every_case(self) -> None:
+        filecache.enable()
+        plain = self.build()
+        filecache.keep(30)
+        with filecache.one_pass():
+            self.assertTrue(filecache.keeping())
+            kept = self.build()
+        self.assertEqual(kept, plain)
+        self.assertNotEqual(plain[0], "raised")
+        actions = {item["path"]: item["action"] for item in plain[0]}
+        self.assertEqual(actions["repo/same.sql"], "unchanged")
+        self.assertEqual(actions["repo/newer.sql"], "unchanged")
+        self.assertEqual(actions["repo/empty.txt"], "unchanged")
+        self.assertEqual(actions["repo/size.sql"], "modify")
+        self.assertEqual(actions["repo/samesize.sql"], "modify")
+        self.assertEqual(actions["repo/new.sql"], "create")
+        self.assertEqual(actions["repo/gone.sql"], "delete")
+
+    @unittest.skipIf(os.name == "nt", "needs links")
+    def test_a_broken_link_raises_the_same_error_as_the_plain_read(self) -> None:
+        os.symlink(str(self.dev / "repo/nowhere"), self.dev / "repo/broken.sql")
+        filecache.enable()
+        plain = self.build()
+        filecache.keep(30)
+        with filecache.one_pass():
+            kept = self.build()
+        self.assertEqual(plain, ("raised", "FileNotFoundError"))
+        self.assertEqual(kept, plain)
+
+    def test_the_result_stays_the_same_when_the_files_move_between_two_builds(self) -> None:
+        filecache.enable()
+        filecache.keep(30)
+        with filecache.one_pass():
+            first = self.build()
+        later = time.time_ns() - 8 * filecache.FRESH_NS
+        self.put(self.dev / "repo/same.sql", "select 2\n", later)  # same size, another content
+        self.put(self.dev / "repo/same2.sql", "n\n", later)
+        (self.dev / "repo/sub/same2.sql").unlink()
+        with filecache.one_pass():
+            second = self.build()
+        filecache.keep(0)
+        filecache.enable(False)
+        self.assertEqual(second, self.build())
+        self.assertNotEqual(first, second)
+        self.assertIn("modify", {item["action"] for item in second[0] if item["path"] == "repo/same.sql"})
+
+    def test_a_second_build_of_a_task_that_did_not_move_checks_each_file_twice_not_five_times(self) -> None:
+        other = ".workspace/sandbox/tasks/u"  # a task of unchanged files only: a changed file is read for its diff, as it must
+        names = [f"many/f{index}.sql" for index in range(40)]
+        for name in names:
+            self.put(self.root / other / "DEV" / name, f"row {name}\n", time.time_ns() - 10 * filecache.FRESH_NS)
+            self.put(self.root / other / ".task" / "base" / name, f"row {name}\n", time.time_ns() - 10 * filecache.FRESH_NS)
+        self.data = {"round": 1, "target_files": names, "manual_files": {}, "deletes": []}
+        self.TASK = other
+        calls = {"stat": 0, "open": 0}
+        real_stat, real_open = os.stat, io.open
+
+        def counted_stat(*args, **kwargs):  # type: ignore[no-untyped-def]
+            calls["stat"] += 1
+            return real_stat(*args, **kwargs)
+
+        def counted_open(*args, **kwargs):  # type: ignore[no-untyped-def]
+            calls["open"] += 1
+            return real_open(*args, **kwargs)
+
+        def measured() -> Dict[str, int]:
+            calls.update(stat=0, open=0)
+            with mock.patch("os.stat", counted_stat), mock.patch("io.open", counted_open), mock.patch("pathlib.Path.open", lambda self, *a, **k: counted_open(self, *a, **k)):
+                self.build()
+            return dict(calls)
+
+        before = measured()  # the plain read: a stat and two opens a file
+        filecache.enable()
+        filecache.keep(30)
+        with filecache.one_pass():
+            self.build()  # the first build hashes the files
+        with filecache.one_pass():  # the next rebuild of the part, in another pass: nothing is read
+            second = measured()
+        self.assertEqual(before["open"], 80)  # (Python 3.9 calls its own copy of os.stat for `Path.is_file`: the stat count of the plain read is 40 or 0)
+        self.assertIn(before["stat"], (0, 40))
+        self.assertEqual((second["stat"], second["open"]), (80, 0))  # two stats a file (the file and its fetched copy)
 
 
 if __name__ == "__main__":

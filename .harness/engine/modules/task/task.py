@@ -22,6 +22,7 @@ import os
 from datetime import datetime
 import re
 import shutil
+import stat
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -823,15 +824,34 @@ def _text(blob: bytes) -> Optional[List[str]]:
         return None
 
 
+def _same_as_fetched(path: Path, old_path: Path) -> bool:
+    """1.9.x, only where the board keeps its walks (`filecache.keeping`): True when `path` and its fetched copy are the same bytes, from one stat each and the digests kept by the
+    file's stamp, so a file that did not move is not opened (a task of 700 files: about 3,600 file checks and some 1,400 opens for each rebuild of the Changes part, now two stats a file).
+    False means "not known to be the same" (different size, different digest, not a plain file, a file that cannot be read): the caller then reads both as it always did, and gets
+    the same result or the same error as before. Equal digests are taken as equal bytes."""
+    try:
+        new_info, old_info = os.stat(path), os.stat(old_path)
+        if not (stat.S_ISREG(new_info.st_mode) and stat.S_ISREG(old_info.st_mode)) or new_info.st_size != old_info.st_size:
+            return False
+        return filecache.sha256_known(path, new_info) == filecache.sha256_known(old_path, old_info)
+    except OSError:
+        return False
+
+
 def changes(root: Path, task: str, data: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], str]:
     """What DEV/ changes against the fetched versions: one entry per file, and the whole thing as a unified diff."""
     base = tasks.base_dir(root, task)
     items: List[Dict[str, Any]] = []
     out: List[str] = [say("diff.header", task=task, round=data["round"])]
+    keeping = filecache.keeping()  # 1.9.x: a pass of the board that keeps its walks; the command line, a hook and the gate read every file as before
     for key, path in dev_files(root, task):
-        new = path.read_bytes()
         old_path = base / key
-        old = old_path.read_bytes() if old_path.is_file() and (key in data["target_files"] or key in (data.get("manual_files") or {})) else None
+        fetched = key in data["target_files"] or key in (data.get("manual_files") or {})
+        if keeping and fetched and _same_as_fetched(path, old_path):
+            items.append({"path": key, "action": "unchanged", "added": 0, "removed": 0})
+            continue
+        new = path.read_bytes()
+        old = old_path.read_bytes() if old_path.is_file() and fetched else None
         if old == new:
             items.append({"path": key, "action": "unchanged", "added": 0, "removed": 0})
             continue

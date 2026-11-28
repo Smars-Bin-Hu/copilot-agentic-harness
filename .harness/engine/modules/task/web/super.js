@@ -1628,8 +1628,18 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       try { if (localStorage.getItem("super.morning") === today) return; localStorage.setItem("super.morning", today); } catch (error) { return; }  // no storage: no automatic call, the button stays
       ask({kind: "summary"}, t("super.quick.summary"));
     }
+    // 1.9.x: with the store on, the stream carries the queue and the talk (topic `super`: boardtopics.py), so the polls below are the fallback: they run only while the stream does not carry the topic
+    // (it is down or not yet said its first line). The stream is asked for while this view is shown or watched.
+    const streamed = () => typeof STORE !== "undefined" && STORE.sideOk("super");
+    const wantStream = () => { if (typeof STORE !== "undefined") STORE.want("super", live()); };
+    function fromStream() {
+      const held = STORE.side("super");
+      if (!live() || !held || !held.queue) return;
+      talkGone = 0;
+      apply(JSON.parse(JSON.stringify(held.queue)), held.talk ? JSON.parse(JSON.stringify(held.talk)) : null);  // copies: the drawing may keep and change what it is given, the store keeps the merged state
+    }
     function poll() {
-      if (!live() || SERVE.busy()) return Promise.resolve();
+      if (!live() || SERVE.busy() || streamed()) return Promise.resolve();
       const spoken = talkGone && Date.now() - talkGone < 60000 ? Promise.resolve(null)
         : SERVE.ready.then(() => SERVE.call("/api/super/talk", {}, 30)).then((answer) => { talkGone = 0; return answer; }, () => { talkGone = Date.now(); return null; });
       return Promise.all([SERVE.post("/api/super", {}), spoken]).then(([result, answer]) => { if (live()) apply(result, answer); }, (error) => {
@@ -1655,7 +1665,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       pulseTimer = setTimeout(pulseLook, PULSE_MS);
     }
     function pulseLook() {
-      if (!live() || document.hidden || SERVE.busy()) { pulseSchedule(); return; }
+      if (!live() || document.hidden || SERVE.busy() || streamed()) { pulseSchedule(); return; }
       SERVE.post("/api/super/pulse", {}).then((answer) => {
         const mark = String((answer && answer.pulse) || "");
         const moved = Boolean(pulseLast) && mark !== pulseLast;
@@ -1667,6 +1677,14 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     document.addEventListener("visibilitychange", () => { if (live() && !document.hidden) poll().then(schedule, schedule); });
     // 1.9.x: with the store on, a change of the rows asks for the queue at once; the timer stays as the fallback. Never two at a time: a change that comes meanwhile asks once more.
     if (typeof STORE !== "undefined") {
+      STORE.onSide((topic) => { if (topic === "super") fromStream(); });
+      let carried = false;
+      STORE.watch(() => {  // the stream stopped carrying the queue: the polls take over at once
+        const now = streamed();
+        const dropped = carried && !now;
+        carried = now;
+        if (dropped && live() && !document.hidden) poll().then(schedule, schedule);
+      });
       let seen = "", asking = false, more = false;
       const ask = () => { asking = true; more = false; poll().then(schedule, schedule).then(() => { asking = false; if (more) ask(); }); };
       STORE.watch((list) => {
@@ -1687,6 +1705,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
 
     function show() {
       shown = true;
+      wantStream();
       sv.hidden = false;
       fit();
       if (!pet) {
@@ -1706,6 +1725,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     }
     function hide() {
       shown = false;
+      wantStream();
       mateMenuClose(false);
       sv.hidden = true;
       if (!watchers) { clearTimeout(pollTimer); clearTimeout(pulseTimer); }
@@ -1759,6 +1779,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     }
     function watch(on) {
       watchers = Math.max(0, watchers + (on ? 1 : -1));
+      wantStream();
       if (on && watchers === 1 && !shown) poll().then(schedule, schedule);
       if (!watchers && !shown) { clearTimeout(pollTimer); clearTimeout(pulseTimer); }
     }

@@ -16,11 +16,15 @@ from typing import Any, Callable, Dict, List, Optional
 
 from core import tasks
 
+from . import boardtopics
+
 BEAT = 15.0  # seconds without any other line, then a `beat` line (the page treats 30 s of silence as a dead stream)
+LIVE_SLICE = 0.15  # the same with a Live tab followed: a chat changes between the hub's events, and the link's memory is looked at this often
 SLICE = 0.5  # seconds a stream waits on the hub at most: it then looks at the client and at the stop of the board
 WRITE_LIMIT = 5.0  # seconds one write to a reader may take: a reader that does not read is dropped, not waited for
 STATE_WAIT = 25.0  # the longest `/api/state` holds an answer
-TOPICS = ("rows", "acts")  # the topics of tonight; others in a request are left out
+TOPICS = ("rows", "acts")  # the numbered topics: the hub's events
+SIDE = ("super",)  # 1.9.x: topics made for the reader and sent with no number (`boardtopics`); `live:<name>` is the other, one for each open Live tab. Others in a request are left out
 PARTS = ("state", "files", "calls", "approvals", "log")  # what a notice may say changed
 NAME = re.compile(r'[^\\/:*?"<>|\x00-\x1f]{1,200}')  # a task folder name: no path, no characters a folder cannot have
 NOTICES_PER_SECOND = 50
@@ -49,9 +53,17 @@ class Limit:
 
 
 def wanted(data: Dict[str, Any]) -> List[str]:
-    """The topics the request asks for, only those this release knows."""
+    """The topics the request asks for, only those this release knows (each once; at most `boardtopics.MAX_LIVE` Live topics)."""
     found = data.get("topics")
-    return [topic for topic in found if topic in TOPICS] if isinstance(found, list) else []
+    out: List[str] = []
+    for topic in found if isinstance(found, list) else []:
+        if not isinstance(topic, str) or topic in out:
+            continue
+        if topic in TOPICS or topic in SIDE:
+            out.append(topic)
+        elif topic.startswith("live:") and NAME.fullmatch(topic[5:]) is not None and not topic.startswith("live:.") and sum(1 for one in out if one.startswith("live:")) < boardtopics.MAX_LIVE:
+            out.append(topic)
+    return out
 
 
 def number(value: Any, default: float = 0.0, high: float = 1e12) -> float:
@@ -133,6 +145,7 @@ def stream(handler: Any, board: Any, data: Dict[str, Any]) -> None:
         return None
     spoke = time.monotonic()
     epoch = current["epoch"]
+    side = boardtopics.Conn(board, topics)
     while not (board.sweeping.is_set() or board.stop_asked.is_set()):
         if not alive(handler.connection):
             return None
@@ -145,9 +158,14 @@ def stream(handler: Any, board: Any, data: Dict[str, Any]) -> None:
                 return None
             last = max(last, whole(event.get("seq")))
             spoke = time.monotonic()
-        if news:
+        more = side.lines() if side.wants() else []  # 1.9.x: the Super queue and the open Live tabs, after the rows of the same round
+        for line in more:
+            if not put(handler, line):
+                return None
+            spoke = time.monotonic()
+        if news or more:
             continue
-        hub.wait(last, min(SLICE, max(0.01, BEAT - (time.monotonic() - spoke))))
+        hub.wait(last, min(LIVE_SLICE if side.fast() else SLICE, max(0.01, BEAT - (time.monotonic() - spoke))))
         if time.monotonic() - spoke >= BEAT:
             if not put(handler, {"t": "beat", "seq": last}):
                 return None

@@ -4,14 +4,19 @@
 //   The outermost page opens POST /api/stream and reads lines. A line `ev` is taken only when its seq is the one held plus 1; an older one is dropped; a gap, `resync` or a new epoch
 //   connects again. A stream that cannot open, breaks or is silent for 30 s changes to the long poll POST /api/state; the stream is tried again every 60 s.
 //   A page in an iframe asks the outer page with postMessage and gets the lines the same way.
+//   Side topics (boardtopics.py): `super` (the Super queue and talk) and `live:<name>` (a Live tab) are asked for with STORE.want(topic, on); the stream then opens again with the new list. Their lines have
+//   no number (they are made for this reader, not events of the hub), so they never move `seq` and never make a gap. STORE.sideOk(topic) says whether the stream carries a topic now (the stream is
+//   up and the first line of that topic came): then the page does not poll for it; else it polls as before.
 //   A pending item (the person did something, the server has not said yes) lives only here: it is in rows(), may fail with a reason, and goes when the real row with its cid arrives.
 "use strict";
 
 const STORE = (function () {
-  const IDLE = 30000, RETRY = 60000, WAIT = 20, BACK = 5000, LINE = 1 << 20, TOPICS = ["rows", "acts"];
+  const IDLE = 30000, RETRY = 60000, WAIT = 20, BACK = 5000, LINE = 1 << 20, TOPICS = ["rows", "acts"], MAX_SIDE = 9;
   let on = false, framed = false, epoch = "", seq = 0, link = "down";
   let byName = {}, order = [], meta = {}, pending = [];
-  const watchers = [], actors = [], windows = [];
+  const watchers = [], actors = [], windows = [], sideWatchers = [];
+  const mine = new Set(), winWants = new Map(), sideSeen = {}, sideData = {super: null};
+  let openSig = "", resubTimer = null;
   let queued = false;
 
   // ---- what the page reads -------------------------------------------------------------------------------------------------------------------------------------------
@@ -28,6 +33,50 @@ const STORE = (function () {
     if (typeof requestAnimationFrame === "function") requestAnimationFrame(run); else setTimeout(run, 16);
   }
   function setLink(value) { if (value !== link) { link = value; if (!framed) send({t: "link", link}); changed(); } }
+
+  // ---- the side topics ----------------------------------------------------------------------------------------------------------------------------------------------
+  const isSide = (topic) => topic === "super" || (typeof topic === "string" && topic.indexOf("live:") === 0 && topic.length > 5);
+  const sideOk = (topic) => on && link === "stream" && sideSeen[topic] === true;
+  // The talk of the Super view comes as changes: scalars that differ, and for each list {ids, put} (all ids in order, the entries that are new or changed) or the whole array.
+  function mergeTalk(held, delta) {
+    const out = Object.assign({}, held || {});
+    for (const key of Object.keys(delta)) {
+      const value = delta[key];
+      if (!value || Array.isArray(value) || typeof value !== "object" || !Array.isArray(value.ids)) { out[key] = value; continue; }
+      const had = new Map((Array.isArray(out[key]) ? out[key] : []).map((item) => [JSON.stringify(item && item.id), item]));
+      for (const item of value.put || []) had.set(JSON.stringify(item && item.id), item);
+      out[key] = value.ids.map((id) => had.get(JSON.stringify(id))).filter((item) => item !== undefined);
+    }
+    return out;
+  }
+  function side(line) {
+    const topic = line.topic;
+    sideSeen[topic] = true;
+    if (topic === "super") {
+      const held = sideData.super || {queue: null, talk: null};
+      sideData.super = {queue: line.queue !== undefined ? line.queue : held.queue, talk: line.talk && typeof line.talk === "object" ? mergeTalk(held.talk, line.talk) : held.talk};
+    }
+    for (const fn of sideWatchers.slice()) { try { fn(topic, topic === "super" ? sideData.super : line.live, line); } catch (error) { if (typeof console !== "undefined") console.error(error); } }
+  }
+  function topicsNow() {
+    for (const win of windows.slice()) { try { if (win.closed) { windows.splice(windows.indexOf(win), 1); winWants.delete(win); } } catch (error) { /* a window we cannot look at stays */ } }
+    const extra = new Set(mine);
+    for (const list of winWants.values()) for (const topic of list) extra.add(topic);
+    return TOPICS.concat([...extra].sort().slice(0, MAX_SIDE));
+  }
+  function want(topic, add) {
+    if (!on || !isSide(topic)) return;
+    const had = mine.has(topic);
+    if (add) mine.add(topic); else mine.delete(topic);  // what was seen stays seen until the stream opens again: it may still carry the topic (a page that lets go and asks again at once keeps its lines)
+    if (had === Boolean(add)) return;
+    if (framed) { wanted = 0; tell(); } else resub();
+  }
+  // The outer page: the list of topics changed (its own or a frame's): the stream opens again with it, from the number it holds. Not while no stream is open: the next one takes the list.
+  function resub() {
+    if (!on || framed || !openSig || topicsNow().join(",") === openSig) return;
+    clearTimeout(resubTimer);
+    resubTimer = setTimeout(() => { if (openSig && topicsNow().join(",") !== openSig) { sgen++; stop(ctl); clearTimeout(idle); openStream(false); } }, 30);
+  }
 
   // ---- pending items (4.3) -------------------------------------------------------------------------------------------------------------------------------------------
   function pend(item) {
@@ -91,6 +140,7 @@ const STORE = (function () {
   function take(line) {
     if (!line || typeof line !== "object") return "ok";
     if (line.t === "hello") {
+      if (!framed || line.fresh) for (const key of Object.keys(sideSeen)) delete sideSeen[key];  // a new stream says its first lines again; a hello the outer page made up from what it holds does not
       if (line.snap) {
         if (line.epoch === epoch && Number(line.seq) < seq) return "drop";  // an older picture never goes over a newer one
         adopt(line, line.snap);
@@ -100,6 +150,7 @@ const STORE = (function () {
     }
     if (line.t === "link") { if (framed) { link = line.link === "poll" || line.link === "down" ? line.link : "stream"; changed(); } return "ok"; }
     if (line.t !== "ev") return "ok";
+    if (isSide(line.topic)) { side(line); return "ok"; }  // no number: it neither moves `seq` nor leaves a gap
     const n = Number(line.seq);
     if (!(n > 0) || n <= seq) return "drop";
     if (n !== seq + 1) return "gap";
@@ -109,20 +160,25 @@ const STORE = (function () {
   }
 
   // ---- the outer page hands lines to its iframes ---------------------------------------------------------------------------------------------------------------------
-  function send(msg) {
-    for (const win of windows.slice()) { try { win.postMessage({harness: "store", msg}, location.origin); } catch (error) { windows.splice(windows.indexOf(win), 1); } }
+  function send(msg, topic) {
+    for (const win of windows.slice()) {
+      if (topic && !(winWants.get(win) || []).includes(topic)) continue;  // a side line goes only to the frames that asked for that topic
+      try { win.postMessage({harness: "store", msg}, location.origin); } catch (error) { windows.splice(windows.indexOf(win), 1); winWants.delete(win); }
+    }
   }
   const hello = () => ({t: "hello", epoch, seq, snap: Object.assign({rows: byName, order: order.slice()}, meta)});
-  const forward = (line, result) => { if (windows.length && result === "ok" && line.t === "ev") send(line); };
+  const forward = (line, result) => { if (windows.length && result === "ok" && line.t === "ev") send(line, isSide(line.topic) ? line.topic : ""); };
 
   // ---- the connection ------------------------------------------------------------------------------------------------------------------------------------------------
   let sgen = 0, pgen = 0, ctl = null, pctl = null, idle = null, retry = null, polling = false, again = 0, wanted = 0, hold = null;
-  const body = (full) => ({topics: TOPICS, since: full ? 0 : seq, epoch: full ? "" : epoch});
+  const body = (full, topics) => ({topics: topics || TOPICS, since: full ? 0 : seq, epoch: full ? "" : epoch});
   const stop = (c) => { try { if (c) c.abort(); } catch (error) { /* gone already */ } };
 
   function streamFailed(mine) {
     if (mine !== sgen) return;
     sgen++; clearTimeout(idle); stop(ctl);
+    openSig = "";
+    for (const key of Object.keys(sideSeen)) delete sideSeen[key];
     if (link === "stream") link = "down";
     startPoll();
     clearTimeout(retry); retry = setTimeout(openStream, RETRY);
@@ -131,6 +187,8 @@ const STORE = (function () {
   function openStream(full) {
     if (!on || framed || typeof fetch !== "function" || typeof SERVE === "undefined" || !SERVE.wire) { if (on && !framed) setLink("down"); return; }
     const mine = ++sgen;
+    const topics = topicsNow();
+    openSig = topics.join(",");
     stop(ctl); clearTimeout(idle); clearTimeout(retry);
     ctl = typeof AbortController === "function" ? new AbortController() : null;
     const quiet = () => { clearTimeout(idle); idle = setTimeout(() => streamFailed(mine), IDLE); };
@@ -140,7 +198,7 @@ const STORE = (function () {
       openStream(fullAgain);
     };
     quiet();
-    SERVE.wire("/api/stream", body(full), ctl ? ctl.signal : undefined).then((response) => {
+    SERVE.wire("/api/stream", body(full, topics), ctl ? ctl.signal : undefined).then((response) => {
       if (mine !== sgen) return;
       if (!response.ok || !response.body || !response.body.getReader) throw new Error("no stream");
       const reader = response.body.getReader(), decoder = new TextDecoder();
@@ -151,7 +209,7 @@ const STORE = (function () {
         if (line && line.t === "resync") { reconnect(true); return false; }
         const result = take(line);
         if (result === "gap") { reconnect(line.t === "hello" && line.epoch !== epoch); return false; }
-        if (line && line.t === "hello") { again = 0; polling = false; pgen++; stop(pctl); clearTimeout(retry); setLink("stream"); if (windows.length) send(hello()); }
+        if (line && line.t === "hello") { again = 0; polling = false; pgen++; stop(pctl); clearTimeout(retry); setLink("stream"); if (windows.length) send(Object.assign(hello(), {fresh: true})); }
         else if (line && line.t === "ev" && result === "ok") again = 0;
         forward(line, result);
         return true;
@@ -205,8 +263,11 @@ const STORE = (function () {
   }
 
   // ---- the page inside a frame ---------------------------------------------------------------------------------------------------------------------------------------
+  function tell() {
+    try { window.parent.postMessage({harness: "want", topics: TOPICS.concat([...mine].sort())}, location.origin); } catch (error) { /* no outer page */ }
+  }
   function ask() {
-    try { window.parent.postMessage({harness: "want", topics: TOPICS}, location.origin); } catch (error) { /* no outer page */ }
+    tell();
     if (++wanted < 10 && link === "down") hold = setTimeout(ask, 3000);
   }
   function listen() {
@@ -218,10 +279,14 @@ const STORE = (function () {
         const result = take(data.msg);
         if (data.msg && data.msg.t === "hello") { link = "stream"; clearTimeout(hold); }
         if (result === "gap") { wanted = 0; ask(); }
-      } else if (!framed && data.harness === "want" && event.source && !windows.includes(event.source)) {
-        windows.push(event.source);
+      } else if (!framed && data.harness === "want" && event.source) {
+        const first = !windows.includes(event.source);
+        if (first) windows.push(event.source);
+        const before = (winWants.get(event.source) || []).join(","), asked = (Array.isArray(data.topics) ? data.topics : []).filter(isSide).sort().slice(0, MAX_SIDE);
+        winWants.set(event.source, asked);
         send(hello());
-        event.source.postMessage({harness: "store", msg: {t: "link", link}}, location.origin);
+        if (first) event.source.postMessage({harness: "store", msg: {t: "link", link}}, location.origin);
+        if (asked.join(",") !== before) resub();  // the frame wants other topics: the stream opens again with them, and its first lines of each topic go to that frame
       } else if (!framed && data.harness === "want") send(hello());
     });
   }
@@ -240,5 +305,6 @@ const STORE = (function () {
     changed();
   }
 
-  return {start, on: () => on, rows, get, watch, link: () => link, pend, fail, drop, meta: () => meta, epoch: () => epoch, seq: () => seq, onActs: (fn) => { if (typeof fn === "function") actors.push(fn); }};
+  return {start, on: () => on, rows, get, watch, link: () => link, pend, fail, drop, meta: () => meta, epoch: () => epoch, seq: () => seq, onActs: (fn) => { if (typeof fn === "function") actors.push(fn); },
+    want, sideOk, side: (topic) => (topic === "super" ? sideData.super : null), onSide: (fn) => { if (typeof fn === "function") sideWatchers.push(fn); }};
 })();

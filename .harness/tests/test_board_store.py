@@ -263,6 +263,93 @@ assert.ok(got.some((g) => g.msg.t === "ev" && g.msg.seq === 8));
 """)
 
 
+    def test_a_side_topic_opens_the_stream_again_with_the_list_and_its_lines_have_no_number(self) -> None:
+        self.run_js(r"""
+const api = boot(E), S = api.STORE;
+const first = stream(calls[0]); first.feed({t: "hello", epoch: "e1", seq: 7}); await settle();
+assert.strictEqual(S.sideOk("super"), false);
+S.want("super", true); S.want("super", true); await advance(100);                            // twice: one new stream
+assert.strictEqual(calls.length, 2); assert.deepStrictEqual(calls[1].body, {topics: ["rows", "acts", "super"], since: 7, epoch: "e1"});
+const s = stream(calls[1]); s.feed({t: "hello", epoch: "e1", seq: 7}); await settle();
+assert.strictEqual(S.sideOk("super"), false);                                                // the stream is up, the first line of the topic has not come
+const heard = []; S.onSide((topic, data) => heard.push(topic + ":" + (data && data.queue ? data.queue.items.length : "-")));
+s.feed({t: "ev", topic: "super", queue: {items: [1, 2]}, talk: {state: "idle", spent: 0, messages: {ids: [1, 2], put: [{id: 1, text: "a"}, {id: 2, text: "b"}]}, asks: {ids: [], put: []}, says: []}});
+await settle();
+assert.strictEqual(S.sideOk("super"), true); assert.strictEqual(S.seq(), 7);                  // no number: `seq` does not move and there is no gap
+assert.deepStrictEqual(heard, ["super:2"]);
+assert.deepStrictEqual(S.side("super").talk.messages.map((m) => m.text), ["a", "b"]);
+s.feed({t: "ev", seq: 8, topic: "rows", put: {a: row("a", 2)}});                             // the next number is still the next number
+s.feed({t: "ev", topic: "super", talk: {spent: 0.5, messages: {ids: [1, 2, 3], put: [{id: 2, text: "b2"}, {id: 3, text: "c"}]}}});
+await settle();
+assert.strictEqual(S.seq(), 8); assert.strictEqual(S.get("a").v, 2); assert.strictEqual(calls.length, 2);
+const held = S.side("super");
+assert.deepStrictEqual(held.queue, {items: [1, 2]});                                         // the queue was not in that line: the one held stays
+assert.deepStrictEqual(held.talk.messages.map((m) => m.text), ["a", "b2", "c"]); assert.strictEqual(held.talk.spent, 0.5); assert.strictEqual(held.talk.state, "idle");
+s.feed({t: "ev", topic: "super", talk: {messages: {ids: [3, 1], put: []}, says: [{id: "s"}]}}); await settle();       // an entry that left, a list that came whole
+assert.deepStrictEqual(S.side("super").talk.messages.map((m) => m.id), [3, 1]); assert.deepStrictEqual(S.side("super").talk.says, [{id: "s"}]);
+// letting go and asking again at once: the stream was never opened again, the topic is still carried, nothing is lost
+assert.strictEqual(S.sideOk("super"), true);
+const before = calls.length; S.want("super", false); S.want("super", true); await advance(100);
+assert.strictEqual(calls.length, before); assert.strictEqual(S.sideOk("super"), true);
+S.want("super", false); await advance(100);                                                     // really let go: the stream opens again without it
+assert.deepStrictEqual(lastCall("/api/stream").body.topics, ["rows", "acts"]);
+const u = stream(lastCall("/api/stream")); u.feed({t: "hello", epoch: "e1", seq: 8}); await settle();
+assert.strictEqual(S.sideOk("super"), false);                                                    // a new stream says its first line again
+u.end(); await advance(10); assert.strictEqual(S.link() === "stream", false);                  // the stream is gone: the page polls again
+""")
+
+    def test_a_live_topic_is_handed_to_its_watchers_and_a_dropped_stream_asks_for_the_poll(self) -> None:
+        self.run_js(r"""
+const api = boot(E), S = api.STORE;
+let s = stream(calls[0]); s.feed({t: "hello", epoch: "e1", seq: 7}); await settle();
+const got = []; S.onSide((topic, data) => got.push([topic, data.rev]));
+S.want("live:alpha", true); S.want("live:beta", true); await advance(100);
+assert.deepStrictEqual(lastCall("/api/stream").body.topics, ["rows", "acts", "live:alpha", "live:beta"]);
+s = stream(lastCall("/api/stream")); s.feed({t: "hello", epoch: "e1", seq: 7});
+s.feed({t: "ev", topic: "live:alpha", live: {rev: "r1", items: []}}); await settle();
+assert.deepStrictEqual(got, [["live:alpha", "r1"]]); assert.strictEqual(S.sideOk("live:alpha"), true); assert.strictEqual(S.sideOk("live:beta"), false);
+S.want("live:beta", false); await advance(100);                                              // one task less: the list changes again
+assert.deepStrictEqual(lastCall("/api/stream").body.topics, ["rows", "acts", "live:alpha"]);
+const t = stream(lastCall("/api/stream")); t.feed({t: "hello", epoch: "e1", seq: 7}); await settle();
+assert.strictEqual(S.sideOk("live:alpha"), false);                                           // a new stream says its first line again
+t.feed({t: "ev", topic: "live:alpha", live: {rev: "r2"}}); await settle(); assert.strictEqual(S.sideOk("live:alpha"), true);
+t.end(); await advance(10); assert.strictEqual(S.link() === "stream", false); assert.strictEqual(S.sideOk("live:alpha"), false);
+const poll = lastCall("/api/state"); assert.deepStrictEqual(poll.body.topics, ["rows", "acts"]);   // the long poll carries only the numbered topics
+""")
+
+    def test_an_iframe_asks_for_a_side_topic_and_the_outer_page_gives_it_only_that_frame_its_lines(self) -> None:
+        self.run_js(r"""
+const api = boot(E), S = api.STORE; const got = [], other = [];
+const frameWin = {postMessage: (msg) => got.push(msg)}, otherWin = {postMessage: (msg) => other.push(msg)};
+const want = (win, topics) => listeners.forEach((l) => l.fn({data: {harness: "want", topics}, origin: "http://board", source: win}));
+let s = stream(calls[0]); s.feed({t: "hello", epoch: "e1", seq: 7}); await settle();
+want(frameWin, ["rows", "acts", "live:alpha"]); want(otherWin, ["rows", "acts"]); await advance(100);
+assert.deepStrictEqual(lastCall("/api/stream").body.topics, ["rows", "acts", "live:alpha"]);
+s = stream(lastCall("/api/stream")); s.feed({t: "hello", epoch: "e1", seq: 7}); await settle();
+assert.ok(got.some((g) => g.msg.t === "hello" && g.msg.fresh === true));                       // the frames are told a new stream began
+s.feed({t: "ev", topic: "live:alpha", live: {rev: "r1"}}); s.feed({t: "ev", topic: "live:zed", live: {rev: "z"}});
+s.feed({t: "ev", seq: 8, topic: "rows", put: {a: row("a", 2)}}); await settle();
+assert.ok(got.some((g) => g.msg.topic === "live:alpha")); assert.ok(!got.some((g) => g.msg.topic === "live:zed"));
+assert.ok(!other.some((g) => g.msg.topic === "live:alpha")); assert.ok(other.some((g) => g.msg.seq === 8));   // the other frame got the rows only
+want(frameWin, ["rows", "acts"]); await advance(100);                                          // the frame let go: the list is the base again
+assert.deepStrictEqual(lastCall("/api/stream").body.topics, ["rows", "acts"]);
+// the frame's side
+calls = []; sent.length = 0;
+const framed = boot(E, true), F = framed.STORE; const heard = [];
+F.onSide((topic, data) => heard.push(topic + ":" + data.rev));
+F.want("live:alpha", true);
+assert.deepStrictEqual(sent[sent.length - 1].msg.topics, ["rows", "acts", "live:alpha"]);
+const from = (msg) => listeners.forEach((l) => l.fn({data: {harness: "store", msg}, origin: "http://board", source: framed.parent}));
+from({t: "hello", epoch: "e1", seq: 7, fresh: true, snap: {rows: {a: row("a", 1)}, order: ["a"]}});
+from({t: "ev", topic: "live:alpha", live: {rev: "r1"}});
+assert.deepStrictEqual(heard.slice(-1), ["live:alpha:r1"]); assert.strictEqual(F.sideOk("live:alpha"), true); assert.strictEqual(F.seq(), 7);
+from({t: "hello", epoch: "e1", seq: 7, snap: {rows: {a: row("a", 1)}, order: ["a"]}});           // the outer page made this one up from what it holds: the topic stays carried
+assert.strictEqual(F.sideOk("live:alpha"), true);
+from({t: "hello", epoch: "e1", seq: 7, fresh: true, snap: {rows: {a: row("a", 1)}, order: ["a"]}}); assert.strictEqual(F.sideOk("live:alpha"), false);
+assert.strictEqual(calls.length, 0);
+""")
+
+
 class ShapeTests(unittest.TestCase):
     def test_the_page_scripts_are_listed_after_serve_and_the_pages_start_the_store(self) -> None:
         from modules.task import taskhtml

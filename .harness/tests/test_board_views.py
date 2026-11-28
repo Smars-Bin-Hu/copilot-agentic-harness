@@ -39,7 +39,7 @@ function fakeStore(on, list, extra) {
   S.on = () => S._on; S.rows = () => S._rows.slice(); S.meta = () => S._meta; S.link = () => S._link;
   S.get = (name) => S._rows.find((r) => r.name === name) || null;
   S.watch = (fn) => { S.watchCalls++; S.watchers.push(fn); };
-  S.start = () => {};
+  S.start = () => {}; S.onSide = () => {}; S.sideOk = () => false; S.want = () => {}; S.side = () => null;
   S.ping = () => S.watchers.forEach((fn) => fn(S.rows()));
   return S;
 }
@@ -154,9 +154,9 @@ assert.strictEqual(mark.hidden, true);
         for on in ("true", "false"):
             self.run_js("const STORE = fakeStore(" + on + ", [row('a', 1)]);\n"
                         "let polls = 0, scheduled = 0, isLive = true, release = [];\n"
-                        "const live = () => isLive, poll = () => { polls++; return new Promise((r) => release.push(r)); }, schedule = () => { scheduled++; };\n"
+                        "const live = () => isLive, poll = () => { polls++; return new Promise((r) => release.push(r)); }, schedule = () => { scheduled++; }, streamed = () => false, fromStream = () => {};\n"
                         "const document = {hidden: false};\n"
-                        "new Function('STORE', 'live', 'poll', 'schedule', 'document', 'row', " + json.dumps(block) + ")(STORE, live, poll, schedule, document, row);\n"
+                        "new Function('STORE', 'live', 'poll', 'schedule', 'document', 'row', 'streamed', 'fromStream', " + json.dumps(block) + ")(STORE, live, poll, schedule, document, row, streamed, fromStream);\n"
                         "STORE.ping(); assert.strictEqual(polls, 0);                      // the first picture: nothing to ask\n"
                         + ("STORE._rows = [row('a', 2)]; STORE.ping(); assert.strictEqual(polls, 1);   // a change: asked at once\n"
                            "STORE._rows = [row('a', 3)]; STORE.ping(); assert.strictEqual(polls, 1);   // one in flight: not two at a time\n"
@@ -164,6 +164,42 @@ assert.strictEqual(mark.hidden, true);
                            "STORE._rows = [row('a', 3), {name: 'p', pending: true}]; STORE.ping(); await settle(); assert.strictEqual(polls, 2);  // a pending item is not a change\n"
                            if on == "true" else
                            "STORE._rows = [row('a', 2)]; STORE.ping(); assert.strictEqual(polls, 0);   // store off: nothing\n"))
+
+    def test_super_polls_again_at_once_when_the_stream_stops_carrying_the_queue(self) -> None:
+        text = source("super.js")
+        block = between(text, "    // 1.9.x: with the store on, a change of the rows", '    addEventListener("resize"')
+        self.run_js("const STORE = fakeStore(true, [row('a', 1)]);\n"
+                    "let polls = 0, carried = true, isLive = true, heard = [];\n"
+                    "STORE.onSide = (fn) => heard.push(fn);\n"
+                    "const live = () => isLive, poll = () => { polls++; return Promise.resolve(); }, schedule = () => {}, streamed = () => carried, fromStream = () => { polls += 100; };\n"
+                    "const document = {hidden: false};\n"
+                    "new Function('STORE', 'live', 'poll', 'schedule', 'document', 'row', 'streamed', 'fromStream', " + json.dumps(block) + ")(STORE, live, poll, schedule, document, row, streamed, fromStream);\n"
+                    "STORE.ping(); await settle(); assert.strictEqual(polls, 0);                 // carried: no poll\n"
+                    "carried = false; STORE.ping(); await settle(); assert.strictEqual(polls, 1);   // the stream stopped: the poll takes over at once\n"
+                    "STORE.ping(); await settle(); assert.strictEqual(polls, 1);                  // and it is not asked again for the same drop\n"
+                    "carried = true; STORE.ping(); carried = false; STORE.ping(); await settle(); assert.strictEqual(polls, 2);\n"
+                    "heard[0]('super'); assert.strictEqual(polls, 102);                           // a line of the topic draws the queue; any other topic does not\n"
+                    "heard[0]('live:x'); assert.strictEqual(polls, 102);\n")
+
+    def test_live_follows_the_stream_when_it_carries_the_task_and_asks_when_it_does_not(self) -> None:
+        text = source("live.js")
+        block = between(text, "  const wanted = () => st.wants.size", "  function kick()")
+        self.run_js("const STORE = fakeStore(true, []);\n"
+                    "let carried = false, wants = [], posts = 0, seen = false, shown = true;\n"
+                    "STORE.sideOk = (topic) => carried && topic === 'live:alpha'; STORE.want = (topic, on) => wants.push(topic + ':' + on);\n"
+                    "const st = {task: 'tasks/alpha', sub: '', wants: new Set(['tab']), off: '', busy: false, timer: 0, rev: '', have: -1, fails: 0, hurry: false};\n"
+                    "const stale = {hidden: true}, EVERY = 1000, SLOW = 3000, document = {hidden: false}, unseen = () => !shown, onData = () => {};\n"
+                    "const SERVE = {post: () => { posts++; return Promise.resolve({live: {}}); }};\n"
+                    "const timers = [], setTimeout = (f, ms) => { timers.push([f, ms]); return timers.length; };\n"
+                    "const api = new Function('STORE', 'st', 'stale', 'EVERY', 'SLOW', 'document', 'unseen', 'onData', 'SERVE', 'setTimeout', " + json.dumps(block + "\nreturn {loop, syncWant, streamed, topicOf};") + ")(STORE, st, stale, EVERY, SLOW, document, unseen, onData, SERVE, setTimeout);\n"
+                    "api.loop(); await settle(); assert.strictEqual(posts, 1);                      // not carried: the question\n"
+                    "assert.deepStrictEqual(wants, ['live:alpha:true']);                         // and the stream is asked for, by the task's name\n"
+                    "carried = true; timers.length = 0; api.loop(); await settle(); assert.strictEqual(posts, 1);   // carried: no question\n"
+                    "assert.deepStrictEqual(timers.map((t) => t[1]), [1000]);                    // only a look again whether it still does\n"
+                    "carried = false; timers.length = 0; api.loop(); await settle(); assert.strictEqual(posts, 2);   // it stopped: the question again\n"
+                    "shown = false; api.syncWant(); assert.deepStrictEqual(wants, ['live:alpha:true', 'live:alpha:false']);   // a frame nobody sees lets go of the topic\n"
+                    "shown = true; st.task = 'tasks/beta'; api.syncWant(); assert.deepStrictEqual(wants.slice(2), ['live:beta:true']);\n"
+                    "st.wants.clear(); api.syncWant(); assert.strictEqual(wants[wants.length - 1], 'live:beta:false');\n")
 
     # ---- desk.js ----
     def test_desk_header_state_before_the_pull_and_pull_at_once(self) -> None:

@@ -240,7 +240,8 @@ class RealHubTests(ServeCase):
         body = {"action": "dismiss action", "task": TASK, "code": "ZZZZZZ", "step": "act"}
         self.assertEqual(self.request("POST", "/api/act", dict(body, cid=CID), cookie=cookie)[1].get("accepted"), True)
         line = self.lines(response, lambda one: one.get("topic") == "acts")[-1]
-        self.assertEqual((line["state"], line["cid"], line["seq"]), ("failed", CID, hello["seq"] + 1))
+        self.assertEqual((line["state"], line["cid"]), ("failed", CID))
+        self.assertGreater(line["seq"], hello["seq"])  # numbered after the hello; a scan the connecting page asked for may come first
         self.assertEqual(line["why"], self.request("POST", "/api/act", body, cookie=cookie)[1]["error"])
 
 

@@ -20,6 +20,7 @@ ROOT_ONLY_GUARDRAILS = ("python", "python3")
 # override drops them from guardrail_paths; doctor reports that as an error.
 CORE_GUARDRAILS = (
     ".github/hooks/**",
+    ".github/extensions/harness/**",  # the harness as a Copilot extension: the same nine hooks, answered in one long-lived process
     ".harness/policies/**",
     ".harness/engine/**",
     ".harness/bin/**",  # the short commands: a changed launcher could run anything under the name `harness`

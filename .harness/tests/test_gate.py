@@ -107,6 +107,7 @@ class GuardrailPolicyTests(unittest.TestCase):
     def test_every_guardrail_path_matches(self) -> None:
         for relative, expected in {
             ".github/hooks/harness.json": True,
+            ".github/extensions/harness/hooks.mjs": True,
             ".harness/engine/hook.py": True,
             ".harness/engine/core/state.py": True,
             ".harness/bin/harness": True,
@@ -190,6 +191,17 @@ class TerminalTests(unittest.TestCase):
         ):
             with self.subTest(command):
                 self.assertEqual(self.verdict(command), "allow")
+
+    def test_a_terminal_write_to_the_extension_is_denied(self) -> None:
+        for command in (
+            "echo x > .github/extensions/harness/hooks.mjs",
+            "echo x >> .github/extensions/harness/extension.mjs",
+            "tee .github/extensions/harness/hooks.mjs",
+            "sed -i s/a/b/ .github/extensions/harness/hooks.mjs",
+        ):
+            with self.subTest(command):
+                self.assertEqual(self.verdict(command), "guard")
+        self.assertEqual(self.verdict("cat .github/extensions/harness/hooks.mjs"), "allow")
 
     def test_writes_to_a_guardrail_file_are_denied(self) -> None:
         for command in (
@@ -372,6 +384,16 @@ class GateHookTests(HarnessTestCase):
         output = self.hook(recorded)
         self.assertEqual(self.decision(output), "deny")
         self.assertIn(".harness/policies/spike.txt", self.reason(output))
+
+    def test_the_edit_tool_and_the_terminal_cannot_change_the_extension(self) -> None:
+        for relative in (".github/extensions/harness/hooks.mjs", ".github/extensions/harness/extension.mjs"):
+            for tool, tool_input in (("Edit", {"file_path": self.path(relative), "old_string": "a", "new_string": "b"}),
+                                     ("Write", {"file_path": self.path(relative), "content": "x"}),
+                                     ("Bash", {"command": f"echo x > {relative}"})):
+                with self.subTest(tool=tool, relative=relative):
+                    output = self.pre(tool, tool_input)
+                    self.assertEqual(self.decision(output), "deny")
+                    self.assertIn("extensions/harness", self.reason(output) + json.dumps(tool_input))
 
     def test_a_patch_sent_as_plain_text_stays_inside_the_task(self) -> None:
         self.enter_task()

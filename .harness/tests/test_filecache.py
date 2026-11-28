@@ -107,6 +107,31 @@ class HeldTests(unittest.TestCase):
         with filecache.one_pass():
             return filecache.held(key, self.make)
 
+    def test_a_value_made_from_a_kept_value_is_as_old_as_that_one(self) -> None:
+        """Found by a review: the digests of a task's files were kept under their own key, made 119 s after the walk they used, and so kept a hand edit hidden for 230 s. A value made from a
+        kept value now ends when that one does."""
+        filecache.keep(120.0)
+        clock = [1000.0]
+        inner = [0]
+
+        def walk() -> int:
+            inner[0] += 1
+            return inner[0]
+
+        def digests() -> int:
+            return 100 * filecache.held("walk\0/root\0tasks/one", walk)
+
+        with mock.patch("time.monotonic", lambda: clock[0]):
+            with filecache.one_pass():
+                self.assertEqual(filecache.held("walk\0/root\0tasks/one", walk), 1)  # the walk, at 1000
+            clock[0] = 1119.0
+            with filecache.one_pass():
+                self.assertEqual(filecache.held("list\0/root\0tasks/one", digests), 100)  # made from the walk of 1000
+            clock[0] = 1125.0
+            with filecache.one_pass():
+                self.assertEqual(filecache.held("list\0/root\0tasks/one", digests), 200)  # 125 s after the walk: both made again
+            self.assertEqual(inner[0], 2)
+
     def test_off_by_default_it_is_one_value_per_pass(self) -> None:
         self.assertEqual([self.ask(), self.ask()], [1, 2])
 

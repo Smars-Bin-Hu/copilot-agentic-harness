@@ -228,17 +228,17 @@ def kb_fault(root: Path) -> Optional[Tuple[str, str]]:
 
 
 def knowledge_bases(root: Path) -> List[Tuple[str, Path]]:
-    """(name, folder) of every knowledge base (see `_knowledge_bases`). In a board drawing (`filecache.one_pass`) it is worked out once (1.9.x); each caller gets its own list (the pairs are tuples of a string and a Path)."""
-    return list(filecache.in_pass(f"knowledge_bases\0{root}", lambda: _knowledge_bases(root)))
-
-
-def _knowledge_bases(root: Path) -> List[Tuple[str, Path]]:
     """(name, folder) of every knowledge base: the registered ones and `knowledge-base/` of the harness folder.
 
     Reads the policy only (no git, no listing of repos_root): a hook calls it for every tool call. Never raises. A policy that cannot be read gives `knowledge-base/` only: `kb_fault` says so, and the gate does not let that
-    pass in silence (`govern.kb_systems`). Once per judgment of a tool call (`once`); each caller gets its own list.
+    pass in silence (`govern.kb_systems`). Worked out once per judgment of a tool call (`once`, hook concurrency) and once per board drawing (`filecache.one_pass`, 1.9.x); outside both, every call reads the
+    policy again. Each caller gets its own list.
     """
-    return list(once.value(("knowledge_bases", str(root)), lambda: _knowledge_bases(root)))
+    if once.active():
+        return list(once.value(("knowledge_bases", str(root)), lambda: _knowledge_bases(root)))
+    if filecache.passing():
+        return list(filecache.in_pass(f"knowledge_bases\0{root}", lambda: _knowledge_bases(root)))
+    return _knowledge_bases(root)
 
 
 def _knowledge_bases(root: Path) -> List[Tuple[str, Path]]:

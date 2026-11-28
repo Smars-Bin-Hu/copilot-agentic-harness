@@ -157,24 +157,34 @@ def held(key: str, make: Callable[[], Any]) -> Any:
     if not _keep_s:
         return in_pass(key, make)
     marked = "pass\0" + key
+    ages = _pass.__dict__.setdefault("ages", [])  # 1.9.x: the age of each kept value being made now, innermost last
     if marked in store:
-        return store[marked][1]
+        born, value = store[marked]
+        if ages and born is not None:
+            ages[-1] = min(ages[-1], born)
+        return value
     now = time.monotonic()
     with _lock:
         got = _held.get(key)
         seq = _drop_seq
     if got is not None and now - got[0] < _keep_s:
-        value = got[1]
+        born, value = got
         counts["held_hit"] = counts.get("held_hit", 0) + 1
     else:
-        value = make()
+        ages.append(now)
+        try:
+            value = make()
+        finally:
+            born = ages.pop()  # a value made from another kept value is as old as the oldest it used: it must not keep a file's old content past the time of that one (seen: 230 s)
         with _lock:
             if not _dropped_since(key, seq):  # nobody said "changed" for this task while it was made; its age counts from before the walk
-                _held[key] = (now, value)
+                _held[key] = (born, value)
                 _held.move_to_end(key)
                 while len(_held) > MAX_HELD:
                     _held.popitem(last=False)
-    store[marked] = (None, value)
+    if ages:
+        ages[-1] = min(ages[-1], born)
+    store[marked] = (born, value)
     return value
 
 

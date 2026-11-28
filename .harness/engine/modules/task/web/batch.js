@@ -110,6 +110,7 @@ const BATCH = (function () {
       const seen = {};
       for (const one of list) if (ctx.viewed(one)) seen[one] = {files: ctx.viewed(one)};
       yes.disabled = true; yes.textContent = t("board.serve.working");
+      st.said = ""; said.replaceChildren();  // the reason of the call before is not the answer to this one
       ACTIONS.call("/api/batch", {step: "act", task: ctx.task, codes: list, code: code.value.trim(), seen}, {act: "approve", key: "batch", codes: list}).then((data) => {
         st.checked.clear(); st.code = ""; st.said = ""; st.shown = {key: "", code: ""};
         ctx.approved(list, data.result);

@@ -13,7 +13,7 @@
 const REPLY = (function () {
   const NS = "http://www.w3.org/2000/svg";
   const info = {name: "", show: false, state: "", ask: "", why: "", count: 0, settings: null, drafts: null, settingsSig: null};
-  const mine = {open: false, lang: "", busy: false, fallback: "", previewing: false, timer: 0};
+  const mine = {open: false, lang: "", busy: false, by: "", fallback: "", previewing: false, timer: 0};
   const MAC = /Mac|iPhone|iPad/.test(navigator.platform || "");
 
   const icon = (paths, size) => {  // the style gives each its size too: a page style sets the width of an svg
@@ -198,8 +198,11 @@ const REPLY = (function () {
   function sync() {
     const now = mode();
     const text = now.kind === "steer" ? t("desk.reply.steer") : t("desk.reply.send");
-    const label = mine.busy ? t("board.serve.working") : text;
+    const label = mine.busy && mine.by === "go" ? t("board.serve.working") : text;  // "Working…" is on the key that was pressed (Send or Steer, Save draft, Queue), the others only go grey
     if (go.textContent !== label) go.textContent = label;
+    const saved = mine.busy && mine.by === "save" ? t("board.serve.working") : t("desk.reply.draft"), queued = mine.busy && mine.by === "later" ? t("board.serve.working") : t("desk.reply.queue");
+    if (save.textContent !== saved) save.textContent = saved;
+    if (later.textContent !== queued) later.textContent = queued;
     go.disabled = mine.busy || now.kind === "off" || !box.value.trim() || files.reading();
     save.disabled = mine.busy || !box.value.trim() || !info.saveDraft;
     if (hint.textContent !== now.hint) hint.textContent = now.hint;
@@ -243,7 +246,7 @@ const REPLY = (function () {
   function saveDraft() {
     const text = box.value.trim();
     if (!text || mine.busy || !info.saveDraft) return;
-    mine.busy = true;
+    mine.busy = true; mine.by = "save";
     sync();
     info.saveDraft(text).then((kept) => {
       mine.busy = false;
@@ -288,7 +291,7 @@ const REPLY = (function () {
       placeSend({path: "/api/send", body}, typed);
       return;
     }
-    mine.busy = true;
+    mine.busy = true; mine.by = queue ? "later" : "go";
     said.replaceChildren();
     sync();
     const attachments = files.list();

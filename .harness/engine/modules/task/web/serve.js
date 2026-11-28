@@ -290,21 +290,26 @@ const SERVE = (function () {
     if (node) RUNNING.get(key).add(node);
     for (const other of RUNNING.get(key)) if (other.isConnected || other === node) paint(other);
   }
-  function release(task, action) {
+  function back(node) {
+    if (!node.isConnected) return;
+    node.removeAttribute("aria-busy");
+    if (node.dataset.label) node.textContent = node.dataset.label;
+    if (!node.classList.contains("locked")) node.disabled = false;  // a locked button (the agent is at work) gets its words back and stays off
+  }
+  // `later`: the call is done and its mark is gone. A button that says `data-settle` (a card the page draws from its own poll: the Super view's) stays "working" that many ms more, so no old button is clickable before the card is drawn again.
+  function release(task, action, later) {
     const nodes = RUNNING.get(keyOf(task, action));
     RUNNING.delete(keyOf(task, action));
     for (const node of nodes || []) {
-      if (!node.isConnected) continue;
-      node.removeAttribute("aria-busy");
-      if (node.dataset.label) node.textContent = node.dataset.label;
-      if (!node.classList.contains("locked")) node.disabled = false;  // a locked button (the agent is at work) gets its words back and stays off
+      if (later && node.isConnected && node.dataset.settle && typeof STORE !== "undefined" && STORE.on()) setTimeout(() => back(node), Number(node.dataset.settle) || 0);
+      else back(node);
     }
   }
   // The call is done; the buttons stay "working" until the row that shows its result has come (the store's mark goes), so no old button is back for a moment. A button that is still on the page then
   // (a menu that is open is not drawn again) gets its words back; one the page drew again is another node. At most 10 s.
   function releaseWhenSettled(task, action) {
     let looks = 0;
-    const look = () => { if (typeof ACTIONS !== "undefined" && ACTIONS.marked(task, action) && ++looks < 40) setTimeout(look, 250); else release(task, action); };
+    const look = () => { if (typeof ACTIONS !== "undefined" && ACTIONS.marked(task, action) && ++looks < 40) setTimeout(look, 250); else release(task, action, true); };
     look();
   }
   // A button the page draws now asks: does its task+action run? If so it says "working" (and is told when it ends).

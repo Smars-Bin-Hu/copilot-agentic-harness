@@ -141,6 +141,7 @@ a.sa-task:hover{text-decoration:underline}
 .sa-new{border:1px solid var(--line2);background:transparent;color:var(--ink);border-radius:8px;padding:3px 9px;font:inherit;font-size:12.5px;white-space:nowrap;cursor:pointer}
 .sa-send{border:0;background:var(--btn);color:var(--btn-ink);border-radius:9px;width:32px;height:30px;flex:none;font:inherit;cursor:pointer}
 .sa-send:disabled{opacity:.45;cursor:default}
+.sa-send[aria-busy]{width:auto;padding:0 10px}
 .sa-box:focus-within{border-color:var(--soft)}
 /* the letter the pet carries, flying between the avatar, the pet and the stream */
 .sa-letter{position:absolute;z-index:6;width:16px;height:12px;border-radius:2px;background:var(--hot-dot);box-shadow:0 2px 6px var(--shade);pointer-events:none;transition:left .7s cubic-bezier(.3,.7,.4,1),top .7s cubic-bezier(.5,-.4,.6,1),opacity .6s}

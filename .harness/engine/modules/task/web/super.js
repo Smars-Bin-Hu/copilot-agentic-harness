@@ -264,6 +264,27 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const mateStop = (task) => ACTIONS.call("/api/stop", {task}, {act: "stop"});
     const working = (button) => { if (!button) return; button.dataset.was = button.textContent; button.disabled = true; button.textContent = t("board.serve.working"); button.setAttribute("aria-busy", "true"); };
     const rested = (button) => { if (!button || !button.isConnected) return; if (button.dataset.was !== undefined) button.textContent = button.dataset.was; delete button.dataset.was; button.disabled = false; button.removeAttribute("aria-busy"); };
+    // The same word for a call that is done: the control stays as pressed ("Working…") until its card or row is drawn again (the node goes), at most SETTLE_MS: between the outcome and the next drawing no old control is clickable. A
+    // control the board's own code holds (serve.js `hold`) says so with `data-settle` and is given back there, after the mark.
+    const SETTLE_MS = 3000;
+    const afterSettled = (gone, then) => { if (typeof STORE === "undefined" || !STORE.on()) { then(); return; }  // a classic board: as it always was
+      const end = Date.now() + SETTLE_MS; const look = () => { if (gone() || Date.now() >= end) then(); else setTimeout(look, 150); }; look(); };
+    const restWhenSettled = (button, after) => afterSettled(() => !button.isConnected, () => { rested(button); if (after) after(); });
+    // A button that opens the board's own window (Allow, Answer, Stop ...): from the moment its call is marked in the store (the person pressed the window's own button) it says "Working…", and when the mark is gone it is held
+    // as above. No mark: nothing was sent (the window was cancelled), nothing is held. A failed call gives the button back at once. A button the board's own code holds (aria-busy: serve.js `hold`) is left to it.
+    function holdAfterMark(button, task) {
+      if (typeof STORE === "undefined" || !STORE.on() || button.getAttribute("aria-busy") === "true") return;
+      let painted = false;
+      const end = Date.now() + 90000;
+      const look = () => {
+        if (!button.isConnected || Date.now() > end) return;
+        const marks = STORE.marks(task), live = marks.some((one) => one.state !== "failed");
+        if (live) { if (!painted) { working(button); painted = true; } }
+        else if (painted) { if (marks.some((one) => one.state === "failed")) rested(button); else restWhenSettled(button); return; }
+        setTimeout(look, 100);
+      };
+      look();
+    }
     function mateMenuClose(back) {
       if (!mateMenuNode) return;
       mateMenuNode.remove();
@@ -447,6 +468,21 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       : NEW_ACT[one.action] ? actLabel(one) + " \u00b7 " + one.task
       : t("board.action." + String(one.action).replace(" ", "-")) + " · " + one.task);
     const actBad = (error) => SERVE.reasons((error && error.message) || String(error));
+    // A call of a card failed with words the person typed in it (the Steer line, the reply box). The card may go before the person has read the reason (the turn ended, the question went): when `node` (the box) is off
+    // the page, now or within 15 s, the reason is a red line of the thread ("Not sent to X. ...") and the words are back in the input of this view (before what is typed there now). While the card stays, it shows both itself.
+    function cardFailed(node, task, text, error) {
+      const why = (error && error.message) || String(error);
+      let left = 60;
+      const look = () => {
+        if (node && node.isConnected && --left > 0) { setTimeout(look, 250); return; }
+        if (node && node.isConnected) return;
+        addSys(t("super.direct.refused", {task, why}), task, true, String(text).slice(0, 300)).classList.add("sa-dl");
+        if (!field.value.includes(text)) field.value = field.value ? text + "\n" + field.value : text;
+        field.dispatchEvent(new Event("input"));
+        toBottom();
+      };
+      look();
+    }
     function actRow(state, one, at) {
       const mark = () => { state.done.set(at, stamp()); actDraw(state); emit(); };
       const said = h("div", {class: "bad sa-actbad"});
@@ -567,7 +603,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         button.addEventListener("click", () => post(button, () => actCall(one).then((result) => { SERVE.done(); poll(); return result; })));
       } else {
         button = actionButton(rowFor(one.task), {action: one.action});
-        button.addEventListener("click", () => state.pressed.set(at, stamp()));  // the board's button does the work (and asks its code or dialog); the next check shows the result
+        button.dataset.settle = String(SETTLE_MS);
+        button.addEventListener("click", () => { state.pressed.set(at, stamp()); holdAfterMark(button, one.task); });  // the board's button does the work (and asks its code or dialog); the next check shows the result
       }
       return h("div", {class: "sa-actrow"}, h("div", {class: "sa-acthead"}, taskLink(one.task), button), one.action === "steer" && one.text ? h("div", {class: "sa-acttext"}, one.text) : null, said);
     }
@@ -755,7 +792,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const said = h("div", {class: "bad sa-actbad"});
       retry.addEventListener("click", () => {
         retry.disabled = true; retry.textContent = t("board.serve.working"); said.replaceChildren();
-        ACTIONS.call("/api/resume", {task: item.task}, {act: "retry"}).then(() => { const entry = known.get(item.id); if (entry) entry.clicked = t("super.done.retried"); retry.disabled = false; retry.textContent = t("super.retry"); SERVE.done(); poll(); emit(); },
+        ACTIONS.call("/api/resume", {task: item.task}, {act: "retry"}).then(() => { const entry = known.get(item.id); if (entry) entry.clicked = t("super.done.retried"); SERVE.done(); poll(); emit(); afterSettled(() => !retry.isConnected, () => { retry.disabled = false; retry.textContent = t("super.retry"); }); },
           (error) => { retry.disabled = false; retry.textContent = t("super.retry"); said.replaceChildren(...actBad(error)); });  // a refusal says why, here
       });
       return [retry, said];
@@ -765,13 +802,13 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const steer = h("button", {type: "button", class: "act hot live", "data-act": "steer"}, t("super.mate.steer"));
       const stop = h("button", {type: "button", class: "act live", "data-act": "stop"}, t("super.mate.stop"));
       let busy = false;
-      const send = (call, receipt, said_, node) => {  // the mate menu's own calls (mateSteer, mateStop)
+      const send = (call, receipt, said_, node, words) => {  // the mate menu's own calls (mateSteer, mateStop); `words`: what the Steer line held
         if (busy) return;
         busy = true; said.replaceChildren();
         working(node);
-        call().then(() => { busy = false; rested(node); box.close(); const entry = known.get(item.id); if (entry) entry.clicked = t(receipt); addSys(said_); poll(); emit(); }, (error) => { busy = false; rested(node); said.replaceChildren(...actBad(error)); });
+        call().then(() => { box.close(); const entry = known.get(item.id); if (entry) entry.clicked = t(receipt); addSys(said_); poll(); emit(); restWhenSettled(node, () => { busy = false; }); }, (error) => { busy = false; rested(node); said.replaceChildren(...actBad(error)); if (words) cardFailed(box.row, item.task, words, error); });
       };
-      const box = steerBox(item.task, (words) => send(() => mateSteer(item.task, words), "super.done.steered", t("super.mate.steered", {task: item.task}), box.go));
+      const box = steerBox(item.task, (words) => send(() => mateSteer(item.task, words), "super.done.steered", t("super.mate.steered", {task: item.task}), box.go, words));
       steer.addEventListener("click", box.toggle);
       stop.addEventListener("click", () => send(() => mateStop(item.task), "super.done.stopped", t("super.mate.stopped", {task: item.task}), stop));
       return [steer, stop, box.row, said];
@@ -788,15 +825,15 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       if (!state) return;
       state.sending = true;
       ACTIONS.call("/api/act", {action: "accept", task: item.task, step: "act"}, {act: "accept"}).then(() => {  // 1.9.x: worked out behind (actions.js); the countdown line stays ("sending") until the server says done
-        COUNT.delete(item.id);
         const entry = known.get(item.id);
         if (entry) entry.clicked = receiptFor("accept");
         SERVE.done(); poll(); emit();
+        afterSettled(() => !document.querySelector('.sa-accept[data-item="' + item.id + '"]'), () => { COUNT.delete(item.id); emit(); });  // the line stays "sending" until the card is drawn again
       }, (error) => { COUNT.delete(item.id); COUNT_BAD.set(item.id, (error && error.message) || String(error)); emit(); });
     }
     function acceptNode(item) {
       const row = rowFor(item.task);
-      const wrap = h("span", {class: "sa-accept"});
+      const wrap = h("span", {class: "sa-accept", "data-item": item.id});
       const button = h("button", {type: "button", class: "act hot live", "data-act": "accept", "data-label": t("board.action.accept")}, t("board.action.accept"));
       SERVE.running(item.task, "accept", button);  // an accept that goes on behind the page (serve.js) shows "working" here too
       button.addEventListener("click", () => {
@@ -841,7 +878,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         if (one.action === "accept") { nodes.push(acceptNode(item)); continue; }
         const button = actionButton(row, one);
         button.dataset.act = one.action;
-        button.addEventListener("click", () => { const entry = known.get(item.id); if (entry) entry.clicked = receiptFor(one.action); });  // what the receipt says if this settles it (a window the person closes settles nothing: the next poll says so)
+        button.dataset.settle = String(SETTLE_MS);
+        button.addEventListener("click", () => { const entry = known.get(item.id); if (entry) entry.clicked = receiptFor(one.action); holdAfterMark(button, item.task); });  // what the receipt says if this settles it (a window the person closes settles nothing: the next poll says so)
         nodes.push(button);
       }
       return nodes;
@@ -890,6 +928,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
           send.disabled = false;
           send.textContent = t("super.reply.send");
           said.replaceChildren(...SERVE.reasons((error && error.message) || String(error)));
+          cardFailed(box, entry.item.task, text, error);
         });
       };
       send.addEventListener("click", go);
@@ -1288,13 +1327,14 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       field.placeholder = off ? t(OFF[off]) : routing ? t(isClosed(filter) ? (after ? "super.direct.after.ph" : "super.direct.reopen.ph") : "super.direct.ph", {task: filter}) : t("super.input.ph");
       field.title = field.placeholder;
     }
+    let routeBusy = false;  // a direct message is on its way: its words stay in the box (disabled) with Send saying "Working…" until the outcome
     let sendOff = false, sendCant = false, toSig = "", reopening = "";  // sendCant: the target is a closed task that cannot be reopened (and no checks after the close are asked): Send waits
     function drawInput() {
       const routing = Boolean(filter);  // one task's avatar is on: the input asks that task, whatever the super chat's state
       const off = routing ? "" : talkOff(), blocked = routing ? false : Boolean(off) || thinkingNow(), quickOff = Boolean(talkOff()) || thinkingNow();
-      field.disabled = Boolean(off);
+      field.disabled = Boolean(off) || routeBusy;
       sendOff = blocked;
-      send.disabled = blocked || sendCant;
+      send.disabled = blocked || sendCant || routeBusy;
       drawHolder(off, routing);
       box.classList.toggle("off", Boolean(off));
       quick.hidden = Boolean(talkOff());
@@ -1317,12 +1357,12 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       counter.hidden = !on;
       to.hidden = !on;
       direct.tray.classList.toggle("sa-off", !on);
-      if (!on) { field.maxLength = 2000; sendCant = false; send.disabled = sendOff; return; }
+      if (!on) { field.maxLength = 2000; sendCant = false; send.disabled = sendOff || routeBusy; return; }
       const name = target ? target.task : filter;
       const shut = isClosed(name), info = shut ? reopenOf(name) : null, n = shut ? direct.checks() : null;
       const after = shut && n !== null && n > 0;  // checks after the close: the task stays closed (1.8.20)
       sendCant = shut && !after && Boolean(info) && info.mode === "refused";
-      send.disabled = sendOff || sendCant;
+      send.disabled = sendOff || sendCant || routeBusy;
       drawMark(name, shut, info, after, n);
       direct.bind(name);
       const used = target ? target.text.length : 0;
@@ -1365,9 +1405,10 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       reopening = task;
       drawDirect();
       const result = await reopenCall(task);
-      reopening = "";
-      if (result.ok) addSys(result.text, task).classList.add("sa-dl");
-      else addSys(actBad(result.error), task, true).classList.add("sa-dl");
+      if (result.ok) {
+        addSys(result.text, task).classList.add("sa-dl");
+        afterSettled(() => !isClosed(task), () => { reopening = ""; toSig = ""; drawDirect(); });  // "Reopen only" stays off until the task shows as open
+      } else { reopening = ""; addSys(actBad(result.error), task, true).classList.add("sa-dl"); }
       toSig = "";
       drawDirect();
       toBottom();
@@ -1399,7 +1440,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       long: "super.route.why.long", error: "super.route.why.error", lost: "super.route.why.lost", cancelled: "super.route.why.cancelled", unpaired: "super.route.why.unpaired"};  // written out: a search for a key finds its place
     const routeKey = (why) => ROUTE_WHY[why] || "super.route.why.other";
     const routeEstimate = (text) => String(text).split("\n").reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / 60)), 0);  // the lines an answer takes, about
-    let routeBusy = false, routePick = -1, routeNames = [];
+    let routePick = -1, routeNames = [];
     const routeNamesAll = () => [...mates.map((mate) => mate.task), ...closedOnly().map((one) => one.task)];  // the open tasks, then the closed ones (a message to one of those reopens it)
     // Where the typed words go: the task of the filter, or the task named after "@" (the name ends at a space or a mark, not inside a longer name), else the super chat (null).
     function routeTarget(typed) {
@@ -1430,8 +1471,9 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     }
     // One direct message to one task (the input's, the card's and the pop-out's): {ok, how, text} with the line to show, or {ok: false, why, text}. Said in the task's thread, so the filter never hides it.
     // Not quiet: the person's words show as their own bubble (after the send, or at once when it may make a new chat: that takes long), then one line under it with the result. A refusal shows no bubble.
+    const directSlow = (task, options) => Boolean(options && options.new_chat) || chatGone(rowFor(task)) || isClosed(task);  // the words show as a bubble at once (a chat may be made: that takes long)
     async function directSend(task, text, options, quiet, empty) {  // `empty`: a closed task may be reopened, or checked, with no words (1.8.21)
-      const slow = !quiet && (Boolean(options && options.new_chat) || chatGone(rowFor(task)) || isClosed(task));
+      const slow = !quiet && directSlow(task, options);
       let bubble = null, line = null;
       if (slow) {
         bubble = text ? addYou(text, new Date().toISOString(), task) : null;
@@ -1453,16 +1495,26 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       if (result.ok) { SERVE.done(); poll().then(schedule, schedule); }  // 1.8.50: the board's rows too (the bridge draws from them): a task just handed shows at once
       return result;
     }
+    // The words stay in the box, which is off, and Send says "Working…" until the outcome (a bubble shows them at once when the send is slow, so then the box is cleared as before). Done: they are in the thread.
+    // Refused: the box is on again with the same words and the red line says why.
+    function directPending(on) {
+      routeBusy = on;
+      field.disabled = on || drawInputOff();
+      send.disabled = on || sendOff || sendCant;
+      if (on) { send.dataset.was = send.textContent; send.textContent = t("board.serve.working"); send.setAttribute("aria-busy", "true"); }
+      else { if (send.dataset.was !== undefined) send.textContent = send.dataset.was; delete send.dataset.was; send.removeAttribute("aria-busy"); }
+    }
+    const drawInputOff = () => Boolean(!filter && talkOff());
     async function submit_direct(target, typed) {
-      routeBusy = true;
       const options = direct.values();
-      field.value = "";
-      field.style.height = "auto";
+      const keep = !directSlow(target.task, options);
+      if (keep) directPending(true);
+      else { routeBusy = true; field.value = ""; field.style.height = "auto"; }
       routeComplete();
       drawDirect();
-      const result = await directSend(target.task, target.text, options);
-      routeBusy = false;
-      if (result.ok) { direct.clear(); drawInput(); return; }
+      let result;
+      try { result = await directSend(target.task, target.text, options); } finally { if (keep) directPending(false); else routeBusy = false; }
+      if (result.ok) { if (keep) { field.value = ""; field.style.height = "auto"; } direct.clear(); routeComplete(); drawInput(); return; }
       if (!field.value) field.value = typed;  // refused: the words come back into the input
       field.dispatchEvent(new Event("input"));
     }

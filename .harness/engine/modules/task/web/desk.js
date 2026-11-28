@@ -1398,8 +1398,12 @@
     if (!found || desk.waiting_why !== "accept") return null;
     const item = desk.actions.find((entry) => entry.action === "accept");
     const yes = item ? actionButton(actionRow(), item, "big") : null;
-    const not = h("button", {type: "button", class: "act big", "data-act": "not-yet", title: t("desk.accept.not_yet.tip"), disabled: served() && canAct() && typeof REPLY !== "undefined" ? null : "disabled"}, t("desk.accept.not_yet"));
+    const notOpen = () => served() && canAct() && typeof REPLY !== "undefined";
+    const not = h("button", {type: "button", class: "act big", "data-act": "not-yet", title: t("desk.accept.not_yet.tip"), disabled: notOpen() && !SERVE.running(desk.name, "accept") ? null : "disabled"}, t("desk.accept.not_yet"));
     not.addEventListener("click", () => { if (typeof REPLY !== "undefined") REPLY.open(); });
+    // While Accept and close runs, "Not yet" is off too (a person who says "not yet" while the task closes would race it); it is on again when the call ends without closing (a refusal, a window that was cancelled).
+    const guard = () => { const busy = SERVE.running(desk.name, "accept"); not.disabled = !notOpen() || busy; if (busy && not.isConnected) setTimeout(guard, 200); };
+    if (yes) yes.addEventListener("click", () => setTimeout(guard, 0));
     return h("section", {class: "tk-need strong tk-accept", "data-action": "accept"},
       h("div", {class: "tk-need-h"}, tag(t("task.waiting.accept"), "hot"), waitedLine()),
       h("p", {class: "hint"}, t("desk.accept.hint")),
@@ -1628,12 +1632,14 @@
     const send = () => {
       if (!ready_()) return;
       yes.disabled = true; yes.textContent = t("board.serve.working");
+      said.replaceChildren();  // the reason of the call before is not the answer to this one
       ACTIONS.call("/api/act", {action: "approve-action", task: desk.name, step: "act", code: input.value.trim(), seen: {code: item.code, files: viewedCalls.get(item.code) || {}}}, {act: "approve", key: item.code}).then((data) => { approvedCalls.set(String(item.code).toUpperCase(), {at: Date.now(), how: agentWord(data && data.result && data.result.agent), title: shortTitle(item), command: item.command}); landed([item.code]); SERVE.done(); }, (error) => { if (error.data && error.data.changed) { viewedCalls.delete(item.code); changedCalls.set(item.code, error.message); } said.replaceChildren(...SERVE.reasons(error.message)); arm(); yes.textContent = t("desk.outbox.approve"); });  // a file changed since View: View pulses again
     };
     yes.addEventListener("click", send);
     opens.forEach((open) => open.addEventListener("click", () => {
       if (!ready_()) return;
       opens.forEach((one) => { one.disabled = true; }); yes.disabled = true;
+      said.replaceChildren();
       ACTIONS.call("/api/act", {action: "task allow", task: desk.name, step: "act", env: open.dataset.conn, runner: "on", code: input.value.trim()}, {act: "approve", key: item.code}).then((data) => {
         const agent = (data && data.result && data.result.agent) || {};
         if (agent[item.code]) { openedCalls.set(String(item.code).toUpperCase(), {at: Date.now(), how: agentWord(agent[item.code]), title: shortTitle(item), command: item.command, names: [open.dataset.conn]}); landed([item.code]); }  // 1.8.55: green where it was, as for Approve

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import List, Optional, Pattern
 from urllib.parse import unquote
 
-from . import procenv
+from . import once, procenv
 
 _DRIVE = re.compile(r"^[A-Za-z]:/")
 
@@ -55,7 +55,7 @@ def resolve(raw: str, root: Path, cwd: str = "") -> List[str]:
         return []
     roots = {_normal(str(root))}
     try:
-        roots.add(_normal(procenv.realpath(str(root))))
+        roots.add(_normal(once.realpath(str(root))))
     except OSError:
         pass
     path = _normal(raw)
@@ -82,7 +82,7 @@ def repo_relative(raw: str, root: Path, cwd: str = "") -> List[Optional[str]]:
     """
     roots = {_normal(str(root))}
     try:
-        roots.add(_normal(procenv.realpath(str(root))))
+        roots.add(_normal(once.realpath(str(root))))
     except OSError:
         pass
     found: List[Optional[str]] = []

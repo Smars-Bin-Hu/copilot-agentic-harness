@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Pattern, Tuple
 
-from core import config, guardrails, messages, procenv, repo_paths, schema
+from core import config, guardrails, messages, once, procenv, repo_paths, schema
 from core.paths import policies_dir
 from core.guardrails import CORE_GUARDRAILS, HOME_FOLDER, PROGRAM_GUARDRAILS, ROOT_LEVEL_GUARDRAILS, ROOT_ONLY_GUARDRAILS, admin_locked, guardrail_paths, home_folders, missing_core
 
@@ -124,7 +124,7 @@ def root_texts(root: Optional[Path]) -> List[str]:
     found: List[str] = []
     if root is None:
         return found
-    spelled = [str(root), procenv.realpath(str(root))]
+    spelled = [str(root), once.realpath(str(root))]
     for text in list(spelled):
         if text.startswith(("/private/var/", "/private/tmp/", "/private/etc/")):
             spelled.append(text[len("/private"):])  # macOS: `/var` is a link to `/private/var`; a command may say either

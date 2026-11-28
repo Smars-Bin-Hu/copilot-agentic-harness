@@ -97,6 +97,17 @@ def _hold(root: Path, found: Dict[str, Any], who: str, error: BaseException) -> 
 
 
 def load_policy(root: Path, name: str) -> Dict[str, Any]:
+    """The policy `name` with its layers (the tool packs' and connections' systems for `tools`). Once per judgment of a tool call (`once`): a caller may change what it gets, so each gets a copy."""
+    from . import once
+
+    if not once.active():
+        return _load_policy(root, name)
+    import copy
+
+    return copy.deepcopy(once.value(("load_policy", str(root), name), lambda: _load_policy(root, name)))
+
+
+def _load_policy(root: Path, name: str) -> Dict[str, Any]:
     found = read_json(policies_dir(root) / f"{name}.json")
     for suffix in LAYERS:
         if name == "tools" and suffix == OVERRIDE_SUFFIX:  # the installed tool packs' systems: after the company pack's, before the person's own (1.7.12)

@@ -24,7 +24,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from . import config, gitread, messages, pace, repo_paths, schema
 from .paths import policies_dir
-from . import procenv, procrun
+from . import once, procenv, procrun
 
 POLICY_NAME = "target"
 REPO_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
@@ -190,7 +190,11 @@ def kb_registered(root: Path) -> bool:
 
 
 def company_folder(root: Path) -> Optional[Path]:
-    """`company/` of the first knowledge base that has one. Reads the policy only, as `knowledge_bases` does."""
+    """`company/` of the first knowledge base that has one. Reads the policy only, as `knowledge_bases` does. Once per judgment of a tool call (`once`): the gate asks for it many times."""
+    return once.value(("company_folder", str(root)), lambda: _company_folder(root))
+
+
+def _company_folder(root: Path) -> Optional[Path]:
     return next((path / COMPANY_DIR for _name, path in knowledge_bases(root) if (path / COMPANY_DIR).is_dir()), None)
 
 
@@ -227,8 +231,12 @@ def knowledge_bases(root: Path) -> List[Tuple[str, Path]]:
     """(name, folder) of every knowledge base: the registered ones and `knowledge-base/` of the harness folder.
 
     Reads the policy only (no git, no listing of repos_root): a hook calls it for every tool call. Never raises. A policy that cannot be read gives `knowledge-base/` only: `kb_fault` says so, and the gate does not let that
-    pass in silence (`govern.kb_systems`).
+    pass in silence (`govern.kb_systems`). Once per judgment of a tool call (`once`); each caller gets its own list.
     """
+    return list(once.value(("knowledge_bases", str(root)), lambda: _knowledge_bases(root)))
+
+
+def _knowledge_bases(root: Path) -> List[Tuple[str, Path]]:
     try:
         found = _registered(root)
     except Exception:  # noqa: BLE001 - a broken policy must not stop a hook; `kb_fault` reports it

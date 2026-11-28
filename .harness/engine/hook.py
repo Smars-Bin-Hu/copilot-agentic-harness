@@ -17,6 +17,7 @@ Everything the emergency answer needs is in this file: do not move it into a mod
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
@@ -37,6 +38,7 @@ try:  # nothing of the engine may stop this file from answering: a failure here 
     from core import breaker
     from core import callrecord
     from core import kbreads
+    from core import once
     from core import registry as registry_module
     from core import state as state_module
     from core.context import Context
@@ -614,7 +616,8 @@ def answer(raw: str, root: Path, origin: str = "local", pid: Optional[int] = Non
             output = emergency(root, raw, changed, key)
             record = refusal_record(raw, output, "integrity") or {"error": f"integrity: {changed}"}  # the refusal is in the log of the session, with a kind the pages name
         else:
-            with state_module.hook_waits():  # the locks of the judgment (approvals, autorun files, a task) are waited for as long as the session's, not the 20 s of a page
+            scope = once.judgment() if event_of(_payload(raw)) in OPTIMISTIC else contextlib.nullcontext()  # a tool call: the gate's policies and folders are worked out once (`core/once.py`); a prompt or a session start may install tool packs, so not there
+            with state_module.hook_waits(), scope:  # the locks of the judgment (approvals, autorun files, a task) are waited for as long as the session's, not the 20 s of a page
                 output, record = process(raw, root)
             if changed:  # a prompt or a session start: the agent hears of it at once
                 output = dict(output, additionalContext=(output.get("additionalContext", "") + "\n" if output.get("additionalContext") else "") + _say(root, key, changed))

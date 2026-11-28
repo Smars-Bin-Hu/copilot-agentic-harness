@@ -72,7 +72,7 @@ from core.paths import board_serve_file, board_serve_port, utc_now
 from core import company, programs as core_programs, reinstall, setup as core_setup, shortcmd, skillboard, wizard as core_wizard
 
 from . import chatrounds, testrecord
-from . import boardstream, hookserve, taskparts
+from . import boardstream, boardtopics, hookserve, taskparts
 from . import kbview
 from . import bundlejob, setupjob
 from . import taskfileedit
@@ -431,6 +431,7 @@ class Board:
         self.server: Any = None
         self.hub_check: Any = None  # 1.9.x: the checker thread, only with HARNESS_HUB_COMPARE
         self.hub: Any = None  # 1.9.x: the state hub, only with `board.core` = hub (`start_hub`); None is the classic board
+        self.side: Any = None  # 1.9.x: the Super queue and talk the streams share (`boardtopics.Side`), only with the hub
         self.versions = taskparts.Versions()  # 1.9.x: the version of each part of each task page (`/api/part`)
         self.part_locks: Dict[Tuple[str, str], threading.Lock] = {}  # 1.9.x: one build of a part of a task at a time; a slow part of one task never holds up another task (never pruned: a few small locks per task this board was asked about)
         self.part_guard = threading.Lock()
@@ -620,6 +621,7 @@ class Board:
         self.versions = taskparts.Versions(base=int(time.time() * 1000))  # a version of this run is never one of the run before
         self.part_memo = taskparts.Memo()  # 1.9.x: what each part was when last built; with the versions, so a number of the run before can never be matched
         listen_notices(self.hub.touch)
+        self.side = boardtopics.Side(self)
         self.hub.start()
         every = None
         if os.environ.get("HARNESS_HUB_COMPARE"):  # off unless asked: no thread, no cost
@@ -3342,21 +3344,7 @@ def handler_for(board: Board) -> type:
                     return self.answer(500, {"error": str(error)})
             if path == "/api/super":  # the super agent view (1.8.1): what waits for the person across the open tasks, from the same rows as /api/board; a read, with the same checks
                 try:
-                    result = board.rows()
-                    superfacts.put(board.root, result.get("rows") or [])  # 1.8.4: held calls, the question, the delivery, an error or a stuck chat: put on the rows, so `build` stays a pure function
-                    view = superview.build(result, tasklife.age_up_limit(board.root))  # 1.8.4: an old wait moves up one group
-                    paths = {superview.name_of(row): str(row["task"]) for row in result.get("rows") or []}
-                    says = []
-                    for item in view["items"]:
-                        if item["why"] in ("stopped", "accept", "cancelled") and item["task"] in paths:
-                            said = superroute.said_of(board.link, paths[item["task"]], superroute.MAX_SAY)  # the agent's last words, from what the link holds
-                            if said:
-                                item["said"] = superroute.cut(said, superroute.MAX_SAID)  # the card's two lines
-                                says.append({"id": item["id"], "task": item["task"], "why": item["why"], "text": said, "at": str(item.get("since") or "") or utc_now()})
-                    board.brain.note_says(says)  # 1.8.43: the whole words go to the task's thread in the chat, once per wait
-                    view["closed"] = superview.closed_of(result.get("rows") or [])  # 1.8.17: the closed tasks the board lists (the newest `closed_shown`), to open again with `/api/super/send`
-                    view["closed_more"] = int(result.get("hidden") or 0)  # the older closed tasks the board does not list: the Closed button says "N+"
-                    view["making"] = (result.get("making") or []) + superview.handed_of(result.get("rows") or [])  # 1.8.5: chats the board made whose task is not there yet; 1.8.50: and closed tasks just handed to an agent
+                    view = boardtopics.super_view(board)  # 1.9.x: the same work, shared with the stream's `super` topic
                     return self.answer(200, view)
                 except Exception as error:  # noqa: BLE001 - the page keeps what it shows
                     return self.answer(500, {"error": str(error)})

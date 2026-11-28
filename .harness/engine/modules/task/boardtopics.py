@@ -1,0 +1,243 @@
+"""1.9.x: the side topics of the change stream: `super` (the Super queue and the agent's talk) and `live:<name>` (the Live tab of one open task).
+
+The rows are numbered events of the state hub. These two are not: they are made for the reader, from memory, and sent on its stream without a number (a line `ev` with `topic` and no `seq`),
+so a page that is not looking at them is never told, the hub's list of events does not fill with them, and the numbers of the rows stay a line with no gap. Both are the answers the pages poll
+today, sent when they changed; the endpoints stay (the fallback, and the classic board).
+
+`super`: the view of `/api/super` (`super_view`, made from the hub's rows and the task folders as that endpoint always did) and the talk of `/api/super/talk`. One `Side` per board works them out
+and keeps the last (`current`): the readers share it, so ten pages are one computation. It is worked out again when the hub's number or the chats' pulse moved (at most every MIN_GAP seconds), and every
+VIEW_EVERY / TALK_EVERY seconds whatever happened (a task folder changes with no row changing). A change in time fields only (a wait that grew) is sent at most every TIME_EVERY seconds, as the rows do.
+The talk goes as changes: the scalars that differ, and for the three lists (`messages`, `asks`, `says`) `{ids, put}`: all the ids in order and the entries that are new or changed. A list whose entries have no
+unique id goes whole (an array).
+
+`live:<name>`: `VsLink.live` for the task, with the reader's own `rev` and `have`, so the answer is the one `/api/live` gives that page: whole at first, then only what changed (the items that did not change are stubs).
+From the link's memory: no file, no call to the host. Only the tasks a reader named are looked at, at most LIVE_GAP apart.
+
+This is what the board shows, never what decides whether a call is allowed: the gate and the hooks do not read it."""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from core.paths import utc_now
+
+from . import superfacts, superroute, superview, tasklife
+
+MIN_GAP = 0.25  # the least time between two works of the same kind, when only the hub's number or the pulse moved
+VIEW_EVERY = 5.0  # the queue is worked out at least this often (the poll of the page it replaces ran every 5 s)
+TALK_EVERY = 5.0
+TALK_THINKING = 1.5  # while the agent thinks the talk grows
+TIME_EVERY = 30.0  # a change in time fields only
+LIVE_GAP = 0.2  # the least time between two answers of one Live topic
+MAX_LIVE = 8  # Live topics one reader may have
+TIME_KEYS = ("as_of", "waited_s", "waiting_s", "unheld_s", "idle_s", "oldest_s")  # change with the clock
+LISTS = ("messages", "asks", "says")
+
+
+def trouble(what: str) -> None:
+    from . import statehub  # the hub's way of saying it (a traceback on the board's terminal); loaded when a board runs the hub
+    statehub.trouble(what)
+
+
+def super_view(board: Any) -> Dict[str, Any]:
+    """What `/api/super` answers: the open tasks' waits, from the board's rows (the hub's, with the hub), and what the caller adds to them. Raises what it raises (the endpoint says 500)."""
+    result = board.rows()
+    superfacts.put(board.root, result.get("rows") or [])  # 1.8.4: held calls, the question, the delivery, an error or a stuck chat: put on the rows, so `build` stays a pure function
+    view = superview.build(result, tasklife.age_up_limit(board.root))  # 1.8.4: an old wait moves up one group
+    paths = {superview.name_of(row): str(row["task"]) for row in result.get("rows") or []}
+    says = []
+    for item in view["items"]:
+        if item["why"] in ("stopped", "accept", "cancelled") and item["task"] in paths:
+            said = superroute.said_of(board.link, paths[item["task"]], superroute.MAX_SAY)  # the agent's last words, from what the link holds
+            if said:
+                item["said"] = superroute.cut(said, superroute.MAX_SAID)  # the card's two lines
+                says.append({"id": item["id"], "task": item["task"], "why": item["why"], "text": said, "at": str(item.get("since") or "") or utc_now()})
+    board.brain.note_says(says)  # 1.8.43: the whole words go to the task's thread in the chat, once per wait
+    view["closed"] = superview.closed_of(result.get("rows") or [])  # 1.8.17: the closed tasks the board lists (the newest `closed_shown`), to open again with `/api/super/send`
+    view["closed_more"] = int(result.get("hidden") or 0)  # the older closed tasks the board does not list: the Closed button says "N+"
+    view["making"] = (result.get("making") or []) + superview.handed_of(result.get("rows") or [])  # 1.8.5: chats the board made whose task is not there yet; 1.8.50: and closed tasks just handed to an agent
+    return view
+
+
+def live_key(board: Any, name: str) -> str:
+    """The key the link holds a task's chat under (the row's `task`, which the page sends to `/api/live`), from the hub's rows; the name itself when the hub does not hold it."""
+    hub = getattr(board, "hub", None)
+    try:
+        snap = hub.peek() if hub is not None and hasattr(hub, "peek") else hub.current() if hub is not None else None
+        row = ((snap or {}).get("rows") or {}).get(name)
+    except Exception:  # noqa: BLE001 - the name stands
+        row = None
+    return str(row.get("task") or name) if isinstance(row, dict) else name
+
+
+def plain(value: Any) -> Any:
+    """The value without the keys that change with the clock, at any depth."""
+    if isinstance(value, dict):
+        return {key: plain(item) for key, item in value.items() if key not in TIME_KEYS}
+    if isinstance(value, list):
+        return [plain(item) for item in value]
+    return value
+
+
+def signature(value: Any, strip: bool) -> str:
+    return json.dumps(plain(value) if strip else value, sort_keys=True, default=str, separators=(",", ":"))
+
+
+def talk_delta(prev: Optional[Dict[str, Any]], cur: Dict[str, Any]) -> Dict[str, Any]:
+    """What the talk is now, as changes on `prev` (None: all of it). Empty when nothing differs."""
+    out: Dict[str, Any] = {}
+    for key, value in cur.items():
+        if key not in LISTS and (prev is None or prev.get(key) != value):
+            out[key] = value
+    for key in LISTS:
+        new = cur.get(key)
+        if not isinstance(new, list):
+            continue
+        old = prev.get(key) if prev is not None and isinstance(prev.get(key), list) else None
+        if old is not None and old == new:
+            continue
+        ids = [item.get("id") if isinstance(item, dict) else None for item in new]
+        keys = [json.dumps(one, sort_keys=True, default=str) for one in ids]
+        if any(one is None for one in ids) or len(set(keys)) != len(keys):
+            out[key] = new  # no ids to go by: the page takes the list whole
+            continue
+        had = {json.dumps(item.get("id"), sort_keys=True, default=str): item for item in old or [] if isinstance(item, dict) and item.get("id") is not None}
+        out[key] = {"ids": ids, "put": [item for item, one in zip(new, keys) if had.get(one) != item]}
+    return out
+
+
+class Side:
+    """The queue and the talk of the Super view, worked out once for every reader (`current`)."""
+
+    def __init__(self, board: Any, clock: Callable[[], float] = time.monotonic) -> None:
+        self.board, self.clock = board, clock
+        self.lock = threading.Lock()
+        self.view: Optional[Dict[str, Any]] = None
+        self.talk: Optional[Dict[str, Any]] = None
+        self.vrev = self.trev = 0  # change numbers of the two; a reader sends what it has not got
+        self._vsig = self._tsig = ""
+        self._vexact = self._texact = ""
+        self._vtime = self._ttime = -1e9
+        self._mark: Any = None
+        self._view_at = self._talk_at = self._last = -1e9
+
+    def mark(self) -> Tuple[Any, str]:
+        """(the hub's number, the chats' pulse): both from memory."""
+        hub = getattr(self.board, "hub", None)
+        seq = hub.current()["seq"] if hub is not None else 0
+        try:
+            pulse = self.board.link.pulse()
+        except Exception:  # noqa: BLE001
+            pulse = ""
+        return seq, pulse
+
+    def current(self) -> Tuple[int, int, Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+        """(the queue's number, the talk's number, the queue, the talk). Worked out here when due; the readers that come together share one work."""
+        with self.lock:
+            now = self.clock()
+            mark = self.mark()
+            moved = mark != self._mark and now - self._last >= MIN_GAP
+            thinking = isinstance(self.talk, dict) and self.talk.get("state") == "thinking"
+            if self.view is None or moved or now - self._view_at >= VIEW_EVERY:
+                self._work_view(now)
+            if self.talk is None or moved or now - self._talk_at >= (TALK_THINKING if thinking else TALK_EVERY):
+                self._work_talk(now)
+            if moved:
+                self._mark, self._last = mark, now
+            return self.vrev, self.trev, self.view, self.talk
+
+    def _work_view(self, now: float) -> None:
+        self._view_at = now
+        try:
+            found = super_view(self.board)
+        except Exception:  # noqa: BLE001 - the readers keep the last queue
+            trouble("super topic: the queue failed")
+            return
+        self.view, self.vrev, self._vsig, self._vexact, self._vtime = self._put(found, self.vrev, self._vsig, self._vexact, self._vtime, now)
+
+    def _work_talk(self, now: float) -> None:
+        self._talk_at = now
+        try:
+            found = self.board.brain.talk()
+        except Exception:  # noqa: BLE001 - the readers keep the last talk
+            trouble("super topic: the talk failed")
+            return
+        self.talk, self.trev, self._tsig, self._texact, self._ttime = self._put(found, self.trev, self._tsig, self._texact, self._ttime, now)
+
+    @staticmethod
+    def _put(found: Dict[str, Any], rev: int, sig: str, exact: str, at: float, now: float) -> Tuple[Dict[str, Any], int, str, str, float]:
+        """The new number: up when the value differs beyond the time fields, or when only those differ and TIME_EVERY has passed since the last number."""
+        new_sig, new_exact = signature(found, True), signature(found, False)
+        if new_sig != sig:
+            return found, rev + 1, new_sig, new_exact, now
+        if new_exact != exact and now - at >= TIME_EVERY:
+            return found, rev + 1, new_sig, new_exact, now
+        return found, rev, sig, exact, at
+
+
+class Conn:
+    """What one reader of the stream has been sent of the side topics. `lines()` gives the lines that are due."""
+
+    def __init__(self, board: Any, topics: List[str], clock: Callable[[], float] = time.monotonic) -> None:
+        self.board, self.clock = board, clock
+        self.side = getattr(board, "side", None)
+        self.super = "super" in topics and self.side is not None
+        self.live: Dict[str, Dict[str, Any]] = {}
+        for topic in topics:
+            if topic.startswith("live:") and len(self.live) < MAX_LIVE and getattr(board, "link", None) is not None:
+                self.live[topic[5:]] = {"rev": "", "have": -1, "at": -1e9}
+        self.vrev = self.trev = 0
+        self.prev_talk: Optional[Dict[str, Any]] = None
+
+    def wants(self) -> bool:
+        return self.super or bool(self.live)
+
+    def fast(self) -> bool:
+        """True when a Live topic is followed: the chat changes between the hub's events, so the stream looks at the link more often."""
+        return bool(self.live)
+
+    def lines(self) -> List[Dict[str, Any]]:
+        out: List[Dict[str, Any]] = []
+        if self.super and self.side is not None:
+            try:
+                out.extend(self._super())
+            except Exception:  # noqa: BLE001 - a fault here must not end the stream
+                trouble("super topic failed")
+        for name, held in self.live.items():
+            try:
+                found = self._live(name, held)
+            except Exception:  # noqa: BLE001
+                trouble("live topic failed")
+                continue
+            if found is not None:
+                out.append(found)
+        return out
+
+    def _super(self) -> List[Dict[str, Any]]:
+        vrev, trev, view, talk = self.side.current()  # type: ignore[union-attr]
+        line: Dict[str, Any] = {"t": "ev", "topic": "super"}
+        if view is not None and vrev != self.vrev:
+            line["queue"] = view
+            self.vrev = vrev
+        if talk is not None and trev != self.trev:
+            delta = talk_delta(self.prev_talk, talk)
+            if delta:
+                line["talk"] = delta
+            self.prev_talk, self.trev = talk, trev
+        return [line] if len(line) > 2 else []
+
+    def _live(self, name: str, held: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        now = self.clock()
+        if now - held["at"] < LIVE_GAP:
+            return None
+        answer = self.board.link.live(live_key(self.board, name), held["rev"], held["have"])
+        if not isinstance(answer, dict) or answer.get("same") or "rev" not in answer:
+            return None
+        held["at"] = now
+        held["rev"] = str(answer["rev"])
+        number = answer.get("n")
+        held["have"] = number if isinstance(number, int) and not isinstance(number, bool) else -1
+        return {"t": "ev", "topic": "live:" + name, "live": answer}

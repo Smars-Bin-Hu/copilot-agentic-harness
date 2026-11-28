@@ -13,7 +13,7 @@ const LIVE = (function () {
   const SLOW = 3000;  // after a failed one
   const LINK_DOWN = ["starting", "none", "no-cli", "cli-failed", "cli-slow", "many", "error", "lost", "off"];  // why the link to VS Code itself is not there (the other reasons are about this task's chat)
 
-  const st = {task: "", rev: "", nodes: new Map(), groups: new Map(), wants: new Set(), timer: 0, busy: false, fails: 0, skew: 0, data: null, off: "", chat: null, held: [], approved: [], gates: [], marks: new Map(), listeners: [], needs: [], started: "", answer: false,
+  const st = {task: "", sub: "", rev: "", nodes: new Map(), groups: new Map(), wants: new Set(), timer: 0, busy: false, fails: 0, skew: 0, data: null, off: "", chat: null, held: [], approved: [], gates: [], marks: new Map(), listeners: [], needs: [], started: "", answer: false,
     // What the page has seen of the turn it shows (2026-11): `full` holds the last FULL version of every item by id; the order on the page is `head` (the person's message), then `older` (loaded with the button), then `tail` (from the answers).
     turn: "", have: -1, full: new Map(), head: "", older: [], tail: [], reach: 0, seen: false, epoch: 0, loadingOlder: false, hurry: false};
   const FOLD_AT = 320;  // a finished reply drawn higher than this (px) is folded to FOLD_TO
@@ -1347,8 +1347,22 @@ const LIVE = (function () {
 
   // --- the poll: once a second while something wants it and the page is seen; never two at a time ---------------------
   const wanted = () => st.wants.size > 0 && Boolean(st.task) && !st.off;
+  // 1.9.x: with the store on, the stream carries this task's Live state (topic `live:<name>`, boardtopics.py) while the tab is wanted and seen; the question below is then the fallback and runs only
+  // while the stream does not carry it (down, or the first line of the topic has not come).
+  const topicOf = () => (st.task ? "live:" + st.task.split("/").pop() : "");
+  const streamed = () => typeof STORE !== "undefined" && st.task !== "" && STORE.sideOk(topicOf());
+  function syncWant() {
+    if (typeof STORE === "undefined" || !STORE.on()) return;
+    const next = wanted() && !document.hidden && !unseen() ? topicOf() : "";
+    if (st.sub === next) return;
+    if (st.sub) STORE.want(st.sub, false);
+    st.sub = next;
+    if (next) STORE.want(next, true);
+  }
   function loop() {
     st.timer = 0;
+    syncWant();
+    if (wanted() && !document.hidden && !st.busy && !unseen() && streamed()) { st.timer = setTimeout(loop, EVERY); return; }  // the stream brings it; this timer only looks again whether it still does
     if (!wanted() || document.hidden || st.busy || unseen()) return;  // unseen (common.js): a frame of the workbench that is not shown; the workbench wakes it when it shows
     st.busy = true;
     const task = st.task;
@@ -1362,8 +1376,15 @@ const LIVE = (function () {
       if (wanted() && !document.hidden && !st.timer) st.timer = setTimeout(loop, hurry ? 0 : st.fails ? SLOW : EVERY);
     });
   }
-  function kick() { if (wanted() && !document.hidden && !st.timer && !st.busy) st.timer = setTimeout(loop, 0); }
-  document.addEventListener("visibilitychange", () => { if (document.hidden) { clearTimeout(st.timer); st.timer = 0; } else { st.arriveDue = true; kick(); } });
+  function kick() { syncWant(); if (wanted() && !document.hidden && !st.timer && !st.busy) st.timer = setTimeout(loop, 0); }
+  document.addEventListener("visibilitychange", () => { syncWant(); if (document.hidden) { clearTimeout(st.timer); st.timer = 0; } else { st.arriveDue = true; kick(); } });
+  if (typeof STORE !== "undefined") {
+    STORE.onSide((topic, answer) => {
+      if (!st.task || topic !== topicOf() || !wanted() || !answer || typeof answer !== "object") return;
+      st.fails = 0;
+      try { onData(answer); } catch (error) { console.error("live:", error); }
+    });
+  }
   // 1.9.x: with the store on, a change of this task's row asks the Live state at once, not at the next second. A question in flight asks again right after it.
   if (typeof STORE !== "undefined") {
     STORE.watch(() => {
@@ -1834,6 +1855,7 @@ const LIVE = (function () {
     // `key` wants the poll (the open tab, the open reply panel) or lets go of it.
     want(key, on) {
       if (on) st.wants.add(key); else st.wants.delete(key);
+      syncWant();
       if (!wanted()) { clearTimeout(st.timer); st.timer = 0; } else kick();
     },
     onChange(call) { st.listeners.push(call); },

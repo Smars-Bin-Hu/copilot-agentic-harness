@@ -386,7 +386,7 @@ class HooksRanTests(Case):
 
 
 class HookStartFilesTests(Case):
-    """(1.8.60) `hookdeadline.py` is one of the files the hook starts from."""
+    """(hook concurrency) `hookdeadline.py` is one of the files the hook starts from."""
 
     def copy_engine(self) -> Path:
         import shutil

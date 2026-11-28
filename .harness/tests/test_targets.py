@@ -351,7 +351,7 @@ class DoctorTests(HarnessTestCase):
 
 
 class SharedCacheTests(unittest.TestCase):
-    """(1.8.60) The board judges the calls of several sessions in threads of one process. The caches of this module are filled and trimmed by all of them, so they take a lock; here many threads ask for more keys than the caches hold."""
+    """(hook concurrency) The board judges the calls of several sessions in threads of one process. The caches of this module are filled and trimmed by all of them, so they take a lock; here many threads ask for more keys than the caches hold."""
 
     THREADS = 12
     SECONDS = 1.0

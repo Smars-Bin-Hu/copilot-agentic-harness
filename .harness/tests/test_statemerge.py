@@ -1,4 +1,4 @@
-"""`core.state.merge_changes` and `read_snapshot` (1.8.60): a tool call is judged on a snapshot of the session state and its own changes are put on the latest state under a short lock."""
+"""`core.state.merge_changes` and `read_snapshot` (hook concurrency): a tool call is judged on a snapshot of the session state and its own changes are put on the latest state under a short lock."""
 
 from __future__ import annotations
 
@@ -264,7 +264,7 @@ class BothMadeItTests(unittest.TestCase):
 
 
 class SentAtTests(unittest.TestCase):
-    """(1.8.60) The two short windows of the session state (the prompt that answers a held Stop; the transformed prompt that follows a prompt) are counted to when Copilot sent the event, not to when its hook is judged."""
+    """(hook concurrency) The two short windows of the session state (the prompt that answers a held Stop; the transformed prompt that follows a prompt) are counted to when Copilot sent the event, not to when its hook is judged."""
 
     def event(self, name: str, stamp, **fields):
         from adapters import detect

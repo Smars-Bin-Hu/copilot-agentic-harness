@@ -1,4 +1,4 @@
-"""The answer of the hook process before Copilot stops waiting for it (1.8.60). Loaded by `launch.py` first, which asks it to `arm` before anything is asked or judged. Standard library only, no import of the engine: it must work when the engine does not.
+"""The answer of the hook process before Copilot stops waiting for it (hook concurrency). Loaded by `launch.py` first, which asks it to `arm` before anything is asked or judged. Standard library only, no import of the engine: it must work when the engine does not.
 Copilot waits `LIMIT` seconds (`timeoutSec` of `.github/hooks/harness.json`, a test keeps the two the same) and then runs the call without the harness. So a timer answers first, `MARGIN` seconds before the limit, counted from the `timestamp` of
 the payload (believed only when it is at most LIMIT seconds old when the process begins; else counted from the start of the process): a refusal for a tool call ("busy, run it again"), the words as context for a prompt or a session start,
 nothing for any other event, and one line in the log of the session. Only `say` writes to the output, once. A timer that cannot be started is a refusal too."""

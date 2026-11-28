@@ -115,7 +115,7 @@ def tally_add(root: Path, task: str, key: str, value: Any = 1) -> None:
     """`key` is `files` (a path is added once), `denied` or `held` (a count). Never raises."""
     try:
         path = state_dir(root, task) / TALLY_FILE
-        with state_lock(path):  # (1.8.60) the calls of a worker session are judged at once: read, change and write back is one step. Nothing inside takes another lock
+        with state_lock(path):  # (hook concurrency) the calls of a worker session are judged at once: read, change and write back is one step. Nothing inside takes another lock
             found = tally_of(root, task)
             if key == "files":
                 files = found.setdefault("files", [])
@@ -150,7 +150,7 @@ def park_held_call(root: Path, task: str, tool: str, summary: str, denied: bool 
         path = tasks.task_dir(root, task) / QUESTIONS_FILE
         if not path.parent.is_dir():
             return  # no folder of the task: the write could not be made (the lock must not make the folder)
-        with state_lock(path):  # (1.8.60) the check of the last line and the write are one step, for held calls that are judged at once. The count in the tally was made above, outside: this lock is the innermost
+        with state_lock(path):  # (hook concurrency) the check of the last line and the write are one step, for held calls that are judged at once. The count in the tally was made above, outside: this lock is the innermost
             asked = questions_of(root, task)
             if asked and asked[-1]["text"] == what:
                 return

@@ -14,7 +14,7 @@ the request is not signed with the key of this board, it came too late (or the h
 restart, a file edited), the temp folder or the Python of the hook process is not ours (the session locks and the text rules would not be the same), or `core.procenv` (the environment and folder of the asking
 process for the judgment) is not there.
 
-(1.8.60) The calls of one session are judged one at a time (in no promised order: a batch of parallel calls has none), and the calls of different sessions are judged side by side (a thread each: every connection has its own). One judging
+(hook concurrency) The calls of one session are judged one at a time (in no promised order: a batch of parallel calls has none), and the calls of different sessions are judged side by side (a thread each: every connection has its own). One judging
 lock for the whole board meant that with ten agent sessions at once one slow judgment, or a burst, made the calls of all the others wait, and a call that waited 30 s ended at 80 to 100 s in the hook process. It is safe
 because everything the judgment keeps in files was already written for concurrent judgments (before the service every hook call was a process of its own: `core.state.state_lock` has its own handle for each
 acquisition, `atomic_write` its own temporary file), the environment, folder and language of the asking process are per thread (`core.procenv`), and the engine's memory is safe for threads. The window of a session is
@@ -176,7 +176,7 @@ class HookService:
         self.tree: Optional[treewatch.Tree] = None  # the memory of what `snapshot` lists: a call that finds no folder changed does not list them again
         self.server: Optional[Listener] = None
         self.thread: Optional[threading.Thread] = None
-        self.windows: Dict[str, List[Any]] = {}  # (1.8.60) session key -> [lock, calls using it]: one entry for each session that has a call in the service right now, read and written under `counting` only
+        self.windows: Dict[str, List[Any]] = {}  # (hook concurrency) session key -> [lock, calls using it]: one entry for each session that has a call in the service right now, read and written under `counting` only
         self.filing = threading.Lock()  # `start()` and the pace measure write the one file (and its one `.part`): not both at once
         self.counting = threading.Lock()
         self.timing = threading.Lock()  # guards `times_taken`: judgments of different sessions end at the same time
@@ -335,7 +335,7 @@ class HookService:
 
     @staticmethod
     def window_of(raw: str, hook: Any) -> Tuple[str, bool]:
-        """(1.8.60) The session key of the payload (as `session_key`) and whether the call takes no window (`hook.takes_no_lock`: a tool call judged on a snapshot of the session state; a subagent call, a question to the person and the call after a write keep their window, as every other event does), from one reading of the payload. Never raises: a payload or a `hook` that cannot be read
+        """(hook concurrency) The session key of the payload (as `session_key`) and whether the call takes no window (`hook.takes_no_lock`: a tool call judged on a snapshot of the session state; a subagent call, a question to the person and the call after a write keep their window, as every other event does), from one reading of the payload. Never raises: a payload or a `hook` that cannot be read
         gives the key it would have had and a window."""
         key = ""
         try:
@@ -374,7 +374,7 @@ class HookService:
                     del self.windows[key]
 
     def serve(self, sock: socket.socket) -> None:
-        """Judge one request. (1.8.60) A call waits for the window of its session, except a tool call that is judged on a snapshot of the session state (`hook.takes_no_lock`): a batch of parallel calls of one session waited for each other here, and the session state is now merged
+        """Judge one request. (hook concurrency) A call waits for the window of its session, except a tool call that is judged on a snapshot of the session state (`hook.takes_no_lock`): a batch of parallel calls of one session waited for each other here, and the session state is now merged
         under a short lock at the end of each judgment (`hook.judge_optimistic`), so they are judged at once."""
         mark = getattr(self.local, "mark", None)
         mark = mark if mark is not None else {"t": {}}

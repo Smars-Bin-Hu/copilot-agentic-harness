@@ -64,10 +64,10 @@ def mark(key: str, started: float) -> None:
         pass
 
 
-OPTIMISTIC = ("PreToolUse", "PostToolUse", "PostToolUseFailure")  # (1.8.60) the events judged on a snapshot of the session state and committed under a short lock (`judge_optimistic`); every other event holds the lock for the whole judgment
-LOCKED_KINDS = ("subagent", "ask")  # (1.8.60) tool calls that keep the lock for the whole judgment: the mapper cap and the worker ledger read, check and count in the state; `track_after` keeps the prompt a child's first prompt is matched with; the ask tool sets and clears `ask_since`. They are rare and not sent in big batches
-WRITE_KINDS = ("edit", "create")  # (1.8.60) after a write the task module notes what was written (`relay`: wrote, TASK.md, the documents of this prompt, and one row of `doc_writes` in the task): once a prompt, so the call that follows a write keeps the lock too. The judgment BEFORE a write changes nothing there and does not
-WATCHED_KEYS = ("admin", "active_task", "parent_session_id")  # (1.8.60) what a person's own command changes under the session lock (`admin on|off`, `task open|close`): a judgment that read these before the change must not answer after it
+OPTIMISTIC = ("PreToolUse", "PostToolUse", "PostToolUseFailure")  # (hook concurrency) the events judged on a snapshot of the session state and committed under a short lock (`judge_optimistic`); every other event holds the lock for the whole judgment
+LOCKED_KINDS = ("subagent", "ask")  # (hook concurrency) tool calls that keep the lock for the whole judgment: the mapper cap and the worker ledger read, check and count in the state; `track_after` keeps the prompt a child's first prompt is matched with; the ask tool sets and clears `ask_since`. They are rare and not sent in big batches
+WRITE_KINDS = ("edit", "create")  # (hook concurrency) after a write the task module notes what was written (`relay`: wrote, TASK.md, the documents of this prompt, and one row of `doc_writes` in the task): once a prompt, so the call that follows a write keeps the lock too. The judgment BEFORE a write changes nothing there and does not
+WATCHED_KEYS = ("admin", "active_task", "parent_session_id")  # (hook concurrency) what a person's own command changes under the session lock (`admin on|off`, `task open|close`): a judgment that read these before the change must not answer after it
 
 
 class GuardFailed(Exception):
@@ -181,7 +181,7 @@ def process(raw: str, root: Path) -> Tuple[Dict[str, Any], Dict[str, Any]]:
 
 
 def optimistic(event: HookEvent) -> bool:
-    """(1.8.60) Is this call judged on a snapshot of the session state (`judge_optimistic`)? A tool call, not one that calls a subagent or asks the person (`LOCKED_KINDS`), and not the call after a write (`WRITE_KINDS`).
+    """(hook concurrency) Is this call judged on a snapshot of the session state (`judge_optimistic`)? A tool call, not one that calls a subagent or asks the person (`LOCKED_KINDS`), and not the call after a write (`WRITE_KINDS`).
     The one rule for `process` and for the judging service (`takes_no_lock`), so the two cannot disagree."""
     if event.event not in OPTIMISTIC or event.tool_kind in LOCKED_KINDS:
         return False
@@ -189,7 +189,7 @@ def optimistic(event: HookEvent) -> bool:
 
 
 def takes_no_lock(payload: Any) -> bool:
-    """(1.8.60) `optimistic` for a payload that is not parsed yet: the judging service asks before it lets a call wait for the window of its session. Never raises: a payload that cannot be read keeps its window."""
+    """(hook concurrency) `optimistic` for a payload that is not parsed yet: the judging service asks before it lets a call wait for the window of its session. Never raises: a payload that cannot be read keeps its window."""
     try:
         return isinstance(payload, dict) and ENGINE_FAULT is None and optimistic(adapters.detect(payload).parse(payload))
     except BaseException:  # noqa: BLE001
@@ -197,7 +197,7 @@ def takes_no_lock(payload: Any) -> bool:
 
 
 def judge_optimistic(root: Path, event: HookEvent, names: List[str], guards: set) -> Tuple[Decision, List[Tuple[str, Decision]], List[str], Dict[str, Any], Optional[Dict[str, Any]], bool, Optional[str]]:
-    """(1.8.60) Judge a tool call on a snapshot of the session state, with no lock, and take the lock only to commit what the call changed. An agent sends up to ten parallel calls in one session; each judgment takes seconds
+    """(hook concurrency) Judge a tool call on a snapshot of the session state, with no lock, and take the lock only to commit what the call changed. An agent sends up to ten parallel calls in one session; each judgment takes seconds
     on a work computer, and under the file lock the last of them waited over 30 s. Most tool calls change nothing in the state, so they take no lock and write no file. A call that must be written (the state file does not
     exist yet, a module or the prune changed the state, a refusal the breaker counts, a subagent prompt `track_after` remembers) takes the lock, prunes the latest state, puts its own changes on it (`state_module.merge_changes`),
     counts the refusal and remembers the prompt there: the count is exact because it is made on the latest state under the lock. The modules run once, never again to settle a conflict: they write other files.
@@ -286,7 +286,7 @@ def state_stat(path: Path) -> Optional[Tuple[int, int, int]]:
 
 
 def changed_since(root: Path, event: HookEvent, path: Path, seen: Optional[Tuple[int, int, int]], base: Dict[str, Any]) -> List[str]:
-    """(1.8.60) The watched keys (`WATCHED_KEYS`) that a person's command changed in the state file since the snapshot, for a PreToolUse call only (a call that has run cannot be refused). The file is looked at again, and read again
+    """(hook concurrency) The watched keys (`WATCHED_KEYS`) that a person's command changed in the state file since the snapshot, for a PreToolUse call only (a call that has run cannot be refused). The file is looked at again, and read again
     only when it is not the file of the snapshot: another call's `denials` or a mark of a module is no reason to refuse. A state that cannot be read now raises, as at the snapshot (the call does not pass)."""
     if event.event != "PreToolUse" or state_stat(path) == seen:
         return []
@@ -485,7 +485,7 @@ def note(root: Path, where_: str, error: BaseException, raw: str = "") -> None:
 def fail_closed(root: Path, raw: str, error: BaseException) -> Dict[str, Any]:
     """The output when the whole hook failed to decide. A PreToolUse call that names a program or an MCP tool of a tool pack is refused with its own words (modules/gate/failclosed.py); every other call that may run a command or
     change a file is refused by `emergency`; reads and the other events pass (1.7.38, C13 FR 16 and 18).
-    (1.8.60) When the hook was only busy (a `TimeoutError`: the session's lock was not had in time, its state file could not be opened, or the session changed while the call was judged) a subagent call is refused
+    (hook concurrency) When the hook was only busy (a `TimeoutError`: the session's lock was not had in time, its state file could not be opened, or the session changed while the call was judged) a subagent call is refused
     too, with "run the same call again": it keeps the session's lock, so it was not judged at all, and its limits (the mapper's, the worker's) would not be counted. A read still passes, as with a broken engine
     (the person's decision, 2026-11-27: refusing reads whenever a session is busy costs more in daily use than the rare case it guards). The known risk: a read that passes this way was not judged, so a read the
     gate would have refused (the key of the hook service) passes while the session is busy. A refusal the modules already made is not affected: it stands (`judge_optimistic`)."""

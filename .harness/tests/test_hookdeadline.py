@@ -1,4 +1,4 @@
-"""The hook answers before Copilot stops waiting for it (1.8.60). Copilot waits `LIMIT` seconds (`timeoutSec` of `.github/hooks/harness.json`) and then runs the call without the harness; `launch.py` loads `hookdeadline.py`, which answers `MARGIN` seconds before that,
+"""The hook answers before Copilot stops waiting for it (hook concurrency). Copilot waits `LIMIT` seconds (`timeoutSec` of `.github/hooks/harness.json`) and then runs the call without the harness; `launch.py` loads `hookdeadline.py`, which answers `MARGIN` seconds before that,
 counted from the `timestamp` of the payload: a refusal for a tool call, the words as context for a prompt or a session start, `{}` for any other event, and one line in the log of the session. See
 `.claude/loops/2026-11-25-hook-concurrency/DESIGN.md` section 2.
 

@@ -49,7 +49,7 @@ ALLOWED = pre_tool(SESSION, "Read", {"path": "a.txt"})
 
 
 def prompt_of(session: str) -> Dict[str, Any]:
-    """A call that keeps the window of its session (1.8.60: a tool call takes no window, a prompt does): the held-window tests send it."""
+    """A call that keeps the window of its session (hook concurrency: a tool call takes no window, a prompt does): the held-window tests send it."""
     return payload("UserPromptSubmit", session, prompt="hello")
 
 
@@ -1520,7 +1520,7 @@ if __name__ == "__main__":
 
 @needs_procenv
 class SessionWindowTests(Rig):
-    """(1.8.60) The calls of one session are judged one at a time, the calls of different sessions side by side."""
+    """(hook concurrency) The calls of one session are judged one at a time, the calls of different sessions side by side."""
 
     def watch_answer(self, stuck: Tuple[str, ...] = (), raises: Tuple[str, ...] = (), pause: float = 0.15) -> Dict[str, Any]:
         """`hook.answer` is wrapped: it counts how many threads are inside it for each session and altogether."""
@@ -1571,7 +1571,7 @@ class SessionWindowTests(Rig):
         self.assertGreaterEqual(seen["most_all"], 2)
 
     def test_two_tool_calls_of_one_session_are_judged_together(self) -> None:
-        """(1.8.60) A batch of parallel tool calls of one session takes no window: the session state is merged under a short lock at the end of each judgment."""
+        """(hook concurrency) A batch of parallel tool calls of one session takes no window: the session state is merged under a short lock at the end of each judgment."""
         self.set_wait(30)
         seen = self.watch_answer(pause=0.4)
         with concurrent.futures.ThreadPoolExecutor(4) as pool:

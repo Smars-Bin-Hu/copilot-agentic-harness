@@ -39,7 +39,7 @@ def _linked(words: Dict[str, str]) -> Dict[str, str]:
 
 
 def table(language: str = DEFAULT_LANGUAGE) -> Dict[str, str]:
-    found = _TABLES.get(language)  # one look, and the answer is the one that was looked at: `fresh_table` may drop the kept table from a page's thread between a check and a second look (1.8.60)
+    found = _TABLES.get(language)  # one look, and the answer is the one that was looked at: `fresh_table` may drop the kept table from a page's thread between a check and a second look (hook concurrency)
     if found is None:
         try:
             with table_path(language).open(encoding="utf-8-sig") as handle:

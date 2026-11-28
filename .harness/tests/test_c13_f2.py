@@ -621,7 +621,7 @@ class FaultInjectionTests(SqlCase):
                 self.assertEqual(self.inject(target, self.event(line)), {}, (target, line))
 
     def test_a_failure_of_the_whole_hook_refuses_a_governed_call_and_leaves_local_work(self) -> None:
-        # (1.8.60) a tool call reads the session state without its lock (`read_snapshot`) and takes `session` only to write: the reading is what fails the whole hook for it now. A `session` that fails
+        # (hook concurrency) a tool call reads the session state without its lock (`read_snapshot`) and takes `session` only to write: the reading is what fails the whole hook for it now. A `session` that fails
         # when nothing is to be written is not met at all, and the call is judged as ever (the last lines below).
         for target in ("hook.registry_module.load_registry", "hook.state_module.read_snapshot", "hook.adapters.detect"):
             self.closed(self.inject(target, self.event(self.GOVERNED)), target)

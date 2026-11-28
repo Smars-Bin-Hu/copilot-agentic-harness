@@ -232,7 +232,7 @@ class StateTests(unittest.TestCase):
         import hookclient
         import hookdeadline
 
-        self.assertEqual(state.SESSION_LOCK_SECONDS, 120.0)  # (1.8.60) the lock of a session is waited for as long as a hook process keeps for its own judgment, and far under the deadline of the hook
+        self.assertEqual(state.SESSION_LOCK_SECONDS, 120.0)  # (hook concurrency) the lock of a session is waited for as long as a hook process keeps for its own judgment, and far under the deadline of the hook
         self.assertGreater(state.SESSION_LOCK_SECONDS, state.LOCK_TIMEOUT_SECONDS)
         self.assertLessEqual(state.SESSION_LOCK_SECONDS, hookclient.LOCAL)
         self.assertLess(state.SESSION_LOCK_SECONDS, hookdeadline.LIMIT - hookdeadline.MARGIN)

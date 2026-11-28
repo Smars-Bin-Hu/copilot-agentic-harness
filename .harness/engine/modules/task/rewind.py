@@ -129,7 +129,7 @@ def take(root: Path, task: str, session: str, kind: str = "prompt") -> Optional[
             if size > limits["max_file_mb"] * 1024 * 1024:
                 files[relative] = {"size": size, "mtime": mtime, "big": True}
                 continue
-            if before.get("sha") and before.get("size") == size and before.get("mtime") == mtime:  # (1.8.60) its copy is there: only `prune` takes copies away, and it keeps every copy a kept point names
+            if before.get("sha") and before.get("size") == size and before.get("mtime") == mtime:  # (hook concurrency) its copy is there: only `prune` takes copies away, and it keeps every copy a kept point names
 
                 files[relative] = {"sha": before["sha"], "size": size, "mtime": mtime}
                 continue
@@ -165,12 +165,12 @@ def note_harness(root: Path, task: str, session: str) -> None:
         atomic_write(store / INDEX, points)
 
 
-SWEEP_EVERY = 30  # (1.8.60) every this many points `prune` looks at every copy kept, for copies no point names (a point that was never written: the process ended between the copy and the list)
+SWEEP_EVERY = 30  # (hook concurrency) every this many points `prune` looks at every copy kept, for copies no point names (a point that was never written: the process ended between the copy and the list)
 
 
 def prune(store: Path, points: List[Dict[str, Any]], keep: int, newest: Optional[Dict[str, Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
     """Keep the newest `keep` points of the person's messages, and the points taken before a rewind that are newer than the oldest of them; drop the contents no point names.
-    (1.8.60) A copy goes when a dropped point named it and no kept point does. It looked at every copy kept at every message once 30 points were kept (some 400 file operations of a task of 300 files);
+    (hook concurrency) A copy goes when a dropped point named it and no kept point does. It looked at every copy kept at every message once 30 points were kept (some 400 file operations of a task of 300 files);
     now only the copies of the dropped points are looked at, and the lists of the kept points are read only for a copy the newest point (`newest`, the files of the point just taken) does not name.
     Every SWEEP_EVERY points the whole store is looked at as before, for copies that no point names."""
     prompts = [item for item in points if item.get("kind") == "prompt"][-keep:] if keep else []

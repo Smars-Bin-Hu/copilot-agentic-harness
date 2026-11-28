@@ -675,7 +675,7 @@ class PickerTests(unittest.TestCase):
 
 
 class FoundInPlaceSharedTests(unittest.TestCase):
-    """(1.8.60) The board asks `found_in_place` for several sessions at once, in threads of one process: the kept answers are read and trimmed under a lock."""
+    """(hook concurrency) The board asks `found_in_place` for several sessions at once, in threads of one process: the kept answers are read and trimmed under a lock."""
 
     def test_many_threads_with_more_folders_than_kept_get_their_own_answer(self) -> None:
         problems: list = []

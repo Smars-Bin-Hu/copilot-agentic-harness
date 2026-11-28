@@ -72,7 +72,7 @@ class PointTests(RewindCase):
         return {path.name for path in (rewind.folder(self.root, TASK) / rewind.OBJECTS).rglob("*") if path.is_file()}
 
     def test_a_dropped_point_takes_away_only_the_copies_no_kept_point_names(self) -> None:
-        """(1.8.60) Only the copies of the dropped points are looked at, not the whole store: the same copies go as when every copy was looked at."""
+        """(hook concurrency) Only the copies of the dropped points are looked at, not the whole store: the same copies go as when every copy was looked at."""
         self.policy(points=3)
         self.write("STAYS.md", "never changes")
         for number in range(6):
@@ -107,7 +107,7 @@ class PointTests(RewindCase):
         self.assertIn(rewind.manifest(self.root, TASK, rewind.SWEEP_EVERY)["files"]["PLAN.md"]["sha"], self.objects())
 
     def test_a_copy_taken_away_by_hand_is_said_to_be_lost_and_comes_back_when_the_file_changes(self) -> None:
-        """(1.8.60) An unchanged file is not checked for its copy (only `prune` takes copies away). A copy removed by hand: going back names the file as lost; a change makes a new copy."""
+        """(hook concurrency) An unchanged file is not checked for its copy (only `prune` takes copies away). A copy removed by hand: going back names the file as lost; a change makes a new copy."""
         self.write("PLAN.md", "plan")
         first = rewind.take(self.root, TASK, SESSION)
         sha = rewind.manifest(self.root, TASK, first["seq"])["files"]["PLAN.md"]["sha"]

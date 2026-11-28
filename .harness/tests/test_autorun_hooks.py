@@ -372,7 +372,7 @@ class HeldCallTests(HookCase):
         autorun.park_held_call(Path("/nonexistent/x"), "no/task", "bash", "x")  # never raises
 
     def test_parallel_tally_adds_lose_nothing(self) -> None:
-        """(1.8.60) Tool calls of one session are judged at once: the tally file has a lock of its own."""
+        """(hook concurrency) Tool calls of one session are judged at once: the tally file has a lock of its own."""
         import sys
         import threading
 

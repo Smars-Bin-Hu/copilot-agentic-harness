@@ -481,7 +481,7 @@ def check_hook_timeouts(report: Report, root: Path, now: Optional[float] = None)
 
 
 def late_start_words(root: Path) -> str:
-    """(1.8.60) The end of the error about calls that ran without the gate: how many hook rows of the recent sessions began `hookdeadline.LIMIT` seconds (600) or more after Copilot started them (`t.pre`), the hook processes that were too late for the deadline. "" when none or the rows cannot be read."""
+    """(hook concurrency) The end of the error about calls that ran without the gate: how many hook rows of the recent sessions began `hookdeadline.LIMIT` seconds (600) or more after Copilot started them (`t.pre`), the hook processes that were too late for the deadline. "" when none or the rows cannot be read."""
     try:
         late = sum(1 for row in recent_calls(root) if (stage_of(row, "pre") or 0.0) >= LATE_START_MS)
     except Exception:  # noqa: BLE001 - the error stands without it
@@ -607,7 +607,7 @@ def slowest_stage(rows: List[Dict[str, Any]]) -> str:
 
 
 def check_hook_deadline(report: Report, root: Path, rows: Optional[List[Dict[str, Any]]] = None) -> None:
-    """(1.8.60) Hook calls that the hook process answered by its own deadline (`why` = `deadline`: ran out of time while judging; `deadline-start`: the process began 540 to 600 s late; `deadline-arm`: the timer could not be started).
+    """(hook concurrency) Hook calls that the hook process answered by its own deadline (`why` = `deadline`: ran out of time while judging; `deadline-start`: the process began 540 to 600 s late; `deadline-arm`: the timer could not be started).
     A PreToolUse call was refused with "run it again", so no call went ungated; a UserPromptSubmit or SessionStart went on with a note to the agent; any other event got an empty answer and its work was skipped. The hook is too
     slow on this computer: a warning with the count of each reason, the newest time and the slowest stage of those rows (`t` of the row), and how many of them were tool calls and how many other calls."""
     try:
@@ -945,7 +945,7 @@ HOOK_START_CONSEQUENCE = {"launch.py": "doctor.hookstart.launch", "hookdeadline.
 
 def check_hook_start(report: Report, root: Path) -> None:
     """(1.7.38, C13 FR2 4) The files the hook starts from, `launch.py`, `hookdeadline.py` and `hook.py`, can be compiled. A syntax error in `hook.py` made the hook exit with no answer; the launcher now refuses commands and writes in its place,
-    and this says which file and line so that the person can put it back. (1.8.60) `hookdeadline.py` is the same: the launcher cannot load it and refuses in its place. A fault in `launch.py` itself cannot be covered: Copilot cannot start it."""
+    and this says which file and line so that the person can put it back. (hook concurrency) `hookdeadline.py` is the same: the launcher cannot load it and refuses in its place. A fault in `launch.py` itself cannot be covered: Copilot cannot start it."""
     folder = root / ".harness" / "engine"
     bad = 0
     for name in ("launch.py", "hookdeadline.py", "hook.py"):

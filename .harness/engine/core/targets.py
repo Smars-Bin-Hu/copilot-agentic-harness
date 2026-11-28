@@ -307,7 +307,7 @@ TREES_KEPT = 8  # the trees of the newest commits read: a board that runs for da
 BLOBS_KEPT_BYTES = 64 * 1024 * 1024
 _TREES: Dict[Tuple[str, str], "Tree"] = {}
 _BLOBS: Dict[Tuple[str, str], bytes] = {}
-_KEPT_LOCK = threading.Lock()  # (1.8.60) the board judges calls of several sessions in threads of one process; both dicts are read, filled and trimmed under it. Never held while git runs: two threads may read the same commit once each, which is harmless
+_KEPT_LOCK = threading.Lock()  # (hook concurrency) the board judges calls of several sessions in threads of one process; both dicts are read, filled and trimmed under it. Never held while git runs: two threads may read the same commit once each, which is harmless
 
 
 class Tree:

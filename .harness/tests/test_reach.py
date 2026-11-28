@@ -85,7 +85,7 @@ class ReachTests(unittest.TestCase):
 
 
 class SharedFileTests(unittest.TestCase):
-    """(1.8.60) The board judges calls of several sessions in threads of one process: calls of listed systems that end together each keep their line, and the file is never a mixed text."""
+    """(hook concurrency) The board judges calls of several sessions in threads of one process: calls of listed systems that end together each keep their line, and the file is never a mixed text."""
 
     def test_calls_that_end_together_all_keep_their_line(self) -> None:
         import threading

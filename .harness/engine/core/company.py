@@ -504,7 +504,7 @@ def skills_part(company: Path) -> List[Dict[str, Any]]:
 FOUND_FOR = 10.0  # seconds a "found in place" answer is kept in the board server, at most
 FOUND_KEPT = 8
 _found: Dict[str, Tuple[float, Tuple[Any, ...], List[str]]] = {}
-_FOUND_LOCK = threading.Lock()  # (1.8.60) the board judges calls of several sessions in threads of one process; `_found` is read and trimmed under it, never while `layout` runs
+_FOUND_LOCK = threading.Lock()  # (hook concurrency) the board judges calls of several sessions in threads of one process; `_found` is read and trimmed under it, never while `layout` runs
 
 
 def _looks(kb: Path) -> Tuple[Any, ...]:

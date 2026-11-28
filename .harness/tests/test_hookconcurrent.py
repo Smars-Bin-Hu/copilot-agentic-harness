@@ -1,4 +1,4 @@
-"""Judgments that run at once in one process must not touch each other (1.8.60): the board's judging service judges the calls of different sessions side by side, in threads of one process.
+"""Judgments that run at once in one process must not touch each other (hook concurrency): the board's judging service judges the calls of different sessions side by side, in threads of one process.
 
 Two judgments at once share memory (the modules of the engine, the caches of the board, the message table). The dangerous outcome is that data of one call reaches another: a wrong verdict, the text of one session in the
 answer of another, a state file with the values of another session. An audit of the code found no such structure; this is the proof by running it, which is a matter of chance, so it pushes hard (many sessions, many calls, a thread
@@ -511,7 +511,7 @@ class SharedTaskTests(unittest.TestCase):
             self.assertFalse(errors.exists() and errors.read_text(encoding="utf-8").strip(), where)
 
 
-# --- one session, a batch of parallel calls (1.8.60) -----------------------------------------------------------------------------------------------
+# --- one session, a batch of parallel calls (hook concurrency) -----------------------------------------------------------------------------------------------
 
 BATCH, MAP, FRESH, FLIP = "cc-batch", "cc-map", "cc-fresh", "cc-flip"
 BATCH_ROUNDS = 4
@@ -680,7 +680,7 @@ def wholesale(latest: Dict[str, Any], before: Dict[str, Any], after: Dict[str, A
 
 @needs_procenv
 class OneSessionBatchTests(unittest.TestCase):
-    """(1.8.60) A batch of parallel tool calls of one session is judged at once and the session state ends as it does when the same calls are judged one after another."""
+    """(hook concurrency) A batch of parallel tool calls of one session is judged at once and the session state ends as it does when the same calls are judged one after another."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -868,7 +868,7 @@ def run_batch_on(root: Path, watch_dir: Path, datas: List[Dict[str, Any]], pause
 
 @needs_procenv
 class ChangedMeanwhileTests(unittest.TestCase):
-    """(1.8.60) A person's own command (`admin off`, `task close`) changes the session state under its lock. A judgment that read the state before it must not answer after it: a call that may change a file is refused as busy."""
+    """(hook concurrency) A person's own command (`admin off`, `task close`) changes the session state under its lock. A judgment that read the state before it must not answer after it: a call that may change a file is refused as busy."""
 
     def setUp(self) -> None:
         self.base = batch_root()

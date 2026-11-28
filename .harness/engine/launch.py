@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The one file `.github/hooks/harness.json` starts (1.7.38, C13 FR2 4) as `python -S` (not `-I`: its `-E` turns off the system Python's bytecode cache on macOS and ignores PYTHONUTF8). Standard library only, small on purpose (a test keeps it under 80 lines).
-It loads `hookdeadline.py` first (1.8.60: answers before Copilot stops waiting), asks the judging service in the board (`hookclient.py`: its answer counts only when it is signed), and with no answer, for any reason, loads `hook.py` and runs it here (`HARNESS_HOOK_ORIGIN` says why).
+It loads `hookdeadline.py` first (hook concurrency: answers before Copilot stops waiting), asks the judging service in the board (`hookclient.py`: its answer counts only when it is signed), and with no answer, for any reason, loads `hook.py` and runs it here (`HARNESS_HOOK_ORIGIN` says why).
 When `hook.py` or `hookdeadline.py` cannot be loaded, it answers in their place the way `hook.py` answers when the engine cannot decide: a command, a file change and any tool it does not know are refused, with the file and the fault; reads, asking the user and subagents stay; a prompt or a session start gets the words as context."""
 import time
 

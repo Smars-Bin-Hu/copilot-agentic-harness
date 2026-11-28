@@ -54,11 +54,11 @@ def read(root: Path) -> Dict[str, Dict[str, Any]]:
     return found if isinstance(found, dict) else {}
 
 
-_NOTING = threading.Lock()  # (1.8.60) the board judges calls of several sessions in threads of one process: `note_call` reads the file, changes one line and writes it under this lock, so two calls that end together both keep their line
+_NOTING = threading.Lock()  # (hook concurrency) the board judges calls of several sessions in threads of one process: `note_call` reads the file, changes one line and writes it under this lock, so two calls that end together both keep their line
 
 
 def _write(root: Path, found: Dict[str, Dict[str, Any]]) -> None:
-    """Put the file in place whole. The temporary file has a name of its own (1.8.60): with the one name `reach.tmp`, two writers at once (two hooks, or two judgments in the board) could put a mixed text in place, which reads as nothing known."""
+    """Put the file in place whole. The temporary file has a name of its own (hook concurrency): with the one name `reach.tmp`, two writers at once (two hooks, or two judgments in the board) could put a mixed text in place, which reads as nothing known."""
     target = path(root)
     target.parent.mkdir(parents=True, exist_ok=True)
     handle = tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=str(target.parent), prefix="reach.", suffix=".tmp", delete=False)

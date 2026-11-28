@@ -251,7 +251,7 @@ class TemplateTests(unittest.TestCase):
 
 
 class TableSharedTests(unittest.TestCase):
-    """(1.8.60) A page of the board drops the kept table of a language when its file changed (`fresh_table`) while a judgment in another thread asks for a text: `table` must not find the table gone between its check and its return."""
+    """(hook concurrency) A page of the board drops the kept table of a language when its file changed (`fresh_table`) while a judgment in another thread asks for a text: `table` must not find the table gone between its check and its return."""
 
     def test_a_table_dropped_by_another_thread_is_never_a_key_error(self) -> None:
         problems: List[str] = []

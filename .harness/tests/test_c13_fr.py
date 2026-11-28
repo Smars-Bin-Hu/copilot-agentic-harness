@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 from typing import Any, Dict, List
@@ -1317,6 +1318,7 @@ class InterfaceAndWordsTests(ListedCase):
         found.doctor_line()
         self.assertEqual(len(runs), 1, "nothing changed: no new run")
         (self.root / ".harness" / "policies" / "tools.override.json").write_text(json.dumps({"systems": {}}), encoding="utf-8")
+        found.mark_kept = None  # (doctor-split) the mark of the files is worked out at most every MARK_EVERY s: as if that time had passed
         found.doctor_line()
         for _ in range(50):
             if len(runs) == 2 and not found.running:

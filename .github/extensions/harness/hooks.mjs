@@ -17,7 +17,7 @@ import { execFileSync, spawn } from "node:child_process";
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", ".."); // three folders up from extension.mjs; never process.cwd()
 export const DUE = 540; // seconds from the call: when the hook process would answer by itself (the same as hookclient.ENDS)
 export const QUEUE = 180; // seconds the service may take to begin the call
-const AFTER = 15; // seconds after `due` that a started call is still waited for
+const MIN_LOCAL = 3; // seconds: with less left before the deadline of the call, the hook process is not started
 const WINDOW = 5000; // ms for the hello and for the line that says `queued`
 const BEAT_MS = 2000;
 export const DENIED = "The harness could not judge this call (the extension got no answer from the board and the hook process gave none). Run it again, and tell the user if it keeps happening.";
@@ -172,7 +172,7 @@ function readInfo(root) {
 }
 
 // connect and prove that the other side has the key: `{sock, next, key, nonce}` or `{why}`
-async function connect(root) {
+async function connect(root, ms = WINDOW) {
     const [info, problem] = readInfo(root);
     if (!info) return { why: problem };
     const sock = net.connect({ host: "127.0.0.1", port: info.port });
@@ -186,7 +186,7 @@ async function connect(root) {
         });
         const nonce = crypto.randomBytes(16).toString("hex");
         sock.write(canonical({ v: 2, nonce }) + "\n");
-        const hello = parse(await next(WINDOW));
+        const hello = parse(await next(ms));
         if (!hello) {
             sock.destroy();
             return { why: "hello" };
@@ -226,24 +226,25 @@ export async function ask(raw, opts = {}) {
     const root = opts.root || ROOT;
     const python = opts.python || "python";
     const queue = opts.queue || QUEUE;
-    const due = opts.due || DUE;
-    const link = await connect(root);
+    const end = opts.end || Date.now() / 1000 + (opts.due || DUE); // the one deadline of the call (epoch seconds): nothing here waits past it
+    const left = (most) => Math.max(0, Math.min(most, (end - Date.now() / 1000) * 1000));
+    const link = await connect(root, left(WINDOW));
     if (!link.sock) return { output: null, board: false, why: link.why };
     const { sock, next, key, nonce } = link;
     try {
         const now = Date.now() / 1000;
-        const request = { v: 3, nonce, raw, env: { ...process.env }, cwd: root, py: pythonVersion(python), pid: process.pid, deadline: now + queue, due: now + due };
+        const request = { v: 3, nonce, raw, env: { ...process.env }, cwd: root, py: pythonVersion(python), pid: process.pid, deadline: Math.min(now + queue, end), due: end };
         request.mac = sign(key, nonce, crypto.createHash("sha256").update(canonical(request)).digest("hex"));
         sock.write(canonical(request) + "\n");
-        const queued = parse(await next(WINDOW));
+        const queued = parse(await next(left(WINDOW)));
         if (!queued) return { output: null, board: false, why: "wait" };
         if (queued.ok === false) return { output: null, board: false, why: String(queued.why) };
         if (queued.queued !== true || !same(queued.mac, sign(key, nonce, "queued"))) return { output: null, board: false, why: "reply" };
-        const start = parse(await next(queue * 1000));
+        const start = parse(await next(left(queue * 1000)));
         if (!start) return { output: null, board: false, why: "wait" };
         if (start.ok === false) return { output: null, board: false, why: String(start.why) };
         if (start.start !== true || !same(start.mac, sign(key, nonce, "start"))) return { output: null, board: false, why: "reply" };
-        const answer = parse(await next((due + AFTER) * 1000));
+        const answer = parse(await next(left(Infinity)));
         if (!answer || answer.ok !== true || !answer.output || typeof answer.output !== "object" || Array.isArray(answer.output)) return { output: null, board: false, why: "lost-after-start" };
         if (!same(answer.mac, sign(key, nonce, canonical(answer.output)))) return { output: null, board: false, why: "mac" };
         const board = answer.board === true && same(answer.bmac, sign(key, nonce, "board:1"));
@@ -277,7 +278,7 @@ export function local(raw, why, opts = {}) {
         const timer = setTimeout(() => {
             child.kill();
             finish(null);
-        }, (opts.localLimit || DUE + AFTER) * 1000);
+        }, Math.min(opts.localLimit || Infinity, Math.max(0, (opts.end || Infinity) - Date.now() / 1000)) * 1000);
         child.stdout.on("data", (chunk) => (out += chunk.toString("utf8")));
         child.on("error", () => finish(null));
         child.on("close", () => {
@@ -291,8 +292,10 @@ export function local(raw, why, opts = {}) {
 
 // the service first; with no signed answer, one hook process. `via` says which gave the output.
 export async function judgeCall(raw, opts = {}) {
+    opts = { ...opts, end: opts.end || Date.now() / 1000 + (opts.due || DUE) };
     const got = await ask(raw, opts);
     if (got.output) return { output: got.output, board: got.board, via: "service", why: "" };
+    if (opts.end - Date.now() / 1000 < (opts.minLocal === undefined ? MIN_LOCAL : opts.minLocal)) return { output: null, board: false, via: "none", why: got.why || "deadline" };
     const output = await local(raw, got.why, opts);
     return { output, board: false, via: output ? "local" : "none", why: got.why };
 }

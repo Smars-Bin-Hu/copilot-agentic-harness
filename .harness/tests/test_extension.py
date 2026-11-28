@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -41,8 +42,8 @@ def sign(key, *parts):
 class FakeService:
     """A judging service as hookclient.py and the extension see it: hello, a signed v3 request (answered with queued, start and a signed answer), or a present line followed by signed beats."""
 
-    def __init__(self, root, output=None, board=True, bmac="good", output_mac="good", refuse=False, silent_present=False):
-        self.root, self.output, self.board, self.bmac, self.output_mac, self.refuse, self.silent_present = Path(root), output if output is not None else {}, board, bmac, output_mac, refuse, silent_present
+    def __init__(self, root, output=None, board=True, bmac="good", output_mac="good", refuse=False, silent_present=False, hang=False):
+        self.root, self.output, self.board, self.bmac, self.output_mac, self.refuse, self.silent_present, self.hang = Path(root), output if output is not None else {}, board, bmac, output_mac, refuse, silent_present, hang
         self.requests, self.present, self.beats, self.bad = [], [], [], []
         self.sock = socket.socket()
         self.sock.bind(("127.0.0.1", 0))
@@ -104,6 +105,9 @@ class FakeService:
             self.requests.append(line)
             send({"queued": True, "mac": sign(KEY, nonce, "queued")})
             send({"start": True, "mac": sign(KEY, nonce, "start")})
+            if self.hang:
+                time.sleep(30)
+                return
             answer = {"ok": True, "output": self.output, "mac": sign(KEY, nonce, canonical(self.output)) if self.output_mac == "good" else "0" * 64}
             if self.board is not None:
                 answer["board"] = self.board
@@ -295,6 +299,24 @@ class ExtensionTests(unittest.TestCase):
                 self.assertIsNone(self.call(env={"FAKE_OUT": "{}"}), "a board that signs wrong is not believed: no allow")
                 self.assertEqual(self.launched()["asked"], why)
                 self.services.pop().stop()
+
+    def test_a_service_that_hangs_after_start_ends_the_call_by_its_deadline_and_no_process_is_started(self):
+        self.service(output={}, board=True, hang=True)
+        opts = dict(self.opts(), due=4, queue=3, minLocal=1)
+        began = time.time()
+        got = self.node(RUN, {"fn": "handle", "args": ["onPreToolUse", {"sessionId": "s", "toolCallId": "c", "toolName": "bash", "toolArgs": {"command": "x"}}, {}, opts]}, {"FAKE_OUT": "{}"})
+        self.assertEqual(got["value"]["permissionDecision"], "deny")
+        self.assertLess(time.time() - began, 9)  # the deadline (4 s) plus the start of node, not the sum of the waits
+        self.assertIsNone(self.launched())
+        got = self.node(RUN, {"fn": "handle", "args": ["onPostToolUse", {"sessionId": "s", "toolCallId": "c", "toolName": "bash", "toolArgs": {}}, {}, opts]})
+        self.assertTrue(got["undef"])
+
+    def test_a_service_that_refuses_at_once_still_starts_the_process_with_the_time_left(self):
+        self.service(output={}, board=True, refuse=True)
+        out = {"permissionDecision": "deny", "permissionDecisionReason": "no"}
+        got = self.call(env={"FAKE_OUT": json.dumps(out)})
+        self.assertEqual(got, out)
+        self.assertEqual(self.launched()["asked"], "busy")
 
     def test_when_nothing_can_judge_a_tool_call_is_denied(self):
         got = self.call(env={"FAKE_FAIL": "1"})

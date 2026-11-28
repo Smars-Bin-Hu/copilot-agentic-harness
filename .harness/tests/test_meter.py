@@ -49,6 +49,13 @@ class CountTests(MeterCase):
         self.assertEqual((found["n"], found["wall_ms"], found["cpu_ms"], found["max_ms"]), (3, 2000.0, 1000.0, 1500.0))
         self.assertEqual(found["min1"], {"n": 3, "wall_ms": 2000.0, "cpu_ms": 1000.0})
 
+    def test_a_peak_is_the_longest_of_many_and_not_their_sum(self) -> None:
+        meter.add("page.x", 0.5, n=5, peak=0.3)
+        meter.add("page.x", 0.2, n=2, peak=0.1)
+        row = self.row("page.x")
+        self.assertEqual((row["n"], row["wall_ms"], row["max_ms"]), (7, 700.0, 300.0))
+        self.assertEqual(self.row("page.x")["min1"]["n"], 7)
+
     def test_timed_records_wall_and_cpu_and_a_block_that_raises(self) -> None:
         with meter.timed("t"):
             time.sleep(0.02)

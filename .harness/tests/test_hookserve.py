@@ -31,7 +31,7 @@ from support import HOOK, REPO, HarnessTestCase, make_root, payload, post_tool, 
 import hook
 import hookclient
 import integrity
-from core import filecache
+from core import filecache, meter
 from modules.gate import commands
 from modules.task import hookserve
 
@@ -520,6 +520,44 @@ class FailureTests(Rig):
             if saved is not None:
                 core.procenv = saved  # type: ignore[attr-defined]
 
+
+
+class MeterTests(Rig):
+    """1.9.x: the service counts what it does in the board's meter (only counts: what it answers is tested above)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        meter.enable(False)
+        meter.enable()
+        self.addCleanup(meter.enable, False)
+
+    def rows(self, root: Optional[Path] = None, session: str = SESSION) -> Dict[str, Any]:  # type: ignore[override]
+        return {row["name"]: row for row in meter.snapshot()["rows"]}
+
+    @needs_procenv
+    def test_a_judged_call_has_a_queue_a_judge_and_a_call_row_and_a_refusal_has_its_reason(self) -> None:
+        self.assertEqual(self.talk(data=ALLOWED, deadline=time.time() + 20)[0].get("start"), True)
+        rows = self.rows()
+        for name in ("hookserve.queue", "hookserve.judge", "hookserve.call"):
+            self.assertEqual(rows[name]["n"], 1, name)
+        self.assertGreaterEqual(rows["hookserve.call"]["wall_ms"], rows["hookserve.judge"]["wall_ms"])
+        self.assertEqual(self.talk(deadline=time.time() - 1), [{"ok": False, "why": "late"}])
+        self.assertEqual(self.talk(sign=False), [{"ok": False, "why": "key"}])
+        self.assertEqual(self.talk(v=1), [{"ok": False, "why": "request"}])
+        rows = self.rows()
+        self.assertEqual((rows["hookserve.late"]["n"], rows["hookserve.refused.key"]["n"], rows["hookserve.refused.request"]["n"]), (1, 1, 1))
+        self.assertEqual(rows["hookserve.call"]["n"], 1)  # a refused call is no judged call
+
+    def test_an_unknown_reason_is_other_and_an_error_is_one_row(self) -> None:
+        for why in ("something-new", "error:ValueError", "error:KeyError"):
+            self.service.refuse(mock.Mock(), why, {"t": {}})
+        rows = self.rows()
+        self.assertEqual((rows["hookserve.refused.other"]["n"], rows["hookserve.refused.error"]["n"]), (1, 2))
+
+    def test_a_meter_that_is_off_costs_nothing_and_breaks_nothing(self) -> None:
+        meter.enable(False)
+        self.assertEqual(self.talk(deadline=time.time() - 1), [{"ok": False, "why": "late"}])
+        self.assertEqual(meter.snapshot()["rows"], [])
 
 
 class GuardrailFileTests(Rig):

@@ -14,7 +14,7 @@ import threading
 import time
 from typing import Any, Callable, Dict, List, Optional
 
-from core import tasks
+from core import meter, tasks
 
 from . import boardlook, boardtopics
 
@@ -81,6 +81,30 @@ def whole(value: Any) -> int:
     return int(number(value, 0.0, 9e15))
 
 
+PAGE_MS_MAX = 3.6e6  # an hour: a page report with a longer time is not a measure
+PAGE_COUNT_MAX = 1e6
+
+
+def page_report(data: Dict[str, Any]) -> None:
+    """1.9.x: what the page measured about itself since its last report, `pg` in the body of a stream, state or look request (memory only, never sent back or stored by name):
+    `lt` long tasks (count), `ltsum` and `ltmax` their total and longest time in ms; `lag` stream events taken, `lagsum` and `lagmax` how late they came in ms (counted by the page against the first line of its connection,
+    so the clock of the page and the clock of the board need not agree). Numbers only, each clamped; anything else is ignored. Never raises."""
+    try:
+        if not meter.enabled():
+            return None
+        found = data.get("pg")
+        if not isinstance(found, dict):
+            return None
+        count, total, top = (number(found.get(key), 0.0, high) for key, high in (("lt", PAGE_COUNT_MAX), ("ltsum", PAGE_MS_MAX * 100), ("ltmax", PAGE_MS_MAX)))
+        if count >= 1:
+            meter.add("page.longtask", min(total, PAGE_MS_MAX * 100) / 1000.0, n=int(count), peak=top / 1000.0)  # n long tasks, their sum; max_ms is the longest one
+        count, total, top = (number(found.get(key), 0.0, high) for key, high in (("lag", PAGE_COUNT_MAX), ("lagsum", PAGE_MS_MAX * 100), ("lagmax", PAGE_MS_MAX)))
+        if count >= 1:
+            meter.add("page.lag", total / 1000.0, n=int(count), peak=top / 1000.0)  # n events, their summed lateness; max_ms is the latest one
+    except Exception:  # noqa: BLE001 - a note about the page never breaks a request
+        return None
+
+
 def snapshot(current: Dict[str, Any], topics: List[str]) -> Dict[str, Any]:
     """The snap (section 4.1) of the topics asked for."""
     snap: Dict[str, Any] = {}
@@ -128,6 +152,8 @@ def stream(handler: Any, board: Any, data: Dict[str, Any]) -> None:
     if looks is None or getattr(board, "hub", None) is None:
         return serve(handler, board, data)
     name = page_of(handler, data)
+    meter.add("stream.open")
+    page_report(data)
     looks.seen(name, data.get("visible") is not False, stream=True)
     try:
         return serve(handler, board, data)
@@ -140,7 +166,8 @@ def look(handler: Any, board: Any, data: Dict[str, Any]) -> None:
     looks = getattr(board, "looks", None)
     if getattr(board, "hub", None) is None or looks is None:
         return handler.answer(200, {"off": True})
-    looks.seen(page_of(handler, data), data.get("visible") is not False)
+    page_report(data)
+    looks.seen(page_of(handler, data), data.get("visible") is not False)  # a repeat of the same state is no new look: `seen` fires only when the page comes in front
     return handler.answer(200, {"ok": True})
 
 
@@ -181,7 +208,7 @@ def serve(handler: Any, board: Any, data: Dict[str, Any]) -> None:
             put(handler, {"t": "resync"})
             return None
         for event in news:  # every event goes out, whatever the topics: a page that skipped one would see a gap in the numbers
-            if not put(handler, {**event, "t": "ev"}):
+            if not put(handler, {**event, "t": "ev", "ts": int(time.time() * 1000)}):  # `ts`: when it was sent, for the page's lateness measure (it compares its own clock to itself, see `page_report`)
                 return None
             last = max(last, whole(event.get("seq")))
             spoke = time.monotonic()
@@ -205,6 +232,8 @@ def state(handler: Any, board: Any, data: Dict[str, Any]) -> None:
     hub = getattr(board, "hub", None)
     if hub is None:
         return handler.answer(200, {"off": True})
+    meter.add("stream.poll")
+    page_report(data)
     looks = getattr(board, "looks", None)
     if looks is not None:
         looks.seen(page_of(handler, data), data.get("visible") is not False, poll=True)

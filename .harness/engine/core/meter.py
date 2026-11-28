@@ -48,10 +48,12 @@ def enable(on: bool = True) -> None:
             pass
 
 
-def add(name: str, seconds: float = 0.0, cpu: float = 0.0, n: int = 1) -> None:
+def add(name: str, seconds: float = 0.0, cpu: float = 0.0, n: int = 1, peak: Optional[float] = None) -> None:
+    """`peak`: the longest single time in this call when `seconds` is the sum of `n` of them (a page report); `max_ms` is then the peak, not the sum."""
     if not _on:
         return
     try:
+        top = seconds if peak is None else peak
         bucket = int(clock() // BUCKET_S)
         with _lock:
             row = _rows.get(name)
@@ -64,8 +66,8 @@ def add(name: str, seconds: float = 0.0, cpu: float = 0.0, n: int = 1) -> None:
             row[0] += n
             row[1] += seconds
             row[2] += cpu
-            if seconds > row[3]:
-                row[3] = seconds
+            if top > row[3]:
+                row[3] = top
             slots = row[4]
             slot = slots.get(bucket)
             if slot is None:

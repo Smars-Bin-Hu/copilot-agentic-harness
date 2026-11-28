@@ -41,6 +41,15 @@ class LooksTests(unittest.TestCase):
         self.looks.seen("p1", False)
         self.assertFalse(self.looks.watching())
 
+    def test_the_pages_report_every_30_seconds_is_no_new_look_and_no_new_stream(self) -> None:
+        self.looks.seen("p1", True, stream=True)
+        for _ in range(5):
+            self.now[0] += 30.0
+            self.assertFalse(self.looks.seen("p1", True))  # `/api/look` with the state it already has (and numbers for the meter)
+        self.assertEqual(self.came, [1])
+        self.assertEqual(self.looks.pages["p1"]["streams"], 1)
+        self.assertTrue(self.looks.watching())
+
     def test_a_page_that_connects_in_front_asks_for_one_scan_and_says_it_once(self) -> None:
         self.assertTrue(self.looks.seen("p1", True, stream=True))
         self.assertFalse(self.looks.seen("p1", True))  # in front already

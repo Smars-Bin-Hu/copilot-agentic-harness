@@ -44,7 +44,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
-from core import pace, state, treewatch
+from core import meter, pace, state, treewatch
 from core.paths import runtime_dir, utc_now
 
 FILE = "hookserve.json"
@@ -55,6 +55,7 @@ READ_SECONDS = 10.0  # a client that sent no whole request line in this time is 
 HELLO_LIMIT = 1024  # bytes of the hello line
 HELLO_SECONDS = 2.0  # the hello is a few bytes: a client that takes longer is not a hook process
 SLOTS = 64  # connections served at once: a call waits for its turn up to half a minute, so many wait together (they cost a thread each and nothing else)
+REFUSED_WHY = ("request", "key", "stale", "tmp", "python", "procenv", "closed", "error")  # the reasons the meter names; any other is `other`
 TOOK_CAP = 30.0  # seconds: what a judgment is thought to take never counts for more (one stuck judgment must not make the service refuse every call)
 MARGIN = 0.3  # seconds that must be left before the deadline of the request when the start line is sent: a call that the hook process is about to give up on is not begun
 NONCE = re.compile(r"[0-9a-f]{32}\Z")
@@ -341,6 +342,9 @@ class HookService:
     def refuse(self, sock: socket.socket, why: str, mark: Optional[Dict[str, Any]] = None) -> None:
         if mark is not None:
             mark["why"] = why
+        if mark is not None and meter.enabled():  # the meter counts a call that was read and not judged (a request that sent no whole line is no call and is not counted)
+            reason = "late" if why == "late" else (why.split(":", 1)[0] if why.split(":", 1)[0] in REFUSED_WHY else "other")
+            meter.add("hookserve.late" if reason == "late" else "hookserve.refused." + reason)
         try:
             self.say(sock, {"ok": False, "why": why})
         except OSError:
@@ -484,9 +488,15 @@ class HookService:
                 output = self.hook.answer(raw, self.root, origin="service", pid=pid if isinstance(pid, int) and not isinstance(pid, bool) else None, nonce=nonce, times=self.times(request, mark))
             with self.timing:
                 self.times_taken.append(time.monotonic() - judging)
+            counting = meter.enabled()
+            if counting:
+                meter.add("hookserve.queue", mark["t"].get("queue", 0.0) / 1000.0)  # the window wait, the judgment and the whole call of a judged call
+                meter.add("hookserve.judge", time.monotonic() - judging)
             if not isinstance(output, dict):
                 return
             self.say(sock, {"ok": True, "output": output, "mac": sign(self.key, nonce, canonical(output))})
+            if counting:
+                meter.add("hookserve.call", time.monotonic() - began)
         except OSError:
             return
         except BaseException as error:  # noqa: BLE001 - before the start line: the hook process judges; after it (`hook.answer` never raises) the connection just ends

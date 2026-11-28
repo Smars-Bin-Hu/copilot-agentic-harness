@@ -230,6 +230,64 @@ class StateTests(HubCase):
         self.assertNotIn("events", data)
 
 
+class MeterTests(HubCase):
+    """1.9.x: what the stream paths and the page's own report put into the board's meter."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        deadline = time.time() + 10
+        while not meter.enabled() and time.time() < deadline:
+            time.sleep(0.02)
+        self.assertTrue(meter.enabled())
+
+    def rows(self) -> Dict[str, Any]:
+        return {row["name"]: row for row in meter.snapshot()["rows"]}
+
+    def count(self, name: str) -> int:
+        return self.rows().get(name, {"n": 0})["n"]
+
+    def look(self, body: Dict[str, Any]) -> Any:
+        return self.request("POST", "/api/look", body, cookie=self.pair())
+
+    def test_open_and_poll_are_counted_and_an_event_line_has_the_time_it_was_sent(self) -> None:
+        opened, polled = self.count("stream.open"), self.count("stream.poll")
+        _connection, response = self.open_stream()
+        self.line(response)
+        self.hub.emit("beta")
+        event = self.line(response)
+        self.assertLessEqual(abs(event["ts"] - time.time() * 1000), 5000)
+        self.assertEqual(self.count("stream.open"), opened + 1)
+        self.request("POST", "/api/state", {"topics": ["rows"], "since": 0, "wait": 0}, cookie=self.pair())
+        self.assertEqual(self.count("stream.poll"), polled + 1)
+
+    def test_a_page_report_becomes_rows_and_nothing_else_of_it_is_kept(self) -> None:
+        before = self.count("page.longtask"), self.count("page.lag")
+        self.assertEqual(self.look({"page": "p1", "visible": True, "pg": {"lt": 3, "ltsum": 400, "ltmax": 250, "lag": 10, "lagsum": 500, "lagmax": 120, "name": "secret-task"}})[1].get("ok"), True)
+        rows = self.rows()
+        self.assertEqual(rows["page.longtask"]["n"], before[0] + 3)
+        self.assertEqual(rows["page.lag"]["n"], before[1] + 10)
+        self.assertGreaterEqual(rows["page.longtask"]["max_ms"], 250.0)
+        self.assertGreaterEqual(rows["page.lag"]["max_ms"], 120.0)
+        self.assertNotIn("secret-task", str(meter.snapshot()))
+
+    def test_a_silly_report_is_clamped_or_ignored(self) -> None:
+        before = self.count("page.longtask"), self.count("page.lag")
+        for bad in ("x", 5, [1], {"lt": "9", "ltmax": -1, "lag": True, "lagsum": 1e300}, {"lt": float("inf")}, {"lt": 0, "lag": 0}):
+            self.assertEqual(self.look({"page": "p2", "visible": True, "pg": bad})[0], 200)
+        self.assertEqual((self.count("page.longtask"), self.count("page.lag")), before)
+        self.look({"page": "p2", "visible": True, "pg": {"lt": 1e12, "ltsum": 1e300, "ltmax": 1e300}})  # a count over the bound and times over it count as nothing
+        self.assertEqual(self.count("page.longtask"), before[0])
+        self.look({"page": "p2", "visible": True, "pg": {"lt": 2, "ltsum": 1e9, "ltmax": 1e9}})
+        self.assertLessEqual(self.rows()["page.longtask"]["max_ms"], 3.6e6)
+
+    def test_a_report_on_the_stream_and_state_bodies_counts_too(self) -> None:
+        before = self.count("page.lag")
+        _connection, response = self.open_stream({"topics": ["rows"], "since": 0, "pg": {"lag": 4, "lagsum": 40, "lagmax": 20}})
+        self.line(response)
+        self.request("POST", "/api/state", {"topics": ["rows"], "since": 0, "wait": 0, "pg": {"lag": 1, "lagsum": 5, "lagmax": 5}}, cookie=self.pair())
+        self.assertEqual(self.count("page.lag"), before + 5)
+
+
 class PairingTests(HubCase):
     def test_stream_and_state_need_the_pairing_and_notice_does_not(self) -> None:
         for path in ("/api/stream", "/api/state"):

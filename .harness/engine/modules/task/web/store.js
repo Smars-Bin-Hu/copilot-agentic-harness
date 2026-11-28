@@ -11,7 +11,7 @@
 "use strict";
 
 const STORE = (function () {
-  const IDLE = 30000, RETRY = 60000, WAIT = 20, BACK = 5000, LINE = 1 << 20, TOPICS = ["rows", "acts"], MAX_SIDE = 9, GRACE = 5000;
+  const IDLE = 30000, RETRY = 60000, WAIT = 20, BACK = 5000, LINE = 1 << 20, TOPICS = ["rows", "acts"], MAX_SIDE = 9, GRACE = 5000, REPORT_EVERY = 30000;
   let on = false, framed = false, epoch = "", seq = 0, link = "down";
   let byName = {}, order = [], meta = {}, pending = [];
   const watchers = [], actors = [], windows = [], sideWatchers = [];
@@ -188,10 +188,45 @@ const STORE = (function () {
   // and a change of that is told to /api/look. A page that comes to the front makes the board build once.
   const PAGE = Math.random().toString(36).slice(2, 12) + Date.now().toString(36).slice(-4);
   const front = () => typeof document === "undefined" || document.visibilityState !== "hidden";
-  const body = (full, topics) => ({topics: topics || TOPICS, since: full ? 0 : seq, epoch: full ? "" : epoch, page: PAGE, visible: front()});
+  // What the page measures about itself, for the board's meter: long tasks (where the browser has the observer) and how late stream lines come. Numbers only, taken and cleared by `report()`, which rides on
+  // requests the page makes anyway (the stream and state bodies, /api/look). Lateness is the line's age on arrival (the page's clock against the line's `ts`) minus the smallest age seen on this connection, so the
+  // difference between the page's clock and the board's cancels; it shows how much later than its best a line came. A browser without the observer reports no long tasks.
+  let pg = {lt: 0, ltsum: 0, ltmax: 0, lag: 0, lagsum: 0, lagmax: 0}, ageLow = Infinity;
+  const clock = () => (typeof performance !== "undefined" && performance.now ? performance.now() : Date.now());
+  let measuring = false;  // `start` sets it only when the board says its meter is on (`meter` in the page's data): with it off the page watches nothing, keeps no number and starts no timer
+  function measure() {
+    measuring = true;
+    try {
+      if (typeof PerformanceObserver === "function" && PerformanceObserver.supportedEntryTypes && PerformanceObserver.supportedEntryTypes.indexOf("longtask") >= 0) {
+        new PerformanceObserver((list) => { for (const entry of list.getEntries()) { pg.lt++; pg.ltsum += entry.duration; if (entry.duration > pg.ltmax) pg.ltmax = entry.duration; } }).observe({type: "longtask", buffered: false});
+      }
+    } catch (error) { /* no observer: no long tasks */ }
+    if (!framed) { const timer = setInterval(reportLater, REPORT_EVERY); if (timer && timer.unref) timer.unref(); }
+  }
+  function lateness(line) {
+    if (!measuring || !line || line.t !== "ev" || typeof line.ts !== "number") return;
+    const age = clock() - line.ts;  // the page's clock minus the board's: wrong by the skew, the same wrong for every line of a connection
+    if (age < ageLow) ageLow = age;
+    const late = age - ageLow;
+    pg.lag++; pg.lagsum += late; if (late > pg.lagmax) pg.lagmax = late;
+  }
+  function report() {
+    const out = pg;
+    if (!out.lt && !out.lag) return undefined;
+    pg = {lt: 0, ltsum: 0, ltmax: 0, lag: 0, lagsum: 0, lagmax: 0};
+    for (const key of Object.keys(out)) out[key] = Math.round(out[key]);
+    return out;
+  }
+  const body = (full, topics) => Object.assign({topics: topics || TOPICS, since: full ? 0 : seq, epoch: full ? "" : epoch, page: PAGE, visible: front()}, withReport());
+  function withReport() { const found = report(); return found ? {pg: found} : {}; }
   function lookNow() {
     if (!on || framed || typeof fetch !== "function" || typeof SERVE === "undefined" || !SERVE.wire) return;
-    try { SERVE.wire("/api/look", {page: PAGE, visible: front()}).catch(() => {}); } catch (error) { /* the next change tries again */ }
+    try { SERVE.wire("/api/look", Object.assign({page: PAGE, visible: front()}, withReport())).catch(() => {}); } catch (error) { /* the next change tries again */ }
+  }
+  // A page that stays on one stream for hours has no other request to carry its numbers: while it is in front and has something to say, /api/look says it every 30 s (the same state, so the board counts no new look).
+  function reportLater() {
+    if (!on || framed || !front() || (!pg.lt && !pg.lag)) return;
+    lookNow();
   }
   const stop = (c) => { try { if (c) c.abort(); } catch (error) { /* gone already */ } };
 
@@ -219,6 +254,7 @@ const STORE = (function () {
       openStream(fullAgain);
     };
     quiet();
+    ageLow = Infinity;  // a new connection is measured against its own first line
     SERVE.wire("/api/stream", body(full, topics), ctl ? ctl.signal : undefined).then((response) => {
       if (mine !== sgen) return;
       if (!response.ok || !response.body || !response.body.getReader) throw new Error("no stream");
@@ -229,6 +265,7 @@ const STORE = (function () {
         try { line = JSON.parse(text); } catch (error) { return true; }  // one bad line is one bad item
         if (line && line.t === "resync") { reconnect(true); return false; }
         const result = take(line);
+        lateness(line);
         if (result === "gap") { reconnect(line.t === "hello" && line.epoch !== epoch); return false; }
         if (line && line.t === "hello") { again = 0; polling = false; pgen++; stop(pctl); clearTimeout(retry); setLink("stream"); if (windows.length) send(Object.assign(hello(), {fresh: true})); }
         else if (line && line.t === "ev" && result === "ok") again = 0;
@@ -323,6 +360,7 @@ const STORE = (function () {
     }
     listen();
     if (!framed && typeof document !== "undefined" && document.addEventListener) { document.addEventListener("visibilitychange", lookNow); }
+    if (data.meter === true) measure();
     if (framed) ask(); else openStream(false);
     changed();
   }

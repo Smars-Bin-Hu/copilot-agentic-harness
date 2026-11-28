@@ -311,7 +311,7 @@ This is about time on your machine, not model credits: a board that is slow whil
 ### What 1.9 does
 
 - **One "changed" mark per task.** What writes a task (a hook judgment, a `harness` command, a file the board watches) marks it.
-- **Only the marked rows are rebuilt.** A full rebuild still runs every 2 minutes as a safety net, and a light one every 30 s for rows whose text depends on the clock.
+- **Only the marked rows are rebuilt.** A rebuild of every task is only a safety net and runs rarely (see "The safety-net scan" below); a light one runs every 30 s for rows whose text depends on the clock.
 - **The task page comes in parts.** A part of a task with no new mark answers "same" without reading a file. A walk of a task folder uses the directory entries, and a file that did not change is not opened again.
 - **Background loops ask the file system only when something they depend on changed.**
 - **The hook judging service tells the board which session it judged**, so the board looks at the hook log only every 15 s, as a fallback.
@@ -335,7 +335,22 @@ Measured on a Mac copy slowed down to behave like a slow office machine: a file 
 - The hook times also contain the work on judging hook calls side by side, which landed at the same time. With the board's changes alone the median went from 24.3 s to 18.7 s.
 - A task changed by a hook reaches the task List in 1.6 to 2.4 s (median, worst 2.9 s) when the machine is quiet, and in about 3 s (worst about 9 s) during the replay.
 
+### The safety-net scan
+
+The board learns of almost every change without looking: a `harness` command tells it, the hook judging service tells it after every tool call and every message of an agent it judged, and the board's own buttons tell it. Three rare cases tell nobody: a task file edited by hand, a hook call that a hook process judged by itself (no board service, or a late answer), and a notice we forgot to wire. For these the board looks at files on a timer.
+
+A missed change only makes the screen late. The hooks, the gate and the `harness` commands never read the board's memory, and a button pressed on a stale screen runs the same code as the command, which reads the files again and refuses what no longer holds. So this insurance is kept cheap:
+
+- **A rebuild of every task every 15 minutes**, not every 2. An agent often works 10 to 20 minutes in one stretch, and each of its calls tells the board anyway.
+- **It backs off while it finds nothing.** After 10 scans in a row with no difference the interval becomes 30 minutes, after 5 more 1 hour, after 2 more 2 hours (the most). One scan that finds a difference sets it back to 15 minutes. A difference is a row that the rebuild computes otherwise than the board held it, in something that does not change with the clock, for a task nothing had marked. The count lives in the board process; a restart begins at 15 minutes.
+- **Only tasks that are neither paused nor closed are scanned.** A paused task joins again when it is resumed: a resume through the board, a command or an agent's call tells the board, and each scan reads the one state file of a paused task to see whether it is still paused.
+- **Only while somebody looks.** With no page open and visible, the timers stop: no scan, no watch of files, no clock rows. A change the board is told of is still applied at once, page or no page.
+- **One rebuild when a page connects or comes back to the foreground**, so what you look at is fresh when you look.
+- **No refresh button.** There is nothing to press and nothing to wonder about.
+
+What you may notice: the five files a task is steered by (`TASK.md`, `REQ.md`, `PLAN.md`, `TODO.md` and the state file) are watched, and a hand edit of one shows within 15 s while a page is open. A hand edit of any other file of a task shows when the agent is told of it (the message itself tells the board), when you come back to the page, or at the next scan. Editing task files by hand is not what the harness expects of you anyway.
+
 ### What is not solved yet
 
-- With every page closed the board still does about 250 file checks a minute for every open task: it watches a few files of each, and a background thread reads each `task.json`. With many open tasks this grows; the 1.8 board, which does nothing while no page asks, is lower here.
-- With 10 tasks running at once, one rebuild of every task got slower than before the latest changes (0.8 s to 9.6 s). Faster hooks meant more hook calls in the same time, and the board and the judging service share one process. The cause is not known yet.
+- What the board costs while nothing happens grows with the number of open tasks and with the number of files in their folders, so one number for "the board at rest" says little. Close or archive the tasks that are done.
+- With 10 tasks running at once, one rebuild of every task is slow (several seconds): file operations are saturated, and the judging service, which now judges several calls side by side, takes most of them. That is the right priority, the agents' work before the freshness of the screen, but under such a load a change can take up to about 10 s to reach the List, and the slowest request of a task page far longer than its average.

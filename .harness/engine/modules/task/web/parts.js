@@ -21,6 +21,7 @@ const PARTS = (function () {
   const OWN = {access: ["allow", "links", "link_types"], docs: ["docs"], changes: ["changes", "commit"], files: ["files"], scripts: ["scripts"], runs: ["evidence", "calls"], review: ["review"], trace: ["trace"], test: ["test"], intake: ["intake"], rounds: ["rounds"]};
   const OWNED = new Set([].concat(...Object.values(OWN)));
   const EVERY = 30000;
+  const STREAM = ["scripts", "runs", "tree", "trace"];  // the parts that read `.task/stream.jsonl` (taskparts.STREAM_PARTS), which changes with no mark
   const SKIP = 30000;  // a part whose ask failed is left out for this long: the parts after it still come, and a builder that keeps failing is not run every 3 s
 
   // ---- which tab needs which parts -----------------------------------------------------------------------------------------------------------------------------------
@@ -39,7 +40,7 @@ const PARTS = (function () {
 
   // env: {task, target (the desk object, changed in place), parts ({name: v} as the first HTML said), post(path, body) -> Promise, rowV() (the v of the task's row in STORE, or undefined), epoch() (the board's, or ""),
   //       seen() (false while the page is hidden: nothing is asked for a part nobody waits for), onPart(part, {forced, v}) (a new value was merged), onSame(part, {forced}), onError(error) (an error of a request nobody waits for),
-  //       onFail(part, error) (any request that failed, asked for by someone or not), now() (ms, for the time a failed part is skipped), later(fn, ms) -> handle, cancel(handle)}
+  //       told() (true while the board tells the page when the task changed: the timers do not ask), onFail(part, error) (any request that failed, asked for by someone or not), now() (ms, for the time a failed part is skipped), later(fn, ms) -> handle, cancel(handle)}
   function create(env) {
     const target = env.target, task = env.task;
     const clock = env.now || (() => Date.now());
@@ -185,6 +186,16 @@ const PARTS = (function () {
       if (change) { const list = needs(focusTab, focusPast).filter((part) => known.has(part)); for (let at = list.length - 1; at >= 0; at--) force(list[at], true, true).catch(noop); }  // the person opened the tab or picked a round: look
       pump();
     }
+    // 1.9.x: the board said the task changed (the stream's `task:<name>` topic; desk.js). `all` (the row, the chat link or the board's start moved): every held part is stale and asked, the open tab's first.
+    // `stream` (only the file the chat link appends to): the parts that read it. Anything else the board says (the task's own mark) is the page's pull alone: `core` and the open tab's parts, as the poll did.
+    function told(kind) {
+      if (dead) return;
+      if (kind === "all") markStale();
+      else for (const name of STREAM) if (known.has(name) && held[name].has) held[name].stale = true;
+      for (const name of Object.keys(skipped)) delete skipped[name];  // a told change tries a part that failed again
+      blocked = false;
+      pump();
+    }
     function check() { checkRow(); pump(); }  // the row of the task in STORE may have changed: mark and go on
     function start() {
       if (started) return;
@@ -195,7 +206,7 @@ const PARTS = (function () {
     }
     function round() {  // one part every 30 s, in the order, the ones the open tab asks every 3 s left out
       timer = later(round, EVERY);
-      if (dead || !(env.seen ? env.seen() : true)) return;
+      if (dead || !(env.seen ? env.seen() : true) || (env.told && env.told())) return;  // told: the board says when the task changed, no part is asked for by the clock
       const skip = needs(focusTab, focusPast), list = ORDER.concat(["tree"]).filter((part) => known.has(part) && held[part].has && !skip.includes(part));
       if (!list.length) return;
       held[list[cycle % list.length]].stale = true;
@@ -204,7 +215,7 @@ const PARTS = (function () {
     }
     function stop() { if (timer) cancel(timer); timer = null; }
 
-    return {start, stop, focus, poll, look: () => { lookNext = true; }, check, loaded, ready, loading, version, stale: markStale, state: () => ({held: JSON.parse(JSON.stringify(held)), queued: forced.map((item) => item.part), busy, dead}), dead: () => dead, failed: (tab, past) => failedOf(blocking(tab, past)), failedOf};
+    return {start, stop, focus, poll, look: () => { lookNext = true; }, check, loaded, ready, loading, version, stale: markStale, told, state: () => ({held: JSON.parse(JSON.stringify(held)), queued: forced.map((item) => item.part), busy, dead}), dead: () => dead, failed: (tab, past) => failedOf(blocking(tab, past)), failedOf};
   }
 
   return {create, needs, blocking, strip, hinted, reads, overlay, ORDER, EVERY};

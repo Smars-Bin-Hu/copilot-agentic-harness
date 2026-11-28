@@ -239,6 +239,42 @@ assert.strictEqual(mark.hidden, true);
                            if on == "true" else
                            "STORE._rows = [row('t1', 2)]; STORE.ping(); assert.strictEqual(sets.length, 0); assert.strictEqual(pulls.length, 0); assert.strictEqual(STORE.watchCalls, 0);\n"))
 
+    def test_desk_asks_for_its_parts_only_when_the_task_topic_says_so(self) -> None:
+        text = source("desk.js")
+        block = between(text, "    // 1.9.x told (parts.js", "  }\n})();").replace("poller = pollEvery", "const poller = pollEvery")
+        head = "let owed = false, wake = false, pulledAt = 0, late = null;\n"
+        tail = "\nreturn {owed: () => owed, wake: (value) => { wake = value; }, pulled: () => { pulledAt = Date.now(); }};"
+        names = "STORE, loader, DATA, document, unseen, SERVE, typing, nobodyLooks, desk, startingNow, STARTING_PULL, pull, pullIfSeen, pollEvery, setInterval, setTimeout, clearTimeout, Date"
+        code = (
+            "const lines = [], wants = [], calls = [], ticks = []; let ok = true, busy = false, looks = true, starting = false;\n"
+            "const STORE = {on: () => true, sideOk: () => ok, want: (topic, on) => wants.push([topic, on]), onSide: (fn) => lines.push(fn), watch: () => {}, get: () => ({v: 1})};\n"
+            "const loader = {told: (kind) => calls.push('told:' + kind)};\n"
+            "const DATA = {desk: {name: 't1'}, serve: {refresh: 3}}, document = {hidden: false, addEventListener: () => {}};\n"
+            "const desk = {starting: {since: '1970-01-01T00:00:00Z'}};\n"
+            "let api = null; const pull = () => { calls.push('pull'); if (api) api.pulled(); return Promise.resolve(); };\n"
+            "const pollEvery = (seconds, tick) => { ticks.push(tick); return {stopped: () => false}; }, setInterval = (fn) => { ticks.push(fn); };\n"
+            "const run = new Function(" + json.dumps(names) + ", " + json.dumps(head + block + tail) + ");\n"
+            "const fakeDate = {now: () => now, parse: Date.parse}; api = run(STORE, loader, DATA, document, () => false, {busy: () => busy}, () => false, () => !looks, desk, () => starting, 1500, pull, () => (looks ? pull() : null), pollEvery, setInterval, setTimeout_, clearTimeout_, fakeDate);\n"
+            "const line = (more) => Object.assign({t: 'ev', topic: 'task:t1', epoch: 'e', mark: 5, any: 2, v: 3, stream: [1, 10], link: 'l'}, more || {});\n"
+            "const feed = (l) => lines.forEach((fn) => fn('task:t1', null, l));\n"
+            "assert.deepStrictEqual(wants, [['task:t1', true]]);\n"
+            "feed(line()); await advance(1100); assert.deepStrictEqual(calls.splice(0), ['told:all', 'pull']);            // the first line: one look\n"
+            "feed(line()); await advance(5000); assert.deepStrictEqual(calls, []);                                          // the same: nothing\n"
+            "feed(line({mark: 6, any: 3})); await advance(5000); assert.deepStrictEqual(calls, []);                         // a change nobody could name: nothing\n"
+            "feed(line({mark: 7, any: 3})); await advance(50); assert.deepStrictEqual(calls.splice(0), ['pull']);           // the task's own mark: the core and the open tab, at once when it is long since the last\\n"
+            "feed(line({mark: 8, any: 3})); await advance(1000); assert.deepStrictEqual(calls, []); await advance(2100); assert.deepStrictEqual(calls.splice(0), ['pull']);   // ... and then at the pace of the poll\\n"
+            "feed(line({mark: 7, any: 3, stream: [2, 30]})); await advance(3100); assert.deepStrictEqual(calls.splice(0), ['told:stream']);   // only the chat's file: the parts that read it\n"
+            "feed(line({mark: 7, any: 3, stream: [2, 30], v: 4})); await advance(1100); assert.deepStrictEqual(calls.splice(0), ['told:all', 'pull']);   // the row moved: everything\n"
+            "busy = true; feed(line({mark: 7, any: 3, stream: [2, 30], v: 5})); await advance(1100); assert.deepStrictEqual(calls, []); assert.strictEqual(api.owed(), true); busy = false;   // put off: owed\n"
+            "const tick = ticks[0]; assert.ok(tick() !== null); assert.deepStrictEqual(calls.splice(0), ['pull']); assert.strictEqual(api.owed(), false);   // the timer asks what is owed\n"
+            "assert.strictEqual(tick(), null); assert.deepStrictEqual(calls, []);                                           // told: the timer asks nothing\n"
+            "ok = false; assert.ok(tick() !== null); assert.deepStrictEqual(calls.splice(0), ['pull']);                      // the stream is down: it asks as before\n"
+            "ok = true; api.wake(true); assert.ok(tick() !== null); calls.splice(0); assert.strictEqual(tick(), null);       // shown again: one ask\n"
+            "const startTick = ticks[1]; starting = true; ok = false; startTick(); assert.deepStrictEqual(calls.splice(0), ['pull']);   // no stream: the card of the start follows closely\n"
+            "ok = true; await advance(130000); calls.splice(0); startTick(); assert.deepStrictEqual(calls.splice(0), ['pull']);                                       // told: one look after START_LATE (the card began in 1970), none again for the same start\n"
+            "startTick(); assert.deepStrictEqual(calls, []);\n")
+        self.run_js(code)
+
     # ---- live.js ----
     def test_live_asks_at_once_when_the_row_of_its_task_changes(self) -> None:
         text = source("live.js")

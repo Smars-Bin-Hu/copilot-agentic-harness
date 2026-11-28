@@ -13,6 +13,10 @@ unique id goes whole (an array).
 `live:<name>`: `VsLink.live` for the task, with the reader's own `rev` and `have`, so the answer is the one `/api/live` gives that page: whole at first, then only what changed (the items that did not change are stubs).
 From the link's memory: no file, no call to the host. Only the tasks a reader named are looked at, at most LIVE_GAP apart.
 
+`task:<name>`: the page of one task says it wants to be told when the task changed, so it asks for its parts only then (`Conn._task`). The line carries no data of the task, only what moved: `{"t": "ev", "topic": "task:<name>", "epoch", "mark"
+(the hub's mark of the task), "v" (its row's version), "stream" (`[mtime_ns, size]` of `.task/stream.jsonl`, the one file the board's own chat link appends to with no mark), "any" (how many changes nobody could name the hub counted: they are part of every task's `mark`), "link" (a short digest of what the chat link
+holds for the task, which the `core` part shows and no mark covers)}`. Sent once at subscribe and then when one of them differs from what that reader was last sent, looked at most every TASK_GAP seconds. From memory and one `os.stat`: no file is read.
+
 This is what the board shows, never what decides whether a call is allowed: the gate and the hooks do not read it."""
 
 from __future__ import annotations
@@ -24,7 +28,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from core.paths import utc_now
 
-from . import superfacts, superroute, superview, tasklife
+from . import superfacts, superroute, superview, taskparts, tasklife
 
 MIN_GAP = 0.25  # the least time between two works of the same kind, when only the hub's number or the pulse moved
 VIEW_EVERY = 5.0  # the queue is worked out at least this often (the poll of the page it replaces ran every 5 s)
@@ -33,6 +37,8 @@ TALK_THINKING = 1.5  # while the agent thinks the talk grows
 TIME_EVERY = 30.0  # a change in time fields only
 LIVE_GAP = 0.2  # the least time between two answers of one Live topic
 MAX_LIVE = 8  # Live topics one reader may have
+TASK_GAP = 0.25  # the least time between two looks at one `task:<name>` topic
+MAX_TASK = 4  # task topics one reader may have
 TIME_KEYS = ("as_of", "waited_s", "waiting_s", "unheld_s", "idle_s", "oldest_s")  # change with the clock
 LISTS = ("messages", "asks", "says")
 
@@ -189,15 +195,23 @@ class Conn:
         for topic in topics:
             if topic.startswith("live:") and len(self.live) < MAX_LIVE and getattr(board, "link", None) is not None:
                 self.live[topic[5:]] = {"rev": "", "have": -1, "at": -1e9}
+        self.tasks: Dict[str, Dict[str, Any]] = {}
+        for topic in topics:
+            if topic.startswith("task:") and len(self.tasks) < MAX_TASK and getattr(board, "hub", None) is not None:
+                self.tasks[topic[5:]] = {"sig": None, "at": -1e9}
         self.vrev = self.trev = 0
         self.prev_talk: Optional[Dict[str, Any]] = None
 
     def wants(self) -> bool:
-        return self.super or bool(self.live)
+        return self.super or bool(self.live) or bool(self.tasks)
 
     def fast(self) -> bool:
         """True when a Live topic is followed: the chat changes between the hub's events, so the stream looks at the link more often."""
         return bool(self.live)
+
+    def slow(self) -> bool:
+        """True when only task topics are followed: the stream looks at the hub's marks and one stat at the TASK_GAP pace (a hook changes a task between the hub's events)."""
+        return bool(self.tasks) and not self.live
 
     def lines(self) -> List[Dict[str, Any]]:
         out: List[Dict[str, Any]] = []
@@ -211,6 +225,14 @@ class Conn:
                 found = self._live(name, held)
             except Exception:  # noqa: BLE001
                 trouble("live topic failed")
+                continue
+            if found is not None:
+                out.append(found)
+        for name, held in self.tasks.items():
+            try:
+                found = self._task(name, held)
+            except Exception:  # noqa: BLE001
+                trouble("task topic failed")
                 continue
             if found is not None:
                 out.append(found)
@@ -241,3 +263,26 @@ class Conn:
         number = answer.get("n")
         held["have"] = number if isinstance(number, int) and not isinstance(number, bool) else -1
         return {"t": "ev", "topic": "live:" + name, "live": answer}
+
+    def _task(self, name: str, held: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        now = self.clock()
+        if now - held["at"] < TASK_GAP:
+            return None
+        held["at"] = now
+        hub = self.board.hub
+        snap = hub.peek() if hasattr(hub, "peek") else hub.current()
+        row = ((snap or {}).get("rows") or {}).get(name)
+        row = row if isinstance(row, dict) else {}
+        task = str(row.get("task") or "")
+        stream = link = None
+        if task and getattr(self.board, "root", None) is not None:
+            stat = taskparts._stat_of(taskparts.chatstream.stream_file(self.board.root, task))
+            stream = list(stat) if stat is not None else None
+            view = getattr(self.board, "part_link_view", None)
+            if view is not None:
+                link = taskparts.digest(view(task, name))[:16]
+        sig = [str(getattr(hub, "epoch", "")), hub.mark(name), row.get("v"), stream, link, hub.mark("")]  # `hub.mark("")`: the changes nobody could name (they are in every task's mark)
+        if held["sig"] == sig:
+            return None
+        held["sig"] = sig
+        return {"t": "ev", "topic": "task:" + name, "epoch": sig[0], "mark": sig[1], "v": sig[2], "stream": sig[3], "link": sig[4], "any": sig[5]}

@@ -26,8 +26,9 @@ const ACTIONS = (function () {
     if (event.state === "failed") {
       const data = {};
       for (const key of ["fallback", "changed", "unpaired"]) if (event[key]) data[key] = event[key];
+      if (event.answer !== undefined && event.answer !== null) { data.answer = event.answer; data.status = event.status; }  // a call of the Super view: its own answer (`{ok: false, why}`), for `raw` below
       call.reject(Object.assign(new Error(event.why || ""), {data}));
-    } else call.resolve({result: event.result === undefined ? null : event.result, accepted: true});
+    } else call.resolve(Object.assign({result: event.result === undefined ? null : event.result, accepted: true}, event.answer === undefined ? {} : {answer: event.answer}));
   }
 
   // The server's own word on an action: failed (the item stays, red, with its reason); done (the real row comes by itself and takes the place).
@@ -67,7 +68,17 @@ const ACTIONS = (function () {
 
   // The call of a button of the task page: `mark` = {act, key?, ...}, the task is the body's. The mark says "this call is on its way" to every drawing meanwhile.
   const call = (path, body, mark) => run({path, body, pending: mark ? Object.assign({mark: true, task: body && body.task}, mark) : null});
+  // The same for the calls of the Super view that answer `{ok, why, ...}` (`/api/super/send`, `/api/super/history/act`) and not `{result}`: the promise gives that answer as the call without a `cid` gave it (an `ok: false` is an answer, not an
+  // error: the control shows the `why` where it always did); a call that could not be made at all rejects with the server's `{error}` as `data`, as `SERVE.call` did.
+  const raw = (path, body, mark) => call(path, body, mark).then((got) => (got && got.accepted === true && got.answer !== undefined ? got.answer : got), (error) => {
+    const data = error && error.data;
+    if (data && data.answer !== undefined && data.answer !== null) {
+      if (data.status === 200) return data.answer;
+      throw Object.assign(error, {data: data.answer, status: data.status});
+    }
+    throw error;
+  });
   // Is a call of this kind on its way for the task (and, when `key` is given, for that one item: a code, a request id)? A control asks it when it is drawn, to show the button as working.
   const marked = (task, act, key) => typeof STORE !== "undefined" && STORE.on() && STORE.marks(task, act).some((item) => item.state !== "failed" && (key === undefined || item.key === key || (Array.isArray(item.codes) && item.codes.includes(key))));
-  return {run, call, marked};
+  return {run, call, raw, marked};
 })();

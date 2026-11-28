@@ -24,7 +24,7 @@ const STORE = (function () {
   const get = (name) => byName[name] || pending.find((item) => item.name === name && !item.mark) || null;
   // The marks of a task: calls the person made on it that the server has not finished (approve, answer, stop ...). `act` narrows to one kind. A control draws its own pending look from them, so a drawing
   // made while the call runs (the stream moved, another frame) still shows the button as working.
-  const marks = (task, act) => pending.filter((item) => item.mark && item.task === task && (!act || item.act === act));
+  const marks = (task, act) => pending.filter((item) => item.mark && (item.task === task || (Array.isArray(item.tasks) && item.tasks.includes(task))) && (!act || item.act === act));  // `tasks`: one call for several (Archive)
   const watch = (fn) => { if (typeof fn === "function") watchers.push(fn); };
   function changed() {
     if (queued) return;

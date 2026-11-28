@@ -221,8 +221,9 @@ const SERVE = (function () {
     });
     go.addEventListener("click", () => {
       go.disabled = true;
-      post("/api/archive", body("act")).then(() => { view.close(); done(); },
-        (error) => { said.replaceChildren(...reasons(error.message)); go.disabled = false; });
+      go.textContent = t("board.serve.working");
+      ACTIONS.call("/api/archive", body("act"), {act: "archive", tasks: names, task: names[0]}).then(() => { view.close(); done(); },  // 1.9.x: worked out behind: the window says "Working…" until the server says done; the rows of these tasks show it too
+        (error) => { said.replaceChildren(...reasons(error.message)); go.disabled = false; go.textContent = t("board.archive.go", {count: names.length}); });
     });
     to.focus();
     if (!to.value.trim()) said.replaceChildren(h("p", {class: "sub"}, t("board.archive.need")));
@@ -269,8 +270,10 @@ const SERVE = (function () {
     }
     go.addEventListener("click", () => {
       go.disabled = true;
-      post("/api/close", {task: row.name, reason: words ? words.value.trim() : "", ...(listed.length ? {void: true, voids: listed} : {})}).then(() => { view.close(); done(); },
-        (error) => { said.replaceChildren(...reasons(error.message)); go.disabled = false; });
+      const shown = go.textContent;
+      go.textContent = t("board.serve.working");
+      ACTIONS.call("/api/close", {task: row.name, reason: words ? words.value.trim() : "", ...(listed.length ? {void: true, voids: listed} : {})}, {act: "close"}).then(() => { view.close(); done(); },  // 1.9.x: worked out behind (actions.js)
+        (error) => { said.replaceChildren(...reasons(error.message)); go.disabled = false; go.textContent = shown; });
     });
   }
 
@@ -296,10 +299,21 @@ const SERVE = (function () {
       if (!node.classList.contains("locked")) node.disabled = false;  // a locked button (the agent is at work) gets its words back and stays off
     }
   }
+  // The call is done; the buttons stay "working" until the row that shows its result has come (the store's mark goes), so no old button is back for a moment. A button that is still on the page then
+  // (a menu that is open is not drawn again) gets its words back; one the page drew again is another node. At most 10 s.
+  function releaseWhenSettled(task, action) {
+    let looks = 0;
+    const look = () => { if (typeof ACTIONS !== "undefined" && ACTIONS.marked(task, action) && ++looks < 40) setTimeout(look, 250); else release(task, action); };
+    look();
+  }
   // A button the page draws now asks: does its task+action run? If so it says "working" (and is told when it ends).
   function running(task, action, node) {
     const nodes = RUNNING.get(keyOf(task, action));
-    if (!nodes) return false;
+    if (!nodes) {
+      if (typeof ACTIONS === "undefined" || !ACTIONS.marked(task, action)) return false;
+      if (node) paint(node);  // 1.9.x: a call of this kind is on its way for the task (the store's mark: worked out behind, actions.js): a button drawn meanwhile says "working", whoever pressed it
+      return true;
+    }
     if (node) { nodes.add(node); paint(node); }
     return true;
   }
@@ -378,8 +392,9 @@ const SERVE = (function () {
     const body = {action: item.action, task: row.name};  // 1.8.49: a plan is approved only on a confirmed requirement; there is no code for both
     if (item.action === "accept") return accept(button, row, body);
     if (free(item.action)) {
-      button.textContent = t("board.serve.working");
-      post("/api/act", {...body, step: "act"}).then(done, (error) => { button.textContent = button.dataset.label; failed(error); });
+      if (running(row.name, item.action)) return;  // 1.9.x: Pause and Resume are worked out behind too (actions.js): while the call is on its way the button says "working" and cannot be pressed again
+      hold(row.name, item.action, button);
+      ACTIONS.call("/api/act", {...body, step: "act"}, {act: item.action}).then(() => { releaseWhenSettled(row.name, item.action); done(); }, (error) => { release(row.name, item.action); failed(error); });  // the mark keeps a button drawn again "working" until the row shows it
       return;
     }
     // The preview works the plan out (git on every repository): it can take long. The button says so and cannot be pressed again; the page keeps working meanwhile (1.8.25).
@@ -412,7 +427,7 @@ const SERVE = (function () {
       yes.textContent = t("board.serve.working");
       const code = input.value.trim(), asleep = Boolean(quiet && quiet.checked);
       // The server may be slow (git): the window stays 700 ms, then the action goes on behind the page. The code goes with the act step as ever.
-      settle(view, post("/api/act", {...body, step: "act", code, ...(asleep ? {no_wake: true} : {})}), row.name, item.action, button, {
+      settle(view, ACTIONS.call("/api/act", {...body, step: "act", code, ...(asleep ? {no_wake: true} : {})}, {act: item.action}), row.name, item.action, button, {  // 1.9.x: worked out behind (actions.js); the window still shows a refusal in itself
         stay: (error) => { said.replaceChildren(...reasons(error.message)); yes.disabled = false; no.disabled = false; yes.textContent = t("board.serve.confirm"); },
         again: (error) => codeWindow(button, row, item, body, data, code, asleep, error.message)});
     };

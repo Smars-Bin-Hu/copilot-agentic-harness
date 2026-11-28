@@ -2996,9 +2996,9 @@ def handler_for(board: Board) -> type:
                 def work() -> Tuple[int, Dict[str, Any], List[str], bool]:
                     echo = Echo(token, embedded)
                     Handler.route(echo, path, data)
-                    return echo.status, echo.body, list(echo.told), bool(echo.handled and not echo.quiet and not echo.refused)
+                    return echo.status, echo.body, list(echo.told), bool(echo.handled and not echo.quiet and not echo.refused and path not in boardacts.QUIET_PATHS)
 
-                if board.acts.start(cid, data, work):
+                if board.acts.start(cid, data, work, raw=path in boardacts.RAW_PATHS):
                     return self.answer(200, {"accepted": True, "cid": cid})
             return self.route(path, data)
 

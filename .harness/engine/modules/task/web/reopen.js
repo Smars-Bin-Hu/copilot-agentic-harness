@@ -86,7 +86,7 @@ const REOPEN = (function () {
         return;
       }
       busy(true, hand);
-      SERVE.post("/api/super/send", {task: name, text: message.value.trim(), seen: {mode: plan.mode, round: plan.round}}).then((answer) => {
+      ACTIONS.raw("/api/super/send", {task: name, text: message.value.trim(), seen: {mode: plan.mode, round: plan.round}}, {act: "reopen"}).then((answer) => {  // 1.9.x: worked out behind (actions.js); an `ok: false` answer is the refusal the card shows, as it was
         if (answer && answer.ok === false) { fail({message: whyText(answer.why, answer.error)}, hand); return; }
         hand.classList.add("is-waiting");  // 1.8.50: the card stays, turning, until the page shows the start: no moment with nothing on screen
         Promise.resolve(SERVE.done()).then(view.close, view.close);

@@ -90,6 +90,7 @@ EXCLUDED: Dict[str, str] = {
     # not routed: these send their calls another way, so the service cannot be asked about the same ones here
     "test_copilot_sdk": "calls `hook.process` in its own process (the recorded Copilot payloads), not the hook process",
     "test_hookserve": "its subject is the service itself: it builds its own services and clients, and sends its calls by `hook.answer` and `run_script(HOOK, ...)`",
+    "test_once": "its subject is the scope of one judgment (`core/once.py`): it wraps `hook.process` to see whether the scope is open, which says nothing through the service",
     "test_hookconcurrent": "its subject is judgments at once in the service: it has its own service and its own comparison (one session after another against all at once), and sends its calls by `hook.answer` and `hookclient.ask`",
     "test_hooktimes": "its subject is the stage times of the record: it runs `launch.py` and `hook.answer` itself, with a lock held or the engine changed under the service",
     "test_procenv": "its subject is the environment of the asking process: it runs the hook process itself with environments of its own",

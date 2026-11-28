@@ -249,6 +249,7 @@
         ".harness/tests/test_hookequiv.py",
         ".harness/tests/test_hookconcurrent.py",
         ".harness/tests/test_statemerge.py",
+        ".harness/tests/test_once.py",
         ".harness/tests/test_hooktimes.py",
         ".harness/tests/test_hookdeadline.py",
         ".harness/tests/test_keyguard.py",

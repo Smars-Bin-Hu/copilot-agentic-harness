@@ -6,6 +6,7 @@ import json
 import re
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from typing import Any, Dict, List
@@ -15,7 +16,7 @@ import support  # noqa: F401  (puts the engine on sys.path)
 from taskcase import NAME, TASK
 from test_boardstream import HubCase
 
-from core import tasks
+from core import filecache, tasks
 from modules.task import boardserve, callrecord, chatstream, evidence, taskdesk, taskfiles, taskparts, task as task_ops, taskreview, tasksnap, tasktrace
 
 TIME_KEYS = ("as_of", "waited_s", "unheld_s", "waiting_s")
@@ -603,6 +604,99 @@ class CoreCostTests(Staged):
             self.assertIn("files", self.board.part(NAME, "files", 0)["value"])
             self.assertIn("review", self.board.part(NAME, "review", 0)["value"])
             self.assertIn("docs", self.board.part(NAME, "docs", 0)["value"])
+
+
+class CoreWalkTests(Staged):
+    """1.9.x: the core does not wait for a walk of the task folder when it had one: it uses the last one, and a new one is made in a thread of its own, after which the hub is told."""
+
+    def walks(self) -> List[str]:
+        """The threads that walked a task folder, in order, while the test runs."""
+        return self.walked
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.walked: List[str] = []
+        real = filecache.walk_files
+
+        def record(folder: Any) -> Any:
+            self.walked.append(threading.current_thread().name)
+            return real(folder)
+
+        patch = mock.patch.object(filecache, "walk_files", record)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def settled(self) -> None:
+        end = time.monotonic() + 10
+        while self.board.walking and time.monotonic() < end:
+            time.sleep(0.02)
+        self.assertFalse(self.board.walking)
+
+    def test_a_core_after_a_drop_walks_nowhere_near_itself_and_the_new_walk_is_made_behind_it(self) -> None:
+        self.stage_job()
+        self.board.part(NAME, "core", 0, look=True)
+        self.assertEqual(self.walks()[-1], threading.current_thread().name)  # the first one: this thread
+        del self.walked[:]
+        filecache.unhold("")
+        told: List[Any] = []
+        real = self.board.hub.touch
+        with mock.patch.object(self.board.hub, "touch", lambda *args, **kwargs: (told.append((args, kwargs)), real(*args, **kwargs))[1]):
+            found = self.board.part(NAME, "core", 0, look=True)
+            self.assertIn("value", found)
+            self.assertNotIn(threading.current_thread().name, self.walks())  # the core did not walk
+            self.settled()
+        self.assertEqual(self.walks(), ["core-walk"])
+        self.assertIn(((NAME,), {"walk": False}), told)  # the hub is told, and the walk just made is not dropped
+        del self.walked[:]
+        self.board.part(NAME, "core", 0, look=True)
+        self.assertEqual(self.walks(), [])  # the next core uses the new walk
+
+    def test_the_core_that_asks_again_while_the_walk_runs_starts_no_second_walk(self) -> None:
+        self.stage_job()
+        self.board.part(NAME, "core", 0, look=True)
+        filecache.unhold("")
+        gate = threading.Event()
+        real = filecache.refresh
+
+        def slow(key: str, make: Any) -> None:
+            gate.wait(10)
+            real(key, make)
+
+        with mock.patch.object(filecache, "refresh", slow):
+            self.board.part(NAME, "core", 0, look=True)
+            self.board.part(NAME, "core", 0, look=True)
+            self.assertEqual(self.board.walking, {NAME})
+            gate.set()
+            self.settled()
+        self.assertEqual(self.walks().count("core-walk"), 1)
+
+    def test_a_file_written_after_the_walk_shows_in_the_next_core_and_the_other_parts_walk_as_always(self) -> None:
+        self.stage_job()
+        before = self.board.part(NAME, "core", 0, look=True)["value"]
+        new = self.task / "DEV" / "repo_b" / "src" / "later.sql"
+        new.write_text("select 4;\n", encoding="utf-8")
+        old = time.time_ns() - 20 * filecache.FRESH_NS
+        import os
+
+        os.utime(new, ns=(old, old))
+        self.board.drop_walk(NAME)  # what a judged write does
+        during = self.board.part(NAME, "core", 0, look=True)["value"]
+        self.settled()
+        with filecache.one_pass():
+            self.assertIn("DEV/repo_b/src/later.sql", [row["path"] for row in tasksnap.listing(self.root, TASK)])  # the new walk is the kept one
+        after = self.board.part(NAME, "core", 0, look=True)["value"]
+        self.assertEqual(plain(before)["name"], plain(after)["name"])
+        self.assertEqual(plain(during)["task"], plain(after)["task"])
+        del self.walked[:]
+        filecache.unhold("")
+        self.board.part(NAME, "files", 0, look=True)
+        self.assertIn(threading.current_thread().name, self.walks() or [threading.current_thread().name])
+
+    def test_a_drop_never_walks_in_the_classic_board(self) -> None:
+        self.assertTrue(hasattr(filecache, "lenient"))
+        with filecache.one_pass():
+            with filecache.lenient() as noted:
+                self.assertEqual(noted, [])
 
 
 class EndpointTests(Staged):

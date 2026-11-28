@@ -163,6 +163,20 @@ class Handler(socketserver.BaseRequestHandler):
         self.server.service.serve_one(self.request)  # type: ignore[attr-defined]
 
 
+def takes_kind(callback: Callable[..., Any]) -> bool:
+    """True when `callback` is a function or method that can be called with a session and a kind (two positional arguments, or `*args`). Anything else (a builtin, a mock) gets the session only."""
+    try:
+        function = getattr(callback, "__func__", callback)
+        code = getattr(function, "__code__", None)
+        if code is None:
+            return False
+        if code.co_flags & 0x04:  # *args
+            return True
+        return code.co_argcount - (1 if hasattr(callback, "__self__") else 0) >= 2
+    except BaseException:  # noqa: BLE001
+        return False
+
+
 class HookService:
     """`start()` makes the key and the file and begins to listen; `stop()` ends it. `engine` is the folder whose files are watched (default: the folder of the loaded `hook.py`; a test gives its own)."""
 
@@ -184,7 +198,7 @@ class HookService:
         self.busy = 0  # connections being served: a test waits for it to be 0 before it counts the records
         self.hook: Any = None
         self.local = threading.local()  # the measures of the request this thread serves (`serve_one`, `serve`)
-        self.on_judged: Optional[Callable[[str], None]] = None  # 1.9.x: the board sets it; called with the session key after a call was judged and its answer given (`serve_one`). A mark for the board's state hub only, never read by the judgment
+        self.on_judged: Optional[Callable[..., None]] = None  # 1.9.x: the board sets it; called with the session key (and, when it takes a second argument, the kind of the call) after a call was judged and its answer given (`serve_one`). A mark for the board's state hub only, never read by the judgment
 
     # --- life ---------------------------------------------------------------------------------
 
@@ -280,6 +294,7 @@ class HookService:
             except OSError:
                 pass
             self.local.judged = ""
+            self.local.raw = ""
             self.local.mark = mark  # `serve` keeps what it measured here (its signature is the socket only)
             self.serve(sock)
         except BaseException:  # noqa: BLE001 - nothing of a request may reach the board; the hook process judges the call itself
@@ -296,14 +311,29 @@ class HookService:
 
     def tell_judged(self) -> None:
         """1.9.x: after the answer is given (the socket is closed, the window is back), tell the board which session a judged call was, so its state hub looks at the task at once and not at its next watch. Only a call that got the start line
-        counts (before it the hook process judges itself, and its effect is not there yet); no session, no call. Never raises and never waits: the callback is a mark in memory."""
+        counts (before it the hook process judges itself, and its effect is not there yet); no session, no call. A callback that takes a second argument also gets the kind of the call (`kind_of`: read, search, terminal ... or "" when it cannot be told),
+        so the board can tell a read from a write. Never raises and never waits: the callback is a mark in memory; the payload is read again here, after the answer, never on the judging path."""
         try:
             session = getattr(self.local, "judged", "")
             callback = self.on_judged
             if session and callback is not None:
-                callback(session)
+                if takes_kind(callback):
+                    callback(session, self.kind_of(getattr(self.local, "raw", ""), self.hook))
+                else:
+                    callback(session)
         except BaseException:  # noqa: BLE001 - a note for the board must never reach the judging path
             pass
+
+    @staticmethod
+    def kind_of(raw: str, hook: Any) -> str:
+        """The kind of tool of a payload (`tool_kind` of the hook event: read, search, edit, create, terminal, mcp, web, skill, subagent, ask, meta, other), "" when it cannot be told. Never raises."""
+        try:
+            data = json.loads(raw)
+            if isinstance(data, dict) and hook is not None and getattr(hook, "ENGINE_FAULT", None) is None:
+                return str(hook.adapters.detect(data).parse(data).tool_kind or "")
+        except BaseException:  # noqa: BLE001
+            pass
+        return ""
 
     def say(self, sock: socket.socket, data: Dict[str, Any]) -> None:
         sock.sendall(json.dumps(data).encode("utf-8") + b"\n")
@@ -446,6 +476,7 @@ class HookService:
             self.say(sock, {"start": True, "mac": sign(self.key, nonce, "start")})  # from here the call may leave state and a record: a failure ends the connection, and the hook process judges (`lost-after-start`)
             started = True
             self.local.judged = key  # 1.9.x: `serve_one` tells the board after the answer
+            self.local.raw = raw  # ... and of what kind the call was (`tell_judged`, read after the answer; the judgment never reads it)
             pid = request.get("pid")
             messages.reset()  # the language of this call is read again (it may be the environment of the asking process)
             judging = time.monotonic()

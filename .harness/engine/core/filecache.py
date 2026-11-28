@@ -62,11 +62,13 @@ def one_pass() -> Iterator[None]:
     outer = getattr(_pass, "kept", None)
     if outer is None:
         _pass.kept = {}
+        _pass.late_keys = set()
     try:
         yield
     finally:
         if outer is None:
             _pass.kept = None
+            _pass.late_keys = set()
 
 
 def in_pass(key: str, make: Callable[[], Any]) -> Any:
@@ -87,6 +89,8 @@ _drop_seq = 0  # 1.9.x: counts every drop of kept values; a value made while a d
 _drop_log: List[Tuple[int, str, str]] = []  # the last drops: (number, "all" | "word" | "path", what); a drop that concerns another task must not stop this task's walk from being kept
 MAX_HELD = 400
 MAX_DROP_LOG = 256
+STALE_MAX_S = 600.0  # 1.9.x: how long after it was made a walk that was dropped or expired may still answer a `lenient` caller (the task page's core), while a new walk is made in the background
+_stale: "OrderedDict[str, Tuple[float, Any]]" = OrderedDict()  # key -> (born, value) of the last value `held` kept for a key, whatever happened to it since: what a lenient caller may be given instead of waiting for a walk
 
 
 def _log_drop(kind: str, what: str = "") -> None:
@@ -138,6 +142,7 @@ def keep(seconds: float) -> None:
         with _lock:
             _log_drop("all")
             _held.clear()
+            _stale.clear()
             _dirs.clear()
 
 
@@ -147,11 +152,13 @@ def keeping() -> bool:
     return bool(_keep_s) and getattr(_pass, "kept", None) is not None
 
 
-def held(key: str, make: Callable[[], Any]) -> Any:
+def held(key: str, make: Callable[[], Any], late: bool = False) -> Any:
     """`in_pass`, and with `keep` on the value also serves the later drawings of the board for that long (the walk of a task folder: on a task of 700 files it is
     some 2,000 file checks, and a page that is open asked for it every 3 s). Only inside a pass: the command line, a hook and the gate always get `make()`.
     What is kept is dropped by `unhold` (the hub was told of a change), by a write of this process inside that task's folder (`forget`), and when the time is over. The callers must not change it.
-    The key is `<what>`, root and task joined by a NUL character (task: the repository-relative folder)."""
+    The key is `<what>`, root and task joined by a NUL character (task: the repository-relative folder).
+    `late` (1.9.x): inside `lenient()` a value that is not kept now but was, at most STALE_MAX_S ago, is given as it was and `(key, make)` is noted for the caller of `lenient` to make again in the background;
+    a value made from such an old one is not kept for the later drawings (the pass keeps it). Without `lenient`, `late` changes nothing."""
     store = getattr(_pass, "kept", None)
     if store is None:
         return make()
@@ -163,30 +170,90 @@ def held(key: str, make: Callable[[], Any]) -> Any:
         born, value = store[marked]
         if ages and born is not None:
             ages[-1] = min(ages[-1], born)
+        if marked in _pass.__dict__.get("late_keys", ()):  # what the pass has is a stale value: whatever is made from it again is made from a stale value
+            _pass.late_n = getattr(_pass, "late_n", 0) + 1
         return value
     now = time.monotonic()
     with _lock:
         got = _held.get(key)
         seq = _drop_seq
+        old = _stale.get(key) if late and getattr(_pass, "lenient", None) is not None else None
     if got is not None and now - got[0] < _keep_s:
         born, value = got
         counts["held_hit"] = counts.get("held_hit", 0) + 1
+    elif old is not None and now - old[0] < STALE_MAX_S:
+        born, value = old
+        _pass.lenient.append((key, make))
+        _pass.late_n = getattr(_pass, "late_n", 0) + 1
+        _pass.__dict__.setdefault("late_keys", set()).add(marked)
     else:
         ages.append(now)
+        before = getattr(_pass, "late_n", 0)
         try:
             value = make()
         finally:
             born = ages.pop()  # a value made from another kept value is as old as the oldest it used: it must not keep a file's old content past the time of that one (seen: 230 s)
         with _lock:
-            if not _dropped_since(key, seq):  # nobody said "changed" for this task while it was made; its age counts from before the walk
-                _held[key] = (born, value)
-                _held.move_to_end(key)
-                while len(_held) > MAX_HELD:
-                    _held.popitem(last=False)
+            if getattr(_pass, "late_n", 0) == before:  # it rests on no stale value
+                if not _dropped_since(key, seq):  # nobody said "changed" for this task while it was made; its age counts from before the walk
+                    _store_held(key, born, value)
+                else:  # a change came while it was made: not kept, but it is newer than what a lenient caller would be given otherwise
+                    _remember(key, born, value)
     if ages:
         ages[-1] = min(ages[-1], born)
     store[marked] = (born, value)
     return value
+
+
+def _store_held(key: str, born: float, value: Any) -> None:
+    """Keep a value (caller holds `_lock`), and remember it as what a lenient caller may be given when it is gone."""
+    _held[key] = (born, value)
+    _held.move_to_end(key)
+    while len(_held) > MAX_HELD:
+        _held.popitem(last=False)
+    _remember(key, born, value)
+
+
+def _remember(key: str, born: float, value: Any) -> None:
+    """The newest value made for `key`, kept or not (caller holds `_lock`): what a lenient caller is given when nothing is kept. A task whose files change at every call never keeps its walk, but its
+    last walk is then only as old as one walk takes, not STALE_MAX_S."""
+    got = _stale.get(key)
+    if got is not None and got[0] > born:
+        return
+    _stale[key] = (born, value)
+    _stale.move_to_end(key)
+    while len(_stale) > MAX_HELD:
+        _stale.popitem(last=False)
+
+
+@contextlib.contextmanager
+def lenient() -> Iterator[List[Tuple[str, Callable[[], Any]]]]:
+    """Inside a pass: a `held(..., late=True)` that has nothing fresh gives the walk it had before (at most STALE_MAX_S old) and does not wait for a new one. Yields the list of `(key, make)` it did that for:
+    the caller makes them again in the background (`refresh`) and tells the readers. The task page's `core` is built so: it is the part that must be fast. Outside a pass nothing is lenient."""
+    outer = getattr(_pass, "lenient", None)
+    late: List[Tuple[str, Callable[[], Any]]] = [] if outer is None else outer
+    _pass.lenient = late
+    try:
+        yield late
+    finally:
+        if outer is None:
+            _pass.lenient = None
+
+
+def refresh(key: str, make: Callable[[], Any]) -> None:
+    """Make again, now and here, the value `held` gave stale for `key` and keep it (a new walk; the caller runs this off the page's path). Run it in a pass of its own, not in `lenient`. A drop that came while it was made
+    is respected as in `held`."""
+    with one_pass():
+        _pass.lenient = None
+        with _lock:
+            seq = _drop_seq
+        began = time.monotonic()
+        value = make()
+        with _lock:
+            if _keep_s and not _dropped_since(key, seq):
+                _store_held(key, began, value)
+            elif _keep_s:
+                _remember(key, began, value)  # changed meanwhile: not kept, but the newest walk there is
 
 
 MAX_DIRS = 64

@@ -281,6 +281,210 @@ class HeldTests(unittest.TestCase):
         self.assertEqual(self.ask(), 2)
 
 
+class LenientTests(unittest.TestCase):
+    """1.9.x: the task page's core never waits for a walk it had before: a `late` value that is gone is given as it was and made again in the background."""
+
+    ONE = "snap.walk\0/root\0tasks/one"
+
+    def setUp(self) -> None:
+        filecache.enable()
+        filecache.keep(120.0)
+        self.made: List[int] = []
+        self.addCleanup(filecache.enable, False)
+        self.addCleanup(filecache.keep, 0)
+
+    def make(self) -> int:
+        self.made.append(1)
+        return len(self.made)
+
+    def ask(self, late: bool = True) -> int:
+        with filecache.one_pass():
+            return filecache.held(self.ONE, self.make, late=late)
+
+    def lenient(self, late: bool = True) -> tuple:
+        with filecache.one_pass():
+            with filecache.lenient() as noted:
+                return filecache.held(self.ONE, self.make, late=late), list(noted)
+
+    def test_a_dropped_walk_is_given_as_it_was_and_noted_to_be_made_again(self) -> None:
+        self.assertEqual(self.ask(), 1)
+        filecache.unhold("one")
+        got, noted = self.lenient()
+        self.assertEqual(got, 1)  # no new walk
+        self.assertEqual(self.made, [1])
+        self.assertEqual([item[0] for item in noted], [self.ONE])
+        filecache.refresh(*noted[0])
+        self.assertEqual(self.made, [1, 1])
+        self.assertEqual(self.ask(), 2)  # the new walk is the kept one now, nothing made
+        self.assertEqual(len(self.made), 2)
+
+    def test_a_walk_made_while_a_change_came_is_not_kept_but_is_the_one_a_lenient_caller_gets(self) -> None:
+        self.assertEqual(self.ask(), 1)
+        filecache.unhold("one")
+        got, noted = self.lenient()
+        self.assertEqual(got, 1)
+
+        def make_while_changed() -> int:
+            value = self.make()
+            filecache.unhold("one")  # an agent wrote into the task while the walk ran
+            return value
+
+        filecache.refresh(self.ONE, make_while_changed)
+        self.assertEqual(self.lenient()[0], 2)  # not the first walk any more: the newest one, though it is not kept
+        self.assertEqual(len(self.made), 2)
+        self.assertEqual(self.ask(late=False), 3)  # not kept: a caller that is not lenient walks
+
+    def test_a_walk_that_is_still_kept_is_just_used_and_nothing_is_noted(self) -> None:
+        self.ask()
+        self.assertEqual(self.lenient(), (1, []))
+
+    def test_without_a_walk_before_it_walks_once_and_keeps_it(self) -> None:
+        self.assertEqual(self.lenient(), (1, []))
+        self.assertEqual(self.ask(), 1)
+
+    def test_a_value_that_is_not_late_waits_for_its_new_value_as_always(self) -> None:
+        self.ask(late=False)
+        filecache.unhold("one")
+        self.assertEqual(self.lenient(late=False), (2, []))
+
+    def test_outside_lenient_a_late_value_is_made_again(self) -> None:
+        self.ask()
+        filecache.unhold("one")
+        self.assertEqual(self.ask(), 2)
+
+    def test_a_walk_older_than_the_stale_limit_is_not_given(self) -> None:
+        clock = [1000.0]
+        with mock.patch("time.monotonic", lambda: clock[0]):
+            self.ask()
+            filecache.unhold("one")
+            clock[0] += filecache.STALE_MAX_S + 1
+            self.assertEqual(self.lenient(), (2, []))
+
+    def test_a_walk_that_ran_out_is_given_too(self) -> None:
+        clock = [1000.0]
+        with mock.patch("time.monotonic", lambda: clock[0]):
+            self.ask()
+            clock[0] += 121.0  # the keep time is over: nothing dropped it
+            got, noted = self.lenient()
+        self.assertEqual((got, len(noted)), (1, 1))
+
+    def test_a_value_made_from_a_stale_one_is_not_kept_for_the_later_drawings(self) -> None:
+        derived: List[int] = []
+
+        def listing() -> int:
+            derived.append(1)
+            return 100 * filecache.held(self.ONE, self.make, late=True)
+
+        key = "snap.listing\0/root\0tasks/one"
+        with filecache.one_pass():
+            self.assertEqual(filecache.held(key, listing), 100)
+        filecache.unhold("one")
+        with filecache.one_pass():
+            with filecache.lenient() as noted:
+                self.assertEqual(filecache.held(key, listing), 100)  # from the old walk
+        filecache.refresh(*noted[0])  # a new walk (2)
+        with filecache.one_pass():
+            self.assertEqual(filecache.held(key, listing), 200)  # the listing was made again from it: the old one was not kept
+
+    def test_a_value_made_from_the_stale_one_after_it_was_asked_for_first_in_the_same_pass_is_not_kept_either(self) -> None:
+        key = "snap.listing\0/root\0tasks/one"
+        self.ask()
+        filecache.unhold("one")
+        with filecache.one_pass():
+            with filecache.lenient() as noted:
+                self.assertEqual(filecache.held(self.ONE, self.make, late=True), 1)  # the walk first: stale
+                self.assertEqual(filecache.held(key, lambda: 100 * filecache.held(self.ONE, self.make, late=True)), 100)  # then what rests on it: the pass has the stale walk
+        filecache.refresh(*noted[0])
+        with filecache.one_pass():
+            self.assertEqual(filecache.held(key, lambda: 100 * filecache.held(self.ONE, self.make, late=True)), 200)
+
+    def test_a_pass_that_follows_does_not_remember_what_was_stale_before(self) -> None:
+        self.ask()
+        filecache.unhold("one")
+        self.lenient()
+        self.ask()  # a walk in a pass of its own: kept
+        key = "snap.listing\0/root\0tasks/one"
+        with filecache.one_pass():
+            filecache.held(key, lambda: filecache.held(self.ONE, self.make, late=True))
+        with filecache.one_pass():
+            self.assertEqual(filecache.held(key, lambda: 99), filecache.held(key, lambda: 99))  # kept: the second ask is not made again
+            self.assertNotEqual(filecache.held(key, lambda: 99), 99)
+
+    def test_a_drop_while_the_walk_is_made_again_keeps_nothing(self) -> None:
+        self.ask()
+        filecache.unhold("one")
+        _got, noted = self.lenient()
+
+        def slow() -> int:
+            filecache.unhold("one")  # the task changed while the walk ran
+            return self.make()
+
+        filecache.refresh(noted[0][0], slow)
+        self.assertEqual(self.ask(), 3)  # made again, not the walk that began before the change
+
+    def test_the_classic_board_keeps_nothing_and_is_never_lenient(self) -> None:
+        filecache.keep(0)
+        with filecache.one_pass():
+            with filecache.lenient() as noted:
+                self.assertEqual(filecache.held(self.ONE, self.make, late=True), 1)
+                self.assertEqual(noted, [])
+
+
+class StaleWalkTaskTests(unittest.TestCase):
+    """1.9.x: a file changed while the core uses the last walk shows as soon as the new walk is kept (the hand edit, the agent's write)."""
+
+    TASK = ".workspace/sandbox/tasks/t"
+
+    def setUp(self) -> None:
+        from modules.task import tasksnap
+
+        self.snap = tasksnap
+        self.root = Path(tempfile.mkdtemp())
+        self.folder = self.root / self.TASK
+        self.folder.mkdir(parents=True)
+        self.old = time.time_ns() - 10 * filecache.FRESH_NS
+        self.put("a.md", "a")
+        filecache.enable()
+        filecache.keep(120.0)
+        self.addCleanup(filecache.enable, False)
+        self.addCleanup(filecache.keep, 0)
+
+    def put(self, name: str, text: str) -> None:
+        path = self.folder / name
+        path.write_text(text, encoding="utf-8")
+        os.utime(path, ns=(self.old, self.old))
+
+    def paths(self, lenient: bool) -> tuple:
+        with filecache.one_pass():
+            if not lenient:
+                return [row["path"] for row in self.snap.listing(self.root, self.TASK)], []
+            with filecache.lenient() as noted:
+                return [row["path"] for row in self.snap.listing(self.root, self.TASK)], list(noted)
+
+    def test_a_hand_edit_is_seen_after_the_keep_time_through_the_background_walk(self) -> None:
+        self.assertEqual(self.paths(False)[0], ["a.md"])
+        self.put("b.md", "b")  # by hand: nothing tells the board
+        self.assertEqual(self.paths(True), (["a.md"], []))  # still kept
+        filecache._held.clear()  # noqa: SLF001 - the keep time is over (the value is still the last one made)
+        got, noted = self.paths(True)
+        self.assertEqual(got, ["a.md"])  # the core does not wait
+        self.assertEqual(len(noted), 1)
+        for key, make in noted:
+            filecache.refresh(key, make)
+        self.assertEqual(self.paths(True), (["a.md", "b.md"], []))  # the next core has it
+
+    def test_a_write_the_board_is_told_of_is_seen_after_the_new_walk(self) -> None:
+        self.paths(False)
+        self.put("c.md", "c")
+        filecache.unhold("t")
+        got, noted = self.paths(True)
+        self.assertEqual(got, ["a.md"])
+        self.assertEqual(len(noted), 1)
+        for key, make in noted:
+            filecache.refresh(key, make)
+        self.assertEqual(self.paths(False)[0], ["a.md", "c.md"])
+
+
 class EntryWalkTests(unittest.TestCase):
     """1.9.x: where the board keeps its walks, the files of a task come from the directory entries; same files, same order, same digests as the walk by `rglob`."""
 

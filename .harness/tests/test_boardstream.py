@@ -719,6 +719,29 @@ class WatchedTests(unittest.TestCase):
         judged("s9")  # no hub: nothing, no error
         self.assertEqual(touched, ["shown", "later"])
 
+    def test_a_read_only_call_marks_the_row_but_keeps_the_kept_walk_and_any_other_kind_drops_it(self) -> None:
+        told: List[tuple] = []
+        self.snap = {"rows": {"shown": {"task": "t/shown", "status": "open", "session_id": "s1"}}}
+        self.board.hub = types.SimpleNamespace(peek=lambda: self.snap, touch=lambda name, part="state", walk=True: told.append((name, walk)))
+        self.board.session_rows = (None, {})
+        judged = boardserve.Board.judged.__get__(self.board)
+        for kind in ("read", "search", "meta", "web", "skill"):
+            judged("s1", kind)
+        self.assertEqual(told, [("shown", False)] * 5)
+        del told[:]
+        for kind in ("edit", "create", "terminal", "mcp", "subagent", "ask", "other", "", "never heard of"):
+            judged("s1", kind)
+        judged("s1")  # no kind at all, as before
+        self.assertEqual(told, [("shown", True)] * 10)
+
+    def test_a_hub_that_does_not_know_walk_is_touched_as_before(self) -> None:
+        touched: List[str] = []
+        self.snap = {"rows": {"shown": {"task": "t/shown", "status": "open", "session_id": "s1"}}}
+        self.board.hub = types.SimpleNamespace(peek=lambda: self.snap, touch=touched.append)
+        self.board.session_rows = (None, {})
+        boardserve.Board.judged.__get__(self.board)("s1", "read")
+        self.assertEqual(touched, ["shown"])
+
     def test_the_surface_of_the_session_names_the_log_folder(self) -> None:
         self.make("alpha", "s1", surface="cli")
         self.assertIn(str(session_log_path(self.root, "cli", "s1")), self.board.watched())

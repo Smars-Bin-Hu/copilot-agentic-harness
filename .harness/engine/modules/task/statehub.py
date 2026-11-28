@@ -148,10 +148,12 @@ class Hub:
             self._wake.wait(max(0.01, delay))
             self._wake.clear()
 
-    def touch(self, task: str = "", part: str = "state") -> None:
-        """Mark the task (or everything, when no task is named or the hub does not hold the name), mark dirty and wake the refresher. No disk, a lock held for a few operations."""
+    def touch(self, task: str = "", part: str = "state", walk: bool = True) -> None:
+        """Mark the task (or everything, when no task is named or the hub does not hold the name), mark dirty and wake the refresher. No disk, a lock held for a few operations.
+        `walk=False`: the caller knows no file of the task's folder was changed (a read-only tool call), so `on_touch` is not told and what the board kept of the folder stays."""
         kind = self._count(task if isinstance(task, str) else "")
-        self._tell(task)
+        if walk:
+            self._tell(task)
         if not self._dirty:
             self._dirty_at = self._clock()
             self._dirty = True

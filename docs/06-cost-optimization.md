@@ -149,11 +149,11 @@ These numbers come from Copilot's own session records on one development compute
 
 - **A new chat is not free, and it saves less than it seems.** Its first call already carries about 55,000 tokens of tools, system text and rules. Half of all calls are less than 10,000 tokens above that. A new chat is cheaper than a cold old one only when the old one has grown well past it (about 100,000 tokens here), or when the model must change anyway.
 - **A pause of more than five minutes makes the next call cold** on a Claude model: reading a plan, or approving a call, usually takes longer. At a context of 64,000 tokens a cold call on Claude Sonnet 5.5 is about 16 credits; the same call warm is about 0.6.
-- **The tier matters most.** Claude Sonnet 5.5 and Claude Haiku 5.5 differ by 20 times on every kind of token. A mechanical step on the light tier costs a twentieth.
+- **Between tiers the price differs most.** Claude Sonnet 5.5 and Claude Haiku 5.5 differ by 20 times on every kind of token. A mechanical step on the light tier costs a twentieth.
 - **Waiting inside a chat is not free either.** `harness wait` calls no model while it waits, but each return is a model call, and a wait longer than the five-minute cache makes that return a cold call. So one wait is 240 seconds (`wait.lap_seconds` in `gate.json`; it was nine minutes, and every wait that ran out came back cold), and a wait for your approval is run at most 4 times in one turn (`wait.laps`): after that the agent writes where the work stands into `TASK.md` and ends its turn, and the board wakes it when you decide. Each lap is still one cached call at the size of the chat. A long job should not hold a chat.
 - **Compacting is itself a call that reads the whole context.** It is cheap while the cache is alive, and it pays only when the chat is near the limit of the model's window.
 
-In order of size, the ways to spend less are: pick the tier by the stage of the task; make fewer cold calls, and let one cold call do as much as it can; know how long the cache of the model lives; open a new chat only when the numbers say so; compact last.
+In order of size, the ways to spend less are: pick the tier by the stage of the task; make fewer cold calls, and let one cold call do as much as it can; know how long the cache of the model lives; open a new chat only when the numbers say so; compact last. Section 11 measures a long task and puts a smaller fixed start before all of these.
 
 ### What you can do today
 
@@ -165,3 +165,135 @@ In order of size, the ways to spend less are: pick the tier by the stage of the 
 ### What is planned
 
 A router in the harness that makes these choices for every message the board sends, and writes down each choice with its reason and its cost. See [05](05-design.md#the-task-is-the-memory-the-chat-is-rented-the-model-is-a-tier).
+
+## 11. A long task: where the money goes, and the plan
+
+A long task here is one task worked on for days: a person comes back to it twenty times or more, approves commands and answers questions on the way, and most of those times more than five minutes have passed. Section 10 gives the prices. This section explains where the credits of such a task go, what works best, and what the harness plans to do for you. **Of the plan, three small parts are built: the agent file of layer 1, which the board does not use yet; the shorter wait of layer 2 (one round of 240 seconds, at most 4); and the three questions of layer 4 in the evidence skill.** The rest is planned, and so is the router of section 10, whose rules this plan replaces.
+
+### What people run into
+
+- **One chat for the whole task.** The chat grows, and every step costs more than the one before.
+- **A break, then one more sentence.** After a meeting or a meal, the first message costs many times a normal one.
+- **An approval that costs a lot.** You approve a held command a few minutes late; the agent only sends the same command again, and that turn is expensive.
+- **A cheaper model or a compaction at the wrong moment.** Both can cost more than doing nothing.
+
+### Three things to know about an agent
+
+1. **Every model call sends the whole context again.** The model remembers nothing between calls. Reading a file or running a command is a call, and each call carries the whole history. So a task costs about the number of calls times the size of the context.
+2. **The cache lives five minutes.** A call within five minutes of the one before reads the context from the cache at the low price. After five minutes the whole context is written again at 25 times that price. The first message after a break costs about as much as 20 normal calls.
+3. **The context has two parts.** The fixed start (tool definitions and system text, about 52,000 tokens, sent with every call) and the history, which grows. A large context window does not make a chat cheap: it only lets the chat grow, and the price follows the tokens.
+
+Three things write the whole context again even inside the five minutes: a change of model, a change of the list of tools, and compacting a chat whose cache has run out.
+
+### Measured
+
+From Copilot's session records on one development computer (2026-11-26: 608 sessions, 5,758 AI credits). Most sessions were test runs, so the pauses are shorter than in real work: 86% of the messages came within five minutes of the call before them, and none after more than a day.
+
+**The fixed start of a chat**
+
+| What | Number |
+| --- | --- |
+| The first call of a chat with the default agent | about 52,000 tokens, of which about 30,000 are the definitions of 54 tools |
+| The same with a short list of tools (16 tools; measured with real Copilot through the board's own agent host) | about 31,000 tokens: 21,000 fewer on every call |
+| The same for the super agent's chat (5 tools) | about 19,000 tokens |
+| Tools the main agent ever called in the records | 29; 12 of them made 99% of 7,613 tool calls |
+| Text the harness itself adds (`AGENTS.md`, the instruction file, the names and descriptions of 35 skills) | about 6,600 tokens (worked out from the file sizes) |
+| The first call of a subagent (9 tools) | about 7,700 tokens |
+| One run of a subagent | 3 model calls and about 3 credits at the median; one run in ten took 10 calls or more and 11 to 12 credits |
+
+The fixed start moves with the Copilot version: about 38,000, 55,000 and 51,000 tokens on three versions seen.
+
+**The five minutes**
+
+| What | Number |
+| --- | --- |
+| Turns that began less than 5 minutes after the call before them | 293, of which 2 found no cache |
+| Turns that began more than 6 minutes after | 41, of which 38 found no cache |
+| Two calls inside one turn more than 6 minutes apart (a long command, a wait for a person) | 11, of which 6 found no cache at all |
+| A cold message at 55,000, 130,000 or 300,000 tokens (Claude Sonnet 5.5) | about 14, 32.5 or 75 credits |
+| The same message warm, at 64,000 or 300,000 tokens | about 0.6 or 3 credits |
+| What a new chat read again before it could work (measured once) | about 18,000 tokens in 12 files, mostly source files; about 19 credits until it could work |
+
+**One real task, estimated.** The usage report of one task on a work computer was read by hand: 32 turns in a day and a half, 380 tool calls, 2,359 credits, all in one chat. The report has no cache numbers, so the split below is fitted, not measured.
+
+| Where the credits went | Share |
+| --- | --- |
+| Calls times context, read warm: the chat grew from about 120,000 to about 460,000 tokens | 52% |
+| Cold returns: 11 of them, 3 after the approval of a command | 29% |
+| Not explained; three turns look like a wait of more than five minutes inside the turn | 18% |
+| Short prompts of the stop hook | 1% |
+
+On the small chats of the development computer, the fixed start is the larger part (74% when every message is taken as cold). On this large chat it is the other way round: the history is the larger part.
+
+### What works best
+
+- **One chat for each stage.** When the requirement is confirmed or the plan approved, go on in a new chat that reads the task's files.
+- **Keep the state in files, not in the conversation**: what is done, the next step, the files the next step needs. Then a chat can be replaced at any time.
+- **After a break of more than five minutes on a large chat, start a new chat.**
+- **Answer several open points in one message.** Each cold message pays the whole context once more.
+- **Change the model where one stage ends and the next begins**, not in the middle of work.
+- **Send large output to a file and read only the lines you need.** What enters the context is paid again with every later call.
+
+### What the harness will do for you
+
+The harness decides these things itself and logs what it did. It does not ask you each time.
+
+| Layer | What the harness will do | Worth, on the one real task (estimated) |
+| --- | --- | --- |
+| 1. A smaller fixed start | Open the chat of a task with an agent file that lists only the tools a task uses: 16, not 54 | 6% there; about 20% on small chats |
+| 2. Waiting, and coming back | While it waits for you, the agent looks again every 4 minutes, not every 9, at most 4 times; then it stops, and what you approve later is run by the board, with the results kept and given to the agent in one message. When you come back to a cold chat whose history is over the re-open line: a new chat. When the chat is warm and its history is over the compaction line: compact before the next message | a new chat on a cold return: 54% to 62%; the shorter wait alone: 17% |
+| 3. Model, thinking effort and window | A default by the kind of task (below), medium effort, no Opus unless you switch the enhanced mode on; a change of model happens where one stage ends and the next begins | not measured |
+| 4. Inside a turn | Rules for the agent: large output to a file, one command for a batch of queries, a subagent for a lookup that explores | one such lookup: about 3 credits in a subagent, several times that in a large main chat |
+
+The shares cannot be added. Together they come to about 71% on that task (56% to 74% when the two guesses of the estimate move). **All of this assumes that nothing is lost when a chat is replaced, which is not measured.** The design is in [05](05-design.md#the-cost-of-a-long-task-four-layers-planned).
+
+**The two lines.** Both are counted in tokens of history (the context above the fixed start), never as a share of the window. Both rest on R, what a new chat must read again before it can work.
+
+| Line | Value | With the default R of 18,000 |
+| --- | --- | --- |
+| Re-open (cold chat) | the larger of 2 × R and 60,000 | 60,000 |
+| Compaction (warm chat) | 2.5 × R + 55,000 | 100,000 |
+
+R cannot be known in advance. The harness will take the sizes of the files `TASK.md` names for the next step as a lower bound, use what the last new chat of the same task really read when there is one, and fall back to 18,000. After every new chat it will record what was really read. The lines are set high so that a wrong R does not turn the decision on a small chat, where little can be saved anyway. A new chat also needs a good handover: `TASK.md` written after the last file the turn changed. That mark says the state was written, not that it is complete.
+
+**Defaults by the kind of task**
+
+| Kind of task | Model | Window |
+| --- | --- | --- |
+| Development, knowledge base, design | Claude Sonnet | 200,000 |
+| Root cause analysis | Claude Sonnet; reading logs goes to a subagent on Claude Haiku | 200,000 |
+| Questions and answers | Claude Haiku | 100,000 |
+| Enhanced mode, when you switch it on | Claude Opus for the requirement and the plan of a development task, then back to the default | 200,000 |
+
+**The window.** The price follows the tokens, not the window. The window sets how far a chat can grow and when Copilot compacts by itself; inside a turn that is the only brake there is. So the default is the smaller window. A chat will be opened with the window of 1,000,000 tokens when the fixed start and R together are over about 100,000, or after Copilot had to compact twice in one stage because the window was full. A new chat does not carry the old history, so the size of the old chat does not matter for this.
+
+### A batch of queries: a file, yourself, or a subagent
+
+One tool call is one model call, and what it returns stays in the context. For a batch of queries (five to ten `sqlcmd` lines, for one), the agent asks itself three questions in this order:
+
+| Question | When the answer is yes |
+| --- | --- |
+| Can I write all the queries now? | Run them as one command or one script, send the output to a file in the task folder, read only the lines needed. No subagent |
+| Do I need the results as they are (for the evidence, to compare numbers), and is each one short? | Run them yourself, at the same time when you can |
+| Does the next query depend on the last result, will there be about four or more, do I need only the conclusion, and is it all read-only? | Give it to a read-only subagent, which brings back the conclusion and the numbers that matter |
+
+When no answer is yes: run it yourself.
+
+A subagent is cheap to start because it carries few tools and none of the main chat's history. It is not free: it pays its own start and its own calls, and several subagents pay several starts. Its summary cannot be checked from the main chat. A subagent on a stronger model than the main chat costs more than the main chat: in one measured task the main agent on Claude Haiku 5.5 spent 4.6 credits and the reviewer subagent on Claude Sonnet 5.5 spent 14.8.
+
+### What is not known
+
+- The same numbers on a work computer, measured and not read from a report: how long people stay away, how large a chat is, how long an approval takes.
+- How much is lost when a chat is replaced or compacted: what was said in the conversation and written in no file, and the rework that follows.
+- What a new chat must read again on a long task. It was measured once, at 18,000 tokens. The harness will estimate it from the files `TASK.md` names and correct it with what each new chat really read.
+- Whether a stronger model or deeper thinking at the requirement and the plan pays for itself in less rework.
+- Whether a plan is billed by credits or by requests. The numbers here are in AI credits.
+
+### What you can do today
+
+- Start a new chat when a stage ends, and after a long break on a large chat.
+- Answer several open points in one message.
+- Approve a held command soon after it appears, or expect the turn after it to cost a cold return.
+- Pick the model and the thinking effort yourself when you know the task is easy or hard. The defaults by kind of task above are a starting point, not a measured optimum.
+- Do not change the model in the middle of a working chat.
+- Keep `TASK.md` naming the next step and the files it needs. A new chat then reads those, not the whole folder.

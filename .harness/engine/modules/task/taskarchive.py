@@ -25,7 +25,7 @@ from core import config, copilot_events, messages, render, state, tasks
 from core.paths import long_path, utc_now
 from core.registry import harness_version
 
-from . import chatrounds, chatstream, common, task as task_ops
+from . import chatrounds, chatstream, common, streamindex, task as task_ops
 from .common import CommandError
 
 INDEX_MD = "ARCHIVE.md"
@@ -169,7 +169,7 @@ def prune_transcripts(root: Path, folder: str, now: Optional[float] = None) -> L
             if not (at and at < limit and name and "/" not in name and "\\" not in name and name != ".."):
                 continue
             gone = False
-            for file_name in (chatrounds.FILE_NAME, chatstream.FILE_NAME):  # the closing transcript, and the stream the board kept while the chats ran
+            for file_name in (chatrounds.FILE_NAME, chatstream.FILE_NAME, streamindex.FILE_NAME):  # the closing transcript, the stream the board kept while the chats ran, and its position index
                 path = place / name / tasks.STATE_DIR / file_name
                 if path.is_file():
                     path.unlink()

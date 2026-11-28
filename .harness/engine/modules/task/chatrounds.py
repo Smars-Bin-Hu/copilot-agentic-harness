@@ -20,7 +20,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from core import copilot_events, tasks
 
-from . import chatlive, chatstream, mdtree
+from . import chatlive, chatstream, mdtree, streamindex
 
 FILE_NAME = "transcript.jsonl"
 MAX_ROUNDS = 1000  # the newest
@@ -107,6 +107,29 @@ def _stamp(seconds: float) -> str:
     return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + "%03dZ" % (int(round(seconds * 1000)) % 1000)
 
 
+def _item_of(turn: Dict[str, Any]) -> Dict[str, Any]:
+    """One turn of the stream as a round (the shape `of_session` gives)."""
+    at = str(turn.get("at") or "")
+    end = at
+    began, length = copilot_events.seconds(at), turn.get("duration")
+    if turn.get("state") and began is not None and isinstance(length, (int, float)) and not isinstance(length, bool) and length >= 0:
+        end = _stamp(began + length / 1000.0)
+    item: Dict[str, Any] = {"at": at, "prompt": str(turn.get("text") or ""), "texts": [], "tools": [], "cut": False, "end": end, "aiu": None}
+    for part in turn.get("parts") or []:
+        if not isinstance(part, dict):
+            continue
+        if part.get("kind") == "toolCall":
+            call = part.get("toolCall")
+            item["tools"].append(str((call.get("toolName") if isinstance(call, dict) else None) or "?")[:80])
+        elif part.get("kind") == "markdown":
+            text = str(part.get("content") or "").strip()
+            room = MAX_CHARS - sum(len(each) for each in item["texts"])
+            if text and room > 0:
+                item["texts"].append(text[:room])
+            item["cut"] = item["cut"] or len(text) > room
+    return item
+
+
 def of_stream(root: Path, task: str) -> List[Dict[str, Any]]:
     """The rounds of the task from the board's own stream (`chatstream`), in the shape `of_session` gives: one per turn of the main chat (a subagent's turn is not a round). The prompt is the turn's
     text, the texts are its non-empty markdown parts, the tools are the names of its tool calls in order. `end` is the start plus the duration for a turn that ended, else the start (as for a round
@@ -115,30 +138,25 @@ def of_stream(root: Path, task: str) -> List[Dict[str, Any]]:
         turns = chatstream.read(root, task)["turns"]
     except Exception:  # noqa: BLE001 - the file is untrusted, and the list must not fail for it
         return []
-    rounds: List[Dict[str, Any]] = []
-    for turn in turns:
-        if not isinstance(turn, dict) or turn.get("sub"):
-            continue
-        at = str(turn.get("at") or "")
-        end = at
-        began, length = copilot_events.seconds(at), turn.get("duration")
-        if turn.get("state") and began is not None and isinstance(length, (int, float)) and not isinstance(length, bool) and length >= 0:
-            end = _stamp(began + length / 1000.0)
-        item: Dict[str, Any] = {"at": at, "prompt": str(turn.get("text") or ""), "texts": [], "tools": [], "cut": False, "end": end, "aiu": None}
-        for part in turn.get("parts") or []:
-            if not isinstance(part, dict):
-                continue
-            if part.get("kind") == "toolCall":
-                call = part.get("toolCall")
-                item["tools"].append(str((call.get("toolName") if isinstance(call, dict) else None) or "?")[:80])
-            elif part.get("kind") == "markdown":
-                text = str(part.get("content") or "").strip()
-                room = MAX_CHARS - sum(len(each) for each in item["texts"])
-                if text and room > 0:
-                    item["texts"].append(text[:room])
-                item["cut"] = item["cut"] or len(text) > room
-        rounds.append(item)
-    return rounds[-MAX_ROUNDS:]
+    return [_item_of(turn) for turn in turns if isinstance(turn, dict) and not turn.get("sub")][-MAX_ROUNDS:]
+
+
+def _summary(turn: Dict[str, Any]) -> Dict[str, Any]:
+    """What the round list needs of a turn of the stream: the position index (`streamindex`) keeps it, so the list is made without the turn's lines."""
+    item = _item_of(turn)
+    return {"head": head_of(item["prompt"]), "tools": len(item["tools"]), "replies": len(item["texts"]), "end": item["end"]}
+
+
+def _label() -> str:
+    return "rounds1:%d:%d" % (HEAD_CHARS, MAX_CHARS)  # the summary depends on these two numbers
+
+
+def _indexed(root: Path, task: str) -> Optional[Tuple[streamindex.Index, List[Dict[str, Any]]]]:
+    """The position index of the stream and its entries that are rounds (the main chat's turns, the newest `MAX_ROUNDS`), or None: read the file as before."""
+    index = streamindex.load(root, task, _label(), _summary)
+    if index is None:
+        return None
+    return index, [entry for entry in index.entries if not entry["sub"]][-MAX_ROUNDS:]
 
 
 def live(data: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -161,10 +179,15 @@ def saved(root: Path, task: str) -> Optional[List[Dict[str, Any]]]:
         return None
 
 
-def rounds_of(root: Path, task: str) -> List[Dict[str, Any]]:
+def _recorded(root: Path, task: str) -> List[Dict[str, Any]]:
+    """The rounds the task closed with, else Copilot's record: what comes before the board's own stream."""
     data = tasks.read(root, task) or {}
     kept = saved(root, task) if data.get("status") == "closed" else None
-    return kept or live(data) or of_stream(root, task)  # Copilot's record first; the board's own stream when it gives no round (no merging)
+    return kept or live(data)
+
+
+def rounds_of(root: Path, task: str) -> List[Dict[str, Any]]:
+    return _recorded(root, task) or of_stream(root, task)  # Copilot's record first; the board's own stream when it gives no round (no merging)
 
 
 def took(item: Dict[str, Any]) -> Optional[float]:
@@ -180,18 +203,24 @@ def head_of(prompt: str) -> str:
 
 
 def listing(root: Path, task: str) -> List[Dict[str, Any]]:
-    """For the list: one short line each, oldest first. `n` is the place of the round: the page asks for the whole round by it. `seconds` and `aiu` (credits) are None when not known."""
+    """For the list: one short line each, oldest first. `n` is the place of the round: the page asks for the whole round by it. `seconds` and `aiu` (credits) are None when not known.
+    A round of the board's own stream is listed from its position index (`streamindex`), without reading the stream's lines; when the index cannot be used, from the file as before."""
+    found = _recorded(root, task)
+    if not found:
+        try:
+            held = _indexed(root, task)
+            if held is not None:
+                return [{"n": number, "at": entry["at"], "head": entry["s"]["head"], "tools": entry["s"]["tools"], "replies": entry["s"]["replies"],
+                         "seconds": took({"at": entry["at"], "end": entry["s"]["end"]}), "aiu": None, "compact": False} for number, entry in enumerate(held[1])]
+        except Exception:  # noqa: BLE001 - a cache: the file is read as before
+            pass
+        found = of_stream(root, task)
     return [{"n": number, "at": item["at"], "head": head_of(item["prompt"]), "tools": len(item["tools"]), "replies": len(item["texts"]),
              "seconds": took(item), "aiu": round(item["aiu"], 1) if isinstance(item.get("aiu"), (int, float)) else None, "compact": bool(item.get("compact"))}
-            for number, item in enumerate(rounds_of(root, task))]
+            for number, item in enumerate(found)]
 
 
-def one(root: Path, task: str, number: Any) -> Optional[Dict[str, Any]]:
-    """One round whole, the text as blocks the page draws as it draws a document."""
-    found = rounds_of(root, task)
-    if not isinstance(number, int) or isinstance(number, bool) or not 0 <= number < len(found):
-        return None
-    item = found[number]
+def _whole(number: int, item: Dict[str, Any]) -> Dict[str, Any]:
     tools: Dict[str, int] = {}
     for name in item["tools"]:
         tools[name] = tools.get(name, 0) + 1
@@ -199,10 +228,49 @@ def one(root: Path, task: str, number: Any) -> Optional[Dict[str, Any]]:
             "compact": item.get("compact")}  # {removed}: the messages Copilot summed up; None for a message
 
 
+def one(root: Path, task: str, number: Any) -> Optional[Dict[str, Any]]:
+    """One round whole, the text as blocks the page draws as it draws a document. A round of the board's own stream is read from its own bytes (`streamindex`) when the index can be used."""
+    if not isinstance(number, int) or isinstance(number, bool) or number < 0:
+        return None
+    found = _recorded(root, task)
+    if not found:
+        try:
+            held = _indexed(root, task)
+            if held is not None:
+                if number >= len(held[1]):
+                    return None
+                turn = streamindex.read_turn(root, task, held[0], held[1][number])
+                if turn is not None:
+                    return _whole(number, _item_of(turn))
+        except Exception:  # noqa: BLE001 - a cache: the file is read as before
+            pass
+        found = of_stream(root, task)
+    if number >= len(found):
+        return None
+    return _whole(number, found[number])
+
+
+def _turn_of(root: Path, task: str, found: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The turn of the stream that is the round `found`, from its own bytes when the position index can be used, else from the whole file. May raise (the callers catch)."""
+    held = None
+    try:
+        held = streamindex.load(root, task, _label(), _summary)
+        if held is not None:
+            entry = chatstream.fit_entries(((item["at"], item["lead"], item["sub"], item) for item in held.entries), found.get("at"), found.get("prompt"))
+            if entry is None:
+                return None
+            turn = streamindex.read_turn(root, task, held, entry)
+            if turn is not None:
+                return turn
+    except Exception:  # noqa: BLE001 - a cache: the file is read as before
+        pass
+    return chatstream.turn_of_round(chatstream.read(root, task)["turns"], found.get("at"), found.get("prompt"))
+
+
 def stream_round(root: Path, task: str, found: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """`{items, turn}`: the round `found` as Live items and the id of its turn in the stream (the page asks for one call of the round by it), or None (`stream_items`). Never raises."""
     try:
-        turn = chatstream.turn_of_round(chatstream.read(root, task)["turns"], found.get("at"), found.get("prompt"))
+        turn = _turn_of(root, task, found)
         return {"items": chatlive.items_of(turn, False, {}, root), "turn": str(turn.get("id") or "")} if turn is not None else None
     except Exception:  # noqa: BLE001 - an extra the page can do without
         return None
@@ -212,7 +280,7 @@ def stream_items(root: Path, task: str, found: Dict[str, Any]) -> Optional[List[
     """The round `found` (a result of `one`) as the items of the Live tab, all of them, from the turn of the task's stream file (`chatstream`) that is this round (matched by time and prompt:
     `chatstream.turn_of_round`). None when the stream holds no such turn or cannot be read: the page then shows the round as it always did. Never raises."""
     try:
-        turn = chatstream.turn_of_round(chatstream.read(root, task)["turns"], found.get("at"), found.get("prompt"))
+        turn = _turn_of(root, task, found)
         return chatlive.items_of(turn, False, {}, root) if turn is not None else None
     except Exception:  # noqa: BLE001 - an extra the page can do without
         return None

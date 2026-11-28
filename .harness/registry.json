@@ -256,6 +256,7 @@
         ".harness/tests/test_skillsend.py",
         ".harness/tests/test_chatrounds.py",
         ".harness/tests/test_chatstream.py",
+        ".harness/tests/test_streamindex.py",
         ".harness/tests/test_callmatch.py",
         ".harness/tests/test_procenv.py",
         ".harness/tests/test_treewatch.py",

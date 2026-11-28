@@ -416,6 +416,7 @@ class Board:
         self.kb_view = kbview.View(root)
         self.refresh = refresh
         self.link = link or vslink.VsLink(root, enabled=False)  # a board made without a link (the tests) has none
+        self.link.open_hint = self.open_folders  # 1.9.x: with the hub, the connection's look reads the files of the open tasks only (None: no hub yet, every task is read)
         self.everything = everything
         self.port = port
         self.actions = actions
@@ -692,6 +693,16 @@ class Board:
                 found[str(base / part)] = (name, "slow")
         return found
 
+    def hub_rows(self) -> Optional[List[Dict[str, Any]]]:
+        """1.9.x: the rows of the state hub's last snapshot, from memory (`peek` never builds), for the board's own background loops; None without a hub or before its first build (they then read the disk as before)."""
+        snap = self.hub.peek() if self.hub is not None and hasattr(self.hub, "peek") else None
+        return list(snap["rows"].values()) if snap is not None else None
+
+    def open_folders(self) -> Optional[List[str]]:
+        """1.9.x: the folders of the open tasks, sorted as the folder listing is, from the hub's snapshot; None when `hub_rows` has none. The connection's look at the tasks reads only these files."""
+        rows = self.hub_rows()
+        return None if rows is None else sorted(str(row["task"]) for row in rows if row.get("status") == "open" and row.get("task"))
+
     def open_tasks(self) -> List[Tuple[str, str, str]]:
         """(folder, the name the hub holds the row under, session id or "") of each open task. From the hub's snapshot when it has one (no disk; `peek` never builds), else from the disk
         as the rows are made. Memory has a task only after a build: one that was just made is found by the next build (a touch or the idle build), as a task page asks for it anyway."""
@@ -866,7 +877,7 @@ class Board:
             if now - getattr(self, "swept", -self.SWEEP_EVERY) < self.SWEEP_EVERY:
                 return []
             self.swept = now
-        closed = accept.sweep(self.root)
+        closed = accept.sweep(self.root, self.hub_rows())
         for name in closed:
             print(say("serve.did", action="close (promoted)", task=name), flush=True)
         return closed
@@ -3419,9 +3430,10 @@ def stop_file(root: Path) -> Optional[Path]:
     return home / ("stop-" + hashlib.sha256(str(Path(root).resolve()).encode("utf-8")).hexdigest()[:16]) if home else None
 
 
-def stop_wanted(root: Path) -> str:
-    """Is the stop file there? Its word (`stop`, or `update` when a start found a newer release in the folder), "" when there is none. It is taken away, so it asks once."""
-    path = stop_file(root)
+def stop_wanted(root: Path, *known: Optional[Path]) -> str:
+    """Is the stop file there? Its word (`stop`, or `update` when a start found a newer release in the folder), "" when there is none. It is taken away, so it asks once.
+    1.9.x: the main loop gives the path it worked out at the start (`known`, one item, None for no folder): its tick is one look at that file, not `stop_file` again (a `resolve()` and a hash twice a second)."""
+    path = known[0] if known else stop_file(root)
     try:
         if path is not None and path.is_file():
             word = path.read_text(encoding="utf-8").strip() or "stop"
@@ -3535,7 +3547,8 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
     notices_out(False)  # 1.9.x: the board never sends a notice to itself (with the hub its listener is called directly)
     path.write_text(json.dumps({"port": board.port, "pid": os.getpid(), "started": utc_now(), **({"core": "hub"} if found["core"] == "hub" else {})}), encoding="utf-8")  # `core` is there only with the hub: a command tells a classic board nothing
     background = os.environ.get(BACKGROUND_ENV) == "1"
-    stop_wanted(root)  # a stop file left by an earlier `--stop` must not stop this board at once
+    stop_path = stop_file(root)  # 1.9.x: worked out once; each tick of the loop below looks only at this file
+    stop_wanted(root, stop_path)  # a stop file left by an earlier `--stop` must not stop this board at once
     address = f"http://127.0.0.1:{board.port}/"
     serving = threading.Thread(target=server.serve_forever, name="board-serve", daemon=True)
     serving.start()  # 1.7.43: the page is answered as soon as the browser asks; before, the browser opened and waited until the terminal had said its lines
@@ -3574,7 +3587,7 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
         meter.enable()  # 1.8.60: counts and times for `harness speed` and /api/meter; the only place it is turned on
         filecache.enable()  # 1.8.25: a file read before is read again only when it changed (a task page read some 360 files every 3 s); off again in the finally below
         while serving.is_alive():
-            reason = stop_wanted(root)
+            reason = stop_wanted(root, stop_path)
             if board.stop_asked.wait(STOP_EVERY) or reason:  # a wait with a limit: Ctrl+C reaches this thread within half a second, on Windows too; the stop button and `--stop` end it here
                 break
     except KeyboardInterrupt:

@@ -36,7 +36,7 @@ from core import agenthost, ahp, config, ghauth, launchenv, messages, meter, pac
 from core.paths import utc_now
 from core import connections as conn_core
 
-from . import autorun, autorun_relay, autorun_start, chatask, chatctx, chatlink, chatlive, chatnew, chatsend, chatstream, rewind, task as task_ops, tasklife, tasksub
+from . import autorun, autorun_relay, autorun_start, chatask, chatctx, chatlink, chatlive, chatnew, chatsend, chatstream, hostmemo, rewind, task as task_ops, tasklife, tasksub
 
 TASKS_EVERY = 3.0  # seconds between two looks at the tasks and their chats
 RELIST_EVERY = 180.0  # a whole new list of chats, in case a notification was missed
@@ -203,6 +203,8 @@ class VsLink:
         self.created: List[Dict[str, Any]] = []  # chats this board made whose task does not exist yet (`chatnew.pending`); memory only
         self.expect: Dict[str, Dict[str, Any]] = {}  # session resource of a chat this board made that the host has not listed yet -> {stub, until}; memory only
         self.listed_at = 0.0
+        self.stale_memo = hostmemo.Memo(root)
+        self.open_hint: Optional[Callable[[], Optional[List[str]]]] = None  # 1.9.x: the board gives the folders of the open tasks from the state hub's snapshot (None answer: there is none, read every task)
         self.dirty = True
         self.slow = 0  # calls in a row the host did not answer in time (SLOW_LIMIT)
         self.shown: Dict[str, Dict[str, Any]] = {}  # task -> what its row showed of the chat when the connection went away (KEEP_SHOWN)
@@ -913,7 +915,9 @@ class VsLink:
         """H5: the board's own agent host runs with older Local settings (tool folders, CA bundle, proxy) than `launchenv.extra` gives now."""
         with self.lock:
             own = self.own
-        return own is not None and own.stale()
+        if own is None or not own.stale(self.stale_memo.get):  # 1.9.x: the mark of Local's settings is worked out again only when a file it comes from moved (`hostmemo`)
+            return False
+        return own.stale()  # a yes is checked against the files as they are: a host that just started with settings the kept mark does not know yet is not stale
 
     def stop_host(self) -> bool:
         """The board stops on purpose: its agent host stops too (the next start takes a few seconds; only a VS Code update makes it download again). False when there was none."""
@@ -2038,9 +2042,16 @@ class VsLink:
         titles = [chatask.one_line(question.get("title") or question.get("message") or question.get("id"), 80) for item in asks for question in item["request"].get("questions") or [] if isinstance(question, dict)]
         job.result = {"chat": binding["chat"], "title": title, "skipped": titles[:10], "text": job.text}
 
-    def _entries(self) -> List[Dict[str, Any]]:
+    def _entries(self, hinted: bool = False) -> List[Dict[str, Any]]:
+        """The open tasks, from their files. `hinted` (the look every few seconds only): the folders come from `open_hint`; a question about one task (`_recheck`) lists the folders, so a task made a moment ago is there."""
         out = []
-        for task in tasks.folders(self.root):
+        hint = None
+        if hinted and self.open_hint is not None:
+            try:
+                hint = self.open_hint()
+            except Exception:  # noqa: BLE001 - a helper: the folders are listed as before
+                hint = None
+        for task in (tasks.folders(self.root) if hint is None else hint):  # 1.9.x: the closed tasks are not read every few seconds; the file of each open one still is (a row has no `chat` of the task.json)
             data = tasks.read(self.root, task)
             if data and data.get("status") == "open":
                 out.append({"task": task, "name": data.get("name") or task_ops.name_of(task), "session_id": str(data.get("session_id") or ""), "held": tasklife.held(self.root, data), "chat": data.get("chat")})
@@ -2048,7 +2059,7 @@ class VsLink:
 
     def _look(self, link: ahp.Connection) -> None:
         """Read the tasks, read the chats that are still unknown, bind, and subscribe to the bound chats (and let go of the others)."""
-        entries = self._entries()
+        entries = self._entries(hinted=True)
         self._adopt(link, entries)
         with self.lock:
             sessions = dict(self.sessions)

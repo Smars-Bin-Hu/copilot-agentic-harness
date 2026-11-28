@@ -10,11 +10,12 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 import support  # noqa: F401 - HARNESS_VSCODE_CLI=off
+from support import counting_stats
 from taskcase import SESSION, TASK, TaskCase
 from test_ahp import FakeHost, TOKEN
 from test_boardserve import ServeCase
 
-from core import ahp, tasks
+from core import ahp, connections as conn_core, tasks
 from modules.task import chatlink, chatstream, task as task_ops, tasklife, tasksub, vslink
 
 
@@ -1021,3 +1022,84 @@ class BusyHostTests(LinkCase):
         self.assertEqual(self.link.live(TASK, "rev-1"), {"rev": "rev-1", "same": True})  # the Live tab keeps what it shows
         with mock.patch.object(vslink, "KEEP_SHOWN", 0.0):
             self.assertFalse(self.row()["chat"]["bound"])  # and after a while it says the link is lost, as before
+
+
+class QuietLookTests(LinkCase):
+    """1.9.x (step 36): the board's own loops ask the file system for nothing while nothing changed."""
+
+    def ready_host(self) -> Any:
+        """The board's own host as `ready`, started with the settings of now."""
+        host = self.link.own_host()
+        host.state = "ready"
+        host.given = host._mark(dict(host.extra() or {}), host._held())
+        return host
+
+    def test_a_second_look_at_the_host_settings_asks_the_files_a_few_times_not_hundreds(self) -> None:
+        host = self.ready_host()
+        with counting_stats() as first:
+            self.assertFalse(self.link.host_stale())
+        with counting_stats() as second:
+            self.assertFalse(self.link.host_stale())
+        self.assertFalse(host.stale())  # the answer with nothing kept is the same
+        self.assertLessEqual(len(second), 25, second)  # a fixed number of looks (the signature), whatever the settings hold; the first look worked the mark out as before
+        self.assertLess(len(second), len(first))
+
+    def test_a_changed_settings_file_is_seen_at_the_next_look(self) -> None:
+        self.ready_host()
+        self.assertFalse(self.link.host_stale())
+        self.assertFalse(self.link.host_stale())
+        tools = self.root / "tools-here"
+        tools.mkdir()
+        conn_core.write_env(self.root, {"HARNESS_TOOL_PATH": str(tools)})  # a tool folder in Local: the host holds the PATH it started with
+        self.assertTrue(self.link.host_stale())
+        host = self.link.own_host()
+        host.given = host._mark(dict(host.extra() or {}), host._held())  # the host started again with it
+        self.assertFalse(self.link.host_stale())
+        conn_core.write_env(self.root, {"HARNESS_TOOL_PATH": None})
+        self.assertTrue(self.link.host_stale())
+
+    def test_a_policy_file_that_comes_into_being_is_seen(self) -> None:
+        from modules.task import hostmemo
+
+        memo = hostmemo.Memo(self.root)
+        calls: List[int] = []
+        self.assertEqual(memo.get(lambda: calls.append(1) or "a"), "a")
+        self.assertEqual(memo.get(lambda: calls.append(1) or "b"), "a", "nothing moved: the kept mark")
+        (self.root / ".harness" / "policies" / "target.override.json").write_text("{}", encoding="utf-8")
+        self.assertEqual(memo.get(lambda: calls.append(1) or "c"), "c")
+        self.assertEqual(len(calls), 2)
+
+    def test_a_kept_mark_ends_with_its_age_and_a_signature_that_cannot_be_read_keeps_nothing(self) -> None:
+        from modules.task import hostmemo
+
+        now = [0.0]
+        memo = hostmemo.Memo(self.root, clock=lambda: now[0], max_age=60.0)
+        answers = iter("abcdef")
+        self.assertEqual(memo.get(lambda: next(answers)), "a")
+        now[0] = 59.0
+        self.assertEqual(memo.get(lambda: next(answers)), "a")
+        now[0] = 61.0
+        self.assertEqual(memo.get(lambda: next(answers)), "b", "old: worked out again")
+        with mock.patch.object(hostmemo, "stamp", side_effect=PermissionError("no")):
+            self.assertEqual(memo.get(lambda: next(answers)), "c")
+            self.assertEqual(memo.get(lambda: next(answers)), "d", "no signature: nothing is kept")
+
+    def test_a_yes_of_the_kept_mark_is_checked_against_the_files(self) -> None:
+        host = self.ready_host()
+        self.assertFalse(self.link.host_stale())
+        with mock.patch.object(host, "stale", side_effect=[True, False]):
+            self.assertFalse(self.link.host_stale(), "the kept mark said stale, the files as they are say the host is current")
+
+    def test_the_look_at_the_tasks_reads_only_the_open_ones_the_board_names(self) -> None:
+        self.link.open_hint = lambda: []
+        with counting_stats() as seen:
+            self.assertEqual(self.link._entries(hinted=True), [])
+        self.assertEqual(seen, [], "no open task in the snapshot: no file is looked at")
+        self.link.open_hint = lambda: [TASK]
+        self.assertEqual([item["task"] for item in self.link._entries(hinted=True)], [TASK], "a change in the snapshot is seen at the next look")
+        self.link.open_hint = lambda: None  # no hub yet
+        self.assertEqual([item["task"] for item in self.link._entries(hinted=True)], [TASK], "listed as before")
+        self.link.open_hint = lambda: 1 / 0
+        self.assertEqual([item["task"] for item in self.link._entries(hinted=True)], [TASK], "a hint that fails is no hint")
+        self.link.open_hint = lambda: []
+        self.assertEqual([item["task"] for item in self.link._entries()], [TASK], "a question about one task lists the folders: a task the snapshot does not hold yet is there")

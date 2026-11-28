@@ -4,9 +4,10 @@ is delivered with a short summary and accepted on the board. The agent never ask
 from __future__ import annotations
 
 import json
+from unittest import mock
 from typing import Any, Dict, List
 
-from support import confirm_requirement, payload
+from support import confirm_requirement, counting_stats, payload
 from taskcase import NAME, SESSION, TASK, TaskCase
 
 from core import messages, tasks
@@ -401,6 +402,54 @@ class PromoteIsTheAcceptanceTests(AcceptCase):
         self.assertEqual(self.data()["status"], "closed")
         self.promoted_again = None  # a second look within the pause does nothing and costs nothing
         self.assertEqual(board.close_promoted(), [])
+
+
+class SweepFromTheHubTests(AcceptCase):
+    """1.9.x (step 36): with the state hub the sweep reads the files of the tasks its rows say could be promoted, not every task's."""
+
+    def rows(self) -> List[Dict[str, Any]]:
+        return tasklife.list_tasks(self.root)["tasks"]
+
+    def test_no_row_that_could_be_promoted_means_no_file_is_looked_at(self) -> None:
+        self.new(kind="rca")
+        rows = self.rows()
+        with counting_stats() as seen:
+            self.assertEqual(accept.sweep(self.root, rows), [])
+        self.assertEqual(seen, [])
+        with counting_stats() as classic:
+            self.assertEqual(accept.sweep(self.root), [])
+        self.assertTrue(classic, "without the hub every task is read")
+
+    def test_a_promoted_task_is_closed_from_its_row_and_a_change_is_seen_at_the_next_sweep(self) -> None:
+        self.promoted()
+        self.assertEqual(accept.sweep(self.root, self.rows()), [], "the agent has not stopped")
+        self.stop()
+        self.assertEqual(accept.sweep(self.root, self.rows()), [NAME])
+        self.assertEqual(self.data()["status"], "closed")
+
+    def test_a_row_that_cannot_be_one_is_not_read(self) -> None:
+        self.promoted()
+        self.stop()
+        row = self.rows()[0]
+        self.assertTrue(accept.could_be_promoted(row))
+        for change in ({"status": "closed"}, {"kind": "rca"}, {"autorun": True}, {"paused_since": "2026-11-01T00:00:00+00:00"}, {"waiting_why": "plan"}, {"task": ""}):
+            self.assertFalse(accept.could_be_promoted(dict(row, **change)), change)
+        self.assertEqual(accept.sweep(self.root, [dict(row, kind="rca")]), [], "the row says it is no development task: the file is not asked")
+        self.assertEqual(self.data()["status"], "open")
+
+    def test_the_board_gives_the_rows_of_the_hub_and_reads_every_task_without_one(self) -> None:
+        self.promoted()
+        self.stop()
+        board = self.board()
+        self.assertIsNone(board.hub_rows())
+        self.assertIsNone(board.open_folders())
+        board.hub = type("H", (), {"peek": lambda hub: {"rows": {NAME: self.rows()[0]}}})()
+        self.assertEqual(board.open_folders(), [TASK])
+        with mock.patch.object(accept, "sweep", wraps=accept.sweep) as sweep:
+            self.assertEqual(board.close_promoted(), [NAME])
+        self.assertEqual(sweep.call_args[0][1][0]["task"], TASK)
+        board.hub = type("H", (), {"peek": lambda hub: None})()  # before its first build
+        self.assertIsNone(board.hub_rows())
 
 
 class RulesForTheAgentTests(AcceptCase):

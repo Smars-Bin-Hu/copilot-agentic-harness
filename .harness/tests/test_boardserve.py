@@ -18,7 +18,7 @@ from pathlib import Path
 from unittest import mock
 from typing import Any, Dict, Optional, Tuple
 
-from support import confirm_requirement, pre_tool
+from support import confirm_requirement, counting_stats, pre_tool
 from taskcase import SESSION, TASK, TaskCase
 
 from core import messages, tasks
@@ -529,6 +529,29 @@ class ServeLifeTests(TaskCase):
         self.assertIn(f"http://127.0.0.1:{port}/", seen["said"])
         self.assertLess(seen["status"], 500)  # answered while the browser was being opened
         self.assertFalse(thread.is_alive())
+
+
+class StopFileTickTests(TaskCase):
+    """1.9.x (step 36): the main loop works the path of the stop file out once; a tick is one look at that file."""
+
+    def test_a_tick_asks_the_file_system_once_and_a_stop_file_is_seen_at_the_next_tick(self) -> None:
+        home = self.root / "integrity-home"
+        with mock.patch.dict(os.environ, {"HARNESS_INTEGRITY_DIR": str(home)}):
+            path = boardserve.stop_file(self.root)
+            with counting_stats() as seen:
+                for _tick in range(20):
+                    self.assertEqual(boardserve.stop_wanted(self.root, path), "")
+            self.assertLessEqual(len(seen), 20, "one look at one file per tick")
+            home.mkdir(parents=True)
+            path.write_text("update\n", encoding="utf-8")
+            self.assertEqual(boardserve.stop_wanted(self.root, path), "update")
+            self.assertFalse(path.exists(), "taken away: it asks once")
+            self.assertEqual(boardserve.stop_wanted(self.root, path), "")
+
+    def test_no_folder_for_the_file_is_no_stop_and_no_look(self) -> None:
+        with counting_stats() as seen:
+            self.assertEqual(boardserve.stop_wanted(self.root, None), "")
+        self.assertEqual(seen, [])
 
 
 class GateTests(TaskCase):

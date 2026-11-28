@@ -623,6 +623,8 @@ class Board:
         self.hub.part = self._rows_part  # 1.9.x: the tasks that are marked are built again alone when that is safe; the hub builds all otherwise
         self.looks = boardlook.Looks(on_view=getattr(self.hub, "look_again", None))  # 1.9.x: the hub's timers (the file watch, the light build, the scan) run only while a page is connected and in front
         self.hub.looking = self.looks.watching
+        self.ready.looking = self.looks.watching  # 1.9.x: the Enter checks are kept fresh only while a page looks
+        self.link.looking = self.looks.watching  # ... and the list of models is read again only while a page looks
         self.hub.scan_set = self.scan_names
         self.hub.on_scan_every = self.scan_every_is
         filecache.keep(WALK_KEEP_S)

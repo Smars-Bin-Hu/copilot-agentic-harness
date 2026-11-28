@@ -223,6 +223,8 @@ class VsLink:
         self.trust = ""  # 1.8.x: declared / refused: did the board's own host take the workspace as trusted (VS Code 1.148 runs the hooks only then)
         self.signin: Dict[str, Any] = {"state": "", "login": "", "at": 0.0}  # 1.8.x: the last hand-over of gh's token: handed, no-gh, not-signed-in, cannot-run, slow, refused
         self.models_quick_until = 0.0
+        self.looking: Optional[Callable[[], bool]] = None  # 1.9.x (hub core): true while a page is connected and in front; the board sets it. The models serve what a page shows, so they are not read again while none looks
+        self.models_read = False  # the host's models were read once (the first read is made whoever looks)
         self.models_wanted_at = -1e9  # 1.9.x: when a reader of the models (`model_list`, `model_table`, `copilot`) was last called; a plain float, set under `self.lock`
         self.gh_login: Optional[ghauth.Login] = None  # 1.8.x: the sign-in the Enter page started (`gh auth login --web`)
         self.gh_login_handed = False
@@ -1162,8 +1164,10 @@ class VsLink:
             return MODELS_QUICK
         return MODELS_EVERY if now - self.models_wanted_at < MODELS_WANTED_FOR else MODELS_IDLE
 
-    def _models(self, link: ahp.Connection) -> None:
+    def _models(self, link: ahp.Connection) -> bool:
         """The models of the host, read from its root state once and then with every new list. One read, then we let go of the channel."""
+        if self.models_read and self.looking is not None and not self.looking():
+            return False  # 1.9.x: no page looks: not read now, and not counted as read, so the first turn after a page looks reads it
         meter.add("bg.models")
         try:
             root_state = link.subscribe("ahp-root:/")
@@ -1172,9 +1176,11 @@ class VsLink:
         except ahp.ConnectionClosed:
             raise
         except ahp.AhpError:
-            return
+            return True
         with self.lock:
             self.models, self.limits, self.models_off = found, limits, off
+            self.models_read = True
+        return True
 
     def _list(self, link: ahp.Connection) -> None:
         asked = time.monotonic()
@@ -1307,11 +1313,11 @@ class VsLink:
             now = time.monotonic()
             if now - self.listed_at >= (EXPECT_EVERY if self.expect else RELIST_EVERY):
                 self._calm(lambda: self._list(link))
-                self._models(link)
-                read_models = now
+                if self._models(link) is not False:
+                    read_models = now
             elif now - read_models >= self._models_every(now):
-                read_models = now
-                self._models(link)
+                if self._models(link) is not False:
+                    read_models = now
             self._login_done(link)
             if self.dirty or now - last >= TASKS_EVERY:
                 last = now

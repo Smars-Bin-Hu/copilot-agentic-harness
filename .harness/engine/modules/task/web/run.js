@@ -82,8 +82,8 @@ const Run = (function () {
     };
     const tick = () => {
       if (gone) return;
-      SERVE.post("/api/run", {op: "read", id: found.id, since}).then((data) => { if (paint(data.result)) setTimeout(tick, data.result.more ? 50 : POLL_MS); },
-        (error) => { foot.textContent = error.message || String(error); if (error.offline) setTimeout(tick, POLL_MS * 5); });
+      SERVE.post("/api/run", {op: "read", id: found.id, since}).then((data) => { if (paint(data.result)) inFront(tick, data.result.more ? 50 : POLL_MS); },
+        (error) => { foot.textContent = error.message || String(error); if (error.offline) inFront(tick, POLL_MS * 5); });  // 1.9.x: a hidden page does not read the output; it reads what came when it shows again
     };
     stop.addEventListener("click", () => { stop.disabled = true; stop.textContent = t("board.serve.working"); ACTIONS.call("/api/run", {op: "stop", id: found.id}, {act: "run"}).then(() => { stop.textContent = t("desk.run.stop"); }, (error) => { stop.disabled = false; stop.textContent = t("desk.run.stop"); foot.textContent = error.message || String(error); }); });
     close.addEventListener("click", () => { gone = true; box.remove(); if (panel === box) panel = null; });

@@ -284,6 +284,7 @@ class Ready:
         self.kept: Optional[Dict[str, Any]] = None  # 1.8.13: the last answer of `keep_fresh`
         self.confirmed = 0  # bumped by `setup_now_done`: an answer worked out before that read `setup_done` too early
         self.asked_at = -1e9
+        self.looking: Optional[Callable[[], bool]] = None  # 1.9.x (hub core): true while a page is connected and in front (`boardlook.Looks.watching`); the board sets it. None: the thread works as it did
         self.worker: Optional[threading.Thread] = None
         self.first = threading.Event()
         self.took: Dict[str, float] = {}
@@ -843,11 +844,12 @@ class Ready:
             out.append({"key": key, "level": "red" if state == "fail" else "yellow", "code": why, "text": plain(text), "why": plain(short(reason)), "fix": fix})
         return out
 
-    def latest(self, paired: bool, live: bool = False) -> Dict[str, Any]:
+    def latest(self, paired: bool, live: bool = False, block: bool = True) -> Dict[str, Any]:
         """1.8.13: what `/api/ready` sends: the last answer a thread of its own worked out, at once. On a work computer one answer took more than the page's 8 s, the page
         counted that as "the board did not answer" and turned Enter off, with every line green. Until the first answer is there: every line is still being checked.
         1.8.x, two speeds: a page that watches the checks (`live`: the Enter screen, the wizard, Settings > Copilot) keeps the thread working FRESH_FOR s after its last question, an answer every
-        KEEP_EVERY s. Any other page (the board's red block, a task page) gets the kept answer and makes at most one pass every QUIET_EVERY s (at once when the board itself changed something: `dirty`)."""
+        KEEP_EVERY s. Any other page (the board's red block, a task page) gets the kept answer and makes at most one pass every QUIET_EVERY s (at once when the board itself changed something: `dirty`).
+        1.9.x: `block` False (the stream's reader) never waits for the first answer: until it is there the lines say "checking", as they do for a page that waited FIRST_WAIT in vain."""
         with self.lock:
             now = self.clock()
             if live:
@@ -863,7 +865,7 @@ class Ready:
             if kept is not None and age is not None and age > QUIET_LIMIT:
                 kept = None  # old and not worked out again: not known, as at the start, never shown as it was
         if kept is None:
-            if self.kept is None:
+            if self.kept is None and block:
                 self.first.wait(pace.scaled(FIRST_WAIT))
             with self.lock:
                 kept = self.kept
@@ -890,7 +892,8 @@ class Ready:
         """Work the answer out again and again while a live page asks; stop FRESH_FOR s after its last question."""
         while True:
             with self.lock:
-                if self.clock() - self.asked_at > FRESH_FOR:
+                looking = self.looking
+                if self.clock() - self.asked_at > FRESH_FOR or (looking is not None and not looking()):  # 1.9.x: nobody asks, or no page looks (the hub core): it stops; the next question starts it again
                     self.worker = None
                     return
             self.work_out(True)

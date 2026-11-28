@@ -41,7 +41,7 @@ const TERM = (() => {
     ui.toggle.title = memory.running ? t("term.count", {n: memory.running}) : t("term.open");
   }
   function watch() {
-    if (unseen() || document.documentElement.classList.contains("embed")) { setTimeout(watch, WATCH); return; }  // a frame not shown asks nothing (common.js); a page in a frame of the board has no Terminal button (desk.css html.embed) (1.8.36)
+    if (document.hidden || unseen() || document.documentElement.classList.contains("embed")) { setTimeout(watch, WATCH); return; }  // 1.9.x: a page that is hidden asks nothing either; it looks again at its next turn  // a frame not shown asks nothing (common.js); a page in a frame of the board has no Terminal button (desk.css html.embed) (1.8.36)
     post({op: "running"}).then((found) => { memory.running = found.running.length; paintCount(); setTimeout(watch, WATCH); }, () => setTimeout(watch, WATCH * 4));
   }
   function paint() {
@@ -89,7 +89,7 @@ const TERM = (() => {
         if (then && !found.code) then();
         tab.text += found.gone ? t("term.gone") + "\n" : found.code ? t("term.failed", {code: found.code}) + "\n" : "";
         if (!found.code && !found.gone && memory.auto && memory.open) setTimeout(() => { if (memory.auto && memory.open && !(current() && current().job)) { memory.auto = false; memory.open = false; paint(); } }, 2500);  // the button's window goes; the button of the window says how it ended
-      } else setTimeout(() => follow(tab), POLL);
+      } else inFront(() => follow(tab), POLL);  // 1.9.x: a hidden page does not follow the job; it reads what came when it shows again
       paint();
       if (found.done && tab === current() && memory.open && document.activeElement === document.body) ui.input.focus();  // Stop took the focus; the next line goes here
     }, (error) => { tab.job = ""; tab.text += (error.message || String(error)) + "\n"; paint(); });

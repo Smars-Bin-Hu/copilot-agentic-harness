@@ -89,5 +89,35 @@ const READY = (function () {
   }
   function onNotes(fn) { listeners.push(fn); fn(current); }
 
-  return {go, button, link, acceptFiles, acceptButton, notes, onNotes, current: () => current};
+  // The answer of /api/ready (1.9.x). With the board's store, the stream carries it as the side topics `ready` (the kept answer, for a reader that does not watch the checks) and `ready:live` (it keeps the checks
+  // fresh: the Enter screen, the wizard, Settings > Copilot): `fetch` then answers from the last line and asks nothing. Until the first line comes, with no store, or while the stream is down, it asks as it always did.
+  // A live reader holds `ready:live` for LIVE_HOLD ms after its last `fetch(true)` (a screen that closes stops asking, so the topic goes and the board stops keeping the checks fresh). `onAnswer(fn)`: told at each pushed answer.
+  const LIVE_HOLD = 30000;
+  const held = {"ready": null, "ready:live": null}, answerers = [];
+  let liveTimer = 0, liveGen = 0, tied = false;
+  const stored = () => typeof STORE !== "undefined" && STORE.on();
+  function tie() {
+    if (tied || !stored()) return;
+    tied = true;
+    STORE.onSide((topic, data) => {
+      if (topic !== "ready" && topic !== "ready:live") return;
+      held[topic] = data;
+      for (const fn of answerers.slice()) { try { fn(data, topic === "ready:live"); } catch (error) { /* a listener must not stop the others */ } }
+    });
+  }
+  function letGo(gen) { if (gen !== liveGen) return; STORE.want("ready:live", false); held["ready:live"] = null; }  // a later question made the hold start over
+  function fetchReady(live, seconds) {
+    if (stored()) {
+      tie();
+      const topic = live ? "ready:live" : "ready";
+      STORE.want(topic, true);
+      if (live) { const gen = ++liveGen; clearTimeout(liveTimer); liveTimer = typeof inFront === "function" ? inFront(() => letGo(gen), LIVE_HOLD) : setTimeout(() => letGo(gen), LIVE_HOLD); }  // inFront: a hidden page does not open its stream again to say so
+      const from = (live ? ["ready:live"] : ["ready:live", "ready"]).find((name) => held[name] && STORE.sideOk(name));  // a quiet reader takes the live answer too, it is the newer
+      if (from) return Promise.resolve(held[from]);
+    }
+    return SERVE.call("/api/ready", live ? {live: true} : {}, seconds || 8);
+  }
+  function onAnswer(fn) { if (typeof fn === "function") { answerers.push(fn); tie(); } }
+
+  return {go, button, link, acceptFiles, acceptButton, notes, onNotes, current: () => current, fetch: fetchReady, onAnswer};
 })();

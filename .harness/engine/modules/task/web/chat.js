@@ -197,7 +197,7 @@ const CHAT = (function () {
       }, 250);
     }
     note.addEventListener("input", () => { state.note = note.value; sync(); refresh(); });
-    const poll = setInterval(() => { if (!state.busy) refresh(); }, 5000);  // the chat may become idle (or busy) while the panel is open
+    const poll = setInterval(() => { if (!state.busy && !document.hidden) refresh(); }, 5000);  // the chat may become idle (or busy) while the panel is open
     const close = () => { clearInterval(poll); clearTimeout(state.timer); view.close(); };
     no.addEventListener("click", close);
     save.addEventListener("click", () => {

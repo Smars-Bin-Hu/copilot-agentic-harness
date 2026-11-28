@@ -131,8 +131,8 @@ const DOCK = (function () {
   function watchStale() {
     SERVE.post("/api/kb", {op: "detail", fresh: false}).then((data) => {
       if (data.result.result) badge(data.result.result.stale);
-      setTimeout(watchStale, data.result.running ? 5000 : STALE_EVERY);
-    }, () => setTimeout(watchStale, UNPAIRED_EVERY));
+      inFront(watchStale, data.result.running ? 5000 : STALE_EVERY);  // 1.9.x: a hidden page asks nothing; it asks when it shows again
+    }, () => inFront(watchStale, UNPAIRED_EVERY));
   }
   // The picker on the page: the server reads one folder at a time, and no program starts. The window of the system stays as the second way.
   function chooseOnPage(kind, start, done) {
@@ -195,7 +195,7 @@ const DOCK = (function () {
     book.title = [base, staleWords()].filter(Boolean).join("\n");
   }
   function watchCompany() {
-    SERVE.post("/api/company", {}).then((data) => { showDrift(data.result); setTimeout(watchCompany, COMPANY_EVERY); }, () => setTimeout(watchCompany, UNPAIRED_EVERY));
+    SERVE.post("/api/company", {}).then((data) => { showDrift(data.result); inFront(watchCompany, COMPANY_EVERY); }, () => inFront(watchCompany, UNPAIRED_EVERY));
   }
   // The Sync button of the Enter screen and of the block at the top of the board (1.7.38): `sync`, or `prefix` (the company's word goes in the person's file first). The book follows the answer.
   function syncCompany(op) {
@@ -302,7 +302,7 @@ const DOCK = (function () {
         if (op === "atlas") { rebuild.replaceChildren(mapButton(false)); rebuild.hidden = Boolean(found.error); }
         alarm.hidden = !found.error || found.running;
         if (!found.result) stage.replaceChildren(...(found.running || !found.error ? [h("p", {class: "sub"}, t("dock.kb.working"))] : []));
-        if (found.running) timer = setTimeout(() => load(op, paint, false, Math.min((wait || 150) * 2, 1200)), wait || 150);
+        if (found.running) timer = inFront(() => load(op, paint, false, Math.min((wait || 150) * 2, 1200)), wait || 150);
       }, (error) => { if (view.box.isConnected && key === current) stage.replaceChildren(h("p", {class: "bad"}, error.message || String(error))); });
     }
     const mapButton = (hot) => {  // the map is a script, in the background: it costs no request, and the view comes back when it is done
@@ -472,7 +472,7 @@ const DOCK = (function () {
       post({op: "detail", fresh}).then((found) => {
         if (!view.box.isConnected) return;
         if (found.result) { extra = found.result; badge(extra.stale); if (painted && ["overview", "domains"].includes(current)) painted(); }
-        if (found.running) detailTimer = setTimeout(() => loadDetail(false), 800);
+        if (found.running) detailTimer = inFront(() => loadDetail(false), 800);
       }, () => {});
     }
     show(tab || "overview");

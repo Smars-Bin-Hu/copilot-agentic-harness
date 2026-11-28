@@ -169,7 +169,7 @@ A script file counts like the same words in the command line: a type says which 
 
 A made-up subcommand of a tool pack's own program (`ado workitem`, when `ado` has no such command) is refused with one line and shows no card: there is nothing to approve.
 
-When a call is held or refused, the agent is told to tell you what the call is for and not to reach the same result another way. A held call also tells it to run `harness wait --approval <code>`: one terminal call that reads one file, calls no model, and returns at once when you approve, open the connection or dismiss (with your reason), or ends after 9 minutes so the agent can end its turn; the board wakes it when you decide later. The wait only reads the approval state, so the gate lets it through. That part is a rule the agent follows, not a lock. The next section is about the locks.
+When a call is held or refused, the agent is told to tell you what the call is for and not to reach the same result another way. A held call also tells it to run `harness wait --approval <code>`: one terminal call that reads one file, calls no model, and returns at once when you approve, open the connection or dismiss (with your reason), or ends after 4 minutes with no answer. The agent then runs it once more, up to 4 times in one turn; after the last one it writes where the work stands into `TASK.md` and ends its turn, and the board wakes it when you decide later. An agent that ends its turn without waiting at all is sent back once by the Stop hook. The wait only reads the approval state, so the gate lets it through. That part is a rule the agent follows, not a lock. The next section is about the locks.
 
 ## Two checkpoints
 

@@ -57,6 +57,20 @@ class WaitTests(HarnessTestCase):
         self.assertEqual(found["last_output"], "RUNNING")
         self.assertGreaterEqual(found["rounds"], 3)
 
+    def test_with_no_timeout_given_it_waits_one_lap_under_the_life_of_the_cache(self) -> None:
+        """LW-1: `--run` too. It was 540 seconds: the call after it paid for the whole chat again."""
+        self.answers = []
+        found = self.wait(timeout=None)
+        self.assertEqual(found["matched"], False)
+        self.assertLessEqual(found["seconds"], 240)
+        self.assertGreater(found["seconds"], 200)
+        self.assertNotIn("10 minutes", found["next"])
+        (self.root / ".harness" / "policies" / "gate.override.json").write_text(json.dumps({"wait": {"lap_seconds": 90}}), encoding="utf-8")
+        self.now[0] = 0.0
+        self.assertLessEqual(self.wait(timeout=None)["seconds"], 90)
+        self.now[0] = 0.0
+        self.assertGreater(self.wait(timeout=600)["seconds"], 500, "a longer wait may still be asked for")
+
     def test_only_a_read_of_a_listed_system_may_be_the_probe(self) -> None:
         with self.assertRaises(CommandError):
             self.wait(command="cloudctl --sub dev create --name j")  # a write
@@ -216,18 +230,122 @@ class ApprovalWaitTests(HarnessTestCase):
         self.assertEqual((found["dismissed"], found["reason"], found["note"]), (True, "none", ""))
         self.assertIn("no reason given", found["why"])
 
-    def test_with_no_answer_it_ends_by_time_and_tells_the_agent_to_end_its_turn(self) -> None:
+    def test_with_no_answer_a_lap_ends_by_time_and_tells_the_agent_to_wait_once_more(self) -> None:
         found = self.wait(timeout=30)
         self.assertEqual((found["approved"], found["waiting"], found["state"]), (False, True, "pending"))
-        self.assertNotIn("exit_code", found, "not an error: the agent is not to retry in a loop")
-        self.assertIn("End your turn now", found["next"])
-        self.assertNotIn(self.code, found["next"], "the agent is not asked to say the code (1.7.38, C12 TB-10)")
+        self.assertNotIn("exit_code", found, "not an error")
+        self.assertEqual((found["lap"], found["laps"], found.get("again")), (1, 4, True))
+        self.assertIn(f"wait --approval {self.code}", found["next"])
+        self.assertIn("once more", found["next"])
+        self.assertNotIn("end your turn", found["next"].lower().replace("no end of turn", ""))
         self.assertEqual(found["seconds"], 30)
-        self.assertEqual(self.entry()["wait"]["state"], "timeout")
+        self.assertEqual((self.entry()["wait"]["state"], self.entry()["wait"]["laps"]), ("lap", 1))
+
+    def test_the_last_lap_tells_the_agent_to_write_the_task_file_and_end_its_turn(self) -> None:
+        """LW-2: 4 laps at most. The count is in the held call's entry, so it holds whatever the agent types."""
+        texts = [self.wait(timeout=30) for _lap in range(4)]
+        self.assertEqual([found["lap"] for found in texts], [1, 2, 3, 4])
+        self.assertEqual([bool(found.get("again")) for found in texts], [True, True, True, False])
+        last = texts[-1]["next"]
+        self.assertIn("TASK.md", last)
+        self.assertIn("end your turn", last)
+        self.assertIn("last of the 4 waits", last)
+        self.assertNotIn(self.code, last, "the agent is not asked to say the code (1.7.38, C12 TB-10)")
+        self.assertEqual((self.entry()["wait"]["state"], self.entry()["wait"]["laps"]), ("timeout", 4))
         self.assertEqual(outbox.agent_place(self.entry()), "ended", "the board knows: its turn ended on this card")
+        self.assertEqual(self.now[0], 120.0)
+
+    def test_a_wait_after_the_last_lap_does_not_wait_however_it_is_typed(self) -> None:
+        for _lap in range(4):
+            self.wait(timeout=5)
+        self.slept.clear()
+        for typed in ({}, {"timeout": 5}, {"timeout": 500}):
+            found = self.wait(**typed)
+            self.assertEqual((found["seconds"], found["waiting"], found["lap"]), (0, True, 4))
+            self.assertIn("used up", found["next"])
+            self.assertIn("TASK.md", found["next"])
+            self.assertNotIn(self.code, found["next"])
+        self.assertEqual(self.slept, [], "no second of waiting")
+        self.assertEqual(self.entry()["wait"]["laps"], 4, "and no count past the limit")
+        done = self.cli("wait", "--approval", self.code.lower(), "--timeout", "9")
+        self.assertEqual(json.loads(done.stdout)["seconds"], 0, "the command line too, with the code in small letters")
+
+    def test_a_decision_is_still_heard_after_the_last_lap(self) -> None:
+        for _lap in range(4):
+            self.wait(timeout=5)
+        approvals.approve(self.root, self.code, self.minutes, file=approvals.ACTIONS)
+        self.assertEqual(self.wait()["state"], "approved")
+
+    def test_the_same_command_held_again_keeps_its_code_and_its_count(self) -> None:
+        for _lap in range(4):
+            self.wait(timeout=5)
+        again = approvals.request(self.root, "vscode", "s1", "tk   comment T-7 \"PR 12 merged\"", self.minutes, file=approvals.ACTIONS, extra={"task": "t/job"})
+        self.assertEqual(again, self.code, "the same call, typed with other spaces, is the same held call")
+        self.assertEqual(self.wait()["seconds"], 0)
+
+    def test_the_persons_next_message_starts_the_count_again_for_the_task_only(self) -> None:
+        for _lap in range(4):
+            self.wait(timeout=5)
+        self.assertEqual(approvals.wait_new_turn(self.root, "t/other", self.minutes, file=approvals.ACTIONS), 0)
+        self.assertEqual(self.entry()["wait"]["laps"], 4)
+        self.assertEqual(approvals.wait_new_turn(self.root, "t/job", self.minutes, file=approvals.ACTIONS), 1)
+        self.assertEqual(self.entry()["wait"]["laps"], 0)
+        self.assertEqual(self.wait(timeout=5)["lap"], 1)
+        self.assertEqual(approvals.wait_new_turn(self.root, "", self.minutes, file=approvals.ACTIONS), 0)
+
+    def test_an_interrupted_wait_is_no_lap_and_keeps_the_count(self) -> None:
+        self.wait(timeout=5)
+
+        def stop() -> None:
+            raise KeyboardInterrupt
+
+        self.after[len(self.slept) + 2] = stop
+        with self.assertRaises(KeyboardInterrupt):
+            self.wait()
+        self.assertEqual((self.entry()["wait"]["state"], self.entry()["wait"]["laps"]), ("gone", 1))
+
+    def test_one_lap_is_240_seconds_and_shorter_than_the_cache(self) -> None:
+        """LW-1: the model's cache lives 300 seconds. A wait of 540 came back cold every time it ran out."""
+        self.assertEqual(wait.DEFAULT_TIMEOUT, 240)
+        self.assertLess(wait.DEFAULT_TIMEOUT, 300)
+        shipped = json.loads((self.root / ".harness" / "policies" / "gate.json").read_text(encoding="utf-8"))["wait"]
+        self.assertEqual(shipped, {"lap_seconds": 240, "laps": 4})
+        self.assertEqual(wait.settings(self.root), {"lap_seconds": 240, "laps": 4})
+        found = self.wait(timeout=None)
+        self.assertEqual(found["seconds"], 240)
+        self.assertAlmostEqual(sum(self.slept), 240)
+        self.slept.clear()
+        self.now[0] = 0.0
+        self.assertEqual(self.wait(timeout=540)["seconds"], 240, "a longer one is cut to one lap: it would come back cold")
+        self.assertAlmostEqual(sum(self.slept), 240)
+
+    def test_the_lap_and_the_number_of_laps_are_settings(self) -> None:
+        (self.root / ".harness" / "policies" / "gate.override.json").write_text(json.dumps({"wait": {"lap_seconds": 60, "laps": 2}}), encoding="utf-8")
+        self.assertEqual(wait.settings(self.root), {"lap_seconds": 60, "laps": 2})
+        first, second = self.wait(timeout=None), self.wait(timeout=None)
+        self.assertEqual((first["seconds"], first.get("again"), second.get("again"), second["laps"]), (60, True, None, 2))
+        self.assertIn("TASK.md", second["next"])
+        for bad in ({"lap_seconds": 0, "laps": 0}, {"lap_seconds": 9999, "laps": 99}, {"lap_seconds": "240", "laps": True}, "x"):
+            self.assertEqual(approvals.wait_settings({"wait": bad}), {"lap_seconds": 240, "laps": 4}, bad)
+        self.assertEqual(approvals.wait_settings(None), {"lap_seconds": 240, "laps": 4})
+
+    def test_a_lap_that_just_ended_is_not_an_agent_that_went_away(self) -> None:
+        self.wait(timeout=5)
+        entry = self.entry()
+        beat = entry["wait"]["beat"]
+        self.assertEqual(outbox.agent_place(entry, now=beat + 10), "ended", "the agent is on its way to the next lap: the card says nothing yet")
+        self.assertEqual(outbox.agent_place(entry, now=beat + outbox.START_GRACE_S + 1), "away", "it never came back")
+
+    def test_the_held_call_text_names_no_minutes_and_sends_the_agent_to_what_the_wait_says(self) -> None:
+        from modules.gate import rules
+
+        text = rules.external_outbox(external.Action("tickets", "none", "write", "", self.COMMAND), self.COMMAND, self.code, 10, "")
+        self.assertNotIn("9 minutes", text)
+        self.assertIn("do what it says", text)
+        self.assertIn("TASK.md", text)
 
     def test_the_time_it_says_is_the_time_that_was_asked_not_a_second_less(self) -> None:
-        for asked in (5, 7, 540):
+        for asked in (5, 7, 240):
             self.now[0] = 0.0
             self.slept.clear()
             found = self.wait(timeout=asked)

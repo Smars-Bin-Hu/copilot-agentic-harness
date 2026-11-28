@@ -212,6 +212,10 @@ _JSON = r'''
  "git": {
   "approval_minutes": 10
  },
+ "wait": {
+  "lap_seconds": 240,
+  "laps": 4
+ },
  "circuit_breaker": {
   "repeat_limit": 3
  }

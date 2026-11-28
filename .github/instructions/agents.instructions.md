@@ -24,8 +24,8 @@ Before adding one, answer: which failure does it prevent? Why can the default ag
 
 ## How to write one
 
-- The file name and the `name` field are the same.
-- `tools` lists only the tool sets it needs. A read-only agent gets no `edit`.
+- The file name and the `name` field are the same. Not a name Copilot uses for an agent type of its own (`explore`, `task`, `general-purpose`, `rubber-duck`, `code-review`, `research`, `security-review`): that name reaches Copilot's agent, never the file.
+- `tools` lists only the tool sets it needs. A read-only agent gets no `edit`. Copilot ignores a name it does not know and says nothing: a misspelt name takes a tool away.
 - A subagent has `agents: []`, so it cannot call a subagent itself.
 - `model` is the display name, and can be a fallback list. Use the names the company's Copilot shows.
 - The body holds only: the input, how to work, what not to do, the output format. A hook must be able to read the output: the reviewer's first line, for example, is `VERDICT: PASS` or `VERDICT: FAIL`.
@@ -42,6 +42,8 @@ Before adding one, answer: which failure does it prevent? Why can the default ag
 A session with no task cannot call the reviewer, except to check a closed task after `task review after` (skill `harness-my-task`). A session must run `task review start` before calling it. The mapper does not depend on a task, only on whether the user typed `/generic-mapreduce`. Every other subagent is refused.
 
 The `super` agent is not a subagent. The board opens one chat a day with it (the prompt starts with `/harness-super`) and feeds it. It only reads and talks: it never changes task state, and the person presses every button. The gate keeps that chat to reading (`modules/gate/superagent.py`). Its spend limit is `super.daily_credits` in `task.json`.
+
+The `taskmain` agent is not a subagent either. It is the default agent with a short tool list, for the chat of one task: every model call of a chat carries the definition of each tool the chat has, so fewer tools make every call smaller. Its list is `read`, `search`, `edit`, `execute`, `agent` and `ask_user`: the five tool sets bring no question tool, so that one is named; Copilot adds the skill tool itself. It has no `model` line: the person picks the model. Nothing opens a chat with it yet. A chat must be given a file in `.github/agents/`: for one in another folder, in the repository or outside it, Copilot says nothing and gives the chat the default agent with every tool.
 
 A message that starts with `/harness-ask` is a question from the person through the board. Answer it from what you know and can read, in at most 150 words. Change nothing and write no file (no `LOG.md`, no `TODO.md`): the gate refuses writes in that turn (`modules/gate/askturn.py`). The next normal message lifts it.
 

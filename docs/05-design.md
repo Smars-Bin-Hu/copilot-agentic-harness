@@ -257,6 +257,71 @@ Where the router ends:
 - **It does not judge how hard a request is.** The stage of the task and the model a plan names for a step say that; a light model that meets something its plan does not cover stops and hands it up.
 - **It is a helper, not a guardrail.** When a number cannot be read, the message goes as it goes today: the same chat, the task's model.
 
+### The cost of a long task: four layers (planned)
+
+Planned, not built, but for three small parts: the agent file of layer 1, which the board does not use yet; the shorter wait of layer 2; and the three questions of layer 4. The router above is planned too; this replaces its rules. The numbers, and the same plan told as a lesson, are in [06](06-cost-optimization.md#11-a-long-task-where-the-money-goes-and-the-plan).
+
+The router was designed around one question: keep the chat or open a new one. Two measurements moved the weight. On small chats the fixed start of a chat (tool definitions and system text, about 52,000 tokens, sent with every call) is three quarters of the credits when every message is cold. On the one large task that was looked at, a chat that grew from about 120,000 to about 460,000 tokens in a day, the history is the larger part: half the credits went to reading it again with every call, and three in ten to cold returns. So the plan has four layers, and one principle: **the harness decides these things itself, between two messages, from numbers it can read; it logs what it did and does not ask the person each time.**
+
+**1. A smaller fixed start.** The chat of a task will be opened with the agent file `taskmain`, whose `tools` lists what a task uses: 16 tools, not 54, which takes 21,000 tokens off every call (measured). The list of tools of a chat will not change while the chat lives: tool definitions come first in the context, so a change writes everything again. The size of the fixed start will stop being a number in a policy: it will be the median of the recent first calls on this computer for this model.
+
+**2. Waiting, and coming back.** Before each message to an agent, these rules will be tried in order; the first that fits decides:
+
+| When | Answer |
+| --- | --- |
+| routing is off, the chat is working, or a number cannot be read | as before |
+| the cache is alive and the context is within 20,000 tokens of a price step of the model | compact first |
+| the cache is alive and the history is over the compaction line | compact first |
+| the cache is alive, any other case | keep the chat |
+| the cache ran out, the history is over the re-open line, and the handover is good | a new chat, with a brief as its first message |
+| the cache ran out, the history is over the re-open line, but the handover is not good | keep the chat this once, and have the agent write the handover before the turn ends |
+| the cache ran out, any other case | keep the chat |
+
+- **History** is the context above the fixed start. **R** is what a new chat must read again. It cannot be known in advance: the sizes of the files `TASK.md` names for the next step are its lower bound, what the last new chat of the task really read replaces that, and 18,000 tokens is the fallback. Every new chat will be checked afterwards against what it really read.
+- **The re-open line** is the larger of 2 × R and 60,000 tokens. **The compaction line** is 2.5 × R + 55,000 tokens, which is 100,000 for the default R. Both are counted in tokens, not as a share of the window. They are set high so that a wrong R does not turn the decision where little can be saved.
+- **A good handover**: the hook that runs when a turn ends will record whether `TASK.md` was written after the last file the turn changed. It says that the state was written, not that it is complete.
+- **A warm chat is compacted, a cold one replaced.** Compacting a cold chat reads the whole history at the high price first. Replacing a warm chat in the middle of a stage loses what the agent has not written down yet.
+- **While the agent waits for a person**, one round of `harness wait` is 240 seconds, not 540, so it returns before the cache runs out, and there are at most 4 rounds (built). Each round that returns is one warm model call. After them the agent writes its state and ends the turn.
+- **An approved command will be run by the harness**, not sent again by the model: by the wait itself while the agent still waits, by the board when the agent has stopped (only for calls that carry their own environment, only the stored command, after checking that the files the person saw are unchanged; a command the gate refused is never run). An approval will follow the task and its code, not the chat, so a new chat can go on after it. Results are kept and the agent is woken once, when everything is decided.
+- **The message after an approval can only keep the chat today**, because an approval is matched by the chat's session and the exact command text.
+
+**3. Model, thinking effort and window.** Two sentences hold this layer:
+
+- The model is set by the stage of the task and changed where one stage ends and the next begins, not back and forth inside a stage.
+- Code decides when to change and in which chat; the person decides how strong a model and how deep the thinking; the harness gives a default and the price.
+
+The defaults: medium effort; Claude Sonnet for development, knowledge base, design and root cause analysis (log reading goes to a subagent on Claude Haiku); Claude Haiku for questions and answers; no Claude Opus unless the person switches the enhanced mode on, which uses it for the requirement and the plan of a development task. The person can change any of these, and what they set is not changed by code.
+
+The window is 200,000 tokens by default, 100,000 for questions and answers. The price follows the tokens, not the window; the window sets how far a chat can grow, and Copilot's own compaction near a full window is the only brake inside a turn. A chat will be opened with 1,000,000 tokens when the fixed start and R together are over about 100,000, or after Copilot had to compact twice in one stage.
+
+Why not change the model at any time: each model has its own cache, so a change inside a warm chat writes the whole context again. Two moments cost nothing more: when a chat is opened, and when the cache has run out anyway. The end of a stage is usually such a moment.
+
+**Is the harness's choice the best one?** No. Two kinds of decision differ:
+
+| Decision | What the harness knows | Can it be called the best? |
+| --- | --- | --- |
+| Arithmetic: keep, compact or replace the chat; when a change of model costs nothing; one more round of waiting | the size of the context, when the cache runs out, the prices: numbers it can read | close to it, with one part it cannot compute: what is lost when a chat is replaced or compacted |
+| Judgment: how strong a model, how deep the thinking | only the kind and the stage of the task, not how hard this requirement is | no: the defaults are a rule of thumb |
+
+**4. Inside a turn.** The router acts between two messages only. Inside a turn the agent's own rules apply:
+
+- Large output goes to a file, and only the lines needed are read.
+- A batch of queries that can all be written now runs as one command, with its output in a file.
+- A read-only lookup that explores (the next query depends on the last result, four calls or more, only the conclusion is needed) goes to a subagent. A small lookup stays in the main chat: a subagent pays its own start and its own calls.
+
+**What stays from the router:** the pure function, the facts read from Copilot's record, the log of each decision with the cost paid beside it, the prices and price steps learned from the record, and the rule that a number that cannot be read sends the message as before.
+
+**What is not taken up:**
+
+- **A message sent on a timer to keep the cache alive.** It is the board spending credits while nobody works, without a limit. The rounds of waiting above are different: at most 4, and only in the turn in which the agent has just asked.
+- **Replacing a warm chat because it is large.** The line for it would rest on two guessed numbers.
+- **A button or a switch that hands these decisions to the person.** The harness is responsible for them.
+- **Holding an approval in the host's own permission request.** A chat that allows everything lets the host answer it by itself.
+- **A hook that waits for the person.** A hook that times out does not refuse the call.
+- **One agent for each stage**, and **guessing how hard a request is to pick the model.**
+
+**What others do**, for comparison. Long tasks are carried from session to session by files, not by the conversation ([Anthropic on harnesses for long-running agents](https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents)). One product replaced compaction with a handover written for the next step ([Amp on handoff](https://ampcode.com/news/handoff)). A change of the tool list or of the model starts a new cache, and compaction is cheapest at a natural break while the cache is alive ([Claude Code on prompt caching](https://code.claude.com/docs/en/prompt-caching)). A tool call that needs approval is held, the run pauses, and the framework runs the tool after the approval ([OpenAI Agents SDK on human-in-the-loop](https://openai.github.io/openai-agents-js/guides/human-in-the-loop/)). No published plan was found for a person who comes back after hours or days.
+
 ### What is not done
 
 - No orchestration of several agents, and no limit by count on searches and tool calls. It was measured to be of little use: the model regulates itself, and money is saved by choosing the model.

@@ -211,7 +211,12 @@ const SETTINGS = (function () {
             if (!ctl || !["you", "repos"].includes(id)) return;
             const main = ctl.foot().main, off = id === "you" && main.off;
             const button = h("button", {type: "button", class: "wz-btn primary" + (off ? " off" : "")}, t("settings.save"));
-            button.addEventListener("click", () => { if (!off) main.go(); });  // the repositories may be saved with none: the page's own button wants one
+            button.addEventListener("click", () => {  // the repositories may be saved with none: the page's own button wants one
+              if (off || button.disabled) return;
+              button.disabled = true; button.textContent = t("board.serve.working");  // 1.9.x: the click answers at once; the save may take seconds on a busy board
+              const back = () => { if (button.isConnected) { button.disabled = false; button.textContent = t("settings.save"); } };
+              Promise.resolve(main.go()).then(back, back);  // a refusal is said by the page itself, as before
+            });
             put(foot, button, said);
           };
           const draw = () => {

@@ -238,6 +238,14 @@ assert.strictEqual(windows().length, 1); assert.ok(windows()[0].textContent.incl
             self.assertNotRegex(page(name), r'ACTIONS\.(call|raw|run)\([^)]{0,40}"' + path + '"', (name, path))
         self.assertIn('"actions.js"', (WEB.parent / "taskhtml.py").read_text(encoding="utf-8").split('build("setup.html"')[1].split("\n")[0])  # the setup page uses readyui.js and dock.js, which now call it
 
+    def test_the_save_of_a_settings_page_answers_at_once(self) -> None:
+        # the newcomer walk of 3b: Settings > You > Save stayed "Save" and clickable while a slow save ran (the page's own call, not one worked out behind)
+        text = (WEB / "settings.js").read_text(encoding="utf-8")
+        start = text.index("function wizardSection(")
+        part = text[start:text.index("function packsSection(", start)]
+        self.assertIn('button.disabled = true; button.textContent = t("board.serve.working");', part)
+        self.assertIn("Promise.resolve(main.go()).then(back, back);", part)
+
     def test_the_buttons_of_the_page_ask_the_registry(self) -> None:
         common = (WEB / "common.js").read_text(encoding="utf-8")
         self.assertIn("SERVE.running(row.name, item.action, button)", common)

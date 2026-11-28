@@ -321,13 +321,17 @@ def dots(data: Dict[str, Any], root: Optional[Path] = None, task: str = "") -> D
     return found
 
 
-def summary(root: Path, task: str, data: Dict[str, Any], settled: bool = False) -> Dict[str, Any]:
+def summary(root: Path, task: str, data: Dict[str, Any], settled: bool = False, walk: bool = True) -> Dict[str, Any]:
     """The checks of the task now. For a gate (`require`, autorun, the Stop check) the passes are counted on the files as they are now. `settled` is for what is
     shown: a task whose write-back is done, or that is closed, shows the checks as they stood (the last version checked), not compared again with files that
-    changed afterwards (the patch promote writes, a draft written after the close)."""
+    changed afterwards (the patch promote writes, a draft written after the close).
+    `walk` False (1.9.x, the board's rounds part): the files of an unsettled task are not walked; `digest` is empty, `passes` 0, `waived` False and `changed` None. The caller says so only when it shows none of these
+    (`taskdesk.past_needs_walk` decides); a settled task is not walked either way."""
     review = state_of(data)
     done = done_now(data)
-    if settled and is_settled(data):
+    if not walk and not (settled and is_settled(data)):
+        found = {"passes": 0, "waived": False, "digest": "", "changed": None}
+    elif settled and is_settled(data):
         waived = bool(review["waived"]) and review["waived"].get("task_round") == data["round"]
         found = {"passes": streak(data), "waived": waived, "digest": done[-1].get("digest", "") if done else "", "changed": None}
     else:

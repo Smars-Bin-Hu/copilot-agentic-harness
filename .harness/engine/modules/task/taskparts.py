@@ -34,7 +34,7 @@ WRITES_BACK = ("dev", "kb")  # as in desk.js: the kinds that have a plan, a diff
 KEPT_TASKS = 60  # the tasks whose versions are kept
 PART_KEEP_S = 120.0  # 1.9.x: how long a memo answers "same" for `core` and for a part of the tab that is shown (the clock-driven fields of `core` and the "starting" late mark need this cap)
 PART_KEEP_FAR_S = 600.0  # and for the parts nobody looks at: they are asked once in 30 s
-STREAM_PARTS = ("scripts", "runs", "tree", "trace")  # the parts that read `.task/stream.jsonl`, which the board's own chat link appends to and nothing marks the task for
+STREAM_PARTS = ("scripts", "runs", "tree", "trace")  # the parts that read `.task/stream.jsonl`, which the board's own chat link appends to and nothing marks the task for (`scripts`: only for a task with DEV/_server/ or _manual/, see `signature`)
 HINT_FILES = {"req": tasks.REQ_FILE, "todo": tasks.TODO_FILE, "log": tasks.LOG_FILE}
 OWN_DOCS = {tasks.TASK_FILE, tasks.REQ_FILE, tasks.TODO_FILE, tasks.LOG_FILE, "DESIGN.md", "RCA.md"}  # a document with a tab of its own, whatever the kind of the task
 
@@ -204,10 +204,7 @@ def part_value(root: Path, name: str, part: str, served: Any = (), row: Optional
     if part == "files":
         return {"files": taskfiles.listing(root, task)}
     if part == "scripts":
-        listed = taskfiles.listing(root, task)
-        call_rows = callrecord.listing(root, task, evidence.listing(root, task))
-        changes_view = taskdesk.changed(root, task, data)
-        return {"scripts": taskdesk.scripts(listed, changes_view, taskdesk.server_runs(call_rows, [item["path"] for item in listed if item["path"].startswith(tasks.DEV_NAME + "/") and tasks.is_manual(item["path"].split("/", 1)[-1])]))}
+        return {"scripts": taskdesk.scripts_view(root, task, data)}
     if part == "runs":
         saved_runs = evidence.listing(root, task)
         return {"evidence": saved_runs, "calls": [item for item in callrecord.listing(root, task, saved_runs) if item["listed"]]}
@@ -221,8 +218,10 @@ def part_value(root: Path, name: str, part: str, served: Any = (), row: Optional
         return {"test": taskdesk.testing(root, task, data)}
     if part == "intake":
         return {"intake": taskdesk.intake_view(root, task, data, row)}
+    if not taskdesk.past_rounds_listed(data):  # a task that was never opened again: nothing to build (the checks and the history would be made for nothing)
+        return {"rounds": []}
     events = taskdesk.history(data)  # rounds
-    return {"rounds": taskdesk.past_rounds(root, task, data, taskdesk.reviews(root, task, data), events)}
+    return {"rounds": taskdesk.past_rounds(root, task, data, taskdesk.reviews(root, task, data, walk=taskdesk.past_needs_walk(data)), events)}
 
 
 def merged(values: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
@@ -313,7 +312,7 @@ def _stat_of(path: Path) -> Optional[Tuple[int, int]]:
 
 def signature(root: Path, task: Optional[str], name: str, part: str, link_view: Optional[Callable[[str, str], Any]] = None) -> Optional[Tuple[Any, ...]]:
     """1.9.x: what a part's value can depend on that the hub's marks do not cover, as a small comparable tuple. Memory and at most one stat, never a walk, never a file read.
-    `core`: a digest of what `link_view(task, name)` gives (the chat link's memory for the task, the board's "starting" mark). `scripts`, `runs`, `tree`, `trace`: the stat of the task's `stream.jsonl`.
+    `core`: a digest of what `link_view(task, name)` gives (the chat link's memory for the task, the board's "starting" mark). `scripts`, `runs`, `tree`, `trace`: the stat of the task's `stream.jsonl` (`scripts`: only when the task has a `DEV/_server/` or `DEV/_manual/`, found by one stat each).
     The others: empty (the marks and the row's `v` say it). None: it cannot be told (no task folder known, no link view, an unreadable stat): the caller computes and remembers nothing."""
     if part == CORE:
         if not task or link_view is None:
@@ -322,6 +321,12 @@ def signature(root: Path, task: Optional[str], name: str, part: str, link_view: 
     if part in STREAM_PARTS:
         if not task:
             return None
+        if part == "scripts":  # the stream moves the outcome of a call that names a script of DEV/_server/ (or _manual/), and nothing else on the tab: with no such folder it is not looked at
+            folders = [_stat_of(tasks.dev_dir(root, task) / name) for name in (tasks.SERVER_NAME, *tasks.OLD_SERVER_NAMES)]
+            if None in folders:
+                return None
+            if all(found == (0, -1) for found in folders):
+                return ("no_server",)
         found = _stat_of(chatstream.stream_file(root, task))
         return None if found is None else ("stream",) + found
     return ()

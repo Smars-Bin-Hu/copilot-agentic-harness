@@ -310,6 +310,7 @@ class MemoUnitTests(unittest.TestCase):
     def test_the_signature_of_the_stream_parts_moves_when_the_stream_grows(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
+            (root / "tasks" / "x" / "DEV" / "_server").mkdir(parents=True)  # the Scripts part looks at the stream only for a task that has scripts to run
             file = chatstream.stream_file(root, "tasks/x")
             before = taskparts.signature(root, "tasks/x", "x", "scripts")
             self.assertIsNotNone(before)
@@ -324,6 +325,19 @@ class MemoUnitTests(unittest.TestCase):
             for part in taskparts.STREAM_PARTS:
                 self.assertEqual(taskparts.signature(root, "tasks/x", "x", part)[0], "stream", part)
                 self.assertIsNone(taskparts.signature(root, None, "x", part), "no task folder known: no memo")
+
+    def test_the_signature_of_the_scripts_part_ignores_the_stream_of_a_task_with_no_server_scripts(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            file = chatstream.stream_file(root, "tasks/x")
+            none = taskparts.signature(root, "tasks/x", "x", "scripts")
+            self.assertEqual(none, ("no_server",))
+            file.parent.mkdir(parents=True)
+            file.write_text("{}\n", encoding="utf-8")
+            self.assertEqual(taskparts.signature(root, "tasks/x", "x", "scripts"), none, "the stream moved the outcome of no call that names a script")
+            self.assertEqual(taskparts.signature(root, "tasks/x", "x", "runs")[0], "stream")
+            (root / "tasks" / "x" / "DEV" / "_manual").mkdir(parents=True)  # an older task's folder of scripts counts too
+            self.assertEqual(taskparts.signature(root, "tasks/x", "x", "scripts")[0], "stream")
 
     def test_the_other_parts_have_an_empty_signature_and_touch_no_file_and_no_link(self) -> None:
         calls: List[Any] = []

@@ -79,8 +79,9 @@ def section_parts(text: str) -> Dict[str, Any]:
     return found
 
 
-def listing(root: Path, task: str) -> List[Dict[str, Any]]:
-    """Every saved run of the task that has a number, newest last: `{id, env, by, at, kind, file, run, cited_in}`. A results file written before 1.7.3 has runs with no number: not listed."""
+def listing(root: Path, task: str, light: bool = False) -> List[Dict[str, Any]]:
+    """Every saved run of the task that has a number, newest last: `{id, env, by, at, kind, file, run, cited_in}`. A results file written before 1.7.3 has runs with no number: not listed.
+    `light` (1.9.x, the board's Scripts part): only `{id, by, at, command, steps: [{command}]}` of each run, in the same order: no layout of a command or an output, and no look for the files that cite it."""
     folder = tasks.task_dir(root, task)
     files = sorted(folder.glob("RUNS/*/results.md")) + sorted(folder.glob("TEST/results-*.md"))
     found: List[Dict[str, Any]] = []
@@ -98,6 +99,9 @@ def listing(root: Path, task: str) -> List[Dict[str, Any]]:
             mark = marks.get(evidence_id)
             section = text[head.end():heads[number + 1].start() if number + 1 < len(heads) else len(text)]
             parts = section_parts(section)
+            if light:
+                found.append({"id": evidence_id, "by": mark.group(2) if mark else "person", "at": mark.group(3) if mark else "", "command": parts["command"], "steps": [{"command": step["command"]} for step in parts.get("steps") or []]})
+                continue
             found.append({
                 "id": evidence_id, "run": int(head.group(1)), "kind": "test" if path.parent.name == "TEST" else "run",
                 "env": mark.group(4) if mark else path.parent.name if path.parent.name != "TEST" else path.stem.split("-", 1)[-1],
@@ -111,6 +115,8 @@ def listing(root: Path, task: str) -> List[Dict[str, Any]]:
             })
     if not found:
         return []
+    if light:
+        return sorted(found, key=lambda item: int(item["id"][1:]))
     cited: Dict[str, List[str]] = {item["id"]: [] for item in found}
     for pattern in CITING:
         for path in sorted(folder.glob(pattern)):

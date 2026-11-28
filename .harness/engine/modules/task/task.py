@@ -879,6 +879,40 @@ def changes(root: Path, task: str, data: Dict[str, Any]) -> Tuple[List[Dict[str,
     return items, "\n".join(out) + "\n"
 
 
+def manual_changes(root: Path, task: str, data: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """1.9.x, for the board's Scripts part: the `{path, action}` that `changes` gives for the files of `DEV/_server/` (and `DEV/_manual/`) and for the deletes, and for no other file: each is compared with its
+    fetched copy as `changes` compares it (equal bytes: left out; no fetched copy: create; else modify), the whole diff is not made and no other file of DEV/ is looked at. A path the page cannot use is left out
+    as `changes` leaves it. Like `changed` of the page, a failure gives an empty list (no marks)."""
+    try:
+        base, dev = tasks.base_dir(root, task), tasks.dev_dir(root, task)
+        data["round"]  # noqa: B018 - `changes` needs it for its header: a task without it has no marks
+        keeping = filecache.keeping()
+        items: List[Dict[str, Any]] = []
+        for top in sorted((tasks.SERVER_NAME, *tasks.OLD_SERVER_NAMES)):
+            where = dev / top
+            if not where.is_dir() or where.is_symlink():
+                continue
+            for current, folders, files in os.walk(str(where)):
+                folders[:] = sorted(name for name in folders if name not in common.SKIP_NAMES)
+                for name in sorted(files):
+                    if name in common.SKIP_NAMES:
+                        continue
+                    path = Path(current) / name
+                    key = path.relative_to(dev).as_posix()
+                    old_path = base / key
+                    fetched = key in data["target_files"] or key in (data.get("manual_files") or {})
+                    if keeping and fetched and _same_as_fetched(path, old_path):
+                        continue
+                    new = path.read_bytes()
+                    old = old_path.read_bytes() if old_path.is_file() and fetched else None
+                    if old != new:
+                        items.append({"path": key, "action": "create" if old is None else "modify"})
+        items += [{"path": key, "action": "delete"} for key in data["deletes"]]
+        return items
+    except Exception:  # noqa: BLE001 - the same as the page's Changes data: a task that cannot be compared has no marks
+        return []
+
+
 def diff(root: Path, raw_task: str = "") -> Dict[str, Any]:
     task = resolve(root, raw_task)
     data = read(root, task)

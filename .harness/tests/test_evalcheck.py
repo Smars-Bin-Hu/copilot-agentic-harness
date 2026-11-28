@@ -6,6 +6,7 @@ import io
 import json
 import shutil
 import unittest
+import unittest.mock
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -68,6 +69,13 @@ class ScenarioFilesTests(unittest.TestCase):
         self.assertIn("nofiles 缺 scenario.md 或 expect.json", text)
         self.assertIn("nosection 的 scenario.md 缺 `## Prompt`", text)
         self.assertIn("json[0]：要有且只有一个", text)
+        from modules.evalcheck import commands
+
+        with unittest.mock.patch.object(commands, "repo_root", return_value=root):
+            listed = commands.cmd_list(None)
+        self.assertIn("Bad_Name", "\n".join(listed["problems"]))  # moved from doctor: `eval list` says it
+        with unittest.mock.patch.object(commands, "repo_root", return_value=REPO):
+            self.assertNotIn("problems", commands.cmd_list(None))
 
 
 class MatcherTests(unittest.TestCase):
@@ -242,18 +250,6 @@ class CommandTests(EvalCase):
         completed = self.cli("eval", "check", "g1", "--session-id", SESSION)
         self.assertEqual(completed.returncode, 1)
         self.assertIn("不认识的匹配键", completed.stderr)
-
-
-class DoctorTests(unittest.TestCase):
-    def test_doctor_runs_the_scenario_check(self) -> None:
-        import subprocess
-        import sys
-
-        from support import CLI
-
-        completed = subprocess.run([sys.executable, str(CLI), "doctor"], text=True, encoding="utf-8", capture_output=True, check=False)
-        self.assertEqual(completed.returncode, 0, completed.stdout)
-        self.assertIn("模块 evalcheck 自己的检查通过", completed.stdout)
 
 
 if __name__ == "__main__":

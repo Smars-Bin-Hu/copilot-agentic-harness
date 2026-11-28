@@ -51,5 +51,5 @@ A message that starts with `/harness-ask` is a question from the person through 
 
 - The reviewer and the mapper use Sonnet and fall back to Haiku: they run whether the main model is Sonnet or Opus.
 - A `model` fallback list stays within one series. reviewer and mapper are the exception (`any_series` in `agents.json`): they may fall back across series when a strong model is not available.
-  The series are defined in `.harness/policies/agents.json`, and `harness doctor` checks them.
+  The series are defined in `.harness/policies/agents.json`; the repository test `test_agent_series.py` checks the shipped agent files.
 - Use the display names in the Copilot drop-down list of this machine. Check them again in a new environment.

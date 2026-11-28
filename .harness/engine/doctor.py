@@ -1,8 +1,7 @@
-"""`cli.py doctor`: check that registry, files, hook config, policies and tool kinds agree."""
+"""`cli.py doctor`: check that registry, files, hook config, and policies agree."""
 
 from __future__ import annotations
 
-import ast
 import importlib
 import json
 import os
@@ -11,17 +10,19 @@ import shutil
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import hookdeadline  # standard library only: the limit and the margin of the hook process, so that no number here says them a second time
-from core import ahp, clip, pace, company, config, govern, kbstd, messages, output, postmatch, render, skillcheck, standards, targets, tasks, unseen, user
+from core import clip, config, messages
+from core.lazywork import LazyModule
 from core.logs import read_lines, safe_name, session_files
-from core.paths import board_serve_file, cli_command, hook_serve_file, logs_dir, policies_dir, python_command
+from core.paths import cli_command, policies_dir, python_command
 from core.registry import load_registry
 from core.events import CONFIG_KEYS
 from core.state import TRACKED_EVENTS
-from core import procrun
-from core import setup as core_setup
+
+# (doctor-split) what only some checks use is loaded when a check first uses it: the board's records part, every ten minutes, needs none of these
+ahp, pace, company, govern, kbstd, output, postmatch, render, skillcheck, standards, targets, unseen, user, procrun, core_setup = (LazyModule(f"core.{name}") for name in "ahp pace company govern kbstd output postmatch render skillcheck standards targets unseen user procrun setup".split())
 
 
 def say(key: str, /, **values: Any) -> str:
@@ -37,31 +38,18 @@ MARKDOWN_LINK = re.compile(r"\]\(([^)\s]+)\)")
 SHOWN_BROKEN_LINKS = 5
 UNSEEN_SHOWN = 10
 UNMATCHED_SHOWN = 8  # the names a warning about the PostToolUse matcher says
-TOOL_KINDS = {"read", "edit", "create", "terminal", "search", "subagent", "mcp", "web", "skill", "meta", "ask"}
 INTERPRETER_SECONDS = 15
 RECENT_LOG_FILES = 20  # the hook self-check reads only the newest session logs
-STALE_HOOK_DAYS = 7
-SLOW_GATE_SHARE = 0.5  # of the PreToolUse timeout: the SDK engine lets a call through when the hook times out
 DEFAULT_HOOK_TIMEOUT = 30
 MIN_HOOK_TIMEOUT = hookdeadline.LIMIT  # seconds (600): Copilot lets a call through when its hook times out, and the limit exists only to keep a stuck hook from hanging the agent; a long one makes a hook process that did not start in time, so that the call ran unguarded, practically impossible, and the deadline of the hook is late (`hookdeadline.MARGIN` before it), so far fewer calls are refused and run again on a busy computer. A lower timeout is an error
 MAX_ACK = 200  # events one acknowledgement can hold (core/hookack.py MAX_EVENTS)
 TIMEOUT_SESSIONS = 5  # the newest sessions whose Copilot record is read for hooks that timed out
 TIMED_OUT = re.compile(r"timed out after (\d+) seconds", re.I)
 SCRIPT_SUFFIXES = (".bat", ".cmd", ".ps1")  # (1.8.58) Copilot's `exec` starts only .exe and .com programs: a `python` found as one of these is not what it starts
-SERVICE_SAMPLE = 40  # the newest hook calls whose `via` says who judged them
-SERVICE_QUIET = ("absent", "dead", "")  # the board was not running: not a fault of the service. `born` is not here: the system would not tell this process whether the board runs (Windows: access denied), which is a problem to report
-SERVICE_MIN = 3  # the calls judged by the hook process for a reason of its own (not `SERVICE_QUIET`) that make a warning, however few the calls are
-DEADLINE_WHY = ("deadline", "deadline-start", "deadline-arm")  # `why` of a row that the hook process answered by its own deadline (`hookdeadline.py`)
-DEADLINE_STAGES = ("pre", "ask", "load", "lock_wait", "lock_hold")  # the stage times `t` of a row that can be what took the time
 LATE_START_MS = hookdeadline.LIMIT * 1000  # a hook process that began this long after Copilot started it is past saving: its row has `t.pre` of at least this
-SERVICE_START_SECONDS = 30  # a board that began less ago has not written `hookserve.json` yet (the service starts after the page is listening, and the doctor of the Enter screen runs in between)
-CLIENT_DAYS = 7  # the hook client's own trace is checked for this long
-CLIENT_GRACE_SECONDS = 60  # a line this new may be ahead of the board's own record
-CLIENT_TAIL_BYTES = 4 * 1024 * 1024  # of the end of the trace, and of the end of each session log (the newest rows are there)
-CLIENT_LOG_FILES = 400  # the session logs looked at for the nonces
-CLIENT_PRUNED_HOURS = 24  # a trace line this old whose session log is gone was pruned (`logs prune`), not forged: a younger one cannot have been
 NEVER_RAN_SESSIONS = 5  # the newest Copilot sessions of this folder
 NEVER_RAN_DAYS = 14
+FOLDER_MARGIN = 86400.0  # seconds: a session folder older than the floor by more than this cannot hold a session that began after it
 NEVER_RAN_SCAN_BYTES = 16 * 1024 * 1024
 
 
@@ -135,11 +123,138 @@ def hook_timeout(root: Path) -> float:
         return float(DEFAULT_HOOK_TIMEOUT)
 
 
+SCAN_FILE = "doctor-scan.json"  # in .harness/runtime: what the last doctor read of each Copilot record, so that the next one reads only what was added (doctor-split)
+SCAN_HEAD = 256  # bytes at the start of a record that must be the same for what was read before to count: a file written anew is read again from its start
+SCAN_TAIL = 256  # bytes just before where the last run stopped, that must be the same too: a file cut and written again to a greater length is read from its start
+SCAN_VERSION = 2  # of what the cache keeps: a cache of another version (another way of reading) is read again in full
+_scan: Dict[str, Dict[str, Any]] = {}  # by root: {"path": the cache file, "old": what it held, "new": what this run read}
+_once: Dict[str, Any] = {}  # while `run` runs: the listings and rows several checks use, made once. Outside a run (a check called alone, the board's Acknowledge) nothing is kept
+
+
+def begin_run() -> None:
+    """Forget what an earlier run in this process listed and read (tests call `run` many times), and keep what this one lists until `keep_scan`."""
+    _scan.clear()
+    _once.clear()
+    _once["on"] = True
+
+
+def once(key: str, make: Callable[[], Any]) -> Any:
+    if not _once.get("on"):
+        return make()
+    if key not in _once:
+        _once[key] = make()
+    return _once[key]
+
+
+def own_logs(root: Path) -> List[Tuple[str, Path]]:
+    """`session_files(root)`, newest last, listed once in a run: four checks used to list the folder each."""
+    return once(f"logs\0{root}", lambda: sorted(session_files(root), key=lambda item: item[1].stat().st_mtime))
+
+
+def scan_cache(root: Path) -> Dict[str, Any]:
+    """What the last run kept of each record it read. A cache that cannot be read is no cache: everything is read from the start, as before."""
+    key = str(root)
+    if key not in _scan:
+        path = root / ".harness" / "runtime" / SCAN_FILE
+        try:
+            old = config.read_json(path) if path.is_file() else {}
+        except Exception:  # noqa: BLE001 - a helper: a broken cache is read again in full
+            old = {}
+        good = isinstance(old, dict) and old.get("version") == SCAN_VERSION and isinstance(old.get("records"), dict)
+        _scan[key] = {"path": path, "old": old if good else {}, "new": {}}
+    return _scan[key]
+
+
+def keep_scan() -> None:
+    """Write what this run read (only the records it read: the rest are gone or old). A cache that cannot be written is left: the next run reads in full."""
+    from core import state
+
+    _once.clear()
+    for cache in list(_scan.values()):
+        if not cache["new"]:
+            continue
+        try:
+            state.atomic_write(cache["path"], {"version": SCAN_VERSION, "records": cache["new"]}, compact=True)
+        except Exception:  # noqa: BLE001 - a helper never fails doctor
+            pass
+    _scan.clear()
+
+
+def read_added(root: Path, kind: str, path: Path, fresh: Callable[[], Dict[str, Any]], step: Callable[[str, Dict[str, Any]], None]) -> Dict[str, Any]:
+    """The state `step` built line by line from a Copilot record, read only from where the last run stopped when the file kept its start and grew.
+    `fresh()` gives the state of an empty file; `step(line, state)` takes one whole line. A file that shrank, changed its start or cannot be told apart is read from the start."""
+    if not _once.get("on"):  # a check called alone (a test): read in full, keep nothing
+        state = fresh()
+        with path.open(encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                if state.get("done"):
+                    break
+                step(line, state)
+        return state
+    cache = scan_cache(root)
+    key = f"{kind}\0{path}"
+    info = path.stat()
+    old = (cache["old"].get("records") or {}).get(key)
+    if isinstance(old, dict) and old.get("size") == info.st_size and old.get("mtime") == info.st_mtime_ns and isinstance(old.get("state"), dict) and (old.get("offset") == info.st_size or old["state"].get("done")):
+        cache["new"][key] = old  # the file is as the last run left it: not opened
+        return old["state"]
+    with path.open("rb") as handle:
+        head = handle.read(SCAN_HEAD)
+        tail = b""
+        if isinstance(old, dict) and isinstance(old.get("offset"), int) and 0 < old["offset"] <= info.st_size:
+            handle.seek(max(0, old["offset"] - SCAN_TAIL))
+            tail = handle.read(min(SCAN_TAIL, old["offset"]))
+        if isinstance(old, dict) and old.get("head") == head.hex() and tail and old.get("tail") == tail.hex() and isinstance(old.get("state"), dict):
+            if old["state"].get("done"):
+                cache["new"][key] = old
+                return old["state"]
+            state, offset = old["state"], old["offset"]
+        else:
+            state, offset = fresh(), 0
+        handle.seek(offset)
+        rest = b""
+        for raw in handle:
+            if state.get("done"):
+                break
+            if not raw.endswith(b"\n"):
+                rest = raw  # a last line with no line end yet: read for this run's answer, not kept (the next run reads it again, whole or not)
+                break
+            offset += len(raw)
+            step(raw.decode("utf-8", errors="replace"), state)
+        handle.seek(max(0, offset - SCAN_TAIL))
+        tail = handle.read(min(SCAN_TAIL, offset))
+    cache["new"][key] = {"head": head.hex(), "tail": tail.hex(), "offset": offset, "size": info.st_size, "mtime": info.st_mtime_ns, "state": state} if offset else {"head": head.hex(), "tail": "", "offset": 0, "size": -1, "mtime": 0, "state": fresh()}
+    if rest and not state.get("done"):
+        state = json.loads(json.dumps(state))  # a copy: what is kept stays without the open line
+        step(rest.decode("utf-8", errors="replace"), state)
+    return state
+
+
+def session_start(root: Path, path: Path) -> Optional[Tuple[Any, str]]:
+    """(doctor-split) `(startTime, cwd)` of a Copilot record as the last run of doctor read it; None when not known (then it is read). Only inside a run."""
+    if not _once.get("on"):
+        return None
+    cache = scan_cache(root)
+    found = (cache["old"].get("records") or {}).get(f"start\0{path}")
+    if isinstance(found, list) and len(found) == 2 and isinstance(found[1], str):
+        cache["new"][f"start\0{path}"] = found
+        return found[0], found[1]
+    return None
+
+
+def keep_start(root: Path, path: Path, started: Any, cwd: str) -> None:
+    if _once.get("on"):
+        scan_cache(root)["new"][f"start\0{path}"] = [started if isinstance(started, str) else None, cwd]
+
+
 def recent_calls(root: Path) -> List[Dict[str, Any]]:
-    """The rows of the newest session logs, oldest first."""
-    files = sorted((path for _surface, path in session_files(root)), key=lambda path: path.stat().st_mtime)[-RECENT_LOG_FILES:]
-    rows = [row for path in files for row in read_lines(path) if isinstance(row.get("at"), str)]
-    return sorted(rows, key=lambda row: row["at"])
+    """The rows of the newest session logs, oldest first. Read once in a run: two checks use them."""
+    def read() -> List[Dict[str, Any]]:
+        files = [path for _surface, path in own_logs(root)][-RECENT_LOG_FILES:]
+        rows = [row for path in files for row in read_lines(path) if isinstance(row.get("at"), str)]
+        return sorted(rows, key=lambda row: row["at"])
+
+    return once(f"rows\0{root}", read)
 
 
 def days_since(at: str) -> float:
@@ -147,46 +262,6 @@ def days_since(at: str) -> float:
         return (datetime.now(timezone.utc) - datetime.fromisoformat(at)).total_seconds() / 86400
     except (TypeError, ValueError):
         return 0.0
-
-
-def check_hook_activity(report: Report, root: Path, registry: Dict[str, Any]) -> None:
-    """Is the hook really being called? The config can be right while the hook never runs (hooks switched off,
-    an engine that ignores the file). The session logs are the only proof, so this needs the observe module."""
-    entry = registry["modules"].get("observe")
-    if entry is None or not entry["enabled"]:
-        return
-    try:
-        rows = recent_calls(root)
-    except Exception as error:
-        report.warn(say("doctor.hook.logs_unreadable", error=error))
-        return
-    hint = say("doctor.hook.hint")
-    if not rows:
-        report.warn(say("doctor.hook.never", hint=hint))
-        return
-    last = rows[-1]
-    age = days_since(last["at"])
-    when = last["at"][:16].replace("T", " ") + " UTC"
-    if age > STALE_HOOK_DAYS:
-        report.warn(say("doctor.hook.stale", when=when, days=int(age), hint=hint))
-    else:
-        report.ok(say("doctor.hook.last", when=when))
-    engines = [row.get("engine") for row in rows if row.get("event") == "PreToolUse" and row.get("engine") in ("cli", "legacy")]
-    if engines and engines[-1] == "legacy":
-        report.warn(say("doctor.hook.local"))
-    elif engines:
-        report.ok(say("doctor.hook.sdk"))
-    gate = [float(row["ms"]) for row in rows if row.get("event") == "PreToolUse" and isinstance(row.get("ms"), (int, float))]
-    if not gate:
-        return
-    timeout = hook_timeout(root)
-    slowest = max(gate) / 1000
-    middle = sorted(gate)[len(gate) // 2]
-    text = say("doctor.gate.speed", count=len(gate), middle=f"{middle:.0f}", slowest=f"{max(gate):.0f}", timeout=f"{timeout:.0f}")
-    if slowest >= timeout * SLOW_GATE_SHARE:
-        report.warn(say("doctor.gate.slow", text=text, margin=hookdeadline.MARGIN))
-    else:
-        report.ok(text)
 
 
 MAX_RECORD_LINE = 2_000_000  # characters: a longer line of Copilot's record is one bad item, not parsed
@@ -220,19 +295,43 @@ def unanswered_calls(calls: Optional[List[Tuple[str, str]]], output: Any) -> Tup
     return [name for call, name in calls if not refused(call)], sum(1 for call, _name in calls if refused(call))
 
 
-def scan_hook_timeouts(root: Path) -> Any:
+def timeout_step(line: str, state: Dict[str, Any]) -> None:
+    """One line of a Copilot record for `scan_hook_timeouts`: `state` is `{starts, found}`; `found` holds each hook that timed out as `[kind, seconds, stamp, invocation, tools, refused]`."""
+    starts = state["starts"]
+    if '"hook.start"' in line and "preToolUse" in line:
+        start_tools(line, starts)
+        return
+    if '"hook.end"' not in line or "imed out" not in line:
+        return
+    try:
+        row = json.loads(line)
+        data = row.get("data") or {}
+    except ValueError:
+        return
+    error = data.get("error")
+    found = TIMED_OUT.search(str(error.get("message") if isinstance(error, dict) else error or ""))
+    if data.get("success") is False and found:
+        stamp = row.get("timestamp")
+        invocation = str(data.get("hookInvocationId") or "")
+        tools, refused = unanswered_calls(starts.get(invocation), data.get("output"))
+        state["found"].append([str(data.get("hookType") or "?"), float(found.group(1)), stamp if isinstance(stamp, str) else "", invocation, tools, refused])
+
+
+def scan_hook_timeouts(root: Path, cached: bool = True) -> Any:
     """(1.8.x, F13) The record of the newest sessions read for hooks that timed out: `(sessions read, limit, counts, older, pre)`, or None when the report of Copilot's record is switched off. `counts` and `older`: the
     number of each hook kind that timed out at or after / before today's limit. `pre`: `[{stamp, at, tools, refused, key}]` for each preToolUse event of `counts`: the time as written, as seconds (None when it cannot be read), its identity (`core/hookack.py`, None when it has none), the names of the
-    calls that ran without the gate (those the hook never answered; [] when the calls are not known) and `refused`: how many calls of the invocation the hook had already refused by itself (its own deadline). Raises when the record cannot be read: the caller says so."""
+    calls that ran without the gate (those the hook never answered; [] when the calls are not known) and `refused`: how many calls of the invocation the hook had already refused by itself (its own deadline). Raises when the record cannot be read: the caller says so.
+    `cached` (doctor-split): a record is read only from where the last run of doctor stopped (`read_added`); the Acknowledge button reads it whole."""
     if not (config.policy_or_empty(root, "task").get("report") or {}).get("copilot_events", True):
         return None
     from core import copilot_events, hookack
     limit = hook_timeout(root)
-    sessions = [path.stem for surface, path in sorted(session_files(root), key=lambda item: item[1].stat().st_mtime, reverse=True) if surface == "vscode"]
+    sessions = [path.stem for surface, path in reversed(own_logs(root) if cached else sorted(session_files(root), key=lambda item: item[1].stat().st_mtime)) if surface == "vscode"]
     counts: Dict[str, int] = {}
     older: Dict[str, int] = {}
     pre: List[Dict[str, Any]] = []
     read = 0
+    fresh = lambda: {"starts": {}, "found": []}  # noqa: E731
     for session in sessions:
         if read >= TIMEOUT_SESSIONS:
             break
@@ -240,31 +339,21 @@ def scan_hook_timeouts(root: Path) -> Any:
         if path is None:
             continue
         read += 1
-        starts: Dict[str, List[Tuple[str, str]]] = {}
-        with path.open(encoding="utf-8", errors="replace") as handle:
-            for line in handle:
-                if '"hook.start"' in line and "preToolUse" in line:
-                    start_tools(line, starts)
-                    continue
-                if '"hook.end"' not in line or "imed out" not in line:
-                    continue
-                try:
-                    row = json.loads(line)
-                    data = row.get("data") or {}
-                except ValueError:
-                    continue
-                error = data.get("error")
-                found = TIMED_OUT.search(str(error.get("message") if isinstance(error, dict) else error or ""))
-                if data.get("success") is False and found:
-                    kind = str(data.get("hookType") or "?")
-                    bucket = counts if float(found.group(1)) >= limit else older
-                    bucket[kind] = bucket.get(kind, 0) + 1
-                    if bucket is counts and kind == "preToolUse":
-                        stamp = row.get("timestamp")
-                        stamp = stamp if isinstance(stamp, str) else ""
-                        invocation = str(data.get("hookInvocationId") or "")
-                        tools, refused = unanswered_calls(starts.get(invocation), data.get("output"))
-                        pre.append({"stamp": stamp, "at": copilot_events.seconds(stamp), "tools": tools, "refused": refused, "key": hookack.identity(session, invocation, stamp)})
+        if cached:
+            state = read_added(root, "timeouts", path, fresh, timeout_step)
+        else:
+            state = fresh()
+            with path.open(encoding="utf-8", errors="replace") as handle:
+                for line in handle:
+                    timeout_step(line, state)
+        for row in state["found"]:
+            if not (isinstance(row, list) and len(row) == 6):
+                continue  # a kept row of another shape (a cache written by other code): not counted, and the file is read in full next time
+            kind, seconds, stamp, invocation, tools, refused = row
+            bucket = counts if seconds >= limit else older
+            bucket[kind] = bucket.get(kind, 0) + 1
+            if bucket is counts and kind == "preToolUse":
+                pre.append({"stamp": stamp, "at": copilot_events.seconds(stamp), "tools": list(tools), "refused": refused, "key": hookack.identity(session, invocation, stamp)})
     return read, limit, counts, older, pre
 
 
@@ -274,23 +363,37 @@ IDLE_HOOKS = 2000  # hook rows of one session read
 SAYING_HOOKS = ("sessionStart", "userPromptSubmitted")  # the hooks of the harness that always answer with words (the session id)
 
 
+def copilot_folders() -> Optional[List[Tuple[float, str]]]:
+    """Copilot's session folders as `(modified, name)`, newest first, from one listing of its folder in a run (two checks use it); None when the folder cannot be listed.
+    A folder's time is when it was made or last got an entry, so a session that began after a time has a folder at least as new."""
+    from core import copilot_events
+
+    base = copilot_events.home() / "session-state"
+    def listing() -> Optional[List[Tuple[float, str]]]:
+        found: List[Tuple[float, str]] = []
+        try:
+            with os.scandir(base) as entries:
+                for entry in entries:
+                    try:
+                        found.append((entry.stat().st_mtime, entry.name))
+                    except OSError:
+                        continue
+        except OSError:
+            return None
+        return sorted(found, reverse=True)
+
+    return once(f"copilot\0{base}", listing)
+
+
 def newest_session_here(root: Path) -> Optional[Path]:
     """The events file of the newest Copilot session whose working folder is this workspace, from Copilot's own folder (not from the hook logs: a session whose hooks never ran has none).
     Only the first line of each of the IDLE_LOOK newest is read."""
     from core import ahp, copilot_events
 
-    base = copilot_events.home() / "session-state"
-    found: List[Any] = []
-    try:
-        with os.scandir(base) as entries:
-            for entry in entries:
-                try:
-                    found.append((entry.stat().st_mtime, entry.name))
-                except OSError:
-                    continue
-    except OSError:
+    found = copilot_folders()
+    if found is None:
         return None
-    for _at, name in sorted(found, reverse=True)[:IDLE_LOOK]:
+    for _at, name in found[:IDLE_LOOK]:
         path = copilot_events.events_path(name)
         if path is None:
             continue
@@ -308,56 +411,72 @@ def newest_session_here(root: Path) -> Optional[Path]:
     return None
 
 
-def scan_idle_hooks(path: Path) -> Dict[str, Any]:
-    """The hooks of one session as Copilot recorded them: `{ended, gate, slowest, answered, saying, began}`. `ended`: hooks that ended well; `gate`: preToolUse among them; `slowest`: the longest
-    in ms (None when no time could be read); `answered`: hooks that ended with an answer, failed or timed out (so something ran); `saying`: sessionStart and userPromptSubmitted hooks that ended;
-    `began`: when the session started, seconds since 1970 (None when unreadable)."""
+def idle_step(line: str, out: Dict[str, Any]) -> None:
+    """One line of a Copilot record for `scan_idle_hooks`. `out` also carries `lines` (lines seen), `rows` (hook rows seen), `starts` and `done` (IDLE_HOOKS hook rows were read: the rest is not)."""
     from core import copilot_events
 
-    out: Dict[str, Any] = {"ended": 0, "gate": 0, "slowest": None, "answered": 0, "saying": 0, "began": None}
-    starts: Dict[str, Optional[float]] = {}
-    rows = 0
-    with path.open(encoding="utf-8", errors="replace") as handle:
-        for number, line in enumerate(handle):
-            if number == 0 and len(line) <= MAX_RECORD_LINE:
-                try:
-                    out["began"] = copilot_events.seconds(json.loads(line).get("timestamp"))
-                except (ValueError, AttributeError, RecursionError):
-                    pass
-            if '"hook.start"' not in line and '"hook.end"' not in line:
-                continue
-            rows += 1
-            if rows > IDLE_HOOKS:
-                break
-            if len(line) > MAX_RECORD_LINE:
-                out["answered"] += 1  # not read: never counted as a hook that did nothing
-                continue
-            try:
-                row = json.loads(line)
-                data = row.get("data") or {}
-                kind, key = row.get("type"), str(data.get("hookInvocationId") or "")
-                at = copilot_events.seconds(row.get("timestamp"))
-            except (ValueError, AttributeError, RecursionError):
-                out["answered"] += 1
-                continue
-            if kind == "hook.start":
-                starts[key] = at
-                continue
-            if kind != "hook.end":
-                continue
-            if data.get("success") is not True or data.get("output") or data.get("error"):
-                out["answered"] += 1
-                continue
-            out["ended"] += 1
-            out["gate"] += data.get("hookType") == "preToolUse"
-            out["saying"] += data.get("hookType") in SAYING_HOOKS
-            began = starts.pop(key, None)
-            if at is None or began is None:
-                out["answered"] += 1  # no time: not known to be idle
-                continue
-            took = max(0.0, (at - began) * 1000)
-            out["slowest"] = took if out["slowest"] is None else max(out["slowest"], took)
-    return out
+    number = out["lines"]
+    out["lines"] += 1
+    if number == 0 and len(line) <= MAX_RECORD_LINE:
+        try:
+            out["began"] = copilot_events.seconds(json.loads(line).get("timestamp"))
+        except (ValueError, AttributeError, RecursionError):
+            pass
+    if '"hook.start"' not in line and '"hook.end"' not in line:
+        return
+    out["rows"] += 1
+    if out["rows"] > IDLE_HOOKS:
+        out["done"] = True
+        return
+    if len(line) > MAX_RECORD_LINE:
+        out["answered"] += 1  # not read: never counted as a hook that did nothing
+        return
+    try:
+        row = json.loads(line)
+        data = row.get("data") or {}
+        kind, key = row.get("type"), str(data.get("hookInvocationId") or "")
+        at = copilot_events.seconds(row.get("timestamp"))
+    except (ValueError, AttributeError, RecursionError):
+        out["answered"] += 1
+        return
+    starts = out["starts"]
+    if kind == "hook.start":
+        starts[key] = at
+        return
+    if kind != "hook.end":
+        return
+    if data.get("success") is not True or data.get("output") or data.get("error"):
+        out["answered"] += 1
+        return
+    out["ended"] += 1
+    out["gate"] += data.get("hookType") == "preToolUse"
+    out["saying"] += data.get("hookType") in SAYING_HOOKS
+    began = starts.pop(key, None)
+    if at is None or began is None:
+        out["answered"] += 1  # no time: not known to be idle
+        return
+    took = max(0.0, (at - began) * 1000)
+    out["slowest"] = took if out["slowest"] is None else max(out["slowest"], took)
+
+
+def idle_fresh() -> Dict[str, Any]:
+    return {"ended": 0, "gate": 0, "slowest": None, "answered": 0, "saying": 0, "began": None, "lines": 0, "rows": 0, "starts": {}, "done": False}
+
+
+def scan_idle_hooks(path: Path, root: Optional[Path] = None) -> Dict[str, Any]:
+    """The hooks of one session as Copilot recorded them: `{ended, gate, slowest, answered, saying, began}`. `ended`: hooks that ended well; `gate`: preToolUse among them; `slowest`: the longest
+    in ms (None when no time could be read); `answered`: hooks that ended with an answer, failed or timed out (so something ran); `saying`: sessionStart and userPromptSubmitted hooks that ended;
+    `began`: when the session started, seconds since 1970 (None when unreadable). With `root` (doctor-split), only what was added since the last run of doctor is read (`read_added`)."""
+    if root is not None:
+        out = read_added(root, "idle", path, idle_fresh, idle_step)
+    else:
+        out = idle_fresh()
+        with path.open(encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                idle_step(line, out)
+                if out["done"]:
+                    break
+    return {key: out[key] for key in ("ended", "gate", "slowest", "answered", "saying", "began")}
 
 
 def check_hook_idle(report: Report, root: Path) -> None:
@@ -373,7 +492,7 @@ def check_hook_idle(report: Report, root: Path) -> None:
         path = newest_session_here(root)
         if path is None:
             return
-        found = scan_idle_hooks(path)
+        found = scan_idle_hooks(path, root)
     except Exception as error:  # noqa: BLE001 - a record that cannot be read is said, not taken for fine
         report.warn(say("doctor.hook.timeouts_unreadable", error=" ".join(str(error).split())[:200]))
         return
@@ -480,6 +599,13 @@ def check_hook_timeouts(report: Report, root: Path, now: Optional[float] = None)
         report.mark("hook-timeouts " + json.dumps(sorted({event["key"] for event in fresh}), separators=(",", ":")))
 
 
+def stage_of(row: Dict[str, Any], key: str) -> Optional[float]:
+    """A stage time `t[key]` (milliseconds) of a hook row, or None when it is not a number."""
+    stages = row.get("t")
+    value = stages.get(key) if isinstance(stages, dict) else None
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
 def late_start_words(root: Path) -> str:
     """(hook concurrency) The end of the error about calls that ran without the gate: how many hook rows of the recent sessions began `hookdeadline.LIMIT` seconds (600) or more after Copilot started them (`t.pre`), the hook processes that were too late for the deadline. "" when none or the rows cannot be read."""
     try:
@@ -507,7 +633,7 @@ def acknowledge_hooks(root: Path, shown: Optional[List[str]] = None, via: str = 
     acknowledged (no readable time or identity, or from the future): they stay errors. Raises OSError when the file cannot be written."""
     from core import hookack
 
-    found = scan_hook_timeouts(root)
+    found = scan_hook_timeouts(root, cached=False)
     pre = found[4] if found else []
     fresh, _seen = split_acknowledged(root, pre, now)
     able = [event for event in fresh if can_acknowledge(event, now)]
@@ -537,208 +663,12 @@ def check_hook_python(report: Report, found: Optional[str] = None, windows: Opti
         report.warn(say("doctor.hook.python_script", found=found, kind=Path(found).suffix.lower()))
 
 
-def check_hook_service_file(report: Report, root: Path, now: Optional[datetime] = None) -> None:
-    """(1.8.54, equivalence N2) The board runs and its hook service is switched on, but `hookserve.json` is not there: the service did not start (the board printed why), and every hook process judges for itself. A board that
-    began a moment ago has not written it yet."""
-    try:
-        if (config.policy_or_empty(root, "task").get("board") or {}).get("hook_service") is False:
-            return
-        data = config.read_json(board_serve_file(root))
-        pid = data.get("pid") if isinstance(data, dict) else None
-        if not isinstance(pid, int) or isinstance(pid, bool) or pid < 1 or hook_serve_file(root).exists():
-            return
-        began = _stamp(data.get("started"))
-        if began is not None and ((now or datetime.now(timezone.utc)) - began).total_seconds() < SERVICE_START_SECONDS:
-            return
-        import hookclient
-
-        found, problem = hookclient.lookup(pid)
-        if found is None and problem != "born":
-            return  # the file is a board's that is gone
-    except Exception:  # noqa: BLE001 - no board file, or one that cannot be read: there is nothing to say
-        return
-    report.warn(say("doctor.hook.service_missing", pid=pid))
-
-
-def check_hook_service(report: Report, root: Path, rows: Optional[List[Dict[str, Any]]] = None, now: Optional[datetime] = None) -> None:
-    """(1.8.58) Does the board's judging service answer the hooks, or do they judge by themselves? The log rows say `via` (`service` or `local`) and, for a local one, `why` (`absent` and `dead`: no board; `tmp`, `python`, `stale`,
-    `born`...: the service would not answer, or the board could not be told from another process). When over half of the newest rows are local for a reason other than the board's absence (1.8.54: also when none was served at all:
-    a service that never worked), the hooks are slower than they have to be: a warning that names the reasons. A board that runs without having written `hookserve.json` is a warning too (`check_hook_service_file`)."""
-    check_hook_service_file(report, root, now)
-    try:
-        found = recent_calls(root) if rows is None else rows
-    except Exception:  # noqa: BLE001 - check_hook_activity says that the logs cannot be read
-        return
-    sample = [row for row in found if row.get("via") in ("service", "local")][-SERVICE_SAMPLE:]
-    served = sum(1 for row in sample if row.get("via") == "service")
-    odd = [row for row in sample if row.get("via") == "local" and str(row.get("why") or "") not in SERVICE_QUIET]
-    if len(odd) * 2 <= len(sample) or len(odd) < SERVICE_MIN:
-        if served:
-            report.ok(say("doctor.hook.service_ok", served=served, count=len(sample)))
-        return
-    counts: Dict[str, int] = {}
-    for row in odd:
-        counts[str(row.get("why"))] = counts.get(str(row.get("why")), 0) + 1
-    reasons = ", ".join(f"{name} {count}" for name, count in sorted(counts.items(), key=lambda item: (-item[1], item[0])))
-    newest = next((str(row.get("why") or "") for row in reversed(sample) if row.get("via") == "local"), "")
-    text = say("doctor.hook.service_local", served=served, local=len(odd), count=len(sample), reasons=reasons)
-    if newest == "stale":
-        text += " " + say("doctor.hook.service_stale")
-    if "born" in counts:
-        text += " " + say("doctor.hook.service_born")
-    report.warn(text)
-
-
-def stage_of(row: Dict[str, Any], key: str) -> Optional[float]:
-    """A stage time `t[key]` (milliseconds) of a hook row, or None when it is not a number."""
-    stages = row.get("t")
-    value = stages.get(key) if isinstance(stages, dict) else None
-    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
-
-
-def slowest_stage(rows: List[Dict[str, Any]]) -> str:
-    """The stage that took longest, from the middle value of each `t` key in the rows (`pre`, `ask`, `load`, `lock_wait`, `lock_hold`), as `name N s`; "" when no row says."""
-    best = ("", 0.0)
-    for key in DEADLINE_STAGES:
-        values = sorted(value for value in (stage_of(row, key) for row in rows) if value is not None)
-        if values and values[len(values) // 2] > best[1]:
-            best = (key, values[len(values) // 2])
-    return f"{best[0]} {best[1] / 1000:.0f}" if best[0] else ""
-
-
-def check_hook_deadline(report: Report, root: Path, rows: Optional[List[Dict[str, Any]]] = None) -> None:
-    """(hook concurrency) Hook calls that the hook process answered by its own deadline (`why` = `deadline`: ran out of time while judging; `deadline-start`: the process began 540 to 600 s late; `deadline-arm`: the timer could not be started).
-    A PreToolUse call was refused with "run it again", so no call went ungated; a UserPromptSubmit or SessionStart went on with a note to the agent; any other event got an empty answer and its work was skipped. The hook is too
-    slow on this computer: a warning with the count of each reason, the newest time and the slowest stage of those rows (`t` of the row), and how many of them were tool calls and how many other calls."""
-    try:
-        found = recent_calls(root) if rows is None else rows
-    except Exception:  # noqa: BLE001 - check_hook_activity says that the logs cannot be read
-        return
-    late = [row for row in found if row.get("why") in DEADLINE_WHY]
-    if not late:
-        if any(row.get("via") in ("service", "local") for row in found):
-            report.ok(say("doctor.hook.deadline_none"))
-        return
-    counts: Dict[str, int] = {}
-    for row in late:
-        counts[str(row["why"])] = counts.get(str(row["why"]), 0) + 1
-    reasons = ", ".join(f"{name} {count}" for name, count in sorted(counts.items(), key=lambda item: (-item[1], item[0])))
-    newest = max(str(row.get("at") or "") for row in late)
-    text = say("doctor.hook.deadline", count=len(late), reasons=reasons, when=newest[:19].replace("T", " ") + " UTC" if newest else "?")
-    refused = sum(1 for row in late if row.get("event") == "PreToolUse")
-    if refused:
-        text += " " + say("doctor.hook.deadline_refused", count=refused)
-    if len(late) > refused:
-        text += " " + say("doctor.hook.deadline_other", count=len(late) - refused)
-    stage = slowest_stage(late)
-    if stage:
-        text += " " + say("doctor.hook.deadline_stage", stage=stage.split()[0], seconds=stage.split()[1])
-    report.warn(text)
-
-
 def _stamp(at: Any) -> Optional[datetime]:
     try:
         moment = datetime.fromisoformat(str(at).replace("Z", "+00:00"))
         return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
     except ValueError:
         return None
-
-
-def _tail_nonces(path: Path) -> Any:
-    """`(the nonces in the rows of the end of the log, the time of its first whole row read, whether the beginning of the log was left out)`. A row is read as JSON and its `nonce` field is the one that counts."""
-    size = path.stat().st_size
-    with path.open("rb") as handle:
-        if size > CLIENT_TAIL_BYTES:
-            handle.seek(size - CLIENT_TAIL_BYTES)
-            handle.readline()  # the start of a line
-        text = handle.read().decode("utf-8", errors="replace")
-    found: Set[str] = set()
-    first: Optional[datetime] = None
-    for number, line in enumerate(text.split("\n")):
-        if not line.strip():
-            continue
-        if number == 0 or '"nonce"' in line:
-            try:
-                row = json.loads(line)
-            except ValueError:
-                continue
-            if not isinstance(row, dict):
-                continue
-            if first is None:
-                first = _stamp(row.get("at"))
-            if isinstance(row.get("nonce"), str) and row["nonce"]:
-                found.add(row["nonce"])
-    return found, first, size > CLIENT_TAIL_BYTES
-
-
-def check_hook_client_trace(report: Report, root: Path, now: Optional[datetime] = None, registry: Optional[Dict[str, Any]] = None) -> None:
-    """(1.8.58, red team F1) The hook client writes `{"at", "nonce", "session_id", "event"}` to `logs/hookclient.jsonl` each time it takes an answer from a service (for a PreToolUse, UserPromptSubmit or SessionStart call), and the
-    board's service puts the same `nonce` in the record of the call it judged (the `nonce` field of a row of the session log). An answer the client took with no such record came from something that is not the board (a process that took
-    the port of a board that closed, with a key it read). Needs the observe module (it writes the records). 1.8.54: the end of each log is read, where the newest rows are; a line whose session log is gone and that is a day old was pruned,
-    which is not a forgery; one whose log is there (or is not and is younger) is."""
-    try:
-        registry = load_registry(root) if registry is None else registry
-        entry = registry["modules"].get("observe")
-        if entry is None or not entry["enabled"]:
-            return
-        path = logs_dir(root) / "hookclient.jsonl"
-        if not path.is_file():
-            return
-        now = now or datetime.now(timezone.utc)
-        since, until = now - timedelta(days=CLIENT_DAYS), now - timedelta(seconds=CLIENT_GRACE_SECONDS)
-        size = path.stat().st_size
-        with path.open("rb") as handle:
-            if size > CLIENT_TAIL_BYTES:
-                handle.seek(size - CLIENT_TAIL_BYTES)
-                handle.readline()  # the start of a line
-            text = handle.read().decode("utf-8", errors="replace")
-        used: Dict[str, Any] = {}  # nonce -> (when, session)
-        for line in text.split("\n"):
-            try:
-                row = json.loads(line)
-            except ValueError:
-                continue
-            at = _stamp(row.get("at")) if isinstance(row, dict) else None
-            if at is not None and since <= at <= until and isinstance(row.get("nonce"), str) and row["nonce"]:
-                before = used.get(row["nonce"])
-                used[row["nonce"]] = (max(at, before[0]) if before else at, str(row.get("session_id") or ""))
-        if not used:
-            return
-        known: Set[str] = set()
-        covered: Dict[str, Any] = {}  # the file name of a session log -> (the time of the first row read, or None; whether the beginning was left out)
-        every = sorted(session_files(root), key=lambda item: item[1].stat().st_mtime, reverse=True)
-        names = {item.name for _surface, item in every}
-        for _surface, item in every[:CLIENT_LOG_FILES]:
-            if item.stat().st_mtime < since.timestamp():
-                break
-            nonces, first, cut = _tail_nonces(item)
-            known.update(nonces)
-            covered[item.name] = (first, cut)
-            if used.keys() <= known:
-                break
-    except Exception as error:  # noqa: BLE001 - a trace that cannot be read is said, not taken for clean
-        report.warn(say("doctor.hook.client_unreadable", error=" ".join(str(error).split())[:200]))
-        return
-    missing: Dict[str, datetime] = {}
-    for nonce, (at, session) in used.items():
-        if nonce in known:
-            continue
-        name = safe_name(session) + ".jsonl"
-        if name not in names:
-            if (now - at).total_seconds() >= CLIENT_PRUNED_HOURS * 3600:
-                continue  # its log was pruned
-        elif name not in covered:
-            continue  # the log is there and was not read (older than the days checked, or too many logs): not told
-        else:
-            first, cut = covered[name]
-            if cut and (first is None or at < first):
-                continue  # the row would be in the beginning of the log, which is not read
-        missing[nonce] = at
-    checked = sum(1 for nonce, (at, session) in used.items() if nonce in known or nonce in missing)
-    if missing:
-        report.error(say("doctor.hook.client_foreign", count=len(missing), total=len(used), days=CLIENT_DAYS, when=max(missing.values()).strftime("%Y-%m-%d %H:%M") + " UTC"))
-    elif checked:
-        report.ok(say("doctor.hook.client_ok", count=checked, days=CLIENT_DAYS))
 
 
 def check_hooks_ran(report: Report, root: Path, registry: Dict[str, Any], now: Optional[datetime] = None) -> None:
@@ -757,13 +687,20 @@ def check_hooks_ran(report: Report, root: Path, registry: Dict[str, Any], now: O
         if configs:
             floor = max(floor, datetime.fromtimestamp(max(item.stat().st_mtime for item in configs), timezone.utc))
         here = os.path.normcase(os.path.realpath(str(root)))
-        logged = {safe_name(item.stem) for _surface, item in session_files(root)}
-        folders = sorted((item for item in (copilot_events.home() / "session-state").glob("*/" + copilot_events.FILE_NAME)), key=lambda item: item.stat().st_mtime, reverse=True)
+        logged = {safe_name(item.stem) for _surface, item in own_logs(root)}
+        # doctor-split: only folders as new as the floor (less a day): a folder is at least as new as the session it holds. Before, every session folder Copilot ever made was listed and opened
+        early = floor.timestamp() - FOLDER_MARGIN
+        names = [name for at, name in (copilot_folders() or []) if at >= early]
+        base = copilot_events.home() / "session-state"
+        folders = sorted((path for path in (base / name / copilot_events.FILE_NAME for name in names) if path.is_file()), key=lambda item: item.stat().st_mtime, reverse=True)
         read, silent = 0, []
         for item in folders:
             if read >= NEVER_RAN_SESSIONS:
                 break
             started, cwd, tools, scanned = None, "", False, 0
+            known = session_start(root, item)  # (doctor-split) the start of a record never changes: one of another folder is not opened again
+            if known is not None and (not known[1] or os.path.normcase(os.path.realpath(known[1])) != here):
+                continue
             with item.open(encoding="utf-8", errors="replace") as handle:
                 for line in handle:
                     scanned += len(line)
@@ -773,6 +710,7 @@ def check_hooks_ran(report: Report, root: Path, registry: Dict[str, Any], now: O
                         except ValueError:
                             break
                         started, cwd = _stamp(data.get("startTime")), str((data.get("context") or {}).get("cwd") or "")
+                        keep_start(root, item, data.get("startTime"), cwd)
                         if started is None or started < floor or not cwd or os.path.normcase(os.path.realpath(cwd)) != here:
                             break
                     if '"tool.execution_start"' in line:
@@ -827,8 +765,27 @@ def check_short_command(report: Report, root: Path) -> None:
         report.warn(say("doctor.short.other", resolved=resolved))
 
 
+def accepted_unchanged(root: Path) -> Set[str]:
+    """(doctor-split) The guardrail files that are as the person accepted them (`integrity.py`), by their path from the root: such a file exists, and is what was accepted.
+    Empty when no list was accepted or it cannot be read: then every file is looked at as before. Worked out once in a run."""
+    def find() -> Set[str]:
+        try:
+            import integrity
+
+            listed = integrity.read(root)
+            if not listed:
+                return set()
+            changed = {line.rsplit(" (", 1)[0] for line in integrity.changes(root, listed)}
+            return {name for name in (listed.get("files") or {}) if name not in changed}
+        except Exception:  # noqa: BLE001 - not known: every file is looked at
+            return set()
+
+    return once(f"accepted\0{root}", find)
+
+
 def check_files(report: Report, root: Path, owner: str, files: List[str]) -> None:
-    missing = [name for name in files if not (root / name).exists()]
+    same = accepted_unchanged(root)  # (doctor-split) integrity has already seen these: they exist
+    missing = [name for name in files if name not in same and not (root / name).exists()]
     for name in missing:
         report.error(say("doctor.files.missing", owner=owner, name=name))
     if not missing:
@@ -989,13 +946,6 @@ def check_module(report: Report, root: Path, name: str, entry: Dict[str, Any]) -
         (report.error if entry["enabled"] else report.warn)(say("doctor.module.unloadable", name=name, error=error))
         return
     report.ok(say("doctor.module.loadable", name=name))
-    own_check = getattr(module, "doctor", None)
-    if callable(own_check):
-        found = own_check(root)
-        for text in found:
-            report.error(say("doctor.module.problem", name=name, text=text))
-        if not found:
-            report.ok(say("doctor.module.checked", name=name))
     policy_name = getattr(module, "POLICY_NAME", None)
     if policy_name:
         try:
@@ -1037,7 +987,7 @@ def check_logs(report: Report, root: Path, registry: Dict[str, Any]) -> None:
     except Exception:
         return  # the policy check of the module reports a broken file
     base = root / ".harness" / "runtime" / "logs"
-    count = len(list(base.glob("*/*.jsonl"))) if base.is_dir() else 0
+    count = len(own_logs(root))
     if count > limit:
         report.warn(say("doctor.logs.many", count=count, limit=limit))
     if (base / "hook-calls.jsonl").exists():
@@ -1281,15 +1231,6 @@ def check_skills(report: Report, root: Path) -> None:
         report.ok(say("skill.doctor.ok", count=len(results)))
 
 
-def check_task_names(report: Report, root: Path) -> None:
-    """A task folder whose name a terminal would take for commands. It still opens; only the agent's commands need quotes."""
-    from modules.task import tasklife
-
-    risky = [path.name for path in sorted((root / tasks.TASKS_DIR).glob("*")) if path.is_dir() and (set(path.name) & tasklife.SHELL_BAD)] if (root / tasks.TASKS_DIR).is_dir() else []
-    if risky:
-        report.warn(say("doctor.task_names", names=", ".join(risky[:5]) + (" ..." if len(risky) > 5 else "")))
-
-
 def check_vscode(report: Report) -> None:
     """Is VS Code installed (its `code` command found)? The board starts its own agent host from it (1.8.x); no window has to be open. A warning at most.
     The board's own run (1.7.45) leaves it out: the board's VS Code line says it."""
@@ -1303,26 +1244,6 @@ def check_vscode(report: Report) -> None:
         report.warn(say("doctor.vscode.nocli"))
         return
     report.ok(say("doctor.vscode.ok", version=ahp.code_version(code) or "?"))
-
-
-def check_optional_packages(report: Report, root: Path) -> None:
-    """Are the optional readers (`xlrd` for .xls, `pypdf` for PDF) installed, into the Python the harness runs on? Warns only: nothing needs them until an old Excel or a PDF file comes in."""
-    try:
-        from modules.task import intake
-
-        state = intake.setup(root)
-    except Exception as error:  # noqa: BLE001 - a check that fails itself must not hurt doctor
-        report.warn(say("doctor.packages.unreadable", error=error))
-        return
-    if not state["optional"]:
-        return
-    for text in state["warnings"]:
-        report.warn(text)
-    if state["all_installed"]:
-        report.ok(say("doctor.packages.ok", names=", ".join(item["package"] for item in state["optional"])))
-        return
-    follow = say("doctor.packages.run", install=state["install_all"]) if state["install_all"] else say("doctor.packages.no_command")
-    report.warn(say("doctor.packages.missing", names=", ".join(state["missing"]), next=follow))
 
 
 def check_company(report: Report, root: Path) -> None:
@@ -1539,88 +1460,6 @@ def check_location(report: Report, root: Path) -> None:
         report.ok(say("doctor.location.ok"))
 
 
-def check_tool_kinds(report: Report) -> None:
-    path = Path(__file__).resolve().parent / "adapters" / "tool_kinds.json"
-    try:
-        data = config.read_json(path)
-        bad = [
-            f"{surface}:{tool}={kind}"
-            for surface, body in data["surfaces"].items()
-            for tool, kind in body["tools"].items()
-            if kind not in TOOL_KINDS
-        ]
-    except Exception as error:
-        report.error(say("doctor.tool_kinds.unparsable", error=error))
-        return
-    if bad:
-        report.error(say("doctor.tool_kinds.unknown", bad=", ".join(bad)))
-    else:
-        report.ok(say("doctor.tool_kinds.ok"))
-
-
-def agent_models(path: Path) -> Any:
-    """The `model` line of an .agent.md front matter: a list of names, a single name, or None when there is none."""
-    text = path.read_text(encoding="utf-8")
-    front = re.match(r"^---\s*\n(.*?)\n---", text, re.DOTALL)
-    if not front:
-        return None
-    for line in front.group(1).splitlines():
-        if line.startswith("model:"):
-            value = line.split(":", 1)[1].strip()
-            if not value:
-                return None
-            try:
-                parsed = ast.literal_eval(value)
-            except (ValueError, SyntaxError):
-                return [value.strip("'\"")]
-            return parsed if isinstance(parsed, list) else [str(parsed)]
-    return None
-
-
-def series_of(name: str, series: Dict[str, List[str]]) -> str:
-    lowered = name.lower()
-    for label, words in series.items():
-        if any(word.lower() in lowered for word in words):
-            return label
-    return ""
-
-
-def check_agents(report: Report, root: Path) -> None:
-    """Each agent's model list stays in one series (unless it is in `any_series`); roles listed in `different_series` do not share one."""
-    directory = root / ".github" / "agents"
-    if not directory.is_dir() or not (root / ".harness" / "policies" / "agents.json").exists():
-        return
-    try:
-        policy = config.load_policy(root, "agents")
-    except Exception as error:
-        report.error(say("doctor.agents.unreadable", error=error))
-        return
-    chosen: Dict[str, str] = {}
-    for path in sorted(directory.glob("*.agent.md")):
-        agent = path.name[: -len(".agent.md")]
-        names = agent_models(path)
-        if not names:
-            continue
-        labels = {series_of(name, policy["series"]) for name in names}
-        if "" in labels:
-            report.warn(say("doctor.agents.unknown_model", agent=agent, names=", ".join(n for n in names if not series_of(n, policy["series"]))))
-            labels.discard("")
-        if len(labels) > 1 and agent in policy.get("any_series", []):
-            continue  # this agent may fall back across series; it takes no part in `different_series`
-        if len(labels) > 1:
-            report.error(say("doctor.agents.mixed", agent=agent, labels=", ".join(sorted(labels))))
-        elif labels:
-            chosen[agent] = next(iter(labels))
-    for group in policy.get("different_series", []):
-        present = [name for name in group if name in chosen]
-        seen: Dict[str, str] = {}
-        for name in present:
-            if chosen[name] in seen:
-                report.error(say("doctor.agents.same", first=seen[chosen[name]], second=name, series=chosen[name]))
-            seen[chosen[name]] = name
-    report.ok(say("doctor.agents.ok", count=len(chosen)))
-
-
 def shown(lines: List[str]) -> str:
     """On a terminal, a long line goes on under its text, not under `[OK]`. On a pipe, one line per check, as before."""
     try:
@@ -1667,21 +1506,47 @@ def check_integrity(report: Report, root: Path) -> None:
 
 PROGRESS = "HARNESS_DOCTOR_PROGRESS"  # set by the board (1.7.43): each step is told on stderr as it starts, for the Enter screen's progress bar
 PROGRESS_MARK = "harness-doctor-step"
-STEPS = ('python', 'interpreter', 'short_command', 'files', 'tool_kinds', 'hook_config', 'hook_matcher', 'hook_start', 'messages', 'hook_activity', 'hook_timeouts', 'hook_idle', 'hook_python', 'hook_service', 'hook_deadline', 'hook_client_trace', 'hooks_ran', 'agents', 'logs', 'unseen', 'overrides', 'output', 'user', 'targets', 'location', 'knowledge_base', 'skills', 'company', 'toolpacks', 'integrity', 'standards', 'task_names', 'optional_packages', 'vscode', 'systems', 'modules')
+STEPS = ('python', 'interpreter', 'short_command', 'files', 'hook_config', 'hook_matcher', 'hook_start', 'messages', 'hook_timeouts', 'hook_idle', 'hook_python', 'hooks_ran', 'logs', 'unseen', 'overrides', 'output', 'user', 'targets', 'location', 'knowledge_base', 'skills', 'company', 'toolpacks', 'integrity', 'standards', 'vscode', 'systems', 'modules')
 
 
-def tick(name: str) -> None:
-    """`harness-doctor-step <done>/<total> <step>` on stderr when the board asks for it; nothing for a person's run."""
-    if not os.environ.get(PROGRESS):
-        return
+PART = "HARNESS_DOCTOR_PART"  # (doctor-split) set by the board: `setup` or `records` runs only that part; anything else (a person's run) runs every step
+RECORD_STEPS = ('hook_matcher', 'hook_timeouts', 'hook_idle', 'hooks_ran', 'logs', 'unseen')  # what Copilot and the hooks recorded: it changes while sessions run. The rest is the setup: it changes only when a file does
+
+
+_current: List["Report"] = []  # the report of the run under way, for `tick`'s marks
+
+
+def part() -> str:
+    wanted = (os.environ.get(PART) or "").strip().lower()
+    return wanted if wanted in ("setup", "records") else ""
+
+
+def part_steps() -> Tuple[str, ...]:
+    """The steps of this run, in order."""
+    wanted = part()
+    if not wanted:
+        return STEPS
+    return tuple(step for step in STEPS if (step in RECORD_STEPS) == (wanted == "records"))
+
+
+def tick(name: str) -> bool:
+    """Whether the step runs in this run's part; and `harness-doctor-step <done>/<total> <step>` on stderr when the board asks for it (nothing for a person's run)."""
     step = name.replace("check_", "")
-    try:
-        print(f"{PROGRESS_MARK} {STEPS.index(step)}/{len(STEPS)} {step}", file=sys.stderr, flush=True)
-    except (ValueError, OSError):  # a step not in the list, or a closed pipe: a helper never stops doctor
-        pass
+    steps = part_steps()
+    if step not in steps and step in STEPS:
+        return False
+    if _current and os.environ.get(TOPICS):  # the board's run: each line is told which step and part it is of, so that the board can keep the parts apart and put them back in this order
+        _current[0].mark(f"step {'records' if step in RECORD_STEPS else 'setup'}:{step}:{STEPS.index(step) if step in STEPS else len(STEPS)}")
+    if os.environ.get(PROGRESS):
+        try:
+            print(f"{PROGRESS_MARK} {steps.index(step)}/{len(steps)} {step}", file=sys.stderr, flush=True)
+        except (ValueError, OSError):  # a step not in the list, or a closed pipe: a helper never stops doctor
+            pass
+    return True
 
 
 def run(root: Path, accept: bool = False, accept_hooks: bool = False) -> int:
+    begin_run()
     if accept_hooks:  # the person has seen the hooks Copilot stopped waiting for (cli.py: `harness doctor --accept-hooks`, a person at a terminal; gate.json refuses an agent's call)
         from core import approval
 
@@ -1715,12 +1580,14 @@ def run(root: Path, accept: bool = False, accept_hooks: bool = False) -> int:
             print(say("doctor.integrity.accepted_changes", n=len(before), files=", ".join(before[: integrity.SHOWN]) + (f" (+{len(before) - integrity.SHOWN} more)" if len(before) > integrity.SHOWN else "")))
         print(say("doctor.integrity.accepted", n=done["files"], path=done["path"]))
     report = Report()
-    tick('check_python')
-    check_python(report)
-    tick('check_interpreter')
-    check_interpreter(report)
-    tick('check_short_command')
-    check_short_command(report, root)
+    _current[:] = [report]
+    sample = False
+    if tick('check_python'):
+        check_python(report)
+    if tick('check_interpreter'):
+        check_interpreter(report)
+    if tick('check_short_command'):
+        check_short_command(report, root)
     try:
         registry = load_registry(root)
     except Exception as error:
@@ -1728,81 +1595,66 @@ def run(root: Path, accept: bool = False, accept_hooks: bool = False) -> int:
         print(shown(report.lines))
         return 1
     report.ok(say("doctor.registry.ok"))
-    tick('check_files')
-    check_files(report, root, "engine", registry["engine"]["files"])
-    tick('check_tool_kinds')
-    check_tool_kinds(report)
-    tick('check_hook_config')
-    check_hook_config(report, root, registry)
-    tick('check_hook_matcher')
-    check_post_matcher(report, root)
-    tick('check_hook_start')
-    check_hook_start(report, root)
-    tick('check_messages')
-    check_messages(report)
-    tick('check_hook_activity')
-    check_hook_activity(report, root, registry)
-    tick('check_hook_timeouts')
-    check_hook_timeouts(report, root)
-    tick('check_hook_idle')
-    check_hook_idle(report, root)
-    tick('check_hook_python')
-    check_hook_python(report)
-    tick('check_hook_service')
-    check_hook_service(report, root)
-    tick('check_hook_deadline')
-    check_hook_deadline(report, root)
-    tick('check_hook_client_trace')
-    check_hook_client_trace(report, root, registry=registry)
-    tick('check_hooks_ran')
-    check_hooks_ran(report, root, registry)
-    tick('check_agents')
-    check_agents(report, root)
-    tick('check_logs')
-    check_logs(report, root, registry)
-    tick('check_unseen')
-    check_unseen(report, root)
-    tick('check_overrides')
-    check_overrides(report, root)
-    tick('check_output')
-    sample = check_output(report, root)
-    tick('check_user')
-    check_user(report, root)
+    if tick('check_files'):
+        check_files(report, root, "engine", registry["engine"]["files"])
+    if tick('check_hook_config'):
+        check_hook_config(report, root, registry)
+    if tick('check_hook_matcher'):
+        check_post_matcher(report, root)
+    if tick('check_hook_start'):
+        check_hook_start(report, root)
+    if tick('check_messages'):
+        check_messages(report)
+    if tick('check_hook_timeouts'):
+        check_hook_timeouts(report, root)
+    if tick('check_hook_idle'):
+        check_hook_idle(report, root)
+    if tick('check_hook_python'):
+        check_hook_python(report)
+    if tick('check_hooks_ran'):
+        check_hooks_ran(report, root, registry)
+    if tick('check_logs'):
+        check_logs(report, root, registry)
+    if tick('check_unseen'):
+        check_unseen(report, root)
+    if tick('check_overrides'):
+        check_overrides(report, root)
+    if tick('check_output'):
+        sample = check_output(report, root)
+    if tick('check_user'):
+        check_user(report, root)
     report.topic = "company"
-    tick('check_targets')
-    check_targets(report, root)
+    if tick('check_targets'):
+        check_targets(report, root)
     report.topic = ""
-    tick('check_location')
-    check_location(report, root)
+    if tick('check_location'):
+        check_location(report, root)
     report.topic = "company"
-    tick('check_knowledge_base')
-    check_knowledge_base(report, root)
+    if tick('check_knowledge_base'):
+        check_knowledge_base(report, root)
     report.topic = ""
-    tick('check_skills')
-    check_skills(report, root)  # skills, packs and systems: the items of readyitems.py say more, so they are not counted twice
+    if tick('check_skills'):
+        check_skills(report, root)  # skills, packs and systems: the items of readyitems.py say more, so they are not counted twice
     report.topic = "copies"  # the board counts the copies itself (readyitems.sync_item), with a button; its count of doctor's notes leaves this line out
-    tick('check_company')
-    check_company(report, root)
+    if tick('check_company'):
+        check_company(report, root)
     report.topic = ""
-    tick('check_toolpacks')
-    check_toolpacks(report, root)
-    tick('check_integrity')
-    check_integrity(report, root)
+    if tick('check_toolpacks'):
+        check_toolpacks(report, root)
+    if tick('check_integrity'):
+        check_integrity(report, root)
     report.topic = "company"
-    tick('check_standards')
-    check_standards(report, root)
+    if tick('check_standards'):
+        check_standards(report, root)
     report.topic = ""
-    tick('check_task_names')
-    check_task_names(report, root)
-    tick('check_optional_packages')
-    check_optional_packages(report, root)
-    tick('check_vscode')
-    check_vscode(report)
-    tick('check_systems')
-    check_systems(report, root)
-    tick('modules')
-    for name, entry in registry["modules"].items():
-        check_module(report, root, name, entry)
+    if tick('check_vscode'):
+        check_vscode(report)
+    if tick('check_systems'):
+        check_systems(report, root)
+    if tick('modules'):
+        for name, entry in registry["modules"].items():
+            check_module(report, root, name, entry)
+    keep_scan()
     print(shown(report.lines))
     if sample:
         print_utf8_sample()

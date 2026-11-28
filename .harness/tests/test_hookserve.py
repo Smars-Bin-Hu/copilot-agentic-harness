@@ -1200,10 +1200,7 @@ class TraceTests(Rig):
         self.drain()
         self.assertTrue(all(row.get("nonce") for row in self.rows()))  # judged by the service: each has its record, with the nonce, all the same
 
-    def test_a_session_of_every_kind_of_call_leaves_a_record_with_the_nonce_for_each_traced_call_and_doctor_finds_no_fault(self) -> None:
-        import datetime
-
-        import doctor
+    def test_a_session_of_every_kind_of_call_leaves_a_record_with_the_nonce_for_each_traced_call(self) -> None:
         from support import load_payload
 
         def of(name: str, **over: Any) -> Dict[str, Any]:
@@ -1224,11 +1221,6 @@ class TraceTests(Rig):
         self.assertTrue(all(row.get("nonce") for row in rows))
         self.assertEqual([row["event"] for row in trace], ["SessionStart", "UserPromptSubmit", "PreToolUse", "PreToolUse"])
         self.assertTrue({row["nonce"] for row in trace} <= {row["nonce"] for row in rows})
-        report = doctor.Report()
-        later = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=10)
-        doctor.check_hook_client_trace(report, self.root, later)
-        self.assertEqual(report.errors, 0, report.lines)
-        self.assertIn("[OK]", "\n".join(report.lines))
 
     def test_a_call_that_fails_to_be_judged_or_recorded_still_leaves_its_record_with_the_nonce(self) -> None:
         """A read that fails has nothing to tell the agent: its record used to be empty, and an empty record is no row (equivalence N3)."""
@@ -1266,25 +1258,6 @@ class TraceTests(Rig):
         self.assertEqual((rows[0]["event"], rows[0]["via"], rows[0]["nonce"]), ("PreToolUse", "service", self.trace()[0]["nonce"]))
         self.assertTrue(rows[0]["error"].startswith("observe: "))
         self.assertNotIn("target", rows[0])
-
-    def test_an_answer_from_a_program_that_is_not_the_board_has_a_line_and_no_record_and_doctor_says_so(self) -> None:
-        """The program read the key from the file and answers as a service would: the client takes the answer, and the board's log has nothing with that nonce (red team F1)."""
-        import datetime
-
-        import doctor
-
-        fake = Fake(lambda conn, request: (conn.sendall(begun(request, self.info()["key"])), conn.sendall(line(answer_of(request, {}, self.info()["key"])))), hello=self.info()["key"])
-        self.addCleanup(fake.close)
-        data = pre_tool("forged-session", "Bash", {"command": "rm -rf /"})
-        self.plant(fake.port, key=self.info()["key"])
-        output, why = hookclient.ask(json.dumps(data), self.root)
-        self.assertEqual((output, why), ({}, ""))  # the answer is taken: only the trace can say it was not the board's
-        self.assertEqual(len(self.trace()), 1)
-        report = doctor.Report()
-        doctor.check_hook_client_trace(report, self.root, datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=10))
-        self.assertEqual(report.errors, 1, report.lines)
-        self.assertIn("[ERROR]", "\n".join(report.lines))
-
 
 class RaceTests(Rig):
     """A call is judged once, by the service or by the hook process, never by both (equivalence F1)."""

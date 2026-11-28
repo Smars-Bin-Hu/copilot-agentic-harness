@@ -183,7 +183,7 @@ The cost is on the long calls. A prompt in a session that holds a task saves a r
 
 Also, the VS Code setting `chat.useHooks` does not reach Copilot (SDK) sessions: with it off in both the user and the workspace settings, the hooks run all the same. The hook configuration file is read when the window starts; after a change, Reload Window.
 
-So `doctor` tries to run Python once and reports the recent times of the gate, with a `[WARN]` when they are too close to the timeout, and counts the calls the hook refused by its own deadline.
+So `doctor` tries to run Python once and reads Copilot's own record for hooks it gave up on; `harness speed` shows how fast the hooks are.
 
 ### A person approves the key actions, and the agent cannot do it for them
 

@@ -66,6 +66,7 @@ from core import ahp, approvals, company, config, messages, outbox, reach, regis
 from core import agenthost, copilotacct, filecache, ghauth, launchenv, meter, pace
 from core import connections as conn_core
 from core.logs import session_log_path
+from core.state import state_path as session_state_path
 from core.paths import board_serve_file, board_serve_port, utc_now
 
 from core import company, programs as core_programs, reinstall, setup as core_setup, shortcmd, skillboard, wizard as core_wizard
@@ -81,7 +82,7 @@ from . import rewind
 from . import tasksize
 from . import wallpaper
 from . import superbrain, superdirect, superfacts, superpreview, superroute, superview, taskreopen
-from . import accept, autorun, boardpairs, autorun_board, boardterm, chatask, chatnew, chatsend, common, gatereview, health, intake, mdtree, task as task_ops, taskarchive, taskboard, taskdesk, taskfiles, taskhtml, taskinbox, tasklife, tasksub, taskreview, vslink
+from . import accept, autorun, boardpairs, autorun_board, boardterm, chatask, chatnew, chatsend, common, gatereview, health, intake, mdtree, task as task_ops, taskarchive, taskboard, taskdesk, taskfiles, taskhtml, taskinbox, taskinsight, tasklife, tasksub, taskreview, vslink
 from . import ready as readiness
 from . import callrecord, perfreview, reachcheck
 from .common import CommandError
@@ -610,6 +611,7 @@ class Board:
         self.hub.explain = self.watch_explain  # the approvals file names its tasks: only those whose entries changed are marked
         self.approvals_moved(str(approvals.path(self.root, approvals.ACTIONS)))  # the first look: a baseline to compare with
         self.hub.on_touch = self.drop_walk  # a task the hub is told of is walked again at the next drawing
+        self.hub.part = self._rows_part  # 1.9.x: the tasks that are marked are built again alone when that is safe; the hub builds all otherwise
         filecache.keep(WALK_KEEP_S)
         self.versions = taskparts.Versions(base=int(time.time() * 1000))  # a version of this run is never one of the run before
         self.part_memo = taskparts.Memo()  # 1.9.x: what each part was when last built; with the versions, so a number of the run before can never be matched
@@ -680,7 +682,7 @@ class Board:
 
     def watched(self) -> Dict[str, Any]:
         """The files whose signature the hub looks at to find a change that nobody told it of. A dict path -> the task's row name, or `(name, "slow")` for a path that is looked at every
-        WATCH_SLOW_EVERY seconds instead of every look. Per open task: `task.json` and the hook log of its session (fast: every hook call of the agent writes that log, whatever the tool),
+        WATCH_SLOW_EVERY seconds instead of every look. Per open task: `task.json`, the hook log of its session (fast: every hook call of the agent writes that log, whatever the tool) and the session's state file (fast),
         and TODO, REQ, PLAN and TASK (slow: the agent's tools move the log too, a person's hand does not). The approvals file is fast and has no task here; `approvals_moved` says which
         tasks a move of it concerns. Once the hub holds a snapshot the open tasks come from its rows (memory); before that from the disk."""
         found: Dict[str, Any] = {str(approvals.path(self.root, approvals.ACTIONS)): "", str(self.root / tasks.TASKS_DIR): ""}  # the tasks folder: its mtime moves when a task folder is made, removed or renamed (by the command line, with no notice); a move of it marks every task
@@ -688,7 +690,9 @@ class Board:
             base = self.root / folder
             found[str(base / tasks.STATE_DIR / tasks.STATE_NAME)] = name
             if session:
-                found[str(session_log_path(self.root, self.surface_of(folder, session), session))] = name
+                surface = self.surface_of(folder, session)
+                found[str(session_log_path(self.root, surface, session))] = name
+                found[str(session_state_path(self.root, surface, session))] = name  # the session's state file says whether it still holds the task (`held`) and what it waits for; a hook writes it with the log, but a session that opens another task, a restore or a hand does not touch the log (seen on a real board with the hub checker on)
             for part in self.SLOW_PARTS:
                 found[str(base / part)] = (name, "slow")
         return found
@@ -762,38 +766,194 @@ class Board:
         with filecache.one_pass():  # 1.8.25: a file is read once for all the rows, even one that changes every few seconds
             return self._rows()
 
-    def _rows(self) -> Dict[str, Any]:
-        self.close_promoted()
-        result, _problems = taskboard.board_rows(self.root, self.everything, 0, self.served, rewrite=False, hold=False)
-        self.link.overlay(result["tasks"])
-        for row in result["tasks"]:  # 1.9.x: the row of a task the page made carries the cid of that call, so the page's pending row goes in the frame the real one comes
-            cid = self.link.cid_of(str(row.get("name") or ""))
-            if cid:
-                row["cid"] = cid
+    @staticmethod
+    def _kw(row: Dict[str, Any]) -> Optional[Tuple[int, Optional[int]]]:
+        """What the order of the list is made of for one row (`tasklife.row_key`): the place of its state and its wait as it is (None: no wait). None for a row with no known state:
+        the full build only sorts when a row moved, so it never asks for this key then; a partial build that would need it builds all instead."""
+        state = row.get("state")
+        if state not in tasklife.STATES:
+            return None
+        return (tasklife.STATES.index(state), row.get("waited_s"))
+
+    @staticmethod
+    def _stamp(text: Any) -> Optional[float]:
+        try:
+            return datetime.datetime.fromisoformat(str(text)).timestamp() if text else None
+        except (TypeError, ValueError):
+            return None
+
+    @classmethod
+    def _wait_start(cls, row: Dict[str, Any]) -> Optional[float]:
+        """When the clock of this row's wait would have started (`waiting_from`, seconds), or None when the row cannot tell: no wait, or a wait the chat's ask set (`with_ask` changes the wait, not `waiting_from`)."""
+        if row.get("ask") or row.get("waited_s") is None:
+            return None
+        return cls._stamp(row.get("waiting_from"))
+
+    @staticmethod
+    def _shifted(kw: Tuple[int, Optional[int]], shift: int) -> Tuple[int, int]:
+        """`tasklife.row_key` of a row whose wait has gone on for `shift` more seconds than `kw` says."""
+        return (kw[0], -((kw[1] + shift) if kw[1] is not None else 0))
+
+    def _settle_row(self, row: Dict[str, Any]) -> bool:
+        """What the chat says about one row (checks asked for a reopened task, the chat's word, the context rule). True when its state changed."""
+        if row.get("pending_checks") is not None:  # 1.8.17: the person asked for checks with a message that reopens the task; it is open now
+            self.apply_checks(row)
+        moved = self.settle(row)
+        health.with_context(self.root, row, row.get("chat"))
+        return moved
+
+    def _ask_row(self, row: Dict[str, Any]) -> bool:
+        """The chat of this row waits for a person to allow a command or answer a question (1.8.5: an ask the host still lists right after the person answered it is not a wait). True when the row says so."""
+        return row.get("status") == "open" and not starting_now(row) and taskboard.with_ask(row, self.link.ask_of(row["task"]), tuple(self.served), self.root)
+
+    def _steer_row(self, row: Dict[str, Any]) -> None:
+        if row.get("status") == "open" and (row.get("chat") or {}).get("state") == "busy" and "steer" in self.served:  # the agent is at work in the chat: say something to it, or stop it
+            row["actions"] = [item for item in row["actions"] if item["action"] not in ("steer", "stop")] + [{"action": "steer", "command": ""}, {"action": "stop", "command": ""}]
+
+    def _cid_row(self, row: Dict[str, Any]) -> None:
+        cid = self.link.cid_of(str(row.get("name") or ""))  # 1.9.x: the row of a task the page made carries the cid of that call, so the page's pending row goes in the frame the real one comes
+        if cid:
+            row["cid"] = cid
+
+    def _stages(self, rows: List[Dict[str, Any]], sort: bool) -> Dict[int, Dict[str, Any]]:
+        """The steps `_rows` takes on rows after `board_rows`, in the same order (the chat's overlay and cid, the chat's word, the asks, the buttons of a busy chat). Returns, for each row
+        (by `id`), what a partial build needs to find the order again: the key of the list before the first step (`k0`), after the chat's word (`k1`) and after the asks (`k2`), and whether the
+        step changed the row's state (`moved`) or the row waits for an ask (`asked`). `sort`: sort the list between the steps as the full build does."""
+        self.link.overlay(rows)
+        info: Dict[int, Dict[str, Any]] = {}
+        for row in rows:
+            self._cid_row(row)
+            info[id(row)] = {"k0": self._kw(row)}
         moved = False
-        for row in result["tasks"]:
-            if row.get("pending_checks") is not None:  # 1.8.17: the person asked for checks with a message that reopens the task; it is open now
-                self.apply_checks(row)
-            moved = self.settle(row) or moved
-            health.with_context(self.root, row, row.get("chat"))
-        if moved:
-            tasklife.sort_rows(result["tasks"])
-        asked = [taskboard.with_ask(row, self.link.ask_of(row["task"]), tuple(self.served), self.root) for row in result["tasks"] if row.get("status") == "open" and not starting_now(row)]  # 1.8.5: an ask the host still lists right after the person answered it is not a wait
-        if any(asked):  # the chat waits for a person to allow a command or answer a question: that wait comes first in the order
-            tasklife.sort_rows(result["tasks"])
-        for row in result["tasks"]:  # the agent is at work in the chat: say something to it, or stop it
-            if row.get("status") == "open" and (row.get("chat") or {}).get("state") == "busy" and "steer" in self.served:
-                row["actions"] = [item for item in row["actions"] if item["action"] not in ("steer", "stop")] + [{"action": "steer", "command": ""}, {"action": "stop", "command": ""}]
+        for row in rows:
+            did = self._settle_row(row)
+            info[id(row)].update(k1=self._kw(row), moved=did)
+            moved = did or moved
+        if moved and sort:
+            tasklife.sort_rows(rows)
+        asked = False
+        for row in rows:
+            did = self._ask_row(row)
+            info[id(row)].update(k2=self._kw(row), asked=did)
+            asked = did or asked
+        if asked and sort:  # the chat waits for a person to allow a command or answer a question: that wait comes first in the order
+            tasklife.sort_rows(rows)
+        for row in rows:
+            self._steer_row(row)
+        return info
+
+    def _tail(self, rows: List[Dict[str, Any]], hidden: int) -> Dict[str, Any]:
+        """The answer with the rows: what belongs to no task, worked out from the rows as they are (the same for a full and for a partial build)."""
         elsewhere = outbox.held_elsewhere(self.root, self.task_is_open)
-        names = {str(row.get("name") or "") for row in result["tasks"]}
+        names = {str(row.get("name") or "") for row in rows}
         making = [item for item in self.link.making() if item["stage"] in ("refused", "lost") or (item["name"] not in names and not tasks.find(self.root, item["name"]))]  # a new chat for a task that exists (Go on in a new chat) is no task being made; its refusal or lost connection still shows
         for item in making:  # who VS Code says made the chat, and why it refused (1.8.7: told on the placeholder, the window closed at once)
             initiator = item.pop("initiator", "")
             item["warn"] = say("create.warn.initiator", initiator=initiator) if initiator and initiator != "vscode" else ""
             if item.get("error"):
                 item["error"] = say("host.copilot") if item["error"] == "copilot" else say("host.never") if item["error"] == "never" else say("host.other", error="AhpError") if item["error"] in ("other", "slow") else say("host.said", words=item["error"])
-        return {"held_elsewhere": elsewhere, "rows": result["tasks"], "making": making, "hidden": result["closed_hidden"], "as_of": utc_now(), "kb_found": company.found_in_place(self.root), "archive_to": taskarchive.remembered(self.root), "vscode": self.link.status(),
-                "space": self.space.view(result["tasks"])}
+        return {"held_elsewhere": elsewhere, "rows": rows, "making": making, "hidden": hidden, "as_of": utc_now(), "kb_found": company.found_in_place(self.root), "archive_to": taskarchive.remembered(self.root), "vscode": self.link.status(),
+                "space": self.space.view(rows)}
+
+    @staticmethod
+    def _entry(row: Dict[str, Any], info: Dict[str, Any], began: float) -> Dict[str, Any]:
+        """What the hub keeps with a row for a partial build (`_aux`): where it stands in the folder list's order, its keys, and the wait and idle time as they were at `began`."""
+        return {"task": str(row.get("task") or ""), "upd": row.get("updated_at", ""), "k": [info["k0"], info["k1"], info["k2"]], "moved": bool(info["moved"]), "asked": bool(info["asked"]),
+                "at": began, "waited": row.get("waited_s"), "unheld": row.get("unheld_s")}
+
+    def _rows(self) -> Dict[str, Any]:
+        began = time.time()
+        self.close_promoted()
+        result, _problems = taskboard.board_rows(self.root, self.everything, 0, self.served, rewrite=False, hold=False)
+        rows = result["tasks"]
+        info = self._stages(rows, True)
+        out = self._tail(rows, result["closed_hidden"])
+        names = [str(row.get("name") or "") for row in rows]
+        out["_aux"] = {"everything": self.everything, "computed": len(rows), "dup": len(set(names)) != len(names), "rows": {name: self._entry(row, info[id(row)], began) for name, row in zip(names, rows)}}
+        return out
+
+    def _clock_names(self, rows: Dict[str, Dict[str, Any]]) -> List[str]:
+        """The rows a clock can change with no file and no chat moving: a task at work (it stops being at work when its hook log is quiet for `active_seconds`, and the stuck rule counts minutes), a
+        chat that runs a turn, a row the board just told something (it turns late), an ask, and a closed task whose credits Copilot has not written yet. Every other row changes only when a
+        file of it or its chat moves, and that marks it. Also a task with a held call in the approvals file: whether the agent still waits for it is a matter of time (its wait's beat is fresh
+        for WAIT_FRESH_S, a call just held has START_GRACE_S, an entry expires after the policy's minutes), and the file does not move when that time runs out (seen with the hub checker)."""
+        found = []
+        held_calls = set(self.approval_seen or {}) - {""}
+        for name, row in rows.items():
+            if row.get("status") == "open":
+                if row.get("state") == "working" or row.get("active") or row.get("starting") or row.get("ask") or (row.get("chat") or {}).get("state") == "busy" or name in held_calls:
+                    found.append(name)
+            elif row.get("status") == "closed" and taskboard.usage_pending(row, row.get("brief") or {}):
+                found.append(name)
+        return found
+
+    def _rows_part(self, names: Any, tick: bool, snap: Dict[str, Any], aux: Any) -> Optional[Dict[str, Any]]:
+        """1.9.x: the rows of the tasks in `names` (and, with `tick`, of the rows a clock can change) worked out again; every other row is the one the hub holds, its wait and idle time put forward by
+        the time that passed. What the rows have in common (their order, the held calls, the tasks being made, the space) is worked out again from the rows as they are. The same answer as `_rows`, or None
+        when it cannot be sure of that: the caller builds all. None, too, for: a task that is new, gone, renamed or whose status changed; a closed task that changed (it may move the line of the
+        closed tasks that are left out, and the cost rule of the open ones); a promote that was closed just now; anything the hub keeps for it that does not fit the snapshot."""
+        from . import statehub
+
+        if not isinstance(aux, dict) or aux.get("dup") or aux.get("everything") != self.everything:
+            return None
+        old, kept = snap["rows"], aux.get("rows")
+        if not isinstance(kept, dict) or set(kept) != set(old) or set(old) != set(snap["order"]):
+            return None
+        now = time.time()
+        with filecache.one_pass():
+            if self.close_promoted():  # a task was closed here: its row and the line of the closed ones changed
+                return None
+            index = {folder: place for place, folder in enumerate(tasks.folders(self.root))}
+            if any(str(row.get("task")) not in index for row in old.values()):
+                return None
+            chosen = set(names) | (set(self._clock_names(old)) if tick else set())
+            chosen |= {name for name, row in old.items() if self._wait_start(row) is None and row.get("waited_s") is not None}  # a wait the row cannot count on by itself (an ask of the chat: its start is not in `waiting_from`) is worked out again
+            if not chosen <= set(old) or not (chosen or tick):
+                return None
+            listed = list(old.values())
+            use_events = taskinsight.events_allowed(self.root)
+            fresh: Dict[str, Dict[str, Any]] = {}
+            for name in sorted(chosen):
+                row, _problems = taskboard.board_one(self.root, str(old[name]["task"]), self.everything, listed, 0, self.served, False, False, use_events)
+                if row is None or str(row.get("name") or "") != name or row.get("status") != old[name].get("status"):
+                    return None
+                fresh[name] = row
+            order = list(fresh)
+            info = self._stages([fresh[name] for name in order], False)
+            for name in order:
+                if fresh[name]["status"] != "open":  # a closed row must come out as it stands: if it changed, the line of the closed ones or the peers of the cost rule may have
+                    if not statehub._same(old[name], fresh[name], ("v",)):
+                        return None
+                    del fresh[name]
+            rows: Dict[str, Dict[str, Any]] = {}
+            entries: Dict[str, Dict[str, Any]] = {}
+            delta: Dict[str, int] = {}  # seconds a kept row's wait has grown since its keys were taken
+            for name, row in old.items():
+                if name in fresh:
+                    rows[name] = fresh[name]
+                    entries[name] = self._entry(fresh[name], info[id(fresh[name])], now)
+                    continue
+                entry = kept[name]
+                row = {key: value for key, value in row.items() if key != "v"}  # the hub's version number is the hub's: a row comes out as a build gives it
+                if entry.get("waited") is not None:  # counted from the wait's own start as a build at `now` counts it (`waiting_from` moves on by the time aside, so now - it is `waited_since`): no rounding of an earlier count adds up
+                    row["waited_s"] = int(round(max(0.0, now - self._wait_start(row))))
+                    delta[name] = row["waited_s"] - entry["waited"]
+                if entry.get("unheld") is not None and "unheld_s" in row:
+                    since = self._stamp(row.get("updated_at"))
+                    row["unheld_s"] = int(round(max(0.0, now - since))) if since is not None else entry["unheld"] + max(0, int(round(now - entry["at"])))
+                rows[name], entries[name] = row, entry
+            if any(key is None for entry in entries.values() for key in entry["k"]):  # a row whose state is not one of the list's: the order cannot be found again here
+                return None
+            listing = list(rows)  # the order `list_tasks` and `_rows` make: the folders' order, the newest first, the key of the list; and, as `_rows` does it, once more by each later key when any row moved or waits for an ask
+            listing.sort(key=lambda name: index[str(entries[name]["task"])])
+            listing.sort(key=lambda name: entries[name]["upd"], reverse=True)
+            for step, flag in ((0, None), (1, "moved"), (2, "asked")):
+                if flag is None or any(entries[name][flag] for name in listing):
+                    listing.sort(key=lambda name, step=step: self._shifted(entries[name]["k"][step], delta.get(name, 0)))
+            ordered = [rows[name] for name in listing]
+            out = self._tail(ordered, int(snap["extra"].get("hidden") or 0))
+        out["_aux"] = {"everything": self.everything, "computed": len(fresh), "dup": False, "rows": entries}
+        return out
 
     def off_work_sets(self) -> Tuple[List[str], List[str]]:
         """What the page counts for Off work (1.8.25), after the link to VS Code: (the tasks that wait for the person or are not at work, the tasks the board shows as working). A chat that asks "Allow this

@@ -254,52 +254,78 @@ def board_rows(root: Path, everything: bool, refresh: int = 0, served: Any = (),
         gone = {id(row) for row in hidden}
         result["tasks"] = [row for row in result["tasks"] if id(row) not in gone]
     use_events = taskinsight.events_allowed(root)
-    problems = []
+    problems: List[Dict[str, str]] = []
     for row in result["tasks"]:
-        row["brief"], row["report"], row["actions"], row["stages"] = None, "", actions(row, tuple(served)), None
-        if row["status"] == "new":
-            continue
-        row["stages"] = taskstages.of(root, row["task"])
-        row["todo"] = todo_counts(root, row["task"])  # {done, total}: the small bar of the list; None without a TODO.md
-        row["todo_left"] = (row["todo"]["total"] - row["todo"]["done"]) if row["todo"] and row["status"] == "open" else 0
-        if not row["todo_left"] or not tasks.plan_approved(root, row["task"]):  # `autorun on` is refused then (autorun.need.todo, need.approval): not offered
-            row["actions"] = [item for item in row["actions"] if item["action"] != "autorun on"]
-        if task_ops.req_placeholders(root, row["task"]):  # REQ.md still holds the template's text (1.7.22): nothing to confirm yet, in any tier
-            row["actions"] = [item for item in row["actions"] if item["action"] != "confirm-req"]
-        row["req_unconfirmed"] = row["status"] == "open" and task_ops.req_state(root, row["task"]) in ("open", "changed")
-        data = tasks.read(root, row["task"]) or {}
-        if row["status"] == "closed":
-            row["closed_at"] = taskarchive.closed_at(data)  # when the person closed it (the super view's Closed list)
-            row["reopen"] = taskreopen.mode_of(data)  # 1.8.21: what Reopen would do, from task.json alone: {mode: same | new | refused, round, next_round, why}
-        elif data.get("pending_checks") is not None:
-            row["pending_checks"] = data["pending_checks"]  # kept for a reopened task (1.8.17); `Board.rows` sets it now the task is open
-        row["open_conns"] = opened_marks(data) if row["status"] == "open" else []  # what the person opened for the task (1.7.38: connections, and the linked items): a mark under the name
-        row["agents"] = taskagents.of(root, row["task"], data) if row["status"] == "open" else None  # what the task runs right now (the Agents running screen)
-        row["links"] = link_marks(root, data)  # the items of other tools the task is linked to (1.7.38): a small link icon in the list and on the card of the lobby, the tip lists them
-        if row["status"] == "open":
-            row["sub"] = tasksub.from_hooklog(root, data)  # the last tool call of the hook log; a board served with VS Code replaces it with the chat's own line
-        key = (str(root), row["task"])
-        kept = _closed.get(key) if row["status"] == "closed" else None
-        if kept and kept[0] == row["updated_at"] and (root / common.REPORTS_DIR / kept[2]).is_file():
-            row["brief"], row["report"] = kept[1], kept[2]
-            continue
-        try:
-            info, now = insight(root, row["task"], use_events)
-            row["brief"] = taskinsight.brief(info)
-            page = common.task_report_file(root, task_ops.name_of(row["task"]), common.REPORT_HTML)
-            if rewrite or not page.is_file():  # 1.8.x: a served board never reads this file (it draws the page when asked), so it is written once and again only by what asks for a fresh one: `task report`, a verdict, the board on disk
-                write_task_page(root, row["task"], info, refresh, now)
-            row["report"] = page.relative_to(root / common.REPORTS_DIR).as_posix()
-            if row["status"] == "closed" and not usage_pending(row, row["brief"]):
-                _closed[key] = (row["updated_at"], row["brief"], row["report"])
-        except Exception as error:  # noqa: BLE001 - one bad task must not take the board away
-            problems.append({"task": row["task"], "error": f"{type(error).__name__}: {error}"})
+        board_row(root, row, tuple(served), refresh, rewrite, use_events, problems)
     if hold:
         for row in result["tasks"]:
             tasklife.hold_while_working(row)
     for row in result["tasks"]:  # the health rules (1.6, B74): `warn` is empty unless a rule fires; the cost rule compares with the closed tasks of the same kind on the list
-        row["warn"] = health.check(root, row, tasks.read(root, row["task"]) or {}, health.peers_of(result["tasks"], row.get("kind") or "") if not row.get("reviews") else []) if row["status"] == "open" else []  # a review is compared with no rca task (1.7.41)
+        board_warn(root, row, result["tasks"])
     return result, problems
+
+
+def board_row(root: Path, row: Dict[str, Any], served: Tuple[str, ...], refresh: int, rewrite: bool, use_events: bool, problems: List[Dict[str, str]]) -> None:
+    """1.9.x: the part of `board_rows` that works on one row (the loop body, moved here as it was): its actions, stages, todo, links, brief and page. Nothing in it looks at another row."""
+    row["brief"], row["report"], row["actions"], row["stages"] = None, "", actions(row, served), None
+    if row["status"] == "new":
+        return
+    row["stages"] = taskstages.of(root, row["task"])
+    row["todo"] = todo_counts(root, row["task"])  # {done, total}: the small bar of the list; None without a TODO.md
+    row["todo_left"] = (row["todo"]["total"] - row["todo"]["done"]) if row["todo"] and row["status"] == "open" else 0
+    if not row["todo_left"] or not tasks.plan_approved(root, row["task"]):  # `autorun on` is refused then (autorun.need.todo, need.approval): not offered
+        row["actions"] = [item for item in row["actions"] if item["action"] != "autorun on"]
+    if task_ops.req_placeholders(root, row["task"]):  # REQ.md still holds the template's text (1.7.22): nothing to confirm yet, in any tier
+        row["actions"] = [item for item in row["actions"] if item["action"] != "confirm-req"]
+    row["req_unconfirmed"] = row["status"] == "open" and task_ops.req_state(root, row["task"]) in ("open", "changed")
+    data = tasks.read(root, row["task"]) or {}
+    if row["status"] == "closed":
+        row["closed_at"] = taskarchive.closed_at(data)  # when the person closed it (the super view's Closed list)
+        row["reopen"] = taskreopen.mode_of(data)  # 1.8.21: what Reopen would do, from task.json alone: {mode: same | new | refused, round, next_round, why}
+    elif data.get("pending_checks") is not None:
+        row["pending_checks"] = data["pending_checks"]  # kept for a reopened task (1.8.17); `Board.rows` sets it now the task is open
+    row["open_conns"] = opened_marks(data) if row["status"] == "open" else []  # what the person opened for the task (1.7.38: connections, and the linked items): a mark under the name
+    row["agents"] = taskagents.of(root, row["task"], data) if row["status"] == "open" else None  # what the task runs right now (the Agents running screen)
+    row["links"] = link_marks(root, data)  # the items of other tools the task is linked to (1.7.38): a small link icon in the list and on the card of the lobby, the tip lists them
+    if row["status"] == "open":
+        row["sub"] = tasksub.from_hooklog(root, data)  # the last tool call of the hook log; a board served with VS Code replaces it with the chat's own line
+    key = (str(root), row["task"])
+    kept = _closed.get(key) if row["status"] == "closed" else None
+    if kept and kept[0] == row["updated_at"] and (root / common.REPORTS_DIR / kept[2]).is_file():
+        row["brief"], row["report"] = kept[1], kept[2]
+        return
+    try:
+        info, now = insight(root, row["task"], use_events)
+        row["brief"] = taskinsight.brief(info)
+        page = common.task_report_file(root, task_ops.name_of(row["task"]), common.REPORT_HTML)
+        if rewrite or not page.is_file():  # 1.8.x: a served board never reads this file (it draws the page when asked), so it is written once and again only by what asks for a fresh one: `task report`, a verdict, the board on disk
+            write_task_page(root, row["task"], info, refresh, now)
+        row["report"] = page.relative_to(root / common.REPORTS_DIR).as_posix()
+        if row["status"] == "closed" and not usage_pending(row, row["brief"]):
+            _closed[key] = (row["updated_at"], row["brief"], row["report"])
+    except Exception as error:  # noqa: BLE001 - one bad task must not take the board away
+        problems.append({"task": row["task"], "error": f"{type(error).__name__}: {error}"})
+
+
+def board_warn(root: Path, row: Dict[str, Any], listed: List[Dict[str, Any]]) -> None:
+    """1.9.x: the health rules for one row (the last loop of `board_rows`). `listed`: the rows the cost rule compares with; only the closed ones count (`health.peers_of`), so the rows of the
+    snapshot serve as well as the rows of a build."""
+    row["warn"] = health.check(root, row, tasks.read(root, row["task"]) or {}, health.peers_of(listed, row.get("kind") or "") if not row.get("reviews") else []) if row["status"] == "open" else []  # a review is compared with no rca task (1.7.41)
+
+
+def board_one(root: Path, task: str, everything: bool, listed: List[Dict[str, Any]], refresh: int = 0, served: Any = (), rewrite: bool = True, hold: bool = True,
+              use_events: Optional[bool] = None) -> Tuple[Optional[Dict[str, Any]], List[Dict[str, str]]]:
+    """1.9.x: the row of one task as `board_rows` gives it (the same functions, the same order of steps), or None when the task has none (a task that is not open and `everything` is not asked).
+    `task`: the task's folder as `tasks.folders` gives it. `listed`: the rows of the board as it is (for the cost rule). Returns the row and the problems met."""
+    row = tasklife.task_row(root, task, tasks.read(root, task), everything)
+    problems: List[Dict[str, str]] = []
+    if row is None:
+        return None, problems
+    board_row(root, row, tuple(served), refresh, rewrite, taskinsight.events_allowed(root) if use_events is None else use_events, problems)
+    if hold:
+        tasklife.hold_while_working(row)
+    board_warn(root, row, listed)
+    return row, problems
 
 
 def board(root: Path, everything: bool = False, refresh: int = 0) -> Dict[str, Any]:

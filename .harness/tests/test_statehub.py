@@ -973,6 +973,138 @@ class Scripted:
         return self.now
 
 
+class PartTests(unittest.TestCase):
+    """1.9.x step 33: a build for named tasks only goes through `part`; anything doubtful, and the safety net, build everything."""
+
+    def setUp(self) -> None:
+        self.f = Fake()
+        self.addCleanup(meter.enable, False)
+        quiet = mock.patch.object(statehub, "trouble", lambda what: None)
+        quiet.start()
+        self.addCleanup(quiet.stop)
+        meter.enable(True)
+        self.parts: List[Any] = []
+        self.answer: Any = "rows"  # what `part` gives: "rows" (the rows of the Fake with the named ones changed), None, or an exception to raise
+
+    def part(self, names: Any, tick: bool, snap: Dict[str, Any], aux: Any) -> Any:
+        self.parts.append((set(names), tick, aux))
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        if self.answer is None:
+            return None
+        rows = [dict(row, **({"stage": self.f.rows[0]["stage"]} if row["name"] in names else {})) for row in snap["rows"].values()]
+        return dict(self.f.extra, rows=rows, _aux={"computed": len(names)})
+
+    def make(self) -> Hub:
+        hub = Hub(lambda: dict(self.f.build(), _aux={"full": True}), clock=self.f.clock)  # a build of everything leaves its own `_aux`, as the board's does
+        hub.part = self.part
+        hub.step()
+        return hub
+
+    def count(self, name: str) -> int:
+        for row in meter.snapshot().get("rows", []):
+            if row.get("name") == name:
+                return int(row.get("n", 0))
+        return 0
+
+    def later(self, hub: Hub, seconds: float) -> None:
+        self.f.now += seconds
+        hub.step()
+
+    def test_a_build_for_a_named_task_goes_through_part_and_is_counted(self) -> None:
+        hub = self.make()
+        calls = self.f.calls
+        self.f.rows[0]["stage"] = "moved"
+        hub.touch("a")
+        self.later(hub, statehub.COALESCE + 0.01)
+        self.assertEqual((self.f.calls, [(item[0], item[1]) for item in self.parts]), (calls, [({"a"}, False)]))
+        self.assertEqual(hub.current()["rows"]["a"]["stage"], "moved")
+        self.assertEqual(hub.current()["rows"]["a"]["v"], 2)
+        self.assertEqual((self.count("hub.build.part"), self.count("hub.build.part.rows"), self.count("hub.build.full"), self.count("hub.build.full.rows")), (1, 1, 1, 2))
+        self.assertEqual(hub._building, (False, frozenset({"a"})))  # noqa: SLF001
+
+    def test_what_part_leaves_under_aux_is_kept_for_the_next_part_and_is_in_no_row_or_extra(self) -> None:
+        hub = self.make()
+        hub.touch("a")
+        self.later(hub, statehub.COALESCE + 0.01)
+        hub.touch("b")
+        self.later(hub, statehub.COALESCE + 0.01 + statehub.BUILD_GAP_MAX)
+        self.assertEqual([item[2] for item in self.parts], [{"full": True}, {"computed": 1}])  # what the first build of everything left, then what the first part left
+        self.assertNotIn("_aux", hub.current()["extra"])
+        self.assertTrue(all("_aux" not in row for row in hub.current()["rows"].values()))
+        self.assertNotIn("_aux", [item["field"] for item in hub.compare()])  # a build from the start does not report what the hub keeps for itself
+
+    def test_a_touch_that_names_nobody_builds_everything(self) -> None:
+        hub = self.make()
+        hub.touch()
+        self.later(hub, statehub.COALESCE + 0.01)
+        self.assertEqual((self.parts, self.count("hub.build.full")), ([], 2))
+
+    def test_a_part_that_gives_nothing_or_raises_is_a_build_of_everything(self) -> None:
+        hub = self.make()
+        for answer in (None, RuntimeError("boom")):
+            self.answer = answer
+            calls, full = self.f.calls, self.count("hub.build.full")
+            hub.touch("a")
+            self.later(hub, statehub.COALESCE + 0.01 + statehub.BUILD_GAP_MAX)
+            self.assertEqual((self.f.calls, self.count("hub.build.full")), (calls + 1, full + 1))
+        self.assertEqual(self.count("hub.build.fallback"), 2)
+        self.assertEqual(self.count("hub.build.part"), 0)
+
+    def test_a_build_with_no_name_and_no_clock_to_look_at_is_a_build_of_everything(self) -> None:
+        hub = self.make()
+        hub._dirty, hub._dirty_at = True, self.f.now  # noqa: SLF001 - dirty with nothing named: doubtful
+        self.later(hub, statehub.COALESCE + 0.01)
+        self.assertEqual((self.parts, self.count("hub.build.full")), ([], 2))
+
+    def test_with_no_touch_part_looks_at_the_clock_every_light_every_and_everything_every_idle_every(self) -> None:
+        hub = self.make()
+        self.later(hub, statehub.LIGHT_EVERY + 0.5)
+        self.assertEqual([(item[0], item[1]) for item in self.parts], [(set(), True)])
+        self.assertEqual((self.count("hub.build.part"), self.count("hub.build.part.rows")), (1, 0))
+        self.later(hub, statehub.LIGHT_EVERY - 1)
+        self.assertEqual(len(self.parts), 1)  # not yet
+        for _ in range(int(statehub.IDLE_EVERY / statehub.LIGHT_EVERY)):
+            self.later(hub, statehub.LIGHT_EVERY + 0.5)
+        self.assertEqual(self.count("hub.build.full"), 2)  # the safety net: one build of everything inside IDLE_EVERY plus a light one
+        self.assertEqual(IDLE_SHOULD_BE, statehub.IDLE_EVERY)
+
+    def test_named_touches_that_never_stop_do_not_hold_the_build_of_everything_back(self) -> None:
+        hub = self.make()
+        full = self.count("hub.build.full")
+        waited = 0.0
+        while waited <= statehub.IDLE_EVERY + 10:
+            hub.touch("a")
+            self.later(hub, statehub.COALESCE + 0.01 + statehub.BUILD_GAP_MAX)
+            waited += statehub.COALESCE + 0.01 + statehub.BUILD_GAP_MAX
+        self.assertEqual(self.count("hub.build.full"), full + 1)
+        self.assertGreater(self.count("hub.build.part"), 5)
+
+    def test_a_failed_part_build_gives_back_the_names(self) -> None:
+        hub = self.make()
+        hub.touch("a")
+        self.f.fail = True
+        self.later(hub, statehub.COALESCE + 0.01)
+        self.assertIn("a", hub._pend_names | set(hub._building[1]))  # noqa: SLF001
+        self.f.fail = False
+        self.later(hub, statehub.RETRY_EVERY + 0.1)
+        self.assertEqual(hub.current()["order"], ["a", "b"])
+
+    def test_without_part_the_idle_build_is_idle_every_and_a_build_for_a_name_is_a_whole_build(self) -> None:
+        hub = self.f.hub()
+        calls = self.f.calls
+        self.f.now += statehub.LIGHT_EVERY + 1
+        hub.step()
+        self.assertEqual(self.f.calls, calls)
+        hub.touch("a")
+        self.f.now += statehub.COALESCE + 0.01
+        hub.step()
+        self.assertEqual((self.f.calls, hub._building), (calls + 1, (False, frozenset({"a"}))))  # noqa: SLF001
+
+
+IDLE_SHOULD_BE = 120.0  # the safety net of the spec of step 33; a change of it is a decision
+
+
 class TwoLooksTests(unittest.TestCase):
     def run_looks(self, hub: Scripted, **kw: Any) -> List[Dict[str, str]]:
         return statehub.two_looks(hub, sleep=hub.sleep, clock=hub.clock, **kw)
@@ -1158,6 +1290,37 @@ class CheckerTests(unittest.TestCase):
         self.assertLess(time.monotonic() - began, 0.5)
         gate.set()
         worker.join(3)
+
+
+
+class SameOrderTests(unittest.TestCase):
+    """1.9.x: the checker's test of the order. Two builds a second apart may put two rows whose waits are less than a second apart in either order: that is no difference."""
+
+    def rows(self, **waits: Any) -> Dict[str, Dict[str, Any]]:
+        return {name: {"name": name, "state": state, "waited_s": wait} for name, (state, wait) in waits.items()}
+
+    def test_the_same_order_is_the_same(self) -> None:
+        self.assertTrue(statehub.same_order(["a", "b"], ["a", "b"], self.rows(a=("waiting", 10), b=("waiting", 5))))
+
+    def test_two_waits_a_second_apart_may_change_places(self) -> None:
+        fresh = self.rows(a=("waiting", 11), b=("waiting", 10), c=("working", None))
+        self.assertTrue(statehub.same_order(["a", "b", "c"], ["b", "a", "c"], fresh))
+
+    def test_two_waits_further_apart_may_not(self) -> None:
+        fresh = self.rows(a=("waiting", 12), b=("waiting", 10))
+        self.assertFalse(statehub.same_order(["a", "b"], ["b", "a"], fresh))
+
+    def test_two_states_may_not_and_neither_may_a_row_with_no_wait(self) -> None:
+        self.assertFalse(statehub.same_order(["a", "b"], ["b", "a"], self.rows(a=("waiting", 10), b=("working", 10))))
+        self.assertFalse(statehub.same_order(["a", "b"], ["b", "a"], self.rows(a=("working", None), b=("working", None))))
+
+    def test_a_long_build_widens_what_counts_as_close(self) -> None:
+        fresh = self.rows(a=("waiting", 13), b=("waiting", 10))
+        self.assertFalse(statehub.same_order(["a", "b"], ["b", "a"], fresh, 1))
+        self.assertTrue(statehub.same_order(["a", "b"], ["b", "a"], fresh, 3))  # a build of 2 s: a row read last has waited up to 2 s more
+
+    def test_other_rows_are_a_difference(self) -> None:
+        self.assertFalse(statehub.same_order(["a", "b"], ["a", "c"], self.rows(a=("waiting", 10), b=("waiting", 10), c=("waiting", 10))))
 
 
 if __name__ == "__main__":

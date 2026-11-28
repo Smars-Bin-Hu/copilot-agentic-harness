@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import http.client
+import datetime
 import json
 import os
 import re
@@ -18,9 +19,10 @@ from unittest import mock
 from taskcase import NAME, TASK
 from test_boardserve import ServeCase
 
-from core import approvals, config, notify, tasks
+from core import approvals, config, meter, notify, tasks
 from core.logs import session_log_path
-from modules.task import boardserve, boardstream, task as task_ops
+from core.state import state_path as session_state_path
+from modules.task import boardserve, boardstream, statehub, task as task_ops
 
 
 class FakeHub:
@@ -667,6 +669,7 @@ class WatchedTests(unittest.TestCase):
         self.assertEqual(found[str(self.root / tasks.TASKS_DIR)], "")  # a task made or removed outside the board moves the folder
         self.assertFalse(any("s3" in path for path in found))  # a closed task is not watched at all
         self.assertEqual(len([path for path, who in found.items() if who == "beta"]), 1)  # task.json only
+        self.assertEqual(found[str(session_state_path(self.root, "vscode", "s1"))], "alpha")  # whether the session still holds the task, and its waits: a restore or another task's open moves no log
 
     def test_the_surface_of_the_session_names_the_log_folder(self) -> None:
         self.make("alpha", "s1", surface="cli")
@@ -750,6 +753,182 @@ class WatchedTests(unittest.TestCase):
             hub.step()
             self.assertEqual([c for c in calls if c == path], [path])
 
+
+class PartialBuildTests(ServeCase):
+    """1.9.x step 33: a build of the marked tasks only gives what a build of everything gives. The real board and the real hub, three real tasks; the refresher is stopped and the tests call `_rows_part` and `_rows_once` themselves."""
+
+    def make_link(self) -> Any:
+        override = config.override_path(self.root, "task")
+        override.parent.mkdir(parents=True, exist_ok=True)
+        override.write_text(json.dumps({"board": {"core": "hub"}}), encoding="utf-8")
+        found: List[Any] = []
+        self.boards = found
+        original = boardserve.Board.start_hub
+
+        def start_hub(board: Any) -> None:
+            found.append(board)
+            original(board)
+
+        patch = mock.patch.object(boardserve.Board, "start_hub", start_hub)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return None
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.addCleanup(meter.enable, False)
+        meter.enable(True)
+        self.board = self.boards[0]
+        self.hub = self.board.hub
+        self.hub.stop()
+        for name in ("job2", "job3"):
+            self.prompt("start", "sess-" + name)
+            self.new(name=name, session="sess-" + name)
+        self.now = [time.monotonic() + 1000.0]
+        self.hub._clock = lambda: self.now[0]  # noqa: SLF001
+        self.hub.touch()  # nobody named it: everything is built, so the three tasks are in the snapshot
+        self.step(0.5)
+        self.step(statehub.WATCH_EVERY + 0.1)  # what the files moved since (the agent's mark on job1) is seen and built now, so the tests start from a quiet hub
+        self.step(statehub.COALESCE + 0.1)
+        self.step(statehub.COALESCE + 0.1)
+
+    def step(self, seconds: float) -> None:
+        self.now[0] += seconds
+        self.hub.step()
+
+    def count(self, name: str) -> int:
+        for row in meter.snapshot().get("rows", []):
+            if row.get("name") == name:
+                return int(row.get("n", 0))
+        return 0
+
+    def mark(self, name: str, why: str = "stopped", since: str = "2026-10-21T00:00:00+00:00") -> None:
+        with task_ops.locked(self.root, f"{tasks.TASKS_DIR}/{name}") as data:
+            data["waiting"] = {"since": since, "why": why}
+
+    def part(self, *names: str, tick: bool = False) -> Any:
+        return self.board._rows_part(frozenset(names), tick, self.hub.current(), self.hub._aux)  # noqa: SLF001
+
+    def whole(self) -> Dict[str, Any]:
+        return self.hub._strip(self.board._rows_once())[0]  # noqa: SLF001
+
+    def assertSameAs(self, part: Any) -> None:
+        """The partial answer and a build from the files differ in no field but the time fields; the rows come in the same order."""
+        self.assertIsNotNone(part)
+        full = self.whole()
+        found, _aux = self.hub._strip(part)  # noqa: SLF001
+        self.assertEqual([row["name"] for row in found["rows"]], [row["name"] for row in full["rows"]])
+        self.assertEqual(statehub._paths(found, full), [])  # noqa: SLF001
+
+    def test_one_task_that_changed_gives_what_everything_gives(self) -> None:
+        self.assertSameAs(self.part("job2"))  # nothing changed yet
+        self.mark("job2")
+        part = self.part("job2")
+        self.assertSameAs(part)
+        row = next(item for item in part["rows"] if item["name"] == "job2")
+        self.assertEqual((row["state"], row["waiting_why"]), ("waiting", "stopped"))
+        self.assertEqual(part["_aux"]["computed"], 1)
+
+    def test_a_change_of_one_task_moves_the_order_of_the_others(self) -> None:
+        """The cross-task value: the list is ordered by the state and the longest wait, so a task that waits since before the others goes to the top, whatever the snapshot said."""
+        self.mark("job2", since="2026-10-22T00:00:00+00:00")
+        self.mark("job3", since="2026-10-23T00:00:00+00:00")
+        self.step(statehub.COALESCE + 0.1)  # the hub sees both
+        self.hub.touch("job2")
+        self.hub.touch("job3")
+        self.step(statehub.COALESCE + 0.1)
+        before = [row["name"] for row in self.hub.current()["rows"].values() if row["state"] == "waiting"]
+        self.mark("job3", since="2026-09-01T00:00:00+00:00")  # job3 has waited the longest now
+        part = self.part("job3")
+        self.assertSameAs(part)
+        self.assertEqual(part["rows"][0]["name"], "job3")
+        self.assertNotEqual(before[0], "job3")
+
+    def test_time_goes_on_for_the_rows_that_were_not_built(self) -> None:
+        self.mark("job2")
+        self.hub.touch("job2")
+        self.step(statehub.COALESCE + 0.1)
+        waited = {row["name"]: row["waited_s"] for row in self.hub.current()["rows"].values()}
+        real = time.time()
+        with mock.patch("time.time", lambda: real + 200):  # the clock of the files and of the rows is the wall clock
+            part = self.part("job3")
+        later = {row["name"]: row["waited_s"] for row in part["rows"]}
+        self.assertIsNotNone(waited["job2"])
+        self.assertAlmostEqual(later["job2"] - waited["job2"], 200, delta=2)  # not built, and its wait still went on
+
+    def test_two_waits_less_than_a_second_apart_keep_the_order_a_build_at_that_moment_gives(self) -> None:
+        """Seen on a lab copy with the hub checker on: a kept row's wait was its old count plus the rounded seconds since, so two rows whose waits started 0.6 s apart came out one second
+        apart in the other order. Counted from the wait's start (`waiting_from`), a kept row says what a build at that moment says."""
+        self.mark("job2", since="2026-10-21T00:00:00.000000+00:00")
+        self.mark("job3", since="2026-10-21T00:00:00.600000+00:00")
+        self.hub.touch("job2")
+        self.hub.touch("job3")
+        self.step(statehub.COALESCE + 0.1)
+        start = datetime.datetime(2026, 10, 21, tzinfo=datetime.timezone.utc).timestamp()
+        for fraction in (0.1, 0.3, 0.55, 0.7, 0.9):
+            moment = start + 3_000_000 + fraction
+            with mock.patch("time.time", lambda: moment):
+                part = self.part("job1")
+            rows = {row["name"]: row for row in part["rows"]}
+            for name, since in (("job2", start), ("job3", start + 0.6)):
+                self.assertEqual(rows[name]["waited_s"], int(round(moment - since)), (fraction, name))
+            waiting = [row["name"] for row in part["rows"] if row["name"] in ("job2", "job3")]
+            if rows["job2"]["waited_s"] != rows["job3"]["waited_s"]:
+                self.assertEqual(waiting, ["job2", "job3"], fraction)  # the longer wait first
+
+    def test_a_task_the_snapshot_does_not_hold_or_that_closed_is_a_build_of_everything(self) -> None:
+        self.assertIsNone(self.part("nothere"))
+        self.assertIsNone(self.part())  # no name and no clock: doubtful
+        self.assertIsNone(self.board._rows_part(frozenset({"job2"}), False, self.hub.current(), None))  # noqa: SLF001
+        self.assertIsNone(self.board._rows_part(frozenset({"job2"}), False, self.hub.current(), dict(self.hub._aux, dup=True)))  # noqa: SLF001
+        with task_ops.locked(self.root, f"{tasks.TASKS_DIR}/job3") as data:
+            data["status"] = "closed"
+        self.assertIsNone(self.part("job3"))  # the status changed: the closed ones may be counted again
+
+    def test_a_closed_task_that_did_not_change_is_built_alone(self) -> None:
+        with task_ops.locked(self.root, f"{tasks.TASKS_DIR}/job3") as data:
+            data["status"] = "closed"
+        self.hub.touch()
+        self.step(statehub.COALESCE + 0.1)
+        self.assertEqual(self.hub.current()["rows"]["job3"]["status"], "closed")
+        self.assertSameAs(self.part("job3"))
+
+    def test_the_hub_builds_the_marked_task_alone_and_the_check_finds_nothing(self) -> None:
+        before = (self.count("hub.build.part"), self.count("hub.build.part.rows"), self.count("hub.build.full"))
+        self.mark("job2")
+        self.hub.touch("job2")
+        self.step(statehub.COALESCE + 0.1)
+        self.assertEqual((self.count("hub.build.part"), self.count("hub.build.part.rows"), self.count("hub.build.full")), (before[0] + 1, before[1] + 1, before[2]))
+        self.assertEqual(self.hub.current()["rows"]["job2"]["state"], "waiting")
+        self.assertEqual(self.hub.compare(), [])  # the check of HARNESS_HUB_COMPARE: the snapshot against a build from the start
+
+    def test_a_touch_that_names_nobody_builds_everything(self) -> None:
+        before = self.count("hub.build.full")
+        self.hub.touch()
+        self.step(statehub.COALESCE + 0.1)
+        self.assertEqual(self.count("hub.build.full"), before + 1)
+
+    def test_the_light_build_looks_at_the_rows_a_clock_can_change_only(self) -> None:
+        names = self.board._clock_names(self.hub.current()["rows"])  # noqa: SLF001
+        self.assertTrue(set(names) <= {"job1", "job2", "job3"})
+        before = (self.count("hub.build.full"), self.count("hub.build.part"))
+        self.step(statehub.LIGHT_EVERY + 1)
+        self.assertEqual((self.count("hub.build.full"), self.count("hub.build.part")), (before[0], before[1] + 1))
+        self.step(statehub.IDLE_EVERY + 1)
+        self.assertEqual(self.count("hub.build.full"), before[0] + 1)
+        self.assertEqual(self.hub.compare(), [])
+
+
+    def test_a_task_with_a_held_call_is_looked_at_by_the_clock(self) -> None:
+        """Whether the agent still waits for a held call turns with time (its beat, the grace of a fresh call, the entry's age) and the approvals file does not move then: such a task's row
+        is built again at the light build. Seen with the hub checker under a replay: the wait of a task with a held call stayed as it was until the next build of everything."""
+        rows = self.hub.current()["rows"]
+        quiet = [name for name in rows if name not in self.board._clock_names(rows)]  # noqa: SLF001
+        self.assertTrue(quiet)
+        self.board.approval_seen = {"": "x", quiet[0]: "y"}
+        self.assertIn(quiet[0], self.board._clock_names(rows))  # noqa: SLF001
+        self.board.approval_seen = None
+        self.assertNotIn(quiet[0], self.board._clock_names(rows))  # noqa: SLF001
 
 def tasks_dir() -> str:
     from core import tasks

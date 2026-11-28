@@ -381,7 +381,12 @@ def apply_ask(row: Dict[str, Any], ask: Optional[Dict[str, Any]], data: Optional
 
 def sort_rows(rows: List[Dict[str, Any]]) -> None:
     """The order of `list_tasks` again (state, then the longest wait first), after a row changed its state. Stable: the rest keeps its order."""
-    rows.sort(key=lambda row: (STATES.index(row["state"]), -(row["waited_s"] or 0)))
+    rows.sort(key=row_key)
+
+
+def row_key(row: Dict[str, Any]) -> Tuple[int, int]:
+    """The key of the order of the list: the state, then the longest wait first (the same key `list_tasks` sorts by)."""
+    return (STATES.index(row["state"]), -(row["waited_s"] or 0))
 
 
 def dismiss_of(data: Dict[str, Any]) -> str:

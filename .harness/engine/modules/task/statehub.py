@@ -10,7 +10,11 @@ the gate and the hooks must not read it. A touch is a flag, a mark and a wake-up
 
 1.9.x: the hub also remembers WHICH task changed. Each task has a mark (`mark(task)`, memory only) that grows whenever that task may have changed: a touch that names it,
 a watched file of it that moved, a key of `marks` that changed, or any change that nobody can name (counted for every task). The names touched since the last build started
-are kept too (`_building` tells what the running build was started for). Today the build is still the whole table; later steps use the marks to build less.
+are kept too (`_building` tells what the running build was started for).
+
+1.9.x: with a `part` (the board gives one) a build that was started for named tasks only builds those rows: `part(names, tick, snapshot, aux)` gives the same answer `build` would, or None when it cannot be sure,
+and then the whole table is built. A build of everything is made when anything unnamed changed, at the first build, after a `part` that gave nothing, and at least every IDLE_EVERY seconds. `aux`: what `build` or
+`part` left with the answer under the key `_aux` (the hub takes it out and keeps it for the next `part`; nobody else sees it).
 """
 
 from __future__ import annotations
@@ -28,7 +32,8 @@ from core import meter
 TIME_FIELDS = ("as_of", "waited_s", "waiting_s", "unheld_s")  # change with the clock: sent now and then, never raise `v`
 TIME_EVERY = 30.0  # the most often a change in time fields only is sent
 COALESCE = 0.2  # touches inside this time make one build
-IDLE_EVERY = 30.0  # a build even with no touch (state changes with time)
+IDLE_EVERY = 120.0  # 1.9.x: a build of everything even with no touch, as a safety net (it was 30 s while every build was a build of everything)
+LIGHT_EVERY = 30.0  # 1.9.x: with a `part`, a build with no touch behind it builds only the rows a clock can change (state changes with time), and puts the time fields of the others forward
 MARKS_EVERY = 0.25  # how often `marks` is read (memory only, so cheap)
 WATCH_EVERY = 3.0  # how often the watched files are checked
 WATCH_SLOW_EVERY = 15.0  # how often a path the watch calls slow is looked at (a stat costs on a slow disk; what changes these paths also moves a fast one)
@@ -83,6 +88,10 @@ class Hub:
         self._build = build
         self._watch = watch
         self.explain: Optional[Callable[[str], Optional[Iterable[str]]]] = None  # a watched path that belongs to no task moved: which tasks does it concern? None = all. Supplied by the board; the hub knows nothing of what is in the file
+        self.part: Optional[Callable[[FrozenSet[str], bool, Dict[str, Any], Any], Optional[Dict[str, Any]]]] = None  # 1.9.x: the rows of the named tasks only (and, with `tick`, of the rows a clock can change); None = build all. Supplied by the board
+        self._aux: Any = None  # what the last build that was published left for `part`
+        self._last_full = 0.0  # when the last build of every row ended
+        self._last_light = 0.0  # when the rows a clock can change were last built
         self.on_touch: Optional[Callable[[str], None]] = None  # told of every touch (the task's name, or "" for "something"): the board drops what it kept of that task's folder
         self._marks = marks  # something cheap and comparable made from memory only: what changes in the board with no file and no notice
         self._mark_seen: Any = None
@@ -208,7 +217,7 @@ class Hub:
                     meter.add("hub.missed")
                     self._dirty = True
                     self._dirty_at = now - COALESCE  # no one is going to add more: build now
-            if (self._dirty and now >= self._dirty_at + COALESCE and now >= self._retry_at and now >= self._gap_until) or now - self._last_try >= IDLE_EVERY:
+            if (self._dirty and now >= self._dirty_at + COALESCE and now >= self._retry_at and now >= self._gap_until) or now - self._last_try >= self._every():
                 self._refresh(now)
             return self._next(now)
 
@@ -239,8 +248,12 @@ class Hub:
             return True
         return False
 
+    def _every(self) -> float:
+        """How long with no build before the refresher builds by itself: the light build of a hub that can build part of the table, else the build of everything."""
+        return LIGHT_EVERY if self.part is not None else IDLE_EVERY
+
     def _next(self, now: float) -> float:
-        due = [self._last_try + IDLE_EVERY - now]
+        due = [self._last_try + self._every() - now]
         if self._watch is not None:
             due.append(self._last_watch + WATCH_EVERY - now)
         if self._marks is not None:
@@ -354,14 +367,30 @@ class Hub:
                 self._sigs = self._signatures(now, self._sigs)
             else:
                 self._look_files(now)
+        part = self.part
         with self._mlock:
-            took_all, took_names = self._pend_all or idle, frozenset(self._pend_names)
+            if part is None:
+                took_all = self._pend_all or idle
+            else:  # a build of everything for what nobody could name, for the first build, and as a safety net whatever happened
+                took_all = self._pend_all or self._state is None or self._aux is None or now - self._last_full >= IDLE_EVERY
+            took_names = frozenset(self._pend_names)
+            tick = idle or now - self._last_light >= LIGHT_EVERY
+            cheap = part is not None and not took_all and bool(took_names or tick)  # no name and no clock to look at: doubtful, build all
+            took_all = took_all or (part is not None and not cheap)
             self._pend_all, self._pend_names = False, set()
         self._building = (took_all, took_names)
         self._last_try = now
         try:
             with meter.timed("hub.build"), self._build_lock:
-                data = self._build()
+                data, how = None, "full"
+                if cheap:
+                    data = self._part_data(took_names, tick)
+                    how = "part"
+                    if data is None:
+                        meter.add("hub.build.fallback")
+                if data is None:
+                    data, how = self._build(), "full"
+            data, aux = self._strip(data)
             self._built += 1
         except Exception:  # noqa: BLE001 - keep the last snapshot, try again later
             trouble("statehub build failed")
@@ -376,11 +405,38 @@ class Hub:
             return
         self._retry_at = 0.0
         ended = self._clock()
+        self._aux = aux
+        if how == "full":
+            self._last_full = ended
+        if how == "full" or tick:
+            self._last_light = ended
+        done = aux.get("computed") if isinstance(aux, dict) and isinstance(aux.get("computed"), int) else len(data.get("rows") or [])
+        meter.add("hub.build." + how)
+        meter.add("hub.build.%s.rows" % how, n=done if how == "part" else len(data.get("rows") or []))
         self._last_try = ended  # the idle time counts from the end of a build
         self._gap_until = ended + min(max(COALESCE, ended - now), BUILD_GAP_MAX)
         with meter.timed("hub.diff"):
             self._publish(data, now)
         self._drop_gone()
+
+    def _part_data(self, names: FrozenSet[str], tick: bool) -> Optional[Dict[str, Any]]:
+        """The answer of `part` for the snapshot the hub holds, or None (it said so, it raised, or there is no snapshot): the caller builds all."""
+        state = self._state
+        if state is None or self.part is None:
+            return None
+        try:
+            return self.part(names, tick, state[0], self._aux)
+        except Exception:  # noqa: BLE001 - a build of part of the table that fails is no reason to keep the old table: build all
+            trouble("statehub partial build failed")
+            return None
+
+    @staticmethod
+    def _strip(data: Dict[str, Any]) -> Tuple[Dict[str, Any], Any]:
+        """The answer without the `_aux` a build may leave in it, and that `_aux`."""
+        if "_aux" not in data:
+            return data, None
+        data = dict(data)
+        return data, data.pop("_aux")
 
     # ---- diff and publish
     def _publish(self, data: Dict[str, Any], now: float) -> None:
@@ -503,7 +559,9 @@ class Hub:
         snap = self.current()
         self._tell("")  # from the start means from the files: nothing the board kept of a task's folder serves this build
         with self._build_lock:
-            data = self._build()
+            began = self._clock()
+            data, _aux = self._strip(self._build())
+            spent = max(0.0, self._clock() - began)
         fresh = {str(row["name"]): row for row in (data.get("rows") or []) if isinstance(row, dict) and row.get("name") is not None}
         found: List[Dict[str, str]] = []
         for name, row in fresh.items():
@@ -516,12 +574,42 @@ class Hub:
         for name in snap["rows"]:
             if name not in fresh:
                 found.append({"task": name, "field": "(gone)"})
-        if [str(row["name"]) for row in (data.get("rows") or []) if isinstance(row, dict) and row.get("name") is not None] != snap["order"]:
-            found.append({"task": "", "field": "order"})
+        broken = order_break([str(row["name"]) for row in (data.get("rows") or []) if isinstance(row, dict) and row.get("name") is not None], snap["order"], fresh, 1 + int(spent + 0.999))
+        if broken is not None:
+            def told(name: str) -> str:
+                now_row, held_row = fresh.get(name) or {}, snap["rows"].get(name) or {}
+                return f"{name} {now_row.get('state')}/{now_row.get('waited_s')} held {held_row.get('state')}/{held_row.get('waited_s')} at {snap['order'].index(name) if name in snap['order'] else '-'}"
+            found.append({"task": "", "field": "order" + (f"({told(broken[0])} <> {told(broken[1])})" if broken[0] else "")})  # the first pair out of place, with the state and wait each has in the build and in memory
         for key in sorted((set(data) | set(snap["extra"])) - {"rows"} - set(TIME_FIELDS)):
             if data.get(key) != snap["extra"].get(key):
                 found.append({"task": "", "field": key})
         return found
+
+
+def order_break(fresh_order: List[str], held_order: List[str], fresh: Dict[str, Dict[str, Any]], slack: int = 1) -> Optional[Tuple[str, str]]:
+    """1.9.x: the checker's test of the list's order: None when the held order is the order of a build from the start, else the first pair of rows out of place (("", "") when the rows
+    are not the same ones). The order is made of the state and of the wait in whole seconds, so two rows of one state whose waits are less than a second apart change places from one
+    second to the next: two builds from the start a moment apart disagree on them (seen: 2 pairs in 12 on a lab copy). A build reads the rows one after the other, so under load (a build of
+    several seconds) a row read later has waited that much longer: `slack` is 1 s plus the time the checker's own build took. Two rows of one state whose waits are that close may be in
+    either order; any other pair out of place is a difference (seen under a replay: the same pair, its waits starting 1.4 s apart, out of place in 4 rounds; 14 rounds with full builds only)."""
+    if fresh_order == held_order:
+        return None
+    if sorted(fresh_order) != sorted(held_order):
+        return ("", "")
+    place = {name: at for at, name in enumerate(held_order)}
+    for at, first in enumerate(fresh_order):
+        for second in fresh_order[at + 1:]:
+            if place[first] < place[second]:
+                continue
+            a, b = fresh.get(first) or {}, fresh.get(second) or {}
+            near = a.get("state") == b.get("state") and isinstance(a.get("waited_s"), int) and isinstance(b.get("waited_s"), int) and abs(a["waited_s"] - b["waited_s"]) <= slack
+            if not near:
+                return (first, second)
+    return None
+
+
+def same_order(fresh_order: List[str], held_order: List[str], fresh: Dict[str, Dict[str, Any]], slack: int = 1) -> bool:
+    return order_break(fresh_order, held_order, fresh, slack) is None
 
 
 def compare_every(value: Any) -> Optional[float]:

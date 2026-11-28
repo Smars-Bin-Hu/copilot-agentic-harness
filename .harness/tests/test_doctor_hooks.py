@@ -385,6 +385,53 @@ class HooksRanTests(Case):
         self.assertEqual(self.report.lines, [])
 
 
+class ExtensionFilesTests(Case):
+    """The Copilot extension (`.github/extensions/harness/`): both files there and as accepted; node is not required."""
+
+    def put(self, *names: str) -> None:
+        folder = self.root / ".github" / "extensions" / "harness"
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in names:
+            (folder / name).write_text("// x\n", encoding="utf-8")
+
+    def test_missing_files_are_red_in_words_a_person_reads(self) -> None:
+        doctor.check_extension(self.report, self.root)
+        self.assertEqual(self.report.errors, 1, self.lines())
+        self.assertIn(".github/extensions/harness/hooks.mjs", self.lines())
+        self.assertIn(".github/extensions/harness/extension.mjs", self.lines())
+        self.assertIn("harness doctor --accept", self.lines())
+        self.report = doctor.Report()
+        self.put("extension.mjs")
+        doctor.check_extension(self.report, self.root)
+        self.assertEqual(self.report.errors, 1)
+        self.assertIn("hooks.mjs", self.lines())
+        self.assertNotIn("extension.mjs,", self.lines())
+
+    def test_both_files_there_is_green_and_a_changed_one_is_red(self) -> None:
+        import integrity
+
+        self.put("extension.mjs", "hooks.mjs")
+        with mock.patch.dict(os.environ, {"HARNESS_INTEGRITY_DIR": str(self.root / "home")}):
+            doctor.check_extension(self.report, self.root)
+            self.assertEqual(self.report.errors, 0, self.lines())
+            self.assertNotIn("[WARN]", self.lines())
+            integrity.accept(self.root)
+            self.report = doctor.Report()
+            doctor.check_extension(self.report, self.root)
+            self.assertEqual(self.report.errors, 0, self.lines())
+            (self.root / ".github" / "extensions" / "harness" / "hooks.mjs").write_text("// changed, longer\n", encoding="utf-8")
+            self.report = doctor.Report()
+            doctor.check_extension(self.report, self.root)
+            self.assertEqual(self.report.errors, 1, self.lines())
+            self.assertIn("hooks.mjs", self.lines())
+
+    def test_the_messages_exist_in_both_languages(self) -> None:
+        for key in ("missing", "changed", "unchecked", "ok"):
+            for language in ("en", "zh"):
+                data = json.loads((support.REPO / ".harness" / "engine" / "core" / f"messages.{language}.json").read_text(encoding="utf-8"))
+                self.assertIn(f"doctor.extension.{key}", data)
+
+
 class HookStartFilesTests(Case):
     """(hook concurrency) `hookdeadline.py` is one of the files the hook starts from."""
 

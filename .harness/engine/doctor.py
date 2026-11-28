@@ -900,6 +900,30 @@ def check_post_matcher(report: Report, root: Path, rows: Optional[List[Dict[str,
         report.warn(say("doctor.hook.post_unmatched", names=names, matcher=postmatch.matcher()))
 
 
+EXTENSION_DIR = ".github/extensions/harness"
+EXTENSION_FILES = ("extension.mjs", "hooks.mjs")
+
+
+def check_extension(report: Report, root: Path) -> None:
+    """(hook extension) The Copilot extension that answers the hooks in one long-lived process: both files are there and are as the person accepted them (`integrity.py` lists them like the hook files). Node is not looked for: the
+    host that loads the extension brings its own. An error when a file is missing or changed: the extension is a guardrail file, and without it the hooks of `.github/hooks/` still run, only slower."""
+    missing = [f"{EXTENSION_DIR}/{name}" for name in EXTENSION_FILES if not (root / EXTENSION_DIR / name).is_file()]
+    if missing:
+        report.error(say("doctor.extension.missing", files=", ".join(missing)))
+        return
+    try:
+        import integrity
+        listed = integrity.read(root)
+        changed = [name for name in (integrity.changes(root, listed) if listed else []) if name.startswith(EXTENSION_DIR + "/")]  # each is `path (changed)`, `path (new)` or `path (missing)`
+    except Exception as error:  # noqa: BLE001 - check_integrity says that the list cannot be read
+        report.warn(say("doctor.extension.unchecked", error=" ".join(f"{type(error).__name__}: {error}".split())[:200]))
+        return
+    if changed:
+        report.error(say("doctor.extension.changed", files=", ".join(changed)))
+    else:
+        report.ok(say("doctor.extension.ok", count=len(EXTENSION_FILES)))
+
+
 def check_hook_config(report: Report, root: Path, registry: Dict[str, Any]) -> None:
     directory = root / ".github" / "hooks"
     configs = sorted(directory.glob("*.json")) if directory.is_dir() else []
@@ -1667,7 +1691,7 @@ def check_integrity(report: Report, root: Path) -> None:
 
 PROGRESS = "HARNESS_DOCTOR_PROGRESS"  # set by the board (1.7.43): each step is told on stderr as it starts, for the Enter screen's progress bar
 PROGRESS_MARK = "harness-doctor-step"
-STEPS = ('python', 'interpreter', 'short_command', 'files', 'tool_kinds', 'hook_config', 'hook_matcher', 'hook_start', 'messages', 'hook_activity', 'hook_timeouts', 'hook_idle', 'hook_python', 'hook_service', 'hook_deadline', 'hook_client_trace', 'hooks_ran', 'agents', 'logs', 'unseen', 'overrides', 'output', 'user', 'targets', 'location', 'knowledge_base', 'skills', 'company', 'toolpacks', 'integrity', 'standards', 'task_names', 'optional_packages', 'vscode', 'systems', 'modules')
+STEPS = ('python', 'interpreter', 'short_command', 'files', 'tool_kinds', 'hook_config', 'extension', 'hook_matcher', 'hook_start', 'messages', 'hook_activity', 'hook_timeouts', 'hook_idle', 'hook_python', 'hook_service', 'hook_deadline', 'hook_client_trace', 'hooks_ran', 'agents', 'logs', 'unseen', 'overrides', 'output', 'user', 'targets', 'location', 'knowledge_base', 'skills', 'company', 'toolpacks', 'integrity', 'standards', 'task_names', 'optional_packages', 'vscode', 'systems', 'modules')
 
 
 def tick(name: str) -> None:
@@ -1734,6 +1758,8 @@ def run(root: Path, accept: bool = False, accept_hooks: bool = False) -> int:
     check_tool_kinds(report)
     tick('check_hook_config')
     check_hook_config(report, root, registry)
+    tick('check_extension')
+    check_extension(report, root)
     tick('check_hook_matcher')
     check_post_matcher(report, root)
     tick('check_hook_start')

@@ -69,7 +69,7 @@ def entry_files(root: Path, task: str) -> List[Tuple[str, Path, int, Any]]:
     def make() -> List[Tuple[str, Path, int, Any]]:
         return [(relative, path, size, info) for relative, path, size, _mtime, info in filecache.walk_files(tasks.task_dir(root, task)) if is_result(relative)]
 
-    return filecache.held("snap.walk\0" + str(root) + "\0" + task, make)
+    return filecache.held("snap.walk\0" + str(root) + "\0" + task, make, late=True)  # late: the task page's core may use the last walk while a new one is made (`filecache.lenient`)
 
 
 def found_files(root: Path, task: str) -> List[Tuple[str, Path]]:

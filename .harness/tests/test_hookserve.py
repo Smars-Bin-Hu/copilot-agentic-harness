@@ -877,6 +877,56 @@ class JudgedCallbackTests(Rig):
         self.assertEqual(seen, [])  # the hook process judged it itself: its effect is not there yet
 
 
+class JudgedKindTests(Rig):
+    """1.9.x: a callback that takes a second argument also gets the kind of the call, so the board can tell a read from a write; the judgment is the same."""
+
+    @needs_procenv
+    def test_a_callback_with_two_arguments_gets_the_kind_of_the_tool(self) -> None:
+        seen: List[Tuple[str, str]] = []
+        self.service.on_judged = lambda session, kind: seen.append((session, kind))
+        for data in (ALLOWED, REFUSED, pre_tool(SESSION, "Grep", {"pattern": "x"}), pre_tool(SESSION, "Edit", {"file_path": "a.txt", "old_string": "a", "new_string": "b"})):
+            self.call(data)
+        self.drain()
+        self.assertEqual(seen, [(SESSION, "read"), (SESSION, "terminal"), (SESSION, "search"), (SESSION, "edit")])
+
+    @needs_procenv
+    def test_a_callback_with_one_argument_is_called_as_before(self) -> None:
+        seen: List[Any] = []
+        self.service.on_judged = lambda session: seen.append(session)
+        self.call(ALLOWED)
+        self.drain()
+        self.assertEqual(seen, [SESSION])
+
+    @needs_procenv
+    def test_a_callback_with_optional_kind_and_a_callback_that_raises_change_nothing(self) -> None:
+        expected = self.plain(REFUSED)
+        seen: List[Any] = []
+
+        def optional(session: str, kind: str = "") -> None:
+            seen.append((session, kind))
+            raise RuntimeError("boom")
+
+        self.service.on_judged = optional
+        output, why = self.call(REFUSED)
+        self.drain()
+        self.assertEqual((seen, why, output), ([(SESSION, "terminal")], "", expected))
+
+    def test_the_kind_is_empty_when_it_cannot_be_told(self) -> None:
+        kind = hookserve.HookService.kind_of
+        self.assertEqual(kind("not json", hook), "")
+        self.assertEqual(kind("[1]", hook), "")
+        self.assertEqual(kind("", hook), "")
+        self.assertEqual(kind(json.dumps(ALLOWED), None), "")
+        self.assertEqual(kind(json.dumps(ALLOWED), hook), "read")
+
+    def test_takes_kind(self) -> None:
+        self.assertTrue(hookserve.takes_kind(lambda a, b: None))
+        self.assertTrue(hookserve.takes_kind(lambda a, b="": None))
+        self.assertTrue(hookserve.takes_kind(lambda *a: None))
+        self.assertFalse(hookserve.takes_kind(lambda a: None))
+        self.assertFalse(hookserve.takes_kind([].append))
+
+
 class LaunchTests(HarnessTestCase):
     """`launch.py` as Copilot starts it (`python -S`: not `-I`, whose `-E` turns off the system Python's bytecode cache on macOS and ignores PYTHONUTF8), on a copy of the engine, with the service of a board on that root."""
 

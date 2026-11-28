@@ -352,6 +352,9 @@ class HubTests(unittest.TestCase):
         hub.touch("job1", "files")
         hub.touch()
         self.assertEqual(told, ["job1", ""])
+        hub.touch("job1", walk=False)  # a read-only call: marked, the board is not told to drop what it kept
+        self.assertEqual(told, ["job1", ""])
+        self.assertTrue(hub.mark("job1") > 0)
         self.settle(hub, touched=False)
         del told[:]
         with open(path, "w") as handle:

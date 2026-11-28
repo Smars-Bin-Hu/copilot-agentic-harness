@@ -58,7 +58,7 @@ import time
 import unicodedata
 import webbrowser
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 from urllib.parse import parse_qs, quote, unquote, urlparse
 from urllib.request import Request, urlopen
 
@@ -162,6 +162,7 @@ def settings(root: Path) -> Dict[str, Any]:
     return {"port": config.whole(found.get("port"), 8765), "hook_service": found.get("hook_service") is not False, "core": "hub" if found.get("core") == "hub" else "classic", "refresh": refresh_seconds(found.get("refresh_seconds")), "actions": list(actions) if isinstance(actions, list) else ["pause", "resume", "confirm-req", "approve-plan", "approve-promote", "review extend", "review waive", "review dismiss", "review set", "test runner", "task allow", "task link", "approve-action", "dismiss action", "autorun on", "recover", "archive", "close", "accept", "reopen"]}
 
 
+READ_ONLY_KINDS = frozenset(("read", "search", "meta", "web", "skill"))  # 1.9.x: tool kinds that cannot change a file or run a command (hook.py SAFE_TOOLS; adapters/tool_kinds.json): a judged call of one of these keeps the task's kept walk. Anything else, "" and unknown kinds included, may have written
 WALK_KEEP_S = 120.0  # 1.9.x, hub core: the walk of a task folder (its result files and their digests) serves the board's drawings this long, unless the hub is told the task changed (a notice, a POST, a watched file of the task: its hook log moves at every call of the agent) or this process wrote into the folder. What no signal covers is a file changed by hand: seen after this time at the latest
 
 
@@ -435,6 +436,7 @@ class Board:
         self.versions = taskparts.Versions()  # 1.9.x: the version of each part of each task page (`/api/part`)
         self.part_locks: Dict[Tuple[str, str], threading.Lock] = {}  # 1.9.x: one build of a part of a task at a time; a slow part of one task never holds up another task (never pruned: a few small locks per task this board was asked about)
         self.part_guard = threading.Lock()
+        self.walking: Set[str] = set()  # 1.9.x: the tasks whose folder is being walked again in the background after a core was built on the last walk (`walk_again`)
         self.surfaces: Dict[Tuple[str, str], str] = {}  # 1.9.x: (task folder, session id) -> the surface of that session, for the path of its hook log (`surface_of`)
         self.approval_seen: Optional[Dict[str, str]] = None  # 1.9.x: task name ("" = entries with no task) -> digest of its entries in the approvals file at the last look (`approvals_moved`)
         self.hook_touching = False  # 1.9.x: True while the hook service runs and tells the hub of each call it judged (`judged`, set in `serve`); `watched` then looks at the hook log and session state file slowly
@@ -706,9 +708,11 @@ class Board:
                 found[str(base / part)] = (name, "slow")
         return found
 
-    def judged(self, session: str) -> None:
+    def judged(self, session: str, kind: str = "") -> None:
         """1.9.x: the hook service's `on_judged`: it judged a call of `session` and its answer is given, so the task that holds the session is marked at once (the hook log and the state file moved). A session no open row holds: nothing,
-        the watch stays the net. Memory only: the rows come from the hub's snapshot, the dict is made again only when the snapshot is another one."""
+        the watch stays the net. Memory only: the rows come from the hub's snapshot, the dict is made again only when the snapshot is another one.
+        `kind` (optional) is the kind of the tool call: a read-only call still marks the row (the state file and the log moved) but keeps the task's kept walk (no file of the folder can have changed);
+        a write, a terminal command, an unknown kind or none drops it, as before."""
         hub = self.hub
         snap = hub.peek() if hub is not None and hasattr(hub, "peek") else None
         if snap is None:
@@ -720,6 +724,13 @@ class Board:
         if name is None:
             meter.add("hub.touch.hook.unknown")
             return
+        if kind in READ_ONLY_KINDS:
+            meter.add("hub.touch.hook.read")
+            try:
+                hub.touch(name, walk=False)
+                return
+            except TypeError:  # a hub that does not know `walk`
+                pass
         meter.add("hub.touch.hook")
         hub.touch(name)
 
@@ -1239,9 +1250,36 @@ class Board:
         with filecache.one_pass():
             if part != taskparts.CORE:
                 return taskparts.part_value(self.root, name, part, self.served, self.hub_row(name))
-            found = self.decorated(taskparts.core(self.root, name, self.served))
+            with filecache.lenient() as late:  # 1.9.x: the core never waits for a walk of the task folder when it had one before: it uses that one, and a new one is made below
+                found = self.decorated(taskparts.core(self.root, name, self.served))
+            late = list(late)
+        if late:
+            self.walk_again(name, late)
         self.hub_behind(name, found)
         return found
+
+    def walk_again(self, name: str, late: List[Any]) -> None:
+        """1.9.x: the core was built on the last walk of the task folder (`filecache.lenient`); make the walk again in a thread of its own, keep it, and tell the hub (no drop: the walk is the fresh one) so the page asks for the
+        core again and gets the version that rests on it. One thread for each task at a time; a failing walk is only counted."""
+        with self.part_guard:
+            if name in self.walking:
+                return
+            self.walking.add(name)
+
+        def work() -> None:
+            try:
+                for key, make in late:
+                    filecache.refresh(key, make)
+                meter.add("part.core.walked")
+                if self.hub is not None:
+                    self.hub.touch(name, walk=False)
+            except Exception:  # noqa: BLE001 - a background help: the next core asks again
+                meter.add("part.core.walk_failed")
+            finally:
+                with self.part_guard:
+                    self.walking.discard(name)
+
+        threading.Thread(target=work, name="core-walk", daemon=True).start()
 
     def hub_row(self, name: str) -> Optional[Dict[str, Any]]:
         """The row the hub holds for the task, or None: a part of the task page takes the task's folder and whether it is open from it, with no walk of the folder."""

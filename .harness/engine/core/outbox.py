@@ -168,7 +168,8 @@ def running_wait(item: Dict[str, Any], now: Optional[float] = None) -> bool:
 
 def agent_place(item: Dict[str, Any], now: Optional[float] = None) -> str:
     """Where the agent stands towards this held call (1.7.38, C11 Q21): `wait` (its `harness wait --approval` on the code is running), `ended` (its wait ran out and it was told to end its turn and say what waits
-    for this card; a call held a moment ago counts too, for the agent has had no time to start its wait), or `away` (it did neither: it went on, or it delivered the work: `agent_left`)."""
+    for this card; a call held a moment ago counts too, for the agent has had no time to start its wait; so does a wait that ended one lap a moment ago, for the agent was told to run it once more and
+    is on its way), or `away` (it did neither: it went on, or it delivered the work: `agent_left`)."""
     now = time.time() if now is None else now
     wait = item.get("wait") if isinstance(item.get("wait"), dict) else {}
     if running_wait(item, now):
@@ -176,6 +177,8 @@ def agent_place(item: Dict[str, Any], now: Optional[float] = None) -> str:
     if wait.get("state") == "timeout":
         return "ended"
     try:
+        if wait.get("state") == "lap":
+            return "ended" if now - float(wait.get("beat", 0)) <= START_GRACE_S else "away"
         return "ended" if not wait and now - float(item.get("at", 0)) <= START_GRACE_S else "away"
     except (TypeError, ValueError):
         return "away"

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import re
+import tempfile
 import threading
 import unittest
+from pathlib import Path
 from typing import Any, Dict, List
 from unittest import mock
 
@@ -14,7 +16,7 @@ from taskcase import NAME, TASK
 from test_boardstream import HubCase
 
 from core import tasks
-from modules.task import boardserve, callrecord, evidence, taskdesk, taskfiles, taskparts, task as task_ops, taskreview, tasksnap, tasktrace
+from modules.task import boardserve, callrecord, chatstream, evidence, taskdesk, taskfiles, taskparts, task as task_ops, taskreview, tasksnap, tasktrace
 
 TIME_KEYS = ("as_of", "waited_s", "unheld_s", "waiting_s")
 DATA = re.compile(r'<script type="application/json" id="data">(.*?)</script>', re.S)
@@ -156,7 +158,7 @@ class PlaceholderTests(Staged):
         desk = json.loads(DATA.search(page).group(1))["desk"]
         core = self.board.part_value(NAME, "core")
         for key in core:
-            if key not in ("parts", "as_of"):
+            if key not in ("parts", "as_of", "waited_s"):  # `waited_s` counts seconds: the two builds can fall on either side of one (seen on a loaded machine)
                 self.assertEqual(plain(desk[key]), plain(core[key]), key)
         for key, holder in taskparts.placeholders().items():
             self.assertEqual(desk[key], holder, key)
@@ -245,6 +247,215 @@ class HubRowTests(Staged):
         board.hub = Hub()
         self.assertEqual(board.hub_row(NAME)["task"], row["task"])
         self.assertIsNone(board.hub_row("nobody"))
+
+
+class MemoUnitTests(unittest.TestCase):
+    """1.9.x: `Memo` and `signature`, with no board: a memo answers "same" only when every condition holds."""
+
+    def setUp(self) -> None:
+        self.now = [100.0]
+        self.memo = taskparts.Memo(clock=lambda: self.now[0])
+        self.memo.remember("t", "files", 5, 1, 2, ("a",))
+
+    def hit(self, **over: Any) -> bool:
+        args: Dict[str, Any] = {"task": "t", "part": "files", "have": 5, "mark": 1, "row_v": 2, "sig": ("a",)}
+        args.update(over)
+        return self.memo.hit(args.pop("task"), args.pop("part"), args.pop("have"), args.pop("mark"), args.pop("row_v"), args.pop("sig"), **args)
+
+    def test_all_conditions_true_is_a_hit(self) -> None:
+        self.assertTrue(self.hit())
+
+    def test_each_condition_failing_is_a_miss(self) -> None:
+        for what, over in (("have of another version", {"have": 4}), ("have newer", {"have": 6}), ("have a string", {"have": "5"}), ("have none", {"have": None}), ("have a bool", {"have": True}),
+                           ("mark moved", {"mark": 2}), ("row v moved", {"row_v": 3}), ("row gone", {"row_v": None}), ("signature moved", {"sig": ("b",)}), ("signature unknown", {"sig": None}),
+                           ("look", {"look": True}), ("another part", {"part": "docs"}), ("another task", {"task": "u"})):
+            self.assertFalse(self.hit(**over), what)
+
+    def test_a_row_that_was_none_matches_none_only(self) -> None:
+        self.memo.remember("t", "docs", 3, 1, None, ())
+        self.assertTrue(self.memo.hit("t", "docs", 3, 1, None, ()))
+        self.assertFalse(self.memo.hit("t", "docs", 3, 1, 1, ()))
+
+    def test_the_keep_time_is_short_for_the_core_and_a_shown_part_and_long_for_the_rest(self) -> None:
+        self.memo.remember("t", "core", 7, 1, 2, ("core", "x"))
+        self.now[0] += taskparts.PART_KEEP_S - 1
+        self.assertTrue(self.hit(shown=True))
+        self.assertTrue(self.memo.hit("t", "core", 7, 1, 2, ("core", "x")))
+        self.now[0] += 2
+        self.assertFalse(self.hit(shown=True), "a shown part is kept for the short time")
+        self.assertFalse(self.memo.hit("t", "core", 7, 1, 2, ("core", "x")), "the core always")
+        self.assertTrue(self.hit(), "a part nobody looks at is kept for the long time")
+        self.now[0] += taskparts.PART_KEEP_FAR_S
+        self.assertFalse(self.hit())
+
+    def test_the_store_keeps_the_last_sixty_tasks_and_a_hit_renews_a_task(self) -> None:
+        memo = taskparts.Memo(kept=3)
+        for number in range(3):
+            memo.remember(f"t{number}", "files", 1, 1, 1, ())
+        self.assertTrue(memo.hit("t0", "files", 1, 1, 1, ()))  # renewed: no longer the oldest
+        memo.remember("t3", "files", 1, 1, 1, ())
+        self.assertFalse(memo.hit("t1", "files", 1, 1, 1, ()))
+        self.assertTrue(memo.hit("t0", "files", 1, 1, 1, ()))
+        self.assertEqual(len(memo.tasks), 3)
+        self.assertEqual(taskparts.Memo().kept, taskparts.KEPT_TASKS)
+
+    def test_nothing_is_remembered_without_a_signature_or_with_a_number_that_is_not_one(self) -> None:
+        memo = taskparts.Memo()
+        memo.remember("t", "files", 1, 1, 1, None)
+        memo.remember("t", "files", True, 1, 1, ())
+        memo.remember("t", "files", "1", 1, 1, ())
+        self.assertEqual(len(memo.tasks), 0)
+
+    def test_the_signature_of_the_stream_parts_moves_when_the_stream_grows(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            file = chatstream.stream_file(root, "tasks/x")
+            before = taskparts.signature(root, "tasks/x", "x", "scripts")
+            self.assertIsNotNone(before)
+            file.parent.mkdir(parents=True)
+            file.write_text("{}\n", encoding="utf-8")
+            made = taskparts.signature(root, "tasks/x", "x", "scripts")
+            self.assertNotEqual(before, made)
+            self.assertEqual(taskparts.signature(root, "tasks/x", "x", "scripts"), made)
+            with file.open("a", encoding="utf-8") as handle:
+                handle.write("{}\n")
+            self.assertNotEqual(taskparts.signature(root, "tasks/x", "x", "scripts"), made)
+            for part in taskparts.STREAM_PARTS:
+                self.assertEqual(taskparts.signature(root, "tasks/x", "x", part)[0], "stream", part)
+                self.assertIsNone(taskparts.signature(root, None, "x", part), "no task folder known: no memo")
+
+    def test_the_other_parts_have_an_empty_signature_and_touch_no_file_and_no_link(self) -> None:
+        calls: List[Any] = []
+        with mock.patch.object(taskparts.os, "stat", side_effect=AssertionError("a stat")):
+            for part in taskparts.PARTS:
+                if part == taskparts.CORE or part in taskparts.STREAM_PARTS:
+                    continue
+                self.assertEqual(taskparts.signature(Path("/nowhere"), "tasks/x", "x", part, lambda task, name: calls.append(task)), (), part)
+        self.assertEqual(calls, [])
+
+    def test_the_signature_of_the_core_moves_with_what_the_link_holds(self) -> None:
+        held = {"chat": {"state": "idle"}}
+        sig = lambda: taskparts.signature(Path("/nowhere"), "tasks/x", "x", "core", lambda task, name: held)  # noqa: E731
+        first = sig()
+        self.assertEqual(sig(), first)
+        held["chat"] = {"state": "busy"}
+        self.assertNotEqual(sig(), first)
+        self.assertIsNone(taskparts.signature(Path("/nowhere"), None, "x", "core", lambda task, name: held))
+        self.assertIsNone(taskparts.signature(Path("/nowhere"), "tasks/x", "x", "core", None))
+
+
+class MemoBoardTests(Staged):
+    """1.9.x: `Board.part` answers from the memo when the hub's mark, the row's v, the signature, `have` and the age all say nothing moved; the part is then not built."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.stage_job()
+        self.mark = [1]
+        self.hub.mark = lambda name: self.mark[0]  # the fake hub has no marks of its own
+        self.row = dict(taskdesk.row_of(self.root, NAME), v=1)
+        self.hub.rows[NAME] = self.row
+        self.now = [1000.0]
+        self.board.part_memo.clock = lambda: self.now[0]
+
+    def built(self, *args: Any, **kwargs: Any) -> Any:
+        """(answer, number of builds) of one ask."""
+        with mock.patch.object(self.board, "part_value", wraps=self.board.part_value) as spy:
+            return self.board.part(NAME, *args, **kwargs), spy.call_count
+
+    def test_the_same_ask_again_is_answered_without_a_build(self) -> None:
+        first, builds = self.built("files", 0)
+        self.assertEqual(builds, 1)
+        with mock.patch.object(self.board, "part_value", side_effect=AssertionError("built")) as spy:
+            self.assertEqual(self.board.part(NAME, "files", first["v"]), {"same": True})
+            self.assertEqual(self.board.part(NAME, "files", first["v"]), {"same": True})
+        spy.assert_not_called()
+
+    def test_a_have_of_another_version_never_gets_a_memo_same(self) -> None:
+        first, _ = self.built("files", 0)
+        for have in (0, first["v"] + 1, first["v"] - 1, "x", None, True):
+            got, builds = self.built("files", have)
+            self.assertEqual(builds, 1, have)
+            self.assertEqual(got["v"], first["v"], have)
+            self.assertIn("value", got)
+
+    def test_each_condition_failing_builds(self) -> None:
+        first, _ = self.built("files", 0)
+        v = first["v"]
+        self.assertEqual(self.built("files", v)[1], 0)
+        self.mark[0] += 1
+        self.assertEqual(self.built("files", v), ({"same": True}, 1), "the mark moved")
+        self.assertEqual(self.built("files", v)[1], 0, "and it is remembered again")
+        self.row["v"] = 2
+        self.assertEqual(self.built("files", v)[1], 1, "the row's v moved")
+        del self.hub.rows[NAME]
+        self.assertEqual(self.built("files", v)[1], 1, "no row now")
+        self.assertEqual(self.built("files", v)[1], 0, "no row, remembered as none")
+        self.hub.rows[NAME] = self.row
+        self.assertEqual(self.built("files", v)[1], 1)
+        self.now[0] += taskparts.PART_KEEP_FAR_S + 1
+        self.assertEqual(self.built("files", v)[1], 1, "too old")
+
+    def test_look_always_builds_and_shown_shortens_the_keep_time(self) -> None:
+        first, _ = self.built("files", 0)
+        v = first["v"]
+        self.assertEqual(self.built("files", v, look=True), ({"same": True}, 1))
+        self.assertEqual(self.built("files", v, look=True)[1], 1, "every time")
+        self.assertEqual(self.built("files", v)[1], 0)
+        self.now[0] += taskparts.PART_KEEP_S + 1
+        self.assertEqual(self.built("files", v)[1], 0, "not shown: the long keep time")
+        self.assertEqual(self.built("files", v, shown=True)[1], 1, "shown: the short one")
+        self.now[0] += taskparts.PART_KEEP_S + 1
+        self.assertEqual(self.built("core", 0)[1], 1)
+        self.assertEqual(self.built("core", self.board.versions.current(NAME)["core"])[1], 0)
+        self.now[0] += taskparts.PART_KEEP_S + 1
+        self.assertEqual(self.built("core", self.board.versions.current(NAME)["core"])[1], 1, "the core: always the short one")
+
+    def test_a_mark_that_moves_during_a_build_makes_the_next_ask_build(self) -> None:
+        real = self.board.part_value
+
+        def during(name: str, part: str) -> Any:
+            self.mark[0] += 1  # a command of the agent while the part is being built
+            return real(name, part)
+
+        with mock.patch.object(self.board, "part_value", side_effect=during):
+            first = self.board.part(NAME, "files", 0)
+        got, builds = self.built("files", first["v"])
+        self.assertEqual((got, builds), ({"same": True}, 1))
+        self.assertEqual(self.built("files", first["v"])[1], 0)
+
+    def test_the_stream_parts_build_again_when_the_stream_grows(self) -> None:
+        first, _ = self.built("scripts", 0)
+        self.assertEqual(self.built("scripts", first["v"])[1], 0)
+        file = chatstream.stream_file(self.root, self.row["task"])
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text('{"x": 1}\n', encoding="utf-8")
+        self.assertEqual(self.built("scripts", first["v"])[1], 1)
+        self.assertEqual(self.built("scripts", first["v"])[1], 0)
+        self.assertEqual(self.built("docs", 0)[1], 1)
+        file.write_text('{"x": 1}\n{"x": 2}\n', encoding="utf-8")
+        self.assertEqual(self.built("docs", self.board.versions.current(NAME)["docs"])[1], 0, "a part that does not read the stream does not look at it")
+
+    def test_the_core_builds_again_when_the_link_memory_changes(self) -> None:
+        first, _ = self.built("core", 0)
+        v = first["v"]
+        self.assertEqual(self.built("core", v)[1], 0)
+        with mock.patch.object(self.board.link, "status", return_value={"ready": True, "bound": 0, "unbound": 0, "why": "changed"}):
+            self.assertEqual(self.built("core", v)[1], 1)
+        with self.board.started_lock:
+            self.board.started[self.row["task"]] = {"what": "message", "since": "2026-01-01T00:00:00Z", "mono": 0.0, "before": "idle", "mark": ("", "", "")}
+        self.assertEqual(self.built("core", v)[1], 1, "the board's starting mark")
+
+    def test_a_ask_without_the_hub_marks_is_built(self) -> None:
+        del self.hub.mark
+        first, _ = self.built("files", 0)
+        self.assertEqual(self.built("files", first["v"]), ({"same": True}, 1))
+
+    def test_the_two_flags_are_strict_json_true_and_reach_the_board(self) -> None:
+        with mock.patch.object(self.board, "part", return_value={"same": True}) as spy:
+            for body, want in (({}, (False, False)), ({"look": True, "shown": True}, (True, True)), ({"look": "true", "shown": 1}, (False, False)), ({"look": True, "shown": False}, (True, False))):
+                self.assertEqual(self.post("/api/part", dict({"task": NAME, "part": "files", "have": 3}, **body))[0], 200)
+                kwargs = spy.call_args[1]
+                self.assertEqual((kwargs["look"], kwargs["shown"]), want, body)
 
 
 class VersionUnitTests(unittest.TestCase):

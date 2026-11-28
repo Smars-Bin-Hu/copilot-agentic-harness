@@ -6,15 +6,20 @@ import http.client
 import json
 import os
 import re
+import tempfile
 import threading
 import time
+import types
+from pathlib import Path
 from typing import Any, Dict, List, Optional
+import unittest
 from unittest import mock
 
 from taskcase import NAME, TASK
 from test_boardserve import ServeCase
 
-from core import config, notify
+from core import approvals, config, notify, tasks
+from core.logs import session_log_path
 from modules.task import boardserve, boardstream, task as task_ops
 
 
@@ -622,6 +627,128 @@ class RealHubTouchTests(ServeCase):
     def test_row_name_takes_a_path_or_a_name(self) -> None:
         name = boardserve.Board.row_name
         self.assertEqual([name("alpha"), name(f"{tasks_dir()}/alpha"), name(f"{tasks_dir()}/alpha/"), name("a\\b"), name(""), name("/"), name(5)], ["alpha", "alpha", "alpha", "b", "", "", ""])  # type: ignore[arg-type]
+
+
+class WatchedTests(unittest.TestCase):
+    """1.9.x: `Board.watched` (the hook log of each open task, two speeds, from the hub's memory) and `Board.approvals_moved`, on a stub that carries only what they use."""
+
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp())
+        self.snap: Any = None
+        stub = types.SimpleNamespace(root=self.root, lock=threading.Lock(), surfaces={}, approval_seen=None, SLOW_PARTS=boardserve.Board.SLOW_PARTS, row_name=boardserve.Board.row_name)
+        stub.hub = types.SimpleNamespace(peek=lambda: self.snap)
+        stub.task_is_open = lambda folder: (tasks.read(self.root, folder) or {}).get("status") == "open"
+        for name in ("watched", "open_tasks", "surface_of", "approvals_moved", "watch_explain"):
+            setattr(stub, name, getattr(boardserve.Board, name).__get__(stub))
+        self.board = stub
+
+    def make(self, name: str, session: str = "s1", status: str = "open", surface: str = "") -> str:
+        folder = f"{tasks.TASKS_DIR}/{name}"
+        state = self.root / folder / tasks.STATE_DIR / tasks.STATE_NAME
+        state.parent.mkdir(parents=True)
+        data = {"status": status, "session_id": session}
+        if surface:
+            data["surface"] = surface
+        state.write_text(json.dumps(data), encoding="utf-8")
+        return folder
+
+    def test_the_hook_log_is_watched_fast_under_its_task_and_the_markdown_files_slow(self) -> None:
+        folder = self.make("alpha", "s1")
+        self.make("beta", "", )  # no session: no log entry
+        self.make("gone", "s3", status="done")
+        found = self.board.watched()
+        log = str(session_log_path(self.root, "vscode", "s1"))
+        self.assertEqual(found[log], "alpha")
+        self.assertEqual(found[str(self.root / folder / ".task" / "task.json")], "alpha")
+        self.assertEqual(found[str(self.root / folder / "TODO.md")], ("alpha", "slow"))
+        for part in ("REQ.md", "PLAN.md", "TASK.md"):
+            self.assertEqual(found[str(self.root / folder / part)], ("alpha", "slow"))
+        self.assertEqual(found[str(approvals.path(self.root, approvals.ACTIONS))], "")
+        self.assertEqual(found[str(self.root / tasks.TASKS_DIR)], "")  # a task made or removed outside the board moves the folder
+        self.assertFalse(any("s3" in path for path in found))  # a closed task is not watched at all
+        self.assertEqual(len([path for path, who in found.items() if who == "beta"]), 1)  # task.json only
+
+    def test_the_surface_of_the_session_names_the_log_folder(self) -> None:
+        self.make("alpha", "s1", surface="cli")
+        self.assertIn(str(session_log_path(self.root, "cli", "s1")), self.board.watched())
+
+    def test_with_a_snapshot_the_list_comes_from_memory(self) -> None:
+        folder = self.make("alpha", "s1")
+        self.snap = {"rows": {"shown": {"task": folder, "status": "open", "session_id": "s1"}, "off": {"task": f"{tasks.TASKS_DIR}/off", "status": "done", "session_id": "s2"}}}
+        with mock.patch.object(tasks, "folders", side_effect=AssertionError("disk")), mock.patch.object(boardserve.Board, "task_is_open", side_effect=AssertionError("disk")):
+            found = self.board.watched()
+        self.assertEqual(found[str(self.root / folder / ".task" / "task.json")], "shown")  # the name the hub holds the row under
+        self.assertFalse(any("off" in path for path in found))
+
+    def entries(self, *items: Dict[str, Any]) -> str:
+        path = approvals.path(self.root, approvals.ACTIONS)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"entries": list(items)}), encoding="utf-8")
+        return str(path)
+
+    def test_approvals_mark_only_the_task_whose_entries_changed(self) -> None:
+        a, b = f"{tasks.TASKS_DIR}/alpha", f"{tasks.TASKS_DIR}/beta"
+        path = self.entries({"code": "1", "task": a, "n": 1}, {"code": "2", "task": b, "n": 1})
+        self.assertIsNone(self.board.approvals_moved(path))  # the first look has nothing to compare with
+        self.assertEqual(self.board.approvals_moved(path), [])
+        self.entries({"code": "1", "task": a, "n": 2}, {"code": "2", "task": b, "n": 1})
+        self.assertEqual(self.board.approvals_moved(path), ["alpha"])
+        self.entries({"code": "2", "task": b, "n": 1}, {"code": "3", "task": b, "n": 1})  # alpha's entry went, beta got one
+        self.assertEqual(self.board.approvals_moved(path), ["alpha", "beta"])
+
+    def test_an_entry_with_no_task_or_an_unreadable_file_marks_all(self) -> None:
+        a = f"{tasks.TASKS_DIR}/alpha"
+        path = self.entries({"code": "1", "task": a})
+        self.board.approvals_moved(path)
+        self.entries({"code": "1", "task": a}, {"code": "9", "session_id": "x"})  # a call that belongs to no task
+        self.assertIsNone(self.board.approvals_moved(path))
+        self.assertEqual(self.board.approvals_moved(path), [])  # the same entry again is no move
+        Path(path).write_text("{half", encoding="utf-8")
+        self.assertIsNone(self.board.approvals_moved(path))
+        self.assertIsNone(self.board.approvals_moved(str(self.root / "missing.json")))
+
+    def test_a_failed_read_keeps_the_last_good_baseline(self) -> None:
+        a = f"{tasks.TASKS_DIR}/alpha"
+        path = self.entries({"code": "1", "task": a, "n": 1})
+        self.board.approvals_moved(path)
+        Path(path).write_text("{half", encoding="utf-8")
+        self.assertIsNone(self.board.approvals_moved(path))
+        self.entries({"code": "1", "task": a, "n": 2})  # changed while it could not be read
+        self.assertEqual(self.board.approvals_moved(path), ["alpha"])
+
+    def test_the_explain_dispatcher_answers_for_the_approvals_file_only(self) -> None:
+        a = f"{tasks.TASKS_DIR}/alpha"
+        path = self.entries({"code": "1", "task": a, "n": 1})
+        self.board.watch_explain(path)  # baseline
+        self.assertIsNone(self.board.watch_explain(str(self.root / tasks.TASKS_DIR)))  # any other path: all
+        self.assertEqual(self.board.approval_seen is not None, True)  # and the baseline is kept
+        self.entries({"code": "1", "task": a, "n": 2})
+        self.assertEqual(self.board.watch_explain(path), ["alpha"])
+
+    def test_the_approvals_file_is_read_only_when_it_moved(self) -> None:
+        path = self.entries({"code": "1", "task": f"{tasks.TASKS_DIR}/alpha"})
+        calls: List[Any] = []
+        real = Path.read_text
+
+        def counted(self: Path, *a: Any, **k: Any) -> str:
+            calls.append(str(self))
+            return real(self, *a, **k)
+
+        from modules.task import statehub
+        hub = statehub.Hub(lambda: {"rows": [{"name": "alpha"}]}, watch=lambda: {path: ""}, clock=lambda: 1000.0 + self.tick[0])
+        hub.explain = self.board.watch_explain
+        self.tick = [0.0]
+        with mock.patch.object(Path, "read_text", counted):
+            hub.step()
+            for _ in range(3):
+                self.tick[0] += statehub.WATCH_EVERY + 0.1
+                hub.step()
+            self.assertEqual([c for c in calls if c == path], [])  # nothing moved: no read
+            time.sleep(0.01)
+            self.entries({"code": "1", "task": f"{tasks.TASKS_DIR}/alpha", "n": 2})
+            self.tick[0] += statehub.WATCH_EVERY + 0.1
+            hub.step()
+            self.assertEqual([c for c in calls if c == path], [path])
 
 
 def tasks_dir() -> str:

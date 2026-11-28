@@ -112,6 +112,7 @@
   // A parked frame is shown again. A page that can never recover on its own (archived or removed when it was parked, its loader dead, its poll stopped after three offline misses) loads itself again.
   function reshownPage() {
     if (ui.gone || loader.dead() || (poller && poller.stopped())) { location.reload(); return; }
+    loader.look();  // 1.9.x: shown again: built, not answered from the memo
     checking = true;
     setFoot();
     const done = () => { checking = false; setFoot(); };
@@ -3139,6 +3140,7 @@
       loader.start();
       if (STORE.on()) STORE.watch(() => loader.check());
       document.addEventListener("harness:reshown", reshownPage);
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) loader.look(); });  // 1.9.x: the person came back: the first poll is built, not answered from the memo
     }
     // 1.9.x parts: end
     if (current === "trace" && !loader) pull();  // opened on this tab: the page came without the tree

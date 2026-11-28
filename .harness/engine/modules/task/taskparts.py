@@ -11,14 +11,15 @@ import hashlib
 import json
 import os
 import threading
+import time
 from collections import OrderedDict
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from core import calls, outbox, tasks
 from core.paths import utc_now
 
-from . import accept, autorun, callrecord, commitmsg, common, evidence, health, task as task_ops, taskdesk, taskfiles, taskreopen, taskreview, taskstages, tasktrace
+from . import accept, autorun, callrecord, chatstream, commitmsg, common, evidence, health, task as task_ops, taskdesk, taskfiles, taskreopen, taskreview, taskstages, tasktrace
 from .statehub import TIME_FIELDS
 
 CORE = "core"
@@ -31,6 +32,9 @@ NEW_KEYS = ("docs_core", "hints", "parts")  # keys of `core` that the desk has n
 CORE_DOCS = (tasks.TASK_FILE, tasks.REQ_FILE, tasks.PLAN_NAME, tasks.TODO_FILE)  # the documents that Overview, Requirement, Plan and TODO draw
 WRITES_BACK = ("dev", "kb")  # as in desk.js: the kinds that have a plan, a diff and a commit
 KEPT_TASKS = 60  # the tasks whose versions are kept
+PART_KEEP_S = 120.0  # 1.9.x: how long a memo answers "same" for `core` and for a part of the tab that is shown (the clock-driven fields of `core` and the "starting" late mark need this cap)
+PART_KEEP_FAR_S = 600.0  # and for the parts nobody looks at: they are asked once in 30 s
+STREAM_PARTS = ("scripts", "runs", "tree", "trace")  # the parts that read `.task/stream.jsonl`, which the board's own chat link appends to and nothing marks the task for
 HINT_FILES = {"req": tasks.REQ_FILE, "todo": tasks.TODO_FILE, "log": tasks.LOG_FILE}
 OWN_DOCS = {tasks.TASK_FILE, tasks.REQ_FILE, tasks.TODO_FILE, tasks.LOG_FILE, "DESIGN.md", "RCA.md"}  # a document with a tab of its own, whatever the kind of the task
 
@@ -294,3 +298,69 @@ def answer(versions: Versions, name: str, part: str, value: Dict[str, Any], have
     if isinstance(have, int) and not isinstance(have, bool) and have == number:
         return {"same": True}
     return {"v": number, "value": value}
+
+
+def _stat_of(path: Path) -> Optional[Tuple[int, int]]:
+    """`(mtime_ns, size)` of a file: one stat. Missing is a value of its own; any other error is None (unknown: no memo)."""
+    try:
+        info = os.stat(str(path))
+    except FileNotFoundError:
+        return (0, -1)
+    except OSError:
+        return None
+    return (info.st_mtime_ns, info.st_size)
+
+
+def signature(root: Path, task: Optional[str], name: str, part: str, link_view: Optional[Callable[[str, str], Any]] = None) -> Optional[Tuple[Any, ...]]:
+    """1.9.x: what a part's value can depend on that the hub's marks do not cover, as a small comparable tuple. Memory and at most one stat, never a walk, never a file read.
+    `core`: a digest of what `link_view(task, name)` gives (the chat link's memory for the task, the board's "starting" mark). `scripts`, `runs`, `tree`, `trace`: the stat of the task's `stream.jsonl`.
+    The others: empty (the marks and the row's `v` say it). None: it cannot be told (no task folder known, no link view, an unreadable stat): the caller computes and remembers nothing."""
+    if part == CORE:
+        if not task or link_view is None:
+            return None
+        return ("core", digest(link_view(task, name)))
+    if part in STREAM_PARTS:
+        if not task:
+            return None
+        found = _stat_of(chatstream.stream_file(root, task))
+        return None if found is None else ("stream",) + found
+    return ()
+
+
+class Memo:
+    """1.9.x: what was seen when a part of a task was last computed: `{mark, row_v, sig, at, number}`. `hit` says whether a page that holds `number` may be told "same" without building the part again.
+    All of these must hold: the page's `have` is the remembered number, the hub's mark of the task and the version of its row are what they were, the signature is the same, the memo is younger than
+    its keep time (shorter for `core` and a shown part), and nobody asked to look. The caller takes mark, row version and signature BEFORE it builds, so a change during the build is seen by the next ask.
+    For what the board shows only: nothing that decides whether a call is allowed reads this. In memory, for the `kept` tasks asked for last; thread-safe."""
+
+    def __init__(self, kept: int = KEPT_TASKS, clock: Callable[[], float] = time.monotonic) -> None:
+        self.kept = kept
+        self.clock = clock
+        self.lock = threading.Lock()
+        self.tasks: "OrderedDict[str, Dict[str, Dict[str, Any]]]" = OrderedDict()
+
+    def keep_for(self, part: str, shown: bool) -> float:
+        return PART_KEEP_S if part == CORE or shown else PART_KEEP_FAR_S
+
+    def hit(self, task: str, part: str, have: Any, mark: int, row_v: Any, sig: Any, shown: bool = False, look: bool = False) -> bool:
+        if look or sig is None or not isinstance(have, int) or isinstance(have, bool):
+            return False
+        with self.lock:
+            held = self.tasks.get(task)
+            found = held.get(part) if held else None
+            if found is None or found["number"] != have or found["mark"] != mark or found["row_v"] != row_v or found["sig"] != sig:
+                return False
+            if self.clock() - found["at"] >= self.keep_for(part, shown):
+                return False
+            self.tasks.move_to_end(task)
+            return True
+
+    def remember(self, task: str, part: str, number: Any, mark: int, row_v: Any, sig: Any) -> None:
+        if sig is None or not isinstance(number, int) or isinstance(number, bool):
+            return
+        with self.lock:
+            held = self.tasks.pop(task, {})
+            held[part] = {"mark": mark, "row_v": row_v, "sig": sig, "at": self.clock(), "number": number}
+            self.tasks[task] = held
+            while len(self.tasks) > self.kept:
+                self.tasks.popitem(last=False)

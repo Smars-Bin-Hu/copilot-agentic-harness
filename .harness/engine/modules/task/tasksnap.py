@@ -58,7 +58,18 @@ def is_result(relative: str) -> bool:
 def result_files(root: Path, task: str) -> List[Tuple[str, Path]]:
     """Every result file of the task, as (path inside the task, file), sorted. In one drawing of the board the folder is walked once (1.9): the row asks for the
     files (is there a result yet) and for their digests (the dots of the checks), the stage ribbon and the Review data ask again. Outside a pass: walked every time."""
+    if filecache.keeping():  # 1.9.x: the board keeps its walks: take it from the directory entries, once for the files and their digests
+        return list(filecache.held("snap.files\0" + str(root) + "\0" + task, lambda: [(item[0], item[1]) for item in entry_files(root, task)]))
     return list(filecache.held("snap.files\0" + str(root) + "\0" + task, lambda: found_files(root, task)))
+
+
+def entry_files(root: Path, task: str) -> List[Tuple[str, Path, int, Any]]:
+    """1.9.x, only where the board keeps its walks (`filecache.keeping`): the result files as `found_files` gives them (same files, same order), each with its size and its stat, from
+    `filecache.walk_files` (the directory entries) instead of a file check per path. Held like the other walks, so the files and their digests share it."""
+    def make() -> List[Tuple[str, Path, int, Any]]:
+        return [(relative, path, size, info) for relative, path, size, _mtime, info in filecache.walk_files(tasks.task_dir(root, task)) if is_result(relative)]
+
+    return filecache.held("snap.walk\0" + str(root) + "\0" + task, make)
 
 
 def found_files(root: Path, task: str) -> List[Tuple[str, Path]]:
@@ -82,7 +93,10 @@ def listing(root: Path, task: str) -> List[Dict[str, Any]]:
     it twice (the dots of the checks), the stage ribbon once and the Review tab once, and on a task of 700 files each walk was some 3,500 file checks.
     Each caller gets its own copy. Outside a pass (the command line, a hook, the gate) the folder is walked every time, as before.
     A board with the hub core keeps the walk a few seconds across its drawings (`filecache.held`), until the hub is told the task changed."""
-    made = filecache.held("snap.listing\0" + str(root) + "\0" + task, lambda: walked(root, task))
+    if filecache.keeping():  # 1.9.x: size and stamp come with the directory entry; the file is not checked again to hash it
+        made = filecache.held("snap.listing\0" + str(root) + "\0" + task, lambda: [{"path": relative, "sha256": filecache.sha256_known(path, info), "bytes": size} for relative, path, size, info in entry_files(root, task)])
+    else:
+        made = filecache.held("snap.listing\0" + str(root) + "\0" + task, lambda: walked(root, task))
     return [dict(item) for item in made]
 
 

@@ -735,6 +735,170 @@ class MarkTests(unittest.TestCase):
         self.later(hub, statehub.WATCH_EVERY + 0.1)
         self.assertEqual((hub.mark("a"), hub.mark("b")), (a + 2, b))
 
+    # ---- 1.9.x: two speeds, and the approvals file naming its tasks
+    def speed_case(self) -> Any:
+        folder = tempfile.mkdtemp()
+        paths = {name: os.path.join(folder, name) for name in ("a.json", "a.log", "a.md", "b.json")}
+        for path in paths.values():
+            self.write(path, "1")
+        owners = lambda p: {p["a.json"]: "a", p["a.log"]: "a", p["a.md"]: ("a", "slow"), p["b.json"]: "b"}  # noqa: E731
+        return self.f.hub(watch=lambda: owners(paths)), paths
+
+    def test_a_task_value_may_be_a_name_or_a_name_with_slow(self) -> None:
+        hub, paths = self.speed_case()
+        a, b = hub.mark("a"), hub.mark("b")
+        self.write(paths["a.log"])  # a fast path of task a (a hook log)
+        self.later(hub, statehub.WATCH_EVERY + 0.1)
+        self.assertEqual((hub.mark("a"), hub.mark("b")), (a + 1, b))
+
+    def test_fast_paths_are_looked_at_every_time_and_slow_ones_every_fifteen_seconds(self) -> None:
+        hub, paths = self.speed_case()
+        stats: List[str] = []
+        real = os.stat
+
+        def counted(path: Any, *args: Any, **kw: Any) -> Any:
+            stats.append(str(path))
+            return real(path, *args, **kw)
+
+        with mock.patch.object(statehub.os, "stat", counted):
+            for _ in range(5):  # 5 looks of 3.1 s: 15.5 s
+                self.later(hub, statehub.WATCH_EVERY + 0.1)
+        stats = [path for path in stats if path in paths.values()]
+        slow = [path for path in stats if path == paths["a.md"]]
+        fast = [path for path in stats if path == paths["a.json"]]
+        self.assertEqual(len(fast), 5)
+        self.assertEqual(len(slow), 1)  # its turn came once in 15.5 s
+
+    def test_a_slow_path_changed_is_seen_at_its_turn_not_before(self) -> None:
+        hub, paths = self.speed_case()
+        a = hub.mark("a")
+        self.write(paths["a.md"])
+        self.later(hub, statehub.WATCH_EVERY + 0.1)
+        self.assertEqual(hub.mark("a"), a)  # not its turn yet
+        for _ in range(4):
+            self.later(hub, statehub.WATCH_EVERY + 0.1)
+        self.assertEqual(hub.mark("a"), a + 1)  # seen once, at the turn (about 15 s on)
+
+    def test_the_first_slow_look_is_no_move(self) -> None:
+        hub, paths = self.speed_case()
+        a, calls = hub.mark("a"), self.f.calls
+        for _ in range(6):  # past the first turn of the slow paths
+            self.later(hub, statehub.WATCH_EVERY + 0.1)
+        self.assertEqual((hub.mark("a"), self.f.calls), (a, calls))
+
+    def test_a_slow_path_new_to_the_list_is_a_baseline_but_one_that_appears_later_is_a_move(self) -> None:
+        folder = tempfile.mkdtemp()
+        there, late = os.path.join(folder, "t.json"), os.path.join(folder, "late.md")
+        listed = {there: "a"}
+        hub = self.f.hub(watch=lambda: dict(listed))
+        self.write(there, "1")
+        self.later(hub, statehub.WATCH_EVERY + 0.1)
+        a = hub.mark("a")
+        listed[late] = ("a", "slow")  # the task opened: its slow path is new to the list
+        for _ in range(6):
+            self.later(hub, statehub.WATCH_EVERY + 0.1)
+        self.assertEqual(hub.mark("a"), a)
+        self.write(late, "x")  # the file is made after it was watched as missing
+        for _ in range(6):
+            self.later(hub, statehub.WATCH_EVERY + 0.1)
+        self.assertEqual(hub.mark("a"), a + 1)
+
+    def test_a_change_during_a_build_is_still_seen_at_the_next_look(self) -> None:
+        hub, paths = self.speed_case()
+        for _ in range(6):
+            self.later(hub, statehub.WATCH_EVERY + 0.1)
+        original = self.f.build
+
+        def build_and_write() -> Dict[str, Any]:
+            data = original()
+            self.write(paths["a.json"], "during")  # fast path changes while the build runs
+            self.write(paths["a.md"], "during")  # slow one too
+            return data
+
+        hub._build = build_and_write  # noqa: SLF001
+        hub.touch("b")
+        self.later(hub, statehub.COALESCE + 0.1)  # the build that writes
+        hub._build = original  # noqa: SLF001
+        a = hub.mark("a")
+        self.later(hub, statehub.WATCH_EVERY + 0.1)
+        self.assertEqual(hub.mark("a"), a + 1)  # the fast one, at the next look
+        for _ in range(6):
+            self.later(hub, statehub.WATCH_EVERY + 0.1)
+        self.assertGreaterEqual(hub.mark("a"), a + 2)  # the slow one, at its turn
+
+    def test_the_meter_counts_the_paths_looked_at(self) -> None:
+        hub, _paths = self.speed_case()
+        base = self.count("hub.watch.paths")
+        self.later(hub, statehub.WATCH_EVERY + 0.1)
+        self.assertEqual(self.count("hub.watch.paths") - base, 3)  # a.json, a.log, b.json: the slow one is not due
+
+    def test_explain_names_the_tasks_of_a_moved_shared_path_and_is_asked_only_when_it_moved(self) -> None:
+        hub, paths = self.watch_case(lambda p: {p["a.json"]: "a", p["shared.json"]: ""})
+        asked: List[str] = []
+        hub.explain = lambda path: asked.append(path) or ["b"]
+        a, b = hub.mark("a"), hub.mark("b")
+        self.later(hub, statehub.WATCH_EVERY + 0.1)
+        self.assertEqual(asked, [])
+        self.write(paths["shared.json"])
+        self.later(hub, statehub.WATCH_EVERY + 0.1)
+        self.assertEqual(asked, [paths["shared.json"]])
+        self.assertEqual((hub.mark("a"), hub.mark("b")), (a, b + 1))
+        self.assertEqual((self.count("hub.missed.named"), self.count("hub.missed.all")), (1, 0))
+
+    def test_explain_that_says_none_or_raises_marks_all(self) -> None:
+        for answer in (lambda path: None, lambda path: 1 / 0):
+            hub, paths = self.watch_case(lambda p: {p["shared.json"]: ""})
+            hub.explain = answer
+            a, b = hub.mark("a"), hub.mark("b")
+            self.write(paths["shared.json"])
+            self.later(hub, statehub.WATCH_EVERY + 0.1)
+            self.assertEqual((hub.mark("a"), hub.mark("b")), (a + 1, b + 1))
+
+    def test_a_file_that_moved_before_a_build_still_moves_its_mark_and_is_in_the_build(self) -> None:
+        hub, paths = self.watch_case(lambda p: {p["a.json"]: "a", p["b.json"]: "b"})
+        a, b = hub.mark("a"), hub.mark("b")
+        self.write(paths["a.json"])
+        hub.touch("b")  # a build is due, and no look of the watch came first
+        self.f.now += statehub.COALESCE + 0.1
+        hub.step()
+        self.assertEqual((hub.mark("a"), hub.mark("b")), (a + 1, b + 1))
+        self.assertEqual(self.count("hub.missed"), 0)  # no look started this build
+        self.assertEqual(self.count("hub.missed.named"), 1)
+
+    def test_the_names_of_a_file_that_moved_before_a_build_are_in_what_the_build_is_for(self) -> None:
+        hub, paths = self.watch_case(lambda p: {p["a.json"]: "a", p["b.json"]: "b"})
+        told: List[str] = []
+        hub.on_touch = told.append
+        self.write(paths["a.json"])
+        hub._dirty = True  # noqa: SLF001
+        hub._refresh(self.f.now)  # noqa: SLF001
+        self.assertEqual(hub._building, (False, frozenset({"a"})))  # noqa: SLF001
+        self.assertEqual(told, ["a"])
+
+    def test_a_marks_key_that_moved_before_a_build_still_moves_its_mark(self) -> None:
+        box: Dict[str, Any] = {"": 0, "a": 1}
+        hub = Hub(self.f.build, marks=lambda: dict(box), clock=self.f.clock)
+        hub.step()
+        a, b = hub.mark("a"), hub.mark("b")
+        box["a"] = 2
+        hub._dirty = True  # noqa: SLF001
+        hub._refresh(self.f.now)  # noqa: SLF001
+        self.assertEqual((hub.mark("a"), hub.mark("b")), (a + 1, b))
+        self.assertEqual(hub._building, (False, frozenset({"a"})))  # noqa: SLF001
+        self.assertEqual(self.count("hub.marks"), 0)
+
+    def test_the_first_build_counts_no_move(self) -> None:
+        hub, _paths = self.watch_case(lambda p: {p["a.json"]: "a"})
+        self.assertEqual((self.count("hub.missed.named"), self.count("hub.missed.all")), (0, 0))
+        self.assertEqual(hub.mark("a"), 0)
+
+    def test_peek_gives_the_snapshot_and_never_builds(self) -> None:
+        hub = Hub(self.f.build, clock=self.f.clock)
+        self.assertIsNone(hub.peek())
+        self.assertEqual(self.f.calls, 0)
+        hub.step()
+        self.assertEqual(sorted(hub.peek()["rows"]), ["a", "b"])  # type: ignore[index]
+
     def marked(self, value: Any) -> Any:
         box = [value]
         hub = Hub(self.f.build, marks=lambda: box[0], clock=self.f.clock)

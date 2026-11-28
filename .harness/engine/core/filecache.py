@@ -83,24 +83,74 @@ def in_pass(key: str, make: Callable[[], Any]) -> Any:
 
 _keep_s = 0.0  # 1.9: how long `held` keeps a value across passes; 0: not at all (the classic board, a hook, the command line)
 _held: "OrderedDict[str, Tuple[float, Any]]" = OrderedDict()
-_drops = 0  # counts every drop of kept values: a value made while a drop happened is not kept (its walk may have begun before the change)
+_drop_seq = 0  # 1.9.x: counts every drop of kept values; a value made while a drop that concerns it happened is not kept (its walk may have begun before the change)
+_drop_log: List[Tuple[int, str, str]] = []  # the last drops: (number, "all" | "word" | "path", what); a drop that concerns another task must not stop this task's walk from being kept
 MAX_HELD = 400
+MAX_DROP_LOG = 256
+
+
+def _log_drop(kind: str, what: str = "") -> None:
+    """Note a drop (caller holds `_lock`)."""
+    global _drop_seq
+    _drop_seq += 1
+    _drop_log.append((_drop_seq, kind, what))
+    if len(_drop_log) > MAX_DROP_LOG:
+        del _drop_log[0]
+
+
+def _last_part(key: str) -> str:
+    return key.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+
+
+def _path_hits(key: str, where: str) -> bool:
+    """Can a write at `where` (a normalised absolute path) change the walk `key` is about? The key is `<what>`, root and task joined by a NUL character; the task folder is root/task. Yes when `where` is in the folder, or is a
+    folder above it; a key in another form, or a folder that cannot be placed: yes (the safe side). The root the board knows and the path a writer gives may differ by a link, so the task's own path
+    (`.../tasks/<name>`) found anywhere in `where` counts too: more drops, never fewer."""
+    parts = key.split("\0")
+    if len(parts) < 3 or not parts[2]:
+        return True
+    sep = os.sep
+    folder = os.path.normcase(os.path.normpath(os.path.join(parts[1], parts[2])))
+    task = os.path.normcase(os.path.normpath(parts[2]))
+    inside, outside = where + sep, folder + sep
+    return inside.startswith(outside) or outside.startswith(inside) or (sep + task + sep) in inside
+
+
+def _dropped_since(key: str, seq: int) -> bool:
+    """Did a drop that concerns `key` happen after drop number `seq`? (caller holds `_lock`)"""
+    if seq == _drop_seq:
+        return False
+    if not _drop_log or _drop_log[0][0] > seq + 1:  # the note of some drops is gone: assume the worst
+        return True
+    for number, kind, what in _drop_log:
+        if number <= seq:
+            continue
+        if kind == "all" or (kind == "word" and _last_part(key) == what) or (kind == "path" and _path_hits(key, what)):
+            return True
+    return False
 
 
 def keep(seconds: float) -> None:
     """The board with the hub core keeps what `held` made for `seconds` across its drawings (0: off, and what was kept is dropped)."""
-    global _keep_s, _drops
+    global _keep_s
     _keep_s = max(0.0, float(seconds))
     if not _keep_s:
         with _lock:
-            _drops += 1
+            _log_drop("all")
             _held.clear()
+
+
+def keeping() -> bool:
+    """True when `held` keeps values across drawings and this thread is inside a pass: exactly where a walk of a task folder is kept, so the board may take the cheaper walk by directory entries.
+    False in the command line, a hook, the gate and the classic board: there the folder is walked as always."""
+    return bool(_keep_s) and getattr(_pass, "kept", None) is not None
 
 
 def held(key: str, make: Callable[[], Any]) -> Any:
     """`in_pass`, and with `keep` on the value also serves the later drawings of the board for that long (the walk of a task folder: on a task of 700 files it is
     some 2,000 file checks, and a page that is open asked for it every 3 s). Only inside a pass: the command line, a hook and the gate always get `make()`.
-    What is kept is dropped by `unhold` (the hub was told of a change), by a write of this process (`forget`), and when the time is over. The callers must not change it."""
+    What is kept is dropped by `unhold` (the hub was told of a change), by a write of this process inside that task's folder (`forget`), and when the time is over. The callers must not change it.
+    The key is `<what>`, root and task joined by a NUL character (task: the repository-relative folder)."""
     store = getattr(_pass, "kept", None)
     if store is None:
         return make()
@@ -112,14 +162,14 @@ def held(key: str, make: Callable[[], Any]) -> Any:
     now = time.monotonic()
     with _lock:
         got = _held.get(key)
-        drops = _drops
+        seq = _drop_seq
     if got is not None and now - got[0] < _keep_s:
         value = got[1]
         counts["held_hit"] = counts.get("held_hit", 0) + 1
     else:
         value = make()
         with _lock:
-            if drops == _drops:  # nobody said "changed" while it was made; its age counts from before the walk
+            if not _dropped_since(key, seq):  # nobody said "changed" for this task while it was made; its age counts from before the walk
                 _held[key] = (now, value)
                 _held.move_to_end(key)
                 while len(_held) > MAX_HELD:
@@ -129,18 +179,15 @@ def held(key: str, make: Callable[[], Any]) -> Any:
 
 
 def unhold(word: str = "") -> None:
-    """Drop what `held` keeps for the task called `word` (the last part of the path in the key), or everything when `word` is empty or names nothing kept:
-    somebody said the task changed, so the next drawing walks again."""
-    global _drops
+    """Drop what `held` keeps for the task called `word` (the last part of the path in the key); `word` empty: everything (somebody changed something and cannot say what). A name that
+    names nothing kept drops nothing (1.9.x): the walks that are kept are of other tasks, and the time limit still ends them."""
     with _lock:
-        _drops += 1
-        if not _held:
-            return
-        mine = [key for key in _held if word and key.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1] == word]
-        if not mine:
+        if not word:
+            _log_drop("all")
             _held.clear()
             return
-        for key in mine:
+        _log_drop("word", word)
+        for key in [key for key in _held if _last_part(key) == word]:
             del _held[key]
 
 
@@ -152,11 +199,20 @@ def passing() -> bool:
 def forget(path: Union[str, Path]) -> None:
     """This process wrote `path` (or made it, or moved it): the pass forgets what it read of that file, of the folder it is in, and every value `in_pass` made (it may rest on the file), so the next read looks again.
     Outside a pass: nothing to do (every read stats). Never raises."""
-    global _drops
-    if _keep_s:  # a write by the board itself: nothing kept across drawings is trusted any more, nor what a walk that runs now will give
-        with _lock:
-            _drops += 1
-            _held.clear()
+    if _keep_s:  # 1.9.x: a write by the board itself drops what is kept for the task folder it is in, not the walks of the other tasks (a hook call writes session state all the time)
+        try:
+            raw = os.fspath(path)
+            if not os.path.isabs(raw):
+                raise ValueError("a path that cannot be placed")
+            where = os.path.normcase(os.path.normpath(raw))
+            with _lock:
+                _log_drop("path", where)
+                for key in [key for key in _held if _path_hits(key, where)]:
+                    del _held[key]
+        except Exception:  # noqa: BLE001 - cannot place it: drop everything, and never stop a write
+            with _lock:
+                _log_drop("all")
+                _held.clear()
     store = getattr(_pass, "kept", None)
     if not store:
         return
@@ -169,8 +225,9 @@ def forget(path: Union[str, Path]) -> None:
         return
 
 
-def _kept_or(target: Path, kind: str, make: Callable[[Path], Any], size_limit: int = MAX_BYTES) -> Any:
-    """What `make(target)` gives, kept under (kind, path) while the file does not change. In a pass: stat once, then the pass's value."""
+def _kept_or(target: Path, kind: str, make: Callable[[Path], Any], size_limit: int = MAX_BYTES, info: Any = None) -> Any:
+    """What `make(target)` gives, kept under (kind, path) while the file does not change. In a pass: stat once, then the pass's value.
+    `info`: the stat of the file the caller already has (1.9.x, the walk by directory entries); then the file is not stat-ed again. The same stamp, so the same rule for reuse."""
     key = f"{kind}\0{os.path.abspath(target)}"
     in_pass = getattr(_pass, "kept", None)
     if in_pass is not None:
@@ -178,8 +235,9 @@ def _kept_or(target: Path, kind: str, make: Callable[[Path], Any], size_limit: i
         if seen is not None:
             counts["pass_hit"] += 1
             return seen[1]
-    info = os.stat(target)
-    counts["stat"] += 1
+    if info is None:
+        info = os.stat(target)
+        counts["stat"] += 1
     stamp = (info.st_mtime_ns, info.st_size, info.st_ino, info.st_ctime_ns)
     with _lock:
         found = _kept.get(key)
@@ -220,18 +278,58 @@ def read_text(path: Union[str, Path], encoding: str = "utf-8", errors: str = "st
     return _kept_or(target, f"text:{encoding}:{errors}", lambda where: where.read_text(encoding=encoding, errors=errors))
 
 
+def _digest(where: Path) -> str:
+    found = hashlib.sha256()
+    with where.open("rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            found.update(block)
+    return found.hexdigest()
+
+
 def sha256(path: Union[str, Path]) -> str:
     """The sha256 of the file (hex), kept while the file does not change; any size (only the digest is kept). Raises OSError as reading would."""
     target = Path(path)
+    return _kept_or(target, "sha256", _digest, size_limit=1 << 62) if _on else _digest(target)
 
-    def digest(where: Path) -> str:
-        found = hashlib.sha256()
-        with where.open("rb") as handle:
-            for block in iter(lambda: handle.read(1 << 20), b""):
-                found.update(block)
-        return found.hexdigest()
 
-    return _kept_or(target, "sha256", digest, size_limit=1 << 62) if _on else digest(target)
+def sha256_known(path: Union[str, Path], info: Any) -> str:
+    """`sha256`, for a file whose stat the caller has just made (`walk_files`): the same store and the same stamp (mtime, size, inode, change time), so a file that changed is hashed again and one that did not
+    is not; the file is not stat-ed a second time. Off: hashed every time."""
+    target = Path(path)
+    return _kept_or(target, "sha256", _digest, size_limit=1 << 62, info=info) if _on else _digest(target)
+
+
+def walk_files(folder: Union[str, Path]) -> List[Tuple[str, Path, int, int, Any]]:
+    """1.9.x: every regular file under `folder` as `(path from the folder with "/", the file as a Path, size, mtime_ns, stat)`, read from the directory entries (one stat per file on POSIX, none
+    for the listing itself): the walk the board keeps for a few seconds. It gives the files `sorted(folder.rglob("*"))` gives when filtered by `is_file() and not is_symlink()`, in that order
+    (the order of `Path` objects, part by part: it is the order a check's digest was made in, so the paths are sorted as Paths, not as text). Python 3.9 and 3.12 agree on what that is:
+    a link to a file is left out (`is_symlink`), a link to a folder is not entered and is no file, a broken link is no file; a folder that cannot be read, or has gone, gives nothing (3.12 does the same;
+    3.9 raises for a folder that went in the middle of the walk, here it is skipped). Used only where `keeping()`: a hook, the gate and the command line walk with `rglob` as before."""
+    base = Path(folder)
+    found: List[Tuple[str, Path, int, int, Any]] = []
+    stack: List[Tuple[str, Tuple[str, ...]]] = [(os.fspath(base), ())]
+    while stack:
+        where, parts = stack.pop()
+        try:
+            with os.scandir(where) as scanned:
+                entries = list(scanned)
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append((entry.path, parts + (entry.name,)))
+                    continue
+                if not entry.is_file(follow_symlinks=False):
+                    continue
+                # Windows: the listing's own stat has no inode number, the stamp of `sha256` has one: stat it as before there
+                info = os.stat(entry.path, follow_symlinks=False) if os.name == "nt" else entry.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            names = parts + (entry.name,)
+            found.append(("/".join(names), base.joinpath(*names), info.st_size, info.st_mtime_ns, info))
+    found.sort(key=lambda item: item[1])
+    return found
 
 
 def names(path: Union[str, Path]) -> List[Tuple[str, bool]]:

@@ -9,6 +9,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 from typing import List
 
 import support  # noqa: F401  (puts the engine on sys.path)
@@ -146,24 +147,104 @@ class HeldTests(unittest.TestCase):
         self.ask()
         self.assertEqual(filecache.held("snap\0/root\0tasks/one", self.make), 2)
 
-    def test_unhold_drops_the_named_task_only_and_everything_for_a_name_nobody_has(self) -> None:
-        filecache.keep(30)
-        self.ask("snap\0/root\0tasks/one")
-        self.ask("snap\0/root\0tasks/two")
-        filecache.unhold("one")
-        self.assertEqual(self.ask("snap\0/root\0tasks/two"), 2)  # still the kept one
-        self.assertEqual(self.ask("snap\0/root\0tasks/one"), 3)  # made again
-        filecache.unhold("a name the board shows that is no folder")
-        self.assertEqual(self.ask("snap\0/root\0tasks/two"), 4)
-        filecache.unhold()
-        self.assertEqual(self.ask("snap\0/root\0tasks/two"), 5)
+    def kept_keys(self, *keys: str) -> List[bool]:
+        """Which of the keys still have their value kept (asking makes the missing ones again)."""
+        out = []
+        for key in keys:
+            before = len(self.made)
+            self.ask(key)
+            out.append(len(self.made) == before)
+        return out
 
-    def test_a_write_by_this_process_drops_what_is_kept(self) -> None:
+    def test_unhold_drops_the_named_task_only_a_name_nobody_has_drops_nothing_and_no_name_drops_everything(self) -> None:
         filecache.keep(30)
-        self.ask()
-        folder = Path(tempfile.mkdtemp())
-        state.atomic_write(folder / "b.json", {})
-        self.assertEqual(self.ask(), 2)
+        one, two = "snap\0/root\0tasks/one", "snap\0/root\0tasks/two"
+        self.kept_keys(one, two)
+        filecache.unhold("one")
+        self.assertEqual(self.kept_keys(two, one), [True, False])  # still the kept one / made again
+        filecache.unhold("a name the board shows that is no folder")
+        self.assertEqual(self.kept_keys(one, two), [True, True])  # 1.9.x: nothing dropped
+        filecache.unhold()
+        self.assertEqual(self.kept_keys(one, two), [False, False])
+
+    def test_a_write_by_this_process_drops_what_is_kept_for_that_task_only(self) -> None:
+        filecache.keep(30)
+        root = tempfile.mkdtemp()
+        one, two = "snap\0" + root + "\0tasks/one", "snap\0" + root + "\0tasks/two"
+        self.kept_keys(one, two)
+        os.makedirs(os.path.join(root, "tasks", "one"))
+        state.atomic_write(Path(root) / "tasks" / "one" / "b.json", {})
+        self.assertEqual(self.kept_keys(two, one), [True, False])
+
+    def test_a_write_outside_every_task_folder_drops_nothing(self) -> None:
+        filecache.keep(30)
+        root = tempfile.mkdtemp()
+        one = "snap\0" + root + "\0tasks/one"
+        self.kept_keys(one)
+        os.makedirs(os.path.join(root, "tasks"))
+        os.makedirs(os.path.join(root, "state"))
+        state.atomic_write(Path(root) / "state" / "session.json", {})
+        state.atomic_write(Path(root) / "tasks" / "register.json", {})  # in the tasks folder, in no task
+        filecache.forget(os.path.join(root, "tasks", "onetwo", "x.md"))  # a name that only starts like the task
+        self.assertEqual(self.kept_keys(one), [True])
+
+    def test_forget_places_a_path_by_its_text_a_trailing_slash_a_folder_above_and_what_it_cannot_place(self) -> None:
+        filecache.keep(30)
+        root = tempfile.mkdtemp()
+        keys = ["snap\0" + root + os.sep + "\0tasks/" + name for name in ("a", "b")]  # the root has a trailing separator
+
+        def after(path: str) -> List[bool]:
+            filecache.unhold()
+            self.kept_keys(*keys)
+            filecache.forget(path)
+            return self.kept_keys(*keys)
+
+        self.assertEqual(after(os.path.join(root, "tasks", "a", "deep", "x.md")), [False, True])
+        self.assertEqual(after(os.path.join(root, "tasks", "b", "x.md")), [True, False])
+        self.assertEqual(after(os.path.join(root, "tasks")), [False, False])  # a folder above the tasks: they may all have changed
+        self.assertEqual(after("tasks/a/x.md"), [False, False])  # relative: cannot be placed
+        self.assertEqual(after(os.path.join(root, "elsewhere", "x.md")), [True, True])
+
+    def test_a_value_made_while_another_task_was_written_is_kept_and_one_made_while_its_own_task_was_written_is_not(self) -> None:
+        filecache.keep(30)
+        root = tempfile.mkdtemp()
+        one = "snap\0" + root + "\0tasks/one"
+        for drop, kept_after in ((lambda: filecache.forget(os.path.join(root, "tasks", "two", "x.md")), True), (lambda: filecache.unhold("two"), True),
+                                 (lambda: filecache.forget(os.path.join(root, "tasks", "one", "x.md")), False), (lambda: filecache.forget("relative.md"), False),
+                                 (lambda: filecache.unhold(), False), (lambda: filecache.unhold("one"), False)):
+            filecache.unhold()
+
+            def slow() -> int:
+                drop()
+                return self.make()
+
+            with filecache.one_pass():
+                filecache.held(one, slow)
+            self.assertEqual(self.kept_keys(one), [kept_after])
+
+    def test_the_note_of_the_drops_is_bounded_and_a_walk_that_outlives_it_is_not_kept(self) -> None:
+        filecache.keep(30)
+        root = tempfile.mkdtemp()
+        one = "snap\0" + root + "\0tasks/one"
+
+        def slow() -> int:
+            for number in range(filecache.MAX_DROP_LOG + 5):
+                filecache.forget(os.path.join(root, "tasks", "two", f"{number}.md"))
+            return self.make()
+
+        with filecache.one_pass():
+            filecache.held(one, slow)
+        self.assertEqual(self.kept_keys(one), [False])
+
+    def test_keeping_is_true_only_in_a_pass_with_keep_on(self) -> None:
+        self.assertFalse(filecache.keeping())
+        filecache.keep(30)
+        self.assertFalse(filecache.keeping())
+        with filecache.one_pass():
+            self.assertTrue(filecache.keeping())
+        filecache.keep(0)
+        with filecache.one_pass():
+            self.assertFalse(filecache.keeping())
 
     def test_turning_it_off_drops_what_is_kept(self) -> None:
         filecache.keep(30)
@@ -171,6 +252,149 @@ class HeldTests(unittest.TestCase):
         filecache.keep(0)
         filecache.keep(30)
         self.assertEqual(self.ask(), 2)
+
+
+class EntryWalkTests(unittest.TestCase):
+    """1.9.x: where the board keeps its walks, the files of a task come from the directory entries; same files, same order, same digests as the walk by `rglob`."""
+
+    TASK = ".workspace/sandbox/tasks/t"
+
+    def setUp(self) -> None:
+        from modules.task import tasksnap
+
+        self.snap = tasksnap
+        self.root = Path(tempfile.mkdtemp())
+        self.folder = self.root / self.TASK
+        for name in ("a/b.txt", "a/c/d.txt", "a.txt", "a-b.txt", "A.md", "a b.txt", "_u.txt", "z.txt", "\u00e9.txt", "\u00e9/\u4e2d.txt", "z/.hidden", ".dotfile", "a/B.txt", "a.b/x.txt", "a0/x.txt"):
+            path = self.folder / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name, encoding="utf-8")
+        (self.folder / "empty").mkdir()
+        self.links: List[str] = []
+        for name, target, is_folder in (("linkfile", "a.txt", False), ("linkdir", "a", True), ("broken", "nothing-here", False), ("a/inner-link", "../a.txt", False)):
+            try:
+                os.symlink(target, self.folder / name, target_is_directory=is_folder)
+                self.links.append(name)
+            except (OSError, NotImplementedError):
+                pass
+        old = time.time_ns() - 10 * filecache.FRESH_NS
+        for path in self.folder.rglob("*"):
+            if path.is_file() and not path.is_symlink():
+                os.utime(path, ns=(old, old))
+        self.addCleanup(filecache.enable, False)
+        self.addCleanup(filecache.keep, 0)
+
+    def old_list(self) -> List[tuple]:
+        return [(path.relative_to(self.folder).as_posix(), path) for path in sorted(self.folder.rglob("*")) if path.is_file() and not path.is_symlink()]
+
+    def test_the_entry_walk_gives_the_files_of_the_old_walk_in_its_order(self) -> None:
+        got = filecache.walk_files(self.folder)
+        self.assertEqual([(item[0], item[1]) for item in got], self.old_list())
+        names = [item[0] for item in got]
+        self.assertLess(names.index("a/b.txt"), names.index("a.txt"))  # by parts, not by text
+        for link in self.links:
+            self.assertNotIn(link, names)
+            self.assertFalse(any(name.startswith(link + "/") for name in names))  # a link to a folder is not entered
+        for relative, path, size, mtime_ns, info in got:
+            self.assertEqual((size, mtime_ns), (path.stat().st_size, path.stat().st_mtime_ns))
+            self.assertEqual(info.st_size, size)
+
+    def test_a_folder_that_is_not_there_or_not_a_folder_gives_nothing(self) -> None:
+        self.assertEqual(filecache.walk_files(self.root / "nothing"), [])
+        self.assertEqual(filecache.walk_files(self.folder / "a.txt"), [])
+
+    @unittest.skipIf(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0), "needs a folder that cannot be read")
+    def test_a_folder_that_cannot_be_read_is_skipped_as_the_old_walk_does(self) -> None:
+        shut = self.folder / "a" / "c"
+        os.chmod(shut, 0)
+        self.addCleanup(os.chmod, shut, 0o755)
+        self.assertEqual([(item[0], item[1]) for item in filecache.walk_files(self.folder)], self.old_list())
+
+    def test_the_rows_under_keeping_are_the_rows_of_the_old_walk(self) -> None:
+        filecache.enable()
+        outside = self.snap.walked(self.root, self.TASK)  # not in a pass: the old code
+        self.assertGreater(len(outside), 5)
+        filecache.keep(30)
+        with filecache.one_pass():
+            self.assertTrue(filecache.keeping())
+            rows = self.snap.listing(self.root, self.TASK)
+            files = self.snap.result_files(self.root, self.TASK)
+        self.assertEqual(rows, outside)
+        self.assertEqual(files, self.snap.found_files(self.root, self.TASK))
+        self.assertEqual(self.snap.digest_of(rows), self.snap.digest_of(outside))
+
+    def test_one_walk_by_entries_serves_the_files_and_their_digests_and_the_next_drawing(self) -> None:
+        filecache.enable()
+        filecache.keep(30)
+        with mock.patch.object(filecache, "walk_files", wraps=filecache.walk_files) as walk:
+            for _ in range(3):
+                with filecache.one_pass():
+                    self.snap.listing(self.root, self.TASK)
+                    self.snap.result_files(self.root, self.TASK)
+        self.assertEqual(walk.call_count, 1)
+
+    def test_without_keeping_the_old_walk_runs_and_the_entry_walk_is_never_called(self) -> None:
+        filecache.enable()
+        want = self.snap.walked(self.root, self.TASK)
+        with mock.patch.object(filecache, "walk_files", side_effect=AssertionError("the entry walk must not run here")):
+            self.assertEqual(self.snap.listing(self.root, self.TASK), want)  # no pass
+            self.assertEqual(self.snap.result_files(self.root, self.TASK), self.snap.found_files(self.root, self.TASK))
+            with filecache.one_pass():  # a pass, but nothing is kept across drawings (the classic board)
+                self.assertEqual(self.snap.listing(self.root, self.TASK), want)
+            filecache.keep(30)
+            filecache.keep(0)
+            with filecache.one_pass():
+                self.assertEqual(self.snap.listing(self.root, self.TASK), want)
+            filecache.keep(30)
+            self.assertEqual(self.snap.listing(self.root, self.TASK), want)  # keep on but outside a pass: a hook, the gate
+
+    def test_a_digest_is_made_again_only_for_a_file_whose_size_or_time_changed(self) -> None:
+        filecache.enable()
+        filecache.keep(30)
+        made: List[str] = []
+        real = filecache._digest
+
+        def counting(where: Path) -> str:
+            made.append(where.name)
+            return real(where)
+
+        with mock.patch.object(filecache, "_digest", counting):
+            with filecache.one_pass():
+                first = self.snap.listing(self.root, self.TASK)
+            total = len(made)
+            self.assertEqual(total, len(first))
+            filecache.unhold("t")
+            with filecache.one_pass():
+                self.snap.listing(self.root, self.TASK)
+            self.assertEqual(len(made), total)  # nothing changed: all from the store
+            longer = self.folder / "a.txt"
+            old = time.time_ns() - 20 * filecache.FRESH_NS
+            longer.write_text("longer than it was", encoding="utf-8")  # the size changed
+            os.utime(longer, ns=(old, old))
+            same_size = self.folder / "_u.txt"
+            same_size.write_text(same_size.read_text(encoding="utf-8"), encoding="utf-8")  # same size, the time changed
+            os.utime(same_size, ns=(old - 1_000_000_000, old - 1_000_000_000))
+            filecache.unhold("t")
+            with filecache.one_pass():
+                changed = self.snap.listing(self.root, self.TASK)
+        self.assertEqual(sorted(made[total:]), ["_u.txt", "a.txt"])
+        self.assertEqual([row["bytes"] for row in changed if row["path"] == "a.txt"], [len("longer than it was")])
+
+    def test_a_write_in_the_task_makes_the_next_drawing_walk_again_and_a_write_elsewhere_does_not(self) -> None:
+        filecache.enable()
+        filecache.keep(30)
+        with mock.patch.object(filecache, "walk_files", wraps=filecache.walk_files) as walk:
+            with filecache.one_pass():
+                self.snap.listing(self.root, self.TASK)
+            state.atomic_write(self.root / "session.json", {})
+            with filecache.one_pass():
+                self.snap.listing(self.root, self.TASK)
+            self.assertEqual(walk.call_count, 1)
+            state.atomic_write(self.folder / "new.json", {})
+            with filecache.one_pass():
+                rows = self.snap.listing(self.root, self.TASK)
+            self.assertEqual(walk.call_count, 2)
+        self.assertIn("new.json", [row["path"] for row in rows])
 
 
 class FileCacheTests(unittest.TestCase):
@@ -276,7 +500,7 @@ class FileCacheTests(unittest.TestCase):
             finally:
                 os.stat = real  # type: ignore[assignment]
             self.assertEqual(stats.count(str(self.file)), 2)
-            self.assertEqual(self.moved(before), {"stat": 2, "hit": 0, "miss": 2, "pass_hit": 2})
+            self.assertEqual(self.moved(before), {"stat": 2, "hit": 0, "miss": 2, "pass_hit": 2, "held_hit": 0})
 
     def test_in_one_pass_a_change_by_another_process_waits_for_the_next_pass(self) -> None:
         filecache.enable()
@@ -317,12 +541,12 @@ class FileCacheTests(unittest.TestCase):
         filecache.read_text(self.file)
         filecache.names(self.folder)
         filecache.names(self.folder)
-        self.assertEqual(self.moved(before), {"stat": 4, "hit": 2, "miss": 2, "pass_hit": 0})
+        self.assertEqual(self.moved(before), {"stat": 4, "hit": 2, "miss": 2, "pass_hit": 0, "held_hit": 0})
 
     def test_off_nothing_is_counted(self) -> None:
         before = self.counted()
         filecache.read_text(self.file)
-        self.assertEqual(self.moved(before), {"stat": 0, "hit": 0, "miss": 0, "pass_hit": 0})
+        self.assertEqual(self.moved(before), {"stat": 0, "hit": 0, "miss": 0, "pass_hit": 0, "held_hit": 0})
 
     def test_a_policy_is_merged_once_in_a_pass_and_each_caller_gets_its_own_copy(self) -> None:
         root = Path(tempfile.mkdtemp())

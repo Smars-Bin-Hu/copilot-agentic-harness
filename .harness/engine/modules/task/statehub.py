@@ -21,7 +21,7 @@ import sys
 import threading
 import time
 import traceback
-from typing import Any, Callable, Dict, FrozenSet, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 
 from core import meter
 
@@ -31,6 +31,8 @@ COALESCE = 0.2  # touches inside this time make one build
 IDLE_EVERY = 30.0  # a build even with no touch (state changes with time)
 MARKS_EVERY = 0.25  # how often `marks` is read (memory only, so cheap)
 WATCH_EVERY = 3.0  # how often the watched files are checked
+WATCH_SLOW_EVERY = 15.0  # how often a path the watch calls slow is looked at (a stat costs on a slow disk; what changes these paths also moves a fast one)
+SLOW = "slow"
 KEEP_EVENTS = 500  # events kept for `since`
 BUILD_GAP_MAX = 5.0  # after a build the next one waits as long as the last took (at least COALESCE), but never longer than this
 RETRY_EVERY = 2.0  # after a build that raised
@@ -80,6 +82,7 @@ class Hub:
     def __init__(self, build: Callable[[], Dict[str, Any]], watch: Optional[Callable[[], Any]] = None, marks: Optional[Callable[[], Any]] = None, clock: Callable[[], float] = time.monotonic) -> None:
         self._build = build
         self._watch = watch
+        self.explain: Optional[Callable[[str], Optional[Iterable[str]]]] = None  # a watched path that belongs to no task moved: which tasks does it concern? None = all. Supplied by the board; the hub knows nothing of what is in the file
         self.on_touch: Optional[Callable[[str], None]] = None  # told of every touch (the task's name, or "" for "something"): the board drops what it kept of that task's folder
         self._marks = marks  # something cheap and comparable made from memory only: what changes in the board with no file and no notice
         self._mark_seen: Any = None
@@ -103,6 +106,7 @@ class Hub:
         self._gap_until = 0.0  # no build before this time: the disk gets a pause as long as the last build took
         self._last_try = 0.0
         self._last_watch = 0.0
+        self._slow_at = -WATCH_SLOW_EVERY  # when the slow paths were last looked at
         self._time_at = 0.0
         self._sigs: Optional[Dict[str, Any]] = None
         self._wake = threading.Event()
@@ -194,36 +198,46 @@ class Hub:
                 return self._next(now)
             if self._marks is not None and now - self._last_marks >= MARKS_EVERY:
                 self._last_marks = now
-                seen = self._mark_seen
-                every, names = self._marks_moved(seen, self._read_marks())
-                if every or names:
-                    for name in sorted(names):
-                        self._count(name)
-                    if every:
-                        self._count("")
-                    meter.add("hub.marks.all" if every else "hub.marks.named")
-                    if not self._dirty:
-                        meter.add("hub.marks")
-                        self._dirty = True
-                        self._dirty_at = now
+                if self._look_marks() and not self._dirty:
+                    meter.add("hub.marks")
+                    self._dirty = True
+                    self._dirty_at = now
             if self._watch is not None and now - self._last_watch >= WATCH_EVERY:
                 self._last_watch = now
-                names, every = self._files_changed()
-                for name in sorted(names):
-                    self._count(name)
-                    self._tell(name)
-                if every:
-                    self._count("")
-                    self._tell("")  # a watched file moved and nobody said which task
-                if names or every:
-                    meter.add("hub.missed.all" if every else "hub.missed.named")
-                if (names or every) and not self._dirty:
+                if self._look_files(now) and not self._dirty:
                     meter.add("hub.missed")
                     self._dirty = True
                     self._dirty_at = now - COALESCE  # no one is going to add more: build now
             if (self._dirty and now >= self._dirty_at + COALESCE and now >= self._retry_at and now >= self._gap_until) or now - self._last_try >= IDLE_EVERY:
                 self._refresh(now)
             return self._next(now)
+
+    def _look_marks(self) -> bool:
+        """Read `marks`, compare with the last read, count what moved (per task, or all) and remember the new read. True when something moved. Shared by a look in `step` and by `_refresh`
+        (a change seen only there must move the marks too). It never sets the dirty flag: the caller decides."""
+        every, names = self._marks_moved(self._mark_seen, self._read_marks())
+        if not (every or names):
+            return False
+        for name in sorted(names):
+            self._count(name)
+        if every:
+            self._count("")
+        meter.add("hub.marks.all" if every else "hub.marks.named")
+        return True
+
+    def _look_files(self, now: float) -> bool:
+        """Stat the watched paths, compare with the last signatures, count and tell what moved, remember the new signatures. True when something moved. Shared like `_look_marks`."""
+        names, every = self._files_changed(now)
+        for name in sorted(names):
+            self._count(name)
+            self._tell(name)
+        if every:
+            self._count("")
+            self._tell("")  # a watched file moved and nobody said which task
+        if names or every:
+            meter.add("hub.missed.all" if every else "hub.missed.named")
+            return True
+        return False
 
     def _next(self, now: float) -> float:
         due = [self._last_try + IDLE_EVERY - now]
@@ -254,26 +268,44 @@ class Hub:
             return seen.get("", gone) != found.get("", gone), names
         return seen != found, set()
 
-    def _signatures(self) -> Dict[str, Tuple[str, Any]]:
-        """path -> (the task it belongs to or "", (mtime, size) or None). `watch` gives a list of paths (none belongs to a task) or a dict path -> task name."""
-        sigs: Dict[str, Tuple[str, Any]] = {}
+    def _signatures(self, now: float, before: Optional[Dict[str, Tuple[str, Any, bool]]]) -> Dict[str, Tuple[str, Any, bool]]:
+        """path -> (the task it belongs to or "", (mtime, size) or None, slow). `watch` gives a list of paths (all fast, none belongs to a task) or a dict path -> value, where the value
+        is a task name (fast) or `(name, "slow")`. A slow path is stat-ed only when its turn has come (WATCH_SLOW_EVERY); between its looks the signature of the last look is kept,
+        so a change is seen at the next turn. A slow path that is new to the watch is stat-ed at once: there is nothing to compare with, so it is a baseline, never a move."""
+        sigs: Dict[str, Tuple[str, Any, bool]] = {}
         try:
             paths = self._watch() if self._watch is not None else None
         except Exception:  # noqa: BLE001
             paths = None
         owners = paths if isinstance(paths, dict) else {path: "" for path in (paths or [])}
-        for path, owner in owners.items():
+        slow_due = now - self._slow_at >= WATCH_SLOW_EVERY
+        looked = 0
+        any_slow = False
+        for path, value in owners.items():
+            owner, slow = value if isinstance(value, tuple) and len(value) == 2 else (value, "")
+            owner, slow = str(owner or ""), slow == SLOW
+            key = str(path)
+            any_slow = any_slow or slow
+            if slow and not slow_due and before is not None and key in before and before[key][2]:
+                sigs[key] = (owner, before[key][1], True)  # not its turn: what was seen last time stands
+                continue
+            looked += 1
             try:
                 info = os.stat(path)
-                sigs[str(path)] = (str(owner or ""), (info.st_mtime_ns, info.st_size))
+                sigs[key] = (owner, (info.st_mtime_ns, info.st_size), slow)
             except OSError:
-                sigs[str(path)] = (str(owner or ""), None)
+                sigs[key] = (owner, None, slow)
+        if slow_due and any_slow:
+            self._slow_at = now
+        if looked:
+            meter.add("hub.watch.paths", n=looked)
         return sigs
 
-    def _files_changed(self) -> Tuple[Set[str], bool]:
-        """(the tasks with a watched file that moved, whether a file that belongs to no single task moved). A path that appeared or went counts as moved for its task."""
-        now_sigs = self._signatures()
+    def _files_changed(self, now: float) -> Tuple[Set[str], bool]:
+        """(the tasks with a watched file that moved, whether a file that belongs to no single task moved). A path that appeared or went counts as moved for its task, except a slow path that
+        is new to the list (a baseline). A moved path with no task goes to `explain` (the board says which tasks it concerns); no `explain`, an error or None means every task."""
         before = self._sigs
+        now_sigs = self._signatures(now, before)
         self._sigs = now_sigs
         names: Set[str] = set()
         every = False
@@ -281,27 +313,52 @@ class Hub:
             return names, every
         for path in set(before) | set(now_sigs):
             old, new = before.get(path), now_sigs.get(path)
+            if old is None and new is not None and new[2]:
+                continue  # a slow path that was not in the list before: first look is a baseline
             if (old[1] if old else "absent") == (new[1] if new else "absent"):
                 continue
             owner = (new or old)[0]  # type: ignore[index]
             if owner:
                 names.add(owner)
-            else:
+                continue
+            found = self._explained(path)
+            if found is None:
                 every = True
+            else:
+                names |= found
         return names, every
+
+    def _explained(self, path: str) -> Optional[Set[str]]:
+        """The task names a moved path with no owner concerns, or None for all. Called only for a path that moved."""
+        if self.explain is None:
+            return None
+        try:
+            found = self.explain(path)
+            return None if found is None else {str(name) for name in found if name}
+        except Exception:  # noqa: BLE001 - what cannot be explained concerns everyone
+            return None
 
     def _refresh(self, now: float) -> None:
         idle = not self._dirty  # a build with no touch behind it is a build of everything
         self._dirty = False  # a touch during the build sets it again
+        # What moved since the last look is counted now, before the pending names are taken: this build is for it, and the signatures and marks taken here are what a change DURING the
+        # build is compared with at the next look. (Replacing them without a compare would swallow a move that happened between the last look and this build.) The first build has nothing to compare.
+        first = self._state is None
+        if self._marks is not None:
+            if first:
+                self._read_marks()
+            else:
+                self._look_marks()
+        if self._watch is not None:
+            if first:
+                self._sigs = self._signatures(now, self._sigs)
+            else:
+                self._look_files(now)
         with self._mlock:
             took_all, took_names = self._pend_all or idle, frozenset(self._pend_names)
             self._pend_all, self._pend_names = False, set()
         self._building = (took_all, took_names)
         self._last_try = now
-        if self._marks is not None:
-            self._read_marks()  # before the build: a change during it is seen at the next look
-        if self._watch is not None:
-            self._sigs = self._signatures()  # taken before the build: a change during it is seen at the next check
         try:
             with meter.timed("hub.build"), self._build_lock:
                 data = self._build()
@@ -400,6 +457,11 @@ class Hub:
             state = self._state
         assert state is not None
         return state[0]
+
+    def peek(self) -> Optional[Dict[str, Any]]:
+        """The snapshot the hub holds now, or None before the first build. Never builds, never waits: for a helper that runs inside a build and must not start one."""
+        state = self._state
+        return state[0] if state is not None else None
 
     def answer(self) -> Dict[str, Any]:
         """What `Board.rows()` gives today, from memory: the rows in order, each with its `v`; and `epoch` and `seq` of the very snapshot they come from (read once)."""

@@ -65,6 +65,7 @@ from urllib.request import Request, urlopen
 from core import ahp, approvals, company, config, messages, outbox, reach, registry, state, targets, tasks, toolpacks, user
 from core import agenthost, copilotacct, filecache, ghauth, launchenv, meter, pace
 from core import connections as conn_core
+from core.logs import session_log_path
 from core.paths import board_serve_file, board_serve_port, utc_now
 
 from core import company, programs as core_programs, reinstall, setup as core_setup, shortcmd, skillboard, wizard as core_wizard
@@ -160,7 +161,7 @@ def settings(root: Path) -> Dict[str, Any]:
     return {"port": config.whole(found.get("port"), 8765), "hook_service": found.get("hook_service") is not False, "core": "hub" if found.get("core") == "hub" else "classic", "refresh": refresh_seconds(found.get("refresh_seconds")), "actions": list(actions) if isinstance(actions, list) else ["pause", "resume", "confirm-req", "approve-plan", "approve-promote", "review extend", "review waive", "review dismiss", "review set", "test runner", "task allow", "task link", "approve-action", "dismiss action", "autorun on", "recover", "archive", "close", "accept", "reopen"]}
 
 
-WALK_KEEP_S = 10.0  # 1.9.x, hub core: the walk of a task folder (its result files and their digests) serves the board's drawings this long, unless the hub is told the task changed
+WALK_KEEP_S = 120.0  # 1.9.x, hub core: the walk of a task folder (its result files and their digests) serves the board's drawings this long, unless the hub is told the task changed (a notice, a POST, a watched file of the task: its hook log moves at every call of the agent) or this process wrote into the folder. What no signal covers is a file changed by hand: seen after this time at the latest
 
 
 def new_hub(build: Callable[[], Dict[str, Any]], watch: Callable[[], List[str]], marks: Optional[Callable[[], Any]] = None) -> Any:
@@ -429,6 +430,8 @@ class Board:
         self.versions = taskparts.Versions()  # 1.9.x: the version of each part of each task page (`/api/part`)
         self.part_locks: Dict[Tuple[str, str], threading.Lock] = {}  # 1.9.x: one build of a part of a task at a time; a slow part of one task never holds up another task (never pruned: a few small locks per task this board was asked about)
         self.part_guard = threading.Lock()
+        self.surfaces: Dict[Tuple[str, str], str] = {}  # 1.9.x: (task folder, session id) -> the surface of that session, for the path of its hook log (`surface_of`)
+        self.approval_seen: Optional[Dict[str, str]] = None  # 1.9.x: task name ("" = entries with no task) -> digest of its entries in the approvals file at the last look (`approvals_moved`)
         self.hub_told: Dict[str, str] = {}  # 1.9.x: task name -> what its page said when the hub was last told that it is behind (`hub_behind`)
         self.notices = boardstream.Limit()  # the rate limit of /api/notice
         self.stop_asked = threading.Event()  # 1.8.11: set by POST /api/shutdown; the main loop of `serve` then ends as after Ctrl+C
@@ -603,9 +606,12 @@ class Board:
     def start_hub(self) -> None:
         """1.9.x (`board.core` = hub): the rows are worked out in one place, by the hub, when something changed. Told by the commands (`notify`) and by a look at the key files."""
         self.hub = new_hub(self._rows_once, self.watched, self.marks)
-        self.hub.on_touch = filecache.unhold  # a task the hub is told of is walked again at the next drawing
+        self.hub.explain = self.watch_explain  # the approvals file names its tasks: only those whose entries changed are marked
+        self.approvals_moved(str(approvals.path(self.root, approvals.ACTIONS)))  # the first look: a baseline to compare with
+        self.hub.on_touch = self.drop_walk  # a task the hub is told of is walked again at the next drawing
         filecache.keep(WALK_KEEP_S)
         self.versions = taskparts.Versions(base=int(time.time() * 1000))  # a version of this run is never one of the run before
+        self.part_memo = taskparts.Memo()  # 1.9.x: what each part was when last built; with the versions, so a number of the run before can never be matched
         listen_notices(self.hub.touch)
         self.hub.start()
         every = None
@@ -621,6 +627,16 @@ class Board:
         """The name the hub holds a task's row under: the last part of its folder path (`name_of`; a row's `name` is `task.json`'s `name`, else this). `task` may be the folder path or the
         short name, with either slash. "" for anything that names no folder. A name the hub does not hold counts for every task there (`Hub.touch`), so a differing `name` is safe, only less precise."""
         return task_ops.name_of(task.replace("\\", "/")) if isinstance(task, str) and task.strip("/ ") else ""
+
+    def drop_walk(self, name: str) -> None:
+        """The hub's `on_touch`: drop the kept walk of the task it names (everything when it names none). The kept walks are found by the last part of the task's folder; a row is held
+        under `task.json`'s `name`, which is the same unless somebody renamed the folder by hand: the row's own folder decides, so such a task is not left with an old walk."""
+        folder = ""
+        if name:
+            snap = self.hub.peek() if self.hub is not None and hasattr(self.hub, "peek") else None
+            row = ((snap or {}).get("rows") or {}).get(name) or {}
+            folder = self.row_name(str(row.get("task") or name)) or name
+        filecache.unhold(folder)
 
     def marks(self) -> Any:
         """What changes in the board's memory with no file written and no notice: the chats' pulse (an agent starts or stops), the link's status, the tasks being made, and the size
@@ -658,17 +674,77 @@ class Board:
             self.hub.stop()
         filecache.keep(0)
 
-    def watched(self) -> Dict[str, str]:
-        """The key files of the open tasks and the approvals file: the hub looks at their signatures to find a change that nobody told it of. A dict path -> the task's row name
-        ("" for the approvals file, which belongs to no single task)."""
-        found = {str(approvals.path(self.root, approvals.ACTIONS)): ""}
+    # the files of an open task whose change the hub is told of through the hook log and `task.json` first (fast, every look); the others are slow (a stat costs on a slow disk)
+    SLOW_PARTS = (tasks.TODO_FILE, tasks.REQ_FILE, tasks.PLAN_NAME, tasks.TASK_FILE)
+
+    def watched(self) -> Dict[str, Any]:
+        """The files whose signature the hub looks at to find a change that nobody told it of. A dict path -> the task's row name, or `(name, "slow")` for a path that is looked at every
+        WATCH_SLOW_EVERY seconds instead of every look. Per open task: `task.json` and the hook log of its session (fast: every hook call of the agent writes that log, whatever the tool),
+        and TODO, REQ, PLAN and TASK (slow: the agent's tools move the log too, a person's hand does not). The approvals file is fast and has no task here; `approvals_moved` says which
+        tasks a move of it concerns. Once the hub holds a snapshot the open tasks come from its rows (memory); before that from the disk."""
+        found: Dict[str, Any] = {str(approvals.path(self.root, approvals.ACTIONS)): "", str(self.root / tasks.TASKS_DIR): ""}  # the tasks folder: its mtime moves when a task folder is made, removed or renamed (by the command line, with no notice); a move of it marks every task
+        for folder, name, session in self.open_tasks():
+            base = self.root / folder
+            found[str(base / tasks.STATE_DIR / tasks.STATE_NAME)] = name
+            if session:
+                found[str(session_log_path(self.root, self.surface_of(folder, session), session))] = name
+            for part in self.SLOW_PARTS:
+                found[str(base / part)] = (name, "slow")
+        return found
+
+    def open_tasks(self) -> List[Tuple[str, str, str]]:
+        """(folder, the name the hub holds the row under, session id or "") of each open task. From the hub's snapshot when it has one (no disk; `peek` never builds), else from the disk
+        as the rows are made. Memory has a task only after a build: one that was just made is found by the next build (a touch or the idle build), as a task page asks for it anyway."""
+        snap = self.hub.peek() if self.hub is not None and hasattr(self.hub, "peek") else None
+        if snap is not None:
+            return [(str(row.get("task") or name), name, str(row.get("session_id") or "")) for name, row in snap["rows"].items() if row.get("status") == "open"]
+        out: List[Tuple[str, str, str]] = []
         for folder in tasks.folders(self.root):
             if self.task_is_open(folder):
-                base = self.root / folder
-                name = self.row_name(folder)
-                for part in (f"{tasks.STATE_DIR}/{tasks.STATE_NAME}", tasks.TODO_FILE, tasks.REQ_FILE, tasks.PLAN_NAME):
-                    found[str(base / part)] = name
-        return found
+                data = tasks.read(self.root, folder) or {}
+                out.append((folder, self.row_name(folder), str(data.get("session_id") or "")))
+        return out
+
+    def surface_of(self, folder: str, session: str) -> str:
+        """The surface of a task's session (it names the folder of the hook log). The rows do not carry it, so task.json is read once per (task, session) and remembered; entries of tasks that left the list go."""
+        key = (folder, session)
+        with self.lock:
+            known = self.surfaces.get(key)
+        if known is None:
+            known = str((tasks.read(self.root, folder) or {}).get("surface") or "vscode")
+            with self.lock:
+                if len(self.surfaces) > 2000:  # a bound: it only costs one read of task.json to learn a key again
+                    self.surfaces.clear()
+                self.surfaces[key] = known
+        return known
+
+    def watch_explain(self, path: str) -> Optional[List[str]]:
+        """The hub's `explain`: which tasks a moved ownerless path concerns. Only the approvals file can say; any other path (the tasks folder) concerns every task (None)."""
+        if str(path) == str(approvals.path(self.root, approvals.ACTIONS)):
+            return self.approvals_moved(path)
+        return None
+
+    def approvals_moved(self, path: str) -> Optional[List[str]]:
+        """The hub's `explain` for the approvals file: the names of the tasks whose entries changed since the last look, or None for all. The file is read here, once, only because it moved
+        (read-only, no lock: a hook may be writing it). Each task has a small digest of its entries; one that differs, appeared or went is named. Entries with no task have one digest of
+        their own: when that moved, or the file cannot be read, every task is marked (the safe side). The first call has nothing to compare with and gives None."""
+        seen = self.approval_seen
+        try:
+            value = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+            entries = [item for item in value.get("entries", []) if isinstance(item, dict)]
+        except (OSError, ValueError, AttributeError, TypeError):
+            return None  # all, this time. The baseline stays the last good read: tasks may change while the file cannot be read, and the next good read is compared with that old baseline, which still shows them
+        snap = self.hub.peek() if self.hub is not None and hasattr(self.hub, "peek") else None
+        held = {str(row.get("task") or ""): name for name, row in ((snap or {}).get("rows") or {}).items()}  # the name the hub holds a task's row under
+        groups: Dict[str, List[Dict[str, Any]]] = {}
+        for item in entries:
+            task = str(item.get("task") or "")
+            groups.setdefault(held.get(task) or self.row_name(task), []).append(item)
+        digests = {name: hashlib.sha1(json.dumps(sorted(items, key=lambda one: str(one.get("code", ""))), sort_keys=True, default=str).encode("utf-8")).hexdigest() for name, items in groups.items()}
+        self.approval_seen = digests
+        if seen is None or digests.get("", "") != seen.get("", ""):
+            return None
+        return sorted(name for name in (set(digests) | set(seen)) if name and digests.get(name) != seen.get(name))
 
     def _rows_once(self) -> Dict[str, Any]:
         """The full work of the rows, from the files, whatever the hub holds."""
@@ -960,14 +1036,43 @@ class Board:
         except Exception:  # noqa: BLE001 - the part then builds the row itself
             return None
 
-    def part(self, name: str, part: str, have: Any = 0) -> Dict[str, Any]:
-        """The answer of `/api/part`: `{"same": true}`, or `{"v", "value"}` (a version is kept for each part of each task). Raises KeyError for a part not known, CommandError for a task not there."""
+    def part_link_view(self, task: str, name: str) -> Dict[str, Any]:
+        """1.9.x: what `decorated` shows of the chat link and of the board's own "starting" mark, for the signature of `core`. All memory (the link's own lock, no file, no call to the host)."""
+        link = self.link
+        with self.started_lock:
+            began = self.started.get(task)
+            starting = [began["what"], began["since"]] if began else None
+        return {"chat": link.chat_of(task, name), "card": link.context_card(task), "status": link.status(), "ask": link.ask_of(task), "turn": link.turn_mark(task), "made": link.made_stage(name),
+                "options": link.chat_options(task), "models": link.model_list(), "starting": starting}
+
+    def part(self, name: str, part: str, have: Any = 0, look: bool = False, shown: bool = False) -> Dict[str, Any]:
+        """The answer of `/api/part`: `{"same": true}`, or `{"v", "value"}` (a version is kept for each part of each task). Raises KeyError for a part not known, CommandError for a task not there.
+        1.9.x: `{"same": true}` also from a memo, with no build and no file read, when nothing the part depends on moved (`taskparts.Memo`). `look`: the person just opened the tab or came back: always built.
+        `shown`: the part belongs to the open tab (a shorter keep time)."""
         if not taskparts.known(part):
             raise KeyError(part)
         with self.part_guard:
             lock = self.part_locks.setdefault((name, part), threading.Lock())
         with lock:  # one build of a part of a task at a time: a value built earlier never gets the higher number
-            return taskparts.answer(self.versions, name, part, self.part_value(name, part), have)
+            memo = getattr(self, "part_memo", None)
+            seen = None
+            if memo is not None and self.hub is not None:
+                try:  # taken BEFORE the build: a change while it runs makes the next ask build again
+                    mark = self.hub.mark(name)
+                    row = self.hub_row(name)
+                    row_v = row.get("v") if row else None
+                    sig = taskparts.signature(self.root, row.get("task") if row else None, name, part, self.part_link_view)
+                    seen = (mark, row_v, sig)
+                except Exception:  # noqa: BLE001 - no memo this time, the part is built
+                    seen = None
+            if seen is not None and memo.hit(name, part, have, seen[0], seen[1], seen[2], shown=shown is True, look=look is True):
+                meter.add("part.same.memo")
+                return {"same": True}
+            found = taskparts.answer(self.versions, name, part, self.part_value(name, part), have)
+            meter.add("part.computed")
+            if seen is not None:
+                memo.remember(name, part, have if found.get("same") else found["v"], seen[0], seen[1], seen[2])
+            return found
 
     def first_desk(self, name: str) -> Dict[str, Any]:
         """`DATA.desk` of the first HTML in hub mode: `core` and the placeholders of the other parts."""
@@ -2634,7 +2739,7 @@ def handler_for(board: Board) -> type:
                 if board.hub is None:
                     return self.answer(404, {"error": say("serve.refused.request")})
                 try:
-                    return self.answer(200, board.part(str(data.get("task", "")), str(data.get("part", "")), data.get("have", 0)))
+                    return self.answer(200, board.part(str(data.get("task", "")), str(data.get("part", "")), data.get("have", 0), look=data.get("look") is True, shown=data.get("shown") is True))
                 except KeyError:
                     return self.answer(400, {"error": say("serve.refused.body")})
                 except taskparts.Gone as error:  # no such task any more: archived or removed while the page was open; any other error is not "gone" (below)

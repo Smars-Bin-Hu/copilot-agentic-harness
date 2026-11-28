@@ -5,6 +5,10 @@
 //   The order: the parts the open tab reads first (a click on a tab puts its parts in front), then access, trace, review, changes, files, runs, scripts, docs, test, intake, rounds.
 //   After the first load only `core` and the open tab's parts are asked, every 3 s (poll). The others are asked again in three cases: the task's row `v` in STORE changed (every part is marked stale and asked once,
 //   the open tab's first), the person goes to the tab, and one part every 30 s.
+//   1.9.x: the board answers {same: true} from a memo, with no build, when nothing a part depends on moved. Two flags tell it how much the person cares: `shown: true` on every ask of a part of the open tab (the memo
+//   is kept shorter for it), `look: true` on the asks that follow the person doing something (the tab opened, an earlier round picked, the page shown again): those are always built. The 3 s poll and the 30 s round carry neither
+//   `look` nor, for a part that is not the open tab's, `shown`. Nothing is guessed from time: a slow machine can make two polls far apart by itself, and then every poll would be built.
+//   desk.js says it when the page is shown again (loader.look() on visibilitychange and harness:reshown); a poll that arrives while the page is not seen also makes the next one a look.
 //   `docs_core` (the four documents of the core) covers the same name in `docs`; before `docs` has come, desk.docs is `docs_core`. `tree` goes into trace.tree.
 "use strict";
 
@@ -52,6 +56,7 @@ const PARTS = (function () {
     let focusTab = "", focusPast = false, started = false, busy = false, dead = false, blocked = false, deadError = null, rowAt, epochAt = "", cycle = 0, timer = null;
     const skipped = {};  // part -> when it may be asked again by the page itself (a click asks at once)
     const failed = {};  // part -> why its last ask failed (not: the board cannot be reached); gone when it comes
+    let lookNext = false;  // a `look()` (or a poll while the page was not seen) waits for the next poll
     const forced = [];  // asked for by a poll, a click or a re-show: {part, forced: true, promise, resolve, reject}; a background ask has no entry, it is picked
     const noop = () => {};
 
@@ -78,11 +83,12 @@ const PARTS = (function () {
 
     // ---- the queue: one request at a time ------------------------------------------------------------------------------------------------------------------------------
     const deadAnswer = () => Promise.reject(deadError || new Error("the loader has stopped"));
-    function force(part, front) {
+    function force(part, front, look) {
       if (dead) return deadAnswer();  // nothing will ever answer: the caller must not wait
       let entry = forced.find((item) => item.part === part);
+      if (entry && look) entry.look = true;  // the same part asked for twice: the person's ask wins
       if (entry) { if (front) { forced.splice(forced.indexOf(entry), 1); forced.unshift(entry); } return entry.promise; }
-      entry = {part, forced: true};
+      entry = {part, forced: true, look: Boolean(look)};
       entry.promise = new Promise((resolve, reject) => { entry.resolve = resolve; entry.reject = reject; });
       if (front) forced.unshift(entry); else forced.push(entry);
       return entry.promise;
@@ -107,7 +113,10 @@ const PARTS = (function () {
     }
     function send(entry) {
       const part = entry.part, one = held[part];
-      return Promise.resolve().then(() => env.post("/api/part", {task, part, have: one.v})).then((answer) => {
+      const body = {task, part, have: one.v};
+      if (entry.look) body.look = true;  // 1.9.x: the person looks: built, not answered from the memo
+      if (needs(focusTab, focusPast).includes(part)) body.shown = true;  // a part of the open tab
+      return Promise.resolve().then(() => env.post("/api/part", body)).then((answer) => {
         if (answer && answer.same) {
           one.stale = false;
           if (env.onSame) env.onSame(part, {forced: entry.forced});
@@ -155,12 +164,15 @@ const PARTS = (function () {
 
     // ---- what the page calls ---------------------------------------------------------------------------------------------------------------------------------------------
     // The 3-second poll, and a click that changed something: `core` and the open tab's parts, with `have`. The promise ends when they have all come (and been drawn); it fails with the first error.
-    function poll() {
+    // `options.look`: the page was just shown again (desk.js, when it comes back): the parts asked are built. `look()` does the same for the next poll.
+    function poll(options) {
       if (dead) return deadAnswer();
-      if (env.seen && !env.seen()) return Promise.resolve();  // nobody looks: nothing is asked (the page asks once when it is shown again)
+      if (env.seen && !env.seen()) { lookNext = true; return Promise.resolve(); }  // nobody looks: nothing is asked (the page asks once when it is shown again, as one that looks)
+      const look = lookNext || Boolean(options && options.look);
+      lookNext = false;
       checkRow(); checkEpoch();
       blocked = false;
-      const all = ["core"].concat(needs(focusTab, focusPast).filter((part) => known.has(part) && !resting(part))).map((part) => force(part, false));  // a part that just failed rests; `core` is always asked
+      const all = ["core"].concat(needs(focusTab, focusPast).filter((part) => known.has(part) && !resting(part))).map((part) => force(part, false, look));  // a part that just failed rests; `core` is always asked
       pump();
       return Promise.all(all).then(noop);
     }
@@ -170,7 +182,7 @@ const PARTS = (function () {
       focusTab = tab; focusPast = Boolean(past);
       if (!started) return;
       if (change) for (const part of needs(focusTab, focusPast)) delete skipped[part];  // a click tries a failed part again
-      if (change) { const list = needs(focusTab, focusPast).filter((part) => known.has(part)); for (let at = list.length - 1; at >= 0; at--) force(list[at], true).catch(noop); }
+      if (change) { const list = needs(focusTab, focusPast).filter((part) => known.has(part)); for (let at = list.length - 1; at >= 0; at--) force(list[at], true, true).catch(noop); }  // the person opened the tab or picked a round: look
       pump();
     }
     function check() { checkRow(); pump(); }  // the row of the task in STORE may have changed: mark and go on
@@ -192,7 +204,7 @@ const PARTS = (function () {
     }
     function stop() { if (timer) cancel(timer); timer = null; }
 
-    return {start, stop, focus, poll, check, loaded, ready, loading, version, stale: markStale, state: () => ({held: JSON.parse(JSON.stringify(held)), queued: forced.map((item) => item.part), busy, dead}), dead: () => dead, failed: (tab, past) => failedOf(blocking(tab, past)), failedOf};
+    return {start, stop, focus, poll, look: () => { lookNext = true; }, check, loaded, ready, loading, version, stale: markStale, state: () => ({held: JSON.parse(JSON.stringify(held)), queued: forced.map((item) => item.part), busy, dead}), dead: () => dead, failed: (tab, past) => failedOf(blocking(tab, past)), failedOf};
   }
 
   return {create, needs, blocking, strip, hinted, reads, overlay, ORDER, EVERY};

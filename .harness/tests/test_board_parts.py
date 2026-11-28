@@ -122,6 +122,45 @@ assert.strictEqual(done, true);
 L.poll(); L.poll(); await settle(); assert.strictEqual(posts.filter((x) => !x.done && x.body.part === "core").length, 1); assert.strictEqual(L.state().queued.filter((x) => x === "core").length, 1);
 """)
 
+    def test_the_asks_carry_shown_for_the_open_tabs_parts_and_look_only_when_said_so(self) -> None:
+        self.run_js(r"""
+const L = make({parts: heldParts({changes: 4, files: 2}), now: () => now}); L.focus("files", false); L.start(); await settle();
+let bodies = [];
+const drain = async () => { await settle(); while (posts.some((p) => !p.done)) { bodies.push(Object.assign({}, posts.find((p) => !p.done).body)); await answer("same"); } };
+const flags = () => bodies.map((b) => [b.part, b.look === true, b.shown === true]);
+L.poll(); await drain();
+assert.deepStrictEqual(flags(), [["core", false, false], ["files", false, true], ["changes", false, true]]);   // the poll: shown for the tab's parts, never look
+assert.ok(bodies.every((b) => b.look === undefined || b.look === true));                                      // a flag is there only when true
+bodies = []; await advance(3000); L.poll(); await drain();
+assert.deepStrictEqual(flags(), [["core", false, false], ["files", false, true], ["changes", false, true]]);
+bodies = []; await advance(25000); L.poll(); await drain();                                                    // a long gap between two polls (a slow machine) is no look: nothing is guessed from time
+assert.deepStrictEqual(flags(), [["core", false, false], ["files", false, true], ["changes", false, true]]);
+bodies = []; await advance(1); L.poll(); await drain(); assert.ok(flags().every((f) => !f[1]));
+bodies = []; L.poll(); await drain();
+assert.deepStrictEqual(flags(), [["core", false, false], ["files", false, true], ["changes", false, true]]);
+bodies = []; L.look(); L.poll(); await drain();                                                                // desk.js calls look() when the page is shown again
+assert.ok(flags().every((f) => f[1]));
+bodies = []; L.poll({look: true}); await drain();
+assert.ok(flags().every((f) => f[1]));
+bodies = []; L.focus("scripts", false); await drain();                                                         // the person opens a tab: its parts are asked first, as a look
+assert.deepStrictEqual(flags(), [["scripts", true, true], ["files", true, true]]);
+bodies = []; L.focus("scripts", false); await drain(); assert.deepStrictEqual(bodies, []);                     // the same tab again: nothing
+bodies = []; L.focus("overview", true); await drain();                                                          // an earlier round: `rounds`
+assert.deepStrictEqual(flags(), [["rounds", true, true]]);
+bodies = []; L.focus("files", false); await drain(); bodies = [];
+await advance(30000); await drain();                                                                            // the 30 s round: a part that is not the open tab's, with no flag
+assert.deepStrictEqual(flags(), [["access", false, false]]);
+""")
+
+    def test_a_hidden_page_asks_nothing_and_looks_when_it_is_shown_again(self) -> None:
+        self.run_js(r"""
+let seen = true; const L = make({parts: heldParts({files: 2}), now: () => now, seen: () => seen}); L.focus("files", false); L.start(); await settle();
+L.poll(); await settle(); while (posts.some((p) => !p.done)) await answer("same");
+seen = false; await L.poll(); assert.strictEqual(posts.filter((p) => !p.done).length, 0);
+seen = true; const n = posts.length; L.poll(); await settle();
+assert.strictEqual(last().body.look, true);                                                                      // the first poll after it was hidden
+""")
+
     def test_a_change_of_the_row_marks_everything_stale_and_asks_the_open_tabs_parts_first(self) -> None:
         self.run_js(r"""
 let rowV = 1; const full = Object.fromEntries(ALL.map((n) => [n, n === "tree" ? 0 : 5]));

@@ -703,7 +703,11 @@ function homeMark() {
     filters: FILTERS.map((name) => ({id: name, label: t("board.filter." + name), run: () => { view.filter = name; keep.set("filter", name); setMode("list"); drawControls(); drawTable(); }}))}));
 
   function refresh(strict) {  // strict: an unanswered request is thrown (the poll counts it); a click's refresh ignores it
-    if (typeof SERVE === "undefined" || stored()) return Promise.resolve();  // with the store on the stream brings the rows
+    if (typeof SERVE === "undefined") return Promise.resolve();
+    if (stored()) {  // with the store on the stream brings the rows; a click's refresh still closes the menu, as the answer of /api/board did, so the rows held while it was open are drawn
+      if (strict !== true) closeMenu();
+      return Promise.resolve();
+    }
     return SERVE.post("/api/board", {}).then((data) => {
       if (stored()) return;  // an answer still in flight never goes over a newer state of the store
       if (openMenu && strict === true) { later = data; return; }  // the poll waits; a click's refresh is the person's own act, the menu goes

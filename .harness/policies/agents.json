@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "Model series, so doctor can check the agent files. An agent's model list may only fall back inside one series, and some roles must not share a series. Agents in any_series may fall back across series.",
+  "description": "Model series, so the repository test test_agent_series.py can check the agent files. An agent's model list may only fall back inside one series, and some roles must not share a series. Agents in any_series may fall back across series.",
   "series": {
     "opus": [
       "opus"

@@ -153,31 +153,6 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertNotIn("[ERROR]", result.stdout)
 
-    def test_a_missing_optional_package_is_a_warning_with_the_command_and_never_an_error(self) -> None:
-        policy = self.root / ".harness" / "policies" / "tools.override.json"
-        policy.write_text(json.dumps({"python": {"install_command": f"{sys.executable} -m pip install {{package}}"},
-                                      "optional_packages": [{"module": "no_such_a", "package": "pkg-a", "used_for": "x"}, {"module": "json", "package": "json-not-needed", "used_for": "y"}]}), encoding="utf-8")
-        result = self.doctor(HARNESS_LANGUAGE="en")
-        self.assertEqual(result.returncode, 0, result.stdout)
-        line = next(item for item in result.stdout.splitlines() if "not installed" in item)
-        self.assertTrue(line.startswith("[WARN]"), line)
-        self.assertIn("pkg-a", line)
-        self.assertNotIn("json-not-needed", line)
-        self.assertIn(f"{sys.executable} -m pip install pkg-a", line)
-
-    def test_a_missing_optional_package_without_an_install_command_points_at_setup(self) -> None:
-        policy = self.root / ".harness" / "policies" / "tools.override.json"
-        policy.write_text(json.dumps({"optional_packages": [{"module": "no_such_a", "package": "pkg-a", "used_for": "x"}]}), encoding="utf-8")
-        line = next(item for item in self.doctor(HARNESS_LANGUAGE="en").stdout.splitlines() if "not installed" in item)
-        self.assertIn("task intake setup", line)
-        self.assertNotIn("pip install", line)
-
-    def test_installed_optional_packages_are_an_ok_line(self) -> None:
-        policy = self.root / ".harness" / "policies" / "tools.override.json"
-        policy.write_text(json.dumps({"optional_packages": [{"module": "json", "package": "json-pkg", "used_for": "x"}]}), encoding="utf-8")
-        result = self.doctor(HARNESS_LANGUAGE="en")
-        self.assertIn("[OK]    Optional readers are installed: json-pkg", result.stdout)
-
     def version(self, *flags: str) -> subprocess.CompletedProcess:
         """`--version --short`: one line, for scripts. Pass `flags=("--version",)` for the banner."""
         return subprocess.run(
@@ -365,46 +340,6 @@ class DoctorTests(unittest.TestCase):
     def call(days_ago: float = 0.0, ms: float = 25.0, engine: str = "cli", event: str = "PreToolUse") -> dict:
         at = (datetime.now(timezone.utc) - timedelta(days=days_ago)).isoformat()
         return {"at": at, "event": event, "engine": engine, "ms": ms, "session_id": "s1", "surface": "vscode"}
-
-    def test_no_hook_call_yet_is_a_warning_that_says_how_to_check(self) -> None:
-        result = self.doctor()
-        self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertIn("[WARN]  还没有任何 Hook 调用记录", result.stdout)
-        self.assertIn("Reload Window", result.stdout)
-
-    def test_a_recent_hook_call_says_when_which_session_kind_and_how_fast_the_gate_is(self) -> None:
-        self.write_log([self.call(ms=20), self.call(ms=40), self.call(ms=30)])
-        result = self.doctor()
-        self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertIn("[OK]    Hook 最近一次被调用", result.stdout)
-        self.assertIn("[OK]    最近的会话是 Copilot（SDK）会话", result.stdout)
-        self.assertIn("[OK]    gate 最近 3 次调用：一般 30 毫秒，最慢 40 毫秒（超时是 600 秒）", result.stdout)
-
-    def test_a_hook_that_was_last_called_long_ago_is_a_warning(self) -> None:
-        self.write_log([self.call(days_ago=9)])
-        result = self.doctor()
-        self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertIn("（9 天前）", result.stdout)
-        self.assertIn("Reload Window", result.stdout)
-
-    def test_a_gate_close_to_the_timeout_is_a_warning_because_a_slow_hook_refuses_the_call(self) -> None:
-        self.write_log([self.call(ms=25), self.call(ms=301000)])
-        result = self.doctor()
-        self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertIn("最慢 301000 毫秒", result.stdout)
-        self.assertIn("还没判完就自己拒绝这次调用", result.stdout)
-        self.assertIn("在超时前 60 秒还没判完", result.stdout)  # since the hook's own deadline a slow hook refuses; only a hook process that never answered lets the call through
-        self.assertIn("到超时还完全没有回答，调用才会被放行", result.stdout)
-
-    def test_the_gate_is_measured_against_the_timeout_of_the_hook_config(self) -> None:
-        def change(data: dict) -> None:
-            for entry in data["hooks"]["PreToolUse"]:
-                entry["timeout"] = entry["timeoutSec"] = 5
-
-        self.edit_json(".github/hooks/harness.json", change)
-        self.write_log([self.call(ms=3000)])
-        result = self.doctor()
-        self.assertIn("（超时是 5 秒）。离超时太近", result.stdout)
 
     def test_a_hook_timeout_under_the_least_is_an_error_because_a_timeout_lets_the_call_through(self) -> None:
         def change(data: dict) -> None:
@@ -598,7 +533,7 @@ class DoctorTests(unittest.TestCase):
         self.assertNotIn("--accept-hooks", result.stdout, "no command text on the board")
         self.acknowledge("s1:h1@2026-11-24T17:00:00.000Z", "s1:h2@2026-11-24T17:05:00.000Z")
         result = self.doctor(COPILOT_HOME=str(home), HARNESS_DOCTOR_TOPICS="1", **self.ack_env())
-        self.assertNotIn("[MARK]", result.stdout)
+        self.assertNotIn("[MARK]  hook-timeouts", result.stdout)  # (doctor-split) the step marks of the board's run stay
         self.assertIn("[WARN:hooks] 你已确认", result.stdout)
 
     def test_accept_hooks_is_refused_without_a_person_and_a_person_writes_what_the_record_holds(self) -> None:
@@ -772,12 +707,6 @@ class DoctorTests(unittest.TestCase):
         home = self.copilot_record([self.hook_end("preToolUse")])
         result = self.doctor(COPILOT_HOME=str(home))
         self.assertIn("最近 1 个会话里没有 Hook 超时（超时 600 秒", result.stdout)
-
-    def test_a_local_session_is_a_warning(self) -> None:
-        self.write_log([self.call(engine="legacy")])
-        result = self.doctor()
-        self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertIn("[WARN]  最近的会话是 Local 会话", result.stdout)
 
     def test_without_the_observe_module_the_hook_activity_is_not_checked(self) -> None:
         self.edit_json(".harness/registry.json", lambda data: data["modules"]["observe"].update(enabled=False))

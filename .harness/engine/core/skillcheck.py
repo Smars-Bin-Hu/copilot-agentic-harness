@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import os
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
@@ -203,9 +204,14 @@ def check(folder: Path, company: str = "") -> Dict[str, Any]:
 
 
 def orphans(folder: Path, skill_text: str) -> List[str]:
-    """Files in references/, templates/, scripts/ or assets/ that no text of the skill names. Copilot opens a file only when a link points at it."""
+    """Files in references/, templates/, scripts/ or assets/ that no text of the skill names. Copilot opens a file only when a link points at it.
+    (doctor-split) The folder is walked once: it was walked twice, once for the texts and once for the files, about 570 folder listings for the shipped skills."""
+    files: List[Path] = []
+    for here, folders, names in os.walk(folder):
+        folders.sort()
+        files += [Path(here) / name for name in names if os.path.isfile(os.path.join(here, name))]  # a broken link is no file, as before
     texts = [skill_text]
-    for item in folder.rglob("*.md"):
+    for item in sorted(path for path in files if path.suffix == ".md"):
         if item.name != "SKILL.md" or item.parent != folder:
             try:
                 texts.append(item.read_text(encoding="utf-8"))
@@ -214,8 +220,8 @@ def orphans(folder: Path, skill_text: str) -> List[str]:
     joined = "\n".join(texts)
     found = []
     for name in RESOURCE_DIRS:
-        for item in sorted((folder / name).rglob("*")) if (folder / name).is_dir() else []:
-            if item.is_file() and item.name != ".gitkeep" and "__pycache__" not in item.parts:  # Python's own cache of a script
+        for item in sorted(path for path in files if path.relative_to(folder).parts[0] == name and len(path.relative_to(folder).parts) > 1):
+            if item.name != ".gitkeep" and "__pycache__" not in item.parts:  # Python's own cache of a script
                 relative = item.relative_to(folder).as_posix()
                 if relative not in joined and item.name not in joined:
                     found.append(say("skill.orphan", path=relative))

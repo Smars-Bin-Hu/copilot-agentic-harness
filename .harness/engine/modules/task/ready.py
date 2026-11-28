@@ -42,7 +42,9 @@ DOCTOR_TIMEOUT = 300.0  # seconds the child `doctor` may take; `board.doctor_sec
 DOCTOR_LIMITS = (30.0, 1800.0)
 RETRY_FAILED = (60.0, 120.0, 300.0, 600.0)  # 1.7.45: a doctor that failed or found errors is run again after 1, 2, 5, then every 10 minutes (it was every 20 s: on a busy work computer doctor ran without a stop); Check again, or a changed configuration file, runs it at once
 RETRY_TIMEOUT = 600.0  # a doctor that gave no answer in time is run again after 10 minutes, not sooner: the computer was busy
-REFRESH_CLEAN = 600.0  # a clean doctor is looked at again after this long
+REFRESH_CLEAN = 600.0  # a clean doctor is looked at again after this long (doctor-split: its records part; the setup part waits for SETUP_EVERY or a changed file)
+SETUP_EVERY = 3600.0  # (doctor-split) a clean setup part is run again after this long even when no marked file changed: what the mark does not cover (the knowledge base's text, a skill) is still looked at
+MARK_EVERY = 30.0  # (doctor-split) seconds the mark of the configuration files is kept: the answer is worked out every 2 s while a page watches, and the mark lists folders
 FOLDERS_FOR = 10.0  # seconds the optional items are kept
 REASON_MAX = 300
 FRESH_FOR = 20.0  # 1.8.13: seconds after the page's last question that the answer is still worked out
@@ -173,15 +175,73 @@ def hook_events(text: str) -> List[str]:
     return found if isinstance(found, list) and len(found) <= 200 and all(isinstance(item, str) and 0 < len(item) <= 300 for item in found) else []
 
 
-def run_doctor(root: Path, timeout: Optional[float] = None, progress: Optional[Callable[[int, int, str], None]] = None) -> Dict[str, Any]:
-    """`doctor` in a child process: `{errors, first, failed}`. `failed`: why it could not be run or read (empty when it ran). Never raises.
-    `progress(done, total, step)` (1.7.43): called at each step while it runs, for the Enter screen's bar: on a work computer it takes a minute or more."""
+PARTS = ("setup", "records")  # (doctor-split) the two parts of doctor (`doctor.RECORD_STEPS`): the board runs both at its start and on Check again, then each by its own clock
+
+
+def read_doctor(text: str, returncode: int, ran: str = "setup") -> Dict[str, Any]:
+    """What a doctor run printed, kept by part: `{part: {"items": [[step number, kind, text]], "hooks": [...], "seen": "", "steps": n}}`. A line belongs to the step marked before it
+    (`[MARK]  step <part>:<name>:<place>`, the place among all the steps); the lines before the first mark, and a doctor of before the parts (no marks), are of `setup`. `kind`: error, warn, company or copies."""
+    parts: Dict[str, Dict[str, Any]] = {}
+    current, number = (ran if ran in PARTS else "setup"), 0  # a line before any step mark (an unreadable registry) belongs to the part that ran
+    kinds = (("[ERROR]", "error"), ("[WARN:company]", "company"), ("[WARN:copies]", "copies"), ("[WARN:hooks]", "seen"), ("[WARN]", "warn"))
+    for line in text.splitlines():
+        if line.startswith("[MARK]"):
+            words = line[len("[MARK]"):].split(None, 1)
+            if len(words) == 2 and words[0] == "step" and ":" in words[1]:
+                pieces = words[1].strip().split(":")
+                current = pieces[0] if pieces[0] in PARTS else "setup"
+                number = int(pieces[2]) + 1 if len(pieces) > 2 and pieces[2].isdigit() else number + 1  # its place among all the steps: a part run alone sorts with the other part's kept lines
+                parts.setdefault(current, {"items": [], "hooks": [], "seen": "", "steps": 0})["steps"] += 1
+            elif len(words) == 2 and words[0] == "hook-timeouts":
+                parts.setdefault(current, {"items": [], "hooks": [], "seen": "", "steps": 0})["hooks"] = hook_events(words[1])  # (1.8.x, F13) the identities of the preToolUse timeouts nobody acknowledged: the Acknowledge button hands them back
+            continue
+        for mark, kind in kinds:
+            if line.startswith(mark):
+                part = parts.setdefault(current, {"items": [], "hooks": [], "seen": "", "steps": 0})
+                words = line[len(mark):].strip()
+                if kind == "seen":  # the same events, acknowledged: a warning with their time and calls
+                    part["seen"] = part["seen"] or words
+                else:
+                    part["items"].append([number, kind, words])
+                break
+    parts.setdefault("setup", {"items": [], "hooks": [], "seen": "", "steps": 0})
+    errors = any(item[1] == "error" for part in parts.values() for item in part["items"])
+    for name, part in parts.items():  # the exit code says only that a run found an error it printed no line for: it goes with one part, so that the next run of that part clears it
+        part["code"] = returncode if not errors and name == (ran if ran in PARTS else "setup") else 0
+    return parts
+
+
+def summary(parts: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """The answer of the doctor line from the kept parts, in the order the steps run (as one whole run says it): `{errors, first, failed, lines, warned, warning, company, company_n[, hooks, hooks_seen]}`."""
+    items = sorted((item for part in parts for item in part["items"]), key=lambda item: item[0])  # stable: a step's lines keep their order
+    errors = [text for _number, kind, text in items if kind == "error"]
+    warnings = [text for _number, kind, text in items if kind == "warn"]
+    company = [text for _number, kind, text in items if kind == "company"]  # about the company's content: they go with the Optional block
+    copies = [text for _number, kind, text in items if kind == "copies"]  # the copies differ: the board counts them itself, with a Sync button (readyitems.sync_item)
+    noted = warnings + company + copies
+    code = max((int(part.get("code") or 0) for part in parts), default=0)
+    result = {"errors": len(errors) if errors else (1 if code else 0), "first": short(errors[0]) if errors else "", "failed": "", "lines": [short(line) for line in errors[:LINES]], "warned": len(noted), "warning": clip(" ".join(noted[0].split()), REASON_MAX) if noted else "", "company": [short(line) for line in company[:LINES]], "company_n": len(company)}
+    hooks = [event for part in parts for event in part.get("hooks") or []]
+    if hooks:  # F13: only when there is something, so the shape of the answer stays as it was
+        result["hooks"] = hooks
+    seen = next((part["seen"] for part in parts if part.get("seen")), "")
+    if seen:
+        result["hooks_seen"] = clip(" ".join(seen.split()), REASON_MAX)
+    return result
+
+
+def run_doctor(root: Path, timeout: Optional[float] = None, progress: Optional[Callable[[int, int, str], None]] = None, part: str = "") -> Dict[str, Any]:
+    """`doctor` in a child process: `{errors, first, failed, ...}` (see `summary`), with `parts`: what each part said, for the board to keep apart. `failed`: why it could not be run or read (empty when it ran). Never raises.
+    `progress(done, total, step)` (1.7.43): called at each step while it runs, for the Enter screen's bar: on a work computer it takes a minute or more. `part` (doctor-split): `setup` or `records` runs that part only."""
     timeout = doctor_seconds(root) if timeout is None else timeout
     command = [sys.executable, str(root / ".harness" / "engine" / "cli.py"), "doctor"]
     flags = (getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)) if os.name == "nt" else 0  # 1.7.45: below normal, and what it starts too: VS Code and Copilot come first
     if os.name != "nt" and shutil.which("nice"):
         command = ["nice", "-n", "10", *command]
     env = dict(os.environ, PYTHONIOENCODING="utf-8", PATH=shortcmd.fresh_path(), HARNESS_DOCTOR_TOPICS="1")  # what a new terminal sees: the person may have added the short command after the board started
+    env.pop("HARNESS_DOCTOR_PART", None)
+    if part in PARTS:
+        env["HARNESS_DOCTOR_PART"] = part
     try:
         if progress is not None:
             env["HARNESS_DOCTOR_PROGRESS"] = "1"
@@ -193,21 +253,13 @@ def run_doctor(root: Path, timeout: Optional[float] = None, progress: Optional[C
     except (OSError, subprocess.SubprocessError) as error:
         return {"errors": 0, "first": "", "failed": short(f"{type(error).__name__}: {error}")}
     text = done.stdout.decode("utf-8", errors="replace")
-    errors = [line[len("[ERROR]"):].strip() for line in text.splitlines() if line.startswith("[ERROR]")]
-    warnings = [line[len("[WARN]"):].strip() for line in text.splitlines() if line.startswith("[WARN]")]
-    company = [line[len("[WARN:company]"):].strip() for line in text.splitlines() if line.startswith("[WARN:company]")]  # about the company's content: they go with the Optional block
-    copies = [line[len("[WARN:copies]"):].strip() for line in text.splitlines() if line.startswith("[WARN:copies]")]  # the copies differ: the board counts them itself, with a Sync button (readyitems.sync_item)
-    marks = [line[len("[MARK]"):].split(None, 1) for line in text.splitlines() if line.startswith("[MARK]")]
-    hooks = hook_events(next((rest[1] for rest in marks if len(rest) == 2 and rest[0] == "hook-timeouts"), ""))  # (1.8.x, F13) the identities of the preToolUse timeouts nobody acknowledged: the Acknowledge button hands them back
-    seen = [line[len("[WARN:hooks]"):].strip() for line in text.splitlines() if line.startswith("[WARN:hooks]")]  # the same events, acknowledged: a warning with their time and calls
+    errors = [line for line in text.splitlines() if line.startswith("[ERROR]")]
     if not errors and done.returncode != 0 and '"errors"' not in text:  # it did not get as far as its summary line
         return {"errors": 0, "first": "", "failed": short(crash_words(done.stderr.decode("utf-8", errors="replace"), root) or f"exit code {done.returncode}")}
-    result = {"errors": len(errors) if errors else (1 if done.returncode else 0), "first": short(errors[0]) if errors else "", "failed": "", "lines": [short(line) for line in errors[:LINES]], "warned": len(warnings) + len(company) + len(copies), "warning": clip(" ".join((warnings + company + copies)[0].split()), REASON_MAX) if warnings or company or copies else "", "company": [short(line) for line in company[:LINES]], "company_n": len(company)}
-    if hooks:  # F13: only when there is something, so the shape of the answer stays as it was
-        result["hooks"] = hooks
-    if seen:
-        result["hooks_seen"] = clip(" ".join(seen[0].split()), REASON_MAX)
-    return result
+    parts = read_doctor(text, done.returncode, part)
+    if part in PARTS:
+        parts = {part: parts.get(part) or {"items": [], "hooks": [], "seen": "", "steps": 0, "code": done.returncode}}
+    return {**summary(list(parts.values())), "parts": parts}
 
 
 class Ready:
@@ -221,7 +273,10 @@ class Ready:
         self.lock = threading.Lock()
         self.found: Optional[Dict[str, Any]] = None  # the kept result of doctor
         self.steps: Dict[str, Any] = {}  # where the doctor that runs is: done, total, step, began (1.7.43)
-        self.mark_seen: Optional[str] = None  # the mark of the configuration files when doctor last started (`config_mark`)
+        self.mark_seen: Optional[str] = None  # the mark of the configuration files when doctor's setup part last started (`config_mark`)
+        self.mark_kept: Optional[tuple] = None  # (doctor-split) (when, mark): `config_mark` worked out at most every MARK_EVERY
+        self.parts: Dict[str, Dict[str, Any]] = {}  # (doctor-split) by part: {"data": what it said (`read_doctor`), "at": when, "misses": runs in a row with errors}; empty for a doctor that gives no parts (a test's)
+        self.running_part = ""  # "all", "setup" or "records": what the doctor that runs is
         self.misses = 0  # doctor runs in a row that failed or found errors: the wait before the next one grows (RETRY_FAILED)
         self.at = 0.0
         self.running = False
@@ -245,7 +300,7 @@ class Ready:
 
     # --- doctor: once, off the request thread ----------------------------------------------------------------------
 
-    CONFIG_FILES = (".harness/policies/*.json", ".harness/registry.json", ".harness/toolpacks/*/toolpack.json", ".harness/toolpacks/*/types/*.json", ".harness/toolpacks/*/rules.json", "knowledge-base/company/tools/*.json",
+    CONFIG_FILES = (".github/hooks/*.json", ".github/agents/*.agent.md", ".github/skills/*/SKILL.md", ".harness/policies/*.json", ".harness/registry.json", ".harness/toolpacks/*/toolpack.json", ".harness/toolpacks/*/types/*.json", ".harness/toolpacks/*/rules.json", "knowledge-base/company/tools/*.json",
                     "knowledge-base/company/tools/packs/*/toolpack.json", "knowledge-base/company/tools/packs/*/types/*.json", "knowledge-base/company/tools/packs/*/rules.json")  # the files whose change `doctor` may report (1.7.38, C13 FR 13)
 
     def config_mark(self) -> str:
@@ -260,17 +315,43 @@ class Ready:
         except Exception:  # noqa: BLE001 - a mark that cannot be made is no mark: the timer decides as before
             return ""
 
-    def start_doctor(self) -> None:
+    def kept_mark(self) -> str:
+        """`config_mark`, worked out again only after MARK_EVERY seconds (doctor-split)."""
+        now = self.clock()
+        kept = self.mark_kept
+        if kept is not None and 0 <= now - kept[0] < MARK_EVERY:
+            return kept[1]
         mark = self.config_mark()
+        self.mark_kept = (now, mark)
+        return mark
+
+    def due(self, now: float, mark: str) -> str:
+        """(doctor-split) What doctor runs now: "all" (none yet, Check again, a doctor that gives no parts), "setup" (a marked file changed, or its wait is over), "records" (its wait is over), both as "all", or ""."""
+        changed = bool(mark) and mark != self.mark_seen
+        if self.found is None or self.at <= -1e8 or set(self.parts) != set(PARTS):
+            return "all" if self.found is None or self.at <= -1e8 or now - self.at >= self.next_wait() or changed else ""
+        setup = changed or now - self.parts["setup"]["at"] >= self.part_wait("setup")
+        records = now - self.parts["records"]["at"] >= self.part_wait("records")
+        return "all" if setup and records else "setup" if setup else "records" if records else ""
+
+    def part_wait(self, name: str) -> float:
+        """Seconds after a part ran before it runs again: SETUP_EVERY / REFRESH_CLEAN when it was clean; else 1, 2, 5, then 10 minutes as it keeps finding errors (as `next_wait`)."""
+        kept = self.parts[name]
+        if not kept["errors"]:
+            return SETUP_EVERY if name == "setup" else REFRESH_CLEAN
+        return RETRY_FAILED[min(max(kept["misses"], 1), len(RETRY_FAILED)) - 1]
+
+    def start_doctor(self) -> None:
+        mark = self.kept_mark()
         with self.lock:
             if self.running:
                 return
-            now = self.clock()
-            again = self.found is None or now - self.at >= self.next_wait() or (bool(mark) and mark != self.mark_seen)  # a configuration file changed: ask again now, not in ten minutes
-            if not again:
+            which = self.due(self.clock(), mark)
+            if not which:
                 return
-            self.running = True
-            self.mark_seen = mark
+            self.running, self.running_part = True, which
+            if which != "records":
+                self.mark_seen = mark
         threading.Thread(target=self.run_doctor, name="ready-doctor", daemon=True).start()
 
     def next_wait(self) -> float:
@@ -297,16 +378,42 @@ class Ready:
     def run_doctor(self) -> None:
         with self.lock:
             self.steps = {"done": 0, "total": 0, "step": "", "began": self.clock()}
+            which = self.running_part or "all"
+        began = time.monotonic()
         try:
-            found = self.doctor(self.root, progress=self.note_step) if self.doctor is run_doctor else self.doctor(self.root)  # a doctor given by a test takes the root only
+            if self.doctor is run_doctor:
+                found = run_doctor(self.root, progress=self.note_step, part="" if which == "all" else which)
+            else:
+                found = self.doctor(self.root)  # a doctor given by a test takes the root only (and may give parts)
         except Exception as error:  # noqa: BLE001 - a doctor that breaks is a line that failed, not a dead thread
             found = {"errors": 0, "first": "", "failed": short(f"{type(error).__name__}: {error}")}
         with self.lock:
             if found.get("timeout"):  # 1.7.45: where it stopped, and when it is tried again
                 step = str(self.steps.get("step") or "") or "-"
                 found = dict(found, failed=messages.text("ready.doctor.timeout", seconds=f"{found['timeout']:g}", step=step))
-            self.misses = self.misses + 1 if found.get("errors") or found.get("failed") else 0
-            self.found, self.at, self.running, self.asked_again = found, self.clock(), False, False
+            now = self.clock()
+            parts = found.pop("parts", None) if isinstance(found.get("parts"), dict) else None
+            if parts is None or found.get("failed"):  # a failed run, or a doctor that gives no parts: one answer for the whole, as before the parts
+                self.parts = {}
+                self.misses = self.misses + 1 if found.get("errors") or found.get("failed") else 0
+                self.found, self.at = found, now
+            else:
+                for name, data in parts.items():
+                    errors = sum(1 for item in data["items"] if item[1] == "error") or (1 if data.get("code") else 0)  # its own error lines, or the exit code that went with it (`read_doctor`)
+                    misses = (self.parts.get(name) or {}).get("misses", 0)
+                    self.parts[name] = {"data": data, "at": now, "errors": errors, "misses": misses + 1 if errors else 0}
+                if set(self.parts) == set(PARTS):
+                    self.found = summary([self.parts[name]["data"] for name in PARTS])
+                else:  # a part ran while the other is not known (no whole run kept): what it said is all there is
+                    self.found = summary([self.parts[name]["data"] for name in PARTS if name in self.parts])
+                self.misses = self.misses + 1 if self.found.get("errors") else 0
+                self.at = now if which == "all" else self.at
+            self.running, self.asked_again, self.running_part = False, False, ""
+            errors = (self.found or {}).get("errors", 0)
+        try:
+            print(messages.text("ready.doctor.ran", part=which, seconds=f"{time.monotonic() - began:.1f}", errors=errors), flush=True)  # (doctor-split) one line in the board's log for each run: which part, how long
+        except Exception:  # noqa: BLE001 - a log line is a helper
+            pass
 
     # --- the required checks ---------------------------------------------------------------------------------------
 

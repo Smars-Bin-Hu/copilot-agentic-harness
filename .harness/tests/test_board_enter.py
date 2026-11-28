@@ -389,11 +389,15 @@ class ReadinessTests(TaskCase):
         self.assertEqual(found["errors"], 0)
         self.assertIn("no answer", found["failed"])
         cli.write_text("print('[OK]    fine')\nprint('[ERROR] first problem')\nprint('[ERROR] second')\nprint('{\"errors\": 2}')\nraise SystemExit(1)\n", encoding="utf-8")
-        self.assertEqual(ready.run_doctor(self.root), {"errors": 2, "first": "first problem", "failed": "", "lines": ["first problem", "second"], "warned": 0, "warning": "", "company": [], "company_n": 0})
+        found = ready.run_doctor(self.root)
+        self.assertEqual(set(found.pop("parts")), {"setup"})  # (doctor-split) a doctor with no step marks is all setup
+        self.assertEqual(found, {"errors": 2, "first": "first problem", "failed": "", "lines": ["first problem", "second"], "warned": 0, "warning": "", "company": [], "company_n": 0})
         cli.write_text("import sys\nsys.stderr.write('Traceback\\nValueError: boom\\n')\nraise SystemExit(1)\n", encoding="utf-8")
         self.assertEqual(ready.run_doctor(self.root)["failed"], "ValueError: boom")
         cli.write_text("print('[OK] fine')\nprint('{\"errors\": 0}')\n", encoding="utf-8")
-        self.assertEqual(ready.run_doctor(self.root), {"errors": 0, "first": "", "failed": "", "lines": [], "warned": 0, "warning": "", "company": [], "company_n": 0})
+        found = ready.run_doctor(self.root)
+        found.pop("parts")
+        self.assertEqual(found, {"errors": 0, "first": "", "failed": "", "lines": [], "warned": 0, "warning": "", "company": [], "company_n": 0})
 
     def test_the_board_hears_the_steps_of_doctor_while_it_runs(self) -> None:
         """1.7.43: "checking" alone for a minute looked stuck. With a `progress`, doctor is asked for its steps (HARNESS_DOCTOR_PROGRESS) and each is passed on as it comes; its answer is read as before."""
@@ -1151,6 +1155,120 @@ class QuietSpeedTests(TaskCase):
         for name in ("enter.js", "wizard.js", "settings.js"):
             self.assertIn("live: true", (WEB / name).read_text(encoding="utf-8"), name)
         self.assertNotIn("live: true", (WEB / "readybar.js").read_text(encoding="utf-8"))
+
+
+def board_out(part: str, errors: Dict[str, List[str]]) -> str:
+    """What the board's doctor prints for `part` ("all", "setup", "records"): a step of each part, with the errors given for it."""
+    steps = {"setup": ["python", "overrides"], "records": ["hook_timeouts"]}
+    order = [("setup", "python"), ("records", "hook_timeouts"), ("setup", "overrides")]  # as STEPS runs them: the parts interleave
+    out = []
+    for place, (name, step) in enumerate(order):
+        if part in ("all", name) and step in steps[name]:
+            out.append(f"[MARK]  step {name}:{step}:{place * 5}")
+            out += [f"[ERROR] {text}" for text in errors.get(step, [])]
+    total = sum(len(errors.get(step, [])) for name, step in order if part in ("all", name))
+    return "\n".join(out + [json.dumps({"errors": total})]) + "\n"
+
+
+class DoctorPartsTests(TaskCase):
+    """(doctor-split) The board runs the whole doctor at its start and on Check again; then the records part by its own clock and the setup part when a marked file changed or SETUP_EVERY is over."""
+
+    def make(self, errors: Dict[str, List[str]]) -> Any:
+        now, runs = [1000.0], []
+
+        def doctor(_root: Path) -> Dict[str, Any]:
+            part = check.running_part
+            runs.append(part)
+            text = board_out(part, errors)
+            parts = ready.read_doctor(text, 1 if any(errors.values()) else 0, part)
+            if part in ready.PARTS:
+                parts = {part: parts.get(part) or {"items": [], "hooks": [], "seen": "", "steps": 0, "code": 0}}
+            return {**ready.summary(list(parts.values())), "parts": parts}
+
+        check = ready.Ready(self.root, StubLink(UP), doctor, clock=lambda: now[0])
+        return check, now, runs
+
+    def walk(self, check: Any, now: List[float], minutes: int) -> None:
+        for _ in range(minutes * 2):  # a page that asks every 30 s
+            now[0] += 30
+            check.answer(True)
+            until(lambda: not check.running)
+
+    def test_25_quiet_minutes_run_the_whole_once_and_the_records_twice(self) -> None:
+        check, now, runs = self.make({})
+        settled(check)
+        self.walk(check, now, 25)
+        self.assertEqual(runs, ["all", "records", "records"])
+
+    def test_a_changed_file_runs_the_setup_part_within_the_mark_s_time(self) -> None:
+        check, now, runs = self.make({})
+        settled(check)
+        self.walk(check, now, 1)
+        policy = self.root / ".harness" / "policies" / "task.override.json"
+        policy.parent.mkdir(parents=True, exist_ok=True)
+        policy.write_text("{}", encoding="utf-8")
+        for _ in range(int(ready.MARK_EVERY / 30) + 1):
+            now[0] += 30
+            check.answer(True)
+            until(lambda: not check.running)
+        self.assertEqual(runs, ["all", "setup"])
+
+    def test_check_again_runs_the_whole(self) -> None:
+        check, now, runs = self.make({})
+        settled(check)
+        now[0] += 60
+        check.doctor_again()
+        until(lambda: not check.running)
+        self.assertEqual(runs, ["all", "all"])
+
+    def test_the_parts_together_say_what_the_whole_says_in_the_same_order(self) -> None:
+        errors = {"python": ["setup one"], "hook_timeouts": ["a timeout"], "overrides": ["setup two"]}
+        whole = ready.summary(list(ready.read_doctor(board_out("all", errors), 1).values()))
+        check, now, runs = self.make(errors)
+        found = settled(check)
+        self.assertEqual(line(found, "doctor")["detail"], "setup one")
+        self.assertEqual(check.found, whole)
+        self.assertEqual(whole["lines"], ["setup one", "a timeout", "setup two"])
+        self.walk(check, now, 3)  # both parts have errors: they come back together, as one whole run
+        self.assertEqual(check.found, whole, runs)
+        self.assertEqual(set(runs), {"all"})
+        policy = self.root / ".harness" / "policies" / "task.override.json"
+        policy.parent.mkdir(parents=True, exist_ok=True)
+        policy.write_text("{}", encoding="utf-8")  # the setup part runs alone: its lines go back in their place among the records' kept ones
+        check.mark_kept = None
+        now[0] += 1
+        check.answer(True)
+        until(lambda: not check.running)
+        self.assertEqual(runs[-1], "setup")
+        self.assertEqual(check.found, whole)
+
+    def test_a_fixed_error_goes_when_its_part_runs_again(self) -> None:
+        """Review round 1: the whole run's exit code went with both parts, so a records part kept an error the setup part had fixed."""
+        errors = {"overrides": ["a broken policy"]}
+        check, now, runs = self.make(errors)
+        self.assertEqual(settled(check)["ready"], False)
+        errors.clear()
+        policy = self.root / ".harness" / "policies" / "task.override.json"
+        policy.parent.mkdir(parents=True, exist_ok=True)
+        policy.write_text("{}", encoding="utf-8")
+        check.mark_kept = None
+        now[0] += 1
+        check.answer(True)
+        until(lambda: not check.running)
+        self.assertEqual(runs[-1], "setup")
+        self.assertEqual((check.found["errors"], check.found["first"]), (0, ""))
+
+    def test_a_line_before_any_step_belongs_to_the_part_that_ran(self) -> None:
+        text = "[ERROR] registry.json cannot be read\n{\"errors\": 1}\n"
+        parts = ready.read_doctor(text, 1, "records")
+        self.assertEqual([item[2] for item in parts["records"]["items"]], ["registry.json cannot be read"])
+
+    def test_a_part_with_errors_comes_back_sooner_and_a_clean_one_waits(self) -> None:
+        check, now, runs = self.make({"hook_timeouts": ["a timeout"]})
+        settled(check)
+        self.walk(check, now, 4)
+        self.assertEqual(runs.count("setup"), 0)  # clean: it waits for SETUP_EVERY
+        self.assertGreaterEqual(runs.count("records"), 2)  # 1 and 2 minutes, as RETRY_FAILED
 
 
 if __name__ == "__main__":

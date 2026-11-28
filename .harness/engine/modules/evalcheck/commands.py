@@ -18,8 +18,15 @@ from core.paths import cli_command, repo_root
 render, checks, scenario = (LazyModule(name, __package__) for name in "core.render .checks .scenario".split())
 
 
+def with_problems(result: Dict[str, Any], root: Any) -> Dict[str, Any]:
+    """What is wrong with the scenario files (moved here from `doctor`, which no longer reads them): only when something is."""
+    found = scenario.problems(root)
+    return {**result, "problems": found} if found else result
+
+
 def cmd_list(args: argparse.Namespace) -> Dict[str, Any]:
-    return {"scenarios": scenario.titles(repo_root())}
+    root = repo_root()
+    return with_problems({"scenarios": scenario.titles(root)}, root)
 
 
 def cmd_show(args: argparse.Namespace) -> Dict[str, Any]:
@@ -53,7 +60,7 @@ def cmd_check(args: argparse.Namespace) -> Dict[str, Any]:
     result = checks.run(root, scenario.load(root, args.scenario), args.surface, args.session_id)
     if not result["passed"]:
         result["exit_code"] = 1
-    return result
+    return with_problems(result, root)
 
 
 def register(subparsers: Any) -> None:

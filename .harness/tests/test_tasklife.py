@@ -563,12 +563,6 @@ class ListTests(LifeCase):
         for good in ("sales-daily_load.v2", "销售日报-慢", "A1.b-c_d", "x+y@z"):
             self.new(good, "qa")
 
-    def test_doctor_warns_about_a_task_folder_that_has_such_a_name_already(self) -> None:
-        (self.root / BASE / "old&name").mkdir(parents=True)
-        done = self.cli("doctor")
-        self.assertIn("old&name", done.stdout)
-        self.assertIn("[WARN]", done.stdout.split("old&name")[0].splitlines()[-1])
-
     def test_a_dry_run_and_a_broken_promote_are_named(self) -> None:
         self.new("job", "dev")
         self.stopped()  # 1.8.49: a list shows a wait once the agent has stopped

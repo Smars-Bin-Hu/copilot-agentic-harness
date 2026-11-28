@@ -14,7 +14,7 @@ from unittest import mock
 import support  # noqa: F401  (puts the engine on sys.path)
 from core import notify
 from modules.task import task as task_ops
-from taskcase import NAME, TASK, TaskCase
+from taskcase import NAME, SESSION, TASK, TaskCase
 
 
 class NotifyTests(unittest.TestCase):
@@ -162,6 +162,12 @@ class LockedNoticeTests(TaskCase):
         head, body = got[0]
         self.assertTrue(head.startswith("POST /api/notice HTTP/1.1"))
         self.assertEqual(json.loads(body), {"task": NAME, "part": "state"})
+
+    def test_task_open_tells_the_board_that_it_wrote_task_json(self) -> None:
+        seen: list = []
+        notify.listen(lambda task, part: seen.append((task, part)))
+        task_ops.attach(self.root, NAME, SESSION)  # what `task open` does, in this process (a subprocess has no listener)
+        self.assertIn((NAME, "state"), seen)
 
     def test_a_block_that_raises_sends_nothing(self) -> None:
         srv, thread, got = self.listening()

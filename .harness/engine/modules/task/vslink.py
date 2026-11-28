@@ -205,6 +205,9 @@ class VsLink:
         self.listed_at = 0.0
         self.stale_memo = hostmemo.Memo(root)
         self.open_hint: Optional[Callable[[], Optional[List[str]]]] = None  # 1.9.x: the board gives the folders of the open tasks from the state hub's snapshot (None answer: there is none, read every task)
+        self.open_view: Optional[Callable[[], Optional[List[Dict[str, Any]]]]] = None  # 1.9.x: the board gives, from the hub's rows, each open task as {task, name, session_id, mark} (`mark`: the hub's count of changes of that task, memory only); None: no hub yet, the files are read as before
+        self.on_written: Optional[Callable[[str], None]] = None  # 1.9.x: told the task's folder after the look wrote its task.json (the binding), so the hub does not wait for its slow look at that file. Never raises into the thread
+        self._memo: Dict[str, Tuple[Tuple[Any, str, str], Dict[str, Any]]] = {}  # task -> ((mark, session id, name) when its task.json was read, the entry made from it); used only through `open_view`
         self.dirty = True
         self.slow = 0  # calls in a row the host did not answer in time (SLOW_LIMIT)
         self.shown: Dict[str, Dict[str, Any]] = {}  # task -> what its row showed of the chat when the connection went away (KEEP_SHOWN)
@@ -2046,6 +2049,13 @@ class VsLink:
         """The open tasks, from their files. `hinted` (the look every few seconds only): the folders come from `open_hint`; a question about one task (`_recheck`) lists the folders, so a task made a moment ago is there."""
         out = []
         hint = None
+        if hinted and self.open_view is not None:
+            try:
+                view = self.open_view()
+            except Exception:  # noqa: BLE001 - a helper: the files are read as before
+                view = None
+            if view is not None:
+                return self._entries_viewed(view)
         if hinted and self.open_hint is not None:
             try:
                 hint = self.open_hint()
@@ -2056,6 +2066,49 @@ class VsLink:
             if data and data.get("status") == "open":
                 out.append({"task": task, "name": data.get("name") or task_ops.name_of(task), "session_id": str(data.get("session_id") or ""), "held": tasklife.held(self.root, data), "chat": data.get("chat")})
         return out
+
+    def _entries_viewed(self, view: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """1.9.x, with the hub: the open tasks of `_entries`, from the hub's rows. A task's file is read only when the hub says it may have changed since the last look (its `mark` moved), or its session id or name is not what
+        the last read saw; the entry of the last read serves otherwise. `held` is asked of the session's state file only for tasks that share a session id (that is all `chatlink.decide` uses it for). The mark is taken before the
+        file is read, so a change during the read is read again at the next look. A hand edit moves the mark at the hub's slow look of the file."""
+        sharing: Dict[str, int] = {}
+        for item in view:
+            if item.get("session_id"):
+                sharing[item["session_id"]] = sharing.get(item["session_id"], 0) + 1
+        out: List[Dict[str, Any]] = []
+        memo: Dict[str, Tuple[Tuple[Any, str, str], Dict[str, Any]]] = {}
+        for item in view:
+            task, session = str(item["task"]), str(item.get("session_id") or "")
+            key = (item.get("mark"), session, str(item.get("name") or ""))
+            data = None
+            kept = self._memo.get(task)
+            if kept is not None and key[0] is not None and kept[0] == key:
+                entry = dict(kept[1])
+                memo[task] = kept
+            else:
+                data = tasks.read(self.root, task)
+                if not data or data.get("status") != "open":
+                    continue
+                entry = {"task": task, "name": data.get("name") or task_ops.name_of(task), "session_id": str(data.get("session_id") or ""), "held": False, "chat": data.get("chat")}
+                if key[0] is not None and entry["session_id"] == session:
+                    memo[task] = (key, dict(entry))
+            if entry["session_id"] and sharing.get(entry["session_id"], 0) > 1:
+                entry["held"] = tasklife.held(self.root, data or tasks.read(self.root, task) or {})
+            out.append(entry)
+        self._memo = memo
+        return out
+
+    def _written(self, task: str) -> None:
+        callback = self.on_written
+        if callback is not None:
+            try:
+                callback(task)
+            except Exception:  # noqa: BLE001 - a note to the board; the look goes on
+                pass
+
+    def forget_entry(self, task: str) -> None:
+        """The look wrote this task's task.json (or the board did, for the binding): the entry of the last read is not believed any more."""
+        self._memo.pop(str(task), None)
 
     def _look(self, link: ahp.Connection) -> None:
         """Read the tasks, read the chats that are still unknown, bind, and subscribe to the bound chats (and let go of the others)."""
@@ -2074,7 +2127,11 @@ class VsLink:
             for entry in entries:
                 binding, _why = found[entry["task"]]
                 if binding is not None or (entry.get("chat") or {}).get("how") != "board":
-                    chatlink.keep(self.root, entry["task"], binding)
+                    if chatlink.same(entry.get("chat"), binding):
+                        continue  # what `keep` would find on a fresh read of the file (1.9.x: no read to learn that)
+                    if chatlink.keep(self.root, entry["task"], binding):
+                        self.forget_entry(entry["task"])
+                        self._written(entry["task"])
         self._subscribe(link)
 
     def _adopt(self, link: ahp.Connection, entries: List[Dict[str, Any]]) -> None:
@@ -2104,6 +2161,7 @@ class VsLink:
             if found is None:
                 continue
             entry["chat"] = found
+            self.forget_entry(entry["task"])
             self._forget(made)
             self._name_chat(link, made["chat"], str(entry.get("name") or ""))
             try:

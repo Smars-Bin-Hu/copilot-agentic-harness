@@ -417,6 +417,8 @@ class Board:
         self.kb_view = kbview.View(root)
         self.refresh = refresh
         self.link = link or vslink.VsLink(root, enabled=False)  # a board made without a link (the tests) has none
+        self.link.open_view = self.open_view  # 1.9.x: with the hub, the connection's look takes the open tasks from the hub's rows and reads a task.json only when the hub's mark of that task moved
+        self.link.on_written = self.told_written  # 1.9.x: the look wrote a task.json: the hub is told at once
         self.link.open_hint = self.open_folders  # 1.9.x: with the hub, the connection's look reads the files of the open tasks only (None: no hub yet, every task is read)
         self.everything = everything
         self.port = port
@@ -690,10 +692,12 @@ class Board:
         found: Dict[str, Any] = {str(approvals.path(self.root, approvals.ACTIONS)): "", str(self.root / tasks.TASKS_DIR): ""}  # the tasks folder: its mtime moves when a task folder is made, removed or renamed (by the command line, with no notice); a move of it marks every task
         for folder, name, session in self.open_tasks():
             base = self.root / folder
-            found[str(base / tasks.STATE_DIR / tasks.STATE_NAME)] = name
+            tier: Any = (name, "slow") if self.hook_touching else name  # the hook service tells the hub of each call it judged (`judged`), so the watch only has to catch a call a hook process judged itself
+            # 1.9.x: `task.json` follows the same tier. Every writer tells the board or leaves a trace the slow look finds: a `harness` command through `notify.changed` (`task_ops.locked`, `task open`), a hook the service judged through `judged`,
+            # a hook process that judged itself through its hook log (slow too), the board itself through its POST touch and `told_written`; a hand edit is seen at the slow look (WATCH_SLOW_EVERY). With no hook service it stays fast, as the hook log does.
+            found[str(base / tasks.STATE_DIR / tasks.STATE_NAME)] = tier
             if session:
                 surface = self.surface_of(folder, session)
-                tier: Any = (name, "slow") if self.hook_touching else name  # the hook service tells the hub of each call it judged (`judged`), so the watch only has to catch a call a hook process judged itself; `task.json` stays fast: no hook tells of it
                 found[str(session_log_path(self.root, surface, session))] = tier
                 found[str(session_state_path(self.root, surface, session))] = tier  # the session's state file says whether it still holds the task (`held`) and what it waits for; a hook writes it with the log, but a session that opens another task, a restore or a hand does not touch the log (seen on a real board with the hub checker on)
             for part in self.SLOW_PARTS:
@@ -726,6 +730,26 @@ class Board:
         """1.9.x: the folders of the open tasks, sorted as the folder listing is, from the hub's snapshot; None when `hub_rows` has none. The connection's look at the tasks reads only these files."""
         rows = self.hub_rows()
         return None if rows is None else sorted(str(row["task"]) for row in rows if row.get("status") == "open" and row.get("task"))
+
+    def open_view(self) -> Optional[List[Dict[str, Any]]]:
+        """1.9.x: the open tasks as the connection's look needs them, from the hub's last snapshot and its marks (memory only; `peek` never builds): [{task, name, session_id, mark}], in the order of the folder listing;
+        None without a hub or before its first build. The mark is read before anything else, so a change that comes after it is seen at the next look."""
+        hub = self.hub
+        snap = hub.peek() if hub is not None and hasattr(hub, "peek") and hasattr(hub, "mark") else None
+        if snap is None:
+            return None
+        found = []
+        for name, row in snap["rows"].items():
+            if row.get("status") == "open" and row.get("task"):
+                found.append({"task": str(row["task"]), "name": name, "session_id": str(row.get("session_id") or ""), "mark": hub.mark(name)})
+        found.sort(key=lambda item: item["task"])
+        return found
+
+    def told_written(self, task: str) -> None:
+        """The connection's look wrote the binding into a task.json: the hub looks at that task again at once (never raises into the look)."""
+        hub = self.hub
+        if hub is not None:
+            hub.touch(self.row_name(task))
 
     def open_tasks(self) -> List[Tuple[str, str, str]]:
         """(folder, the name the hub holds the row under, session id or "") of each open task. From the hub's snapshot when it has one (no disk; `peek` never builds), else from the disk

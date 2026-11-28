@@ -1103,3 +1103,74 @@ class QuietLookTests(LinkCase):
         self.assertEqual([item["task"] for item in self.link._entries(hinted=True)], [TASK], "a hint that fails is no hint")
         self.link.open_hint = lambda: []
         self.assertEqual([item["task"] for item in self.link._entries()], [TASK], "a question about one task lists the folders: a task the snapshot does not hold yet is there")
+
+    def view(self, mark: Any = 1, session: str = SESSION, name: str = "job1") -> Callable[[], List[Dict[str, Any]]]:
+        return lambda: [{"task": TASK, "name": name, "session_id": session, "mark": mark}]
+
+    def test_with_the_hubs_rows_a_task_file_is_read_only_when_its_mark_moved(self) -> None:
+        marks = [1]
+        self.link.open_view = lambda: [{"task": TASK, "name": "job1", "session_id": SESSION, "mark": marks[0]}]
+        with mock.patch.object(tasks, "read", wraps=tasks.read) as first:
+            found = self.link._entries(hinted=True)
+        self.assertEqual([(item["task"], item["name"], item["session_id"]) for item in found], [(TASK, "job1", SESSION)])
+        self.assertEqual(len(first.call_args_list), 1, "the first look reads the file")
+        with mock.patch.object(tasks, "read", wraps=tasks.read) as second:
+            again = self.link._entries(hinted=True)
+        self.assertEqual(second.call_args_list, [], "the mark did not move: no file is looked at")
+        self.assertEqual(again, found)
+        again[0]["chat"] = {"session": "changed"}  # a caller (`_adopt`) changes its entry: the memory is not touched
+        self.assertNotEqual(self.link._entries(hinted=True)[0].get("chat"), {"session": "changed"})
+        marks[0] = 2
+        with mock.patch.object(tasks, "read", wraps=tasks.read) as third:
+            self.link._entries(hinted=True)
+        self.assertEqual(len(third.call_args_list), 1, "the mark moved: the file is read again")
+
+    def test_a_change_of_the_file_is_seen_when_the_mark_moves_and_a_closed_task_goes(self) -> None:
+        marks = [1]
+        self.link.open_view = lambda: [{"task": TASK, "name": "job1", "session_id": SESSION, "mark": marks[0]}]
+        self.assertEqual(self.link._entries(hinted=True)[0]["chat"], None)
+        with task_ops.locked(self.root, TASK) as data:
+            data["chat"] = {"session": "ahp-session:/abc", "chat": "ahp-chat:/abc", "how": "board"}
+        self.assertEqual(self.link._entries(hinted=True)[0]["chat"], None, "no signal yet: the last read stands (the hub's slow look is the net)")
+        marks[0] = 2
+        self.assertEqual(self.link._entries(hinted=True)[0]["chat"]["how"], "board")
+        with task_ops.locked(self.root, TASK) as data:
+            data["status"] = "done"
+        marks[0] = 3
+        self.assertEqual(self.link._entries(hinted=True), [])
+
+    def test_a_session_id_that_is_not_the_one_of_the_read_makes_it_read_again(self) -> None:
+        self.link.open_view = self.view(1, SESSION)
+        self.link._entries(hinted=True)
+        self.link.open_view = self.view(1, "another-session")
+        self.assertEqual(self.link._entries(hinted=True)[0]["session_id"], SESSION, "the file says what it says; the row's id only decides whether the read is used")
+
+    def test_held_is_asked_only_of_tasks_that_share_a_session(self) -> None:
+        self.link.open_view = self.view(1)
+        with mock.patch.object(tasklife, "held", return_value=True) as asked:
+            self.assertFalse(self.link._entries(hinted=True)[0]["held"])
+            asked.assert_not_called()
+            self.link.open_view = lambda: [{"task": TASK, "name": "job1", "session_id": SESSION, "mark": 1}, {"task": TASK + "-b", "name": "b", "session_id": SESSION, "mark": 1}]
+            self.link._entries(hinted=True)  # the second task has no file: it is left out; the first still shares the id with a row
+            asked.assert_called()
+
+    def test_no_view_or_a_view_that_fails_reads_the_files_as_before(self) -> None:
+        self.link.open_view = lambda: None
+        self.assertEqual([item["task"] for item in self.link._entries(hinted=True)], [TASK])
+        self.link.open_view = lambda: 1 / 0
+        self.assertEqual([item["task"] for item in self.link._entries(hinted=True)], [TASK])
+
+    def test_a_binding_the_look_wrote_is_told_to_the_board_and_the_read_is_forgotten(self) -> None:
+        told: List[str] = []
+        self.link.on_written = told.append
+        self.link.open_view = self.view(1)
+        self.link._entries(hinted=True)
+        with mock.patch.object(chatlink, "keep", return_value=True):
+            self.link.forget_entry(TASK)
+            self.link._written(TASK)
+        self.assertEqual(told, [TASK])
+        with mock.patch.object(tasks, "read", wraps=tasks.read) as seen:
+            self.link._entries(hinted=True)
+        self.assertEqual(len(seen.call_args_list), 1, "read again after the write")
+        self.link.on_written = lambda _task: 1 / 0
+        self.link._written(TASK)  # never raises into the look

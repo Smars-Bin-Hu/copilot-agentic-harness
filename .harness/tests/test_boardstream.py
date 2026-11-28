@@ -677,9 +677,30 @@ class WatchedTests(unittest.TestCase):
         found = self.board.watched()
         self.assertEqual(found[str(session_log_path(self.root, "vscode", "s1"))], ("alpha", "slow"))
         self.assertEqual(found[str(session_state_path(self.root, "vscode", "s1"))], ("alpha", "slow"))
-        self.assertEqual(found[str(self.root / folder / ".task" / "task.json")], "alpha")  # no hook tells of a change of task.json
+        self.assertEqual(found[str(self.root / folder / ".task" / "task.json")], ("alpha", "slow"))  # every writer tells the board or leaves a hook-log trace: the slow look is the net for a hand edit
         self.board.hook_touching = False
         self.assertEqual(self.board.watched()[str(session_log_path(self.root, "vscode", "s1"))], "alpha")
+        self.assertEqual(self.board.watched()[str(self.root / folder / ".task" / "task.json")], "alpha", "no hook service: nobody tells of a hook's write, so the file is fast as before")
+
+    def test_open_view_gives_the_open_rows_with_the_hubs_marks_and_none_before_a_snapshot(self) -> None:
+        marks = {"b": 4, "a": 2}
+        self.snap = None
+        self.board.hub = types.SimpleNamespace(peek=lambda: self.snap, mark=lambda name: marks[name])
+        view = boardserve.Board.open_view.__get__(self.board)
+        self.assertIsNone(view())
+        self.snap = {"rows": {"b": {"task": "t/b", "status": "open", "session_id": "s2"}, "a": {"task": "t/a", "status": "open"}, "c": {"task": "t/c", "status": "done", "session_id": "s3"}}}
+        self.assertEqual(view(), [{"task": "t/a", "name": "a", "session_id": "", "mark": 2}, {"task": "t/b", "name": "b", "session_id": "s2", "mark": 4}])
+        self.board.hub = None
+        self.assertIsNone(view())
+
+    def test_the_binding_the_look_wrote_touches_the_hub(self) -> None:
+        touched: List[str] = []
+        self.board.hub = types.SimpleNamespace(touch=touched.append)
+        self.board.row_name = boardserve.Board.row_name
+        boardserve.Board.told_written.__get__(self.board)(f"{tasks.TASKS_DIR}/alpha")
+        self.assertEqual(touched, ["alpha"])
+        self.board.hub = None
+        boardserve.Board.told_written.__get__(self.board)("x")  # no hub: nothing
 
     def test_a_judged_call_touches_the_row_of_its_session_only(self) -> None:
         touched: List[str] = []

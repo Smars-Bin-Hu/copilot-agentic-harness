@@ -785,5 +785,162 @@ class ChangesUnderKeepingTests(unittest.TestCase):
         self.assertEqual((second["stat"], second["open"]), (80, 0))  # two stats a file (the file and its fetched copy)
 
 
+class DirHeldTests(unittest.TestCase):
+    """1.9.x: what is made of the entries of a folder many tasks share (the session logs) is kept across drawings by the folder's own stamp, and the three board-only paths of the row build (the folder list, DEV/ at its top, the
+    approvals file) answer as they did."""
+
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, str(self.root), True)
+        self.logs = self.root / "logs"
+        self.logs.mkdir()
+        for index in range(5):
+            (self.logs / f"s{index}.jsonl").write_text("{}\n", encoding="utf-8")
+        old = time.time() - 60
+        os.utime(self.logs, (old, old))  # a folder changed a moment ago is never kept
+        self.made: List[int] = []
+        self.addCleanup(filecache.enable, False)
+        self.addCleanup(filecache.keep, 0)
+
+    def make(self) -> int:
+        self.made.append(1)
+        return len(self.made)
+
+    def ask(self) -> int:
+        with filecache.one_pass():
+            return filecache.dir_held(self.logs, self.make)
+
+    def test_it_makes_the_value_every_time_outside_a_board_that_keeps(self) -> None:
+        self.assertEqual(filecache.dir_held(self.logs, self.make), 1)  # no pass: the command line, a hook
+        self.assertEqual(filecache.dir_held(self.logs, self.make), 2)
+        filecache.enable()
+        self.assertEqual((self.ask(), self.ask()), (3, 4), "a pass but no keep: once a pass, as `in_pass`")
+
+    def test_a_kept_value_serves_the_next_drawing_with_one_check_of_the_folder(self) -> None:
+        filecache.enable()
+        filecache.keep(120)
+        self.assertEqual(self.ask(), 1)
+        with mock.patch("os.stat", wraps=os.stat) as stat, mock.patch("os.scandir") as scandir:
+            self.assertEqual(self.ask(), 1)
+        self.assertEqual(len(stat.call_args_list), 1)
+        scandir.assert_not_called()
+        with filecache.one_pass():  # once in a pass
+            self.assertEqual((filecache.dir_held(self.logs, self.make), filecache.dir_held(self.logs, self.make)), (1, 1))
+
+    def test_the_time_of_keep_ending_makes_it_again(self) -> None:
+        filecache.enable()
+        filecache.keep(120)
+        clock = [1000.0]
+        with mock.patch("time.monotonic", lambda: clock[0]):
+            self.assertEqual(self.ask(), 1)
+            clock[0] = 1100.0
+            self.assertEqual(self.ask(), 1)
+            clock[0] = 1121.0
+            self.assertEqual(self.ask(), 2)
+
+    def test_a_file_added_or_a_drop_makes_it_again(self) -> None:
+        filecache.enable()
+        filecache.keep(120)
+        self.assertEqual(self.ask(), 1)
+        (self.logs / "new.jsonl").write_text("{}\n", encoding="utf-8")
+        old = time.time() - 30
+        os.utime(self.logs, (old, old))
+        self.assertEqual(self.ask(), 2, "an entry came: the folder's stamp moved")
+        filecache.unhold("")
+        self.assertEqual(self.ask(), 3, "everything dropped")
+        self.assertEqual(self.ask(), 3)
+        filecache.forget(self.logs / "s9.jsonl")  # this process wrote in the folder
+        self.assertEqual(self.ask(), 4)
+
+    def test_a_folder_changed_a_moment_ago_is_not_kept(self) -> None:
+        filecache.enable()
+        filecache.keep(120)
+        os.utime(self.logs, None)
+        self.assertEqual((self.ask(), self.ask()), (1, 2))
+
+    def test_child_sessions_lists_the_log_folder_once_for_the_board_and_every_time_elsewhere(self) -> None:
+        from core.logs import logs_dir
+        from modules.task import common
+
+        folder = logs_dir(self.root) / "vscode"
+        folder.mkdir(parents=True)
+        for index in range(4):
+            (folder / f"c{index}.jsonl").write_text(json.dumps({"parent_session_id": "p", "at": "2026-01-01T00:00:00+00:00"}) + "\n", encoding="utf-8")
+        old = time.time() - 60
+        os.utime(folder, (old, old))
+        names = lambda: [item["session_id"] for item in common.child_sessions(self.root, "vscode", "p", "")]  # noqa: E731
+        self.assertEqual(names(), ["c0", "c1", "c2", "c3"])
+        real = os.scandir
+        with mock.patch("os.scandir", wraps=real) as scanned:
+            names()
+            names()
+        self.assertEqual(len(scanned.call_args_list), 2, "no pass: listed each time, as before")
+        filecache.enable()
+        filecache.keep(120)
+        with filecache.one_pass():
+            self.assertEqual(names(), ["c0", "c1", "c2", "c3"])
+        with mock.patch("os.scandir", wraps=real) as scanned:
+            with filecache.one_pass():
+                self.assertEqual(names(), ["c0", "c1", "c2", "c3"])
+        self.assertEqual(scanned.call_args_list, [], "the folder's stamp is the same: the listing of the last drawing serves")
+        (folder / "c9.jsonl").write_text(json.dumps({"parent_session_id": "p", "at": "2026-01-02T00:00:00+00:00"}) + "\n", encoding="utf-8")
+        os.utime(folder, (old + 1, old + 1))
+        with filecache.one_pass():
+            self.assertEqual(names(), ["c0", "c1", "c2", "c3", "c9"], "a new child log is seen at once")
+
+    def test_the_folder_list_is_the_one_iterdir_gave_and_costs_one_listing(self) -> None:
+        base = self.root / tasks.TASKS_DIR
+        for name in ("b", "A", "a-1", ".hidden", "c"):
+            (base / name).mkdir(parents=True)
+        (base / "file.txt").write_text("x", encoding="utf-8")
+        expected = [f"{tasks.TASKS_DIR}/{path.name}" for path in sorted(base.iterdir()) if path.is_dir() and not path.name.startswith(".")]
+        self.assertEqual(tasks._folders(self.root), expected)  # noqa: SLF001
+        self.assertEqual(tasks._folders(self.root / "nowhere"), [])  # noqa: SLF001
+        with mock.patch("os.stat", wraps=os.stat) as stat:
+            tasks._folders(self.root)  # noqa: SLF001
+        self.assertLessEqual(len(stat.call_args_list), 1, "the folder itself: not one check for each task")
+
+    def test_dev_listing_is_kept_by_a_board_that_keeps_and_read_each_time_elsewhere(self) -> None:
+        task = f"{tasks.TASKS_DIR}/t"
+        dev = self.root / task / tasks.DEV_NAME
+        (dev / tasks.SERVER_NAME).mkdir(parents=True)
+        self.assertTrue(tasks.by_hand_only(self.root, task))
+        (dev / "repo").mkdir()
+        self.assertFalse(tasks.by_hand_only(self.root, task), "no pass: listed again")
+        filecache.enable()
+        filecache.keep(120)
+        with filecache.one_pass():
+            self.assertFalse(tasks.by_hand_only(self.root, task))
+        (dev / "repo").rmdir()
+        with filecache.one_pass():
+            self.assertFalse(tasks.by_hand_only(self.root, task), "kept until the hub says the task changed")
+        filecache.unhold("t")
+        with filecache.one_pass():
+            self.assertTrue(tasks.by_hand_only(self.root, task))
+
+    def test_a_missing_approvals_file_gives_no_entries_and_a_damaged_one_too(self) -> None:
+        from core import approvals
+
+        self.assertEqual(approvals._read(self.root), [])  # noqa: SLF001
+        file = approvals.path(self.root)
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("{not json", encoding="utf-8")
+        self.assertEqual(approvals._read(self.root), [])  # noqa: SLF001
+        file.write_text(json.dumps({"entries": [{"code": "1"}, "x"]}), encoding="utf-8")
+        self.assertEqual(approvals._read(self.root), [{"code": "1"}])  # noqa: SLF001
+
+    def test_a_policy_layer_that_is_not_there_costs_one_check_in_a_pass_and_is_still_merged_when_it_is(self) -> None:
+        policies = config.policies_dir(self.root)
+        policies.mkdir(parents=True, exist_ok=True)
+        (policies / "demo.json").write_text(json.dumps({"a": 1, "b": 1}), encoding="utf-8")
+        filecache.enable()
+        with filecache.one_pass():
+            self.assertEqual(config.load_policy(self.root, "demo"), {"a": 1, "b": 1})
+        (policies / f"demo{config.OVERRIDE_SUFFIX}").write_text(json.dumps({"b": 2}), encoding="utf-8")
+        with filecache.one_pass():
+            self.assertEqual(config.load_policy(self.root, "demo"), {"a": 1, "b": 2})
+        self.assertEqual(config.load_policy(self.root, "demo"), {"a": 1, "b": 2})
+
+
 if __name__ == "__main__":
     unittest.main()

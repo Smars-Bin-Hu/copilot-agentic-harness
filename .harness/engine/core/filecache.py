@@ -138,6 +138,7 @@ def keep(seconds: float) -> None:
         with _lock:
             _log_drop("all")
             _held.clear()
+            _dirs.clear()
 
 
 def keeping() -> bool:
@@ -188,6 +189,49 @@ def held(key: str, make: Callable[[], Any]) -> Any:
     return value
 
 
+MAX_DIRS = 64
+_dirs: "OrderedDict[str, Tuple[Tuple[int, int, int], float, Any]]" = OrderedDict()  # folder -> (stamp of the folder, born, value)
+
+
+def dir_held(folder: Union[str, Path], make: Callable[[], Any]) -> Any:
+    """`held` for what is made from the entries of one folder that many tasks share (the session logs of a surface: a file in it per chat, hundreds after a few weeks). In a pass of a board that keeps (`keeping()`)
+    the value serves the later drawings for as long as the folder's own stamp (modification time, inode, change time) is the same and `keep` has not run out: one check of the folder instead of one for each
+    entry. A file added or removed moves the stamp; what is read from inside a file does not, so the caller may use this only for what a late view of a file's content does not harm. A folder changed in the last
+    FRESH_NS is never kept (a coarse clock). Dropped by `unhold("")`, `keep(0)` and a write of this process into the folder (`forget`). Outside a keeping pass (the command line, a hook, the gate): `make()` as the caller
+    does it, only `in_pass` inside a plain pass. The caller must not change what it gets."""
+    key = os.path.abspath(os.fspath(folder))
+    if not keeping():
+        return in_pass("dir\0" + key, make)
+    marked = "pass\0dir\0" + key
+    store = _pass.kept
+    if marked in store:
+        return store[marked][1]
+    try:
+        info = os.stat(key)
+    except OSError:
+        return in_pass("dir\0" + key, make)
+    counts["stat"] += 1
+    stamp = (info.st_mtime_ns, info.st_ino, info.st_ctime_ns)
+    now = time.monotonic()
+    with _lock:
+        got = _dirs.get(key)
+        seq = _drop_seq
+    if got is not None and got[0] == stamp and now - got[1] < _keep_s:
+        counts["held_hit"] = counts.get("held_hit", 0) + 1
+        value = got[2]
+    else:
+        value = make()
+        if time.time_ns() - info.st_mtime_ns > FRESH_NS:
+            with _lock:
+                if not _dropped_since("dir\0" + key, seq):
+                    _dirs[key] = (stamp, now, value)
+                    _dirs.move_to_end(key)
+                    while len(_dirs) > MAX_DIRS:
+                        _dirs.popitem(last=False)
+    store[marked] = (now, value)
+    return value
+
+
 def unhold(word: str = "") -> None:
     """Drop what `held` keeps for the task called `word` (the last part of the path in the key); `word` empty: everything (somebody changed something and cannot say what). A name that
     names nothing kept drops nothing (1.9.x): the walks that are kept are of other tasks, and the time limit still ends them."""
@@ -195,6 +239,7 @@ def unhold(word: str = "") -> None:
         if not word:
             _log_drop("all")
             _held.clear()
+            _dirs.clear()
             return
         _log_drop("word", word)
         for key in [key for key in _held if _last_part(key) == word]:
@@ -219,6 +264,9 @@ def forget(path: Union[str, Path]) -> None:
                 _log_drop("path", where)
                 for key in [key for key in _held if _path_hits(key, where)]:
                     del _held[key]
+                folder_of = os.path.dirname(where)
+                for key in [key for key in _dirs if os.path.normcase(key) == folder_of or os.path.normcase(key) == where]:
+                    del _dirs[key]
         except Exception:  # noqa: BLE001 - cannot place it: drop everything, and never stop a write
             with _lock:
                 _log_drop("all")

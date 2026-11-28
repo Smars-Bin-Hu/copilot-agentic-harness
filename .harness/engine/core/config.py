@@ -111,6 +111,21 @@ def load_policy(root: Path, name: str) -> Dict[str, Any]:
     return _merged(root, name)
 
 
+def _layer_here(path: Path) -> bool:
+    """Is the layer file there? In a board drawing (`filecache.passing`) a file that is there is read right after, and that read checks it: a missing file costs one check here and a file that is there none more."""
+    from . import filecache
+
+    if filecache.passing():
+        try:
+            filecache.read_text(path, "utf-8-sig")  # kept in the pass: `read_json` below takes it from there
+            return True
+        except OSError:
+            return False
+        except ValueError:
+            return True  # a file that cannot be decoded is there: `read_json` raises as before
+    return path.exists()
+
+
 def _merged(root: Path, name: str) -> Dict[str, Any]:
     found = read_json(policies_dir(root) / f"{name}.json")
     for suffix in LAYERS:
@@ -122,7 +137,7 @@ def _merged(root: Path, name: str) -> Dict[str, Any]:
             except Exception as error:  # noqa: BLE001 - a broken tool pack must not take the other systems away; `tool pack check` reports it. 1.7.38 (C13 F2): its programs are held, not left unjudged
                 found = _hold(root, found, "toolpacks", error) if isinstance(found, dict) else found
         path = policies_dir(root) / f"{name}{suffix}"
-        if path.exists():
+        if _layer_here(path):
             found = deep_merge(found, read_json(path))
     if name == "tools" and isinstance(found, dict):  # each server of the company pack or the person's own is a system the gate knows (1.7.10)
         try:

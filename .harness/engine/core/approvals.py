@@ -38,9 +38,7 @@ def minutes(policy: Dict[str, Any]) -> int:
 
 def _read(root: Path, name: str = FILE) -> List[Dict[str, Any]]:
     file = path(root, name)
-    if not file.exists():
-        return []
-    try:
+    try:  # a file that is not there raises OSError: no entry, as `exists()` said before (and one check less in a board drawing)
         value = config.read_json(file)
         return [item for item in value.get("entries", []) if isinstance(item, dict)]
     except (OSError, ValueError):

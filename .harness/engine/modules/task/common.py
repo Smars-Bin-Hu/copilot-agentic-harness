@@ -350,7 +350,7 @@ def child_sessions(root: Path, surface: str, session_id: str, since: str) -> Lis
         return []
     folder = logs_dir(root) / surface
     # 1.8.x: in one board pass the folder is listed (and the ends of its logs read) once for all the tasks; outside a pass every call lists it again
-    logged = filecache.in_pass(f"child_sessions\0{folder}", lambda: _session_ends(folder))
+    logged = filecache.dir_held(folder, lambda: _session_ends(folder))  # the board that keeps (1.9.x): one check of the folder, not one of each log; else once in a pass, as before
     picked = [(mtime, name, path) for mtime, name, path, parent, last_at in logged if name[:-len(".jsonl")] != session_id and parent == session_id and last_at >= since]
     found: List[Dict[str, Any]] = []
     for _at, _name, path in sorted(picked):

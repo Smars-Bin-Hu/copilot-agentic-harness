@@ -41,8 +41,9 @@ const BATCH = (function () {
     const tickNone = h("button", {type: "button", class: "act bt-none"}, t("desk.batch.none.btn"));
     const arm = () => {
       const n = st.checked.size;
-      yes.textContent = t("desk.batch.approve", {n});
-      yes.disabled = !(ctx.can && n && n <= max && code.value.trim() && st.shown.code);
+      const working = ACTIONS.marked(ctx.task, "approve", "batch");  // 1.9.x: the call is on its way (the store's mark), also in a box drawn again meanwhile
+      yes.textContent = working ? t("board.serve.working") : t("desk.batch.approve", {n});
+      yes.disabled = working || !(ctx.can && n && n <= max && code.value.trim() && st.shown.code);
       yes.title = !ctx.can ? "" : !n ? t("desk.batch.none") : n > max ? t("desk.batch.limit.now", {max}) : !st.shown.code ? t("desk.batch.wait") : !code.value.trim() ? t("desk.batch.type") : "";
       count.textContent = t("desk.batch.count", {n, total: items.length});
       for (const row of box ? box.querySelectorAll(".bt-row") : []) {  // at the limit the calls that are not ticked cannot be: the box says why on hover
@@ -109,7 +110,7 @@ const BATCH = (function () {
       const seen = {};
       for (const one of list) if (ctx.viewed(one)) seen[one] = {files: ctx.viewed(one)};
       yes.disabled = true; yes.textContent = t("board.serve.working");
-      SERVE.post("/api/batch", {step: "act", task: ctx.task, codes: list, code: code.value.trim(), seen}).then((data) => {
+      ACTIONS.call("/api/batch", {step: "act", task: ctx.task, codes: list, code: code.value.trim(), seen}, {act: "approve", key: "batch", codes: list}).then((data) => {
         st.checked.clear(); st.code = ""; st.said = ""; st.shown = {key: "", code: ""};
         ctx.approved(list, data.result);
         SERVE.done();
@@ -125,7 +126,7 @@ const BATCH = (function () {
       reasonBox.querySelectorAll("button").forEach((one) => { one.disabled = true; });
       no.disabled = true;
       let chain = Promise.resolve();
-      for (const item of items) chain = chain.then(() => SERVE.post("/api/act", {action: "dismiss action", task: ctx.task, step: "act", code: item.code, reason, note: note || ""}));
+      for (const item of items) chain = chain.then(() => ACTIONS.call("/api/act", {action: "dismiss action", task: ctx.task, step: "act", code: item.code, reason, note: note || ""}, {act: "dismiss", key: item.code}));
       chain.then(() => { st.asking = null; st.line = ""; st.checked.clear(); SERVE.done(); }, (error) => { st.said = error.message; said.replaceChildren(...SERVE.reasons(error.message)); no.disabled = false; reasonBox.querySelectorAll("button").forEach((one) => { one.disabled = false; }); SERVE.done(); });
     };
     const paintReasons = () => {

@@ -233,6 +233,60 @@ s.feed({t: "ev", seq: 9, topic: "acts", cid, state: "failed", why: "refused", fa
 const bad = api.STORE.rows().find((r) => r.cid === cid); assert.strictEqual(bad.state, "failed"); assert.strictEqual(bad.why, "refused"); assert.strictEqual(bad.fallback, "text");
 """)
 
+    def test_a_mark_is_no_row_and_goes_with_the_row_that_names_its_cid_or_on_a_failure(self) -> None:
+        self.run_js(r"""
+const api = boot(E);
+const s = stream(calls[0]); s.feed({t: "hello", epoch: "e1", seq: 7}); await settle();
+const done = api.ACTIONS.call("/api/act", {task: "a", code: "X1"}, {act: "approve", key: "X1"});
+const p = posts[0]; assert.strictEqual(p.body.task, "a"); assert.ok(/^c-[0-9a-f]{16}$/.test(p.body.cid));
+assert.strictEqual(api.STORE.rows().length, 2);                                   // a mark is no row: no list or lobby draws it
+assert.strictEqual(api.STORE.get("a").name, "a"); assert.strictEqual(api.STORE.marks("a").length, 1); assert.strictEqual(api.STORE.marks("b").length, 0);
+assert.ok(api.ACTIONS.marked("a", "approve", "X1")); assert.ok(!api.ACTIONS.marked("a", "approve", "X2")); assert.ok(!api.ACTIONS.marked("a", "stop"));
+p.ok({accepted: true, cid: p.body.cid});                                          // accepted: nothing is told yet, the promise waits for the server's word
+let settled = false; done.then(() => { settled = true; }, () => { settled = true; }); await settle(); assert.strictEqual(settled, false);
+s.feed({t: "ev", seq: 8, topic: "acts", cid: p.body.cid, state: "done", result: {agent: {X1: "wait"}}}); await settle();
+assert.deepStrictEqual(await done, {result: {agent: {X1: "wait"}}, accepted: true});
+assert.strictEqual(api.STORE.marks("a")[0].state, "done"); assert.ok(api.ACTIONS.marked("a", "approve", "X1"));   // still on the card until the row comes
+s.feed({t: "ev", seq: 9, topic: "rows", put: {a: row("a", 2, {cids: ["c-other", p.body.cid]})}}); await settle();
+assert.strictEqual(api.STORE.marks("a").length, 0);
+// the grace: no row comes, the mark goes after five seconds
+const again = api.ACTIONS.call("/api/act", {task: "a"}, {act: "stop"}); const q = posts[1]; q.ok({accepted: true, cid: q.body.cid});
+await settle(); s.feed({t: "ev", seq: 10, topic: "acts", cid: q.body.cid, state: "done", result: null}); await settle(); await again;
+assert.strictEqual(api.STORE.marks("a").length, 1); await advance(4900); assert.strictEqual(api.STORE.marks("a").length, 1); await advance(200); assert.strictEqual(api.STORE.marks("a").length, 0);
+""")
+
+    def test_a_failed_word_rejects_with_the_reason_and_what_the_old_error_carried_and_the_mark_goes(self) -> None:
+        self.run_js(r"""
+const api = boot(E);
+const s = stream(calls[0]); s.feed({t: "hello", epoch: "e1", seq: 7}); await settle();
+const call = api.ACTIONS.call("/api/batch", {task: "a", codes: ["X1"]}, {act: "approve", key: "batch", codes: ["X1", "X2"]});
+const p = posts[0]; p.ok({accepted: true, cid: p.body.cid}); const caught = call.then(() => null, (e) => e);
+assert.ok(api.ACTIONS.marked("a", "approve", "X2"));                              // a batch marks every code in it
+s.feed({t: "ev", seq: 8, topic: "acts", cid: p.body.cid, state: "failed", why: "a file changed", changed: ["X1"], fallback: "copy"}); await settle();
+const error = await caught;
+assert.strictEqual(error.message, "a file changed"); assert.deepStrictEqual(error.data, {fallback: "copy", changed: ["X1"]});
+assert.strictEqual(api.STORE.marks("a").length, 0);                               // the control shows the reason where it always did; nothing red is left in the store
+// an event that came before the answer "accepted" is not lost
+const early = api.ACTIONS.call("/api/stop", {task: "a"}, {act: "stop"}); const q = posts[1]; early.catch(() => {});
+s.feed({t: "ev", seq: 9, topic: "acts", cid: q.body.cid, state: "done", result: {stopped: true}}); await settle();
+q.ok({accepted: true, cid: q.body.cid});
+assert.deepStrictEqual((await early).result, {stopped: true});
+// the old answer shape (no `accepted`: a classic server, a preview, a busy one) is the answer as it was
+const old = api.ACTIONS.call("/api/stop", {task: "a"}, {act: "stop"}); posts[2].ok({result: {x: 1}});
+assert.deepStrictEqual(await old, {result: {x: 1}}); assert.strictEqual(api.STORE.marks("a")[0].state, "done"); await advance(5100); assert.strictEqual(api.STORE.marks("a").length, 0);
+// a rejected post (HTTP error) drops the mark too
+const bad = api.ACTIONS.call("/api/stop", {task: "a"}, {act: "stop"}); const badOne = assert.rejects(bad, /not paired/); posts[3].no("not paired", {unpaired: true});
+await badOne; assert.strictEqual(api.STORE.marks("a").length, 0);
+""")
+
+    def test_with_the_store_off_a_marked_call_is_just_the_post_without_a_cid(self) -> None:
+        self.run_js(r"""
+const api = boot({});
+const call = api.ACTIONS.call("/api/stop", {task: "a"}, {act: "stop"});
+assert.strictEqual(posts[0].body.cid, undefined); assert.ok(!api.ACTIONS.marked("a", "stop"));
+posts[0].ok({result: 1}); assert.deepStrictEqual(await call, {result: 1});
+""")
+
     def test_in_an_iframe_nothing_is_asked_and_the_lines_of_the_outer_page_move_the_rows(self) -> None:
         self.run_js(r"""
 const api = boot(E, true);
@@ -361,7 +415,7 @@ class ShapeTests(unittest.TestCase):
         self.assertIn("STORE.start(DATA)", (WEB / "board.js").read_text(encoding="utf-8"))
         self.assertIn("STORE.start(DATA)", (WEB / "desk.js").read_text(encoding="utf-8"))
         source = (WEB.parent / "taskhtml.py").read_text(encoding="utf-8")
-        self.assertEqual(len(re.findall(r'"serve.js", "store.js", "actions.js"', source)), 2)
+        self.assertEqual(len(re.findall(r'"serve.js", "store.js", "actions.js"', source)), 3)  # the board, the task page, and the static task page (chat.js and serve.js call ACTIONS there too; the store is never started)
 
     def test_the_header_and_the_pairing_wait_are_serve_js_own(self) -> None:
         serve = (WEB / "serve.js").read_text(encoding="utf-8")

@@ -106,6 +106,7 @@ class Hub:
         self.epoch = secrets.token_hex(8)
         self._state: Optional[Tuple[Dict[str, Any], List[Dict[str, Any]]]] = None  # (snapshot, events): one reference, swapped whole
         self._cond = threading.Condition()
+        self._pub_lock = threading.Lock()  # one writer of the numbered events at a time: the refresher's `_publish` and `announce` (an `acts` line takes the next number)
         self._step_lock = threading.RLock()  # the refresher and the first build in `current` do not overlap
         self._build_lock = threading.Lock()  # `build` never runs twice at once (the refresher and `compare`); readers never take it
         self._built = 0  # builds that gave an answer
@@ -442,6 +443,10 @@ class Hub:
 
     # ---- diff and publish
     def _publish(self, data: Dict[str, Any], now: float) -> None:
+        with self._pub_lock:
+            self._publish_locked(data, now)
+
+    def _publish_locked(self, data: Dict[str, Any], now: float) -> None:
         new_rows = [dict(row) for row in (data.get("rows") or []) if isinstance(row, dict) and row.get("name") is not None]
         new_order = [str(row["name"]) for row in new_rows]
         new_extra = {key: value for key, value in data.items() if key != "rows"}
@@ -503,6 +508,27 @@ class Hub:
             self._state = (snap, (events + [event])[-KEEP_EVENTS:])
             self._cond.notify_all()
         meter.add("hub.events")
+
+    def announce(self, line: Dict[str, Any]) -> Optional[int]:
+        """1.9.x: one numbered `acts` event (interface 1.9 section 3.4): what became of a command the page sent with a `cid`. `line` holds `cid`, `state` (done or failed) and what the page needs
+        (`result`, `why`, `fallback`). It takes the next number like a rows event, so a page that missed it gets it from `since`. Returns the number, or None when there is no first snapshot yet."""
+        if self._state is None:
+            try:
+                self.current()
+            except Exception:  # noqa: BLE001 - no first build: nothing is numbered yet, the page learns from its HTTP answer
+                return None
+        with self._pub_lock:
+            state = self._state
+            if state is None:
+                return None
+            snap, events = state
+            event: Dict[str, Any] = dict(line, t="ev", seq=snap["seq"] + 1, topic="acts")
+            snap = dict(snap, seq=event["seq"])
+            with self._cond:
+                self._state = (snap, (events + [event])[-KEEP_EVENTS:])
+                self._cond.notify_all()
+        meter.add("hub.events.acts")
+        return int(event["seq"])
 
     # ---- readers
     def current(self) -> Dict[str, Any]:

@@ -1051,7 +1051,8 @@
 
   function draftCall(body) {
     drafts.busy = true; drafts.error = ""; paintDrafts();
-    return SERVE.post("/api/draft", {task: desk.name, ...body}).then((data) => {
+    const call = body.op === "add" ? ACTIONS.call("/api/draft", {task: desk.name, ...body}, {act: "draft"}) : SERVE.post("/api/draft", {task: desk.name, ...body});  // 1.9.x: a new note is worked out behind (actions.js)
+    return call.then((data) => (data && data.result && Array.isArray(data.result.items) ? data : SERVE.post("/api/draft", {task: desk.name, op: "list"}))).then((data) => {  // the event leaves a long list out: then it is read
       drafts.busy = false;
       drafts.items = data.result.items; drafts.max = data.result.max || drafts.max;
       paintDrafts();
@@ -1598,7 +1599,8 @@
   function outboxCard(item, notes) {
     const can = served() && canAct() && SERVE.runs("approve-action");
     const input = h("input", {class: "code", autocomplete: "off", spellcheck: "false", placeholder: t("desk.outbox.code"), "aria-label": t("board.serve.code")});
-    const ready_ = () => can && viewedCalls.has(item.code) && input.value.trim().length > 0;  // the window was opened and a code was typed (the one the agent gave, in the draft's name)
+    const working = () => ACTIONS.marked(desk.name, "approve", item.code);  // 1.9.x: a call on this card is on its way (the store's mark): a drawing made meanwhile shows it as working too
+    const ready_ = () => can && !working() && viewedCalls.has(item.code) && input.value.trim().length > 0;  // the window was opened and a code was typed (the one the agent gave, in the draft's name)
     const yes = h("button", {type: "button", class: "act hot big", disabled: "disabled", title: t("desk.outbox.view_first")}, t("desk.outbox.approve"));
     // Why Approve is grey is shown by motion, not words: View pulses until it was opened, then the code box until a code is typed (hand test: the tip alone was not seen).
     const gone = Boolean(item.moved_on);  // the agent ran other commands after this call: it does not wait for it, so nothing pulses and Dismiss is the main button
@@ -1610,13 +1612,14 @@
     });
     const arm = () => {
       yes.disabled = !ready_();
+      yes.textContent = working() ? t("board.serve.working") : t("desk.outbox.approve");
       yes.title = ready_() || !can ? "" : viewedCalls.has(item.code) ? t("desk.outbox.type_code") : t("desk.outbox.view_first");
       opens.forEach((open) => { open.disabled = !ready_(); open.title = ready_() || !can ? open.dataset.tip : yes.title; });
       view.classList.toggle("pulse", can && !gone && !viewedCalls.has(item.code));
       input.classList.toggle("pulse", can && !gone && viewedCalls.has(item.code) && !input.value.trim());
     };
     input.addEventListener("input", arm);
-    const no = h("button", {type: "button", class: "act" + (gone ? " hot big" : ""), disabled: can ? null : "disabled", "aria-expanded": reasonRows.has(item.code) ? "true" : "false"}, t("desk.outbox.dismiss"));
+    const no = h("button", {type: "button", class: "act" + (gone ? " hot big" : ""), disabled: can && !ACTIONS.marked(desk.name, "dismiss", item.code) ? null : "disabled", "aria-expanded": reasonRows.has(item.code) ? "true" : "false"}, t("desk.outbox.dismiss"));
     const view = h("button", {type: "button", class: "act big tk-view"}, t("desk.outbox.view"));
     const said = h("div", {class: "bad"}, !viewedCalls.has(item.code) && changedCalls.has(item.code) ? changedCalls.get(item.code) : null);
     view.addEventListener("click", () => { callWindow(item, (code) => { input.value = code; enteredCodes.set(item.code, code); arm(); yes.focus(); }); arm(); });  // the code is not filled in by opening View: the person types it, or clicks it in View (1.7.29)
@@ -1625,13 +1628,13 @@
     const send = () => {
       if (!ready_()) return;
       yes.disabled = true; yes.textContent = t("board.serve.working");
-      SERVE.post("/api/act", {action: "approve-action", task: desk.name, step: "act", code: input.value.trim(), seen: {code: item.code, files: viewedCalls.get(item.code) || {}}}).then((data) => { approvedCalls.set(String(item.code).toUpperCase(), {at: Date.now(), how: agentWord(data && data.result && data.result.agent), title: shortTitle(item), command: item.command}); landed([item.code]); SERVE.done(); }, (error) => { if (error.data && error.data.changed) { viewedCalls.delete(item.code); changedCalls.set(item.code, error.message); } said.replaceChildren(...SERVE.reasons(error.message)); arm(); yes.textContent = t("desk.outbox.approve"); });  // a file changed since View: View pulses again
+      ACTIONS.call("/api/act", {action: "approve-action", task: desk.name, step: "act", code: input.value.trim(), seen: {code: item.code, files: viewedCalls.get(item.code) || {}}}, {act: "approve", key: item.code}).then((data) => { approvedCalls.set(String(item.code).toUpperCase(), {at: Date.now(), how: agentWord(data && data.result && data.result.agent), title: shortTitle(item), command: item.command}); landed([item.code]); SERVE.done(); }, (error) => { if (error.data && error.data.changed) { viewedCalls.delete(item.code); changedCalls.set(item.code, error.message); } said.replaceChildren(...SERVE.reasons(error.message)); arm(); yes.textContent = t("desk.outbox.approve"); });  // a file changed since View: View pulses again
     };
     yes.addEventListener("click", send);
     opens.forEach((open) => open.addEventListener("click", () => {
       if (!ready_()) return;
       opens.forEach((one) => { one.disabled = true; }); yes.disabled = true;
-      SERVE.post("/api/act", {action: "task allow", task: desk.name, step: "act", env: open.dataset.conn, runner: "on", code: input.value.trim()}).then((data) => {
+      ACTIONS.call("/api/act", {action: "task allow", task: desk.name, step: "act", env: open.dataset.conn, runner: "on", code: input.value.trim()}, {act: "approve", key: item.code}).then((data) => {
         const agent = (data && data.result && data.result.agent) || {};
         if (agent[item.code]) { openedCalls.set(String(item.code).toUpperCase(), {at: Date.now(), how: agentWord(agent[item.code]), title: shortTitle(item), command: item.command, names: [open.dataset.conn]}); landed([item.code]); }  // 1.8.55: green where it was, as for Approve
         SERVE.done();
@@ -1644,7 +1647,7 @@
     const dismiss = (reason, note) => {
       reasonBox.querySelectorAll("button").forEach((one) => { one.disabled = true; });
       no.disabled = true;
-      SERVE.post("/api/act", {action: "dismiss action", task: desk.name, step: "act", code: item.code, reason, note: note || ""}).then(() => { reasonRows.delete(item.code); reasonLines.delete(item.code); SERVE.done(); }, (error) => { said.replaceChildren(...SERVE.reasons(error.message)); no.disabled = false; reasonBox.querySelectorAll("button").forEach((one) => { one.disabled = false; }); });
+      ACTIONS.call("/api/act", {action: "dismiss action", task: desk.name, step: "act", code: item.code, reason, note: note || ""}, {act: "dismiss", key: item.code}).then(() => { reasonRows.delete(item.code); reasonLines.delete(item.code); SERVE.done(); }, (error) => { said.replaceChildren(...SERVE.reasons(error.message)); no.disabled = false; reasonBox.querySelectorAll("button").forEach((one) => { one.disabled = false; }); });
     };
     const paintReasons = () => {
       const open = reasonRows.get(item.code);
@@ -1674,6 +1677,7 @@
       go.addEventListener("click", send);
       line.addEventListener("keydown", (event) => { if (isEnter(event)) send(); });
       reasonBox.replaceChildren(h("span", {class: "sub", title: t("desk.outbox.reason.tip")}, t("desk.outbox.reason.title")), ...chips, none, lineRow);
+      if (ACTIONS.marked(desk.name, "dismiss", item.code)) reasonBox.querySelectorAll("button").forEach((one) => { one.disabled = true; });  // the call is on its way: drawn again meanwhile, the chips stay off
     };
     no.addEventListener("click", () => {
       if (reasonRows.has(item.code)) reasonRows.delete(item.code); else reasonRows.set(item.code, {kind: ""});

@@ -4089,6 +4089,7 @@
   "desk.live.pending.failed": "Not sent",
   "desk.live.pending.retry": "Retry",
   "desk.live.pending.remove": "Remove",
+  "acts.lost": "The board did not say how this went. Look at the page: if it is not done, press the button again.",
   "desk.live.subagent.untitled": "no title",
   "desk.live.subagent.done": "done",
   "desk.live.sa.wait": "Waits for you",

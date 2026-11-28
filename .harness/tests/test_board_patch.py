@@ -644,7 +644,7 @@ class WalkThroughTests(unittest.TestCase):
         """1.7.38: the pop lists the connections opened in this task, each with a Close that posts `task allow` with no code; the card of a held call opens one with the code; the row marks it."""
         desk = (WEB / "desk.js").read_text(encoding="utf-8")
         self.assertIn('SERVE.post("/api/act", {action: "task allow", task: desk.name, env: wanted().join(","), runner: "set", step: "act"})', desk)  # 1.8.51: Apply, the ticked set, no code
-        self.assertIn('SERVE.post("/api/act", {action: "task allow", task: desk.name, step: "act", env: open.dataset.conn, runner: "on", code: input.value.trim()})', desk)  # open: the code of the call
+        self.assertIn('ACTIONS.call("/api/act", {action: "task allow", task: desk.name, step: "act", env: open.dataset.conn, runner: "on", code: input.value.trim()}, {act: "approve", key: item.code})', desk)  # open: the code of the call
         self.assertIn("opens.forEach((open) => { open.disabled = !ready_();", desk)  # armed by the same View + code as Approve
         self.assertNotIn('class: "chip env', desk)  # the environment chips are gone
         self.assertIn('ui.envs = slot("span", "tk-rv tk-env");', desk)  # a pill of the head, beside Independent review, not a field of the message bar

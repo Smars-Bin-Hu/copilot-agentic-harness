@@ -292,8 +292,8 @@ const REPLY = (function () {
     said.replaceChildren();
     sync();
     const attachments = files.list();
-    const call = queue ? SERVE.post("/api/queue", {task: info.name, text, lang: mine.lang, attachments})
-      : now.kind === "steer" ? SERVE.post("/api/steer", {task: info.name, text, lang: mine.lang, attachments}) : SERVE.post("/api/send", {task: info.name, kind: "answer", lang: mine.lang, note: "", body: text, step: "act", attachments});
+    const call = queue ? ACTIONS.call("/api/queue", {task: info.name, text, lang: mine.lang, attachments}, {act: "queue"})
+      : now.kind === "steer" ? ACTIONS.call("/api/steer", {task: info.name, text, lang: mine.lang, attachments}, {act: "steer"}) : SERVE.post("/api/send", {task: info.name, kind: "answer", lang: mine.lang, note: "", body: text, step: "act", attachments});
     call.then(() => {
       mine.busy = false;
       box.value = "";

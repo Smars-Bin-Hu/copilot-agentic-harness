@@ -4089,6 +4089,7 @@
   "desk.live.pending.failed": "没发出去",
   "desk.live.pending.retry": "重试",
   "desk.live.pending.remove": "移除",
+  "acts.lost": "看板没有回报结果。请看一下页面：如果没有完成，请再按一次按钮。",
   "desk.live.subagent.untitled": "无标题",
   "desk.live.subagent.done": "已完成",
   "desk.live.sa.wait": "等你处理",

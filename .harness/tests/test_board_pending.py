@@ -275,15 +275,17 @@ assert.strictEqual(api.STORE.rows().filter((r) => r.pending).length, count);
 assert.strictEqual(api.STORE.rows().filter((r) => r.pending).pop().state, "sending");
 """)
 
-    def test_steer_and_queue_are_not_pending_items(self) -> None:
+    def test_steer_is_a_mark_not_a_bubble_and_waits_for_the_server_word(self) -> None:
         self.message(True, r"""
 api.box.value = "hello";
 const steer = new Function("box", "mine", "info", "mode", "quoted", "said", "files", "sync", "shut", "paintQuote", "copyFallback", "LIVE", "SERVE", "STORE", "ACTIONS", "h", "t", "cleared",
   parts.send + "\nreturn send;");
 const send = steer(api.box, api.mine, {name: "t1"}, () => ({kind: "steer"}), (x) => x, h("div"), {reading: () => false, list: () => [], clear() {}}, () => {}, () => {}, () => {}, () => h("pre"), {sent() {}}, SERVE, api.STORE, api.ACTIONS, h, (k) => k, []);
 send(false);
-assert.strictEqual(posts.length, 1); assert.strictEqual(posts[0].path, "/api/steer"); assert.strictEqual(posts[0].body.cid, undefined);
-assert.strictEqual(api.STORE.rows().filter((r) => r.pending).length, 0);
+assert.strictEqual(posts.length, 1); assert.strictEqual(posts[0].path, "/api/steer"); assert.ok(/^c-[0-9a-f]{16}$/.test(posts[0].body.cid));   // 1.9.x delivery 3a: the call has a cid ...
+assert.strictEqual(api.STORE.rows().filter((r) => r.pending).length, 0);                                    // ... and is no bubble in Live and no row: a mark (the reply panel's own button says "working")
+assert.strictEqual(api.STORE.marks("t1", "steer").length, 1); assert.strictEqual(api.STORE.marks("t1", "steer")[0].state, "sending");
+assert.strictEqual(api.box.value, "hello");                                                                 // the words stay in the box until the server says it took them
 """)
 
     # ---- the bubble in Live ----

@@ -3,7 +3,7 @@
 "use strict";
 
 const CHAT = (function () {
-  const ask = (path, body) => SERVE.post(path, body).then((data) => data.result);
+  const ask = (path, body, mark) => (mark ? ACTIONS.call(path, body, mark) : SERVE.post(path, body)).then((data) => data.result);  // `mark`: a call of a button that is worked out behind (actions.js): the store holds it while it runs
   const shown = (error) => (error && error.message) || String(error);
 
   // The model a message goes with (1.6.101): on every dialog that sends to an agent. A chat that works on a task (`task`): the task's own model (Task settings), else the last one picked for a task in
@@ -202,7 +202,7 @@ const CHAT = (function () {
     no.addEventListener("click", close);
     save.addEventListener("click", () => {
       state.busy = true; sync();
-      ask("/api/draft", {task: row.name, text: state.note}).then(() => { note.value = ""; state.note = ""; state.busy = false; refresh(); sync(); },
+      ask("/api/draft", {task: row.name, text: state.note}, {act: "draft"}).then(() => { note.value = ""; state.note = ""; state.busy = false; refresh(); sync(); },
         (error) => { state.busy = false; said.replaceChildren(...SERVE.reasons(shown(error))); sync(); });
     });
     send.addEventListener("click", () => {
@@ -227,8 +227,8 @@ const CHAT = (function () {
     const view = SERVE.dialog([h("h2", null, t("board.action.stop") + " · " + row.name), h("p", null, t("desk.stop.hint")), h("div", {class: "row"}, go, no), said]);
     no.addEventListener("click", view.close);
     go.addEventListener("click", () => {
-      go.disabled = true;
-      ask("/api/stop", {task: row.name}).then(() => { view.close(); SERVE.done(); }, (error) => { go.disabled = false; said.replaceChildren(...SERVE.reasons(shown(error))); });
+      go.disabled = true; go.textContent = t("board.serve.working");
+      ask("/api/stop", {task: row.name}, {act: "stop"}).then(() => { view.close(); SERVE.done(); }, (error) => { go.disabled = false; go.textContent = t("desk.stop.go"); said.replaceChildren(...SERVE.reasons(shown(error))); });
     });
   }
 
@@ -478,10 +478,12 @@ const CHAT = (function () {
       h("pre", {class: "send-preview"}, found.command || "-"),
       h("p", {class: "sub"}, t("board.ask.call", {tool: found.tool || "-", id: found.tool_call_id})), found.count > 1 ? h("p", {class: "sub"}, t("board.ask.more", {count: found.count - 1})) : null,
       h("div", {class: "row send-actions"}, allow, deny, no), said]);
+    const labels = [allow.textContent, deny.textContent];
     const decide = (decision) => {
       allow.disabled = deny.disabled = true;
-      ask("/api/confirm", {task: row.name, id: found.id, tool_call_id: found.tool_call_id, digest: found.digest, decision}).then(() => { decided = {task: row.name, kind: decision, at: Date.now()}; view.close(); SERVE.done(); },
-        (error) => { allow.disabled = deny.disabled = false; said.replaceChildren(...SERVE.reasons(shown(error))); });
+      (decision === "allow" ? allow : deny).textContent = t("board.serve.working");  // the press is drawn now; the window closes when the server says it is done
+      ask("/api/confirm", {task: row.name, id: found.id, tool_call_id: found.tool_call_id, digest: found.digest, decision}, {act: "confirm", key: found.id}).then(() => { decided = {task: row.name, kind: decision, at: Date.now()}; view.close(); SERVE.done(); },
+        (error) => { allow.disabled = deny.disabled = false; allow.textContent = labels[0]; deny.textContent = labels[1]; said.replaceChildren(...SERVE.reasons(shown(error))); });
     };
     allow.addEventListener("click", () => decide("allow"));
     deny.addEventListener("click", () => decide("deny"));
@@ -562,7 +564,7 @@ const CHAT = (function () {
       const answers = {};
       for (const [key, value] of Object.entries(values)) if (value !== undefined) answers[key] = value;
       for (const [key, text] of Object.entries(typed)) if (text.trim()) answers[key] = {value: values[key], free: text};
-      ask("/api/answer", {task: row.name, id: found.id, request_id: found.request_id, digest: found.digest, answers}).then(() => { decided = {task: row.name, kind: "answer", text: answerText(found, answers), at: Date.now()}; view.close(); SERVE.done(); },
+      ask("/api/answer", {task: row.name, id: found.id, request_id: found.request_id, digest: found.digest, answers}, {act: "answer", key: found.id}).then(() => { decided = {task: row.name, kind: "answer", text: answerText(found, answers), at: Date.now()}; view.close(); SERVE.done(); },
         (error) => { send.textContent = t("board.ask.send"); ready(); said.replaceChildren(...SERVE.reasons(shown(error))); });
     });
     no.addEventListener("click", view.close);
@@ -587,7 +589,7 @@ const CHAT = (function () {
     let kind, title, target, body = [], acts = [];
     const decide = (buttons, decision) => {
       buttons.forEach((button) => { button.disabled = true; });
-      ask("/api/confirm", {task: row.name, id: found.id, tool_call_id: found.tool_call_id, digest: found.digest, decision}).then(() => { decided = {task: row.name, kind: decision, at: Date.now()}; SERVE.done(); },
+      ask("/api/confirm", {task: row.name, id: found.id, tool_call_id: found.tool_call_id, digest: found.digest, decision}, {act: "confirm", key: found.id}).then(() => { decided = {task: row.name, kind: decision, at: Date.now()}; SERVE.done(); },
         (error) => { buttons.forEach((button) => { button.disabled = false; }); said.replaceChildren(...SERVE.reasons(shown(error))); });
     };
     if (found.kind === "confirm") {
@@ -602,6 +604,7 @@ const CHAT = (function () {
       yes.addEventListener("click", () => decide([yes, no], "allow"));
       no.addEventListener("click", () => decide([yes, no], "deny"));
       acts = [yes, no];
+      if (ACTIONS.marked(row.name, "confirm", found.id)) acts.forEach((one) => { one.disabled = true; });  // 1.9.x: the decision is on its way (the store's mark): a card drawn again meanwhile stays off
       details.push(h("p", null, t(result ? "board.ask.result.hint" : "board.ask.confirm.hint")), found.title ? h("p", null, found.title) : null, found.intention ? h("p", null, found.intention) : null,
         result ? h("p", {class: "sub"}, t("board.ask.result.command", {command: found.command || "-"})) : null);
     } else if (found.kind === "auth") {
@@ -627,11 +630,12 @@ const CHAT = (function () {
         box.addEventListener("input", () => { go.disabled = !box.value.trim(); });
         go.addEventListener("click", () => {
           go.disabled = true; go.textContent = t("board.serve.working");
-          ask("/api/answer", {task: row.name, id: found.id, request_id: found.request_id, digest: found.digest, answers: {[single.id]: box.value}}).then(() => { decided = {task: row.name, kind: "answer", text: one(box.value, 60), at: Date.now()}; SERVE.done(); },
+          ask("/api/answer", {task: row.name, id: found.id, request_id: found.request_id, digest: found.digest, answers: {[single.id]: box.value}}, {act: "answer", key: found.id}).then(() => { decided = {task: row.name, kind: "answer", text: one(box.value, 60), at: Date.now()}; SERVE.done(); },
             (error) => { go.textContent = t("board.ask.card.answer"); go.disabled = !box.value.trim(); said.replaceChildren(...SERVE.reasons(shown(error))); });
         });
         body.push(box);
         acts = [go];
+        if (ACTIONS.marked(row.name, "answer", found.id)) { go.disabled = true; go.textContent = t("board.serve.working"); box.disabled = true; }  // as above: the answer is on its way
         if (single.kind === "other") details.push(otherNote(single));
       } else {
         const listed = qs.filter((item) => (item.title || "").trim() && (item.title || "").trim() !== String(found.message || "").trim());  // a question whose title is the message itself is said once

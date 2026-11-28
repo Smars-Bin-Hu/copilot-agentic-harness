@@ -11,7 +11,7 @@
 "use strict";
 
 const STORE = (function () {
-  const IDLE = 30000, RETRY = 60000, WAIT = 20, BACK = 5000, LINE = 1 << 20, TOPICS = ["rows", "acts"], MAX_SIDE = 9;
+  const IDLE = 30000, RETRY = 60000, WAIT = 20, BACK = 5000, LINE = 1 << 20, TOPICS = ["rows", "acts"], MAX_SIDE = 9, GRACE = 5000;
   let on = false, framed = false, epoch = "", seq = 0, link = "down";
   let byName = {}, order = [], meta = {}, pending = [];
   const watchers = [], actors = [], windows = [], sideWatchers = [];
@@ -20,8 +20,11 @@ const STORE = (function () {
   let queued = false;
 
   // ---- what the page reads -------------------------------------------------------------------------------------------------------------------------------------------
-  const rows = () => order.map((name) => byName[name]).filter(Boolean).concat(pending);
-  const get = (name) => byName[name] || pending.find((item) => item.name === name) || null;
+  const rows = () => order.map((name) => byName[name]).filter(Boolean).concat(pending.filter((item) => !item.mark));  // a mark (below) is no row: no list, lobby or queue draws it
+  const get = (name) => byName[name] || pending.find((item) => item.name === name && !item.mark) || null;
+  // The marks of a task: calls the person made on it that the server has not finished (approve, answer, stop ...). `act` narrows to one kind. A control draws its own pending look from them, so a drawing
+  // made while the call runs (the stream moved, another frame) still shows the button as working.
+  const marks = (task, act) => pending.filter((item) => item.mark && item.task === task && (!act || item.act === act));
   const watch = (fn) => { if (typeof fn === "function") watchers.push(fn); };
   function changed() {
     if (queued) return;
@@ -91,13 +94,23 @@ const STORE = (function () {
     Object.assign(item, more || {}, {state: "failed", why: String(why || "")});
     changed();
   }
+  // The server said `done` for a call: the mark stays until the row that carries its cid comes (`settle`), at most `GRACE` ms, so there is no moment with the old button back.
+  function done(cid) {
+    const item = pending.find((one) => one.cid === cid);
+    if (!item || !item.mark) return;  // only a mark says done: a new task or a message stays `sending` until its real row or bubble comes
+    item.state = "done";
+    const timer = setTimeout(() => drop(cid), GRACE);
+    if (timer && timer.unref) timer.unref();
+    changed();
+  }
   function drop(cid) {
     const left = pending.filter((one) => one.cid !== cid);
     if (left.length === pending.length) return;
     pending = left;
     changed();
   }
-  const settle = (list) => { const cids = new Set(list.map((row) => row && row.cid).filter(Boolean)); if (cids.size) pending = pending.filter((one) => !cids.has(one.cid)); };
+  const settle = (list) => { const cids = new Set(); for (const row of list) { if (!row) continue; if (row.cid) cids.add(row.cid); if (Array.isArray(row.cids)) for (const one of row.cids) cids.add(one); }  // `cid`: the call that made the task; `cids`: the calls that changed it
+     if (cids.size) pending = pending.filter((one) => !cids.has(one.cid)); };
 
   // ---- the numbers (section 5) ---------------------------------------------------------------------------------------------------------------------------------------
   function adopt(next, snap) {
@@ -305,6 +318,6 @@ const STORE = (function () {
     changed();
   }
 
-  return {start, on: () => on, rows, get, watch, link: () => link, pend, fail, drop, meta: () => meta, epoch: () => epoch, seq: () => seq, onActs: (fn) => { if (typeof fn === "function") actors.push(fn); },
+  return {start, on: () => on, rows, get, marks, done, watch, link: () => link, pend, fail, drop, meta: () => meta, epoch: () => epoch, seq: () => seq, onActs: (fn) => { if (typeof fn === "function") actors.push(fn); },
     want, sideOk, side: (topic) => (topic === "super" ? sideData.super : null), onSide: (fn) => { if (typeof fn === "function") sideWatchers.push(fn); }};
 })();

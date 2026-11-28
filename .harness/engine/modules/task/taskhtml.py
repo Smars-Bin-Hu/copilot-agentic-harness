@@ -201,7 +201,7 @@ def task_page(info: Dict[str, Any], refresh: int = 0, now: Optional[Dict[str, An
     serve: set when the board server sends the page (the Gate verdicts get buttons, and a link to save the page).
     Without it the page is a file: it shows the verdicts and has no calls to a server."""
     if serve is not None:
-        return build("task.html", ["common.js", "serve.js", "motion.js", "chat.js", "readyui.js", "dock.js", "term.js", "acct.js", "topmenu.js", "stop.js", "kbatlas.js", "companytab.js", "servers.js", "machine.js", "tools.js", "robot.js", "programicons.js", "wizard.js", "settings.js", "perf.js", "task.js"], say("report.title", name=info["name"]), {"info": info, "now": now, "serve": serve}, refresh, linked=linked)
+        return build("task.html", ["common.js", "serve.js", "store.js", "actions.js", "motion.js", "chat.js", "readyui.js", "dock.js", "term.js", "acct.js", "topmenu.js", "stop.js", "kbatlas.js", "companytab.js", "servers.js", "machine.js", "tools.js", "robot.js", "programicons.js", "wizard.js", "settings.js", "perf.js", "task.js"], say("report.title", name=info["name"]), {"info": info, "now": now, "serve": serve}, refresh, linked=linked)
     return build("task.html", ["common.js", "perf.js", "task.js"], say("report.title", name=info["name"]), {"info": info, "now": now}, refresh)
 
 

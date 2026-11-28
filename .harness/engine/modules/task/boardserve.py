@@ -82,7 +82,7 @@ from . import rewind
 from . import tasksize
 from . import wallpaper
 from . import superbrain, superdirect, superfacts, superpreview, superroute, superview, taskreopen
-from . import accept, autorun, boardpairs, autorun_board, boardterm, chatask, chatnew, chatsend, common, gatereview, health, intake, mdtree, task as task_ops, taskarchive, taskboard, taskdesk, taskfiles, taskhtml, taskinbox, taskinsight, tasklife, tasksub, taskreview, vslink
+from . import accept, autorun, boardacts, boardpairs, autorun_board, boardterm, chatask, chatnew, chatsend, common, gatereview, health, intake, mdtree, task as task_ops, taskarchive, taskboard, taskdesk, taskfiles, taskhtml, taskinbox, taskinsight, tasklife, tasksub, taskreview, vslink
 from . import ready as readiness
 from . import callrecord, perfreview, reachcheck
 from .common import CommandError
@@ -443,6 +443,7 @@ class Board:
         self.session_rows: Tuple[Any, Dict[str, str]] = (None, {})  # the hub snapshot `judged` last read and its session id -> row name
         self.hub_told: Dict[str, str] = {}  # 1.9.x: task name -> what its page said when the hub was last told that it is behind (`hub_behind`)
         self.notices = boardstream.Limit()  # the rate limit of /api/notice
+        self.acts = boardacts.Acts(self)  # 1.9.x: calls with a `cid` are answered "accepted" and worked out behind (boardacts); with no hub nothing is taken
         self.stop_asked = threading.Event()  # 1.8.11: set by POST /api/shutdown; the main loop of `serve` then ends as after Ctrl+C
         self.page_served = False  # the page (/) was sent since the launch or the last reopen ...
         self.page_seen = self.restarted  # ... and a page asked /api/status after that (`page_seen`), and a paired page did (`page_paired`): the launcher of `--background` waits for them (a restart: the page is there already)
@@ -871,6 +872,9 @@ class Board:
         cid = self.link.cid_of(str(row.get("name") or ""))  # 1.9.x: the row of a task the page made carries the cid of that call, so the page's pending row goes in the frame the real one comes
         if cid:
             row["cid"] = cid
+        done = self.acts.cids_of(str(row.get("name") or ""))  # 1.9.x: the calls of the page that changed this task (`boardacts`): a pending mark of the page goes when a row names its `cid`
+        if done:
+            row["cids"] = done
 
     def _stages(self, rows: List[Dict[str, Any]], sort: bool) -> Dict[int, Dict[str, Any]]:
         """The steps `_rows` takes on rows after `board_rows`, in the same order (the chat's overlay and cid, the chat's word, the asks, the buttons of a busy chat). Returns, for each row
@@ -2985,6 +2989,21 @@ def handler_for(board: Board) -> type:
             if not isinstance(data, dict):
                 return self.answer(400, {"error": say("serve.refused.body")})
             path = urlparse(self.path).path
+            cid = board.acts.cid_for(path, data)  # 1.9.x: a call the page made with a `cid` (the hub core): answered at once with "accepted", worked out on a thread of its own, its outcome sent as an `acts` event
+            if cid and board.paired(self.token()):
+                token, embedded = self.token(), self.embedded()
+
+                def work() -> Tuple[int, Dict[str, Any], List[str], bool]:
+                    echo = Echo(token, embedded)
+                    Handler.route(echo, path, data)
+                    return echo.status, echo.body, list(echo.told), bool(echo.handled and not echo.quiet and not echo.refused)
+
+                if board.acts.start(cid, data, work):
+                    return self.answer(200, {"accepted": True, "cid": cid})
+            return self.route(path, data)
+
+        def route(self, path: str, data: Dict[str, Any]) -> None:
+            """What the POST of `path` does, once its body is read and the front checks passed (split from `do_POST` in 1.9.x so that a call with a `cid` can be worked out on another thread by `Echo`)."""
             self.quiet = path in READ_ONLY or (path in PREVIEWS and data.get("step") in ("preview", "steps"))  # 1.9.x: no touch of the hub after this request (see `touching`)
             if path in ("/api/stream", "/api/state", "/api/part") and not board.paired(self.token()):  # 1.9.x: like /api/board
                 return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
@@ -3518,6 +3537,30 @@ def handler_for(board: Board) -> type:
                 return self.answer(409, {"error": str(error), **({"changed": error.changed} if getattr(error, "changed", None) else {})})
             print(say("serve.did", action=action, task=task_ops.name_of(task) if task else "-"), flush=True)
             return self.answer(200, {"result": result})
+
+    class Echo(Handler):
+        """1.9.x: a POST that a real handler read and checked, worked out on a thread of its own (`boardacts`). It has no socket: `answer` keeps the status and the body, and the same `route` as for every
+        call does the work, so a call with a `cid` does exactly what the same call without one does. Only the pairing the real handler saw is carried over."""
+
+        def __init__(self, token: str, embedded: bool) -> None:  # noqa: D107 - no request to read: the base class's own set-up is not run
+            self.shown = (token, embedded)
+            self.status, self.body = 0, {}
+            self.handled = self.refused = self.quiet = False
+            self.told: List[str] = []
+
+        def token(self) -> str:
+            return self.shown[0]
+
+        def embedded(self) -> bool:
+            return self.shown[1]
+
+        def answer(self, status: int, data: Dict[str, Any], extra: Optional[Dict[str, str]] = None) -> None:
+            if data.get("unpaired") is True:
+                self.refused = True
+            self.status, self.body = status, data
+
+        def send(self, status: int, body: bytes, kind: str, extra: Optional[Dict[str, str]] = None) -> None:
+            self.status, self.body = status, {"error": say("serve.refused.request")}
 
     def touching(inner: Callable[[Any], None]) -> Callable[[Any], None]:
         """1.9.x: after the board handled a POST that can change a task, the hub is told which task to look at again (what it holds is from the files; a read changes nothing).

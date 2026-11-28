@@ -355,9 +355,9 @@ const SERVE = (function () {
   // Accept and close (1.7.38, C13 FB-4): when calls of the task still wait for the person, the page lists them first and closes on the second yes.
   // The server asks for that yes too: an acceptance that does not carry it is refused while a call waits.
   function accept(button, row, body) {
-    if (running(row.name, "accept")) return;
+    if (running(row.name, "accept") || ACTIONS.marked(row.name, "accept")) return;
     hold(row.name, "accept", button);
-    const close = (void_, codes) => post("/api/act", {...body, step: "act", ...(void_ ? {void: true, voids: codes || []} : {})});
+    const close = (void_, codes) => ACTIONS.call("/api/act", {...body, step: "act", ...(void_ ? {void: true, voids: codes || []} : {})}, {act: "accept"});  // 1.9.x: worked out behind: the button is "working" now, the page changes when the server says done (actions.js)
     post("/api/act", {...body, step: "preview"}).then((data) => {
       const calls = (data.result && data.result.held) || [];
       if (!calls.length) return close(false).then(() => { release(row.name, "accept"); done(); });

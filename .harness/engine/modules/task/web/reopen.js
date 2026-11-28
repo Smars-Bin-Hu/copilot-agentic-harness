@@ -75,7 +75,7 @@ const REOPEN = (function () {
     const fail = (error, button) => { busy(false, button); said.replaceChildren(...SERVE.reasons(error && error.message ? error.message : String(error))); };
     only.addEventListener("click", () => {
       said.replaceChildren(); busy(true, only);
-      SERVE.post("/api/act", {action: "reopen", task: name, step: "act", seen: {mode: plan.mode, round: plan.round}}).then(() => { view.close(); SERVE.done(); }, (error) => fail(error, only));
+      ACTIONS.call("/api/act", {action: "reopen", task: name, step: "act", seen: {mode: plan.mode, round: plan.round}}, {act: "reopen"}).then(() => { view.close(); SERVE.done(); }, (error) => fail(error, only));  // 1.9.x: worked out behind; the card closes when the server says done
     });
     hand.addEventListener("click", () => {
       said.replaceChildren();

@@ -297,3 +297,45 @@ A subagent is cheap to start because it carries few tools and none of the main c
 - Pick the model and the thinking effort yourself when you know the task is easy or hard. The defaults by kind of task above are a starting point, not a measured optimum.
 - Do not change the model in the middle of a working chat.
 - Keep `TASK.md` naming the next step and the files it needs. A new chat then reads those, not the whole folder.
+
+## 12. Measured: the board while tasks run
+
+This is about time on your machine, not model credits: a board that is slow while agents work also slows the agents.
+
+### The problem
+
+- While agents run, the board and the hooks wait for the same thing: file operations. On a slow office machine every file check can take milliseconds, because security software looks at each one.
+- Before 1.9 every view asked the board every 3 s, and every answer walked and recomputed every task, also the ones that had not changed. Most of the board's work was redoing what was already known.
+- So a busy board made each hook call slower, and every tool call of every running agent waited for its hook.
+
+### What 1.9 does
+
+- **One "changed" mark per task.** What writes a task (a hook judgment, a `harness` command, a file the board watches) marks it.
+- **Only the marked rows are rebuilt.** A full rebuild still runs every 2 minutes as a safety net, and a light one every 30 s for rows whose text depends on the clock.
+- **The task page comes in parts.** A part of a task with no new mark answers "same" without reading a file. A walk of a task folder uses the directory entries, and a file that did not change is not opened again.
+- **Background loops ask the file system only when something they depend on changed.**
+- **The hook judging service tells the board which session it judged**, so the board looks at the hook log only every 15 s, as a fallback.
+- These memories serve only the board. Hooks, the gate and the `harness` commands still read the files every time, so nothing they decide rests on a remembered value.
+
+### Before and after
+
+Measured on a Mac copy slowed down to behave like a slow office machine: a file read or listing costs 2 ms, a write 30 ms, a rename 100 ms, a Python start 0.55 s, and at most two file operations run at a time. The copy has 21 tasks (one with 712 result files). The load is a replay of a real capture of 10 agents working at once (222 hook calls). File checks are counted by the board's own meter, per minute.
+
+| | 1.8 board | 1.9 before the marks | 1.9 |
+| --- | ---: | ---: | ---: |
+| Every page closed: file checks | 4,713 | 19,621 | 5,345 |
+| Four pages open, nothing running: the board's own file checks | 268,522 | 42,869 | 8,373 |
+| During the replay: the board's own file checks | 45,798 | 30,832 | 6,905 |
+| During the replay: one request of the task page | (one `/api/board`: 25 s) | 2,030 ms | 186 ms |
+| During the replay: one rebuild of every task | | 24.4 s | 6.5 s |
+| During the replay: a hook's PreToolUse, median | 33.1 s | 24.3 s | 7.2 s |
+| During the replay: hook calls that timed out and ran without a judgment | 3 | 0 | 0 |
+
+- "1.9 before the marks" is the new serving core as it was before the work above: every view already shares one state, but every task is still rebuilt.
+- The hook times also contain the work on judging hook calls side by side, which landed at the same time. With the board's changes alone the median went from 24.3 s to 18.7 s.
+- A task changed by a hook reaches the task List in 1.6 to 2.4 s (median, worst 2.9 s) when the machine is quiet, and in about 3 s (worst about 9 s) during the replay.
+
+### What is not solved yet
+
+- With every page closed the board still does about 250 file checks a minute for every open task: it watches a few files of each, and a background thread reads each `task.json`. With many open tasks this grows; the 1.8 board, which does nothing while no page asks, is lower here.
+- With 10 tasks running at once, one rebuild of every task got slower than before the latest changes (0.8 s to 9.6 s). Faster hooks meant more hook calls in the same time, and the board and the judging service share one process. The cause is not known yet.

@@ -472,6 +472,39 @@ class PageWords(unittest.TestCase):
         for name in ("super.js", "superdirect.js", "super.css"):
             self.assertIsNone(re.search("[\u4e00-\u9fff]", self.source(name)), name)
 
+    def test_a_direct_send_keeps_its_words_in_the_box_while_it_runs(self) -> None:
+        """1.9.x (walk 3b, item 1): the box is off with the words in it and Send says "Working…" until the outcome; a slow send (a bubble shows the words) clears the box as before."""
+        page = self.source("super.js")
+        self.assertIn("const directSlow = (task, options)", page)
+        self.assertIn("function directPending(on)", page)
+        self.assertIn("const keep = !directSlow(target.task, options);", page)
+        self.assertIn('send.textContent = t("board.serve.working"); send.setAttribute("aria-busy", "true");', page)
+        self.assertIn("field.disabled = Boolean(off) || routeBusy;", page)  # a redraw of the input does not switch it on meanwhile
+        self.assertIn("send.disabled = blocked || sendCant || routeBusy;", page)
+        self.assertIn(".sa-send[aria-busy]{width:auto", self.source("super.css"))
+
+    def test_a_failed_card_call_gives_its_reason_and_words_back_when_the_card_is_gone(self) -> None:
+        """Items 2 and 3: the Steer line and the question card's reply box hand the words and the reason to the view (a red line and the input) when their box left the page."""
+        page = self.source("super.js")
+        self.assertIn("function cardFailed(node, task, text, error)", page)
+        self.assertIn('addSys(t("super.direct.refused", {task, why}), task, true,', page)
+        self.assertIn("if (!field.value.includes(text)) field.value = field.value ? text + \"\\n\" + field.value : text;", page)
+        self.assertIn("cardFailed(box, entry.item.task, text, error);", page)  # the reply box
+        self.assertIn("if (words) cardFailed(box.row, item.task, words, error);", page)  # the Steer line
+
+    def test_a_done_control_stays_pending_until_its_card_is_drawn_again(self) -> None:
+        """Item 4: Stop, Steer, Accept, Reopen only, Retry hold their pending look after `done`; the board's own held buttons say `data-settle`; window buttons follow the store's mark."""
+        page, serve = self.source("super.js"), self.source("serve.js")
+        self.assertIn("const SETTLE_MS = 3000;", page)
+        self.assertIn('if (typeof STORE === "undefined" || !STORE.on()) { then(); return; }', page)  # a classic board: as it always was
+        self.assertIn("restWhenSettled(node, () => { busy = false; });", page)
+        self.assertIn("afterSettled(() => !isClosed(task), () => { reopening = \"\"; toSig = \"\"; drawDirect(); });", page)
+        self.assertEqual(page.count("button.dataset.settle = String(SETTLE_MS);"), 2)
+        self.assertEqual(page.count("holdAfterMark(button,"), 3)  # defined once, called by the two button kinds
+        self.assertIn("function release(task, action, later)", serve)
+        self.assertIn("release(task, action, true); };", serve)
+        self.assertIn('node.dataset.settle && typeof STORE !== "undefined" && STORE.on()', serve)
+
     def test_reopen_only_is_a_click_on_the_board_action_and_nothing_else_makes_it(self) -> None:
         page = self.source("super.js")
         self.assertEqual(len(re.findall(r'action: "reopen"', page)), 1)  # one place posts it: reopenCall

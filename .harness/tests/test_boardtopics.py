@@ -459,6 +459,19 @@ class StreamTopicTests(HubCase):
         marks["alpha"] += 1
         found = self.line(response)
         self.assertEqual((found["topic"], found["mark"]), ("task:alpha", 1))
+
+    def test_a_page_that_opens_another_stream_ends_its_older_one(self) -> None:
+        # a proxy between page and board may keep a stream the page gave up open: the board ends it when the same page opens a new one (an abandoned `ready:live` kept the Enter checks running)
+        _first, old = self.open_stream({"topics": ["rows", "super"], "since": 0, "page": "p-twice"})
+        self.assertEqual(self.line(old)["t"], "hello")
+        _second, new = self.open_stream({"topics": ["rows"], "since": 0, "page": "p-twice"})
+        self.assertEqual(self.line(new)["t"], "hello")
+        ended = old.readline()
+        while ended:  # lines sent before it noticed may come first; then the stream closes
+            ended = old.readline()
+        self.assertEqual(ended, b"")
+        self.assertIn(self.line(new)["t"], ("beat", "ev"))  # the newer one goes on
+
     def test_a_page_that_is_not_in_front_is_sent_nothing_until_it_is(self) -> None:
         body = {"topics": ["rows", "super"], "since": 0, "page": "p-back", "visible": False}
         _connection, response = self.open_stream(body)

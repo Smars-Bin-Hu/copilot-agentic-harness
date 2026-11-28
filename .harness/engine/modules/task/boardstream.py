@@ -148,8 +148,24 @@ def page_of(handler: Any, data: Dict[str, Any]) -> str:
     return boardlook.page_id(data.get("page")) or "conn-%x" % id(handler)
 
 
+_NEWEST: Dict[str, int] = {}  # 1.9.x: a page's name -> the number of its newest stream
+_NEWEST_LOCK = threading.Lock()
+_NEWEST_MAX = 400  # names remembered (a page that makes up names costs no more than this)
+
+
+def newest(name: str) -> Callable[[], bool]:
+    """1.9.x: one stream a page. A page that opens a stream again (other topics, a reconnect) has given up the one before; that one ends at its next look, even when nothing tells the board
+    the client went away (a proxy between them keeps the connection open). Without this an abandoned stream that held `ready:live` kept the Enter checks worked out every two seconds."""
+    with _NEWEST_LOCK:
+        number = _NEWEST.pop(name, 0) + 1
+        _NEWEST[name] = number
+        while len(_NEWEST) > _NEWEST_MAX:
+            _NEWEST.pop(next(iter(_NEWEST)))
+    return lambda: _NEWEST.get(name) == number
+
+
 def stream(handler: Any, board: Any, data: Dict[str, Any]) -> None:
-    """`POST /api/stream` (3.1). Returns when the client goes away, the board stops, or the reader falls behind.
+    """`POST /api/stream` (3.1). Returns when the client goes away, the board stops, a newer stream of the same page began, or the reader falls behind.
     1.9.x: the page that holds it is counted as one that looks (`boardlook`): `visible` in the body says whether it is in front (not said: it is)."""
     looks = getattr(board, "looks", None)
     if looks is None or getattr(board, "hub", None) is None:
@@ -159,7 +175,7 @@ def stream(handler: Any, board: Any, data: Dict[str, Any]) -> None:
     page_report(data)
     looks.seen(name, data.get("visible") is not False, stream=True)
     try:
-        return serve(handler, board, data)
+        return serve(handler, board, data, newest(name) if boardlook.page_id(data.get("page")) else None)
     finally:
         looks.gone(name)
 
@@ -174,7 +190,7 @@ def look(handler: Any, board: Any, data: Dict[str, Any]) -> None:
     return handler.answer(200, {"ok": True})
 
 
-def serve(handler: Any, board: Any, data: Dict[str, Any]) -> None:
+def serve(handler: Any, board: Any, data: Dict[str, Any], current_one: Optional[Callable[[], bool]] = None) -> None:
     hub = getattr(board, "hub", None)
     if hub is None:
         return handler.answer(200, {"off": True})
@@ -205,6 +221,9 @@ def serve(handler: Any, board: Any, data: Dict[str, Any]) -> None:
     side = boardtopics.Conn(board, topics)
     while not (board.sweeping.is_set() or board.stop_asked.is_set()):
         if not alive(handler.connection):
+            return None
+        if current_one is not None and not current_one():  # the page opened another stream: this one is given up
+            meter.add("stream.superseded")
             return None
         news = hub.since(last, epoch)
         if news is None:  # more happened than the hub keeps: the page connects again from nothing

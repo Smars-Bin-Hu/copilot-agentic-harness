@@ -616,11 +616,24 @@ class Board:
             self.hub_check = new_checker(self.hub, every)
             self.hub_check.start()
 
+    @staticmethod
+    def row_name(task: str) -> str:
+        """The name the hub holds a task's row under: the last part of its folder path (`name_of`; a row's `name` is `task.json`'s `name`, else this). `task` may be the folder path or the
+        short name, with either slash. "" for anything that names no folder. A name the hub does not hold counts for every task there (`Hub.touch`), so a differing `name` is safe, only less precise."""
+        return task_ops.name_of(task.replace("\\", "/")) if isinstance(task, str) and task.strip("/ ") else ""
+
     def marks(self) -> Any:
         """What changes in the board's memory with no file written and no notice: the chats' pulse (an agent starts or stops), the link's status, the tasks being made, and the size
-        measure arriving. All four are read from memory (no disk, no call to the host); the hub reads this every 0.25 s and builds at once when it differs."""
+        measure arriving. All are read from memory (no disk, no call to the host); the hub reads this every 0.25 s and builds at once when it differs.
+        1.9.x: a dict. The key "" is what belongs to no single task (the link's status, the tasks being made, the size measure, and why the chats are not ready); every other key is the name
+        of a task with a bound chat and holds that chat's piece of the pulse."""
         found = self.space.found
-        return (self.link.pulse(), tuple(sorted(self.link.status().items())), tuple((item["name"], item["stage"]) for item in self.link.making()), found["at"] if found else None)
+        pulse = self.link.pulse()
+        not_ready = pulse if pulse.startswith("x:") else ""  # a hash of the pieces is of the tasks; only the reason the link is not ready belongs to no task
+        general = (not_ready, tuple(sorted(self.link.status().items())), tuple((item["name"], item["stage"]) for item in self.link.making()), found["at"] if found else None)
+        out: Dict[str, Any] = {"": general}
+        out.update(self.link.pulses())
+        return out
 
     def hub_meter(self) -> Dict[str, Any]:
         """What `/api/meter` adds with the hub: where it stands, and the last result of the check when it runs."""
@@ -645,13 +658,16 @@ class Board:
             self.hub.stop()
         filecache.keep(0)
 
-    def watched(self) -> List[str]:
-        """The key files of the open tasks and the approvals file: the hub looks at their signatures to find a change that nobody told it of."""
-        found = [str(approvals.path(self.root, approvals.ACTIONS))]
+    def watched(self) -> Dict[str, str]:
+        """The key files of the open tasks and the approvals file: the hub looks at their signatures to find a change that nobody told it of. A dict path -> the task's row name
+        ("" for the approvals file, which belongs to no single task)."""
+        found = {str(approvals.path(self.root, approvals.ACTIONS)): ""}
         for folder in tasks.folders(self.root):
             if self.task_is_open(folder):
                 base = self.root / folder
-                found.extend(str(base / name) for name in (f"{tasks.STATE_DIR}/{tasks.STATE_NAME}", tasks.TODO_FILE, tasks.REQ_FILE, tasks.PLAN_NAME))
+                name = self.row_name(folder)
+                for part in (f"{tasks.STATE_DIR}/{tasks.STATE_NAME}", tasks.TODO_FILE, tasks.REQ_FILE, tasks.PLAN_NAME):
+                    found[str(base / part)] = name
         return found
 
     def _rows_once(self) -> Dict[str, Any]:
@@ -2457,6 +2473,8 @@ def handler_for(board: Board) -> type:
                 self.close_connection = True
 
         def answer(self, status: int, data: Dict[str, Any], extra: Optional[Dict[str, str]] = None) -> None:
+            if data.get("unpaired") is True:
+                self.refused = True  # 1.9.x: the browser is not paired: the handler changed nothing (see `touching`)
             if status == 200:
                 data = {**data, "language": messages.language()}  # an open page reloads its texts when this differs from the one it shows
             self.send(status, json.dumps(data, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8", extra)
@@ -2593,6 +2611,7 @@ def handler_for(board: Board) -> type:
             return self.send(200, target.read_bytes(), "text/html; charset=utf-8")
 
         def do_POST(self) -> None:  # noqa: N802
+            self.handled, self.told, self.refused = False, [], False  # 1.9.x: see `touching`
             board.sync_language()
             origin = self.headers.get("Origin", "")
             if not self.host_ok() or (origin and origin not in allowed_origins) or self.headers.get(HEADER) != "1":
@@ -2609,6 +2628,8 @@ def handler_for(board: Board) -> type:
             self.quiet = path in READ_ONLY or (path in PREVIEWS and data.get("step") in ("preview", "steps"))  # 1.9.x: no touch of the hub after this request (see `touching`)
             if path in ("/api/stream", "/api/state", "/api/part") and not board.paired(self.token()):  # 1.9.x: like /api/board
                 return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
+            self.handled = True  # 1.9.x: past the front checks, a handler has it; what it may have changed is what the body names
+            self.told = [name for name in (board.row_name(item) for item in ([data.get("task")] if isinstance(data.get("task"), str) else []) + [item for item in (data.get("tasks") if isinstance(data.get("tasks"), list) else []) if isinstance(item, str)]) if name]
             if path == "/api/part":  # 1.9.x: one part of a task page (taskparts); only with the hub core, the classic board has the whole desk in the page and at /api/desk
                 if board.hub is None:
                     return self.answer(404, {"error": say("serve.refused.request")})
@@ -3153,13 +3174,16 @@ def handler_for(board: Board) -> type:
             return self.answer(200, {"result": result})
 
     def touching(inner: Callable[[Any], None]) -> Callable[[Any], None]:
-        """1.9.x: after the board handled a POST that can change a task, the hub is told to look again (what it holds is from the files; a read changes nothing)."""
+        """1.9.x: after the board handled a POST that can change a task, the hub is told which task to look at again (what it holds is from the files; a read changes nothing).
+        A request the front checks refused reached no handler and changed nothing: no touch; the same for one a handler answered with `unpaired` (`answer` notes it). A handler that ran and then answered an error may have changed something first: it touches.
+        The tasks are those the body names (`task`, `tasks`); a body that names none touches with no name (every task)."""
         def run(self: Any) -> None:
             try:
                 return inner(self)
             finally:
-                if board.hub is not None and not getattr(self, "quiet", False):
-                    board.hub.touch()
+                if board.hub is not None and getattr(self, "handled", False) and not getattr(self, "quiet", False) and not getattr(self, "refused", False):
+                    for name in dict.fromkeys(getattr(self, "told", None) or [""]):
+                        board.hub.touch(name)
         return run
 
     def metered(inner: Callable[[Any], None]) -> Callable[[Any], None]:

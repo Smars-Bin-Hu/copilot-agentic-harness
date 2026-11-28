@@ -6,7 +6,11 @@ changed gets `v + 1` and goes into one event; a row that did not change keeps it
 afterwards: the refresher builds new dicts and swaps one reference, so nobody sees half a snapshot.
 
 The hub knows nothing about HTTP, the board class or the browser. This is what the board shows, never what decides whether a call is allowed:
-the gate and the hooks must not read it. A touch is a flag and a wake-up: no disk, no long lock.
+the gate and the hooks must not read it. A touch is a flag, a mark and a wake-up: no disk, no long lock.
+
+1.9.x: the hub also remembers WHICH task changed. Each task has a mark (`mark(task)`, memory only) that grows whenever that task may have changed: a touch that names it,
+a watched file of it that moved, a key of `marks` that changed, or any change that nobody can name (counted for every task). The names touched since the last build started
+are kept too (`_building` tells what the running build was started for). Today the build is still the whole table; later steps use the marks to build less.
 """
 
 from __future__ import annotations
@@ -17,7 +21,7 @@ import sys
 import threading
 import time
 import traceback
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, FrozenSet, List, Optional, Set, Tuple
 
 from core import meter
 
@@ -73,12 +77,18 @@ def _same_exact(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
 
 
 class Hub:
-    def __init__(self, build: Callable[[], Dict[str, Any]], watch: Optional[Callable[[], Optional[List[str]]]] = None, marks: Optional[Callable[[], Any]] = None, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(self, build: Callable[[], Dict[str, Any]], watch: Optional[Callable[[], Any]] = None, marks: Optional[Callable[[], Any]] = None, clock: Callable[[], float] = time.monotonic) -> None:
         self._build = build
         self._watch = watch
         self.on_touch: Optional[Callable[[str], None]] = None  # told of every touch (the task's name, or "" for "something"): the board drops what it kept of that task's folder
         self._marks = marks  # something cheap and comparable made from memory only: what changes in the board with no file and no notice
         self._mark_seen: Any = None
+        self._mlock = threading.Lock()  # guards the five fields below, for a few operations only: no disk, no call out under it
+        self._all = 0  # something changed and nobody can say which task
+        self._named: Dict[str, int] = {}  # task name -> how many times that task was named as changed
+        self._pend_all = True  # for the next build: the first build is a build of everything
+        self._pend_names: Set[str] = set()
+        self._building: Tuple[bool, FrozenSet[str]] = (True, frozenset())  # what the last build that began was started for (all, names)
         self._last_marks = 0.0
         self._clock = clock
         self.epoch = secrets.token_hex(8)
@@ -126,13 +136,46 @@ class Hub:
             self._wake.clear()
 
     def touch(self, task: str = "", part: str = "state") -> None:
-        """Mark dirty and wake the refresher. No disk, no lock."""
+        """Mark the task (or everything, when no task is named or the hub does not hold the name), mark dirty and wake the refresher. No disk, a lock held for a few operations."""
+        kind = self._count(task if isinstance(task, str) else "")
         self._tell(task)
         if not self._dirty:
             self._dirty_at = self._clock()
             self._dirty = True
         self._wake.set()
         meter.add("hub.touch")
+        meter.add("hub.touch." + kind)
+
+    def mark(self, task: str) -> int:
+        """A number that grows every time this task may have changed (a touch that names it, a watched file of it that moved, a changed key of `marks`) and every time anything
+        changed that nobody could name. Memory only. A name the hub does not hold gives the count of the changes nobody could name."""
+        with self._mlock:
+            return self._all + self._named.get(task, 0)
+
+    def _count(self, name: str) -> str:
+        """Count one change under the task's name when the hub holds that task, else under 'all'. Returns 'named' or 'all'."""
+        state = self._state
+        held = state is not None and name in state[0]["rows"]
+        with self._mlock:
+            if name and held:
+                self._named[name] = self._named.get(name, 0) + 1
+                self._pend_names.add(name)
+                return "named"
+            self._all += 1
+            self._pend_all = True
+            return "all"
+
+    def _drop_gone(self) -> None:
+        """Names of tasks that left the rows go from the marks and the pending names: the memory stays as small as the table."""
+        state = self._state
+        if state is None:
+            return
+        rows = state[0]["rows"]
+        with self._mlock:
+            gone = [name for name in self._named if name not in rows]
+            if gone:  # a task that comes back must not start below a mark a reader may still hold: every mark moves up once, past the largest count dropped
+                self._all += max(self._named.pop(name) for name in gone)
+            self._pend_names = {name for name in self._pend_names if name in rows}
 
     def _tell(self, task: str) -> None:
         if self.on_touch is not None:
@@ -152,16 +195,29 @@ class Hub:
             if self._marks is not None and now - self._last_marks >= MARKS_EVERY:
                 self._last_marks = now
                 seen = self._mark_seen
-                if self._read_marks() != seen and not self._dirty:
-                    meter.add("hub.marks")
-                    self._dirty = True
-                    self._dirty_at = now
+                every, names = self._marks_moved(seen, self._read_marks())
+                if every or names:
+                    for name in sorted(names):
+                        self._count(name)
+                    if every:
+                        self._count("")
+                    meter.add("hub.marks.all" if every else "hub.marks.named")
+                    if not self._dirty:
+                        meter.add("hub.marks")
+                        self._dirty = True
+                        self._dirty_at = now
             if self._watch is not None and now - self._last_watch >= WATCH_EVERY:
                 self._last_watch = now
-                moved = self._files_changed()
-                if moved:
+                names, every = self._files_changed()
+                for name in sorted(names):
+                    self._count(name)
+                    self._tell(name)
+                if every:
+                    self._count("")
                     self._tell("")  # a watched file moved and nobody said which task
-                if moved and not self._dirty:
+                if names or every:
+                    meter.add("hub.missed.all" if every else "hub.missed.named")
+                if (names or every) and not self._dirty:
                     meter.add("hub.missed")
                     self._dirty = True
                     self._dirty_at = now - COALESCE  # no one is going to add more: build now
@@ -188,28 +244,59 @@ class Hub:
         self._mark_seen = found
         return found
 
-    def _signatures(self) -> Dict[str, Any]:
-        sigs: Dict[str, Any] = {}
+    @staticmethod
+    def _marks_moved(seen: Any, found: Any) -> Tuple[bool, Set[str]]:
+        """What differs between two reads of `marks`. Two dicts compare key by key (the key "" is general, any other key is a task name: a changed, new or gone key marks that task);
+        anything else is one value that either differs (everything) or not."""
+        if isinstance(seen, dict) and isinstance(found, dict):
+            gone = object()
+            names = {key for key in (set(seen) | set(found)) if key != "" and seen.get(key, gone) != found.get(key, gone)}
+            return seen.get("", gone) != found.get("", gone), names
+        return seen != found, set()
+
+    def _signatures(self) -> Dict[str, Tuple[str, Any]]:
+        """path -> (the task it belongs to or "", (mtime, size) or None). `watch` gives a list of paths (none belongs to a task) or a dict path -> task name."""
+        sigs: Dict[str, Tuple[str, Any]] = {}
         try:
             paths = self._watch() if self._watch is not None else None
         except Exception:  # noqa: BLE001
             paths = None
-        for path in paths or []:
+        owners = paths if isinstance(paths, dict) else {path: "" for path in (paths or [])}
+        for path, owner in owners.items():
             try:
                 info = os.stat(path)
-                sigs[str(path)] = (info.st_mtime_ns, info.st_size)
+                sigs[str(path)] = (str(owner or ""), (info.st_mtime_ns, info.st_size))
             except OSError:
-                sigs[str(path)] = None
+                sigs[str(path)] = (str(owner or ""), None)
         return sigs
 
-    def _files_changed(self) -> bool:
+    def _files_changed(self) -> Tuple[Set[str], bool]:
+        """(the tasks with a watched file that moved, whether a file that belongs to no single task moved). A path that appeared or went counts as moved for its task."""
         now_sigs = self._signatures()
-        changed = self._sigs is not None and now_sigs != self._sigs
+        before = self._sigs
         self._sigs = now_sigs
-        return changed
+        names: Set[str] = set()
+        every = False
+        if before is None:
+            return names, every
+        for path in set(before) | set(now_sigs):
+            old, new = before.get(path), now_sigs.get(path)
+            if (old[1] if old else "absent") == (new[1] if new else "absent"):
+                continue
+            owner = (new or old)[0]  # type: ignore[index]
+            if owner:
+                names.add(owner)
+            else:
+                every = True
+        return names, every
 
     def _refresh(self, now: float) -> None:
+        idle = not self._dirty  # a build with no touch behind it is a build of everything
         self._dirty = False  # a touch during the build sets it again
+        with self._mlock:
+            took_all, took_names = self._pend_all or idle, frozenset(self._pend_names)
+            self._pend_all, self._pend_names = False, set()
+        self._building = (took_all, took_names)
         self._last_try = now
         if self._marks is not None:
             self._read_marks()  # before the build: a change during it is seen at the next look
@@ -221,6 +308,9 @@ class Hub:
             self._built += 1
         except Exception:  # noqa: BLE001 - keep the last snapshot, try again later
             trouble("statehub build failed")
+            with self._mlock:  # what this build was for is still to do, with what came meanwhile
+                self._pend_all = self._pend_all or took_all
+                self._pend_names |= took_names
             self._dirty = True
             self._dirty_at = now
             self._retry_at = now + RETRY_EVERY
@@ -233,6 +323,7 @@ class Hub:
         self._gap_until = ended + min(max(COALESCE, ended - now), BUILD_GAP_MAX)
         with meter.timed("hub.diff"):
             self._publish(data, now)
+        self._drop_gone()
 
     # ---- diff and publish
     def _publish(self, data: Dict[str, Any], now: float) -> None:

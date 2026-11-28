@@ -525,6 +525,270 @@ class HubTests(unittest.TestCase):
             self.assertIn(name, names)
 
 
+class MarkTests(unittest.TestCase):
+    """1.9.x: the hub remembers which task changed (`mark`, the pending names of the next build), from touches, watched files and `marks`."""
+
+    def setUp(self) -> None:
+        self.f = Fake()
+        self.addCleanup(meter.enable, False)
+        quiet = mock.patch.object(statehub, "trouble", lambda what: None)
+        quiet.start()
+        self.addCleanup(quiet.stop)
+        meter.enable(True)
+
+    def count(self, name: str) -> int:
+        for row in meter.snapshot().get("rows", []):
+            if row.get("name") == name:
+                return int(row.get("n", 0))
+        return 0
+
+    def later(self, hub: Hub, seconds: float) -> None:
+        self.f.now += seconds
+        hub.step()
+
+    def test_a_touch_of_a_task_the_hub_holds_marks_that_task_only(self) -> None:
+        hub = self.f.hub()
+        a, b = hub.mark("a"), hub.mark("b")
+        hub.touch("a")
+        self.assertEqual((hub.mark("a"), hub.mark("b")), (a + 1, b))
+        hub.touch("a")
+        self.assertEqual(hub.mark("a"), a + 2)
+        self.assertEqual((self.count("hub.touch"), self.count("hub.touch.named"), self.count("hub.touch.all")), (2, 2, 0))
+
+    def test_a_touch_with_no_name_or_an_unknown_one_marks_every_task(self) -> None:
+        hub = self.f.hub()
+        a, b = hub.mark("a"), hub.mark("b")
+        hub.touch()
+        self.assertEqual((hub.mark("a"), hub.mark("b")), (a + 1, b + 1))
+        hub.touch("made-just-now")
+        self.assertEqual((hub.mark("a"), hub.mark("b")), (a + 2, b + 2))
+        hub.touch("")
+        self.assertEqual(hub.mark("a"), a + 3)
+        self.assertEqual((self.count("hub.touch.named"), self.count("hub.touch.all")), (0, 3))
+        self.assertEqual(hub.mark("made-just-now"), hub.mark("never-heard-of"))  # a name the hub does not hold: only what nobody could name
+
+    def test_a_named_touch_still_marks_dirty_wakes_and_tells(self) -> None:
+        hub = self.f.hub()
+        told: List[str] = []
+        hub.on_touch = told.append
+        self.f.rows[0]["stage"] = "x"
+        hub.touch("a")
+        self.assertEqual(told, ["a"])
+        self.f.now += statehub.COALESCE + 0.01
+        hub.step()
+        self.assertEqual(hub.current()["rows"]["a"]["stage"], "x")
+
+    def test_the_first_build_is_all_and_a_named_touch_builds_for_its_name(self) -> None:
+        hub = self.f.hub()
+        self.assertEqual(hub._building, (True, frozenset()))  # noqa: SLF001
+        hub.touch("a")
+        self.later(hub, statehub.COALESCE + 0.01)
+        self.assertEqual(hub._building, (False, frozenset({"a"})))  # noqa: SLF001
+        hub.touch()
+        self.later(hub, 1.0)
+        self.assertEqual(hub._building, (True, frozenset()))  # noqa: SLF001
+
+    def test_a_build_with_no_touch_behind_it_is_all(self) -> None:
+        hub = self.f.hub()
+        self.later(hub, statehub.IDLE_EVERY + 1)
+        self.assertEqual(hub._building, (True, frozenset()))  # noqa: SLF001
+
+    def test_pending_names_are_taken_by_the_build_and_put_back_when_it_raises(self) -> None:
+        hub = self.f.hub()
+        hub.touch("b")
+        self.f.fail = True
+        self.later(hub, statehub.COALESCE + 0.01)
+        self.assertEqual(hub._building, (False, frozenset({"b"})))  # noqa: SLF001
+        self.assertEqual(hub._pend_names, {"b"})  # noqa: SLF001 - the build failed: still to do
+        hub.touch("a")  # arrives while the retry waits
+        self.f.fail = False
+        self.later(hub, statehub.RETRY_EVERY + 1)
+        self.assertEqual(hub._building, (False, frozenset({"a", "b"})))  # noqa: SLF001
+        self.assertEqual(hub._pend_names, set())  # noqa: SLF001
+
+    def test_an_all_that_a_failed_build_took_is_put_back_too(self) -> None:
+        hub = self.f.hub()
+        hub.touch()
+        self.f.fail = True
+        self.later(hub, statehub.COALESCE + 0.01)
+        self.f.fail = False
+        self.later(hub, statehub.RETRY_EVERY + 1)
+        self.assertEqual(hub._building, (True, frozenset()))  # noqa: SLF001
+
+    def test_names_of_tasks_that_left_the_rows_are_dropped(self) -> None:
+        hub = self.f.hub()
+        hub.touch("b")
+        self.f.rows = [row for row in self.f.rows if row["name"] != "b"]
+        hub.touch("a")
+        self.later(hub, statehub.COALESCE + 0.01)
+        self.assertNotIn("b", hub._named)  # noqa: SLF001
+        self.assertNotIn("b", hub._pend_names)  # noqa: SLF001
+        self.assertEqual(hub.mark("b"), hub._all)  # noqa: SLF001
+        hub.touch("b")  # not held any more: counts for every task
+        self.assertEqual(hub.mark("a"), hub._all + hub._named["a"])  # noqa: SLF001
+
+    def test_a_mark_never_goes_down_when_a_task_leaves_and_comes_back(self) -> None:
+        hub = self.f.hub()
+        hub.touch("a")
+        hub.touch("a")
+        read = [hub.mark("a")]
+        gone = list(self.f.rows)
+        self.f.rows = [row for row in self.f.rows if row["name"] != "a"]
+        hub.touch("b")
+        self.later(hub, statehub.COALESCE + 0.01)
+        read.append(hub.mark("a"))  # a task the hub does not hold
+        self.f.rows = gone
+        hub.touch("b")
+        self.later(hub, statehub.COALESCE + 0.01)
+        read.append(hub.mark("a"))  # back
+        self.assertEqual(read, sorted(read))
+        self.assertGreaterEqual(read[-1], read[0])
+        hub.touch("a")  # a change after the return is a number that no earlier read had
+        self.assertNotIn(hub.mark("a"), read)
+
+    def test_the_other_tasks_marks_move_up_once_when_a_count_is_dropped(self) -> None:
+        hub = self.f.hub()
+        hub.touch("a")
+        hub.touch("a")
+        before = hub.mark("b")
+        self.f.rows = [row for row in self.f.rows if row["name"] != "a"]
+        hub.touch("b")
+        self.later(hub, statehub.COALESCE + 0.01)
+        self.assertGreaterEqual(hub.mark("b"), before + 1)  # its own touch; and the dropped count, once
+
+    def test_the_named_and_all_meters_count_every_look_even_when_the_hub_is_already_dirty(self) -> None:
+        hub, paths = self.watch_case(lambda p: {p["a.json"]: "a"})
+        hub.touch("b")  # dirty already: the old counters stay, the new ones count
+        self.write(paths["a.json"])
+        self.f.now += statehub.WATCH_EVERY + 0.1
+        self.f.now -= statehub.COALESCE  # the touch's build is not due yet at the look
+        hub._dirty_at = self.f.now  # noqa: SLF001
+        hub._last_watch = 0.0  # noqa: SLF001
+        hub.step()
+        self.assertEqual((self.count("hub.missed"), self.count("hub.missed.named")), (0, 1))
+
+    def watch_case(self, owners: Any) -> Any:
+        folder = tempfile.mkdtemp()
+        paths = {name: os.path.join(folder, name) for name in ("a.json", "b.json", "shared.json")}
+        for path in paths.values():
+            with open(path, "w") as handle:
+                handle.write("1")
+        hub = self.f.hub(watch=lambda: owners(paths))
+        return hub, paths
+
+    def write(self, path: str, text: str = "22") -> None:
+        with open(path, "w") as handle:
+            handle.write(text)
+
+    def test_a_watched_file_of_one_task_marks_that_task_only(self) -> None:
+        hub, paths = self.watch_case(lambda p: {p["a.json"]: "a", p["b.json"]: "b", p["shared.json"]: ""})
+        a, b, calls = hub.mark("a"), hub.mark("b"), self.f.calls
+        self.later(hub, statehub.WATCH_EVERY + 0.1)
+        self.assertEqual((hub.mark("a"), hub.mark("b"), self.f.calls), (a, b, calls))
+        self.write(paths["a.json"])
+        self.later(hub, statehub.WATCH_EVERY + 0.1)
+        self.assertEqual((hub.mark("a"), hub.mark("b")), (a + 1, b))
+        self.assertEqual(self.f.calls, calls + 1)
+        self.assertEqual(hub._building, (False, frozenset({"a"})))  # noqa: SLF001
+        self.assertEqual((self.count("hub.missed"), self.count("hub.missed.named"), self.count("hub.missed.all")), (1, 1, 0))
+
+    def test_a_watched_file_that_belongs_to_no_task_marks_all(self) -> None:
+        hub, paths = self.watch_case(lambda p: {p["a.json"]: "a", p["shared.json"]: ""})
+        a, b = hub.mark("a"), hub.mark("b")
+        told: List[str] = []
+        hub.on_touch = told.append
+        self.write(paths["shared.json"])
+        self.later(hub, statehub.WATCH_EVERY + 0.1)
+        self.assertEqual((hub.mark("a"), hub.mark("b")), (a + 1, b + 1))
+        self.assertEqual(hub._building, (True, frozenset()))  # noqa: SLF001
+        self.assertEqual(told, [""])
+        self.assertEqual((self.count("hub.missed.named"), self.count("hub.missed.all")), (0, 1))
+
+    def test_two_tasks_and_the_shared_file_in_one_look(self) -> None:
+        hub, paths = self.watch_case(lambda p: {p["a.json"]: "a", p["b.json"]: "b"})
+        told: List[str] = []
+        hub.on_touch = told.append
+        self.write(paths["a.json"])
+        self.write(paths["b.json"])
+        self.later(hub, statehub.WATCH_EVERY + 0.1)
+        self.assertEqual(sorted(told), ["a", "b"])
+        self.assertEqual(hub._building, (False, frozenset({"a", "b"})))  # noqa: SLF001
+
+    def test_a_list_of_paths_still_works_and_any_move_is_all(self) -> None:
+        hub, paths = self.watch_case(lambda p: [p["a.json"], p["b.json"]])
+        a, b = hub.mark("a"), hub.mark("b")
+        self.write(paths["a.json"])
+        self.later(hub, statehub.WATCH_EVERY + 0.1)
+        self.assertEqual((hub.mark("a"), hub.mark("b")), (a + 1, b + 1))
+        self.assertEqual((self.count("hub.missed.all"), self.count("hub.missed.named")), (1, 0))
+
+    def test_a_watched_path_that_appears_or_goes_is_a_move_of_its_task(self) -> None:
+        folder = tempfile.mkdtemp()
+        there = os.path.join(folder, "t.json")
+        listed = [True]
+        hub = self.f.hub(watch=lambda: {there: "a"} if listed[0] else {})
+        self.write(there, "1")
+        a, b = hub.mark("a"), hub.mark("b")
+        self.later(hub, statehub.WATCH_EVERY + 0.1)  # file made: its size changed from "missing"
+        self.assertEqual((hub.mark("a"), hub.mark("b")), (a + 1, b))
+        listed[0] = False  # the task is not open any more: its path leaves the list
+        self.later(hub, statehub.WATCH_EVERY + 0.1)
+        self.assertEqual((hub.mark("a"), hub.mark("b")), (a + 2, b))
+
+    def marked(self, value: Any) -> Any:
+        box = [value]
+        hub = Hub(self.f.build, marks=lambda: box[0], clock=self.f.clock)
+        hub.step()
+        return hub, box
+
+    def move_marks(self, hub: Hub) -> None:
+        self.later(hub, statehub.MARKS_EVERY + 0.01)
+        self.later(hub, statehub.COALESCE + 0.01)
+
+    def test_a_changed_task_key_of_dict_marks_marks_that_task(self) -> None:
+        hub, box = self.marked({"": 1, "a": "x", "b": "y"})
+        a, b = hub.mark("a"), hub.mark("b")
+        box[0] = {"": 1, "a": "z", "b": "y"}
+        self.move_marks(hub)
+        self.assertEqual((hub.mark("a"), hub.mark("b")), (a + 1, b))
+        self.assertEqual(hub._building, (False, frozenset({"a"})))  # noqa: SLF001
+        self.assertEqual((self.count("hub.marks"), self.count("hub.marks.named"), self.count("hub.marks.all")), (1, 1, 0))
+
+    def test_a_new_or_gone_task_key_marks_that_task(self) -> None:
+        hub, box = self.marked({"": 1, "a": "x"})
+        a, b = hub.mark("a"), hub.mark("b")
+        box[0] = {"": 1, "a": "x", "b": "new"}
+        self.move_marks(hub)
+        self.assertEqual((hub.mark("a"), hub.mark("b")), (a, b + 1))
+        box[0] = {"": 1, "b": "new"}
+        self.move_marks(hub)
+        self.assertEqual((hub.mark("a"), hub.mark("b")), (a + 1, b + 1))
+
+    def test_a_changed_general_key_marks_all(self) -> None:
+        hub, box = self.marked({"": 1, "a": "x"})
+        a, b = hub.mark("a"), hub.mark("b")
+        box[0] = {"": 2, "a": "x"}
+        self.move_marks(hub)
+        self.assertEqual((hub.mark("a"), hub.mark("b")), (a + 1, b + 1))
+        self.assertEqual((self.count("hub.marks.all"), self.count("hub.marks.named")), (1, 0))
+        self.assertEqual(hub._building, (True, frozenset()))  # noqa: SLF001
+
+    def test_marks_that_are_not_a_dict_still_work_as_all(self) -> None:
+        hub, box = self.marked("one")
+        a, b = hub.mark("a"), hub.mark("b")
+        box[0] = "two"
+        self.move_marks(hub)
+        self.assertEqual((hub.mark("a"), hub.mark("b")), (a + 1, b + 1))
+        self.assertEqual(self.count("hub.marks.all"), 1)
+
+    def test_marks_moved_compares_key_by_key(self) -> None:
+        self.assertEqual(Hub._marks_moved({"": 1, "a": 1}, {"": 1, "a": 1}), (False, set()))  # noqa: SLF001
+        self.assertEqual(Hub._marks_moved({"": 1}, {"": 1, "a": 1}), (False, {"a"}))  # noqa: SLF001
+        self.assertEqual(Hub._marks_moved({"": 1, "a": 1}, {"": 2}), (True, {"a"}))  # noqa: SLF001
+        self.assertEqual(Hub._marks_moved(None, {"": 1}), (True, set()))  # noqa: SLF001
+        self.assertEqual(Hub._marks_moved((1, 2), (1, 2)), (False, set()))  # noqa: SLF001
+
+
 class Scripted:
     """A stand-in hub for the two looks: `compare` gives the next answer in the list; the clock moves with every sleep."""
 

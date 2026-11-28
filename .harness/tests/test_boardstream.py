@@ -348,7 +348,7 @@ class WiringTests(HubCase):
             self.request("POST", path, {"topics": ["rows"]})
         self.assertEqual(self.hub.touched, [])
         self.request("POST", "/api/act", {"action": "pause", "task": TASK})
-        self.assertEqual(self.hub.touched, [("", "state")])
+        self.assertEqual(self.hub.touched, [(NAME, "state")])  # 1.9.x: the body names the task; the hub is told its short name
 
     def test_the_polled_reads_do_not_touch_the_hub_and_a_write_does(self) -> None:
         cookie = self.pair()
@@ -358,7 +358,7 @@ class WiringTests(HubCase):
             self.request("POST", path, body, cookie=cookie)
         self.assertEqual(self.hub.touched, [])
         self.request("POST", "/api/act", {"action": "pause", "task": TASK}, cookie=cookie)
-        self.assertEqual(self.hub.touched, [("", "state")])
+        self.assertEqual(self.hub.touched, [(NAME, "state")])  # 1.9.x: the body names the task; the hub is told its short name
 
     def test_a_task_page_that_knows_more_than_the_hub_tells_it_once(self) -> None:
         cookie = self.pair()
@@ -508,7 +508,7 @@ class RealHubMarksTests(RealHubMeterTests):
         hub = board.hub
         hub.stop()  # the test steps the hub with its own clock
         mark = ["one"]
-        board.link.pulse = lambda: mark[0]
+        board.link.pulses = lambda: {"alpha": mark[0]}  # 1.9.x: the marks are a dict, one piece of the pulse for each bound task
         now = [time.monotonic() + 100.0]
         hub._clock = lambda: now[0]
         hub.step()
@@ -535,3 +535,95 @@ class RealHubMeterCheckedTests(RealHubMeterTests):
         self.assertEqual(sorted(answer["hub"]), ["compare", "epoch", "rows", "seq"])
         self.assertEqual(answer["hub"]["compare"]["rounds"], 0)
         self.assertEqual(checker_threads(), 1)
+
+
+class RealHubTouchTests(ServeCase):
+    """1.9.x: the real hub with two rows and a real server: which task a POST marks. The refresher is stopped, so only the marks the requests make can move."""
+
+    def make_link(self) -> Any:
+        override = config.override_path(self.root, "task")
+        override.parent.mkdir(parents=True, exist_ok=True)
+        override.write_text(json.dumps({"board": {"core": "hub"}}), encoding="utf-8")
+        found: List[Any] = []
+        self.boards = found
+        original = boardserve.Board.start_hub
+
+        def start_hub(board: Any) -> None:
+            found.append(board)
+            original(board)
+
+        for patch in (mock.patch.object(boardserve.Board, "_rows_once", lambda self: {"rows": [{"name": "alpha"}, {"name": "beta"}], "hidden": 0}), mock.patch.object(boardserve.Board, "start_hub", start_hub)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        return None
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.hub = self.boards[0].hub
+        self.hub.stop()  # the refresher would count `marks` of the link: this test looks at the requests only
+        self.hub.current()
+
+    def marks(self) -> Any:
+        return (self.hub.mark("alpha"), self.hub.mark("beta"))
+
+    def post(self, path: str, body: Dict[str, Any], **kw: Any) -> int:
+        return self.request("POST", path, body, **kw)[0]
+
+    def test_a_post_that_names_a_task_marks_that_task_only(self) -> None:
+        alpha, beta = self.marks()
+        self.post("/api/act", {"action": "pause", "task": "alpha"})
+        self.assertEqual(self.marks(), (alpha + 1, beta))
+        self.post("/api/act", {"action": "pause", "task": f"{tasks_dir()}/beta"})  # the folder path names the same row
+        self.assertEqual(self.marks(), (alpha + 1, beta + 1))
+
+    def test_a_post_that_names_no_task_marks_every_task(self) -> None:
+        alpha, beta = self.marks()
+        with mock.patch.object(boardserve.Board, "act", lambda self, *args, **kw: {}):  # the real `pause` with no name acts on the current task of the case, whose own notices would count too
+            self.post("/api/act", {"action": "pause"})
+        self.assertEqual(self.marks(), (alpha + 1, beta + 1))
+
+    def test_a_post_with_a_list_of_tasks_marks_each_once(self) -> None:
+        alpha, beta = self.marks()
+        with mock.patch.object(boardserve.Board, "paired", lambda self, token: True), mock.patch.object(boardserve.Board, "archive", lambda self, data: {}):  # archive asks for a paired browser; what it does to the files is not this test's
+            self.assertEqual(self.post("/api/archive", {"tasks": ["alpha", "beta", "alpha"]}), 200)
+        self.assertEqual(self.marks(), (alpha + 1, beta + 1))
+
+    def test_a_handler_that_answers_an_error_still_marks(self) -> None:
+        alpha, beta = self.marks()
+        status = self.post("/api/act", {"action": "pause", "task": "alpha"})  # `pause` needs no pairing; the task is not there, so the handler answers an error
+        self.assertGreaterEqual(status, 400)
+        self.assertEqual(self.marks(), (alpha + 1, beta))
+
+    def test_a_request_the_front_checks_refused_marks_nothing(self) -> None:
+        before = self.marks()
+        self.assertEqual(self.post("/api/act", {"action": "pause", "task": "alpha"}, header=False), 403)
+        self.assertEqual(self.post("/api/act", {"action": "pause", "task": "alpha"}, host="evil.example"), 403)
+        self.assertEqual(self.post("/api/act", {"action": "pause", "task": "alpha"}, origin="http://evil.example"), 403)
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)  # not a JSON object
+        connection.request("POST", "/api/act", body="[1]", headers={"Host": f"127.0.0.1:{self.port}", boardserve.HEADER: "1"})
+        self.assertEqual(connection.getresponse().status, 400)
+        connection.close()
+        self.assertEqual(self.marks(), before)
+
+    def test_a_post_refused_because_the_browser_is_not_paired_marks_nothing(self) -> None:
+        before = self.marks()
+        for path in ("/api/create", "/api/reach"):  # these answer `unpaired` inside their own branch
+            self.assertEqual(self.post(path, {"task": "alpha"}), 403, path)
+        self.assertEqual(self.marks(), before)
+        self.post("/api/act", {"action": "pause", "task": "alpha"})  # a path that does not need pairing at the front still touches
+        self.assertEqual(self.marks()[0], before[0] + 1)
+
+    def test_a_quiet_post_marks_nothing(self) -> None:
+        before = self.marks()
+        for path, body in (("/api/board", {}), ("/api/desk", {"task": "alpha"}), ("/api/act", {"action": "pause", "task": "alpha", "step": "preview"}), ("/api/close", {"task": "alpha", "step": "steps"})):
+            self.post(path, body)
+        self.assertEqual(self.marks(), before)
+
+    def test_row_name_takes_a_path_or_a_name(self) -> None:
+        name = boardserve.Board.row_name
+        self.assertEqual([name("alpha"), name(f"{tasks_dir()}/alpha"), name(f"{tasks_dir()}/alpha/"), name("a\\b"), name(""), name("/"), name(5)], ["alpha", "alpha", "alpha", "b", "", "", ""])  # type: ignore[arg-type]
+
+
+def tasks_dir() -> str:
+    from core import tasks
+    return tasks.TASKS_DIR

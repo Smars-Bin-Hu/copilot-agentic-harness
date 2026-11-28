@@ -845,6 +845,19 @@ class VsLink:
                 parts.append(f"{task}:{chat_state(self.sessions.get(binding['session']) or {}, cached)}:{len(state.get('turns') or [])}:{1 if state.get('activeTurn') else 0}")
             return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:16]
 
+    def pulses(self) -> Dict[str, str]:
+        """1.9.x: the pieces `pulse` is made of, one for each bound task (task row name -> the chat's state and turns), from memory only, under the same lock. {} when the link is not ready."""
+        with self.lock:
+            if not self.ready:
+                return {}
+            found = {}
+            for task in self.bound:
+                binding = self.bound[task]
+                cached = self.chats.get(binding["chat"]) or {}
+                state = cached.get("state") if isinstance(cached.get("state"), dict) else {}
+                found[task_ops.name_of(task)] = f"{chat_state(self.sessions.get(binding['session']) or {}, cached)}:{len(state.get('turns') or [])}:{1 if state.get('activeTurn') else 0}"
+            return found
+
     def ask_of(self, task: str) -> Optional[Dict[str, Any]]:
         """What the chat of this task waits for a person to answer, from the cache: the oldest tool confirmation or question (`chatask.shown`, plus `count` of them and `since`). None: nothing, or the
         task has no chat, or the item is of another kind. The page may be seconds old: `respond` reads it again."""

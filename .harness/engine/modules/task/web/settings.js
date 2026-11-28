@@ -294,12 +294,12 @@ const SETTINGS = (function () {
 
       const foot = footOf(show); footNow = foot;  // the account and Restart board, at the bottom of the left list
       side.append(foot.node); foot.refresh();
-      const footTimer = setInterval(() => { if (!view.box.isConnected || closing) clearInterval(footTimer); else foot.refresh(); }, 10000);
+      const footTimer = setInterval(() => { if (!view.box.isConnected || closing) clearInterval(footTimer); else if (!document.hidden) foot.refresh(); }, 10000);
       win = {view, show};
       show(...(queued || [first, given.part, given.focus]));
       refreshDots();
       // the notes may not be known yet (a page that has no block of the board asks slowly): ask once now
-      SERVE.call("/api/ready", {}, 8).then((data) => { if (typeof READY !== "undefined" && Array.isArray(data.checks)) READY.notes(data.notes); }, () => {});
+      READY.fetch(false, 8).then((data) => { if (Array.isArray(data.checks)) READY.notes(data.notes); }, () => {});
     };
     setTimeout(build, 0);
   }
@@ -337,7 +337,7 @@ const SETTINGS = (function () {
       line.textContent = t(on ? "settings.who.line" : "settings.who.none");
       login.hidden = !on || !check.login; out.hidden = !on; signin.hidden = on;  // signed in with no account name read: no name, never a made-up one
     };
-    const refresh = () => SERVE.call("/api/ready", {live: true}, 8).then((data) => paint(((data && data.checks) || []).find((one) => one.id === "copilot")), () => {});
+    const refresh = () => READY.fetch(true, 8).then((data) => paint(((data && data.checks) || []).find((one) => one.id === "copilot")), () => {});
     out.addEventListener("click", () => signOutAsk(() => { paint(null); refresh(); }));
     signin.addEventListener("click", () => show("copilot"));
     paint(null);

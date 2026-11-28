@@ -1700,7 +1700,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       apply(JSON.parse(JSON.stringify(held.queue)), held.talk ? JSON.parse(JSON.stringify(held.talk)) : null);  // copies: the drawing may keep and change what it is given, the store keeps the merged state
     }
     function poll() {
-      if (!live() || SERVE.busy() || streamed()) return Promise.resolve();
+      if (!live() || SERVE.busy() || streamed() || document.hidden) return Promise.resolve();  // 1.9.x: a hidden page asks nothing; it asks when it shows again (below)
       const spoken = talkGone && Date.now() - talkGone < 60000 ? Promise.resolve(null)
         : SERVE.ready.then(() => SERVE.call("/api/super/talk", {}, 30)).then((answer) => { talkGone = 0; return answer; }, () => { talkGone = Date.now(); return null; });
       return Promise.all([SERVE.post("/api/super", {}), spoken]).then(([result, answer]) => { if (live()) apply(result, answer); }, (error) => {

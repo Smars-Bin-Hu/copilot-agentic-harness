@@ -10,6 +10,10 @@ VIEW_EVERY / TALK_EVERY seconds whatever happened (a task folder changes with no
 The talk goes as changes: the scalars that differ, and for the three lists (`messages`, `asks`, `says`) `{ids, put}`: all the ids in order and the entries that are new or changed. A list whose entries have no
 unique id goes whole (an array).
 
+`ready` and `ready:live`: the answer of `/api/ready` (`Ready.latest`), sent when it changed, at most every READY_GAP seconds; `ready:live` asks as the Enter screen does (`live`), so the checks are kept fresh while it is held.
+
+Nothing is worked out for a reader while no page is in front (`boardlook.Looks.watching()`): a page that is hidden is sent nothing and the board does no work for it; when a page comes in front the next look finds each topic due.
+
 `live:<name>`: `VsLink.live` for the task, with the reader's own `rev` and `have`, so the answer is the one `/api/live` gives that page: whole at first, then only what changed (the items that did not change are stubs).
 From the link's memory: no file, no call to the host. Only the tasks a reader named are looked at, at most LIVE_GAP apart.
 
@@ -36,6 +40,8 @@ TALK_EVERY = 5.0
 TALK_THINKING = 1.5  # while the agent thinks the talk grows
 TIME_EVERY = 30.0  # a change in time fields only
 LIVE_GAP = 0.2  # the least time between two answers of one Live topic
+READY_GAP = 1.0  # the least time between two looks at the Enter checks for one reader (`ready`, `ready:live`)
+READY_TOPICS = ("ready", "ready:live")  # the answer of `/api/ready`, sent when it changed: `ready` is the kept answer (a quiet reader), `ready:live` keeps the checks fresh while it is asked (the Enter screen, the wizard)
 MAX_LIVE = 8  # Live topics one reader may have
 TASK_GAP = 0.25  # the least time between two looks at one `task:<name>` topic
 MAX_TASK = 4  # task topics one reader may have
@@ -190,7 +196,9 @@ class Conn:
     def __init__(self, board: Any, topics: List[str], clock: Callable[[], float] = time.monotonic) -> None:
         self.board, self.clock = board, clock
         self.side = getattr(board, "side", None)
+        self.looks = getattr(board, "looks", None)
         self.super = "super" in topics and self.side is not None
+        self.ready: Dict[str, Dict[str, Any]] = {name: {"sig": "", "at": -1e9} for name in READY_TOPICS if name in topics and getattr(board, "ready", None) is not None}
         self.live: Dict[str, Dict[str, Any]] = {}
         for topic in topics:
             if topic.startswith("live:") and len(self.live) < MAX_LIVE and getattr(board, "link", None) is not None:
@@ -203,18 +211,24 @@ class Conn:
         self.prev_talk: Optional[Dict[str, Any]] = None
 
     def wants(self) -> bool:
-        return self.super or bool(self.live) or bool(self.tasks)
+        return self.super or bool(self.live) or bool(self.tasks) or bool(self.ready)
+
+    def watching(self) -> bool:
+        """1.9.x: a page looks (is connected and in front). With no looks (a board without the hub, a test) it counts as looking."""
+        return self.looks is None or self.looks.watching()
 
     def fast(self) -> bool:
-        """True when a Live topic is followed: the chat changes between the hub's events, so the stream looks at the link more often."""
-        return bool(self.live)
+        """True when a Live topic is followed and a page looks: the chat changes between the hub's events, so the stream looks at the link more often."""
+        return bool(self.live) and self.watching()
 
     def slow(self) -> bool:
         """True when only task topics are followed: the stream looks at the hub's marks and one stat at the TASK_GAP pace (a hook changes a task between the hub's events)."""
-        return bool(self.tasks) and not self.live
+        return bool(self.tasks) and not self.live and self.watching()
 
     def lines(self) -> List[Dict[str, Any]]:
         out: List[Dict[str, Any]] = []
+        if not self.watching():
+            return out  # no page in front: nothing is worked out for a page that is not looking; the first look after one comes back finds each topic due (the gaps have long passed)
         if self.super and self.side is not None:
             try:
                 out.extend(self._super())
@@ -236,7 +250,28 @@ class Conn:
                 continue
             if found is not None:
                 out.append(found)
+        for name, held in self.ready.items():
+            try:
+                found = self._ready(name, held)
+            except Exception:  # noqa: BLE001
+                trouble("ready topic failed")
+                continue
+            if found is not None:
+                out.append(found)
         return out
+
+    def _ready(self, name: str, held: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """The answer of `/api/ready` for this reader (the stream is paired), sent when it differs from the last one sent. `ready:live` asks as the Enter screen does, so the checks are kept fresh while it is held."""
+        now = self.clock()
+        if now - held["at"] < READY_GAP:
+            return None
+        held["at"] = now
+        answer = self.board.ready.latest(True, name == "ready:live", block=False)
+        sig = json.dumps(answer, sort_keys=True, default=str, separators=(",", ":"))
+        if sig == held["sig"]:
+            return None
+        held["sig"] = sig
+        return {"t": "ev", "topic": name, "ready": answer}
 
     def _super(self) -> List[Dict[str, Any]]:
         vrev, trev, view, talk = self.side.current()  # type: ignore[union-attr]

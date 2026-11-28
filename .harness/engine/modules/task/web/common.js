@@ -166,6 +166,16 @@ function copyCommand(button, command) {
 // While the page is hidden nothing is asked, and the first look after it shows again is at once. A round is skipped while the last request has not come back.
 // A page in a frame that is not shown (a tab of the workbench that is not the open one, or the workbench closed) asks nothing either: there `document.hidden` stays false (1.8.25).
 const unseen = () => { try { const frame = window.frameElement; return Boolean(frame) && (frame.hidden || !frame.getClientRects().length); } catch (error) { return false; } };
+// 1.9.x: the same rule for a timer that is chained by hand (`setTimeout(next, ms)` after each answer): `inFront(fn, ms)` runs `fn` after `ms`, but a hidden page waits and runs it when the page shows again.
+// Returns the timer of the wait; a caller that stops (a window that closed) says so in `fn` itself, as it did for a timer that fired late.
+function inFront(fn, ms) {
+  const run = () => {
+    if (!document.hidden) { fn(); return; }
+    const show = () => { if (document.hidden) return; document.removeEventListener("visibilitychange", show); fn(); };
+    document.addEventListener("visibilitychange", show);
+  };
+  return setTimeout(run, ms);
+}
 function pollEvery(seconds, tick) {
   let misses = 0;
   let waiting = false, stopped = false;

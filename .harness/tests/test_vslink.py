@@ -852,6 +852,60 @@ class ModelsPaceTests(LinkCase):
         self.assertEqual(reads[:4], [2.0, 4.0, 6.0, 8.0])  # until the quick time is over (10 s)
 
 
+    def test_no_page_looking_the_models_are_not_read_again_but_the_first_read_is_always_made(self) -> None:
+        """1.9.x (the hub core): the list serves what a page shows, so it is read again only while a page looks; `looking` is set by the board."""
+        asked: List[str] = []
+
+        class Host:
+            def subscribe(self, resource: str) -> Any:
+                asked.append(resource)
+                raise ahp.AhpError("no")
+
+        link = self.link
+        link.looking = lambda: False
+        self.assertIs(link._models(Host()), True)  # nothing was read yet: it is read, whoever looks
+        self.assertEqual(asked, ["ahp-root:/"])
+        link.models_read = True
+        self.assertIs(link._models(Host()), False)
+        self.assertEqual(asked, ["ahp-root:/"])  # not asked again
+        link.looking = lambda: True
+        self.assertIs(link._models(Host()), True)
+        self.assertEqual(len(asked), 2)
+
+    def test_a_read_that_was_not_made_is_tried_at_the_next_turn_not_after_the_idle_time(self) -> None:
+        link = self.link
+        tries: List[float] = []
+        link.models_wanted_at = 1000.0
+        now = [1000.0]
+        front = [False]
+
+        class Fake:
+            def next_notice(self, wait: float) -> None:
+                now[0] += 1.0
+                if now[0] - 1000.0 >= 40:
+                    link.stop_flag.set()
+                if now[0] - 1000.0 >= 30:
+                    front[0] = True
+                return None
+
+            def reading(self) -> bool:
+                return True
+
+        def models(_link: Any) -> bool:
+            tries.append(now[0] - 1000.0)
+            return front[0]
+
+        link.listed_at = now[0]
+        with mock.patch.object(vslink.time, "monotonic", lambda: now[0]), mock.patch.object(link, "_models", models), \
+                mock.patch.object(link, "_list"), mock.patch.object(link, "_look"), mock.patch.object(link, "_autorun"), \
+                mock.patch.object(link, "_starts"), mock.patch.object(link, "_follow"), mock.patch.object(link, "_login_done"):
+            link.stop_flag.clear()
+            link._background(Fake(), True)
+        self.assertEqual(tries[0], 15.0)  # due after the wanted pace
+        self.assertEqual(tries[1:3], [16.0, 17.0])  # not read: the next turn asks again
+        self.assertEqual(tries[-1], 30.0)  # a page looks again: read at once (and not again before the next 15 s)
+
+
 class NotReadyTests(LinkCase):
     def test_no_endpoint_means_not_ready_with_a_reason_and_a_try_again_that_then_works(self) -> None:
         state = {"fail": True}

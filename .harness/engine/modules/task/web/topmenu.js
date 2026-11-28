@@ -63,13 +63,13 @@ const TOPMENU = (function () {
       found = answer || {state: "none"};
       paint();
       if (menu && !menu.hidden) fill();
-      readTimer = setTimeout(() => read(false), found.state === "reading" || found.reading ? 3000 : EVERY);
+      readTimer = inFront(() => read(false), found.state === "reading" || found.reading ? 3000 : EVERY);  // 1.9.x: a hidden page asks nothing; it reads again when it shows
     });
   }
 
   function readCopilot() {  // who is signed in to gh, from the Enter screen's checks (`/api/ready`, a cached read); a page in a frame of the board asks nothing
     if (typeof SERVE === "undefined" || document.documentElement.classList.contains("embed")) return;
-    SERVE.call("/api/ready", {}, 8).then((data) => {
+    (typeof READY !== "undefined" && READY.fetch ? READY.fetch(false, 8) : SERVE.call("/api/ready", {}, 8)).then((data) => {  // 1.9.x: from the stream's `ready` topic when it carries it
       copilot = ((data && data.checks) || []).find((check) => check.id === "copilot") || null;
       if (typeof READY !== "undefined" && Array.isArray(data.notes) && typeof READYBAR === "undefined") READY.notes(data.notes);  // a page with no block of the board (the task page) asks for itself
       if (menu && !menu.hidden) fill();

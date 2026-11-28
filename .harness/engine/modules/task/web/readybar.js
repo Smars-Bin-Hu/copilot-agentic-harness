@@ -41,7 +41,7 @@ const READYBAR = (function () {
     if (typeof SERVE === "undefined" || inflight || document.hidden || root.classList.contains("en-open")) return;  // the Enter screen asks for itself
     if (!now && Date.now() - at < EVERY) return;
     inflight = true;
-    SERVE.call("/api/ready", {}, 8).then((data) => {
+    READY.fetch(false, 8).then((data) => {  // 1.9.x: from the stream's `ready` topic when it carries it
       if (!Array.isArray(data.checks)) return;
       last = data; at = Date.now();
       READY.notes(data.notes);  // the dot on the gear
@@ -50,5 +50,6 @@ const READYBAR = (function () {
   }
   if (typeof SERVE !== "undefined" && DATA.serve) setInterval(() => poll(false), 1000);
 
+  READY.onAnswer(() => poll(true));  // a pushed answer is drawn at once
   return {node: () => wrap, poll};
 })();

@@ -3,6 +3,7 @@ They run in node with a fake SERVE.wire whose answer is a stream the test feeds 
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
@@ -482,6 +483,24 @@ assert.deepStrictEqual(got, [["task:alpha", 3]]); assert.strictEqual(S.sideOk("t
 s.end(); await advance(10); assert.strictEqual(S.sideOk("task:alpha"), false);              // the stream is gone: the page's timers ask again
 """)
 
+    def test_the_ready_topics_hold_the_whole_answer_each_time_and_their_watchers_hear_it(self) -> None:
+        self.run_js(r"""
+const api = boot(E), S = api.STORE;
+let s = stream(calls[0]); s.feed({t: "hello", epoch: "e1", seq: 7}); await settle();
+const got = []; S.onSide((topic, data) => got.push([topic, data && data.n]));
+S.want("ready", true); S.want("ready:live", true); await advance(100);
+assert.deepStrictEqual(lastCall("/api/stream").body.topics, ["rows", "acts", "ready", "ready:live"]);
+s = stream(lastCall("/api/stream")); s.feed({t: "hello", epoch: "e1", seq: 7});
+assert.strictEqual(S.sideOk("ready"), false);
+s.feed({t: "ev", topic: "ready", ready: {n: 1, checks: []}}); await settle();
+assert.strictEqual(S.sideOk("ready"), true); assert.strictEqual(S.sideOk("ready:live"), false); assert.strictEqual(S.seq(), 7);   // no number, no gap
+s.feed({t: "ev", topic: "ready:live", ready: {n: 2}}); s.feed({t: "ev", topic: "ready", ready: {n: 3}}); await settle();
+assert.deepStrictEqual(got, [["ready", 1], ["ready:live", 2], ["ready", 3]]);
+assert.deepStrictEqual(S.side("ready"), {n: 3}); assert.deepStrictEqual(S.side("ready:live"), {n: 2}); assert.strictEqual(S.side("live:x"), null);
+S.want("ready:live", false); await advance(100);                                              // the live reader left: the stream opens again without it
+assert.deepStrictEqual(lastCall("/api/stream").body.topics, ["rows", "acts", "ready"]);
+""")
+
     def test_an_iframe_asks_for_a_side_topic_and_the_outer_page_gives_it_only_that_frame_its_lines(self) -> None:
         self.run_js(r"""
 const api = boot(E), S = api.STORE; const got = [], other = [];
@@ -513,6 +532,110 @@ assert.strictEqual(F.sideOk("live:alpha"), true);
 from({t: "hello", epoch: "e1", seq: 7, fresh: true, snap: {rows: {a: row("a", 1)}, order: ["a"]}}); assert.strictEqual(F.sideOk("live:alpha"), false);
 assert.strictEqual(calls.length, 0);
 """)
+
+
+class ReadyUiTests(unittest.TestCase):
+    """readyui.js `READY.fetch` (1.9.x): the answer of /api/ready from the stream's `ready` and `ready:live` topics when it carries them, else the call as before."""
+
+    def run_js(self, body: str) -> None:
+        if not NODE:
+            self.skipTest("node is not installed")
+        script = r"""
+const assert = require("assert"), fs = require("fs");
+const code = fs.readFileSync(process.argv[2] + "/readyui.js", "utf8");
+let now = 0; const timers = [];
+const fakeSet = (f, ms) => { const t = {f, at: now + ms, on: true}; timers.push(t); return t; };
+const fakeClear = (t) => { if (t) t.on = false; };
+const advance = (ms) => { const end = now + ms; for (;;) { const next = timers.filter((t) => t.on && t.at <= end).sort((a, b) => a.at - b.at)[0]; if (!next) break; now = next.at; next.on = false; next.f(); } now = end; };
+const calls = [], wants = [], watchers = [];
+const seen = new Set();
+const STORE = {on: () => true, want: (topic, on) => wants.push([topic, on]), sideOk: (topic) => seen.has(topic), onSide: (fn) => watchers.push(fn)};
+const SERVE = {call: (path, body, seconds) => { calls.push([path, body, seconds]); return Promise.resolve({asked: true}); }};
+const push = (topic, data) => { seen.add(topic); watchers.forEach((fn) => fn(topic, data, {})); };
+const READY = new Function("STORE", "SERVE", "setTimeout", "clearTimeout", code + "\nreturn READY;")(STORE, SERVE, fakeSet, fakeClear);
+(async () => {
+""" + body + r"""
+})().then(() => console.log('ok'), (e) => { console.error(e); process.exit(1); });
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "check.js"
+            file.write_text(script, encoding="utf-8")
+            done = subprocess.run([NODE, str(file), str(WEB)], capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        self.assertIn("ok", done.stdout)
+
+    def test_it_asks_until_the_stream_carries_the_topic_and_then_reads_what_was_pushed(self) -> None:
+        self.run_js(r"""
+let a = await READY.fetch(false, 8);
+assert.deepStrictEqual(calls, [["/api/ready", {}, 8]]); assert.strictEqual(a.asked, true);          // no line yet: the call as before
+assert.deepStrictEqual(wants, [["ready", true]]);
+const heard = []; READY.onAnswer((data, live) => heard.push([data.n, live]));
+push("ready", {n: 1});
+a = await READY.fetch(false, 8); assert.strictEqual(a.n, 1); assert.strictEqual(calls.length, 1);   // from the topic: nothing asked
+push("ready:live", {n: 2});
+a = await READY.fetch(false, 8); assert.strictEqual(a.n, 2);                                         // a quiet reader takes the live answer, the newer
+assert.deepStrictEqual(heard, [[1, false], [2, true]]);
+""")
+
+    def test_a_live_reader_holds_the_live_topic_for_a_while_after_its_last_question(self) -> None:
+        self.run_js(r"""
+await READY.fetch(true, 8);
+assert.deepStrictEqual(calls[0], ["/api/ready", {live: true}, 8]); assert.deepStrictEqual(wants, [["ready:live", true]]);
+push("ready:live", {n: 5});
+assert.strictEqual((await READY.fetch(true, 8)).n, 5); assert.strictEqual(calls.length, 1);
+advance(20000); await READY.fetch(true, 8); advance(20000);                                         // asked again: the hold starts over
+assert.deepStrictEqual(wants.filter((w) => w[1] === false), []);
+advance(11000);                                                                                      // 30 s after the last question: let go
+assert.deepStrictEqual(wants.filter((w) => w[1] === false), [["ready:live", false]]);
+const again = await READY.fetch(true, 8); assert.strictEqual(again.asked, true);                    // the held answer is gone with the topic: asked
+""")
+
+    def test_with_no_store_it_is_the_plain_call(self) -> None:
+        if not NODE:
+            self.skipTest("node is not installed")
+        text = (WEB / "readyui.js").read_text(encoding="utf-8")
+        self.assertIn('typeof STORE !== "undefined" && STORE.on()', text)  # a page with no store (the setup page, a classic board) never touches it
+        self.assertIn('SERVE.call("/api/ready", live ? {live: true} : {}, seconds || 8)', text)
+
+
+class InFrontTests(unittest.TestCase):
+    """common.js `inFront(fn, ms)` (1.9.x): a chained timer that does not run while the page is hidden; it runs when the page shows again."""
+
+    def test_a_hidden_page_waits_for_the_page_to_show_and_a_shown_page_runs_after_the_time(self) -> None:
+        if not NODE:
+            self.skipTest("node is not installed")
+        text = (WEB / "common.js").read_text(encoding="utf-8")
+        script = r"""
+const assert = require("assert");
+const text = %s;
+const body = text.slice(text.indexOf("function inFront"), text.indexOf("function pollEvery"));
+let now = 0; const timers = [], listeners = [];
+const document = {hidden: false, addEventListener: (type, fn) => listeners.push({type, fn, on: true}), removeEventListener: (type, fn) => listeners.forEach((l) => { if (l.fn === fn) l.on = false; })};
+const setTimeout = (f, ms) => { const t = {f, at: now + ms, on: true}; timers.push(t); return t; };
+const advance = (ms) => { const end = now + ms; for (;;) { const next = timers.filter((t) => t.on && t.at <= end).sort((a, b) => a.at - b.at)[0]; if (!next) break; now = next.at; next.on = false; next.f(); } now = end; };
+const inFront = new Function("document", "setTimeout", body + "\nreturn inFront;")(document, setTimeout);
+const ran = [];
+inFront(() => ran.push("a"), 1000); advance(999); assert.deepStrictEqual(ran, []); advance(2); assert.deepStrictEqual(ran, ["a"]);   // in front: after the time
+document.hidden = true;
+inFront(() => ran.push("b"), 1000); advance(5000); assert.deepStrictEqual(ran, ["a"]);                                   // hidden: nothing, however long
+const show = listeners.filter((l) => l.on); assert.strictEqual(show.length, 1);
+show[0].fn(); assert.deepStrictEqual(ran, ["a"]);                                                                         // a change that leaves it hidden is not a show
+document.hidden = false; show[0].fn(); assert.deepStrictEqual(ran, ["a", "b"]); assert.strictEqual(listeners.filter((l) => l.on).length, 0);
+console.log("ok");
+""" % json.dumps(text)
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "check.js"
+            file.write_text(script, encoding="utf-8")
+            done = subprocess.run([NODE, str(file)], capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        self.assertIn("ok", done.stdout)
+
+    def test_the_chained_timers_of_the_pages_go_through_it(self) -> None:
+        for name, needle in (("term.js", "inFront(() => follow(tab), POLL)"), ("dock.js", "inFront(watchCompany, COMPANY_EVERY)"), ("dock.js", "inFront(watchStale,"),
+                             ("topmenu.js", "readTimer = inFront("), ("run.js", "inFront(tick,"), ("wizard.js", "inFront(loop, 2000)"), ("live.js", "inFront(() => { p.timer = 0; p.ask(); }, SA_WAIT)")):
+            self.assertIn(needle, (WEB / name).read_text(encoding="utf-8"), name)
+        self.assertIn("document.hidden || unseen()", (WEB / "term.js").read_text(encoding="utf-8"))  # the watch of the running jobs
+        self.assertIn("streamed() || document.hidden", (WEB / "super.js").read_text(encoding="utf-8"))  # the Super poll that stands in for a stream that is down
 
 
 class ShapeTests(unittest.TestCase):

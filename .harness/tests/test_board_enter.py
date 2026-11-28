@@ -901,7 +901,7 @@ class BlockPageTests(unittest.TestCase):
 
     def test_the_board_asks_the_same_answer_as_the_screen_and_not_while_the_screen_is_up(self) -> None:
         code = (WEB / "readybar.js").read_text(encoding="utf-8")
-        self.assertIn('SERVE.call("/api/ready"', code)
+        self.assertIn("READY.fetch(false, 8)", code)  # 1.9.x: the same read as the screen's, from the stream's topic when it carries it (readyui.js asks `/api/ready` otherwise)
         self.assertIn('root.classList.contains("en-open")', code)
         self.assertNotRegex(code, r"SERVE\.post\(")
 
@@ -1086,6 +1086,38 @@ class QuietSpeedTests(TaskCase):
             self.idle(check)
         self.assertTrue(calls[-1])  # live passes
 
+    def test_the_live_worker_stops_when_no_page_looks_and_the_next_live_ask_starts_it_again(self) -> None:
+        """1.9.x (the hub core): the checks are kept fresh only while a page is connected and in front (`looking`, set by the board)."""
+        check, now, calls = self.make()
+        front = [True]
+        check.looking = lambda: front[0]
+        with mock.patch.object(ready, "KEEP_EVERY", 0.01):
+            check.latest(True, True)
+            self.assertTrue(until(lambda: len(calls) >= 3))
+            front[0] = False
+            self.assertTrue(until(lambda: check.worker is None or not check.worker.is_alive()))
+            self.idle(check)
+            count = len(calls)
+            time.sleep(0.2)
+            self.assertEqual(len(calls), count, "nothing is worked out while no page looks")
+            front[0] = True
+            check.latest(True, True)
+            self.assertTrue(until(lambda: len(calls) > count))
+            front[0] = False
+            self.idle(check)
+
+    def test_a_reader_that_does_not_block_never_waits_for_the_first_answer(self) -> None:
+        check, now, calls = self.make()
+        gate = threading.Event()
+        real = check.answer
+        check.answer = lambda paired: (gate.wait(5), real(paired))[1]  # type: ignore[method-assign]
+        began = time.monotonic()
+        first = check.latest(True, False, block=False)
+        self.assertLess(time.monotonic() - began, 0.5)
+        self.assertEqual({line["state"] for line in first["checks"]}, {"check"})
+        gate.set()
+        self.idle(check)
+
     def test_a_change_the_board_knows_is_worked_out_at_once(self) -> None:
         check, now, calls = self.make()
         check.latest(True)
@@ -1153,8 +1185,22 @@ class QuietSpeedTests(TaskCase):
 
     def test_the_pages_that_watch_the_checks_say_so(self) -> None:
         for name in ("enter.js", "wizard.js", "settings.js"):
-            self.assertIn("live: true", (WEB / name).read_text(encoding="utf-8"), name)
-        self.assertNotIn("live: true", (WEB / "readybar.js").read_text(encoding="utf-8"))
+            self.assertRegex((WEB / name).read_text(encoding="utf-8"), r"live: true|READY\.fetch\(true", name)  # 1.9.x: through `READY.fetch(true)`, which asks `/api/ready {live: true}` or reads the `ready:live` topic
+        for name in ("readybar.js", "topmenu.js"):
+            text = (WEB / name).read_text(encoding="utf-8")
+            self.assertNotIn("live: true", text)
+            self.assertNotIn("READY.fetch(true", text)
+        ui = (WEB / "readyui.js").read_text(encoding="utf-8")
+        self.assertIn('live ? {live: true} : {}', ui)  # the fallback asks as before
+        self.assertIn('live ? "ready:live" : "ready"', ui)
+
+    def test_no_page_asks_the_ready_endpoint_by_itself_any_more(self) -> None:
+        """1.9.x: every reader goes through `READY.fetch` (the topic when the stream carries it); `readyui.js` and the wizard's fallback are the only places that name the path."""
+        for path in sorted(WEB.glob("*.js")):
+            text = path.read_text(encoding="utf-8")
+            if path.name in ("readyui.js", "wizard.js", "topmenu.js"):  # the wizard and the menu keep a fallback when READY is not there
+                continue
+            self.assertNotIn('"/api/ready"', text.replace('`/api/ready`', ''), path.name)
 
 
 def board_out(part: str, errors: Dict[str, List[str]]) -> str:

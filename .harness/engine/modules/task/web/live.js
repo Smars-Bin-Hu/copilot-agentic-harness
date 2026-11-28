@@ -354,6 +354,7 @@ const LIVE = (function () {
     };
     p.ask = function () {
       if (box.hidden && p.data) return;
+      if (document.hidden) { if (!p.timer) p.timer = inFront(() => { p.timer = 0; p.ask(); }, 0); return; }  // 1.9.x: a hidden page asks nothing; it asks when it shows again
       if (p.busy) return;
       p.busy = true;
       const epoch = p.epoch, call = p.call;
@@ -368,7 +369,7 @@ const LIVE = (function () {
         p.busy = false;
         const item = p.list.find((one) => one.id === p.call) || {};
         const going = ["run", "wait"].includes((item.sub || {}).st) || ["run", "wait"].includes(p.st);
-        if (!box.hidden && going) p.timer = setTimeout(() => { p.timer = 0; p.ask(); }, SA_WAIT);
+        if (!box.hidden && going) p.timer = inFront(() => { p.timer = 0; p.ask(); }, SA_WAIT);
       });
     };
     p.take = function (data) {
@@ -1234,7 +1235,7 @@ const LIVE = (function () {
       rcPaint();
       paintBar(st.data);
     }, () => { rc.busy = false; again(); });
-    function again() { rc.failedAt = Date.now(); rc.tries += 1; if (rc.tries < 3) setTimeout(() => { if (turn === st.turn) rcFollow(st.data); }, 5200); }
+    function again() { rc.failedAt = Date.now(); rc.tries += 1; if (rc.tries < 3) inFront(() => { if (turn === st.turn) rcFollow(st.data); }, 5200); }
   }
 
   // "Earlier steps of this round": up to 60 older steps of the turn, read from the file, go in after the person's message; the place of the reader stays.

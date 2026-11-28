@@ -13,7 +13,7 @@ from unittest import mock
 
 from test_boardstream import HubCase
 
-from modules.task import boardstream, boardtopics
+from modules.task import boardserve, boardstream, boardtopics
 
 
 def merge(held: Any, delta: Dict[str, Any]) -> Dict[str, Any]:
@@ -300,6 +300,76 @@ class TaskTopicTests(unittest.TestCase):
         conn = boardtopics.Conn(board, ["task:a"])
         self.assertEqual((conn.tasks, conn.wants(), conn.lines()), ({}, False, []))
 
+class ReadyConnTests(unittest.TestCase):
+    """1.9.x: `ready` and `ready:live`: the answer of `/api/ready`, sent when it changed; and no work for a page that is not in front."""
+
+    def setUp(self) -> None:
+        self.board, self.clock = fake_board(), Clock()
+        self.board.side = boardtopics.Side(self.board, self.clock)
+        self.asked: List[Any] = []
+        self.answer: Dict[str, Any] = {"ready": False, "checks": [{"id": "copilot", "state": "check"}]}
+
+        def latest(paired: bool, live: bool = False, block: bool = True) -> Dict[str, Any]:
+            self.asked.append((paired, live, block))
+            return copy.deepcopy(self.answer)
+
+        self.board.ready = types.SimpleNamespace(latest=latest)
+        self.board.looks = types.SimpleNamespace(watching=lambda: self.front)
+        self.front = True
+        patch = mock.patch.object(boardtopics, "super_view", lambda board: copy.deepcopy(board.queue))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_the_answer_is_sent_when_it_changed_and_at_most_once_a_gap(self) -> None:
+        conn = boardtopics.Conn(self.board, ["rows", "ready"], self.clock)
+        self.assertTrue(conn.wants())
+        first = conn.lines()
+        self.assertEqual([(line["t"], line["topic"], "seq" in line) for line in first], [("ev", "ready", False)])
+        self.assertEqual(first[0]["ready"], self.answer)
+        self.assertEqual(self.asked, [(True, False, False)])  # the stream is paired; the kept answer; it never waits for the first one
+        self.assertEqual(conn.lines(), [])
+        self.assertEqual(len(self.asked), 1)  # inside the gap nothing is looked at
+        self.clock.now += boardtopics.READY_GAP
+        self.assertEqual(conn.lines(), [])  # looked at, the same: nothing sent
+        self.assertEqual(len(self.asked), 2)
+        self.answer["ready"] = True
+        self.clock.now += boardtopics.READY_GAP
+        later = conn.lines()
+        self.assertEqual(len(later), 1)
+        self.assertIs(later[0]["ready"]["ready"], True)
+
+    def test_the_live_topic_asks_as_the_enter_screen_does_and_the_other_does_not(self) -> None:
+        conn = boardtopics.Conn(self.board, ["ready", "ready:live"], self.clock)
+        lines = conn.lines()
+        self.assertEqual(sorted(line["topic"] for line in lines), ["ready", "ready:live"])
+        self.assertEqual(sorted(self.asked), [(True, False, False), (True, True, False)])
+
+    def test_a_reader_that_did_not_ask_is_not_told_and_a_board_without_ready_has_none(self) -> None:
+        self.assertEqual(boardtopics.Conn(self.board, ["rows", "super"], self.clock).ready, {})
+        self.assertEqual(self.asked, [])
+        self.assertEqual(boardtopics.Conn(types.SimpleNamespace(link=object()), ["ready"]).ready, {})
+
+    def test_nothing_is_worked_out_while_no_page_is_in_front_and_all_is_due_when_one_comes(self) -> None:
+        conn = boardtopics.Conn(self.board, ["super", "ready", "live:alpha"], self.clock)
+        self.front = False
+        self.assertFalse(conn.fast())
+        self.assertEqual(conn.lines(), [])
+        self.assertEqual(self.asked, [])
+        self.assertEqual(self.board.link.asked, [])
+        self.assertEqual(self.board.side.view, None)  # the queue was not worked out either
+        self.front = True
+        self.assertTrue(conn.fast())
+        topics = sorted(line["topic"] for line in conn.lines())
+        self.assertEqual(topics, ["live:alpha", "ready", "super"])
+
+    def test_a_fault_in_the_ready_answer_does_not_stop_the_others(self) -> None:
+        self.board.ready.latest = lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("x"))
+        conn = boardtopics.Conn(self.board, ["super", "ready"], self.clock)
+        with mock.patch.object(boardtopics, "trouble") as said:
+            lines = conn.lines()
+        self.assertEqual([line["topic"] for line in lines], ["super"])
+        said.assert_called_once()
+
 
 class WantedTests(unittest.TestCase):
     def test_the_side_topics_are_known_once_and_in_order_and_a_bad_name_is_left_out(self) -> None:
@@ -310,6 +380,8 @@ class WantedTests(unittest.TestCase):
         got = boardstream.wanted({"topics": ["task:ok-1", "task:", "task:../x", "task:.hid", "task:a/b", "task:ok-1"] + ["task:t%d" % number for number in range(9)]})
         self.assertEqual(got[0], "task:ok-1")
         self.assertEqual(len(got), boardtopics.MAX_TASK)
+    def test_the_ready_topics_are_known(self) -> None:
+        self.assertEqual(boardstream.wanted({"topics": ["ready:live", "ready", "ready", "ready:other", "rows"]}), ["ready:live", "ready", "rows"])
 
     def test_the_most_live_topics_one_reader_may_have(self) -> None:
         got = boardstream.wanted({"topics": ["live:t%d" % number for number in range(30)]})
@@ -318,6 +390,20 @@ class WantedTests(unittest.TestCase):
 
 
 class StreamTopicTests(HubCase):
+    def make_link(self) -> Any:
+        found: List[Any] = []
+        self.boards = found
+        original = boardserve.Board.start_hub
+
+        def start_hub(board: Any) -> None:
+            found.append(board)
+            original(board)
+
+        patch = mock.patch.object(boardserve.Board, "start_hub", start_hub)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return super().make_link()
+
     def read(self, response: Any, count: int) -> List[Dict[str, Any]]:
         return [self.line(response) for _ in range(count)]
 
@@ -373,6 +459,39 @@ class StreamTopicTests(HubCase):
         marks["alpha"] += 1
         found = self.line(response)
         self.assertEqual((found["topic"], found["mark"]), ("task:alpha", 1))
+    def test_a_page_that_is_not_in_front_is_sent_nothing_until_it_is(self) -> None:
+        body = {"topics": ["rows", "super"], "since": 0, "page": "p-back", "visible": False}
+        _connection, response = self.open_stream(body)
+        self.assertEqual(self.line(response)["t"], "hello")
+        self.assertEqual(self.line(response)["t"], "beat")  # no queue: no page looks
+        self.assertIsNone(self.boards[0].side.view)
+        status, _data, _headers = self.request("POST", "/api/look", {"page": "p-back", "visible": True}, cookie=self.pair())
+        self.assertEqual(status, 200)
+        found = self.line(response)
+        while found["t"] == "beat":
+            found = self.line(response)
+        self.assertEqual((found["t"], found["topic"]), ("ev", "super"))
+
+    def test_the_board_gives_the_looks_to_the_checks_and_the_link_and_a_made_one_has_none(self) -> None:
+        board = self.boards[0]
+        self.assertEqual(board.ready.looking, board.looks.watching)
+        self.assertEqual(board.link.looking, board.looks.watching)
+        # without the hub nobody sets it: the thread and the loop work as they did
+        self.assertIsNone(boardserve.readiness.Ready(self.root, board.link).looking)
+        self.assertIsNone(boardserve.vslink.VsLink(self.root, enabled=False).looking)
+
+    def test_the_ready_topic_carries_the_answer_of_the_endpoint_when_it_changes(self) -> None:
+        answers = [{"ready": False, "checks": [], "n": 1}]
+        with mock.patch.object(self.boards[0].ready, "latest", lambda paired, live=False, block=True: dict(answers[-1])):
+            _connection, response = self.open_stream({"topics": ["rows", "ready"], "since": 0})
+            self.assertEqual(self.line(response)["t"], "hello")
+            found = self.line(response)
+            self.assertEqual((found["topic"], "seq" in found, found["ready"]["n"]), ("ready", False, 1))
+            answers.append({"ready": True, "checks": [], "n": 2})
+            found = self.line(response)
+            while found["t"] == "beat":
+                found = self.line(response)
+            self.assertEqual((found["topic"], found["ready"]["n"]), ("ready", 2))
 
     def test_nothing_is_looked_at_for_a_topic_nobody_asked_for(self) -> None:
         with mock.patch.object(boardtopics.Conn, "_live") as live, mock.patch.object(boardtopics.Conn, "_super") as queue:

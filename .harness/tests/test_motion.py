@@ -78,7 +78,7 @@ class MotionTests(unittest.TestCase):
             self.assertIn(kind, code)
 
     def test_the_four_served_pages_load_motion_before_what_uses_it(self) -> None:
-        pages = re.findall(r"\[(\"common\.js\", \"serve\.js\", \"motion\.js\"[^\]]*)\]", Path(taskhtml.__file__).read_text(encoding="utf-8"))
+        pages = re.findall(r"\[(\"common\.js\", \"serve\.js\", [^\]]*\"motion\.js\"[^\]]*)\]", Path(taskhtml.__file__).read_text(encoding="utf-8"))  # 1.9.x: store.js and actions.js may come between serve.js and motion.js
         self.assertEqual(len(pages), 4)
         for listed in pages:
             names = re.findall(r'"([a-z0-9]+\.js)"', listed)

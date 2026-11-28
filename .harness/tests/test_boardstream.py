@@ -420,7 +420,7 @@ class CompareOffTests(HubCase):
     def test_without_the_variable_no_thread_and_the_meter_has_the_hub_without_compare(self) -> None:
         self.assertEqual(checker_threads(), 0)
         result = self.request("POST", "/api/meter")[1]
-        self.assertEqual(result["hub"], {"epoch": "e1", "seq": 1, "rows": 1})
+        self.assertEqual({key: value for key, value in result["hub"].items() if key != "looks"}, {"epoch": "e1", "seq": 1, "rows": 1})  # `looks`: the pages that look (the fake hub has no scan)
 
 
 class CompareOnTests(HubCase):
@@ -489,7 +489,7 @@ class RealHubMeterTests(ServeCase):
             self.skipTest("the checked class has its own test")
         answer = self.request("POST", "/api/meter")[1]
         self.assertIn("result", answer)
-        self.assertEqual((answer["hub"]["rows"], sorted(answer["hub"])), (1, ["epoch", "rows", "seq"]))
+        self.assertEqual((answer["hub"]["rows"], sorted(answer["hub"])), (1, ["epoch", "looks", "rows", "scan", "seq"]))  # 1.9.x: where the safety-net scan and the pages that look stand
         self.assertEqual(checker_threads(), 0)
 
 
@@ -539,7 +539,7 @@ class RealHubMeterCheckedTests(RealHubMeterTests):
 
     def test_hub_key_with_the_checker(self) -> None:
         answer = self.request("POST", "/api/meter")[1]
-        self.assertEqual(sorted(answer["hub"]), ["compare", "epoch", "rows", "seq"])
+        self.assertEqual(sorted(answer["hub"]), ["compare", "epoch", "looks", "rows", "scan", "seq"])
         self.assertEqual(answer["hub"]["compare"]["rounds"], 0)
         self.assertEqual(checker_threads(), 1)
 
@@ -857,6 +857,10 @@ class PartialBuildTests(ServeCase):
             self.new(name=name, session="sess-" + name)
         self.now = [time.monotonic() + 1000.0]
         self.hub._clock = lambda: self.now[0]  # noqa: SLF001
+        self.board.looks.clock = lambda: self.now[0]
+        self.board.looks.seen("test", True, stream=True)  # 1.9.x: the hub's timers run while a page looks
+        self.hub._wake_full = False  # noqa: SLF001 - the tests ask for the scan they want
+        self.hub._last_scan = self.now[0]  # noqa: SLF001
         self.hub.touch()  # nobody named it: everything is built, so the three tasks are in the snapshot
         self.step(0.5)
         self.step(statehub.WATCH_EVERY + 0.1)  # what the files moved since (the agent's mark on job1) is seen and built now, so the tests start from a quiet hub
@@ -985,8 +989,9 @@ class PartialBuildTests(ServeCase):
         before = (self.count("hub.build.full"), self.count("hub.build.part"))
         self.step(statehub.LIGHT_EVERY + 1)
         self.assertEqual((self.count("hub.build.full"), self.count("hub.build.part")), (before[0], before[1] + 1))
-        self.step(statehub.IDLE_EVERY + 1)
-        self.assertEqual(self.count("hub.build.full"), before[0] + 1)
+        self.step(statehub.IDLE_EVERY + 1)  # the safety-net scan (1.9.x: the rows of the open tasks that are not paused, built after a light build; no build of everything)
+        self.assertEqual(self.count("hub.build.full"), before[0])
+        self.assertEqual(self.hub.scan_info()["scans"], 1)
         self.assertEqual(self.hub.compare(), [])
 
 

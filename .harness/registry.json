@@ -197,6 +197,8 @@
         ".harness/tests/test_boardserve.py",
         ".harness/tests/test_boardstream.py",
         ".harness/tests/test_boardacts.py",
+        ".harness/tests/test_boardlook.py",
+        ".harness/tests/test_hubscan.py",
         ".harness/tests/test_boardtopics.py",
         ".harness/tests/test_page_assets.py",
         ".harness/tests/test_boardpairs.py",

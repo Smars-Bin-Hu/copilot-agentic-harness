@@ -54,6 +54,8 @@ const row = (name, v, more) => Object.assign({name, v, status: "open"}, more || 
 const E = {core: "hub", epoch: "e1", seq: 7, rows: [row("a", 1), row("b", 1)]};
 const names = (api) => api.STORE.rows().map((r) => r.name).join(",");
 const lastCall = (path) => calls.filter((c) => c.path === path).pop();
+// every request of the stream names the page and says whether it is in front (the board's timers run only while a page looks)
+const asked = (call, body) => { assert.ok(typeof call.body.page === "string" && call.body.page.length >= 6, "no page name"); return Object.assign({}, body, {page: call.body.page, visible: true}); };
 """
 
 
@@ -67,6 +69,32 @@ class StoreTests(unittest.TestCase):
             done = subprocess.run([NODE, str(file), str(WEB)], capture_output=True, text=True, check=False)
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
         self.assertIn("ok", done.stdout)
+
+    def test_the_page_says_whether_it_is_in_front_and_tells_the_board_when_that_changes(self) -> None:
+        self.run_js(r"""
+const docs = [];
+globalThis.document = {visibilityState: "hidden", addEventListener: (type, fn) => docs.push({type, fn})};
+const fire = () => docs.filter((d) => d.type === "visibilitychange").forEach((d) => d.fn());
+calls = []; posts = [];
+const api = boot(E);
+assert.strictEqual(calls[0].path, "/api/stream"); assert.strictEqual(calls[0].body.visible, false);   // opened in a background tab
+const page = calls[0].body.page; assert.ok(page.length >= 6);
+document.visibilityState = "visible"; fire();
+let look = lastCall("/api/look"); assert.deepStrictEqual(look.body, {page, visible: true});   // the person came back: the board builds once
+look.res({ok: true, json: () => Promise.resolve({ok: true})});
+document.visibilityState = "hidden"; fire();
+assert.strictEqual(calls.filter((c) => c.path === "/api/look").length, 2); assert.deepStrictEqual(lastCall("/api/look").body, {page, visible: false});
+lastCall("/api/look").rej(new Error("down")); await advance(10);   // a failed look is one lost word: nothing breaks, the next change says it again
+document.visibilityState = "visible"; fire();
+assert.strictEqual(calls.filter((c) => c.path === "/api/look").length, 3);
+await advance(40000);   // the stream goes silent: the poll carries the same page and word
+const poll = lastCall("/api/state"); assert.deepStrictEqual([poll.body.page, poll.body.visible], [page, true]);
+// a page in a frame does not own a stream: it says nothing
+docs.length = 0; calls = [];
+boot(E, true);
+assert.strictEqual(docs.length, 0); assert.strictEqual(calls.length, 0);
+delete globalThis.document;
+""")
 
     def test_without_core_nothing_is_asked_and_the_store_is_off(self) -> None:
         self.run_js(r"""
@@ -87,7 +115,7 @@ for (const data of [{}, {core: "classic", rows: [row("a", 1)], epoch: "e", seq: 
 const api = boot(E);
 assert.strictEqual(api.STORE.on(), true); assert.strictEqual(names(api), "a,b"); assert.strictEqual(api.STORE.get("b").v, 1);
 assert.strictEqual(calls.length, 1); assert.strictEqual(calls[0].path, "/api/stream");
-assert.deepStrictEqual(calls[0].body, {topics: ["rows", "acts"], since: 7, epoch: "e1"});
+assert.deepStrictEqual(calls[0].body, asked(calls[0], {topics: ["rows", "acts"], since: 7, epoch: "e1"}));
 assert.strictEqual(api.STORE.link(), "down");                                              // not yet: a stream is not there until it said hello
 const s = stream(calls[0]); s.feed({t: "hello", epoch: "e1", seq: 7}); await settle();
 assert.strictEqual(api.STORE.link(), "stream");
@@ -137,7 +165,7 @@ s.feed({t: "ev", seq: 11, topic: "rows", put: {a: row("a", 5)}});               
 await settle();
 assert.strictEqual(api.STORE.get("a").v, 2);
 assert.strictEqual(calls.length, 2); assert.strictEqual(calls[1].path, "/api/stream");
-assert.deepStrictEqual(calls[1].body, {topics: ["rows", "acts"], since: 8, epoch: "e1"});
+assert.deepStrictEqual(calls[1].body, asked(calls[1], {topics: ["rows", "acts"], since: 8, epoch: "e1"}));
 """)
 
     def test_another_epoch_or_resync_starts_from_zero(self) -> None:
@@ -145,11 +173,11 @@ assert.deepStrictEqual(calls[1].body, {topics: ["rows", "acts"], since: 8, epoch
 const api = boot(E);
 let s = stream(calls[0]); s.feed({t: "hello", epoch: "e2", seq: 3});                         // another board process, and no snapshot with it
 await settle();
-assert.strictEqual(calls.length, 2); assert.deepStrictEqual(calls[1].body, {topics: ["rows", "acts"], since: 0, epoch: ""});
+assert.strictEqual(calls.length, 2); assert.deepStrictEqual(calls[1].body, asked(calls[1], {topics: ["rows", "acts"], since: 0, epoch: ""}));
 s = stream(calls[1]); s.feed({t: "hello", epoch: "e2", seq: 3, snap: {rows: {z: row("z", 1)}, order: ["z"]}});
 await settle(); assert.strictEqual(names(api), "z"); assert.strictEqual(api.STORE.epoch(), "e2"); assert.strictEqual(api.STORE.seq(), 3);
 s.feed({t: "resync"}); await settle();
-assert.strictEqual(calls.length, 3); assert.deepStrictEqual(calls[2].body, {topics: ["rows", "acts"], since: 0, epoch: ""});
+assert.strictEqual(calls.length, 3); assert.deepStrictEqual(calls[2].body, asked(calls[2], {topics: ["rows", "acts"], since: 0, epoch: ""}));
 """)
 
     def test_a_stream_silent_for_30_s_changes_to_the_long_poll_and_is_tried_again_after_60_s(self) -> None:
@@ -161,7 +189,7 @@ s.feed({t: "beat", seq: 7}); await advance(29000); assert.strictEqual(api.STORE.
 await advance(2000);
 assert.strictEqual(api.STORE.link(), "poll");
 const poll = lastCall("/api/state"); assert.ok(poll);
-assert.deepStrictEqual(poll.body, {topics: ["rows", "acts"], since: 7, epoch: "e1", wait: 20});
+assert.deepStrictEqual(poll.body, asked(poll, {topics: ["rows", "acts"], since: 7, epoch: "e1", wait: 20}));
 answer(poll, {epoch: "e1", seq: 8, events: [{seq: 8, topic: "rows", put: {a: row("a", 4)}}]}); await settle();
 assert.strictEqual(api.STORE.get("a").v, 4); assert.strictEqual(api.STORE.link(), "poll");
 const again = lastCall("/api/state"); assert.notStrictEqual(again, poll); assert.strictEqual(again.body.since, 8);   // asks again with what it holds
@@ -351,7 +379,7 @@ const api = boot(E), S = api.STORE;
 const first = stream(calls[0]); first.feed({t: "hello", epoch: "e1", seq: 7}); await settle();
 assert.strictEqual(S.sideOk("super"), false);
 S.want("super", true); S.want("super", true); await advance(100);                            // twice: one new stream
-assert.strictEqual(calls.length, 2); assert.deepStrictEqual(calls[1].body, {topics: ["rows", "acts", "super"], since: 7, epoch: "e1"});
+assert.strictEqual(calls.length, 2); assert.deepStrictEqual(calls[1].body, asked(calls[1], {topics: ["rows", "acts", "super"], since: 7, epoch: "e1"}));
 const s = stream(calls[1]); s.feed({t: "hello", epoch: "e1", seq: 7}); await settle();
 assert.strictEqual(S.sideOk("super"), false);                                                // the stream is up, the first line of the topic has not come
 const heard = []; S.onSide((topic, data) => heard.push(topic + ":" + (data && data.queue ? data.queue.items.length : "-")));
@@ -510,7 +538,8 @@ STORE.start(data);
 await answerPairing();
 const sent = fetched.find((f) => f.path === "/api/stream"); assert.ok(sent, "no request to /api/stream");
 assert.strictEqual(sent.opts.headers["X-Harness-Board"], "1");
-assert.deepStrictEqual(JSON.parse(sent.opts.body), {topics: ["rows", "acts"], since: 4, epoch: "e1"});
+const body = JSON.parse(sent.opts.body);
+assert.deepStrictEqual(body, {topics: ["rows", "acts"], since: 4, epoch: "e1", page: body.page, visible: true}); assert.ok(body.page.length >= 6);
 """)
 
 

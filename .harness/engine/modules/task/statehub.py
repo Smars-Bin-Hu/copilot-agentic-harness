@@ -1,7 +1,7 @@
 """The state hub (1.9.x): the board's rows are computed in one place, kept in memory, and told to readers as numbered events.
 
 One refresher thread is the only writer. It calls `build()` (the dict `Board.rows()` gives today) when something is marked dirty (`touch`), when a
-watched file changed without a notice (`hub.missed`), or every IDLE_EVERY seconds (state changes with time). Then it compares row by row: a row that
+watched file changed without a notice (`hub.missed`), or by the safety-net scan (below; state also changes with time, which the light build covers). Then it compares row by row: a row that
 changed gets `v + 1` and goes into one event; a row that did not change keeps its object and its `v`. Readers get a snapshot that is never changed
 afterwards: the refresher builds new dicts and swaps one reference, so nobody sees half a snapshot.
 
@@ -13,8 +13,13 @@ a watched file of it that moved, a key of `marks` that changed, or any change th
 are kept too (`_building` tells what the running build was started for).
 
 1.9.x: with a `part` (the board gives one) a build that was started for named tasks only builds those rows: `part(names, tick, snapshot, aux)` gives the same answer `build` would, or None when it cannot be sure,
-and then the whole table is built. A build of everything is made when anything unnamed changed, at the first build, after a `part` that gave nothing, and at least every IDLE_EVERY seconds. `aux`: what `build` or
+and then the whole table is built. A build of everything is made when anything unnamed changed, at the first build and after a `part` that gave nothing. `aux`: what `build` or
 `part` left with the answer under the key `_aux` (the hub takes it out and keeps it for the next `part`; nobody else sees it).
+
+1.9.x, the timers and the scan: the file watch, the light build and the scan run only while a page looks (`looking`: connected and in front, `boardlook`); what the board is told (a touch, a mark) is built whatever. The scan is the
+insurance for what nobody tells the board of (a file edited by hand, a hook call a hook process judged itself, a notice not wired): every SCAN_LADDER interval it builds again the rows `scan_set` names (open tasks that are
+not paused) and counts as a difference a row that changed in a field that is not a time field and that no mark explains. After the ladder's count of scans with no difference the interval goes up (15 min, 30 min, 1 h, 2 h);
+a difference sends it back to 15 min. A page that connects or comes to the front asks for one scan (`look_again`, at most one in WAKE_GAP seconds). In memory only: a restart starts at 15 min.
 """
 
 from __future__ import annotations
@@ -32,7 +37,10 @@ from core import meter
 TIME_FIELDS = ("as_of", "waited_s", "waiting_s", "unheld_s")  # change with the clock: sent now and then, never raise `v`
 TIME_EVERY = 30.0  # the most often a change in time fields only is sent
 COALESCE = 0.2  # touches inside this time make one build
-IDLE_EVERY = 120.0  # 1.9.x: a build of everything even with no touch, as a safety net (it was 30 s while every build was a build of everything)
+SCAN_LADDER = ((900.0, 10), (1800.0, 5), (3600.0, 2), (7200.0, 0))  # 1.9.x: the safety-net scan: (seconds between two scans, scans in a row with no difference before the next step); the last step stays. A scan that finds a difference goes back to the first step
+IDLE_EVERY = SCAN_LADDER[0][0]  # the first step of the ladder (it was 120 s, then a build of everything; the scan checks the open tasks that are not paused)
+WAKE_GAP = 10.0  # a page that comes to the front asks for one scan; a scan that ended less than this ago is enough
+IDLE_SLEEP = 30.0  # what the refresher sleeps when no page looks and nothing else is due
 LIGHT_EVERY = 30.0  # 1.9.x: with a `part`, a build with no touch behind it builds only the rows a clock can change (state changes with time), and puts the time fields of the others forward
 MARKS_EVERY = 0.25  # how often `marks` is read (memory only, so cheap)
 WATCH_EVERY = 3.0  # how often the watched files are checked
@@ -102,6 +110,14 @@ class Hub:
         self._pend_names: Set[str] = set()
         self._building: Tuple[bool, FrozenSet[str]] = (True, frozenset())  # what the last build that began was started for (all, names)
         self._last_marks = 0.0
+        self.looking: Optional[Callable[[], bool]] = None  # 1.9.x: does a page look (connected and in front)? None: always. The timers (the file watch, the light build, the scan) run only while it says yes; a told change is always built
+        self.scan_set: Optional[Callable[[Dict[str, Any]], Optional[Set[str]]]] = None  # 1.9.x: from the snapshot, the names of the rows a scan builds again (open, not paused, and paused ones that are no more); None: all. Supplied by the board
+        self.on_scan_every: Optional[Callable[[float], None]] = None  # told the new interval whenever it changes (the board's own insurance caches follow it)
+        self._level = 0  # the step of SCAN_LADDER
+        self._quiet = 0  # scans in a row with no difference at this step
+        self._last_scan = 0.0  # when the last scan (or the first build) ended
+        self._wake_full = False  # a page came to the front: one scan at the next step
+        self._scan_stats: Dict[str, Any] = {"scans": 0, "diffs": 0, "wakes": 0, "last_diff": []}
         self._clock = clock
         self.epoch = secrets.token_hex(8)
         self._state: Optional[Tuple[Dict[str, Any], List[Dict[str, Any]]]] = None  # (snapshot, events): one reference, swapped whole
@@ -202,27 +218,120 @@ class Hub:
 
     # ---- the one cycle
     def step(self) -> float:
-        """One cycle of the refresher: build if due, check the watched files. Returns the seconds until the next thing is due."""
+        """One cycle of the refresher: build if due, check the watched files. Returns the seconds until the next thing is due.
+        1.9.x: the timers (the watch of files, the light build, the scan) run only while a page looks (`looking`). What the board was told (a touch, a mark) is built whatever."""
         with self._step_lock:
             now = self._clock()
             if self._state is None:
                 self._refresh(now)
                 return self._next(now)
+            looking = self._looking()
+            if not looking:
+                self._sigs = None  # the files are looked at again from nothing when a page comes back: what moved meanwhile is in the scan that page asks for
             if self._marks is not None and now - self._last_marks >= MARKS_EVERY:
                 self._last_marks = now
                 if self._look_marks() and not self._dirty:
                     meter.add("hub.marks")
                     self._dirty = True
                     self._dirty_at = now
-            if self._watch is not None and now - self._last_watch >= WATCH_EVERY:
+            if looking and self._watch is not None and now - self._last_watch >= WATCH_EVERY:
                 self._last_watch = now
                 if self._look_files(now) and not self._dirty:
                     meter.add("hub.missed")
                     self._dirty = True
                     self._dirty_at = now - COALESCE  # no one is going to add more: build now
-            if (self._dirty and now >= self._dirty_at + COALESCE and now >= self._retry_at and now >= self._gap_until) or now - self._last_try >= self._every():
+            if (self._dirty and now >= self._dirty_at + COALESCE and now >= self._retry_at and now >= self._gap_until) or (looking and self.part is not None and now - self._last_try >= LIGHT_EVERY):
                 self._refresh(now)
-            return self._next(now)
+            if looking and self._scan_due(now):
+                self._scan(self._clock())
+            return self._next(now, looking)
+
+    def _looking(self) -> bool:
+        if self.looking is None:
+            return True
+        try:
+            return bool(self.looking())
+        except Exception:  # noqa: BLE001 - a page that cannot be counted is a page that looks: the board is late, never blind
+            return True
+
+    def _scan_every(self) -> float:
+        return SCAN_LADDER[self._level][0]
+
+    def _scan_due(self, now: float) -> bool:
+        return now >= self._retry_at and (self._wake_full or now - self._last_scan >= self._scan_every())
+
+    def look_again(self) -> bool:
+        """A page connected or came to the front: one scan at the next step (point 5 of the plan). A scan that ended less than WAKE_GAP ago is enough, and a request already waiting is the same request, so many pages
+        or quick switches make one scan. True when a scan was asked for."""
+        now = self._clock()
+        with self._mlock:
+            if self._wake_full or (self._state is not None and now - self._last_scan < WAKE_GAP):
+                return False
+            self._wake_full = True
+        meter.add("hub.look")
+        self._wake.set()
+        return True
+
+    def scan_info(self) -> Dict[str, Any]:
+        """Where the safety-net scan stands: the interval now, the step, the scans with no difference in a row at this step, and the totals. For the meter."""
+        stats = self._scan_stats
+        return {"every_s": self._scan_every(), "step": self._level, "quiet": self._quiet, "scans": stats["scans"], "diffs": stats["diffs"], "wakes": stats["wakes"], "last_diff": list(stats["last_diff"]), "looking": self._looking()}
+
+    def _scan_done(self, found: List[str], wake: bool) -> None:
+        """Count one scan: a difference sends the interval back to the first step; a scan with no difference moves it up after the step's count (a scan a page's coming asked for does not count towards that)."""
+        stats = self._scan_stats
+        before = self._scan_every()
+        stats["scans"] += 1
+        meter.add("hub.scan")
+        if wake:
+            stats["wakes"] += 1
+            meter.add("hub.scan.wake")
+        if found:
+            stats["diffs"] += 1
+            stats["last_diff"] = sorted(found)[:NAMED]
+            self._level, self._quiet = 0, 0
+            meter.add("hub.scan.diff")
+        elif not wake:
+            self._quiet += 1
+            limit = SCAN_LADDER[self._level][1]
+            if limit and self._quiet >= limit:
+                self._level, self._quiet = self._level + 1, 0
+        if self._scan_every() != before and self.on_scan_every is not None:
+            try:
+                self.on_scan_every(self._scan_every())
+            except Exception:  # noqa: BLE001 - a helper of the board
+                pass
+
+    def _scan(self, now: float) -> None:
+        """The safety net: a light build first (so a change of the clock alone is in the rows held), then the rows of the open tasks that are not paused are built again and compared with the rows held.
+        A difference is a row that changed in a field that is not a time field and that nobody marked (no pending mark when the scan began, none moved during it); see `_refresh`. The light build
+        counts too when it had to build everything (its `part` gave nothing): that build is a look at every row."""
+        with self._mlock:
+            wake, self._wake_full = self._wake_full, False
+        if wake:
+            self._tell("")  # a page came back: what the board kept of the task folders (their walks) is not trusted
+        covered = self._covered()
+        found: Set[str] = set()
+        if self.part is not None and self.scan_set is not None:
+            found |= set(self._refresh(now, light=True, covered=covered) or ())
+            now = self._clock()
+        built = self._built
+        found |= set(self._refresh(now, scan=True, covered=covered) or ())
+        if self._built > built:
+            self._scan_done(sorted(found), wake)
+        elif wake:  # the build failed: the page's request stays, and it is tried again after RETRY_EVERY
+            self._wake_full = True
+
+    def _covered(self) -> Optional[Set[str]]:
+        """The names a scan builds again (`scan_set` of the snapshot held), None for all."""
+        if self.part is None or self.scan_set is None or self._state is None:
+            return None
+        try:
+            found = self.scan_set(self._state[0])
+            return None if found is None else {str(name) for name in found}
+        except Exception:  # noqa: BLE001 - what cannot be told is looked at in full
+            trouble("statehub scan set failed")
+            return None
 
     def _look_marks(self) -> bool:
         """Read `marks`, compare with the last read, count what moved (per task, or all) and remember the new read. True when something moved. Shared by a look in `step` and by `_refresh`
@@ -251,14 +360,15 @@ class Hub:
             return True
         return False
 
-    def _every(self) -> float:
-        """How long with no build before the refresher builds by itself: the light build of a hub that can build part of the table, else the build of everything."""
-        return LIGHT_EVERY if self.part is not None else IDLE_EVERY
-
-    def _next(self, now: float) -> float:
-        due = [self._last_try + self._every() - now]
-        if self._watch is not None:
-            due.append(self._last_watch + WATCH_EVERY - now)
+    def _next(self, now: float, looking: Optional[bool] = None) -> float:
+        looking = self._looking() if looking is None else looking
+        due = [IDLE_SLEEP]
+        if looking:
+            if self.part is not None:
+                due.append(self._last_try + LIGHT_EVERY - now)
+            due.append(0.0 if self._wake_full else max(self._last_scan + self._scan_every() - now, self._retry_at - now))
+            if self._watch is not None:
+                due.append(self._last_watch + WATCH_EVERY - now)
         if self._marks is not None:
             due.append(self._last_marks + MARKS_EVERY - now)
         if self._dirty:
@@ -354,8 +464,11 @@ class Hub:
         except Exception:  # noqa: BLE001 - what cannot be explained concerns everyone
             return None
 
-    def _refresh(self, now: float) -> None:
-        idle = not self._dirty  # a build with no touch behind it is a build of everything
+    def _refresh(self, now: float, scan: bool = False, light: bool = False, covered: Optional[Set[str]] = None) -> Optional[List[str]]:
+        """One build. `scan`: the safety net (see `_scan`): the rows of `covered` (`scan_set`) are built again. Returns the names of the rows that differ from the rows held, in a field that is not a time field,
+        that nobody marked (no pending mark when the build began, none moved during it): for a scan, and for the build of everything that a light build falls back to; else None. `light`: a build with no
+        touch behind it that builds the rows a clock can change (the scan's first step)."""
+        idle = not self._dirty or light  # a build with no touch behind it is a build of everything (or, with `part`, of the rows a clock can change)
         self._dirty = False  # a touch during the build sets it again
         # What moved since the last look is counted now, before the pending names are taken: this build is for it, and the signatures and marks taken here are what a change DURING the
         # build is compared with at the next look. (Replacing them without a compare would swallow a move that happened between the last look and this build.) The first build has nothing to compare.
@@ -365,22 +478,25 @@ class Hub:
                 self._read_marks()
             else:
                 self._look_marks()
-        if self._watch is not None:
+        if self._watch is not None and (first or scan or self._looking()):
             if first:
                 self._sigs = self._signatures(now, self._sigs)
             else:
                 self._look_files(now)
         part = self.part
         with self._mlock:
+            pending_all = self._pend_all
+            pending = frozenset(self._pend_names)
             if part is None:
-                took_all = self._pend_all or idle
-            else:  # a build of everything for what nobody could name, for the first build, and as a safety net whatever happened
-                took_all = self._pend_all or self._state is None or self._aux is None or now - self._last_full >= IDLE_EVERY
-            took_names = frozenset(self._pend_names)
-            tick = idle or now - self._last_light >= LIGHT_EVERY
+                took_all = self._pend_all or idle or scan
+            else:  # a build of everything for what nobody could name and for the first build; the safety net is the scan, which builds the rows of the open tasks that are not paused
+                took_all = self._pend_all or self._state is None or self._aux is None or (scan and covered is None)
+            took_names = pending | (covered if scan and covered else frozenset())  # the light step of a scan builds no more than a light build does: `covered` is what a scan builds, and what its differences are counted for
+            tick = scan or idle or (now - self._last_light >= LIGHT_EVERY and self._looking())  # no page looks: the clock is not looked at for a told change
             cheap = part is not None and not took_all and bool(took_names or tick)  # no name and no clock to look at: doubtful, build all
             took_all = took_all or (part is not None and not cheap)
             self._pend_all, self._pend_names = False, set()
+            all0, named0 = self._all, dict(self._named)
         self._building = (took_all, took_names)
         self._last_try = now
         try:
@@ -399,13 +515,13 @@ class Hub:
             trouble("statehub build failed")
             with self._mlock:  # what this build was for is still to do, with what came meanwhile
                 self._pend_all = self._pend_all or took_all
-                self._pend_names |= took_names
+                self._pend_names |= pending
             self._dirty = True
             self._dirty_at = now
             self._retry_at = now + RETRY_EVERY
             if self._state is None:
                 raise
-            return
+            return None
         self._retry_at = 0.0
         ended = self._clock()
         self._aux = aux
@@ -413,14 +529,28 @@ class Hub:
             self._last_full = ended
         if how == "full" or tick:
             self._last_light = ended
+        if scan or first:
+            self._last_scan = ended
         done = aux.get("computed") if isinstance(aux, dict) and isinstance(aux.get("computed"), int) else len(data.get("rows") or [])
         meter.add("hub.build." + how)
         meter.add("hub.build.%s.rows" % how, n=done if how == "part" else len(data.get("rows") or []))
         self._last_try = ended  # the idle time counts from the end of a build
         self._gap_until = ended + min(max(COALESCE, ended - now), BUILD_GAP_MAX)
         with meter.timed("hub.diff"):
-            self._publish(data, now)
+            changed, structural = self._publish(data, now)
+        found_diff: Optional[List[str]] = None
+        if scan or (light and how == "full"):
+            with self._mlock:
+                moved_all = self._all != all0
+                moved = {name for name, count in self._named.items() if count != named0.get(name, 0)}
+            if pending_all or moved_all:
+                found_diff = []  # something nobody could name was told: every row may differ for that
+            else:
+                marked = set(pending) | moved
+                seen_by_scan = set(changed) if covered is None else {name for name in changed if name in covered}
+                found_diff = sorted(((seen_by_scan | structural) - marked))
         self._drop_gone()
+        return found_diff
 
     def _part_data(self, names: FrozenSet[str], tick: bool) -> Optional[Dict[str, Any]]:
         """The answer of `part` for the snapshot the hub holds, or None (it said so, it raised, or there is no snapshot): the caller builds all."""
@@ -442,11 +572,12 @@ class Hub:
         return data, data.pop("_aux")
 
     # ---- diff and publish
-    def _publish(self, data: Dict[str, Any], now: float) -> None:
+    def _publish(self, data: Dict[str, Any], now: float) -> Tuple[Set[str], Set[str]]:
+        """Publish what differs from the snapshot held. Returns (the rows that differ in a field that is not a time field, the rows that appeared or went): what the scan counts as a difference."""
         with self._pub_lock:
-            self._publish_locked(data, now)
+            return self._publish_locked(data, now)
 
-    def _publish_locked(self, data: Dict[str, Any], now: float) -> None:
+    def _publish_locked(self, data: Dict[str, Any], now: float) -> Tuple[Set[str], Set[str]]:
         new_rows = [dict(row) for row in (data.get("rows") or []) if isinstance(row, dict) and row.get("name") is not None]
         new_order = [str(row["name"]) for row in new_rows]
         new_extra = {key: value for key, value in data.items() if key != "rows"}
@@ -457,25 +588,30 @@ class Hub:
             with self._cond:
                 self._state = (snap, [])
                 self._cond.notify_all()
-            return
+            return set(), set()
         old, events = self._state
         time_due = now - self._time_at >= TIME_EVERY
         rows = dict(old["rows"])
         put: Dict[str, Any] = {}
         timed = False
+        raised: Set[str] = set()
+        structural: Set[str] = set()
         for row in new_rows:
             name = str(row["name"])
             before = old["rows"].get(name)
             if before is None:
                 rows[name] = put[name] = dict(row, v=1)
+                structural.add(name)
             elif not _same(before, row, ("v",)):
                 rows[name] = put[name] = dict(row, v=int(before.get("v", 0)) + 1)
+                raised.add(name)
             elif time_due and not _same_exact(before, row):
                 rows[name] = put[name] = dict(row, v=before.get("v", 1))
                 timed = True
         gone = [name for name in old["order"] if name not in rows or name not in new_order]
         for name in gone:
             rows.pop(name, None)
+            structural.add(name)
         extra = dict(old["extra"])
         extra_put: Dict[str, Any] = {}
         for key, value in new_extra.items():
@@ -500,7 +636,7 @@ class Hub:
         if extra_put:
             event["extra"] = extra_put
         if len(event) == 3:
-            return
+            return raised, structural
         if timed:
             self._time_at = now
         snap = {"epoch": self.epoch, "seq": event["seq"], "rows": rows, "order": list(order), "extra": extra, "built_at": now}
@@ -508,6 +644,7 @@ class Hub:
             self._state = (snap, (events + [event])[-KEEP_EVENTS:])
             self._cond.notify_all()
         meter.add("hub.events")
+        return raised, structural
 
     def announce(self, line: Dict[str, Any]) -> Optional[int]:
         """1.9.x: one numbered `acts` event (interface 1.9 section 3.4): what became of a command the page sent with a `cid`. `line` holds `cid`, `state` (done or failed) and what the page needs

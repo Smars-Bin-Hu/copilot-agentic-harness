@@ -184,7 +184,15 @@ const STORE = (function () {
 
   // ---- the connection ------------------------------------------------------------------------------------------------------------------------------------------------
   let sgen = 0, pgen = 0, ctl = null, pctl = null, idle = null, retry = null, polling = false, again = 0, wanted = 0, hold = null;
-  const body = (full, topics) => ({topics: topics || TOPICS, since: full ? 0 : seq, epoch: full ? "" : epoch});
+  // The board's timers (the file watch, the light build, the safety-net scan) run only while a page is connected and in front: every request of the stream says which page this is and whether it is in front,
+  // and a change of that is told to /api/look. A page that comes to the front makes the board build once.
+  const PAGE = Math.random().toString(36).slice(2, 12) + Date.now().toString(36).slice(-4);
+  const front = () => typeof document === "undefined" || document.visibilityState !== "hidden";
+  const body = (full, topics) => ({topics: topics || TOPICS, since: full ? 0 : seq, epoch: full ? "" : epoch, page: PAGE, visible: front()});
+  function lookNow() {
+    if (!on || framed || typeof fetch !== "function" || typeof SERVE === "undefined" || !SERVE.wire) return;
+    try { SERVE.wire("/api/look", {page: PAGE, visible: front()}).catch(() => {}); } catch (error) { /* the next change tries again */ }
+  }
   const stop = (c) => { try { if (c) c.abort(); } catch (error) { /* gone already */ } };
 
   function streamFailed(mine) {
@@ -314,6 +322,7 @@ const STORE = (function () {
       for (const key of ["hidden", "making"]) if (data[key] !== undefined) meta[key] = data[key];
     }
     listen();
+    if (!framed && typeof document !== "undefined" && document.addEventListener) { document.addEventListener("visibilitychange", lookNow); }
     if (framed) ask(); else openStream(false);
     changed();
   }

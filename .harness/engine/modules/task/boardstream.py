@@ -16,7 +16,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from core import tasks
 
-from . import boardtopics
+from . import boardlook, boardtopics
 
 BEAT = 15.0  # seconds without any other line, then a `beat` line (the page treats 30 s of silence as a dead stream)
 LIVE_SLICE = 0.15  # the same with a Live tab followed: a chat changes between the hub's events, and the link's memory is looked at this often
@@ -116,8 +116,35 @@ def put(handler: Any, line: Dict[str, Any]) -> bool:
         return False
 
 
+def page_of(handler: Any, data: Dict[str, Any]) -> str:
+    """The page's own name in the body (`page`), else one for this connection."""
+    return boardlook.page_id(data.get("page")) or "conn-%x" % id(handler)
+
+
 def stream(handler: Any, board: Any, data: Dict[str, Any]) -> None:
-    """`POST /api/stream` (3.1). Returns when the client goes away, the board stops, or the reader falls behind."""
+    """`POST /api/stream` (3.1). Returns when the client goes away, the board stops, or the reader falls behind.
+    1.9.x: the page that holds it is counted as one that looks (`boardlook`): `visible` in the body says whether it is in front (not said: it is)."""
+    looks = getattr(board, "looks", None)
+    if looks is None or getattr(board, "hub", None) is None:
+        return serve(handler, board, data)
+    name = page_of(handler, data)
+    looks.seen(name, data.get("visible") is not False, stream=True)
+    try:
+        return serve(handler, board, data)
+    finally:
+        looks.gone(name)
+
+
+def look(handler: Any, board: Any, data: Dict[str, Any]) -> None:
+    """`POST /api/look` (1.9.x): a page says whether it is in front (the person left its tab or came back). No change of any task."""
+    looks = getattr(board, "looks", None)
+    if getattr(board, "hub", None) is None or looks is None:
+        return handler.answer(200, {"off": True})
+    looks.seen(page_of(handler, data), data.get("visible") is not False)
+    return handler.answer(200, {"ok": True})
+
+
+def serve(handler: Any, board: Any, data: Dict[str, Any]) -> None:
     hub = getattr(board, "hub", None)
     if hub is None:
         return handler.answer(200, {"off": True})
@@ -178,6 +205,9 @@ def state(handler: Any, board: Any, data: Dict[str, Any]) -> None:
     hub = getattr(board, "hub", None)
     if hub is None:
         return handler.answer(200, {"off": True})
+    looks = getattr(board, "looks", None)
+    if looks is not None:
+        looks.seen(page_of(handler, data), data.get("visible") is not False, poll=True)
     topics, since, epoch = wanted(data), whole(data.get("since")), data.get("epoch")
     limit = min(STATE_WAIT, number(data.get("wait"), 0.0))
     current = hub.current()

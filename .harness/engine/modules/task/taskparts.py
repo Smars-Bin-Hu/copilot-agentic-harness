@@ -32,8 +32,8 @@ NEW_KEYS = ("docs_core", "hints", "parts")  # keys of `core` that the desk has n
 CORE_DOCS = (tasks.TASK_FILE, tasks.REQ_FILE, tasks.PLAN_NAME, tasks.TODO_FILE)  # the documents that Overview, Requirement, Plan and TODO draw
 WRITES_BACK = ("dev", "kb")  # as in desk.js: the kinds that have a plan, a diff and a commit
 KEPT_TASKS = 60  # the tasks whose versions are kept
-PART_KEEP_S = 120.0  # 1.9.x: how long a memo answers "same" for `core` and for a part of the tab that is shown (the clock-driven fields of `core` and the "starting" late mark need this cap)
-PART_KEEP_FAR_S = 600.0  # and for the parts nobody looks at: they are asked once in 30 s
+PART_KEEP_S = 120.0  # 1.9.x: how long a memo answers "same" for the `core` of a task a clock can change (at work, starting, asking: its `active`, its warnings and the "starting" late mark turn with the clock and no mark says so), and for the parts when the memo has no scan interval (`Memo.keep` is None)
+PART_KEEP_FAR_S = 600.0  # and for the parts nobody looks at: they are asked once in 30 s (the same case)
 STREAM_PARTS = ("scripts", "runs", "tree", "trace")  # the parts that read `.task/stream.jsonl`, which the board's own chat link appends to and nothing marks the task for (`scripts`: only for a task with DEV/_server/ or _manual/, see `signature`)
 HINT_FILES = {"req": tasks.REQ_FILE, "todo": tasks.TODO_FILE, "log": tasks.LOG_FILE}
 OWN_DOCS = {tasks.TASK_FILE, tasks.REQ_FILE, tasks.TODO_FILE, tasks.LOG_FILE, "DESIGN.md", "RCA.md"}  # a document with a tab of its own, whatever the kind of the task
@@ -338,16 +338,21 @@ class Memo:
     its keep time (shorter for `core` and a shown part), and nobody asked to look. The caller takes mark, row version and signature BEFORE it builds, so a change during the build is seen by the next ask.
     For what the board shows only: nothing that decides whether a call is allowed reads this. In memory, for the `kept` tasks asked for last; thread-safe."""
 
-    def __init__(self, kept: int = KEPT_TASKS, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(self, kept: int = KEPT_TASKS, clock: Callable[[], float] = time.monotonic, keep: Optional[float] = None) -> None:
         self.kept = kept
+        self.keep: Optional[float] = keep  # 1.9.x: the hub's scan interval (the board sets it whenever it changes): the insurance for a file changed by hand, which nothing marks. None: PART_KEEP_S and PART_KEEP_FAR_S as before
         self.clock = clock
         self.lock = threading.Lock()
         self.tasks: "OrderedDict[str, Dict[str, Dict[str, Any]]]" = OrderedDict()
 
-    def keep_for(self, part: str, shown: bool) -> float:
-        return PART_KEEP_S if part == CORE or shown else PART_KEEP_FAR_S
+    def keep_for(self, part: str, shown: bool, clock: bool = False) -> float:
+        """How long a memo of this part answers "same". With a scan interval (`keep`): that long, except the `core` of a task a clock can change (`clock`), which keeps PART_KEEP_S: its clock-driven fields
+        (at work, the late mark of "starting") change with no mark."""
+        if self.keep is None:
+            return PART_KEEP_S if part == CORE or shown else PART_KEEP_FAR_S
+        return min(PART_KEEP_S, self.keep) if clock and part == CORE else self.keep
 
-    def hit(self, task: str, part: str, have: Any, mark: int, row_v: Any, sig: Any, shown: bool = False, look: bool = False) -> bool:
+    def hit(self, task: str, part: str, have: Any, mark: int, row_v: Any, sig: Any, shown: bool = False, look: bool = False, clock: bool = False) -> bool:
         if look or sig is None or not isinstance(have, int) or isinstance(have, bool):
             return False
         with self.lock:
@@ -355,7 +360,7 @@ class Memo:
             found = held.get(part) if held else None
             if found is None or found["number"] != have or found["mark"] != mark or found["row_v"] != row_v or found["sig"] != sig:
                 return False
-            if self.clock() - found["at"] >= self.keep_for(part, shown):
+            if self.clock() - found["at"] >= self.keep_for(part, shown, clock):
                 return False
             self.tasks.move_to_end(task)
             return True

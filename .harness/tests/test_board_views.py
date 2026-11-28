@@ -65,7 +65,7 @@ class ViewTests(unittest.TestCase):
         self.assertIn("ok", done.stdout)
 
     # ---- board.js: the block of the store and the end of the file, with fakes around ----
-    def board(self, on: bool, body: str) -> None:
+    def board(self, on: bool, body: str, menu: bool = False) -> None:
         text = source("board.js")
         block = between(text, "  // 1.9.x views: begin", "  // 1.9.x views: end")
         tail = text[text.index("  function refresh(strict)"):text.rindex("})();")]
@@ -75,12 +75,13 @@ class ViewTests(unittest.TestCase):
             "const DATA = {serve: {refresh: 3, kb_found: null, space: null}};\n"
             "const drawn = [], applied = [], posts = [], polls = [], onChange = [];\n"
             "const draw = () => drawn.push(rows.map((r) => r.name).join(','));\n"
-            "const paintStamp = () => {}, paintSpace = () => {}, paintFound = () => {}, paintElsewhere = () => {}, closeMenu = () => {};\n"
-            "const SHELL = {vs() {}}, CHAT = {seen() {}}, superView = null, workbench = null, app = {};\n"
+            "const paintStamp = () => {}, paintSpace = () => {}, paintFound = () => {}, paintElsewhere = () => {};\n"
+            + ("const closes = [];\nconst closeMenu = (flush) => { closes.push(flush); openMenu = null; if (flush !== false && later) { const data = later; later = null; apply(data); } };\n" if menu else "const closes = [];\nconst closeMenu = () => {};\n")
+            + "const SHELL = {vs() {}}, CHAT = {seen() {}}, superView = null, workbench = null, app = {};\n"
             "const SERVE = {start() {}, post(path) { posts.push(path); return new Promise(() => {}); }, onChange(f) { onChange.push(f); }, busy: () => false};\n"
             "const pollEvery = (s, tick) => polls.push({s, tick});\n"
             "const setTimeout = setTimeout_, clearTimeout = clearTimeout_, t = tt;\n"
-            + block + tail + "\nreturn {linkMark, onStore, follow, refresh, getRows: () => rows, drawn, posts, polls, onChange, STORE_: STORE};\n"
+            + block + tail + "\nreturn {linkMark, onStore, follow, refresh, getRows: () => rows, drawn, posts, polls, onChange, STORE_: STORE, closes, open: () => { openMenu = {}; }, menuOpen: () => openMenu !== null};\n"
         )
         prefix = "const STORE = fakeStore(" + ("true" if on else "false") + ", [row('a', 1), row('b', 1)], {hidden: 2});\n"
         # the store is a free variable of the page script: give it to the function by name
@@ -112,6 +113,19 @@ assert.deepStrictEqual(page.getRows().map((r) => r.name), ["a", "c"]);
 STORE.ping();                                                   // the same again draws nothing
 assert.strictEqual(page.drawn.length, 1);
 """)
+
+    def test_on_a_click_closes_the_open_menu_and_draws_what_it_held(self) -> None:
+        self.board(True, r"""
+page.open();                                                    // the person opened a row's menu
+STORE._rows = [row("a", 2)]; STORE.ping();                      // a change meanwhile is held, as a poll answer was
+assert.deepStrictEqual(page.drawn, []);
+await page.refresh(true);                                       // a timer's refresh leaves the menu alone
+assert.strictEqual(page.menuOpen(), true);
+page.onChange[0]();                                             // the menu item's call is done: the click's refresh closes the menu
+assert.strictEqual(page.menuOpen(), false);
+assert.deepStrictEqual(page.drawn, ["a"]);                      // and the held rows are drawn (they were stale while the menu stayed)
+assert.deepStrictEqual(page.posts, []);                         // still no request for the rows
+""", menu=True)
 
     def test_on_an_answer_in_flight_is_ignored(self) -> None:
         self.board(True, r"""

@@ -94,7 +94,8 @@ const poll = lastCall("/api/state"); assert.deepStrictEqual([poll.body.page, pol
 // a page in a frame does not own a stream: it says nothing
 docs.length = 0; calls = [];
 boot(E, true);
-assert.strictEqual(docs.length, 0); assert.strictEqual(calls.length, 0);
+fire(); document.visibilityState = "hidden"; fire(); await advance(6000);
+assert.strictEqual(calls.length, 0);   // nothing asked or told, in front or not (actions.js listens too: only to time its waits)
 delete globalThis.document;
 """)
 
@@ -346,6 +347,25 @@ assert.strictEqual(api.STORE.marks("a").length, 0);
 const again = api.ACTIONS.call("/api/act", {task: "a"}, {act: "stop"}); const q = posts[1]; q.ok({accepted: true, cid: q.body.cid});
 await settle(); s.feed({t: "ev", seq: 10, topic: "acts", cid: q.body.cid, state: "done", result: null}); await settle(); await again;
 assert.strictEqual(api.STORE.marks("a").length, 1); await advance(4900); assert.strictEqual(api.STORE.marks("a").length, 1); await advance(200); assert.strictEqual(api.STORE.marks("a").length, 0);
+""")
+
+    def test_a_call_made_before_the_page_went_to_the_background_is_not_called_lost_while_it_is_there(self) -> None:
+        # round 2 of the breaker: the wait for the outcome ran while the page had given its stream back, so a call done meanwhile was told as lost
+        self.run_js(r"""
+const docs = [];
+globalThis.document = {visibilityState: "visible", addEventListener: (type, fn) => docs.push({type, fn})};
+const fire = () => docs.filter((d) => d.type === "visibilitychange").forEach((d) => d.fn());
+const api = boot(E);
+const s = stream(calls[0]); s.feed({t: "hello", epoch: "e1", seq: 7}); await settle();
+const call = api.ACTIONS.call("/api/act", {task: "a"}, {act: "pause"}); const p = posts[0]; p.ok({accepted: true, cid: p.body.cid}); await settle();
+let err = null, got = null; call.then((v) => { got = v; }, (e) => { err = e; });
+document.visibilityState = "hidden"; fire();
+await advance(200000); assert.strictEqual(err, null);                           // in the background the wait does not run out
+document.visibilityState = "visible"; fire();
+await advance(10000); assert.strictEqual(err, null);                            // back: the outcome of meanwhile gets its moment
+const t2 = stream(lastCall("/api/stream")); t2.feed({t: "hello", epoch: "e1", seq: 7}); t2.feed({t: "ev", seq: 8, topic: "acts", cid: p.body.cid, state: "done", result: {ok: 1}}); await settle();
+assert.strictEqual(err, null); assert.deepStrictEqual(got.result, {ok: 1});
+delete globalThis.document;
 """)
 
     def test_a_failed_word_rejects_with_the_reason_and_what_the_old_error_carried_and_the_mark_goes(self) -> None:

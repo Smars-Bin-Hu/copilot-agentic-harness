@@ -205,16 +205,16 @@ const SETTINGS = (function () {
           hold = true;
           if (!env.live()) return;
           const holder = h("div"), foot = h("div", {class: "st-foot"}), said = h("span", {class: "st-saved", role: "status"});
-          let ctl = null, timer = 0;
+          let ctl = null, timer = 0, saving = false;  // saving: a save is on its way; a footer drawn again meanwhile (a keystroke, a ticked row) is drawn "Working…" too
           const savedNote = () => { said.textContent = "✓ " + t("settings.saved"); saved(); clearTimeout(timer); timer = setTimeout(() => { said.textContent = ""; }, 4000); env.refresh(); };
           const footer = () => {
             if (!ctl || !["you", "repos"].includes(id)) return;
             const main = ctl.foot().main, off = id === "you" && main.off;
-            const button = h("button", {type: "button", class: "wz-btn primary" + (off ? " off" : "")}, t("settings.save"));
+            const button = h("button", {type: "button", class: "wz-btn primary" + (off ? " off" : ""), disabled: saving ? "disabled" : null}, t(saving ? "board.serve.working" : "settings.save"));
             button.addEventListener("click", () => {  // the repositories may be saved with none: the page's own button wants one
-              if (off || button.disabled) return;
-              button.disabled = true; button.textContent = t("board.serve.working");  // 1.9.x: the click answers at once; the save may take seconds on a busy board
-              const back = () => { if (button.isConnected) { button.disabled = false; button.textContent = t("settings.save"); } };
+              if (off || saving) return;
+              saving = true; button.disabled = true; button.textContent = t("board.serve.working");  // 1.9.x: the click answers at once; the save may take seconds on a busy board
+              const back = () => { saving = false; footer(); };  // drawn again with what the page holds now
               Promise.resolve(main.go()).then(back, back);  // a refusal is said by the page itself, as before
             });
             put(foot, button, said);

@@ -291,12 +291,26 @@ class LookingTests(Base):
         hub = self.make()  # its first build counts as a scan that just ended
         self.later(hub, 0.1)
         self.front[0] = False
-        self.later(hub, 1.0)
+        self.later(hub, 0.25)  # the refresher sees nobody looks (it steps every MARKS_EVERY)
+        self.later(hub, statehub.AWAY_MIN + 1)
         self.f.rows[0]["stage"] = "edited while away"  # no file of the watch moved: only a scan finds it
         self.front[0] = True
         self.assertTrue(hub.look_again())
         self.later(hub, 0.1)
         self.assertEqual(hub.current()["rows"]["a"]["stage"], "edited while away")
+
+    def test_switching_tabs_quickly_right_after_a_scan_makes_no_storm_of_scans(self) -> None:
+        # round 2 of the breaker: every return scanned, so alt-tabbing scanned at every switch
+        hub = self.make()  # its first build counts as a scan that just ended
+        self.later(hub, 0.1)
+        asked = 0
+        for _ in range(10):
+            self.front[0] = False
+            self.later(hub, 0.3)
+            self.front[0] = True
+            asked += hub.look_again()
+            self.later(hub, 0.1)
+        self.assertEqual(asked, 0)
 
     def test_a_page_coming_while_another_looked_all_the_time_does_not_scan_again_at_once(self) -> None:
         hub = self.make()  # its first build counts as a scan that just ended

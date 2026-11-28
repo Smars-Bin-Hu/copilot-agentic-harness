@@ -150,7 +150,7 @@ def page_of(handler: Any, data: Dict[str, Any]) -> str:
 
 _NEWEST: Dict[str, int] = {}  # 1.9.x: a page's name -> the number of its newest stream
 _NEWEST_LOCK = threading.Lock()
-_NEWEST_MAX = 400  # names remembered (a page that makes up names costs no more than this)
+_NEWEST_MAX = 400  # names remembered: the pages with a stream open now (a name goes when its stream ends); past this many open at once the oldest goes
 
 
 def newest(name: str) -> Callable[[], bool]:
@@ -164,6 +164,13 @@ def newest(name: str) -> Callable[[], bool]:
     return lambda: _NEWEST.get(name) == number
 
 
+def forget(name: str, current: Callable[[], bool]) -> None:
+    """The stream of this page ended: its name is forgotten unless a newer stream of the page holds it, so a flood of other names never pushes out a page that is still connected."""
+    with _NEWEST_LOCK:
+        if current():
+            _NEWEST.pop(name, None)
+
+
 def stream(handler: Any, board: Any, data: Dict[str, Any]) -> None:
     """`POST /api/stream` (3.1). Returns when the client goes away, the board stops, a newer stream of the same page began, or the reader falls behind.
     1.9.x: the page that holds it is counted as one that looks (`boardlook`): `visible` in the body says whether it is in front (not said: it is)."""
@@ -174,9 +181,12 @@ def stream(handler: Any, board: Any, data: Dict[str, Any]) -> None:
     meter.add("stream.open")
     page_report(data)
     looks.seen(name, data.get("visible") is not False, stream=True, number=data.get("n"))
+    current_one = newest(name) if boardlook.page_id(data.get("page")) else None
     try:
-        return serve(handler, board, data, newest(name) if boardlook.page_id(data.get("page")) else None)
+        return serve(handler, board, data, current_one)
     finally:
+        if current_one is not None:
+            forget(name, current_one)
         looks.gone(name)
 
 

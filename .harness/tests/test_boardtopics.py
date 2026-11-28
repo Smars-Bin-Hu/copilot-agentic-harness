@@ -472,6 +472,14 @@ class StreamTopicTests(HubCase):
         self.assertEqual(ended, b"")
         self.assertIn(self.line(new)["t"], ("beat", "ev"))  # the newer one goes on
 
+    def test_a_flood_of_other_page_names_does_not_push_out_a_page_that_is_still_connected(self) -> None:
+        mine = boardstream.newest("p-stays")
+        for number in range(boardstream._NEWEST_MAX + 50):  # pages that came and went
+            name = "p-%d" % number
+            boardstream.forget(name, boardstream.newest(name))
+        self.assertTrue(mine())
+        boardstream.forget("p-stays", mine)
+
     def test_a_page_that_is_not_in_front_is_sent_nothing_until_it_is(self) -> None:
         body = {"topics": ["rows", "super"], "since": 0, "page": "p-back", "visible": False}
         _connection, response = self.open_stream(body)

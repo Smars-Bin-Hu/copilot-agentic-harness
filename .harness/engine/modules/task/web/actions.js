@@ -18,6 +18,10 @@ const ACTIONS = (function () {
     while (out.length < 16) out += Math.floor(Math.random() * 16).toString(16);
     return out.slice(0, 16);
   };
+  const BACK_GRACE = 15000;  // a page back from the background waits at least this long for the outcomes of meanwhile before it calls one lost
+  const front = () => typeof document === "undefined" || document.visibilityState !== "hidden";
+  let shownAt = 0;
+  if (typeof document !== "undefined" && document.addEventListener) document.addEventListener("visibilitychange", () => { if (front()) shownAt = Date.now(); });
   const waiting = new Map(), early = new Map();  // cid -> the call that waits for its event; cid -> an event that came before the answer "accepted"
 
   function told(event, call) {
@@ -46,7 +50,14 @@ const ACTIONS = (function () {
       const call = {resolve, reject, timer: 0};
       const came = early.get(cid);
       if (came) { early.delete(cid); told(came, call); return; }
-      call.timer = setTimeout(() => { waiting.delete(cid); reject(Object.assign(new Error(t("acts.lost")), {data: {}})); }, WAIT_MS);
+      // 1.9.x: only time in front counts. A page in the background gives its stream back (store.js), so the outcome waits for its return; it then comes within a moment of the stream opening again.
+      const arm = (ms) => { call.timer = setTimeout(() => {
+        if (!front()) { arm(WAIT_MS); return; }
+        const shown = Date.now() - shownAt;
+        if (shown < BACK_GRACE) { arm(BACK_GRACE - shown); return; }
+        waiting.delete(cid); reject(Object.assign(new Error(t("acts.lost")), {data: {}}));
+      }, ms); };
+      arm(WAIT_MS);
       waiting.set(cid, call);
     });
   }

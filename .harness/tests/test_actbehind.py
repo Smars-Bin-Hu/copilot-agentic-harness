@@ -243,8 +243,9 @@ assert.strictEqual(windows().length, 1); assert.ok(windows()[0].textContent.incl
         text = (WEB / "settings.js").read_text(encoding="utf-8")
         start = text.index("function wizardSection(")
         part = text[start:text.index("function packsSection(", start)]
-        self.assertIn('button.disabled = true; button.textContent = t("board.serve.working");', part)
+        self.assertIn('saving = true; button.disabled = true; button.textContent = t("board.serve.working");', part)
         self.assertIn("Promise.resolve(main.go()).then(back, back);", part)
+        self.assertIn('disabled: saving ? "disabled" : null}, t(saving ? "board.serve.working" : "settings.save")', part)  # a footer drawn again while it saves (a keystroke) stays "Working…" (round 2 of the breaker)
 
     def test_the_buttons_of_the_page_ask_the_registry(self) -> None:
         common = (WEB / "common.js").read_text(encoding="utf-8")

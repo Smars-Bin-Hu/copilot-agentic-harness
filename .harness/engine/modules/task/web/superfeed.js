@@ -14,6 +14,7 @@ const SUPERFEED = (function () {
   const MAX_WAIT_ROWS = 30;  // tasks listed by the quick answer
   const ONE_SIDE = 8000;  // ms: a queued bubble the server never listed is taken away after this
   const nodes = new Map();  // agent message id -> {node, slot, message, sig, rest}
+  const GONE_MS = 4000;  // how long "these words were sent already" stays
   const queuedRows = new Map();  // queued words id -> {row, born, seen}
   const picks = new Map();  // "message id:index" -> the task the person pressed
   const str = (value) => (typeof value === "string" ? value : "");
@@ -204,6 +205,11 @@ const SUPERFEED = (function () {
     const entry = {row, born: Date.now(), seen: Boolean(info.seen)};
     queuedRows.set(id, entry);
     const drop = () => { row.remove(); queuedRows.delete(id); };
+    const sent = () => {  // too late: the words went out before the undo. Say so for a moment instead of letting the bubble vanish as if taken back
+      entry.gone = Date.now();
+      line.replaceChildren(h("span", {class: "sf-qtext"}, t("super.feed.unqueue.gone")));
+      setTimeout(drop, GONE_MS);
+    };
     cross.addEventListener("click", () => {
       if (cross.disabled) return;
       cross.disabled = true;
@@ -211,10 +217,10 @@ const SUPERFEED = (function () {
       try { call = SERVE.post("/api/super/unqueue", {id}); } catch (error) { call = Promise.reject(error); }
       call.then((answer) => {
         if (answer && answer.ok === false && answer.why !== "gone") { cross.disabled = false; return; }
-        drop();  // taken back; or sent already ("gone"): the next talk draws them as a sent message
+        if (answer && answer.why === "gone") sent(); else drop();  // taken back; or sent already: the next talk draws them as a sent message
       }, (error) => {
         const data = error && error.data;
-        if (data && data.why === "gone") drop(); else cross.disabled = false;
+        if (data && data.why === "gone") sent(); else cross.disabled = false;
       });
     });
     ctx.add(row, true);
@@ -234,6 +240,7 @@ const SUPERFEED = (function () {
       const live = new Set(talk.messages.filter((one) => one && one.role === "you" && one.queued === true).map((one) => one.id));
       for (const [id, entry] of [...queuedRows]) {
         if (live.has(id)) { entry.seen = true; continue; }
+        if (entry.gone) continue;  // it says "sent already" for a moment, then goes by itself
         if (entry.seen || Date.now() - entry.born > ONE_SIDE) { entry.row.remove(); queuedRows.delete(id); }
       }
     }

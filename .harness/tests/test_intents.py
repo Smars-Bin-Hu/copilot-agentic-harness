@@ -80,7 +80,7 @@ class El {
 class Text { constructor(text) { this.text = text; this.parentNode = null; } get textContent() { return this.text; } }
 const h = (tag, attrs, ...kids) => new El(tag, attrs, kids);
 const spinner = () => h("span", {class: "spin"});
-const TEXT = {"waits.intent.saving": "Saving…", "waits.intent.notsaved": "Not saved: {why}", "waits.intent.pausing": "Pausing…", "waits.intent.sent": "Sent: {what}", "waits.intent.waited": "waited {n} s", "waits.intent.busy": "busy", "waits.intent.notapplied": "Not applied: {why}", "board.serve.working": "Working…", "board.action.approve-action": "Approve"};
+const TEXT = {"desk.chat.copy": "Copy", "desk.live.pending.remove": "Remove", "waits.intent.nochange": "Nothing to change.", "waits.intent.saving": "Saving…", "waits.intent.notsaved": "Not saved: {why}", "waits.intent.pausing": "Pausing…", "waits.intent.sent": "Sent: {what}", "waits.intent.waited": "waited {n} s", "waits.intent.busy": "busy", "waits.intent.notapplied": "Not applied: {why}", "board.serve.working": "Working…", "board.action.approve-action": "Approve"};
 const t = (key, values) => (Object.prototype.hasOwnProperty.call(TEXT, key) ? TEXT[key] : key).replace(/\{(\w+)\}/g, (w, n) => (values && n in values ? String(values[n]) : w));
 const row = (name, v, more) => Object.assign({name, v, status: "open", state: "quiet"}, more || {});
 const E = {core: "hub", epoch: "e1", seq: 7, rows: [row("a", 1), row("b", 1)]};
@@ -176,6 +176,61 @@ assert.strictEqual(STORE.read().partial, false);
         self.assertIn('partial ? t("board.closed.loading") : hidden', board)  # the note instead of the count of the closed ones
         self.assertIn('partial && (name === "closed" || name === "all") ? ""', board)  # and no count on their chips
         self.assertIn('partialNow ? t("board.closed.loading") : closed.length', lobby)
+
+    def test_a_message_that_did_not_apply_is_kept_with_its_words_and_a_command_only_refusal_says_something(self) -> None:
+        self.run_js(self.BASIC, r"""
+const {STORE, ACTIONS, INTENT} = api;
+const s = stream(calls[0]); s.feed({t: "hello", epoch: "e1", seq: 7}); await settle();
+const done = ACTIONS.run({path: "/api/send", body: {task: "a"}, pending: {act: "send", task: "a", text: "my words", uid: "u1"}}); const caught = done.catch((e) => e);
+posts[0].ok({accepted: true, cid: posts[0].body.cid}); await settle();
+s.feed({t: "ev", seq: 8, topic: "acts", state: "not-applied", cid: posts[0].body.cid, why: "The chat changed.", fallback: "my words"}); await settle();
+const e = await caught; assert.ok(e.notApplied); assert.strictEqual(e.data.fallback, "my words");     // the server's fallback comes with the refusal
+const item = STORE.read().shadows[0];
+assert.deepStrictEqual([item.state, item.text], ["failed", "my words"]);                           // never dropped: the bubble stays with its words (and Retry), the text is not lost
+await advance(7000); assert.strictEqual(STORE.read().shadows.length, 1);
+assert.strictEqual(INTENT.firstSentence("`harness task resume --task a`"), "Nothing to change.");
+""")
+
+    def test_a_clock_of_the_list_counts_on_between_the_events(self) -> None:
+        common = source("common.js")
+        piece = between(common, "let liveClockTimer = 0;", "function waitText(row) {")
+        clock = between(common, "function clock(seconds) {", "\n}\n") + "\n}\n"
+        self.run_js("const clock = (s) => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');\n" + piece + "\nreturn {liveClock, tickLiveClocks, hold: () => liveClockTimer};", r"""
+const {liveClock, tickLiveClocks, hold} = api;
+const realNow = Date.now; let clock_ = 5000000; Date.now = () => clock_;
+const node = liveClock(125); api.doc.root = h("div", null, node);
+assert.strictEqual(node.textContent, "2:05");
+clock_ += 40000;                                                           // 40 s pass and the hub says nothing
+tickLiveClocks(); assert.strictEqual(node.textContent, "2:45");
+node.remove(); api.doc.root = h("div"); tickLiveClocks(); assert.strictEqual(hold(), 0);   // no clock on the page: the timer stops itself
+Date.now = realNow;
+""")
+        board = source("board.js")
+        self.assertIn("liveClock(row.waited_s)", board)
+        self.assertIn("liveClock(row.unheld_s)", common)
+
+    def test_words_that_did_not_apply_stay_in_the_closed_layout_with_a_copy(self) -> None:
+        desk = source("desk.js")
+        piece = between(desk, "  function unsentNotes() {", "  function livePlain() {")
+        self.run_js("const desk = {name: 'a', past: false}, saved = false, copyCommand = () => {};\n" + piece + "\nreturn {STORE, ACTIONS, unsentNotes};", r"""
+const {STORE, ACTIONS, unsentNotes} = api;
+const s = stream(calls[0]); s.feed({t: "hello", epoch: "e1", seq: 7}); await settle();
+assert.strictEqual(unsentNotes(), null);
+const done = ACTIONS.run({path: "/api/send", body: {task: "a"}, pending: {act: "send", task: "a", text: "the words I typed", uid: "u1"}}); const caught = done.catch((e) => e);
+posts[0].ok({accepted: true, cid: posts[0].body.cid}); await settle();
+s.feed({t: "ev", seq: 8, topic: "acts", state: "not-applied", cid: posts[0].body.cid, why: "The task is closed. Open it again to go on."}); await settle(); await caught;
+const notes = unsentNotes();                                                // the page is in the closed layout: this is what it draws
+assert.strictEqual(notes.length, 1);
+assert.ok(notes[0].textContent.includes("Not applied: The task is closed.")); assert.ok(notes[0].textContent.includes("the words I typed"));
+assert.ok(notes[0].all((e) => e.tag === "button").map((e) => e.textContent).join() === "Copy,Remove");
+""")
+
+    def test_while_the_closed_tasks_load_no_task_yet_is_not_no_task(self) -> None:
+        board, lobby = source("board.js"), source("lobby.js")
+        self.assertIn('partial ? h("div", {class: "empty"}, t("board.closed.loading")) : firstTask()', board)
+        self.assertIn("&& !partialNow", lobby)
+        self.assertIn('loading ? "loading"', lobby)
+        self.assertIn("if (error && error.notApplied) return;", source("serve.js"))  # no second code window for a refusal that retrying will not change
 
     def test_a_whole_picture_lets_go_of_what_another_page_was_doing(self) -> None:
         self.run_js(self.BASIC, r"""

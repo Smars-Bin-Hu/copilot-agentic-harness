@@ -91,7 +91,7 @@ class EmptyBoardTests(unittest.TestCase):
         self.assertIn("class: \"act hot live first-go new-task\"", first)  # the button shows even when VS Code is not linked: the dialog says why
         self.assertNotIn("vscode.ready", first)
         self.assertIn('t("board.empty.disk", {command: cli + " task board"})', first)  # a file on disk: no button
-        self.assertIn("tableBox.replaceChildren(firstTask())", board)
+        self.assertIn(": firstTask())", board)  # (while the closed tasks load, a line says so instead)
         self.assertIn("first: firstTask", board)
         self.assertIn("rows.length ? newTask() : null", board)  # with tasks the header button stays; with none only the big one
         self.assertIn('typeof options.first === "function"', lobby)

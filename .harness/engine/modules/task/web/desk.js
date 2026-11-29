@@ -1729,9 +1729,24 @@
   }
 
   // The words for a task that has nothing waiting on it, on the Live tab: closed, not started, quiet, or at work with nothing to decide.
+  // Words the person sent that did not apply (the task was closed meanwhile): the page may have changed to the closed layout, where there is no reply box and no stream, so they are shown here with the reason and a
+  // Copy; they are never lost. Remove lets them go.
+  function unsentNotes() {
+    if (typeof STORE === "undefined" || !STORE.on() || desk.past || saved) return null;
+    const list = STORE.read().of(desk.name).filter((item) => !item.mark && item.act === "send" && item.state === "failed" && item.text);
+    if (!list.length) return null;
+    return list.map((item) => {
+      const copy = h("button", {type: "button", class: "act", "data-label": t("desk.chat.copy")}, t("desk.chat.copy"));
+      copy.addEventListener("click", () => copyCommand(copy, item.text));
+      const drop = h("button", {type: "button", class: "act"}, t("desk.live.pending.remove"));
+      drop.addEventListener("click", () => STORE.drop(item.cid));
+      return h("section", {class: "tk-unsent"}, h("p", {class: "sub"}, t("waits.intent.notapplied", {why: typeof INTENT !== "undefined" ? INTENT.firstSentence(item.why) : String(item.why || "")})),
+        h("pre", {class: "send-preview"}, item.text), h("div", {class: "row"}, copy, drop));
+    });
+  }
   function livePlain() {
     if (desk.past || saved) return null;
-    if (desk.status !== "open") return h("div", null, h("p", {class: "hint top"}, t(desk.status === "new" ? (desk.state === "broken" ? "desk.actions.broken" : "desk.actions.new") : "desk.actions.closed")), typeof ROUNDS !== "undefined" ? ROUNDS.node : null);  // the stream is hidden here; the rounds can still be read
+    if (desk.status !== "open") return h("div", null, unsentNotes(), h("p", {class: "hint top"}, t(desk.status === "new" ? (desk.state === "broken" ? "desk.actions.broken" : "desk.actions.new") : "desk.actions.closed")), typeof ROUNDS !== "undefined" ? ROUNDS.node : null);  // the stream is hidden here; the rounds can still be read
     if (needsCard() || startingNow() || errorNow()) return null;  // the card of the start, or the red bar, says it
     const idle = quiet();
     return h("section", {class: "tk-quiet"}, h("h2", null, idle.title), h("p", {class: "hint"}, idle.hint), resumeButton(), idle.prompt ? promptLine(idle.prompt) : null, waitNotes());
@@ -3225,7 +3240,7 @@
       let seenV = (STORE.get(desk.name) || {}).v, seenIntent = INTENT.sigOf(desk.name);
       STORE.watch(() => {
         const row = STORE.get(desk.name), mine = INTENT.sigOf(desk.name);
-        if (mine !== seenIntent) { seenIntent = mine; paintStoreState(row || {}); }  // the intents on this task changed (a press here, in another tab, or by the super agent): the header says it in this frame
+        if (mine !== seenIntent) { seenIntent = mine; paintStoreState(row || {}); if (desk.status !== "open") draw(false); }  // a closed task shows the words that did not apply  // the intents on this task changed (a press here, in another tab, or by the super agent): the header says it in this frame
         if (!row || row.pending || row.v === seenV) return;
         seenV = row.v;
         paintStoreState(row);

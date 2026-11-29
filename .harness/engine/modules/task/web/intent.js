@@ -87,7 +87,7 @@ const INTENT = (function () {
   }
   // The neutral line of a call the rule did not apply (the state had already changed). It fades by itself (page.css) and the store drops the intent a moment later.
   // The server's refusal reads "Task x is already paused. To go on: `command`": the board shows the first sentence only (a command text on the board is a button or nothing, never words).
-  const firstSentence = (text) => { const flat = String(text || "").replace(/`[^`]*`/g, "").trim(); const found = /^[^]*?(?:[\u3002\uff01\uff1f]|[.!?](?=\s|$))/.exec(flat); return (found ? found[0] : flat).trim(); };
+  const firstSentence = (text) => { const flat = String(text || "").replace(/`[^`]*`/g, "").trim(); const found = /^[^]*?(?:[\u3002\uff01\uff1f]|[.!?](?=\s|$))/.exec(flat); return (found ? found[0] : flat).trim() || t("waits.intent.nochange"); };  // a refusal made only of a command leaves nothing to say: a short generic line
   const notApplied = (item) => h("span", {class: "intent not-applied", role: "status", title: firstSentence(item.why)}, t("waits.intent.notapplied", {why: firstSentence(item.why)}));
 
   // What goes beside the state of a task (List row, Lobby card, task page header, Super card): the words of its intents, or null when it has none. The confirmed state is drawn by the caller, as it is.

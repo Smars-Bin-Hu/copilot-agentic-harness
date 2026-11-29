@@ -260,9 +260,9 @@ function homeMark() {
   // What a narrow list takes out of its columns is written under the name instead, so nothing is cut without a trace (board.css shows each part where its column is hidden).
   function meta(row) {
     const brief = figures(row);
-    const parts = [["waited", row.waiting && row.waited_s !== null ? clock(row.waited_s) : ""], ["reviews", row.checks && row.checks.n ? row.checks.n : ""],
+    const parts = [["waited", row.waiting && row.waited_s !== null ? liveClock(row.waited_s) : ""], ["reviews", row.checks && row.checks.n ? row.checks.n : ""],
       ["time", brief ? clock(brief.active_s) : ""], ["aiu", brief ? amount(brief.aiu) : ""], ["prompts", brief ? brief.prompts : ""]].filter(([, value]) => value !== "");
-    return h("div", {class: "row-meta"}, parts.map(([key, value]) => h("span", {class: "m-" + key}, t("board.col." + (key === "aiu" ? "credits" : key)) + " ", h("b", null, String(value)))));
+    return h("div", {class: "row-meta"}, parts.map(([key, value]) => h("span", {class: "m-" + key}, t("board.col." + (key === "aiu" ? "credits" : key)) + " ", h("b", null, typeof value === "object" ? value : String(value)))));
   }
 
   // 1.8.5: a task being created has no page yet: a row with its name, a turning circle and the words, no link, no buttons. It goes when the task appears.
@@ -291,7 +291,7 @@ function homeMark() {
         statusLine(row), meta(row)),
       h("td", {class: "state"}, state(row), lateTag(row), warnTag(row) ? [" ", warnTag(row)] : null),
       h("td", {class: "checks col-reviews"}, row.status === "new" ? "-" : checkDots(row)),
-      cell("waited", row.waiting && row.waited_s !== null ? clock(row.waited_s) : "-"),
+      cell("waited", row.waiting && row.waited_s !== null ? liveClock(row.waited_s) : "-"),
       actionCell(row),
       brief
         ? [h("td", {class: "col-bar", style: "width:6%"}, bar([
@@ -432,7 +432,7 @@ function homeMark() {
     paintStamp();
     more.textContent = partial ? t("board.closed.loading") : hidden ? t("board.closed.more", {count: hidden}) : "";  // while the closed ones load no count of them is drawn
     more.hidden = mode !== "list" || !(hidden || partial);
-    if (!rows.length && !making.length) { forgetTable(); tableBox.replaceChildren(firstTask()); return; }
+    if (!rows.length && !making.length) { forgetTable(); tableBox.replaceChildren(partial ? h("div", {class: "empty"}, t("board.closed.loading")) : firstTask()); return; }  // while the closed tasks load, no task yet is not "no task"
     const shownRows = listed();
     const makers = makingRows();
     if (!listAsleep) touched = new Set(rows.filter((row) => row.status === "open" && seen.has(row.name) && seen.get(row.name) !== row.updated_at).map((row) => row.name)); else touched = new Set();

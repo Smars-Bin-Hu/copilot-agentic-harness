@@ -108,6 +108,22 @@ function stateOf(row, live) { return row.state === "working" && !live ? "quiet" 
 // What a task waits for, in the language of the page. The server words it too (`row.waiting`), but a board that runs while the language is changed may still send the
 // old language for a while; the page's own table is always the one it shows. Waits with a detail in them (a command, a question, an environment) keep the server's words.
 const PLAIN_WAITS = ["plan", "promote", "recover", "review", "req", "commit", "stopped", "cancelled", "go-req", "go-plan", "go-promote", "go-recover", "go-review", "outbox", "asking", "accept"];
+// A clock that goes on counting between the board's events (the hub sends the time fields at most every 30 s): the node holds the seconds of the row and the moment it was drawn, and one timer of the page
+// (it stops itself when no such node is on the page) writes seconds + the time since. Used for the "waited" of a row and the unheld time of a robot.
+let liveClockTimer = 0;
+function tickLiveClocks() {
+  const nodes = document.querySelectorAll(".live-clock");
+  for (const node of nodes) {
+    const text = clock(Number(node.getAttribute("data-s")) + Math.floor((Date.now() - Number(node.getAttribute("data-at"))) / 1000));
+    if (node.textContent !== text) node.textContent = text;
+  }
+  if (!nodes.length) { clearInterval(liveClockTimer); liveClockTimer = 0; }
+}
+function liveClock(seconds) {
+  const node = h("span", {class: "live-clock", "data-s": String(seconds), "data-at": String(Date.now())}, clock(seconds));
+  if (!liveClockTimer && typeof setInterval === "function" && typeof document !== "undefined") liveClockTimer = setInterval(tickLiveClocks, 1000);
+  return node;
+}
 function waitText(row) {
   return PLAIN_WAITS.includes(row.waiting_why) && Object.prototype.hasOwnProperty.call(TEXT, "task.waiting." + row.waiting_why) ? t("task.waiting." + row.waiting_why) : row.waiting;
 }
@@ -144,7 +160,7 @@ function confirmedTag(row, live) {
   if (state === "waiting") { const node = tag(waitText(row), "hot long"); const tip = waitTip(row); if (tip) node.title = tip; return node; }
   if (state === "working") return tag(t("board.state.working"), "good run");
   if (state === "quiet") return tag(t("board.state.quiet"), "idle");
-  if (state === "unheld") return tag(t("board.state.unheld") + (row.unheld_s === null || row.unheld_s === undefined ? "" : " \u00b7 " + clock(row.unheld_s)), "lost");
+  if (state === "unheld") { const node = tag(t("board.state.unheld"), "lost"); if (row.unheld_s !== null && row.unheld_s !== undefined) node.append(" \u00b7 ", liveClock(row.unheld_s)); return node; }
   return tag(t("board.state." + state));
 }
 const card = (title, ...children) => h("div", {class: "card"}, title ? h("h2", null, title) : null, children);

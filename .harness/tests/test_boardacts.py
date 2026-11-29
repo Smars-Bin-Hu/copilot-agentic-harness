@@ -109,6 +109,23 @@ class AcceptedTests(ActsCase):
         old = self.post("/api/act", {"action": "pause", "task": TASK, "step": "act"})  # the old answer is the same refusal, as it always was
         self.assertEqual((old[0], old[1]["error"]), (409, line["why"]))
 
+    def test_a_not_applied_send_carries_the_fallback_words_as_a_failure_does(self) -> None:
+        from modules.task import common
+        board = mock.Mock()
+        seen: List[Dict[str, Any]] = []
+        board.hub.announce = seen.append
+        acts = boardacts.Acts(board)
+
+        def work() -> Any:
+            try:
+                raise common.StateRefused("The chat changed.")
+            except common.CommandError as error:
+                return 409, {"error": str(error), "fallback": "the typed words"}, [], False
+
+        acts.start(CID, {"task": "t"}, work, path="/api/send")
+        self.assertTrue(wait_for(lambda: len(seen) >= 2))
+        self.assertEqual((seen[1]["state"], seen[1]["fallback"]), ("not-applied", "the typed words"))
+
     def test_a_refusal_that_is_not_about_the_state_stays_failed(self) -> None:
         self.post("/api/act", {"action": "dismiss action", "task": TASK, "code": "ZZZZZZ", "step": "act", "cid": CID})
         self.assertEqual(self.outcome()["state"], "failed")
@@ -153,6 +170,28 @@ class AcceptedTests(ActsCase):
         with self.assertRaises(vslink.Refused):
             raise vslink._reraise(vslink.Refused("timeout"))
         self.assertFalse(common.state_refusal_taken(""))
+
+    def test_a_real_dispatch_refused_because_the_chat_is_not_busy_is_marked_on_the_act_thread(self) -> None:
+        import tempfile
+        from pathlib import Path
+        from modules.task import common, vslink
+        link = vslink.VsLink(Path(tempfile.mkdtemp()), enabled=True, persist=False)
+        link.ready = True
+        link.bound["t1"] = {"session": "s1"}
+        link.sessions["s1"] = {"status": 1}  # idle: nothing to steer
+        seen: List[Any] = []
+
+        def act() -> None:
+            common.state_refusal_clear()
+            try:
+                link.dispatch("steer", "t1", "hi")
+            except vslink.Refused as error:
+                seen.append((error.why, common.state_refusal_taken("whatever the page is told")))
+
+        thread = threading.Thread(target=act)
+        thread.start()
+        thread.join(10)
+        self.assertEqual(seen, [("not-busy", True)])
 
     def test_the_super_agent_calls_start_itself_and_every_page_is_told_by_super(self) -> None:
         board = mock.Mock()

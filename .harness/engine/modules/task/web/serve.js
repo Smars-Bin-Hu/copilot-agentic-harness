@@ -336,6 +336,7 @@ const SERVE = (function () {
       clearTimeout(timer);
       if (!late && view.box.isConnected) return hooks.stay(error);  // the window is still there: the reason shows in it
       release(task, action);
+      if (error && error.notApplied) return;  // the state had already changed: asking for the code again would change nothing; the row says what it is now
       hooks.again(error);  // the window is gone (late, or the person closed it meanwhile): it comes back with the reason, never a refusal nobody sees
     });
   }

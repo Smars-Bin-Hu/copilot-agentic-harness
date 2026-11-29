@@ -90,6 +90,7 @@ DID_MAX = 40  # results kept on one exchange
 DID_SAID = 300
 DID_KEYS = ("n", "cid", "kind", "task", "action", "verdict", "why", "status", "said", "at")
 TICK = 1.5  # seconds between two `tick()` of the thread while something is pending
+TOKENS_KEPT = 20  # turns whose pairing token is remembered
 
 
 def picked_of(found: Any) -> Optional[Dict[str, str]]:
@@ -250,6 +251,7 @@ class Brain:
         self.pairing = ""  # the pairing token of the browser that typed last (memory only: never in a file, a log or an answer)
         self.acting = False  # True while `run` works for a turn that ended (memory only); a turn is then counted as running
         self.acted: set = set()  # ids of turns this process carried out already (memory only)
+        self.tokens: Dict[str, str] = {}  # turn id -> the pairing token known when this process sent the turn (memory only). A turn this process did not send (found after a restart) has none: nothing is pressed for it
         self.thread: Optional[threading.Thread] = None
         self.wake = threading.Event()
         self.stopped = threading.Event()
@@ -423,7 +425,7 @@ class Brain:
 
     def running(self, rec: Dict[str, Any]) -> bool:
         view = self.link.super_view() if rec["chat"] else None
-        asked = self.acting or any(not item.get("end") for item in rec["exchanges"])
+        asked = self.acting or bool(self.owed(rec)) or any(not item.get("end") for item in rec["exchanges"])  # a turn that ended and is not carried out yet still counts: new words wait, so what it asked is done before they go out
         if view and view.get("state") is not None:  # the chat's own turns are the truth; the status of the session may still be the stub the board made it with
             return self.sending or asked or bool(view["state"].get("activeTurn"))
         return self.sending or asked or bool(view and view.get("status") in ("busy", "input"))
@@ -695,6 +697,10 @@ class Brain:
                 self.sent.update(drop)
                 rec["queued"] = [item for item in rec["queued"] if item["id"] not in drop]
             self.watched = done["chat"]
+            if kind == "ask" and self.pairing:
+                self.tokens[str(done["turn"])] = self.pairing
+                for old in list(self.tokens)[:-TOKENS_KEPT]:
+                    self.tokens.pop(old, None)
             self.save(rec)
             self.poke(rec)
         return {"ok": True}
@@ -703,13 +709,17 @@ class Brain:
 
     def pending(self, rec: Dict[str, Any]) -> bool:
         """Is there something `tick` has to look at again: a turn that runs, words that wait, or an ended turn that is not carried out yet."""
-        if self.acting or rec.get("queued") or any(not item.get("end") for item in rec["exchanges"]):
-            return True
-        return self.run is not None and any(item.get("act") and "did" not in item and item["turn"] not in self.acted for item in rec["exchanges"])
+        return bool(self.acting or rec.get("queued") or any(not item.get("end") for item in rec["exchanges"]) or self.owed(rec))
+
+    def owed(self, rec: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """The ended `ask` turns that are not carried out yet, oldest first."""
+        if self.run is None:
+            return []
+        return [item for item in rec["exchanges"] if item.get("act") and "did" not in item and item["turn"] not in self.acted and item.get("kind") == "ask" and item.get("end") == "complete"]
 
     def tick(self) -> bool:
         """One round of the work that must not hold the lock. (a) under the lock: load, `sync`, save; (b) outside it: for each ended `ask` turn that is not carried out, `run(turn_id, "ask", words, agent_text, picked, token)`
-        (`token`: the newest pairing token, None when none is known, e.g. after a restart), then under the lock its results are kept on the exchange as `did`; (c) the queued words go out as one next turn.
+        (`token`: the pairing token known when this process sent the turn; None for a turn it did not send, e.g. one found after a restart, so nothing is pressed for it), then under the lock its results are kept on the exchange as `did`; (c) the queued words go out as one next turn.
         The results of a turn are kept before the queued words go out, so the next turn's digest shows what was done. While (b) works `running` is True, so new words queue. Turns of another kind are never passed to `run`.
         True when something is still pending."""
         todo: List[Dict[str, Any]] = []
@@ -717,8 +727,7 @@ class Brain:
             rec = self.load()
             if self.sync(rec):
                 self.save(rec)
-            if self.run is not None:
-                todo = [dict(item) for item in rec["exchanges"] if item.get("act") and "did" not in item and item["turn"] not in self.acted and item.get("kind") == "ask" and item.get("end") == "complete"]
+            todo = [dict(item) for item in self.owed(rec)]
             if todo:
                 self.acting = True
         try:
@@ -731,14 +740,14 @@ class Brain:
         with self.lock:
             rec = self.load()
             self.sync(rec)  # again: a record that could not be written still shows its ended turn here
-        self.ended(rec, False)  # `launch` takes and releases the lock itself, so the host is told outside it
+        self.ended(rec, False)  # `launch` takes and releases the lock itself, so the host is told outside it. A turn that ended since (a) counts as running (`owed`): the next round carries it out first
         with self.lock:
             return self.pending(self.load())
 
     def carry(self, item: Dict[str, Any]) -> None:
         """Run one ended turn and keep what came back. `run` failing is an empty `did`; the turn is not run again by this process either way."""
         try:
-            got = self.run(item["turn"], "ask", str(item.get("you") or ""), str(item.get("agent") or ""), picked_of(item.get("picked")), self.pairing or None)  # type: ignore[misc]
+            got = self.run(item["turn"], "ask", str(item.get("you") or ""), str(item.get("agent") or ""), picked_of(item.get("picked")), self.tokens.pop(str(item["turn"]), "") or None)  # type: ignore[misc]
         except Exception:  # noqa: BLE001 - what the board could not do is not an error of the chat
             got = None
         did = results_of(got)
@@ -752,10 +761,8 @@ class Brain:
             self.save(rec)
 
     def poke(self, rec: Dict[str, Any]) -> None:
-        """Wake the thread; make it first when something is pending (so a board with no turn has no thread). Nothing without `threaded`."""
-        if not self.threaded or self.stopped.is_set():
-            return
-        if self.thread is None and not self.pending(rec):
+        """Wake the thread when something is pending, making it first (so a board with no turn has no thread, and a page that only reads wakes nothing). Nothing without `threaded`."""
+        if not self.threaded or self.stopped.is_set() or not self.pending(rec):
             return
         with self.lock:
             if self.thread is None:
@@ -774,7 +781,7 @@ class Brain:
                 busy = self.tick()
             except Exception:  # noqa: BLE001 - the thread must outlive one bad round
                 busy = True
-            self.wake.wait(TICK if busy else None)
+            self.wake.wait((RETRY_AFTER if self.held and not self.acting else TICK) if busy else None)  # words that cannot go out (asleep, the limit) are tried less often
 
     def stop(self) -> None:
         """End the thread (the tests)."""

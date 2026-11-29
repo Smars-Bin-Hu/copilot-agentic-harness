@@ -731,6 +731,41 @@ class RunTests(BrainCase):
         self.make(self.recorder()).tick()
         self.assertEqual([(call[0], call[5]) for call in self.calls], [("turn-1", None)])
 
+    def test_words_typed_after_a_turn_ended_and_before_it_is_carried_out_wait_for_it(self) -> None:
+        self.make(self.recorder())
+        self.brain.ask("pause task-001", token="tok-DDD")
+        self.link.finish("Done.")
+        self.assertEqual(self.brain.ask("and now resume task-001", token="tok-DDD").get("queued"), True)  # the turn ended, the board has not done what it asked yet
+        self.assertEqual((len(self.link.sent), self.calls), (1, []))
+        self.assertEqual(self.brain.talk()["state"], "thinking")
+        self.brain.tick()
+        self.assertEqual([call[0] for call in self.calls], ["turn-1"])
+        self.assertEqual(len(self.link.sent), 2)  # carried out first, then the words went out
+        self.assertIn("and now resume task-001", self.link.sent[1]["text"])
+
+    def test_a_turn_this_board_did_not_send_gets_no_token_even_when_someone_typed_since(self) -> None:
+        self.make(self.recorder())
+        self.brain.ask("pause task-001", token="tok-OLD")
+        later = self.make(self.recorder())  # the board stops while the turn runs, and starts again
+        self.link.finish("Done.")
+        self.assertEqual(later.ask("stop task-002", token="tok-NEW").get("queued"), True)
+        later.tick()
+        self.assertEqual([(call[0], call[5]) for call in self.calls], [("turn-1", None)])  # words typed before the stop are not pressed with a later pairing
+        self.link.finish("Ok.")
+        later.tick()
+        self.assertEqual([(call[0], call[5]) for call in self.calls], [("turn-1", None), ("turn-2", "tok-NEW")])
+
+    def test_each_turn_is_run_with_the_token_known_when_it_was_sent(self) -> None:
+        self.make(self.recorder())
+        self.brain.ask("pause task-001", token="tok-ONE")
+        self.assertEqual(self.brain.ask("stop task-002", token="tok-TWO").get("queued"), True)  # another browser types while the first turn runs
+        self.link.finish("Done.")
+        self.brain.tick()
+        self.link.finish("Ok.")
+        self.brain.tick()
+        self.assertEqual([(call[0], call[5]) for call in self.calls], [("turn-1", "tok-ONE"), ("turn-2", "tok-TWO")])
+        self.assertEqual(self.brain.tokens, {})
+
     def test_a_summary_turn_is_not_run(self) -> None:
         self.make(self.recorder())
         self.brain.summary()

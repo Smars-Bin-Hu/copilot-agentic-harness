@@ -166,7 +166,7 @@ const STORE = (function () {
     const item = intents.find((one) => one.cid === cid);
     if (!item) return;
     if (item.remote) { drop(cid); return; }
-    if (!item.mark) { Object.assign(item, {state: "failed", why: String(why || "")}); changed(); return; }  // a thing the person made (a message): never dropped, its words are in it. It stays as a failed one with its reason and Retry
+    if (!item.mark) { Object.assign(item, {state: "failed", unapplied: true, why: String(why || "")}); changed(); return; }  // a thing the person made (a message): never dropped, its words are in it. It stays as a failed one with its reason and Retry
     Object.assign(item, {state: "not-applied", why: String(why || "")});
     const timer = setTimeout(() => drop(cid), NOTE_MS);
     if (timer && timer.unref) timer.unref();

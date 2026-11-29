@@ -853,7 +853,8 @@ const LIVE = (function () {
           const again = h("button", {type: "button", class: "act"}, t("desk.live.pending.retry")), drop = h("button", {type: "button", class: "act"}, t("desk.live.pending.remove"));
           again.addEventListener("click", () => { if (typeof REPLY !== "undefined" && REPLY.retry) REPLY.retry(item); });
           drop.addEventListener("click", () => STORE.drop(item.cid));
-          one.line.replaceChildren(t("desk.live.pending.failed") + (item.why ? ": " + item.why : ""), again, drop);
+          const why = item.why ? (typeof INTENT !== "undefined" && INTENT.firstSentence ? INTENT.firstSentence(item.why) : String(item.why)) : "";  // the reason's first sentence: no command text on the board
+          one.line.replaceChildren(item.unapplied ? t("waits.intent.notapplied", {why}) : t("desk.live.pending.failed") + (why ? ": " + why : ""), again, drop);  // a send the server did not apply (the state had changed) says so, not "Not sent"
         } else one.line.replaceChildren(t("desk.live.pending.sending"));
       }
       if (order || one.li.parentNode !== feed) feed.append(one.li);

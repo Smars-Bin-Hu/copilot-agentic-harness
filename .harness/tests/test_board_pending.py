@@ -337,6 +337,17 @@ api.st.full.set("m2", {k: "me", id: "m2"}); api.paintSends(true);
 assert.strictEqual(api.feed.children.length, 1); assert.strictEqual(api.feed.children[0].byClass("me-tx")[0].textContent, "two");
 """)
 
+    def test_a_send_that_did_not_apply_says_so_and_keeps_its_words(self) -> None:
+        self.bubble(r"""
+send("hello", "u1"); api.paintSends(false);
+const item = api.STORE.read().of("t1").find((one) => one.act === "send");
+api.STORE.notApplied(item.cid, "The task is closed."); api.paintSends(false);
+const li = api.feed.children[0], line = li.byClass("me-pend")[0];
+assert.ok(line.textContent.startsWith("waits.intent.notapplied"));   // not "Not sent": the server did not apply it because the state had changed
+assert.strictEqual(li.byClass("me-tx")[0].textContent, "hello");     // the words stay
+assert.strictEqual(line.all((el) => el.tag === "button").length, 2); // Retry and Remove
+""")
+
     def test_a_failed_bubble_is_red_with_the_reason_retry_and_remove(self) -> None:
         self.bubble(r"""
 const call = send("hello", "u1"); api.paintSends(false);

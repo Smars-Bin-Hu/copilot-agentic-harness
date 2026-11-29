@@ -620,7 +620,7 @@ class RealHubTouchTests(ServeCase):
             found.append(board)
             original(board)
 
-        for patch in (mock.patch.object(boardserve.Board, "_rows_once", lambda self: {"rows": [{"name": "alpha"}, {"name": "beta"}], "hidden": 0}), mock.patch.object(boardserve.Board, "start_hub", start_hub)):
+        for patch in (mock.patch.object(boardserve.Board, "_rows_once", lambda self: {"rows": [{"name": "alpha"}, {"name": "beta"}], "hidden": 0}), mock.patch.object(boardserve.Board, "_rows_first", lambda self: {"rows": [{"name": "alpha"}, {"name": "beta"}], "hidden": 0}), mock.patch.object(boardserve.Board, "start_hub", start_hub)):
             patch.start()
             self.addCleanup(patch.stop)
         return None
@@ -1035,6 +1035,60 @@ class PartialBuildTests(ServeCase):
         self.assertSameAs(part)
         self.assertEqual(part["_aux"]["computed"], 0)
         self.assertTrue(self.board.marks()[""][-1][:2] == (self.board.link.status().get("bound"), self.board.link.status().get("unbound")))
+
+    def test_the_first_build_in_two_steps_gives_the_open_rows_a_build_of_everything_gives(self) -> None:
+        with task_ops.locked(self.root, f"{tasks.TASKS_DIR}/job3") as data:
+            data["status"] = "closed"
+        first = self.board._rows_first()  # noqa: SLF001
+        whole = self.whole()
+        self.assertNotIn("_aux", first)
+        self.assertEqual([row["name"] for row in first["rows"]], [row["name"] for row in whole["rows"] if row["status"] == "open"])
+        for row in first["rows"]:
+            mine = next(item for item in whole["rows"] if item["name"] == row["name"])
+            self.assertEqual(statehub._paths(row, mine, "", ("warn",)), [], row["name"])  # noqa: SLF001
+            self.assertEqual(row["warn"], [], row["name"])  # the cost rule looks at the closed tasks, which this build has not: nothing unconfirmed is drawn, the build of everything brings it
+        self.assertIsNotNone(self.hub.first_build)
+
+    def test_a_row_at_work_says_when_it_stops_by_the_clock_and_one_that_is_past_it_says_nothing(self) -> None:
+        row = self.hub.current()["rows"]["job2"]
+        self.assertTrue(row["active"])
+        limit = boardserve.tasklife.active_limit(self.root)
+        due = self.board._clock_due(row)  # noqa: SLF001
+        self.assertIsNotNone(due)
+        self.assertLessEqual(abs(due - (time.time() + limit - boardserve.tasklife.log_age(self.root, tasks.read(self.root, row["task"]))[0] + 1.0)), 2.0)
+        log = session_log_path(self.root, "vscode", "sess-job2")
+        old = time.time() - limit - 50
+        os.utime(log, (old, old))
+        self.assertIsNone(self.board._clock_due(dict(row, active=True)))  # noqa: SLF001
+        self.assertEqual(self.board._deadlines({"rows": {"a": {"due": 5.0}, "b": {}}}), {"a": 5.0})  # noqa: SLF001
+        self.assertIsNone(self.board._clock_due(dict(row, status="closed")))  # noqa: SLF001
+
+    def test_a_row_that_goes_quiet_by_the_clock_is_built_at_its_time_and_the_check_finds_nothing(self) -> None:
+        """The board is quiet after a busy one: the row of a task whose last call was `active_seconds` ago turns quiet with no file moving. Built at its own time, one row, so a build from the start finds the same."""
+        policy = config.override_path(self.root, "task")
+        policy.write_text(json.dumps({"board": {"core": "hub", "active_seconds": 10}}), encoding="utf-8")
+        stamp = time.time()
+        for name in ("job2", "job3"):
+            os.utime(session_log_path(self.root, "vscode", "sess-" + name), (stamp, stamp))
+            self.hub.touch(name)
+        self.step(statehub.COALESCE + 0.1)
+        self.step(statehub.COALESCE + 0.1)
+        row = self.hub.current()["rows"]["job2"]
+        self.assertTrue(row["active"])
+        self.assertIn("due", self.hub._aux["rows"]["job2"])  # noqa: SLF001
+        shift = 12.0
+        real = time.time
+        before = (self.count("hub.build.part"), self.count("hub.build.full"))
+        self.hub._wall = lambda: real() + shift  # noqa: SLF001
+        with mock.patch("time.time", lambda: real() + shift):
+            self.step(shift)  # the time has come: the deadline touches the row, the next step builds it
+            self.step(statehub.COALESCE + 0.1)
+            self.step(statehub.COALESCE + 0.1)
+            now_row = self.hub.current()["rows"]["job2"]
+            self.assertEqual((now_row["active"], now_row["state"]), (False, "quiet"))
+            self.assertEqual(self.count("hub.build.full"), before[1])  # one row, no build of everything
+            self.assertGreater(self.count("hub.build.part"), before[0])
+            self.assertEqual(self.hub.compare(), [])
 
     def test_a_task_that_closes_and_opens_again_is_built_alone_and_gives_what_everything_gives(self) -> None:
         with task_ops.locked(self.root, f"{tasks.TASKS_DIR}/job3") as data:

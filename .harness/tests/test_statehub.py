@@ -1537,6 +1537,119 @@ class TailMarkTests(LightSliceTests):
         self.assertEqual(self.stat("hub.marks.all.0").get("n"), 1)
 
 
+class DeadlineTests(unittest.TestCase):
+    """1.9.x step 52: a row that changes by the clock alone is built when its time comes, one row, and not at the next light build; a board that is quiet after a busy one has nothing left to find."""
+
+    def setUp(self) -> None:
+        self.now = 1000.0
+        self.addCleanup(meter.enable, False)
+        quiet = mock.patch.object(statehub, "trouble", lambda what: None)
+        quiet.start()
+        self.addCleanup(quiet.stop)
+        meter.enable(True)
+        self.due: Dict[str, float] = {}
+        self.built: List[Any] = []
+
+    def clock(self) -> float:
+        return self.now
+
+    def row(self, name: str) -> Dict[str, Any]:
+        at = self.due.get(name)
+        return {"name": name, "state": "working" if at is not None and self.now < at else "quiet"}
+
+    def build(self) -> Dict[str, Any]:
+        return {"rows": [self.row(n) for n in ("a", "b", "c")], "_aux": {"rows": {n: {} for n in "abc"}}}
+
+    def part(self, names: Any, tick: bool, snap: Dict[str, Any], aux: Any) -> Any:
+        self.built.append((self.now, set(names)))
+        self.now += 0.3
+        rows = [self.row(n) if n in names else dict(snap["rows"][n]) for n in snap["order"]]
+        return {"rows": rows, "_aux": {"rows": {n: ({"due": self.due[n]} if n in self.due and self.now < self.due[n] else {}) for n in "abc"}}}
+
+    def make(self) -> Hub:
+        hub = Hub(self.build, clock=self.clock, wall=self.clock)
+        hub.part = self.part
+        hub.deadlines = lambda aux: {n: e["due"] for n, e in aux["rows"].items() if "due" in e}
+        hub.step()
+        return hub
+
+    def test_a_row_is_built_when_its_time_comes_without_a_touch_or_a_light_build(self) -> None:
+        self.due = {"a": 1010.0, "b": 1017.0}
+        hub = self.make()
+        hub.touch("a", walk=False)  # the part build that tells the hub the times (a build of everything leaves none here)
+        hub.touch("b", walk=False)
+        self.built.clear()
+        seen = {}
+        while self.now < 1040.0:
+            self.now += 0.1
+            hub.step()
+            for name in ("a", "b"):
+                if name not in seen and hub.current()["rows"][name]["state"] == "quiet":
+                    seen[name] = self.now
+        self.assertLessEqual(seen["a"], 1010.0 + 1.0 + statehub.COALESCE + 0.6)  # by its time and not at the light build 30 s on
+        self.assertLessEqual(seen["b"], 1017.0 + 1.0 + statehub.COALESCE + 0.6)
+        self.assertEqual({tuple(sorted(names)) for at, names in self.built if names and at >= 1005.0}, {("a",), ("b",)})  # one row each
+
+    def test_a_deadline_that_has_passed_is_not_fired_again_at_once(self) -> None:
+        self.due = {"a": 900.0}
+        hub = self.make()
+        hub.deadlines = lambda aux: {"a": 900.0}  # a row that stays due: it would loop without the least wait
+        for _ in range(60):
+            self.now += 0.1
+            hub.step()
+        fired = [at for at, names in self.built if names == {"a"}]
+        self.assertTrue(all(b - a >= 2.0 for a, b in zip(fired, fired[1:])))
+        self.assertGreaterEqual(meter_count("hub.deadline")[0], 1)
+
+
+class FirstBuildTests(unittest.TestCase):
+    """1.9.x step 52: the first build in two steps: the rows that matter are published first, then everything."""
+
+    def setUp(self) -> None:
+        self.now = 1000.0
+        self.addCleanup(meter.enable, False)
+        meter.enable(True)
+        self.calls: List[str] = []
+
+    def clock(self) -> float:
+        return self.now
+
+    def test_the_open_rows_come_first_with_nothing_unconfirmed_and_everything_follows(self) -> None:
+        def build() -> Dict[str, Any]:
+            self.calls.append("full")
+            return {"rows": [{"name": "o1", "w": 1, "warn": [{"rule": "cost"}]}, {"name": "o2", "w": 1, "warn": []}, {"name": "c1", "w": 1, "warn": []}], "hidden": 0, "_aux": {"rows": {}}}
+
+        def first() -> Dict[str, Any]:
+            self.calls.append("first")
+            return {"rows": [{"name": "o1", "w": 1, "warn": []}, {"name": "o2", "w": 1, "warn": []}], "hidden": 0}  # the cost rule needs the closed tasks: no warning is drawn yet
+
+        hub = Hub(build, clock=self.clock)
+        hub.first_build = first
+        snap = hub.current()
+        self.assertEqual((self.calls, list(snap["rows"])), (["first"], ["o1", "o2"]))
+        self.assertEqual([snap["rows"][name]["warn"] for name in ("o1", "o2")], [[], []])
+        self.assertEqual(hub.compare(), [])  # the first snapshot is partial: the check has nothing to compare
+        self.now += statehub.BUILD_GAP_MAX + 1
+        hub.step()
+        self.assertEqual(self.calls, ["first", "full"])
+        rows = hub.current()["rows"]
+        self.assertEqual(list(rows), ["o1", "o2", "c1"])
+        self.assertEqual((rows["o1"]["v"], rows["o2"]["v"], rows["c1"]["v"]), (2, 1, 1))  # o1 gets its confirmed warning (a new number); o2 did not change
+        self.assertEqual(rows["o1"]["warn"], [{"rule": "cost"}])
+        self.assertEqual(hub.compare(), [])
+        self.assertFalse(hub._incomplete)  # noqa: SLF001
+
+    def test_a_first_build_that_fails_is_a_build_of_everything(self) -> None:
+        def first() -> Dict[str, Any]:
+            raise RuntimeError("boom")
+
+        hub = Hub(lambda: {"rows": [{"name": "o1"}], "_aux": {}}, clock=self.clock)
+        hub.first_build = first
+        with mock.patch.object(statehub, "trouble", lambda what: None):
+            self.assertEqual(list(hub.current()["rows"]), ["o1"])
+        self.assertFalse(hub._incomplete)  # noqa: SLF001
+
+
 class TwoLooksTests(unittest.TestCase):
     def run_looks(self, hub: Scripted, **kw: Any) -> List[Dict[str, str]]:
         return statehub.two_looks(hub, sleep=hub.sleep, clock=hub.clock, **kw)

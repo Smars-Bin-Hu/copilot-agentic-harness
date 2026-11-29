@@ -104,6 +104,22 @@ def gate_of(root: Any, data: Dict[str, Any], now: Optional[float] = None) -> Dic
     return found
 
 
+def gate_oldest(root: Any, data: Dict[str, Any]) -> Optional[float]:
+    """When the oldest refusal that `gate_of` counts was made (seconds since the epoch), or None: the count falls by one when `GATE_MINUTES` have passed since then."""
+    session = str(data.get("session_id") or "")
+    if not session:
+        return None
+    since = time.time() - GATE_MINUTES * 60
+    oldest: Optional[float] = None
+    for row in read_tail(session_log_path(root, str(data.get("surface") or "vscode"), session), TAIL_BYTES):
+        if row.get("event") != "PreToolUse" or row.get("decision") != "deny" or common.is_held(row):
+            continue
+        at = copilot_events.seconds(row.get("at"))
+        if at is not None and at >= since and (oldest is None or at < oldest):
+            oldest = at
+    return oldest
+
+
 def of(root: Any, task: str, data: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """The `agents` of a row of the board: `{subs, autorun, review, mapper, gate}`; None when task.json is not known. The caller asks only for an open task."""
     if not isinstance(data, dict) or not data:

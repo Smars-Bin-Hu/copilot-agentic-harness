@@ -82,6 +82,7 @@ from . import rewind
 from . import tasksize
 from . import wallpaper
 from . import superbrain, superdirect, superfacts, superpreview, superroute, superview, taskreopen
+from . import taskagents
 from . import accept, autorun, boardacts, boardpairs, autorun_board, boardterm, chatask, chatnew, chatsend, common, gatereview, health, intake, mdtree, task as task_ops, taskarchive, taskboard, taskdesk, taskfiles, taskhtml, taskinbox, taskinsight, tasklife, tasksub, taskreview, vslink
 from . import ready as readiness
 from . import callrecord, perfreview, reachcheck
@@ -627,6 +628,9 @@ class Board:
         self.ready.looking = self.looks.watching  # 1.9.x: the Enter checks are kept fresh only while a page looks
         self.link.looking = self.looks.watching  # ... and the list of models is read again only while a page looks
         self.hub.scan_set = self.scan_names
+        self.hub.deadlines = self._deadlines  # a row that changes by the clock alone is built when its time comes
+        if self.everything:  # the first build gives the open tasks first (without `everything` it has nothing less to give)
+            self.hub.first_build = self._rows_first
         self.hub.can_slice = self._same_folders  # a build of everything is made in pieces while the folders are the ones the last one saw
         self.hub.clock_set = lambda snap: self._clock_names(snap["rows"])  # the light build builds the rows a clock can change a few at a time
         self.hub.on_scan_every = self.scan_every_is
@@ -985,11 +989,53 @@ class Board:
         return {"held_elsewhere": elsewhere, "rows": rows, "making": making, "hidden": hidden, "as_of": utc_now(), "kb_found": self._kb_found(fresh), "archive_to": taskarchive.remembered(self.root), "vscode": self.link.status(),
                 "space": self.space.view(rows)}
 
+    def _entry(self, row: Dict[str, Any], info: Dict[str, Any], began: float) -> Dict[str, Any]:
+        """What the hub keeps with a row for a partial build (`_aux`): where it stands in the folder list's order, its keys, and the wait and idle time as they were at `began`; and `due`, when the row next changes by the clock alone."""
+        found = {"task": str(row.get("task") or ""), "upd": row.get("updated_at", ""), "k": [info["k0"], info["k1"], info["k2"]], "moved": bool(info["moved"]), "asked": bool(info["asked"]),
+                 "at": began, "waited": row.get("waited_s"), "unheld": row.get("unheld_s")}
+        due = self._clock_due(row)
+        if due is not None:
+            found["due"] = due
+        return found
+
+    def _clock_due(self, row: Dict[str, Any]) -> Optional[float]:
+        """When (seconds since the epoch) this row next changes with no file moving, for the two reasons whose time is known: the task stops being at work `active_seconds` after the last hook call (its log's time), and the oldest refusal the
+        gate counts leaves the last `GATE_MINUTES`. One second is added, so the build finds the change made. Other clock rows (a held call's beat, a turn) stay for the light build. None: nothing is due. Never raises."""
+        try:
+            if row.get("status") != "open":
+                return None
+            data = tasks.read(self.root, str(row.get("task") or "")) or {}
+            found: List[float] = []
+            now = time.time()
+            if row.get("active") or row.get("state") == "working":
+                age = tasklife.log_age(self.root, data)
+                limit = tasklife.active_limit(self.root)
+                if age is not None and age[0] < limit:  # still inside the time: it stops at its end (a row that works for another reason, or is past it, has no time to wait for)
+                    found.append(now + (limit - age[0]) + 1.0)
+            if ((row.get("agents") or {}).get("gate") or {}).get("n"):
+                oldest = taskagents.gate_oldest(self.root, data)
+                if oldest is not None:
+                    found.append(oldest + taskagents.GATE_MINUTES * 60 + 1.0)
+            return min(found) if found else None
+        except Exception:  # noqa: BLE001 - the light build is the net
+            return None
+
     @staticmethod
-    def _entry(row: Dict[str, Any], info: Dict[str, Any], began: float) -> Dict[str, Any]:
-        """What the hub keeps with a row for a partial build (`_aux`): where it stands in the folder list's order, its keys, and the wait and idle time as they were at `began`."""
-        return {"task": str(row.get("task") or ""), "upd": row.get("updated_at", ""), "k": [info["k0"], info["k1"], info["k2"]], "moved": bool(info["moved"]), "asked": bool(info["asked"]),
-                "at": began, "waited": row.get("waited_s"), "unheld": row.get("unheld_s")}
+    def _deadlines(aux: Any) -> Dict[str, float]:
+        """The hub's `deadlines`: row name -> when it next changes by the clock, from the entries the last build left."""
+        rows = aux.get("rows") if isinstance(aux, dict) else None
+        return {name: float(entry["due"]) for name, entry in rows.items() if isinstance(entry, dict) and entry.get("due") is not None} if isinstance(rows, dict) else {}
+
+    def _rows_first(self) -> Dict[str, Any]:
+        """The first build in two steps (`Hub.first_build`): the open tasks only (what a person looks at first) and what the answer holds besides the rows. The closed ones, and what depends on them (the cost rule of the open ones, the
+        line of the closed that are left out), come with the build of everything that follows at once. No `_aux`: a partial build has nothing to rest on until then."""
+        self.close_promoted()
+        result, _problems = taskboard.board_rows(self.root, False, 0, self.served, rewrite=False, hold=False)
+        rows = result["tasks"]
+        self._stages(rows, True)
+        for row in rows:
+            row["warn"] = []  # the cost rule compares with the closed tasks, which this build does not have: nothing unconfirmed is drawn, the build of everything brings it
+        return self._tail(rows, 0)
 
     def _rows(self) -> Dict[str, Any]:
         began = time.time()

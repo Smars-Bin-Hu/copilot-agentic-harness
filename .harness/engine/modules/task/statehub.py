@@ -101,8 +101,9 @@ def _same_exact(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
 
 
 class Hub:
-    def __init__(self, build: Callable[[], Dict[str, Any]], watch: Optional[Callable[[], Any]] = None, marks: Optional[Callable[[], Any]] = None, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(self, build: Callable[[], Dict[str, Any]], watch: Optional[Callable[[], Any]] = None, marks: Optional[Callable[[], Any]] = None, clock: Callable[[], float] = time.monotonic, wall: Callable[[], float] = time.time) -> None:
         self._build = build
+        self._wall = wall  # the wall clock the board's deadlines are in
         self._watch = watch
         self.explain: Optional[Callable[[str], Optional[Iterable[str]]]] = None  # a watched path that belongs to no task moved: which tasks does it concern? None = all. Supplied by the board; the hub knows nothing of what is in the file
         self.part: Optional[Callable[[FrozenSet[str], bool, Dict[str, Any], Any], Optional[Dict[str, Any]]]] = None  # 1.9.x: the rows of the named tasks only (and, with `tick`, of the rows a clock can change); None = build all. Supplied by the board
@@ -121,6 +122,10 @@ class Hub:
         self._pend_new: Set[str] = set()  # 1.9.x: names touched that the hub does not hold (a task just made): urgent, built alone when `part` can
         self._urgent_at = 0.0  # when the first urgent name of the pending ones arrived
         self._routine_at = 0.0  # no routine build before this time
+        self.deadlines: Optional[Callable[[Any], Dict[str, float]]] = None  # 1.9.x: from what the last build left (`_aux`), the wall-clock time each row next changes by the clock alone (a quiet limit, a window the gate counts in). Supplied by the board
+        self.first_build: Optional[Callable[[], Dict[str, Any]]] = None  # 1.9.x: the first build in two steps: this gives the rows that matter first (the open tasks), the build of everything follows at once. Supplied by the board
+        self._incomplete = False  # the snapshot held is the first, partial one: the check has nothing to compare yet
+        self._fired: Dict[str, float] = {}  # name -> wall time a deadline last made a touch of it
         self._pend_tail = False  # 1.9.x: only what the answer holds besides the rows moved (the last part of the board's general mark): built as a part build of no row
         self._urg_since: Dict[str, float] = {}  # name -> when the oldest urgent touch still to build arrived (for the meter: `hub.urgent.waited`, `hub.urgent.lag`)
         self._streak = 0  # urgent-only builds in a row (so routine and unnamed work is not starved by a stream of them)
@@ -281,6 +286,8 @@ class Hub:
                     self._dirty = True
                     self._dirty_at = now - COALESCE  # no one is going to add more: build now
                     self._urgent_at = min(self._urgent_at, now - COALESCE)
+            if looking and self.deadlines is not None:
+                self._fire_deadlines()
             mode = self._due(now)
             if looking and self.part is not None and now - self._light_base() >= LIGHT_EVERY:  # the clock rows: not starved by a stream of urgent or routine builds (with `clock_set` they are built only here, a few at a time, so only this counts)
                 self._light(now)
@@ -444,6 +451,26 @@ class Hub:
         else:
             self._last_light = self._clock()
 
+    def _deadline_list(self) -> Dict[str, float]:
+        aux = self._aux
+        if self.deadlines is None or aux is None:
+            return {}
+        try:
+            return {str(name): float(at) for name, at in self.deadlines(aux).items()}
+        except Exception:  # noqa: BLE001 - what cannot be told is left to the light build
+            return {}
+
+    def _fire_deadlines(self) -> None:
+        """A row whose time by the clock alone has come is touched (urgent, one row, no walk: no file of it moved), so it is built at that moment and not at the next light build. A row is not fired twice within 2 s."""
+        wall = self._wall()
+        for name, at in self._deadline_list().items():
+            if at <= wall and wall - self._fired.get(name, -1e9) >= 2.0:
+                self._fired[name] = wall
+                meter.add("hub.deadline")
+                self.touch(name, walk=False)
+        if len(self._fired) > 1000:
+            self._fired.clear()
+
     def _light_base(self) -> float:
         """When the light build is counted from: the last time any build looked at the clock rows (`_last_light`) when the board says which they are, else the last try."""
         return self._last_light if self.clock_set is not None else self._last_try
@@ -546,6 +573,10 @@ class Hub:
             due.append(0.0 if self._wake_full else max(self._last_scan + self._scan_every() - now, self._retry_at - now))
             if self._watch is not None:
                 due.append(self._last_watch + WATCH_EVERY - now)
+        if looking and self.deadlines is not None:
+            found = self._deadline_list()
+            if found:
+                due.append(min(found.values()) - self._wall() + 0.05)
         if self._marks is not None:
             due.append(self._last_marks + MARKS_EVERY - now)
         if self._dirty:
@@ -715,6 +746,13 @@ class Hub:
                     self._dirty_at = now
                     self._streak = 0
                     return None
+                if data is None and first and self.first_build is not None:  # the rows that matter first; the build of everything follows at once
+                    try:
+                        data, how = self.first_build(), "full"
+                        self._incomplete = True
+                    except Exception:  # noqa: BLE001 - what cannot be given in two steps is built in one
+                        trouble("statehub first build failed")
+                        data = None
                 if data is None:
                     data, how = self._build(), "full"
             data, aux = self._strip(data)
@@ -737,6 +775,15 @@ class Hub:
         ended = self._clock()
         self._aux = aux
         self._how = how
+        if self._incomplete:
+            if first:
+                with self._mlock:
+                    self._pend_all = True  # the rest: everything, as soon as the pause allows
+                self._dirty, self._dirty_at = True, now
+                aux = None  # nothing for a partial build to rest on yet
+                self._aux = None
+            elif took_all and how == "full":
+                self._incomplete = False
         if not only_urgent:
             self._streak = 0
             with self._mlock:
@@ -949,6 +996,8 @@ class Hub:
     def compare(self) -> List[Dict[str, str]]:
         """Build from the start now and list what differs from memory (the time fields do not count)."""
         snap = self.current()
+        if self._incomplete:
+            return []  # the first snapshot holds the open tasks only: the build of everything is on its way
         self._tell("")  # from the start means from the files: nothing the board kept of a task's folder serves this build
         with self._build_lock:
             began = self._clock()

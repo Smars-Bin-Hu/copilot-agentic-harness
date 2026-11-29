@@ -631,33 +631,40 @@ class RealHubTouchTests(ServeCase):
     def marks(self) -> Any:
         return (self.hub.mark("alpha"), self.hub.mark("beta"))
 
+    def assertMarks(self, want: Any) -> None:
+        """The board touches the hub after the answer is written (`touching` runs in `finally`), so a client can read the answer first: wait up to 2 s for the marks, then compare."""
+        until = time.monotonic() + 2.0
+        while self.marks() != want and time.monotonic() < until:
+            time.sleep(0.01)
+        self.assertEqual(self.marks(), want)
+
     def post(self, path: str, body: Dict[str, Any], **kw: Any) -> int:
         return self.request("POST", path, body, **kw)[0]
 
     def test_a_post_that_names_a_task_marks_that_task_only(self) -> None:
         alpha, beta = self.marks()
         self.post("/api/act", {"action": "pause", "task": "alpha"})
-        self.assertEqual(self.marks(), (alpha + 1, beta))
+        self.assertMarks((alpha + 1, beta))
         self.post("/api/act", {"action": "pause", "task": f"{tasks_dir()}/beta"})  # the folder path names the same row
-        self.assertEqual(self.marks(), (alpha + 1, beta + 1))
+        self.assertMarks((alpha + 1, beta + 1))
 
     def test_a_post_that_names_no_task_marks_every_task(self) -> None:
         alpha, beta = self.marks()
         with mock.patch.object(boardserve.Board, "act", lambda self, *args, **kw: {}):  # the real `pause` with no name acts on the current task of the case, whose own notices would count too
             self.post("/api/act", {"action": "pause"})
-        self.assertEqual(self.marks(), (alpha + 1, beta + 1))
+        self.assertMarks((alpha + 1, beta + 1))
 
     def test_a_post_with_a_list_of_tasks_marks_each_once(self) -> None:
         alpha, beta = self.marks()
         with mock.patch.object(boardserve.Board, "paired", lambda self, token: True), mock.patch.object(boardserve.Board, "archive", lambda self, data: {}):  # archive asks for a paired browser; what it does to the files is not this test's
             self.assertEqual(self.post("/api/archive", {"tasks": ["alpha", "beta", "alpha"]}), 200)
-        self.assertEqual(self.marks(), (alpha + 1, beta + 1))
+        self.assertMarks((alpha + 1, beta + 1))
 
     def test_a_handler_that_answers_an_error_still_marks(self) -> None:
         alpha, beta = self.marks()
         status = self.post("/api/act", {"action": "pause", "task": "alpha"})  # `pause` needs no pairing; the task is not there, so the handler answers an error
         self.assertGreaterEqual(status, 400)
-        self.assertEqual(self.marks(), (alpha + 1, beta))
+        self.assertMarks((alpha + 1, beta))
 
     def test_a_request_the_front_checks_refused_marks_nothing(self) -> None:
         before = self.marks()
@@ -668,13 +675,13 @@ class RealHubTouchTests(ServeCase):
         connection.request("POST", "/api/act", body="[1]", headers={"Host": f"127.0.0.1:{self.port}", boardserve.HEADER: "1"})
         self.assertEqual(connection.getresponse().status, 400)
         connection.close()
-        self.assertEqual(self.marks(), before)
+        self.assertMarks(before)
 
     def test_a_post_refused_because_the_browser_is_not_paired_marks_nothing(self) -> None:
         before = self.marks()
         for path in ("/api/create", "/api/reach"):  # these answer `unpaired` inside their own branch
             self.assertEqual(self.post(path, {"task": "alpha"}), 403, path)
-        self.assertEqual(self.marks(), before)
+        self.assertMarks(before)
         self.post("/api/act", {"action": "pause", "task": "alpha"})  # a path that does not need pairing at the front still touches
         self.assertEqual(self.marks()[0], before[0] + 1)
 
@@ -682,7 +689,7 @@ class RealHubTouchTests(ServeCase):
         before = self.marks()
         for path, body in (("/api/board", {}), ("/api/desk", {"task": "alpha"}), ("/api/act", {"action": "pause", "task": "alpha", "step": "preview"}), ("/api/close", {"task": "alpha", "step": "steps"})):
             self.post(path, body)
-        self.assertEqual(self.marks(), before)
+        self.assertMarks(before)
 
     def test_row_name_takes_a_path_or_a_name(self) -> None:
         name = boardserve.Board.row_name

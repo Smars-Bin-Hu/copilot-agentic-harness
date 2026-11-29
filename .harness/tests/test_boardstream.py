@@ -577,6 +577,9 @@ class RealHubMarksTests(RealHubMeterTests):
         now = [time.monotonic() + 100.0]
         hub._clock = lambda: now[0]
         hub.step()
+        for _ in range(2):  # a name the board cannot place alone (the first look at the pulse) is built as a change nobody could name, after the pause
+            now[0] += statehub.BUILD_GAP_MAX + 1
+            hub.step()
         before = hub.builds()
         now[0] += 0.3
         hub.step()

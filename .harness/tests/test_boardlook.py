@@ -368,6 +368,8 @@ class RealScanTests(RealHubCase):
 
     def test_with_no_page_in_front_a_hand_edit_is_not_seen_and_no_file_is_looked_at(self) -> None:
         self.page(False)
+        for _ in range(2):  # what was told before (and built as a change nobody could name after the pause) is built first
+            self.step(statehub.BUILD_GAP_MAX + 1)
         paths, builds = self.count("hub.watch.paths"), self.hub.builds()
         self.edit("job2", title="by hand")
         for _ in range(20):

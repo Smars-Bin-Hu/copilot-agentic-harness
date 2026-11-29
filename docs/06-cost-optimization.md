@@ -352,7 +352,29 @@ A missed change only makes the screen late. The hooks, the gate and the `harness
 
 What you may notice: the five files a task is steered by (`TASK.md`, `REQ.md`, `PLAN.md`, `TODO.md` and the state file) are watched, and a hand edit of one shows within 15 s while a page is open. A hand edit of any other file of a task shows when the agent is told of it (the message itself tells the board), when you come back to the page, or at the next scan. Editing task files by hand is not what the harness expects of you anyway.
 
+### Second step: the screen moves at the press, urgent changes first
+
+- **At the press, the page draws what you asked for**, before the board answers: "Pausing…" beside the state the task still has, a new task as a grey row, a decision as "Sent: Approve", "Saving…" beside a setting. The board says at once that it took the call, so another open tab draws the same. The confirmed state replaces it when it comes; nothing is drawn as done before it is.
+- **"Not applied" is not "failed".** When the task had already changed (paused already, closed meanwhile), the page says so in a neutral line that goes by itself. Words you sent that did not apply are kept on the page with Copy and Retry.
+- **Urgent changes are built first and alone.** A call that may change what you see (a held or refused call, a question, a write, the first call after a wait, the board's own buttons) rebuilds that task's row at once. A read of a task already at work waits up to 5 s and is built with others. Big rebuilds go a few rows at a time, with urgent ones in between, and a row whose text changes with the clock is rebuilt at the moment it changes.
+- **The List redraws only the rows that changed.**
+
+Measured the same way, old and new code back to back on the same machine (10 tasks working, a hook moves one task to "waiting for you"):
+
+| | before | after |
+| --- | ---: | ---: |
+| Press to the intent drawn on the row (List menu Pause, approve, void, new task, rename) | the button said "Working…" until the answer | 2 to 9 ms |
+| Another open tab learns of the press | at the result | 3 to 6 ms |
+| "Waiting for you" reaches the List, median | 2.9 to 13.7 s | 1.8 to 3.4 s |
+| The same, worst | 11.5 to 14 s | 3.8 to 9.4 s |
+| 201 tasks: the page's work for one change, median / worst | 58 / 63 ms | 14 / 37 ms |
+| A hook's PreToolUse, median | 5.2 to 5.5 s | 5.2 to 5.6 s |
+| Right after a busy stretch: rounds where the board's memory differed from a fresh computation | 8 of 13 | 0 of 15 |
+
+The slowed copy charges more for a file operation than the office machine does. Measured there later (one run): reading a small file takes about 0.2 ms, a write about 1 ms, a rename about 1 ms, but starting a Python process 0.4 s at the median, over 5 s for one start in ten, and much more when several start at once. So on that machine the board's file work weighs far less than these tables suggest, and the hooks' own process starts weigh more.
+
 ### What is not solved yet
 
 - What the board costs while nothing happens grows with the number of open tasks and with the number of files in their folders, so one number for "the board at rest" says little. Close or archive the tasks that are done.
-- With 10 tasks running at once, one rebuild of every task is slow (several seconds): file operations are saturated, and the judging service, which now judges several calls side by side, takes most of them. That is the right priority, the agents' work before the freshness of the screen, but under such a load a change can take up to about 10 s to reach the List, and the slowest request of a task page far longer than its average.
+- With 10 tasks running at once on the slowed copy, a change still takes 2 to 3 s to reach the List, at worst about 9 s: building one row costs its file operations, and they queue behind the hooks'. That is the right priority, the agents' work before the freshness of the screen. On the office machine, where file operations are cheaper, this should be shorter; it is being measured there.
+- The first rebuild after the board starts covers every task in one piece (about 40 s with 200 tasks on the slowed copy). The open tasks are shown first and the closed ones follow; the List says so meanwhile.

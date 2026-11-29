@@ -70,6 +70,21 @@ const INTENT = (function () {
     Promise.resolve(promise).then(end, end);
     return node;
   }
+  // Class 2, my own thing (a setting, a name): the new value is already in the control (the person's own input); a small "Saving…" stands beside it until the board says. On a refusal `undo` puts the old value back
+  // (a choice; a typed text is left where it is, the person's words are never taken away) and the reason stands beside the control for a few seconds.
+  function saving(control, promise, undo) {
+    const host = control && control.parentNode;
+    if (!host || !promise || !promise.then) return null;
+    const node = h("span", {class: "intent saving"}, spinner(), h("span", {class: "intent-word"}, t("waits.intent.saving")));
+    host.insertBefore(node, control.nextSibling);
+    promise.then(() => node.remove(), (error) => {
+      if (undo) { try { undo(); } catch (failure) { /* the control is gone */ } }
+      node.replaceChildren(h("span", {class: "intent-word"}, t("waits.intent.notsaved", {why: firstSentence(error && error.message)})));
+      node.classList.add("own-failed");
+      setTimeout(() => node.remove(), 8000);
+    });
+    return node;
+  }
   // The neutral line of a call the rule did not apply (the state had already changed). It fades by itself (page.css) and the store drops the intent a moment later.
   // The server's refusal reads "Task x is already paused. To go on: `command`": the board shows the first sentence only (a command text on the board is a button or nothing, never words).
   const firstSentence = (text) => { const flat = String(text || "").replace(/`[^`]*`/g, "").trim(); const found = /^[^]*?(?:[\u3002\uff01\uff1f]|[.!?](?=\s|$))/.exec(flat); return (found ? found[0] : flat).trim(); };
@@ -116,5 +131,5 @@ const INTENT = (function () {
   const sigOf = (task) => (served() && task ? STORE.read().sig(task) : "");
   const held = (task, act) => typeof ACTIONS !== "undefined" && ACTIONS.conflicts(task, act);
 
-  return {progress, sent, shadow, where, notApplied, beside, wrap, badge, collapse, sigOf, held, wordOf, changing, deciding};
+  return {progress, sent, shadow, where, saving, notApplied, beside, wrap, badge, collapse, sigOf, held, wordOf, changing, deciding};
 })();

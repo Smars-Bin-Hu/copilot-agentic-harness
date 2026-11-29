@@ -16,7 +16,9 @@ const Run = (function () {
     no.addEventListener("click", view.close);
     go.addEventListener("click", () => {
       go.disabled = true;
-      SERVE.post("/api/run", {op: "start", task, command: text}).then((data) => { view.close(); open(task, data.result); },
+      const starting = SERVE.post("/api/run", {op: "start", task, command: text});
+      said.replaceChildren(); INTENT.where(said, starting, t("board.serve.working"));  // class 6: the progress stands where the answer will
+      starting.then((data) => { view.close(); open(task, data.result); },
         (error) => { go.disabled = false; said.replaceChildren(...SERVE.reasons(error.message || error)); });
     });
   }

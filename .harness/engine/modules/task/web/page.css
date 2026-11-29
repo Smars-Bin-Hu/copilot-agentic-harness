@@ -311,6 +311,7 @@ tr.making .mk-name{display:inline-block;max-width:100%;overflow:hidden;text-over
 .intent .intent-wait:empty,.intent .intent-busy:empty{display:none}
 .intent.sent{padding:1px 8px;border:1px dashed var(--line2);border-radius:999px}
 .intent.where{display:flex;margin:6px 0}
+.intent.own-failed{color:var(--bad)}
 .intent.not-applied{padding:1px 8px;border-radius:999px;border:1px solid var(--line);animation:intent-fade 6s ease-in forwards}
 @keyframes intent-fade{0%,70%{opacity:1}100%{opacity:0}}
 .intent-badge{position:absolute;top:2px;right:2px;display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border-radius:50%;background:var(--card);border:1px solid var(--line2);color:var(--soft);cursor:help}

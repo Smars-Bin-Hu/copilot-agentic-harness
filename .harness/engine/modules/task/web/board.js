@@ -400,6 +400,7 @@ function homeMark() {
 
   // The list is drawn row by row (1.9.x, step 51): one node for each task is kept under its name and replaced only when its row (`v`, or the whole row when it has none), its intents or what else the row shows
   // changed; nodes are moved only when the order changed, and removed when a task left the list or the filter. The table, its header row and its scroll box are made once.
+  const SLIDE_MAX = 60;  // a list with more rows than this does not slide its rows to their new places
   const kept = new Map();  // "row:<name>" or "making:<name>" -> {node, sig}
   const keyOf = new WeakMap();  // a node of the table -> its key in `kept`
   let tableNode = null, headNode = null, scrollBox = null, legendNode = null;
@@ -441,7 +442,7 @@ function homeMark() {
     const order = (list) => list.join("\u0001");
     const had = Array.from(tableNode.children).slice(1).map((node) => keyOf.get(node)).filter(Boolean);
     const structural = order(had) !== order(want.map((one) => one[0])) || had.length !== want.length;
-    const before = structural ? rowTops() : null;  // the rows are measured only when one comes, goes or moves; a change inside a row costs no measuring
+    const before = structural && want.length <= SLIDE_MAX ? rowTops() : null;  // the rows are measured only when one comes, goes or moves (a change inside a row costs no measuring), and only in a list short enough to slide: with hundreds of rows the two measurings (a forced layout of the whole table each) were the slowest event, and most rows that would slide are off screen
     for (const [key, entry] of kept) if (!wanted.has(key)) { entry.node.remove(); kept.delete(key); }
     const nodes = [];
     for (const [key, sig, make] of want) {

@@ -744,7 +744,9 @@
       if (event.key !== "Enter" || busy || event.isComposing) return;
       event.preventDefault();
       busy = true; input.disabled = true; said.textContent = "";
-      ACTIONS.call("/api/title", {task: desk.name, title: input.value.trim()}, {act: "title"}).then(() => { end(); SERVE.done(); },
+      const renaming = ACTIONS.call("/api/title", {task: desk.name, title: input.value.trim()}, {act: "title"});
+      INTENT.saving(input, renaming, null);  // the typed name stays in the box on a refusal
+      renaming.then(() => { end(); SERVE.done(); },
         (error) => { busy = false; input.disabled = false; said.textContent = t("desk.waits.name.fail", {why: String((error && error.message) || error)}); input.focus(); });
     });
     input.addEventListener("blur", () => { if (!busy && !said.textContent) end(); });
@@ -884,7 +886,11 @@
       room.disabled = !sizes.length;
     }
     fillFor(now, info.thinking || (desk.chat && (desk.chat.fusion || desk.chat.effort)) || "", info.context);
-    const save = (id, thinking, context) => ACTIONS.call("/api/setting", {task: desk.name, id, thinking, context}, {act: "setting"}).then(() => SERVE.done(), (error) => { SERVE.failed(error); SERVE.done(); });
+    const save = (id, thinking, context) => {
+      const call = ACTIONS.call("/api/setting", {task: desk.name, id, thinking, context}, {act: "setting"});
+      call.then(() => SERVE.done(), (error) => { SERVE.failed(error); SERVE.done(); });
+      INTENT.saving(pick, call, null);  // "Saving…" beside the model box; the reason is told by SERVE.failed as before
+    };
     const switching = h("p", {class: "set-warn", hidden: true});
     const warnSwitch = () => {  // the next message moves the chat to another model: its cache is of no use there
       const from = running, to = pick.value, name = (id) => (models.find((item) => item.id === id) || {}).name || id;
@@ -899,7 +905,12 @@
       const found = (info.options || {})[key];
       if (!found) return null;
       const select = h("select", {"aria-label": label}, found.choices.map((item) => h("option", {value: item.id, selected: item.id === found.value ? "" : null}, item.label)));
-      select.addEventListener("change", () => ACTIONS.call("/api/chatconfig", {task: desk.name, [key]: select.value}, {act: "chatconfig"}).then(() => SERVE.done(), (error) => { SERVE.failed(error); SERVE.done(); }));
+      let was = select.value;  // the value the board holds: a refusal puts it back
+      select.addEventListener("change", () => {
+        const call = ACTIONS.call("/api/chatconfig", {task: desk.name, [key]: select.value}, {act: "chatconfig"});
+        call.then(() => { was = select.value; SERVE.done(); }, () => { /* told beside the control by INTENT.saving */ SERVE.done(); });
+        INTENT.saving(select, call, () => { select.value = was; });
+      });
       return h("label", {class: "set-field"}, h("span", {class: "sub"}, label), select);
     };
     const otherMode = () => {  // Plan and Autopilot are not offered here: a task has its own plan and autorun. One set in VS Code is shown, with the way back
@@ -3191,10 +3202,10 @@
         if (all) loader.told("all"); else if (stream) loader.told("stream");
         if (all || near) pull();
       };
-      const ask = (what) => {  // `all` (the row, the chat link, a new start): at most one ask a second. `near` (the task's own mark moved) and `stream` (the chat's file): at most one every 3 s, the pace of the poll they replace
+      const ask = (what) => {  // `all` (the row's `v`, the chat link, a new start changed): at once. `near` (only the task's own mark moved: a routine call) and `stream` (the chat's file): at most one every 5 s
         kinds.add(what);
         clearTimeout(timer);
-        timer = setTimeout(run, Math.max(0, (kinds.has("all") ? 1000 : 3000) - (Date.now() - pulledAt)));
+        timer = setTimeout(run, kinds.has("all") ? 0 : Math.max(0, 5000 - (Date.now() - pulledAt)));
       };
       STORE.onSide((topic, unused, line) => {
         if (topic !== TOPIC || !line) return;

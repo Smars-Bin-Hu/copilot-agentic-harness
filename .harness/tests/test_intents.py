@@ -80,7 +80,7 @@ class El {
 class Text { constructor(text) { this.text = text; this.parentNode = null; } get textContent() { return this.text; } }
 const h = (tag, attrs, ...kids) => new El(tag, attrs, kids);
 const spinner = () => h("span", {class: "spin"});
-const TEXT = {"waits.intent.pausing": "Pausing…", "waits.intent.sent": "Sent: {what}", "waits.intent.waited": "waited {n} s", "waits.intent.busy": "busy", "waits.intent.notapplied": "Not applied: {why}", "board.serve.working": "Working…", "board.action.approve-action": "Approve"};
+const TEXT = {"waits.intent.saving": "Saving…", "waits.intent.notsaved": "Not saved: {why}", "waits.intent.pausing": "Pausing…", "waits.intent.sent": "Sent: {what}", "waits.intent.waited": "waited {n} s", "waits.intent.busy": "busy", "waits.intent.notapplied": "Not applied: {why}", "board.serve.working": "Working…", "board.action.approve-action": "Approve"};
 const t = (key, values) => (Object.prototype.hasOwnProperty.call(TEXT, key) ? TEXT[key] : key).replace(/\{(\w+)\}/g, (w, n) => (values && n in values ? String(values[n]) : w));
 const row = (name, v, more) => Object.assign({name, v, status: "open", state: "quiet"}, more || {});
 const E = {core: "hub", epoch: "e1", seq: 7, rows: [row("a", 1), row("b", 1)]};
@@ -324,6 +324,31 @@ posts[0].no("not the code", {}); await assert.rejects(done, /not the code/);
 INTENT.collapse(card, "a", "approve", "X1"); assert.strictEqual(card.classList.contains("is-sent"), false); assert.strictEqual(card.firstChild.textContent, "the call");
 """)
 
+    def test_class_two_shows_saving_beside_the_control_and_undoes_a_choice_but_never_a_typed_text(self) -> None:
+        self.run_js(self.BASIC, r"""
+const {INTENT} = api;
+const host = h("label"); const select = h("select"); select.value = "new"; host.append(select);
+let end, fail; const p = new Promise((res, rej) => { end = res; fail = rej; });
+let undone = 0; INTENT.saving(select, p, () => { undone++; select.value = "old"; });
+assert.strictEqual(host.children.length, 2); assert.strictEqual(host.children[1].textContent, "Saving…");   // the new value stays, "Saving…" stands beside it
+end(); await settle(); await settle(); assert.strictEqual(host.children.length, 1); assert.strictEqual(undone, 0);
+const box = h("div"); const input = h("input"); input.value = "my typed name"; box.append(input);
+const q = Promise.reject(Object.assign(new Error("Name too long. Cut it."), {data: {}})); q.catch(() => {});
+INTENT.saving(input, q, null); await settle(); await settle();
+assert.strictEqual(input.value, "my typed name");                                  // a typed text is left where it is
+assert.strictEqual(box.children[1].textContent, "Not saved: Name too long.");
+const r = Promise.reject(new Error("refused")); r.catch(() => {}); INTENT.saving(select, r, () => { undone++; select.value = "old"; }); await settle(); await settle();
+assert.strictEqual(undone, 1); assert.strictEqual(select.value, "old");           // a choice goes back to the value the board holds
+""")
+
+    def test_the_gaps_of_round_two_are_wired(self) -> None:
+        text = {name: re.sub(r"//[^\n]*", "", source(name)) for name in ("readyui.js", "run.js", "serve.js", "task.js", "super.js", "desk.js")}
+        for name in ("readyui.js", "run.js", "serve.js", "task.js"):
+            self.assertIn("INTENT.where(", text[name], name)  # class 6: gh sign-in and doctor, run script, pair, export
+        self.assertEqual(text["super.js"].count("ACTIONS.conflicts("), 2)  # the mate menu's Stop and the act cards
+        self.assertIn("INTENT.saving(", text["desk.js"])
+        self.assertIn('kinds.has("all") ? 0 : Math.max(0, 5000', text["desk.js"])  # `v` changed: at once; only the mark: every 5 s
+
     def test_progress_where_the_answer_will_appear_ends_with_the_answer(self) -> None:
         self.run_js(self.BASIC, r"""
 const {INTENT} = api;
@@ -396,6 +421,19 @@ const tops = page.counts.tops;
 for (let n = 0; n < 10; n++) { const next = all.slice(); next[n * 7] = row("t" + n * 7, 2); page.set({rows: next, shown: next}); page.drawTable(); all.splice(0, all.length, ...next); }
 assert.strictEqual(page.counts.line, 210);          // ten events, one row each: not 2000
 assert.strictEqual(page.counts.tops, tops);         // and no row measured: nothing came, went or moved
+""")
+
+    def test_a_long_list_measures_and_slides_nothing_on_a_reorder_or_a_removal_and_is_quick(self) -> None:
+        self.run_js_list(r"""
+const all = Array.from({length: 200}, (_, n) => row("t" + n, 1));
+page.set({rows: all, shown: all}); page.drawTable();
+const tops = page.counts.tops, slides = page.counts.slide;
+const moved = all.slice(); moved.unshift(moved.pop());                       // the last task goes first
+let at = process.hrtime.bigint(); page.set({shown: moved}); page.drawTable(); const reorder = Number(process.hrtime.bigint() - at) / 1e6;
+const fewer = moved.slice(5); at = process.hrtime.bigint(); page.set({shown: fewer}); page.drawTable(); const removal = Number(process.hrtime.bigint() - at) / 1e6;
+assert.strictEqual(page.counts.tops, tops); assert.strictEqual(page.counts.slide, slides);   // no measuring of 200 rows
+assert.strictEqual(page.tableBox.firstChild.firstChild.children.length, 196); assert.strictEqual(page.counts.line, 200);
+assert.ok(reorder < 100 && removal < 100, reorder + " " + removal);
 """)
 
     def test_the_list_moves_rows_only_when_the_order_changed_and_drops_a_row_that_left(self) -> None:

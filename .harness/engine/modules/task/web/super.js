@@ -312,10 +312,11 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     function mateMenuOpen(mate) {
       mateMenuClose(false);
       const task = mate.dataset.task, works = mateMenuWorks(task);
-      const item = (key, onClick) => {
+      const item = (key, onClick, act) => {
         const node = h("button", {type: "button", role: "menuitem", class: "sa-skin sa-mateitem"}, t(key));
-        node.disabled = !works;
-        node.title = works ? "" : t(MATE.idle);
+        const held = Boolean(act) && ACTIONS.conflicts(task, act);  // another state change of this task is on its way (step 51)
+        node.disabled = !works || held;
+        node.title = held ? t("waits.intent.conflict") : works ? "" : t(MATE.idle);
         node.addEventListener("click", onClick);
         return node;
       };
@@ -331,7 +332,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const steerIn = steerBox(task, (words) => send(() => mateSteer(task, words), t("super.mate.steered", {task}), steerIn.go), "sa-materow");
       const lineRow = steerIn.row;
       const steer = item("super.mate.steer", () => steerIn.open());
-      const stop = item("super.mate.stop", () => send(() => mateStop(task), t("super.mate.stopped", {task}), stop));
+      const stop = item("super.mate.stop", () => send(() => mateStop(task), t("super.mate.stopped", {task}), stop), "stop");
       mateMenuNode = h("div", {class: "sa-skins sa-matemenu", role: "menu", "aria-label": t("super.mate.menu", {task})}, h("div", {class: "sa-skins-head"}, task), steer, lineRow, stop, said);
       mateMenuFrom = mate;
       sv.append(mateMenuNode);
@@ -611,6 +612,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         button.dataset.settle = String(SETTLE_MS);
         button.addEventListener("click", () => { state.pressed.set(at, stamp()); holdAfterMark(button, one.task); });  // the board's button does the work (and asks its code or dialog); the next check shows the result
       }
+      const heldAct = one.action === "stop" ? "stop" : ({compact: "compact", retry: "retry", "autorun off": "autorun"})[one.action] || "";  // the same rule as the List and the task page: a state change of this task is on its way, so this one waits (step 51)
+      if (heldAct && ACTIONS.conflicts(one.task, heldAct)) { button.disabled = true; button.title = t("waits.intent.conflict"); }
       return h("div", {class: "sa-actrow"}, h("div", {class: "sa-acthead"}, taskLink(one.task), button), one.action === "steer" && one.text ? h("div", {class: "sa-acttext"}, one.text) : null, said);
     }
     function actAll(state) {
@@ -1744,7 +1747,14 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       }, () => { pulseOff = Date.now() + 60000; });  // an older board has no pulse: the 5 s poll alone, look again in a minute
     }
     document.addEventListener("visibilitychange", () => { if (live() && !document.hidden) poll().then(schedule, schedule); });
-    if (typeof STORE !== "undefined") STORE.watch(() => { if (STORE.on() && heard) drawTeam(mates, served); });  // an intent came or went (this page's press, another tab's, the super agent's): the avatars show it in this frame (drawTeam does nothing when nothing changed)
+    let teamVer = "";
+    if (typeof STORE !== "undefined") STORE.watch(() => {  // only when an intent came or went: every other change of the store leaves the avatars alone (drawTeam's signature is the whole queue as text, too much to work out for each event of a board with hundreds of tasks)
+      if (!STORE.on() || !heard) return;
+      const ver = STORE.read().ver;
+      if (ver === teamVer) return;
+      teamVer = ver;
+      drawTeam(mates, served);
+    });  // an intent came or went (this page's press, another tab's, the super agent's): the avatars show it in this frame (drawTeam does nothing when nothing changed)
     // 1.9.x: with the store on, a change of the rows asks for the queue at once; the timer stays as the fallback. Never two at a time: a change that comes meanwhile asks once more.
     if (typeof STORE !== "undefined") {
       STORE.onSide((topic) => { if (topic === "super") fromStream(); });

@@ -343,9 +343,10 @@ const Lobby = (function () {
     function flip(change) {
       const was = new Map();
       const all = () => [...slots.values(), ...makers.values()];
-      if (!still) for (const entry of all()) was.set(entry, entry.slot.getBoundingClientRect());
+      const slide = !still && slots.size + makers.size <= 60;  // with hundreds of robots the two measurings of every robot (a forced layout each) cost more than the slide is worth
+      if (slide) for (const entry of all()) was.set(entry, entry.slot.getBoundingClientRect());
       change();
-      if (still) return;
+      if (!slide) return;
       for (const entry of all()) {
         const before = was.get(entry);
         if (!before || !entry.slot.animate) continue;

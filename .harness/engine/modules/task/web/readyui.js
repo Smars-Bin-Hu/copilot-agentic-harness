@@ -33,6 +33,7 @@ const READY = (function () {
     if (!answer || !answer.then) return;
     const label = node.textContent;
     node.disabled = true;
+    if (typeof INTENT !== "undefined" && node.parentNode && fix.to !== "hookack") INTENT.where(node.parentNode, answer, t("board.serve.working"));  // class 6 (gh sign-in, doctor, sync): the progress stands where the answer will, with the seconds waited
     answer.then(() => { node.disabled = false; }, (error) => { node.disabled = false; node.textContent = (error && error.message ? error.message : String(error)).slice(0, 160); node.title = label; });
   }
 

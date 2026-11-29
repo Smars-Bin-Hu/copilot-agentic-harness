@@ -1384,6 +1384,79 @@ def meter_count(*names: str) -> List[int]:
     return [found.get(name, 0) for name in names]
 
 
+class LightSliceTests(unittest.TestCase):
+    """1.9.x step 52 (after the slow copy): the light build builds the clock rows a few at a time, with urgent work in between, and the meter says how long each kind of build took and how long an urgent touch waited."""
+
+    def setUp(self) -> None:
+        self.f = Fake()
+        self.addCleanup(meter.enable, False)
+        quiet = mock.patch.object(statehub, "trouble", lambda what: None)
+        quiet.start()
+        self.addCleanup(quiet.stop)
+        meter.enable(True)
+        self.f.rows = [{"name": "t%02d" % at, "stage": "plan"} for at in range(3)] + [{"name": "c%02d" % at, "state": "working"} for at in range(10)]
+        self.pieces: List[Any] = []
+        self.hub: Any = None
+        self.touch_at: Dict[int, str] = {}
+        self.spend = 0.5
+
+    def part(self, names: Any, tick: bool, snap: Dict[str, Any], aux: Any) -> Any:
+        if len(self.pieces) in self.touch_at:
+            self.hub.touch(self.touch_at.pop(len(self.pieces)))
+        self.pieces.append((set(names), tick))
+        self.f.now += self.spend
+        rows = [dict(row, stage="built") if row["name"] in names else dict(row) for row in snap["rows"].values()]
+        return dict(self.f.extra, rows=rows, _aux={"computed": len(names)})
+
+    def make(self) -> Hub:
+        hub = Hub(lambda: dict(self.f.build(), _aux={}), clock=self.f.clock)
+        hub.part = self.part
+        hub.clock_set = lambda snap: [name for name in snap["rows"] if name.startswith("c")]
+        hub.step()
+        self.hub = hub
+        return hub
+
+    def stat(self, name: str) -> Any:
+        for row in meter.snapshot().get("rows", []):
+            if row.get("name") == name:
+                return row
+        return {}
+
+    def test_the_clock_rows_are_built_a_few_at_a_time_and_an_urgent_touch_goes_between(self) -> None:
+        hub = self.make()
+        self.touch_at[0] = "t01"  # while the first light piece is built
+        self.f.now += statehub.LIGHT_EVERY + 1
+        hub.step()
+        built = [names for names, tick in self.pieces if names]
+        light = [names for names in built if names & {"c%02d" % at for at in range(10)}]
+        self.assertTrue(all(len(names) <= statehub.SLICE for names in light))
+        self.assertEqual(set().union(*light), {"c%02d" % at for at in range(10)})
+        self.assertGreaterEqual(len(light), 3)
+        self.assertTrue(all(tick is False for _names, tick in self.pieces))  # the pieces name their rows: no clock to look at in them
+        order = [names for names in built]
+        self.assertEqual(order.index({"t01"}), order.index(light[0]) + 1)  # right after the first piece, before the others
+        self.assertGreaterEqual(self.stat("hub.light.slice").get("n", 0), 2)
+
+    def test_the_meter_has_the_wall_time_of_each_kind_and_the_wait_and_lag_of_an_urgent_touch(self) -> None:
+        hub = self.make()
+        self.f.now += statehub.LIGHT_EVERY + 1
+        hub.step()
+        hub.touch("t00")
+        self.f.now += statehub.COALESCE + 0.01
+        hub.step()
+        self.assertGreater(self.stat("hub.time.light").get("n", 0), 0)
+        self.assertEqual(self.stat("hub.time.urgent").get("n"), 1)
+        self.assertEqual(self.stat("hub.urgent.waited").get("n"), 1)
+        lag = self.stat("hub.urgent.lag")
+        self.assertEqual(lag.get("n"), 1)
+        self.assertGreaterEqual(lag.get("max_ms", 0), (statehub.COALESCE + self.spend) * 1000 - 50)  # from the touch to the publish: the coalescing and the build
+        hub.touch("t01", walk=False, urgent=False)
+        self.f.now += statehub.ROUTINE_EVERY + 1
+        hub.step()
+        self.assertEqual(self.stat("hub.urgent.lag").get("n"), 1)  # a routine touch is not an urgent one
+        self.assertGreater(self.stat("hub.time.routine").get("n", 0), 0)
+
+
 class TwoLooksTests(unittest.TestCase):
     def run_looks(self, hub: Scripted, **kw: Any) -> List[Dict[str, str]]:
         return statehub.two_looks(hub, sleep=hub.sleep, clock=hub.clock, **kw)

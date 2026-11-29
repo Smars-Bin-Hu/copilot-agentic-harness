@@ -627,6 +627,7 @@ class Board:
         self.ready.looking = self.looks.watching  # 1.9.x: the Enter checks are kept fresh only while a page looks
         self.link.looking = self.looks.watching  # ... and the list of models is read again only while a page looks
         self.hub.scan_set = self.scan_names
+        self.hub.clock_set = lambda snap: self._clock_names(snap["rows"])  # the light build builds the rows a clock can change a few at a time
         self.hub.on_scan_every = self.scan_every_is
         filecache.keep(WALK_KEEP_S)
         self.versions = taskparts.Versions(base=int(time.time() * 1000))  # a version of this run is never one of the run before
@@ -1030,7 +1031,9 @@ class Board:
             return None
         now = time.time()
         with filecache.one_pass():
-            if self.close_promoted():  # a task was closed here: its row and the line of the closed ones changed
+            with meter.timed("hub.part.sweep"):
+                promoted = self.close_promoted()
+            if promoted:  # a task was closed here: its row and the line of the closed ones changed
                 return None
             chosen = set(names) | (set(self._clock_names(old)) if tick else set())
             chosen |= {name for name, row in old.items() if self._wait_start(row) is None and row.get("waited_s") is not None}  # a wait the row cannot count on by itself (an ask of the chat: its start is not in `waiting_from`) is worked out again
@@ -1054,14 +1057,16 @@ class Board:
             use_events = taskinsight.events_allowed(self.root)
             fresh: Dict[str, Dict[str, Any]] = {}
             for name in sorted(where):
-                row, _problems = taskboard.board_one(self.root, where[name], self.everything, listed, 0, self.served, False, False, use_events)
+                with meter.timed("hub.part.row"):
+                    row, _problems = taskboard.board_one(self.root, where[name], self.everything, listed, 0, self.served, False, False, use_events)
                 if row is None or str(row.get("name") or "") != name or (name in old and row.get("status") != old[name].get("status") and not self._shape_ok(snap)):
                     return None
                 if name not in old and not self._shape_ok(snap):
                     return None
                 fresh[name] = row
             order = list(fresh)
-            info = self._stages([fresh[name] for name in order], False)
+            with meter.timed("hub.part.stages"):
+                info = self._stages([fresh[name] for name in order], False)
             moved_closed: List[Dict[str, Any]] = []  # the rows whose change may move the cost rule of the open ones: the old and the new row of a closed task that changed, or of a task that changed its status
             for name in order:
                 before = old.get(name)
@@ -1103,14 +1108,16 @@ class Board:
                 for row in now_listed:
                     if row.get("status") == "open" and str(row.get("kind") or "") in kinds:
                         taskboard.board_warn(self.root, row, now_listed)
-            listing = list(rows)  # the order `list_tasks` and `_rows` make: the folders' order, the newest first, the key of the list; and, as `_rows` does it, once more by each later key when any row moved or waits for an ask
-            listing.sort(key=lambda name: index[str(entries[name]["task"])])
-            listing.sort(key=lambda name: entries[name]["upd"], reverse=True)
-            for step, flag in ((0, None), (1, "moved"), (2, "asked")):
-                if flag is None or any(entries[name][flag] for name in listing):
-                    listing.sort(key=lambda name, step=step: self._shifted(entries[name]["k"][step], delta.get(name, 0)))
-            ordered = [rows[name] for name in listing]
-            out = self._tail(ordered, int(snap["extra"].get("hidden") or 0), False)
+            with meter.timed("hub.part.sort"):
+                listing = list(rows)  # the order `list_tasks` and `_rows` make: the folders' order, the newest first, the key of the list; and, as `_rows` does it, once more by each later key when any row moved or waits for an ask
+                listing.sort(key=lambda name: index[str(entries[name]["task"])])
+                listing.sort(key=lambda name: entries[name]["upd"], reverse=True)
+                for step, flag in ((0, None), (1, "moved"), (2, "asked")):
+                    if flag is None or any(entries[name][flag] for name in listing):
+                        listing.sort(key=lambda name, step=step: self._shifted(entries[name]["k"][step], delta.get(name, 0)))
+                ordered = [rows[name] for name in listing]
+            with meter.timed("hub.part.tail"):
+                out = self._tail(ordered, int(snap["extra"].get("hidden") or 0), False)
         out["_aux"] = {"everything": self.everything, "computed": len(fresh), "dup": False, "rows": entries, "folders": folders}
         return out
 

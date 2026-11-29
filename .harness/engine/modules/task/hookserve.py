@@ -309,8 +309,10 @@ class HookService:
             self.local.judged = ""
             self.local.raw = ""
             self.local.output = None
+            self.local.done = None
             self.local.mark = mark  # `serve` keeps what it measured here (its signature is the socket only)
             self.serve(sock)
+            self.local.done = time.monotonic()  # the answer is given: `tell_judged` measures what is left until the board has the note
         except BaseException:  # noqa: BLE001 - nothing of a request may reach the board; the hook process judges the call itself
             pass
         finally:
@@ -332,6 +334,7 @@ class HookService:
             session = getattr(self.local, "judged", "")
             callback = self.on_judged
             if session and callback is not None:
+                done = getattr(self.local, "done", None)
                 if takes_kind(callback):
                     raw = getattr(self.local, "raw", "")
                     kind = self.kind_of(raw, self.hook)
@@ -341,6 +344,8 @@ class HookService:
                         callback(session, kind)
                 else:
                     callback(session)
+                if done is not None:
+                    meter.add("hookserve.tell", time.monotonic() - done)  # from the answer given to the note in the board's hub
         except BaseException:  # noqa: BLE001 - a note for the board must never reach the judging path
             pass
 

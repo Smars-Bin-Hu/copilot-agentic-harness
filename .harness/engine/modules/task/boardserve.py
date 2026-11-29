@@ -95,7 +95,7 @@ KNOWN_POST = frozenset((
     "/api/chatconfig", "/api/close", "/api/compact", "/api/company", "/api/confirm", "/api/connections", "/api/copilot-account", "/api/create",
     "/api/desk", "/api/doctor-again", "/api/draft", "/api/export", "/api/file", "/api/fileop", "/api/gh", "/api/hook-ack", "/api/host", "/api/inbox",
     "/api/intake", "/api/integrity", "/api/kb", "/api/language", "/api/live", "/api/machine", "/api/making", "/api/meter", "/api/pair", "/api/queue",
-    "/api/reach", "/api/ready", "/api/reboard", "/api/reopen", "/api/resume", "/api/rewind", "/api/rounds", "/api/run", "/api/send", "/api/setting",
+    "/api/reach", "/api/ready", "/api/reboard", "/api/reopen", "/api/report/save", "/api/resume", "/api/rewind", "/api/rounds", "/api/run", "/api/send", "/api/setting",
     "/api/setup", "/api/shutdown", "/api/skill", "/api/status", "/api/steer", "/api/stop", "/api/super", "/api/super/ask", "/api/super/history",
     "/api/super/history/act", "/api/super/preview", "/api/super/pulse", "/api/super/recharge", "/api/super/route", "/api/super/send",
     "/api/super/settings", "/api/super/talk", "/api/super/unqueue", "/api/tell", "/api/term", "/api/title", "/api/undo", "/api/unqueue", "/api/verdict", "/api/void", "/api/wall",
@@ -1636,6 +1636,25 @@ class Board:
         _task, info, now = self.report_info(name)
         stem = re.sub(r"[^\w.-]+", "-", info["name"]).strip("-.") or "task"
         return f"{stem}-report-{time.strftime('%Y-%m-%d')}.html", taskhtml.saved_report(info, now)
+
+    def keep_report(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """1.9: write the report page (`saved_report`) to `.workspace/reports/tasks/<task>/<file name>`. A folder or file that is a link is refused; the file is written in one step."""
+        task = self.named(data)
+        filename, page = self.saved_report(task)
+        folder = self.root / common.TASK_REPORTS_DIR / task_ops.name_of(task.replace("\\", "/"))
+        target = folder / filename
+        for one in (self.root / ".workspace", self.root / common.REPORTS_DIR, self.root / common.TASK_REPORTS_DIR, folder, target):
+            if one.is_symlink() or (one.exists() and one != target and not one.is_dir()) or (one == target and one.exists() and not one.is_file()):
+                raise CommandError(say("serve.report.unsafe", path=str(one.relative_to(self.root)).replace("\\", "/")))
+        half = target.with_name(target.name + ".tmp")  # `replace_text` writes this first: a link there would send the page somewhere else
+        if half.is_symlink():
+            raise CommandError(say("serve.report.unsafe", path=str(half.relative_to(self.root)).replace("\\", "/")))
+        try:
+            common.replace_text(target, page)
+        except OSError as error:
+            raise CommandError(say("serve.report.failed", error=str(error)))
+        print(say("serve.did", action="save report", task=folder.name), flush=True)
+        return {"file": str(target.relative_to(self.root)).replace("\\", "/"), "name": filename}
 
     def named(self, data: Dict[str, Any]) -> str:
         """The task a page named: a name is needed (an empty one would pick the one open task, and a verdict must not go by luck)."""
@@ -3657,6 +3676,13 @@ def handler_for(board: Board) -> type:
                     print(say("serve.did", action="void-held", task="-"), flush=True)
                     return self.answer(200, {"result": result})
                 except Exception as error:  # noqa: BLE001 - a refusal is shown on the page
+                    return self.answer(409, {"error": str(error)})
+            if path == "/api/report/save":  # 1.9: the super agent's `save report`: writes the report page to the task's reports folder; the paired browser only
+                if not board.paired(self.token()):
+                    return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
+                try:
+                    return self.answer(200, {"result": board.keep_report(data)})
+                except Exception as error:  # noqa: BLE001 - a refusal is shown, as the terminal shows it
                     return self.answer(409, {"error": str(error)})
             if path == "/api/archive":
                 if not board.paired(self.token()):

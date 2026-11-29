@@ -9,7 +9,7 @@ A pure function: it reads no file, starts no thread and writes nothing. The call
           A call with `"wait": "unpaused"` must be followed only when the task is no longer paused (the send after a `resume`).
   verdict `do` (the board presses), `card` (valid, the person presses), `wait` (not valid now; an earlier `do` of the same task in this call may make it valid: call `decide` again for it with fresh rows), `no` (not valid).
 
-Five guards, all for `do`; a failing one is a `card`, never a guess: (1) the turn is `ask`; (2) the person named the task (`superbrief.named`, closed rows too for `archive` and `reopen`; a button pick of this task whose `ref` is in the words; or a whole word of ALL_WORDS); (3) `superact.check` says ok now;
+Five guards, all for `do`; a failing one is a `card`, never a guess: (1) the turn is `ask`; (2) the person named the task (`superbrief.named`, closed rows too for `archive`, `reopen` and `save report`; a button pick of this task whose `ref` is in the words; or a whole word of ALL_WORDS); (3) `superact.check` says ok now;
 (4) the action is in CAN_PRESS; (5) for an action that changes a task's state, the words hold a word of that action (ACTION_WORDS) and hold no question (`is_question`: strict, a question beside an order is a card too). Then what the page would ask is answered, or the item is a card (see `dialog`). Words in a task's files never come in here: only `words` count.
 """
 
@@ -20,13 +20,13 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from . import superact, superbrief, superview
 
-CAN_PRESS = ("send", "reopen", "steer", "stop", "pause", "resume", "close", "archive", "accept", "autorun off", "review set", "retry", "compact", "rename", "task link", "dismiss action")
+CAN_PRESS = ("send", "reopen", "steer", "stop", "pause", "resume", "close", "archive", "accept", "autorun off", "review set", "retry", "compact", "rename", "task link", "dismiss action", "save report")
 # Card only (a typed code, the person's own decision, or a new task): approve-plan, confirm-req, approve-promote, approve-action, recover, review extend, review waive, review dismiss, autorun on, task allow, confirm, new, pick.
 NEEDS_WORD = tuple(name for name in CAN_PRESS if name not in ("send", "steer"))  # they put the person's own words in front of a task; the rest change its state
-CLOSED_ACTIONS = ("archive", "reopen")  # these name a closed task
+CLOSED_ACTIONS = ("archive", "reopen", "save report")  # these name a closed task
 ALL_WORDS = ("all", "every", "everything", "全部", "所有")
 # With "all", stop, pause, resume, retry and autorun off go to every task the action fits: no limit.
-ALL_GROUP = ("accept", "close", "archive", "reopen", "send", "steer")  # with "all" on this many tasks or more they are cards
+ALL_GROUP = ("accept", "close", "archive", "reopen", "save report", "send", "steer")  # with "all" on this many tasks or more they are cards
 ALL_GROUP_MIN = 3
 ALL_TEXT = ("send", "steer")  # their text is written by the agent: a task named only by "all" gets one only by the person's press, however few tasks there are
 AFTER = {"archive": ("accept", "close"), "pause": ("stop",)}  # an item that may wait for an earlier `do` of the same task
@@ -52,6 +52,7 @@ ACTION_WORDS = {
     "compact": ("compact", "压缩"),
     "rename": ("renam", "retitle", "改名", "重命名", "改标题"),
     "task link": ("link", "关联", "链接", "挂上", "挂到"),
+    "save report": ("report", "报告"),
     "dismiss action": ("dismiss", "reject", "deny", "拒绝", "驳回"),
 }
 
@@ -189,6 +190,8 @@ def calls_of(key: str, proposal: Dict[str, Any], row: Dict[str, Any], words: str
         return [put(task, "/api/title", title=proposal["title"])]
     if key == "task link":
         return [act_call(task, "task link", env=proposal["ref"], runner="on")]
+    if key == "save report":
+        return [put(task, "/api/report/save")]
     if key == "dismiss action":
         return [act_call(task, "dismiss action", code=code, reason="", note="") for code in held_codes(row)]
     return []

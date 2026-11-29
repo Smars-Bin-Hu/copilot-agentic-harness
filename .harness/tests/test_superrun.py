@@ -238,6 +238,24 @@ class OrderTests(RunCase):
         return {"status": "failed", "code": 409, "body": {"error": "no"}} if body.get("task") == A else DONE
 
 
+class FileTests(RunCase):
+    def test_a_done_save_report_carries_the_file_and_other_results_do_not(self) -> None:
+        self.board.table = [open_row(A), open_row(B)]
+        self.board.answers["/api/report/save"] = {"status": "done", "code": 200, "body": {"result": {"file": f".workspace/reports/tasks/{A}/x.html", "name": "x.html"}}}
+        found = self.go(f"save a report of {A}, pause {B}", [act(A, "save report"), act(B, "pause")])
+        self.assertEqual((found[0]["status"], found[0]["file"]), ("done", f".workspace/reports/tasks/{A}/x.html"))
+        self.assertEqual((found[1]["status"], "file" in found[1]), ("done", False))
+
+    def test_a_file_that_is_not_a_short_string_is_ignored_and_a_failure_has_none(self) -> None:
+        self.board.table = [open_row(A)]
+        for value in (5, ["x"], "", "x" * 301, None):
+            self.board.answers["/api/report/save"] = {"status": "done", "code": 200, "body": {"result": {"file": value}}}
+            self.assertNotIn("file", self.go(f"save a report of {A}", [act(A, "save report")], turn=f"t{value!r}")[0])
+        self.board.answers["/api/report/save"] = {"status": "failed", "code": 409, "body": {"error": "no", "result": {"file": "a.html"}}}
+        failed = self.go(f"save a report of {A}", [act(A, "save report")], turn="tfail")[0]
+        self.assertEqual((failed["status"], "file" in failed), ("failed", False))
+
+
 class RefusalTests(RunCase):
     def test_no_token_presses_nothing_and_the_entries_are_cards(self) -> None:
         self.board.table = [open_row(A)]

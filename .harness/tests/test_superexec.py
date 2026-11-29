@@ -129,6 +129,27 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(run("pause " + A, [act(A, "pause")], None)[0]["verdict"], "no")  # type: ignore[arg-type]
 
 
+class SaveReportTests(unittest.TestCase):
+    def test_a_named_task_and_a_word_of_the_action_is_a_do_with_the_one_call_open_or_closed(self) -> None:
+        for words in (f"save {A} as an HTML report", f"把 {A} 存成报告"):
+            for one in (open_row(A), closed_row(A)):
+                found = run(words, [act(A, "save report")], [one])[0]
+                self.assertEqual((found["verdict"], found["calls"]), ("do", [{"path": "/api/report/save", "body": {"task": A}}]), (words, one["status"]))
+
+    def test_not_named_a_question_or_no_word_is_a_card(self) -> None:
+        for words, why in (("save a report of that one", "not-named"), (f"should I save a report of {A}?", "question"), (f"是否要把 {A} 存成报告", "question"), (f"keep {A} safe", "no-word")):
+            found = run(words, [act(A, "save report")], [open_row(A), open_row(B)])[0]
+            self.assertEqual((found["verdict"], found["why"], found["calls"]), ("card", why, []), words)
+
+    def test_a_summary_turn_presses_nothing(self) -> None:
+        self.assertEqual(run(f"report {A}", [act(A, "save report")], [open_row(A)], kind="summary")[0]["why"], "kind")
+
+    def test_with_all_three_or_more_tasks_are_one_card_for_the_group(self) -> None:
+        rows = [open_row(A), open_row(B), closed_row(C)]
+        found = run("save a report of every task", [act(A, "save report"), act(B, "save report"), act(C, "save report")], rows)
+        self.assertEqual([(one["verdict"], one["why"]) for one in found], [("card", "all-group")] * 3)
+
+
 class AllTests(unittest.TestCase):
     NAMES = (A, B, C, D)
 
@@ -314,6 +335,7 @@ class CallTests(unittest.TestCase):
             ("compact", f"compact {A}", act(A, "compact"), open_row(A, chat=idle), [("/api/compact", {"task": A})]),
             ("rename", f"rename {A}", act(A, "rename", title=" Nightly "), open_row(A), [("/api/title", {"task": A, "title": "Nightly"})]),
             ("task link", f"link {A}", act(A, "task link", ref="ado:123"), open_row(A), [("/api/act", {"action": "task link", "task": A, "env": "ado:123", "runner": "on", "step": "act"})]),
+            ("save report", f"save a report of {A}", act(A, "save report"), open_row(A), [("/api/report/save", {"task": A})]),
             ("dismiss action", f"dismiss the call of {A}", act(A, "dismiss action"), open_row(A, **{"super": {"calls": [{"code": "k1"}, {"code": "k2"}]}}),
              [("/api/act", {"action": "dismiss action", "task": A, "step": "act", "code": code, "reason": "", "note": ""}) for code in ("k1", "k2")]),
         ]

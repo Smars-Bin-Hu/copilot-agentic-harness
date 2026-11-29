@@ -4,7 +4,7 @@
   check   `check(raw_items, rows, served_actions) -> [proposal]`: each item checked against the rows of the board as they are now. A proposal is `{kind, task, ..., ok, why?}`; what is not ok has a `why` and no button.
           `rows`: the `rows` of `BoardServer.rows()`; `served_actions`: what the board server runs (None: not known, `review set` is then judged by the row alone).
           `kind` `action`: ok when the task is a row of the board and the board offers the action for that row now (its `actions`), or `review set` (open task, `n` 0-9), or `steer` / `stop` (open task that works).
-          `kind` `action` judged from the row state, not from its `actions`: `compact` (open, bound chat, idle), `retry` (open, chat in error that can be resumed), `rename` (`title` 1-200 characters; open or closed), `autorun off` (open, `row["autorun"]` is true), `task link` (open; `ref` is `<type>:<id>`, as the task page takes it), `dismiss action` (open; held calls in `row["super"]["calls"]` or `waiting_why` outbox).
+          `kind` `action` judged from the row state, not from its `actions`: `compact` (open, bound chat, idle), `retry` (open, chat in error that can be resumed), `rename` (`title` 1-200 characters; open or closed), `autorun off` (open, `row["autorun"]` is true), `task link` (open; `ref` is `<type>:<id>`, as the task page takes it), `dismiss action` (open; held calls in `row["super"]["calls"]` or `waiting_why` outbox), `save report` (a row of the board, open or closed: the board writes the task's report page to its reports folder).
           `kind` `send`: ok for an open task, paused or not, with or without a chat; the text up to 10000 characters. It carries `steps`, what the card does in order, and `new_chat` (true when `new-chat` is a step): `resume` (paused), `new-chat` (no bound chat, or `new_chat` true), `send`. `/api/super/send` still refuses a paused task: the card resumes first. `kind` `reopen` (1.8.17): `{task, text, checks?}`, ok for a task that is closed and still on the board (an open one is `why: open`: use `send`); `checks` 0-9, else `why: checks`. `kind` `new`: ok for a free, valid folder name. `kind` `pick` (1.9): `{ref, tasks}`, ok for a `ref` of 1-80 characters and 1-3 different names of rows (`why`: `ref`, `tasks`, `unknown`); never an action. `send` and `reopen` take `fields` `{goal, scope, done}` (each up to 600 characters, `goal` not empty) in place of `text`: the proposal then carries `fields` and a `text` built from them (`fields_text`); `why: fields` when they are not valid. Limits follow the board: `rename` up to 80 characters, `review set` `n` and `reopen` `checks` up to `max_checks` (the `review.max_n` setting, default 5), at most 12 items. Anything else is `{kind: bad, ok: false, why: bad}`.
 """
 
@@ -25,7 +25,7 @@ MAX_BLOCK = 40000  # characters of one block: more is one bad item, not parsed
 TASK_KINDS = ("qa", "rca", "design", "dev", "test", "kb", "other")
 BOARD_ACTIONS = {"confirm-req", "approve-plan", "approve-promote", "recover", "review extend", "review waive", "approve-action", "send", "answer", "accept", "review dismiss", "review set",
                  "autorun on", "pause", "resume", "close", "archive", "confirm", "question", "steer", "stop", "dismiss action", "task allow", "task link", "test runner",
-                 "compact", "retry", "rename", "autorun off"}
+                 "compact", "retry", "rename", "autorun off", "save report"}
 MAX_TITLE = 80  # `boardserve.TITLE_MAX`: a longer title passes the check and fails on the board (a test keeps the two equal)
 MAX_CHECKS = 5  # the server's default `review.max_n`; the caller passes the real setting to `check`
 MAX_FIELD = 600  # characters of one of `fields` (goal, scope, done)
@@ -159,7 +159,11 @@ def dismiss_of(out: Dict[str, Any], item: Dict[str, Any], row: Dict[str, Any]) -
     return dict(out, why="state")
 
 
-STATE_ACTIONS = {"compact": compact_of, "retry": retry_of, "rename": rename_of, "autorun off": autorun_off_of, "task link": link_of, "dismiss action": dismiss_of}
+def report_of(out: Dict[str, Any], item: Dict[str, Any], row: Dict[str, Any]) -> Dict[str, Any]:
+    return dict(out, ok=True)  # any row of the board: the report of a closed task is read later
+
+
+STATE_ACTIONS = {"save report": report_of, "compact": compact_of, "retry": retry_of, "rename": rename_of, "autorun off": autorun_off_of, "task link": link_of, "dismiss action": dismiss_of}
 
 
 FIELD_LABELS = (("goal", "Goal"), ("scope", "Scope"), ("done", "Done when"))

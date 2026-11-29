@@ -1,6 +1,6 @@
 """The stop summary of the super agent (rework step 8; design section 5): one sentence about a task that ended its turn and waits for the person's reply. A switch of the home (`stop_summary`, off by default); it costs Credits.
 
-  trigger  `Stops.offer`: `Brain.note_says` calls it for an entry of `says` that is new. Only a wait `stopped` counts, and only when the switch is on at that moment. `accept`, `cancelled`, approvals and questions never do; an entry whose words only changed is not new.
+  trigger  `Stops.offer`: `Brain.note_says` calls it for an entry of `says` that is new. Only a wait `stopped` that began at most `STOP_FRESH` seconds ago counts (an old wait found at the start of a board or of a day is no news), and only when the switch is on at that moment. `accept`, `cancelled`, approvals and questions never do; an entry whose words only changed is not new.
   batch    stops are collected. A turn goes out when the oldest one is `STOP_BATCH` seconds old, with every stop collected until then, `STOP_MAX` tasks at most (the rest go in the next turn). A task is collected once: a newer stop of it replaces the older one.
   when     `step(brain)`, called by `Brain.tick` and never by a page call: no turn runs, nothing waits to be carried out, no words are queued (the person's words go first), the host is ready and the day's limit is not reached.
            At the limit the collected stops are dropped (no call, no retry). While the host is not ready they wait, `STOP_HOLD` seconds at most; older ones are dropped.
@@ -13,7 +13,8 @@ The collected stops are in memory only: a restart of the board loses the ones no
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Tuple
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
 
 from core.paths import utc_now
 
@@ -23,6 +24,7 @@ KIND = "stop"
 STOP_BATCH = 30.0  # seconds the oldest collected stop waits before a turn goes out
 STOP_MAX = 5  # tasks in one turn
 STOP_HOLD = 600.0  # seconds a collected stop waits for the host (or an error); older ones are dropped
+STOP_FRESH = 600.0  # seconds since the wait began: an older wait is no news. A board that starts, and every new day, finds the waits that are there as "new" entries: without this they would all get a turn
 RETRY = 10.0  # seconds after a turn that failed with an error, before the next try
 SAID_CHARS = 600  # of what a task said when it stopped
 SENTENCE_CHARS = 240  # of the sentence that is kept
@@ -31,6 +33,15 @@ SENTENCE_WORDS = 30  # the request says it; the cut is the characters above
 HEAD_CHARS = 200  # the name before the colon of an answer line is looked for in this much of the line
 REQUEST = (f"The tasks above ended their turn and wait for the person's reply. For each task write ONE sentence of at most {SENTENCE_WORDS} words: what it did and what it needs from the person. "
            "Answer with one line for each task, as `<task name>: <sentence>`, and nothing else. No proposals, no questions to the person.")
+
+
+def began(entry: Dict[str, Any]) -> Optional[float]:
+    """When the wait of an entry of `says` began (its `at`: the `since` of the wait, UTC), in seconds since the epoch. None when it cannot be read."""
+    try:
+        found = datetime.fromisoformat(str(entry.get("at") or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return (found if found.tzinfo is not None else found.replace(tzinfo=timezone.utc)).timestamp()
 
 
 def cut(text: str, limit: int) -> str:
@@ -50,8 +61,12 @@ class Stops:
         return bool(self.items)
 
     def offer(self, root: Any, entry: Dict[str, Any], now: float) -> bool:
-        """Collect a new entry of `says` when it is a `stopped` wait and the switch is on now. True when it was collected."""
-        if entry.get("why") != "stopped" or not superhome.setting(root, "stop_summary"):
+        """Collect a new entry of `says` when it is a `stopped` wait that began at most `STOP_FRESH` seconds ago and the switch is on now. True when it was collected.
+        A wait whose time cannot be read is not collected: what is not known to be news costs nothing."""
+        if entry.get("why") != "stopped":
+            return False
+        start = began(entry)
+        if start is None or abs(now - start) > STOP_FRESH or not superhome.setting(root, "stop_summary"):
             return False
         one = {"id": str(entry["id"]), "task": str(entry["task"]), "text": str(entry["text"]), "at": now}
         for index, old in enumerate(self.items):

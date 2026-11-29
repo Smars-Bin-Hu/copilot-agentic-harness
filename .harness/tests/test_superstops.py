@@ -6,7 +6,7 @@ import copy
 import re
 import time
 import unittest
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List
 from unittest import mock
 
@@ -18,7 +18,11 @@ from test_boardserve import ServeCase
 from test_superview import result, row
 
 NAMES = ["orders-nightly-load", "billing-export", "stock-sync", "audit-trail", "tax-feed", "cust-merge", "fx-rates"]
-SINCE = "2026-11-17T09:20:00Z"
+
+
+def stamp(when: datetime, back: float = 5.0) -> str:
+    """The UTC time `back` seconds before `when` (the test's clock, local time), as a wait's `since` is written."""
+    return datetime.fromtimestamp(when.timestamp() - back, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class StopCase(BrainCase):
@@ -36,8 +40,9 @@ class StopCase(BrainCase):
     def on(self, value: bool) -> None:
         self.assertTrue(superhome.set_setting(self.root, "stop_summary", value).ok)
 
-    def stop(self, name: str, why: str = "stopped", text: str = "It ended its turn.", ident: str = "") -> None:
-        self.brain.note_says([{"id": ident or "w-" + name, "task": name, "why": why, "text": text, "at": SINCE}])
+    def stop(self, name: str, why: str = "stopped", text: str = "It ended its turn.", ident: str = "", at: str = "") -> None:
+        self.since = at or stamp(self.when)  # the wait began 5 seconds ago on the test's clock
+        self.brain.note_says([{"id": ident or "w-" + name, "task": name, "why": why, "text": text, "at": self.since}])
 
     def later(self, seconds: float) -> None:
         self.when += timedelta(seconds=seconds)
@@ -119,7 +124,7 @@ class BatchTests(StopCase):
         self.assertEqual(self.says()[NAMES[0]]["summary"], "It finished the load and asks which date to use.")
         self.assertTrue(self.says()[NAMES[0]]["summary_at"])
         self.assertEqual(self.brain.talk()["says"][0]["summary"], "It finished the load and asks which date to use.")
-        self.assertEqual(self.brain.summaries(), {(NAMES[0], "stopped", SINCE): "It finished the load and asks which date to use."})
+        self.assertEqual(self.brain.summaries(), {(NAMES[0], "stopped", self.since): "It finished the load and asks which date to use."})
         self.later(300)
         self.brain.tick()
         self.assertEqual(len(self.link.sent), 1)  # one stop, one turn
@@ -345,17 +350,51 @@ class AnswerTests(StopCase):
         self.assertEqual(self.brain.history()["days"][0]["turns"], 2)  # the exchange and the entry of `says`
 
 
+class FreshTests(StopCase):
+    """Only a wait that just began is news: a board that starts, and every new day, finds the old waits as new entries."""
+
+    def test_a_wait_that_began_long_ago_gets_no_turn(self) -> None:
+        self.stop(NAMES[0], at=stamp(self.when, superstops.STOP_FRESH + 60))
+        self.later(31)
+        self.brain.tick()
+        self.assertEqual((self.link.sent, self.brain.stops.waiting()), ([], False))
+        self.stop(NAMES[1], at=stamp(self.when, superstops.STOP_FRESH - 60))  # within the time: collected
+        self.later(31)
+        self.brain.tick()
+        self.assertEqual(self.names_of(self.link.sent[-1]["text"]), [NAMES[1]])
+
+    def test_a_wait_whose_time_cannot_be_read_gets_no_turn(self) -> None:
+        for ident, at in (("a", "yesterday"), ("b", ""), ("c", "2026-13-45T99:00:00Z")):
+            self.brain.note_says([{"id": ident, "task": NAMES[0], "why": "stopped", "text": "It ended.", "at": at or "-"}])
+        self.later(31)
+        self.brain.tick()
+        self.assertEqual((self.link.sent, self.brain.stops.waiting()), ([], False))
+
+    def test_a_new_day_does_not_summarise_the_waits_that_were_there(self) -> None:
+        since = stamp(self.when)
+        for name in NAMES[:4]:
+            self.stop(name, at=since)
+        self.brain.stops.clear()  # as after a stop of the board: nothing collected
+        self.when += timedelta(days=1)
+        for name in NAMES[:4]:  # the board tells the same waits again: the new day's record does not know them
+            self.stop(name, at=since)
+        self.later(31)
+        self.brain.tick()
+        self.assertEqual((self.link.sent, self.kinds()), ([], []))
+
+
 class JoinTests(StopCase):
     def test_the_note_item_of_the_wait_carries_the_summary(self) -> None:
         board, clock = fake_board(), Clock()
         board.root, board.brain = self.root, self.brain
         board.side = boardtopics.Side(board, clock)
-        board.queue = {"status": {}, "mates": [{"task": NAMES[0], "state": "you"}], "items": [{"id": "w-" + NAMES[0], "task": NAMES[0], "why": "stopped", "since": SINCE, "title": "Waits for you", "detail": "", "waited_s": 5}]}
+        since = stamp(self.when)
+        board.queue = {"status": {}, "mates": [{"task": NAMES[0], "state": "you"}], "items": [{"id": "w-" + NAMES[0], "task": NAMES[0], "why": "stopped", "since": since, "title": "Waits for you", "detail": "", "waited_s": 5}]}
         with mock.patch.object(boardtopics, "super_view", lambda held: copy.deepcopy(held.queue)):
             first = board.side.current()[2]
             self.assertEqual(len(first["notes"]["items"]), 1)
             self.assertNotIn("summary", first["notes"]["items"][0])
-            self.stop(NAMES[0])
+            self.stop(NAMES[0], at=since)
             self.later(31)
             self.brain.tick()
             self.answer(f"{NAMES[0]}: It asks which date to use.")
@@ -373,7 +412,7 @@ class JoinTests(StopCase):
         board, clock = fake_board(), Clock()
         board.root = self.root
         board.side = boardtopics.Side(board, clock)
-        board.queue = {"status": {}, "mates": [], "items": [{"id": "x", "task": NAMES[0], "why": "stopped", "since": SINCE, "title": "t", "detail": "", "waited_s": 5}]}
+        board.queue = {"status": {}, "mates": [], "items": [{"id": "x", "task": NAMES[0], "why": "stopped", "since": stamp(self.when), "title": "t", "detail": "", "waited_s": 5}]}
         with mock.patch.object(boardtopics, "super_view", lambda held: copy.deepcopy(held.queue)):
             self.assertNotIn("summary", board.side.current()[2]["notes"]["items"][0])
 
@@ -395,10 +434,11 @@ class RouteTests(ServeCase):
         self.assertEqual((data["ok"], data["settings"]), (True, {"stop_summary": True}))
         self.assertTrue(superhome.setting(self.root, "stop_summary"))
         stops = superstops.Stops()
-        self.assertTrue(stops.offer(self.root, {"id": "a", "task": "t", "why": "stopped", "text": "x"}, 0.0))
+        now = datetime(2026, 11, 17, 9, 30, tzinfo=timezone.utc)
+        self.assertTrue(stops.offer(self.root, {"id": "a", "task": "t", "why": "stopped", "text": "x", "at": stamp(now)}, now.timestamp()))
         self.assertEqual(self.request("POST", self.PATH, {})[1]["settings"], {"stop_summary": True})
         self.request("POST", self.PATH, {"set": {"stop_summary": False}}, cookie=cookie)
-        self.assertFalse(superstops.Stops().offer(self.root, {"id": "b", "task": "t", "why": "stopped", "text": "x"}, 0.0))
+        self.assertFalse(superstops.Stops().offer(self.root, {"id": "b", "task": "t", "why": "stopped", "text": "x", "at": stamp(now)}, now.timestamp()))
 
     def test_an_unknown_switch_or_a_value_that_is_not_a_boolean_is_refused_with_a_why(self) -> None:
         cookie = self.pair()

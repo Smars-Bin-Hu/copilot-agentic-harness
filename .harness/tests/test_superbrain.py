@@ -314,6 +314,19 @@ class QueueTests(BrainCase):
         self.assertEqual(self.brain.load()["exchanges"][-1]["you"], "two\nthree")  # the words later code looks for a task name in
         self.assertEqual(self.brain.load()["queued"], [])
 
+    def test_words_that_went_out_are_not_sent_again_when_the_record_could_not_be_written(self) -> None:
+        self.brain.ask("one")
+        self.brain.ask("two")
+        self.link.finish("a")
+        with mock.patch.object(superbrain, "atomic_write", side_effect=OSError("disk full")):
+            self.brain.sync(self.brain.load())  # the words go out; the write that drops them from the file fails
+        self.assertEqual(len(self.link.sent), 2)
+        self.assertEqual(self.queued(), [])  # not shown as waiting: the host has them
+        self.link.finish("b")
+        for _ in range(3):  # without the memory of what was sent, each of these would send "two" once more
+            self.brain.sync(self.brain.load())
+        self.assertEqual(len(self.link.sent), 2)
+
     def test_talk_shows_the_waiting_words_after_the_exchanges_and_then_a_normal_exchange(self) -> None:
         self.brain.ask("one")
         self.brain.ask("two")

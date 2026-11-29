@@ -213,6 +213,7 @@ class Brain:
         self.watched = ""  # the chat the link was told to keep (memory only)
         self.held = ""  # why the queued words could not go out at the last try (memory only)
         self.retry_at = 0.0  # time.time() before which an error is not tried again (memory only)
+        self.sent: set = set()  # ids of queued words this process told the host already: never sent again, also when the write that drops them from the file failed (memory only)
 
     # -- the file --
 
@@ -238,6 +239,8 @@ class Brain:
         base["asks"] = [item for item in base["asks"] if superroute.valid(item)] if isinstance(base["asks"], list) else []
         base["says"] = [item for item in base["says"] if superroute.valid_say(item)] if isinstance(base["says"], list) else []
         base["queued"] = [{"id": item["id"], "text": item["text"], "at": str(item.get("at") or "")} for item in base["queued"] if isinstance(item, dict) and isinstance(item.get("id"), str) and isinstance(item.get("text"), str) and item["text"].strip()][:MAX_QUEUED] if isinstance(base["queued"], list) else []
+        self.sent &= {item["id"] for item in base["queued"]}  # dropped from the file: nothing to remember any more
+        base["queued"] = [item for item in base["queued"] if item["id"] not in self.sent]  # sent, and the file could not be written: not waiting, and never sent twice by this board
         base["extra"] = self.extra_of(base)
         base["recharges"] = [item for item in base["recharges"] if isinstance(item, dict)] if isinstance(base["recharges"], list) else []
         return base
@@ -332,7 +335,7 @@ class Brain:
     def ended(self, rec: Dict[str, Any], done: List[str]) -> bool:
         """What happens when `sync` finds a turn ended (`done`: the turn ids), and at every later `sync` while words are queued: the queued words go out as one next turn. True when `rec` was changed.
         It works for any caller of `sync`. The checks of `turn` (host ready, daily limit) hold; words that cannot go out stay queued, `self.held` says why, and `asleep` and `limit` are looked at again at each `sync` (they are cheap) while an error or a timeout waits RETRY_AFTER.
-        Order of writes: `rec` is saved, the host is told, then ONE file write drops the words from `queued` and adds the exchange. A stop between the two leaves the words shown as queued (they may then be sent twice, never lost)."""
+        Order of writes: `rec` is saved, the host is told, then ONE file write drops the words from `queued` and adds the exchange. A stop of the board between the two leaves the words shown as queued (the next board may send them once more; never lost). A write that fails while the board runs does not send them again: `self.sent` remembers."""
         if not rec.get("queued"):
             self.held = ""
             return False
@@ -622,6 +625,7 @@ class Brain:
             rec.update(session=done["session"], chat=done["chat"])
             rec["exchanges"].append({"turn": done["turn"], "kind": kind, "you": shown, "you_at": utc_now(), "sent_ts": time.time(), "agent": None, "agent_at": "", "end": "", **({"parts": list(parts)} if parts else {})})
             if drop:
+                self.sent.update(drop)
                 rec["queued"] = [item for item in rec["queued"] if item["id"] not in drop]
             self.watched = done["chat"]
             self.save(rec)

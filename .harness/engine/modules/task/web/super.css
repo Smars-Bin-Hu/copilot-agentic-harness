@@ -454,11 +454,11 @@ a.sa-task:hover{text-decoration:underline}
 
 /* Step 9, the notes in the centre. With the workbench open a task's news is a row of the chat: a coloured bar on the left by kind (`--bar`), the avatar, the task, what it is, the task's words, the buttons.
    A settled note is one dim line. The queue list keeps only the backlog: one short line for each task that waits (`.sa-bl`). Colours come from tokens.css only. */
-.sa-row.note{--bar:var(--hot-dot);align-items:flex-start}
+.sa-row.note{--bar:var(--hot-dot);align-items:flex-start;flex-wrap:nowrap}
 .sa-row.note.nk-error{--bar:var(--bad)}
 .sa-row.note.nk-delivery{--bar:var(--good-dot)}
 .sa-row.note.nk-answered{--bar:var(--soft)}
-.sa-row.note .sa-bub{border-left:4px solid var(--bar);border-radius:6px 14px 14px 6px;flex:1 1 auto;max-width:min(560px,100%)}
+.sa-row.note .sa-bub{border-left:4px solid var(--bar);border-radius:6px 14px 14px 6px;flex:1 1 0;min-width:0;max-width:min(560px,100%)}
 .sa-row.note .sa-mini{margin-top:2px}
 .sa-row.note.dim .sa-bub{background:transparent;border-color:var(--line);border-left-color:var(--bar);padding:3px 10px;opacity:.75;color:var(--soft)}
 .sa-row.note.dim .sa-fw{margin-bottom:0;flex-wrap:nowrap}
@@ -473,8 +473,8 @@ a.sa-task:hover{text-decoration:underline}
 .sa-row.note.sa-nflash .sa-bub{animation:sanflash 1.4s}
 @keyframes sanflash{0%{box-shadow:0 0 0 3px var(--hot-line)}100%{box-shadow:0 0 0 0 transparent}}
 .sa-bl-list{display:none}
-.sa-centre .sa-bl-list{display:flex;flex-direction:column;gap:1px;padding:6px 8px;min-height:0;overflow:auto;flex:1 1 auto;overscroll-behavior:contain}
-.sa-centre .sa-qlist{display:none}
+.sa-bl-on .sa-bl-list{display:flex;flex-direction:column;gap:1px;padding:6px 8px;min-height:0;overflow:auto;flex:1 1 auto;overscroll-behavior:contain}
+.sa-bl-on .sa-qlist{display:none}
 .sa-bl{--ring:var(--hot-dot);display:flex;align-items:center;gap:8px;width:100%;min-width:0;border:0;border-radius:7px;background:transparent;text-align:left;padding:3px 6px;font:inherit;font-size:12.5px;color:var(--ink);cursor:pointer}
 .sa-bl[hidden]{display:none}
 .sa-bl:hover{background:var(--hover)}
@@ -484,8 +484,8 @@ a.sa-task:hover{text-decoration:underline}
 .sa-blr svg{width:18px;height:18px;overflow:hidden}
 .sa-blr .lb-bubble{display:none}
 .sa-blr .lb-floaty,.sa-blr .lb-eye,.sa-blr .lb-arm,.sa-blr .lb-bulb{animation:none!important}
-.sa-bln{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sa-blk{flex:none;font-size:11px;color:var(--soft);white-space:nowrap}
+.sa-bln{flex:1 1 4em;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sa-blk{flex:0 1 auto;max-width:6.5em;overflow:hidden;text-overflow:ellipsis;font-size:11px;color:var(--soft);white-space:nowrap}
 .sa-blw{flex:none;font:11px var(--mono);color:var(--soft);min-width:2.5em;text-align:right}
 .sa-bl-empty{padding:6px 8px;font-size:12.5px;color:var(--soft)}
 .sa-bl-empty[hidden]{display:none}
@@ -503,3 +503,4 @@ a.sa-task:hover{text-decoration:underline}
 .sa-hsum.on i{background:var(--good-dot)}
 .sa-hsum.on i::after{left:10px;background:var(--card)}
 @media (prefers-reduced-motion:reduce){.sa-row.note.sa-nflash .sa-bub{animation:none}}
+.sa-row.note .sa-ntask{font-weight:600;max-width:min(260px,60%)}

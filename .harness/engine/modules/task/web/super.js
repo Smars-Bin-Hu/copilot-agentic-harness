@@ -1206,8 +1206,10 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         fresh = noteRow(one) || fresh;
       }
       const keep = new Set(wanted.filter((one) => !drop.has(one)).map((one) => one.key));
+      const owned = new Set([...noteRows].filter(([key]) => keep.has(key)).map(([, row]) => row.node));  // a card whose note came after its first row is under its new key now: the old key's row is only forgotten
       for (const [key, row] of [...noteRows]) {
         if (keep.has(key)) continue;
+        if (owned.has(row.node)) { noteRows.delete(key); continue; }
         if (row.live && row.entry && !row.entry.done) { stripNote(row.entry); queueInsert(row.entry.node, row.entry.item.id); }
         else row.node.remove();
         noteRows.delete(key);
@@ -1222,8 +1224,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     function stripNote(entry) {
       entry.node.classList.remove("note", "nk-wait", "nk-error", "nk-stuck", "nk-delivery", "nk-answered");
       delete entry.node.dataset.ms; delete entry.node.dataset.nid;
-      for (const part of [entry.nwords, entry.nsum]) if (part) part.remove();
-      entry.nwords = entry.nsum = null;
+      for (const part of [entry.nwords, entry.nsum, entry.nname]) if (part) part.remove();
+      entry.nwords = entry.nsum = entry.nname = null;
     }
     // One row of the centre; true when it is new in the chat.
     function noteRow(one) {
@@ -1255,6 +1257,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     function noteWords(entry, one) {
       const bub = entry.node.querySelector(".sa-bub");
       if (!bub) return;
+      const fw = bub.querySelector(".sa-fw");
+      if (fw && !entry.nname) { entry.nname = taskLink(entry.item.task, undefined, undefined, mates.find((mate) => mate.task === entry.item.task) || {task: entry.item.task}); entry.nname.classList.add("sa-ntask"); fw.insertBefore(entry.nname, fw.firstChild); }  // the task's own name first: the card's first link says what it asks
       const said_ = firstLine(one.note ? one.note.said : ""), shownNow = String(entry.what.textContent || "");
       const words = said_ && !shownNow.includes(said_) && !said_.includes(shownNow.trim()) ? said_ : "";
       if (words && !entry.nwords) { entry.nwords = h("div", {class: "sa-nwords"}); bub.insertBefore(entry.nwords, entry.acts); }
@@ -1289,6 +1293,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       if (inCentre === on) return;
       inCentre = on;
       sv.classList.toggle("sa-centre", on);
+      queue.classList.toggle("sa-bl-on", on);  // the queue node leaves `.sa` in the deck: it carries the class itself
       if (on) {
         for (const entry of known.values()) if (!entry.done && entry.node.parentNode === queueList) entry.node.remove();
         drawNotes();
@@ -1309,7 +1314,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         const kind = noteKindOf(item), mate = mates.find((one) => one.task === item.task);
         const line = h("button", {type: "button", class: "sa-bl nk-" + kind, role: "listitem", "data-task": item.task, title: item.task + "\n" + whyText(item)},
           h("span", {class: "sa-blr", "aria-hidden": "true"}, PET.face("you", (mate || {}).kind, 0)), h("span", {class: "sa-bln"}, shownName(mate || {task: item.task})),
-          h("span", {class: "sa-blk"}, t(KIND_WORD[kind])), h("span", {class: "sa-blw"}, item.waited_s === null || item.waited_s === undefined ? "" : clock(item.waited_s)));
+          h("span", {class: "sa-blk"}, whyText(item)), h("span", {class: "sa-blw"}, item.waited_s === null || item.waited_s === undefined ? "" : clock(item.waited_s)));
         line.addEventListener("click", () => jumpTo(item.task));
         lines.push(line);
       }

@@ -34,7 +34,7 @@ from core import ahp, config, copilot_events
 from core.paths import runtime_dir, utc_now
 from core.state import atomic_write
 
-from . import autorun_spend, superact, superbrief, supercand, superexec, superjournal, superprompt, superroute, superview, taskreview, vslink
+from . import autorun_spend, superaccounts, superact, superbrief, supercand, superexec, superjournal, superprompt, superroute, superview, taskreview, vslink
 
 MARKER = "/harness-super"  # the same as `modules/gate/superagent.MARKER`: the gate knows the chat by its first message
 AGENT_FILE = ".github/agents/super.agent.md"
@@ -321,6 +321,7 @@ class Brain:
             return True  # kept before and archived since
         record = {"day": day, "spent": round(self.spent(rec), 3),
                   "exchanges": [{**{key: item.get(key) for key in ("turn", "kind", "you", "you_at", "agent", "agent_at", "end")}, **{key: item[key] for key in ("picked", "did") if key in item}} for item in exchanges], "asks": asks, "says": says, **({"unsent": unsent} if unsent else {})}
+        record["accounts"] = superaccounts.totals(rec, superaccounts.notes_in(self.root, day))
         try:
             atomic_write(history_dir(self.root) / f"{day}.json", record)
         except OSError:
@@ -357,6 +358,9 @@ class Brain:
                     nano = turn_nano(turn)
                     if nano is not None:
                         rec["turn_nano"][item["turn"]] = nano
+                    if not item.get("logged"):
+                        item["logged"] = True  # the journal line of the turn is written once: the record remembers, also when the line could not be written
+                        self.journal_turn(item, nano)
                     if self.run is not None and item.get("kind") == "ask" and item["end"] == "complete":
                         item["act"] = True  # noticed: `tick` carries it out (kept in the file, so a stop of the board does not lose it)
                     changed = True
@@ -443,11 +447,21 @@ class Brain:
             limit = base + extra
             messages = self.shown(messages_of(rec["exchanges"], self.partial), True, {item["turn"]: item["did"] for item in rec["exchanges"] if isinstance(item.get("did"), list)},
                                   {item["turn"]: str(item.get("you") or "") for item in rec["exchanges"]})
+            for message in messages:
+                if message["role"] == "agent":  # who gave it, and what it cost (None while not known)
+                    message.update(layer="super", credits=superaccounts.credits_of(rec["turn_nano"].get(message["id"][:-len(":agent")])))
             messages += [{"id": item["id"], "role": "you", "text": item["text"], "at": item["at"], "queued": True, **({"why": self.held} if self.held else {})} for item in rec["queued"]]  # waiting, after the exchanges
             ready = bool(self.link.status().get("ready"))
             state = "asleep" if not ready else "thinking" if self.running(rec) else "tired" if spent >= limit else "idle"
             self.poke(rec)
-            return {"state": state, "spent": round(spent, 3), "limit": limit, "base": base, "extra": extra, "acting": self.acting, "messages": messages, "asks": [superroute.public(item) for item in rec["asks"]], "says": list(rec["says"])}
+            return {"state": state, "spent": round(spent, 3), "limit": limit, "base": base, "extra": extra, "acting": self.acting, "messages": messages, "asks": [superroute.public(item) for item in rec["asks"]], "says": list(rec["says"]), "accounts": superaccounts.totals(rec, 0)}
+
+    def journal_turn(self, item: Dict[str, Any], nano: Any) -> None:
+        """One `turn` line of the journal for a turn that ended: `{turn, layer: super, what: <kind>, cost: <Credits or None>}`. A helper: a line that cannot be written changes nothing."""
+        try:
+            superjournal.append(self.root, "turn", turn=item["turn"], layer="super", what=superaccounts.kind_of(item), cost=superaccounts.credits_of(nano))
+        except Exception:  # noqa: BLE001 - the journal must not stop the chat
+            pass
 
     def note_says(self, found: List[Dict[str, Any]]) -> None:
         """Keep what tasks said when they stopped (1.8.43): one entry per wait (`id` is the wait's item id), in today's record, so the task's thread in the chat and the history show it.
@@ -563,7 +577,7 @@ class Brain:
             found = self.read_day(path) if path else None
             if not found:
                 return {"ok": False, "why": "missing"}
-            return {"ok": True, "day": day, "spent": found.get("spent") or 0, "archived": path.parent.name == "archived", "messages": self.shown(messages_of(found["exchanges"]), False), "asks": [superroute.public(item) for item in found["asks"]], "says": found["says"]}
+            return {"ok": True, "day": day, "spent": found.get("spent") or 0, "archived": path.parent.name == "archived", "messages": self.shown(messages_of(found["exchanges"]), False), "asks": [superroute.public(item) for item in found["asks"]], "says": found["says"], **({"accounts": found["accounts"]} if isinstance(found.get("accounts"), dict) else {})}
 
     def history_act(self, day: Any, action: Any) -> Dict[str, Any]:
         """Archive an earlier day (hidden from the list), restore it, or delete it for good. `{ok: true}`, or `{ok: false, why: missing | today | action | error}`."""

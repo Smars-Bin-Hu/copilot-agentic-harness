@@ -17,14 +17,14 @@ from core import tasks
 from core.askmark import MARKER  # the gate makes the turn that starts with it read only
 from core.paths import utc_now
 
-from . import chatsend, task as task_ops, tasklife, vslink
+from . import chatsend, superaccounts, superjournal, task as task_ops, tasklife, vslink
 from .common import CommandError
 
 MAX_ASK = 1000  # characters of what the person types
 MAX_ANSWER = 20000  # characters of an answer kept in the record and sent to the page
 LOST_AFTER = 180.0  # seconds after which a question that the chat shows nowhere is given up
 OPEN = ("sent", "queued")
-PUBLIC = ("id", "task", "text", "at", "state", "turn", "answer", "answer_at", "end", "why")
+PUBLIC = ("id", "task", "text", "at", "state", "turn", "answer", "answer_at", "end", "why", "credits")
 
 
 def short(task: str) -> str:
@@ -216,6 +216,8 @@ def read(brain: Any, rec: Dict[str, Any]) -> bool:
             entry.update(answer=text_of(turn)[:MAX_ANSWER], answer_at=utc_now(), end=end, state="answered" if end == "complete" else "failed")
             if end != "complete":
                 entry["why"] = end
+            entry["credits"] = superaccounts.credits_of(superaccounts.turn_nano(turn))  # what the task's turn cost, when the link holds it (the turn's `usage`); None when it does not
+            superjournal.append(brain.root, "turn", turn=entry["turn"], layer="asked", task=entry["task"], cost=entry["credits"])  # once: the entry is not open any more
             changed = True
     return changed
 

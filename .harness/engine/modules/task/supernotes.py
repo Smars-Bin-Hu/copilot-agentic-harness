@@ -268,6 +268,11 @@ class Notes:
             time.sleep(0.005)
         return not self._queue.unfinished_tasks
 
+    def today(self) -> int:
+        """How many notes were written today (those of today's journal read at the start, and the new ones)."""
+        with self.lock:
+            return len(self.notes)
+
     # --- the topic -----------------------------------------------------------------------------------
 
     def topic(self, view: Dict[str, Any]) -> Dict[str, Any]:

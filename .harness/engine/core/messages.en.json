@@ -1985,6 +1985,7 @@
   "super.center.kind.answered": "Answered",
   "super.center.ago": "{time} ago",
   "super.center.earlier": "{n} earlier notes",
+  "super.center.words.tip": "Click to read all of it, again to fold it.",
   "super.center.summary": "Summary",
   "super.center.handled": "handled",
   "super.center.none": "Nothing waits for you.",

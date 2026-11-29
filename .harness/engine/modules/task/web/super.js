@@ -1357,9 +1357,15 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       if (!bub) return;
       const fw = bub.querySelector(".sa-fw");
       if (fw && !entry.nname) { entry.nname = taskLink(entry.item.task, undefined, undefined, mates.find((mate) => mate.task === entry.item.task) || {task: entry.item.task}); entry.nname.classList.add("sa-ntask"); fw.insertBefore(entry.nname, fw.firstChild); }  // the task's own name first: the card's first link says what it asks
-      const said_ = firstLine(one.note ? one.note.said : ""), shownNow = String(entry.what.textContent || "");
-      const words = said_ && !shownNow.includes(said_) && !said_.includes(shownNow.trim()) ? said_ : "";
-      if (words && !entry.nwords) { entry.nwords = h("div", {class: "sa-nwords"}); bub.insertBefore(entry.nwords, entry.acts); }
+      // In the centre a task's last words have no row of their own (`.sayrow` is hidden there): the card carries them, two lines, a click opens all of it.
+      const say = SAYS_SHOWN.get(entry.item.id), full = say ? String(say.say.text || "") : String((one.note && one.note.said) || "");
+      const said_ = firstLine(full), shownNow = String(entry.what.textContent || "");
+      const words = full.length > shownNow.length + 40 ? full : said_ && !shownNow.includes(said_) && !said_.includes(shownNow.trim()) ? said_ : "";
+      if (words && !entry.nwords) {
+        entry.nwords = h("div", {class: "sa-nwords", title: t("super.center.words.tip")});
+        entry.nwords.addEventListener("click", () => entry.nwords.classList.toggle("sa-open"));
+        bub.insertBefore(entry.nwords, entry.acts);
+      }
       if (entry.nwords) { entry.nwords.textContent = words; entry.nwords.hidden = !words; }
       if (one.summary && !entry.nsum) { entry.nsum = h("div", {class: "sa-nsum"}); bub.insertBefore(entry.nsum, entry.acts); }
       if (entry.nsum) { entry.nsum.replaceChildren(...(one.summary ? [h("b", null, t("super.center.summary") + ": "), one.summary] : [])); entry.nsum.hidden = !one.summary; }
@@ -1998,6 +2004,13 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     }
     // "Reply in chat" (or a click on the card's two lines): the task's thread, its line in view for a moment, and the input ready for the task.
     function showSay(item) {
+      if (inCentre) {  // the centre has no row of the words: the card opens them in place
+        const card = [...known.values()].find((one) => one.item && one.item.id === item.id), say = SAYS_SHOWN.get(item.id);
+        if (card && card.nwords && !card.nwords.hidden) { card.nwords.classList.toggle("sa-open"); return; }
+        if (card && card.what && say) { card.what.textContent = String(say.say.text || ""); card.what.classList.remove("sa-sum"); }
+        if (item.why === "stopped") field.focus();
+        return;
+      }
       setFold(false, false);
       stream.dispatchEvent(new CustomEvent("sa-showchat", {bubbles: true}));  // the Workbench closes a panel that covers the chat (Tall: the Queue sheet)
       if (filter !== item.task) setFilter(item.task);

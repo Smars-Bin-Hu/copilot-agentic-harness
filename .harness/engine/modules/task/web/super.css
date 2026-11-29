@@ -468,6 +468,8 @@ a.sa-task:hover{text-decoration:underline}
 .sa-nline{font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sa-nwords{margin-top:4px;font-size:12.5px;color:var(--soft);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;white-space:pre-wrap}
 .sa-nwords[hidden],.sa-nsum[hidden]{display:none}
+.sa-nwords{cursor:pointer}.sa-nwords.sa-open{display:block;-webkit-line-clamp:unset;line-clamp:unset;overflow:visible}
+.sa.sa-centre .sa-row.sayrow{display:none}  /* the centre's note rows carry the task's words: no second row of the same news */
 .sa-nsum{margin-top:4px;padding-top:3px;border-top:1px dashed var(--line2);font-size:12px;color:var(--soft)}
 .sa-nearlier{margin:2px 0 10px}
 .sa-row.note.sa-nflash .sa-bub{animation:sanflash 1.4s}
@@ -494,6 +496,7 @@ a.sa-task:hover{text-decoration:underline}
 .sa-head>.sa-hbar{margin-top:9px}
 .sa-head>.sa-hbar .sa-hstat{display:none}
 .sa-hstat{display:inline-flex;align-items:baseline;font-size:12.5px;color:var(--soft);min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.sa-hstat>*{flex:none}  /* a narrow bar drops the later marks whole; it never cuts "17 wait for you" down to "1" */
 .sa-hrep,.sa-hsum{border:1px solid var(--line2);background:transparent;border-radius:999px;padding:2px 10px;font:inherit;font-size:12px;color:var(--soft);cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;flex:none}
 .sa-hrep:hover:not(:disabled),.sa-hsum:hover:not(:disabled){color:var(--ink);background:var(--hover)}
 .sa-hrep:disabled,.sa-hsum:disabled{opacity:.5;cursor:default}

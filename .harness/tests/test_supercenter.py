@@ -84,6 +84,17 @@ class CenterPageTests(unittest.TestCase):
 
 
 @unittest.skipUnless(NODE, "node is not installed")
+class CenterOneRowTests(unittest.TestCase):
+    """The same news is one row in the centre: a task's last words have no row of their own there, the card carries them and opens them in place."""
+
+    def test_the_words_row_is_hidden_in_the_centre_and_the_card_carries_the_words(self) -> None:
+        self.assertIn(".sa.sa-centre .sa-row.sayrow{display:none}", source("super.css"))
+        page = source("super.js")
+        self.assertIn("SAYS_SHOWN.get(entry.item.id)", page)  # the card's words are the whole last message when there is one
+        show = page.split("function showSay(item) {", 1)[1].split("\n    }\n", 1)[0]
+        self.assertLess(show.index("if (inCentre)"), show.index("setFilter"))  # in the centre it never scrolls to the hidden row
+
+
 class CenterLogicTests(unittest.TestCase):
     def run_js(self, name: str, global_name: str, body: str) -> str:
         script = r"""

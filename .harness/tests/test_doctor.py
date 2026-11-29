@@ -804,6 +804,15 @@ class DoctorTests(unittest.TestCase):
         self.assertIn("来自 override：guardrail_paths（追加）", result.stdout)
         self.assertIn("来自 override：circuit_breaker.repeat_limit（替换）", result.stdout)
 
+    def test_an_old_board_core_override_is_ignored_with_no_error(self) -> None:
+        """1.9: `board.core` is gone (the board always runs the state hub); a person's override that still has it must not fail the check (the work PC has one)."""
+        for value in ("hub", "classic"):
+            self.override("task", {"board": {"core": value}})
+            result = self.doctor()
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertNotIn("[ERROR]", result.stdout)
+            self.assertNotIn("[WARN]  task.override", result.stdout)
+
     def test_replacing_a_whole_array_is_a_warning_that_names_the_plus_form(self) -> None:
         self.override("gate", {"cli_owned_paths": ["x/**"]})
         result = self.doctor()

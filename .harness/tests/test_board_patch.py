@@ -266,8 +266,8 @@ setImmediate(() => {
     def test_a_menu_that_is_open_holds_the_poll_and_not_a_click(self) -> None:
         source = (WEB / "board.js").read_text(encoding="utf-8")
         refresh = between(source, "  function refresh(strict)", "  if (typeof SERVE !== \"undefined\") {\n    SERVE.start")
-        self.assertRegex(refresh, r"if \(openMenu && strict === true\) \{ later = data; return; \}")
-        self.assertIn("closeMenu(false);", refresh)  # a click's own refresh closes the menu
+        self.assertIn("if (strict !== true) closeMenu();", refresh)  # a click's own refresh closes the menu; the timer's refresh does not (and there is no timer any more)
+        self.assertNotIn("/api/board", refresh)
         close = re.search(r"const closeMenu = \(flush\) => \{.*\};", source)
         self.assertIsNotNone(close)
         self.assertIn("apply(data)", close.group(0))  # what waited is drawn when the menu closes
@@ -666,7 +666,6 @@ class WalkThroughTests(unittest.TestCase):
 
     def test_the_time_waited_alone_does_not_draw_the_page_again(self) -> None:
         desk = (WEB / "desk.js").read_text(encoding="utf-8")
-        self.assertIn('.replace(/"waited_s":[\\d.]+/g, "")', desk)
         self.assertIn('document.querySelectorAll(".tk-waited:not(.st-run)").forEach', desk)  # the number alone moves on; a live one moves with the clock of the page
         self.assertIn('"data-card-up": "1"', desk)  # the card opens above the bubble: the button is under it
         self.assertIn("!hold.anchor.dataset.cardUp", (WEB / "status.js").read_text(encoding="utf-8"))

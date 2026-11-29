@@ -219,12 +219,6 @@ class StreamLookTests(WiredCase):
         self.assertEqual(set(hub["looks"]), {"pages", "in_front", "came"})
 
 
-class ClassicLookTests(ServeCase):
-    def test_a_classic_board_answers_look_with_off(self) -> None:
-        cookie = self.pair()
-        self.assertEqual(self.request("POST", "/api/look", {"page": "p", "visible": True}, cookie=cookie)[1]["off"], True)
-
-
 class StubBoard(unittest.TestCase):
     """`open_tasks` and `scan_names` on a stub that carries only what they use."""
 

@@ -89,7 +89,7 @@ class NotifyTests(unittest.TestCase):
         self.assertIn("X-Harness-Board: 1", lines)
         self.assertEqual(json.loads(body), {"task": "my-task", "part": "calls"})
 
-    def test_a_classic_board_is_told_nothing(self) -> None:
+    def test_a_board_that_says_no_hub_is_told_nothing(self) -> None:
         self.write_port(1, "classic")
         notify.outbound(True)
         with mock.patch("socket.create_connection") as conn:

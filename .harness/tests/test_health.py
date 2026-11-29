@@ -359,10 +359,10 @@ class TraceTests(Logs):
         self.assertNotIn("tree", tasktrace.of_task(self.root, self.data))  # a page that does not ask pays nothing
 
     def test_the_page_asks_for_the_tree_only_while_its_tab_is_open(self) -> None:
-        desk = (Path(tasktrace.__file__).parent / "web" / "desk.js").read_text(encoding="utf-8")
-        self.assertIn('trace: current === "trace"', desk)
-        self.assertIn("data.desk.trace.tree = desk.trace.tree", desk)
-        self.assertIn('if (current === "trace" && !loader) pull();', desk)  # a page opened on this tab does not wait for the next round (1.9, hub core: the loader asks for the open tab's parts first, `tree` with them)
+        parts = (Path(tasktrace.__file__).parent / "web" / "parts.js").read_text(encoding="utf-8")  # 1.9: the page loads in parts; the open tab's parts come first, `tree` only with the Trace tab
+        self.assertIn('trace: ["trace", "tree"]', parts)
+        self.assertIn('(part !== "tree" || held.tree.has)', parts)  # in the background, `tree` only once it was asked for: it is big
+        self.assertIn("target.trace = Object.assign({}, value.trace, {tree: tree === undefined ? null : tree});", parts)  # a new `trace` keeps the tree that came
 
     def test_calls_before_the_task_began_are_left_out(self) -> None:
         self.hook_rows([dict(self.call(1), at="2026-10-30T00:00:00+00:00"), self.call(1)])

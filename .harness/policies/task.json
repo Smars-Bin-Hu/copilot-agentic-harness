@@ -42,7 +42,6 @@
     "terminal_any_command": true,
     "port": 8765,
     "refresh_seconds": 3,
-    "core": "classic",
     "closed_shown": 50,
     "active_seconds": 300,
     "doctor_seconds": 300,

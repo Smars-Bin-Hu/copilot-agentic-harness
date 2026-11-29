@@ -133,20 +133,6 @@ class HubCase(ServeCase):
         return self.request("POST", "/api/notice", body, header=header)[1]
 
 
-class ClassicTests(ServeCase):
-    def test_the_three_paths_are_off_and_the_board_answers_as_before(self) -> None:
-        cookie = self.pair()
-        for path in ("/api/stream", "/api/state", "/api/notice"):
-            status, data, _headers = self.request("POST", path, {"task": NAME, "part": "state"}, cookie=cookie)
-            self.assertEqual((status, data.get("off")), (200, True), path)
-        status, data, _headers = self.request("POST", "/api/board")
-        self.assertEqual(status, 200)
-        self.assertEqual([row["name"] for row in data["rows"]], [NAME])
-        page = self.request("GET", "/")[1]["text"]
-        embedded = json.loads(re.search(r'<script type="application/json" id="data">(.*?)</script>', page, re.S).group(1))
-        self.assertNotIn("core", embedded)
-
-
 class StreamTests(HubCase):
     def test_hello_has_the_snapshot_then_an_event_then_a_beat(self) -> None:
         _connection, response = self.open_stream()
@@ -316,7 +302,7 @@ class NumberTests(HubCase):
 
 
 class NoticeOutTests(ServeCase):
-    """What a `harness` command's write does to the board, by the core the board runs."""
+    """What a `harness` command's write does to the board, by what its port file says."""
 
     def command_writes(self) -> int:
         from core import notify
@@ -326,8 +312,10 @@ class NoticeOutTests(ServeCase):
             notify.changed(self.root, TASK)
         return connect.call_count
 
-    def test_a_classic_board_is_not_told(self) -> None:
-        self.assertNotIn("core", json.loads((self.root / ".harness" / "runtime" / "board-serve.json").read_text(encoding="utf-8")))
+    def test_a_board_file_with_no_core_is_a_board_of_an_older_version_and_is_told_nothing(self) -> None:
+        self.assertEqual(json.loads((self.root / ".harness" / "runtime" / "board-serve.json").read_text(encoding="utf-8"))["core"], "hub")  # every board of this version says so
+        path = self.root / ".harness" / "runtime" / "board-serve.json"
+        path.write_text(json.dumps({"port": self.port}), encoding="utf-8")
         self.assertEqual(self.command_writes(), 0)
 
     def test_the_board_own_process_never_sends(self) -> None:
@@ -514,18 +502,6 @@ class CompareOnTests(HubCase):
         self.assertGreater(compare["at"], 0)
         self.stop()
         self.assertEqual(checker_threads(), 0)
-
-
-class CompareClassicTests(ServeCase):
-    def make_link(self) -> Any:
-        patch = mock.patch.dict(os.environ, {"HARNESS_HUB_COMPARE": "5"})
-        patch.start()
-        self.addCleanup(patch.stop)
-        return None
-
-    def test_the_classic_core_has_no_thread_and_no_hub_key(self) -> None:
-        self.assertEqual(checker_threads(), 0)
-        self.assertNotIn("hub", self.request("POST", "/api/meter")[1])
 
 
 class RealHubMeterTests(ServeCase):

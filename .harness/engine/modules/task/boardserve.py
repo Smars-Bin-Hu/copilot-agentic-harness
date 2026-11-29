@@ -160,7 +160,7 @@ def refresh_seconds(value: Any) -> int:
 def settings(root: Path) -> Dict[str, Any]:
     found = config.policy_or_empty(root, "task").get("board") or {}
     actions = found.get("actions")
-    return {"port": config.whole(found.get("port"), 8765), "hook_service": found.get("hook_service") is not False, "core": "hub" if found.get("core") == "hub" else "classic", "refresh": refresh_seconds(found.get("refresh_seconds")), "actions": list(actions) if isinstance(actions, list) else ["pause", "resume", "confirm-req", "approve-plan", "approve-promote", "review extend", "review waive", "review dismiss", "review set", "test runner", "task allow", "task link", "approve-action", "dismiss action", "autorun on", "recover", "archive", "close", "accept", "reopen"]}
+    return {"port": config.whole(found.get("port"), 8765), "hook_service": found.get("hook_service") is not False, "refresh": refresh_seconds(found.get("refresh_seconds")), "actions": list(actions) if isinstance(actions, list) else ["pause", "resume", "confirm-req", "approve-plan", "approve-promote", "review extend", "review waive", "review dismiss", "review set", "test runner", "task allow", "task link", "approve-action", "dismiss action", "autorun on", "recover", "archive", "close", "accept", "reopen"]}
 
 
 READ_ONLY_KINDS = frozenset(("read", "search", "meta", "web", "skill"))  # 1.9.x: tool kinds that cannot change a file or run a command (hook.py SAFE_TOOLS; adapters/tool_kinds.json): a judged call of one of these keeps the task's kept walk. Anything else, "" and unknown kinds included, may have written
@@ -168,7 +168,7 @@ WALK_KEEP_S = 900.0  # 1.9.x, hub core: the walk of a task folder (its result fi
 
 
 def new_hub(build: Callable[[], Dict[str, Any]], watch: Callable[[], List[str]], marks: Optional[Callable[[], Any]] = None) -> Any:
-    """1.9.x: the state hub. Imported here, so a board on `classic` never loads it; the tests put a small one in its place."""
+    """1.9.x: the state hub. Imported here; the tests put a small one in its place."""
     from . import statehub
     return statehub.Hub(build=build, watch=watch, marks=marks)
 
@@ -433,7 +433,7 @@ class Board:
         self.server: Any = None
         self.hub_check: Any = None  # 1.9.x: the checker thread, only with HARNESS_HUB_COMPARE
         self.looks: Any = None  # 1.9.x: which pages look (`boardlook.Looks`), only with the hub: its timers run only while one is connected and in front
-        self.hub: Any = None  # 1.9.x: the state hub, only with `board.core` = hub (`start_hub`); None is the classic board
+        self.hub: Any = None  # 1.9.x: the state hub (`start_hub`, called by `serve`); None only before that and in the tests that build a Board by hand
         self.side: Any = None  # 1.9.x: the Super queue and talk the streams share (`boardtopics.Side`), only with the hub
         self.versions = taskparts.Versions()  # 1.9.x: the version of each part of each task page (`/api/part`)
         self.part_locks: Dict[Tuple[str, str], threading.Lock] = {}  # 1.9.x: one build of a part of a task at a time; a slow part of one task never holds up another task (never pruned: a few small locks per task this board was asked about)
@@ -611,13 +611,13 @@ class Board:
         return self.pairs.has(token)
 
     def rows(self) -> Dict[str, Any]:
-        """The rows of the board as the page draws them, and how many older closed tasks are left out. With the hub: the last answer it holds, from memory."""
+        """The rows of the board as the page draws them, and how many older closed tasks are left out: the last answer the hub holds, from memory. With no hub (a Board built by hand in a test, before `start_hub`) the work is done from the files, as the hub's own build does."""
         if self.hub is not None:
             return self.hub.answer()
         return self._rows_once()
 
     def start_hub(self) -> None:
-        """1.9.x (`board.core` = hub): the rows are worked out in one place, by the hub, when something changed. Told by the commands (`notify`) and by a look at the key files."""
+        """1.9.x: the rows are worked out in one place, by the hub, when something changed. Told by the commands (`notify`) and by a look at the key files."""
         self.hub = new_hub(self._rows_once, self.watched, self.marks)
         self.hub.explain = self.watch_explain  # the approvals file names its tasks: only those whose entries changed are marked
         self.approvals_moved(str(approvals.path(self.root, approvals.ACTIONS)))  # the first look: a baseline to compare with
@@ -714,7 +714,7 @@ class Board:
         return out
 
     def hub_start(self, found: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
-        """What a page embeds with the hub: `core`, `epoch` and `seq` of its first snapshot (the numbers of the stream that starts after it); None on the classic board.
+        """What a page embeds with the hub: `core`, `epoch` and `seq` of its first snapshot (the numbers of the stream that starts after it); None before the hub starts.
         A page that embeds rows passes the answer its rows came from: its `epoch` and `seq` are of that one snapshot, so no event can fall between the rows and the stream."""
         if self.hub is None:
             return None
@@ -726,6 +726,8 @@ class Board:
             self.hub_check.stop()
         if self.hub is not None:
             self.hub.stop()
+            from core import notify
+            notify.unlisten(self.hub.touch)  # a stopped board no longer hears the commands (a later board in the same process, a test, must not find it listed)
         filecache.keep(0)
 
     # the files of an open task whose change the hub is told of through the hook log and `task.json` first (fast, every look); the others are slow (a stat costs on a slow disk)
@@ -1505,7 +1507,7 @@ class Board:
             return found
 
     def first_desk(self, name: str) -> Dict[str, Any]:
-        """`DATA.desk` of the first HTML in hub mode: `core` and the placeholders of the other parts."""
+        """`DATA.desk` of the first HTML: `core` and the placeholders of the other parts."""
         found = self.part(name, taskparts.CORE, 0)
         return taskparts.first(found["value"], found["v"])
 
@@ -1575,7 +1577,7 @@ class Board:
         """The page of a task. `took`, when given, gets the seconds of each part (F8: the log line for a page slower than SLOW_CALL)."""
         marks = took if took is not None else {}
         began = time.monotonic()
-        data = self.desk(name) if self.hub is None else self.first_desk(name)  # 1.9.x: with the hub the page loads in parts (taskparts)
+        data = self.first_desk(name)  # 1.9.x: the page loads in parts (taskparts)
         marks["desk"], began = time.monotonic() - began, time.monotonic()
         info = self.serve_info({}, DESK_REFRESH)
         marks["info"], began = time.monotonic() - began, time.monotonic()
@@ -3180,9 +3182,7 @@ def handler_for(board: Board) -> type:
                 return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
             self.handled = True  # 1.9.x: past the front checks, a handler has it; what it may have changed is what the body names
             self.told = [name for name in (board.row_name(item) for item in ([data.get("task")] if isinstance(data.get("task"), str) else []) + [item for item in (data.get("tasks") if isinstance(data.get("tasks"), list) else []) if isinstance(item, str)]) if name]
-            if path == "/api/part":  # 1.9.x: one part of a task page (taskparts); only with the hub core, the classic board has the whole desk in the page and at /api/desk
-                if board.hub is None:
-                    return self.answer(404, {"error": say("serve.refused.request")})
+            if path == "/api/part":  # 1.9.x: one part of a task page (taskparts)
                 try:
                     return self.answer(200, board.part(str(data.get("task", "")), str(data.get("part", "")), data.get("have", 0), look=data.get("look") is True, shown=data.get("shown") is True))
                 except KeyError:
@@ -3978,8 +3978,7 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
         if running:
             return already_running(root, running, out, opener)
         raise CommandError(say("serve.port.busy", port=board.port, error=error))
-    if found["core"] == "hub":  # 1.9.x: read once, here; a change of the setting needs a new start
-        board.start_hub()
+    board.start_hub()
     taskarchive.prune_transcripts(root, taskarchive.remembered(root))
     sync_on_start(root)
     link.start()  # the thread only; the board does not wait for VS Code
@@ -3989,7 +3988,7 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
     path = board_serve_file(root)
     path.parent.mkdir(parents=True, exist_ok=True)
     notices_out(False)  # 1.9.x: the board never sends a notice to itself (with the hub its listener is called directly)
-    path.write_text(json.dumps({"port": board.port, "pid": os.getpid(), "started": utc_now(), **({"core": "hub"} if found["core"] == "hub" else {})}), encoding="utf-8")  # `core` is there only with the hub: a command tells a classic board nothing
+    path.write_text(json.dumps({"port": board.port, "pid": os.getpid(), "started": utc_now(), "core": "hub"}), encoding="utf-8")  # `core` says the board has a hub: a command tells it of a change (`notify`); a file with no `core` (a board of an older version) is told nothing
     background = os.environ.get(BACKGROUND_ENV) == "1"
     stop_path = stop_file(root)  # 1.9.x: worked out once; each tick of the loop below looks only at this file
     stop_wanted(root, stop_path)  # a stop file left by an earlier `--stop` must not stop this board at once
@@ -4026,7 +4025,7 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
     reason = ""
     restore_signals = stop_on_signal(board)
     if hooks is not None:
-        if hooks.start() and board.hub is not None:  # never raises: without it every hook process judges its own calls, as before
+        if hooks.start():  # never raises: without it every hook process judges its own calls, as before
             hooks.on_judged = board.judged  # 1.9.x: the hub learns of a judged call at once; the watch of the hook log and state file is slow while this holds
             board.hook_touching = True
     try:

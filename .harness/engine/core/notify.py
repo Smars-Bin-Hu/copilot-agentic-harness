@@ -60,7 +60,7 @@ def changed(root, task: str, part: str = "state") -> None:
 
 
 def _port(root) -> int:
-    """The port of the board, only when that board runs the hub core (the file says `core: hub`): a classic board is told nothing, as before."""
+    """The port of the board, only when its file says `core: hub` (every board of this version writes it): a file with no `core` is a board of an older version and is told nothing."""
     with open(os.path.join(str(root), ".harness", "runtime", "board-serve.json"), encoding="utf-8") as handle:
         found = json.load(handle)
     if found.get("core") != "hub":

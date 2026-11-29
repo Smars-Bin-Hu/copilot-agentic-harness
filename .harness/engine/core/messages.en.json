@@ -2819,6 +2819,8 @@
   "board.new.open": "Open task",
   "board.new.off": "The agent host is not connected, so no chat can be made now.",
   "board.new.options": "The options could not be read: {error}",
+  "board.new.unavailable": "Unavailable",
+  "board.closed.loading": "Closed tasks are still loading",
   "create.refused.off": "The agent host is switched off, so no chat can be made. Nothing was created.",
   "create.refused.not-ready": "The agent host is not connected now (it may be starting; the first start can take minutes). Try again in a moment. Nothing was created.",
   "create.refused.timeout": "The agent host did not finish in time (a busy computer can take that long). It may still make the chat and send the message: wait for it on the board before you press again.",

@@ -25,6 +25,7 @@ function homeMark() {
   let rows = DATA.rows;
   let making = DATA.making || [];  // 1.8.5: tasks whose chat the board made and whose agent has not made the task yet: [{name, kind, since}]
   let hidden = DATA.hidden || 0;
+  let partial = false;  // the hub's first picture holds the open tasks only: the closed ones are still loading (STORE.read().partial)
   let archiveTo = DATA.serve ? DATA.serve.archive_to || "" : "";
   let vscode = DATA.serve ? DATA.serve.vscode || null : null;  // {ready, bound, unbound, why}: the link to VS Code (the server's thread keeps it)
   let asOf = DATA.as_of;
@@ -176,6 +177,9 @@ function homeMark() {
     toggle.addEventListener("click", (event) => { show(true); if (!event.detail) copy.querySelector("button").focus(); });  // detail 0: the keyboard
     menu.addEventListener("mouseover", (event) => { const item = event.target.closest(".act"); if (item && item !== toggle && !copy.contains(item)) show(false); });
     menu.append(h("div", {class: "menu-title"}), toggle, copy);
+    // A press on an action of the menu closes it at once (step 51): the list is not drawn while a menu is open, so the row would show "Pausing…" only after the person closed the menu. The button's own click has run by now
+    // (it is the target, the menu is above it), so the intent is already in the store and the row shows it in the next frame. The copy panel and its toggle keep the menu open.
+    menu.addEventListener("click", (event) => { const hit = event.target.closest ? event.target.closest(".act.item") : null; if (hit && hit !== toggle && !copy.contains(hit)) closeMenu(); });
     return menu;
   }
 
@@ -378,7 +382,7 @@ function homeMark() {
   function drawControls() {
     chips.replaceChildren(...FILTERS.map((name) => {
       const count = rows.filter(matches[name]).length;
-      const chip = h("button", {type: "button", class: "chip" + (view.filter === name ? " on" : "")}, t("board.filter." + name) + " " + count);
+      const chip = h("button", {type: "button", class: "chip" + (view.filter === name ? " on" : "")}, t("board.filter." + name) + (partial && (name === "closed" || name === "all") ? "" : " " + count));
       chip.addEventListener("click", () => { view.filter = name; keep.set("filter", name); drawControls(); drawTable(); });
       return chip;
     }));
@@ -405,7 +409,12 @@ function homeMark() {
   const keyOf = new WeakMap();  // a node of the table -> its key in `kept`
   let tableNode = null, headNode = null, scrollBox = null, legendNode = null;
   let listAsleep = false;  // the list was not shown for a while: the first drawing after that lights no row as just written
-  const rowSig = (row, longest) => [row.v !== undefined ? row.v : JSON.stringify(row), INTENT.sigOf(row.name), touched.has(row.name) ? 1 : 0, selected.has(row.name) ? 1 : 0, longest, canArchive ? 1 : 0, archiveTo, current ? 1 : 0].join("|");
+  // A row is told apart by its object, not by `v`: the hub sends a change of the time fields only (`waited_s`, `waiting_s`, `unheld_s`, `as_of`) with the same `v`, and the store keeps the same object for a row that did not change. A page with no
+  // store (rows made new at every poll) compares the row's text.
+  const ids = new WeakMap();
+  let nextId = 0;
+  const identity = (row) => { let id = ids.get(row); if (!id) { id = ++nextId; ids.set(row, id); } return id; };
+  const rowSig = (row, longest) => [stored() ? identity(row) : JSON.stringify(row), INTENT.sigOf(row.name), touched.has(row.name) ? 1 : 0, selected.has(row.name) ? 1 : 0, longest, canArchive ? 1 : 0, archiveTo, current ? 1 : 0].join("|");
   function ensureTable() {
     if (tableNode && scrollBox && scrollBox.isConnected && tableBox.contains(scrollBox)) return;
     tableNode = h("table", null);
@@ -421,8 +430,8 @@ function homeMark() {
   function drawTable() {
     if (canArchive) DATA.serve.archive_to = archiveTo;  // the single-row button reads it
     paintStamp();
-    more.textContent = hidden ? t("board.closed.more", {count: hidden}) : "";
-    more.hidden = mode !== "list" || !hidden;
+    more.textContent = partial ? t("board.closed.loading") : hidden ? t("board.closed.more", {count: hidden}) : "";  // while the closed ones load no count of them is drawn
+    more.hidden = mode !== "list" || !(hidden || partial);
     if (!rows.length && !making.length) { forgetTable(); tableBox.replaceChildren(firstTask()); return; }
     const shownRows = listed();
     const makers = makingRows();
@@ -561,7 +570,7 @@ function homeMark() {
   function storeData() {
     const meta = STORE.meta(), seen_ = STORE.read();
     return Object.assign({as_of: asOf, archive_to: archiveTo, vscode, kb_found: DATA.serve && DATA.serve.kb_found, space: DATA.serve && DATA.serve.space}, meta.extra,
-      {rows: seen_.rows, hidden: meta.hidden === undefined ? hidden : meta.hidden, making: seen_.making(), intents: seen_.ver});
+      {rows: seen_.rows, hidden: meta.hidden === undefined ? hidden : meta.hidden, making: seen_.making(), intents: seen_.ver, partial: seen_.partial});
   }
   function follow() {
     const data = storeData();
@@ -653,7 +662,7 @@ function homeMark() {
   function drawView(name) {
     if (mode !== name || !old[name]) return;
     old[name] = false;
-    if (name === "list") { drawNumbers(); drawControls(); drawTable(); drawSelection(); } else lobby.update(rows, live, making);
+    if (name === "list") { drawNumbers(); drawControls(); drawTable(); drawSelection(); } else lobby.update(rows, live, making, partial);
   }
 
   search.addEventListener("input", () => { view.query = search.value; keep.set("query", search.value); drawTable(); });
@@ -725,7 +734,7 @@ function homeMark() {
     for (const name of Object.keys(modeButtons)) modeButtons[name].classList.toggle("on", name === mode);
     const asList = mode === "list";
     for (const part of [kpis, controls, pick, tableBox]) part.hidden = !asList;
-    more.hidden = !asList || !hidden;
+    more.hidden = !asList || !(hidden || partial);
     lobby.node.hidden = mode !== "lobby";
     if (mode !== "lobby") lobby.hide();
     if (!asList) listAsleep = true;
@@ -771,9 +780,9 @@ function homeMark() {
     if (superView) (workbench || superView).setVscode(data.vscode);
     if (DATA.serve) { DATA.serve.kb_found = data.kb_found; DATA.serve.space = data.space; paintFound(data.kb_found); }
     // The rows of the store are the same objects while nothing about them changed, so a change is found by looking at the objects (no whole-list text); a page with no store (a classic board) compares the text as before.
-    const text = JSON.stringify([data.hidden, data.vscode || null, data.making || []]) + "|" + (data.intents || "");
+    const text = JSON.stringify([data.hidden, data.vscode || null, data.making || [], Boolean(data.partial)]) + "|" + (data.intents || "");
     const sameRows = data.rows === rows || (data.rows.length === rows.length && (stored() ? data.rows.every((row, at) => row === rows[at]) : JSON.stringify(data.rows) === JSON.stringify(rows)));
-    if (text !== shown || !sameRows) { rows = data.rows; making = data.making || []; hidden = data.hidden; vscode = data.vscode || null; shown = text; draw(); } else { paintStamp(); paintSpace(data.space); }
+    if (text !== shown || !sameRows) { partial = Boolean(data.partial); rows = data.rows; making = data.making || []; hidden = data.hidden; vscode = data.vscode || null; shown = text; draw(); } else { paintStamp(); paintSpace(data.space); }
   }
   if (typeof SERVE !== "undefined") {
     SERVE.start(app);

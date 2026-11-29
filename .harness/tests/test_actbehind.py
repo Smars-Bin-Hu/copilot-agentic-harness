@@ -230,7 +230,7 @@ assert.strictEqual(windows().length, 1); assert.ok(windows()[0].textContent.incl
         self.assertIn('op === "raw" ? SERVE.post("/api/fileop"', page("desk.js"))  # reading a file is a read
         self.assertIn('body.op !== "list" ? ACTIONS.call("/api/draft"', page("desk.js"))
         for text in ("desk.js", "super.js", "dock.js", "run.js", "settings.js", "board.js"):  # the existing word, and no new message key
-            self.assertIn('t("board.serve.working")', page(text), text)
+            self.assertIn('t("waits.intent.saving")' if text == "settings.js" else 't("board.serve.working")', page(text), text)  # step 51: a save of Settings says "Saving…" (the class-2 look)
         # what must be answered before the page can go on stays as it was: the answer's content is drawn, or the pairing, the restart or a picker is the point
         for name, path in (("reply.js", "/api/unqueue"), ("chat.js", "/api/undo"), ("rounds.js", "/api/rewind"), ("task.js", "/api/verdict"), ("task.js", "/api/export"), ("desk.js", "/api/inbox"), ("desk.js", "/api/intake"),
                            ("servers.js", "/api/connections"), ("machine.js", "/api/machine"), ("wizard.js", "/api/language"), ("shell.js", "/api/reboard"), ("stop.js", "/api/shutdown"), ("wall.js", "/api/wallpick"), ("wall.js", "/api/wallfolder"),
@@ -243,9 +243,9 @@ assert.strictEqual(windows().length, 1); assert.ok(windows()[0].textContent.incl
         text = (WEB / "settings.js").read_text(encoding="utf-8")
         start = text.index("function wizardSection(")
         part = text[start:text.index("function packsSection(", start)]
-        self.assertIn('saving = true; button.disabled = true; button.textContent = t("board.serve.working");', part)
+        self.assertIn('saving = true; button.disabled = true; button.textContent = t("waits.intent.saving");', part)
         self.assertIn("Promise.resolve(main.go()).then(back, back);", part)
-        self.assertIn('disabled: saving ? "disabled" : null}, t(saving ? "board.serve.working" : "settings.save")', part)  # a footer drawn again while it saves (a keystroke) stays "Working…" (round 2 of the breaker)
+        self.assertIn('disabled: saving ? "disabled" : null}, t(saving ? "waits.intent.saving" : "settings.save")', part)  # a footer drawn again while it saves (a keystroke) stays "Working…" (round 2 of the breaker)
 
     def test_the_buttons_of_the_page_ask_the_registry(self) -> None:
         common = (WEB / "common.js").read_text(encoding="utf-8")

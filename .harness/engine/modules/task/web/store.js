@@ -34,6 +34,7 @@ const STORE = (function () {
   const isLive = (item) => Boolean(item) && LIVE.includes(item.state);
   // What a view draws: the confirmed rows (the same objects while nothing changed), and the intents of each row. One reader for List, Lobby, Super and the task page: a view never puts a pending item in a row by itself.
   //   rows      the confirmed rows, in order
+  //   partial   the hub's first picture holds the open tasks only (`meta.extra.partial`): the closed ones are still loading, so no count of them is drawn
   //   ver       a short text that changes when any intent changes state or goes
   //   of(name)  the intents on that task (a call for several tasks is on each of them), oldest first
   //   sig(name) a short text that changes when the intents of that task change (a view's own signature of a row adds it)
@@ -52,7 +53,7 @@ const STORE = (function () {
     for (const item of intents) { put(item.task, item); if (Array.isArray(item.tasks)) for (const name of item.tasks) if (name !== item.task) put(name, item); }
     const names = new Set(order.filter((name) => byName[name]));
     const shadows = intents.filter((item) => !item.mark);
-    cache = {rev, ver: intents.map((item) => item.cid + ":" + item.state).join(","), rows: confirmed, shadows, of: (name) => byTask.get(name) || NONE, live: (name) => (byTask.get(name) || NONE).filter(isLive),
+    cache = {rev, partial: Boolean(meta.extra && meta.extra.partial), ver: intents.map((item) => item.cid + ":" + item.state).join(","), rows: confirmed, shadows, of: (name) => byTask.get(name) || NONE, live: (name) => (byTask.get(name) || NONE).filter(isLive),
       sig: (name) => (byTask.get(name) || NONE).map((item) => item.cid + ":" + item.state + ":" + item.class).join(","),
       making: (list) => {
         const served = Array.isArray(list) ? list : meta.making || [];
@@ -199,7 +200,8 @@ const STORE = (function () {
     for (const name of snap && Array.isArray(snap.order) ? snap.order : names) { const row = Array.isArray(given) ? given.find((one) => one.name === name) : given[name]; if (row) { byName[name] = row; order.push(name); } }
     meta = {};
     for (const key of ["hidden", "making", "extra"]) if (snap && snap[key] !== undefined) meta[key] = snap[key];
-    if (other) { intents = intents.filter((item) => !item.remote); for (const item of intents) item.uncertain = true; }  // another board process: what was sent may or may not have arrived; what another page was doing there is not known
+    intents = intents.filter((item) => !item.remote);  // a whole picture replaces what came in lines: the end of another page's call may have been missed (a gap, a new epoch), so what this page knew of it is let go
+    if (other) for (const item of intents) item.uncertain = true;  // another board process: what was sent may or may not have arrived; what another page was doing there is not known
     settle(Object.values(byName));
     changed();
   }

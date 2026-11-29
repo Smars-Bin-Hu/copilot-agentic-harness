@@ -131,5 +131,5 @@ const INTENT = (function () {
   const sigOf = (task) => (served() && task ? STORE.read().sig(task) : "");
   const held = (task, act) => typeof ACTIONS !== "undefined" && ACTIONS.conflicts(task, act);
 
-  return {progress, sent, shadow, where, saving, notApplied, beside, wrap, badge, collapse, sigOf, held, wordOf, changing, deciding};
+  return {progress, sent, shadow, where, saving, firstSentence, notApplied, beside, wrap, badge, collapse, sigOf, held, wordOf, changing, deciding};
 })();

@@ -113,6 +113,47 @@ class AcceptedTests(ActsCase):
         self.post("/api/act", {"action": "dismiss action", "task": TASK, "code": "ZZZZZZ", "step": "act", "cid": CID})
         self.assertEqual(self.outcome()["state"], "failed")
 
+    def test_a_refusal_caught_inside_the_work_does_not_turn_a_later_failure_into_not_applied(self) -> None:
+        from modules.task import common
+        board = mock.Mock()
+        seen: List[Dict[str, Any]] = []
+        board.hub.announce = seen.append
+        acts = boardacts.Acts(board)
+
+        def work() -> Any:
+            try:
+                raise common.StateRefused("it is paused already")
+            except common.CommandError:
+                pass
+            return 409, {"error": "a different failure"}, [], False
+
+        acts.start(CID, {"task": "t"}, work, path="/api/act")
+        self.assertTrue(wait_for(lambda: len(seen) >= 2))
+        self.assertEqual(seen[1]["state"], "failed")
+        same = {"n": 0}
+
+        def work_same() -> Any:
+            same["n"] += 1
+            try:
+                raise common.StateRefused("it is paused already")
+            except common.CommandError as error:
+                return 409, {"error": str(error)}, [], False
+
+        acts.start("c-00000000000000bb", {"task": "t"}, work_same, path="/api/act")
+        self.assertTrue(wait_for(lambda: len(seen) >= 4))
+        self.assertEqual(seen[3]["state"], "not-applied")
+
+    def test_a_vslink_refusal_re_raised_on_the_act_thread_is_a_state_refusal(self) -> None:
+        from modules.task import common, vslink
+        common.state_refusal_clear()
+        with self.assertRaises(vslink.Refused):
+            raise vslink._reraise(vslink.Refused("not-busy"))
+        self.assertTrue(common.state_refusal_taken("whatever the page is told"))
+        common.state_refusal_clear()
+        with self.assertRaises(vslink.Refused):
+            raise vslink._reraise(vslink.Refused("timeout"))
+        self.assertFalse(common.state_refusal_taken(""))
+
     def test_the_super_agent_calls_start_itself_and_every_page_is_told_by_super(self) -> None:
         board = mock.Mock()
         seen: List[Dict[str, Any]] = []

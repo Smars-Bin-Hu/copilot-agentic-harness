@@ -44,8 +44,10 @@ const ACTIONS = (function () {
   function told(event, call) {
     if (call.timer) clearTimeout(call.timer);
     waiting.delete(event.cid);
-    if (event.state === "not-applied") {  // the rule refused because the state had already changed: nothing went wrong; the caller goes on as after a success, the intent shows the neutral line
-      call.resolve({result: null, accepted: true, notApplied: true, why: event.why || ""});
+    if (event.state === "not-applied") {  // the rule refused because the state had already changed. Never a success: a caller must not read it as "saved" or "sent", keep what the person typed and end its busy state, so it is a
+      // rejection with a mark (`notApplied`, and `quiet` so no window opens for it); the intent shows the neutral line on the row. The message is the first sentence of the server's words.
+      const why = typeof INTENT !== "undefined" ? INTENT.firstSentence(event.why) : String(event.why || "");
+      call.reject(Object.assign(new Error(why), {data: {notApplied: true}, notApplied: true, quiet: true}));
       return;
     }
     if (event.state === "failed") {
@@ -94,6 +96,7 @@ const ACTIONS = (function () {
       if (live && mark) STORE.done(cid);  // the old answer shape: the server did the work before it answered, no event comes; the mark goes when the row shows it, or after the grace
       return answer;
     }).catch((error) => {
+      if (live && error && error.notApplied) throw error;  // the intent stays: it shows the neutral line and goes by itself
       if (live) { if (mark) STORE.drop(cid); else STORE.fail(cid, error && error.message, error && error.data && error.data.fallback ? {fallback: error.data.fallback} : null); }
       throw error;
     });

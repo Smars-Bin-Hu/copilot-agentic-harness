@@ -210,10 +210,10 @@ const SETTINGS = (function () {
           const footer = () => {
             if (!ctl || !["you", "repos"].includes(id)) return;
             const main = ctl.foot().main, off = id === "you" && main.off;
-            const button = h("button", {type: "button", class: "wz-btn primary" + (off ? " off" : ""), disabled: saving ? "disabled" : null}, t(saving ? "board.serve.working" : "settings.save"));
+            const button = h("button", {type: "button", class: "wz-btn primary" + (off ? " off" : ""), disabled: saving ? "disabled" : null}, t(saving ? "waits.intent.saving" : "settings.save"));
             button.addEventListener("click", () => {  // the repositories may be saved with none: the page's own button wants one
               if (off || saving) return;
-              saving = true; button.disabled = true; button.textContent = t("board.serve.working");  // 1.9.x: the click answers at once; the save may take seconds on a busy board
+              saving = true; button.disabled = true; button.textContent = t("waits.intent.saving");  // 1.9.x: the click answers at once; the save may take seconds on a busy board
               const back = () => { saving = false; footer(); };  // drawn again with what the page holds now
               Promise.resolve(main.go()).then(back, back);  // a refusal is said by the page itself, as before
             });
@@ -276,7 +276,7 @@ const SETTINGS = (function () {
           paintRules();
           const save = h("button", {type: "button", class: "wz-btn primary"}, t("settings.save"));
           save.addEventListener("click", () => {
-            said.hidden = true; done.textContent = ""; save.disabled = true; save.textContent = t("board.serve.working");  // 1.9.x: the save is worked out behind (actions.js)
+            said.hidden = true; done.textContent = ""; save.disabled = true; save.textContent = t("waits.intent.saving");  // 1.9.x: the save is worked out behind (actions.js)
             const values = {part: "advanced", skill_prefix: state.skill_prefix || "",  /* the field is gone: the server writes the prefix on every Advanced save, so the one it holds goes back unchanged */ install_command: install.value, refused, rules, stamp: state.stamp};  // three fields: no knowledge base sync and no doctor
             ACTIONS.call("/api/setup", {step: "save", ...values}, {act: "setup"}).then(() => {
               saved(); done.textContent = "✓ " + t("settings.saved");

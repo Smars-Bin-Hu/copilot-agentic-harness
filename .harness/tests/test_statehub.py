@@ -1050,6 +1050,7 @@ class PartTests(unittest.TestCase):
             calls, full = self.f.calls, self.count("hub.build.full")
             hub.touch("a")
             self.later(hub, statehub.COALESCE + 0.01 + statehub.BUILD_GAP_MAX)
+            self.later(hub, statehub.COALESCE + 0.01)  # the urgent try gave nothing: everything is built as a change nobody could name, after the pause
             self.assertEqual((self.f.calls, self.count("hub.build.full")), (calls + 1, full + 1))
         self.assertEqual(self.count("hub.build.fallback"), 2)
         self.assertEqual(self.count("hub.build.part"), 0)
@@ -1193,6 +1194,7 @@ class TierTests(unittest.TestCase):
         full = self.count("hub.build.full")
         hub.touch("made")
         self.later(hub, statehub.COALESCE + 0.01)
+        self.later(hub, statehub.COALESCE + 0.01)
         self.assertEqual(self.count("hub.build.full"), full + 1)
 
 
@@ -1262,6 +1264,124 @@ class SliceTests(unittest.TestCase):
         self.assertEqual(hub.scan_info()["diffs"], 1)
         self.assertEqual(hub.scan_info()["scans"], 1)
         self.assertEqual(hub.scan_info()["last_diff"], ["t09"])
+
+
+class StreamTests(unittest.TestCase):
+    """1.9.x step 52 (regression seen on a slow copy): under a steady stream of urgent and routine touches, urgent rows are built soon, routine rows within ROUTINE_EVERY, a row that changes with the clock within LIGHT_EVERY
+    (during the stream and after it), and a name the board cannot place alone does not make full builds outside the pause."""
+
+    BUILD = 0.7  # seconds a build takes, and more for each row it builds
+    FULL = 20.0  # a build of everything
+
+    def setUp(self) -> None:
+        self.now = 1000.0
+        self.addCleanup(meter.enable, False)
+        quiet = mock.patch.object(statehub, "trouble", lambda what: None)
+        quiet.start()
+        self.addCleanup(quiet.stop)
+        meter.enable(True)
+        self.names = ["u1", "u2", "r1", "r2", "r3", "r4", "r5", "r6", "clk"]
+        self.truth: Dict[str, Any] = {name: 0 for name in self.names}
+        self.cutoff = 1040.0  # the clock row stops working at this time
+        self.fulls = 0
+        self.longest = 0.0
+
+    def clock(self) -> float:
+        return self.now
+
+    def row(self, name: str) -> Dict[str, Any]:
+        if name == "clk":
+            return {"name": "clk", "state": "working" if self.now < self.cutoff else "quiet"}
+        return {"name": name, "stage": self.truth[name]}
+
+    def build(self) -> Dict[str, Any]:
+        self.fulls += 1
+        self.now += self.FULL
+        self.longest = max(self.longest, self.FULL)
+        return {"rows": [self.row(name) for name in self.names], "_aux": {}}
+
+    def part(self, names: Any, tick: bool, snap: Dict[str, Any], aux: Any) -> Any:
+        if any(name not in snap["rows"] for name in names):
+            return None  # a name the board cannot place alone
+        chosen = set(names) | ({"clk"} if tick else set())
+        took = self.BUILD * (1 + len(chosen))
+        self.now += took
+        self.longest = max(self.longest, took)
+        return {"rows": [self.row(name) if name in chosen else dict(snap["rows"][name]) for name in snap["order"]], "_aux": {"computed": len(chosen)}}
+
+    def hub(self) -> Hub:
+        hub = Hub(self.build, clock=self.clock)
+        hub.part = self.part
+        hub.step()
+        self.fulls = 0
+        return hub
+
+    def run_stream(self, hub: Hub, until: float, stream_until: float, ghost: bool = False) -> Dict[str, float]:
+        late: Dict[str, float] = {}
+        told: Dict[str, Any] = {}
+        beat = 0
+        next_touch = self.now
+        while self.now < until:
+            self.now += 0.1
+            while self.now >= next_touch and next_touch < stream_until:
+                next_touch += 0.25
+                beat += 1
+                name = self.names[beat % 8]  # clk is never touched
+                self.truth[name] = beat
+                told[name] = (beat, self.now)
+                hub.touch(name, walk=False, urgent=name.startswith("u"))
+                if ghost and beat % 8 == 0:
+                    hub.touch("nobody-" + str(beat))
+            hub.step()
+            snap = hub.current()["rows"]
+            for name, (value, at) in list(told.items()):
+                if snap[name]["stage"] == value:
+                    del told[name]
+                    late[name] = max(late.get(name, 0.0), self.now - at)
+            late["clk_quiet_at"] = late.get("clk_quiet_at") or (self.now if snap["clk"]["state"] == "quiet" else 0.0)
+        return late
+
+    def test_every_kind_of_row_is_built_in_time_during_the_stream_and_after_it(self) -> None:
+        hub = self.hub()
+        late = self.run_stream(hub, 1300.0, 1150.0)
+        self.assertLessEqual(max(late["u1"], late["u2"]), statehub.COALESCE + 2 * self.longest + 0.5)  # waits for the build that runs, then its own
+        self.assertLessEqual(max(late[name] for name in ("r1", "r2", "r3", "r4", "r5", "r6")), statehub.ROUTINE_EVERY + 4 * self.longest)
+        self.assertGreater(late["clk_quiet_at"], 0.0)
+        self.assertLessEqual(late["clk_quiet_at"] - self.cutoff, statehub.LIGHT_EVERY + 2 * self.longest + 5)  # the clock row, while the stream still runs
+        self.assertEqual(hub.current()["rows"]["clk"]["state"], "quiet")
+        self.assertEqual(self.fulls, 0)
+
+    def test_the_clock_row_is_built_after_the_stream_stops_too(self) -> None:
+        hub = self.hub()
+        self.cutoff = 1160.0
+        self.run_stream(hub, 1150.0, 1150.0)
+        self.assertEqual(hub.current()["rows"]["clk"]["state"], "working")
+        self.run_stream(hub, 1160.0 + statehub.LIGHT_EVERY + 3 * self.longest, 0.0)
+        self.assertEqual(hub.current()["rows"]["clk"]["state"], "quiet")
+
+    def test_routine_builds_are_small_and_leave_room_for_an_urgent_one(self) -> None:
+        hub = self.hub()
+        self.run_stream(hub, 1060.0, 1050.0)
+        for name in ("r1", "r2", "r3", "r4", "r5", "r6"):
+            hub.touch(name, walk=False, urgent=False)
+        hub._last_try = self.now  # noqa: SLF001 - not the time of the light build
+        before = meter_count("hub.build.part.rows", "hub.build.part")
+        self.now += statehub.ROUTINE_EVERY + 1
+        hub.step()
+        rows, builds = (meter_count("hub.build.part.rows", "hub.build.part")[i] - before[i] for i in (0, 1))
+        self.assertEqual(builds, 1)
+        self.assertLessEqual(rows, statehub.SLICE + 1)  # a few rows (and the clock row), not all six
+
+    def test_names_nobody_can_place_do_not_make_full_builds_outside_the_pause(self) -> None:
+        hub = self.hub()
+        self.run_stream(hub, 1200.0, 1100.0, ghost=True)
+        span = 200.0
+        self.assertLessEqual(self.fulls, span / (self.FULL + statehub.BUILD_GAP_MAX) + 1)
+
+
+def meter_count(*names: str) -> List[int]:
+    found = {row.get("name"): int(row.get("n", 0)) for row in meter.snapshot().get("rows", [])}
+    return [found.get(name, 0) for name in names]
 
 
 class TwoLooksTests(unittest.TestCase):

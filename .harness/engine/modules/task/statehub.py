@@ -42,6 +42,7 @@ TIME_FIELDS = ("as_of", "waited_s", "waiting_s", "unheld_s")  # change with the 
 TIME_EVERY = 30.0  # the most often a change in time fields only is sent
 COALESCE = 0.2  # touches inside this time make one build
 ROUTINE_EVERY = 5.0  # 1.9.x: the most often the routine touches (a read-only call of a task at work) are built
+URGENT_STREAK = 3  # urgent-only builds in a row before routine or unnamed work that is due goes first
 SLICE = 4  # 1.9.x: rows a scan builds in one piece; between two pieces the urgent work goes first
 SCAN_LADDER = ((900.0, 10), (1800.0, 5), (3600.0, 2), (7200.0, 0))  # 1.9.x: the safety-net scan: (seconds between two scans, scans in a row with no difference before the next step); the last step stays. A scan that finds a difference goes back to the first step
 IDLE_EVERY = SCAN_LADDER[0][0]  # the first step of the ladder (it was 120 s, then a build of everything; the scan checks the open tasks that are not paused)
@@ -119,6 +120,7 @@ class Hub:
         self._pend_new: Set[str] = set()  # 1.9.x: names touched that the hub does not hold (a task just made): urgent, built alone when `part` can
         self._urgent_at = 0.0  # when the first urgent name of the pending ones arrived
         self._routine_at = 0.0  # no routine build before this time
+        self._streak = 0  # urgent-only builds in a row (so routine and unnamed work is not starved by a stream of them)
         self._how = "full"  # how the last build was made (full or part)
         self._building: Tuple[bool, FrozenSet[str]] = (True, frozenset())  # what the last build that began was started for (all, names)
         self._last_marks = 0.0
@@ -272,10 +274,10 @@ class Hub:
                     self._dirty_at = now - COALESCE  # no one is going to add more: build now
                     self._urgent_at = min(self._urgent_at, now - COALESCE)
             mode = self._due(now)
-            if mode is not None:
-                self._refresh(now, only_urgent=mode)
-            elif looking and self.part is not None and now - self._last_try >= LIGHT_EVERY:
+            if looking and self.part is not None and now - self._last_try >= LIGHT_EVERY:  # the clock rows: not starved by a stream of urgent builds (they do not move `_last_try`)
                 self._refresh(now)
+            elif mode is not None:
+                self._refresh(now, only_urgent=mode, small=mode is False and not self._pend_all)
             if looking and self._scan_due(now):
                 self._scan(self._clock())
             return self._next(now, looking)
@@ -287,27 +289,27 @@ class Hub:
             return None
         settled, quiet = now >= self._dirty_at + COALESCE, now >= self._gap_until
         urgent = bool(self._urg_names or self._pend_new)
-        if self._pend_all or not (self._pend_names or urgent):  # a change nobody could name, or a flag with nothing named: doubtful, all
-            if settled and quiet:
-                return False
-        elif settled and quiet and now >= self._routine_at and (self._pend_names - self._urg_names):
-            return False
-        if urgent and now >= self._urgent_at + COALESCE:
+        urgent_ready = urgent and now >= self._urgent_at + COALESCE and self.part is not None  # a hub with no `part` builds everything every time: the pause applies
+        if self.part is None or self._pend_all or not (self._pend_names or urgent):  # a change nobody could name, or a flag with nothing named: doubtful, all
+            normal = settled and quiet
+        else:  # routine names: their own wait, not the pause urgent builds make
+            normal = settled and now >= self._routine_at and bool(self._pend_names - self._urg_names)
+        if urgent_ready and not (normal and self._streak >= URGENT_STREAK):  # urgent first; after a few in a row the others get their turn
             return True
-        return None
+        return False if normal else None
 
     def _due_in(self, now: float) -> float:
         """Seconds until `_due` says something, for the refresher's sleep."""
         if not self._dirty:
             return IDLE_SLEEP
-        base = max(self._dirty_at + COALESCE, self._retry_at, self._gap_until)
+        base = max(self._dirty_at + COALESCE, self._retry_at)
         routine = bool(self._pend_names - self._urg_names)
         times = []
-        if self._pend_all or not (self._pend_names or self._urg_names or self._pend_new):
-            times.append(base)
+        if self.part is None or self._pend_all or not (self._pend_names or self._urg_names or self._pend_new):
+            times.append(max(base, self._gap_until))
         elif routine:
             times.append(max(base, self._routine_at))
-        if self._urg_names or self._pend_new:
+        if (self._urg_names or self._pend_new) and self.part is not None:
             times.append(max(self._urgent_at + COALESCE, self._retry_at))
         return min(times) - now if times else COALESCE
 
@@ -557,7 +559,7 @@ class Hub:
         except Exception:  # noqa: BLE001 - what cannot be explained concerns everyone
             return None
 
-    def _refresh(self, now: float, scan: bool = False, light: bool = False, covered: Optional[Set[str]] = None, only_urgent: bool = False, count_in: Optional[Set[str]] = None, slice_of_scan: bool = False) -> Optional[List[str]]:
+    def _refresh(self, now: float, scan: bool = False, light: bool = False, covered: Optional[Set[str]] = None, only_urgent: bool = False, count_in: Optional[Set[str]] = None, slice_of_scan: bool = False, small: bool = False) -> Optional[List[str]]:
         """One build. `scan`: the safety net (see `_scan`): the rows of `covered` (`scan_set`) are built again. Returns the names of the rows that differ from the rows held, in a field that is not a time field,
         that nobody marked (no pending mark when the build began, none moved during it): for a scan, and for the build of everything that a light build falls back to; else None. `light`: a build with no
         touch behind it that builds the rows a clock can change (the scan's first step).
@@ -585,6 +587,13 @@ class Hub:
                 pending = frozenset(self._urg_names | self._pend_new)
                 self._pend_names -= pending
                 self._urg_names, self._pend_new = set(), set()
+            elif small and len(self._pend_names | self._pend_new) > SLICE:  # a few rows, urgent ones first: an urgent change that comes meanwhile waits for one small build, not for all of them
+                chosen = set(self._urg_names | self._pend_new)
+                chosen |= set(sorted(self._pend_names - chosen)[:max(0, SLICE - len(chosen))])
+                pending = frozenset(chosen)
+                self._pend_names -= pending
+                self._urg_names -= pending
+                self._pend_new = set()
             else:
                 pending = frozenset(self._pend_names | self._pend_new)
                 self._pend_names, self._urg_names, self._pend_new = set(), set(), set()
@@ -602,7 +611,8 @@ class Hub:
                 self._dirty = True  # what was left (routine names, a change nobody could name) is still to build
             all0, named0 = self._all, dict(self._named)
         self._building = (took_all, took_names)
-        self._last_try = now
+        if not only_urgent:
+            self._last_try = now
         try:
             with meter.timed("hub.build"), self._build_lock:
                 data, how = None, "full"
@@ -611,6 +621,13 @@ class Hub:
                     how = "part"
                     if data is None:
                         meter.add("hub.build.fallback")
+                if data is None and only_urgent and not took_all:  # a name the board cannot place alone must not make a full build outside the pause: it waits as a change nobody could name
+                    with self._mlock:
+                        self._pend_all = True
+                    self._dirty = True
+                    self._dirty_at = now
+                    self._streak = 0
+                    return None
                 if data is None:
                     data, how = self._build(), "full"
             data, aux = self._strip(data)
@@ -632,8 +649,12 @@ class Hub:
         self._aux = aux
         self._how = how
         if not only_urgent:
-            self._routine_at = now + ROUTINE_EVERY  # the routine names were built with this one
+            self._streak = 0
+            with self._mlock:
+                more = bool(self._pend_names - self._urg_names)
+            self._routine_at = now if (small and more) else now + ROUTINE_EVERY  # the routine names were built with this one; the ones left from a small build follow at once
         else:
+            self._streak += 1
             meter.add("hub.build.urgent")
         if how == "full":
             self._last_full = ended
@@ -644,8 +665,9 @@ class Hub:
         done = aux.get("computed") if isinstance(aux, dict) and isinstance(aux.get("computed"), int) else len(data.get("rows") or [])
         meter.add("hub.build." + how)
         meter.add("hub.build.%s.rows" % how, n=done if how == "part" else len(data.get("rows") or []))
-        self._last_try = ended  # the idle time counts from the end of a build
-        self._gap_until = ended + min(max(COALESCE, ended - now), BUILD_GAP_MAX)
+        if not only_urgent:  # an urgent build is one row: it neither delays the light build nor makes the pause the others wait for
+            self._last_try = ended  # the idle time counts from the end of a build
+            self._gap_until = ended + min(max(COALESCE, ended - now), BUILD_GAP_MAX)
         with meter.timed("hub.diff"):
             changed, structural = self._publish(data, now)
         found_diff: Optional[List[str]] = None

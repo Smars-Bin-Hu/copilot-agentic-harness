@@ -15,7 +15,6 @@ Fingerprints: after each write the hash of the file is kept in `.harness/runtime
 
 from __future__ import annotations
 
-import fnmatch
 import hashlib
 import json
 import os
@@ -92,6 +91,11 @@ def clean(rel: Any) -> Optional[str]:
     return "/".join(parts)
 
 
+def _like(name: str, pattern: str) -> bool:
+    """`*` matches any run of characters, case as written."""
+    return re.fullmatch(".*".join(re.escape(part) for part in pattern.split("*")), name, re.S) is not None
+
+
 def zone(rel: Any) -> str:
     """`free` (the agent may edit it), `code` (code writes it) or `outside` (not a path inside the home). Names are matched in their exact case: a name that differs in case is code-owned."""
     path = clean(rel)
@@ -100,7 +104,7 @@ def zone(rel: Any) -> str:
     parts = path.split("/")
     if path == "INSTRUCTIONS.md":
         return "free"
-    if len(parts) == 2 and parts[0] == "memory" and fnmatch.fnmatchcase(parts[1], "fact-*.md"):
+    if len(parts) == 2 and parts[0] == "memory" and _like(parts[1], "fact-*.md"):
         return "free"
     if len(parts) >= 3 and parts[0] == "skills" and parts[-1] in ("SKILL.md", "template.md"):
         return "free"
@@ -115,7 +119,7 @@ def acts(rel: str) -> bool:
 
 def limit_of(rel: str) -> int:
     for pattern, size in LIMITS:
-        if fnmatch.fnmatchcase(rel, pattern):
+        if _like(rel, pattern):
             return size
     return DEFAULT_LIMIT
 

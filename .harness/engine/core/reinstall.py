@@ -1,7 +1,7 @@
 """`harness reinstall --from <old copy>`: carry what only this machine holds from an older copy of the harness to this one (1.5.8).
 
 A new copy of the repository has the shipped files only. What git ignores is the person's: the tasks, the reports, the
-goals, `.harness/runtime/` (which session holds which task, the logs the reports read, the repository map cache), the
+goals, the home of the super agent (`.workspace/super/`, file by file, as `runtime/`), `.harness/runtime/` (which session holds which task, the logs the reports read, the repository map cache), the
 `*.override.json` policies, the identities for the servers (`.harness/.env`, 1.7.10) and the knowledge base with its own `.git`. Lose `runtime/` and a chat that goes on in an old
 session no longer finds its task. This copies all of it; the old copy is not changed.
 
@@ -34,6 +34,7 @@ POLICIES_DIR = ".harness/policies"
 SKILLS_DIR = ".github/skills"
 DOMAIN_PREFIX = "domain-"
 RUNTIME_LEFT_OUT = {"capture", "board-serve.json"}
+SUPER_DIR = ".workspace/super"  # the home of the super agent: carried file by file, like `runtime/`
 COMPANY_FILES = (".harness/standards/code-standards.md", ".github/instructions/knowledgebase.instructions.md")
 PLACEHOLDER = {"README.md", ".gitkeep"}  # what an empty knowledge base ships with
 LEFT_ALONE_SHOWN = 20
@@ -138,11 +139,17 @@ class Plan:
 
     def runtime(self, old: Path, root: Path) -> None:
         """The files of each runtime folder that this copy does not have yet. A session id is unique, so a file seldom collides."""
-        source, target = runtime_dir(old), runtime_dir(root)
+        self.files_of("runtime", runtime_dir(old), runtime_dir(root), RUNTIME_LEFT_OUT)
+
+    def super_home(self, old: Path, root: Path) -> None:
+        """The home of the super agent (rules, memory, skills, loops, journal, settings): every file this copy does not have yet. What exists here is kept and listed. `.gitkeep` is not carried."""
+        self.files_of("super", old / SUPER_DIR, root / SUPER_DIR, {".gitkeep"})
+
+    def files_of(self, group: str, source: Path, target: Path, left_out: set) -> None:
         if not source.is_dir():
             return
         for item in sorted(source.iterdir()):
-            if item.name in RUNTIME_LEFT_OUT:
+            if item.name in left_out:
                 continue
             files = files_under(item) if item.is_dir() else [item]
             base = item if item.is_dir() else source
@@ -150,11 +157,11 @@ class Plan:
             have = {path.relative_to(target).as_posix().casefold() for path in files_under(here)} if here.is_dir() else ({item.name.casefold()} if here.exists() else set())  # one listing, not a look per file; casefold: never over a file that differs only in case
             new = [path for path in files if path.relative_to(source).as_posix().casefold() not in have]
             if new:
-                self.copy("runtime", item.name, "files", base, target / item.name if item.is_dir() else target, len(new))
+                self.copy(group, item.name, "files", base, target / item.name if item.is_dir() else target, len(new))
                 self.steps[-1]["files"] = new
                 self.steps[-1]["root"] = (source, target)
             if len(files) > len(new):
-                self.skip(f"runtime/{item.name}", say("reinstall.why.files_exist", count=len(files) - len(new)))
+                self.skip(f"{group}/{item.name}", say("reinstall.why.files_exist", count=len(files) - len(new)))
 
     def policies(self, old: Path, root: Path) -> None:
         source = old / POLICIES_DIR
@@ -239,6 +246,7 @@ def make_plan(root: Path, old: Path) -> tuple:
     plan.folders("reports", old / REPORTS_DIR, root / REPORTS_DIR)
     plan.folders("goals", old / GOALS_DIR, root / GOALS_DIR)
     plan.runtime(old, root)
+    plan.super_home(old, root)
     plan.policies(old, root)
     plan.identities(old, root)
     plan.knowledge_base(old, root)
@@ -293,7 +301,7 @@ def failure(step: Dict[str, Any], error: OSError) -> Dict[str, Any]:
 def listed(plan: Plan) -> Dict[str, List[str]]:
     shown: Dict[str, List[str]] = {}
     for step in plan.steps:
-        shown.setdefault(step["group"], []).append(step["name"] if step["group"] != "runtime" else say("reinstall.runtime.files", folder=step["name"], count=step["count"]))
+        shown.setdefault(step["group"], []).append(step["name"] if step["group"] not in ("runtime", "super") else say("reinstall.runtime.files", folder=step["name"], count=step["count"]))
     return shown
 
 

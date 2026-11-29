@@ -522,7 +522,7 @@ class PageWords(unittest.TestCase):
         self.assertIn('ACTIONS.raw("/api/super/send"', self.source("superdirect.js"))
         self.assertIn('ACTIONS.raw("/api/super/history/act"', self.source("superhist.js"))
         posted = sorted(set(re.findall(r'SERVE\.(?:post|call)\("(/api/[a-z/]+)"', page)))
-        self.assertEqual(posted, ["/api/act", "/api/super", "/api/super/ask", "/api/super/preview", "/api/super/pulse", "/api/super/talk"])  # reads (Accept's preview), the super agent's own chat; batch c took Compact, Try again, Rename and Autorun off behind
+        self.assertEqual(posted, ["/api/act", "/api/super", "/api/super/ask", "/api/super/preview", "/api/super/pulse", "/api/super/settings", "/api/super/talk"])  # reads (Accept's preview), the super agent's own chat; batch c took Compact, Try again, Rename and Autorun off behind
 
     def test_the_checks_of_a_closed_task_are_named_checks_after_the_close(self) -> None:
         menu = self.source("superdirect.js")

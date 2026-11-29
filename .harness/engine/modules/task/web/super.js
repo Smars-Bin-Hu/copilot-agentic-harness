@@ -48,11 +48,61 @@ const SUPER = (function () {
   // `row` (1.8.5) is the item or mate: its display name is the text, the task name is in the hover.
 const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href: taskUrl(task), target: "_blank", rel: "noopener", title: (cls ? t("super.open.tip") : task) + (row && nameTip(row) ? "\n" + nameTip(row) : "")}, text === undefined ? (row ? shownName(row) : task) : text);
 
+  // ---------- the notes in the centre: the pure part (the page draws what these say) ----------
+  const NOTE_MAX = 50, NOTE_KINDS = ["wait", "error", "stuck", "delivery", "answered"];
+  const KIND_WORD = {wait: "super.center.kind.wait", error: "super.center.kind.error", stuck: "super.center.kind.stuck", delivery: "super.center.kind.delivery", answered: "super.center.kind.answered"};
+  const noteKindOf = (item) => (item.why === "error" ? "error" : item.why === "stuck" ? "stuck" : item.why === "accept" ? "delivery" : "wait");  // as supernotes.kind_of
+  const atMs = (text) => { const ms = Date.parse(String(text || "")); return Number.isFinite(ms) ? ms : 0; };
+  // The rows of the centre, oldest first: `notes` are the checked notes of the server, `entries` the wait cards `{item, noteId, done}` (`noteId` is set here), `seen` item id -> the time it was first seen.
+  // A card keeps the note it has; else it takes the newest open note of the same task and kind. A note with no card, and a card with no note, are rows too: nothing that waits is lost.
+  // Each row: `{key, note, entry, kind, task, at, live}`; `live` rows have buttons. Settled rows past the room left under NOTE_MAX are cut (`cut` counts them, on the array).
+  function planNotes(notes, entries, seen, now) {
+    const byId = new Map(notes.map((one) => [one.id, one])), taken = new Set(), owner = new Map();
+    for (const entry of entries) if (entry.noteId && byId.has(entry.noteId)) taken.add(entry.noteId);
+    for (const entry of entries) {
+      if (entry.done || (entry.noteId && byId.has(entry.noteId))) continue;
+      const kind = noteKindOf(entry.item), hit = [...notes].reverse().find((one) => !one.handled && !taken.has(one.id) && one.task === entry.item.task && one.kind === kind);
+      entry.noteId = hit ? hit.id : "";
+      if (hit) taken.add(hit.id);
+    }
+    for (const entry of entries) if (entry.noteId && byId.has(entry.noteId)) owner.set(entry.noteId, entry);
+    const wanted = [];
+    for (const one of notes) {
+      const entry = owner.get(one.id) || null;
+      wanted.push({key: "n" + one.id, note: one, entry, kind: one.kind, task: one.task, at: atMs(one.at), live: Boolean(entry && !entry.done && !one.handled), summary: one.summary || ""});
+    }
+    for (const entry of entries) {
+      if (entry.noteId && byId.has(entry.noteId)) continue;
+      wanted.push({key: "i" + entry.item.id, note: null, entry, kind: noteKindOf(entry.item), task: entry.item.task, at: atMs(entry.item.since) || (seen && seen.get(entry.item.id)) || now, live: !entry.done, summary: ""});
+    }
+    wanted.sort((a, b) => a.at - b.at);
+    const lives = wanted.filter((one) => one.live).length, room = Math.max(10, NOTE_MAX - lives), settled = wanted.filter((one) => !one.live);
+    const cut = Math.max(0, settled.length - room);
+    wanted.cut = cut;
+    wanted.dropped = new Set(settled.slice(0, cut));
+    return wanted;
+  }
+  // The backlog: one line for each task that waits for the person or has an error (the first item of a task, in the server's order, which is the most urgent first).
+  function waitLines(items) {
+    const seen = new Set(), out = [];
+    for (const item of Array.isArray(items) ? items : []) {
+      if (!item || typeof item !== "object" || typeof item.task !== "string" || !item.task || seen.has(item.task)) continue;
+      seen.add(item.task);
+      out.push(item);
+    }
+    return out;
+  }
+
   function create(options) {
     const rowsOf = options.rows;
     const sv = h("section", {class: "sa", hidden: "", "aria-label": t("super.name")});
     const lineEl = h("div", {class: "sa-line"});
     const costEl = h("span", {class: "sa-cost", hidden: ""});
+    // The header's own controls (step 9): Report asks for a report of all open tasks; the switch says whether a stop gets a summary sentence of the super agent (it spends Credits).
+    const reportBtn = h("button", {type: "button", class: "sa-hrep", title: t("super.head.report.tip")}, t("super.head.report"));
+    const sumBtn = h("button", {type: "button", class: "sa-hsum", role: "switch", "aria-checked": "false", hidden: "", title: t("super.head.sum.tip")}, h("i", {"aria-hidden": "true"}), h("span", null, t("super.head.sum")));
+    const statEl = h("span", {class: "sa-hstat"});  // "N wait for you · longest Xm · K errors": the header of the workbench (workbench.js moves the whole bar into its top bar; the plain view has the line under the name)
+    const hbar = h("div", {class: "sa-hbar"}, statEl, reportBtn, sumBtn);
     const team = h("div", {class: "sa-team", role: "group", "aria-label": t("super.team")});
     const filterEl = h("div", {class: "sa-filter", hidden: ""});
     const banner = h("div", {class: "sa-banner", hidden: "", role: "status"});
@@ -101,8 +151,13 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const doneHead = h("summary", {title: t("super.done.tip")});
     const doneBox = h("details", {class: "sa-qdone", hidden: ""}, doneHead, doneList);
     const queue = h("div", {class: "sa-queue", hidden: ""}, queueList, doneBox);
+    const backlog = h("div", {class: "sa-bl-list", role: "list", "aria-label": t("super.queue")});  // the short backlog of the workbench (drawBacklog): one line per task that waits or has an error
+    const blEmpty = h("div", {class: "sa-bl-empty", hidden: ""}, t("super.center.none"));
+    backlog.append(blEmpty);
+    queue.append(backlog);
+    queue.insertBefore(backlog, doneBox);
     const hist = typeof SUPERHIST !== "undefined" ? SUPERHIST.create(streamWrap, (text) => rich(text)) : null;  // the earlier days (superhist.js)
-    sv.append(h("div", {class: "sa-head"}, h("div", {class: "sa-who"}, h("div", {class: "sa-name"}, t("super.name")), lineEl), costEl, hist ? hist.button : null, popUp), team, filterEl, banner,
+    sv.append(h("div", {class: "sa-head"}, h("div", {class: "sa-who"}, h("div", {class: "sa-name"}, t("super.name")), lineEl), hbar, costEl, hist ? hist.button : null, popUp), team, filterEl, banner,
       h("div", {class: "sa-body"}, queue, streamWrap), quick, h("div", {class: "sa-input"}, complete, direct.tray, to, box));
 
     foldBtn.addEventListener("click", () => setFold(!chatFolded, true));
@@ -120,6 +175,9 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const listeners = new Set();
     const emit = () => { for (const fn of [...listeners]) { try { fn(); } catch (error) { /* a window that is gone must not stop the view */ } } };
     const known = new Map();  // item id -> {item, node, acts, waited, sig, clicked}
+    let inCentre = false, stopSum = null, listAts = [];  // centre: the wait cards are note rows in the chat (the workbench says so); stopSum: the stop-summary switch (null: not known); listAts: the times of the new messages of one answer
+    const noteRows = new Map();  // note key -> {node, entry, live, at, sig}: the rows of the centre
+    const seenAt = new Map();  // item id -> the time it was first seen (a wait with no note)
     const queued = new Set();
     const seenTalk = new Set();
     const SUMMARY_ASKED = "\u0000summary";  // stands for a summary request in pendingYou: the server writes its own words for it
@@ -136,6 +194,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     function toBottom() { stream.scrollTop = stream.scrollHeight; pill.hidden = true; }
     function add(node, forceDown) {
       const near = atBottom();
+      if (!node.dataset.ms) node.dataset.ms = String(rowMs(node));  // the centre puts the notes between these rows by time
       stream.append(node);
       applyFilter();
       if (forceDown || near) toBottom(); else if (!node.hidden) pill.hidden = false;
@@ -381,7 +440,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       }
       doneBox.hidden = !settled;
       doneHead.replaceChildren(h("span", {class: "sa-qcheck", "aria-hidden": "true"}, "\u2713"), " " + t("super.done.head", {n: settled}));
-      queue.hidden = !open && !settled;
+      for (const node of backlog.children) { if (node.dataset && node.dataset.task) { node.hidden = Boolean(filter) && node.dataset.task !== filter; if (!node.hidden) open++; } }
+      queue.hidden = !open && !settled && blEmpty.hidden;
       sv.classList.toggle("sa-many", queueList.children.length >= MANY);  // 3 or more waiting: the queue may take more room (changes only when the count crosses the line)
       sv.classList.toggle("sa-nochat", !chat);  // no chat yet: the queue takes the room
       empty.hidden = chat + open > 0;
@@ -1056,8 +1116,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const entry = build(item);
       known.set(item.id, entry);
       queued.delete(item.id);
-      queueInsert(entry.node, item.id);
-      applyFilter();
+      if (!seenAt.has(item.id)) seenAt.set(item.id, Date.now());
+      if (inCentre) drawNotes(); else { queueInsert(entry.node, item.id); applyFilter(); }  // with the workbench open the card is a row of the chat
     }
     const RECEIPTS = 30;
     // The window of an allow or an answer (chat.js) says what was decided: "Allowed", "Denied", "Answered: DEV only". Only for the item of that kind, and only a minute after.
@@ -1076,11 +1136,15 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       // The task has another wait now (a row has one): it is not settled, it moved on. The person's own click is still the better thing to say.
       const said_ = decidedIn(entry) || entry.clicked;
       const line = said_ ? "\u2713 " + said_ : next ? "\u2192 " + t("super.done.next", {kind: whyText(next)}) : "\u2713 " + t("super.done.elsewhere");
-      entry.node.remove();  // the card leaves the queue; its receipt goes to the "Done" row
-      doneList.prepend(h("div", {class: "sa-rc", "data-task": entry.item.task}, taskLink(entry.item.task, undefined, undefined, entry.item), h("span", {class: next && !said_ ? "sa-next" : "sa-ok"}, line + " \u00b7 " + stamp())));
-      while (doneList.children.length > RECEIPTS) doneList.lastElementChild.remove();
-      doneBox.classList.remove("sa-flash"); void doneBox.offsetWidth; doneBox.classList.add("sa-flash");
-      applyFilter();
+      entry.receipt = line + " \u00b7 " + stamp();
+      if (inCentre) drawNotes();  // the row stays in the chat as one dim line that says what happened
+      else {
+        entry.node.remove();  // the card leaves the queue; its receipt goes to the "Done" row
+        doneList.prepend(h("div", {class: "sa-rc", "data-task": entry.item.task}, taskLink(entry.item.task, undefined, undefined, entry.item), h("span", {class: next && !said_ ? "sa-next" : "sa-ok"}, line + " \u00b7 " + stamp())));
+        while (doneList.children.length > RECEIPTS) doneList.lastElementChild.remove();
+        doneBox.classList.remove("sa-flash"); void doneBox.offsetWidth; doneBox.classList.add("sa-flash");
+        applyFilter();
+      }
       doneLog.push({task: entry.item.task, text: line, at: stamp()});
       if (doneLog.length > 30) doneLog.shift();
     }
@@ -1107,6 +1171,168 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const top1 = queueList.firstElementChild ? queueList.firstElementChild.dataset.id : "";
       if (!first && top1 !== top0) queueList.scrollTop = 0;  // a more urgent item came: it is the one in view
       if (first) { queueList.scrollTop = 0; stream.scrollTop = stream.scrollHeight; pill.hidden = true; }  // the most urgent item is the first one of the queue, in view; the chat shows its newest
+    }
+
+    // ---------- the notes in the centre (super agent rework, step 9) ----------
+    // With the workbench open (`setCentre(true)`) a task's news is a row of the chat, in time order with the messages: a coloured bar on the left by kind, the avatar, the task, what it is, the task's words. While the wait is live the row is the wait card itself
+    // (the same buttons, the same code); when it is handled the row is one dim line that still says what it was. The queue list keeps only the short backlog: one line per task that waits or has an error.
+    // A wait with no note (the notes are `memory_only`, older, or not here yet) is a row too, so nothing that waits is lost. At most NOTE_MAX rows are drawn; the older settled ones fold into "N earlier".
+    const noteEarlier = h("div", {class: "sa-sys sa-nearlier", hidden: ""});
+    // The time of a new row of the chat: the `at` of the message it shows (listAts, set by `apply`), else now.
+    function rowMs(node) {
+      const role = node.classList.contains("me") ? "you" : node.querySelector(".sa-bub.agent") && !node.querySelector(".sa-dots") ? "agent" : "";
+      if (role) {
+        while (listAts.length) { const one = listAts.shift(); if (one.role === role && one.ms) return one.ms; if (one.role === role) break; }
+      }
+      return Date.now();
+    }
+    // `data.notes.items`, each one checked (a field of an unexpected type drops the note).
+    function notesOf() {
+      const found = data && data.notes && typeof data.notes === "object" && Array.isArray(data.notes.items) ? data.notes.items : [];
+      return found.filter((one) => one && typeof one === "object" && typeof one.id === "string" && typeof one.task === "string" && NOTE_KINDS.includes(one.kind))
+        .map((one) => ({id: one.id, task: one.task, kind: one.kind, said: typeof one.said === "string" ? one.said : "", at: typeof one.at === "string" ? one.at : "", handled: one.handled === true, summary: typeof one.summary === "string" ? one.summary : ""}));
+    }
+    const noteMore = () => { const more = data && data.notes && Number(data.notes.more); return Number.isFinite(more) && more > 0 ? Math.floor(more) : 0; };
+    const agoOf = (ms) => (ms ? t("super.center.ago", {time: clock(Math.max(0, (Date.now() - ms) / 1000))}) : "");
+    const firstLine = (text) => String(text || "").split("\n").map((line) => line.trim()).filter(Boolean).join(" · ");
+    function drawNotes() {
+      if (!inCentre) return;
+      const notes = notesOf(), wanted = planNotes(notes, [...known.values()], seenAt, Date.now());
+      const cut = wanted.cut, drop = wanted.dropped;
+      const near = atBottom();
+      let fresh = false;
+      for (const one of wanted) {
+        if (drop.has(one)) continue;
+        fresh = noteRow(one) || fresh;
+      }
+      const keep = new Set(wanted.filter((one) => !drop.has(one)).map((one) => one.key));
+      const owned = new Set([...noteRows].filter(([key]) => keep.has(key)).map(([, row]) => row.node));  // a card whose note came after its first row is under its new key now: the old key's row is only forgotten
+      for (const [key, row] of [...noteRows]) {
+        if (keep.has(key)) continue;
+        if (owned.has(row.node)) { noteRows.delete(key); continue; }
+        if (row.live && row.entry && !row.entry.done) { stripNote(row.entry); queueInsert(row.entry.node, row.entry.item.id); }
+        else row.node.remove();
+        noteRows.delete(key);
+      }
+      const earlier_ = cut + noteMore();
+      noteEarlier.hidden = !earlier_;
+      noteEarlier.textContent = earlier_ ? t("super.center.earlier", {n: earlier_}) : "";
+      if (earlier_) { const first = [...noteRows.values()].map((row) => row.node).filter((node) => node.isConnected).sort((a, b) => Number(a.dataset.ms) - Number(b.dataset.ms))[0]; if (first) stream.insertBefore(noteEarlier, first); } else noteEarlier.remove();
+      applyFilter();
+      if (fresh) { if (near) toBottom(); else pill.hidden = false; }
+    }
+    function stripNote(entry) {
+      entry.node.classList.remove("note", "nk-wait", "nk-error", "nk-stuck", "nk-delivery", "nk-answered");
+      delete entry.node.dataset.ms; delete entry.node.dataset.nid;
+      for (const part of [entry.nwords, entry.nsum, entry.nname]) if (part) part.remove();
+      entry.nwords = entry.nsum = entry.nname = null;
+    }
+    // One row of the centre; true when it is new in the chat.
+    function noteRow(one) {
+      let row = noteRows.get(one.key);
+      if (!row) { row = {node: null, entry: one.entry, live: false, at: 0, sig: ""}; noteRows.set(one.key, row); }
+      row.entry = one.entry;
+      if (one.live) {
+        const entry = one.entry, node = entry.node;
+        if (row.node !== node) { if (row.node) row.node.replaceWith(node); row.node = node; row.sig = ""; }
+        node.classList.add("note", "nk-" + one.kind);
+        node.dataset.nid = one.key;
+        noteWords(entry, one);
+      } else {
+        const sig = JSON.stringify([one.kind, one.task, one.note && one.note.said, one.summary, one.note && one.note.handled, one.entry && one.entry.receipt, Math.floor(Date.now() / 60000)]);
+        if (row.live || !row.node || row.sig !== sig) {
+          const next = dimRow(one);
+          if (row.node) row.node.replaceWith(next);
+          row.node = next;
+          row.sig = sig;
+          row.at = 0;
+        }
+      }
+      row.live = one.live;
+      const was = row.node.isConnected;
+      if (!was || row.at !== one.at) { row.at = one.at; placeNote(row.node, one.at); }
+      return !was;
+    }
+    // The words of the task and the stop summary under a live card; the card's own line is not said twice.
+    function noteWords(entry, one) {
+      const bub = entry.node.querySelector(".sa-bub");
+      if (!bub) return;
+      const fw = bub.querySelector(".sa-fw");
+      if (fw && !entry.nname) { entry.nname = taskLink(entry.item.task, undefined, undefined, mates.find((mate) => mate.task === entry.item.task) || {task: entry.item.task}); entry.nname.classList.add("sa-ntask"); fw.insertBefore(entry.nname, fw.firstChild); }  // the task's own name first: the card's first link says what it asks
+      const said_ = firstLine(one.note ? one.note.said : ""), shownNow = String(entry.what.textContent || "");
+      const words = said_ && !shownNow.includes(said_) && !said_.includes(shownNow.trim()) ? said_ : "";
+      if (words && !entry.nwords) { entry.nwords = h("div", {class: "sa-nwords"}); bub.insertBefore(entry.nwords, entry.acts); }
+      if (entry.nwords) { entry.nwords.textContent = words; entry.nwords.hidden = !words; }
+      if (one.summary && !entry.nsum) { entry.nsum = h("div", {class: "sa-nsum"}); bub.insertBefore(entry.nsum, entry.acts); }
+      if (entry.nsum) { entry.nsum.replaceChildren(...(one.summary ? [h("b", null, t("super.center.summary") + ": "), one.summary] : [])); entry.nsum.hidden = !one.summary; }
+    }
+    // A settled note: one dim line (the avatar, the task, what it was, what happened or the task's words, how long ago) and the stop summary under it.
+    function dimRow(one) {
+      const mate = mates.find((item) => item.task === one.task);
+      const said_ = firstLine(one.note ? one.note.said : ""), receipt = one.entry && one.entry.receipt ? one.entry.receipt : "";
+      const line = receipt || said_;
+      const head = h("div", {class: "sa-fw"}, taskLink(one.task, undefined, undefined, mate || {task: one.task}), h("span", {class: "sa-why"}, t(KIND_WORD[one.kind])),
+        h("span", {class: "sa-when", title: one.at ? when(new Date(one.at).toISOString(), 0, 19) : ""}, agoOf(one.at)), h("span", {class: "sa-nh"}, t("super.center.handled")));
+      const bub = h("div", {class: "sa-bub nbub"}, head, line ? h("div", {class: "sa-nline", title: line}, line) : null, one.summary ? h("div", {class: "sa-nsum"}, h("b", null, t("super.center.summary") + ": "), one.summary) : null);
+      return h("div", {class: "sa-row note dim nk-" + one.kind, "data-task": one.task, "data-nid": one.key}, h("span", {class: "sa-mini"}, PET.face("calm", (mate || {}).kind, 0)), bub);
+    }
+    // The row goes after the last row of the chat that is not later than it.
+    function placeNote(node, at) {
+      node.dataset.ms = String(at);
+      let after = null;
+      for (const one of stream.children) {
+        if (one === node || one === empty || one === earlier || one === noteEarlier) continue;
+        if (Number(one.dataset.ms) <= at) after = one;
+      }
+      if (after) { if (node.previousElementSibling !== after) after.after(node); return; }
+      const first = [...stream.children].find((one) => one !== node && one !== empty && one !== earlier && one !== noteEarlier);
+      if (first) stream.insertBefore(node, first); else stream.append(node);
+    }
+    function setCentre(on) {
+      on = Boolean(on);
+      if (inCentre === on) return;
+      inCentre = on;
+      sv.classList.toggle("sa-centre", on);
+      queue.classList.toggle("sa-bl-on", on);  // the queue node leaves `.sa` in the deck: it carries the class itself
+      if (on) {
+        for (const entry of known.values()) if (!entry.done && entry.node.parentNode === queueList) entry.node.remove();
+        drawNotes();
+      } else {
+        for (const row of noteRows.values()) {
+          if (row.live && row.entry && !row.entry.done) { stripNote(row.entry); queueInsert(row.entry.node, row.entry.item.id); } else row.node.remove();
+        }
+        noteRows.clear();
+        noteEarlier.remove();
+      }
+      drawBacklog();
+      applyFilter();
+    }
+    // ---------- the backlog (top left): one short line for each task that waits for the person or has an error ----------
+    function drawBacklog() {
+      const lines = [];
+      for (const item of inCentre && data ? waitLines(data.items) : []) {
+        const kind = noteKindOf(item), mate = mates.find((one) => one.task === item.task);
+        const line = h("button", {type: "button", class: "sa-bl nk-" + kind, role: "listitem", "data-task": item.task, title: item.task + "\n" + whyText(item)},
+          h("span", {class: "sa-blr", "aria-hidden": "true"}, PET.face("you", (mate || {}).kind, 0)), h("span", {class: "sa-bln"}, shownName(mate || {task: item.task})),
+          h("span", {class: "sa-blk"}, whyText(item)), h("span", {class: "sa-blw"}, item.waited_s === null || item.waited_s === undefined ? "" : clock(item.waited_s)));
+        line.addEventListener("click", () => jumpTo(item.task));
+        lines.push(line);
+      }
+      const sig = lines.map((line) => line.dataset.task + line.className + line.lastChild.textContent).join("|") + "|" + (inCentre && heard);
+      if (sig === backlog.dataset.sig) return;
+      backlog.dataset.sig = sig;
+      blEmpty.hidden = !(inCentre && heard && !lines.length);
+      backlog.replaceChildren(...lines, blEmpty);
+      applyFilter();
+    }
+    // A click on a backlog line: the centre scrolls to that task's row and the row flashes.
+    function jumpTo(task) {
+      const row = [...noteRows.values()].find((one) => one.live && one.entry && one.entry.item.task === task);
+      if (!row || !row.node.isConnected) return;
+      if (filter && filter !== task) setFilter("");
+      if (chatFolded) setFold(false, false);
+      row.node.scrollIntoView({block: "center", behavior: still() ? "auto" : "smooth"});
+      row.node.classList.remove("sa-nflash"); void row.node.offsetWidth; row.node.classList.add("sa-nflash");
     }
 
     // ---------- the pet ----------
@@ -1300,6 +1526,14 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       list.push(...alertMarks(status));
       return list.flatMap((node, at) => (at ? [h("span", {class: "sa-sep", "aria-hidden": "true"}, "\u00b7"), node] : [node]));
     }
+    // The header of the workbench: `N wait for you · longest Xm · K errors` (stuck too, as the line has it); each part is left out when it is zero.
+    function statMarks(status) {
+      const waiting = count(status.waiting), oldest = Number(status.oldest_s);
+      const list = [waiting ? mark("sa-w", "", t("super.head.waitfor", {n: waiting}), t("super.line.waiting", {n: waiting})) : mark("sa-st-none", "", t("super.line.none"), t("super.line.none"))];
+      if (Number.isFinite(oldest) && oldest > 0 && status.oldest_s !== null) list.push(mark("sa-st-old", "", t("super.head.longest", {time: clock(oldest)}), t("super.head.oldest.tip", {time: clock(oldest)})));
+      list.push(...alertMarks(status));
+      return list.flatMap((node, at) => (at ? [h("span", {class: "sa-sep", "aria-hidden": "true"}, "\u00b7"), node] : [node]));
+    }
     function drawStatus() {
       const status = (data && data.status) || {};
       const mood = moodNow();
@@ -1315,7 +1549,32 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const cost = costNow();
       costEl.hidden = !cost;
       costEl.replaceChildren(...(cost ? [PET.battery(cost)] : []));
+      statEl.replaceChildren(...(failed ? [failed] : mood === "sleep" ? [t("super.line.asleep")] : mood === "tired" ? [t("super.line.tired")] : statMarks(status)));
+      statEl.title = statEl.textContent;
+      reportBtn.disabled = Boolean(talkOff()) || thinkingNow();  // as the quick asks: not while the agent sleeps, is at its limit or thinks
+      drawSwitch();
     }
+    function drawSwitch() {
+      sumBtn.hidden = stopSum === null;
+      sumBtn.classList.toggle("on", stopSum === true);
+      sumBtn.setAttribute("aria-checked", stopSum === true ? "true" : "false");
+    }
+    function readSettings(result) {
+      if (!result || result.ok !== true || !result.settings || typeof result.settings.stop_summary !== "boolean") return false;
+      stopSum = result.settings.stop_summary;
+      drawSwitch();
+      return true;
+    }
+    const loadSettings = () => { SERVE.call("/api/super/settings", {}, 30).then(readSettings, () => { /* no switch: an older server */ }); };  // when the view opens, and after a set
+    let sumBusy = false;
+    sumBtn.addEventListener("click", () => {
+      if (sumBusy || stopSum === null) return;
+      sumBusy = true;
+      sumBtn.disabled = true;
+      const bad = () => addSys(t("super.head.sum.fail"), "", true);
+      SERVE.call("/api/super/settings", {set: {stop_summary: !stopSum}}, 30).then((result) => { if (!readSettings(result)) bad(); }, bad).then(() => { sumBusy = false; sumBtn.disabled = false; });
+    });
+    reportBtn.addEventListener("click", () => ask({kind: "report"}, t("super.head.report")));
     function drawBanner() {
       const mood = moodNow();
       const kind = mood === "sleep" ? "sleep" : mood === "tired" ? "tired" : !talk && heard ? "none" : "";  // 1.8.x: no talk before the first answer is "not heard yet", not "no agent"
@@ -1694,9 +1953,13 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       talk = spoken && typeof spoken === "object" && spoken.state ? spoken : null;
       drawTeam(result.mates || [], result.making, Array.isArray(result.closed) ? result.closed : [], result.closed_more);
       if (talk && talk.state !== "thinking" && localThink && Date.now() - localThink > 4000) localThink = 0;  // the server is done (a message, or nothing to say)
+      listAts = ((talk && talk.messages) || []).filter((one) => one && !seenTalk.has(one.id)).map((one) => ({role: one.role === "you" ? "you" : "agent", ms: atMs(one.at)}));
       routeMerge(talk ? talk.messages : [], talk ? talk.asks : [], talk ? talk.says : []);
+      listAts = [];
       SUPERFEED.settle(talk);
       reconcile(result.items || []);
+      drawNotes();
+      drawBacklog();
       drawOrbit();
       applyFilter();
       drawStatus(); drawBanner(); drawInput(); applyMood();
@@ -1797,6 +2060,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     function show() {
       shown = true;
       wantStream();
+      loadSettings();
       sv.hidden = false;
       fit();
       if (!pet) {
@@ -1886,8 +2150,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       popUp.setAttribute("aria-label", popUp.title);
       popUp.addEventListener("click", () => COMPANION.open(pop));
     }
-    return {node: sv, show, hide, heard: () => heard, note: () => (heard ? "" : failed || t("board.enter.checking")), subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }, setVscode: (status) => { vsDown = Boolean(status) && !status.ready; if (shown) { drawStatus(); drawBanner(); drawInput(); applyMood(); } emit(); }};
+    return {node: sv, centre: setCentre, show, hide, heard: () => heard, note: () => (heard ? "" : failed || t("board.enter.checking")), subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }, setVscode: (status) => { vsDown = Boolean(status) && !status.ready; if (shown) { drawStatus(); drawBanner(); drawInput(); applyMood(); } emit(); }};
   }
 
-  return {create, waiting};
+  return {create, waiting, planNotes, waitLines};
 })();

@@ -217,3 +217,14 @@ html.lite .wb-in{animation:none}
 .wb-orb-w{color:#f4b64a;font:12px var(--mono)}
 @media (max-width:900px){.wb-orb{right:20px;bottom:84px}}
 .wb-pn-p.wb-fold .wb-fold-btn{margin-left:auto}
+
+/* Step 9: the header of the deck (what waits, Report, the stop-summary switch) is in the top bar; the bill of the day is in the battery's popover; the queue panel holds the backlog. */
+.wb-top .sa-hbar{min-width:0;flex:0 1 auto;margin-left:6px}
+.wb-top .sa-hbar .sa-hstat{display:inline-flex;max-width:34vw}
+.wb-qb .sa-bl-empty{display:none}
+.wb-bill{width:100%;border-collapse:collapse;margin-top:8px;font-size:12px}
+.wb-bill th{font:10.5px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--soft);font-weight:500;text-align:left;padding:2px 0}
+.wb-bill td{padding:2px 0;border-top:1px solid var(--line)}
+.wb-bill .wb-bn{text-align:right;font-family:var(--mono);white-space:nowrap;padding-left:8px}
+.wb-bill tr.wb-bt td{border-top:1px solid var(--line2);font-weight:600}
+@media (max-width:640px){.wb-top .wb-name{display:none}.wb-top .sa-hbar .sa-hstat{max-width:30vw}.wb-top .sa-hsum span{display:none}.wb-top{gap:6px;padding:0 8px}}

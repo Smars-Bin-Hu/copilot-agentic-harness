@@ -28,12 +28,9 @@
   }
   let full = DATA.desk;  // the task as the server gave it; `desk` is what the page draws: this, or an earlier round of it (pastView)
   let desk = full;
-  let shown = JSON.stringify(full);
-  const steady = (text) => text.replace(/"as_of":"[^"]*"/, "").replace(/"waited_s":[\d.]+/g, "");  // the time of asking and the time waited are not a change: a redraw would close a card the pointer is on
-  const same = (a, b) => steady(a) === steady(b);
   // 1.9.x parts: begin
-  // The page in parts (parts.js, design 12): only in hub mode and when the server sent `desk.parts`. The first HTML holds the core and an empty placeholder for every other part; `loader` asks for the rest
-  // and puts it into `full` in place. With no `loader` (classic core, a saved copy) nothing below runs and the page is what it was.
+  // The page in parts (parts.js, design 12): only when the server sent `desk.parts`. The first HTML holds the core and an empty placeholder for every other part; `loader` asks for the rest
+  // and puts it into `full` in place. With no `loader` (a saved copy) nothing below runs and the page is what it was.
   const loader = typeof PARTS !== "undefined" && DATA.core === "hub" && DATA.desk.parts && typeof SERVE !== "undefined" && DATA.serve && DATA.serve.refresh ? PARTS.create({
     task: DATA.desk.name, target: full, parts: DATA.desk.parts,
     post: (path, body) => SERVE.post(path, body),
@@ -164,7 +161,6 @@
   function setDesk(next) {
     full = next;
     drafts.stale = true;  // a send may have used the notes: read them again at the next draw
-    shown = JSON.stringify(next);
     desk = desk.past ? pastView(full, desk.past.round) : full;
     if (!visible(current)) current = firstTab();
   }
@@ -3152,22 +3148,7 @@
   // Ask the server for the task again and draw what changed (keeping the open tab, the scroll, and every node that did not change).
   function pull() {
     pulledAt = Date.now();
-    if (loader) return pullParts();  // 1.9.x parts: the core and the open tab's parts, by their own numbers
-    return SERVE.post("/api/desk", {task: desk.name, trace: current === "trace"}).then((data) => {
-      SHELL.vs(data.desk.vscode);
-      if (!data.desk.trace.tree && desk.trace.tree) data.desk.trace.tree = desk.trace.tree;  // asked for only while its tab is open
-      const text = JSON.stringify(data.desk);
-      if (same(text, shown)) {
-        const waited = data.desk.waited_s;
-        if (waited !== null && waited !== undefined) document.querySelectorAll(".tk-waited:not(.st-run)").forEach((node) => { node.textContent = t("desk.waited", {time: clock(waited)}); });
-        const foot = ui.foot && ui.foot.querySelector("footer");
-        if (foot && foot.firstChild) foot.firstChild.textContent = t("desk.footer", {as_of: when(data.desk.as_of, 0, 19)});
-        return;
-      }
-      setDesk(data.desk);
-      shown = text;
-      draw(true);
-    }, pullFailed);
+    return loader ? pullParts() : Promise.resolve();  // 1.9.x parts: the core and the open tab's parts, by their own numbers. A page with no loader is a saved copy: it asks nothing
   }
   function pullFailed(error) {
     if (error && error.offline) throw error;
@@ -3189,7 +3170,6 @@
       document.addEventListener("visibilitychange", () => { if (!document.hidden) loader.look(); });  // 1.9.x: the person came back: the first poll is built, not answered from the memo
     }
     // 1.9.x parts: end
-    if (current === "trace" && !loader) pull();  // opened on this tab: the page came without the tree
     const typing = () => document.activeElement && ["TEXTAREA", "INPUT"].includes(document.activeElement.tagName);  // a redraw would take the focus from what the person is typing
     if (typeof LIVE !== "undefined") {  // the stream is asked every second, the page every few: when the chat starts or stops waiting the rest follows at once, or the two say different things for a moment
       let chat = "";

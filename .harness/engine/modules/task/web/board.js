@@ -562,9 +562,9 @@ function homeMark() {
     kbTip.replaceChildren(h("b", null, t("board.kb.found")), h("ul", null, items.map((text) => h("li", null, text.replace(/[.\u3002]$/, "")))));
   }
   // 1.9.x views: begin
-  // With the store on (the server sent `core: "hub"`), the rows come from STORE in the frame they change, and nothing asks /api/board. With it off, none of this runs.
+  // The rows come from STORE in the frame they change, and nothing asks /api/board. A page with no store (a saved copy) draws what it was saved with.
   const stored = () => typeof STORE !== "undefined" && STORE.on();
-  // What a /api/board answer holds, made from the store: the other keys keep what the page has until the stream brings them (meta.extra).
+  // What the board's answer holds, made from the store: the other keys keep what the page has until the stream brings them (meta.extra).
   // A pending item is not a row (STORE.read, step 51): the confirmed rows come as they are, and what the person's own New task made that the server has not listed yet is added to the "Being created" entries by
   // the store itself, the same list every view reads. It goes in the frame the server's `making` entry with its cid, or the row with its cid, comes.
   function storeData() {
@@ -757,19 +757,10 @@ function homeMark() {
       ...(superView ? [{id: "super", label: t("board.shell.view.super"), kw: "super agent messages inbox chat", run: () => setMode("super")}] : [])],
     filters: FILTERS.map((name) => ({id: name, label: t("board.filter." + name), run: () => { view.filter = name; keep.set("filter", name); setMode("list"); drawControls(); drawTable(); }}))}));
 
-  function refresh(strict) {  // strict: an unanswered request is thrown (the poll counts it); a click's refresh ignores it
+  function refresh(strict) {  // the stream brings the rows (STORE); a click's refresh only closes the menu, so the rows held while it was open are drawn. Nothing asks the server: there is no state poll of its own (1.9)
     if (typeof SERVE === "undefined") return Promise.resolve();
-    if (stored()) {  // with the store on the stream brings the rows; a click's refresh still closes the menu, as the answer of /api/board did, so the rows held while it was open are drawn
-      if (strict !== true) closeMenu();
-      return Promise.resolve();
-    }
-    return SERVE.post("/api/board", {}).then((data) => {
-      if (stored()) return;  // an answer still in flight never goes over a newer state of the store
-      if (openMenu && strict === true) { later = data; return; }  // the poll waits; a click's refresh is the person's own act, the menu goes
-      closeMenu(false);
-      later = null;
-      apply(data);
-    }, (error) => { if (strict === true) throw error; });
+    if (strict !== true) closeMenu();
+    return Promise.resolve();
   }
   function apply(data) {
     if (data.as_of !== undefined) asOf = data.as_of;
@@ -779,16 +770,15 @@ function homeMark() {
     SHELL.vs(data.vscode);
     if (superView) (workbench || superView).setVscode(data.vscode);
     if (DATA.serve) { DATA.serve.kb_found = data.kb_found; DATA.serve.space = data.space; paintFound(data.kb_found); }
-    // The rows of the store are the same objects while nothing about them changed, so a change is found by looking at the objects (no whole-list text); a page with no store (a classic board) compares the text as before.
+    // The rows of the store are the same objects while nothing about them changed, so a change is found by looking at the objects (no whole-list text); a page with no store (a saved copy) compares the text.
     const text = JSON.stringify([data.hidden, data.vscode || null, data.making || [], Boolean(data.partial)]) + "|" + (data.intents || "");
     const sameRows = data.rows === rows || (data.rows.length === rows.length && (stored() ? data.rows.every((row, at) => row === rows[at]) : JSON.stringify(data.rows) === JSON.stringify(rows)));
     if (text !== shown || !sameRows) { partial = Boolean(data.partial); rows = data.rows; making = data.making || []; hidden = data.hidden; vscode = data.vscode || null; shown = text; draw(); } else { paintStamp(); paintSpace(data.space); }
   }
   if (typeof SERVE !== "undefined") {
     SERVE.start(app);
-    STORE.start(DATA);  // 1.9: does nothing unless the server sent `core: "hub"`
+    STORE.start(DATA);  // 1.9: does nothing unless the server sent `core: "hub"` (a saved copy has none)
     if (stored()) STORE.watch(onStore);
     SERVE.onChange(refresh);  // after a click the board is asked again in place, and the robots slide (a reload draws them from nothing)
-    if (DATA.serve.refresh && !stored()) pollEvery(DATA.serve.refresh, () => (SERVE.busy() ? null : refresh(true)));
   }
 })();

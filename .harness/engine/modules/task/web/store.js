@@ -1,6 +1,6 @@
 // One state of the board in the browser (1.9.x, interface 1.9 sections 3, 4, 5): the rows of the tasks, kept once, and the numbered changes that move them.
-// Needs serve.js (SERVE.wire: the pairing wait and the header). Only a page the server sends with `core: "hub"` in its data does anything; a page saved as a file, or a board that
-// runs the classic core, has no STORE: `STORE.on()` is false and no request is ever made. No view reads from it yet.
+// Needs serve.js (SERVE.wire: the pairing wait and the header). Only a page the server sends with `core: "hub"` in its data does anything; a page saved as a file
+// has no STORE: `STORE.on()` is false and no request is ever made.
 //   The outermost page opens POST /api/stream and reads lines. A line `ev` is taken only when its seq is the one held plus 1; an older one is dropped; a gap, `resync` or a new epoch
 //   connects again. A stream that cannot open, breaks or is silent for 30 s changes to the long poll POST /api/state; the stream is tried again every 60 s.
 //   A page in an iframe asks the outer page with postMessage and gets the lines the same way.

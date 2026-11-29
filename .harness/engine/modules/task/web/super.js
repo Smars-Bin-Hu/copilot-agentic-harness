@@ -272,7 +272,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     // The same word for a call that is done: the control stays as pressed ("Working…") until its card or row is drawn again (the node goes), at most SETTLE_MS: between the outcome and the next drawing no old control is clickable. A
     // control the board's own code holds (serve.js `hold`) says so with `data-settle` and is given back there, after the mark.
     const SETTLE_MS = 3000;
-    const afterSettled = (gone, then) => { if (typeof STORE === "undefined" || !STORE.on()) { then(); return; }  // a classic board: as it always was
+    const afterSettled = (gone, then) => { if (typeof STORE === "undefined" || !STORE.on()) { then(); return; }  // a page with no store (a saved copy): as it always was
       const end = Date.now() + SETTLE_MS; const look = () => { if (gone() || Date.now() >= end) then(); else setTimeout(look, 150); }; look(); };
     const restWhenSettled = (button, after) => afterSettled(() => !button.isConnected, () => { rested(button); if (after) after(); });
     // A button that opens the board's own window (Allow, Answer, Stop ...): from the moment its call is marked in the store (the person pressed the window's own button) it says "Working…", and when the mark is gone it is held

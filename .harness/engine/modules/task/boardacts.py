@@ -10,7 +10,7 @@ act), `class` (one of six: 1 make something new, 2 change my own thing, 3 ask a 
 holds a `cid` no page has). Another tab draws the same intent from it. A refusal because the state had already changed (`common.StateRefused`) ends as `not-applied`, not `failed`.
 
 What is here is the board's own bookkeeping, in memory: nothing here decides whether a call is allowed (the endpoints do that, as before), and hooks, the gate and the command line never read it.
-A call that cannot be taken (too many at once, a repeat of a `cid` is no new work) is answered the old way, with the request held. With no hub (`board.core` = classic) nothing is accepted."""
+A call that cannot be taken (too many at once, a repeat of a `cid` is no new work) is answered the old way, with the request held."""
 
 from __future__ import annotations
 

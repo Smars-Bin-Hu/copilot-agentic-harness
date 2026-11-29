@@ -397,7 +397,7 @@ class TaskTopicTests(unittest.TestCase):
             self.assertEqual(self.conn.lines(), [])
         said.assert_called_once()
 
-    def test_a_classic_board_follows_no_task(self) -> None:
+    def test_a_board_with_no_hub_follows_no_task(self) -> None:
         board = types.SimpleNamespace(hub=None, link=object())
         conn = boardtopics.Conn(board, ["task:a"])
         self.assertEqual((conn.tasks, conn.wants(), conn.lines()), ({}, False, []))
@@ -625,8 +625,8 @@ class StreamTopicTests(HubCase):
         queue.assert_not_called()
 
 
-class ClassicTopicTests(unittest.TestCase):
-    def test_the_classic_board_has_no_side_and_a_connection_asks_for_nothing(self) -> None:
+class NoHubTopicTests(unittest.TestCase):
+    def test_a_board_with_no_hub_has_no_side_and_a_connection_asks_for_nothing(self) -> None:
         board = types.SimpleNamespace(hub=None, link=object())
         conn = boardtopics.Conn(board, ["super", "live:a"])
         self.assertFalse(conn.super)

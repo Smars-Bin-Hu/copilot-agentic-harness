@@ -1,7 +1,6 @@
 """1.9.x: the three paths of the board's change stream (`/api/stream`, `/api/state`, `/api/notice`). Each is a function the request handler calls.
 
-They read the state hub (`statehub.Hub`) of the board: one place that works out the rows, many readers. With `board.core` = `classic` the hub is
-not there and each path answers `{"off": true}`. A stream is a response that is not closed (the server answers HTTP/1.0: the end of the stream is the end of
+They read the state hub (`statehub.Hub`) of the board: one place that works out the rows, many readers. A stream is a response that is not closed (the server answers HTTP/1.0: the end of the stream is the end of
 the connection). Each stream has its own thread, so a slow or dead reader holds up no other reader and not the hub."""
 
 from __future__ import annotations
@@ -192,18 +191,14 @@ def stream(handler: Any, board: Any, data: Dict[str, Any]) -> None:
 
 def look(handler: Any, board: Any, data: Dict[str, Any]) -> None:
     """`POST /api/look` (1.9.x): a page says whether it is in front (the person left its tab or came back). No change of any task."""
-    looks = getattr(board, "looks", None)
-    if getattr(board, "hub", None) is None or looks is None:
-        return handler.answer(200, {"off": True})
+    looks = board.looks
     page_report(data)
     looks.seen(page_of(handler, data), data.get("visible") is not False, number=data.get("n"))  # a repeat of the same state is no new look: `seen` fires only when the page comes in front
     return handler.answer(200, {"ok": True})
 
 
 def serve(handler: Any, board: Any, data: Dict[str, Any], current_one: Optional[Callable[[], bool]] = None) -> None:
-    hub = getattr(board, "hub", None)
-    if hub is None:
-        return handler.answer(200, {"off": True})
+    hub = board.hub
     topics, since, epoch = wanted(data), whole(data.get("since")), data.get("epoch")
     current = hub.current()
     missed = catch_up(hub, current, since, epoch)
@@ -261,9 +256,7 @@ def serve(handler: Any, board: Any, data: Dict[str, Any], current_one: Optional[
 
 def state(handler: Any, board: Any, data: Dict[str, Any]) -> None:
     """`POST /api/state` (3.2): the long poll. At once when something newer is there, else it holds up to `wait` seconds."""
-    hub = getattr(board, "hub", None)
-    if hub is None:
-        return handler.answer(200, {"off": True})
+    hub = board.hub
     meter.add("stream.poll")
     page_report(data)
     looks = getattr(board, "looks", None)
@@ -290,9 +283,7 @@ def notice(handler: Any, board: Any, data: Dict[str, Any]) -> None:
     """`POST /api/notice` (3.6): no pairing, because the `harness` command has none. It can do one thing: tell the hub that a task is worth a new look.
     The input is never sent back and never logged. The answer is always `ok`: it must not tell a person on this computer which tasks exist. Order inside: the shape (memory),
     the rate limit, then the one look at the disk (does the task exist)."""
-    hub = getattr(board, "hub", None)
-    if hub is None:
-        return handler.answer(200, {"off": True})
+    hub = board.hub
     name, part = data.get("task"), data.get("part")
     shaped = handler.client_address[0] in LOCAL and isinstance(name, str) and isinstance(part, str) and part in PARTS and NAME.fullmatch(name) is not None and not name.startswith(".")
     if not shaped or not board.notices.take() or not tasks.find(board.root, name):

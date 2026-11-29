@@ -90,17 +90,6 @@ class ViewTests(unittest.TestCase):
         self.run_js(prefix + "const make = new Function('STORE', 'row', 'h', 'setTimeout_', 'clearTimeout_', 'tt', " + json.dumps(code) + ");\n"
                     "const page = make(STORE, row, h, setTimeout_, clearTimeout_, tt);\n" + body)
 
-    def test_off_asks_the_board_on_its_timer_and_never_watches(self) -> None:
-        self.board(False, r"""
-assert.strictEqual(STORE.watchCalls, 0);
-assert.strictEqual(page.polls.length, 1);                       // the timer that asks /api/board
-page.polls[0].tick();
-assert.deepStrictEqual(page.posts, ["/api/board"]);
-page.onChange[0]();                                             // a click's refresh asks too
-assert.strictEqual(page.posts.length, 2);
-assert.strictEqual(page.linkMark.hidden, true);
-""")
-
     def test_on_no_board_request_and_the_rows_come_from_the_store(self) -> None:
         self.board(True, r"""
 assert.strictEqual(page.polls.length, 0);                       // no timer
@@ -135,8 +124,6 @@ assert.deepStrictEqual(page.posts, []);                         // still no requ
 STORE._rows = [row("n", 5)]; STORE.ping();
 assert.deepStrictEqual(page.drawn, ["n"]);
 """)
-        text = source("board.js")
-        self.assertIn("if (stored()) return;  // an answer still in flight", text)
 
     def test_link_mark_after_ten_seconds_amber_then_red_and_gone_with_the_stream(self) -> None:
         self.board(True, r"""

@@ -3509,7 +3509,7 @@ def handler_for(board: Board) -> type:
                 if not board.paired(self.token()):
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
                 try:
-                    return self.answer(200, board.brain.summary() if data.get("kind") == "summary" else board.brain.ask(data.get("text")))
+                    return self.answer(200, board.brain.summary() if data.get("kind") == "summary" else board.brain.ask(data.get("text"), self.token(), data.get("picked")))
                 except Exception as error:  # noqa: BLE001 - the page shows the refusal
                     return self.answer(500, {"error": str(error)})
             if path == "/api/super/unqueue":  # words typed while the super agent answered and not sent yet ({id}): take one back. {ok: true} or {ok: false, why: gone}. The paired browser only, as /api/super/ask is

@@ -28,12 +28,13 @@ from __future__ import annotations
 import json
 import threading
 import time
+from collections import deque
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from core import meter
 from core.paths import utc_now
 
-from . import superfacts, superroute, superview, taskparts, tasklife
+from . import superfacts, supernotes, superroute, superview, taskparts, tasklife
 
 MIN_GAP = 0.25  # the least time between two works of the same kind, when only the hub's number or the pulse moved
 VIEW_EVERY = 20.0  # the queue is worked out at least this often: the net under the signals (the hub's number, the chats' pulse) for a task folder that changes with no row changing (step 52: it was 5 s, and each look reads a file or more for every open task)
@@ -137,6 +138,10 @@ class Side:
         self._vtime = self._ttime = -1e9
         self._mark: Any = None
         self._view_at = self._talk_at = self._last = -1e9
+        root = getattr(board, "root", None)
+        self.notes: Optional[supernotes.Notes] = supernotes.Notes(root) if root is not None else None  # step 6: the news of the tasks, written by code (a board with no root, a unit test of the hub, has none)
+        self._nversion = 0
+        self.lags: "deque[Dict[str, Any]]" = deque(maxlen=64)  # per new note: when the work saw the item, when its topic was ready, when a reader was sent it (`lag`)
 
     def mark(self) -> Tuple[Any, str]:
         """(the hub's number, the chats' pulse): both from memory."""
@@ -157,6 +162,8 @@ class Side:
             thinking = isinstance(self.talk, dict) and self.talk.get("state") == "thinking"
             if self.view is None or moved or now - self._view_at >= VIEW_EVERY:
                 self._work_view(now)
+            elif self.notes is not None and self.notes.version != self._nversion:
+                self._refresh_notes(now)  # the writer could not take a note: the topic says `memory_only` at once
             if self.talk is None or moved or now - self._talk_at >= (TALK_THINKING if thinking else TALK_EVERY):
                 self._work_talk(now)
             if moved:
@@ -170,7 +177,36 @@ class Side:
         except Exception:  # noqa: BLE001 - the readers keep the last queue
             trouble("super topic: the queue failed")
             return
+        fresh: List[str] = []
+        if self.notes is not None:
+            try:
+                fresh = self.notes.update(found)
+                found["notes"] = self.notes.topic(found)
+                self._nversion = self.notes.version
+            except Exception:  # noqa: BLE001 - the queue goes without notes
+                trouble("super topic: the notes failed")
         self.view, self.vrev, self._vsig, self._vexact, self._vtime = self._put(found, self.vrev, self._vsig, self._vexact, self._vtime, now)
+        for ident in fresh:
+            self.lags.append({"id": ident, "seen": now, "ready": self.clock(), "rev": self.vrev, "pushed": None, "lag": None})
+
+    def _refresh_notes(self, now: float) -> None:
+        """The notes changed outside a work (the journal failed to take one): the same queue with the new `notes`."""
+        try:
+            found = dict(self.view or {}, notes=self.notes.topic(self.view or {}))  # type: ignore[union-attr]
+            self._nversion = self.notes.version  # type: ignore[union-attr]
+        except Exception:  # noqa: BLE001
+            trouble("super topic: the notes failed")
+            return
+        self.view, self.vrev, self._vsig, self._vexact, self._vtime = self._put(found, self.vrev, self._vsig, self._vexact, self._vtime, now)
+
+    def sent(self, rev: int) -> None:
+        """A reader was sent the queue of number `rev`: the notes new up to it have been pushed; their `lag` is the time since the work that first saw their item (the hub's own clock)."""
+        with self.lock:
+            now = self.clock()
+            for record in self.lags:
+                if record["pushed"] is None and record["rev"] <= rev:
+                    record["pushed"], record["lag"] = now, now - record["seen"]
+                    meter.add("super.note.lag", record["lag"])
 
     def _work_talk(self, now: float) -> None:
         self._talk_at = now
@@ -281,6 +317,7 @@ class Conn:
         if view is not None and vrev != self.vrev:
             line["queue"] = view
             self.vrev = vrev
+            self.side.sent(vrev)  # type: ignore[union-attr]
         if talk is not None and trev != self.trev:
             delta = talk_delta(self.prev_talk, talk)
             if delta:

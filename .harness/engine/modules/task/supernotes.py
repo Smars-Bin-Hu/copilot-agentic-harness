@@ -1,0 +1,284 @@
+"""The notes of the super agent (super agent rework, step 6; design section 5): news about tasks, written by code, no model, no credits.
+
+Each time the `super` topic is worked out (`boardtopics.Side`), `Notes.update` compares the waits of now (`superview.build`'s items) with the ones it knew. A new one of a kind in NOTED gives one note:
+`wait` (the task waits for the person: an approval, a question, a held call, the end of a turn that waits for a reply), `error`, `stuck`, `delivery` (a delivery to accept). A turn the person cancelled gives none. A fifth, `answered`: a task the super agent sent a message to (a `did`
+line of today's journal with `act: "send"`) has ended a turn since. The kinds are codes; the page puts words to them.
+
+A note is one `note` line of the journal: `{id, task, why, since, said}` (plus the `at` the journal adds). `why` is the `superview` value (`plan`, `confirm`, `error`, `accept`...) or `answered`; `since` is the
+time the wait began; `said` is one or two lines of the task's own words at that moment. It does not hold the task's present state, avatar or buttons: the page reads those live from the store, so a note never
+disagrees with the list. Nothing here calls a model, sends to a chat or changes a task.
+
+The same thing is noted once. Identity is task + `why` + `since` (the `since` of the item; for `answered`, the time of the send). An item with no `since` is the same as long as it stays; once it has been gone
+a new one is a new note. After a restart the known set is read again from today's journal.
+
+Handled is not written: the journal is append-only and a second line per note would double the writes. The topic computes it live: a note is handled when its wait is not among the items of now (`answered`: when the
+task is no longer open or waits for nothing). A wait that comes back with the same `since` is the same note, open again.
+
+The journal is written by one thread behind a queue, so a slow disk never holds the hub (the append takes the home's lock and may wait). A note is in memory at once and in the topic in the same work. When the
+journal cannot be written (the home is blocked, a newer format, a disk error, a full queue) the note stays in memory only and the topic says `memory_only`. The journal file is read again only when its size or
+modification time changed.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import queue
+import re
+import socket
+import threading
+import time
+from collections import OrderedDict
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+
+from . import superhome, superjournal, superview
+
+NOTED: Dict[str, str] = {}  # superview `why` -> kind, for the waits `superview` names; any other wait of the Super queue is a `wait` too (see `kind_of`)
+for _why in superview.BLOCKS + superview.DECISIONS:
+    NOTED[_why] = "error" if _why == "error" else "stuck" if _why == "stuck" else "delivery" if _why == "accept" else "wait"
+NOTED["answered"] = "answered"
+NOT_NOTED = ("cancelled",)  # the person stopped that turn themselves: no news
+KINDS = ("wait", "error", "stuck", "delivery", "answered")
+MAX_NOTES = 200  # the topic holds this many of today's notes (the newest); older ones are left out and counted
+LAG_LIMIT = 0.5  # seconds from the work that first sees an item to the push of the topic that holds its note
+QUEUE_MAX = 256  # notes waiting for the writer; past this a note stays in memory only
+WORKING = ("work", "start")  # `superview` mate states of a chat that runs
+SAID_LINES = 2
+SAID_CHARS = 160
+
+_PATH = re.compile(r"(?:[A-Za-z]:\\|\\\\|(?<![\w.:/-])/)(?:[^\s\"'`<>|*?\\/]+[\\/])*([^\s\"'`<>|*?\\/]+)")
+_UUID = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
+_CID = re.compile(r"\bc-[0-9a-f]{16}\b")
+
+
+def kind_of(why: str) -> str:
+    """The kind of note a wait gives, "" for none. Every item of the Super queue waits for the person (also `stopped`: the task ended its turn and waits for a reply; `commit`; a hand-off), so one that is not named is a `wait`."""
+    if not why or why in NOT_NOTED:
+        return ""
+    return NOTED.get(why, "wait")
+
+
+def host_names() -> Tuple[str, ...]:
+    """The names of this machine (full and short), longest first."""
+    try:
+        found = socket.gethostname()
+    except OSError:
+        return ()
+    names = {found, found.split(".")[0]}
+    return tuple(sorted((name for name in names if len(name) >= 3), key=len, reverse=True))
+
+
+def scrub(text: str) -> str:
+    """The words with no absolute path (only its last part stays), no machine name and no chat id."""
+    text = _PATH.sub(lambda match: match.group(1) or "", text)
+    text = _UUID.sub("", _CID.sub("", text))
+    for name in host_names():
+        text = re.sub(re.escape(name), "", text, flags=re.IGNORECASE)
+    return re.sub(r"[ \t]{2,}", " ", text).strip()
+
+
+def words_of(item: Dict[str, Any]) -> str:
+    """One or two lines of the task's own words in the item at this moment (the question, its last words, the title, the detail)."""
+    asked = item.get("question") if isinstance(item.get("question"), dict) else {}
+    parts: List[str] = []
+    for raw in (asked.get("message"), item.get("said"), item.get("title"), item.get("detail")):
+        for line in str(raw or "").splitlines():
+            line = scrub(line)
+            if line and line not in parts:
+                parts.append(line[:SAID_CHARS])
+    return "\n".join(parts[:SAID_LINES])
+
+
+def stamp(moment: datetime) -> str:
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def when(text: Any) -> Optional[datetime]:
+    """A time as the board writes it (ISO, `Z` or an offset); None when it is not one."""
+    try:
+        found = datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return found if found.tzinfo else found.replace(tzinfo=timezone.utc)
+
+
+def note_id(task: str, why: str, since: str, at: str) -> str:
+    """Stable for one note. With no `since` the time of the note joins in, so that a wait that came back is not the old one."""
+    return "n" + hashlib.sha1("|".join((task, why, since or at)).encode("utf-8")).hexdigest()[:10]
+
+
+class Notes:
+    """The notes of today of one board. `update` is called by the work of the `super` topic; `topic` is what the topic carries."""
+
+    def __init__(self, root: Path, threaded: bool = True, local_day: Callable[[], str] = superhome.local_day) -> None:
+        self.root, self.threaded, self.local_day = root, threaded, local_day
+        self.lock = threading.RLock()
+        self.version = 0  # up when what the topic says changed outside an update (the writer failed)
+        self.reads = 0  # how many times the journal was read (the tests count)
+        self.lost = 0  # notes the journal did not take
+        self.notes: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()  # today's notes, oldest first
+        self.known: Set[Tuple[str, str, str]] = set()  # (task, why, since) noted
+        self.sent: Dict[str, str] = {}  # task -> time of the last send of the super agent (from the journal)
+        self.worked: Set[str] = set()  # sent-to tasks seen to work since
+        self._day = ""
+        self._sig: Any = None
+        self._queue: "queue.Queue[Tuple[datetime, Dict[str, Any]]]" = queue.Queue(QUEUE_MAX)
+        self._thread: Optional[threading.Thread] = None
+
+    # --- the journal ---------------------------------------------------------------------------------
+
+    def _sync(self) -> None:
+        """Read today's journal when it is not the one last read (the first time, a new day, or its size or time changed)."""
+        day = self.local_day()
+        target = superjournal.file_of(self.root, day)
+        try:
+            stat = target.stat() if target is not None else None
+            sig: Any = (stat.st_size, stat.st_mtime_ns) if stat is not None else None
+        except OSError:
+            sig = None
+        if day == self._day and sig == self._sig:
+            return
+        if day != self._day:
+            self.notes.clear()  # today's notes only; `known` stays, so that a wait that spans midnight is not noted again
+            self.sent.clear()
+        self._day, self._sig = day, sig
+        self.reads += 1
+        found = superjournal.read(self.root, day)
+        for line in found["lines"]:
+            task, at = str(line.get("task") or ""), str(line.get("at") or "")
+            if not task:
+                continue
+            if line.get("kind") == "note" and kind_of(str(line.get("why") or "")):
+                why, since = str(line["why"]), str(line.get("since") or "")
+                self.known.add((task, why, since))
+                ident = str(line.get("id") or note_id(task, why, since, at))
+                if ident not in self.notes:
+                    self.notes[ident] = {"id": ident, "task": task, "why": why, "since": since, "said": str(line.get("said") or ""), "at": at}
+            elif line.get("kind") == "did" and line.get("act") == "send" and (at >= self.sent.get(task, "")):
+                self.sent[task] = at
+
+    # --- the work ------------------------------------------------------------------------------------
+
+    def update(self, view: Dict[str, Any]) -> List[str]:
+        """Note what is new in `view` (`superview.build`'s answer, with the `said` words `super_view` adds). Returns the ids of the new notes. Never raises."""
+        try:
+            with self.lock:
+                self._sync()
+                items = [item for item in view.get("items") or [] if isinstance(item, dict)]
+                fresh = self._items(items) + self._answered(view, items)
+                return fresh
+        except Exception:  # noqa: BLE001 - the notes must not stop the topic
+            return []
+
+    def _items(self, items: List[Dict[str, Any]]) -> List[str]:
+        out: List[str] = []
+        present: Set[Tuple[str, str, str]] = set()
+        for item in items:
+            task, why, since = str(item.get("task") or ""), str(item.get("why") or ""), str(item.get("since") or "")
+            if not task or not kind_of(why):
+                continue
+            key = (task, why, since)
+            present.add(key)
+            if why == "stopped" and self._covered(task, since):
+                continue  # the end of the turn the super agent's message started: the `answered` note says it, not a second one
+            if key not in self.known:
+                out.append(self._add(task, why, since, words_of(item)))
+        for key in [key for key in self.known if key[2] == "" and key not in present and key[1] != "answered"]:
+            self.known.discard(key)  # a wait with no time that went away: the next one is new
+        return out
+
+    def _covered(self, task: str, since: str) -> bool:
+        """A `stopped` wait that began at or after the last message the super agent sent to the task (or has no time)."""
+        after = when(self.sent.get(task)) if self.sent.get(task) else None
+        if after is None:
+            return False
+        began = when(since) if since else None
+        return began is None or began >= after
+
+    def _answered(self, view: Dict[str, Any], items: List[Dict[str, Any]]) -> List[str]:
+        """A task the super agent sent to has worked and stopped working, or waits as `stopped` since after the send: it answered."""
+        out: List[str] = []
+        state = {str(mate.get("task")): str(mate.get("state")) for mate in view.get("mates") or [] if isinstance(mate, dict)}
+        stopped = {str(item.get("task")): item for item in items if item.get("why") == "stopped"}
+        for task, sent in list(self.sent.items()):
+            if (task, "answered", sent) in self.known:
+                continue
+            if task not in state:
+                continue  # not open: nothing to answer to
+            if state[task] in WORKING:
+                self.worked.add(task)
+                continue
+            back, after = stopped.get(task), when(sent)
+            late = back is not None and after is not None and (when(back.get("since")) or after) >= after
+            if task in self.worked or late:
+                self.worked.discard(task)
+                out.append(self._add(task, "answered", sent, words_of(back) if back else ""))
+        return out
+
+    def _add(self, task: str, why: str, since: str, said: str) -> str:
+        moment = superhome.now()
+        at = stamp(moment)
+        ident = note_id(task, why, since, at)
+        self.known.add((task, why, since))
+        self.notes[ident] = {"id": ident, "task": task, "why": why, "since": since, "said": said, "at": at}
+        self._write(moment, {"id": ident, "task": task, "why": why, "since": since, "said": said})
+        return ident
+
+    # --- the writer ----------------------------------------------------------------------------------
+
+    def _write(self, moment: datetime, fields: Dict[str, Any]) -> None:
+        if not self.threaded:
+            self._append(moment, fields)
+            return
+        try:
+            self._queue.put_nowait((moment, fields))
+        except queue.Full:
+            self._failed()
+            return
+        if self._thread is None or not self._thread.is_alive():
+            self._thread = threading.Thread(target=self._run, name="super-notes", daemon=True)
+            self._thread.start()
+
+    def _run(self) -> None:
+        while True:
+            moment, fields = self._queue.get()
+            try:
+                self._append(moment, fields)
+            finally:
+                self._queue.task_done()
+
+    def _append(self, moment: datetime, fields: Dict[str, Any]) -> None:
+        try:
+            done = superjournal.append(self.root, "note", moment=moment, **fields)
+        except Exception:  # noqa: BLE001 - `append` does not raise; a fault in it is the same as a refusal
+            done = False
+        if not done:
+            self._failed()
+
+    def _failed(self) -> None:
+        with self.lock:
+            self.lost += 1
+            self.version += 1
+
+    def flush(self, timeout: float = 5.0) -> bool:
+        """Wait until the writer has taken what was queued (the tests). True when it did."""
+        end = time.monotonic() + timeout
+        while self._queue.unfinished_tasks and time.monotonic() < end:
+            time.sleep(0.005)
+        return not self._queue.unfinished_tasks
+
+    # --- the topic -----------------------------------------------------------------------------------
+
+    def topic(self, view: Dict[str, Any]) -> Dict[str, Any]:
+        """`{items: [{id, task, kind, said, at, handled}], more, memory_only}`: today's notes, oldest first, the newest MAX_NOTES of them (`more`: how many older ones are left out)."""
+        with self.lock:
+            items = [item for item in view.get("items") or [] if isinstance(item, dict)]
+            waits = {(str(item.get("task")), str(item.get("why")), str(item.get("since") or "")) for item in items}
+            open_tasks = {str(mate.get("task")) for mate in view.get("mates") or [] if isinstance(mate, dict)}
+            waiting = {str(item.get("task")) for item in items}  # an answer is open while its task still waits for the person
+            notes = list(self.notes.values())
+            out = [{"id": note["id"], "task": note["task"], "kind": kind_of(note["why"]), "said": note["said"], "at": note["at"],
+                    "handled": (note["task"] not in open_tasks or note["task"] not in waiting) if note["why"] == "answered" else (note["task"], note["why"], note["since"]) not in waits}
+                   for note in notes[-MAX_NOTES:]]
+            return {"items": out, "more": max(0, len(notes) - MAX_NOTES), "memory_only": self.lost > 0}

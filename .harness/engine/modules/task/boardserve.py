@@ -1644,6 +1644,9 @@ class Board:
         for one in (self.root / ".workspace", self.root / common.REPORTS_DIR, self.root / common.TASK_REPORTS_DIR, folder, target):
             if one.is_symlink() or (one.exists() and one != target and not one.is_dir()) or (one == target and one.exists() and not one.is_file()):
                 raise CommandError(say("serve.report.unsafe", path=str(one.relative_to(self.root)).replace("\\", "/")))
+        half = target.with_name(target.name + ".tmp")  # `replace_text` writes this first: a link there would send the page somewhere else
+        if half.is_symlink():
+            raise CommandError(say("serve.report.unsafe", path=str(half.relative_to(self.root)).replace("\\", "/")))
         try:
             common.replace_text(target, page)
         except OSError as error:

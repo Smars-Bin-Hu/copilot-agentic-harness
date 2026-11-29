@@ -375,6 +375,26 @@ class PressTests(ActsCase):
             if make == "file":
                 self.assertEqual(folder.read_text(encoding="utf-8"), "in the way")
 
+    def test_save_report_refuses_a_link_where_the_half_written_file_goes(self) -> None:
+        board = self.boards[0]
+        folder = self.root / ".workspace" / "reports" / "tasks" / boardserve.Board.row_name(TASK)
+        folder.mkdir(parents=True, exist_ok=True)
+        name = board.saved_report(TASK)[0]
+        outside = self.root / "outside.txt"
+        outside.write_text("mine", encoding="utf-8")
+        try:
+            (folder / (name + ".tmp")).symlink_to(outside)
+        except (OSError, NotImplementedError):
+            self.skipTest("no symbolic links here")
+        answer = self.press("/api/report/save", {"task": TASK})
+        self.assertEqual((answer["status"], answer["code"]), ("failed", 409))
+        self.assertEqual(outside.read_text(encoding="utf-8"), "mine")  # the page did not go through the link
+        self.assertFalse((folder / name).exists())
+        (folder / (name + ".tmp")).unlink()
+        (folder / (name + ".tmp")).write_text("left by a write that stopped", encoding="utf-8")  # a plain leftover is no reason to refuse
+        self.assertEqual(self.press("/api/report/save", {"task": TASK}, "c-%016x" % 99)["status"], "done")
+        self.assertTrue((folder / name).is_file())
+
     def test_save_report_is_in_both_tables(self) -> None:
         self.assertEqual(boardacts.describe("/api/report/save", {}), ("report", 1))
         self.assertEqual(self.boards[0].acts.cid_for("/api/report/save", {"task": TASK, "cid": CID}), CID)

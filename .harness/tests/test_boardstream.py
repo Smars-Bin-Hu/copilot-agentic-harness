@@ -1193,6 +1193,16 @@ class PartialBuildTests(ServeCase):
         self.board.approval_seen = None
         self.assertNotIn(quiet[0], self.board._clock_names(rows))  # noqa: SLF001
 
+    def test_a_task_whose_gate_refused_lately_is_looked_at_by_the_clock(self) -> None:
+        """The gate's count of refused calls is of the last few minutes: it falls with time while no file moves, so the row is built again at the light build. Seen with the hub checker on a quiet board right after a busy one."""
+        rows = self.hub.current()["rows"]
+        quiet = [name for name in rows if name not in self.board._clock_names(rows)]  # noqa: SLF001
+        self.assertTrue(quiet)
+        refused = dict(rows, **{quiet[0]: dict(rows[quiet[0]], agents={"gate": {"n": 2, "minutes": 10}})})
+        self.assertIn(quiet[0], self.board._clock_names(refused))  # noqa: SLF001
+        none = dict(rows, **{quiet[0]: dict(rows[quiet[0]], agents={"gate": {"n": 0, "minutes": 10}})})
+        self.assertNotIn(quiet[0], self.board._clock_names(none))  # noqa: SLF001
+
 def tasks_dir() -> str:
     from core import tasks
     return tasks.TASKS_DIR

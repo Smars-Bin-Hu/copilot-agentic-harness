@@ -1011,12 +1011,14 @@ class Board:
         """The rows a clock can change with no file and no chat moving: a task at work (it stops being at work when its hook log is quiet for `active_seconds`, and the stuck rule counts minutes), a
         chat that runs a turn, a row the board just told something (it turns late), an ask, and a closed task whose credits Copilot has not written yet. Every other row changes only when a
         file of it or its chat moves, and that marks it. Also a task with a held call in the approvals file: whether the agent still waits for it is a matter of time (its wait's beat is fresh
-        for WAIT_FRESH_S, a call just held has START_GRACE_S, an entry expires after the policy's minutes), and the file does not move when that time runs out (seen with the hub checker)."""
+        for WAIT_FRESH_S, a call just held has START_GRACE_S, an entry expires after the policy's minutes), and the file does not move when that time runs out (seen with the hub checker). Also a task whose gate refused
+        a call in the last minutes (`agents.gate.n` above 0): the count is of the last `taskagents.GATE_MINUTES`, so it falls with time while no file moves (seen with the hub checker on a quiet board after a busy one)."""
         found = []
         held_calls = set(self.approval_seen or {}) - {""}
         for name, row in rows.items():
             if row.get("status") == "open":
-                if row.get("state") == "working" or row.get("active") or row.get("starting") or row.get("ask") or (row.get("chat") or {}).get("state") == "busy" or name in held_calls:
+                gate = ((row.get("agents") or {}).get("gate") or {}) if isinstance(row.get("agents"), dict) else {}
+                if row.get("state") == "working" or row.get("active") or row.get("starting") or row.get("ask") or (row.get("chat") or {}).get("state") == "busy" or name in held_calls or (isinstance(gate, dict) and gate.get("n")):
                     found.append(name)
             elif row.get("status") == "closed" and taskboard.usage_pending(row, row.get("brief") or {}):
                 found.append(name)

@@ -10,7 +10,7 @@ A pure function: it reads no file, starts no thread and writes nothing. The call
   verdict `do` (the board presses), `card` (valid, the person presses), `wait` (not valid now; an earlier `do` of the same task in this call may make it valid: call `decide` again for it with fresh rows), `no` (not valid).
 
 Five guards, all for `do`; a failing one is a `card`, never a guess: (1) the turn is `ask`; (2) the person named the task (`superbrief.named`, closed rows too for `archive` and `reopen`; a button pick of this task whose `ref` is in the words; or a whole word of ALL_WORDS); (3) `superact.check` says ok now;
-(4) the action is in CAN_PRESS; (5) for an action that changes a task's state, the words hold a word of that action (ACTION_WORDS) and are not a question. Then what the page would ask is answered, or the item is a card (see `dialog`). Words in a task's files never come in here: only `words` count.
+(4) the action is in CAN_PRESS; (5) for an action that changes a task's state, the words hold a word of that action (ACTION_WORDS) and hold no question (`is_question`: strict, a question beside an order is a card too). Then what the page would ask is answered, or the item is a card (see `dialog`). Words in a task's files never come in here: only `words` count.
 """
 
 from __future__ import annotations
@@ -28,28 +28,31 @@ ALL_WORDS = ("all", "every", "everything", "全部", "所有")
 # With "all", stop, pause, resume, retry and autorun off go to every task the action fits: no limit.
 ALL_GROUP = ("accept", "close", "archive", "reopen", "send", "steer")  # with "all" on this many tasks or more they are cards
 ALL_GROUP_MIN = 3
+ALL_TEXT = ("send", "steer")  # their text is written by the agent: a task named only by "all" gets one only by the person's press, however few tasks there are
 AFTER = {"archive": ("accept", "close"), "pause": ("stop",)}  # an item that may wait for an earlier `do` of the same task
-QUESTION_STARTS = ("did", "is", "has", "whether", "are", "does")
+QUESTION_STARTS = ("did", "is", "has", "have", "whether", "are", "does", "do", "should", "shall", "was", "were", "what", "why", "how", "when", "which", "who")  # not can / could / would / will: "can you archive A" is an order
 QUESTION_ENDS = ("?", "？", "吗", "么", "没有")
+QUESTION_MARKS = ("?", "？", "吗", "是不是", "要不要", "能不能", "可不可以", "该不该", "有没有", "了没", "是否", "为什么", "怎么", "什么时候", "哪个", "哪些", "多少")  # anywhere in the words: the person is asking or weighing, not ordering
 CLOSE_REASON = 500  # characters of a close reason (`Board.close` cuts there)
 HELD_WAITS = ("outbox",)
 
 # English entries are the start of a word (`archiv` takes archive, archived, archiving); other entries are found anywhere in the words.
+# Only words that mean the action: `check`, `again`, `hold`, `title`, `不要` are in many sentences that order nothing, so they are not here. A missing word costs the person one press of a card.
 ACTION_WORDS = {
     "reopen": ("reopen", "re-open", "重开", "重新打开", "重新开"),
     "stop": ("stop", "halt", "interrupt", "停"),
-    "pause": ("paus", "aside", "hold", "暂停", "放一边", "搁置"),
+    "pause": ("paus", "aside", "暂停", "放一边", "搁置"),
     "resume": ("resum", "unpaus", "continue", "恢复", "继续"),
     "close": ("clos", "关闭", "关掉", "关了"),
     "archive": ("archiv", "归档"),
     "accept": ("accept", "收下", "验收", "接受"),
     "autorun off": ("autorun", "auto-run", "自动运行", "自动跑"),
-    "review set": ("review", "check", "检查", "评审"),
-    "retry": ("retry", "again", "重试", "再试"),
+    "review set": ("review", "checks", "检查", "评审"),  # `checks` (the board's own word for them), not `check`: "check how A is doing" asks for none
+    "retry": ("retry", "重试", "再试"),
     "compact": ("compact", "压缩"),
-    "rename": ("renam", "retitle", "title", "改名", "重命名", "改标题"),
-    "task link": ("link", "attach", "ticket", "关联", "链接", "挂上"),
-    "dismiss action": ("dismiss", "reject", "deny", "discard", "拒绝", "驳回", "不要"),
+    "rename": ("renam", "retitle", "改名", "重命名", "改标题"),
+    "task link": ("link", "关联", "链接", "挂上", "挂到"),
+    "dismiss action": ("dismiss", "reject", "deny", "拒绝", "驳回"),
 }
 
 # The `why` of a `card`, `wait` or `no`. A `no` carries the `why` of `superact.check` (unknown, kind, state, n, text, title, ref, checks, fields, empty, long, closed, open, bad, ...), except `reopen-refused` and `bad`.
@@ -59,7 +62,7 @@ WHY = {
     "not-named": "the person's words do not name this task",
     "no-word": "the words hold no word for this action",
     "question": "the words are a question",
-    "all-group": "with \"all\", this action on 3 or more tasks is one card for the group",
+    "all-group": "with \"all\": a message the agent wrote, or this action on 3 or more tasks, is one card for the group",
     "held": "the task has held calls that wait for the person's word",
     "todo": "steps of TODO.md are left; the page asks what to do",
     "no-folder": "no archive folder is remembered",
@@ -99,7 +102,7 @@ def is_question(text: str) -> bool:
     if not flat:
         return False
     first = tokens(flat)[:1]
-    return flat.rstrip(" .!。！…").endswith(QUESTION_ENDS) or flat.endswith(QUESTION_ENDS) or bool(first and first[0] in QUESTION_STARTS)
+    return flat.rstrip(" .!。！…").endswith(QUESTION_ENDS) or flat.endswith(QUESTION_ENDS) or any(mark in flat for mark in QUESTION_MARKS) or bool(first and first[0] in QUESTION_STARTS)
 
 
 def key_of(proposal: Dict[str, Any]) -> str:
@@ -281,7 +284,7 @@ def decide(kind: str, words: Any, raw_items: Optional[List[Any]], rows: Any, ser
     for index, (proposal, found) in enumerate(firsts):
         verdict, why, calls = found["verdict"], found["why"], found["calls"]
         task = str(proposal.get("task") or "")
-        if verdict == "do" and found["via_all"] and counts.get(found["key"], 0) >= ALL_GROUP_MIN:
+        if verdict == "do" and found["via_all"] and (found["key"] in ALL_TEXT or counts.get(found["key"], 0) >= ALL_GROUP_MIN):
             verdict, why, calls = "card", "all-group", []
         elif found["ready"] and found["key"] in AFTER and any(one in AFTER[found["key"]] for one in pressed.get(task, [])) and (verdict == "no" or why == "working"):
             verdict, why, calls = "wait", "after", []

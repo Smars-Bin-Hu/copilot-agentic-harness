@@ -70,6 +70,22 @@ class GuardTests(unittest.TestCase):
             found = run(words, [act(A, "archive")], [closed_row(A)])
             self.assertEqual((found[0]["verdict"], found[0]["why"]), ("card", "question"), words)
 
+    def test_a_question_or_a_doubt_anywhere_in_the_words_is_a_card(self) -> None:
+        for words in (A + " 是不是该归档了", "要不要把 " + A + " 归档", "should we archive " + A, "why not archive " + A, "archive " + A + "? I am not sure", "怎么还没归档 " + A):
+            found = run(words, [act(A, "archive")], [closed_row(A)])
+            self.assertEqual((found[0]["verdict"], found[0]["why"]), ("card", "question"), words)
+
+    def test_a_polite_order_is_an_order(self) -> None:
+        for words in ("can you archive " + A, "could you archive " + A + " please", "please archive " + A, "麻烦把 " + A + " 归档一下"):
+            self.assertEqual(run(words, [act(A, "archive")], [closed_row(A)])[0]["verdict"], "do", words)
+
+    def test_a_loose_word_does_not_stand_for_an_action(self) -> None:
+        cases = (("check how " + A + " is doing", act(A, "review set", n=2)), ("try " + A + " again later", act(A, "retry")), ("hold on, look at " + A, act(A, "pause")),
+                 ("the title of " + A + " is fine", act(A, "rename", title="x")), ("不要动 " + A + " 的别的表", act(A, "dismiss action")))
+        for words, item in cases:
+            found = run(words, [item], [open_row(A, chat={"bound": True, "state": "error", "resumable": True}, super={"calls": [{"code": "k1"}]})])
+            self.assertNotEqual(found[0]["verdict"], "do", words)
+
     def test_chinese_words_work(self) -> None:
         self.assertEqual(run("把 " + A + " 归档", [act(A, "archive")], [closed_row(A)])[0]["verdict"], "do")
         self.assertEqual(run("暂停 " + A, [act(A, "pause")], [open_row(A)])[0]["verdict"], "do")
@@ -136,6 +152,14 @@ class AllTests(unittest.TestCase):
         self.assertEqual(verdicts(run("accept all", [act(A, "accept"), act(B, "accept")], rows)), ["do", "do"])
         found = run("accept and pause all", [act(A, "accept"), act(B, "accept"), act(C, "accept"), act(A, "pause"), act(B, "pause"), act(C, "pause")], rows)
         self.assertEqual(verdicts(found), ["card"] * 3 + ["do"] * 3)
+
+    def test_a_message_to_a_task_named_only_by_all_is_a_card_however_few(self) -> None:
+        rows = [open_row(name) for name in self.NAMES]
+        send = lambda name: {"kind": "send", "task": name, "text": "write the log"}  # noqa: E731
+        found = run("tell all of them to write the log", [send(A), send(B)], rows)
+        self.assertEqual([(one["verdict"], one["why"]) for one in found], [("card", "all-group")] * 2)
+        found = run("that is all for now; tell " + A + " to write the log", [send(A), send(B)], rows)  # "all" by chance: B was not named
+        self.assertEqual([(one["verdict"], one["why"]) for one in found], [("do", ""), ("card", "all-group")])
 
     def test_tasks_named_one_by_one_are_not_a_group(self) -> None:
         rows = [open_row(name) for name in self.NAMES]

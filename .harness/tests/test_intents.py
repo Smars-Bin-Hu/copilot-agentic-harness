@@ -80,7 +80,7 @@ class El {
 class Text { constructor(text) { this.text = text; this.parentNode = null; } get textContent() { return this.text; } }
 const h = (tag, attrs, ...kids) => new El(tag, attrs, kids);
 const spinner = () => h("span", {class: "spin"});
-const TEXT = {"desk.chat.copy": "Copy", "desk.live.pending.remove": "Remove", "waits.intent.nochange": "Nothing to change.", "waits.intent.saving": "Saving…", "waits.intent.notsaved": "Not saved: {why}", "waits.intent.pausing": "Pausing…", "waits.intent.sent": "Sent: {what}", "waits.intent.waited": "waited {n} s", "waits.intent.busy": "busy", "waits.intent.notapplied": "Not applied: {why}", "board.serve.working": "Working…", "board.action.approve-action": "Approve"};
+const TEXT = {"desk.chat.copy": "Copy chat title", "desk.code.copy": "Copy", "desk.live.pending.remove": "Remove", "waits.intent.nochange": "Nothing to change.", "waits.intent.saving": "Saving…", "waits.intent.notsaved": "Not saved: {why}", "waits.intent.pausing": "Pausing…", "waits.intent.sent": "Sent: {what}", "waits.intent.waited": "waited {n} s", "waits.intent.busy": "busy", "waits.intent.notapplied": "Not applied: {why}", "board.serve.working": "Working…", "board.action.approve-action": "Approve"};
 const t = (key, values) => (Object.prototype.hasOwnProperty.call(TEXT, key) ? TEXT[key] : key).replace(/\{(\w+)\}/g, (w, n) => (values && n in values ? String(values[n]) : w));
 const row = (name, v, more) => Object.assign({name, v, status: "open", state: "quiet"}, more || {});
 const E = {core: "hub", epoch: "e1", seq: 7, rows: [row("a", 1), row("b", 1)]};

@@ -1736,7 +1736,7 @@
     const list = STORE.read().of(desk.name).filter((item) => !item.mark && item.act === "send" && item.state === "failed" && item.text);
     if (!list.length) return null;
     return list.map((item) => {
-      const copy = h("button", {type: "button", class: "act", "data-label": t("desk.chat.copy")}, t("desk.chat.copy"));
+      const copy = h("button", {type: "button", class: "act", "data-label": t("desk.code.copy")}, t("desk.code.copy"));  // it copies the words, not the chat title
       copy.addEventListener("click", () => copyCommand(copy, item.text));
       const drop = h("button", {type: "button", class: "act"}, t("desk.live.pending.remove"));
       drop.addEventListener("click", () => STORE.drop(item.cid));

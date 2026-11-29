@@ -1360,7 +1360,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
           quick.append(button);
         }
       }
-      for (const button of quick.children) button.disabled = quickOff;
+      for (const button of quick.children) button.disabled = button.classList.contains("sf-quick") ? false : quickOff;  // "who waits for me" is answered by the page: it works while the agent thinks
       routeComplete();
       drawDirect();
     }

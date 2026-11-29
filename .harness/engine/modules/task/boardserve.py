@@ -624,6 +624,8 @@ class Board:
             handler.route(echo, path, data)
             return echo.status, echo.body, list(echo.told), bool(echo.handled and not echo.quiet and not echo.refused and path not in boardacts.QUIET_PATHS)
 
+        if not cid or self.acts.cid_for(path, dict(data, cid=cid)) != cid:  # the page's own rule for a call that is worked out behind: a known path, a step that changes something, a well-formed `cid`. Anything else is not pressed
+            return {"status": "busy", "code": 0, "body": {}}
         if not self.acts.start(cid, data, work, raw=path in boardacts.RAW_PATHS, path=path, by="super"):
             return {"status": "busy", "code": 0, "body": {}}
         end = time.monotonic() + max(0.0, wait)

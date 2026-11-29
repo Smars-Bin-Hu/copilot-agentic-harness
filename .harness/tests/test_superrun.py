@@ -106,6 +106,32 @@ class JournalTests(RunCase):
         found = self.go(f"pause {A}", [act(A, "pause")])
         self.assertEqual((found[0]["status"], self.board.calls), ("unknown", []))
 
+    def test_the_end_line_names_the_task_and_the_act_so_a_reader_can_tell_a_send_that_went_out(self) -> None:
+        self.board.table = [open_row(A, chat={"bound": True}), open_row(B, chat={"bound": True})]
+        self.board.answers["/api/super/send"] = {"status": "failed", "code": 200, "body": {"ok": False, "why": "asleep"}}
+        self.go(f"tell {A} to rerun", [{"kind": "send", "task": A, "text": "please rerun"}])
+        self.assertEqual([(one["state"], one["act"], one["task"]) for one in self.lines()], [("start", "send", A), ("failed", "send", A)])
+
+    def test_a_second_run_tells_what_was_pressed_as_it_ended_whatever_the_rows_say_now(self) -> None:
+        self.board.table = [open_row(A)]
+        self.board.answers["accept"] = {"status": "failed", "code": 409, "body": {"error": "no"}}
+        first = self.go(f"accept {A}, then archive {A}", [act(A, "accept"), act(A, "archive")])
+        self.assertEqual([one["status"] for one in first], ["failed", "skipped"])
+        self.board.replace(A, closed_row(A))  # the person closed it since: the archive alone would be allowed now
+        self.board.answers.pop("accept")
+        slept = len(self.sleeps)
+        again = self.go(f"accept {A}, then archive {A}", [act(A, "accept"), act(A, "archive")])
+        self.assertEqual([(one["verdict"], one["status"]) for one in again][0], ("do", "failed"))
+        self.assertEqual(again[1]["status"], "skipped")  # the step before it failed in the first run: still not pressed
+        self.assertEqual(self.keys(), [f"accept:{A}"])
+        self.assertEqual(len(self.sleeps), slept)  # and no waiting for rows either
+
+    def test_a_journal_that_cannot_be_read_presses_nothing(self) -> None:
+        self.board.table = [open_row(A)]
+        with mock.patch.object(superjournal, "read", lambda root, key: {"lines": [], "bad": 0, "problem": "big"}):
+            found = self.go(f"pause {A}", [act(A, "pause")])
+        self.assertEqual((found[0]["status"], self.board.calls), ("unknown", []))
+
     def test_a_failure_gives_the_boards_reason_in_one_line_and_an_end_line_with_it(self) -> None:
         self.board.table = [open_row(A)]
         self.board.answers["pause"] = {"status": "failed", "code": 409, "body": {"error": "chat is\nbusy " + "x" * 400}}
@@ -225,6 +251,13 @@ class RefusalTests(RunCase):
             found = self.go(f"pause {A}", [act(A, "pause")], turn=turn)
             self.assertEqual((found[0]["verdict"], found[0]["why"], found[0]["status"]), ("card", word, ""))
         self.assertEqual([one["state"] for one in self.lines()], ["start", "not-applied", "start", "not-applied"])
+
+    def test_once_the_board_says_unpaired_the_rest_are_cards_with_no_press_and_no_line(self) -> None:
+        self.board.table = [open_row(A), open_row(B)]
+        self.board.answers["pause"] = {"status": "unpaired", "code": 0, "body": {}}
+        found = self.go(f"pause {A} and {B}", [act(A, "pause"), act(B, "pause")])
+        self.assertEqual([(one["verdict"], one["why"], one["status"]) for one in found], [("card", "unpaired", ""), ("card", "unpaired", "")])
+        self.assertEqual((len(self.board.calls), [one["state"] for one in self.lines()]), (1, ["start", "not-applied"]))
 
     def test_a_summary_turn_presses_nothing_and_writes_no_line(self) -> None:
         self.board.table = [open_row(A)]

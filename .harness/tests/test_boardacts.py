@@ -346,6 +346,16 @@ class PressTests(ActsCase):
         self.assertEqual(again["status"], "not-applied")
         self.assertTrue(again["body"]["error"])
 
+    def test_only_what_a_page_call_is_worked_out_behind_for_is_pressed(self) -> None:
+        for path, data, cid in (("/api/super/ask", {"text": "hello"}, CID),  # not a button of a task
+                                ("/api/act", {"action": "pause", "task": TASK, "step": "preview"}, CID),  # a preview is a read
+                                ("/api/act", {"action": "close", "task": TASK, "step": "act"}, CID),  # not an action that is worked out behind
+                                ("/api/act", {"action": "pause", "task": TASK, "step": "act"}, "not a cid"), ("/api/act", {"action": "pause", "task": TASK, "step": "act"}, "")):
+            self.assertEqual(self.boards[0].press(self.token(), path, data, cid, wait=1.0)["status"], "busy", (path, data, cid))
+        self.assertEqual(self.told, [])
+        status, _data, _ = self.post("/api/act", {"action": "resume", "task": TASK, "step": "act"})
+        self.assertEqual(status, 409)  # nothing was paused
+
     def test_a_raw_path_failure_gives_its_why_in_the_body(self) -> None:
         answer = self.press("/api/super/send", {"task": "no-such-task", "text": "hello"})
         self.assertEqual((answer["status"], answer["code"]), ("failed", 200))

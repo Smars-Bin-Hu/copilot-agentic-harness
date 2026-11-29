@@ -49,6 +49,8 @@ class Runner:
         self.now = now or superhome.now
         self.sleep = sleep
         self.presses = 0
+        self.unpaired = False  # the board said the token is not paired, in this run
+        self.past: Optional[Dict[str, str]] = {}  # cid -> how an earlier run of the turn left it (today's journal)
 
     # ---- what is read
     def board(self) -> List[Dict[str, Any]]:
@@ -65,17 +67,17 @@ class Runner:
         return superexec.decide(kind, words, raw[offset:], self.board(), list(served) if served is not None else None, turn_id, picked=picked, facts=facts,
                                 max_checks=taskreview.settings(self.root)["max_n"], offset=offset)
 
-    def journaled(self, cid: str) -> str:
-        """What today's journal says of this `cid`: an end state, `start` (no end), `""` (nothing), or `unknown` (the journal cannot be read: never press on doubt)."""
+    def journaled(self) -> Optional[Dict[str, str]]:
+        """What today's journal says of each `cid` it has a `did` line for: an end state, or `start` (no end). None: the journal cannot be read (then nothing is pressed: never on doubt)."""
         found = superjournal.read(self.root, superhome.local_day(self.now()))
         if found.get("problem") not in ("", "missing"):
-            return "unknown"
-        state = ""
+            return None
+        states: Dict[str, str] = {}
         for line in found["lines"]:
-            if line.get("kind") == "did" and line.get("cid") == cid:
+            if line.get("kind") == "did" and isinstance(line.get("cid"), str):
                 one = str(line.get("state") or "")
-                state = one if one in ENDS else state or "start"
-        return state
+                states[line["cid"]] = one if one in ENDS else states.get(line["cid"]) or "start"
+        return states
 
     # ---- the run
     def run(self, turn_id: Any, kind: str, words: str, agent_text: str, picked: Optional[Dict[str, Any]] = None, token: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -85,12 +87,13 @@ class Runner:
             if not raw:
                 return []
             text = words if isinstance(words, str) else ""
-            self.presses = 0
+            self.presses, self.unpaired = 0, False
+            self.past = self.journaled()  # read once: the lines of an earlier run of this turn (this run's own lines are of other cids)
             current = self.judge(kind, text, raw, turn_id, picked, 0)
             failed: Set[str] = set()
             for index, entry in enumerate(current):
                 try:
-                    if entry["verdict"] == "wait":
+                    if entry["verdict"] == "wait" and not (self.past or {}).get(entry["cid"]):
                         entry = self.again(kind, text, raw, turn_id, picked, index, entry, failed)
                     out.append(self.work(turn_id, entry, token, failed))
                 except Exception as error:  # noqa: BLE001 - one entry that cannot be worked is a failed entry, never a press on doubt
@@ -129,20 +132,24 @@ class Runner:
     def result(self, entry: Dict[str, Any], status: str, said: str = "", verdict: str = "", why: str = "") -> Dict[str, Any]:
         proposal = entry.get("proposal") if isinstance(entry.get("proposal"), dict) else {}
         return {"n": entry.get("n"), "cid": entry.get("cid"), "kind": proposal.get("kind"), "task": str(proposal.get("task") or ""), "action": superexec.key_of(proposal),
-                "verdict": verdict or entry.get("verdict"), "why": why or entry.get("why") or "", "status": status, "said": said, "at": self.now().astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+                "verdict": verdict or entry.get("verdict"), "why": "" if why == "-" else why or entry.get("why") or "", "status": status, "said": said, "at": self.now().astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
 
     def work(self, turn_id: Any, entry: Dict[str, Any], token: Optional[str], failed: Set[str]) -> Dict[str, Any]:
         task = str(entry["proposal"].get("task") or "")
+        before = (self.past or {}).get(entry["cid"], "")
+        if before:  # an earlier run of this turn pressed it: told as it ended then, whatever the rows say now, and never pressed again
+            if before != "done":  # as in that run: what did not end `done` stops the later steps of its task
+                failed.add(task)
+            return self.result(entry, "unknown" if before == "start" else before, "the board stopped before this ended" if before == "start" else "", verdict="do", why="-")
         if entry["verdict"] != "do":
             if entry["verdict"] in ("wait", "no") and task in failed:
                 return self.result(entry, "skipped", "an earlier step of this task did not end done")
             return self.result(entry, "")
         if task in failed:
             return self.result(entry, "skipped", "an earlier step of this task did not end done")
-        before = self.journaled(entry["cid"])
-        if before:
-            return self.result(entry, "unknown" if before == "start" else before, "the board stopped before this ended" if before == "start" else "")
-        if not isinstance(token, str) or not token:
+        if self.past is None:
+            return self.result(entry, "unknown", "the journal could not be read")
+        if not isinstance(token, str) or not token or self.unpaired:
             return self.result(entry, "", verdict="card", why="unpaired")
         if self.presses + len(entry["calls"]) > MAX_PRESSES:
             return self.result(entry, "", verdict="card", why="limit")
@@ -175,7 +182,8 @@ class Runner:
                 answer = {"status": "failed", "body": {"why": one_line(error) or "error"}}
             got = str(answer.get("status") or "")
             if number == 0 and got in ("unpaired", "busy"):  # nothing ran: the person's card
-                self.log(state="not-applied", cid=cid, why=got)
+                self.unpaired = self.unpaired or got == "unpaired"  # the pairing is gone: the rest of the run is cards, with no line each
+                self.log(state="not-applied", by="super", task=task, act=key, cid=cid, why=got)
                 return self.result(entry, "", verdict="card", why=got)
             if got != "done":
                 state = got if got in ENDS else "failed"
@@ -184,7 +192,7 @@ class Runner:
             if call.get("wait") == "unpaused" and not self.unpaused(task):
                 state, said = "failed", "the task is still paused"
                 break
-        end: Dict[str, Any] = {"state": state, "cid": cid}
+        end: Dict[str, Any] = {"state": state, "by": "super", "task": task, "act": key, "cid": cid}
         if said:
             end["why"] = said
         self.log(**end)

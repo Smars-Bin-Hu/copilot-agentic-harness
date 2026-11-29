@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import sys
 import threading
 import time
 import unittest
@@ -48,6 +49,16 @@ class ActsCase(HubCase):
             patch.start()
             self.addCleanup(patch.stop)
         return super().make_link()
+
+    def frozen(self) -> None:
+        """The page holds the time it was made: stop the clock every module reads (`core.paths.utc_now`, however it was imported), so two pages of one moment can be compared whole."""
+        from core import paths
+        original, fixed = paths.utc_now, "2026-11-29T12:00:00+00:00"
+        for module in list(sys.modules.values()):
+            if getattr(module, "utc_now", None) is original:
+                patch = mock.patch.object(module, "utc_now", lambda: fixed)
+                patch.start()
+                self.addCleanup(patch.stop)
 
     def post(self, path: str, body: Dict[str, Any]) -> Any:
         return self.request("POST", path, body, cookie=self.pair())
@@ -319,6 +330,54 @@ class PressTests(ActsCase):
         self.assertEqual([line["state"] for line in lines], ["accepted", "done"])
         self.assertEqual((lines[0]["by"], lines[0]["task"], lines[0]["action"], lines[0]["class"]), ("super", TASK, "pause", 3))
         self.assertIn(CID, self.boards[0].acts.cids_of(boardserve.Board.row_name(TASK)))
+
+    def test_save_report_writes_the_page_by_super_and_tells_the_file(self) -> None:
+        self.frozen()
+        board = self.boards[0]
+        name = board.saved_report(TASK)[0]
+        answer = self.press("/api/report/save", {"task": TASK})
+        self.assertEqual((answer["status"], answer["code"]), ("done", 200))
+        folder = boardserve.Board.row_name(TASK)
+        wanted = f".workspace/reports/tasks/{folder}/{name}"
+        self.assertEqual(answer["body"]["result"], {"file": wanted, "name": name})
+        self.assertEqual((self.root / wanted).read_text(encoding="utf-8"), board.saved_report(TASK)[1])  # as the download gives it, nothing left out
+        lines = [line for line in self.told if line.get("cid") == CID]
+        self.assertEqual([line["state"] for line in lines], ["accepted", "done"])
+        self.assertEqual((lines[0]["by"], lines[0]["action"], lines[0]["class"]), ("super", "report", 1))
+
+    def test_save_report_needs_a_paired_browser_and_a_task(self) -> None:
+        self.assertEqual(self.boards[0].press("nope", "/api/report/save", {"task": TASK}, CID, wait=1.0)["status"], "unpaired")
+        status, _data, _ = self.request("POST", "/api/report/save", {"task": TASK})
+        self.assertEqual(status, 403)
+        failed = self.press("/api/report/save", {"task": ""})
+        self.assertEqual(failed["status"], "failed")
+        self.assertFalse((self.root / ".workspace" / "reports").exists())
+
+    def test_save_report_refuses_a_target_that_is_a_file_or_a_link_and_writes_nothing_else(self) -> None:
+        folder = self.root / ".workspace" / "reports" / "tasks" / boardserve.Board.row_name(TASK)
+        for index, make in enumerate(("file", "link")):
+            if folder.is_symlink() or folder.is_file():
+                folder.unlink()
+            folder.parent.mkdir(parents=True, exist_ok=True)
+            elsewhere = self.root / f"elsewhere{index}"
+            elsewhere.mkdir()
+            if make == "file":
+                folder.write_text("in the way", encoding="utf-8")
+            else:
+                try:
+                    folder.symlink_to(elsewhere, target_is_directory=True)
+                except (OSError, NotImplementedError):
+                    self.skipTest("no symbolic links here")
+            answer = self.press("/api/report/save", {"task": TASK}, "c-%016x" % (index + 7))
+            self.assertEqual((answer["status"], answer["code"]), ("failed", 409), make)
+            self.assertTrue(answer["body"]["error"])
+            self.assertEqual(list(elsewhere.iterdir()), [], make)
+            if make == "file":
+                self.assertEqual(folder.read_text(encoding="utf-8"), "in the way")
+
+    def test_save_report_is_in_both_tables(self) -> None:
+        self.assertEqual(boardacts.describe("/api/report/save", {}), ("report", 1))
+        self.assertEqual(self.boards[0].acts.cid_for("/api/report/save", {"task": TASK, "cid": CID}), CID)
 
     def test_an_unpaired_token_runs_nothing_and_tells_nothing(self) -> None:
         for token in ("not-a-token", ""):

@@ -1208,6 +1208,8 @@
   "serve.preview.none": "无需批准：这条命令不要求确认码。",
   "serve.host.do": "agent host 只接受请求 do = restart。",
   "serve.refused.request": "拒绝：只有这个服务的看板页面能发这个请求。",
+  "serve.report.unsafe": "报告没有保存：{path} 是链接，或不是文件夹。请先移走它再试。",
+  "serve.report.failed": "报告没有保存：{error}",
   "serve.hookack.events": "已拒绝：缺少页面显示过的超时列表。",
   "serve.refused.body": "拒绝：读不懂这个请求。",
   "serve.pair.embedded": "看板不在 VS Code 里的浏览器里配对：agent 能操作那个浏览器。请用 Chrome、Edge 或 Firefox 打开链接。",

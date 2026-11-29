@@ -95,7 +95,7 @@ PICK_REF = 80  # characters of the `ref` of a candidate button the person presse
 PICK_TASK = 120
 DID_MAX = 40  # results kept on one exchange
 DID_SAID = 300
-DID_KEYS = ("n", "cid", "kind", "task", "action", "verdict", "why", "status", "said", "at")
+DID_KEYS = ("n", "cid", "kind", "task", "action", "verdict", "why", "status", "said", "at", "file")  # `file`: what a done `save report` wrote (a path of up to 300 characters, cut below)
 TICK = 1.5  # seconds between two `tick()` of the thread while something is pending
 TOKENS_KEPT = 20  # turns whose pairing token is remembered
 
@@ -117,6 +117,8 @@ def results_of(found: Any) -> List[Dict[str, Any]]:
         one = {key: (item[key] if isinstance(item[key], (str, int, float, bool)) or item[key] is None else str(item[key])) for key in DID_KEYS if key in item}
         if isinstance(one.get("said"), str):
             one["said"] = one["said"][:DID_SAID]
+        if "file" in one and not (isinstance(one["file"], str) and 0 < len(one["file"]) <= DID_SAID):
+            del one["file"]
         out.append(one)
     return out
 
@@ -545,7 +547,7 @@ class Brain:
                         if got.get("why"):
                             one["why"] = got["why"]
                         if got.get("status") or got.get("said"):
-                            one["did"] = {"status": got.get("status") or "", "said": got.get("said") or "", "at": got.get("at") or ""}
+                            one["did"] = {"status": got.get("status") or "", "said": got.get("said") or "", "at": got.get("at") or "", **({"file": got["file"]} if isinstance(got.get("file"), str) else {})}
             out.append(message)
         return out
 

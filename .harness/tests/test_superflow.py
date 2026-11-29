@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import unittest
+from unittest import mock
 from typing import Any, Dict, List
 
 from taskcase import TASK
@@ -56,6 +57,29 @@ class FlowTests(ActsCase):
         self.brain.tick()
         self.brain.tick()
         self.assertEqual(len(self.by_super()), 2)  # once
+
+    def test_save_report_writes_the_page_once_and_the_card_tells_the_file(self) -> None:
+        self.frozen()
+        words = f"save {self.name} as an HTML report"
+        reply = "Saving it." + block({"kind": "action", "action": "save report", "task": self.name})
+        runs, real = [], self.brain.run
+        self.brain.run = lambda *args: runs.append(args) or real(*args)  # the turn's own id and token, to run the same turn again
+        said = self.turn(words, reply, self.token())
+        one = said["proposals"][0]
+        self.assertEqual((one["auto"], one["did"]["status"]), ("do", "done"))
+        wanted = self.root / one["did"]["file"]
+        self.assertEqual(wanted.parent, self.root / ".workspace" / "reports" / "tasks" / self.name)
+        self.assertEqual(wanted.read_text(encoding="utf-8"), self.board.saved_report(self.name)[1])
+        lines = self.by_super()
+        self.assertEqual((lines[0]["state"], lines[0]["by"], lines[0]["action"]), ("accepted", "super", "report"))
+        before, writes = wanted.stat().st_mtime_ns, []
+        original = boardserve.common.replace_text
+        with mock.patch.object(boardserve.common, "replace_text", lambda *args: writes.append(args) or original(*args)):
+            self.brain.tick()
+            self.brain.tick()
+            again = superrun.Runner(self.root, self.board.press, self.board.rows, lambda: self.board.served).run(runs[0][0], "ask", words, reply, token=self.token())
+        self.assertEqual((len(runs), writes, wanted.stat().st_mtime_ns, len(self.by_super())), (1, [], before, 2))
+        self.assertEqual((again[0]["status"], again[0]["verdict"]), ("done", "do"))
 
     def test_a_question_or_a_task_the_words_do_not_name_is_a_card_and_nothing_is_pressed(self) -> None:
         for words in (f"should I pause {self.name}?", "pause the noisy one"):

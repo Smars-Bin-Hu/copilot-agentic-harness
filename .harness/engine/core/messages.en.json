@@ -1208,6 +1208,8 @@
   "serve.preview.none": "Nothing to approve: the command did not ask for a code.",
   "serve.host.do": "The agent host takes only the request do = restart.",
   "serve.refused.request": "Refused: only the board page of this server may ask this.",
+  "serve.report.unsafe": "The report was not saved: {path} is a link or not a folder. Remove it and try again.",
+  "serve.report.failed": "The report was not saved: {error}",
   "serve.hookack.events": "Refused: the list of timeouts the page showed is missing.",
   "serve.refused.body": "Refused: the request could not be read.",
   "serve.pair.embedded": "The board does not pair in a browser inside VS Code: the agent can drive that one. Open the link in Chrome, Edge or Firefox.",

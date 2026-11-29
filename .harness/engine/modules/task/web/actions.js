@@ -27,7 +27,7 @@ const ACTIONS = (function () {
   // The six classes: 1 make something new, 2 change my own thing, 3 ask a task to change state, 4 my decision, 5 remove something, 6 the answer is the result. For each action of the page (the `act` of its mark):
   // its class, and `word` (the in-progress word of a class 3 or 5 action: the key `waits.intent.<word>`). A class that depends on what the call does is a function of the body.
   const TABLE = {
-    create: {cls: 1}, send: {cls: 1}, ask: {cls: 1}, reply: {cls: 1}, closetell: {cls: 1}, go: {cls: 1}, inbox: {cls: 1}, queue: {cls: 1}, steer: {cls: 1}, skill: {cls: 1}, direct: {cls: 1},
+    create: {cls: 1}, send: {cls: 1}, ask: {cls: 1}, reply: {cls: 1}, closetell: {cls: 1}, go: {cls: 1}, inbox: {cls: 1}, queue: {cls: 1}, steer: {cls: 1}, skill: {cls: 1}, direct: {cls: 1}, report: {cls: 1},
     draft: {cls: (body) => ({add: 1, delete: 5}[body && body.op] || 2), word: "removing"}, file: {cls: (body) => ({write: 1, file: 1, folder: 1, rename: 2, delete: 5}[body && body.op] || 2), word: "removing"},
     title: {cls: 2}, setting: {cls: 2}, chatconfig: {cls: 2}, allow: {cls: 2}, "review set": {cls: 2}, "task link": {cls: 2}, "test runner": {cls: 2}, setup: {cls: 2},
     pause: {cls: 3, word: "pausing"}, resume: {cls: 3, word: "resuming"}, stop: {cls: 3, word: "stopping"}, close: {cls: 3, word: "closing"}, reopen: {cls: 3, word: "reopening"}, accept: {cls: 3, word: "accepting"},

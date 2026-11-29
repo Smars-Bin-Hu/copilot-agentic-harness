@@ -4,7 +4,7 @@
           `press`: `Board.press` (`press(token, path, body, cid) -> {status, code, body}`). `rows`: a callable giving the board's rows as `BoardServer.rows()` does, fresh at each call. `served`: a callable giving the served actions.
           `now`: a callable giving the local time (for the `at` of a result and the day of the journal). `sleep`: the pause between two looks at the rows.
   result  `{n, cid, kind, task, action, verdict, why, status, said, at}`, one for each raw item, in order. `status`: `done`, `failed`, `not-applied` (the board's own words for how a call ended), `skipped` (an earlier step of the same task did not end `done`),
-          `unknown` (a `did` line of this `cid` has no end: the board stopped in between), or "" when nothing was pressed. `said`: for a failure, the board's reason in one line.
+          `unknown` (a `did` line of this `cid` has no end: the board stopped in between), or "" when nothing was pressed. `said`: for a failure, the board's reason in one line. `file` (only when a pressed call ended `done` and the board's answer names one: `save report`): the path of the file it wrote, up to 300 characters.
 
 Rules: a `do` entry gets a `did` line with `state: "start"` before its first call and one with the end state after it (the journal is written first: if the start line cannot be written nothing is pressed); an entry whose `cid` has a `did` line in today's journal is never pressed again.
 A failed step stops the later entries of the same task, not the others. After a `do` that ended `done`, an entry that was a `wait` is judged again against fresh rows (a few looks over at most WAIT_RULES seconds; only a `do` ends the waiting, because the rows may lag a moment behind a press). No token, or a board that does not take the call: a card.
@@ -25,6 +25,7 @@ LOOK = 0.5  # seconds between two looks at the rows
 WAIT_RULES = 10.0  # seconds a `wait` entry is judged again
 WAIT_UNPAUSED = 15.0  # seconds a resumed task may take to show it is no longer paused
 SAID_MAX = 300
+FILE_MAX = 300  # characters of a `file` of a result
 ENDS = ("done", "failed", "not-applied")
 TEXT_ACTS = ("send", "reopen", "steer")  # their calls carry the text the person's words made; the start line holds it
 
@@ -38,6 +39,14 @@ def reason_of(answer: Dict[str, Any]) -> str:
     """The board's own words for a call that did not end `done`."""
     body = answer.get("body") if isinstance(answer.get("body"), dict) else {}
     return one_line(body.get("why") or body.get("error") or body.get("reason") or answer.get("status") or "")
+
+
+def file_of(answer: Dict[str, Any]) -> str:
+    """The `file` a done call's answer names (`{result: {file}}`): a string of 1 to FILE_MAX characters, else ''."""
+    body = answer.get("body") if isinstance(answer.get("body"), dict) else {}
+    found = body.get("result") if isinstance(body.get("result"), dict) else {}
+    name = found.get("file")
+    return name if isinstance(name, str) and 0 < len(name) <= FILE_MAX else ""
 
 
 class Runner:
@@ -187,7 +196,7 @@ class Runner:
                     start["text"] = call["body"]["text"]
         if not self.log(**start):
             return self.result(entry, "failed", "the journal could not be written")  # no line, no press
-        state, said, why = "done", "", ""
+        state, said, why, wrote = "done", "", "", ""
         for number, call in enumerate(entry["calls"]):
             call_cid = cid if number == 0 else superexec.cid_of(turn_id, f"{entry['n']}.{number}")
             self.presses += 1
@@ -206,6 +215,7 @@ class Runner:
                 state = got if got in ENDS else "failed"
                 said = reason_of(answer) or ("no answer in time" if got == "timeout" else got)
                 break
+            wrote = file_of(answer) or wrote
             if call.get("wait") == "unpaused" and not self.unpaused(task):
                 state, said = "failed", "the task is still paused"
                 break
@@ -213,7 +223,10 @@ class Runner:
         if said:
             end["why"] = said
         self.log(**end)
-        return self.result(entry, state, said)
+        found = self.result(entry, state, said)
+        if state == "done" and wrote:
+            found["file"] = wrote
+        return found
 
     def unpaused(self, task: str) -> bool:
         """Wait (at most WAIT_UNPAUSED seconds) until the task's row says it is no longer paused."""

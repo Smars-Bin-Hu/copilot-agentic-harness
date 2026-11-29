@@ -278,6 +278,12 @@ class StateActionTests(BrainCase):
             self.assertEqual(self.act(row("a"), "task link", ref=ref)["why"], "ref")
         self.assertFalse(self.act(row("a", status="closed"), "task link", ref="ado:1")["ok"])
 
+    def test_save_report_is_ok_for_any_row_of_the_board(self) -> None:
+        for one in (row("a"), row("a", status="closed"), row("a", state="working")):
+            self.assertTrue(self.act(one, "save report")["ok"])
+        self.assertEqual(superact.check([{"kind": "action", "task": "nope", "action": "save report"}], [row("a")], SERVED)[0]["why"], "unknown")
+        self.assertEqual(superact.check([{"kind": "action", "task": "a", "action": "save reports"}], [row("a")], SERVED)[0]["why"], "kind")
+
     def test_dismiss_action_needs_held_calls(self) -> None:
         self.assertTrue(self.act(row("a", **{"super": {"calls": [{"code": "c1"}]}}), "dismiss action")["ok"])
         self.assertTrue(self.act(row("a", why="outbox"), "dismiss action")["ok"])

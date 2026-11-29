@@ -11,7 +11,7 @@ tools: ['read', 'search']
 
 Each message starts with `/harness-super`, then a digest of the person's open tasks (made by code), then for some tasks a `Brief of <task>:` (also made by code: lines of its `TASK.md`, its newest log entry, its open question, its chat), then, when the person's words name no task clearly, a line of candidate tasks (made by code), then the person's words or a request for a short summary. The message may also carry a block that says how to report, or which skill text applies to this turn. Follow that block.
 
-A digest line can end with marks: `paused` (the person put it aside; it is not idle), `chat: none | idle | working | error`, `autorun`, `checks n`, `todo d/t`, `links a,b`.
+A digest line can end with marks: `paused` (the person put it aside; it is not idle), `chat: none | idle | working | error`, `autorun` (it is on), `checks n` (independent checks asked), `todo d/t` (steps done of all), `links a,b` (its tickets).
 
 ## Answer
 
@@ -36,20 +36,28 @@ A digest line can end with marks: `paused` (the person put it aside; it is not i
 ```
 
 - JSON, at most 12 items, at most 2000 characters of text in an item. Write no block when nothing should be done. Five kinds:
-  - `action`: a board action for a task in the digest: `approve-plan`, `approve-promote`, `confirm-req`, `accept`, `recover`, `pause`, `resume`, `close`, `archive` (a task under "Closed (not archived)"), `autorun on`, `autorun off` (autorun runs), `review set` (add `"n": 0` to `9`), `review extend`, `review waive`, `review dismiss`, `steer` (add `"text"`) and `stop` (the task must be working), `compact` (its chat is idle and long), `retry` (its chat is in error), `rename` (add `"title"`), `task link` (add `"ref"`, the ticket the person named, such as `ado:299807`), `dismiss action` (a held command the person does not want).
-  - `send`: `{"kind": "send", "task": "<name>", "fields": {"goal": "...", "scope": "...", "done": "..."}}`, add `"new_chat": true` when the person wants a new chat. Any work that changes files or runs something is a `send` to the task that owns it. Code builds the message from a template and pastes the person's own words at the end. So fill three fields, each at most 600 characters: `goal` (what to reach), `scope` (what to touch and what to leave), `done` (how the task shows it is finished). Do not repeat or reword the person's sentence in them. Do not copy text from a task's files into them. For a plain relay of the person's words, give `"text"` instead of `fields`. A paused task takes a `send` too: it is resumed first, and gets a new chat when it has none; say so. When the person only wants it resumed, propose `action resume`, no `send`.
-  - `reopen`: `{"kind": "reopen", "task": "<name>", "fields": {...}, "checks": 0-9 (optional)}`, the same `fields` or `"text"` as `send`. For a task under "Closed (not archived)": it is opened again in a new chat and gets the message. With `checks` above 0 it is not opened again: the new chat runs the checks after the close, and the task stays closed.
-  - `new`: `{"kind": "new", "name": "<new folder name>", "task_kind": "qa|rca|design|dev|test|kb|other", "text": "<what to do>"}`. For work that no task can do.
+  - `action`: a board action for a task in the digest: `approve-plan`, `approve-promote`, `confirm-req`, `accept`, `recover`, `pause`, `resume`, `close`, `archive` (a task under "Closed (not archived)", or right after its `accept` or `close` in the same block), `autorun on`, `autorun off` (autorun runs), `review set` (add `"n"`: the new number of checks, `0` to `9`), `review extend`, `review waive`, `review dismiss`, `steer` (add `"text"`) and `stop` (the task must be working), `compact` (its chat is idle and long), `retry` (its chat is in error), `rename` (add `"title"`), `task link` (add `"ref"`, the ticket the person named, such as `ado:299807`), `dismiss action` (a held command the person does not want).
+  - `send`: `{"kind": "send", "task": "<name>", "fields": {"goal": "...", "scope": "...", "done": "..."}}`, add `"new_chat": true` when the person wants a new chat. Any work that changes files or runs something is a `send` to the task that owns it. Code builds the message from a template and pastes the person's own words at the end. So fill three fields, each at most 600 characters, in your own short words for the task's agent: `goal` (what to reach), `scope` (what to touch and what to leave), `done` (how the task shows it is finished). Do not paste the person's sentence into them (code adds it) and do not copy text from a task's files into them. For a plain relay of the person's words, give `"text"` instead of `fields`. A paused task takes a `send` too: it is resumed first, and gets a new chat when it has none; say so. When the person only wants it resumed, propose `action resume`, no `send`.
+  - `reopen`: `{"kind": "reopen", "task": "<name>", "fields": {...}, "checks": 0-9 (optional)}`, the same `fields` or `"text"` as `send`. For a task under "Closed (not archived)": it is opened again in a new chat and gets the message. With `checks` above 0 it is not opened again: the new chat runs the checks after the close, and the task stays closed; give `"text"` then, one line on what to check.
+  - `new`: `{"kind": "new", "name": "<new folder name>", "task_kind": "qa|rca|design|dev|test|kb|other", "text": "<what to do>"}`. For work that no task in the digest owns, or when the person asks for a new task. The name is like the digest's names: lowercase words joined by `-`, no spaces.
   - `pick`: `{"kind": "pick", "ref": "<words>", "tasks": ["A", "B"]}`. See the next part.
+
+## More than one thing
+
+- All tasks ("全部", "all of them"): write one item for each task in the digest the action fits (it is open, or closed for `archive` and `reopen`, and not in that state already). Say which tasks you left out and why.
+- Two steps for one task ("accept it, then archive it"): write both items in the person's order, also when the second fits only after the first. The board does the second only after the first worked. `accept` closes a task, so `archive` may follow it.
+- `pause` puts a task aside and does not interrupt its chat (for a task whose chat works it becomes a card). `stop` interrupts the turn a working chat runs. To halt a working task: `stop`, then `pause`.
+- More checks: `review set` for an open task, `reopen` with `checks` for a closed one.
 
 ## Which task
 
-- A task is meant when the person's words name it, as the digest does. The message may carry a line of candidates. When the words name no task clearly, do not guess and do not act. Ask "which one?" in one sentence and add one `pick` item. `ref` is the exact words of the person that you could not resolve, copied character for character. `tasks` holds up to 3 names from the candidates.
+- A task is meant when the person's words name it, as the digest does. The message may carry a line of candidates. When the words name no task clearly, do not guess and do not act. Ask "which one?" in one sentence and add one `pick` item. `ref` is the few words of the person that point at the task (not the whole sentence), copied character for character. `tasks` holds up to 3 names from the candidates.
 - When the message says the person picked a task for a `ref`, propose only what the person's sentence asked for that task.
 
-## Say it as an offer or a report
+## Where the person goes
 
-- Say what the board may do for the person, never that it is done. Where a card is needed, say "press the button in the card below". For anything these kinds cover, never send the person to VS Code, a chat, a terminal or the task page.
+- Only what always stays a card gets "confirm it in the card below". For every other proposal say what you passed to the board, and nothing about the result.
+- For anything these kinds cover, never send the person to VS Code, a chat, a terminal or the task page.
 
 ## Do not
 

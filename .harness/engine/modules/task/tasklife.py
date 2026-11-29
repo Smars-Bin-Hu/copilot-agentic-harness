@@ -899,6 +899,14 @@ def promote_queue(root: Path) -> List[Dict[str, Any]]:
 ACTIVE_SECONDS = 300  # `board.active_seconds` in task.json
 
 
+def active_limit(root: Path) -> int:
+    """`board.active_seconds`: how long after its last hook call a task still counts as at work."""
+    try:
+        return config.whole((config.policy_or_empty(root, "task").get("board") or {}).get("active_seconds"), ACTIVE_SECONDS)
+    except (OSError, ValueError, TypeError):
+        return ACTIVE_SECONDS
+
+
 def active_now(root: Path, data: Dict[str, Any]) -> bool:
     """Did the session of this task make a hook call lately (a tool call, a prompt)? The board moves a tag for work only then.
     The mtime of the session log is read, not the log: no hook call, no change. A task nobody works on any more stays "open"."""

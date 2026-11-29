@@ -1635,7 +1635,8 @@
       if (!ready_()) return;
       yes.disabled = true; yes.textContent = t("board.serve.working");
       said.replaceChildren();  // the reason of the call before is not the answer to this one
-      ACTIONS.call("/api/act", {action: "approve-action", task: desk.name, step: "act", code: input.value.trim(), seen: {code: item.code, files: viewedCalls.get(item.code) || {}}}, {act: "approve", key: item.code}).then((data) => { approvedCalls.set(String(item.code).toUpperCase(), {at: Date.now(), how: agentWord(data && data.result && data.result.agent), title: shortTitle(item), command: item.command}); landed([item.code]); SERVE.done(); }, (error) => { if (error.data && error.data.changed) { viewedCalls.delete(item.code); changedCalls.set(item.code, error.message); } said.replaceChildren(...SERVE.reasons(error.message)); arm(); yes.textContent = t("desk.outbox.approve"); });  // a file changed since View: View pulses again
+      ACTIONS.call("/api/act", {action: "approve-action", task: desk.name, step: "act", code: input.value.trim(), seen: {code: item.code, files: viewedCalls.get(item.code) || {}}}, {act: "approve", key: item.code}).then((data) => { approvedCalls.set(String(item.code).toUpperCase(), {at: Date.now(), how: agentWord(data && data.result && data.result.agent), title: shortTitle(item), command: item.command}); landed([item.code]); SERVE.done(); }, (error) => { INTENT.collapse(card, desk.name, "approve", item.code); if (error.data && error.data.changed) { viewedCalls.delete(item.code); changedCalls.set(item.code, error.message); } said.replaceChildren(...SERVE.reasons(error.message)); arm(); yes.textContent = t("desk.outbox.approve"); });  // a file changed since View: View pulses again
+      INTENT.collapse(card, desk.name, "approve", item.code);  // the press is a decision on its way: the card shrinks to "Sent: Approve" at once; a refusal opens it again (above)
     };
     yes.addEventListener("click", send);
     opens.forEach((open) => open.addEventListener("click", () => {
@@ -1655,7 +1656,8 @@
     const dismiss = (reason, note) => {
       reasonBox.querySelectorAll("button").forEach((one) => { one.disabled = true; });
       no.disabled = true;
-      ACTIONS.call("/api/act", {action: "dismiss action", task: desk.name, step: "act", code: item.code, reason, note: note || ""}, {act: "dismiss", key: item.code}).then(() => { reasonRows.delete(item.code); reasonLines.delete(item.code); SERVE.done(); }, (error) => { said.replaceChildren(...SERVE.reasons(error.message)); no.disabled = false; reasonBox.querySelectorAll("button").forEach((one) => { one.disabled = false; }); });
+      ACTIONS.call("/api/act", {action: "dismiss action", task: desk.name, step: "act", code: item.code, reason, note: note || ""}, {act: "dismiss", key: item.code}).then(() => { reasonRows.delete(item.code); reasonLines.delete(item.code); SERVE.done(); }, (error) => { INTENT.collapse(card, desk.name, "dismiss", item.code); said.replaceChildren(...SERVE.reasons(error.message)); no.disabled = false; reasonBox.querySelectorAll("button").forEach((one) => { one.disabled = false; }); });
+      INTENT.collapse(card, desk.name, "dismiss", item.code);
     };
     const paintReasons = () => {
       const open = reasonRows.get(item.code);
@@ -1697,7 +1699,7 @@
     arm();
     const peek = item.command.length > 110 ? item.command.slice(0, 110) + "…" : item.command;
     const words = Boolean(item.say || item.body);  // the type says it in words: the card shows that and folds the command
-    return h("section", {class: "tk-need tk-call" + (gone ? " moved" : " strong"), "data-action": "approve-action", "data-code": item.code},
+    const card = h("section", {class: "tk-need tk-call" + (gone ? " moved" : " strong"), "data-action": "approve-action", "data-code": item.code},
       h("div", {class: "tk-need-h"}, tag(t(gone ? "desk.outbox.moved" : "task.waiting.outbox"), gone ? "" : "hot"), h("span", {class: "sub", title: item.draft ? t("desk.outbox.draft.tip", {file: item.draft}) : null}, t("desk.outbox.since", {at: when(item.created_at, 11, 16)}))),  // the draft's file name is on hover, not on the card (1.7.26)
       sayLine(item),
       callFacts(item),
@@ -1708,6 +1710,11 @@
       stuckNote(item),
       notes,
       h("div", {class: "tk-need-go tk-call-go"}, view, h("span", {class: "tk-code-in"}, h("span", {class: "sub"}, t("board.serve.code")), input, yes), ...opens, no, h("span", {class: "sub"}, t("desk.outbox.same_as")), reasonBox, said));  // View first in the row: the eye goes View, code, Approve
+    if (can) {  // a saved copy has no store and no intent.js
+      INTENT.collapse(card, desk.name, "approve", item.code);  // a decision on its way (this page's press, or a drawing made meanwhile): the card is one line, "Sent: Approve" (intent.js)
+      INTENT.collapse(card, desk.name, "dismiss", item.code);
+    }
+    return card;
   }
 
   // The words for a task that has nothing waiting on it, on the Live tab: closed, not started, quiet, or at work with nothing to decide.
@@ -3204,9 +3211,10 @@
       document.addEventListener("harness:reshown", () => { wake = true; wantTopic(); });
     }
     if (STORE.on()) {  // 1.9.x: the row of this task changed in the store (its v): draw its state now and pull the page at once; the timer below stays as the fallback
-      let seenV = (STORE.get(desk.name) || {}).v;
+      let seenV = (STORE.get(desk.name) || {}).v, seenIntent = INTENT.sigOf(desk.name);
       STORE.watch(() => {
-        const row = STORE.get(desk.name);
+        const row = STORE.get(desk.name), mine = INTENT.sigOf(desk.name);
+        if (mine !== seenIntent) { seenIntent = mine; paintStoreState(row || {}); }  // the intents on this task changed (a press here, in another tab, or by the super agent): the header says it in this frame
         if (!row || row.pending || row.v === seenV) return;
         seenV = row.v;
         paintStoreState(row);

@@ -152,7 +152,7 @@ assert.strictEqual(api.closedCount(), 1);                       // the form clos
 assert.deepStrictEqual(api.asked, []);                          // and does not ask by itself: ACTIONS.run posts
 assert.strictEqual(posts.length, 1); assert.strictEqual(posts[0].path, "/api/create");
 assert.ok(/^c-[0-9a-f]{16}$/.test(posts[0].body.cid)); assert.strictEqual(posts[0].body.step, "act"); assert.deepStrictEqual(posts[0].body.attachments, [{name: "f.txt"}]);
-const item = api.STORE.rows().find((r) => r.pending);           // in the store the same instant
+const item = api.STORE.read().shadows[0];           // in the store the same instant
 assert.strictEqual(item.act, "create"); assert.strictEqual(item.name, "new-one"); assert.strictEqual(item.kind, "dev"); assert.strictEqual(item.state, "sending");
 assert.strictEqual(item.form.text, "do the thing"); assert.strictEqual(item.form.grill, true); assert.strictEqual(item.form.lang, "zh");
 await frame();                                                  // one frame later: List and Lobby (both read `making`) hold it, as a "Being created" entry, before any answer
@@ -174,13 +174,13 @@ from({t: "ev", seq: 9, topic: "rows", put: {"new-one": row("new-one", 1, {cid})}
 await frame();                                                  // the row: one draw, a row and no entry, and nothing pending is left in the store
 assert.deepStrictEqual(api.drawn.slice(-1)[0], {rows: ["a", "b", "new-one"], making: []});
 assert.strictEqual(api.drawn.length, 2);
-assert.ok(!api.STORE.rows().some((r) => r.pending));
+assert.ok(!api.STORE.read().shadows.length);
 // the row may come with no making entry in between
 api.name.value = " second "; api.press(); await frame(); const cid2 = posts[1].body.cid;
 assert.strictEqual(api.getMaking().length, 1);
 from({t: "ev", seq: 10, topic: "rows", put: {"second": row("second", 2, {cid: cid2})}});
 await frame();
-assert.strictEqual(api.getMaking().length, 0); assert.ok(!api.STORE.rows().some((r) => r.pending));
+assert.strictEqual(api.getMaking().length, 0); assert.ok(!api.STORE.read().shadows.length);
 """)
 
     def test_a_failed_answer_gives_the_failed_look_with_the_reason_retry_and_remove_and_keeps_the_typed_words(self) -> None:
@@ -196,7 +196,7 @@ const retry = marks.byClass("mk-retry")[0], remove = marks.byClass("mk-x")[0];
 assert.ok(retry && remove);
 assert.ok(marks.textContent.indexOf("A task of this name exists") < marks.textContent.indexOf("waits.pending.retry"));   // the reason, then Retry and the x: a x in front of the reason read as its icon
 retry.click();                                                  // Retry: the row goes and the form opens again with what was typed
-assert.ok(!api.STORE.rows().some((r) => r.pending));
+assert.ok(!api.STORE.read().shadows.length);
 assert.strictEqual(api.created.length, 1);
 assert.deepStrictEqual([api.created[0].name, api.created[0].text, api.created[0].kind, api.created[0].links, api.created[0].grill, api.created[0].lang, api.created[0].failed], ["new-one", "do the thing", "dev", "ado:1", true, "zh", "A task of this name exists"]);
 assert.strictEqual(api.created[0].note, undefined);              // not a plain remark: the form says it as an error
@@ -246,19 +246,19 @@ assert.deepStrictEqual(api.sent, []); assert.deepStrictEqual(api.STORE.rows(), [
 api.box.value = "  hello there "; api.send(false);
 assert.strictEqual(api.box.value, ""); assert.strictEqual(api.cleared.length, 1);   // cleared at once
 assert.strictEqual(posts.length, 1); assert.ok(/^c-[0-9a-f]{16}$/.test(posts[0].body.cid)); assert.strictEqual(posts[0].body.body, "hello there");
-const item = api.STORE.rows().find((r) => r.pending);
+const item = api.STORE.read().shadows[0];
 assert.deepStrictEqual([item.act, item.task, item.text, item.state], ["send", "t1", "hello there", "sending"]);
 assert.ok(item.uid); assert.strictEqual(item.name, undefined);   // no name: it is no row of a task
 posts[0].ok({result: {}}); await settle();
 assert.deepStrictEqual(api.sent, [item.uid]);                   // Live is told: the small line goes, the bubble waits for the real message
-assert.strictEqual(api.STORE.rows().find((r) => r.pending).state, "sending");   // the store does not say "sent" either: the real message does
+assert.strictEqual(api.STORE.read().shadows[0].state, "sending");   // the store does not say "sent" either: the real message does
 """)
 
     def test_on_a_failed_send_keeps_the_item_with_its_reason_puts_the_text_back_and_retry_sends_the_same_call(self) -> None:
         self.message(True, r"""
 api.box.value = "hello"; api.send(false);
 posts[0].no("The chat is busy", {}); await settle();
-const item = api.STORE.rows().find((r) => r.pending);
+const item = api.STORE.read().shadows[0];
 assert.deepStrictEqual([item.state, item.why], ["failed", "The chat is busy"]);
 assert.strictEqual(api.box.value, "hello");                     // back in the box: it was empty
 assert.deepStrictEqual(api.sent, []);
@@ -266,13 +266,13 @@ assert.deepStrictEqual(api.sent, []);
 api.box.value = "other"; api.send(false); api.box.value = "new words"; posts[1].no("x", {}); await settle();
 assert.strictEqual(api.box.value, "new words");
 // Retry: the item is replaced by a new pending item with the same call
-const failed = api.STORE.rows().filter((r) => r.pending && r.state === "failed")[0];
-const count = api.STORE.rows().filter((r) => r.pending).length, sentBefore = posts.length;
+const failed = api.STORE.read().shadows.filter((r) => r.state === "failed")[0];
+const count = api.STORE.read().shadows.length, sentBefore = posts.length;
 api.box.value = ""; api.retry(failed);
 assert.strictEqual(posts.length, sentBefore + 1); assert.deepStrictEqual(posts[posts.length - 1].body.body, failed.call.body.body);
-assert.ok(!api.STORE.rows().some((r) => r.cid === failed.cid));
-assert.strictEqual(api.STORE.rows().filter((r) => r.pending).length, count);
-assert.strictEqual(api.STORE.rows().filter((r) => r.pending).pop().state, "sending");
+assert.ok(!api.STORE.read().shadows.some((r) => r.cid === failed.cid));
+assert.strictEqual(api.STORE.read().shadows.length, count);
+assert.strictEqual(api.STORE.read().shadows.slice().pop().state, "sending");
 """)
 
     def test_steer_is_a_mark_not_a_bubble_and_waits_for_the_server_word(self) -> None:
@@ -283,7 +283,7 @@ const steer = new Function("box", "mine", "info", "mode", "quoted", "said", "fil
 const send = steer(api.box, api.mine, {name: "t1"}, () => ({kind: "steer"}), (x) => x, h("div"), {reading: () => false, list: () => [], clear() {}}, () => {}, () => {}, () => {}, () => h("pre"), {sent() {}}, SERVE, api.STORE, api.ACTIONS, h, (k) => k, []);
 send(false);
 assert.strictEqual(posts.length, 1); assert.strictEqual(posts[0].path, "/api/steer"); assert.ok(/^c-[0-9a-f]{16}$/.test(posts[0].body.cid));   // 1.9.x delivery 3a: the call has a cid ...
-assert.strictEqual(api.STORE.rows().filter((r) => r.pending).length, 0);                                    // ... and is no bubble in Live and no row: a mark (the reply panel's own button says "working")
+assert.strictEqual(api.STORE.read().shadows.length, 0);                                    // ... and is no bubble in Live and no row: a mark (the reply panel's own button says "working")
 assert.strictEqual(api.STORE.marks("t1", "steer").length, 1); assert.strictEqual(api.STORE.marks("t1", "steer")[0].state, "sending");
 assert.strictEqual(api.box.value, "hello");                                                                 // the words stay in the box until the server says it took them
 """)
@@ -329,7 +329,7 @@ assert.ok(api.feed.children.includes(li));
 api.st.full.set("m1", {k: "me", id: "m1"});
 api.paintSends(true);                                           // the call that draws the real message takes the bubble away: one line, not two
 assert.strictEqual(api.feed.children.length, 0);
-assert.ok(!api.STORE.rows().some((r) => r.pending));
+assert.ok(!api.STORE.read().shadows.length);
 // two messages: the first real one takes the first bubble only
 send("one", "u2"); send("two", "u3"); api.paintSends(false); api.sentOk.add("u2"); api.sentOk.add("u3"); api.paintSends(false);
 api.st.full.set("m2", {k: "me", id: "m2"}); api.paintSends(true);
@@ -349,7 +349,7 @@ const [retry, remove] = line.all((el) => el.tag === "button");
 assert.ok(retry && remove);
 retry.click(); assert.strictEqual(api.retried.length, 1);
 remove.click(); api.paintSends(false);
-assert.strictEqual(api.feed.children.length, 0); assert.ok(!api.STORE.rows().some((r) => r.pending));
+assert.strictEqual(api.feed.children.length, 0); assert.ok(!api.STORE.read().shadows.length);
 // a failed one is never taken for a confirmed one, even when Live was told "ok" and a message comes
 send("again", "u2"); api.paintSends(false); const second = posts[posts.length - 1]; second.no("no", {}); await settle();
 api.sentOk.add("u2"); api.st.full.set("m3", {k: "me", id: "m3"}); api.paintSends(true);
@@ -363,7 +363,8 @@ assert.strictEqual(api.feed.children.length, 1);
         self.assertIn("    paintSends(true);\n", live)
         self.assertIn("    retry,\n", reply)
         self.assertIn('if (typeof STORE !== "undefined" && STORE.on() && typeof ACTIONS !== "undefined") { place(); return; }', chat)
-        self.assertIn("act === \"create\"", board)  # a pending New task is drawn through the `making` list
+        self.assertIn("item.act === \"create\"", source("store.js"))  # a pending New task is drawn through the `making` list: the store (the one reader, step 51) adds it
+        self.assertIn("seen_.making()", board)
         self.assertIn('if (filled.failed) blocked.after(h("p", {class: "bad", role: "alert"}, t("waits.pending.failed.form", {error: filled.failed})));', chat)  # Retry: the reason on top of the form, as an error
         for name in ("waits.stage.notmade", "waits.pending.retry", "waits.pending.remove", "waits.pending.retry.tip", "waits.pending.remove.tip", "waits.pending.failed.form", "desk.live.pending.sending", "desk.live.pending.failed", "desk.live.pending.retry", "desk.live.pending.remove"):
             for language in ("en", "zh"):

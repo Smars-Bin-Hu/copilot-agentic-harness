@@ -36,7 +36,7 @@ from core import agenthost, ahp, config, ghauth, launchenv, messages, meter, pac
 from core.paths import utc_now
 from core import connections as conn_core
 
-from . import autorun, autorun_relay, autorun_start, chatask, chatctx, chatlink, chatlive, chatnew, chatsend, chatstream, hostmemo, rewind, task as task_ops, tasklife, tasksub
+from . import autorun, autorun_relay, autorun_start, chatask, chatctx, chatlink, chatlive, chatnew, chatsend, chatstream, common, hostmemo, rewind, task as task_ops, tasklife, tasksub
 
 TASKS_EVERY = 3.0  # seconds between two looks at the tasks and their chats
 RELIST_EVERY = 180.0  # a whole new list of chats, in case a notification was missed
@@ -126,9 +126,13 @@ def clean_cid(value: Any) -> str:
 class Refused(Exception):
     """A send, steer or stop that was not done, and why (`why` is a key of `send.refused.*`): off, not-ready, unbound, unsure, changed, not-idle, not-busy, no-turn, timeout."""
 
+    STATE_WHY = ("not-busy", "no-turn", "not-idle", "changed")  # 1.9.x: the refusals that say the state had already changed: the page is told "not applied", not "failed" (common.StateRefused)
+
     def __init__(self, why: str) -> None:
         super().__init__(why)
         self.why = why
+        if why in self.STATE_WHY:
+            common.mark_state_refusal()
 
 
 class Guarded:

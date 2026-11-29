@@ -829,7 +829,7 @@ const LIVE = (function () {
   const sends = new Map(), sentOk = new Set();
   function paintSends(order) {
     const here = st.task ? st.task.split("/").pop() : "";
-    const list = here && typeof STORE !== "undefined" && STORE.on() ? STORE.rows().filter((item) => item.pending && item.act === "send" && item.task === here) : [];
+    const list = here && typeof STORE !== "undefined" && STORE.on() ? STORE.read().shadows.filter((item) => item.act === "send" && item.task === here) : [];
     const cids = new Set(list.map((item) => item.cid));
     for (const [cid, one] of sends) if (!cids.has(cid)) { one.li.remove(); sends.delete(cid); }
     const heard = [...st.full.values()].filter((item) => item.k === "me").map((item) => item.id), used = new Set();

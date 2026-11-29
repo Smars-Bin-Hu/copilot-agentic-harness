@@ -590,7 +590,8 @@ const CHAT = (function () {
     const decide = (buttons, decision) => {
       buttons.forEach((button) => { button.disabled = true; });
       ask("/api/confirm", {task: row.name, id: found.id, tool_call_id: found.tool_call_id, digest: found.digest, decision}, {act: "confirm", key: found.id}).then(() => { decided = {task: row.name, kind: decision, at: Date.now()}; SERVE.done(); },
-        (error) => { buttons.forEach((button) => { button.disabled = false; }); said.replaceChildren(...SERVE.reasons(shown(error))); });
+        (error) => { INTENT.collapse(card, row.name, "confirm", found.id); buttons.forEach((button) => { button.disabled = false; }); said.replaceChildren(...SERVE.reasons(shown(error))); });
+      INTENT.collapse(card, row.name, "confirm", found.id);  // the decision is on its way: the card is one line, "Sent: Allow", until the board confirms (intent.js)
     };
     if (found.kind === "confirm") {
       const result = found.stage === "result";
@@ -631,7 +632,8 @@ const CHAT = (function () {
         go.addEventListener("click", () => {
           go.disabled = true; go.textContent = t("board.serve.working");
           ask("/api/answer", {task: row.name, id: found.id, request_id: found.request_id, digest: found.digest, answers: {[single.id]: box.value}}, {act: "answer", key: found.id}).then(() => { decided = {task: row.name, kind: "answer", text: one(box.value, 60), at: Date.now()}; SERVE.done(); },
-            (error) => { go.textContent = t("board.ask.card.answer"); go.disabled = !box.value.trim(); said.replaceChildren(...SERVE.reasons(shown(error))); });
+            (error) => { INTENT.collapse(card, row.name, "answer", found.id); go.textContent = t("board.ask.card.answer"); go.disabled = !box.value.trim(); said.replaceChildren(...SERVE.reasons(shown(error))); });
+          INTENT.collapse(card, row.name, "answer", found.id);
         });
         body.push(box);
         acts = [go];
@@ -654,9 +656,14 @@ const CHAT = (function () {
     const dt = h("button", {type: "button", class: "wc-dt", "aria-expanded": "false"}, h("span", {class: "wc-chev", "aria-hidden": "true"}, "\u203a"), t("board.ask.card.details"));
     dt.addEventListener("click", () => { dtBody.hidden = !dtBody.hidden; dt.setAttribute("aria-expanded", String(!dtBody.hidden)); });
     const icon = h("span", {class: "wc-ico"}); icon.append(lineSvg(WC_ICONS[kind]));
-    return h("section", {class: "tk-need strong wc", "data-action": found.kind, "data-stage": found.stage || ""},
+    const card = h("section", {class: "tk-need strong wc", "data-action": found.kind, "data-stage": found.stage || ""},
       h("div", {class: "wc-h"}, icon, h("span", {class: "wc-t"}, title), target ? h("span", {class: "wc-nm", title: target}, target) : null, more, opts.waited || null),
       ...body, acts.some(Boolean) ? h("div", {class: "wc-acts"}, ...acts.filter(Boolean)) : null, said, dt, dtBody);
+    if (typeof INTENT !== "undefined") {  // a card drawn while its decision is on its way is the one line too
+      INTENT.collapse(card, row.name, "confirm", found.id);
+      INTENT.collapse(card, row.name, "answer", found.id);
+    }
+    return card;
   }
 
   return {panel, stop, withdraw, create, seen, confirm, question, card, fileTray, modelPick, decided: () => decided};

@@ -131,7 +131,13 @@ function startingTip(starting) {
 // 1.8.50: a closed task just handed to an agent (Reopen and hand to the agent, checks after the close) and not late: no second Reopen while the first one starts.
 const handedOff = (row) => Boolean(row && row.status === "closed" && row.starting && !row.starting.late && ["reopen", "after"].includes(row.starting.what));
 const errorWords = (row) => String((row && row.error && row.error.message) || "") || t("waits.error.none");
+// The confirmed state of a task as a tag. 1.9.x, step 51: what the person asked of the task and the board has not confirmed is drawn BESIDE it (intent.js), never in place of it: `stateTag` is the one
+// place every view takes the tag from (List, Lobby card, task page header), so the intents of a task show in all of them in the same frame.
 function stateTag(row, live) {
+  const node = confirmedTag(row, live);
+  return typeof INTENT !== "undefined" && row && row.name ? INTENT.wrap(node, row.name) : node;
+}
+function confirmedTag(row, live) {
   const state = stateOf(row, live);
   if (row.starting && !row.starting.late && live !== false) { const node = tag("", "run starting"); node.append(spinner(), t("waits.starting")); node.title = startingTip(row.starting); return node; }
   if (state === "error") { const node = tag(t("waits.error"), "bad"); node.title = errorWords(row); return node; }
@@ -231,6 +237,7 @@ function actionButton(row, item, extra) {
   const button = h("button", {class: "act" + (CHAT_ACTIONS.includes(item.action) ? " chat-act" : "") + (hot ? " hot" : "") + (live ? " live" : "") + (locked ? " locked" : "") + (extra ? " " + extra : ""), type: "button", title: locked ? t("board.action.busy") : live ? "" : item.command, "data-label": shown}, shown);
   if (locked) button.disabled = true;
   if (live) SERVE.running(row.name, item.action, button);  // an approval that goes on behind the page (serve.js): a button drawn again says "working" too
+  if (live && typeof INTENT !== "undefined" && INTENT.held(row.name, item.action) && !button.disabled) { button.disabled = true; button.title = t("waits.intent.conflict"); }  // another state change of this task is on its way (1.9.x, step 51)
   if (chatGone(row) && CHAT_ACTIONS.includes(item.action) && item.action !== "send") {  // Send stays: its panel lets the person copy the message
     button.disabled = true;
     button.classList.remove("hot");  // it asks for nothing now, and the button beside it is the one to press

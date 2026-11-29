@@ -8,26 +8,66 @@
 //   `task:<name>` (a task page): one small line when that task changed (the hub's mark, the row's v, the stream file, the chat link); the page asks for its parts only then (desk.js). Their lines have
 //   no number (they are made for this reader, not events of the hub), so they never move `seq` and never make a gap. STORE.sideOk(topic) says whether the stream carries a topic now (the stream is
 //   up and the first line of that topic came): then the page does not poll for it; else it polls as before.
-//   A pending item (the person did something, the server has not said yes) lives only here: it is in rows(), may fail with a reason, and goes when the real row with its cid arrives.
+//   The intent layer (step 51): what the person did and the server has not confirmed lives only here, as one kind of record {cid, task, action, class, look, at, state, by, ...}: a New task, a message, a button
+//   of a task. State: sending (pressed here) -> accepted (the server took it) -> done | failed | not-applied (the rule refused because the state had already changed), a mark may be told lost. A press in
+//   this page puts a record at once (`pend`); an `accepted` event puts one for a call of another tab or of the super agent (`accepted`); the same cid is one record. It goes when the row that carries its cid
+//   arrives, or at the end of its outcome. It is never sent back as a fact. Every view reads the confirmed rows and the intents on each row through ONE function, `read()`; no view merges on its own.
 "use strict";
 
 const STORE = (function () {
   const IDLE = 30000, RETRY = 60000, WAIT = 20, BACK = 5000, LINE = 1 << 20, TOPICS = ["rows", "acts"], MAX_SIDE = 9, GRACE = 5000, REPORT_EVERY = 30000;
   let on = false, framed = false, epoch = "", seq = 0, link = "down";
-  let byName = {}, order = [], meta = {}, pending = [];
+  let byName = {}, order = [], meta = {}, intents = [];
+  // The look of an intent comes from its class (1 to 6): the three shared looks of intent.js (shadow, progress, sent) and the two that are not a look of their own (own: the new value, with a small "saving"; where: progress where the answer will appear).
+  const LOOK = {1: "shadow", 2: "own", 3: "progress", 4: "sent", 5: "progress", 6: "where"};
+  const LIVE = ["sending", "accepted", "done"], NOTE_MS = 6000, REMOTE_MS = 160000;  // NOTE_MS: how long the neutral "not applied" line stays
   const watchers = [], actors = [], windows = [], sideWatchers = [];
   const mine = new Set(), winWants = new Map(), sideSeen = {}, sideData = {super: null, ready: null, "ready:live": null};
   let openSig = "", resubTimer = null;
   let queued = false;
 
   // ---- what the page reads -------------------------------------------------------------------------------------------------------------------------------------------
-  const rows = () => order.map((name) => byName[name]).filter(Boolean).concat(pending.filter((item) => !item.mark));  // a mark (below) is no row: no list, lobby or queue draws it
-  const get = (name) => byName[name] || pending.find((item) => item.name === name && !item.mark) || null;
+  // The confirmed rows only (a pending item is no row); `read()` below is what a view draws from.
+  const rows = () => order.map((name) => byName[name]).filter(Boolean);
+  const get = (name) => byName[name] || null;
+  // Is this intent still on its way (draws its look, holds its conflicting buttons)? An ended one (failed, not-applied, lost) only tells how it ended.
+  const isLive = (item) => Boolean(item) && LIVE.includes(item.state);
+  // What a view draws: the confirmed rows (the same objects while nothing changed), and the intents of each row. One reader for List, Lobby, Super and the task page: a view never puts a pending item in a row by itself.
+  //   rows      the confirmed rows, in order
+  //   ver       a short text that changes when any intent changes state or goes
+  //   of(name)  the intents on that task (a call for several tasks is on each of them), oldest first
+  //   sig(name) a short text that changes when the intents of that task change (a view's own signature of a row adds it)
+  //   shadows   the intents that are a thing not made yet (class 1, not a mark): a New task, a message of this page
+  //   making(list) the "Being created" entries: `list` (the server's `making`, default the store's own) and those of this page's New task that the server has not listed yet, nor made a row of
+  const NONE = Object.freeze([]);
+  let rev = 0, cache = null;
+  function madeOf(item) {
+    const failed = item.state === "failed";
+    return {name: item.name, kind: item.kind || "", since: item.since, stage: failed ? "refused" : "asking", stage_since: item.since, slow: false, error: failed ? item.why || "" : "", warn: "", cid: item.cid, pending: true, form: item.form};
+  }
+  function read() {
+    if (cache) return cache;
+    const confirmed = rows(), byTask = new Map();
+    const put = (task, item) => { if (!task) return; const list = byTask.get(task); if (list) list.push(item); else byTask.set(task, [item]); };
+    for (const item of intents) { put(item.task, item); if (Array.isArray(item.tasks)) for (const name of item.tasks) if (name !== item.task) put(name, item); }
+    const names = new Set(order.filter((name) => byName[name]));
+    const shadows = intents.filter((item) => !item.mark);
+    cache = {rev, ver: intents.map((item) => item.cid + ":" + item.state).join(","), rows: confirmed, shadows, of: (name) => byTask.get(name) || NONE, live: (name) => (byTask.get(name) || NONE).filter(isLive),
+      sig: (name) => (byTask.get(name) || NONE).map((item) => item.cid + ":" + item.state + ":" + item.class).join(","),
+      making: (list) => {
+        const served = Array.isArray(list) ? list : meta.making || [];
+        const cids = new Set(served.map((one) => one && one.cid).filter(Boolean));
+        const mine = shadows.filter((item) => item.act === "create" && !cids.has(item.cid) && !(item.state !== "failed" && names.has(item.name))).map(madeOf);
+        return served.concat(mine);
+      }};
+    return cache;
+  }
   // The marks of a task: calls the person made on it that the server has not finished (approve, answer, stop ...). `act` narrows to one kind. A control draws its own pending look from them, so a drawing
   // made while the call runs (the stream moved, another frame) still shows the button as working.
-  const marks = (task, act) => pending.filter((item) => item.mark && (item.task === task || (Array.isArray(item.tasks) && item.tasks.includes(task))) && (!act || item.act === act));  // `tasks`: one call for several (Archive)
+  const marks = (task, act) => intents.filter((item) => item.mark && (item.task === task || (Array.isArray(item.tasks) && item.tasks.includes(task))) && (!act || item.act === act));  // `tasks`: one call for several (Archive)
   const watch = (fn) => { if (typeof fn === "function") watchers.push(fn); };
   function changed() {
+    rev++; cache = null;
     if (queued) return;
     queued = true;
     const run = () => {
@@ -83,36 +123,71 @@ const STORE = (function () {
     resubTimer = setTimeout(() => { if (openSig && topicsNow().join(",") !== openSig) { sgen++; stop(ctl); clearTimeout(idle); openStream(false); } }, 30);
   }
 
-  // ---- pending items (4.3) -------------------------------------------------------------------------------------------------------------------------------------------
+  // ---- the intents (step 51; the pending items and marks of 4.3 are two of its cases) -----------------------------------------------------------------------------------
+  // A press in this page: the record goes in at once. `item.class` (1 to 6) comes from the action table of actions.js; a record with no class is a state change (3).
   function pend(item) {
     if (!on || !item || !item.cid) return;
-    pending = pending.filter((one) => one.cid !== item.cid);
-    pending.push(Object.assign({}, item, {pending: true, state: "sending"}));
+    intents = intents.filter((one) => one.cid !== item.cid);
+    const cls = Number(item.class) >= 1 && Number(item.class) <= 6 ? Number(item.class) : 3;
+    intents.push(Object.assign({}, item, {pending: true, state: "sending", action: item.action || item.act || "", class: cls, look: LOOK[cls], by: "page", at: Date.now()}));
+    changed();
+  }
+  // The server took the call (an `acts` event, state accepted). A call this page pressed is the same record, now "accepted"; a call of another tab or of the super agent puts one from the event's own fields:
+  // always a mark (this page has no words or form of it), the same cid is never two records.
+  function accepted(event) {
+    if (!on || !event || !event.cid) return;
+    const held = intents.find((one) => one.cid === event.cid);
+    if (held) {
+      if (held.state === "sending") held.state = "accepted";
+      for (const key of ["task", "tasks"]) if (held[key] === undefined && event[key]) held[key] = event[key];
+      changed();
+      return;
+    }
+    const cls = Number(event.class) >= 1 && Number(event.class) <= 6 ? Number(event.class) : 3;
+    const item = {cid: event.cid, task: String(event.task || ""), action: String(event.action || ""), act: String(event.action || ""), class: cls, look: LOOK[cls], by: event.by === "super" ? "super" : "page",
+      at: Date.now(), state: "accepted", mark: true, pending: true, remote: true};
+    if (Array.isArray(event.tasks) && event.tasks.length) item.tasks = event.tasks.slice(0, 50);
+    intents.push(item);
+    while (intents.length > 400) intents.shift();  // a flood of other pages' calls cannot grow the page
+    const timer = setTimeout(() => drop(event.cid), REMOTE_MS);  // an intent whose end this page never hears of (a board that started again) does not stay
+    if (timer && timer.unref) timer.unref();
     changed();
   }
   function fail(cid, why, more) {
-    const item = pending.find((one) => one.cid === cid);
+    const item = intents.find((one) => one.cid === cid);
     if (!item) return;
+    if (item.remote) { drop(cid); return; }  // the page that pressed tells the reason where the person pressed; here the row tells what became of it
     Object.assign(item, more || {}, {state: "failed", why: String(why || "")});
+    changed();
+  }
+  // The rule refused because the state had already changed: not an error. A neutral line for a few seconds, then it goes (the row is always the real state).
+  function notApplied(cid, why) {
+    const item = intents.find((one) => one.cid === cid);
+    if (!item) return;
+    if (item.remote || !item.mark) { drop(cid); return; }
+    Object.assign(item, {state: "not-applied", why: String(why || "")});
+    const timer = setTimeout(() => drop(cid), NOTE_MS);
+    if (timer && timer.unref) timer.unref();
     changed();
   }
   // The server said `done` for a call: the mark stays until the row that carries its cid comes (`settle`), at most `GRACE` ms, so there is no moment with the old button back.
   function done(cid) {
-    const item = pending.find((one) => one.cid === cid);
+    const item = intents.find((one) => one.cid === cid);
     if (!item || !item.mark) return;  // only a mark says done: a new task or a message stays `sending` until its real row or bubble comes
+    if (item.state === "failed" || item.state === "not-applied") return;
     item.state = "done";
     const timer = setTimeout(() => drop(cid), GRACE);
     if (timer && timer.unref) timer.unref();
     changed();
   }
   function drop(cid) {
-    const left = pending.filter((one) => one.cid !== cid);
-    if (left.length === pending.length) return;
-    pending = left;
+    const left = intents.filter((one) => one.cid !== cid);
+    if (left.length === intents.length) return;
+    intents = left;
     changed();
   }
   const settle = (list) => { const cids = new Set(); for (const row of list) { if (!row) continue; if (row.cid) cids.add(row.cid); if (Array.isArray(row.cids)) for (const one of row.cids) cids.add(one); }  // `cid`: the call that made the task; `cids`: the calls that changed it
-     if (cids.size) pending = pending.filter((one) => !cids.has(one.cid)); };
+     if (cids.size) intents = intents.filter((one) => !cids.has(one.cid)); };
 
   // ---- the numbers (section 5) ---------------------------------------------------------------------------------------------------------------------------------------
   function adopt(next, snap) {
@@ -124,12 +199,13 @@ const STORE = (function () {
     for (const name of snap && Array.isArray(snap.order) ? snap.order : names) { const row = Array.isArray(given) ? given.find((one) => one.name === name) : given[name]; if (row) { byName[name] = row; order.push(name); } }
     meta = {};
     for (const key of ["hidden", "making", "extra"]) if (snap && snap[key] !== undefined) meta[key] = snap[key];
-    if (other) for (const item of pending) item.uncertain = true;  // another board process: what was sent may or may not have arrived
+    if (other) { intents = intents.filter((item) => !item.remote); for (const item of intents) item.uncertain = true; }  // another board process: what was sent may or may not have arrived; what another page was doing there is not known
     settle(Object.values(byName));
     changed();
   }
   // true: taken, or harmless; false: a gap (the caller connects again)
   function apply(line) {
+    if (line.topic === "acts" && line.state === "accepted") accepted(line);  // before the listeners: a call made in another tab, or by the super agent, is on this page's rows from this frame
     if (line.topic === "acts" || (line.topic !== "rows" && line.cid)) { for (const fn of actors.slice()) { try { fn(line); } catch (error) { /* a listener must not stop the stream */ } } }
     if (line.topic === "rows") {
       const put = line.put || {};
@@ -389,6 +465,6 @@ const STORE = (function () {
     changed();
   }
 
-  return {start, on: () => on, rows, get, marks, done, watch, link: () => link, pend, fail, drop, meta: () => meta, epoch: () => epoch, seq: () => seq, onActs: (fn) => { if (typeof fn === "function") actors.push(fn); },
+  return {start, on: () => on, rows, get, read, live: isLive, marks, done, notApplied, accepted, watch, link: () => link, pend, fail, drop, meta: () => meta, epoch: () => epoch, seq: () => seq, onActs: (fn) => { if (typeof fn === "function") actors.push(fn); },
     want, sideOk, side: (topic) => (topic === "super" || topic === "ready" || topic === "ready:live" ? sideData[topic] : null), onSide: (fn) => { if (typeof fn === "function") sideWatchers.push(fn); }};
 })();

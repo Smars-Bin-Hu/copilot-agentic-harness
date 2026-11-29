@@ -222,10 +222,11 @@ const Lobby = (function () {
         kindIcon(row.kind || "other", row.status === "new" ? t("task.kind.none") : t("task.kind." + (row.kind || "none"))),
         href ? h("a", {class: "lb-name", href, title: nameTip(row) || row.name}, shownName(row)) : h("span", {class: "lb-name", title: nameTip(row) || row.name}, shownName(row)),
         Status.links(row.links)]);  // a small link icon when the task is linked to tickets (1.7.38)
-      put("state", JSON.stringify([stateOf(row, liveNow), row.waiting, row.waiting_why, row.unheld_s, row.warn || [], row.starting || null, row.error || null]), () => {
-        const tag = stateTag(row, liveNow);
+      put("state", JSON.stringify([stateOf(row, liveNow), row.waiting, row.waiting_why, row.unheld_s, row.warn || [], row.starting || null, row.error || null, INTENT.sigOf(row.name)]), () => {
+        const whole = stateTag(row, liveNow), tag = whole.classList && whole.classList.contains("intent-state") ? whole.firstChild.firstChild : whole;  // an intent beside the tag wraps it (intent.js)
         const warn = row.warn && row.warn.length ? h("span", {class: "tag warn", title: row.warn.map((item) => t("board.warn." + item.rule, {n: item.n})).join("\n"), "aria-label": t("board.warn.label")}, "⚠") : null;
-        return [/\b(run|hot)\b/.test(tag.className) ? Status.phase(tag) : tag, warn];
+        if (/\b(run|hot)\b/.test(tag.className)) Status.phase(tag);
+        return [whole, warn];
       });
       if (!marks) { marks = Status.row(row, {live: liveNow, wrap: true}); parts.marks.node.append(marks); } else marks.update(row, liveNow);
       const figures = options.figures(row);
@@ -235,7 +236,7 @@ const Lobby = (function () {
         return [stat(t("board.col.time"), figures.active_s === null || figures.active_s === undefined ? null : clock(figures.active_s)), stat(t("board.col.credits"), figures.aiu === null || figures.aiu === undefined ? null : amount(figures.aiu)),
           stat(t("board.col.prompts"), figures.prompts)];
       });
-      put("acts", JSON.stringify([row.actions || [], row.state, row.waiting_why, row.waiting, row.paused_since || ""]), () => options.actions(row));
+      put("acts", JSON.stringify([row.actions || [], row.state, row.waiting_why, row.waiting, row.paused_since || "", INTENT.sigOf(row.name)]), () => options.actions(row));
     }
 
     function position() {
@@ -436,6 +437,7 @@ const Lobby = (function () {
           entry.row = row;
           warnMark(entry.slot, row);
           lateMark(entry.slot, row);
+          INTENT.badge(entry.slot, row.name);  // a turning dot while a state change of this task is on its way (the pose stays the confirmed one)
           entry.label.textContent = shownName(row);
           entry.label.title = nameTip(row) || row.name;
           robotWords(entry.slot, row, pose === "err" ? "error" : startingNow(row) ? "starting" : "");

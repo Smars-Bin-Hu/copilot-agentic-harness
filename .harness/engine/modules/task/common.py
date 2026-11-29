@@ -12,6 +12,7 @@ import posixpath
 import re
 import shutil
 import stat
+import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -25,6 +26,35 @@ from .policy import POLICY_NAME
 
 class CommandError(Exception):
     """A refused command. The message says why and what to do next."""
+
+
+_state_refusal = threading.local()
+
+
+def mark_state_refusal() -> None:
+    """1.9.x: this thread has just refused something because the state had already changed (see `StateRefused`)."""
+    _state_refusal.hit = True
+
+
+def state_refusal_clear() -> None:
+    _state_refusal.hit = False
+
+
+def state_refusal_taken() -> bool:
+    """Did this thread refuse a call because the state had already changed since `state_refusal_clear`? Reads and clears. Only the board's calls worked out behind the page ask (`boardacts`): the page
+    then says "not applied" (a neutral line that fades) instead of "failed" (red). A refusal that is not this kind (a wrong code, a missing field, a failed write) stays a failure."""
+    hit = bool(getattr(_state_refusal, "hit", False))
+    _state_refusal.hit = False
+    return hit
+
+
+class StateRefused(CommandError):
+    """A refusal because the thing asked for is already so, or no longer possible: the task is paused already, closed already, no longer waits for acceptance, no turn runs to stop. For the command
+    line it is a CommandError like any other; the board tells its page that the call did not apply, not that it failed."""
+
+    def __init__(self, *args: Any) -> None:
+        super().__init__(*args)
+        mark_state_refusal()
 
 
 def say(key: str, /, **values: Any) -> str:

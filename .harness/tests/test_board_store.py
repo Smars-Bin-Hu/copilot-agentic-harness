@@ -290,20 +290,21 @@ assert.strictEqual(names(api), "a,b");
 const api = boot(E); let n = 0; api.STORE.watch(() => n++);
 const s = stream(calls[0]); s.feed({t: "hello", epoch: "e1", seq: 7});
 api.STORE.pend({cid: "c-1", name: "new one"});
-let rows = api.STORE.rows();
-assert.strictEqual(rows.length, 3); assert.strictEqual(rows[2].pending, true); assert.strictEqual(rows[2].state, "sending");
-assert.strictEqual(api.STORE.get("new one").cid, "c-1");
-api.STORE.fail("c-1", "no room"); rows = api.STORE.rows();
-assert.strictEqual(rows[2].state, "failed"); assert.strictEqual(rows[2].why, "no room");
+let shadows = api.STORE.read().shadows;
+assert.strictEqual(api.STORE.rows().length, 2);   // an intent is no row: only the reader (read) has it, as a shadow
+assert.strictEqual(shadows.length, 1); assert.strictEqual(shadows[0].pending, true); assert.strictEqual(shadows[0].state, "sending");
+assert.strictEqual(api.STORE.get("new one"), null);
+api.STORE.fail("c-1", "no room"); shadows = api.STORE.read().shadows;
+assert.strictEqual(shadows[0].state, "failed"); assert.strictEqual(shadows[0].why, "no room");
 await frame(); assert.strictEqual(n, 1);
 s.feed({t: "ev", seq: 8, topic: "rows", put: {"new one": row("new one", 1, {cid: "c-1"})}}); await settle();
-rows = api.STORE.rows(); assert.strictEqual(rows.length, 3); assert.ok(!rows.some((r) => r.pending));   // the real row took its place
-api.STORE.pend({cid: "c-2", name: "x"}); api.STORE.drop("c-2"); assert.strictEqual(api.STORE.rows().length, 3);
+assert.strictEqual(api.STORE.rows().length, 3); assert.strictEqual(api.STORE.read().shadows.length, 0);   // the real row took its place
+api.STORE.pend({cid: "c-2", name: "x"}); api.STORE.drop("c-2"); assert.strictEqual(api.STORE.read().shadows.length, 0);
 // another epoch keeps the pending item and marks it unsure
 api.STORE.pend({cid: "c-3", name: "y"});
 s.feed({t: "resync"}); await settle();
 const s2 = stream(calls[1]); s2.feed({t: "hello", epoch: "e9", seq: 1, snap: {rows: {}, order: []}}); await settle();
-assert.strictEqual(api.STORE.rows().length, 1); assert.strictEqual(api.STORE.rows()[0].uncertain, true);
+assert.strictEqual(api.STORE.rows().length, 0); assert.strictEqual(api.STORE.read().shadows.length, 1); assert.strictEqual(api.STORE.read().shadows[0].uncertain, true);
 """)
 
     def test_actions_run_puts_a_cid_in_the_body_and_fails_the_pending_item_on_an_error_answer(self) -> None:
@@ -311,20 +312,20 @@ assert.strictEqual(api.STORE.rows().length, 1); assert.strictEqual(api.STORE.row
 const api = boot(E);
 const done = api.ACTIONS.run({path: "/api/create", body: {title: "t"}, pending: {name: "t"}});
 const p = posts[0]; assert.ok(/^c-[0-9a-f]{16}$/.test(p.body.cid)); assert.strictEqual(p.body.title, "t");
-let item = api.STORE.rows()[2]; assert.strictEqual(item.cid, p.body.cid); assert.strictEqual(item.state, "sending");
+let item = api.STORE.read().shadows[0]; assert.strictEqual(item.cid, p.body.cid); assert.strictEqual(item.state, "sending");
 p.no("the folder is full", {fallback: "copy me"});
 await assert.rejects(done, /the folder is full/);
-item = api.STORE.rows()[2]; assert.strictEqual(item.state, "failed"); assert.strictEqual(item.why, "the folder is full"); assert.strictEqual(item.fallback, "copy me");
+item = api.STORE.read().shadows[0]; assert.strictEqual(item.state, "failed"); assert.strictEqual(item.why, "the folder is full"); assert.strictEqual(item.fallback, "copy me");
 // an answer that works leaves the item for the real row
 const ok = api.ACTIONS.run({path: "/api/send", body: {m: 1}, pending: {name: "m"}}); posts[1].ok({accepted: true});
-assert.deepStrictEqual(await ok, {accepted: true}); assert.strictEqual(api.STORE.rows().length, 4);
+assert.deepStrictEqual(await ok, {accepted: true}); assert.strictEqual(api.STORE.read().shadows.length, 2);
 // an acts event
 api.ACTIONS.run({path: "/api/send", body: {m: 2}, pending: {name: "n"}});
 const cid = posts[2].body.cid, s = stream(calls[0]); s.feed({t: "hello", epoch: "e1", seq: 7});
 s.feed({t: "ev", seq: 8, topic: "acts", cid, state: "done"}); await settle();
-assert.strictEqual(api.STORE.rows().find((r) => r.cid === cid).state, "sending");
+assert.strictEqual(api.STORE.read().shadows.find((r) => r.cid === cid).state, "sending");
 s.feed({t: "ev", seq: 9, topic: "acts", cid, state: "failed", why: "refused", fallback: "text"}); await settle();
-const bad = api.STORE.rows().find((r) => r.cid === cid); assert.strictEqual(bad.state, "failed"); assert.strictEqual(bad.why, "refused"); assert.strictEqual(bad.fallback, "text");
+const bad = api.STORE.read().shadows.find((r) => r.cid === cid); assert.strictEqual(bad.state, "failed"); assert.strictEqual(bad.why, "refused"); assert.strictEqual(bad.fallback, "text");
 """)
 
     def test_a_mark_is_no_row_and_goes_with_the_row_that_names_its_cid_or_on_a_failure(self) -> None:

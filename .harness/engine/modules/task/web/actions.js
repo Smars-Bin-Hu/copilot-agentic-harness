@@ -6,6 +6,8 @@
 // answers `{accepted: true, cid}` at once, works the call out behind, and tells how it went as an `acts` event (`done` with the `result` the old answer had, or `failed` with `why`, and
 // `fallback` / `changed` where the old error had them). The promise this gives is the one the old `SERVE.post` gave: it ends when the server has said so, `then` gets `{result}`, `catch` gets
 // the error with `data`. So the button's own code stays; what is new is that the request is no longer held while the work goes on, and that the mark is in the store meanwhile.
+// 1.9.x, step 51: every action has a class (1 to 6) in ONE table (`TABLE` below, the same table as boardacts.py `describe`: a test compares them). The press puts an intent in STORE with its class; the views draw
+// the intent from it with the three shared looks of intent.js, never one look per button. Conflicting state changes of one task are held off while one is on its way (`conflicts`).
 // A mark is no row (`STORE.marks(task, act)`): it goes when the row that names its cid comes, on a failure at once (the control shows the reason where it always did), at most five seconds
 // after `done`. A call the server answers the old way (no `accepted`: a classic board, a preview, a busy server) is just that old answer.
 "use strict";
@@ -22,11 +24,30 @@ const ACTIONS = (function () {
   const front = () => typeof document === "undefined" || document.visibilityState !== "hidden";
   let shownAt = 0;
   if (typeof document !== "undefined" && document.addEventListener) document.addEventListener("visibilitychange", () => { if (front()) shownAt = Date.now(); });
+  // The six classes: 1 make something new, 2 change my own thing, 3 ask a task to change state, 4 my decision, 5 remove something, 6 the answer is the result. For each action of the page (the `act` of its mark):
+  // its class, and `word` (the in-progress word of a class 3 or 5 action: the key `waits.intent.<word>`). A class that depends on what the call does is a function of the body.
+  const TABLE = {
+    create: {cls: 1}, send: {cls: 1}, ask: {cls: 1}, reply: {cls: 1}, closetell: {cls: 1}, go: {cls: 1}, inbox: {cls: 1}, queue: {cls: 1}, steer: {cls: 1}, skill: {cls: 1}, direct: {cls: 1},
+    draft: {cls: (body) => ({add: 1, delete: 5}[body && body.op] || 2), word: "removing"}, file: {cls: (body) => ({write: 1, file: 1, folder: 1, rename: 2, delete: 5}[body && body.op] || 2), word: "removing"},
+    title: {cls: 2}, setting: {cls: 2}, chatconfig: {cls: 2}, allow: {cls: 2}, "review set": {cls: 2}, "task link": {cls: 2}, "test runner": {cls: 2}, setup: {cls: 2},
+    pause: {cls: 3, word: "pausing"}, resume: {cls: 3, word: "resuming"}, stop: {cls: 3, word: "stopping"}, close: {cls: 3, word: "closing"}, reopen: {cls: 3, word: "reopening"}, accept: {cls: 3, word: "accepting"},
+    autorun: {cls: 3, word: "autorun"}, compact: {cls: 3, word: "compacting"}, retry: {cls: 3, word: "retrying"}, offwork: {cls: 3, word: "pausing"}, onwork: {cls: 3, word: "resuming"}, bgstop: {cls: 3, word: "stopping"}, run: {cls: 3, word: "stopping"},
+    approve: {cls: 4}, dismiss: {cls: 4}, confirm: {cls: 4}, answer: {cls: 4}, "confirm-req": {cls: 4}, "approve-plan": {cls: 4}, "approve-promote": {cls: 4}, recover: {cls: 4}, "review extend": {cls: 4}, "review waive": {cls: 4},
+    "review dismiss": {cls: 4}, tell: {cls: 4}, "hook-ack": {cls: 4}, integrity: {cls: 4},
+    archive: {cls: 5, word: "archiving"}, void: {cls: 5, word: "removing"}, making: {cls: 5, word: "removing"}, history: {cls: 5, word: "removing"},
+  };
+  // A class and the word of an action. An action not in the table is a state change (3): drawn as "working", never as a confirmed thing.
+  const classOf = (act, body) => { const entry = TABLE[act]; return entry ? (typeof entry.cls === "function" ? entry.cls(body) : entry.cls) : 3; };
+  const wordOf = (act) => (TABLE[act] && TABLE[act].word) || "";
   const waiting = new Map(), early = new Map();  // cid -> the call that waits for its event; cid -> an event that came before the answer "accepted"
 
   function told(event, call) {
     if (call.timer) clearTimeout(call.timer);
     waiting.delete(event.cid);
+    if (event.state === "not-applied") {  // the rule refused because the state had already changed: nothing went wrong; the caller goes on as after a success, the intent shows the neutral line
+      call.resolve({result: null, accepted: true, notApplied: true, why: event.why || ""});
+      return;
+    }
     if (event.state === "failed") {
       const data = {};
       for (const key of ["fallback", "changed", "unpaired"]) if (event[key]) data[key] = event[key];
@@ -37,8 +58,9 @@ const ACTIONS = (function () {
 
   // The server's own word on an action: failed (the item stays, red, with its reason); done (the real row comes by itself and takes the place).
   if (typeof STORE !== "undefined") STORE.onActs((event) => {
-    if (!event.cid) return;
+    if (!event.cid || event.state === "accepted") return;  // "accepted" is taken into the store by the store itself (store.js `apply`); it ends no call
     if (event.state === "failed") STORE.fail(event.cid, event.why, event.fallback ? {fallback: event.fallback} : null);
+    else if (event.state === "not-applied") STORE.notApplied(event.cid, event.why);
     else if (event.state === "done") STORE.done(event.cid);
     const call = waiting.get(event.cid);
     if (call) told(event, call);
@@ -66,7 +88,7 @@ const ACTIONS = (function () {
     const live = typeof STORE !== "undefined" && STORE.on();
     const cid = "c-" + hex();
     const mark = Boolean(call.pending && call.pending.mark);
-    if (live && call.pending) STORE.pend(Object.assign({}, call.pending, {cid}));
+    if (live && call.pending) STORE.pend(Object.assign({}, call.pending, {cid, class: classOf(call.pending.act, call.body), word: wordOf(call.pending.act)}));
     return SERVE.post(call.path, live ? Object.assign({}, call.body, {cid}) : call.body).then((answer) => {
       if (live && answer && answer.accepted === true && answer.cid === cid) return outcome(cid);
       if (live && mark) STORE.done(cid);  // the old answer shape: the server did the work before it answered, no event comes; the mark goes when the row shows it, or after the grace
@@ -90,6 +112,12 @@ const ACTIONS = (function () {
     throw error;
   });
   // Is a call of this kind on its way for the task (and, when `key` is given, for that one item: a code, a request id)? A control asks it when it is drawn, to show the button as working.
-  const marked = (task, act, key) => typeof STORE !== "undefined" && STORE.on() && STORE.marks(task, act).some((item) => item.state !== "failed" && (key === undefined || item.key === key || (Array.isArray(item.codes) && item.codes.includes(key))));
-  return {run, call, raw, marked};
+  const marked = (task, act, key) => typeof STORE !== "undefined" && STORE.on() && STORE.marks(task, act).some((item) => STORE.live(item) && (key === undefined || item.key === key || (Array.isArray(item.codes) && item.codes.includes(key))));
+  // A state change (class 3 or 5) of a task is on its way: another one for the same task is held off until its row says what became of it (the button is disabled with the reason in its hover).
+  const conflicts = (task, act) => {
+    if (!task || typeof STORE === "undefined" || !STORE.on()) return false;
+    const cls = classOf(act);
+    return (cls === 3 || cls === 5) && STORE.read().live(task).some((item) => item.class === 3 || item.class === 5);
+  };
+  return {run, call, raw, marked, conflicts, classOf, wordOf, table: TABLE};
 })();

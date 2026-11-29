@@ -34,7 +34,7 @@ from core.paths import board_serve_port, cli_command, utc_now
 from core.state import admin_on, atomic_write, move_aside, session, state_lock, state_path
 
 from . import common, promote_target
-from .common import CommandError
+from .common import CommandError, StateRefused
 
 SCHEMA_VERSION = 1
 EVENTS_KEPT = 200
@@ -102,7 +102,7 @@ def note(data: Dict[str, Any], what: str, detail: str = "", **facts: Any) -> Non
 
 def require_open(data: Dict[str, Any]) -> None:
     if data["status"] != "open":
-        raise CommandError(say("task.closed.bare", name=name_of(data["task"])))
+        raise StateRefused(say("task.closed.bare", name=name_of(data["task"])))
 
 
 def open_tasks(root: Path) -> List[Dict[str, Any]]:

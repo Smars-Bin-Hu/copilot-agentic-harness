@@ -23,7 +23,7 @@ from core.paths import cli_command, utc_now
 from core.state import atomic_write, state_lock
 
 from . import task as task_ops
-from .common import CommandError
+from .common import CommandError, StateRefused
 
 
 def say(key: str, /, **values: Any) -> str:
@@ -108,7 +108,7 @@ def reopen(root: Path, raw_task: str, seen: Any = None) -> Dict[str, Any]:
             raise CommandError(say("reopen.unknown", task=raw_task))
         found = mode_of(data)
         if found["mode"] == "open":
-            raise CommandError(say("reopen.open", task=task_ops.name_of(task)))
+            raise StateRefused(say("reopen.open", task=task_ops.name_of(task)))
         if seen_differs(seen, found):
             raise CommandError(say("reopen.changed", task=task_ops.name_of(task)))
         if found["mode"] == "refused":

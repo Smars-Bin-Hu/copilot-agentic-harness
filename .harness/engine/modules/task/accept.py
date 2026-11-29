@@ -20,7 +20,7 @@ from core import messages, outbox, tasks
 from core.paths import cli_command, utc_now
 
 from . import task as task_ops, tasklife
-from .common import CommandError
+from .common import CommandError, StateRefused
 
 DELIVER_KINDS = ("qa", "rca", "design", "test", "other", "dev", "kb")  # every kind (C13: a look is delivered too)
 SUMMARY_CHARS = 1500
@@ -171,7 +171,7 @@ def accept(root: Path, raw_task: str, void: bool = False, seen: Any = None) -> D
     task = task_ops.resolve(root, raw_task)
     data = tasks.read(root, task) or {}
     if tasklife.waiting(root, task, data)["why"] != "accept":
-        raise CommandError(say("accept.not_waiting", name=task_ops.name_of(task)))
+        raise StateRefused(say("accept.not_waiting", name=task_ops.name_of(task)))
     waiting = held(root, task)
     if unseen(waiting, void, seen):
         raise CommandError(say("accept.held", count=len(waiting)))

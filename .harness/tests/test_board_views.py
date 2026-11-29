@@ -36,13 +36,15 @@ const advance = async (ms) => { const end = now + ms; for (;;) { await settle();
 // a fake STORE: the test moves rows and link, then calls ping() as the store's frame does
 function fakeStore(on, list, extra) {
   const S = {watchers: [], watchCalls: 0, _rows: list || [], _link: "stream", _on: on, _meta: extra || {}};
-  S.on = () => S._on; S.rows = () => S._rows.slice(); S.meta = () => S._meta; S.link = () => S._link;
+  S.on = () => S._on; S.rows = () => S._rows.filter((r) => !r.pending); S.meta = () => S._meta; S.link = () => S._link;
   S.get = (name) => S._rows.find((r) => r.name === name) || null;
   S.watch = (fn) => { S.watchCalls++; S.watchers.push(fn); };
   S.start = () => {}; S.onSide = () => {}; S.sideOk = () => false; S.want = () => {}; S.side = () => null;
+  S.read = () => ({rev: 0, ver: "", rows: S._rows.filter((r) => !r.pending), shadows: S._rows.filter((r) => r.pending), of: () => [], live: () => [], sig: () => "", making: (list) => list || S._meta.making || []});
   S.ping = () => S.watchers.forEach((fn) => fn(S.rows()));
   return S;
 }
+globalThis.INTENT = {sigOf: () => "", wrap: (node) => node, badge: () => null, collapse: () => {}, held: () => false};  // intent.js, not under test here
 const row = (name, v, more) => Object.assign({name, v, status: "open", state: "quiet"}, more || {});
 // a node enough for the link mark
 function node(tag) { const n = {tag, hidden: false, title: "", children: [], classes: new Set(), textContent: "",

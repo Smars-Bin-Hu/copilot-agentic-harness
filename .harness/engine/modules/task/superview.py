@@ -58,7 +58,7 @@ def item_of(row: Dict[str, Any]) -> Dict[str, Any]:
     item = {
         "id": f"{name_of(row)}|{why}|{since}", "task": name_of(row), "label": str(row.get("title") or ""), "why": why, "since": since, "waited_s": row.get("waited_s"),
         "title": row.get("waiting") or "", "detail": row.get("waiting_tip") or "",
-        "actions": [dict(action) for action in row.get("actions") or [] if action.get("action") in ANSWERS],
+        "actions": [dict(action) for action in row.get("actions") or [] if action.get("action") in ANSWERS or (why == "autorun" and action.get("action") == "autorun on")],  # a stopped autorun may be started again from its card; no other wait offers it
     }
     if why == "outbox" and "calls" in facts:
         item["calls"] = [dict(call) for call in facts["calls"] if isinstance(call, dict)]

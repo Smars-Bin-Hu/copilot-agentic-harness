@@ -8,7 +8,7 @@
 // `N wait · oldest X · K stuck · M errors` (a part that is zero or missing is left out; the words are in the hover).
 //
 // The cards (1.8.4): a held call shows its command and its code, View opens the whole command (and counts as seen, as on the task page) before Approve works, and the typed code stays; an error has "Try again";
-// a stuck chat has Steer and Stop; a question shows its text and options and says it is answered in VS Code; a delivery shows its summary, and "Accept and close" counts 10 s down in the page (the accept is sent only when it ends;
+// a stuck chat has Steer and Stop; a question shows its text and options; one the board cannot answer says so and sends the person to the task's own chat or to Stop; a delivery shows its summary, and "Accept and close" counts 10 s down in the page (the accept is sent only when it ends;
 // Undo, or closing the page, sends nothing). Requirements and deliveries have a folded preview. A receipt says what was done (Allowed, Denied, Answered: ..., Approved).
 //
 // The buttons of a message are the buttons of the board (`actionButton`, common.js): the same code, the same endpoints, the same code field for an approval; this file makes no action of its own.
@@ -495,7 +495,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     // Each button is the board's own (`actionButton`) or posts the one endpoint the board posts; a refused proposal shows its reason and no button.
     // The card is drawn again in place when its proposals change (the server checks them at every poll); words typed in a Send box stay.
     const ACT = new Map();  // message id -> {box, sig, list, drafts, pressed, done}
-    const ACT_ALL = ["archive", "pause", "resume", "close", "review set"];  // "Do all" only for what needs no code and no dialog of its own
+    const ACT_ALL = ["archive", "pause", "resume", "review set"];  // "Do all" only for what needs no code and no dialog of its own; never close (it asks about held calls and open steps), so it is never one press for many
     const ACT_WHY = {open: "super.act.why.open", checks: "super.act.why.checks", unknown: "super.act.why.unknown", state: "super.act.why.state", kind: "super.act.why.kind", n: "super.act.why.n", text: "super.act.why.text", paused: "super.act.why.paused", closed: "super.act.why.closed", empty: "super.act.why.empty", long: "super.act.why.long", name: "super.act.why.name", taken: "super.act.why.taken", bad: "super.act.why.bad", ref: "super.act.why.ref", title: "super.act.why.title"};
     // The actions of 1.8.37 the page runs with the endpoint of the task page's own button: label, and the call (`call(one)` gives a promise).
     const NEW_ACT = {compact: "super.act.compact", retry: "super.act.retry", rename: "super.act.rename", "autorun off": "super.act.autorun.off", "task link": "super.act.link", "dismiss action": "super.act.dismiss"};
@@ -533,6 +533,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       : one.action === "review set" ? t("super.act.set.what", {task: one.task, n: one.n})
       : one.action === "steer" ? t("super.act.steer.what", {task: one.task})
       : one.action === "stop" ? t("super.act.stop.what", {task: one.task})
+      : one.action === "save report" ? t("super.feed.what.report", {task: one.task})
       : NEW_ACT[one.action] ? actLabel(one) + " \u00b7 " + one.task
       : t("board.action." + String(one.action).replace(" ", "-")) + " · " + one.task);
     const actBad = (error) => SERVE.reasons((error && error.message) || String(error));
@@ -552,9 +553,10 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       look();
     }
     function actRow(state, one, at) {
+      if (one && one.kind === "pick") return null;  // a question "which task": superfeed.js draws its candidate buttons; the proposal card has nothing to press
       const mark = () => { state.done.set(at, stamp()); actDraw(state); emit(); };
       const said = h("div", {class: "bad sa-actbad"});
-      if (state.done.has(at)) return h("div", {class: "sa-actrow done"}, "✓ " + actWhat(one) + " · " + state.done.get(at));
+      if (state.done.has(at)) return h("div", {class: "sa-actrow done"}, "✓ " + actWhat(one) + " · " + state.done.get(at), state.files && state.files.has(at) ? [" · ", h("span", {class: "sa-actfile", title: state.files.get(at)}, state.files.get(at))] : null);
       if (one.ok === false) {
         if (state.pressed.has(at) && one.kind === "action") return h("div", {class: "sa-actrow done"}, "✓ " + actWhat(one) + " · " + state.pressed.get(at));  // pressed on the board's button; the state it needed is gone now
         return h("div", {class: "sa-actrow no"}, one.task ? taskLink(one.task) : null, h("span", {class: "sa-actwhy"}, t(ACT_WHY[one.why] || ACT_WHY.bad)));
@@ -666,6 +668,13 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       } else if (one.action === "stop") {
         button = h("button", {type: "button", class: "act hot live"}, t("super.act.stop"));
         button.addEventListener("click", () => post(button, () => mateStop(one.task)));
+      } else if (one.action === "save report") {  // a card (the person's word was not clear enough to do it): the board's own call, and the answer says where the file is
+        button = h("button", {type: "button", class: "act hot live"}, t("super.act.report"));
+        button.addEventListener("click", () => post(button, () => ACTIONS.call("/api/report/save", {task: one.task}, {act: "report"}).then((got) => {
+          const file = String(((got && got.result) || got || {}).file || "");
+          if (file) { state.files = state.files || new Map(); state.files.set(at, file); }
+          return got;
+        })));
       } else if (NEW_ACT[one.action]) {
         button = h("button", {type: "button", class: "act hot live", title: actLabel(one)}, actLabel(one));
         button.addEventListener("click", () => post(button, () => actCall(one).then((result) => { SERVE.done(); poll(); return result; })));
@@ -699,13 +708,13 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const modeSigOf = (list) => JSON.stringify((list || []).filter((one) => one && one.kind === "reopen").map((one) => reopenOf(one.task)));
     function actDraw(state) {
       state.modes = modeSigOf(state.list);
-      const rows = (state.list || []).map((one, at) => actRow(state, one, at));
+      const rows = (state.list || []).map((one, at) => actRow(state, one, at)).filter(Boolean);
       const all = actAll(state);
       state.box.replaceChildren(h("div", {class: "sa-acthd"}, t("super.act.head")), ...rows, ...(all ? [all] : []));
       state.sig = actSig(state.list);
     }
     function actCard(message) {
-      if (!message || !Array.isArray(message.proposals) || !message.proposals.length) return null;
+      if (!message || !Array.isArray(message.proposals) || !message.proposals.some((one) => one && one.kind !== "pick")) return null;  // only candidate buttons (superfeed.js): no proposal card
       const state = {box: h("div", {class: "sa-act"}), sig: "", modes: "", list: message.proposals, drafts: new Map(), pressed: new Map(), done: new Map(), picked: new Map()};
       ACT.set(message.id, state);
       actDraw(state);
@@ -771,6 +780,9 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     // ---------- the held call (1.8.4): its command and code on the card, View, the typed code, Approve ----------
     // The same three guards as the task page: Approve works only after View (the call is drawn from the server's copy and its `seen` is what Approve sends), the person types the code, and a command that
     // changed since View is refused by the server (`changed`): "viewed" is taken back and View is asked for again. What was viewed and typed is kept by the call's code, so a card drawn again (here or in the pop-out) keeps it.
+    const NOWAY = new Map();  // call code -> {kind, line}: the "Do not approve" row is open (and what it holds), so a card drawn again keeps it
+    const NO_REASONS = [["later", "super.call.no.later"], ["command", "super.call.no.command"], ["other_way", "super.call.no.other"]];  // the three chips: the task page's own reasons (`outbox.REASONS`); only the last two may carry a line
+    const NO_LINE = ["command", "other_way"];
     const VIEWED = new Map(), TYPED = new Map(), CHANGED = new Map();  // call code -> the files pinned at View / the code typed / why the last Approve was refused
     const CTL = new Set();  // the controls of the cards on show: {code, node, arm}
     function armAll(code) {
@@ -788,6 +800,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const view = h("button", {type: "button", class: "act sa-view"}, t("desk.outbox.view"));
       const seen = h("span", {class: "sa-seen", title: t("super.call.viewed"), hidden: ""}, "✓");
       const yes = h("button", {type: "button", class: "act hot sa-approve", disabled: "disabled", "data-act": "approve-action", "data-label": t("desk.outbox.approve")}, t("desk.outbox.approve"));
+      const no = h("button", {type: "button", class: "act sa-no", "aria-expanded": NOWAY.has(code) ? "true" : "false", disabled: can && !ACTIONS.marked(item.task, "dismiss", code) ? null : "disabled"}, t("desk.outbox.dismiss"));
       const said = h("div", {class: "bad sa-actbad"});
       const ready = () => can && VIEWED.has(code) && input.value.trim().length > 0;
       const arm = () => {
@@ -799,11 +812,46 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         input.classList.toggle("pulse", can && viewed && !input.value.trim());
         if (!viewed && CHANGED.has(code) && !said.textContent) said.textContent = CHANGED.get(code);
       };
+      // "Do not approve" opens one line: three reasons (none chosen is fine), a free line, then Confirm. It posts the call the task page's Dismiss posts, with the call's code, the reason and the line.
+      const noRow = h("div", {class: "sa-norow", hidden: NOWAY.has(code) ? null : ""});
+      const paintNo = () => {
+        const open = NOWAY.get(code);
+        noRow.hidden = !open;
+        no.setAttribute("aria-expanded", open ? "true" : "false");
+        if (!open) { noRow.replaceChildren(); return; }
+        const line = h("input", {class: "sa-noline", type: "text", maxlength: 500, autocomplete: "off", placeholder: t("super.call.no.ph"), "aria-label": t("super.call.no.ph")});
+        line.value = open.line || "";
+        line.disabled = open.kind === "later";  // that reason takes no line: the server would drop it
+        line.addEventListener("input", () => { open.line = line.value; });
+        const chips = NO_REASONS.map(([kind, key]) => {
+          const chip = h("button", {type: "button", class: "act sa-nochip" + (open.kind === kind ? " on" : ""), "data-reason": kind, "aria-pressed": open.kind === kind ? "true" : "false"}, t(key));
+          chip.addEventListener("click", () => { open.kind = open.kind === kind ? "" : kind; paintNo(); });
+          return chip;
+        });
+        const go = h("button", {type: "button", class: "act hot sa-nogo"}, t("super.call.no.go"));
+        const confirm = () => {
+          const words = open.line ? open.line.trim() : "";
+          const kind = open.kind === "later" ? "later" : words && !NO_LINE.includes(open.kind) ? "other_way" : open.kind || "";  // a line with no reason is "do it another way"
+          const note = NO_LINE.includes(kind) ? words : "";
+          go.disabled = true; no.disabled = true; said.replaceChildren();
+          ACTIONS.call("/api/act", {action: "dismiss action", task: item.task, step: "act", code, reason: kind, note}, {act: "dismiss", key: code}).then(() => {
+            NOWAY.delete(code); TYPED.delete(code); VIEWED.delete(code);
+            const entry = known.get(item.id);
+            if (entry) entry.clicked = t("super.done.dismissed");
+            SERVE.done(); poll(); emit();
+          }, (error) => { INTENT.collapse(node, item.task, "dismiss", code); go.disabled = false; no.disabled = false; said.replaceChildren(...actBad(error)); });
+          INTENT.collapse(node, item.task, "dismiss", code);
+        };
+        go.addEventListener("click", confirm);
+        line.addEventListener("keydown", (event) => { if (isEnter(event)) confirm(); });
+        noRow.replaceChildren(h("span", {class: "sub sa-nowhy", title: t("desk.outbox.reason.tip")}, t("super.call.no.title")), ...chips, line, go);
+      };
+      no.addEventListener("click", () => { if (NOWAY.has(code)) NOWAY.delete(code); else NOWAY.set(code, {kind: "", line: ""}); paintNo(); if (NOWAY.has(code)) { const line = noRow.querySelector(".sa-noline"); if (line) line.focus(); } });
       const lead = !one.title || String(one.command || "").startsWith(plain(one.title));  // a title that is only the start of the command says nothing more
       const node = h("div", {class: "sa-call", "data-code": code},
         h("div", {class: "sa-callh"}, h("span", {class: "sa-chip", title: t("desk.outbox.code")}, code), one.system ? h("span", {class: "sa-sys", title: one.verb || ""}, one.system + (one.env && one.env !== "none" ? " · " + one.env : "")) : null, lead ? null : h("span", {class: "sa-ctitle", title: one.title || ""}, one.title || ""),
           h("code", {class: "sa-cmd", title: t("super.call.cmd.tip")}, one.command || "")),
-        h("div", {class: "sa-callgo"}, view, seen, input, yes), said);
+        h("div", {class: "sa-callgo"}, view, seen, input, yes, no), said, noRow);
       CTL.add({code, node, arm, born: Date.now()});
       input.addEventListener("input", () => { TYPED.set(code, input.value); arm(); });
       view.addEventListener("click", () => {
@@ -837,6 +885,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       yes.addEventListener("click", send);
       input.addEventListener("keydown", (event) => { if (isEnter(event) && !yes.disabled) send(); });
       arm();
+      paintNo();
       INTENT.collapse(node, item.task, "approve", code);  // a card drawn while its decision is on its way is the one line too
       return node;
     }
@@ -864,11 +913,13 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     function errorButtons(item) {
       const retry = h("button", {type: "button", class: "act hot live", "data-act": "retry", title: t(item.resumable === false ? "super.retry.no" : "super.retry.tip")}, t("super.retry"));
       const said = h("div", {class: "bad sa-actbad"});
+      if (item.resumable === false) retry.disabled = true;  // the host says this chat cannot run the turn again: Try again stays off, and the way out is the button beside it
       retry.addEventListener("click", () => {
         retry.disabled = true; retry.textContent = t("board.serve.working"); said.replaceChildren();
         ACTIONS.call("/api/resume", {task: item.task}, {act: "retry"}).then(() => { const entry = known.get(item.id); if (entry) entry.clicked = t("super.done.retried"); SERVE.done(); poll(); emit(); afterSettled(() => !retry.isConnected, () => { retry.disabled = false; retry.textContent = t("super.retry"); }); },
           (error) => { retry.disabled = false; retry.textContent = t("super.retry"); said.replaceChildren(...actBad(error)); });  // a refusal says why, here
       });
+      if (item.resumable === false) { retry.classList.remove("hot"); return [retry, goOnButton(item.task, "sa-goon"), said]; }  // the task page's own "Go on in a new chat" (common.js): a new chat picks the task up from its files
       return [retry, said];
     }
     function stuckButtons(item) {
@@ -941,15 +992,34 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const tick = setInterval(() => { if (!wrap.isConnected && ++ticks > 8) { clearInterval(tick); return; } if (wrap.isConnected) ticks = 0; draw(); }, 250);
       return wrap;
     }
+    // A question the board cannot answer (`asking`): Stop, as the stuck card's (the same call); the card's words say where else to answer.
+    function askStop(item) {
+      const button = h("button", {type: "button", class: "act live", "data-act": "stop"}, t("super.mate.stop"));
+      const said = h("div", {class: "bad sa-actbad"});
+      button.addEventListener("click", () => {
+        working(button); said.replaceChildren();
+        mateStop(item.task).then(() => { const entry = known.get(item.id); if (entry) entry.clicked = t("super.done.stopped"); addSys(t("super.mate.stopped", {task: item.task})); poll(); emit(); restWhenSettled(button); },
+          (error) => { rested(button); said.replaceChildren(...actBad(error)); });
+      });
+      return [button, said];
+    }
+    // Autorun stopped: "Start autorun..." opens the board's own Start form in this page (autorun.js, as the task page does); the person types the code there, the card never does.
+    function autorunStart(row, one) {
+      const button = h("button", {type: "button", class: "act hot live", "data-act": "autorun on", title: t("super.autorun.start.tip")}, t("super.autorun.start"));
+      button.addEventListener("click", () => SERVE.act(button, row, one));
+      return button;
+    }
     // The buttons of one item (also the pop-out window's): the board's own, so every action goes through SERVE.act / CHAT as in the board; the held call, an error, a stuck chat and Accept have their own (above).
     function buttonsFor(item) {
       if (item.why === "error") return errorButtons(item);
       if (item.why === "stuck") return stuckButtons(item);
       const row = rowFor(item.task), calls = callsOf(item), nodes = [];
+      if (item.why === "asking") nodes.push(...askStop(item));  // the board cannot answer this question (its words say so): the way out here is Stop, then one sentence to the task
       for (const one of item.actions) {
         if (one.action === "answer") continue;  // 1.8.4: the reply box of a stopped item is on the card; a link to the task page beside "Open task" said the same
         if (one.action === "approve-action" && calls.length) { nodes.push(...calls.map((call) => callRow(item, call))); continue; }
         if (one.action === "accept") { nodes.push(acceptNode(item)); continue; }
+        if (one.action === "autorun on") { nodes.push(autorunStart(row, one)); continue; }
         const button = actionButton(row, one);
         button.dataset.act = one.action;
         button.dataset.settle = String(SETTLE_MS);
@@ -964,7 +1034,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const goes = buttons.filter((node) => node.classList && node.classList.contains("sa-call")).map((node) => node.querySelector(".sa-callgo")).filter(Boolean);
       entry.acts.classList.toggle("sa-calls", goes.length > 0);
       if (goes.length) goes[goes.length - 1].append(open);  // a held call: "Open task" sits in the row of its buttons, not on a line of its own
-      const toChat = hasSay(entry.item) ? h("button", {type: "button", class: "act" + (entry.item.why === "stopped" ? " hot" : ""), title: t("super.say.tip")}, t(entry.item.why === "stopped" ? "super.say.reply" : "super.say.show")) : null;
+      const toChat = hasSay(entry.item) && !REPLIES(entry.item) ? h("button", {type: "button", class: "act" + (entry.item.why === "stopped" ? " hot" : ""), title: t("super.say.tip")}, t(entry.item.why === "stopped" ? "super.say.reply" : "super.say.show")) : null;
       if (toChat) toChat.addEventListener("click", () => showSay(entry.item));
       entry.acts.replaceChildren(...(toChat ? [toChat] : []), ...buttons, ...(goes.length ? [] : [open]));
       entry.sig = sigOf(entry);
@@ -977,9 +1047,10 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     // The reply box of a "stopped" item (the agent ended its turn with a question in text): the answer goes to the task's chat through /api/send, the item folds as answered.
     // On a refusal (409 and the like) the reasons show under the box and the words stay.
     // The same box for an item that waits on the agent's own question (why "question"): the words skip the question (the server turns the send into "say"); never for "confirm".
-    const SAYS = (item) => Boolean(item) && item.why === "question";  // 1.8.4: not for "asking": the chat waits for its answer in VS Code, and the server refuses words sent to a chat that is not idle
+    const SAYS = (item) => Boolean(item) && item.why === "question";  // 1.8.4: not for "asking": its chat waits for its own question tool, and the server refuses words sent to a chat that is not idle
+    const REPLIES = (item) => Boolean(item) && (item.why === "stopped" || item.why === "cancelled");  // the task ended its turn, or the person stopped it: the card has its own reply box (the words go to that task); no "Reply in chat" button
     function replyBox(entry) {
-      const box = h("textarea", {class: "sa-reply-box", rows: "2", placeholder: t(SAYS(entry.item) ? "super.reply.say.ph" : "super.reply.ph"), title: t("super.reply.tip")});
+      const box = h("textarea", {class: "sa-reply-box", rows: "2", placeholder: t(SAYS(entry.item) ? "super.reply.say.ph" : entry.item.why === "cancelled" ? "super.reply.go.ph" : "super.reply.ph"), title: t("super.reply.tip")});
       const send = h("button", {type: "button", class: "act hot sa-reply-go"}, t("super.reply.send"));
       const said = h("div", {class: "bad sa-reply-bad"});
       let busy = false;
@@ -1034,12 +1105,39 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       return [files.length ? t(files.length === 1 && !result.more ? "super.preview.deliver.one" : "super.preview.deliver.sum", {n: files.length + (result.more ? "+" : "")}) : t("super.preview.deliver.text"),
         [...(result.summary ? [h("li", {class: "sa-pvsum"}, String(result.summary))] : []), ...fileRows(files)], "super.preview.deliver.open"];
     }
+    // "Read all" (a plan or a requirement): a window in this page with the whole text, which scrolls. At its foot are the card's own approve buttons (the board's `actionButton`, which opens the code window); pressing one closes
+    // this window, so the code window is the only one left. The text is asked for once per open (`/api/super/preview` with `full`); a refusal is one line in the window.
+    const READ_ALL = ["confirm-req", "approve-plan"];
+    function readAll(item, kind, button) {
+      button.disabled = true;
+      SERVE.post("/api/super/preview", {task: item.task, kind, full: true}).then((result) => {
+        button.disabled = false;
+        const text = result && result.ok === true ? String(result.text || "") : "";
+        const close = h("button", {type: "button", class: "act"}, t("desk.window.close"));
+        const row = rowFor(item.task);
+        const approve = item.actions.filter((one) => READ_ALL.includes(one.action)).map((one) => {
+          const go = actionButton(row, one);
+          go.addEventListener("click", () => view.close());  // the code window (opened by the click above) stays
+          return go;
+        });
+        const view = SERVE.dialog([h("h2", null, t(kind === "plan" ? "super.preview.all.plan" : "super.preview.all.req") + " · " + item.task),
+          h("div", {class: "win-body"}, text ? h("pre", {class: "sa-pvfull", tabindex: "0"}, text) : h("p", {class: "bad"}, t("super.preview.all.none")), result && result.cut ? h("p", {class: "sub"}, t("super.preview.all.cut")) : null),
+          h("div", {class: "row win-foot sa-pvfoot"}, close, ...approve)]);
+        view.box.classList.add("wide");
+        close.addEventListener("click", view.close);
+      }, () => { button.disabled = false; });
+    }
     function previewFill(box, item, kind, result) {
       const parts = previewParts(kind, result);
       if (!parts) return;
       const rows = parts[1];
       if (result.more) rows.push(h("li", {class: "sa-pvmore"}, t("super.preview.more")));
-      box.replaceChildren(h("summary", null, parts[0]), h("ul", {class: "sa-pvlist"}, ...rows), taskLink(item.task, t(parts[2]) + " ↗", "sa-pvopen"));
+      let all = null;
+      if (kind === "plan" || kind === "req") {
+        all = h("button", {type: "button", class: "act sa-pvall"}, t("super.preview.all", {n: result.total || 0}));
+        all.addEventListener("click", () => readAll(item, kind, all));
+      }
+      box.replaceChildren(h("summary", null, parts[0]), h("ul", {class: "sa-pvlist"}, ...rows), ...(all ? [all] : []), taskLink(item.task, t(parts[2]) + " ↗", "sa-pvopen"));
       box.hidden = false;
     }
     function previewBox(item) {
@@ -1096,7 +1194,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         h("span", {class: "sa-mini hot"}, PET.face("you", (mates.find((mate) => mate.task === item.task) || {}).kind, 0)),
         h("div", {class: "sa-bub fwd"}, h("div", {class: "sa-fw"}, taskLink(item.task, undefined, undefined, item), why, waited), what, xtra, more, acts));
       const entry = {item, node, acts, waited, what, why, xtra, xsig: "", sig: "", clicked: ""};
-      if (SAYS(item)) node.querySelector(".sa-bub").insertBefore(replyBox(entry), acts);
+      if (SAYS(item) || REPLIES(item)) node.querySelector(".sa-bub").insertBefore(replyBox(entry), acts);
       const preview = previewBox(item);
       if (preview) node.querySelector(".sa-bub").insertBefore(preview, acts);
       drawExtra(entry);
@@ -2139,7 +2237,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       if (!watchers && !shown) { clearTimeout(pollTimer); clearTimeout(pulseTimer); }
     }
     // The pop-out's calls (companion.js): the same pieces as the view, never a copy of them.
-    const replyFor = (item) => { const entry = item && (item.why === "stopped" || SAYS(item)) ? known.get(item.id) : null; return entry && !entry.done ? replyBox(entry) : null; };
+    const replyFor = (item) => { const entry = item && (REPLIES(item) || SAYS(item)) ? known.get(item.id) : null; return entry && !entry.done ? replyBox(entry) : null; };
     const previewFor = (item) => previewBox(item);
     const pop = {replyFor, previewFor, snapshot, buttonsFor, sigFor, mainOf, fullOf, asksPerson, why: whyText, extraFor: extraNodes, hasCalls: (item) => callsOf(item).length > 0, prose,
       taskLink, chat: chatOf, rich: (text) => rich(text), send: popSend, front: (task) => { if (options.front) options.front(task || ""); }, watch, subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }};

@@ -31,7 +31,6 @@
 .sf-pickbtn:hover:not(:disabled){background:var(--hover)}
 .sf-pickbtn:disabled{cursor:default;opacity:.55}
 .sf-pickbtn.on{opacity:1;border-color:var(--good-line);background:var(--good-bg)}
-.sa-bub.agent:has(> .sf-pickonly) > .sa-act{display:none}  /* the card has nothing to press for a question "which one": the buttons above are the answer */
 .sf-mark{align-self:flex-end;font-size:11px;color:var(--soft);cursor:help;font-variant-numeric:tabular-nums}
 .sf-queued .sa-bub{max-width:min(540px,100%)}
 .sf-qline{display:flex;align-items:center;gap:8px;margin-top:4px;font-size:11.5px;opacity:.8;white-space:normal}

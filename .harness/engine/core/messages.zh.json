@@ -2819,6 +2819,8 @@
   "board.new.open": "打开 task",
   "board.new.off": "agent host 没连上，现在无法创建 chat。",
   "board.new.options": "无法读取选项：{error}",
+  "board.new.unavailable": "不可用",
+  "board.closed.loading": "已关闭的任务还在载入",
   "create.refused.off": "agent host 已关闭，无法创建 chat。未创建任何内容。",
   "create.refused.not-ready": "agent host 现在没连上（可能还在启动，第一次启动可能要几分钟）。稍后再试。什么都没创建。",
   "create.refused.timeout": "agent host 没在时限内完成（电脑很忙时会这么慢）。它可能还会建好 chat 并发出消息：再按之前，先在看板上等它出现。",

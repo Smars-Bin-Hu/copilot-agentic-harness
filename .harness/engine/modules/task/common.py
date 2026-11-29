@@ -31,21 +31,26 @@ class CommandError(Exception):
 _state_refusal = threading.local()
 
 
-def mark_state_refusal() -> None:
-    """1.9.x: this thread has just refused something because the state had already changed (see `StateRefused`)."""
+def mark_state_refusal(message: str = "") -> None:
+    """1.9.x: this thread has just refused something because the state had already changed (see `StateRefused`). `message`: the words of that refusal, so that only an answer that carries them counts
+    (a refusal caught and dealt with inside the work, then another failure, is a failure). Empty: any answer of this call counts (a refusal re-raised from another thread, see vslink)."""
     _state_refusal.hit = True
+    _state_refusal.message = message
 
 
 def state_refusal_clear() -> None:
     _state_refusal.hit = False
+    _state_refusal.message = ""
 
 
-def state_refusal_taken() -> bool:
+def state_refusal_taken(answer: str = "") -> bool:
     """Did this thread refuse a call because the state had already changed since `state_refusal_clear`? Reads and clears. Only the board's calls worked out behind the page ask (`boardacts`): the page
     then says "not applied" (a neutral line that fades) instead of "failed" (red). A refusal that is not this kind (a wrong code, a missing field, a failed write) stays a failure."""
     hit = bool(getattr(_state_refusal, "hit", False))
+    message = str(getattr(_state_refusal, "message", "") or "")
     _state_refusal.hit = False
-    return hit
+    _state_refusal.message = ""
+    return hit and (not message or message == str(answer or ""))  # tied to the refusal that made the answer
 
 
 class StateRefused(CommandError):
@@ -54,7 +59,7 @@ class StateRefused(CommandError):
 
     def __init__(self, *args: Any) -> None:
         super().__init__(*args)
-        mark_state_refusal()
+        mark_state_refusal(str(args[0]) if args else "")
 
 
 def say(key: str, /, **values: Any) -> str:

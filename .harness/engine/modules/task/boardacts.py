@@ -125,15 +125,19 @@ class Acts:
             while len(self.seen) > SEEN_MAX:
                 self.seen.popitem(last=False)
             self.running += 1
-        self.accepted(cid, path, data, by)  # before the thread starts: `accepted` always comes before `done` or `failed` in the numbering
         try:
-            threading.Thread(target=self._run, args=(cid, (str(data.get("task") or "")[:200] if isinstance(data.get("task"), str) and data.get("task") else "path:" + path), work, raw, since), name="board-act", daemon=True).start()
+            told = threading.Event()  # the thread waits for it: "accepted" is announced only once the thread is really running, and always before the outcome in the numbering
+            threading.Thread(target=self._run, args=(cid, (str(data.get("task") or "")[:200] if isinstance(data.get("task"), str) and data.get("task") else "path:" + path), work, raw, since, told), name="board-act", daemon=True).start()
         except Exception:  # noqa: BLE001 - no thread to be had: the caller works it out itself
             with self.lock:
                 self.running -= 1
                 self.seen.pop(cid, None)
             meter.add("acts.fallback")
             return False
+        try:
+            self.accepted(cid, path, data, by)
+        finally:
+            told.set()
         return True
 
     def accepted(self, cid: str, path: str, data: Dict[str, Any], by: str = "page") -> None:
@@ -157,7 +161,9 @@ class Acts:
         with self.lock:
             return self.locks.setdefault(name, threading.Lock())
 
-    def _run(self, cid: str, key: str, work: Callable[[], Tuple[int, Dict[str, Any], List[str], bool]], raw: bool = False, since: float = 0.0) -> None:
+    def _run(self, cid: str, key: str, work: Callable[[], Tuple[int, Dict[str, Any], List[str], bool]], raw: bool = False, since: float = 0.0, told: Optional[threading.Event] = None) -> None:
+        if told is not None:
+            told.wait(5.0)  # never longer: a missing "accepted" must not hold the work
         names: List[str] = []
         line: Dict[str, Any]
         try:
@@ -182,7 +188,7 @@ class Acts:
                 except (TypeError, ValueError):
                     kept = None
                 line = {"state": "done", "result": kept}
-            elif status == 409 and common.state_refusal_taken():  # the rule refused because the state had already changed: not an error, the page says so in a neutral line
+            elif status == 409 and common.state_refusal_taken(str(body.get("error") or "") if isinstance(body, dict) else ""):  # the rule refused because the state had already changed: not an error, the page says so in a neutral line
                 line = {"state": "not-applied", "why": _clip(body.get("error") if isinstance(body, dict) else ""), "status": status}
             else:
                 line = {"state": "failed", "why": _clip(body.get("error") if isinstance(body, dict) else ""), "status": status}

@@ -131,8 +131,13 @@ class Refused(Exception):
     def __init__(self, why: str) -> None:
         super().__init__(why)
         self.why = why
-        if why in self.STATE_WHY:
-            common.mark_state_refusal()
+
+
+def _reraise(error: BaseException) -> BaseException:
+    """A refusal that was made on the lane thread and is raised again on the thread of the call: a refusal that says the state had already changed is marked here, where the board's act thread sees it (common.StateRefused)."""
+    if isinstance(error, Refused) and error.why in Refused.STATE_WHY:
+        common.mark_state_refusal()
+    return error
 
 
 class Guarded:
@@ -780,7 +785,7 @@ class VsLink:
             return {"session": resource, "pending": True}
         job.done.wait()  # 1.8.7: a chat with no task (a one-click skill) is waited for with no limit too: "failed" while it still goes on would make a second one
         if job.error is not None:
-            raise job.error
+            raise _reraise(job.error)
         return job.result
 
     def super_watch(self, session: str, chat: str) -> None:
@@ -809,7 +814,7 @@ class VsLink:
         self.wake.set()
         job.done.wait()  # 1.8.7: making the chat is never given up (an empty chat would be left); the view shows the agent at work meanwhile
         if job.error is not None:
-            raise job.error
+            raise _reraise(job.error)
         return job.result
 
     def check(self, task: str, kind: str) -> str:
@@ -839,7 +844,7 @@ class VsLink:
             job.cancelled = True  # a late thread must not send what the person was told failed
             raise Refused("timeout")
         if job.error is not None:
-            raise job.error
+            raise _reraise(job.error)
         return job.result
 
     def pulse(self) -> str:
@@ -900,7 +905,7 @@ class VsLink:
             job.cancelled = True  # a late thread must not answer what the person was told failed
             raise Refused("timeout")
         if job.error is not None:
-            raise job.error
+            raise _reraise(job.error)
         return job.result
 
     # --- the thread ---------------------------------------------------------------------------------------------------------

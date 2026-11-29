@@ -455,7 +455,10 @@ const CHAT = (function () {
       state.tries++;
       ask("/api/create", {step: "options"}).then((found) => { if (!state.closed) fill(found); }, () => { if (!state.closed && state.tries < 20) state.retry = setTimeout(again, 2000); });
     }
-    ask("/api/create", {step: "options"}).then(fill, (error) => { blocked.replaceChildren(h("p", null, t("board.new.options", {error: shown(error)}))); });
+    ask("/api/create", {step: "options"}).then(fill, (error) => {
+      blocked.replaceChildren(h("p", null, t("board.new.options", {error: shown(error)})));
+      for (const select of [source, model]) { select.replaceChildren(h("option", {value: ""}, t("board.new.unavailable"))); select.disabled = true; select.title = shown(error); }  // never "Working…" for ever: they say they are unavailable, and why
+    });
     levels();
     name.focus();
   }

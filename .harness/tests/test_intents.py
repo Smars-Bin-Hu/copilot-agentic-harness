@@ -164,6 +164,29 @@ s.feed({t: "ev", seq: 14, topic: "acts", state: "accepted", cid: "c-000000000000
 assert.strictEqual(STORE.read().of("a").length, 1); await advance(161000); assert.strictEqual(STORE.read().of("a").length, 0);
 """)
 
+    def test_the_reader_says_when_the_closed_tasks_are_still_loading_and_the_list_draws_no_count_then(self) -> None:
+        self.run_js(self.BASIC, r"""
+const {STORE} = api;
+const s = stream(calls[0]); s.feed({t: "hello", epoch: "e1", seq: 7, snap: {rows: {a: row("a", 1)}, order: ["a"], extra: {partial: true}}}); await settle();
+assert.strictEqual(STORE.read().partial, true);
+s.feed({t: "ev", seq: 8, topic: "rows", put: {z: row("z", 1, {status: "closed"})}, extra: {partial: null}}); await settle();
+assert.strictEqual(STORE.read().partial, false);
+""")
+        board, lobby = source("board.js"), source("lobby.js")
+        self.assertIn('partial ? t("board.closed.loading") : hidden', board)  # the note instead of the count of the closed ones
+        self.assertIn('partial && (name === "closed" || name === "all") ? ""', board)  # and no count on their chips
+        self.assertIn('partialNow ? t("board.closed.loading") : closed.length', lobby)
+
+    def test_a_whole_picture_lets_go_of_what_another_page_was_doing(self) -> None:
+        self.run_js(self.BASIC, r"""
+const {STORE} = api;
+const s = stream(calls[0]); s.feed({t: "hello", epoch: "e1", seq: 7}); await settle();
+s.feed({t: "ev", seq: 8, topic: "acts", state: "accepted", cid: "c-00000000000000aa", task: "a", action: "pause", class: 3, by: "page"}); await settle();
+assert.strictEqual(STORE.read().of("a").length, 1);
+s.feed({t: "hello", epoch: "e1", seq: 20, snap: {rows: {a: row("a", 3), b: row("b", 1)}, order: ["a", "b"]}}); await settle();   // after a gap: the end of that call may have been missed
+assert.strictEqual(STORE.read().of("a").length, 0);
+""")
+
     def test_read_gives_the_same_objects_until_something_changes_and_the_one_list_of_beings_created(self) -> None:
         self.run_js(self.BASIC, r"""
 const {STORE, ACTIONS} = api;
@@ -181,10 +204,12 @@ assert.strictEqual(STORE.read().making().length, 1);                            
         self.run_js(self.BASIC, r"""
 const {STORE, ACTIONS, INTENT} = api;
 const s = stream(calls[0]); s.feed({t: "hello", epoch: "e1", seq: 7}); await settle();
-const done = ACTIONS.call("/api/act", {action: "pause", task: "a", step: "act"}, {act: "pause"});
+const done = ACTIONS.call("/api/act", {action: "pause", task: "a", step: "act"}, {act: "pause"}); const seen = done.then(() => null, (e) => e);
 const cid = posts[0].body.cid; posts[0].ok({accepted: true, cid}); await settle();
 s.feed({t: "ev", seq: 8, topic: "acts", state: "not-applied", cid, why: "a is already paused. To go on: `harness task resume --task a`."}); await settle();
-const got = await done; assert.strictEqual(got.notApplied, true); assert.strictEqual(got.result, null);
+const refused = await seen;                                   // never a success: a caller must not read it as saved or sent, and keeps what the person typed
+assert.ok(refused && refused.notApplied === true && refused.quiet === true); assert.strictEqual(refused.message, "a is already paused.");
+assert.strictEqual(STORE.read().of("a").length, 1);                                       // the intent stays for its neutral line
 const item = STORE.read().of("a")[0];
 assert.strictEqual(item.state, "not-applied"); assert.ok(item.why.includes("harness task resume"));        // the store keeps the server's words whole
 assert.strictEqual(STORE.read().live("a").length, 0);                                   // it holds nothing any more: the buttons are free
@@ -360,7 +385,7 @@ end(1); await settle(); await settle(); assert.strictEqual(host.children.length,
 
     # ---- the List ----
     LIST = r"""
-let rows = [], making = [], hidden = 0, mode = "list", archiveTo = "", current = false, touched = new Set(), seen = new Map(), counts = {line: 0, making: 0, slide: 0, tops: 0};
+let rows = [], making = [], hidden = 0, partial = false, mode = "list", archiveTo = "", current = false, touched = new Set(), seen = new Map(), counts = {line: 0, making: 0, slide: 0, tops: 0};
 const selected = new Set(), canArchive = false, DATA = {serve: {}};
 const tableBox = h("div", {class: "card"}), more = h("p");
 let view = {filter: "all"};
@@ -372,7 +397,7 @@ const line = (row) => { counts.line++; return h("tr", {class: "r-" + row.name, "
 const makingLine = (item) => { counts.making++; return h("tr", {class: "making"}, item.name); };
 const rowTops = () => { counts.tops++; return new Map([["x", 1]]); };
 const slide = () => { counts.slide++; };
-const INTENT_SIGS = {}; const INTENT = {sigOf: (name) => INTENT_SIGS[name] || ""};
+const stored = () => true; const INTENT_SIGS = {}; const INTENT = {sigOf: (name) => INTENT_SIGS[name] || ""};
 const window = {addEventListener() {}};
 const still = true;
 """
@@ -403,7 +428,7 @@ assert.deepStrictEqual(names(), ["a", "b", "c"]); assert.strictEqual(page.counts
 const before = nodes();
 page.drawTable(); assert.strictEqual(page.counts.line, 3);                 // nothing changed: nothing made again, nothing measured
 assert.strictEqual(page.counts.tops, 1);                                   // (the first draw, when the rows came, measured once)
-const two = [R("a", 1), R("b", 2), R("c", 1)];
+const two = [all[0], R("b", 2), all[2]];                                  // the store keeps the object of a row that did not change
 page.set({rows: two, shown: two}); page.drawTable();
 assert.strictEqual(page.counts.line, 4);                                   // one row changed: one row made
 assert.strictEqual(nodes()[0], before[0]); assert.strictEqual(nodes()[2], before[2]); assert.notStrictEqual(nodes()[1], before[1]);
@@ -434,6 +459,15 @@ const fewer = moved.slice(5); at = process.hrtime.bigint(); page.set({shown: few
 assert.strictEqual(page.counts.tops, tops); assert.strictEqual(page.counts.slide, slides);   // no measuring of 200 rows
 assert.strictEqual(page.tableBox.firstChild.firstChild.children.length, 196); assert.strictEqual(page.counts.line, 200);
 assert.ok(reorder < 100 && removal < 100, reorder + " " + removal);
+""")
+
+    def test_a_change_of_the_time_fields_only_makes_the_row_again(self) -> None:
+        self.run_js_list(r"""
+const a = row("a", 1, {waited_s: 10}), b = row("b", 1);
+page.set({rows: [a, b], shown: [a, b]}); page.drawTable(); assert.strictEqual(page.counts.line, 2);
+const a2 = Object.assign({}, a, {waited_s: 40});                                  // same `v`, a new waited_s: the hub's clock fields
+page.set({rows: [a2, b], shown: [a2, b]}); page.drawTable(); assert.strictEqual(page.counts.line, 3);
+page.drawTable(); assert.strictEqual(page.counts.line, 3);                          // and the same objects again make nothing
 """)
 
     def test_the_list_moves_rows_only_when_the_order_changed_and_drops_a_row_that_left(self) -> None:

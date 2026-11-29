@@ -48,7 +48,8 @@ function makingMarks(item, short) {
   const node = h("span", {class: "mk-st " + info.tone + (short ? " short" : ""), "data-stage": info.stage, title: info.tips.join("\n")});
   if (info.stage === "refused" || info.stage === "lost") node.append(h("span", {class: "mk-dot", "aria-hidden": "true"}));
   else node.append(spinner());
-  if (!short) node.append(h("span", {class: "mk-text"}, info.text));
+  const withReason = Boolean(item.pending) && info.stage === "refused" && !short && Boolean(item.error);
+  if (!short) node.append(h("span", {class: "mk-text"}, info.text + (withReason ? (typeof document !== "undefined" && document.documentElement.lang === "zh" ? "\uff1a" : ":") : "")));  // "Not created: the disk is full"
   if (info.timed) Status.clock();
   if (info.timed) node.append(h("span", {class: "mk-time", "data-since": info.stamp}, makingClock(makingSecs(info.stamp))));
   if (item.slow) node.append(h("span", {class: "mk-slow", "aria-hidden": "true"}));
@@ -193,8 +194,8 @@ const Lobby = (function () {
         entry.row = row;
         shelf.append(entry.slot);  // in the order of the rows: the newest closed first
       });
-      dock.hidden = !closed.length;
-      dockName.textContent = t("board.lobby.zone.closed") + " \u00b7 " + closed.length;
+      dock.hidden = !closed.length && !partialNow;
+      dockName.textContent = t("board.lobby.zone.closed") + " \u00b7 " + (partialNow ? t("board.closed.loading") : closed.length);
     }
 
     // --- the card of a robot (1.6.14) ------------------------------------------------------------------------------------
@@ -398,7 +399,9 @@ const Lobby = (function () {
 
     let ready = false;  // the first draw shows the robots where they are; it does not bring them in
 
-    function update(rows, live, making) {
+    let partialNow = false;
+    function update(rows, live, making, partial) {
+      partialNow = Boolean(partial);  // the closed tasks are still loading: their count is not drawn
       liveNow = Boolean(live);
       making = making || [];
       const changed = [], came = [], gone = [];

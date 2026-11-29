@@ -83,6 +83,7 @@ const go = h("button");
 """
 
 BOARD_FAKES = r"""
+let partial = false;
 let rows = [row("x", 1)], making = [], hidden = 0, asOf = "then", archiveTo = "", vscode = null, shown = "";
 let openMenu = null, later = null;
 const drawn = [], created = [];

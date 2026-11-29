@@ -4069,6 +4069,8 @@
   "waits.intent.busy": "看板在忙，还在等。",
   "waits.intent.notapplied": "没有生效：{why}",
   "waits.intent.conflict": "这个任务的另一个改动正在进行。",
+  "waits.intent.saving": "正在保存…",
+  "waits.intent.notsaved": "没有保存：{why}",
   "desk.live.subagent.untitled": "无标题",
   "desk.live.subagent.done": "已完成",
   "desk.live.sa.wait": "等你处理",

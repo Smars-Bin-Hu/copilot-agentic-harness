@@ -291,10 +291,12 @@
       .then(() => { gateBusy = false; draw(); });
   }
 
-  function exportWrong() {
+  function exportWrong(button) {
     if (gateBusy) return;
     gateBusy = true;
-    SERVE.post("/api/export", {task: whole.task})
+    const exporting = SERVE.post("/api/export", {task: whole.task});
+    if (button && button.parentNode && typeof INTENT !== "undefined") INTENT.where(button.parentNode, exporting, t("board.serve.working"));  // class 6: the progress stands where the result will
+    exporting
       .then((data) => { whole.gate = data.result.gate; }, (error) => SERVE.failed(error))
       .then(() => { gateBusy = false; draw(); });
   }
@@ -343,7 +345,7 @@
     if (gate.count > gate.shown) nodes.push(h("p", {class: "sub"}, t("report.gate.more", {shown: gate.shown, total: gate.count})));
     if (can) {
       const button = h("button", {type: "button", class: "act", disabled: gate.wrong_open && !gateBusy ? null : "disabled"}, t("report.gate.export", {n: gate.wrong_open}));
-      button.addEventListener("click", exportWrong);
+      button.addEventListener("click", () => exportWrong(button));
       nodes.push(h("div", {class: "gate-export"}, button, h("span", {class: "sub"}, t("report.gate.export.where", {path: gate.path}))));
     }
     return card(title, nodes);

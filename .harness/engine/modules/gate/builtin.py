@@ -51,7 +51,8 @@ _JSON = r'''
   ".workspace/sandbox/tasks/*/SNAPSHOT/**",
   ".workspace/sandbox/tasks/*/OUTBOX/**",
   ".workspace/sandbox/tasks/*/READ/**",
-  ".workspace/reports/**"
+  ".workspace/reports/**",
+  ".workspace/super/**"
  ],
  "terminal": {
   "guardrail_write": [

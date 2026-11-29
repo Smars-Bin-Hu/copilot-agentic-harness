@@ -33,6 +33,8 @@ __pycache__/
 !.workspace/reports/.gitkeep
 .workspace/goals/*
 !.workspace/goals/.gitkeep
+.workspace/super/*
+!.workspace/super/.gitkeep
 
 # OS
 .DS_Store

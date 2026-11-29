@@ -188,6 +188,35 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("user.json 的 name 要是一段文字", result.stdout)
 
+    def test_the_home_of_the_super_agent_is_checked_cheaply_and_a_problem_is_a_warning(self) -> None:
+        home = self.root / ".workspace" / "super"
+        self.assertIn("super agent 的家还没有建", self.doctor().stdout)  # not made yet: fine
+        home.mkdir(parents=True)
+        (home / "home.json").write_text('{"format": 1, "born": "2026-11-29", "made_by": "1.8.61"}', encoding="utf-8")
+        result = self.doctor()
+        self.assertIn("[OK]    super agent 的家没有问题（格式 1，建于 2026-11-29）", result.stdout)
+        (home / "home.json").write_text('{"format": 9, "born": "2026-11-29"}', encoding="utf-8")
+        result = self.doctor()
+        self.assertIn("[WARN]  super agent 的家是格式 9", result.stdout)
+        self.assertEqual(result.returncode, 0)  # the board works without a home
+        (home / "home.json").write_text("{nope", encoding="utf-8")
+        self.assertIn("[WARN]  super agent 的家用不了", self.doctor().stdout)
+        (home / "home.json").write_text('{"format": 1, "born": "2026-11-29"}', encoding="utf-8")
+        home.chmod(0o500)
+        try:
+            if os.access(str(home), os.W_OK):
+                self.skipTest("this account can write to a read-only folder")
+            self.assertIn("[WARN]  super agent 的家写不了", self.doctor().stdout)
+        finally:
+            home.chmod(0o700)
+
+    def test_the_super_home_step_is_a_setup_step_the_board_tells(self) -> None:
+        sys.path.insert(0, str(ENGINE))
+        import doctor
+
+        self.assertIn("super_home", doctor.STEPS)
+        self.assertNotIn("super_home", doctor.RECORD_STEPS)
+
     def test_version_shows_the_banner_with_the_release_date_and_the_authors(self) -> None:
         """M9-1. Drawn letters on UTF-8, as this pipe is; the ASCII letters are in test_setup.BannerTests."""
         result = self.version("--version")

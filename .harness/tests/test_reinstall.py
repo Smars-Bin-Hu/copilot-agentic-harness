@@ -11,6 +11,7 @@ from pathlib import Path
 from support import GIT, HarnessTestCase, make_repo, run_git
 
 from core import reinstall, tasks
+from modules.task import superhome, superjournal
 from core.reinstall import ReinstallError
 
 TASK = f"{tasks.TASKS_DIR}/job1"
@@ -197,6 +198,66 @@ class NothingIsOverwritten(ReinstallCase):
 
 
 @unittest.skipIf(GIT is None, "no git")
+class SuperHome(ReinstallCase):
+    """The home of the super agent (`.workspace/super/`) goes over file by file, as `runtime/` does."""
+
+    HOME = ".workspace/super"
+    FILES = ("INSTRUCTIONS.md", "memory/fact-0001.md", "memory/names.json", "skills/wrap/SKILL.md", "skills/wrap/steps.json", "loops.json", "settings.json")
+
+    def make_old_home(self) -> None:
+        for rel in self.FILES:
+            self.assertTrue(superhome.write_text(self.old, rel, f"old {rel}\n" if rel.endswith(".md") else json.dumps({"from": rel}) + "\n").ok, rel)
+        self.assertTrue(superjournal.append(self.old, "turn", turn="t1"))
+        (self.old / self.HOME / ".gitkeep").write_text("", encoding="utf-8")
+        self.assertTrue(superhome.write_text(self.old, "home.json", json.dumps({"format": 1, "born": "2026-10-01", "made_by": "1.5.0"})).ok)
+
+    def test_an_old_copy_with_no_home_is_skipped_without_a_word(self) -> None:
+        result = self.apply()
+        self.assertNotIn("super", result["copied"])
+        self.assertFalse([item for item in result["skipped"] if item["what"].startswith("super")])
+        self.assertFalse(self.exists(self.HOME))
+
+    def test_a_dry_run_lists_the_group_and_writes_nothing(self) -> None:
+        self.make_old_home()
+        result = self.dry()
+        self.assertIn("super", result["would_copy"])
+        self.assertIn(reinstall.say("reinstall.runtime.files", folder="journal", count=1), result["would_copy"]["super"])
+        self.assertFalse(self.exists(self.HOME))
+
+    def test_rules_memory_skills_loops_journal_and_settings_go_over_and_born_stays(self) -> None:
+        self.make_old_home()
+        result = self.apply()
+        self.assertEqual(result["failed"], [])
+        for rel in self.FILES:
+            self.assertEqual((self.root / self.HOME / rel).read_bytes(), (self.old / self.HOME / rel).read_bytes(), rel)
+        journal = list((self.root / self.HOME / "journal").glob("*.jsonl"))
+        self.assertEqual(len(journal), 1)
+        self.assertEqual(json.loads((self.root / self.HOME / "home.json").read_text(encoding="utf-8"))["born"], "2026-10-01")
+        self.assertFalse(self.exists(f"{self.HOME}/.gitkeep"), ".gitkeep is not carried")
+        self.assertEqual(superhome.status(self.root)["state"], "ok")
+        self.assertEqual(superhome.changes(self.root), {"adopted": False, "items": []}, "the record of the old home came with its runtime")
+
+    def test_a_file_of_the_same_name_here_is_kept_and_listed_and_a_second_run_copies_nothing(self) -> None:
+        self.make_old_home()
+        put(self.root, f"{self.HOME}/INSTRUCTIONS.md", "mine\n")
+        first = self.apply()
+        self.assertEqual((self.root / self.HOME / "INSTRUCTIONS.md").read_text(encoding="utf-8"), "mine\n")
+        self.assertIn("super/INSTRUCTIONS.md", {item["what"] for item in first["skipped"]})
+        self.assertTrue(self.exists(f"{self.HOME}/loops.json"), "the rest still goes over")
+        before = sorted(path.relative_to(self.root).as_posix() for path in (self.root / self.HOME).rglob("*") if path.is_file())
+        second = self.apply()
+        self.assertNotIn("super", second["copied"])
+        self.assertEqual(sorted(path.relative_to(self.root).as_posix() for path in (self.root / self.HOME).rglob("*") if path.is_file()), before)
+        self.assertEqual((self.root / self.HOME / "INSTRUCTIONS.md").read_text(encoding="utf-8"), "mine\n")
+
+    def test_a_file_that_differs_only_in_case_is_not_written_over(self) -> None:
+        self.make_old_home()
+        put(self.root, f"{self.HOME}/instructions.md", "mine\n")
+        result = self.apply()
+        self.assertEqual((self.root / self.HOME / "instructions.md").read_text(encoding="utf-8"), "mine\n")
+        self.assertIn("super/INSTRUCTIONS.md", {item["what"] for item in result["skipped"]})
+
+
 class CompanyFiles(ReinstallCase):
     """Shipped files the company changed come over only when git in the old copy says it changed them."""
 

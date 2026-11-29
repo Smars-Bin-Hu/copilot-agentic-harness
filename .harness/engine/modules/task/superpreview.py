@@ -7,6 +7,7 @@
   deliver  (1.8.4) `{ok: true, summary, files, more}`: the summary the agent delivered (at most `SUMMARY_CHARS`), and `files` as `changes` gives them for a task that has files to promote (development and knowledge-base tasks), else `[]`. `missing` when nothing was delivered.
   call     (1.8.4) `{ok: true, call}` for `{task, kind: call, code}`: the held call with that code as the task page draws its card (`taskdesk.outbox_view`: the whole command, its layout, `seen`, the draft path), for the super view's View window.
            `seen` is `{code, files: call.seen}`, the same thing the task page's Approve sends with `approve-action`; the view must show the call (View) before it enables Approve, as the task page does. `missing`: no such call waits.
+  full     (step s9b) `{task, kind: plan|req, full: true}`: `{ok: true, text, cut, lines}`: the whole file as it is written (PLAN.md or REQ.md), for the window "Read all"; at most `MAX_FULL_BYTES` (`cut` says it was cut at a line end); `lines` counts the lines shown.
 `why` when not ok: `unknown` (no open task of that name), `kind`, `missing` (nothing to show), `error`. It only reads.
 """
 
@@ -24,6 +25,7 @@ MAX_LINES = 12
 MAX_CHARS = 160
 MAX_PLAN_BYTES = 256 * 1024
 MAX_REQ_BYTES = 256 * 1024
+MAX_FULL_BYTES = 200 * 1024
 SUMMARY_CHARS = 600
 REQ_SECTIONS = ("what to do", "what not to do", "done when", "\u8981\u505a\u4ec0\u4e48", "\u4e0d\u505a\u4ec0\u4e48", "\u505a\u5b8c\u7684\u6807\u51c6")  # the template's headings in both languages, as `tasks._REQ_ASKS` has them (written as escapes: the engine has no Chinese text outside the tables)
 HEADING = re.compile(r"^#{1,6}\s+(.*)$")
@@ -168,6 +170,22 @@ def call(root: Any, task: str, code: Any) -> Dict[str, Any]:
     return {"ok": True, "call": found} if found else {"ok": False, "why": "missing"}
 
 
+def full(root: Any, task: str, kind: str) -> Dict[str, Any]:
+    """The whole PLAN.md or REQ.md as written, for "Read all": read at most `MAX_FULL_BYTES` plus one byte, cut at the last line end when it is longer."""
+    path = tasks.plan_file(root, task) if kind == "plan" else tasks.task_dir(root, task) / tasks.REQ_FILE
+    if not path.is_file():
+        return {"ok": False, "why": "missing"}
+    with path.open("rb") as handle:
+        raw = handle.read(MAX_FULL_BYTES + 1)
+    cut = len(raw) > MAX_FULL_BYTES
+    text = raw[:MAX_FULL_BYTES].decode("utf-8-sig", errors="replace")
+    if cut and "\n" in text:
+        text = text[: text.rindex("\n")]
+    if not text.strip():
+        return {"ok": False, "why": "missing"}
+    return {"ok": True, "text": text, "cut": cut, "lines": len(text.splitlines())}
+
+
 def preview(root: Any, data: Dict[str, Any]) -> Dict[str, Any]:
     """The answer for `{task, kind}`. See the head of this file."""
     try:
@@ -175,6 +193,8 @@ def preview(root: Any, data: Dict[str, Any]) -> Dict[str, Any]:
         if not task:
             return {"ok": False, "why": "unknown"}
         kind = data.get("kind")
+        if data.get("full") is True and kind in ("plan", "req"):
+            return full(root, task, kind)
         if kind == "plan":
             return plan(root, task)
         if kind == "changes":

@@ -504,3 +504,14 @@ a.sa-task:hover{text-decoration:underline}
 .sa-hsum.on i::after{left:10px;background:var(--card)}
 @media (prefers-reduced-motion:reduce){.sa-row.note.sa-nflash .sa-bub{animation:none}}
 .sa-row.note .sa-ntask{font-weight:600;max-width:min(260px,60%)}
+/* Step 9b, what is inside a card: Do not approve, Read all, the file of a saved report, the go-on button */
+.sa-norow{flex:1 1 100%;display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;font-size:12.5px}
+.sa-norow[hidden]{display:none}
+.sa-norow .sa-noline{flex:1 1 180px;width:auto;min-width:0;box-sizing:border-box}
+.sa-norow .sa-noline:disabled{opacity:.5}
+.sa-nochip{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:999px;padding:1px 10px}
+.sa-nochip.on{border-color:var(--hot-line);background:var(--hot-bg);color:var(--hot)}
+.sa-pvall{margin:2px 0 4px;font-size:12px;padding:1px 10px;border-radius:999px}
+.sa-pvfull{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:12.5px var(--mono);line-height:1.5}
+.sa-pvfoot{align-items:center;gap:8px;flex-wrap:wrap}
+.sa-actfile{font:12px var(--mono);display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}

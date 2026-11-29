@@ -222,7 +222,7 @@ class DialogTests(unittest.TestCase):
     def test_send_to_a_task_waiting_on_its_own_question_carries_only_the_persons_words(self) -> None:
         words = "tell " + A + " to use the second option"
         item = {"kind": "send", "task": A, "fields": {"goal": "the model's own goal", "scope": "s", "done": "d"}, "text": "the model's text"}
-        for why in ("question", "stopped"):
+        for why in ("question", "asking", "stopped"):
             found = self.one(words, item, open_row(A, why=why, chat={"bound": True, "state": "idle"}))
             self.assertEqual((found["verdict"], found["calls"][-1]["body"]["text"]), ("do", words), why)
         found = self.one(words, item, open_row(A, chat={"bound": True, "state": "idle"}))

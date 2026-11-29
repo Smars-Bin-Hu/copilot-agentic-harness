@@ -137,6 +137,10 @@ def works(row: Dict[str, Any]) -> bool:
     return row.get("state") == "working" or row.get("active") is True or chat.get("state") in ("busy", "working")
 
 
+OWN_WORDS = ("question", "asking", "stopped")  # the chat waits for the person's answer: in its ask tool as the host tells it (`question`), as the hook marked it (`asking`: the row says this while the
+# link has not seen the request), or after it stopped. `superdirect.send` then says the text to the chat as the answer, whatever the row says: it must be the person's own words
+
+
 def put(task: str, path: str, **body: Any) -> Dict[str, Any]:
     return {"path": path, "body": dict(body, task=task)}
 
@@ -149,7 +153,7 @@ def calls_of(key: str, proposal: Dict[str, Any], row: Dict[str, Any], words: str
     """The calls the page would send for this proposal (Table B of the inventory). The caller has checked that it may press."""
     task = proposal["task"]
     if key == "send":
-        text = words.strip() if row.get("waiting_why") in ("question", "stopped") else proposal["text"]  # the answer to the task's own question is the person's own words
+        text = words.strip() if row.get("waiting_why") in OWN_WORDS else proposal["text"]  # the answer to the task's own question is the person's own words
         body: Dict[str, Any] = {"text": text}
         if proposal.get("new_chat") is True:
             body["new_chat"] = True
@@ -208,7 +212,7 @@ def dialog(key: str, proposal: Dict[str, Any], row: Dict[str, Any], words: str, 
             return "card", "reopen-new"
     if key == "pause" and works(row):
         return "card", "working"
-    if key == "send" and row.get("waiting_why") in ("question", "stopped") and not 0 < len(words.strip()) <= superact.MAX_SEND:
+    if key == "send" and row.get("waiting_why") in OWN_WORDS and not 0 < len(words.strip()) <= superact.MAX_SEND:
         return "card", "words"
     if key == "dismiss action" and not held_codes(row):
         return "card", "codes"

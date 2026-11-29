@@ -227,4 +227,4 @@ html.lite .wb-in{animation:none}
 .wb-bill td{padding:2px 0;border-top:1px solid var(--line)}
 .wb-bill .wb-bn{text-align:right;font-family:var(--mono);white-space:nowrap;padding-left:8px}
 .wb-bill tr.wb-bt td{border-top:1px solid var(--line2);font-weight:600}
-@media (max-width:640px){.wb-top .wb-name{display:none}.wb-top .sa-hbar .sa-hstat{max-width:none}.wb-top .sa-hstat .sa-sep,.wb-top .sa-hstat .sa-st-old{display:none}.wb-top .sa-hsum span{display:none}.wb-top{gap:6px;padding:0 8px}}
+@media (max-width:640px){.wb-top .wb-name{display:none}.wb-top .sa-hbar .sa-hstat{max-width:none;flex:none}.wb-top .sa-hstat .sa-sep,.wb-top .sa-hstat .sa-st-old{display:none}.wb-top .sa-hsum span{display:none}.wb-top{gap:6px;padding:0 8px}}

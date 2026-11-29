@@ -3,7 +3,7 @@
 "use strict";
 
 const CHAT = (function () {
-  const ask = (path, body) => SERVE.post(path, body).then((data) => data.result);
+  const ask = (path, body, mark) => (mark ? ACTIONS.call(path, body, mark) : SERVE.post(path, body)).then((data) => data.result);  // `mark`: a call of a button that is worked out behind (actions.js): the store holds it while it runs
   const shown = (error) => (error && error.message) || String(error);
 
   // The model a message goes with (1.6.101): on every dialog that sends to an agent. A chat that works on a task (`task`): the task's own model (Task settings), else the last one picked for a task in
@@ -67,7 +67,7 @@ const CHAT = (function () {
           const context = sizes.chosen();
           if (!task) return {model: model.value, thinking: level.value, ...(context ? {context} : {})};
           if ((state.current.id || "") === model.value && (state.current.thinking || "") === level.value && sizes.same(of(model.value), state.current.context)) return {};
-          return ask("/api/setting", {task, id: model.value, thinking: level.value, context}).then(() => { state.current = {id: model.value, thinking: level.value, context}; return {}; });
+          return ask("/api/setting", {task, id: model.value, thinking: level.value, context}, {act: "setting"}).then(() => { state.current = {id: model.value, thinking: level.value, context}; return {}; });
         });
       },
     };
@@ -197,17 +197,17 @@ const CHAT = (function () {
       }, 250);
     }
     note.addEventListener("input", () => { state.note = note.value; sync(); refresh(); });
-    const poll = setInterval(() => { if (!state.busy) refresh(); }, 5000);  // the chat may become idle (or busy) while the panel is open
+    const poll = setInterval(() => { if (!state.busy && !document.hidden) refresh(); }, 5000);  // the chat may become idle (or busy) while the panel is open
     const close = () => { clearInterval(poll); clearTimeout(state.timer); view.close(); };
     no.addEventListener("click", close);
     save.addEventListener("click", () => {
       state.busy = true; sync();
-      ask("/api/draft", {task: row.name, text: state.note}).then(() => { note.value = ""; state.note = ""; state.busy = false; refresh(); sync(); },
+      ask("/api/draft", {task: row.name, text: state.note}, {act: "draft"}).then(() => { note.value = ""; state.note = ""; state.busy = false; refresh(); sync(); },
         (error) => { state.busy = false; said.replaceChildren(...SERVE.reasons(shown(error))); sync(); });
     });
     send.addEventListener("click", () => {
       state.busy = true; send.textContent = t("board.serve.working"); sync();
-      pick.apply().then(() => ask("/api/send", {task: row.name, kind: "go", lang: state.lang, note: state.note, body: "", step: "act"})).then(() => { close(); SERVE.done(); }, (error) => {
+      pick.apply().then(() => ask("/api/send", {task: row.name, kind: "go", lang: state.lang, note: state.note, body: "", step: "act"}, {act: "go"})).then(() => { close(); SERVE.done(); }, (error) => {
         state.busy = false; send.textContent = t("desk.send.go"); sync();
         if (error.data && error.data.fallback) state.text = error.data.fallback;  // the text that was refused stays in the copy button
         said.replaceChildren(...SERVE.reasons(shown(error)), h("p", {class: "sub"}, t("desk.send.copy.hint")));
@@ -227,8 +227,8 @@ const CHAT = (function () {
     const view = SERVE.dialog([h("h2", null, t("board.action.stop") + " · " + row.name), h("p", null, t("desk.stop.hint")), h("div", {class: "row"}, go, no), said]);
     no.addEventListener("click", view.close);
     go.addEventListener("click", () => {
-      go.disabled = true;
-      ask("/api/stop", {task: row.name}).then(() => { view.close(); SERVE.done(); }, (error) => { go.disabled = false; said.replaceChildren(...SERVE.reasons(shown(error))); });
+      go.disabled = true; go.textContent = t("board.serve.working");
+      ask("/api/stop", {task: row.name}, {act: "stop"}).then(() => { view.close(); SERVE.done(); }, (error) => { go.disabled = false; go.textContent = t("desk.stop.go"); said.replaceChildren(...SERVE.reasons(shown(error))); });
     });
   }
 
@@ -286,9 +286,10 @@ const CHAT = (function () {
     const kbBox = h("div", {class: "new-kb"});  // the knowledge base domains a task may be about: ticks, and "None" (a choice of its own). Drawn when the options come.
     const go = h("button", {type: "button", class: "act hot primary", disabled: "disabled"}, t("board.new.go"));
     const no = h("button", {type: "button", class: "act"}, t("board.serve.cancel"));
+    const pickLang = (lang) => { state.lang = lang; langChips.forEach((item, at) => { const on = ["en", "zh"][at] === lang; item.classList.toggle("on", on); item.setAttribute("aria-pressed", on ? "true" : "false"); }); };
     const langChips = ["en", "zh"].map((lang) => {
       const chip = h("button", {type: "button", class: "chip" + (lang === "en" ? " on" : ""), "aria-pressed": lang === "en" ? "true" : "false"}, t("desk.send.lang." + lang));
-      chip.addEventListener("click", () => { state.lang = lang; langChips.forEach((item, at) => { const on = ["en", "zh"][at] === lang; item.classList.toggle("on", on); item.setAttribute("aria-pressed", on ? "true" : "false"); }); refresh(); });
+      chip.addEventListener("click", () => { pickLang(lang); refresh(); });
       return chip;
     });
     const view = SERVE.dialog([h("h2", null, t("board.new.title")), blocked,
@@ -371,6 +372,7 @@ const CHAT = (function () {
     thinking.addEventListener("change", () => { state.touched.thinking = true; keepPick(); });
     room.addEventListener("change", keepPick);
     go.addEventListener("click", () => {
+      if (typeof STORE !== "undefined" && STORE.on() && typeof ACTIONS !== "undefined") { place(); return; }
       state.busy = true; go.textContent = t("board.new.working"); sync(); said.replaceChildren();
       ask("/api/create", {...body("act"), attachments: files.list()}).then((found) => {
         clearTimeout(state.timer);
@@ -386,6 +388,15 @@ const CHAT = (function () {
         done.focus();
       }, (error) => { state.busy = false; go.textContent = t("board.new.go"); sync(); said.replaceChildren(...SERVE.reasons(shown(error))); });
     });
+    // 1.9.x, with the store on: the form closes at the press and the task is a pending row ("Being created") in the List and the Lobby at once. What was typed rides on the row (`form`), so Retry opens
+    // the form again with it. An answer that fails turns the row red with the server's reason (ACTIONS.run); one that is ok changes nothing here: the server's `making` entry or the row takes the place.
+    function place() {
+      const sent = {...body("act"), attachments: files.list()};
+      const form = {name: name.value.trim(), kind: kind.value, domains: Array.from(state.domains), text: text.value, skill: state.skill, thinking: thinking.value, source: source.value, links: links.value, lang: state.lang, grill: grill.checked};
+      const at = new Date().toISOString();
+      close();
+      ACTIONS.run({path: "/api/create", body: sent, pending: {name: form.name, kind: form.kind, act: "create", since: at, form}}).then(() => SERVE.done(), () => { /* the row says it */ });
+    }
     // The options answer fills source, model, thinking, the knowledge base and the link types. It never resets what the person has already picked (kind, source, model, thinking), and it can come again (F4).
     function fill(found) {
       const first = !state.options;
@@ -423,9 +434,14 @@ const CHAT = (function () {
           }
           drawKb();
           text.value = filled.text || "";
+          if (filled.source && [...source.options].some((option) => option.value === filled.source)) source.value = filled.source;  // 1.9.x: a form opened again by Retry
+          if (filled.links) links.value = filled.links;
+          if (filled.lang) pickLang(filled.lang);
+          if (filled.grill) grill.checked = true;
           state.skill = filled.skill || "";  // the server makes "Use the skill", or the /<skill> it sends once the task is open (1.8.2)
           if (filled.thinking && [...thinking.options].some((option) => option.value === filled.thinking)) thinking.value = filled.thinking;  // a skill that needs it sets the thinking; the model stays the person's
           if (filled.note) blocked.after(h("p", {class: "sub"}, filled.note));
+          if (filled.failed) blocked.after(h("p", {class: "bad", role: "alert"}, t("waits.pending.failed.form", {error: filled.failed})));  // 1.9.x: Retry of a row that was not created: why, in the words and the colour of an error
         }
       }
       if (!found.ready) blocked.replaceChildren(h("p", null, t("board.new.off")), h("p", {class: "sub"}, t("board.vs.why." + (found.why || "starting"))));
@@ -439,7 +455,10 @@ const CHAT = (function () {
       state.tries++;
       ask("/api/create", {step: "options"}).then((found) => { if (!state.closed) fill(found); }, () => { if (!state.closed && state.tries < 20) state.retry = setTimeout(again, 2000); });
     }
-    ask("/api/create", {step: "options"}).then(fill, (error) => { blocked.replaceChildren(h("p", null, t("board.new.options", {error: shown(error)}))); });
+    ask("/api/create", {step: "options"}).then(fill, (error) => {
+      blocked.replaceChildren(h("p", null, t("board.new.options", {error: shown(error)})));
+      for (const select of [source, model]) { select.replaceChildren(h("option", {value: ""}, t("board.new.unavailable"))); select.disabled = true; select.title = shown(error); }  // never "Working…" for ever: they say they are unavailable, and why
+    });
     levels();
     name.focus();
   }
@@ -462,10 +481,12 @@ const CHAT = (function () {
       h("pre", {class: "send-preview"}, found.command || "-"),
       h("p", {class: "sub"}, t("board.ask.call", {tool: found.tool || "-", id: found.tool_call_id})), found.count > 1 ? h("p", {class: "sub"}, t("board.ask.more", {count: found.count - 1})) : null,
       h("div", {class: "row send-actions"}, allow, deny, no), said]);
+    const labels = [allow.textContent, deny.textContent];
     const decide = (decision) => {
       allow.disabled = deny.disabled = true;
-      ask("/api/confirm", {task: row.name, id: found.id, tool_call_id: found.tool_call_id, digest: found.digest, decision}).then(() => { decided = {task: row.name, kind: decision, at: Date.now()}; view.close(); SERVE.done(); },
-        (error) => { allow.disabled = deny.disabled = false; said.replaceChildren(...SERVE.reasons(shown(error))); });
+      (decision === "allow" ? allow : deny).textContent = t("board.serve.working");  // the press is drawn now; the window closes when the server says it is done
+      ask("/api/confirm", {task: row.name, id: found.id, tool_call_id: found.tool_call_id, digest: found.digest, decision}, {act: "confirm", key: found.id}).then(() => { decided = {task: row.name, kind: decision, at: Date.now()}; view.close(); SERVE.done(); },
+        (error) => { allow.disabled = deny.disabled = false; allow.textContent = labels[0]; deny.textContent = labels[1]; said.replaceChildren(...SERVE.reasons(shown(error))); });
     };
     allow.addEventListener("click", () => decide("allow"));
     deny.addEventListener("click", () => decide("deny"));
@@ -546,7 +567,7 @@ const CHAT = (function () {
       const answers = {};
       for (const [key, value] of Object.entries(values)) if (value !== undefined) answers[key] = value;
       for (const [key, text] of Object.entries(typed)) if (text.trim()) answers[key] = {value: values[key], free: text};
-      ask("/api/answer", {task: row.name, id: found.id, request_id: found.request_id, digest: found.digest, answers}).then(() => { decided = {task: row.name, kind: "answer", text: answerText(found, answers), at: Date.now()}; view.close(); SERVE.done(); },
+      ask("/api/answer", {task: row.name, id: found.id, request_id: found.request_id, digest: found.digest, answers}, {act: "answer", key: found.id}).then(() => { decided = {task: row.name, kind: "answer", text: answerText(found, answers), at: Date.now()}; view.close(); SERVE.done(); },
         (error) => { send.textContent = t("board.ask.send"); ready(); said.replaceChildren(...SERVE.reasons(shown(error))); });
     });
     no.addEventListener("click", view.close);
@@ -571,8 +592,9 @@ const CHAT = (function () {
     let kind, title, target, body = [], acts = [];
     const decide = (buttons, decision) => {
       buttons.forEach((button) => { button.disabled = true; });
-      ask("/api/confirm", {task: row.name, id: found.id, tool_call_id: found.tool_call_id, digest: found.digest, decision}).then(() => { decided = {task: row.name, kind: decision, at: Date.now()}; SERVE.done(); },
-        (error) => { buttons.forEach((button) => { button.disabled = false; }); said.replaceChildren(...SERVE.reasons(shown(error))); });
+      ask("/api/confirm", {task: row.name, id: found.id, tool_call_id: found.tool_call_id, digest: found.digest, decision}, {act: "confirm", key: found.id}).then(() => { decided = {task: row.name, kind: decision, at: Date.now()}; SERVE.done(); },
+        (error) => { INTENT.collapse(card, row.name, "confirm", found.id); buttons.forEach((button) => { button.disabled = false; }); said.replaceChildren(...SERVE.reasons(shown(error))); });
+      INTENT.collapse(card, row.name, "confirm", found.id);  // the decision is on its way: the card is one line, "Sent: Allow", until the board confirms (intent.js)
     };
     if (found.kind === "confirm") {
       const result = found.stage === "result";
@@ -586,6 +608,7 @@ const CHAT = (function () {
       yes.addEventListener("click", () => decide([yes, no], "allow"));
       no.addEventListener("click", () => decide([yes, no], "deny"));
       acts = [yes, no];
+      if (ACTIONS.marked(row.name, "confirm", found.id)) acts.forEach((one) => { one.disabled = true; });  // 1.9.x: the decision is on its way (the store's mark): a card drawn again meanwhile stays off
       details.push(h("p", null, t(result ? "board.ask.result.hint" : "board.ask.confirm.hint")), found.title ? h("p", null, found.title) : null, found.intention ? h("p", null, found.intention) : null,
         result ? h("p", {class: "sub"}, t("board.ask.result.command", {command: found.command || "-"})) : null);
     } else if (found.kind === "auth") {
@@ -611,11 +634,13 @@ const CHAT = (function () {
         box.addEventListener("input", () => { go.disabled = !box.value.trim(); });
         go.addEventListener("click", () => {
           go.disabled = true; go.textContent = t("board.serve.working");
-          ask("/api/answer", {task: row.name, id: found.id, request_id: found.request_id, digest: found.digest, answers: {[single.id]: box.value}}).then(() => { decided = {task: row.name, kind: "answer", text: one(box.value, 60), at: Date.now()}; SERVE.done(); },
-            (error) => { go.textContent = t("board.ask.card.answer"); go.disabled = !box.value.trim(); said.replaceChildren(...SERVE.reasons(shown(error))); });
+          ask("/api/answer", {task: row.name, id: found.id, request_id: found.request_id, digest: found.digest, answers: {[single.id]: box.value}}, {act: "answer", key: found.id}).then(() => { decided = {task: row.name, kind: "answer", text: one(box.value, 60), at: Date.now()}; SERVE.done(); },
+            (error) => { INTENT.collapse(card, row.name, "answer", found.id); go.textContent = t("board.ask.card.answer"); go.disabled = !box.value.trim(); said.replaceChildren(...SERVE.reasons(shown(error))); });
+          INTENT.collapse(card, row.name, "answer", found.id);
         });
         body.push(box);
         acts = [go];
+        if (ACTIONS.marked(row.name, "answer", found.id)) { go.disabled = true; go.textContent = t("board.serve.working"); box.disabled = true; }  // as above: the answer is on its way
         if (single.kind === "other") details.push(otherNote(single));
       } else {
         const listed = qs.filter((item) => (item.title || "").trim() && (item.title || "").trim() !== String(found.message || "").trim());  // a question whose title is the message itself is said once
@@ -634,9 +659,14 @@ const CHAT = (function () {
     const dt = h("button", {type: "button", class: "wc-dt", "aria-expanded": "false"}, h("span", {class: "wc-chev", "aria-hidden": "true"}, "\u203a"), t("board.ask.card.details"));
     dt.addEventListener("click", () => { dtBody.hidden = !dtBody.hidden; dt.setAttribute("aria-expanded", String(!dtBody.hidden)); });
     const icon = h("span", {class: "wc-ico"}); icon.append(lineSvg(WC_ICONS[kind]));
-    return h("section", {class: "tk-need strong wc", "data-action": found.kind, "data-stage": found.stage || ""},
+    const card = h("section", {class: "tk-need strong wc", "data-action": found.kind, "data-stage": found.stage || ""},
       h("div", {class: "wc-h"}, icon, h("span", {class: "wc-t"}, title), target ? h("span", {class: "wc-nm", title: target}, target) : null, more, opts.waited || null),
       ...body, acts.some(Boolean) ? h("div", {class: "wc-acts"}, ...acts.filter(Boolean)) : null, said, dt, dtBody);
+    if (typeof INTENT !== "undefined") {  // a card drawn while its decision is on its way is the one line too
+      INTENT.collapse(card, row.name, "confirm", found.id);
+      INTENT.collapse(card, row.name, "answer", found.id);
+    }
+    return card;
   }
 
   return {panel, stop, withdraw, create, seen, confirm, question, card, fileTray, modelPick, decided: () => decided};

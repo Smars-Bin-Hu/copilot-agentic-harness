@@ -563,12 +563,6 @@ class ListTests(LifeCase):
         for good in ("sales-daily_load.v2", "销售日报-慢", "A1.b-c_d", "x+y@z"):
             self.new(good, "qa")
 
-    def test_doctor_warns_about_a_task_folder_that_has_such_a_name_already(self) -> None:
-        (self.root / BASE / "old&name").mkdir(parents=True)
-        done = self.cli("doctor")
-        self.assertIn("old&name", done.stdout)
-        self.assertIn("[WARN]", done.stdout.split("old&name")[0].splitlines()[-1])
-
     def test_a_dry_run_and_a_broken_promote_are_named(self) -> None:
         self.new("job", "dev")
         self.stopped()  # 1.8.49: a list shows a wait once the agent has stopped
@@ -633,6 +627,95 @@ class RequirementFileTests(LifeCase):
         """A look at a server is a Q&A: the agent answers, writes it down and delivers it; it never closes the task (C13: the person accepts)."""
         self.assertIn("task deliver --task quick", self.new("quick", "qa")["next"])
         self.assertNotIn("task close", self.new()["next"])
+
+
+class HeldCallStopTests(LifeCase):
+    """LW-3: a call of this prompt waits for the person's approval and the agent ends its turn without waiting for it: one reminder at Stop, with the wait to run."""
+
+    COMMAND = 'tk comment T-7 "PR 12 merged"'
+
+    def setUp(self) -> None:
+        super().setUp()
+        from core import approvals
+
+        self.approvals = approvals
+        self.new()
+        self.prompt()
+
+    def prompt(self, text: str = "post the comment") -> None:
+        self.hook(payload("UserPromptSubmit", S1, prompt=text))
+
+    def hold(self, command: str = "", ago: float = 0.0) -> str:
+        return self.approvals.request(self.root, "vscode", S1, command or self.COMMAND, 10, now=time.time() - ago, file=self.approvals.ACTIONS, extra={"system": "tickets", "verb": "write", "task": self.data()["task"]})
+
+    def mark(self, code: str, state: str, lap: bool = False) -> None:
+        self.assertTrue(self.approvals.wait_mark(self.root, code, state, 10, file=self.approvals.ACTIONS, lap=lap))
+
+    def stop(self, active: bool = False) -> Dict[str, Any]:
+        return self.hook(payload("Stop", S1, stop_hook_active=active))
+
+    def test_a_held_call_nobody_waits_for_is_reminded_once(self) -> None:
+        code = self.hold()
+        first = self.stop()
+        self.assertEqual(first["decision"], "block")
+        self.assertIn(f"wait --approval {code}", first["reason"])
+        self.assertIn("tk comment T-7", first["reason"])
+        self.assertEqual(self.stop(active=True), {}, "the second Stop of the block goes through")
+        self.assertEqual(self.stop(), {}, "said once for this prompt, not in a loop")
+        self.assertIn("held_call_not_waited", [row.get("kind") for row in self.session_log(S1)])
+
+    def test_two_held_calls_are_one_reminder(self) -> None:
+        self.hold()
+        self.hold("tk close T-8")
+        first = self.stop()
+        self.assertEqual(first["decision"], "block")
+        self.assertEqual(self.stop(), {})
+
+    def test_no_held_call_nothing_said(self) -> None:
+        self.assertEqual(self.stop(), {})
+        code = self.hold()
+        self.approvals.approve(self.root, code, 10, file=self.approvals.ACTIONS)
+        self.assertEqual(self.stop(), {}, "a call the person has decided on waits for nobody")
+
+    def test_a_call_whose_laps_are_used_up_is_not_asked_for_again(self) -> None:
+        """The wait itself told the agent to end its turn: the hook must not send it back."""
+        code = self.hold()
+        for _lap in range(3):
+            self.mark(code, "lap", lap=True)
+        self.mark(code, "timeout", lap=True)
+        self.assertEqual(self.stop(), {})
+
+    def test_a_lap_that_ended_with_more_to_go_is_asked_for(self) -> None:
+        code = self.hold()
+        self.mark(code, "lap", lap=True)
+        self.assertEqual(self.stop()["decision"], "block", "it was told to wait once more and ends its turn")
+
+    def test_a_wait_that_runs_now_is_left_alone(self) -> None:
+        self.mark(self.hold(), "running")
+        self.assertEqual(self.stop(), {})
+
+    def test_a_call_from_before_the_persons_last_message_is_left_alone(self) -> None:
+        self.hold(ago=3600)
+        self.assertEqual(self.stop(), {}, "the person has spoken since: they know it waits")
+
+    def test_a_call_of_another_task_is_not_this_ones(self) -> None:
+        self.approvals.request(self.root, "vscode", S2, self.COMMAND, 10, file=self.approvals.ACTIONS, extra={"task": "some/other"})
+        self.assertEqual(self.stop(), {})
+
+    def test_a_delivered_task_is_not_sent_back_to_wait(self) -> None:
+        self.cli_json("task", "deliver", "--task", "job", "--summary", "RCA done. Look at RCA.md.")
+        self.hold()
+        self.assertEqual(self.stop(), {})
+
+    def test_the_persons_next_message_gives_the_laps_back(self) -> None:
+        code = self.hold()
+        for _lap in range(4):
+            self.mark(code, "timeout", lap=True)
+        self.prompt("I am back, wait for me")
+        entry = self.approvals.find(self.root, code, 10, file=self.approvals.ACTIONS)
+        self.assertEqual(entry["wait"]["laps"], 0)
+        self.prompt("/harness-ask what waits?")
+        self.assertEqual(self.stop(), {}, "and that older call is not asked for at Stop")
 
 
 class RelayReminderTests(LifeCase):
@@ -824,6 +907,7 @@ class MessageTests(unittest.TestCase):
             "acct.plan.", "acct.sw.", "menu.copilot.",  # 1.8.38, 1.8.39 (topmenu.js: the state of the Copilot check): acct.js builds the key from the plan and the switch's name (copilotacct.SWITCHES)
             "desk.calls.filter.", "desk.calls.why.", "desk.calls.outcome.", "desk.calls.verb.", "desk.scripts.last.",  # callrows.js builds the key from a filter, why no output was kept, how a call ended, its verb
             "waits.what.",  # 1.8.5: common.js startingTip builds the key from what the board sent (`starting.what`)
+            "waits.intent.",  # 1.9.x step 51: intent.js builds the key from the in-progress word of the action table (actions.js `TABLE`: pausing, resuming ...)
             "desk.set.open.why.",  # 1.8.51: desk.js builds the key from `systems.may_open`'s word (read-only, locked, no)
             "desk.outbox.told.", "desk.outbox.tell.why.",  # 1.8.55: desk.js builds the key from how the agent heard an approval (wait, steer, message); boardserve.tell_refusal from why the board could not tell it
             "report.perf.owner.","report.perf.confidence.", "report.perf.metric.", "report.perf.origin.", "report.perf.why.", "report.perf.chain.", "report.perf.priority.", "report.perf.outcome.", "report.perf.fact.",  # 1.7.41: the review page builds the key from an owner, an origin, a fact and so on (perfpage.js)

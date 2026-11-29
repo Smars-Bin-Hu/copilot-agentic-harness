@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import pathlib
+import threading
 import shutil
 import subprocess
 import sys
@@ -11,6 +14,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
+from unittest import mock
 
 os.environ.setdefault("HARNESS_VSCODE_CLI", "off")  # no test touches the real VS Code of the machine (core/ahp.py reads this)
 os.environ.setdefault("HARNESS_GH", "off")  # nor the real gh and its sign-in (core/ghauth.py reads this)
@@ -102,6 +106,30 @@ def subagent_stop(session_id: str, agent: str, child_session_id: str = "", messa
         last_assistant_message=message,
         stop_reason="end_turn",
     )
+
+
+@contextlib.contextmanager
+def counting_stats() -> Iterator[List[str]]:
+    """1.9.x: the paths this thread asks the file system about (`os.stat`, `os.lstat`, and `Path.stat` of Python 3.9, which keeps its own copy of `os.stat`) while the block runs. Other threads are not counted."""
+    seen: List[str] = []
+    me = threading.get_ident()
+
+    def wrap(real: Any) -> Any:
+        def counted(path: Any, *arguments: Any, **keywords: Any) -> Any:
+            if threading.get_ident() == me:
+                seen.append(str(path))
+            return real(path, *arguments, **keywords)
+
+        return counted
+
+    patches = [mock.patch.object(os, "stat", wrap(os.stat)), mock.patch.object(os, "lstat", wrap(os.lstat))]
+    accessor = getattr(pathlib, "_NormalAccessor", None)  # Python 3.9: Path.stat goes through here, not through `os.stat` looked up again
+    if accessor is not None:
+        patches += [mock.patch.object(accessor, name, staticmethod(wrap(getattr(accessor, name)))) for name in ("stat", "lstat") if hasattr(accessor, name)]
+    with contextlib.ExitStack() as stack:
+        for patch in patches:
+            stack.enter_context(patch)
+        yield seen
 
 
 def make_root(root: Path, with_registry: bool = True, with_policy: bool = True) -> None:

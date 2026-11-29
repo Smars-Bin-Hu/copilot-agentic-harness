@@ -81,6 +81,10 @@ const SERVE = (function () {
     return Promise.reject(Object.assign(new Error(data.error || response.status), {data}));
   }), () => Promise.reject(Object.assign(new Error(t("board.serve.stopped")), {offline: true}))));
 
+  // A POST whose answer is not read here (1.9.x): the Response itself, once the pairing is done, for a body read as a stream (store.js) or a long wait. `signal` ends it. No answer at all is `offline`.
+  const wire = (path, body, signal) => ready.then(() => fetch(path, {method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json", "X-Harness-Board": "1"}, body: JSON.stringify(body || {}), signal}))
+    .catch((error) => Promise.reject(Object.assign(new Error(t("board.serve.stopped")), {offline: true, aborted: Boolean(error && error.name === "AbortError")})));
+
   // A POST with a deadline and nothing else: no bar for an unpaired browser, no reload. The Enter screen asks with it: a stalled server is an error line there, never a hang.
   function call(path, body, seconds) {
     return waitOn(callNow(path, body, seconds), path);
@@ -217,8 +221,9 @@ const SERVE = (function () {
     });
     go.addEventListener("click", () => {
       go.disabled = true;
-      post("/api/archive", body("act")).then(() => { view.close(); done(); },
-        (error) => { said.replaceChildren(...reasons(error.message)); go.disabled = false; });
+      go.textContent = t("board.serve.working");
+      ACTIONS.call("/api/archive", body("act"), {act: "archive", tasks: names, task: names[0]}).then(() => { view.close(); done(); },  // 1.9.x: worked out behind: the window says "Working…" until the server says done; the rows of these tasks show it too
+        (error) => { said.replaceChildren(...reasons(error.message)); go.disabled = false; go.textContent = t("board.archive.go", {count: names.length}); });
     });
     to.focus();
     if (!to.value.trim()) said.replaceChildren(h("p", {class: "sub"}, t("board.archive.need")));
@@ -258,15 +263,18 @@ const SERVE = (function () {
       tell.addEventListener("click", () => {
         const text = t("board.close.words", {task: row.name, words: words.value.trim().replace(/\s+/g, " ")});
         if (!row.chat.bound) { view.close(); return DOCK.start("harness-my-task", text, null, row.name); }
-        tell.disabled = true;
-        (pick ? pick.apply() : Promise.resolve()).then(() => post("/api/send", {task: row.name, kind: "answer", lang: "", note: "", body: "/harness-my-task " + text, step: "act"})).then(() => { view.close(); done(); },
-          (error) => { said.replaceChildren(...reasons(error.message)); tell.disabled = false; });
+        const label = tell.textContent;
+        tell.disabled = true; tell.textContent = t("board.serve.working");
+        (pick ? pick.apply() : Promise.resolve()).then(() => ACTIONS.call("/api/send", {task: row.name, kind: "answer", lang: "", note: "", body: "/harness-my-task " + text, step: "act"}, {act: "closetell"})).then(() => { view.close(); done(); },  // 1.9.x: worked out behind (actions.js)
+          (error) => { said.replaceChildren(...reasons(error.message)); tell.disabled = false; tell.textContent = label; });
       });
     }
     go.addEventListener("click", () => {
       go.disabled = true;
-      post("/api/close", {task: row.name, reason: words ? words.value.trim() : "", ...(listed.length ? {void: true, voids: listed} : {})}).then(() => { view.close(); done(); },
-        (error) => { said.replaceChildren(...reasons(error.message)); go.disabled = false; });
+      const shown = go.textContent;
+      go.textContent = t("board.serve.working");
+      ACTIONS.call("/api/close", {task: row.name, reason: words ? words.value.trim() : "", ...(listed.length ? {void: true, voids: listed} : {})}, {act: "close"}).then(() => { view.close(); done(); },  // 1.9.x: worked out behind (actions.js)
+        (error) => { said.replaceChildren(...reasons(error.message)); go.disabled = false; go.textContent = shown; });
     });
   }
 
@@ -282,20 +290,36 @@ const SERVE = (function () {
     if (node) RUNNING.get(key).add(node);
     for (const other of RUNNING.get(key)) if (other.isConnected || other === node) paint(other);
   }
-  function release(task, action) {
+  function back(node) {
+    if (!node.isConnected) return;
+    node.removeAttribute("aria-busy");
+    if (node.dataset.label) node.textContent = node.dataset.label;
+    if (!node.classList.contains("locked")) node.disabled = false;  // a locked button (the agent is at work) gets its words back and stays off
+  }
+  // `later`: the call is done and its mark is gone. A button that says `data-settle` (a card the page draws from its own poll: the Super view's) stays "working" that many ms more, so no old button is clickable before the card is drawn again.
+  function release(task, action, later) {
     const nodes = RUNNING.get(keyOf(task, action));
     RUNNING.delete(keyOf(task, action));
     for (const node of nodes || []) {
-      if (!node.isConnected) continue;
-      node.removeAttribute("aria-busy");
-      if (node.dataset.label) node.textContent = node.dataset.label;
-      if (!node.classList.contains("locked")) node.disabled = false;  // a locked button (the agent is at work) gets its words back and stays off
+      if (later && node.isConnected && node.dataset.settle && typeof STORE !== "undefined" && STORE.on()) setTimeout(() => back(node), Number(node.dataset.settle) || 0);
+      else back(node);
     }
+  }
+  // The call is done; the buttons stay "working" until the row that shows its result has come (the store's mark goes), so no old button is back for a moment. A button that is still on the page then
+  // (a menu that is open is not drawn again) gets its words back; one the page drew again is another node. At most 10 s.
+  function releaseWhenSettled(task, action) {
+    let looks = 0;
+    const look = () => { if (typeof ACTIONS !== "undefined" && ACTIONS.marked(task, action) && ++looks < 40) setTimeout(look, 250); else release(task, action, true); };
+    look();
   }
   // A button the page draws now asks: does its task+action run? If so it says "working" (and is told when it ends).
   function running(task, action, node) {
     const nodes = RUNNING.get(keyOf(task, action));
-    if (!nodes) return false;
+    if (!nodes) {
+      if (typeof ACTIONS === "undefined" || !ACTIONS.marked(task, action)) return false;
+      if (node) paint(node);  // 1.9.x: a call of this kind is on its way for the task (the store's mark: worked out behind, actions.js): a button drawn meanwhile says "working", whoever pressed it
+      return true;
+    }
     if (node) { nodes.add(node); paint(node); }
     return true;
   }
@@ -312,6 +336,7 @@ const SERVE = (function () {
       clearTimeout(timer);
       if (!late && view.box.isConnected) return hooks.stay(error);  // the window is still there: the reason shows in it
       release(task, action);
+      if (error && error.notApplied) return;  // the state had already changed: asking for the code again would change nothing; the row says what it is now
       hooks.again(error);  // the window is gone (late, or the person closed it meanwhile): it comes back with the reason, never a refusal nobody sees
     });
   }
@@ -351,9 +376,9 @@ const SERVE = (function () {
   // Accept and close (1.7.38, C13 FB-4): when calls of the task still wait for the person, the page lists them first and closes on the second yes.
   // The server asks for that yes too: an acceptance that does not carry it is refused while a call waits.
   function accept(button, row, body) {
-    if (running(row.name, "accept")) return;
+    if (running(row.name, "accept") || ACTIONS.marked(row.name, "accept")) return;
     hold(row.name, "accept", button);
-    const close = (void_, codes) => post("/api/act", {...body, step: "act", ...(void_ ? {void: true, voids: codes || []} : {})});
+    const close = (void_, codes) => ACTIONS.call("/api/act", {...body, step: "act", ...(void_ ? {void: true, voids: codes || []} : {})}, {act: "accept"});  // 1.9.x: worked out behind: the button is "working" now, the page changes when the server says done (actions.js)
     post("/api/act", {...body, step: "preview"}).then((data) => {
       const calls = (data.result && data.result.held) || [];
       if (!calls.length) return close(false).then(() => { release(row.name, "accept"); done(); });
@@ -374,8 +399,9 @@ const SERVE = (function () {
     const body = {action: item.action, task: row.name};  // 1.8.49: a plan is approved only on a confirmed requirement; there is no code for both
     if (item.action === "accept") return accept(button, row, body);
     if (free(item.action)) {
-      button.textContent = t("board.serve.working");
-      post("/api/act", {...body, step: "act"}).then(done, (error) => { button.textContent = button.dataset.label; failed(error); });
+      if (running(row.name, item.action)) return;  // 1.9.x: Pause and Resume are worked out behind too (actions.js): while the call is on its way the button says "working" and cannot be pressed again
+      hold(row.name, item.action, button);
+      ACTIONS.call("/api/act", {...body, step: "act"}, {act: item.action}).then(() => { releaseWhenSettled(row.name, item.action); done(); }, (error) => { release(row.name, item.action); failed(error); });  // the mark keeps a button drawn again "working" until the row shows it
       return;
     }
     // The preview works the plan out (git on every repository): it can take long. The button says so and cannot be pressed again; the page keeps working meanwhile (1.8.25).
@@ -408,7 +434,7 @@ const SERVE = (function () {
       yes.textContent = t("board.serve.working");
       const code = input.value.trim(), asleep = Boolean(quiet && quiet.checked);
       // The server may be slow (git): the window stays 700 ms, then the action goes on behind the page. The code goes with the act step as ever.
-      settle(view, post("/api/act", {...body, step: "act", code, ...(asleep ? {no_wake: true} : {})}), row.name, item.action, button, {
+      settle(view, ACTIONS.call("/api/act", {...body, step: "act", code, ...(asleep ? {no_wake: true} : {})}, {act: item.action}), row.name, item.action, button, {  // 1.9.x: worked out behind (actions.js); the window still shows a refusal in itself
         stay: (error) => { said.replaceChildren(...reasons(error.message)); yes.disabled = false; no.disabled = false; yes.textContent = t("board.serve.confirm"); },
         again: (error) => codeWindow(button, row, item, body, data, code, asleep, error.message)});
     };
@@ -428,7 +454,9 @@ const SERVE = (function () {
     button.addEventListener("click", (event) => {
       event.stopPropagation();  // the bar closes on a click; this is not a click to close it
       button.disabled = true;
-      send("/api/reopen", {}).then((data) => data.opened ? t("board.serve.pair.opened") : t("board.serve.pair.notopened"), (error) => t("board.serve.pair.notopened") + " " + (error && error.message || ""))
+      const opening = send("/api/reopen", {});
+      if (typeof INTENT !== "undefined") { said.replaceChildren(); INTENT.where(said, opening, t("board.serve.working")); }  // class 6: the progress stands where the answer will
+      opening.then((data) => data.opened ? t("board.serve.pair.opened") : t("board.serve.pair.notopened"), (error) => t("board.serve.pair.notopened") + " " + (error && error.message || ""))
         .then((text) => { pairSaid = text; said.textContent = text; button.disabled = false; });
     });
     return h("span", {class: "pair-control"}, button, " ", said);
@@ -487,5 +515,5 @@ const SERVE = (function () {
     if (kpis) kpis.after(banner(true));
   }
 
-  return {call, read, file, stay, pairMark, pairControl, runs: (action) => serve.actions.includes(action), running, act, archive, start, banner, post, ready, dialog, reasons, failed, done, busy: () => busy, open: () => stack.length > 0, onChange: (call) => { after = call; }};
+  return {call, wire, read, file, stay, pairMark, pairControl, runs: (action) => serve.actions.includes(action), running, act, archive, start, banner, post, ready, dialog, reasons, failed, done, busy: () => busy, open: () => stack.length > 0, onChange: (call) => { after = call; }};
 })();

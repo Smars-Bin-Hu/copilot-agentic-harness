@@ -2,7 +2,7 @@
 // proposal card use, so the two never differ: the send call with the words for its refusals, the small options menu (an icon next to Send), and the receipt words.
 // The menu: model, thinking, context, when the task works (queue or steer), the reply language, files and "New chat". Every choice is remembered in this browser (`localStorage`), except the files and New chat: New chat is for one message only (kept on, every later message would make one more chat).
 // A choice that is not the default puts a dot on the icon; its hover lists the choices in short form ("Fusion · high · new chat"). The default model is the task's own: nothing is sent for it.
-// Needs common.js, serve.js, chat.js (CHAT.fileTray). Loaded before super.js.
+// Needs common.js, serve.js, actions.js (ACTIONS.raw: the call is worked out behind the page), chat.js (CHAT.fileTray). Loaded before super.js.
 "use strict";
 
 const SUPERDIRECT = (function () {
@@ -24,7 +24,7 @@ const SUPERDIRECT = (function () {
     if (!String(text || "").trim() && !allowEmpty) return {ok: false, why: "text.empty"};
     if (String(text).length > MAX) return {ok: false, why: "text.long"};
     try {
-      const result = await SERVE.call("/api/super/send", {task, text, ...(options || {})}, 40);
+      const result = await ACTIONS.raw("/api/super/send", {task, text, ...(options || {})}, {act: "direct"});  // 1.9.x: worked out behind (actions.js): `ok: false` is an answer here, as it was
       if (!result || result.ok === false) return {ok: false, why: (result && result.why) || "error", error: result && result.error};
       const spent = (options && options.new_chat && state.newChat) || (options && options.checks !== undefined && String(options.checks) === state.checks);
       if (options && options.new_chat && state.newChat) state.newChat = false;  // New chat and Independent checks are for this message only: off again once it went
@@ -32,7 +32,7 @@ const SUPERDIRECT = (function () {
       if (spent) menus.forEach((menu) => menu.redraw && menu.redraw());
       return {ok: true, how: result.how || "sent", task: result.task || task, checks: result.checks, checks_pending: result.checks_pending};
     } catch (error) {
-      return {ok: false, why: error && error.status === 403 ? "unpaired" : error && error.data && typeof error.data === "object" && error.data.why ? error.data.why : "error", error: error && error.data && error.data.error};
+      return {ok: false, why: error && (error.status === 403 || (error.data && error.data.unpaired)) ? "unpaired" : error && error.data && typeof error.data === "object" && error.data.why ? error.data.why : "error", error: error && error.data && error.data.error};
     }
   }
   // The checks the server set: "Checks: 2." now, or "Checks: 2, on once the task is open." when the board holds them until then. `found`: the answer of `send`.

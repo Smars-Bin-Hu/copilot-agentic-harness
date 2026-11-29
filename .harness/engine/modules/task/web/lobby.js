@@ -20,16 +20,27 @@ function makingInfo(item) {
   if (item.slow) tips.push(t("waits.stage.slow", {min: Math.max(3, Math.floor((secs || 0) / 60))}));
   if (secs !== null && ["asking", "sent", "opening"].includes(stage)) tips.push(t("waits.stage.since", {time: makingClock(secs)}));
   if (item.warn) tips.push(item.warn);
-  return {stage, tone, tips, text: stage === "asking" ? t("waits.stage.asking") : stage === "sent" ? t("waits.stage.sent") : stage === "opening" ? t("waits.stage.opening") : stage === "refused" ? t("waits.stage.refused") : t("waits.stage.lost"), timed: secs !== null && ["asking", "sent", "opening"].includes(stage), stamp: item.stage_since};
+  return {stage, tone, tips, text: stage === "asking" ? t("waits.stage.asking") : stage === "sent" ? t("waits.stage.sent") : stage === "opening" ? t("waits.stage.opening") : stage === "refused" ? t(item.pending ? "waits.stage.notmade" : "waits.stage.refused") : t("waits.stage.lost"), timed: secs !== null && ["asking", "sent", "opening"].includes(stage), stamp: item.stage_since};
 }
 function makingTip(item) { return makingInfo(item).tips.join("\n"); }
 function makingDismiss(item) {
-  const x = h("button", {type: "button", class: "mk-x", title: t("waits.stage.dismiss"), "aria-label": t("waits.stage.dismiss") + ": " + item.name}, "\u00d7");
+  const x = h("button", {type: "button", class: "mk-x", title: t(item.pending ? "waits.pending.remove.tip" : "waits.stage.dismiss"), "aria-label": t(item.pending ? "waits.pending.remove" : "waits.stage.dismiss") + ": " + item.name}, "\u00d7");
   x.addEventListener("click", (event) => {
     event.stopPropagation(); x.disabled = true;
-    SERVE.post("/api/making", {op: "dismiss", name: item.name}).then(() => SERVE.done(), (error) => { x.disabled = false; x.title = t("waits.stage.dismiss.failed", {error: error && error.message ? error.message : String(error)}); });
+    if (item.pending) { STORE.drop(item.cid); return; }  // 1.9.x: the person's own pending row that failed: nothing was made, only this row goes
+    ACTIONS.call("/api/making", {op: "dismiss", name: item.name}, {act: "making"}).then(() => SERVE.done(), (error) => { x.disabled = false; x.title = t("waits.stage.dismiss.failed", {error: error && error.message ? error.message : String(error)}); });
   });
   return x;
+}
+// 1.9.x: Retry on a pending row that failed: the row goes and New task opens again with what was typed, and why it failed on top.
+function makingRetry(item) {
+  const go = h("button", {type: "button", class: "act mk-retry", title: t("waits.pending.retry.tip")}, t("waits.pending.retry"));
+  go.addEventListener("click", (event) => {
+    event.stopPropagation();
+    STORE.drop(item.cid);
+    if (typeof CHAT !== "undefined" && CHAT.create) CHAT.create(Object.assign({}, item.form, {failed: item.error || ""}));  // `failed`: the form says it in red, as an error; `note` is a plain remark
+  });
+  return go;
 }
 // The marks of a being-created item as one inline node: [circle or red dot] [words] [m:ss] [yellow mark] [note mark] [x].
 function makingMarks(item, short) {
@@ -37,12 +48,16 @@ function makingMarks(item, short) {
   const node = h("span", {class: "mk-st " + info.tone + (short ? " short" : ""), "data-stage": info.stage, title: info.tips.join("\n")});
   if (info.stage === "refused" || info.stage === "lost") node.append(h("span", {class: "mk-dot", "aria-hidden": "true"}));
   else node.append(spinner());
-  if (!short) node.append(h("span", {class: "mk-text"}, info.text));
+  const withReason = Boolean(item.pending) && info.stage === "refused" && !short && Boolean(item.error);
+  if (!short) node.append(h("span", {class: "mk-text"}, info.text + (withReason ? (typeof document !== "undefined" && document.documentElement.lang === "zh" ? "\uff1a" : ":") : "")));  // "Not created: the disk is full"
   if (info.timed) Status.clock();
   if (info.timed) node.append(h("span", {class: "mk-time", "data-since": info.stamp}, makingClock(makingSecs(info.stamp))));
   if (item.slow) node.append(h("span", {class: "mk-slow", "aria-hidden": "true"}));
   if (item.warn) node.append(h("span", {class: "mk-note", "aria-hidden": "true"}, "i"));
-  if ((info.stage === "refused" || info.stage === "lost") && typeof SERVE !== "undefined" && SERVE.post) { node.append(makingDismiss(item)); if (!short && info.stage === "refused" && item.error) node.append(h("span", {class: "mk-err"}, item.error)); }
+  const mine = Boolean(item.pending) && info.stage === "refused";  // 1.9.x: the person's own row that failed: the reason first, then Retry and the x (a x in front of the reason read as its icon)
+  if (mine && !short && item.error) node.append(h("span", {class: "mk-err"}, item.error));
+  if (mine && item.form) node.append(makingRetry(item));
+  if ((info.stage === "refused" || info.stage === "lost") && typeof SERVE !== "undefined" && SERVE.post) { node.append(makingDismiss(item)); if (!mine && !short && info.stage === "refused" && item.error) node.append(h("span", {class: "mk-err"}, item.error)); }
   return node;
 }
 Status.every(() => { const nodes = document.querySelectorAll(".mk-time[data-since]"); for (const node of nodes) { const secs = makingSecs(node.dataset.since); if (secs !== null) node.textContent = makingClock(secs); } return nodes.length > 0; });  // the one timer of status.js (1.8.9)
@@ -179,8 +194,8 @@ const Lobby = (function () {
         entry.row = row;
         shelf.append(entry.slot);  // in the order of the rows: the newest closed first
       });
-      dock.hidden = !closed.length;
-      dockName.textContent = t("board.lobby.zone.closed") + " \u00b7 " + closed.length;
+      dock.hidden = !closed.length && !partialNow;
+      dockName.textContent = t("board.lobby.zone.closed") + " \u00b7 " + (partialNow ? t("board.closed.loading") : closed.length);
     }
 
     // --- the card of a robot (1.6.14) ------------------------------------------------------------------------------------
@@ -208,10 +223,11 @@ const Lobby = (function () {
         kindIcon(row.kind || "other", row.status === "new" ? t("task.kind.none") : t("task.kind." + (row.kind || "none"))),
         href ? h("a", {class: "lb-name", href, title: nameTip(row) || row.name}, shownName(row)) : h("span", {class: "lb-name", title: nameTip(row) || row.name}, shownName(row)),
         Status.links(row.links)]);  // a small link icon when the task is linked to tickets (1.7.38)
-      put("state", JSON.stringify([stateOf(row, liveNow), row.waiting, row.waiting_why, row.unheld_s, row.warn || [], row.starting || null, row.error || null]), () => {
-        const tag = stateTag(row, liveNow);
+      put("state", JSON.stringify([stateOf(row, liveNow), row.waiting, row.waiting_why, row.unheld_s, row.warn || [], row.starting || null, row.error || null, INTENT.sigOf(row.name)]), () => {
+        const whole = stateTag(row, liveNow), tag = whole.classList && whole.classList.contains("intent-state") ? whole.firstChild.firstChild : whole;  // an intent beside the tag wraps it (intent.js)
         const warn = row.warn && row.warn.length ? h("span", {class: "tag warn", title: row.warn.map((item) => t("board.warn." + item.rule, {n: item.n})).join("\n"), "aria-label": t("board.warn.label")}, "⚠") : null;
-        return [/\b(run|hot)\b/.test(tag.className) ? Status.phase(tag) : tag, warn];
+        if (/\b(run|hot)\b/.test(tag.className)) Status.phase(tag);
+        return [whole, warn];
       });
       if (!marks) { marks = Status.row(row, {live: liveNow, wrap: true}); parts.marks.node.append(marks); } else marks.update(row, liveNow);
       const figures = options.figures(row);
@@ -221,7 +237,7 @@ const Lobby = (function () {
         return [stat(t("board.col.time"), figures.active_s === null || figures.active_s === undefined ? null : clock(figures.active_s)), stat(t("board.col.credits"), figures.aiu === null || figures.aiu === undefined ? null : amount(figures.aiu)),
           stat(t("board.col.prompts"), figures.prompts)];
       });
-      put("acts", JSON.stringify([row.actions || [], row.state, row.waiting_why, row.waiting, row.paused_since || ""]), () => options.actions(row));
+      put("acts", JSON.stringify([row.actions || [], row.state, row.waiting_why, row.waiting, row.paused_since || "", INTENT.sigOf(row.name)]), () => options.actions(row));
     }
 
     function position() {
@@ -328,9 +344,10 @@ const Lobby = (function () {
     function flip(change) {
       const was = new Map();
       const all = () => [...slots.values(), ...makers.values()];
-      if (!still) for (const entry of all()) was.set(entry, entry.slot.getBoundingClientRect());
+      const slide = !still && slots.size + makers.size <= 60;  // with hundreds of robots the two measurings of every robot (a forced layout each) cost more than the slide is worth
+      if (slide) for (const entry of all()) was.set(entry, entry.slot.getBoundingClientRect());
       change();
-      if (still) return;
+      if (!slide) return;
       for (const entry of all()) {
         const before = was.get(entry);
         if (!before || !entry.slot.animate) continue;
@@ -382,7 +399,9 @@ const Lobby = (function () {
 
     let ready = false;  // the first draw shows the robots where they are; it does not bring them in
 
-    function update(rows, live, making) {
+    let partialNow = false;
+    function update(rows, live, making, partial) {
+      partialNow = Boolean(partial);  // the closed tasks are still loading: their count is not drawn
       liveNow = Boolean(live);
       making = making || [];
       const changed = [], came = [], gone = [];
@@ -422,6 +441,7 @@ const Lobby = (function () {
           entry.row = row;
           warnMark(entry.slot, row);
           lateMark(entry.slot, row);
+          INTENT.badge(entry.slot, row.name);  // a turning dot while a state change of this task is on its way (the pose stays the confirmed one)
           entry.label.textContent = shownName(row);
           entry.label.title = nameTip(row) || row.name;
           robotWords(entry.slot, row, pose === "err" ? "error" : startingNow(row) ? "starting" : "");
@@ -451,13 +471,15 @@ const Lobby = (function () {
       if (!agents.length && !makers.size) {
         // No task at all: the first-task block (options.first, board.js: the big New task button, or how to run the served board). Tasks that are all closed: the quiet sentence and the same button;
         // a page on disk cannot start a task, so it says where to.
-        const none = !rows.length && typeof options.first === "function";
-        const key = none ? "first" : "quiet";
+        const none = !rows.length && typeof options.first === "function" && !partialNow;  // while the closed tasks load, no task yet is not "no task"
+        const loading = partialNow && !rows.length;
+        const key = loading ? "loading" : none ? "first" : "quiet";
         if (empty.getAttribute("data-kind") !== key) {  // built once for each kind: a poll does not redraw the button under the pointer
           const idle = robot("idle", "other", 0);
           idle.setAttribute("class", "lb-bot lb-pose-idle lb-lone");
           const go = none || typeof options.go !== "function" ? null : options.go();
-          empty.replaceChildren(idle, ...(none ? [options.first()] : [h("p", null, t(go ? "board.lobby.quiet" : "board.lobby.quiet.disk")), go].filter(Boolean)));
+          if (loading) empty.replaceChildren(idle, h("p", null, t("board.closed.loading")));
+          else empty.replaceChildren(idle, ...(none ? [options.first()] : [h("p", null, t(go ? "board.lobby.quiet" : "board.lobby.quiet.disk")), go].filter(Boolean)));
           empty.setAttribute("data-kind", key);
         }
       }

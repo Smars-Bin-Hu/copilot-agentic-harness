@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import procenv
+from . import filecache, procenv
 
 FILE_NAME = "events.jsonl"
 HOME_ENV = "COPILOT_HOME"  # Copilot's own variable for its folder; ~/.copilot when it is not set
@@ -49,7 +49,11 @@ def home() -> Path:
 
 
 def events_path(session_id: str, hint: str = "") -> Optional[Path]:
-    """The events file of a session. `hint`: the transcript path a hook was given, when the log kept one."""
+    """The events file of a session. `hint`: the transcript path a hook was given, when the log kept one. In a board drawing (`filecache.one_pass`) it is looked for once per session and hint (1.9.x)."""
+    return filecache.in_pass(f"events_path\0{home()}\0{session_id}\0{hint}", lambda: _events_path(session_id, hint))
+
+
+def _events_path(session_id: str, hint: str = "") -> Optional[Path]:
     candidates = [Path(hint)] if hint else []
     if session_id and "/" not in session_id and "\\" not in session_id and ".." not in session_id:
         candidates.append(home() / "session-state" / session_id / FILE_NAME)

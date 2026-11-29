@@ -20,10 +20,18 @@ from __future__ import annotations
 import argparse
 from typing import Any, Dict
 
-from core import approval, messages, render, starticon, targets, tasks
+from core import messages, tasks
+from core.lazywork import LazyModule
 from core.paths import repo_root
 
-from . import accept, autorun, boardbg, boardserve, common, intake, kbsetup, perfreview, perfroll, taskarchive, refs, task, runrecord, task_report, taskboard, taskfork, tasklife, taskqueue, taskreview, tasksnap, testdefects, testrecord
+
+accept, autorun, boardbg, boardserve, common, intake, kbsetup, perfreview, perfroll, taskarchive, refs, task, runrecord, task_report, taskboard, taskfork, tasklife, taskqueue, taskreview, tasksnap, testdefects, testrecord = (
+    LazyModule("." + name, __package__) for name in "accept autorun boardbg boardserve common intake kbsetup perfreview perfroll taskarchive refs task runrecord task_report taskboard taskfork tasklife taskqueue taskreview tasksnap testdefects testrecord".split()
+)
+approval, render, starticon, targets = (LazyModule(name, __package__) for name in "core.approval core.render core.starticon core.targets".split())
+# What the parser shows of two of them (same values as taskboard.DEFAULT_REFRESH and intake.PASTE_KINDS; test_cli_imports compares them)
+DEFAULT_REFRESH = 10
+PASTE_KINDS = ("csv", "md", "doc", "txt")
 
 
 def read_text_argument(path: str) -> str:
@@ -207,7 +215,7 @@ def register_task(subparsers: Any) -> None:
     line = commands.add_parser("queue", help="the promote queue: per target repository, whose files wait for a commit and which tasks are in line")
     line.set_defaults(handler=lambda a: taskqueue.queue(repo_root()))
     board = commands.add_parser("board", help="the board of every task, the newest closed ones too: what it waits for, its time and usage. A person at a terminal gets it served with the task pages and buttons that act; --once writes .workspace/reports/board.html and returns")
-    board.add_argument("--refresh", type=int, default=None, help=f"keep the board fresh: write it again every N seconds until Ctrl+C, and the pages load themselves again. For a person at a terminal this is on by itself, every {taskboard.DEFAULT_REFRESH} seconds; 0 is the same as --once")
+    board.add_argument("--refresh", type=int, default=None, help=f"keep the board fresh: write it again every N seconds until Ctrl+C, and the pages load themselves again. For a person at a terminal this is on by itself, every {DEFAULT_REFRESH} seconds; 0 is the same as --once")
     board.add_argument("--open", action="store_true", help="open the page in the browser (a person at a terminal)")
     how = board.add_mutually_exclusive_group()
     how.add_argument("--once", action="store_true", help="write the pages once and return: what an agent runs (the gate refuses `task board` without it from an agent). A script or a pipe gets this anyway")
@@ -334,7 +342,7 @@ def register_task(subparsers: Any) -> None:
     convert_parser.set_defaults(handler=lambda a: intake_convert(a))
     paste_parser = intake_commands.add_parser("paste", help="save a table or a text you copied (cells copied out of Excel are tab-separated) as a file of REQ/")
     paste_parser.add_argument("--name", required=True, help="the name of the file, without its type")
-    paste_parser.add_argument("--kind", default="csv", choices=intake.PASTE_KINDS, help="csv or md for a table, doc for a Markdown document kept as it is, txt for a text")
+    paste_parser.add_argument("--kind", default="csv", choices=PASTE_KINDS, help="csv or md for a table, doc for a Markdown document kept as it is, txt for a text")
     paste_parser.add_argument("--file", default="-", help="the file that holds the pasted text; - (the default) reads it from standard input")
     paste_parser.add_argument("--task", default="", help="the task folder (or just its name); left out, the one open task")
     paste_parser.set_defaults(handler=lambda a: intake.paste(repo_root(), a.task, a.name, read_text_argument(a.file), a.kind))

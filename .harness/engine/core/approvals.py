@@ -38,9 +38,7 @@ def minutes(policy: Dict[str, Any]) -> int:
 
 def _read(root: Path, name: str = FILE) -> List[Dict[str, Any]]:
     file = path(root, name)
-    if not file.exists():
-        return []
-    try:
+    try:  # a file that is not there raises OSError: no entry, as `exists()` said before (and one check less in a board drawing)
         value = config.read_json(file)
         return [item for item in value.get("entries", []) if isinstance(item, dict)]
     except (OSError, ValueError):
@@ -228,19 +226,66 @@ def find(root: Path, code: str, limit_minutes: int, now: Optional[float] = None,
     return next((dict(item) for item in _read(root, file) if item.get("code") == wanted and _alive(item, limit_minutes * 60.0, now)), None)
 
 
-def wait_mark(root: Path, code: str, state: str, limit_minutes: int, now: Optional[float] = None, file: str = FILE) -> bool:
+def wait_mark(root: Path, code: str, state: str, limit_minutes: int, now: Optional[float] = None, file: str = FILE, lap: bool = False) -> bool:
     """The agent's wait on a pending entry (1.7.38, `harness wait --approval`): `running` (with the time of its last beat), `timeout` (it ended by time: the agent was told to end its turn and say what waits),
-    or `gone` (it ended another way: the terminal was stopped). The board reads it to know whether the agent waits for the call. Only a pending entry takes it; True when it did."""
+    `lap` (it ended by time and the agent was told to run it once more), or `gone` (it ended another way: the terminal was stopped). The board reads it to know whether the agent waits for the call.
+    `laps`: how many waits on this code ended by time since the person's last message (`lap=True` counts one more; `wait_new_turn` starts the count again). It is kept in the entry, so it holds
+    whatever the agent types to wait again. Only a pending entry takes it; True when it did."""
     now = time.time() if now is None else now
     with state_lock(path(root, file)):
         entries = [item for item in _read(root, file) if _alive(item, limit_minutes * 60.0, now)]
         for item in entries:
             if item["state"] == "pending" and item["code"] == str(code or "").strip().upper():
                 kept = item.get("wait") if isinstance(item.get("wait"), dict) else {}
-                item["wait"] = {"state": state, "beat": now, "since": kept.get("since") or now}
+                item["wait"] = {"state": state, "beat": now, "since": kept.get("since") or now, "laps": wait_laps(item) + (1 if lap else 0)}
                 _write(root, entries, file)
                 return True
     return False
+
+
+WAIT_LAP_SECONDS = 240  # one lap of `harness wait`, when gate.json says nothing: under the 5 minutes the model's cache lives, so the call after the wait is a cached one
+WAIT_LAPS = 4  # waits on one held call in one turn that may end by time before the agent is told to end its turn
+WAIT_LAP_RANGE = (5, 570)  # what `wait.lap_seconds` may be: the top is what VS Code allows one terminal call
+WAIT_LAPS_RANGE = (1, 20)
+
+
+def wait_settings(policy: Any) -> Dict[str, int]:
+    """`lap_seconds` and `laps` from `wait` in the gate policy. A value that is missing, no whole number or out of range is the default: a wait must not fail on a setting."""
+    found = policy.get("wait") if isinstance(policy, dict) else None
+    found = found if isinstance(found, dict) else {}
+
+    def number(key: str, default: int, low: int, high: int) -> int:
+        value = found.get(key)
+        return value if isinstance(value, int) and not isinstance(value, bool) and low <= value <= high else default
+
+    return {"lap_seconds": number("lap_seconds", WAIT_LAP_SECONDS, *WAIT_LAP_RANGE), "laps": number("laps", WAIT_LAPS, *WAIT_LAPS_RANGE)}
+
+
+def wait_laps(item: Dict[str, Any]) -> int:
+    """How many waits on this entry ended by time since the person's last message. Anything that is no count is none."""
+    kept = item.get("wait") if isinstance(item.get("wait"), dict) else {}
+    laps = kept.get("laps")
+    return laps if isinstance(laps, int) and not isinstance(laps, bool) and laps > 0 else 0
+
+
+def wait_new_turn(root: Path, task: str, limit_minutes: int, now: Optional[float] = None, file: str = FILE) -> int:
+    """The person sent a message in the chat of this task: the waits of its pending entries count their laps from none again (the limit is for one turn). How many entries were changed.
+    The file is written only when a count was there."""
+    now = time.time() if now is None else now
+    if not task or not path(root, file).exists():
+        return 0
+    if not any(item.get("task") == task and item.get("state") == "pending" and wait_laps(item) for item in _read(root, file)):
+        return 0
+    count = 0
+    with state_lock(path(root, file)):
+        entries = [item for item in _read(root, file) if _alive(item, limit_minutes * 60.0, now)]
+        for item in entries:
+            if item.get("task") == task and item["state"] == "pending" and wait_laps(item):
+                item["wait"]["laps"] = 0
+                count += 1
+        if count:
+            _write(root, entries, file)
+    return count
 
 
 TOLD_DONE = ("wait", "message", "steer")  # the agent has it: by the wait that was running, by a message that woke it, or by a steer into its running turn

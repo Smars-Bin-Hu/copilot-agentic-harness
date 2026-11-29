@@ -18,12 +18,12 @@ import json
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from core import approval, config, guardrails, messages, tasks
+from core import config, messages, tasks
+from core.lazywork import LazyModule
 from core.paths import cli_command, repo_root, state_dir, utc_now
-from core.state import admin_on, session, state_path
 
-from . import approvals, external, outbox
-from .policy import POLICY_NAME
+
+approval, guardrails, core_state, approvals, external, outbox, policy = (LazyModule(name, __package__) for name in "core.approval core.guardrails core.state .approvals .external .outbox .policy".split())
 
 
 class CommandError(Exception):
@@ -46,7 +46,7 @@ def approve(
         interactive = approval.terminal_person()
     if not interactive:
         raise CommandError(say("gate.approve.terminal_only"))
-    minutes = approvals.minutes(config.load_policy(root, POLICY_NAME))
+    minutes = approvals.minutes(config.load_policy(root, policy.POLICY_NAME))
     waiting = approvals.pending(root, minutes)
     if not waiting:
         raise CommandError(say("gate.approve.none", minutes=minutes))
@@ -77,7 +77,7 @@ SURFACES = ("vscode",)
 
 
 def _known_session(root: Path, surface: str, session_id: str) -> None:
-    if not state_path(root, surface, session_id).exists():
+    if not core_state.state_path(root, surface, session_id).exists():
         raise CommandError(say("gate.session.missing", session_id=session_id))
 
 
@@ -96,13 +96,13 @@ def admin_switch_on(
     except approval.Refused as error:
         raise CommandError(str(error)) from error
     _known_session(root, surface, session_id)
-    locked = guardrails.admin_locked(config.load_policy(root, POLICY_NAME))
-    with session(root, surface, session_id) as state:
+    locked = guardrails.admin_locked(config.load_policy(root, policy.POLICY_NAME))
+    with core_state.session(root, surface, session_id) as state:
         if state.get("parent_session_id"):
             raise CommandError(say("gate.admin.subagent"))
         if tasks.open_of(root, state) is not None:
             raise CommandError(say("gate.admin.has_task", task=state.get("active_task")))
-        if admin_on(state):
+        if core_state.admin_on(state):
             return {"admin": True, "session_id": session_id, "note": say("gate.admin.already")}
         approval.say(
             out,
@@ -121,8 +121,8 @@ def admin_switch_on(
 
 def admin_switch_off(root: Path, session_id: str, surface: str = "vscode") -> Dict[str, Any]:
     _known_session(root, surface, session_id)
-    with session(root, surface, session_id) as state:
-        was = admin_on(state)
+    with core_state.session(root, surface, session_id) as state:
+        was = core_state.admin_on(state)
         if "admin" in state:
             state["admin"] = {"on": False, "at": utc_now()}
     kept = ""
@@ -146,7 +146,7 @@ def admin_sessions(root: Path) -> List[Dict[str, Any]]:
                 state = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
-            if isinstance(state, dict) and admin_on(state):
+            if isinstance(state, dict) and core_state.admin_on(state):
                 found.append({"surface": surface, "session_id": state.get("session_id", path.stem), "since": state["admin"].get("at", ""), "updated_at": state.get("updated_at", "")})
     return sorted(found, key=lambda item: item["updated_at"], reverse=True)
 
@@ -290,7 +290,7 @@ def _wait(root: Path, args: Any) -> Dict[str, Any]:
     from . import wait  # it imports this module's CommandError
 
     if args.approval:  # 1.7.38: wait for the person's answer on a held call
-        return wait.run_approval_wait(root, args.approval, min(max(args.timeout, wait.APPROVAL_TIMEOUT[0]), wait.APPROVAL_TIMEOUT[1]))  # never past what VS Code allows a terminal call
+        return wait.run_approval_wait(root, args.approval, None if args.timeout is None else min(max(args.timeout, wait.APPROVAL_TIMEOUT[0]), wait.APPROVAL_TIMEOUT[1]))  # never past what VS Code allows a terminal call; the wait itself keeps it to one lap
     if not args.run or not args.until:
         raise CommandError(say("wait.approval.args"))
     return wait.run_wait(root, args.run, args.until, args.every, args.timeout, args.out, args.task)
@@ -380,11 +380,11 @@ def register(subparsers: Any) -> None:
     connections_parser("servers", "renamed: use `harness connections`. This old name says so, then does the same", lambda found: dict(found, renamed=say("connections.renamed")))  # 1.7.20
 
     waiting = subparsers.add_parser("wait", help="wait in one call, with no model call: for an outside system to reach a state (--run, --until: a read of a listed system every N seconds until its output matches, or a timeout; the last output goes to a file of the task), or for the person to decide on a held call (--approval <code>)")
-    waiting.add_argument("--approval", default="", metavar="CODE", help="wait for the person to approve the held call with this code, open its connection for the task, or dismiss it: returns at once when they do, after 9 minutes when nobody has")
+    waiting.add_argument("--approval", default="", metavar="CODE", help="wait for the person to approve the held call with this code, open its connection for the task, or dismiss it: returns at once when they do, after one lap (4 minutes; wait.lap_seconds in gate.json) when nobody has")
     waiting.add_argument("--run", default="", help="the read-only command of a listed system to run each round, whole, in quotes")
     waiting.add_argument("--until", default="", help="a pattern (regular expression) the output must match to end the wait")
     waiting.add_argument("--every", type=int, default=30, help="seconds between rounds (5 to 600; default 30)")
-    waiting.add_argument("--timeout", type=int, default=540, help="seconds after which the wait ends with exit code 1 (10 to 7200; default 540: VS Code hands a terminal call back after 10 minutes, so a longer job is waited for with one call after another)")
+    waiting.add_argument("--timeout", type=int, default=None, help="seconds after which the wait ends with exit code 1 (10 to 7200; default one lap, 240: the model's cache lives 5 minutes, so the call after a longer wait pays for the whole chat again; a longer job is waited for with one call after another, each under the 10 minutes after which VS Code hands a terminal call back)")
     waiting.add_argument("--out", default="", help="a file inside the task folder where the last output is written whole, to record as evidence: RUNS/DEV/wait-job.txt means the task's own RUNS/")
     waiting.add_argument("--task", default="", help="the task the file belongs to (or just its name); left out, the one open task")
     waiting.set_defaults(handler=lambda a: _wait(repo_root(), a))

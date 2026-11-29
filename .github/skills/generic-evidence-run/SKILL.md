@@ -28,12 +28,18 @@ A fact from an environment is worth something only as a saved run with a number.
 ## Step-by-Step Workflows
 
 1. **Say what you want to know** in one line, and the environment. In a task, write it in `LOG.md` before you run.
-2. **Run the exact command in the terminal**, one command at a time; several servers may run side by side. The gate judges it:
+2. **More than one query to run? Ask three questions first**, in this order, and do what the first "yes" says. Every tool call is a model call that reads the whole chat again, and every line of output that enters the chat is paid for again on each later call.
+   1. *Can I write down all the queries now?* Yes: run them in one command or one script, send the output to a file in the task folder (`RUNS/<ENV>/run-<time>.txt`), and read only the lines you need. Not one by one. Ten queries run apart are ten model calls; run together they are one or two.
+   2. *Do I need the results as they are (for evidence, to compare figures), and is each output short?* Yes: run them yourself; several may run side by side.
+   3. *Does the next query depend on the last result, will it take about four calls or more, do I need only the conclusion, and is every call a read?* Yes: this is work for a read-only subagent that hands back the conclusion and the key figures. The one there is, `mapper`, reads files only (it has no terminal) and is called only after the user types `/generic-mapreduce`: for files (saved outputs, logs, code, the knowledge base) tell the user in one line that the job suits it; queries that need the terminal you run yourself.
+
+   None of the three: run it yourself.
+3. **Run the exact command in the terminal**, one command at a time; several servers may run side by side. The gate judges it:
    - a read runs;
    - a write, a procedure or a job is held: the gate says what to do (`task`: a task whose plan the user approved; `outbox`: the user approves this exact command once on the task page, the draft is in the task's `OUTBOX/`; `human`: hand it over). Do what it says. Do not look for another way to the same result: no other program, no script that reaches the system itself, no smaller version of the command.
    **Several reads on one server go in one command**: one process, one gate check and one turn instead of one each (`-Q "SELECT ...; SELECT 'marker 2'; SELECT ...;"` for sqlcmd). Put a statement that prints a marker between them, so each output can be cut out whole. Reads only: a write goes alone, as it is held for the user anyway, and with it the reads beside it.
-3. **A state that takes time** (a job that was started, a load that runs): wait for it in one call, not by running the query again and again: `harness wait --run "<the read>" --until "<pattern>" --every 30 --timeout 540 --out RUNS/<ENV>/wait-<what>.txt`. It runs the read every 30 seconds, ends when the output matches (or after the timeout, exit code 1), and writes the last output to the file. Only a read of a listed system may be the probe. No model call happens while it waits. Keep one call under 10 minutes (VS Code hands a longer terminal call back to you, and then you would be polling it); a job that runs longer is waited for with one call after another.
-4. **Save what came back, as steps.** Write `RUNS/<ENV>/steps.md` (written over each time): one step per command, in the order run:
+4. **A state that takes time** (a job that was started, a load that runs): wait for it in one call, not by running the query again and again: `harness wait --run "<the read>" --until "<pattern>" --every 30 --out RUNS/<ENV>/wait-<what>.txt`. It runs the read every 30 seconds, ends when the output matches (or after one wait of 4 minutes, exit code 1), and writes the last output to the file. Only a read of a listed system may be the probe. No model call happens while it waits. Leave `--timeout` out: the model's cache lives 5 minutes, and the call after a longer wait pays for the whole chat again. A job that runs longer is waited for with one call after another.
+5. **Save what came back, as steps.** Write `RUNS/<ENV>/steps.md` (written over each time): one step per command, in the order run:
 
    ````
    ## <what this step checks>
@@ -52,7 +58,7 @@ A fact from an environment is worth something only as a saved run with a number.
    A command that ran several statements is written as one step per statement, in order: its command is the same program, server and options with only that statement, and its words say "run in one call with steps <n>–<m>"; its output is that statement's part, cut at the markers (the lines the marker itself printed left out), otherwise whole. The same holds for the answer in a Q&A `TASK.md`: one row per statement.
 
    No shortening, no reformatting, no corrected figures. A very long output goes whole into `RUNS/<ENV>/run-<time>.txt` and the step's output says so with its first lines and the count.
-5. **Record it:**
+6. **Record it:**
 
    ```
    harness task run record --env <ENV> --steps-file RUNS/<ENV>/steps.md --run-by agent --follow-up "<what it shows, one line>"
@@ -61,11 +67,12 @@ A fact from an environment is worth something only as a saved run with a number.
    The task page shows each step with its command laid out and its output as tables. `--given-file` and `--ran-file` are for what the user ran and gave back.
 
    It adds `## Run N (E<n>)` to `RUNS/<ENV>/results.md` and prints the number.
-6. **Cite the number** where the fact is used: `[E<n>]` in `REQ.md`, `PLAN.md`, `RCA.md`, `LOG.md` or the report. The task page lists every `E<n>` with who ran it and where it is cited; a number nobody cites is grey.
+7. **Cite the number** where the fact is used: `[E<n>]` in `REQ.md`, `PLAN.md`, `RCA.md`, `LOG.md` or the report. The task page lists every `E<n>` with who ran it and where it is cited; a number nobody cites is grey.
 
 ## Gotchas
 
 - **A figure with no `[E…]` is a claim.** Write the number of the run beside every fact that came from an environment, including a count you quote in a reply.
+- **A large output goes to a file, not into the chat.** Redirect it (`> RUNS/<ENV>/run-<time>.txt`) and read the lines you need. What enters the chat is paid for three times: once when it arrives, again on every later call, and whole once more each time the chat is picked up after a pause.
 - **The output is saved as it came.** A corrected, rounded or "cleaned" output is not evidence. Judgement goes beside it, in your words, in `LOG.md`.
 - **A server reached through a prefix**: the chat start may name servers this window does not hold; their commands are `harness as <alias> -- <command>`, the rest of the command as always. Never read `.harness/.env` or print the variables of an identity: the gate refuses it.
 - **The query goes in the command itself**, in quotes after the option that takes it (`-Q "SELECT …"`). The gate reads only the command line: a query in a shell variable (`Q="SELECT …"; sqlcmd -Q "$Q"`) or in a file it cannot read has no verb for it, and a call with no verb counts as a write, which waits for the user. One command, one query; several queries go in one quoted block or in several commands.

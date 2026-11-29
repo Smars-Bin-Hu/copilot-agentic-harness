@@ -39,16 +39,18 @@ def row_of(root: Path, name: str) -> Optional[Dict[str, Any]]:
 def documents(root: Path, task: str) -> List[Dict[str, Any]]:
     folder = tasks.task_dir(root, task)
     names = sorted((path.name for path in folder.glob("*.md") if path.is_file()), key=lambda name: (FIRST.index(name) if name in FIRST else len(FIRST), name.lower()))
-    out = []
-    for name in names:
-        data = (folder / name).read_bytes()
-        text = data[:MAX_DOC_BYTES].decode("utf-8", errors="replace")
-        if name == tasks.TASK_FILE:
-            text = task_ops.without_placeholders(text)  # 1.7.38: the template's `<...>` lines are not an answer
-        tree = mdtree.parse(text)
-        tree["blocks"] = mdtree.resolve_images(tree["blocks"], "")
-        out.append({"name": name, "blocks": tree["blocks"], "cut": tree["cut"] or len(data) > MAX_DOC_BYTES})
-    return out
+    return [document_of(folder, name) for name in names]
+
+
+def document_of(folder: Path, name: str) -> Dict[str, Any]:
+    """One `.md` file at the root of the task folder as the page's element (`documents` and the first part of the page, 1.9.x, build it the same way)."""
+    data = (folder / name).read_bytes()
+    text = data[:MAX_DOC_BYTES].decode("utf-8", errors="replace")
+    if name == tasks.TASK_FILE:
+        text = task_ops.without_placeholders(text)  # 1.7.38: the template's `<...>` lines are not an answer
+    tree = mdtree.parse(text)
+    tree["blocks"] = mdtree.resolve_images(tree["blocks"], "")
+    return {"name": name, "blocks": tree["blocks"], "cut": tree["cut"] or len(data) > MAX_DOC_BYTES}
 
 
 def read_doc(path: Path, base: str = "") -> Optional[Dict[str, Any]]:
@@ -63,13 +65,14 @@ def read_doc(path: Path, base: str = "") -> Optional[Dict[str, Any]]:
 
 
 
-def reviews(root: Path, task: str, data: Dict[str, Any]) -> Dict[str, Any]:
+def reviews(root: Path, task: str, data: Dict[str, Any], walk: bool = True) -> Dict[str, Any]:
     """The independent checks of the task: the counts `task review status` gives, and every round with the reviewer's answer
     and the package it was given, newest first. `current`: the round looked at the result as it is now.
-    `after` (1.8.18): the checks after the close, in the same form, or None; their rounds are not in `rounds`."""
+    `after` (1.8.18): the checks after the close, in the same form, or None; their rounds are not in `rounds`.
+    `walk` False (1.9.x): see `taskreview.summary`; only for a caller that shows nothing that depends on the files as they are now (`past_needs_walk`)."""
     empty = {"n": 0, "passes": 0, "used": 0, "limit": 0, "pending": None, "waived": False, "changed": None, "rounds": [], "after": None}
     try:
-        info = taskreview.summary(root, task, data, settled=True)
+        info = taskreview.summary(root, task, data, settled=True, walk=walk)
         later = taskreview.after_summary(root, task, data) if taskreview.after_of(data) else None
         rounds, after_rounds = [], []
         for item in reversed(taskreview.state_of(data)["rounds"]):
@@ -543,6 +546,17 @@ def scripts(files: List[Dict[str, Any]], changes_view: Dict[str, Any], runs: Opt
     return {"dev": dev, "test": test} if dev or test else None
 
 
+def scripts_view(root: Path, task: str, data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """1.9.x, the board's Scripts part: what `scripts(taskfiles.listing(...), changed(...), server_runs(callrecord.listing(...), paths))` gives, without the whole listing of the folder, the whole diff of DEV/, or
+    the calls and saved runs of any file but the scripts: the listing of the files the tab uses (`taskfiles.script_listing`), the marks of the files of `DEV/_server/` only (`task_ops.manual_changes`), and the calls
+    that name a script (`callrecord.script_rows`, which loads the saved runs, lightly, only when there is one)."""
+    listed = taskfiles.script_listing(root, task)
+    dev_paths = [item["path"] for item in listed if item["path"].startswith(tasks.DEV_NAME + "/") and tasks.is_manual(item["path"].split("/", 1)[-1])]
+    marks = {"files": task_ops.manual_changes(root, task, data) if dev_paths else []}
+    runs = server_runs(callrecord.script_rows(root, task, dev_paths, lambda: evidence.listing(root, task, light=True)), dev_paths) if dev_paths else {}
+    return scripts(listed, marks, runs)
+
+
 def round_diff(root: Path, entry: Dict[str, Any]) -> Dict[str, Any]:
     """The changes of an earlier round from the diff kept when it was archived (`CHANGES_r<n>.diff`): file by file, and the diff.
     `kept` is false for a round archived before diffs were kept: then only the file names are known (`files`, `deletes` of the round)."""
@@ -607,6 +621,28 @@ def past_rounds(root: Path, task: str, data: Dict[str, Any], review: Dict[str, A
             "marks": past_marks(root, task, data, number),
         })
     return out
+
+
+def past_rounds_listed(data: Dict[str, Any]) -> bool:
+    """Are there earlier rounds `past_rounds` would give a bundle for? Memory only."""
+    return any(isinstance(entry, dict) and isinstance(entry.get("round"), int) for entry in data.get("rounds") or [])
+
+
+def past_needs_walk(data: Dict[str, Any]) -> bool:
+    """1.9.x: does `past_rounds` show anything of `reviews` that depends on the files of the task as they are now? Of the review it keeps `changed` (set only for an unsettled task whose last counted check passed on a digest:
+    `taskreview.outdated`), `after` (the checks after the close: counted on the digest of now) and the digest in `current` of a round of the review (only a round of the review that is the task's present round, and
+    a past bundle is of another). Where none of these applies the walk of the task folder is not made. Any doubt (a record that cannot be read) says yes."""
+    try:
+        if taskreview.after_of(data):
+            return True
+        if taskreview.is_settled(data):
+            return False
+        done = taskreview.done_now(data)
+        if done and done[-1]["verdict"] == "PASS" and done[-1].get("digest"):
+            return True
+        return any(isinstance(entry, dict) and entry.get("round") == data.get("round") for entry in data.get("rounds") or [])
+    except Exception:  # noqa: BLE001 - not known: the review is made as it always was
+        return True
 
 
 def past_marks(root: Path, task: str, data: Dict[str, Any], number: int) -> Optional[Dict[str, Any]]:

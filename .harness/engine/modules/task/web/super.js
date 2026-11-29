@@ -109,7 +109,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     foldLine.addEventListener("click", () => setFold(false, true));
     drawFold();
     let shown = false, pet = null, data = null, talk = null, heard = false, talkGone = 0, first = true, vsDown = false, filter = "";
-    let teamSig = "", bannerSig = "", mates = [], making = [], closedList = [], closedMore = 0, localThink = 0, failed = "";
+    let teamSig = "", bannerSig = "", mates = [], making = [], served = [], closedList = [], closedMore = 0, localThink = 0, failed = "";
     const PULSE_MS = 1500, PULSE_POLL_MS = 2500, PULSE_QUICK_MS = 15000;
     let pulseTimer = 0, pulseLast = "", pulseQuick = 0, pulseOff = 0;
     let pollTimer = 0, patrolToken = 0, noticeBusy = false, chain = Promise.resolve(), lastMate = "";
@@ -182,10 +182,13 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const modeLine = (info) => { const key = modeKey(info); return key === "new" ? t("super.reopen.line.new", {n: Number(info.next_round) || (Number(info.round) || 1) + 1}) : key === "same" ? t("super.reopen.line.same") : MODE_WHY[key] ? t(MODE_WHY[key]) : ""; };
     const modeTag = (info) => { const key = modeKey(info); return key ? h("span", {class: "sa-mtag " + MODES[key][0], title: modeLine(info)}, t(MODES[key][1])) : null; };
     function drawTeam(list, creating, shut, more) {
-      mates = list; making = creating || [];
+      // 1.9.x, step 51: the avatars are drawn from the server's queue AND the intents of the store (one reader, STORE.read): a task this page just asked for, or another tab did, has its avatar in the frame the press was made, not
+      // after the server's `making` list says so. `served` is what the server said; `making` is that and the intents.
+      mates = list; served = creating || [];
+      making = typeof STORE !== "undefined" && STORE.on() ? STORE.read().making(served) : served;
       if (shut) closedList = shut;
       closedMore = Number(more) > 0 ? Number(more) : 0;
-      const sig = JSON.stringify([list, making, closedList, closedMore]) + "|" + filter;
+      const sig = JSON.stringify([list, making, closedList, closedMore, list.map((mate) => INTENT.sigOf(mate.task))]) + "|" + filter;
       if (sig === teamSig) return;
       teamSig = sig;
       if (filter && !list.some((mate) => mate.task === filter) && !isClosed(filter)) filter = "";
@@ -195,8 +198,10 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         const ring = h("span", {class: "sa-ring"}, state === "start" ? spinner("sa-spin") : PET.face(state === "you" || state === "error" ? "you" : state === "work" || state === "stuck" ? "work" : "idle", mate.kind, ((at * .37) % 3).toFixed(2)));
         const late = Boolean(mate.starting && mate.starting.late);  // 1.8.5: the board sent something and has not seen the agent start
         const tip = t("super.mate.tip", {task: mate.task, state: t(MATE[state])}) + (nameTip(mate) ? "\n" + nameTip(mate) : "") + (mate.starting ? "\n" + startingTip(mate.starting) : "");
-        return h("button", {type: "button", class: "sa-mate " + state + (late ? " late" : "") + (filter === mate.task ? " on" : ""), "data-task": mate.task, "data-state": state, title: tip},
+        const avatar = h("button", {type: "button", class: "sa-mate " + state + (late ? " late" : "") + (filter === mate.task ? " on" : ""), "data-task": mate.task, "data-state": state, title: tip},
           ring, mate.count ? h("span", {class: "sa-cnt"}, mate.count) : null, late ? h("span", {class: "sa-late", "aria-hidden": "true"}) : null, h("span", {class: "sa-nm"}, shownName(mate)));
+        INTENT.badge(avatar, mate.task);  // a turning dot while a state change of this task is on its way (the avatar's own state stays the confirmed one)
+        return avatar;
       });
       // One avatar for each task the board is still making: a spinner and its name; not a filter, no menu.
       const makes = making.map((one) => h("span", {class: "sa-mk", "data-making": one.name, title: makingTip(one)},
@@ -258,8 +263,33 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     // ---------- the menu of an avatar (1.8.2): right click or the menu key. Steer and Stop, only while the task works ----------
     let mateMenuNode = null, mateMenuFrom = null;
     const mateMenuWorks = (task) => Boolean(["work", "stuck"].includes((mates.find((mate) => mate.task === task) || {}).state) || rowFor(task).state === "working");
-    const mateSteer = (task, text) => SERVE.post("/api/steer", {task, text, lang: ""});  // the menu's and the pop-out's
-    const mateStop = (task) => SERVE.post("/api/stop", {task});
+    // 1.9.x (batch b): the calls of this view are worked out behind the page (actions.js: the server answers at once, the outcome comes as an `acts` event) and leave a mark for the task in the store, so the task page, the
+    // list and the other copy of this card (the pop-out) show it as on its way too. A button that was pressed says "Working…" (the board's own word) until the call ends, and gets its words back on a refusal.
+    const mateSteer = (task, text) => ACTIONS.call("/api/steer", {task, text, lang: ""}, {act: "steer"});  // the menu's and the pop-out's
+    const mateStop = (task) => ACTIONS.call("/api/stop", {task}, {act: "stop"});
+    const working = (button) => { if (!button) return; button.dataset.was = button.textContent; button.disabled = true; button.textContent = t("board.serve.working"); button.setAttribute("aria-busy", "true"); };
+    const rested = (button) => { if (!button || !button.isConnected) return; if (button.dataset.was !== undefined) button.textContent = button.dataset.was; delete button.dataset.was; button.disabled = false; button.removeAttribute("aria-busy"); };
+    // The same word for a call that is done: the control stays as pressed ("Working…") until its card or row is drawn again (the node goes), at most SETTLE_MS: between the outcome and the next drawing no old control is clickable. A
+    // control the board's own code holds (serve.js `hold`) says so with `data-settle` and is given back there, after the mark.
+    const SETTLE_MS = 3000;
+    const afterSettled = (gone, then) => { if (typeof STORE === "undefined" || !STORE.on()) { then(); return; }  // a page with no store (a saved copy): as it always was
+      const end = Date.now() + SETTLE_MS; const look = () => { if (gone() || Date.now() >= end) then(); else setTimeout(look, 150); }; look(); };
+    const restWhenSettled = (button, after) => afterSettled(() => !button.isConnected, () => { rested(button); if (after) after(); });
+    // A button that opens the board's own window (Allow, Answer, Stop ...): from the moment its call is marked in the store (the person pressed the window's own button) it says "Working…", and when the mark is gone it is held
+    // as above. No mark: nothing was sent (the window was cancelled), nothing is held. A failed call gives the button back at once. A button the board's own code holds (aria-busy: serve.js `hold`) is left to it.
+    function holdAfterMark(button, task) {
+      if (typeof STORE === "undefined" || !STORE.on() || button.getAttribute("aria-busy") === "true") return;
+      let painted = false;
+      const end = Date.now() + 90000;
+      const look = () => {
+        if (!button.isConnected || Date.now() > end) return;
+        const marks = STORE.marks(task), live = marks.some((one) => STORE.live(one));
+        if (live) { if (!painted) { working(button); painted = true; } }
+        else if (painted) { if (marks.some((one) => one.state === "failed")) rested(button); else restWhenSettled(button); return; }
+        setTimeout(look, 100);
+      };
+      look();
+    }
     function mateMenuClose(back) {
       if (!mateMenuNode) return;
       mateMenuNode.remove();
@@ -282,25 +312,27 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     function mateMenuOpen(mate) {
       mateMenuClose(false);
       const task = mate.dataset.task, works = mateMenuWorks(task);
-      const item = (key, onClick) => {
+      const item = (key, onClick, act) => {
         const node = h("button", {type: "button", role: "menuitem", class: "sa-skin sa-mateitem"}, t(key));
-        node.disabled = !works;
-        node.title = works ? "" : t(MATE.idle);
+        const held = Boolean(act) && ACTIONS.conflicts(task, act);  // another state change of this task is on its way (step 51)
+        node.disabled = !works || held;
+        node.title = held ? t("waits.intent.conflict") : works ? "" : t(MATE.idle);
         node.addEventListener("click", onClick);
         return node;
       };
       const said = h("div", {class: "bad sa-matebad"});
       let busy = false;
-      const send = (call, line) => {
+      const send = (call, line, node) => {
         if (busy) return;
         busy = true;
+        working(node);
         said.replaceChildren();
-        call.then(() => { mateMenuClose(true); addSys(line); }, (error) => { busy = false; said.replaceChildren(...SERVE.reasons((error && error.message) || String(error))); });
+        call().then(() => { mateMenuClose(true); addSys(line); }, (error) => { busy = false; rested(node); said.replaceChildren(...SERVE.reasons((error && error.message) || String(error))); });
       };
-      const steerIn = steerBox(task, (words) => send(mateSteer(task, words), t("super.mate.steered", {task})), "sa-materow");
+      const steerIn = steerBox(task, (words) => send(() => mateSteer(task, words), t("super.mate.steered", {task}), steerIn.go), "sa-materow");
       const lineRow = steerIn.row;
       const steer = item("super.mate.steer", () => steerIn.open());
-      const stop = item("super.mate.stop", () => send(mateStop(task), t("super.mate.stopped", {task})));
+      const stop = item("super.mate.stop", () => send(() => mateStop(task), t("super.mate.stopped", {task}), stop), "stop");
       mateMenuNode = h("div", {class: "sa-skins sa-matemenu", role: "menu", "aria-label": t("super.mate.menu", {task})}, h("div", {class: "sa-skins-head"}, task), steer, lineRow, stop, said);
       mateMenuFrom = mate;
       sv.append(mateMenuNode);
@@ -320,7 +352,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     function setFilter(task) {
       filter = task;
       teamSig = "";
-      drawTeam(mates, making);
+      drawTeam(mates, served);
       filterEl.hidden = !task;
       filterEl.replaceChildren(...(task ? [t("super.filter.only") + " ", taskLink(task, undefined, undefined, mates.find((mate) => mate.task === task)), " ", h("button", {type: "button", class: "sa-x", title: t("super.filter.clear"), "aria-label": t("super.filter.clear")}, "×")] : []));
       const clear = filterEl.querySelector(".sa-x");
@@ -412,18 +444,18 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const heldCodes = (task) => ((data && data.items) || []).filter((item) => item.task === task && item.why === "outbox").flatMap((item) => callsOf(item).map((one) => one.code));
     function actCall(one) {
       const task = one.task;
-      if (one.action === "compact") return SERVE.post("/api/compact", {task});
-      if (one.action === "retry") return SERVE.post("/api/resume", {task});
-      if (one.action === "rename") return SERVE.post("/api/title", {task, title: one.title});
-      if (one.action === "autorun off") return SERVE.post("/api/autorun/stop", {task});
-      if (one.action === "task link") return SERVE.post("/api/act", {action: "task link", task, env: one.ref, runner: "on", step: "act"});
+      if (one.action === "compact") return ACTIONS.call("/api/compact", {task}, {act: "compact"});  // 1.9.x (batch c): worked out behind, as the task page's own buttons
+      if (one.action === "retry") return ACTIONS.call("/api/resume", {task}, {act: "retry"});
+      if (one.action === "rename") return ACTIONS.call("/api/title", {task, title: one.title}, {act: "title"});
+      if (one.action === "autorun off") return ACTIONS.raw("/api/autorun/stop", {task}, {act: "autorun"});
+      if (one.action === "task link") return ACTIONS.call("/api/act", {action: "task link", task, env: one.ref, runner: "on", step: "act"}, {act: "task link"});
       const codes = heldCodes(task);
       if (!codes.length) return Promise.reject(new Error(t("super.act.dismiss.none")));
-      return codes.reduce((chain, code) => chain.then(() => SERVE.post("/api/act", {action: "dismiss action", task, step: "act", code, reason: "", note: ""})), Promise.resolve());
+      return codes.reduce((chain, code) => chain.then(() => ACTIONS.call("/api/act", {action: "dismiss action", task, step: "act", code, reason: "", note: ""}, {act: "dismiss", key: code})), Promise.resolve());
     }
     // The resume of a send chain: the board's own call, then wait (15 s at most) until the row is not paused any more.
     async function resumeStep(task) {
-      try { await SERVE.post("/api/act", {action: "resume", task, step: "act"}); } catch (error) { return {ok: false, text: (error && error.message) || String(error)}; }
+      try { await ACTIONS.call("/api/act", {action: "resume", task, step: "act"}, {act: "resume"}); } catch (error) { return {ok: false, text: (error && error.message) || String(error)}; }
       SERVE.done(); poll();
       for (let tries = 0; tries < 30; tries++) {
         const row = (rowsOf() || []).find((one) => one.name === task || one.task === task);
@@ -442,6 +474,21 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       : NEW_ACT[one.action] ? actLabel(one) + " \u00b7 " + one.task
       : t("board.action." + String(one.action).replace(" ", "-")) + " · " + one.task);
     const actBad = (error) => SERVE.reasons((error && error.message) || String(error));
+    // A call of a card failed with words the person typed in it (the Steer line, the reply box). The card may go before the person has read the reason (the turn ended, the question went): when `node` (the box) is off
+    // the page, now or within 15 s, the reason is a red line of the thread ("Not sent to X. ...") and the words are back in the input of this view (before what is typed there now). While the card stays, it shows both itself.
+    function cardFailed(node, task, text, error) {
+      const why = (error && error.message) || String(error);
+      let left = 60;
+      const look = () => {
+        if (node && node.isConnected && --left > 0) { setTimeout(look, 250); return; }
+        if (node && node.isConnected) return;
+        addSys(t("super.direct.refused", {task, why}), task, true, String(text).slice(0, 300)).classList.add("sa-dl");
+        if (!field.value.includes(text)) field.value = field.value ? text + "\n" + field.value : text;
+        field.dispatchEvent(new Event("input"));
+        toBottom();
+      };
+      look();
+    }
     function actRow(state, one, at) {
       const mark = () => { state.done.set(at, stamp()); actDraw(state); emit(); };
       const said = h("div", {class: "bad sa-actbad"});
@@ -451,8 +498,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         return h("div", {class: "sa-actrow no"}, one.task ? taskLink(one.task) : null, h("span", {class: "sa-actwhy"}, t(ACT_WHY[one.why] || ACT_WHY.bad)));
       }
       const post = (button, call) => {
-        button.disabled = true; said.replaceChildren();
-        call().then(mark, (error) => { button.disabled = false; said.replaceChildren(...actBad(error)); });
+        working(button); said.replaceChildren();
+        call().then(mark, (error) => { rested(button); said.replaceChildren(...actBad(error)); });
       };
       if (one.kind === "new") {
         const go = h("button", {type: "button", class: "act hot live"}, t("super.act.new.go"));
@@ -550,7 +597,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       let button;
       if (one.action === "review set") {
         button = h("button", {type: "button", class: "act hot live"}, t("super.act.set", {n: one.n}));
-        button.addEventListener("click", () => post(button, () => SERVE.post("/api/act", {action: "review set", task: one.task, n: one.n, step: "act"})));
+        button.addEventListener("click", () => post(button, () => ACTIONS.call("/api/act", {action: "review set", task: one.task, n: one.n, step: "act"}, {act: "review set"})));
       } else if (one.action === "steer") {
         button = h("button", {type: "button", class: "act hot live"}, t("super.act.steer"));
         button.addEventListener("click", () => post(button, () => mateSteer(one.task, one.text || "")));
@@ -562,8 +609,11 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         button.addEventListener("click", () => post(button, () => actCall(one).then((result) => { SERVE.done(); poll(); return result; })));
       } else {
         button = actionButton(rowFor(one.task), {action: one.action});
-        button.addEventListener("click", () => state.pressed.set(at, stamp()));  // the board's button does the work (and asks its code or dialog); the next check shows the result
+        button.dataset.settle = String(SETTLE_MS);
+        button.addEventListener("click", () => { state.pressed.set(at, stamp()); holdAfterMark(button, one.task); });  // the board's button does the work (and asks its code or dialog); the next check shows the result
       }
+      const heldAct = one.action === "stop" ? "stop" : ({compact: "compact", retry: "retry", "autorun off": "autorun"})[one.action] || "";  // the same rule as the List and the task page: a state change of this task is on its way, so this one waits (step 51)
+      if (heldAct && ACTIONS.conflicts(one.task, heldAct)) { button.disabled = true; button.title = t("waits.intent.conflict"); }
       return h("div", {class: "sa-actrow"}, h("div", {class: "sa-acthead"}, taskLink(one.task), button), one.action === "steer" && one.text ? h("div", {class: "sa-acttext"}, one.text) : null, said);
     }
     function actAll(state) {
@@ -577,7 +627,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         go.disabled = true; said.replaceChildren();
         if (found[0][0].action === "archive") { SERVE.archive(found.map(([one]) => one.task), ""); go.disabled = false; return; }  // one dialog for all names, as the board's
         for (const [one, at] of found) {
-          try { await SERVE.post("/api/act", {action: one.action, task: one.task, ...(one.action === "review set" ? {n: one.n} : {}), step: "act"}); state.done.set(at, stamp()); }
+          try { await ACTIONS.call("/api/act", {action: one.action, task: one.task, ...(one.action === "review set" ? {n: one.n} : {}), step: "act"}, {act: one.action}); state.done.set(at, stamp()); }
           catch (error) { said.replaceChildren(h("b", null, one.task + ": "), ...actBad(error)); go.disabled = false; actDraw(state); emit(); return; }
         }
         actDraw(state); emit();
@@ -707,21 +757,24 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const send = () => {
         if (!ready()) return;
         yes.disabled = true; yes.textContent = t("board.serve.working"); said.replaceChildren();
-        SERVE.post("/api/act", {action: "approve-action", task: item.task, step: "act", code: input.value.trim(), seen: {code, files: VIEWED.get(code) || {}}}).then(() => {
+        ACTIONS.call("/api/act", {action: "approve-action", task: item.task, step: "act", code: input.value.trim(), seen: {code, files: VIEWED.get(code) || {}}}, {act: "approve", key: code}).then(() => {  // 1.9.x: the same mark as the task page's Approve (its card shows "working" too)
           const entry = known.get(item.id);
           if (entry) entry.clicked = receiptFor("approve-action");
           TYPED.delete(code); VIEWED.delete(code);
           SERVE.done(); poll(); emit();
         }, (error) => {
+          INTENT.collapse(node, item.task, "approve", code);  // refused: the card is open again, with the reason
           if (error && error.data && error.data.changed) { VIEWED.delete(code); CHANGED.set(code, error.message); }  // a file changed since View: View is asked for again
           said.replaceChildren(...actBad(error));
           yes.textContent = t("desk.outbox.approve");
           armAll(code);
         });
+        INTENT.collapse(node, item.task, "approve", code);  // the decision is on its way: the card is one line, "Sent: Approve", until the board confirms (intent.js)
       };
       yes.addEventListener("click", send);
       input.addEventListener("keydown", (event) => { if (isEnter(event) && !yes.disabled) send(); });
       arm();
+      INTENT.collapse(node, item.task, "approve", code);  // a card drawn while its decision is on its way is the one line too
       return node;
     }
 
@@ -742,16 +795,16 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); return; }
         if (isEnter(event) && !event.shiftKey) { event.preventDefault(); push(); }
       });
-      return {row, line, open, close, toggle: () => { if (row.hidden) open(); else if (text()) line.focus(); else close(); }};  // a second press hides the box only when it is empty
+      return {row, line, go, open, close, toggle: () => { if (row.hidden) open(); else if (text()) line.focus(); else close(); }};  // a second press hides the box only when it is empty
     }
     // ---------- an error and a stuck chat (1.8.4) ----------
     function errorButtons(item) {
       const retry = h("button", {type: "button", class: "act hot live", "data-act": "retry", title: t(item.resumable === false ? "super.retry.no" : "super.retry.tip")}, t("super.retry"));
       const said = h("div", {class: "bad sa-actbad"});
       retry.addEventListener("click", () => {
-        retry.disabled = true; said.replaceChildren();
-        SERVE.post("/api/resume", {task: item.task}).then(() => { const entry = known.get(item.id); if (entry) entry.clicked = t("super.done.retried"); retry.disabled = false; SERVE.done(); poll(); emit(); },
-          (error) => { retry.disabled = false; said.replaceChildren(...actBad(error)); });  // a refusal says why, here
+        retry.disabled = true; retry.textContent = t("board.serve.working"); said.replaceChildren();
+        ACTIONS.call("/api/resume", {task: item.task}, {act: "retry"}).then(() => { const entry = known.get(item.id); if (entry) entry.clicked = t("super.done.retried"); SERVE.done(); poll(); emit(); afterSettled(() => !retry.isConnected, () => { retry.disabled = false; retry.textContent = t("super.retry"); }); },
+          (error) => { retry.disabled = false; retry.textContent = t("super.retry"); said.replaceChildren(...actBad(error)); });  // a refusal says why, here
       });
       return [retry, said];
     }
@@ -760,14 +813,15 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const steer = h("button", {type: "button", class: "act hot live", "data-act": "steer"}, t("super.mate.steer"));
       const stop = h("button", {type: "button", class: "act live", "data-act": "stop"}, t("super.mate.stop"));
       let busy = false;
-      const send = (call, receipt, said_) => {  // the mate menu's own calls (mateSteer, mateStop)
+      const send = (call, receipt, said_, node, words) => {  // the mate menu's own calls (mateSteer, mateStop); `words`: what the Steer line held
         if (busy) return;
         busy = true; said.replaceChildren();
-        call.then(() => { busy = false; box.close(); const entry = known.get(item.id); if (entry) entry.clicked = t(receipt); addSys(said_); poll(); emit(); }, (error) => { busy = false; said.replaceChildren(...actBad(error)); });
+        working(node);
+        call().then(() => { box.close(); const entry = known.get(item.id); if (entry) entry.clicked = t(receipt); addSys(said_); poll(); emit(); restWhenSettled(node, () => { busy = false; }); }, (error) => { busy = false; rested(node); said.replaceChildren(...actBad(error)); if (words) cardFailed(box.row, item.task, words, error); });
       };
-      const box = steerBox(item.task, (words) => send(mateSteer(item.task, words), "super.done.steered", t("super.mate.steered", {task: item.task})));
+      const box = steerBox(item.task, (words) => send(() => mateSteer(item.task, words), "super.done.steered", t("super.mate.steered", {task: item.task}), box.go, words));
       steer.addEventListener("click", box.toggle);
-      stop.addEventListener("click", () => send(mateStop(item.task), "super.done.stopped", t("super.mate.stopped", {task: item.task})));
+      stop.addEventListener("click", () => send(() => mateStop(item.task), "super.done.stopped", t("super.mate.stopped", {task: item.task}), stop));
       return [steer, stop, box.row, said];
     }
 
@@ -781,16 +835,16 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const state = COUNT.get(item.id);
       if (!state) return;
       state.sending = true;
-      SERVE.post("/api/act", {action: "accept", task: item.task, step: "act"}).then(() => {
-        COUNT.delete(item.id);
+      ACTIONS.call("/api/act", {action: "accept", task: item.task, step: "act"}, {act: "accept"}).then(() => {  // 1.9.x: worked out behind (actions.js); the countdown line stays ("sending") until the server says done
         const entry = known.get(item.id);
         if (entry) entry.clicked = receiptFor("accept");
         SERVE.done(); poll(); emit();
+        afterSettled(() => !document.querySelector('.sa-accept[data-item="' + item.id + '"]'), () => { COUNT.delete(item.id); emit(); });  // the line stays "sending" until the card is drawn again
       }, (error) => { COUNT.delete(item.id); COUNT_BAD.set(item.id, (error && error.message) || String(error)); emit(); });
     }
     function acceptNode(item) {
       const row = rowFor(item.task);
-      const wrap = h("span", {class: "sa-accept"});
+      const wrap = h("span", {class: "sa-accept", "data-item": item.id});
       const button = h("button", {type: "button", class: "act hot live", "data-act": "accept", "data-label": t("board.action.accept")}, t("board.action.accept"));
       SERVE.running(item.task, "accept", button);  // an accept that goes on behind the page (serve.js) shows "working" here too
       button.addEventListener("click", () => {
@@ -835,7 +889,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         if (one.action === "accept") { nodes.push(acceptNode(item)); continue; }
         const button = actionButton(row, one);
         button.dataset.act = one.action;
-        button.addEventListener("click", () => { const entry = known.get(item.id); if (entry) entry.clicked = receiptFor(one.action); });  // what the receipt says if this settles it (a window the person closes settles nothing: the next poll says so)
+        button.dataset.settle = String(SETTLE_MS);
+        button.addEventListener("click", () => { const entry = known.get(item.id); if (entry) entry.clicked = receiptFor(one.action); holdAfterMark(button, item.task); });  // what the receipt says if this settles it (a window the person closes settles nothing: the next poll says so)
         nodes.push(button);
       }
       return nodes;
@@ -871,7 +926,9 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         busy = true;
         send.disabled = true;
         said.replaceChildren();
-        SERVE.post("/api/send", {task: entry.item.task, kind: "answer", lang: "", note: "", body: text, step: "act"}).then(() => {
+        send.textContent = t("board.serve.working");
+        ACTIONS.call("/api/send", {task: entry.item.task, kind: "answer", lang: "", note: "", body: text, step: "act"}, {act: "reply"}).then(() => {  // 1.9.x: worked out behind (actions.js)
+          send.textContent = t("super.reply.send");
           busy = false;
           entry.clicked = t("super.done.sent");
           reply.classList.add("sent");  // the same box in the pop-out goes too
@@ -880,7 +937,9 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         }, (error) => {
           busy = false;
           send.disabled = false;
+          send.textContent = t("super.reply.send");
           said.replaceChildren(...SERVE.reasons((error && error.message) || String(error)));
+          cardFailed(box, entry.item.task, text, error);
         });
       };
       send.addEventListener("click", go);
@@ -1279,13 +1338,14 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       field.placeholder = off ? t(OFF[off]) : routing ? t(isClosed(filter) ? (after ? "super.direct.after.ph" : "super.direct.reopen.ph") : "super.direct.ph", {task: filter}) : t("super.input.ph");
       field.title = field.placeholder;
     }
+    let routeBusy = false;  // a direct message is on its way: its words stay in the box (disabled) with Send saying "Working…" until the outcome
     let sendOff = false, sendCant = false, toSig = "", reopening = "";  // sendCant: the target is a closed task that cannot be reopened (and no checks after the close are asked): Send waits
     function drawInput() {
       const routing = Boolean(filter);  // one task's avatar is on: the input asks that task, whatever the super chat's state
       const off = routing ? "" : talkOff(), blocked = routing ? false : Boolean(off) || thinkingNow(), quickOff = Boolean(talkOff()) || thinkingNow();
-      field.disabled = Boolean(off);
+      field.disabled = Boolean(off) || routeBusy;
       sendOff = blocked;
-      send.disabled = blocked || sendCant;
+      send.disabled = blocked || sendCant || routeBusy;
       drawHolder(off, routing);
       box.classList.toggle("off", Boolean(off));
       quick.hidden = Boolean(talkOff());
@@ -1308,12 +1368,12 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       counter.hidden = !on;
       to.hidden = !on;
       direct.tray.classList.toggle("sa-off", !on);
-      if (!on) { field.maxLength = 2000; sendCant = false; send.disabled = sendOff; return; }
+      if (!on) { field.maxLength = 2000; sendCant = false; send.disabled = sendOff || routeBusy; return; }
       const name = target ? target.task : filter;
       const shut = isClosed(name), info = shut ? reopenOf(name) : null, n = shut ? direct.checks() : null;
       const after = shut && n !== null && n > 0;  // checks after the close: the task stays closed (1.8.20)
       sendCant = shut && !after && Boolean(info) && info.mode === "refused";
-      send.disabled = sendOff || sendCant;
+      send.disabled = sendOff || sendCant || routeBusy;
       drawMark(name, shut, info, after, n);
       direct.bind(name);
       const used = target ? target.text.length : 0;
@@ -1345,7 +1405,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     async function reopenCall(task) {
       try {
         const info = reopenOf(task);  // what the mark and the card said: a task in another state now is refused, and the person looks again
-        const answer = await SERVE.post("/api/act", {action: "reopen", task, step: "act", ...(info ? {seen: {mode: info.mode, round: info.round}} : {})});
+        const answer = await ACTIONS.call("/api/act", {action: "reopen", task, step: "act", ...(info ? {seen: {mode: info.mode, round: info.round}} : {})}, {act: "reopen"});  // 1.9.x: worked out behind (actions.js)
         const found = (answer && (answer.result || answer)) || {};
         poll().then(schedule, schedule);
         return {ok: true, new_round: Boolean(found.new_round), text: found.new_round ? t("super.reopen.done.new", {task, n: found.round}) : t("super.reopen.done.same", {task})};
@@ -1356,9 +1416,10 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       reopening = task;
       drawDirect();
       const result = await reopenCall(task);
-      reopening = "";
-      if (result.ok) addSys(result.text, task).classList.add("sa-dl");
-      else addSys(actBad(result.error), task, true).classList.add("sa-dl");
+      if (result.ok) {
+        addSys(result.text, task).classList.add("sa-dl");
+        afterSettled(() => !isClosed(task), () => { reopening = ""; toSig = ""; drawDirect(); });  // "Reopen only" stays off until the task shows as open
+      } else { reopening = ""; addSys(actBad(result.error), task, true).classList.add("sa-dl"); }
       toSig = "";
       drawDirect();
       toBottom();
@@ -1390,7 +1451,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       long: "super.route.why.long", error: "super.route.why.error", lost: "super.route.why.lost", cancelled: "super.route.why.cancelled", unpaired: "super.route.why.unpaired"};  // written out: a search for a key finds its place
     const routeKey = (why) => ROUTE_WHY[why] || "super.route.why.other";
     const routeEstimate = (text) => String(text).split("\n").reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / 60)), 0);  // the lines an answer takes, about
-    let routeBusy = false, routePick = -1, routeNames = [];
+    let routePick = -1, routeNames = [];
     const routeNamesAll = () => [...mates.map((mate) => mate.task), ...closedOnly().map((one) => one.task)];  // the open tasks, then the closed ones (a message to one of those reopens it)
     // Where the typed words go: the task of the filter, or the task named after "@" (the name ends at a space or a mark, not inside a longer name), else the super chat (null).
     function routeTarget(typed) {
@@ -1421,8 +1482,9 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     }
     // One direct message to one task (the input's, the card's and the pop-out's): {ok, how, text} with the line to show, or {ok: false, why, text}. Said in the task's thread, so the filter never hides it.
     // Not quiet: the person's words show as their own bubble (after the send, or at once when it may make a new chat: that takes long), then one line under it with the result. A refusal shows no bubble.
+    const directSlow = (task, options) => Boolean(options && options.new_chat) || chatGone(rowFor(task)) || isClosed(task);  // the words show as a bubble at once (a chat may be made: that takes long)
     async function directSend(task, text, options, quiet, empty) {  // `empty`: a closed task may be reopened, or checked, with no words (1.8.21)
-      const slow = !quiet && (Boolean(options && options.new_chat) || chatGone(rowFor(task)) || isClosed(task));
+      const slow = !quiet && directSlow(task, options);
       let bubble = null, line = null;
       if (slow) {
         bubble = text ? addYou(text, new Date().toISOString(), task) : null;
@@ -1444,16 +1506,26 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       if (result.ok) { SERVE.done(); poll().then(schedule, schedule); }  // 1.8.50: the board's rows too (the bridge draws from them): a task just handed shows at once
       return result;
     }
+    // The words stay in the box, which is off, and Send says "Working…" until the outcome (a bubble shows them at once when the send is slow, so then the box is cleared as before). Done: they are in the thread.
+    // Refused: the box is on again with the same words and the red line says why.
+    function directPending(on) {
+      routeBusy = on;
+      field.disabled = on || drawInputOff();
+      send.disabled = on || sendOff || sendCant;
+      if (on) { send.dataset.was = send.textContent; send.textContent = t("board.serve.working"); send.setAttribute("aria-busy", "true"); }
+      else { if (send.dataset.was !== undefined) send.textContent = send.dataset.was; delete send.dataset.was; send.removeAttribute("aria-busy"); }
+    }
+    const drawInputOff = () => Boolean(!filter && talkOff());
     async function submit_direct(target, typed) {
-      routeBusy = true;
       const options = direct.values();
-      field.value = "";
-      field.style.height = "auto";
+      const keep = !directSlow(target.task, options);
+      if (keep) directPending(true);
+      else { routeBusy = true; field.value = ""; field.style.height = "auto"; }
       routeComplete();
       drawDirect();
-      const result = await directSend(target.task, target.text, options);
-      routeBusy = false;
-      if (result.ok) { direct.clear(); drawInput(); return; }
+      let result;
+      try { result = await directSend(target.task, target.text, options); } finally { if (keep) directPending(false); else routeBusy = false; }
+      if (result.ok) { if (keep) { field.value = ""; field.style.height = "auto"; } direct.clear(); routeComplete(); drawInput(); return; }
       if (!field.value) field.value = typed;  // refused: the words come back into the input
       field.dispatchEvent(new Event("input"));
     }
@@ -1628,8 +1700,18 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       try { if (localStorage.getItem("super.morning") === today) return; localStorage.setItem("super.morning", today); } catch (error) { return; }  // no storage: no automatic call, the button stays
       ask({kind: "summary"}, t("super.quick.summary"));
     }
+    // 1.9.x: with the store on, the stream carries the queue and the talk (topic `super`: boardtopics.py), so the polls below are the fallback: they run only while the stream does not carry the topic
+    // (it is down or not yet said its first line). The stream is asked for while this view is shown or watched.
+    const streamed = () => typeof STORE !== "undefined" && STORE.sideOk("super");
+    const wantStream = () => { if (typeof STORE !== "undefined") STORE.want("super", live()); };
+    function fromStream() {
+      const held = STORE.side("super");
+      if (!live() || !held || !held.queue) return;
+      talkGone = 0;
+      apply(JSON.parse(JSON.stringify(held.queue)), held.talk ? JSON.parse(JSON.stringify(held.talk)) : null);  // copies: the drawing may keep and change what it is given, the store keeps the merged state
+    }
     function poll() {
-      if (!live() || SERVE.busy()) return Promise.resolve();
+      if (!live() || SERVE.busy() || streamed() || document.hidden) return Promise.resolve();  // 1.9.x: a hidden page asks nothing; it asks when it shows again (below)
       const spoken = talkGone && Date.now() - talkGone < 60000 ? Promise.resolve(null)
         : SERVE.ready.then(() => SERVE.call("/api/super/talk", {}, 30)).then((answer) => { talkGone = 0; return answer; }, () => { talkGone = Date.now(); return null; });
       return Promise.all([SERVE.post("/api/super", {}), spoken]).then(([result, answer]) => { if (live()) apply(result, answer); }, (error) => {
@@ -1655,7 +1737,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       pulseTimer = setTimeout(pulseLook, PULSE_MS);
     }
     function pulseLook() {
-      if (!live() || document.hidden || SERVE.busy()) { pulseSchedule(); return; }
+      if (!live() || document.hidden || SERVE.busy() || streamed()) { pulseSchedule(); return; }
       SERVE.post("/api/super/pulse", {}).then((answer) => {
         const mark = String((answer && answer.pulse) || "");
         const moved = Boolean(pulseLast) && mark !== pulseLast;
@@ -1665,6 +1747,36 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       }, () => { pulseOff = Date.now() + 60000; });  // an older board has no pulse: the 5 s poll alone, look again in a minute
     }
     document.addEventListener("visibilitychange", () => { if (live() && !document.hidden) poll().then(schedule, schedule); });
+    let teamVer = "";
+    if (typeof STORE !== "undefined") STORE.watch(() => {  // only when an intent came or went: every other change of the store leaves the avatars alone (drawTeam's signature is the whole queue as text, too much to work out for each event of a board with hundreds of tasks)
+      if (!STORE.on() || !heard) return;
+      const ver = STORE.read().ver;
+      if (ver === teamVer) return;
+      teamVer = ver;
+      drawTeam(mates, served);
+    });  // an intent came or went (this page's press, another tab's, the super agent's): the avatars show it in this frame (drawTeam does nothing when nothing changed)
+    // 1.9.x: with the store on, a change of the rows asks for the queue at once; the timer stays as the fallback. Never two at a time: a change that comes meanwhile asks once more.
+    if (typeof STORE !== "undefined") {
+      STORE.onSide((topic) => { if (topic === "super") fromStream(); });
+      let carried = false;
+      STORE.watch(() => {  // the stream stopped carrying the queue: the polls take over at once
+        const now = streamed();
+        const dropped = carried && !now;
+        carried = now;
+        if (dropped && live() && !document.hidden) poll().then(schedule, schedule);
+      });
+      let seen = "", asking = false, more = false;
+      const ask = () => { asking = true; more = false; poll().then(schedule, schedule).then(() => { asking = false; if (more) ask(); }); };
+      STORE.watch((list) => {
+        if (!STORE.on()) return;
+        const sig = JSON.stringify(list.filter((row) => !row.pending).map((row) => [row.name, row.v]));
+        if (sig === seen) return;
+        const first = seen === "";
+        seen = sig;
+        if (first || !live() || document.hidden) return;
+        if (asking) more = true; else ask();
+      });
+    }
     addEventListener("resize", () => {
       if (!shown) return;
       fit();
@@ -1673,6 +1785,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
 
     function show() {
       shown = true;
+      wantStream();
       sv.hidden = false;
       fit();
       if (!pet) {
@@ -1692,6 +1805,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     }
     function hide() {
       shown = false;
+      wantStream();
       mateMenuClose(false);
       sv.hidden = true;
       if (!watchers) { clearTimeout(pollTimer); clearTimeout(pulseTimer); }
@@ -1745,6 +1859,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     }
     function watch(on) {
       watchers = Math.max(0, watchers + (on ? 1 : -1));
+      wantStream();
       if (on && watchers === 1 && !shown) poll().then(schedule, schedule);
       if (!watchers && !shown) { clearTimeout(pollTimer); clearTimeout(pulseTimer); }
     }

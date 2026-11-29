@@ -77,7 +77,7 @@ const WIZARD = (function () {
       gh: (body) => send("/api/gh", body),
       host: (body) => send("/api/host", body),
       account: (fresh) => call("/api/copilot-account", fresh ? {fresh: true} : {}, 8),  // (1.8.38) Settings > Copilot: credits, seat, switches, models
-      ready: () => call("/api/ready", {live: true}, 8),
+      ready: () => (typeof READY !== "undefined" && READY.fetch ? READY.fetch(true, 8) : call("/api/ready", {live: true}, 8)),  // 1.9.x: from the stream's `ready:live` topic when the board has one
       language: (language) => SERVE.post("/api/language", {language}, true),
     };
   }
@@ -278,7 +278,7 @@ const WIZARD = (function () {
     };
     if (b.state === "making") {
       show("making");
-      if (!certTimer) certTimer = setTimeout(() => { certTimer = 0; pollReady(); }, 1500);  // it comes by itself: look again soon, not in 5 s
+      if (!certTimer) certTimer = inFront(() => { certTimer = 0; pollReady(); }, 1500);  // it comes by itself: look again soon, not in 5 s
     } else if (b.state === "made" && b.age !== null && b.age !== undefined && b.age < 30 && !M.certTicked) {
       M.certTicked = true;
       show("made");
@@ -422,12 +422,12 @@ const WIZARD = (function () {
     }
     function loop() {
       if (stopped) return;
-      if (M.progs && M.progs.all_found && !(M.progs.rows || []).some((row) => !row.found && row.id === "harness")) { timer = setTimeout(loop, 3000); return; }  // everything is in: still looked at now and then
-      api.poll("programs").then((found) => { if (!stopped) take(found); }, () => {}).then(() => { if (!stopped) timer = setTimeout(loop, 3000); });
+      if (M.progs && M.progs.all_found && !(M.progs.rows || []).some((row) => !row.found && row.id === "harness")) { timer = inFront(loop, 3000); return; }  // everything is in: still looked at now and then
+      api.poll("programs").then((found) => { if (!stopped) take(found); }, () => {}).then(() => { if (!stopped) timer = inFront(loop, 3000); });  // 1.9.x: a hidden page asks nothing
     }
     put(box, ...head(opts, "wizard.s.prog", t("wizard.p.title"), t("wizard.p.sub")), list);
     if (M.progs) take(M.progs);
-    timer = setTimeout(loop, 3000);
+    timer = inFront(loop, 3000);
     const firstMissing = () => ((M.progs && M.progs.rows) || []).find((row) => row.required && (!row.found || row.blocked || row.trouble));
     return {stop() { stopped = true; clearTimeout(timer); }, foot() {
       const missing = firstMissing();
@@ -464,7 +464,7 @@ const WIZARD = (function () {
       return api.account(fresh).then((found) => found || {state: "none"}, () => ({state: "none"})).then((found) => {
         if (stopped) return;
         acct = found; paint();
-        acctTimer = setTimeout(() => loadAcct(false), found.state === "reading" || found.reading ? 2000 : 30000);
+        acctTimer = inFront(() => { if (!stopped) loadAcct(false); }, found.state === "reading" || found.reading ? 2000 : 30000);
       });
     }
     const said = el("p", "wz-err"); said.hidden = true;
@@ -552,10 +552,10 @@ const WIZARD = (function () {
       opts.changed();
     }
     function tick() { return pollReady().then(() => { if (!stopped) { starting = false; paint(); } }); }
-    function loop() { if (!stopped) tick().then(() => { if (!stopped) timer = setTimeout(loop, 2000); }); }
+    function loop() { if (!stopped) tick().then(() => { if (!stopped) timer = inFront(loop, 2000); }); }
     put(box, ...head(opts, "wizard.s.cop", t("wizard.c.title"), t("wizard.c.sub")), body, said);
     paint();
-    timer = setTimeout(loop, 2000);
+    timer = inFront(loop, 2000);
     ticker = setInterval(() => { if (waitText && base) waitText.textContent = t("wizard.c.wait", {t: clock(Math.max(0, base.left - Math.round((Date.now() - base.at) / 1000)))}); }, 1000);
     return {stop() { stopped = true; clearTimeout(timer); clearTimeout(advance); clearInterval(ticker); clearTimeout(acctTimer); }, foot: () => {
       const signed = copilotSignedIn(copilotLine());
@@ -632,7 +632,7 @@ const WIZARD = (function () {
         k.a = job.lines.length; k.b = job.total || job.lines.length;
         const bad = job.lines.find((line) => line.ok === false);
         if (bad) { k.step = "empty"; k.err = (bad.detail || "") + ""; paint(); opts.changed(); return; }
-        if (job.running) { paint(); timer = setTimeout(follow, 1000); return; }
+        if (job.running) { paint(); timer = inFront(follow, 1000); return; }
         return Promise.all([api.poll("state").then((st) => { M.st = Object.assign(M.st || {}, st); }), loadExtras()]).then(() => { k.step = "done"; paint(); opts.changed(); });
       }, (error) => { k.step = "empty"; k.err = errorText(error); paint(); opts.changed(); });
     }
@@ -715,7 +715,7 @@ const WIZARD = (function () {
       opts.changed();
     }
     const refresh = () => api.machinePoll ? api.machinePoll("state").then((machine) => { if (!stopped) { M.extras.machine = machine; paint(); } }, () => {}) : Promise.resolve();
-    function loop() { if (stopped) return; timer = setTimeout(() => { if (!packPrograms().some((row) => !row.found || row.blocked)) return loop(); refresh().then(loop); }, 3000); }
+    function loop() { if (stopped) return; timer = inFront(() => { if (stopped) return; if (!packPrograms().some((row) => !row.found || row.blocked)) return loop(); refresh().then(loop); }, 3000); }
     put(box, ...head(opts, eyebrowText, t("wizard.t.title"), t("wizard.t.sub")), list);
     paint();
     loop();
@@ -1125,7 +1125,7 @@ const WIZARD = (function () {
     put(root, el("div", "wz-top", el("div", "wz-brand", "HARNESS"), el("div", "wz-count", "")),
       el("div", "wz-body", el("div", "wz-page", h("h1", null, t("wizard.unpaired.title")), el("p", "wz-sub", t("wizard.unpaired.sub")), el("p", "wz-unpaired", t("board.serve.notpaired"), " ", SERVE.pairControl()))));
     const look = () => SERVE.call("/api/status", {}, 6).then((data) => { if (data && data.paired) location.reload(); }, () => null);
-    setInterval(look, 4000);
+    setInterval(() => { if (!document.hidden) look(); }, 4000);
   }
 
   function start() {

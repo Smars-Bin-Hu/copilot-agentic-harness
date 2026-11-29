@@ -205,13 +205,18 @@ const SETTINGS = (function () {
           hold = true;
           if (!env.live()) return;
           const holder = h("div"), foot = h("div", {class: "st-foot"}), said = h("span", {class: "st-saved", role: "status"});
-          let ctl = null, timer = 0;
+          let ctl = null, timer = 0, saving = false;  // saving: a save is on its way; a footer drawn again meanwhile (a keystroke, a ticked row) is drawn "Working…" too
           const savedNote = () => { said.textContent = "✓ " + t("settings.saved"); saved(); clearTimeout(timer); timer = setTimeout(() => { said.textContent = ""; }, 4000); env.refresh(); };
           const footer = () => {
             if (!ctl || !["you", "repos"].includes(id)) return;
             const main = ctl.foot().main, off = id === "you" && main.off;
-            const button = h("button", {type: "button", class: "wz-btn primary" + (off ? " off" : "")}, t("settings.save"));
-            button.addEventListener("click", () => { if (!off) main.go(); });  // the repositories may be saved with none: the page's own button wants one
+            const button = h("button", {type: "button", class: "wz-btn primary" + (off ? " off" : ""), disabled: saving ? "disabled" : null}, t(saving ? "waits.intent.saving" : "settings.save"));
+            button.addEventListener("click", () => {  // the repositories may be saved with none: the page's own button wants one
+              if (off || saving) return;
+              saving = true; button.disabled = true; button.textContent = t("waits.intent.saving");  // 1.9.x: the click answers at once; the save may take seconds on a busy board
+              const back = () => { saving = false; footer(); };  // drawn again with what the page holds now
+              Promise.resolve(main.go()).then(back, back);  // a refusal is said by the page itself, as before
+            });
             put(foot, button, said);
           };
           const draw = () => {
@@ -271,12 +276,12 @@ const SETTINGS = (function () {
           paintRules();
           const save = h("button", {type: "button", class: "wz-btn primary"}, t("settings.save"));
           save.addEventListener("click", () => {
-            said.hidden = true; done.textContent = ""; save.disabled = true;
+            said.hidden = true; done.textContent = ""; save.disabled = true; save.textContent = t("waits.intent.saving");  // 1.9.x: the save is worked out behind (actions.js)
             const values = {part: "advanced", skill_prefix: state.skill_prefix || "",  /* the field is gone: the server writes the prefix on every Advanced save, so the one it holds goes back unchanged */ install_command: install.value, refused, rules, stamp: state.stamp};  // three fields: no knowledge base sync and no doctor
-            ask("/api/setup", "save", values).then(() => {
+            ACTIONS.call("/api/setup", {step: "save", ...values}, {act: "setup"}).then(() => {
               saved(); done.textContent = "✓ " + t("settings.saved");
               return ask("/api/setup", "state").then((now) => { state.stamp = now.stamp; refused.splice(0); rules.splice(0, rules.length, ...now.rules); paintRules(); });
-            }).catch((error) => { said.textContent = errorText(error); said.hidden = false; }).then(() => { save.disabled = false; });
+            }).catch((error) => { said.textContent = errorText(error); said.hidden = false; }).then(() => { save.disabled = false; save.textContent = t("settings.save"); });
           });
           const older = h("button", {type: "button", class: "wz-btn sm"}, t("settings.adv.older.go"));
           older.addEventListener("click", () => olderDialog(saved));
@@ -294,12 +299,12 @@ const SETTINGS = (function () {
 
       const foot = footOf(show); footNow = foot;  // the account and Restart board, at the bottom of the left list
       side.append(foot.node); foot.refresh();
-      const footTimer = setInterval(() => { if (!view.box.isConnected || closing) clearInterval(footTimer); else foot.refresh(); }, 10000);
+      const footTimer = setInterval(() => { if (!view.box.isConnected || closing) clearInterval(footTimer); else if (!document.hidden) foot.refresh(); }, 10000);
       win = {view, show};
       show(...(queued || [first, given.part, given.focus]));
       refreshDots();
       // the notes may not be known yet (a page that has no block of the board asks slowly): ask once now
-      SERVE.call("/api/ready", {}, 8).then((data) => { if (typeof READY !== "undefined" && Array.isArray(data.checks)) READY.notes(data.notes); }, () => {});
+      READY.fetch(false, 8).then((data) => { if (Array.isArray(data.checks)) READY.notes(data.notes); }, () => {});
     };
     setTimeout(build, 0);
   }
@@ -337,7 +342,7 @@ const SETTINGS = (function () {
       line.textContent = t(on ? "settings.who.line" : "settings.who.none");
       login.hidden = !on || !check.login; out.hidden = !on; signin.hidden = on;  // signed in with no account name read: no name, never a made-up one
     };
-    const refresh = () => SERVE.call("/api/ready", {live: true}, 8).then((data) => paint(((data && data.checks) || []).find((one) => one.id === "copilot")), () => {});
+    const refresh = () => READY.fetch(true, 8).then((data) => paint(((data && data.checks) || []).find((one) => one.id === "copilot")), () => {});
     out.addEventListener("click", () => signOutAsk(() => { paint(null); refresh(); }));
     signin.addEventListener("click", () => show("copilot"));
     paint(null);

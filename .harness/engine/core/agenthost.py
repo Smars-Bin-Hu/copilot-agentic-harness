@@ -502,7 +502,7 @@ class Host:
         with self.lock:
             self.outdated = True
 
-    def stale(self) -> bool:
+    def stale(self, kept: Optional[Callable[[Callable[[], str]], str]] = None) -> bool:
         """H5: the host runs (or starts) with other variables than `extra` gives now: a tool folder, the CA bundle or the proxy changed in Local since, or (H5b) the identities it holds.
         Only a restart gives it the new ones."""
         with self.lock:
@@ -511,7 +511,10 @@ class Host:
             if self.outdated:
                 return True
             given = self.given
-        return given != self._mark(dict(self.extra() or {}), self._held())
+        def now() -> str:
+            return self._mark(dict(self.extra() or {}), self._held())
+
+        return given != (kept(now) if kept is not None else now())  # 1.9.x: the board's loop gives `kept`, which may answer from what it worked out before (`hostmemo`); no other caller does
 
     def _held(self) -> Dict[str, Any]:
         try:

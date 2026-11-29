@@ -46,11 +46,24 @@ def find(root: Path, name: str) -> str:
 
 
 def folders(root: Path) -> list:
-    """Every task folder, as repository-relative paths."""
+    """Every task folder, as repository-relative paths. In a board drawing (`filecache.one_pass`) the folder is listed once (1.9.x); each caller gets its own list."""
+    return list(filecache.in_pass(f"task_folders\0{root}", lambda: _folders(root)))
+
+
+def _folders(root: Path) -> list:
     directory = root / TASKS_DIR
     if not directory.is_dir():
         return []
-    return [f"{TASKS_DIR}/{path.name}" for path in sorted(directory.iterdir()) if path.is_dir() and not path.name.startswith(".")]
+    with os.scandir(directory) as scanned:  # 1.9.x: the entries' own type (no stat of each folder); the same names as `sorted(iterdir())` with `is_dir()` gave, and a listing that fails raises as it did
+        names = [entry.name for entry in scanned if not entry.name.startswith(".") and _is_dir(entry)]
+    return [f"{TASKS_DIR}/{path.name}" for path in sorted(directory / name for name in names)]  # sorted as Paths, as before (a Windows path compares without case)
+
+
+def _is_dir(entry: Any) -> bool:
+    try:
+        return entry.is_dir()
+    except OSError:
+        return False
 
 
 def task_dir(root: Path, task: str) -> Path:
@@ -236,7 +249,14 @@ def is_manual(key: str) -> bool:
 
 
 def by_hand_only(root: Path, task: str) -> bool:
-    """Does DEV/ hold scripts to run on a server and nothing for a repository? Only its top is listed: the board asks this for every task."""
+    """Does DEV/ hold scripts to run on a server and nothing for a repository? Only its top is listed: the board asks this for every task.
+    1.9.x: a board that keeps its walks (`filecache.keeping`) keeps the answer with them (dropped when the hub is told the task changed); a hook, the gate and the command line list DEV/ every time."""
+    if filecache.keeping():
+        return bool(filecache.held("by_hand\0" + str(root) + "\0" + task, lambda: _by_hand_only(root, task)))
+    return _by_hand_only(root, task)
+
+
+def _by_hand_only(root: Path, task: str) -> bool:
     try:
         names = [entry.name for entry in os.scandir(str(dev_dir(root, task))) if entry.is_dir() and not entry.name.startswith(".") and entry.name != "_deleted"]
     except OSError:

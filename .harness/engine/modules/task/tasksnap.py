@@ -56,7 +56,23 @@ def is_result(relative: str) -> bool:
 
 
 def result_files(root: Path, task: str) -> List[Tuple[str, Path]]:
-    """Every result file of the task, as (path inside the task, file), sorted."""
+    """Every result file of the task, as (path inside the task, file), sorted. In one drawing of the board the folder is walked once (1.9): the row asks for the
+    files (is there a result yet) and for their digests (the dots of the checks), the stage ribbon and the Review data ask again. Outside a pass: walked every time."""
+    if filecache.keeping():  # 1.9.x: the board keeps its walks: take it from the directory entries, once for the files and their digests
+        return list(filecache.held("snap.files\0" + str(root) + "\0" + task, lambda: [(item[0], item[1]) for item in entry_files(root, task)]))
+    return list(filecache.held("snap.files\0" + str(root) + "\0" + task, lambda: found_files(root, task)))
+
+
+def entry_files(root: Path, task: str) -> List[Tuple[str, Path, int, Any]]:
+    """1.9.x, only where the board keeps its walks (`filecache.keeping`): the result files as `found_files` gives them (same files, same order), each with its size and its stat, from
+    `filecache.walk_files` (the directory entries) instead of a file check per path. Held like the other walks, so the files and their digests share it."""
+    def make() -> List[Tuple[str, Path, int, Any]]:
+        return [(relative, path, size, info) for relative, path, size, _mtime, info in filecache.walk_files(tasks.task_dir(root, task)) if is_result(relative)]
+
+    return filecache.held("snap.walk\0" + str(root) + "\0" + task, make, late=True)  # late: the task page's core may use the last walk while a new one is made (`filecache.lenient`)
+
+
+def found_files(root: Path, task: str) -> List[Tuple[str, Path]]:
     folder = tasks.task_dir(root, task)
     found = []
     for path in sorted(folder.rglob("*")) if folder.is_dir() else []:
@@ -73,6 +89,18 @@ def file_digest(path: Path) -> str:
 
 
 def listing(root: Path, task: str) -> List[Dict[str, Any]]:
+    """Every result file with its sha256 and size. In one drawing of the board (`filecache.one_pass`) the task folder is walked once (1.9): a row asked for
+    it twice (the dots of the checks), the stage ribbon once and the Review tab once, and on a task of 700 files each walk was some 3,500 file checks.
+    Each caller gets its own copy. Outside a pass (the command line, a hook, the gate) the folder is walked every time, as before.
+    A board with the hub core keeps the walk a few seconds across its drawings (`filecache.held`), until the hub is told the task changed."""
+    if filecache.keeping():  # 1.9.x: size and stamp come with the directory entry; the file is not checked again to hash it
+        made = filecache.held("snap.listing\0" + str(root) + "\0" + task, lambda: [{"path": relative, "sha256": filecache.sha256_known(path, info), "bytes": size} for relative, path, size, info in entry_files(root, task)])
+    else:
+        made = filecache.held("snap.listing\0" + str(root) + "\0" + task, lambda: walked(root, task))
+    return [dict(item) for item in made]
+
+
+def walked(root: Path, task: str) -> List[Dict[str, Any]]:
     return [{"path": relative, "sha256": file_digest(path), "bytes": path.stat().st_size} for relative, path in result_files(root, task)]
 
 

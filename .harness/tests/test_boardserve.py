@@ -18,7 +18,7 @@ from pathlib import Path
 from unittest import mock
 from typing import Any, Dict, Optional, Tuple
 
-from support import confirm_requirement, pre_tool
+from support import confirm_requirement, counting_stats, pre_tool
 from taskcase import SESSION, TASK, TaskCase
 
 from core import messages, tasks
@@ -33,6 +33,21 @@ def free_port() -> int:
         return probe.getsockname()[1]
 
 
+class OldCoreOverrideTests(unittest.TestCase):
+    def test_the_core_key_is_not_read_any_more(self) -> None:
+        """1.9: the board always runs the state hub. An override with `board.core` (hub or classic) is left alone and changes nothing."""
+        from core import config
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            plain = boardserve.settings(root)
+            for value in ("hub", "classic", 5):
+                override = config.override_path(root, "task")
+                override.parent.mkdir(parents=True, exist_ok=True)
+                override.write_text(json.dumps({"board": {"core": value}}), encoding="utf-8")
+                self.assertEqual(boardserve.settings(root), plain)
+            self.assertNotIn("core", plain)
+
+
 class ServeCase(TaskCase):
     def setUp(self) -> None:
         super().setUp()
@@ -40,6 +55,16 @@ class ServeCase(TaskCase):
         self.write_plan()
         self.port = free_port()
         self.links: list = []
+        self.served_boards: list = []
+        original_start = boardserve.Board.start_hub
+
+        def start_hub(board: Any) -> None:
+            self.served_boards.append(board)
+            original_start(board)
+
+        patch = mock.patch.object(boardserve.Board, "start_hub", start_hub)
+        patch.start()
+        self.addCleanup(patch.stop)
         started = threading.Event()
         holder: Dict[str, Any] = {}
 
@@ -73,7 +98,26 @@ class ServeCase(TaskCase):
         self.server.shutdown()
         self.thread.join(10)
 
+    def settle(self) -> None:
+        """The board answers from the state hub, which builds behind (1.9). A test that changed a file by hand and then reads the rows asks the hub to look again and waits for that build."""
+        hub = self.served_boards[0].hub if self.served_boards else None
+        thread = getattr(hub, "_thread", None)
+        if hub is None or not hasattr(hub, "builds") or thread is None or not thread.is_alive():  # no hub, a fake one, or one a test stopped
+            return
+        with hub._step_lock:  # a build that is running now began before the change: let it end, and ask for one that begins after it
+            before = hub.builds()
+            hub.touch()
+        def done() -> bool:  # a build after the change, and nothing left for a later one: the hub may build a light part or a slice first (1.9, step 52)
+            with hub._mlock:
+                pending = bool(hub._pend_all or hub._pend_names or hub._urg_names or hub._pend_new)
+            return hub.builds() > before and not hub._dirty and not pending
+        end = time.monotonic() + 20
+        while not done() and time.monotonic() < end:
+            time.sleep(0.01)
+
     def request(self, method: str, path: str, body: Optional[Dict[str, Any]] = None, cookie: str = "", header: bool = True, host: str = "", origin: str = "", agent: str = "") -> Tuple[int, Dict[str, Any], Dict[str, str]]:
+        if path in ("/api/board", "/api/super") and method == "POST":
+            self.settle()
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
         headers = {"Host": host or f"127.0.0.1:{self.port}", "Content-Type": "application/json"}
         if agent:
@@ -529,6 +573,29 @@ class ServeLifeTests(TaskCase):
         self.assertIn(f"http://127.0.0.1:{port}/", seen["said"])
         self.assertLess(seen["status"], 500)  # answered while the browser was being opened
         self.assertFalse(thread.is_alive())
+
+
+class StopFileTickTests(TaskCase):
+    """1.9.x (step 36): the main loop works the path of the stop file out once; a tick is one look at that file."""
+
+    def test_a_tick_asks_the_file_system_once_and_a_stop_file_is_seen_at_the_next_tick(self) -> None:
+        home = self.root / "integrity-home"
+        with mock.patch.dict(os.environ, {"HARNESS_INTEGRITY_DIR": str(home)}):
+            path = boardserve.stop_file(self.root)
+            with counting_stats() as seen:
+                for _tick in range(20):
+                    self.assertEqual(boardserve.stop_wanted(self.root, path), "")
+            self.assertLessEqual(len(seen), 20, "one look at one file per tick")
+            home.mkdir(parents=True)
+            path.write_text("update\n", encoding="utf-8")
+            self.assertEqual(boardserve.stop_wanted(self.root, path), "update")
+            self.assertFalse(path.exists(), "taken away: it asks once")
+            self.assertEqual(boardserve.stop_wanted(self.root, path), "")
+
+    def test_no_folder_for_the_file_is_no_stop_and_no_look(self) -> None:
+        with counting_stats() as seen:
+            self.assertEqual(boardserve.stop_wanted(self.root, None), "")
+        self.assertEqual(seen, [])
 
 
 class GateTests(TaskCase):

@@ -28,9 +28,96 @@
   }
   let full = DATA.desk;  // the task as the server gave it; `desk` is what the page draws: this, or an earlier round of it (pastView)
   let desk = full;
-  let shown = JSON.stringify(full);
-  const steady = (text) => text.replace(/"as_of":"[^"]*"/, "").replace(/"waited_s":[\d.]+/g, "");  // the time of asking and the time waited are not a change: a redraw would close a card the pointer is on
-  const same = (a, b) => steady(a) === steady(b);
+  // 1.9.x parts: begin
+  // The page in parts (parts.js, design 12): only when the server sent `desk.parts`. The first HTML holds the core and an empty placeholder for every other part; `loader` asks for the rest
+  // and puts it into `full` in place. With no `loader` (a saved copy) nothing below runs and the page is what it was.
+  const loader = typeof PARTS !== "undefined" && DATA.core === "hub" && DATA.desk.parts && typeof SERVE !== "undefined" && DATA.serve && DATA.serve.refresh ? PARTS.create({
+    task: DATA.desk.name, target: full, parts: DATA.desk.parts,
+    post: (path, body) => SERVE.post(path, body),
+    rowV: () => { const row = STORE.on() ? STORE.get(DATA.desk.name) : null; return row && !row.pending ? row.v : undefined; },
+    epoch: () => (STORE.on() ? STORE.epoch() : ""),
+    seen: () => !document.hidden && !unseen(),
+    told: () => STORE.on() && STORE.sideOk("task:" + DATA.desk.name),  // the stream tells when the task changed: no part is asked for by the clock
+    onPart: (part, info) => partArrived(part, info),
+    onSame: (part) => partSame(part),
+    onError: (error) => { if (!(error && error.offline)) pullFailed(error); },
+    onFail: (part) => partFailed(part),
+  }) : null;
+  let poller = null;  // pollEvery's handle: it says when its poll has stopped for good
+  let owed = false, wake = false, pulledAt = 0;  // 1.9.x told: a pull that was put off (the person typed, a call ran, nobody looked) and is still due; the page was shown again; when the last pull began
+  let checking = false, checkedAt = "", waitedAt = Date.now(), late = null, routeWait = false, wantRound = 0, wantTab = "";  // wantRound, wantTab: the earlier round (and tab) the page waits to show while `rounds` has not come; checking: the footer says "checking" (the page was shown again); checkedAt: the last answer for the core; late: a drawing put off while the person types
+  const typingNow = () => document.activeElement && ["TEXTAREA", "INPUT"].includes(document.activeElement.tagName);
+  const notLoaded = (part) => Boolean(loader) && !desk.past && !loader.loaded(part);
+  // A tab whose part has not come: it is there when `hints` says so (the strip shows it with a spinner where the count will be). undefined: no waiting, the page decides as before.
+  const hubWait = (tab) => (loader && !desk.past && PARTS.hinted(tab) && !loader.ready(PARTS.strip(tab)) ? Boolean((full.hints || {})[tab]) : undefined);
+  const footText = (stamp) => t(saved ? "desk.snapshot.footer" : checking ? "desk.footer.checking" : "desk.footer", {as_of: when(stamp || desk.as_of, 0, 19)});
+  const loadingBody = () => {  // not here yet; or its ask failed: said, with the reason, not a spinner for ever
+    const failed = !routeWait && loader.failed(current, false);
+    return failed ? h("p", {class: "hint bad tk-part-failed", role: "alert"}, t("desk.part.failed", {why: failed.why})) : h("p", {class: "tk-loading", role: "status"}, spinner(), t("desk.loading"));
+  };
+  // An ask for a part failed. `rounds` for a link to an earlier round: the page falls back to the current round and asks for the open tab's parts as usual. A part the open tab or the strip waits for: drawn again, so the reason stands where the spinner was.
+  function partFailed(part) {
+    if (part === "rounds" && routeWait) { routeWait = false; wantRound = 0; draw(true, false); return; }
+    if (ui.gone || desk.past || loader.loaded(part)) return;
+    if (SERVE.busy() || typingNow()) { late = {body: true}; return; }
+    draw(true, false);
+  }
+  function setFoot() {
+    const foot = ui.foot && ui.foot.querySelector("footer");
+    if (foot && foot.firstChild) foot.firstChild.textContent = footText(checkedAt);
+  }
+  // A part came and was merged: draw the header, the strip and the open tab again; the body only when the tab reads the part. Not while a dialog is open or the person types, unless a pull asked for it (as the poll
+  // always did): then the drawing waits for the next round of the timer (flushLate).
+  function partArrived(part, info) {
+    desk = desk.past ? pastView(full, desk.past.round) : full;
+    if (part === "core") { SHELL.vs(full.vscode); drafts.stale = true; waitedAt = Date.now(); checkedAt = new Date().toISOString(); }
+    const routed = part === "rounds" && routeWait;
+    if (routed) routeRound();
+    let body = routed;  // the Loading line stood where the body is: it is drawn again, whether the round was found or not
+    if (!visible(current)) { current = firstTab(); body = true; }  // the open tab is not there after all: the pane shows the new one, not the old spinner
+    body = PARTS.reads(current, Boolean(desk.past), part) || body;
+    if (!info.forced && (SERVE.busy() || typingNow())) { late = {body: Boolean(late && late.body) || body}; return; }
+    late = null;
+    draw(true, !body);
+  }
+  function partSame(part) {
+    if (part !== "core") return;
+    checkedAt = new Date().toISOString();
+    const waited = desk.waited_s;
+    if (waited !== null && waited !== undefined) document.querySelectorAll(".tk-waited:not(.st-run)").forEach((node) => { node.textContent = t("desk.waited", {time: clock(waited + (Date.now() - waitedAt) / 1000)}); });
+    setFoot();
+  }
+  function flushLate() {
+    if (!late || SERVE.busy() || typingNow()) return;
+    const body = late.body;
+    late = null;
+    draw(true, !body);
+  }
+  // #r1/plan on a page that has not got `rounds` yet: asked first, the round is drawn when it comes
+  function routeRound() {
+    const number = wantRound || (route ? Number(route[1]) : 0), tab = wantRound ? wantTab : asked;
+    routeWait = false; wantRound = 0;
+    if (!number || !(full.rounds || []).some((item) => item.round === number)) return;
+    desk = pastView(full, number);
+    current = tabs.includes(tab) && visible(tab) ? tab : firstTab();
+  }
+  function pullParts() {
+    flushLate();
+    return loader.poll().then(setFoot, pullFailed);
+  }
+  // Nobody looks (the page is hidden, or its frame is hidden or parked): nothing is asked; the page looks when it is shown again (visibilitychange wake, harness:reshown)
+  const nobodyLooks = () => document.hidden || unseen();
+  function pullIfSeen() { return nobodyLooks() ? null : pull(); }
+  // A parked frame is shown again. A page that can never recover on its own (archived or removed when it was parked, its loader dead, its poll stopped after three offline misses) loads itself again.
+  function reshownPage() {
+    if (ui.gone || loader.dead() || (poller && poller.stopped())) { location.reload(); return; }
+    loader.look();  // 1.9.x: shown again: built, not answered from the memo
+    checking = true;
+    setFoot();
+    const done = () => { checking = false; setFoot(); };
+    pullParts().then(done, done);
+  }
+  // 1.9.x parts: end
   // The tabs are in five groups (1.6.16): the top row has Live and the groups, the open group has a second row. A group with no tab is not there; a group with one goes straight to it.
   const GROUPS = [
     {id: "live", tabs: ["live"]},
@@ -69,12 +156,11 @@
   const hashOf = (tab) => "#" + (desk.past ? "r" + desk.past.round + "/" : "") + tab;
   // The tab a task opens on: Live for a task of a served page that is open or not started, else Overview.
   const firstTab = () => (ownTab("live") && desk.status !== "closed" ? "live" : tabs.find((tab) => ownTab(tab) && tab !== "docs" && tab !== "live") || "overview");
-  const visible = (tab) => (tab === "docs" ? extra().length > 0 : ownTab(tab));
+  const visible = (tab) => { const wait = hubWait(tab); return wait !== undefined ? wait : tab === "docs" ? extra().length > 0 : ownTab(tab); };
   // The server sent the task again: draw the round that is open from the new data.
   function setDesk(next) {
     full = next;
     drafts.stale = true;  // a send may have used the notes: read them again at the next draw
-    shown = JSON.stringify(next);
     desk = desk.past ? pastView(full, desk.past.round) : full;
     if (!visible(current)) current = firstTab();
   }
@@ -86,6 +172,8 @@
   }
   // A tab is there when the kind of the task has it, or when its file is there (M40-1): a test task has no plan and no diff; a question has no log.
   const ownTab = (tab) => {
+    const wait = hubWait(tab);  // 1.9.x parts: a part that has not come is told apart from an empty one
+    if (wait !== undefined) return wait;
     if (tab === "live") return served() && !desk.past;  // a saved copy and an earlier round have no live chat
     if (desk.past && !PAST_TABS.includes(tab)) return false;
     if (desk.past && tab === "plan") return Boolean(doc(FILES.plan));
@@ -102,9 +190,11 @@
     if (tab === "intake") return Boolean(desk.intake) && served();  // a saved copy has no server to write to
     return true;
   };
-  const extra = () => desk.docs.filter((item) => !Object.keys(FILES).some((tab) => FILES[tab] === item.name && ownTab(tab)) && item.name !== "REQ.md" && !(desk.test && item.name === "TEST-GUIDE.md") && !(desk.commit && item.name === "COMMIT-MESSAGE.md"));  // these have a tab of their own
+  const extra = () => desk.docs.filter((item) => !Object.keys(FILES).some((tab) => FILES[tab] === item.name && ownTab(tab)) && item.name !== "REQ.md" && !((desk.test || notLoaded("test")) && item.name === "TEST-GUIDE.md") && !((desk.commit || notLoaded("changes")) && item.name === "COMMIT-MESSAGE.md"));  // these have a tab of their own
   let current = "overview";
   let leavingMode = false;  // "Back to Interactive" was pressed: see otherMode
+  routeWait = Boolean(loader && route);  // 1.9.x parts: `rounds` has not come, the page asks for it first
+  if (routeWait) { wantRound = Number(route[1]); wantTab = asked; }
   if (route && (full.rounds || []).some((item) => item.round === Number(route[1]))) desk = pastView(full, Number(route[1]));
   current = tabs.includes(asked) && visible(asked) ? asked : firstTab();
 
@@ -146,7 +236,7 @@
     return chip;
   }
   function withEvidence(text) {
-    if (!desk.evidence || !text.includes("[E")) return text;
+    if (!desk.evidence || !text.includes("[E") || notLoaded("runs")) return text;  // runs that have not come are not "no such run"
     const out = [];
     let from = 0;
     for (const found of text.matchAll(CITED)) {
@@ -352,13 +442,29 @@
   const taskLink = (name) => (saved ? h("b", null, name) : h("a", {href: "/task/" + encodeURIComponent(name)}, name));  // a saved page links to no board
 
   // "Round 1 · Round 2 (current)": only a task that was written back and opened again has more than one.
+  // 1.9.x parts: before `rounds` has come the core already says which round this is, so the row stands from the first drawing (it does not push the page down when the part comes);
+  // a click on an earlier round then shows Loading until the part is here (the way of a #r1/plan link).
+  function roundNumbers() {
+    if ((full.rounds || []).length) return [...full.rounds.map((item) => item.round), full.round];
+    if (loader && !loader.loaded("rounds") && Number(full.round) > 1) return Array.from({length: Number(full.round)}, (unused, at) => at + 1);
+    return null;
+  }
+  function pickRound(number) {
+    if (number !== full.round && loader && !loader.loaded("rounds")) {
+      wantRound = number; wantTab = PAST_TABS.includes(current) ? current : "";
+      if (!wantTab) current = PAST_TABS.find((tab) => visible(tab)) || current;  // Live and the task's own tabs are not a round's: the wait shows on a tab a round has, so the body says Loading
+      routeWait = true; draw(false); return;
+    }
+    routeWait = false; wantRound = 0;
+    showRound(number, current);
+  }
   function roundSwitch() {
-    if (!(full.rounds || []).length) return null;
-    const numbers = [...full.rounds.map((item) => item.round), full.round];
-    const shownRound = desk.past ? desk.past.round : full.round;
+    const numbers = roundNumbers();
+    if (!numbers) return null;
+    const shownRound = routeWait && wantRound ? wantRound : desk.past ? desk.past.round : full.round;
     return h("nav", {class: "subtabs small round-switch"}, numbers.map((number) => {
       const button = h("button", {type: "button", class: "subtab" + (number === shownRound ? " on" : "")}, t(number === full.round ? "desk.round.pick.current" : "desk.round.pick", {round: number}));
-      button.addEventListener("click", () => { if (number !== shownRound) showRound(number, current); });
+      button.addEventListener("click", () => { if (number !== shownRound) pickRound(number); });
       return button;
     }));
   }
@@ -411,9 +517,9 @@
     const dialog = SERVE.dialog([h("h2", null, t("desk.compact.title", {name: desk.name})), h("p", null, t("desk.compact.warn")), h("div", {class: "row"}, yes, no), said]);
     no.addEventListener("click", dialog.close);
     yes.addEventListener("click", () => {
-      yes.disabled = true;
-      SERVE.post("/api/compact", {task: desk.name}).then(() => { dialog.close(); SERVE.done(); },
-        (error) => { said.replaceChildren(...SERVE.reasons(error.message)); yes.disabled = false; });
+      yes.disabled = true; yes.textContent = t("board.serve.working");  // 1.9.x: worked out behind (actions.js): the button says so until the outcome
+      ACTIONS.call("/api/compact", {task: desk.name}, {act: "compact"}).then(() => { dialog.close(); SERVE.done(); },
+        (error) => { said.replaceChildren(...SERVE.reasons(error.message)); yes.disabled = false; yes.textContent = t("desk.compact.confirm"); });
     });
   }
 
@@ -634,7 +740,9 @@
       if (event.key !== "Enter" || busy || event.isComposing) return;
       event.preventDefault();
       busy = true; input.disabled = true; said.textContent = "";
-      SERVE.post("/api/title", {task: desk.name, title: input.value.trim()}).then(() => { end(); SERVE.done(); },
+      const renaming = ACTIONS.call("/api/title", {task: desk.name, title: input.value.trim()}, {act: "title"});
+      INTENT.saving(input, renaming, null);  // the typed name stays in the box on a refusal
+      renaming.then(() => { end(); SERVE.done(); },
         (error) => { busy = false; input.disabled = false; said.textContent = t("desk.waits.name.fail", {why: String((error && error.message) || error)}); input.focus(); });
     });
     input.addEventListener("blur", () => { if (!busy && !said.textContent) end(); });
@@ -684,7 +792,7 @@
       }
       return nodes;
     });
-    ui.rounds.set(JSON.stringify([full.rounds, full.round, desk.past && desk.past.round]), () => roundSwitch());
+    ui.rounds.set(JSON.stringify([roundNumbers(), desk.past && desk.past.round, routeWait && wantRound]), () => roundSwitch());  // the numbers, not the rounds themselves (hundreds of KB on a long task, on every drawing)
     const canReopen = served() && full.status === "closed" && !desk.past && !handedOff(desk) && Boolean(desk.reopen) && SERVE.runs("reopen") && typeof REOPEN !== "undefined";  // 1.8.21: a closed task, not an earlier round's view
     ui.reopen.set(canReopen ? JSON.stringify(desk.reopen) : "", () => (canReopen ? REOPEN.pill(desk.name, desk.reopen) : null));
     ui.review.set(JSON.stringify([full.settings && [full.settings.n, full.settings.max_n], full.status, desk.past && full.round]), () => reviewButton());
@@ -708,7 +816,7 @@
   const linking = {open: false, error: "", busy: false};
   function linkCall(ref, on) {
     linking.busy = true; linking.error = "";
-    return SERVE.post("/api/act", {action: "task link", task: desk.name, env: ref, runner: on ? "on" : "off", step: "act"}).then(() => { linking.busy = false; if (on) linking.open = false; SERVE.done(); },
+    return ACTIONS.call("/api/act", {action: "task link", task: desk.name, env: ref, runner: on ? "on" : "off", step: "act"}, {act: "task link"}).then(() => { linking.busy = false; if (on) linking.open = false; SERVE.done(); },
       (error) => { linking.busy = false; linking.error = error && error.message ? error.message : String(error); SERVE.done(); });
   }
   function linkChip(item, can) {
@@ -774,7 +882,11 @@
       room.disabled = !sizes.length;
     }
     fillFor(now, info.thinking || (desk.chat && (desk.chat.fusion || desk.chat.effort)) || "", info.context);
-    const save = (id, thinking, context) => SERVE.post("/api/setting", {task: desk.name, id, thinking, context}).then(() => SERVE.done(), (error) => { SERVE.failed(error); SERVE.done(); });
+    const save = (id, thinking, context) => {
+      const call = ACTIONS.call("/api/setting", {task: desk.name, id, thinking, context}, {act: "setting"});
+      call.then(() => SERVE.done(), (error) => { SERVE.failed(error); SERVE.done(); });
+      INTENT.saving(pick, call, null);  // "Saving…" beside the model box; the reason is told by SERVE.failed as before
+    };
     const switching = h("p", {class: "set-warn", hidden: true});
     const warnSwitch = () => {  // the next message moves the chat to another model: its cache is of no use there
       const from = running, to = pick.value, name = (id) => (models.find((item) => item.id === id) || {}).name || id;
@@ -789,7 +901,12 @@
       const found = (info.options || {})[key];
       if (!found) return null;
       const select = h("select", {"aria-label": label}, found.choices.map((item) => h("option", {value: item.id, selected: item.id === found.value ? "" : null}, item.label)));
-      select.addEventListener("change", () => SERVE.post("/api/chatconfig", {task: desk.name, [key]: select.value}).then(() => SERVE.done(), (error) => { SERVE.failed(error); SERVE.done(); }));
+      let was = select.value;  // the value the board holds: a refusal puts it back
+      select.addEventListener("change", () => {
+        const call = ACTIONS.call("/api/chatconfig", {task: desk.name, [key]: select.value}, {act: "chatconfig"});
+        call.then(() => { was = select.value; SERVE.done(); }, () => { /* told beside the control by INTENT.saving */ SERVE.done(); });
+        INTENT.saving(select, call, () => { select.value = was; });
+      });
       return h("label", {class: "set-field"}, h("span", {class: "sub"}, label), select);
     };
     const otherMode = () => {  // Plan and Autopilot are not offered here: a task has its own plan and autorun. One set in VS Code is shown, with the way back
@@ -801,7 +918,7 @@
       back.addEventListener("click", () => {
         leavingMode = true;
         field.remove();
-        SERVE.post("/api/chatconfig", {task: desk.name, mode: "interactive"}).then(() => SERVE.done(), (error) => { leavingMode = false; SERVE.failed(error); SERVE.done(); });
+        ACTIONS.call("/api/chatconfig", {task: desk.name, mode: "interactive"}, {act: "chatconfig"}).then(() => SERVE.done(), (error) => { leavingMode = false; SERVE.failed(error); SERVE.done(); });
       });
       return field;
     };
@@ -868,7 +985,7 @@
     })) : null;
     apply.addEventListener("click", () => {
       buttons.forEach((one) => { one.disabled = true; });
-      SERVE.post("/api/act", {action: "task allow", task: desk.name, env: wanted().join(","), runner: "set", step: "act"}).then(() => { keepEnvs(true); SERVE.done(); }, (error) => { recount(); SERVE.failed(error); });
+      ACTIONS.call("/api/act", {action: "task allow", task: desk.name, env: wanted().join(","), runner: "set", step: "act"}, {act: "allow"}).then(() => { keepEnvs(true); SERVE.done(); }, (error) => { recount(); SERVE.failed(error); });
     });
     cancel.addEventListener("click", () => { boxes.forEach((box, name) => { box.checked = before.has(name); }); recount(); show(false); });
     const linksRow = () => {
@@ -878,7 +995,7 @@
       buttons.push(toggle);
       toggle.addEventListener("click", () => {
         buttons.forEach((one) => { one.disabled = true; });
-        SERVE.post("/api/act", {action: "task allow", task: desk.name, env: "links", runner: links.open ? "off" : "on", step: "act"}).then(() => { keepEnvs(true); SERVE.done(); }, (error) => { buttons.forEach((one) => { one.disabled = false; }); recount(); SERVE.failed(error); });
+        ACTIONS.call("/api/act", {action: "task allow", task: desk.name, env: "links", runner: links.open ? "off" : "on", step: "act"}, {act: "allow"}).then(() => { keepEnvs(true); SERVE.done(); }, (error) => { buttons.forEach((one) => { one.disabled = false; }); recount(); SERVE.failed(error); });
       });
       return h("div", {class: "open-row" + (links.open ? "" : " pick"), "data-conn": "links"}, h("b", null, t("desk.set.open.links")), h("span", {class: "sub"}, links.open ? t("desk.set.open.links.row", {refs}) : t("desk.set.open.links.off.row", {refs})), toggle);
     };
@@ -924,7 +1041,7 @@
       choice.addEventListener("click", () => {
         if (n === now) return;
         choices.forEach((item) => { item.disabled = true; });
-        SERVE.post("/api/act", {action: "review set", task: desk.name, n, step: "act"}).then(() => SERVE.done(), (error) => { SERVE.failed(error); SERVE.done(); });
+        ACTIONS.call("/api/act", {action: "review set", task: desk.name, n, step: "act"}, {act: "review set"}).then(() => SERVE.done(), (error) => { SERVE.failed(error); SERVE.done(); });
       });
       choices.push(choice);
     }
@@ -943,7 +1060,8 @@
 
   function draftCall(body) {
     drafts.busy = true; drafts.error = ""; paintDrafts();
-    return SERVE.post("/api/draft", {task: desk.name, ...body}).then((data) => {
+    const call = body.op !== "list" ? ACTIONS.call("/api/draft", {task: desk.name, ...body}, {act: "draft"}) : SERVE.post("/api/draft", {task: desk.name, ...body});  // 1.9.x: a change of the notes is worked out behind (actions.js); reading the list is a read
+    return call.then((data) => (data && data.result && Array.isArray(data.result.items) ? data : SERVE.post("/api/draft", {task: desk.name, op: "list"}))).then((data) => {  // the event leaves a long list out: then it is read
       drafts.busy = false;
       drafts.items = data.result.items; drafts.max = data.result.max || drafts.max;
       paintDrafts();
@@ -1051,7 +1169,7 @@
         form.images.forEach((item) => URL.revokeObjectURL(item.url));
         Object.assign(form, {text: "", ran: "", images: []});
         if (!(desk.chat && desk.chat.bound)) return Object.assign(form, {busy: false, gave: data.result, told: false});
-        return (form.pick ? form.pick.apply() : Promise.resolve()).then(() => SERVE.post("/api/send", {task: desk.name, kind: "answer", lang: "", note: "", body: data.result.message, step: "act"}))  // not sent: the saved results stay, and the message is there to copy
+        return (form.pick ? form.pick.apply() : Promise.resolve()).then(() => ACTIONS.call("/api/send", {task: desk.name, kind: "answer", lang: "", note: "", body: data.result.message, step: "act"}, {act: "inbox"}))  // not sent: the saved results stay, and the message is there to copy
           .then(() => Object.assign(form, {busy: false, gave: data.result, told: true}), () => Object.assign(form, {busy: false, gave: data.result, told: false}));
       }, (error) => { form.busy = false; form.error = error.message; })
       .then(() => draw(true));
@@ -1208,7 +1326,7 @@
   const canRetry = () => Boolean((desk.chat && desk.chat.error && desk.chat.error.resumable) || (desk.error && desk.error.resumable) || (typeof LIVE !== "undefined" && LIVE.data() && LIVE.data().retry));
   function retryButton() {
     const button = h("button", {type: "button", class: "act chat-act", title: t("desk.reply.retry.tip")}, t("desk.waits.retry"));
-    button.addEventListener("click", () => { SERVE.post("/api/resume", {task: desk.name}).then(() => SERVE.done(), (error) => SERVE.failed(error, t("desk.reply.retry"))); });
+    button.addEventListener("click", () => { button.disabled = true; button.textContent = t("board.serve.working"); ACTIONS.call("/api/resume", {task: desk.name}, {act: "retry"}).then(() => SERVE.done(), (error) => { button.disabled = false; button.textContent = t("desk.waits.retry"); SERVE.failed(error, t("desk.reply.retry")); }); });
     return button;
   }
 
@@ -1289,8 +1407,12 @@
     if (!found || desk.waiting_why !== "accept") return null;
     const item = desk.actions.find((entry) => entry.action === "accept");
     const yes = item ? actionButton(actionRow(), item, "big") : null;
-    const not = h("button", {type: "button", class: "act big", "data-act": "not-yet", title: t("desk.accept.not_yet.tip"), disabled: served() && canAct() && typeof REPLY !== "undefined" ? null : "disabled"}, t("desk.accept.not_yet"));
+    const notOpen = () => served() && canAct() && typeof REPLY !== "undefined";
+    const not = h("button", {type: "button", class: "act big", "data-act": "not-yet", title: t("desk.accept.not_yet.tip"), disabled: notOpen() && !SERVE.running(desk.name, "accept") ? null : "disabled"}, t("desk.accept.not_yet"));
     not.addEventListener("click", () => { if (typeof REPLY !== "undefined") REPLY.open(); });
+    // While Accept and close runs, "Not yet" is off too (a person who says "not yet" while the task closes would race it); it is on again when the call ends without closing (a refusal, a window that was cancelled).
+    const guard = () => { const busy = SERVE.running(desk.name, "accept"); not.disabled = !notOpen() || busy; if (busy && not.isConnected) setTimeout(guard, 200); };
+    if (yes) yes.addEventListener("click", () => setTimeout(guard, 0));
     return h("section", {class: "tk-need strong tk-accept", "data-action": "accept"},
       h("div", {class: "tk-need-h"}, tag(t("task.waiting.accept"), "hot"), waitedLine()),
       h("p", {class: "hint"}, t("desk.accept.hint")),
@@ -1419,7 +1541,7 @@
       const said = h("div", {class: "bad"});
       tell.addEventListener("click", () => {  // the board tells it the way it can take it now: a steer while it works, a message when its chat is idle (1.8.55)
         tell.disabled = true; tell.textContent = t("board.serve.working");
-        SERVE.post("/api/tell", {task: desk.name, codes, opened: kind === "opened"})
+        ACTIONS.call("/api/tell", {task: desk.name, codes, opened: kind === "opened"}, {act: "tell"})
           .then(() => { codes.forEach((code) => tellingNow.set(code, Date.now())); paintLive(); SERVE.done(); }, (error) => { said.replaceChildren(...SERVE.reasons(error.message)); tell.disabled = false; tell.textContent = label; });
       });
       parts.push(h("p", {class: "sub"}, why, kind === "approved" && !asking ? " " + t("desk.outbox.tell.lasts", {minutes: TELL_MINUTES}) : ""), h("div", {class: "tk-need-go tk-call-go"}, tell, said));
@@ -1490,7 +1612,8 @@
   function outboxCard(item, notes) {
     const can = served() && canAct() && SERVE.runs("approve-action");
     const input = h("input", {class: "code", autocomplete: "off", spellcheck: "false", placeholder: t("desk.outbox.code"), "aria-label": t("board.serve.code")});
-    const ready_ = () => can && viewedCalls.has(item.code) && input.value.trim().length > 0;  // the window was opened and a code was typed (the one the agent gave, in the draft's name)
+    const working = () => ACTIONS.marked(desk.name, "approve", item.code);  // 1.9.x: a call on this card is on its way (the store's mark): a drawing made meanwhile shows it as working too
+    const ready_ = () => can && !working() && viewedCalls.has(item.code) && input.value.trim().length > 0;  // the window was opened and a code was typed (the one the agent gave, in the draft's name)
     const yes = h("button", {type: "button", class: "act hot big", disabled: "disabled", title: t("desk.outbox.view_first")}, t("desk.outbox.approve"));
     // Why Approve is grey is shown by motion, not words: View pulses until it was opened, then the code box until a code is typed (hand test: the tip alone was not seen).
     const gone = Boolean(item.moved_on);  // the agent ran other commands after this call: it does not wait for it, so nothing pulses and Dismiss is the main button
@@ -1502,13 +1625,14 @@
     });
     const arm = () => {
       yes.disabled = !ready_();
+      yes.textContent = working() ? t("board.serve.working") : t("desk.outbox.approve");
       yes.title = ready_() || !can ? "" : viewedCalls.has(item.code) ? t("desk.outbox.type_code") : t("desk.outbox.view_first");
       opens.forEach((open) => { open.disabled = !ready_(); open.title = ready_() || !can ? open.dataset.tip : yes.title; });
       view.classList.toggle("pulse", can && !gone && !viewedCalls.has(item.code));
       input.classList.toggle("pulse", can && !gone && viewedCalls.has(item.code) && !input.value.trim());
     };
     input.addEventListener("input", arm);
-    const no = h("button", {type: "button", class: "act" + (gone ? " hot big" : ""), disabled: can ? null : "disabled", "aria-expanded": reasonRows.has(item.code) ? "true" : "false"}, t("desk.outbox.dismiss"));
+    const no = h("button", {type: "button", class: "act" + (gone ? " hot big" : ""), disabled: can && !ACTIONS.marked(desk.name, "dismiss", item.code) ? null : "disabled", "aria-expanded": reasonRows.has(item.code) ? "true" : "false"}, t("desk.outbox.dismiss"));
     const view = h("button", {type: "button", class: "act big tk-view"}, t("desk.outbox.view"));
     const said = h("div", {class: "bad"}, !viewedCalls.has(item.code) && changedCalls.has(item.code) ? changedCalls.get(item.code) : null);
     view.addEventListener("click", () => { callWindow(item, (code) => { input.value = code; enteredCodes.set(item.code, code); arm(); yes.focus(); }); arm(); });  // the code is not filled in by opening View: the person types it, or clicks it in View (1.7.29)
@@ -1517,13 +1641,16 @@
     const send = () => {
       if (!ready_()) return;
       yes.disabled = true; yes.textContent = t("board.serve.working");
-      SERVE.post("/api/act", {action: "approve-action", task: desk.name, step: "act", code: input.value.trim(), seen: {code: item.code, files: viewedCalls.get(item.code) || {}}}).then((data) => { approvedCalls.set(String(item.code).toUpperCase(), {at: Date.now(), how: agentWord(data && data.result && data.result.agent), title: shortTitle(item), command: item.command}); landed([item.code]); SERVE.done(); }, (error) => { if (error.data && error.data.changed) { viewedCalls.delete(item.code); changedCalls.set(item.code, error.message); } said.replaceChildren(...SERVE.reasons(error.message)); arm(); yes.textContent = t("desk.outbox.approve"); });  // a file changed since View: View pulses again
+      said.replaceChildren();  // the reason of the call before is not the answer to this one
+      ACTIONS.call("/api/act", {action: "approve-action", task: desk.name, step: "act", code: input.value.trim(), seen: {code: item.code, files: viewedCalls.get(item.code) || {}}}, {act: "approve", key: item.code}).then((data) => { approvedCalls.set(String(item.code).toUpperCase(), {at: Date.now(), how: agentWord(data && data.result && data.result.agent), title: shortTitle(item), command: item.command}); landed([item.code]); SERVE.done(); }, (error) => { INTENT.collapse(card, desk.name, "approve", item.code); if (error.data && error.data.changed) { viewedCalls.delete(item.code); changedCalls.set(item.code, error.message); } said.replaceChildren(...SERVE.reasons(error.message)); arm(); yes.textContent = t("desk.outbox.approve"); });  // a file changed since View: View pulses again
+      INTENT.collapse(card, desk.name, "approve", item.code);  // the press is a decision on its way: the card shrinks to "Sent: Approve" at once; a refusal opens it again (above)
     };
     yes.addEventListener("click", send);
     opens.forEach((open) => open.addEventListener("click", () => {
       if (!ready_()) return;
       opens.forEach((one) => { one.disabled = true; }); yes.disabled = true;
-      SERVE.post("/api/act", {action: "task allow", task: desk.name, step: "act", env: open.dataset.conn, runner: "on", code: input.value.trim()}).then((data) => {
+      said.replaceChildren();
+      ACTIONS.call("/api/act", {action: "task allow", task: desk.name, step: "act", env: open.dataset.conn, runner: "on", code: input.value.trim()}, {act: "approve", key: item.code}).then((data) => {
         const agent = (data && data.result && data.result.agent) || {};
         if (agent[item.code]) { openedCalls.set(String(item.code).toUpperCase(), {at: Date.now(), how: agentWord(agent[item.code]), title: shortTitle(item), command: item.command, names: [open.dataset.conn]}); landed([item.code]); }  // 1.8.55: green where it was, as for Approve
         SERVE.done();
@@ -1536,7 +1663,8 @@
     const dismiss = (reason, note) => {
       reasonBox.querySelectorAll("button").forEach((one) => { one.disabled = true; });
       no.disabled = true;
-      SERVE.post("/api/act", {action: "dismiss action", task: desk.name, step: "act", code: item.code, reason, note: note || ""}).then(() => { reasonRows.delete(item.code); reasonLines.delete(item.code); SERVE.done(); }, (error) => { said.replaceChildren(...SERVE.reasons(error.message)); no.disabled = false; reasonBox.querySelectorAll("button").forEach((one) => { one.disabled = false; }); });
+      ACTIONS.call("/api/act", {action: "dismiss action", task: desk.name, step: "act", code: item.code, reason, note: note || ""}, {act: "dismiss", key: item.code}).then(() => { reasonRows.delete(item.code); reasonLines.delete(item.code); SERVE.done(); }, (error) => { INTENT.collapse(card, desk.name, "dismiss", item.code); said.replaceChildren(...SERVE.reasons(error.message)); no.disabled = false; reasonBox.querySelectorAll("button").forEach((one) => { one.disabled = false; }); });
+      INTENT.collapse(card, desk.name, "dismiss", item.code);
     };
     const paintReasons = () => {
       const open = reasonRows.get(item.code);
@@ -1566,6 +1694,7 @@
       go.addEventListener("click", send);
       line.addEventListener("keydown", (event) => { if (isEnter(event)) send(); });
       reasonBox.replaceChildren(h("span", {class: "sub", title: t("desk.outbox.reason.tip")}, t("desk.outbox.reason.title")), ...chips, none, lineRow);
+      if (ACTIONS.marked(desk.name, "dismiss", item.code)) reasonBox.querySelectorAll("button").forEach((one) => { one.disabled = true; });  // the call is on its way: drawn again meanwhile, the chips stay off
     };
     no.addEventListener("click", () => {
       if (reasonRows.has(item.code)) reasonRows.delete(item.code); else reasonRows.set(item.code, {kind: ""});
@@ -1577,7 +1706,7 @@
     arm();
     const peek = item.command.length > 110 ? item.command.slice(0, 110) + "…" : item.command;
     const words = Boolean(item.say || item.body);  // the type says it in words: the card shows that and folds the command
-    return h("section", {class: "tk-need tk-call" + (gone ? " moved" : " strong"), "data-action": "approve-action", "data-code": item.code},
+    const card = h("section", {class: "tk-need tk-call" + (gone ? " moved" : " strong"), "data-action": "approve-action", "data-code": item.code},
       h("div", {class: "tk-need-h"}, tag(t(gone ? "desk.outbox.moved" : "task.waiting.outbox"), gone ? "" : "hot"), h("span", {class: "sub", title: item.draft ? t("desk.outbox.draft.tip", {file: item.draft}) : null}, t("desk.outbox.since", {at: when(item.created_at, 11, 16)}))),  // the draft's file name is on hover, not on the card (1.7.26)
       sayLine(item),
       callFacts(item),
@@ -1588,12 +1717,32 @@
       stuckNote(item),
       notes,
       h("div", {class: "tk-need-go tk-call-go"}, view, h("span", {class: "tk-code-in"}, h("span", {class: "sub"}, t("board.serve.code")), input, yes), ...opens, no, h("span", {class: "sub"}, t("desk.outbox.same_as")), reasonBox, said));  // View first in the row: the eye goes View, code, Approve
+    if (can) {  // a saved copy has no store and no intent.js
+      INTENT.collapse(card, desk.name, "approve", item.code);  // a decision on its way (this page's press, or a drawing made meanwhile): the card is one line, "Sent: Approve" (intent.js)
+      INTENT.collapse(card, desk.name, "dismiss", item.code);
+    }
+    return card;
   }
 
   // The words for a task that has nothing waiting on it, on the Live tab: closed, not started, quiet, or at work with nothing to decide.
+  // Words the person sent that did not apply (the task was closed meanwhile): the page may have changed to the closed layout, where there is no reply box and no stream, so they are shown here with the reason and a
+  // Copy; they are never lost. Remove lets them go.
+  function unsentNotes() {
+    if (typeof STORE === "undefined" || !STORE.on() || desk.past || saved) return null;
+    const list = STORE.read().of(desk.name).filter((item) => !item.mark && item.act === "send" && item.state === "failed" && item.text);
+    if (!list.length) return null;
+    return list.map((item) => {
+      const copy = h("button", {type: "button", class: "act", "data-label": t("desk.code.copy")}, t("desk.code.copy"));  // it copies the words, not the chat title
+      copy.addEventListener("click", () => copyCommand(copy, item.text));
+      const drop = h("button", {type: "button", class: "act"}, t("desk.live.pending.remove"));
+      drop.addEventListener("click", () => STORE.drop(item.cid));
+      return h("section", {class: "tk-unsent"}, h("p", {class: "sub"}, t("waits.intent.notapplied", {why: typeof INTENT !== "undefined" ? INTENT.firstSentence(item.why) : String(item.why || "")})),
+        h("pre", {class: "send-preview"}, item.text), h("div", {class: "row"}, copy, drop));
+    });
+  }
   function livePlain() {
     if (desk.past || saved) return null;
-    if (desk.status !== "open") return h("div", null, h("p", {class: "hint top"}, t(desk.status === "new" ? (desk.state === "broken" ? "desk.actions.broken" : "desk.actions.new") : "desk.actions.closed")), typeof ROUNDS !== "undefined" ? ROUNDS.node : null);  // the stream is hidden here; the rounds can still be read
+    if (desk.status !== "open") return h("div", null, unsentNotes(), h("p", {class: "hint top"}, t(desk.status === "new" ? (desk.state === "broken" ? "desk.actions.broken" : "desk.actions.new") : "desk.actions.closed")), typeof ROUNDS !== "undefined" ? ROUNDS.node : null);  // the stream is hidden here; the rounds can still be read
     if (needsCard() || startingNow() || errorNow()) return null;  // the card of the start, or the red bar, says it
     const idle = quiet();
     return h("section", {class: "tk-quiet"}, h("h2", null, idle.title), h("p", {class: "hint"}, idle.hint), resumeButton(), idle.prompt ? promptLine(idle.prompt) : null, waitNotes());
@@ -1659,6 +1808,11 @@
   function tabInfo(tab) {
     const name = t("desk.tab." + tab);
     const mine = canAct();
+    if (loader && !desk.past && !loader.ready(PARTS.strip(tab))) {  // 1.9.x parts: a spinner where the count will be; a mark when the part did not load
+      const failed = loader.failedOf(PARTS.strip(tab));
+      if (failed) return {name, bang: true, bangTip: t("desk.part.failed", {why: failed.why})};
+      return {name, loading: true, bang: tab === "changes" && mine && desk.waiting_why === "promote"};
+    }
     if (tab === "req") return {name, bang: desk.req_unconfirmed || desk.req_sections.length > 0, bangTip: desk.req_sections.length ? t("desk.tab.bang.unfinished", {sections: desk.req_sections.join(", ")}) : ""};  // waits for the person's confirmation, or is not written to the end
     if (tab === "plan") return {name, bang: mine && desk.waiting_why === "plan"};
     if (tab === "todo") return {name, count: desk.todo.total ? desk.todo.done + "/" + desk.todo.total : ""};
@@ -1677,7 +1831,8 @@
     if (tab === "intake") { const reads = desk.intake.files.filter((item) => !item.original && !item.report && !item.path.startsWith("media/")).length; return {name, count: reads ? String(reads) : ""}; }  // the same set as "What the agent reads"
     return {name};
   }
-  const tabText = (info) => info.name + (info.count ? " " + info.count : "") + (info.bang ? " !" : "");
+  const tabText = (info) => info.name + (info.count ? " " + info.count : "") + (info.loading ? " " + t("desk.loading") : "") + (info.bang ? " !" : "");
+  const countMark = (info) => (info.loading ? h("span", {class: "tk-n tk-keep tk-n-wait"}, spinner()) : info.count ? h("span", {class: "tk-n" + (loader ? " tk-keep" : "")}, info.count) : null);  // 1.9.x parts: the width of a count is kept while a spinner stands in its place
 
   // The groups that have a tab to show: {id, tabs (the visible ones), single (a group of one goes straight to its tab)}.
   function shownGroups() {
@@ -1696,7 +1851,7 @@
       const target = single ? group.tabs[0] : (group.tabs.includes(lastTab[group.id]) ? lastTab[group.id] : group.tabs[0]);
       const summary = single ? tabText(infos[0]) : t("desk.tab.group", {group: info.name, tabs: infos.map(tabText).join(", ")});
       const button = h("button", {type: "button", role: "tab", class: "tk-tab" + (on ? " on" : "") + (single ? "" : " has-sub"), "aria-selected": on ? "true" : "false", tabindex: on ? "0" : "-1", "data-key": "g:" + group.id, title: summary, "aria-label": summary},
-        info.name, info.count ? h("span", {class: "tk-n"}, info.count) : null, info.bang ? h("i", {class: "tk-bang", title: info.bangTip || t("desk.tab.bang")}) : null);
+        info.name, countMark(info), info.bang ? h("i", {class: "tk-bang", title: info.bangTip || t("desk.tab.bang")}) : null);
       button.addEventListener("click", () => goTab(on && !single ? current : target));
       return button;
     }));
@@ -1707,7 +1862,7 @@
         const info = tabInfo(tab);
         const on = tab === current;
         const button = h("button", {type: "button", role: "tab", class: "tk-tab" + (on ? " on" : ""), "aria-selected": on ? "true" : "false", tabindex: on ? "0" : "-1", "data-key": "t:" + tab, "aria-label": tabText(info)},
-          info.name, info.count ? h("span", {class: "tk-n"}, info.count) : null, info.bang ? h("i", {class: "tk-bang", title: info.bangTip || t("desk.tab.bang")}) : null);
+          info.name, countMark(info), info.bang ? h("i", {class: "tk-bang", title: info.bangTip || t("desk.tab.bang")}) : null);
         button.addEventListener("click", () => goTab(tab));
         return button;
       })));
@@ -1935,7 +2090,7 @@
       const button = h("button", {type: "button", class: "chip" + (who.granted ? "" : " on"), title: t("desk.test.runner.hint", {env: env.name})}, who.granted ? t("desk.test.runner.back") : t("desk.test.runner.let", {env: env.name}));
       button.addEventListener("click", () => {
         button.disabled = true;
-        SERVE.post("/api/act", {action: "test runner", task: desk.name, env: env.name, runner: who.granted ? "person" : "agent", step: "act"}).then(() => SERVE.done(), (error) => { SERVE.failed(error); SERVE.done(); });
+        ACTIONS.call("/api/act", {action: "test runner", task: desk.name, env: env.name, runner: who.granted ? "person" : "agent", step: "act"}, {act: "test runner", key: env.name}).then(() => SERVE.done(), (error) => { SERVE.failed(error); SERVE.done(); });
       });
       line.append(" ", button);
     }
@@ -2057,7 +2212,7 @@
   const roundDir = (path) => /^DEV_R\d+(\/|$)/i.test(path);
   const changeable = () => served() && !desk.past && desk.status === "open";
   const fixed = (path, folder) => roundDir(path) || (!path.includes("/") && (folder ? CORE_DIRS : CORE_FILES).includes(path.toUpperCase()));
-  const fileOp = (body) => SERVE.post("/api/fileop", {task: desk.name, ...body}).then((data) => data.result);
+  const fileOp = (body) => (body.op === "raw" ? SERVE.post("/api/fileop", {task: desk.name, ...body}) : ACTIONS.call("/api/fileop", {task: desk.name, ...body}, {act: "file"})).then((data) => data.result);  // 1.9.x: a change of a file is worked out behind; reading one is a read
   const filesAgain = (open) => intakeRefresh().then(() => { if (open !== undefined) fileOpen = open; draw(true); });
   function fileDialog(title, hint, value, run, label) {  // a path to type, or only a yes; the dialog stays with the reason when the server says no
     const input = value === null ? null : h("input", {type: "text", class: "file-path", value, spellcheck: "false", autocomplete: "off", "aria-label": title});
@@ -2892,6 +3047,7 @@
   }
 
   function body() {
+    if (loader && !desk.past && (routeWait || loader.loading(current))) return loadingBody();  // 1.9.x parts: not "nothing here" but "not here yet"
     if (current === "live") return livePane();
     if (current === "overview") {
       return [h("p", {class: "hint top"}, t("desk.overview.hint") + (doc("REQ.md") ? " " + t("desk.overview.req") : "")), markdown("TASK.md", t("desk.missing.task"))];
@@ -2923,7 +3079,8 @@
   // A redraw changes the parts of the page that depend on the data: the header is changed in place (paintHead), the card of waits, the tabs and the open tab are made again. A list or a code window that
   // scrolls by itself (marked `data-keep`) is put back where it was, and so is the focus on a tab. A text box marked `data-keep` that the person is typing in gets its focus and its caret back too
   // (1.6.107: a picture pasted into the results made the box start again at its top, with no focus).
-  function draw(keepScroll) {
+  function draw(keepScroll, chromeOnly) {
+    if (loader) loader.focus(current, Boolean(desk.past) || routeWait);  // 1.9.x parts: the parts of the open tab come first
     docOutputs = 0;  // the same block keeps the same id from one drawing to the next
     shell();
     remember(current);
@@ -2938,11 +3095,13 @@
     paintLive();
     if (typeof AUTORUN !== "undefined") AUTORUN.watch({task: desk.name, run: served() && !saved && !desk.past && Boolean(desk.autorun || desk.autorun_run), on: Boolean(desk.autorun), onTrace: traceAt});
     fill(ui.tabs, nav());
-    fill(ui.pane, body());
-    ui.pane.hidden = !ui.pane.firstChild;
+    if (!chromeOnly) {  // 1.9.x parts: a part the open tab does not read draws the header and the strip only
+      fill(ui.pane, body());
+      ui.pane.hidden = !ui.pane.firstChild;
+    }
     fill(ui.foot, [typeof SERVE === "undefined" && !saved ? h("p", {class: "sub"}, t("board.copy.hint")) : saved ? null : SERVE.banner(true),  // quiet: the mark beside the VS Code pill says it is paired
 
-      h("footer", null, t(saved ? "desk.snapshot.footer" : "desk.footer", {as_of: when(desk.as_of, 0, 19)}), copyright())]);  // a null would be drawn as the word "null"
+      h("footer", null, footText(checkedAt), copyright())]);  // a null would be drawn as the word "null"
     if (focusKey) { const again = ui.tabs.querySelector('[data-key="' + focusKey + '"]'); if (again) again.focus({preventScroll: true}); }
     if (typing) {
       const again = [...app.querySelectorAll("[data-keep]")].find((node) => node.dataset.keep === typing.key);
@@ -2974,35 +3133,43 @@
   SHELL.provide(() => ({here: desk.name, tabs: tabs.filter(visible).map((tab) => ({id: tab, label: t("desk.tab." + tab), group: groupOf(tab).tabs.filter(visible).length > 1 && groupName(groupOf(tab).id) !== t("desk.tab." + tab) ? groupName(groupOf(tab).id) : "", current: tab === current,
     run: () => goTab(tab)}))}));
   draw(false);
+  // 1.9.x views: begin
+  // The state in the header, drawn from the store's row of this task in the frame the row changes, before /api/desk answers. The next drawing of the page puts the server's own state back.
+  const STATE_KEYS = ["state", "waiting", "waiting_why", "waiting_tip", "ask", "waited_s", "starting", "unheld_s"];
+  function paintStoreState(row) {
+    if (desk.past || !ui.state) return;
+    const over = {};
+    for (const key of STATE_KEYS) if (key in row) over[key] = row[key];
+    const state = stateTag(Object.assign({}, desk, over), served());
+    if (!state.title) state.title = state.textContent;
+    ui.state.set(state.className + "|" + state.textContent + "|" + state.title, () => state);
+  }
+  // 1.9.x views: end
   // Ask the server for the task again and draw what changed (keeping the open tab, the scroll, and every node that did not change).
   function pull() {
-    return SERVE.post("/api/desk", {task: desk.name, trace: current === "trace"}).then((data) => {
-      SHELL.vs(data.desk.vscode);
-      if (!data.desk.trace.tree && desk.trace.tree) data.desk.trace.tree = desk.trace.tree;  // asked for only while its tab is open
-      const text = JSON.stringify(data.desk);
-      if (same(text, shown)) {
-        const waited = data.desk.waited_s;
-        if (waited !== null && waited !== undefined) document.querySelectorAll(".tk-waited:not(.st-run)").forEach((node) => { node.textContent = t("desk.waited", {time: clock(waited)}); });
-        const foot = ui.foot && ui.foot.querySelector("footer");
-        if (foot && foot.firstChild) foot.firstChild.textContent = t("desk.footer", {as_of: when(data.desk.as_of, 0, 19)});
-        return;
-      }
-      setDesk(data.desk);
-      shown = text;
-      draw(true);
-    }, (error) => {
-      if (error && error.offline) throw error;
-      if (error && error.data && error.data.gone && !ui.gone) {  // archived or removed while this page was open: what it shows is no longer there
-        ui.gone = true;
-        ui.wait.hidden = false;
-        ui.wait.replaceChildren(h("section", {class: "tk-need strong"}, h("p", {class: "tk-need-p"}, error.message), h("a", {class: "act", href: "/"}, t("desk.gone.back"))));
-      }
-    });
+    pulledAt = Date.now();
+    return loader ? pullParts() : Promise.resolve();  // 1.9.x parts: the core and the open tab's parts, by their own numbers. A page with no loader is a saved copy: it asks nothing
+  }
+  function pullFailed(error) {
+    if (error && error.offline) throw error;
+    if (error && error.data && error.data.gone && !ui.gone) {  // archived or removed while this page was open: what it shows is no longer there
+      ui.gone = true;
+      ui.wait.hidden = false;
+      ui.wait.replaceChildren(h("section", {class: "tk-need strong"}, h("p", {class: "tk-need-p"}, error.message), h("a", {class: "act", href: "/"}, t("desk.gone.back"))));
+    }
   }
   if (typeof SERVE !== "undefined" && DATA.serve.refresh) {
     Run.attach(desk.name);
+    STORE.start(DATA);  // 1.9: does nothing unless the server sent `core: "hub"`
     SERVE.onChange(() => pull());  // after a click that changed something (a setting, a message sent): in place, so the reply panel and what was typed stay; a reload would drop them. 1.8.50: the promise goes back to `SERVE.done`, so a card can stay until the page shows what the click did
-    if (current === "trace") pull();  // opened on this tab: the page came without the tree
+    // 1.9.x parts: begin
+    if (loader) {  // the parts come one at a time from here (the open tab's first); a change of the task's row marks them stale; a page shown again looks at once
+      loader.start();
+      if (STORE.on()) STORE.watch(() => loader.check());
+      document.addEventListener("harness:reshown", reshownPage);
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) loader.look(); });  // 1.9.x: the person came back: the first poll is built, not answered from the memo
+    }
+    // 1.9.x parts: end
     const typing = () => document.activeElement && ["TEXTAREA", "INPUT"].includes(document.activeElement.tagName);  // a redraw would take the focus from what the person is typing
     if (typeof LIVE !== "undefined") {  // the stream is asked every second, the page every few: when the chat starts or stops waiting the rest follows at once, or the two say different things for a moment
       let chat = "";
@@ -3011,13 +3178,67 @@
         if (now === chat) return;
         const changed = Boolean(chat);
         chat = now;
-        if (changed && !SERVE.busy() && !typing()) pull();
+        if (changed && !SERVE.busy() && !typing()) pull(); else if (changed) owed = true;
       });
     }
-    pollEvery(DATA.serve.refresh, () => {
+    // 1.9.x told (parts.js, boardtopics.py): while the stream carries `task:<name>` the page asks for its parts only when that topic says the task changed. The three timers below ask only while it does not
+    // (the stream is down, or its first line has not come), or when a pull was put off (`owed`), the page was shown again (`wake`) or a drawing waits (`late`).
+    const TOPIC = "task:" + DATA.desk.name, START_LATE = 120000;  // START_LATE: boardserve.START_LATE, the seconds after which the card of the start says the agent was not seen to start
+    const streamed = () => Boolean(loader) && STORE.on() && STORE.sideOk(TOPIC);
+    if (loader && STORE.on()) {
+      const wantTopic = () => STORE.want(TOPIC, !document.hidden && !unseen());
+      let was = null, timer = 0;
+      const kinds = new Set();
+      const run = () => {
+        timer = 0;
+        if (nobodyLooks() || SERVE.busy() || typing()) { owed = true; kinds.clear(); return; }
+        const all = kinds.has("all"), near = kinds.has("near"), stream = kinds.has("stream");
+        kinds.clear();
+        if (all) loader.told("all"); else if (stream) loader.told("stream");
+        if (all || near) pull();
+      };
+      const ask = (what) => {  // `all` (the row's `v`, the chat link, a new start changed): at once. `near` (only the task's own mark moved: a routine call) and `stream` (the chat's file): at most one every 5 s
+        kinds.add(what);
+        clearTimeout(timer);
+        timer = setTimeout(run, kinds.has("all") ? 0 : Math.max(0, 5000 - (Date.now() - pulledAt)));
+      };
+      STORE.onSide((topic, unused, line) => {
+        if (topic !== TOPIC || !line) return;
+        const named = Number(line.mark) - Number(line.any || 0);  // the changes of this task by name; the board's changes nobody could name (`any`) are in every task's mark and say nothing of this one
+        const rest = JSON.stringify([line.epoch, line.v, line.link]), stream = JSON.stringify(line.stream);
+        const before = was;
+        was = {rest, named, stream};
+        if (!before || before.rest !== rest) ask("all");  // the first line has nothing to compare with: one look, as the page was made some time ago
+        else if (before.named !== named) ask("near");  // something of this task moved but not its row: what the poll asked before (the core, the open tab's parts), not every part
+        else if (before.stream !== stream) ask("stream");
+      });
+      wantTopic();
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) wake = true; wantTopic(); });
+      document.addEventListener("harness:reshown", () => { wake = true; wantTopic(); });
+    }
+    if (STORE.on()) {  // 1.9.x: the row of this task changed in the store (its v): draw its state now and pull the page at once; the timer below stays as the fallback
+      let seenV = (STORE.get(desk.name) || {}).v, seenIntent = INTENT.sigOf(desk.name);
+      STORE.watch(() => {
+        const row = STORE.get(desk.name), mine = INTENT.sigOf(desk.name);
+        if (mine !== seenIntent) { seenIntent = mine; paintStoreState(row || {}); if (desk.status !== "open") draw(false); }  // a closed task shows the words that did not apply  // the intents on this task changed (a press here, in another tab, or by the super agent): the header says it in this frame
+        if (!row || row.pending || row.v === seenV) return;
+        seenV = row.v;
+        paintStoreState(row);
+        if (!SERVE.busy() && !typing()) pullIfSeen(); else owed = true;  // a pull put off is owed to the poll below (a page nobody looks at asks when it is shown again)
+      });
+    }
+    poller = pollEvery(DATA.serve.refresh, () => {
       if (SERVE.busy() || typing()) return null;
+      if (streamed() && !owed && !wake && !late) return null;  // the board tells when the task changed
+      owed = false; wake = false;
       return pull();
     });
-    setInterval(() => { if (startingNow() && !SERVE.busy() && !typing()) pull(); }, STARTING_PULL);  // 1.8.50: while the agent is starting, the page follows it closely: the card goes as soon as the agent works
+    let lateAsked = "";
+    const lateLook = () => {  // told: the seconds on the card run on the page's own clock; the board's "late" mark turns after START_LATE, so one look is made then
+      if (!startingNow() || SERVE.busy() || typing()) return;
+      const began = Date.parse(desk.starting.since);
+      if (!isNaN(began) && Date.now() - began > START_LATE + 1000 && lateAsked !== desk.starting.since) { lateAsked = desk.starting.since; pullIfSeen(); }
+    };
+    setInterval(() => { if (streamed()) return lateLook(); if (startingNow() && !SERVE.busy() && !typing()) pullIfSeen(); }, STARTING_PULL);  // 1.8.50: while the agent is starting, the page follows it closely: the card goes as soon as the agent works
   }
 })();

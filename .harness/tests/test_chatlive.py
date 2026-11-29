@@ -829,9 +829,10 @@ class ServeLiveTests(base.BoardCase):
 class PageFilesTests(unittest.TestCase):
     def test_the_stream_and_the_reply_panel_are_in_the_served_task_page_only(self) -> None:
         code = Path(taskhtml.__file__).read_text(encoding="utf-8")
-        self.assertIn('"shell.js", "bot3d.js", "robot.js", "readyui.js", "enter.js", "dock.js", "term.js", "acct.js", "topmenu.js", "stop.js", "kbatlas.js", "companytab.js", "servers.js", "machine.js", "tools.js", "programicons.js", "wizard.js", "settings.js", "live.js", "reply.js", "run.js", "rounds.js", "autorun.js", "desk.js"], say("desk.title", name=desk["name"]), {"desk": desk, "serve": serve}', code)
+        self.assertIn('"shell.js", "bot3d.js", "robot.js", "readyui.js", "enter.js", "dock.js", "term.js", "acct.js", "topmenu.js", "stop.js", "kbatlas.js", "companytab.js", "servers.js", "machine.js", "tools.js", "programicons.js", "wizard.js", "settings.js", "live.js", "reply.js", "run.js", "rounds.js", "autorun.js", "desk.js"], say("desk.title", name=desk["name"]), {"desk": desk, "serve": serve, **(start or {})}', code)
         saved = code.split('page = build("desk.html"')[1].split("\n")[0]
         self.assertNotIn("live.js", saved)  # a saved copy has none: it asks the network for nothing
+        self.assertNotIn("store.js", saved)  # 1.9: nor the store, which would open a stream
         self.assertIn('*([LIVE_CSS] if "live.js" in scripts else [])', code)
 
     def test_the_stream_is_changed_in_place_and_has_no_timer_of_its_own_for_the_clocks(self) -> None:
@@ -979,7 +980,7 @@ class PageFilesTests(unittest.TestCase):
         self.assertIn("ui.tabs, ui.live, ui.pane", desk)
         self.assertIn("LIVE.needs(into ? cards : null)", desk)  # the cards of a wait are the same ones, moved into the stream
         self.assertIn("fill(ui.wait, into ? null : cards);", desk)
-        self.assertIn("SERVE.onChange(() => { pull(); });", desk)  # a change made from the panel redraws in place: a reload would close it
+        self.assertIn("SERVE.onChange(() => pull());", desk)  # a change made from the panel redraws in place: a reload would close it
         for kept in ("function settingsRow()", "function draftsBox()", "function resultForm()"):
             self.assertIn(kept, desk)
         live_pane = desk.split("function livePane() {")[1].split("\n  }\n")[0]
@@ -1010,7 +1011,7 @@ class PageFilesTests(unittest.TestCase):
         self.assertIn("compact", source("desk.js"))
         self.assertNotIn("/compact", reply)  # `/compact` goes only by its own button
         self.assertIn("mine.busy", reply)
-        self.assertRegex(reply, r"const call = queue \? SERVE\.post\(\"/api/queue\"[^\n]*\n\s*: now\.kind === \"steer\" \? SERVE\.post\(\"/api/steer\"")  # Queue, Steer while it works, Send when idle
+        self.assertRegex(reply, r"const call = queue \? ACTIONS\.call\(\"/api/queue\"[^\n]*\n\s*: now\.kind === \"steer\" \? ACTIONS\.call\(\"/api/steer\"")  # Queue, Steer while it works, Send when idle
 
     def test_the_plain_keys_do_not_fire_while_typing_but_cmd_k_does(self) -> None:
         reply, shell = source("reply.js"), source("shell.js")

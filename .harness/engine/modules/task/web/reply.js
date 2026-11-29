@@ -13,7 +13,7 @@
 const REPLY = (function () {
   const NS = "http://www.w3.org/2000/svg";
   const info = {name: "", show: false, state: "", ask: "", why: "", count: 0, settings: null, drafts: null, settingsSig: null};
-  const mine = {open: false, lang: "", busy: false, fallback: "", previewing: false, timer: 0};
+  const mine = {open: false, lang: "", busy: false, by: "", fallback: "", previewing: false, timer: 0};
   const MAC = /Mac|iPhone|iPad/.test(navigator.platform || "");
 
   const icon = (paths, size) => {  // the style gives each its size too: a page style sets the width of an svg
@@ -198,8 +198,11 @@ const REPLY = (function () {
   function sync() {
     const now = mode();
     const text = now.kind === "steer" ? t("desk.reply.steer") : t("desk.reply.send");
-    const label = mine.busy ? t("board.serve.working") : text;
+    const label = mine.busy && mine.by === "go" ? t("board.serve.working") : text;  // "Working…" is on the key that was pressed (Send or Steer, Save draft, Queue), the others only go grey
     if (go.textContent !== label) go.textContent = label;
+    const saved = mine.busy && mine.by === "save" ? t("board.serve.working") : t("desk.reply.draft"), queued = mine.busy && mine.by === "later" ? t("board.serve.working") : t("desk.reply.queue");
+    if (save.textContent !== saved) save.textContent = saved;
+    if (later.textContent !== queued) later.textContent = queued;
     go.disabled = mine.busy || now.kind === "off" || !box.value.trim() || files.reading();
     save.disabled = mine.busy || !box.value.trim() || !info.saveDraft;
     if (hint.textContent !== now.hint) hint.textContent = now.hint;
@@ -243,7 +246,7 @@ const REPLY = (function () {
   function saveDraft() {
     const text = box.value.trim();
     if (!text || mine.busy || !info.saveDraft) return;
-    mine.busy = true;
+    mine.busy = true; mine.by = "save";
     sync();
     info.saveDraft(text).then((kept) => {
       mine.busy = false;
@@ -275,12 +278,25 @@ const REPLY = (function () {
     const now = mode();
     if (!box.value.trim()) return;  // a quote alone is not a message: the person says what they want of it
     if (!text || mine.busy || now.kind === "off" || files.reading() || (queue && now.kind !== "steer")) return;
-    mine.busy = true;
+    if (!queue && now.kind !== "steer" && typeof STORE !== "undefined" && STORE.on() && typeof ACTIONS !== "undefined") {  // 1.9.x: the box clears and the message shows at once as a pending bubble in Live
+      const typed = box.value.trim();
+      const body = {task: info.name, kind: "answer", lang: mine.lang, note: "", body: text, step: "act", attachments: files.list()};
+      said.replaceChildren();
+      box.value = "";
+      mine.quote = null;
+      paintQuote();
+      files.clear();
+      shut(false);
+      sync();
+      placeSend({path: "/api/send", body}, typed);
+      return;
+    }
+    mine.busy = true; mine.by = queue ? "later" : "go";
     said.replaceChildren();
     sync();
     const attachments = files.list();
-    const call = queue ? SERVE.post("/api/queue", {task: info.name, text, lang: mine.lang, attachments})
-      : now.kind === "steer" ? SERVE.post("/api/steer", {task: info.name, text, lang: mine.lang, attachments}) : SERVE.post("/api/send", {task: info.name, kind: "answer", lang: mine.lang, note: "", body: text, step: "act", attachments});
+    const call = queue ? ACTIONS.call("/api/queue", {task: info.name, text, lang: mine.lang, attachments}, {act: "queue"})
+      : now.kind === "steer" ? ACTIONS.call("/api/steer", {task: info.name, text, lang: mine.lang, attachments}, {act: "steer"}) : SERVE.post("/api/send", {task: info.name, kind: "answer", lang: mine.lang, note: "", body: text, step: "act", attachments});
     call.then(() => {
       mine.busy = false;
       box.value = "";
@@ -296,6 +312,23 @@ const REPLY = (function () {
       said.replaceChildren(...SERVE.reasons((error && error.message) || String(error)), ...(fallback ? [h("p", {class: "sub"}, t("desk.send.copy.hint")), copyFallback(fallback)] : []));
       sync();
     });
+  }
+
+  // 1.9.x: one send through ACTIONS.run: the pending item (the person's words, the call to make again) is in the store at once and Live draws it as a bubble. An ok answer tells Live (`LIVE.sent`: the
+  // bubble loses its "Sending" line and goes when the real message comes); a failed one leaves the bubble red with the reason (the store holds it) and the words come back into the box if it is empty.
+  function placeSend(call, typed) {
+    const uid = "u" + Math.random().toString(36).slice(2, 10);
+    ACTIONS.run({path: call.path, body: call.body, pending: {act: "send", task: call.body.task, text: typed, uid, call}}).then(() => {
+      if (typeof LIVE !== "undefined" && LIVE.sent) LIVE.sent(uid);
+      SERVE.done();
+    }, () => {
+      if (!box.value.trim() && typed) { box.value = typed; sync(); }
+    });
+  }
+  function retry(item) {  // the Retry of a bubble that failed: the same call again, as a new pending item
+    STORE.drop(item.cid);
+    if (box.value.trim() === item.text) { box.value = ""; sync(); }
+    placeSend(item.call, item.text);
   }
 
   function open() {
@@ -342,7 +375,7 @@ const REPLY = (function () {
   back.addEventListener("click", () => { shut(false); CHAT.withdraw({name: info.name}, restore); });
   again.addEventListener("click", () => {
     again.disabled = true;
-    SERVE.post("/api/resume", {task: info.name}).then(() => { again.disabled = false; SERVE.done(); }, (error) => { again.disabled = false; SERVE.failed(error, t("desk.reply.retry")); });
+    ACTIONS.call("/api/resume", {task: info.name}, {act: "retry"}).then(() => { again.disabled = false; SERVE.done(); }, (error) => { again.disabled = false; SERVE.failed(error, t("desk.reply.retry")); });
   });
   files.zone(panel);
   box.addEventListener("input", () => { sync(); previewSoon(); said.replaceChildren(); });
@@ -402,5 +435,6 @@ const REPLY = (function () {
     shown: () => info.show,
     open,
     restore,
+    retry,
   };
 })();

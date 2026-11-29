@@ -108,6 +108,22 @@ function stateOf(row, live) { return row.state === "working" && !live ? "quiet" 
 // What a task waits for, in the language of the page. The server words it too (`row.waiting`), but a board that runs while the language is changed may still send the
 // old language for a while; the page's own table is always the one it shows. Waits with a detail in them (a command, a question, an environment) keep the server's words.
 const PLAIN_WAITS = ["plan", "promote", "recover", "review", "req", "commit", "stopped", "cancelled", "go-req", "go-plan", "go-promote", "go-recover", "go-review", "outbox", "asking", "accept"];
+// A clock that goes on counting between the board's events (the hub sends the time fields at most every 30 s): the node holds the seconds of the row and the moment it was drawn, and one timer of the page
+// (it stops itself when no such node is on the page) writes seconds + the time since. Used for the "waited" of a row and the unheld time of a robot.
+let liveClockTimer = 0;
+function tickLiveClocks() {
+  const nodes = document.querySelectorAll(".live-clock");
+  for (const node of nodes) {
+    const text = clock(Number(node.getAttribute("data-s")) + Math.floor((Date.now() - Number(node.getAttribute("data-at"))) / 1000));
+    if (node.textContent !== text) node.textContent = text;
+  }
+  if (!nodes.length) { clearInterval(liveClockTimer); liveClockTimer = 0; }
+}
+function liveClock(seconds) {
+  const node = h("span", {class: "live-clock", "data-s": String(seconds), "data-at": String(Date.now())}, clock(seconds));
+  if (!liveClockTimer && typeof setInterval === "function" && typeof document !== "undefined") liveClockTimer = setInterval(tickLiveClocks, 1000);
+  return node;
+}
 function waitText(row) {
   return PLAIN_WAITS.includes(row.waiting_why) && Object.prototype.hasOwnProperty.call(TEXT, "task.waiting." + row.waiting_why) ? t("task.waiting." + row.waiting_why) : row.waiting;
 }
@@ -131,14 +147,20 @@ function startingTip(starting) {
 // 1.8.50: a closed task just handed to an agent (Reopen and hand to the agent, checks after the close) and not late: no second Reopen while the first one starts.
 const handedOff = (row) => Boolean(row && row.status === "closed" && row.starting && !row.starting.late && ["reopen", "after"].includes(row.starting.what));
 const errorWords = (row) => String((row && row.error && row.error.message) || "") || t("waits.error.none");
+// The confirmed state of a task as a tag. 1.9.x, step 51: what the person asked of the task and the board has not confirmed is drawn BESIDE it (intent.js), never in place of it: `stateTag` is the one
+// place every view takes the tag from (List, Lobby card, task page header), so the intents of a task show in all of them in the same frame.
 function stateTag(row, live) {
+  const node = confirmedTag(row, live);
+  return typeof INTENT !== "undefined" && row && row.name ? INTENT.wrap(node, row.name) : node;
+}
+function confirmedTag(row, live) {
   const state = stateOf(row, live);
   if (row.starting && !row.starting.late && live !== false) { const node = tag("", "run starting"); node.append(spinner(), t("waits.starting")); node.title = startingTip(row.starting); return node; }
   if (state === "error") { const node = tag(t("waits.error"), "bad"); node.title = errorWords(row); return node; }
   if (state === "waiting") { const node = tag(waitText(row), "hot long"); const tip = waitTip(row); if (tip) node.title = tip; return node; }
   if (state === "working") return tag(t("board.state.working"), "good run");
   if (state === "quiet") return tag(t("board.state.quiet"), "idle");
-  if (state === "unheld") return tag(t("board.state.unheld") + (row.unheld_s === null || row.unheld_s === undefined ? "" : " \u00b7 " + clock(row.unheld_s)), "lost");
+  if (state === "unheld") { const node = tag(t("board.state.unheld"), "lost"); if (row.unheld_s !== null && row.unheld_s !== undefined) node.append(" \u00b7 ", liveClock(row.unheld_s)); return node; }
   return tag(t("board.state." + state));
 }
 const card = (title, ...children) => h("div", {class: "card"}, title ? h("h2", null, title) : null, children);
@@ -166,9 +188,19 @@ function copyCommand(button, command) {
 // While the page is hidden nothing is asked, and the first look after it shows again is at once. A round is skipped while the last request has not come back.
 // A page in a frame that is not shown (a tab of the workbench that is not the open one, or the workbench closed) asks nothing either: there `document.hidden` stays false (1.8.25).
 const unseen = () => { try { const frame = window.frameElement; return Boolean(frame) && (frame.hidden || !frame.getClientRects().length); } catch (error) { return false; } };
+// 1.9.x: the same rule for a timer that is chained by hand (`setTimeout(next, ms)` after each answer): `inFront(fn, ms)` runs `fn` after `ms`, but a hidden page waits and runs it when the page shows again.
+// Returns the timer of the wait; a caller that stops (a window that closed) says so in `fn` itself, as it did for a timer that fired late.
+function inFront(fn, ms) {
+  const run = () => {
+    if (!document.hidden) { fn(); return; }
+    const show = () => { if (document.hidden) return; document.removeEventListener("visibilitychange", show); fn(); };
+    document.addEventListener("visibilitychange", show);
+  };
+  return setTimeout(run, ms);
+}
 function pollEvery(seconds, tick) {
   let misses = 0;
-  let waiting = false;
+  let waiting = false, stopped = false;
   const timer = setInterval(go, seconds * 1000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) go(); });
   function go() {
@@ -181,9 +213,11 @@ function pollEvery(seconds, tick) {
       if (!error || !error.offline) { misses = 0; return; }
       if (++misses < 3) return;
       clearInterval(timer);
+      stopped = true;
       document.body.prepend(h("div", {class: "stopped-note", role: "alert"}, t("board.stopped")));
     });
   }
+  return {stopped: () => stopped};  // a page that was parked asks this when it is shown again: a poll that stopped for good needs a reload
 }
 
 // What the task waits for, not what the person may do any time (nor a check they may say judged wrong): such an action is "hot".
@@ -219,6 +253,7 @@ function actionButton(row, item, extra) {
   const button = h("button", {class: "act" + (CHAT_ACTIONS.includes(item.action) ? " chat-act" : "") + (hot ? " hot" : "") + (live ? " live" : "") + (locked ? " locked" : "") + (extra ? " " + extra : ""), type: "button", title: locked ? t("board.action.busy") : live ? "" : item.command, "data-label": shown}, shown);
   if (locked) button.disabled = true;
   if (live) SERVE.running(row.name, item.action, button);  // an approval that goes on behind the page (serve.js): a button drawn again says "working" too
+  if (live && typeof INTENT !== "undefined" && INTENT.held(row.name, item.action) && !button.disabled) { button.disabled = true; button.title = t("waits.intent.conflict"); }  // another state change of this task is on its way (1.9.x, step 51)
   if (chatGone(row) && CHAT_ACTIONS.includes(item.action) && item.action !== "send") {  // Send stays: its panel lets the person copy the message
     button.disabled = true;
     button.classList.remove("hot");  // it asks for nothing now, and the button beside it is the one to press

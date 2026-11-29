@@ -269,27 +269,37 @@ def _starts_alike(one: str, other: str) -> bool:
     return bool(one and other) and (one.startswith(other) or other.startswith(one))
 
 
+def lead_of(text: Any) -> str:
+    """The first 40 characters of a turn's text on one line: what `turn_of_round` compares with the prompt of a round (the position index keeps it, so a round is found without the turn's lines)."""
+    return " ".join(str(text or "").split())[:40]
+
+
+def fit_entries(entries: Any, at: Any, prompt: Any) -> Any:
+    """The choice of `turn_of_round` over `(at, lead, sub, payload)` tuples (the turns, or their entries in the position index of `streamindex`): the payload of the turn that fits, or None. Pure."""
+    when = copilot_events.seconds(at)
+    if when is None:
+        return None
+    fits = []
+    for began_at, lead, sub, payload in entries:
+        if sub:
+            continue
+        began = copilot_events.seconds(began_at)
+        if began is not None and -ROUND_LEAD <= began - when <= ROUND_WITHIN:
+            fits.append((abs(began - when), lead, payload))
+    if not fits:
+        return None
+    head = " ".join(str(prompt or "").split())[:40]
+    same = [item for item in fits if _starts_alike(head, item[1])]
+    fits = same or [item for item in fits if item[0] <= ROUND_WITHIN]  # words that do not match: only a turn this close in time (a round the stream lacks must not get the one before it)
+    return min(fits, key=lambda item: item[0])[2] if fits else None
+
+
 def turn_of_round(turns: List[Dict[str, Any]], at: Any, prompt: Any) -> Optional[Dict[str, Any]]:
     """The turn of the main chat (no `sub`) that is the round which began at `at` with `prompt` (Copilot's record, `chatrounds`): the turns that start from `ROUND_LEAD` seconds before `at`
     to `ROUND_WITHIN` after it whose text starts like the prompt (1.8.43: on a slow PC the turn starts up to a minute before Copilot writes the message), else one within
     `ROUND_WITHIN` seconds either way; the nearest in time.
     Two turns of one round (the host gave the round a new id after a restart and the board wrote it again) are both right. None: no turn fits, or a time is not known. Pure."""
-    when = copilot_events.seconds(at)
-    if when is None:
-        return None
-    fits = []
-    for turn in turns if isinstance(turns, list) else []:
-        if not isinstance(turn, dict) or turn.get("sub"):
-            continue
-        began = copilot_events.seconds(turn.get("at"))
-        if began is not None and -ROUND_LEAD <= began - when <= ROUND_WITHIN:
-            fits.append((abs(began - when), turn))
-    if not fits:
-        return None
-    head = " ".join(str(prompt or "").split())[:40]
-    same = [item for item in fits if _starts_alike(head, " ".join(str(item[1].get("text") or "").split())[:40])]
-    fits = same or [item for item in fits if item[0] <= ROUND_WITHIN]  # words that do not match: only a turn this close in time (a round the stream lacks must not get the one before it)
-    return min(fits, key=lambda item: item[0])[1] if fits else None
+    return fit_entries(((turn.get("at"), lead_of(turn.get("text")), turn.get("sub"), turn) for turn in turns if isinstance(turn, dict)) if isinstance(turns, list) else (), at, prompt)
 
 
 def backfill(full_state: Any, chat: str, have: Any, sub: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
@@ -376,22 +386,81 @@ def known(root: Path, task: str) -> Dict[str, Set[str]]:
     return found
 
 
+def classify(record: Any) -> Optional[Tuple[str, str, Optional[str]]]:
+    """What a parsed line is: `("cut", chat, turn or None)`, or `("turn" | "part" | "end", chat, turn)`; None for a line a reader cannot use (a shape not known, a part with no usable index or body)."""
+    kind = record.get("k") if isinstance(record, dict) else None
+    where, ident = (record.get("chat"), record.get("turn")) if isinstance(record, dict) else (None, None)
+    if kind == "cut" and isinstance(where, str) and (ident is None or isinstance(ident, str)):
+        return ("cut", where, ident)
+    if kind not in ("turn", "part", "end") or not isinstance(where, str) or not isinstance(ident, str) or not ident:
+        return None
+    if kind == "part":
+        index = record.get("i")
+        if not isinstance(index, int) or isinstance(index, bool) or index < 0 or not isinstance(record.get("part"), dict):
+            return None
+    return (kind, where, ident)
+
+
+class Turns:
+    """The turns a reader builds from classified records, in the order they first appear. `feed` takes a `turn`, `part` or `end` record (as `classify` says), `cut` a `cut` record."""
+
+    def __init__(self) -> None:
+        self.order: List[Tuple[str, str]] = []
+        self.turns: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        self.cut_seen = False  # a `cut` record took turns away, or a part was stored reduced
+
+    def hold(self, key: Tuple[str, str]) -> Dict[str, Any]:
+        if key not in self.turns:
+            self.turns[key] = {"chat": key[0], "id": key[1], "at": "", "text": "", "files": [], "sub": None, "parts": {}, "state": "", "duration": None, "usage": {}}
+            self.order.append(key)
+        return self.turns[key]
+
+    def cut(self, where: str, ident: Optional[str]) -> List[Tuple[str, str]]:
+        """Apply a `cut` record; the keys it took away."""
+        self.cut_seen = True
+        mine = [key for key in self.order if key[0] == where]
+        names = [key[1] for key in mine]
+        gone = mine if ident is None else mine[names.index(ident) + 1:] if ident in names else []
+        for key in gone:
+            self.turns.pop(key)
+            self.order.remove(key)
+        return gone
+
+    def feed(self, kind: str, where: str, ident: str, record: Dict[str, Any]) -> None:
+        found = self.hold((where, ident))
+        if kind == "turn":
+            found["at"] = record.get("at") if isinstance(record.get("at"), str) else ""
+            found["text"] = record.get("text") if isinstance(record.get("text"), str) else ""
+            found["files"] = [item for item in record.get("files") if isinstance(item, str)] if isinstance(record.get("files"), list) else []
+            found["sub"] = record["sub"] if isinstance(record.get("sub"), dict) else None
+        elif kind == "part":
+            index, part = record["i"], record["part"]
+            self.cut_seen = self.cut_seen or part.get("cut") is True
+            extra: Dict[str, Any] = {"open": True} if record.get("open") is True else {}
+            stamps = record.get("t")
+            if isinstance(stamps, list) and len(stamps) == 2:
+                for name, value in zip(("t0", "t1"), stamps):
+                    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+                        extra[name] = value
+            found["parts"][index] = dict(part, i=index, **extra)
+        else:
+            found["state"] = record.get("state") if isinstance(record.get("state"), str) else ""
+            found["duration"] = record.get("duration") if isinstance(record.get("duration"), (int, float)) and not isinstance(record.get("duration"), bool) else None
+            found["usage"] = record["usage"] if isinstance(record.get("usage"), dict) else {}
+
+    def turn(self, key: Tuple[str, str]) -> Dict[str, Any]:
+        found = dict(self.turns[key])
+        found["parts"] = [found["parts"][index] for index in sorted(found["parts"])]
+        return found
+
+
 def read(root: Path, task: str, chat: Optional[str] = None) -> Dict[str, Any]:
     """`{turns, cut, skipped}`: the turns in the order they first appear, each `{chat, id, at, text, files, sub, parts, state, duration, usage}`; the parts ordered by `i` (each with its `i`, and
     `open` when written before it ended); `state` is empty for a turn with no `end`. The replace rule and the `cut` records are applied. `chat`: only the turns of that chat. `cut` is True when
     something is known to be missing: a `cut` record took turns away, a part was stored reduced, or the file was longer than `HARD_BYTES`. `skipped`: lines that could not be used (not JSON, not
     an object, a shape not known). Never raises."""
-    order: List[Tuple[str, str]] = []
-    turns: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    acc = Turns()
     skipped = 0
-    cut = False
-
-    def hold(key: Tuple[str, str]) -> Dict[str, Any]:
-        if key not in turns:
-            turns[key] = {"chat": key[0], "id": key[1], "at": "", "text": "", "files": [], "sub": None, "parts": {}, "state": "", "duration": None, "usage": {}}
-            order.append(key)
-        return turns[key]
-
     for line in _lines(stream_file(root, task)):
         if line is None:
             skipped += 1
@@ -401,54 +470,16 @@ def read(root: Path, task: str, chat: Optional[str] = None) -> Dict[str, Any]:
         except ValueError:
             skipped += 1
             continue
-        kind = record.get("k") if isinstance(record, dict) else None
-        where, ident = (record.get("chat"), record.get("turn")) if isinstance(record, dict) else (None, None)
-        if kind == "cut" and isinstance(where, str) and (ident is None or isinstance(ident, str)):
-            cut = True
-            mine = [key for key in order if key[0] == where]
-            names = [key[1] for key in mine]
-            gone = mine if ident is None else mine[names.index(ident) + 1:] if ident in names else []
-            for key in gone:
-                turns.pop(key)
-                order.remove(key)
-            continue
-        if kind not in ("turn", "part", "end") or not isinstance(where, str) or not isinstance(ident, str) or not ident:
+        found = classify(record)
+        if found is None:
             skipped += 1
-            continue
-        if kind == "turn":
-            found = hold((where, ident))
-            found["at"] = record.get("at") if isinstance(record.get("at"), str) else ""
-            found["text"] = record.get("text") if isinstance(record.get("text"), str) else ""
-            found["files"] = [item for item in record.get("files") if isinstance(item, str)] if isinstance(record.get("files"), list) else []
-            found["sub"] = record["sub"] if isinstance(record.get("sub"), dict) else None
-        elif kind == "part":
-            index, part = record.get("i"), record.get("part")
-            if not isinstance(index, int) or isinstance(index, bool) or index < 0 or not isinstance(part, dict):
-                skipped += 1
-                continue
-            cut = cut or part.get("cut") is True
-            found = hold((where, ident))
-            extra: Dict[str, Any] = {"open": True} if record.get("open") is True else {}
-            stamps = record.get("t")
-            if isinstance(stamps, list) and len(stamps) == 2:
-                for name, value in zip(("t0", "t1"), stamps):
-                    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-                        extra[name] = value
-            found["parts"][index] = dict(part, i=index, **extra)
+        elif found[0] == "cut":
+            acc.cut(found[1], found[2])
         else:
-            found = hold((where, ident))
-            found["state"] = record.get("state") if isinstance(record.get("state"), str) else ""
-            found["duration"] = record.get("duration") if isinstance(record.get("duration"), (int, float)) and not isinstance(record.get("duration"), bool) else None
-            found["usage"] = record["usage"] if isinstance(record.get("usage"), dict) else {}
+            acc.feed(found[0], found[1], found[2] or "", record)
+    cut = acc.cut_seen
     try:
         cut = cut or stream_file(root, task).stat().st_size > HARD_BYTES
     except OSError:
         pass
-    out = []
-    for key in order:
-        if chat is not None and key[0] != chat:
-            continue
-        found = dict(turns[key])
-        found["parts"] = [found["parts"][index] for index in sorted(found["parts"])]
-        out.append(found)
-    return {"turns": out, "cut": cut, "skipped": skipped}
+    return {"turns": [acc.turn(key) for key in acc.order if chat is None or key[0] == chat], "cut": cut, "skipped": skipped}

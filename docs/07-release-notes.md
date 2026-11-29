@@ -12,6 +12,9 @@ To see which version you have: `harness --version`.
 
 ### Added
 
+- **What the board does in a minute** (1.9): `harness speed` shows a block **Board** while the board of this folder runs: the requests, the CPU time and the file-cache checks of the last minute, and the eight busiest names (a path such as `http POST /api/board`, or a loop such as `bg.sweep`). No task name is in it.
+- **The board looks at its files less** (1.9): one drawing of the task list checks each file once (488 checks instead of 1,140 with 23 tasks), and a task page the same. The board no longer takes a task's lock every 3 seconds when nothing changed.
+- **Commands start with less to load** (1.9): a `harness` command loads the modules it uses (about 200 instead of 350) and no longer the board server.
 - **Faster hooks: the board judges them** (1.8.58). While the board runs, a judging service in its process answers the hooks over 127.0.0.1, so a hook no longer loads the harness each time. The hook only asks; when the board is closed, slow, gives a wrong or unsigned answer, or runs older code than the files on disk, the hook judges in its own process exactly as before, never letting a call through because of the service. Each line of the hook log says who judged (`via`) and why the hook judged itself (`why`). On this Mac a hook went from about 0.45 s to 0.15 s, and seven edits sent together from 0.8 s to 0.3 s. Switch it off with the setting `board.hook_service`. `harness doctor` says when the service never started, when most hooks were judged without it, and when an answer the hook took is missing from the board's record.
 - **Hooks start Python directly** (1.8.58): `.github/hooks/harness.json` starts `python -S .harness/engine/launch.py` with `exec`, without PowerShell or bash in between. `harness doctor` checks that the first `python` on PATH is a program, not a script, and refuses a hook entry that also has a shell command.
 - **The hook after a call runs only where it does something** (1.8.58): PostToolUse has a `matcher`, so Copilot does not start it for skills, web fetches, chat renames and MCP tools. The gate still sees every call before it runs. `harness doctor` checks the matcher.
@@ -134,6 +137,7 @@ To see which version you have: `harness --version`.
 
 ### Retired
 
+- **A sign-out of Copilot can show later** (1.9): the board asks the agent host for the models every 15 seconds only while a page that shows models or the sign-in state is open, and every 2 minutes otherwise. On the task list alone, a sign-out or sign-in shows up to 2 minutes later than before. Nothing to do.
 - **An opened connection passes only its write list** (1.8.53): an opened connection now passes every call but the refuse list and what the gate cannot see. To keep a connection on the old footing, do not open it; a company can lock one with `"open": "no"`. A QAT connection opened under the old rule stays ticked, but its calls wait until it says `"access": "read-only"`.
 - **One code for the requirement and the plan** (1.8.49): you confirm the requirement first (**Confirm requirement**), then approve the plan (**Approve plan**), each with its own code. `harness task approve-plan --with-req` is gone.
 - **The reply box on the super agent's card of a stopped task** (1.8.43): press **Reply in chat** and write in the chat's input; the words go to the task as before.

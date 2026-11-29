@@ -475,7 +475,8 @@
   function poll() {
     if (!open || chk0.inflight || document.hidden) return;
     chk0.inflight = true;
-    ask("/api/ready", {live: true}).then((data) => { if (Array.isArray(data.checks) && data.button && data.button.kind === "setup") { open = false; location.replace("/setup"); return; }  // a copy that is not set up (the browser is paired: kind `pair` comes first) goes to the wizard by itself, no click; /setup never sends back to / before Confirm
+    READY.fetch(true, 8).then((data) => {  // 1.9.x: from the stream's `ready:live` topic when it carries it; else the call as before
+      if (Array.isArray(data.checks) && data.button && data.button.kind === "setup") { open = false; location.replace("/setup"); return; }  // a copy that is not set up (the browser is paired: kind `pair` comes first) goes to the wizard by itself, no click; /setup never sends back to / before Confirm
       if (Array.isArray(data.checks)) { chk0.last = data; chk0.at = Date.now(); chk0.error = ""; chk0.misses = 0; READY.notes(data.notes); } else { chk0.error = "bad answer"; chk0.misses = (chk0.misses || 0) + 1; } },
       (error) => { chk0.error = String(error.message || error).slice(0, 200); chk0.misses = (chk0.misses || 0) + 1; })
       .then(() => {
@@ -560,6 +561,7 @@
   function finish(quick) {  // the screen goes; the page under it was never held back
     if (!open) return;
     open = false; remember();
+    if (typeof READY !== "undefined" && READY.release) READY.release();  // 1.9.x: the live checks were for this screen: the board stops keeping them fresh at once
     clearInterval(chk0.timer); clearInterval(chk0.tick); clearTimeout(chk0.soon); cancelAnimationFrame(wm.raf); wm.raf = 0; FX.down = false; FX.rel = null; fxClear(); tremble(0, 0);
     app.inert = false;
     if (typeof SPACE !== "undefined") { SPACE.hosted = null; SPACE.onTilt = null; SPACE.set(SPACE.tx / 2, SPACE.ty / 2); }

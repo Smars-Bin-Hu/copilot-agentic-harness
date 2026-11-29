@@ -7,6 +7,7 @@ as a whole); `"<key>+": [...]` appends to the default array `<key>`.
 
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
@@ -97,17 +98,35 @@ def _hold(root: Path, found: Dict[str, Any], who: str, error: BaseException) -> 
 
 
 def load_policy(root: Path, name: str) -> Dict[str, Any]:
-    """The policy `name` with its layers (the tool packs' and connections' systems for `tools`). Once per judgment of a tool call (`once`): a caller may change what it gets, so each gets a copy."""
-    from . import once
+    """The merged policy `name` (the tool packs' and connections' systems for `tools`). Each caller gets its own copy: a caller may change what it gets.
+    Merged once per judgment of a tool call (`once`, hook concurrency) and once per name in a board drawing (`filecache.one_pass`, 1.9 delivery 0): both ask for the same policy many
+    times and each merge looks at every layer file. Outside both, every call merges again, so a command and the gate see the files as they are. A policy that cannot be read raises,
+    and is tried again by the next caller."""
+    from . import filecache, once
 
-    if not once.active():
-        return _load_policy(root, name)
-    import copy
+    if once.active():
+        return copy.deepcopy(once.value(("load_policy", str(root), name), lambda: _merged(root, name)))
+    if filecache.passing():
+        return copy.deepcopy(filecache.in_pass(f"policy\0{root}\0{name}", lambda: _merged(root, name)))
+    return _merged(root, name)
 
-    return copy.deepcopy(once.value(("load_policy", str(root), name), lambda: _load_policy(root, name)))
+
+def _layer_here(path: Path) -> bool:
+    """Is the layer file there? In a board drawing (`filecache.passing`) a file that is there is read right after, and that read checks it: a missing file costs one check here and a file that is there none more."""
+    from . import filecache
+
+    if filecache.passing():
+        try:
+            filecache.read_text(path, "utf-8-sig")  # kept in the pass: `read_json` below takes it from there
+            return True
+        except OSError:
+            return False
+        except ValueError:
+            return True  # a file that cannot be decoded is there: `read_json` raises as before
+    return path.exists()
 
 
-def _load_policy(root: Path, name: str) -> Dict[str, Any]:
+def _merged(root: Path, name: str) -> Dict[str, Any]:
     found = read_json(policies_dir(root) / f"{name}.json")
     for suffix in LAYERS:
         if name == "tools" and suffix == OVERRIDE_SUFFIX:  # the installed tool packs' systems: after the company pack's, before the person's own (1.7.12)
@@ -118,7 +137,7 @@ def _load_policy(root: Path, name: str) -> Dict[str, Any]:
             except Exception as error:  # noqa: BLE001 - a broken tool pack must not take the other systems away; `tool pack check` reports it. 1.7.38 (C13 F2): its programs are held, not left unjudged
                 found = _hold(root, found, "toolpacks", error) if isinstance(found, dict) else found
         path = policies_dir(root) / f"{name}{suffix}"
-        if path.exists():
+        if _layer_here(path):
             found = deep_merge(found, read_json(path))
     if name == "tools" and isinstance(found, dict):  # each server of the company pack or the person's own is a system the gate knows (1.7.10)
         try:

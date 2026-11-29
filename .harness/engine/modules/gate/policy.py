@@ -44,6 +44,7 @@ POLICY_SCHEMA = {
             "properties": {"guardrail_write": _RULES_SCHEMA, "deny": _RULES_SCHEMA, "ask": _RULES_SCHEMA},
         },
         "git": {"type": "object", "properties": {"approval_minutes": {"type": "integer", "minimum": 1}}},
+        "wait": {"type": "object", "properties": {"lap_seconds": {"type": "integer", "minimum": 5}, "laps": {"type": "integer", "minimum": 1}}},  # `harness wait`: one lap and how many (modules/gate/wait.py)
         "circuit_breaker": {
             "type": "object",
             "properties": {"repeat_limit": {"type": "integer", "minimum": 0}},

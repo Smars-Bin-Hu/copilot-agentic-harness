@@ -22,18 +22,19 @@ import os
 from datetime import datetime
 import re
 import shutil
+import stat
 import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 from urllib.parse import quote
 
-from core import approval, filecache, messages, standards, targets, tasks
+from core import approval, filecache, messages, notify, standards, targets, tasks
 from core.paths import board_serve_port, cli_command, utc_now
 from core.state import admin_on, atomic_write, move_aside, session, state_lock, state_path
 
 from . import common, promote_target
-from .common import CommandError
+from .common import CommandError, StateRefused
 
 SCHEMA_VERSION = 1
 EVENTS_KEPT = 200
@@ -90,6 +91,7 @@ def locked(root: Path, task: str) -> Iterator[Dict[str, Any]]:
         yield data
         data["updated_at"] = utc_now()
         atomic_write(path, data)
+    notify.changed(root, name_of(task))  # 1.9.x: after the lock is gone, only for a block that ended well; the notice names the folder, not the path; never raises
 
 
 def note(data: Dict[str, Any], what: str, detail: str = "", **facts: Any) -> None:
@@ -100,7 +102,7 @@ def note(data: Dict[str, Any], what: str, detail: str = "", **facts: Any) -> Non
 
 def require_open(data: Dict[str, Any]) -> None:
     if data["status"] != "open":
-        raise CommandError(say("task.closed.bare", name=name_of(data["task"])))
+        raise StateRefused(say("task.closed.bare", name=name_of(data["task"])))
 
 
 def open_tasks(root: Path) -> List[Dict[str, Any]]:
@@ -213,6 +215,7 @@ def attach(root: Path, raw_task: str, session_id: str, surface: str = "vscode", 
             atomic_write(path, data)
         state["active_task"] = task
         state.pop("after_review", None)  # a task picked up ends the checks after the close this session was doing (1.8.18)
+    notify.changed(root, name_of(task))  # 1.9.x: `task open` wrote task.json and told nobody; the board watches that file slowly now (the notice names the folder; never raises)
     approved = tasks.plan_approved(root, task, data)
     result: Dict[str, Any] = {
         "task": task, "round": data["round"], "resumed": resumed and not new_round, "new_round": new_round,
@@ -822,15 +825,34 @@ def _text(blob: bytes) -> Optional[List[str]]:
         return None
 
 
+def _same_as_fetched(path: Path, old_path: Path) -> bool:
+    """1.9.x, only where the board keeps its walks (`filecache.keeping`): True when `path` and its fetched copy are the same bytes, from one stat each and the digests kept by the
+    file's stamp, so a file that did not move is not opened (a task of 700 files: about 3,600 file checks and some 1,400 opens for each rebuild of the Changes part, now two stats a file).
+    False means "not known to be the same" (different size, different digest, not a plain file, a file that cannot be read): the caller then reads both as it always did, and gets
+    the same result or the same error as before. Equal digests are taken as equal bytes."""
+    try:
+        new_info, old_info = os.stat(path), os.stat(old_path)
+        if not (stat.S_ISREG(new_info.st_mode) and stat.S_ISREG(old_info.st_mode)) or new_info.st_size != old_info.st_size:
+            return False
+        return filecache.sha256_known(path, new_info) == filecache.sha256_known(old_path, old_info)
+    except OSError:
+        return False
+
+
 def changes(root: Path, task: str, data: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], str]:
     """What DEV/ changes against the fetched versions: one entry per file, and the whole thing as a unified diff."""
     base = tasks.base_dir(root, task)
     items: List[Dict[str, Any]] = []
     out: List[str] = [say("diff.header", task=task, round=data["round"])]
+    keeping = filecache.keeping()  # 1.9.x: a pass of the board that keeps its walks; the command line, a hook and the gate read every file as before
     for key, path in dev_files(root, task):
-        new = path.read_bytes()
         old_path = base / key
-        old = old_path.read_bytes() if old_path.is_file() and (key in data["target_files"] or key in (data.get("manual_files") or {})) else None
+        fetched = key in data["target_files"] or key in (data.get("manual_files") or {})
+        if keeping and fetched and _same_as_fetched(path, old_path):
+            items.append({"path": key, "action": "unchanged", "added": 0, "removed": 0})
+            continue
+        new = path.read_bytes()
+        old = old_path.read_bytes() if old_path.is_file() and fetched else None
         if old == new:
             items.append({"path": key, "action": "unchanged", "added": 0, "removed": 0})
             continue
@@ -855,6 +877,40 @@ def changes(root: Path, task: str, data: Dict[str, Any]) -> Tuple[List[Dict[str,
         out += ["-" + line for line in before] if before is not None else [say("diff.binary.content")]
         items.append({"path": key, "action": "delete", "added": 0, "removed": len(before or [])})
     return items, "\n".join(out) + "\n"
+
+
+def manual_changes(root: Path, task: str, data: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """1.9.x, for the board's Scripts part: the `{path, action}` that `changes` gives for the files of `DEV/_server/` (and `DEV/_manual/`) and for the deletes, and for no other file: each is compared with its
+    fetched copy as `changes` compares it (equal bytes: left out; no fetched copy: create; else modify), the whole diff is not made and no other file of DEV/ is looked at. A path the page cannot use is left out
+    as `changes` leaves it. Like `changed` of the page, a failure gives an empty list (no marks)."""
+    try:
+        base, dev = tasks.base_dir(root, task), tasks.dev_dir(root, task)
+        data["round"]  # noqa: B018 - `changes` needs it for its header: a task without it has no marks
+        keeping = filecache.keeping()
+        items: List[Dict[str, Any]] = []
+        for top in sorted((tasks.SERVER_NAME, *tasks.OLD_SERVER_NAMES)):
+            where = dev / top
+            if not where.is_dir() or where.is_symlink():
+                continue
+            for current, folders, files in os.walk(str(where)):
+                folders[:] = sorted(name for name in folders if name not in common.SKIP_NAMES)
+                for name in sorted(files):
+                    if name in common.SKIP_NAMES:
+                        continue
+                    path = Path(current) / name
+                    key = path.relative_to(dev).as_posix()
+                    old_path = base / key
+                    fetched = key in data["target_files"] or key in (data.get("manual_files") or {})
+                    if keeping and fetched and _same_as_fetched(path, old_path):
+                        continue
+                    new = path.read_bytes()
+                    old = old_path.read_bytes() if old_path.is_file() and fetched else None
+                    if old != new:
+                        items.append({"path": key, "action": "create" if old is None else "modify"})
+        items += [{"path": key, "action": "delete"} for key in data["deletes"]]
+        return items
+    except Exception:  # noqa: BLE001 - the same as the page's Changes data: a task that cannot be compared has no marks
+        return []
 
 
 def diff(root: Path, raw_task: str = "") -> Dict[str, Any]:

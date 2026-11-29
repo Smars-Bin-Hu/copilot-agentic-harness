@@ -164,7 +164,7 @@ assert.deepStrictEqual([...closedApproved()], ["GH56IJ"]);
         desk = (WEB / "desk.js").read_text(encoding="utf-8")
         self.assertIn("how: agentWord(data && data.result && data.result.agent)", desk)  # wait, telling or left: the card is green at once, before the next poll
         self.assertIn("landed([item.code]); SERVE.done();", desk)
-        self.assertIn('SERVE.post("/api/tell", {task: desk.name, codes, opened: kind === "opened"})', desk)  # the button: the board steers or sends, as it can (1.8.55)
+        self.assertIn('ACTIONS.call("/api/tell", {task: desk.name, codes, opened: kind === "opened"}, {act: "tell"})', desk)  # the button: the board steers or sends, as it can (1.8.55); 1.9.x: worked out behind (actions.js)
 
 
 SYSTEMS: Dict[str, Any] = {

@@ -90,7 +90,7 @@ This is the fallback, and it is a normal one. The point is that the agent gets a
 
 ## Python packages
 
-Word and Excel (`.xlsx`) files need nothing installed. Old `.xls` and PDF files need a Python package. Many companies need extra arguments to install a package (an internal index, a proxy). The harness never runs an install and never guesses the command: you tell it once. **Settings**, under **Advanced**, takes the install command for both packages (`xlrd`, `pypdf`) and `harness doctor` warns while one is missing. If the install command fails, ask your administrator and send them the error.
+Word and Excel (`.xlsx`) files need nothing installed. Old `.xls` and PDF files need a Python package. Many companies need extra arguments to install a package (an internal index, a proxy). The harness never runs an install and never guesses the command: you tell it once. **Settings**, under **Advanced**, takes the install command for both packages (`xlrd`, `pypdf`) and a file that needs a missing one says so, with the command to install it. If the install command fails, ask your administrator and send them the error.
 
 - Ask your platform team for the approved command. Put it in `.harness/policies/tools.override.json`:
 

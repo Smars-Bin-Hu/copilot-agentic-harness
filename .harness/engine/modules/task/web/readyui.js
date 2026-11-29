@@ -22,7 +22,7 @@ const READY = (function () {
     else if (fix.to === "copilot" && fix.kind === "signin") return SERVE.post("/api/gh", {do: "login"}).then(() => { if (given.done) given.done(); });  // 1.8.x: gh's web sign-in; the Enter screen shows its code
     else if (fix.to === "copilot" && fix.url) window.open(fix.url, "_blank", "noopener");  // GitHub's or VS Code's own download page: the board downloads nothing
     else if (fix.to === "identities" && typeof SERVERS !== "undefined") SERVERS.choose(() => { if (given.done) given.done(); });
-    else if (fix.to === "hookack") return SERVE.post("/api/hook-ack", {events: fix.events}).then(() => { if (given.done) given.done(); });  // F13: the person has seen the timed-out hook; an error (a timeout the page did not show) is said on the button
+    else if (fix.to === "hookack") return ACTIONS.call("/api/hook-ack", {events: fix.events}, {act: "hook-ack"}).then(() => { if (given.done) given.done(); });  // F13: the person has seen the timed-out hook; an error (a timeout the page did not show) is said on the button
     else if (fix.to === "doctor") return SERVE.post("/api/doctor-again", {}).then(() => { if (given.done) given.done(); });  // 1.7.45: doctor runs now; the line shows its progress at the next look
     return undefined;
   }
@@ -33,6 +33,7 @@ const READY = (function () {
     if (!answer || !answer.then) return;
     const label = node.textContent;
     node.disabled = true;
+    if (typeof INTENT !== "undefined" && node.parentNode && fix.to !== "hookack") INTENT.where(node.parentNode, answer, t("board.serve.working"));  // class 6 (gh sign-in, doctor, sync): the progress stands where the answer will, with the seconds waited
     answer.then(() => { node.disabled = false; }, (error) => { node.disabled = false; node.textContent = (error && error.message ? error.message : String(error)).slice(0, 160); node.title = label; });
   }
 
@@ -51,7 +52,7 @@ const READY = (function () {
   // Accept the guardrail files as they are now (1.7.39): the files are listed first; the person accepts in a window. After a new zip of the same version, or a change the person made on purpose.
   // `done`: called after the accept. The board does it, not the terminal window: there `doctor --accept` is refused, because a pipe cannot tell a person from an agent.
   function acceptFiles(done) {
-    const call = (step) => SERVE.post("/api/integrity", {step}).then((data) => data.result);
+    const call = (step) => (step === "accept" ? ACTIONS.call("/api/integrity", {step}, {act: "integrity"}) : SERVE.post("/api/integrity", {step})).then((data) => data.result);  // 1.9.x: the accept is worked out behind (actions.js); the list is a read
     return call("preview").then((found) => {
       const files = found.changed || [];
       if (!files.length) { if (done) done(); return; }
@@ -89,5 +90,37 @@ const READY = (function () {
   }
   function onNotes(fn) { listeners.push(fn); fn(current); }
 
-  return {go, button, link, acceptFiles, acceptButton, notes, onNotes, current: () => current};
+  // The answer of /api/ready (1.9.x). With the board's store, the stream carries it as the side topics `ready` (the kept answer, for a reader that does not watch the checks) and `ready:live` (it keeps the checks
+  // fresh: the Enter screen, the wizard, Settings > Copilot): `fetch` then answers from the last line and asks nothing. Until the first line comes, with no store, or while the stream is down, it asks as it always did.
+  // A live reader holds `ready:live` for LIVE_HOLD ms after its last `READY.fetch(true)` (a screen that closes stops asking, so the topic goes and the board stops keeping the checks fresh). `onAnswer(fn)`: told at each pushed answer.
+  const LIVE_HOLD = 30000;
+  const held = {"ready": null, "ready:live": null}, answerers = [];
+  let liveTimer = 0, liveGen = 0, tied = false;
+  const stored = () => typeof STORE !== "undefined" && STORE.on();
+  function tie() {
+    if (tied || !stored()) return;
+    tied = true;
+    STORE.onSide((topic, data) => {
+      if (topic !== "ready" && topic !== "ready:live") return;
+      held[topic] = data;
+      for (const fn of answerers.slice()) { try { fn(data, topic === "ready:live"); } catch (error) { /* a listener must not stop the others */ } }
+    });
+  }
+  function letGo(gen) { if (gen !== liveGen) return; STORE.want("ready:live", false); held["ready:live"] = null; }  // a later question made the hold start over
+  function fetchReady(live, seconds) {
+    if (stored()) {
+      tie();
+      const topic = live ? "ready:live" : "ready";
+      STORE.want(topic, true);
+      if (live) { const gen = ++liveGen; clearTimeout(liveTimer); liveTimer = typeof inFront === "function" ? inFront(() => letGo(gen), LIVE_HOLD) : setTimeout(() => letGo(gen), LIVE_HOLD); }  // inFront: a hidden page does not open its stream again to say so
+      const from = (live ? ["ready:live"] : ["ready:live", "ready"]).find((name) => held[name] && STORE.sideOk(name));  // a quiet reader takes the live answer too, it is the newer
+      if (from) return Promise.resolve(held[from]);
+    }
+    return SERVE.call("/api/ready", live ? {live: true} : {}, seconds || 8);
+  }
+  function onAnswer(fn) { if (typeof fn === "function") { answerers.push(fn); tie(); } }
+  // The screen that asked for the live answer is gone (the Enter screen closed): let it go now, not LIVE_HOLD later, so the board stops keeping the checks fresh. Another live reader (Settings, the wizard) asks again at its next look.
+  function release() { clearTimeout(liveTimer); liveTimer = 0; if (stored()) letGo(liveGen); }
+
+  return {go, button, link, acceptFiles, acceptButton, notes, onNotes, current: () => current, fetch: fetchReady, onAnswer, release};
 })();

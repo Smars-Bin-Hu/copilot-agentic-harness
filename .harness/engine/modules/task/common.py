@@ -12,6 +12,7 @@ import posixpath
 import re
 import shutil
 import stat
+import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -25,6 +26,40 @@ from .policy import POLICY_NAME
 
 class CommandError(Exception):
     """A refused command. The message says why and what to do next."""
+
+
+_state_refusal = threading.local()
+
+
+def mark_state_refusal(message: str = "") -> None:
+    """1.9.x: this thread has just refused something because the state had already changed (see `StateRefused`). `message`: the words of that refusal, so that only an answer that carries them counts
+    (a refusal caught and dealt with inside the work, then another failure, is a failure). Empty: any answer of this call counts (a refusal re-raised from another thread, see vslink)."""
+    _state_refusal.hit = True
+    _state_refusal.message = message
+
+
+def state_refusal_clear() -> None:
+    _state_refusal.hit = False
+    _state_refusal.message = ""
+
+
+def state_refusal_taken(answer: str = "") -> bool:
+    """Did this thread refuse a call because the state had already changed since `state_refusal_clear`? Reads and clears. Only the board's calls worked out behind the page ask (`boardacts`): the page
+    then says "not applied" (a neutral line that fades) instead of "failed" (red). A refusal that is not this kind (a wrong code, a missing field, a failed write) stays a failure."""
+    hit = bool(getattr(_state_refusal, "hit", False))
+    message = str(getattr(_state_refusal, "message", "") or "")
+    _state_refusal.hit = False
+    _state_refusal.message = ""
+    return hit and (not message or message == str(answer or ""))  # tied to the refusal that made the answer
+
+
+class StateRefused(CommandError):
+    """A refusal because the thing asked for is already so, or no longer possible: the task is paused already, closed already, no longer waits for acceptance, no turn runs to stop. For the command
+    line it is a CommandError like any other; the board tells its page that the call did not apply, not that it failed."""
+
+    def __init__(self, *args: Any) -> None:
+        super().__init__(*args)
+        mark_state_refusal(str(args[0]) if args else "")
 
 
 def say(key: str, /, **values: Any) -> str:
@@ -350,7 +385,7 @@ def child_sessions(root: Path, surface: str, session_id: str, since: str) -> Lis
         return []
     folder = logs_dir(root) / surface
     # 1.8.x: in one board pass the folder is listed (and the ends of its logs read) once for all the tasks; outside a pass every call lists it again
-    logged = filecache.in_pass(f"child_sessions\0{folder}", lambda: _session_ends(folder))
+    logged = filecache.dir_held(folder, lambda: _session_ends(folder))  # the board that keeps (1.9.x): one check of the folder, not one of each log; else once in a pass, as before
     picked = [(mtime, name, path) for mtime, name, path, parent, last_at in logged if name[:-len(".jsonl")] != session_id and parent == session_id and last_at >= since]
     found: List[Dict[str, Any]] = []
     for _at, _name, path in sorted(picked):

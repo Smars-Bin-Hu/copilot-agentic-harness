@@ -31,7 +31,7 @@ from support import HOOK, REPO, HarnessTestCase, make_root, payload, post_tool, 
 import hook
 import hookclient
 import integrity
-from core import filecache
+from core import filecache, meter
 from modules.gate import commands
 from modules.task import hookserve
 
@@ -522,6 +522,44 @@ class FailureTests(Rig):
 
 
 
+class MeterTests(Rig):
+    """1.9.x: the service counts what it does in the board's meter (only counts: what it answers is tested above)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        meter.enable(False)
+        meter.enable()
+        self.addCleanup(meter.enable, False)
+
+    def rows(self, root: Optional[Path] = None, session: str = SESSION) -> Dict[str, Any]:  # type: ignore[override]
+        return {row["name"]: row for row in meter.snapshot()["rows"]}
+
+    @needs_procenv
+    def test_a_judged_call_has_a_queue_a_judge_and_a_call_row_and_a_refusal_has_its_reason(self) -> None:
+        self.assertEqual(self.talk(data=ALLOWED, deadline=time.time() + 20)[0].get("start"), True)
+        rows = self.rows()
+        for name in ("hookserve.queue", "hookserve.judge", "hookserve.call"):
+            self.assertEqual(rows[name]["n"], 1, name)
+        self.assertGreaterEqual(rows["hookserve.call"]["wall_ms"], rows["hookserve.judge"]["wall_ms"])
+        self.assertEqual(self.talk(deadline=time.time() - 1), [{"ok": False, "why": "late"}])
+        self.assertEqual(self.talk(sign=False), [{"ok": False, "why": "key"}])
+        self.assertEqual(self.talk(v=1), [{"ok": False, "why": "request"}])
+        rows = self.rows()
+        self.assertEqual((rows["hookserve.late"]["n"], rows["hookserve.refused.key"]["n"], rows["hookserve.refused.request"]["n"]), (1, 1, 1))
+        self.assertEqual(rows["hookserve.call"]["n"], 1)  # a refused call is no judged call
+
+    def test_an_unknown_reason_is_other_and_an_error_is_one_row(self) -> None:
+        for why in ("something-new", "error:ValueError", "error:KeyError"):
+            self.service.refuse(mock.Mock(), why, {"t": {}})
+        rows = self.rows()
+        self.assertEqual((rows["hookserve.refused.other"]["n"], rows["hookserve.refused.error"]["n"]), (1, 2))
+
+    def test_a_meter_that_is_off_costs_nothing_and_breaks_nothing(self) -> None:
+        meter.enable(False)
+        self.assertEqual(self.talk(deadline=time.time() - 1), [{"ok": False, "why": "late"}])
+        self.assertEqual(meter.snapshot()["rows"], [])
+
+
 class GuardrailFileTests(Rig):
     """A guardrail file that is not the one the person accepted: the service runs the same check as a hook process, and refuses the same."""
 
@@ -829,6 +867,133 @@ class WaitingTests(Rig):
         self.assertEqual((hookserve.SLOTS, hookserve.Listener.request_queue_size), (64, 64))
 
 
+class JudgedCallbackTests(Rig):
+    """1.9.x: `on_judged`, the note the board's state hub gets after a call was judged by the service."""
+
+    @needs_procenv
+    def test_a_judged_call_tells_its_session_after_the_answer(self) -> None:
+        seen: List[str] = []
+        self.service.on_judged = seen.append
+        output, why = self.call(REFUSED)
+        self.assertEqual(why, "")
+        self.drain()
+        self.assertEqual(seen, [SESSION])
+        self.assertEqual(output.get("permissionDecision"), "deny")  # a refusal of the gate is a judged call too
+
+    @needs_procenv
+    def test_a_callback_that_raises_changes_nothing(self) -> None:
+        expected = self.plain(REFUSED)
+        calls: List[int] = []
+
+        def boom(session: str) -> None:
+            calls.append(1)
+            raise RuntimeError("boom")
+
+        self.service.on_judged = boom
+        output, why = self.call(REFUSED)
+        self.drain()
+        self.assertEqual(calls, [1])
+        self.assertEqual(why, "")
+        self.assertEqual(output, expected)
+        self.assertEqual(self.rows()[-1]["via"], "service")
+
+    @needs_procenv
+    def test_a_call_with_no_session_tells_nothing(self) -> None:
+        seen: List[str] = []
+        self.service.on_judged = seen.append
+        data = {key: value for key, value in ALLOWED.items() if key not in ("session_id", "sessionId")}
+        self.call(data)
+        self.drain()
+        self.assertEqual(seen, [])
+
+    def test_a_call_that_was_refused_before_the_start_line_tells_nothing(self) -> None:
+        seen: List[str] = []
+        self.service.on_judged = seen.append
+        with mock.patch.object(hookserve.HookService, "differs", side_effect=RuntimeError("boom")):
+            self.call(REFUSED)
+        self.drain()
+        self.assertEqual(seen, [])  # the hook process judged it itself: its effect is not there yet
+
+
+class JudgedKindTests(Rig):
+    """1.9.x: a callback that takes a second argument also gets the kind of the call, so the board can tell a read from a write; the judgment is the same."""
+
+    @needs_procenv
+    def test_a_callback_with_two_arguments_gets_the_kind_of_the_tool(self) -> None:
+        seen: List[Tuple[str, str]] = []
+        self.service.on_judged = lambda session, kind: seen.append((session, kind))
+        for data in (ALLOWED, REFUSED, pre_tool(SESSION, "Grep", {"pattern": "x"}), pre_tool(SESSION, "Edit", {"file_path": "a.txt", "old_string": "a", "new_string": "b"})):
+            self.call(data)
+        self.drain()
+        self.assertEqual(seen, [(SESSION, "read"), (SESSION, "terminal"), (SESSION, "search"), (SESSION, "edit")])
+
+    @needs_procenv
+    def test_a_callback_with_one_argument_is_called_as_before(self) -> None:
+        seen: List[Any] = []
+        self.service.on_judged = lambda session: seen.append(session)
+        self.call(ALLOWED)
+        self.drain()
+        self.assertEqual(seen, [SESSION])
+
+    @needs_procenv
+    def test_a_callback_with_optional_kind_and_a_callback_that_raises_change_nothing(self) -> None:
+        expected = self.plain(REFUSED)
+        seen: List[Any] = []
+
+        def optional(session: str, kind: str = "") -> None:
+            seen.append((session, kind))
+            raise RuntimeError("boom")
+
+        self.service.on_judged = optional
+        output, why = self.call(REFUSED)
+        self.drain()
+        self.assertEqual((seen, why, output), ([(SESSION, "terminal")], "", expected))
+
+    def test_the_kind_is_empty_when_it_cannot_be_told(self) -> None:
+        kind = hookserve.HookService.kind_of
+        self.assertEqual(kind("not json", hook), "")
+        self.assertEqual(kind("[1]", hook), "")
+        self.assertEqual(kind("", hook), "")
+        self.assertEqual(kind(json.dumps(ALLOWED), None), "")
+        self.assertEqual(kind(json.dumps(ALLOWED), hook), "read")
+
+    @needs_procenv
+    def test_a_callback_with_three_arguments_gets_the_facts_of_the_call(self) -> None:
+        seen: List[Tuple[str, str, Dict[str, Any]]] = []
+        self.service.on_judged = lambda session, kind, facts: seen.append((session, kind, facts))
+        for data in (ALLOWED, REFUSED):
+            self.call(data)
+        self.drain()
+        self.assertEqual([(item[0], item[1]) for item in seen], [(SESSION, "read"), (SESSION, "terminal")])
+        self.assertEqual(seen[0][2], {"event": "PreToolUse", "outcome": "allowed"})
+        self.assertEqual(seen[1][2], {"event": "PreToolUse", "outcome": "denied"})
+
+    def test_the_facts_say_what_the_call_was_told(self) -> None:
+        facts = hookserve.HookService.facts_of
+        raw = json.dumps(ALLOWED)
+        self.assertEqual(facts(raw, {}, hook), {"event": "PreToolUse", "outcome": "allowed"})
+        self.assertEqual(facts(raw, {"permissionDecision": "ask"}, hook)["outcome"], "asked")
+        self.assertEqual(facts(raw, {"permissionDecision": "deny"}, hook)["outcome"], "denied")
+        self.assertEqual(facts(raw, {"decision": "block", "reason": "x"}, hook)["outcome"], "blocked")
+        self.assertEqual(facts(raw, None, hook)["outcome"], "")  # no answer: unknown, which the board takes as urgent
+        self.assertEqual(facts("not json", {}, hook), {"event": "", "outcome": "allowed"})
+        self.assertEqual(facts(raw, {}, None)["event"], "PreToolUse")
+
+    def test_takes_facts(self) -> None:
+        self.assertTrue(hookserve.takes_facts(lambda a, b, c: None))
+        self.assertTrue(hookserve.takes_facts(lambda a, b, c=None: None))
+        self.assertFalse(hookserve.takes_facts(lambda a, b: None))
+        self.assertFalse(hookserve.takes_facts(lambda *a: None))
+        self.assertFalse(hookserve.takes_facts([].append))
+
+    def test_takes_kind(self) -> None:
+        self.assertTrue(hookserve.takes_kind(lambda a, b: None))
+        self.assertTrue(hookserve.takes_kind(lambda a, b="": None))
+        self.assertTrue(hookserve.takes_kind(lambda *a: None))
+        self.assertFalse(hookserve.takes_kind(lambda a: None))
+        self.assertFalse(hookserve.takes_kind([].append))
+
+
 class LaunchTests(HarnessTestCase):
     """`launch.py` as Copilot starts it (`python -S`: not `-I`, whose `-E` turns off the system Python's bytecode cache on macOS and ignores PYTHONUTF8), on a copy of the engine, with the service of a board on that root."""
 
@@ -1102,10 +1267,7 @@ class TraceTests(Rig):
         self.drain()
         self.assertTrue(all(row.get("nonce") for row in self.rows()))  # judged by the service: each has its record, with the nonce, all the same
 
-    def test_a_session_of_every_kind_of_call_leaves_a_record_with_the_nonce_for_each_traced_call_and_doctor_finds_no_fault(self) -> None:
-        import datetime
-
-        import doctor
+    def test_a_session_of_every_kind_of_call_leaves_a_record_with_the_nonce_for_each_traced_call(self) -> None:
         from support import load_payload
 
         def of(name: str, **over: Any) -> Dict[str, Any]:
@@ -1126,11 +1288,6 @@ class TraceTests(Rig):
         self.assertTrue(all(row.get("nonce") for row in rows))
         self.assertEqual([row["event"] for row in trace], ["SessionStart", "UserPromptSubmit", "PreToolUse", "PreToolUse"])
         self.assertTrue({row["nonce"] for row in trace} <= {row["nonce"] for row in rows})
-        report = doctor.Report()
-        later = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=10)
-        doctor.check_hook_client_trace(report, self.root, later)
-        self.assertEqual(report.errors, 0, report.lines)
-        self.assertIn("[OK]", "\n".join(report.lines))
 
     def test_a_call_that_fails_to_be_judged_or_recorded_still_leaves_its_record_with_the_nonce(self) -> None:
         """A read that fails has nothing to tell the agent: its record used to be empty, and an empty record is no row (equivalence N3)."""
@@ -1168,25 +1325,6 @@ class TraceTests(Rig):
         self.assertEqual((rows[0]["event"], rows[0]["via"], rows[0]["nonce"]), ("PreToolUse", "service", self.trace()[0]["nonce"]))
         self.assertTrue(rows[0]["error"].startswith("observe: "))
         self.assertNotIn("target", rows[0])
-
-    def test_an_answer_from_a_program_that_is_not_the_board_has_a_line_and_no_record_and_doctor_says_so(self) -> None:
-        """The program read the key from the file and answers as a service would: the client takes the answer, and the board's log has nothing with that nonce (red team F1)."""
-        import datetime
-
-        import doctor
-
-        fake = Fake(lambda conn, request: (conn.sendall(begun(request, self.info()["key"])), conn.sendall(line(answer_of(request, {}, self.info()["key"])))), hello=self.info()["key"])
-        self.addCleanup(fake.close)
-        data = pre_tool("forged-session", "Bash", {"command": "rm -rf /"})
-        self.plant(fake.port, key=self.info()["key"])
-        output, why = hookclient.ask(json.dumps(data), self.root)
-        self.assertEqual((output, why), ({}, ""))  # the answer is taken: only the trace can say it was not the board's
-        self.assertEqual(len(self.trace()), 1)
-        report = doctor.Report()
-        doctor.check_hook_client_trace(report, self.root, datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=10))
-        self.assertEqual(report.errors, 1, report.lines)
-        self.assertIn("[ERROR]", "\n".join(report.lines))
-
 
 class RaceTests(Rig):
     """A call is judged once, by the service or by the hook process, never by both (equivalence F1)."""

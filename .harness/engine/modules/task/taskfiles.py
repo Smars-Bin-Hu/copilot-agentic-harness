@@ -10,12 +10,13 @@ drawn, text and code are shown as a block to copy, a CSV file and a workbook are
 
 from __future__ import annotations
 
+import os
 import posixpath
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from core import tasks
+from core import filecache, tasks
 
 from . import common, intakeconvert, mdtree, steps
 
@@ -81,21 +82,109 @@ def hidden(name: str) -> bool:
     return name.startswith(".") or name in common.SKIP_NAMES
 
 
-def listing(root: Path, task: str, folders: Optional[Tuple[str, ...]] = None) -> List[Dict[str, Any]]:
-    """Every file of the task folder as `{path, size, kind}` (path from the task folder, `/` as the separator): `REQ/`, `REF/`, `INBOX/`, `DEV/` and `RUNS/` first, then the other folders by name,
-    then the files at the top; names in order inside a folder. An empty folder is `{path, size: 0, kind: "folder"}`. `folders`: only these (the DEV_r<n> of an earlier round).
-    A link, `.task/` and a hidden or tool-made name are left out. At most MAX_LISTED."""
-    base = folder_of(root, task)
-    out: List[Dict[str, Any]] = []
-    try:
-        top = sorted((entry for entry in base.iterdir() if not entry.is_symlink() and not hidden(entry.name) and not kept_out(entry.name)), key=lambda entry: entry.name.lower())
-    except OSError:
-        return out
+def _order(base: Path, folders: Optional[Tuple[str, ...]]) -> List[Path]:
+    """The top entries of the task folder in the order `listing` walks them (raises OSError when the folder cannot be read)."""
+    top = sorted((entry for entry in base.iterdir() if not entry.is_symlink() and not hidden(entry.name) and not kept_out(entry.name)), key=lambda entry: entry.name.lower())
     named = {entry.name.upper(): entry for entry in top if entry.is_dir()}
     order = [named[name.upper()] for name in (folders or FOLDERS) if name.upper() in named]
     if folders is None:
         last = [entry for entry in top if entry.is_dir() and entry.name.upper() == tasks.READ_NAME]  # READ/ (1.7.42): code copied to be read, maybe hundreds of files: after the task's own, so MAX_LISTED does not cut those
         order += [entry for entry in top if entry.is_dir() and entry not in order and entry not in last and not ROUND_DEV.match(entry.name)] + [entry for entry in top if entry.is_file()] + last  # an earlier round has its own list
+    return order
+
+
+def _scan(base: Path, start: Path, size_wanted: Optional[Callable[[str], bool]] = None) -> List[Tuple[Tuple[str, ...], bool, bool, int]]:
+    """1.9.x, for the board only: what `sorted(start.rglob("*"), key=lowercase parts)` gives `listing`, from the directory entries: `(parts from the task folder, is a folder, is an empty folder, size)` of every
+    entry that is not a link and has no hidden name on its way (a link is not followed, a hidden folder is not entered). A file costs one `lstat` (none where the entry carries it), and none when `size_wanted(path)` says the
+    size is not needed (then 0). A folder that cannot be read gives nothing, as `listing` skips it. `start` itself a file: just it."""
+    first = start.relative_to(base).parts
+    if not start.is_dir():
+        try:
+            return [(first, False, False, start.stat().st_size if size_wanted is None or size_wanted("/".join(first)) else 0)]
+        except OSError:
+            return []
+    found: List[Tuple[Tuple[str, ...], bool, bool, int]] = []
+    empty: Dict[Tuple[str, ...], bool] = {}  # a folder listed so far: is it empty (a folder that could not be read is never put here)
+    stack: List[Tuple[str, Tuple[str, ...]]] = [(os.fspath(start), first)]
+    while stack:
+        where, parts = stack.pop()
+        try:
+            with os.scandir(where) as scanned:
+                entries = list(scanned)
+        except OSError:
+            continue
+        if parts != first:
+            empty[parts] = not entries
+        for entry in entries:
+            name = entry.name
+            if hidden(name):
+                continue
+            try:
+                if entry.is_symlink():
+                    continue
+                inside = parts + (name,)
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append((entry.path, inside))
+                    continue
+                found.append((inside, False, False, entry.stat(follow_symlinks=False).st_size if size_wanted is None or size_wanted("/".join(inside)) else 0))
+            except OSError:
+                continue
+    found += [(parts, True, True, 0) for parts, nothing in empty.items() if nothing]
+    return sorted(found, key=lambda item: [part.lower() for part in item[0]])
+
+
+def _items(base: Path, order: List[Path], folders: Optional[Tuple[str, ...]], size_wanted: Optional[Callable[[str], bool]] = None) -> List[Dict[str, Any]]:
+    """The loop of `listing` over `_scan`. Without `size_wanted` it gives the list `listing` gives, but for `made` (see `converted_from`)."""
+    out: List[Dict[str, Any]] = []
+    for start in order:
+        for parts, is_dir, empty, size in _scan(base, start, size_wanted):
+            if is_dir:
+                if folders is None and empty:
+                    out.append({"path": "/".join(parts), "size": 0, "kind": "folder"})
+                continue
+            out.append({"path": "/".join(parts), "size": size, "kind": kind_of(Path(parts[-1]))})
+            if len(out) >= MAX_LISTED:
+                return out
+        if folders is None and start.is_dir() and not any(item["path"] == start.name or item["path"].startswith(start.name + "/") for item in out):
+            out.append({"path": start.name, "size": 0, "kind": "folder"})  # a top folder with nothing listed in it
+    return out
+
+
+def script_listing(root: Path, task: str) -> List[Dict[str, Any]]:
+    """1.9.x, for the board's Scripts part: the items of `listing(root, task)` that the Scripts tab uses (the files of `DEV/_server/` and `DEV/_manual/`, the files of `TEST/`), in its order, cut where `listing` cuts
+    (MAX_LISTED counts every file). The sizes of the others are not asked for: no file but those is checked."""
+    base = folder_of(root, task)
+    try:
+        order = _order(base, None)
+    except OSError:
+        return []
+
+    def wanted(path: str) -> bool:
+        parts = path.split("/")
+        return (parts[0] == tasks.DEV_NAME and tasks.is_manual("/".join(parts[1:]))) or parts[0] == "TEST"
+
+    return [item for item in _items(base, order, None, wanted) if item["kind"] != "folder" and wanted(item["path"])]
+
+
+def listing(root: Path, task: str, folders: Optional[Tuple[str, ...]] = None) -> List[Dict[str, Any]]:
+    """Every file of the task folder as `{path, size, kind}` (path from the task folder, `/` as the separator): `REQ/`, `REF/`, `INBOX/`, `DEV/` and `RUNS/` first, then the other folders by name,
+    then the files at the top; names in order inside a folder. An empty folder is `{path, size: 0, kind: "folder"}`. `folders`: only these (the DEV_r<n> of an earlier round).
+    A link, `.task/` and a hidden or tool-made name are left out. At most MAX_LISTED. In a pass of the board that keeps its walks (`filecache.keeping`) the folders are read from the directory entries
+    (`_scan`): the same list, a file check a file instead of eight. A hook, the gate and the command line list as they always did."""
+    base = folder_of(root, task)
+    try:
+        order = _order(base, folders)
+    except OSError:
+        return []
+    if filecache.keeping():
+        out = _items(base, order, folders)
+        converted_from(base, out)
+        return out
+    return _listing_rglob(base, order, folders)
+
+
+def _listing_rglob(base: Path, order: List[Path], folders: Optional[Tuple[str, ...]]) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
     for start in order:
         for path in [start] if start.is_file() else sorted(start.rglob("*"), key=lambda item: [part.lower() for part in item.relative_to(base).parts]):
             relative = path.relative_to(base)

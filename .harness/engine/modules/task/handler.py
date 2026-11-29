@@ -265,7 +265,7 @@ def on_user_prompt(event: HookEvent, ctx: Context) -> Optional[Decision]:
         return Decision(context=prompt_text(ctx), facts={"kind": "task", "task": data["task"]} if data is not None else {})
     asked = user_review(event)
     state = ctx.module_state(NAME)
-    state["relay"] = {"wrote": False, "task_file": False, "reminded": False}  # a new prompt, a new count
+    state["relay"] = {"wrote": False, "task_file": False, "reminded": False, "at": time.time()}  # a new prompt, a new count
     state["review_n"] = asked  # for a task this prompt goes on to make or open
     reply = reply_marker(event.words)
     if reply:
@@ -283,6 +283,7 @@ def on_user_prompt(event: HookEvent, ctx: Context) -> Optional[Decision]:
     if data is not None and (data.get("waiting") or data.get("deliver")):
         mark_waiting(ctx, data, False)  # the person answered (and what was delivered is not, any more)
     if data is not None:
+        wait_new_turn(ctx, data)
         try:  # the restore point a rewind goes back to (1.6.109); a point that cannot be taken never holds up the message
             from . import rewind
 
@@ -514,6 +515,46 @@ def write_back_stop(ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
     return Decision(block=True, reason=" ".join(parts), facts={"kind": "write_back_open"})
 
 
+def wait_new_turn(ctx: Context, data: Dict[str, Any]) -> None:
+    """The person sent a message: the held calls of the task may be waited for again, from the first lap (`harness wait --approval` counts them for one turn). Never in the way of the prompt."""
+    from core import approvals, config
+
+    try:
+        approvals.wait_new_turn(ctx.root, data["task"], approvals.minutes(config.policy_or_empty(ctx.root, "gate")), file=approvals.ACTIONS)
+    except Exception:  # noqa: BLE001 - a count that cannot be reset only ends a wait early
+        pass
+
+
+def wait_stop(ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
+    """A call of this prompt waits for the person's approval and the agent ends its turn without waiting for it (LW-3): said once in a prompt, with the wait to run. The person who approves a few minutes
+    later would otherwise wake a chat that has gone cold. Only a call held since the person's last message (an older one was left before, and the person has spoken since), and only one the agent can
+    still wait for: not one whose laps are used up (the wait itself told the agent to end its turn), not one it waits on now, not one it delivered without (`left`)."""
+    from core import approvals, config, outbox
+
+    state = relay(ctx)
+    if state.get("wait_reminded") or isinstance(data.get("deliver"), dict):
+        return None
+    try:
+        since = float(state.get("at") or 0)
+        laps = approvals.wait_settings(config.policy_or_empty(ctx.root, "gate"))["laps"]
+        now = time.time()
+        open_calls = []
+        for item in outbox.pending_for(ctx.root, data["task"]):
+            wait = item.get("wait") if isinstance(item.get("wait"), dict) else {}
+            if not since or float(item.get("at") or 0) < since:
+                continue
+            if wait.get("state") in ("timeout", "left") or approvals.wait_laps(item) >= laps or outbox.running_wait(item, now):
+                continue
+            open_calls.append(item)
+    except Exception:  # noqa: BLE001 - a reminder is not worth a failed Stop
+        return None
+    if not open_calls:
+        return None
+    state["wait_reminded"] = True
+    first = open_calls[0]
+    return Decision(block=True, reason=say("task.wait.reminder", count=len(open_calls), call=one_line(first.get("command"), 200), code=first["code"]), facts={"kind": "held_call_not_waited"})
+
+
 def kb_offer_stop(ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
     """The knowledge base is not built yet (M28): once per session, at a stop of a task that is not itself about the
     knowledge base, the agent offers the next step in one line. Only where the code repositories and a knowledge base
@@ -717,7 +758,7 @@ def on_stop(event: HookEvent, ctx: Context) -> Optional[Decision]:
     if event.stop_hook_active:
         mark_waiting(ctx, data, True)  # the second Stop of a block: this time the agent does stop
         return None
-    blocks: List[Decision] = [item for item in (review_stop(ctx, data), task_file_stop(ctx, data), write_back_stop(ctx, data), redeliver_stop(ctx, data)) if item is not None]
+    blocks: List[Decision] = [item for item in (wait_stop(ctx, data), review_stop(ctx, data), task_file_stop(ctx, data), write_back_stop(ctx, data), redeliver_stop(ctx, data)) if item is not None]
     if not blocks:  # an offer waits until nothing else is asked of the agent
         blocks = [item for item in (kb_offer_stop(ctx, data),) if item is not None]
     if not blocks:

@@ -266,8 +266,8 @@ setImmediate(() => {
     def test_a_menu_that_is_open_holds_the_poll_and_not_a_click(self) -> None:
         source = (WEB / "board.js").read_text(encoding="utf-8")
         refresh = between(source, "  function refresh(strict)", "  if (typeof SERVE !== \"undefined\") {\n    SERVE.start")
-        self.assertRegex(refresh, r"if \(openMenu && strict === true\) \{ later = data; return; \}")
-        self.assertIn("closeMenu(false);", refresh)  # a click's own refresh closes the menu
+        self.assertIn("if (strict !== true) closeMenu();", refresh)  # a click's own refresh closes the menu; the timer's refresh does not (and there is no timer any more)
+        self.assertNotIn("/api/board", refresh)
         close = re.search(r"const closeMenu = \(flush\) => \{.*\};", source)
         self.assertIsNotNone(close)
         self.assertIn("apply(data)", close.group(0))  # what waited is drawn when the menu closes
@@ -643,8 +643,8 @@ class WalkThroughTests(unittest.TestCase):
     def test_the_task_settings_bar_lists_what_is_open_and_the_card_opens_a_connection_with_the_code(self) -> None:
         """1.7.38: the pop lists the connections opened in this task, each with a Close that posts `task allow` with no code; the card of a held call opens one with the code; the row marks it."""
         desk = (WEB / "desk.js").read_text(encoding="utf-8")
-        self.assertIn('SERVE.post("/api/act", {action: "task allow", task: desk.name, env: wanted().join(","), runner: "set", step: "act"})', desk)  # 1.8.51: Apply, the ticked set, no code
-        self.assertIn('SERVE.post("/api/act", {action: "task allow", task: desk.name, step: "act", env: open.dataset.conn, runner: "on", code: input.value.trim()})', desk)  # open: the code of the call
+        self.assertIn('ACTIONS.call("/api/act", {action: "task allow", task: desk.name, env: wanted().join(","), runner: "set", step: "act"}, {act: "allow"})', desk)  # 1.8.51: Apply, the ticked set, no code
+        self.assertIn('ACTIONS.call("/api/act", {action: "task allow", task: desk.name, step: "act", env: open.dataset.conn, runner: "on", code: input.value.trim()}, {act: "approve", key: item.code})', desk)  # open: the code of the call
         self.assertIn("opens.forEach((open) => { open.disabled = !ready_();", desk)  # armed by the same View + code as Approve
         self.assertNotIn('class: "chip env', desk)  # the environment chips are gone
         self.assertIn('ui.envs = slot("span", "tk-rv tk-env");', desk)  # a pill of the head, beside Independent review, not a field of the message bar
@@ -666,7 +666,6 @@ class WalkThroughTests(unittest.TestCase):
 
     def test_the_time_waited_alone_does_not_draw_the_page_again(self) -> None:
         desk = (WEB / "desk.js").read_text(encoding="utf-8")
-        self.assertIn('.replace(/"waited_s":[\\d.]+/g, "")', desk)
         self.assertIn('document.querySelectorAll(".tk-waited:not(.st-run)").forEach', desk)  # the number alone moves on; a live one moves with the clock of the page
         self.assertIn('"data-card-up": "1"', desk)  # the card opens above the bubble: the button is under it
         self.assertIn("!hold.anchor.dataset.cardUp", (WEB / "status.js").read_text(encoding="utf-8"))

@@ -25,21 +25,24 @@ import copy
 import datetime
 import hashlib
 import queue
+import re
 import threading
 import time
 import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
-from core import agenthost, ahp, config, ghauth, launchenv, messages, pace, shortcmd, tasks
+from core import agenthost, ahp, config, ghauth, launchenv, messages, meter, pace, shortcmd, tasks
 from core.paths import utc_now
 from core import connections as conn_core
 
-from . import autorun, autorun_relay, autorun_start, chatask, chatctx, chatlink, chatlive, chatnew, chatsend, chatstream, rewind, task as task_ops, tasklife, tasksub
+from . import autorun, autorun_relay, autorun_start, chatask, chatctx, chatlink, chatlive, chatnew, chatsend, chatstream, common, hostmemo, rewind, task as task_ops, tasklife, tasksub
 
 TASKS_EVERY = 3.0  # seconds between two looks at the tasks and their chats
 RELIST_EVERY = 180.0  # a whole new list of chats, in case a notification was missed
-MODELS_EVERY = 15.0  # the models again: the host says no event when Copilot signs out or in, it only lists none or some
+MODELS_EVERY = 15.0  # the models again: the host says no event when Copilot signs out or in, it only lists none or some; so this read is also how a sign-out or sign-in is noticed
+MODELS_IDLE = 120.0  # 1.9.x: ... but while no page asked for the models for MODELS_WANTED_FOR, only this often
+MODELS_WANTED_FOR = 60.0
 EXPECT_EVERY = 2.0  # a chat the board made that the host does not list yet: asked again this often ...
 EXPECT_FOR = 120.0  # ... for this long
 SCAN_PER_TURN = 3  # chats read in one turn to find their Copilot session id
@@ -111,12 +114,32 @@ def chat_state(summary: Dict[str, Any], cached: Dict[str, Any]) -> str:
     return state
 
 
+CID_KEEP = 200  # 1.9.x: how many task names keep the cid of the call that made them
+_CID = re.compile(r"c-[0-9a-f]{16}\Z")
+
+
+def clean_cid(value: Any) -> str:
+    """1.9.x: the cid of a page's call (`c-` and 16 hex characters), or "" for anything else: a malformed one is dropped, never repaired."""
+    return value if isinstance(value, str) and _CID.match(value) else ""
+
+
 class Refused(Exception):
     """A send, steer or stop that was not done, and why (`why` is a key of `send.refused.*`): off, not-ready, unbound, unsure, changed, not-idle, not-busy, no-turn, timeout."""
+
+    STATE_WHY = ("not-busy", "no-turn", "not-idle", "changed")  # 1.9.x: the refusals that say the state had already changed: the page is told "not applied", not "failed" (common.StateRefused)
 
     def __init__(self, why: str) -> None:
         super().__init__(why)
         self.why = why
+        if why in self.STATE_WHY:
+            common.mark_state_refusal()  # raised on the thread of the call (dispatch, respond, create, check): the board's act thread sees it. One made on the lane thread is marked again where it is raised again (`_reraise`)
+
+
+def _reraise(error: BaseException) -> BaseException:
+    """A refusal that was made on the lane thread and is raised again on the thread of the call: a refusal that says the state had already changed is marked here, where the board's act thread sees it (common.StateRefused)."""
+    if isinstance(error, Refused) and error.why in Refused.STATE_WHY:
+        common.mark_state_refusal()
+    return error
 
 
 class Guarded:
@@ -187,9 +210,15 @@ class VsLink:
         self.gates: Dict[str, threading.RLock] = {}  # 1.8.7: one per task: what is sent to a task's chat goes one at a time, whichever lane sends it
         self.just_sent: Dict[str, Tuple[str, float, str]] = {}  # 1.8.7: chat -> (the turn the board started, when, its session); gone when VS Code says anything new of it
         self.super_making = False  # 1.8.7: the super agent chat is being made (no limit): a second is not made beside it
+        self.cids: Dict[str, str] = {}  # 1.9.x: task name -> the cid of the call that made it (kept after the chat is made, so the row can carry it); memory only, the last CID_KEEP
         self.created: List[Dict[str, Any]] = []  # chats this board made whose task does not exist yet (`chatnew.pending`); memory only
         self.expect: Dict[str, Dict[str, Any]] = {}  # session resource of a chat this board made that the host has not listed yet -> {stub, until}; memory only
         self.listed_at = 0.0
+        self.stale_memo = hostmemo.Memo(root)
+        self.open_hint: Optional[Callable[[], Optional[List[str]]]] = None  # 1.9.x: the board gives the folders of the open tasks from the state hub's snapshot (None answer: there is none, read every task)
+        self.open_view: Optional[Callable[[], Optional[List[Dict[str, Any]]]]] = None  # 1.9.x: the board gives, from the hub's rows, each open task as {task, name, session_id, mark} (`mark`: the hub's count of changes of that task, memory only); None: no hub yet, the files are read as before
+        self.on_written: Optional[Callable[[str], None]] = None  # 1.9.x: told the task's folder after the look wrote its task.json (the binding), so the hub does not wait for its slow look at that file. Never raises into the thread
+        self._memo: Dict[str, Tuple[Tuple[Any, str, str], Dict[str, Any]]] = {}  # task -> ((mark, session id, name) when its task.json was read, the entry made from it); used only through `open_view`
         self.dirty = True
         self.slow = 0  # calls in a row the host did not answer in time (SLOW_LIMIT)
         self.shown: Dict[str, Dict[str, Any]] = {}  # task -> what its row showed of the chat when the connection went away (KEEP_SHOWN)
@@ -205,6 +234,9 @@ class VsLink:
         self.trust = ""  # 1.8.x: declared / refused: did the board's own host take the workspace as trusted (VS Code 1.148 runs the hooks only then)
         self.signin: Dict[str, Any] = {"state": "", "login": "", "at": 0.0}  # 1.8.x: the last hand-over of gh's token: handed, no-gh, not-signed-in, cannot-run, slow, refused
         self.models_quick_until = 0.0
+        self.looking: Optional[Callable[[], bool]] = None  # 1.9.x (hub core): true while a page is connected and in front; the board sets it. The models serve what a page shows, so they are not read again while none looks
+        self.models_read = False  # the host's models were read once (the first read is made whoever looks)
+        self.models_wanted_at = -1e9  # 1.9.x: when a reader of the models (`model_list`, `model_table`, `copilot`) was last called; a plain float, set under `self.lock`
         self.gh_login: Optional[ghauth.Login] = None  # 1.8.x: the sign-in the Enter page started (`gh auth login --web`)
         self.gh_login_handed = False
 
@@ -233,6 +265,7 @@ class VsLink:
     def copilot(self) -> Dict[str, Any]:
         """For the Enter screen, from the cache: how many models the host lists (those the policy allows)."""
         with self.lock:
+            self.models_wanted_at = time.monotonic()
             return {"models": len(self.models) if self.ready else 0}
 
     def chat_of(self, task: str, name: str = "") -> Dict[str, Any]:
@@ -637,11 +670,13 @@ class VsLink:
 
     def model_list(self) -> List[Dict[str, Any]]:
         with self.lock:
+            self.models_wanted_at = time.monotonic()
             return [dict(item) for item in self.models] if self.ready else []
 
     def model_table(self) -> Dict[str, Any]:
         """(1.8.38) Settings > Copilot, "N models" opened: `{on: [{name, price, window}], off: [{name, price}]}`. Empty when the link is not up."""
         with self.lock:
+            self.models_wanted_at = time.monotonic()
             if not self.ready:
                 return {"on": [], "off": []}
             on = [{"name": item.get("name") or item.get("id"), "price": item.get("price") or "", "window": (self.limits.get(item.get("id")) or {}).get("window")} for item in self.models]
@@ -666,6 +701,11 @@ class VsLink:
         with self.lock:
             return [item["name"] for item in self.created]
 
+    def cid_of(self, name: str) -> str:
+        """1.9.x: the cid the page gave the call that made the task `name`, or "" (the row and the `making` entry hold it, so the page's pending row can be told from the real one)."""
+        with self.lock:
+            return self.cids.get(name, "")
+
     def making(self) -> List[Dict[str, Any]]:
         """The tasks the board made a chat for that are not there yet, for the board's placeholders, oldest first (1.8.5): `{name, kind, since, stage, stage_since, slow, error}`.
         `stage` (1.8.7): `asking` (VS Code is making the chat), `sent` (made, the first message went), `opening` (VS Code lists it: its first turn runs), `refused` (with `error`),
@@ -680,6 +720,8 @@ class VsLink:
                 out.append({"name": str(item.get("name") or ""), "kind": str(item.get("kind") or ""), "since": str(item.get("made_at") or ""), "stage": stage,
                             "stage_since": str(item.get("stage_at") or item.get("made_at") or ""), "slow": stage == "asking" and now - float(item.get("stage_clock") or now) > STAGE_SLOW,
                             "error": str(item.get("error") or ""), "initiator": str(item.get("initiator") or "")})
+                if item.get("cid"):
+                    out[-1]["cid"] = str(item["cid"])
             return out
 
     def made_stage(self, name: str) -> str:
@@ -716,7 +758,7 @@ class VsLink:
         with self.lock:
             return "off" if not self.enabled else "" if self.ready else "not-ready"
 
-    def create(self, plan: Dict[str, Any], text: str, attachments: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+    def create(self, plan: Dict[str, Any], text: str, attachments: Optional[List[Dict[str, Any]]] = None, cid: str = "") -> Dict[str, Any]:
         """Make a chat for the task of `plan` and send `text` to it, on a thread of its own, with no time limit (1.8.7): a VS Code that answers late still gets its first message,
         so no empty chat is left. A chat for a task (`plan["name"]`) is handed over and this returns at once: `{session, pending: True}`; the board's "being created" shows how it
         goes (`making`). A chat with no task (a one-click skill) is waited for as before: {session, chat, initiator, turn}, or Refused (`off`, `not-ready`, `timeout`) or the host's
@@ -728,10 +770,15 @@ class VsLink:
         made = {"name": plan["name"], "kind": plan["kind"], "source": plan["source"], "lang": plan["lang"], "permission": plan["permission"], "model": plan["model"], "text": text,
                 "files": chatsend.listed(attachments or []), "session": resource, "chat": "", "title": "", "made_at": utc_now(), "clock": time.monotonic(),
                 "keep_model": plan.get("keep_model", True), "then": plan.get("then") or "", "stage": "asking", "stage_at": utc_now(), "stage_clock": time.monotonic(), "error": "",
-                "approve": plan["approve"], "initiator": ""}
+                "approve": plan["approve"], "initiator": "", "cid": clean_cid(cid)}
         job = Job("create", "", text, plan["model"], dict(plan, session=resource, made=made), attachments)
         if made["name"]:
             with self.lock:
+                if made["cid"]:
+                    self.cids.pop(made["name"], None)
+                    self.cids[made["name"]] = made["cid"]
+                    while len(self.cids) > CID_KEEP:
+                        self.cids.pop(next(iter(self.cids)))
                 self.created.append(made)  # before anything is asked: a chat that is being made is never lost track of
                 self.dirty = True
         self.jobs.put(job)
@@ -740,7 +787,7 @@ class VsLink:
             return {"session": resource, "pending": True}
         job.done.wait()  # 1.8.7: a chat with no task (a one-click skill) is waited for with no limit too: "failed" while it still goes on would make a second one
         if job.error is not None:
-            raise job.error
+            raise _reraise(job.error)
         return job.result
 
     def super_watch(self, session: str, chat: str) -> None:
@@ -769,7 +816,7 @@ class VsLink:
         self.wake.set()
         job.done.wait()  # 1.8.7: making the chat is never given up (an empty chat would be left); the view shows the agent at work meanwhile
         if job.error is not None:
-            raise job.error
+            raise _reraise(job.error)
         return job.result
 
     def check(self, task: str, kind: str) -> str:
@@ -799,7 +846,7 @@ class VsLink:
             job.cancelled = True  # a late thread must not send what the person was told failed
             raise Refused("timeout")
         if job.error is not None:
-            raise job.error
+            raise _reraise(job.error)
         return job.result
 
     def pulse(self) -> str:
@@ -815,6 +862,19 @@ class VsLink:
                 state = cached.get("state") if isinstance(cached.get("state"), dict) else {}
                 parts.append(f"{task}:{chat_state(self.sessions.get(binding['session']) or {}, cached)}:{len(state.get('turns') or [])}:{1 if state.get('activeTurn') else 0}")
             return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:16]
+
+    def pulses(self) -> Dict[str, str]:
+        """1.9.x: the pieces `pulse` is made of, one for each bound task (task row name -> the chat's state and turns), from memory only, under the same lock. {} when the link is not ready."""
+        with self.lock:
+            if not self.ready:
+                return {}
+            found = {}
+            for task in self.bound:
+                binding = self.bound[task]
+                cached = self.chats.get(binding["chat"]) or {}
+                state = cached.get("state") if isinstance(cached.get("state"), dict) else {}
+                found[task_ops.name_of(task)] = f"{chat_state(self.sessions.get(binding['session']) or {}, cached)}:{len(state.get('turns') or [])}:{1 if state.get('activeTurn') else 0}"
+            return found
 
     def ask_of(self, task: str) -> Optional[Dict[str, Any]]:
         """What the chat of this task waits for a person to answer, from the cache: the oldest tool confirmation or question (`chatask.shown`, plus `count` of them and `since`). None: nothing, or the
@@ -847,7 +907,7 @@ class VsLink:
             job.cancelled = True  # a late thread must not answer what the person was told failed
             raise Refused("timeout")
         if job.error is not None:
-            raise job.error
+            raise _reraise(job.error)
         return job.result
 
     # --- the thread ---------------------------------------------------------------------------------------------------------
@@ -871,7 +931,9 @@ class VsLink:
         """H5: the board's own agent host runs with older Local settings (tool folders, CA bundle, proxy) than `launchenv.extra` gives now."""
         with self.lock:
             own = self.own
-        return own is not None and own.stale()
+        if own is None or not own.stale(self.stale_memo.get):  # 1.9.x: the mark of Local's settings is worked out again only when a file it comes from moved (`hostmemo`)
+            return False
+        return own.stale()  # a yes is checked against the files as they are: a host that just started with settings the kept mark does not know yet is not stale
 
     def stop_host(self) -> bool:
         """The board stops on purpose: its agent host stops too (the next start takes a few seconds; only a VS Code update makes it download again). False when there was none."""
@@ -1107,8 +1169,17 @@ class VsLink:
                 else:
                     self._do(link, job)
 
-    def _models(self, link: ahp.Connection) -> None:
+    def _models_every(self, now: float) -> float:
+        """Seconds between two reads of the models: quick after a token was handed, MODELS_EVERY while a reader asked lately, else MODELS_IDLE."""
+        if now < self.models_quick_until:
+            return MODELS_QUICK
+        return MODELS_EVERY if now - self.models_wanted_at < MODELS_WANTED_FOR else MODELS_IDLE
+
+    def _models(self, link: ahp.Connection) -> bool:
         """The models of the host, read from its root state once and then with every new list. One read, then we let go of the channel."""
+        if self.models_read and self.looking is not None and not self.looking():
+            return False  # 1.9.x: no page looks: not read now, and not counted as read, so the first turn after a page looks reads it
+        meter.add("bg.models")
         try:
             root_state = link.subscribe("ahp-root:/")
             found, limits, off = ahp.models_of(root_state), ahp.limits_of(root_state), ahp.models_off(root_state)
@@ -1116,9 +1187,11 @@ class VsLink:
         except ahp.ConnectionClosed:
             raise
         except ahp.AhpError:
-            return
+            return True
         with self.lock:
             self.models, self.limits, self.models_off = found, limits, off
+            self.models_read = True
+        return True
 
     def _list(self, link: ahp.Connection) -> None:
         asked = time.monotonic()
@@ -1251,16 +1324,17 @@ class VsLink:
             now = time.monotonic()
             if now - self.listed_at >= (EXPECT_EVERY if self.expect else RELIST_EVERY):
                 self._calm(lambda: self._list(link))
-                self._models(link)
-                read_models = now
-            elif now - read_models >= (MODELS_QUICK if now < self.models_quick_until else MODELS_EVERY):
-                read_models = now
-                self._models(link)
+                if self._models(link) is not False:
+                    read_models = now
+            elif now - read_models >= self._models_every(now):
+                if self._models(link) is not False:
+                    read_models = now
             self._login_done(link)
             if self.dirty or now - last >= TASKS_EVERY:
                 last = now
                 self.dirty = False
-                self._look(link)
+                with meter.timed("bg.link_look"):
+                    self._look(link)
                 self._autorun(link)
             self._starts(link)  # its own pace (RELAY_EVERY): a Start order does not wait for the next look at the tasks
             self._follow(link)
@@ -1988,17 +2062,74 @@ class VsLink:
         titles = [chatask.one_line(question.get("title") or question.get("message") or question.get("id"), 80) for item in asks for question in item["request"].get("questions") or [] if isinstance(question, dict)]
         job.result = {"chat": binding["chat"], "title": title, "skipped": titles[:10], "text": job.text}
 
-    def _entries(self) -> List[Dict[str, Any]]:
+    def _entries(self, hinted: bool = False) -> List[Dict[str, Any]]:
+        """The open tasks, from their files. `hinted` (the look every few seconds only): the folders come from `open_hint`; a question about one task (`_recheck`) lists the folders, so a task made a moment ago is there."""
         out = []
-        for task in tasks.folders(self.root):
+        hint = None
+        if hinted and self.open_view is not None:
+            try:
+                view = self.open_view()
+            except Exception:  # noqa: BLE001 - a helper: the files are read as before
+                view = None
+            if view is not None:
+                return self._entries_viewed(view)
+        if hinted and self.open_hint is not None:
+            try:
+                hint = self.open_hint()
+            except Exception:  # noqa: BLE001 - a helper: the folders are listed as before
+                hint = None
+        for task in (tasks.folders(self.root) if hint is None else hint):  # 1.9.x: the closed tasks are not read every few seconds; the file of each open one still is (a row has no `chat` of the task.json)
             data = tasks.read(self.root, task)
             if data and data.get("status") == "open":
                 out.append({"task": task, "name": data.get("name") or task_ops.name_of(task), "session_id": str(data.get("session_id") or ""), "held": tasklife.held(self.root, data), "chat": data.get("chat")})
         return out
 
+    def _entries_viewed(self, view: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """1.9.x, with the hub: the open tasks of `_entries`, from the hub's rows. A task's file is read only when the hub says it may have changed since the last look (its `mark` moved), or its session id or name is not what
+        the last read saw; the entry of the last read serves otherwise. `held` is asked of the session's state file only for tasks that share a session id (that is all `chatlink.decide` uses it for). The mark is taken before the
+        file is read, so a change during the read is read again at the next look. A hand edit moves the mark at the hub's slow look of the file."""
+        sharing: Dict[str, int] = {}
+        for item in view:
+            if item.get("session_id"):
+                sharing[item["session_id"]] = sharing.get(item["session_id"], 0) + 1
+        out: List[Dict[str, Any]] = []
+        memo: Dict[str, Tuple[Tuple[Any, str, str], Dict[str, Any]]] = {}
+        for item in view:
+            task, session = str(item["task"]), str(item.get("session_id") or "")
+            key = (item.get("mark"), session, str(item.get("name") or ""))
+            data = None
+            kept = self._memo.get(task)
+            if kept is not None and key[0] is not None and kept[0] == key:
+                entry = dict(kept[1])
+                memo[task] = kept
+            else:
+                data = tasks.read(self.root, task)
+                if not data or data.get("status") != "open":
+                    continue
+                entry = {"task": task, "name": data.get("name") or task_ops.name_of(task), "session_id": str(data.get("session_id") or ""), "held": False, "chat": data.get("chat")}
+                if key[0] is not None and entry["session_id"] == session:
+                    memo[task] = (key, dict(entry))
+            if entry["session_id"] and sharing.get(entry["session_id"], 0) > 1:
+                entry["held"] = tasklife.held(self.root, data or tasks.read(self.root, task) or {})
+            out.append(entry)
+        self._memo = memo
+        return out
+
+    def _written(self, task: str) -> None:
+        callback = self.on_written
+        if callback is not None:
+            try:
+                callback(task)
+            except Exception:  # noqa: BLE001 - a note to the board; the look goes on
+                pass
+
+    def forget_entry(self, task: str) -> None:
+        """The look wrote this task's task.json (or the board did, for the binding): the entry of the last read is not believed any more."""
+        self._memo.pop(str(task), None)
+
     def _look(self, link: ahp.Connection) -> None:
         """Read the tasks, read the chats that are still unknown, bind, and subscribe to the bound chats (and let go of the others)."""
-        entries = self._entries()
+        entries = self._entries(hinted=True)
         self._adopt(link, entries)
         with self.lock:
             sessions = dict(self.sessions)
@@ -2013,7 +2144,11 @@ class VsLink:
             for entry in entries:
                 binding, _why = found[entry["task"]]
                 if binding is not None or (entry.get("chat") or {}).get("how") != "board":
-                    chatlink.keep(self.root, entry["task"], binding)
+                    if chatlink.same(entry.get("chat"), binding):
+                        continue  # what `keep` would find on a fresh read of the file (1.9.x: no read to learn that)
+                    if chatlink.keep(self.root, entry["task"], binding):
+                        self.forget_entry(entry["task"])
+                        self._written(entry["task"])
         self._subscribe(link)
 
     def _adopt(self, link: ahp.Connection, entries: List[Dict[str, Any]]) -> None:
@@ -2043,6 +2178,7 @@ class VsLink:
             if found is None:
                 continue
             entry["chat"] = found
+            self.forget_entry(entry["task"])
             self._forget(made)
             self._name_chat(link, made["chat"], str(entry.get("name") or ""))
             try:

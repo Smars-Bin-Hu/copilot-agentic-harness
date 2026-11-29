@@ -20,7 +20,7 @@ import hashlib
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from core import approvals, calls, copilot_events, redact, tasks
 
@@ -245,6 +245,19 @@ def listing(root: Path, task: str, evidence_items: Optional[List[Dict[str, Any]]
     held, scripts = _paired(root, task)
     if not held:
         return []
+    return _with_evidence(held, scripts, evidence_items)
+
+
+def script_rows(root: Path, task: str, paths: List[str], load_evidence: Callable[[], List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
+    """1.9.x, for the board's Scripts part: the rows of `listing(root, task, load_evidence())` whose `script` is one of `paths`, and the same rows. The saved runs are loaded (`load_evidence`) only when such a row
+    exists: a call that names no script of the task is never on the tab, whatever run saved it."""
+    held, scripts = _paired(root, task)
+    if not held or not any(row["script"] in paths for row in held):
+        return []
+    return [row for row in _with_evidence(held, scripts, load_evidence()) if row["script"] in paths]
+
+
+def _with_evidence(held: List[Dict[str, Any]], scripts: List[Tuple[str, Any, float]], evidence_items: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
     rows = [_public(row) for row in held]
     changed_at = {path: changed for path, _pattern, changed in scripts}
     for row, kept in zip(rows, held):

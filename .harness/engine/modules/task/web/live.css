@@ -341,6 +341,7 @@ html.lite .fi.is-run .in{background:none;-webkit-text-fill-color:currentColor}
 .me-files{margin-top:4px}
 .fi-pending .me-tx{color:var(--soft)}
 .fi-pending .me-pend{font-size:12px;color:var(--soft)}
+.fi-pending .me-pend.bad{color:var(--bad)}.fi-pending .me-pend .act{min-height:0;margin-left:8px;padding:0 8px;font-size:12px}
 .me-all{margin-top:6px}
 .lv-rbwrap{position:sticky;z-index:15;height:0}
 .lv-roundbar{position:absolute;left:0;right:0;top:4px;display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;width:100%;box-sizing:border-box;margin:0;padding:8px 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--soft);font:12.5px var(--sans);text-align:left;cursor:pointer;box-shadow:0 6px 16px rgba(0,0,0,.25)}

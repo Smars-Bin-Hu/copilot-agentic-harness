@@ -42,7 +42,7 @@ Python gives the numbers and puts the page together; it draws nothing. The front
   perf.js, perf.css       the task's report page: the small part of the Agent Performance Review (1.7.41): the free accounts, the review's one line, the link to its page, the button that starts one
   perfpage.html, perfpage.js, perfpage.css   the Agent Performance Review page of a task (`/tasks/<task>/performance`, 1.7.41): the conclusion and the waste by owner, the cost of each prompt,
                           the findings as chains with their evidence, the prompt critiques, the suggestions by owner, the call timeline, the notes of each prompt
-  task.js, board.js       how each page is drawn from its data; desk.js the task page, diffview.js the code compare of its Changes tab, highlight.js the colours of code, serve.js the server's buttons, chat.js the send panel, steer and stop
+  task.js, board.js       how each page is drawn from its data; desk.js the task page, diffview.js the code compare of its Changes tab, highlight.js the colours of code, serve.js the server's buttons, store.js and actions.js the one state and the actions that wait for the server (1.9), parts.js the task page in parts (1.9), chat.js the send panel, steer and stop
 
 `build` copies the style, the scripts and the data (as JSON) into the skeleton, so the result is still one file that
 opens with a double click and asks the network for nothing. To change how a page looks, change the files in `web/`.
@@ -67,7 +67,7 @@ from core.paths import cli_command
 
 WEB = Path(__file__).resolve().parent / "web"
 MARKS = re.compile("|".join(re.escape(mark) for mark in ("<!--REFRESH-->", "<!--ICON-->", "<!--TITLE-->", "<!--NOSCRIPT-->", "/*THEME*/", "/*CSS*/", "<!--DATA-->", "/*JS*/")))
-TEXT_PREFIXES = ("settings.", "report.", "board.", "insight.", "unit.", "task.kind.", "task.tier.", "task.waiting.", "desk.", "stage.", "setup.", "wizard.", "acct.", "menu.", "dock.", "term.", "connections.", "machine.", "tools.", "super.", "waits.", "send.refused.", "serve.refused.request")  # waits. (1.8.5): starting, error, being created, display name, on every page
+TEXT_PREFIXES = ("settings.", "report.", "board.", "insight.", "unit.", "task.kind.", "task.tier.", "task.waiting.", "desk.", "stage.", "setup.", "wizard.", "acct.", "menu.", "dock.", "term.", "connections.", "machine.", "tools.", "super.", "waits.", "send.refused.", "acts.", "serve.refused.request")  # waits. (1.8.5): starting, error, being created, display name, on every page
 
 
 def say(key: str, /, **values: Any) -> str:
@@ -201,7 +201,7 @@ def task_page(info: Dict[str, Any], refresh: int = 0, now: Optional[Dict[str, An
     serve: set when the board server sends the page (the Gate verdicts get buttons, and a link to save the page).
     Without it the page is a file: it shows the verdicts and has no calls to a server."""
     if serve is not None:
-        return build("task.html", ["common.js", "serve.js", "motion.js", "chat.js", "readyui.js", "dock.js", "term.js", "acct.js", "topmenu.js", "stop.js", "kbatlas.js", "companytab.js", "servers.js", "machine.js", "tools.js", "robot.js", "programicons.js", "wizard.js", "settings.js", "perf.js", "task.js"], say("report.title", name=info["name"]), {"info": info, "now": now, "serve": serve}, refresh, linked=linked)
+        return build("task.html", ["common.js", "serve.js", "store.js", "actions.js", "intent.js", "motion.js", "chat.js", "readyui.js", "dock.js", "term.js", "acct.js", "topmenu.js", "stop.js", "kbatlas.js", "companytab.js", "servers.js", "machine.js", "tools.js", "robot.js", "programicons.js", "wizard.js", "settings.js", "perf.js", "task.js"], say("report.title", name=info["name"]), {"info": info, "now": now, "serve": serve}, refresh, linked=linked)
     return build("task.html", ["common.js", "perf.js", "task.js"], say("report.title", name=info["name"]), {"info": info, "now": now}, refresh)
 
 
@@ -216,12 +216,13 @@ def perf_page(data: Dict[str, Any], linked: bool = False) -> str:
     return build("perfpage.html", ["common.js", "perf.js", "perfpage.js"], say("report.perf.page.title", name=data["name"]), {"perf": data}, 0, ["page.css", "perfpage.css"], linked)
 
 
-def board_page(rows: List[Dict[str, Any]], as_of: str, refresh: int = 0, serve: Optional[Dict[str, Any]] = None, hidden: int = 0, linked: bool = False) -> str:
+def board_page(rows: List[Dict[str, Any]], as_of: str, refresh: int = 0, serve: Optional[Dict[str, Any]] = None, hidden: int = 0, linked: bool = False, start: Optional[Dict[str, Any]] = None) -> str:
     """rows: what `task list` gives, each with `brief` (taskinsight.brief or None) and `report` (the file name of its page or '').
     serve: set when the board server sends the page: the actions it runs, and how often the page asks again.
-    hidden: how many older closed tasks are not in the rows."""
-    scripts = ["common.js", "serve.js", "motion.js", "chat.js", "reopen.js", "status.js", "lobby.js", "space.js", "wall.js", "shell.js", "bot3d.js", "robot.js", "readyui.js", "enter.js", "dock.js", "term.js", "acct.js", "topmenu.js", "stop.js", "kbatlas.js", "companytab.js", "servers.js", "machine.js", "tools.js", "programicons.js", "wizard.js", "settings.js", "readybar.js", "autorun.js", "highlight.js", "stmts.js", "callview.js", "pet.js", "companion.js", "superhist.js", "superdirect.js", "super.js", "wbpanels.js", "taskframes.js", "taskwin.js", "workbench.js", "board.js"] if serve else ["common.js", "status.js", "lobby.js", "space.js", "wall.js", "shell.js", "board.js"]  # a file on disk never calls out
-    return build("board.html", scripts, say("board.brand"), {"rows": rows, "hidden": hidden, "as_of": as_of, "refresh": int(refresh), "serve": serve, "cli": cli_command()}, refresh, ["page.css", "lobby.css", *(["highlight.css", "stmts.css"] if serve else [])], linked)
+    hidden: how many older closed tasks are not in the rows.
+    start: 1.9.x, with the state hub: `core`, `epoch` and `seq` of the first snapshot (the rows above), which the page's store starts from."""
+    scripts = ["common.js", "serve.js", "store.js", "actions.js", "intent.js", "motion.js", "chat.js", "reopen.js", "status.js", "lobby.js", "space.js", "wall.js", "shell.js", "bot3d.js", "robot.js", "readyui.js", "enter.js", "dock.js", "term.js", "acct.js", "topmenu.js", "stop.js", "kbatlas.js", "companytab.js", "servers.js", "machine.js", "tools.js", "programicons.js", "wizard.js", "settings.js", "readybar.js", "autorun.js", "highlight.js", "stmts.js", "callview.js", "pet.js", "companion.js", "superhist.js", "superdirect.js", "super.js", "wbpanels.js", "taskframes.js", "taskwin.js", "workbench.js", "board.js"] if serve else ["common.js", "status.js", "lobby.js", "space.js", "wall.js", "shell.js", "board.js"]  # a file on disk never calls out
+    return build("board.html", scripts, say("board.brand"), {"rows": rows, "hidden": hidden, "as_of": as_of, "refresh": int(refresh), "serve": serve, "cli": cli_command(), **(start or {})}, refresh, ["page.css", "lobby.css", *(["highlight.css", "stmts.css"] if serve else [])], linked)
 
 
 DESK_STYLES = ["page.css", "diffview.css", "highlight.css", "stmts.css", "batch.css"]
@@ -233,13 +234,13 @@ SNAPSHOT_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsaf
 def setup_page(serve: Dict[str, Any], linked: bool = False) -> str:
     """The first-run setup wizard (O2), as the board server sends it. It has no Enter screen: it is where a new copy goes from there.
     settings.css is there for the pieces the folder picker and the connections panel (dock.js, servers.js) draw."""
-    return build("setup.html", ["common.js", "serve.js", "motion.js", "readyui.js", "dock.js", "term.js", "servers.js", "robot.js", "programicons.js", "acct.js", "wizard.js"], say("setup.title"), {"serve": serve, "wizard": True}, 0, ["page.css", "wizard.css", "settings.css"], linked)
+    return build("setup.html", ["common.js", "serve.js", "actions.js", "intent.js", "motion.js", "readyui.js", "dock.js", "term.js", "servers.js", "robot.js", "programicons.js", "acct.js", "wizard.js"], say("setup.title"), {"serve": serve, "wizard": True}, 0, ["page.css", "wizard.css", "settings.css"], linked)
 
 
-def desk_page(desk: Dict[str, Any], serve: Optional[Dict[str, Any]] = None, linked: bool = False) -> str:
+def desk_page(desk: Dict[str, Any], serve: Optional[Dict[str, Any]] = None, linked: bool = False, start: Optional[Dict[str, Any]] = None) -> str:
     """One task as the board server sends it (taskdesk.desk): documents, progress, history, changes, actions.
     Without `serve` it is a saved copy: one file with no buttons and no calls to a server, as of the time it was made."""
     if serve is not None:
-        return build("desk.html", ["common.js", "serve.js", "motion.js", "chat.js", "reopen.js", "status.js", "highlight.js", "stmts.js", "callview.js", "callrows.js", "batch.js", "diffview.js", "space.js", "wall.js", "shell.js", "bot3d.js", "robot.js", "readyui.js", "enter.js", "dock.js", "term.js", "acct.js", "topmenu.js", "stop.js", "kbatlas.js", "companytab.js", "servers.js", "machine.js", "tools.js", "programicons.js", "wizard.js", "settings.js", "live.js", "reply.js", "run.js", "rounds.js", "autorun.js", "desk.js"], say("desk.title", name=desk["name"]), {"desk": desk, "serve": serve}, styles=DESK_STYLES, linked=linked)
+        return build("desk.html", ["common.js", "serve.js", "store.js", "actions.js", "intent.js", "parts.js", "motion.js", "chat.js", "reopen.js", "status.js", "highlight.js", "stmts.js", "callview.js", "callrows.js", "batch.js", "diffview.js", "space.js", "wall.js", "shell.js", "bot3d.js", "robot.js", "readyui.js", "enter.js", "dock.js", "term.js", "acct.js", "topmenu.js", "stop.js", "kbatlas.js", "companytab.js", "servers.js", "machine.js", "tools.js", "programicons.js", "wizard.js", "settings.js", "live.js", "reply.js", "run.js", "rounds.js", "autorun.js", "desk.js"], say("desk.title", name=desk["name"]), {"desk": desk, "serve": serve, **(start or {})}, styles=DESK_STYLES, linked=linked)
     page = build("desk.html", ["common.js", "status.js", "highlight.js", "stmts.js", "callview.js", "callrows.js", "diffview.js", "space.js", "wall.js", "shell.js", "desk.js"], say("desk.title", name=desk["name"]), {"desk": desk, "snapshot": True}, styles=DESK_STYLES)
     return page.replace("<head>", f'<head>\n<meta http-equiv="Content-Security-Policy" content="{SNAPSHOT_CSP}">', 1)

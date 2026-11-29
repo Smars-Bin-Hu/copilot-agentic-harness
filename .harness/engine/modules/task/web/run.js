@@ -16,7 +16,9 @@ const Run = (function () {
     no.addEventListener("click", view.close);
     go.addEventListener("click", () => {
       go.disabled = true;
-      SERVE.post("/api/run", {op: "start", task, command: text}).then((data) => { view.close(); open(task, data.result); },
+      const starting = SERVE.post("/api/run", {op: "start", task, command: text});
+      said.replaceChildren(); INTENT.where(said, starting, t("board.serve.working"));  // class 6: the progress stands where the answer will
+      starting.then((data) => { view.close(); open(task, data.result); },
         (error) => { go.disabled = false; said.replaceChildren(...SERVE.reasons(error.message || error)); });
     });
   }
@@ -37,9 +39,9 @@ const Run = (function () {
       go.disabled = Boolean(data.result.blocked);
     }, (error) => { preview.textContent = ""; said.replaceChildren(...SERVE.reasons(error.message || error)); });
     go.addEventListener("click", () => {
-      go.disabled = true;
-      (pick ? pick.apply() : Promise.resolve()).then(() => SERVE.post("/api/send", body("act"))).then(() => { view.close(); SERVE.done(); if (done) done(); },
-        (error) => { said.replaceChildren(...SERVE.reasons(error.message || error)); });
+      go.disabled = true; go.textContent = t("board.serve.working");  // 1.9.x: worked out behind (actions.js)
+      (pick ? pick.apply() : Promise.resolve()).then(() => ACTIONS.call("/api/send", body("act"), {act: "ask"})).then(() => { view.close(); SERVE.done(); if (done) done(); },
+        (error) => { go.disabled = false; go.textContent = t("desk.run.ask.go"); said.replaceChildren(...SERVE.reasons(error.message || error)); });
     });
   }
 
@@ -82,10 +84,10 @@ const Run = (function () {
     };
     const tick = () => {
       if (gone) return;
-      SERVE.post("/api/run", {op: "read", id: found.id, since}).then((data) => { if (paint(data.result)) setTimeout(tick, data.result.more ? 50 : POLL_MS); },
-        (error) => { foot.textContent = error.message || String(error); if (error.offline) setTimeout(tick, POLL_MS * 5); });
+      SERVE.post("/api/run", {op: "read", id: found.id, since}).then((data) => { if (paint(data.result)) inFront(tick, data.result.more ? 50 : POLL_MS); },
+        (error) => { foot.textContent = error.message || String(error); if (error.offline) inFront(tick, POLL_MS * 5); });  // 1.9.x: a hidden page does not read the output; it reads what came when it shows again
     };
-    stop.addEventListener("click", () => { stop.disabled = true; SERVE.post("/api/run", {op: "stop", id: found.id}).catch((error) => { stop.disabled = false; foot.textContent = error.message || String(error); }); });
+    stop.addEventListener("click", () => { stop.disabled = true; stop.textContent = t("board.serve.working"); ACTIONS.call("/api/run", {op: "stop", id: found.id}, {act: "run"}).then(() => { stop.textContent = t("desk.run.stop"); }, (error) => { stop.disabled = false; stop.textContent = t("desk.run.stop"); foot.textContent = error.message || String(error); }); });
     close.addEventListener("click", () => { gone = true; box.remove(); if (panel === box) panel = null; });
     paint({...found, text: "", more: false});
     tick();

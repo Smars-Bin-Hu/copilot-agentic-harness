@@ -13,7 +13,7 @@ const LIVE = (function () {
   const SLOW = 3000;  // after a failed one
   const LINK_DOWN = ["starting", "none", "no-cli", "cli-failed", "cli-slow", "many", "error", "lost", "off"];  // why the link to VS Code itself is not there (the other reasons are about this task's chat)
 
-  const st = {task: "", rev: "", nodes: new Map(), groups: new Map(), wants: new Set(), timer: 0, busy: false, fails: 0, skew: 0, data: null, off: "", chat: null, held: [], approved: [], gates: [], marks: new Map(), listeners: [], needs: [], started: "", answer: false,
+  const st = {task: "", sub: "", rev: "", nodes: new Map(), groups: new Map(), wants: new Set(), timer: 0, busy: false, fails: 0, skew: 0, data: null, off: "", chat: null, held: [], approved: [], gates: [], marks: new Map(), listeners: [], needs: [], started: "", answer: false,
     // What the page has seen of the turn it shows (2026-11): `full` holds the last FULL version of every item by id; the order on the page is `head` (the person's message), then `older` (loaded with the button), then `tail` (from the answers).
     turn: "", have: -1, full: new Map(), head: "", older: [], tail: [], reach: 0, seen: false, epoch: 0, loadingOlder: false, hurry: false};
   const FOLD_AT = 320;  // a finished reply drawn higher than this (px) is folded to FOLD_TO
@@ -354,6 +354,7 @@ const LIVE = (function () {
     };
     p.ask = function () {
       if (box.hidden && p.data) return;
+      if (document.hidden) { if (!p.timer) p.timer = inFront(() => { p.timer = 0; p.ask(); }, 0); return; }  // 1.9.x: a hidden page asks nothing; it asks when it shows again
       if (p.busy) return;
       p.busy = true;
       const epoch = p.epoch, call = p.call;
@@ -368,7 +369,7 @@ const LIVE = (function () {
         p.busy = false;
         const item = p.list.find((one) => one.id === p.call) || {};
         const going = ["run", "wait"].includes((item.sub || {}).st) || ["run", "wait"].includes(p.st);
-        if (!box.hidden && going) p.timer = setTimeout(() => { p.timer = 0; p.ask(); }, SA_WAIT);
+        if (!box.hidden && going) p.timer = inFront(() => { p.timer = 0; p.ask(); }, SA_WAIT);
       });
     };
     p.take = function (data) {
@@ -822,6 +823,44 @@ const LIVE = (function () {
       feed.append(li);  // last, in the order they were sent
     }
   }
+  // 1.9.x, store on: a message the person sent from the reply box (`/api/send`) is a pending item in the store from the press, and is drawn here at once as a "You" line with a small line "Sending…"
+  // (the same line as the steering one above). An ok answer (`LIVE.sent`) takes the small line away; the bubble goes in the same call that draws the real message, the first message of the person the
+  // page had not seen when the bubble was made: never both, and never one that was not asked for. A failed answer leaves it red, with the server's reason, Retry (the same call again) and Remove.
+  const sends = new Map(), sentOk = new Set();
+  function paintSends(order) {
+    const here = st.task ? st.task.split("/").pop() : "";
+    const list = here && typeof STORE !== "undefined" && STORE.on() ? STORE.read().shadows.filter((item) => item.act === "send" && item.task === here) : [];
+    const cids = new Set(list.map((item) => item.cid));
+    for (const [cid, one] of sends) if (!cids.has(cid)) { one.li.remove(); sends.delete(cid); }
+    const heard = [...st.full.values()].filter((item) => item.k === "me").map((item) => item.id), used = new Set();
+    for (const item of list) {
+      let one = sends.get(item.cid);
+      if (!one) {
+        const tx = h("div", {class: "me-tx me-clamp"}), line = h("div", {class: "sub me-pend"});
+        tx.textContent = item.text;
+        one = {li: h("li", {class: "fi fi-me fi-pending", "data-id": "sending." + item.cid}, h("i", {class: "dot"}), h("div", {class: "fb"}, h("span", {class: "me-tag"}, t("desk.live.you")), h("div", {class: "me-box"}, tx, line))), line, sig: "", known: new Set(heard)};
+        sends.set(item.cid, one);
+      }
+      const failed = item.state === "failed", ok = sentOk.has(item.uid) && !failed;
+      const came = ok ? heard.find((id) => !one.known.has(id) && !used.has(id)) : undefined;
+      if (came !== undefined) { used.add(came); one.li.remove(); sends.delete(item.cid); sentOk.delete(item.uid); STORE.drop(item.cid); continue; }
+      const sig = failed ? "f" + item.why : ok ? "o" : "s";
+      if (one.sig !== sig) {
+        one.sig = sig;
+        one.line.className = "sub me-pend" + (failed ? " bad" : "");
+        one.line.hidden = ok;
+        if (failed) {
+          const again = h("button", {type: "button", class: "act"}, t("desk.live.pending.retry")), drop = h("button", {type: "button", class: "act"}, t("desk.live.pending.remove"));
+          again.addEventListener("click", () => { if (typeof REPLY !== "undefined" && REPLY.retry) REPLY.retry(item); });
+          drop.addEventListener("click", () => STORE.drop(item.cid));
+          const why = item.why ? (typeof INTENT !== "undefined" && INTENT.firstSentence ? INTENT.firstSentence(item.why) : String(item.why)) : "";  // the reason's first sentence: no command text on the board
+          one.line.replaceChildren(item.unapplied ? t("waits.intent.notapplied", {why}) : t("desk.live.pending.failed") + (why ? ": " + why : ""), again, drop);  // a send the server did not apply (the state had changed) says so, not "Not sent"
+        } else one.line.replaceChildren(t("desk.live.pending.sending"));
+      }
+      if (order || one.li.parentNode !== feed) feed.append(one.li);
+    }
+  }
+  if (typeof STORE !== "undefined") STORE.watch(() => { if (STORE.on()) paintSends(false); });  // the bubble is drawn in the frame the store changes, not at the next second of Live
   // Takes an answer into the record. Returns the ids to draw again, or null when the answer cannot be used (a stub of an item the page does not hold: it asks again for everything).
   function absorb(data) {
     if (!data.bound) { forget(); st.turn = ""; return new Set(); }
@@ -881,6 +920,7 @@ const LIVE = (function () {
       if (node !== expected) feed.insertBefore(node, expected); else expected = expected.nextSibling;
     }
     paintPending(data);
+    paintSends(true);
     earlierLi.hidden = !(data && data.bound && ids.length && st.reach > 0) || Boolean(st.filter && st.filter !== "all");
     paintSince();
     if (!findRow.hidden && fd.q && ids.length !== fd.size) refreshFind();
@@ -1196,7 +1236,7 @@ const LIVE = (function () {
       rcPaint();
       paintBar(st.data);
     }, () => { rc.busy = false; again(); });
-    function again() { rc.failedAt = Date.now(); rc.tries += 1; if (rc.tries < 3) setTimeout(() => { if (turn === st.turn) rcFollow(st.data); }, 5200); }
+    function again() { rc.failedAt = Date.now(); rc.tries += 1; if (rc.tries < 3) inFront(() => { if (turn === st.turn) rcFollow(st.data); }, 5200); }
   }
 
   // "Earlier steps of this round": up to 60 older steps of the turn, read from the file, go in after the person's message; the place of the reader stays.
@@ -1256,8 +1296,8 @@ const LIVE = (function () {
         const stop = shell ? h("button", {type: "button", class: "act lt-bstop"}, t("desk.live.background.stop")) : null;
         const said = h("span", {class: "bad lt-bsaid"});
         if (stop) stop.addEventListener("click", () => {
-          stop.disabled = true;
-          SERVE.post("/api/bgstop", {task: st.task.split("/").pop(), id: work.id}).then(() => { setText(said, ""); kick(); }, (error) => { stop.disabled = false; setText(said, (error && error.message) || String(error)); });
+          stop.disabled = true; stop.textContent = t("board.serve.working");  // 1.9.x: worked out behind (actions.js)
+          ACTIONS.call("/api/bgstop", {task: st.task.split("/").pop(), id: work.id}, {act: "bgstop", key: work.id}).then(() => { setText(said, ""); kick(); }, (error) => { stop.disabled = false; stop.textContent = t("desk.live.background.stop"); setText(said, (error && error.message) || String(error)); });
         });
         return h("li", null, h("span", {class: shell ? "lt-bcmd" : "lt-bname"}, shell ? "$ " + (work.command || work.label || "") : (work.label || work.kind || "")), stop, said);
       }));
@@ -1309,8 +1349,22 @@ const LIVE = (function () {
 
   // --- the poll: once a second while something wants it and the page is seen; never two at a time ---------------------
   const wanted = () => st.wants.size > 0 && Boolean(st.task) && !st.off;
+  // 1.9.x: with the store on, the stream carries this task's Live state (topic `live:<name>`, boardtopics.py) while the tab is wanted and seen; the question below is then the fallback and runs only
+  // while the stream does not carry it (down, or the first line of the topic has not come).
+  const topicOf = () => (st.task ? "live:" + st.task.split("/").pop() : "");
+  const streamed = () => typeof STORE !== "undefined" && st.task !== "" && STORE.sideOk(topicOf());
+  function syncWant() {
+    if (typeof STORE === "undefined" || !STORE.on()) return;
+    const next = wanted() && !document.hidden && !unseen() ? topicOf() : "";
+    if (st.sub === next) return;
+    if (st.sub) STORE.want(st.sub, false);
+    st.sub = next;
+    if (next) STORE.want(next, true);
+  }
   function loop() {
     st.timer = 0;
+    syncWant();
+    if (wanted() && !document.hidden && !st.busy && !unseen() && streamed()) { st.timer = setTimeout(loop, EVERY); return; }  // the stream brings it; this timer only looks again whether it still does
     if (!wanted() || document.hidden || st.busy || unseen()) return;  // unseen (common.js): a frame of the workbench that is not shown; the workbench wakes it when it shows
     st.busy = true;
     const task = st.task;
@@ -1324,8 +1378,29 @@ const LIVE = (function () {
       if (wanted() && !document.hidden && !st.timer) st.timer = setTimeout(loop, hurry ? 0 : st.fails ? SLOW : EVERY);
     });
   }
-  function kick() { if (wanted() && !document.hidden && !st.timer && !st.busy) st.timer = setTimeout(loop, 0); }
-  document.addEventListener("visibilitychange", () => { if (document.hidden) { clearTimeout(st.timer); st.timer = 0; } else { st.arriveDue = true; kick(); } });
+  function kick() { syncWant(); if (wanted() && !document.hidden && !st.timer && !st.busy) st.timer = setTimeout(loop, 0); }
+  document.addEventListener("visibilitychange", () => { syncWant(); if (document.hidden) { clearTimeout(st.timer); st.timer = 0; } else { st.arriveDue = true; kick(); } });
+  if (typeof STORE !== "undefined") {
+    STORE.onSide((topic, answer) => {
+      if (!st.task || topic !== topicOf() || !wanted() || !answer || typeof answer !== "object") return;
+      st.fails = 0;
+      try { onData(answer); } catch (error) { console.error("live:", error); }
+    });
+  }
+  // 1.9.x: with the store on, a change of this task's row asks the Live state at once, not at the next second. A question in flight asks again right after it.
+  if (typeof STORE !== "undefined") {
+    STORE.watch(() => {
+      if (!STORE.on() || !st.task) return;
+      const name = st.task.split("/").pop(), row = STORE.get(name);
+      if (st.storeName !== name) { st.storeName = name; st.storeV = row ? row.v : undefined; return; }
+      if (!row || row.pending || row.v === st.storeV) return;
+      st.storeV = row.v;
+      if (!wanted() || document.hidden || unseen()) return;
+      if (st.busy) { st.hurry = true; return; }
+      clearTimeout(st.timer); st.timer = 0;
+      loop();
+    });
+  }
 
   // --- B19: show only some steps of the round (prototype 6 pin 3) ------------------------------------------------------------------------------------------
   // The chips count the steps of the whole round: those on the page, and those the page has not loaded yet (the server counts them once per place: they are over and do not change). A chip
@@ -1782,6 +1857,7 @@ const LIVE = (function () {
     // `key` wants the poll (the open tab, the open reply panel) or lets go of it.
     want(key, on) {
       if (on) st.wants.add(key); else st.wants.delete(key);
+      syncWant();
       if (!wanted()) { clearTimeout(st.timer); st.timer = 0; } else kick();
     },
     onChange(call) { st.listeners.push(call); },
@@ -1815,6 +1891,7 @@ const LIVE = (function () {
       list.append(...fold(recs, false, new Map()));
       return list;
     },
+    sent(uid) { sentOk.add(uid); paintSends(false); },  // 1.9.x: the server said ok to a message of the reply box (see paintSends)
     visible(on) { const was = root.hidden; root.hidden = !on; if (on && was) st.arriveDue = true; if (on) kick(); },
   };
 })();

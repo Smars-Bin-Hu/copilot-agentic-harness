@@ -16,11 +16,13 @@ import argparse
 from pathlib import Path
 from typing import Any, Dict
 
+from core.lazywork import LazyModule
 from core.paths import repo_root
 
-from core import kbaudit, kbgraph, kblearn, kbmap, kbmigrate, kbstatus, kbstd
 
-from . import kbstats, prune, stats
+kbaudit, kbgraph, kblearn, kbmap, kbmigrate, kbstatus, kbstd, kbstats, prune, stats = (LazyModule(name, __package__) for name in "core.kbaudit core.kbgraph core.kblearn core.kbmap core.kbmigrate core.kbstatus core.kbstd .kbstats .prune .stats".split())
+# What the parser shows of five of them (core/kbaudit.py and core/kblearn.py hold the values; test_cli_imports compares them)
+PER_TYPE, MIN_SCORE, BATCH, BUDGET, FLOW_DEPTH, FLOW_PATHS = 5, 0.95, 20, 1500, 6, 50
 
 
 def cmd_stats(args: argparse.Namespace) -> Dict[str, Any]:
@@ -118,27 +120,27 @@ def register(subparsers: Any) -> None:
     where.add_argument("--quick", action="store_true", help="only look at which files exist (no map, no order)")
     where.set_defaults(handler=mapped(lambda a: kbstatus.status(repo_root(), not a.quick)))
     check = kb_commands.add_parser("audit", help="how right the map is: a sample of objects of each type to read blind; with --answers, the readings against the map per type (recall, precision, every difference). Exit code 1 below the bar")
-    check.add_argument("--per-type", type=int, default=kbaudit.PER_TYPE, help=f"objects per type in the sample (default {kbaudit.PER_TYPE})")
+    check.add_argument("--per-type", type=int, default=PER_TYPE, help=f"objects per type in the sample (default {PER_TYPE})")
     check.add_argument("--type", action="append", default=None, help="only this type (may be given more than once); default: the types that use something")
     check.add_argument("--seed", type=int, default=1, help="another seed gives another sample")
     check.add_argument("--answers", default="", help="the readings: JSON lines {from, to, kind, line}; {from, none: true} for an object that uses nothing")
-    check.add_argument("--min", type=float, default=kbaudit.MIN_SCORE, help=f"the bar for recall and precision of each type (default {kbaudit.MIN_SCORE})")
+    check.add_argument("--min", type=float, default=MIN_SCORE, help=f"the bar for recall and precision of each type (default {MIN_SCORE})")
     check.set_defaults(handler=mapped(lambda a: kbaudit.score(repo_root(), Path(a.answers), a.min) if a.answers else kbaudit.sample(repo_root(), a.per_type, a.type, a.seed)))
     # Learning a domain from the map (M27): core/kblearn.py.
     plan = kb_commands.add_parser("order", help="what the entry points reach and the order to learn it in: bottom up, in batches of one type; what is shared, stopped at, missing or known only at run time")
     plan.add_argument("--entry", action="append", required=True, help="an entry point, id or name (may be given more than once)")
     plan.add_argument("--stop", action="append", default=None, help="do not learn this object or what is past it: a boundary (may be given more than once)")
-    plan.add_argument("--batch", type=int, default=kblearn.BATCH, help=f"objects per batch (default {kblearn.BATCH})")
-    plan.add_argument("--lines", type=int, default=kblearn.BUDGET, help=f"lines of code per batch at most (default {kblearn.BUDGET}); a longer object is a batch of its own")
+    plan.add_argument("--batch", type=int, default=BATCH, help=f"objects per batch (default {BATCH})")
+    plan.add_argument("--lines", type=int, default=BUDGET, help=f"lines of code per batch at most (default {BUDGET}); a longer object is a batch of its own")
     plan.add_argument("--shared-min", type=int, default=None, help="reached from this many entry points, one of them not given, makes an object shared (default: from the profile, 3)")
     plan.add_argument("--path", default="", help="a domain folder: objects already in its index are learned and left out")
     plan.set_defaults(handler=mapped(lambda a: kblearn.order(repo_root(), a.entry, a.stop, a.batch, a.shared_min, Path(a.path) if a.path else None, a.lines)))
     ways = kb_commands.add_parser("flows", help="the paths from each entry point through the map, for the Flows of architecture.md")
     ways.add_argument("--entry", action="append", required=True, help="an entry point, id or name (may be given more than once)")
-    ways.add_argument("--depth", type=int, default=kblearn.FLOW_DEPTH, choices=range(1, 13), help=f"steps at most (default {kblearn.FLOW_DEPTH})")
+    ways.add_argument("--depth", type=int, default=FLOW_DEPTH, choices=range(1, 13), help=f"steps at most (default {FLOW_DEPTH})")
     ways.add_argument("--stop", action="append", default=None, help="end paths at this object (may be given more than once)")
     ways.add_argument("--shared-min", type=int, default=None, help="as for kb order")
-    ways.set_defaults(handler=mapped(lambda a: kblearn.flows(repo_root(), a.entry, a.depth, kblearn.FLOW_PATHS, a.stop, a.shared_min)))
+    ways.set_defaults(handler=mapped(lambda a: kblearn.flows(repo_root(), a.entry, a.depth, FLOW_PATHS, a.stop, a.shared_min)))
     enrol = kb_commands.add_parser("index", help="after the cards of a batch are written: their lines in objects/index.jsonl, from the map, stamped with the base branch now. Only in a task's DEV/")
     enrol.add_argument("--path", required=True, help="the domain folder inside .workspace/sandbox/tasks/<task>/DEV/")
     enrol.add_argument("--id", action="append", required=True, help="an object whose card was written (may be given more than once)")

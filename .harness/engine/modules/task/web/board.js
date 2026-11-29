@@ -25,12 +25,13 @@ function homeMark() {
   let rows = DATA.rows;
   let making = DATA.making || [];  // 1.8.5: tasks whose chat the board made and whose agent has not made the task yet: [{name, kind, since}]
   let hidden = DATA.hidden || 0;
+  let partial = false;  // the hub's first picture holds the open tasks only: the closed ones are still loading (STORE.read().partial)
   let archiveTo = DATA.serve ? DATA.serve.archive_to || "" : "";
   let vscode = DATA.serve ? DATA.serve.vscode || null : null;  // {ready, bound, unbound, why}: the link to VS Code (the server's thread keeps it)
   let asOf = DATA.as_of;
   const canArchive = typeof SERVE !== "undefined" && SERVE.runs("archive");
   const selected = new Set();  // closed tasks the person ticked, to archive together
-  let shown = JSON.stringify([rows, hidden, vscode, making]);
+  let shown = JSON.stringify([hidden, vscode, making]);
   let hovering = false;  // the pointer is over the list: a refresh updates the cells but keeps the row order, so no row jumps under a click
   let held = null;  // the order of the rows (their names) at the last drawing
   const app = document.getElementById("app");
@@ -176,6 +177,9 @@ function homeMark() {
     toggle.addEventListener("click", (event) => { show(true); if (!event.detail) copy.querySelector("button").focus(); });  // detail 0: the keyboard
     menu.addEventListener("mouseover", (event) => { const item = event.target.closest(".act"); if (item && item !== toggle && !copy.contains(item)) show(false); });
     menu.append(h("div", {class: "menu-title"}), toggle, copy);
+    // A press on an action of the menu closes it at once (step 51): the list is not drawn while a menu is open, so the row would show "Pausing…" only after the person closed the menu. The button's own click has run by now
+    // (it is the target, the menu is above it), so the intent is already in the store and the row shows it in the next frame. The copy panel and its toggle keep the menu open.
+    menu.addEventListener("click", (event) => { const hit = event.target.closest ? event.target.closest(".act.item") : null; if (hit && hit !== toggle && !copy.contains(hit)) closeMenu(); });
     return menu;
   }
 
@@ -214,8 +218,9 @@ function homeMark() {
   }
 
   function state(row) {
-    const node = stateTag(row, live);
-    return /\b(run|hot)\b/.test(node.className) ? inPhase(node) : node;  // a tag that moves starts where the clock says it is
+    const node = stateTag(row, live), tagNode = node.classList && node.classList.contains("intent-state") ? node.firstChild.firstChild : node;  // with an intent beside it the tag is inside the wrapper (intent.js)
+    if (/\b(run|hot)\b/.test(tagNode.className)) inPhase(tagNode);  // a tag that moves starts where the clock says it is
+    return node;
   }
   const live = Boolean(DATA.serve || DATA.refresh);
 
@@ -255,9 +260,9 @@ function homeMark() {
   // What a narrow list takes out of its columns is written under the name instead, so nothing is cut without a trace (board.css shows each part where its column is hidden).
   function meta(row) {
     const brief = figures(row);
-    const parts = [["waited", row.waiting && row.waited_s !== null ? clock(row.waited_s) : ""], ["reviews", row.checks && row.checks.n ? row.checks.n : ""],
+    const parts = [["waited", row.waiting && row.waited_s !== null ? liveClock(row.waited_s) : ""], ["reviews", row.checks && row.checks.n ? row.checks.n : ""],
       ["time", brief ? clock(brief.active_s) : ""], ["aiu", brief ? amount(brief.aiu) : ""], ["prompts", brief ? brief.prompts : ""]].filter(([, value]) => value !== "");
-    return h("div", {class: "row-meta"}, parts.map(([key, value]) => h("span", {class: "m-" + key}, t("board.col." + (key === "aiu" ? "credits" : key)) + " ", h("b", null, String(value)))));
+    return h("div", {class: "row-meta"}, parts.map(([key, value]) => h("span", {class: "m-" + key}, t("board.col." + (key === "aiu" ? "credits" : key)) + " ", h("b", null, typeof value === "object" ? value : String(value)))));
   }
 
   // 1.8.5: a task being created has no page yet: a row with its name, a turning circle and the words, no link, no buttons. It goes when the task appears.
@@ -286,7 +291,7 @@ function homeMark() {
         statusLine(row), meta(row)),
       h("td", {class: "state"}, state(row), lateTag(row), warnTag(row) ? [" ", warnTag(row)] : null),
       h("td", {class: "checks col-reviews"}, row.status === "new" ? "-" : checkDots(row)),
-      cell("waited", row.waiting && row.waited_s !== null ? clock(row.waited_s) : "-"),
+      cell("waited", row.waiting && row.waited_s !== null ? liveClock(row.waited_s) : "-"),
       actionCell(row),
       brief
         ? [h("td", {class: "col-bar", style: "width:6%"}, bar([
@@ -325,13 +330,14 @@ function homeMark() {
       const rowOf = new Map();
       const count = () => { title.textContent = t(left.length === 1 ? "board.held.title.one" : "board.held.title", {n: left.length}); all.textContent = t(left.length === 1 ? "board.held.void.one" : "board.held.void_all", {n: left.length}); };
       const voidThem = (codes, button) => {
-        button.disabled = true;
-        SERVE.post("/api/void", {codes}).then(() => {
+        const label = button.textContent;
+        button.disabled = true; button.textContent = t("board.serve.working");  // 1.9.x: worked out behind (actions.js)
+        ACTIONS.call("/api/void", {codes}, {act: "void"}).then(() => {
           codes.forEach((code) => { const row = rowOf.get(code); if (row) row.remove(); });
           left = left.filter((item) => !codes.includes(item.code));
           if (!left.length) { view.close(); } else { count(); button.disabled = false; }
           SERVE.done();
-        }, (error) => { said.replaceChildren(...SERVE.reasons(error.message)); button.disabled = false; });
+        }, (error) => { said.replaceChildren(...SERVE.reasons(error.message)); button.disabled = false; button.textContent = label; });
       };
       all.addEventListener("click", () => voidThem(left.map((item) => item.code), all));
       const close = h("button", {type: "button", class: "act"}, t("connections.close"));
@@ -376,7 +382,7 @@ function homeMark() {
   function drawControls() {
     chips.replaceChildren(...FILTERS.map((name) => {
       const count = rows.filter(matches[name]).length;
-      const chip = h("button", {type: "button", class: "chip" + (view.filter === name ? " on" : "")}, t("board.filter." + name) + " " + count);
+      const chip = h("button", {type: "button", class: "chip" + (view.filter === name ? " on" : "")}, t("board.filter." + name) + (partial && (name === "closed" || name === "all") ? "" : " " + count));
       chip.addEventListener("click", () => { view.filter = name; keep.set("filter", name); drawControls(); drawTable(); });
       return chip;
     }));
@@ -396,35 +402,82 @@ function homeMark() {
     kinds.value = view.kind;
   }
 
+  // The list is drawn row by row (1.9.x, step 51): one node for each task is kept under its name and replaced only when its row (`v`, or the whole row when it has none), its intents or what else the row shows
+  // changed; nodes are moved only when the order changed, and removed when a task left the list or the filter. The table, its header row and its scroll box are made once.
+  const SLIDE_MAX = 60;  // a list with more rows than this does not slide its rows to their new places
+  const kept = new Map();  // "row:<name>" or "making:<name>" -> {node, sig}
+  const keyOf = new WeakMap();  // a node of the table -> its key in `kept`
+  let tableNode = null, headNode = null, scrollBox = null, legendNode = null;
+  let listAsleep = false;  // the list was not shown for a while: the first drawing after that lights no row as just written
+  // A row is told apart by its object, not by `v`: the hub sends a change of the time fields only (`waited_s`, `waiting_s`, `unheld_s`, `as_of`) with the same `v`, and the store keeps the same object for a row that did not change. A page with no
+  // store (rows made new at every poll) compares the row's text.
+  const ids = new WeakMap();
+  let nextId = 0;
+  const identity = (row) => { let id = ids.get(row); if (!id) { id = ++nextId; ids.set(row, id); } return id; };
+  const rowSig = (row, longest) => [stored() ? identity(row) : JSON.stringify(row), INTENT.sigOf(row.name), touched.has(row.name) ? 1 : 0, selected.has(row.name) ? 1 : 0, longest, canArchive ? 1 : 0, archiveTo, current ? 1 : 0].join("|");
+  function ensureTable() {
+    if (tableNode && scrollBox && scrollBox.isConnected && tableBox.contains(scrollBox)) return;
+    tableNode = h("table", null);
+    scrollBox = h("div", {class: "scroll"}, tableNode);
+    scrollBox.addEventListener("scroll", () => hintOverflow(), {passive: true});
+    legendNode = legend([["work", t("report.active"), ""], ["wait", t("report.waiting"), ""]]);
+    headNode = null;
+    kept.clear();
+    tableBox.replaceChildren(scrollBox, legendNode);
+  }
+  function forgetTable() { tableNode = scrollBox = headNode = legendNode = null; kept.clear(); }
+
   function drawTable() {
     if (canArchive) DATA.serve.archive_to = archiveTo;  // the single-row button reads it
     paintStamp();
-    more.textContent = hidden ? t("board.closed.more", {count: hidden}) : "";
-    more.hidden = mode !== "list" || !hidden;
-    if (!rows.length && !making.length) { tableBox.replaceChildren(firstTask()); return; }
+    more.textContent = partial ? t("board.closed.loading") : hidden ? t("board.closed.more", {count: hidden}) : "";  // while the closed ones load no count of them is drawn
+    more.hidden = mode !== "list" || !(hidden || partial);
+    if (!rows.length && !making.length) { forgetTable(); tableBox.replaceChildren(partial ? h("div", {class: "empty"}, t("board.closed.loading")) : firstTask()); return; }  // while the closed tasks load, no task yet is not "no task"
     const shownRows = listed();
     const makers = makingRows();
-    const before = rowTops();
-    touched = new Set(rows.filter((row) => row.status === "open" && seen.has(row.name) && seen.get(row.name) !== row.updated_at).map((row) => row.name));
+    if (!listAsleep) touched = new Set(rows.filter((row) => row.status === "open" && seen.has(row.name) && seen.get(row.name) !== row.updated_at).map((row) => row.name)); else touched = new Set();
+    listAsleep = false;
     seen = new Map(rows.map((row) => [row.name, row.updated_at]));
     const briefs = rows.filter((row) => row.brief).map(figures);
     const longest = Math.max(0, ...briefs.map((brief) => brief.active_s + brief.waiting_s)) || 1;
-    if (!shownRows.length && !makers.length) { tableBox.replaceChildren(h("div", {class: "empty"}, t("board.filter.none"))); return; }
-    tableBox.replaceChildren(
-      table([canArchive ? headerTick(shownRows) : null, header("task"), header("waiting"), header("reviews"), header("waited", true), h("th", {class: "col-acts"}, t("board.col.actions")), header("time"), h("th", {class: "num col-bar"}),  header("aiu", true), header("prompts", true)],
-        [...makers.map(makingLine), ...shownRows.map((row) => line(row, longest))]),
-      legend([["work", t("report.active"), ""], ["wait", t("report.waiting"), ""]]));
-    slide(before);
+    if (!shownRows.length && !makers.length) { forgetTable(); tableBox.replaceChildren(h("div", {class: "empty"}, t("board.filter.none"))); return; }
+    ensureTable();
+    const head = h("tr", null, [canArchive ? headerTick(shownRows) : null, header("task"), header("waiting"), header("reviews"), header("waited", true), h("th", {class: "col-acts"}, t("board.col.actions")), header("time"), h("th", {class: "num col-bar"}),  header("aiu", true), header("prompts", true)]);
+    if (headNode) headNode.replaceWith(head); else tableNode.prepend(head);
+    headNode = head;
+    // what the list should be now: [key, sig, how to make its node]
+    const want = [...makers.map((item) => ["making:" + item.name, JSON.stringify(item), () => makingLine(item)]), ...shownRows.map((row) => ["row:" + row.name, rowSig(row, longest), () => line(row, longest)])];
+    const wanted = new Set(want.map((one) => one[0]));
+    const order = (list) => list.join("\u0001");
+    const had = Array.from(tableNode.children).slice(1).map((node) => keyOf.get(node)).filter(Boolean);
+    const structural = order(had) !== order(want.map((one) => one[0])) || had.length !== want.length;
+    const before = structural && want.length <= SLIDE_MAX ? rowTops() : null;  // the rows are measured only when one comes, goes or moves (a change inside a row costs no measuring), and only in a list short enough to slide: with hundreds of rows the two measurings (a forced layout of the whole table each) were the slowest event, and most rows that would slide are off screen
+    for (const [key, entry] of kept) if (!wanted.has(key)) { entry.node.remove(); kept.delete(key); }
+    const nodes = [];
+    for (const [key, sig, make] of want) {
+      const entry = kept.get(key);
+      if (entry && entry.sig === sig) { nodes.push(entry.node); continue; }
+      const node = make();
+      keyOf.set(node, key);
+      if (entry && entry.node.parentNode) entry.node.replaceWith(node);  // the same place: a row that changed in place does not move
+      kept.set(key, {node, sig});
+      nodes.push(node);
+    }
+    let cursor = head.nextSibling;  // put the nodes in order, moving only the ones out of place
+    for (const node of nodes) {
+      if (node === cursor) cursor = cursor.nextSibling;
+      else tableNode.insertBefore(node, cursor);
+    }
+    if (before) slide(before);
     hintOverflow();
   }
 
   // A list wider than its box still scrolls sideways (the tiers in board.css keep that rare); the right edge fades while there is more to see.
   function hintOverflow() {
-    const box = tableBox.querySelector(".scroll");
+    const box = scrollBox || tableBox.querySelector(".scroll");
     if (!box) return;
-    const update = () => { box.classList.toggle("over", box.scrollWidth > box.clientWidth + 1); box.classList.toggle("end", box.scrollLeft + box.clientWidth >= box.scrollWidth - 2); };
-    box.addEventListener("scroll", update, {passive: true});
-    update();
+    box.classList.toggle("over", box.scrollWidth > box.clientWidth + 1);
+    box.classList.toggle("end", box.scrollLeft + box.clientWidth >= box.scrollWidth - 2);
   }
   window.addEventListener("resize", () => hintOverflow());
 
@@ -470,13 +523,13 @@ function homeMark() {
     const button = (action, count, icon, label, hint) => {
       const words = t(label, {count});
       const node = h("button", {type: "button", class: "shift-btn" + (count ? "" : " zero"), title: words + "\n" + t(hint), "aria-label": words, "data-label": icon + " " + count}, h("span", {class: "ic", "aria-hidden": "true"}, icon), String(count));
-      if (!count) node.disabled = true;
+      if (!count || (typeof STORE !== "undefined" && STORE.on() && STORE.marks("", action).some((item) => STORE.live(item) && item.state !== "done"))) node.disabled = true;  // 1.9.x: the call is on its way (the store's mark), also in a pill drawn again meanwhile; a call that names no task has no row to end its mark, so the pill is free again at `done`
       node.addEventListener("click", () => {
         if (!canShift) { copyCommand(node, cli + " task " + action); return; }
         node.disabled = true;
-        SERVE.post("/api/act", {action, task: "", step: "act"}).then((data) => {
-          const board = data.result.board || {};
-          said.textContent = board.text || data.result.next || ""; said.title = board.tip || "";
+        ACTIONS.call("/api/act", {action, task: "", step: "act"}, {act: action}).then((data) => {  // 1.9.x: worked out behind (actions.js); a result over the event's cap is left out, then the line says nothing and the rows show it
+          const board = (data && data.result && data.result.board) || {};
+          said.textContent = board.text || (data && data.result && data.result.next) || ""; said.title = board.tip || "";
           return refresh();
         }, (error) => { said.textContent = error.message || String(error); said.title = ""; node.disabled = false; });
       });
@@ -487,7 +540,7 @@ function homeMark() {
     newSlot.replaceChildren(...[rows.length ? newTask() : null].filter(Boolean));
     paintFound(DATA.serve && DATA.serve.kb_found);
     paintSpace(DATA.serve && DATA.serve.space);
-    statusBox.replaceChildren(...[SHELL.vsPill(vscode), typeof SERVE !== "undefined" ? SERVE.pairMark() : null, kbMark].filter(Boolean));
+    statusBox.replaceChildren(...[SHELL.vsPill(vscode), typeof SERVE !== "undefined" ? SERVE.pairMark() : null, kbMark, stored() ? linkMark : null].filter(Boolean));
   }
   const kbTip = h("span", {class: "kb-tip"});
   const kbMark = h("span", {class: "kb-mark", tabindex: "0", hidden: ""}, h("i"), t("board.kb.mark"), kbTip);
@@ -508,6 +561,36 @@ function homeMark() {
     kbMark.dataset.sig = sig;
     kbTip.replaceChildren(h("b", null, t("board.kb.found")), h("ul", null, items.map((text) => h("li", null, text.replace(/[.\u3002]$/, "")))));
   }
+  // 1.9.x views: begin
+  // The rows come from STORE in the frame they change, and nothing asks /api/board. A page with no store (a saved copy) draws what it was saved with.
+  const stored = () => typeof STORE !== "undefined" && STORE.on();
+  // What the board's answer holds, made from the store: the other keys keep what the page has until the stream brings them (meta.extra).
+  // A pending item is not a row (STORE.read, step 51): the confirmed rows come as they are, and what the person's own New task made that the server has not listed yet is added to the "Being created" entries by
+  // the store itself, the same list every view reads. It goes in the frame the server's `making` entry with its cid, or the row with its cid, comes.
+  function storeData() {
+    const meta = STORE.meta(), seen_ = STORE.read();
+    return Object.assign({as_of: asOf, archive_to: archiveTo, vscode, kb_found: DATA.serve && DATA.serve.kb_found, space: DATA.serve && DATA.serve.space}, meta.extra,
+      {rows: seen_.rows, hidden: meta.hidden === undefined ? hidden : meta.hidden, making: seen_.making(), intents: seen_.ver, partial: seen_.partial});
+  }
+  function follow() {
+    const data = storeData();
+    if (openMenu) { later = data; return; }  // as a poll answer does: drawn when the menu closes
+    later = null;
+    apply(data);
+  }
+  // The link mark: after 10 s without the stream, one mark beside the others (amber: asks every 20 s, red: no answer). It goes at once when the stream is back.
+  const linkMark = h("span", {class: "kb-mark link-mark", tabindex: "0", hidden: ""}, h("i"), h("span"));
+  let linkTimer = 0;
+  function paintLink() {
+    const state = stored() ? STORE.link() : "stream";
+    if (state === "stream") { clearTimeout(linkTimer); linkTimer = 0; linkMark.hidden = true; return; }
+    if (linkMark.hidden && !linkTimer) linkTimer = setTimeout(() => { linkTimer = 0; if (stored() && STORE.link() !== "stream") { linkMark.hidden = false; paintLink(); } }, 10000);
+    linkMark.classList.toggle("down", state === "down");
+    linkMark.lastChild.textContent = t(state === "down" ? "board.link.down" : "board.link.poll");
+    linkMark.title = t(state === "down" ? "board.link.down.tip" : "board.link.poll.tip");
+  }
+  function onStore() { follow(); paintLink(); }
+  // 1.9.x views: end
   // The task folders over `board.archive_over_mb` (1.6.109, tasksize.py, measured once an hour): how much, the largest closed tasks, and a button that ticks
   // the largest closed ones until the rest is under the limit, in the list, where the person unticks any and archives the rest. "Later" hides it in this
   // browser until the folders grow by another tenth.
@@ -573,7 +656,14 @@ function homeMark() {
   // The pill that says whether VS Code is linked is SHELL.vsPill (shell.js): the same state as the banner and the dimmed buttons.
   const cli = DATA.cli || "harness";
 
-  function draw() { drawNumbers(); drawControls(); drawTable(); drawSelection(); drawShift(); lobby.update(rows, live, making); drawBadge(); }
+  // Only the view that is shown is drawn (step 51): the other one is marked old and drawn when the person switches to it. The header's parts (the shift pill, the badge) are always drawn.
+  const old = {list: true, lobby: true};
+  function draw() { old.list = old.lobby = true; drawView("list"); drawShift(); drawView("lobby"); drawBadge(); }
+  function drawView(name) {
+    if (mode !== name || !old[name]) return;
+    old[name] = false;
+    if (name === "list") { drawNumbers(); drawControls(); drawTable(); drawSelection(); } else lobby.update(rows, live, making, partial);
+  }
 
   search.addEventListener("input", () => { view.query = search.value; keep.set("query", search.value); drawTable(); });
   kinds.addEventListener("change", () => { view.kind = kinds.value; keep.set("kind", view.kind); drawTable(); });
@@ -644,9 +734,11 @@ function homeMark() {
     for (const name of Object.keys(modeButtons)) modeButtons[name].classList.toggle("on", name === mode);
     const asList = mode === "list";
     for (const part of [kpis, controls, pick, tableBox]) part.hidden = !asList;
-    more.hidden = !asList || !hidden;
+    more.hidden = !asList || !(hidden || partial);
     lobby.node.hidden = mode !== "lobby";
     if (mode !== "lobby") lobby.hide();
+    if (!asList) listAsleep = true;
+    drawView("list"); drawView("lobby");  // a view that changed while it was not shown is drawn now
     if (superView) { const view = workbench || superView; if (mode === "super") view.show(); else view.hide(); }
   }
 
@@ -665,29 +757,28 @@ function homeMark() {
       ...(superView ? [{id: "super", label: t("board.shell.view.super"), kw: "super agent messages inbox chat", run: () => setMode("super")}] : [])],
     filters: FILTERS.map((name) => ({id: name, label: t("board.filter." + name), run: () => { view.filter = name; keep.set("filter", name); setMode("list"); drawControls(); drawTable(); }}))}));
 
-  function refresh(strict) {  // strict: an unanswered request is thrown (the poll counts it); a click's refresh ignores it
+  function refresh(strict) {  // the stream brings the rows (STORE); a click's refresh only closes the menu, so the rows held while it was open are drawn. Nothing asks the server: there is no state poll of its own (1.9)
     if (typeof SERVE === "undefined") return Promise.resolve();
-    return SERVE.post("/api/board", {}).then((data) => {
-      if (openMenu && strict === true) { later = data; return; }  // the poll waits; a click's refresh is the person's own act, the menu goes
-      closeMenu(false);
-      later = null;
-      apply(data);
-    }, (error) => { if (strict === true) throw error; });
+    if (strict !== true) closeMenu();
+    return Promise.resolve();
   }
   function apply(data) {
-    asOf = data.as_of;
+    if (data.as_of !== undefined) asOf = data.as_of;
     if (typeof CHAT !== "undefined") CHAT.seen(data.rows);  // the New task notice may be waiting for its task
     archiveTo = data.archive_to || "";
     paintElsewhere(DATA.serve ? data.held_elsewhere || [] : []);
     SHELL.vs(data.vscode);
     if (superView) (workbench || superView).setVscode(data.vscode);
     if (DATA.serve) { DATA.serve.kb_found = data.kb_found; DATA.serve.space = data.space; paintFound(data.kb_found); }
-    const text = JSON.stringify([data.rows, data.hidden, data.vscode || null, data.making || []]);
-    if (text !== shown) { rows = data.rows; making = data.making || []; hidden = data.hidden; vscode = data.vscode || null; shown = text; draw(); } else { paintStamp(); paintSpace(data.space); }
+    // The rows of the store are the same objects while nothing about them changed, so a change is found by looking at the objects (no whole-list text); a page with no store (a saved copy) compares the text.
+    const text = JSON.stringify([data.hidden, data.vscode || null, data.making || [], Boolean(data.partial)]) + "|" + (data.intents || "");
+    const sameRows = data.rows === rows || (data.rows.length === rows.length && (stored() ? data.rows.every((row, at) => row === rows[at]) : JSON.stringify(data.rows) === JSON.stringify(rows)));
+    if (text !== shown || !sameRows) { partial = Boolean(data.partial); rows = data.rows; making = data.making || []; hidden = data.hidden; vscode = data.vscode || null; shown = text; draw(); } else { paintStamp(); paintSpace(data.space); }
   }
   if (typeof SERVE !== "undefined") {
     SERVE.start(app);
+    STORE.start(DATA);  // 1.9: does nothing unless the server sent `core: "hub"` (a saved copy has none)
+    if (stored()) STORE.watch(onStore);
     SERVE.onChange(refresh);  // after a click the board is asked again in place, and the robots slide (a reload draws them from nothing)
-    if (DATA.serve.refresh) pollEvery(DATA.serve.refresh, () => (SERVE.busy() ? null : refresh(true)));
   }
 })();

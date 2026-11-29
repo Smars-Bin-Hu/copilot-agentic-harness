@@ -149,11 +149,11 @@ These numbers come from Copilot's own session records on one development compute
 
 - **A new chat is not free, and it saves less than it seems.** Its first call already carries about 55,000 tokens of tools, system text and rules. Half of all calls are less than 10,000 tokens above that. A new chat is cheaper than a cold old one only when the old one has grown well past it (about 100,000 tokens here), or when the model must change anyway.
 - **A pause of more than five minutes makes the next call cold** on a Claude model: reading a plan, or approving a call, usually takes longer. At a context of 64,000 tokens a cold call on Claude Sonnet 5.5 is about 16 credits; the same call warm is about 0.6.
-- **The tier matters most.** Claude Sonnet 5.5 and Claude Haiku 5.5 differ by 20 times on every kind of token. A mechanical step on the light tier costs a twentieth.
-- **Waiting inside a chat is not free either.** `harness wait` calls no model while it waits, but each return is a model call, and a wait of nine minutes outlives a five-minute cache: every return is a cold call. An hour of waiting for a job at that context is about seven cold calls (worked out from the numbers above, not measured). A long job should not hold a chat.
+- **Between tiers the price differs most.** Claude Sonnet 5.5 and Claude Haiku 5.5 differ by 20 times on every kind of token. A mechanical step on the light tier costs a twentieth.
+- **Waiting inside a chat is not free either.** `harness wait` calls no model while it waits, but each return is a model call, and a wait longer than the five-minute cache makes that return a cold call. So one wait is 240 seconds (`wait.lap_seconds` in `gate.json`; it was nine minutes, and every wait that ran out came back cold), and a wait for your approval is run at most 4 times in one turn (`wait.laps`): after that the agent writes where the work stands into `TASK.md` and ends its turn, and the board wakes it when you decide. Each lap is still one cached call at the size of the chat. A long job should not hold a chat.
 - **Compacting is itself a call that reads the whole context.** It is cheap while the cache is alive, and it pays only when the chat is near the limit of the model's window.
 
-In order of size, the ways to spend less are: pick the tier by the stage of the task; make fewer cold calls, and let one cold call do as much as it can; know how long the cache of the model lives; open a new chat only when the numbers say so; compact last.
+In order of size, the ways to spend less are: pick the tier by the stage of the task; make fewer cold calls, and let one cold call do as much as it can; know how long the cache of the model lives; open a new chat only when the numbers say so; compact last. Section 11 measures a long task and puts a smaller fixed start before all of these.
 
 ### What you can do today
 
@@ -165,3 +165,216 @@ In order of size, the ways to spend less are: pick the tier by the stage of the 
 ### What is planned
 
 A router in the harness that makes these choices for every message the board sends, and writes down each choice with its reason and its cost. See [05](05-design.md#the-task-is-the-memory-the-chat-is-rented-the-model-is-a-tier).
+
+## 11. A long task: where the money goes, and the plan
+
+A long task here is one task worked on for days: a person comes back to it twenty times or more, approves commands and answers questions on the way, and most of those times more than five minutes have passed. Section 10 gives the prices. This section explains where the credits of such a task go, what works best, and what the harness plans to do for you. **Of the plan, three small parts are built: the agent file of layer 1, which the board does not use yet; the shorter wait of layer 2 (one round of 240 seconds, at most 4); and the three questions of layer 4 in the evidence skill.** The rest is planned, and so is the router of section 10, whose rules this plan replaces.
+
+### What people run into
+
+- **One chat for the whole task.** The chat grows, and every step costs more than the one before.
+- **A break, then one more sentence.** After a meeting or a meal, the first message costs many times a normal one.
+- **An approval that costs a lot.** You approve a held command a few minutes late; the agent only sends the same command again, and that turn is expensive.
+- **A cheaper model or a compaction at the wrong moment.** Both can cost more than doing nothing.
+
+### Three things to know about an agent
+
+1. **Every model call sends the whole context again.** The model remembers nothing between calls. Reading a file or running a command is a call, and each call carries the whole history. So a task costs about the number of calls times the size of the context.
+2. **The cache lives five minutes.** A call within five minutes of the one before reads the context from the cache at the low price. After five minutes the whole context is written again at 25 times that price. The first message after a break costs about as much as 20 normal calls.
+3. **The context has two parts.** The fixed start (tool definitions and system text, about 52,000 tokens, sent with every call) and the history, which grows. A large context window does not make a chat cheap: it only lets the chat grow, and the price follows the tokens.
+
+Three things write the whole context again even inside the five minutes: a change of model, a change of the list of tools, and compacting a chat whose cache has run out.
+
+### Measured
+
+From Copilot's session records on one development computer (2026-11-26: 608 sessions, 5,758 AI credits). Most sessions were test runs, so the pauses are shorter than in real work: 86% of the messages came within five minutes of the call before them, and none after more than a day.
+
+**The fixed start of a chat**
+
+| What | Number |
+| --- | --- |
+| The first call of a chat with the default agent | about 52,000 tokens, of which about 30,000 are the definitions of 54 tools |
+| The same with a short list of tools (16 tools; measured with real Copilot through the board's own agent host) | about 31,000 tokens: 21,000 fewer on every call |
+| The same for the super agent's chat (5 tools) | about 19,000 tokens |
+| Tools the main agent ever called in the records | 29; 12 of them made 99% of 7,613 tool calls |
+| Text the harness itself adds (`AGENTS.md`, the instruction file, the names and descriptions of 35 skills) | about 6,600 tokens (worked out from the file sizes) |
+| The first call of a subagent (9 tools) | about 7,700 tokens |
+| One run of a subagent | 3 model calls and about 3 credits at the median; one run in ten took 10 calls or more and 11 to 12 credits |
+
+The fixed start moves with the Copilot version: about 38,000, 55,000 and 51,000 tokens on three versions seen.
+
+**The five minutes**
+
+| What | Number |
+| --- | --- |
+| Turns that began less than 5 minutes after the call before them | 293, of which 2 found no cache |
+| Turns that began more than 6 minutes after | 41, of which 38 found no cache |
+| Two calls inside one turn more than 6 minutes apart (a long command, a wait for a person) | 11, of which 6 found no cache at all |
+| A cold message at 55,000, 130,000 or 300,000 tokens (Claude Sonnet 5.5) | about 14, 32.5 or 75 credits |
+| The same message warm, at 64,000 or 300,000 tokens | about 0.6 or 3 credits |
+| What a new chat read again before it could work (measured once) | about 18,000 tokens in 12 files, mostly source files; about 19 credits until it could work |
+
+**One real task, estimated.** The usage report of one task on a work computer was read by hand: 32 turns in a day and a half, 380 tool calls, 2,359 credits, all in one chat. The report has no cache numbers, so the split below is fitted, not measured.
+
+| Where the credits went | Share |
+| --- | --- |
+| Calls times context, read warm: the chat grew from about 120,000 to about 460,000 tokens | 52% |
+| Cold returns: 11 of them, 3 after the approval of a command | 29% |
+| Not explained; three turns look like a wait of more than five minutes inside the turn | 18% |
+| Short prompts of the stop hook | 1% |
+
+On the small chats of the development computer, the fixed start is the larger part (74% when every message is taken as cold). On this large chat it is the other way round: the history is the larger part.
+
+### What works best
+
+- **One chat for each stage.** When the requirement is confirmed or the plan approved, go on in a new chat that reads the task's files.
+- **Keep the state in files, not in the conversation**: what is done, the next step, the files the next step needs. Then a chat can be replaced at any time.
+- **After a break of more than five minutes on a large chat, start a new chat.**
+- **Answer several open points in one message.** Each cold message pays the whole context once more.
+- **Change the model where one stage ends and the next begins**, not in the middle of work.
+- **Send large output to a file and read only the lines you need.** What enters the context is paid again with every later call.
+
+### What the harness will do for you
+
+The harness decides these things itself and logs what it did. It does not ask you each time.
+
+| Layer | What the harness will do | Worth, on the one real task (estimated) |
+| --- | --- | --- |
+| 1. A smaller fixed start | Open the chat of a task with an agent file that lists only the tools a task uses: 16, not 54 | 6% there; about 20% on small chats |
+| 2. Waiting, and coming back | While it waits for you, the agent looks again every 4 minutes, not every 9, at most 4 times; then it stops, and what you approve later is run by the board, with the results kept and given to the agent in one message. When you come back to a cold chat whose history is over the re-open line: a new chat. When the chat is warm and its history is over the compaction line: compact before the next message | a new chat on a cold return: 54% to 62%; the shorter wait alone: 17% |
+| 3. Model, thinking effort and window | A default by the kind of task (below), medium effort, no Opus unless you switch the enhanced mode on; a change of model happens where one stage ends and the next begins | not measured |
+| 4. Inside a turn | Rules for the agent: large output to a file, one command for a batch of queries, a subagent for a lookup that explores | one such lookup: about 3 credits in a subagent, several times that in a large main chat |
+
+The shares cannot be added. Together they come to about 71% on that task (56% to 74% when the two guesses of the estimate move). **All of this assumes that nothing is lost when a chat is replaced, which is not measured.** The design is in [05](05-design.md#the-cost-of-a-long-task-four-layers-planned).
+
+**The two lines.** Both are counted in tokens of history (the context above the fixed start), never as a share of the window. Both rest on R, what a new chat must read again before it can work.
+
+| Line | Value | With the default R of 18,000 |
+| --- | --- | --- |
+| Re-open (cold chat) | the larger of 2 × R and 60,000 | 60,000 |
+| Compaction (warm chat) | 2.5 × R + 55,000 | 100,000 |
+
+R cannot be known in advance. The harness will take the sizes of the files `TASK.md` names for the next step as a lower bound, use what the last new chat of the same task really read when there is one, and fall back to 18,000. After every new chat it will record what was really read. The lines are set high so that a wrong R does not turn the decision on a small chat, where little can be saved anyway. A new chat also needs a good handover: `TASK.md` written after the last file the turn changed. That mark says the state was written, not that it is complete.
+
+**Defaults by the kind of task**
+
+| Kind of task | Model | Window |
+| --- | --- | --- |
+| Development, knowledge base, design | Claude Sonnet | 200,000 |
+| Root cause analysis | Claude Sonnet; reading logs goes to a subagent on Claude Haiku | 200,000 |
+| Questions and answers | Claude Haiku | 100,000 |
+| Enhanced mode, when you switch it on | Claude Opus for the requirement and the plan of a development task, then back to the default | 200,000 |
+
+**The window.** The price follows the tokens, not the window. The window sets how far a chat can grow and when Copilot compacts by itself; inside a turn that is the only brake there is. So the default is the smaller window. A chat will be opened with the window of 1,000,000 tokens when the fixed start and R together are over about 100,000, or after Copilot had to compact twice in one stage because the window was full. A new chat does not carry the old history, so the size of the old chat does not matter for this.
+
+### A batch of queries: a file, yourself, or a subagent
+
+One tool call is one model call, and what it returns stays in the context. For a batch of queries (five to ten `sqlcmd` lines, for one), the agent asks itself three questions in this order:
+
+| Question | When the answer is yes |
+| --- | --- |
+| Can I write all the queries now? | Run them as one command or one script, send the output to a file in the task folder, read only the lines needed. No subagent |
+| Do I need the results as they are (for the evidence, to compare numbers), and is each one short? | Run them yourself, at the same time when you can |
+| Does the next query depend on the last result, will there be about four or more, do I need only the conclusion, and is it all read-only? | Give it to a read-only subagent, which brings back the conclusion and the numbers that matter |
+
+When no answer is yes: run it yourself.
+
+A subagent is cheap to start because it carries few tools and none of the main chat's history. It is not free: it pays its own start and its own calls, and several subagents pay several starts. Its summary cannot be checked from the main chat. A subagent on a stronger model than the main chat costs more than the main chat: in one measured task the main agent on Claude Haiku 5.5 spent 4.6 credits and the reviewer subagent on Claude Sonnet 5.5 spent 14.8.
+
+### What is not known
+
+- The same numbers on a work computer, measured and not read from a report: how long people stay away, how large a chat is, how long an approval takes.
+- How much is lost when a chat is replaced or compacted: what was said in the conversation and written in no file, and the rework that follows.
+- What a new chat must read again on a long task. It was measured once, at 18,000 tokens. The harness will estimate it from the files `TASK.md` names and correct it with what each new chat really read.
+- Whether a stronger model or deeper thinking at the requirement and the plan pays for itself in less rework.
+- Whether a plan is billed by credits or by requests. The numbers here are in AI credits.
+
+### What you can do today
+
+- Start a new chat when a stage ends, and after a long break on a large chat.
+- Answer several open points in one message.
+- Approve a held command soon after it appears, or expect the turn after it to cost a cold return.
+- Pick the model and the thinking effort yourself when you know the task is easy or hard. The defaults by kind of task above are a starting point, not a measured optimum.
+- Do not change the model in the middle of a working chat.
+- Keep `TASK.md` naming the next step and the files it needs. A new chat then reads those, not the whole folder.
+
+## 12. Measured: the board while tasks run
+
+This is about time on your machine, not model credits: a board that is slow while agents work also slows the agents.
+
+### The problem
+
+- While agents run, the board and the hooks wait for the same thing: file operations. On a slow office machine every file check can take milliseconds, because security software looks at each one.
+- Before 1.9 every view asked the board every 3 s, and every answer walked and recomputed every task, also the ones that had not changed. Most of the board's work was redoing what was already known.
+- So a busy board made each hook call slower, and every tool call of every running agent waited for its hook.
+
+### What 1.9 does
+
+- **One "changed" mark per task.** What writes a task (a hook judgment, a `harness` command, a file the board watches) marks it.
+- **Only the marked rows are rebuilt.** A rebuild of every task is only a safety net and runs rarely (see "The safety-net scan" below); a light one runs every 30 s for rows whose text depends on the clock.
+- **The task page comes in parts.** A part of a task with no new mark answers "same" without reading a file. A walk of a task folder uses the directory entries, and a file that did not change is not opened again.
+- **Background loops ask the file system only when something they depend on changed.**
+- **The hook judging service tells the board which session it judged**, so the board looks at the hook log only every 15 s, as a fallback.
+- These memories serve only the board. Hooks, the gate and the `harness` commands still read the files every time, so nothing they decide rests on a remembered value.
+
+### Before and after
+
+Measured on a Mac copy slowed down to behave like a slow office machine: a file read or listing costs 2 ms, a write 30 ms, a rename 100 ms, a Python start 0.55 s, and at most two file operations run at a time. The copy has 21 tasks (one with 712 result files). The load is a replay of a real capture of 10 agents working at once (222 hook calls). File checks are counted by the board's own meter, per minute.
+
+| | 1.8 board | 1.9 before the marks | 1.9, first step | 1.9 |
+| --- | ---: | ---: | ---: | ---: |
+| Every page closed: file checks | 4,713 | 19,621 | 5,345 | 591 |
+| Every page in the background: file checks | | | 5,521 | 688 |
+| Four pages open, nothing running: the board's own file checks | 268,522 | 42,869 | 8,373 | 3,514 |
+| During the replay: the board's own file checks | 45,798 | 30,832 | 6,905 | 3,562 |
+| During the replay: requests of an open task page, per minute | | | | 3 |
+| During the replay: one request of the task page, average | (one `/api/board`: 25 s) | 2,030 ms | 186 ms | 235 ms |
+| During the replay: one request of the task page, slowest | | | 51.9 s | 5.3 s |
+| During the replay: a hook's PreToolUse, median | 33.1 s | 24.3 s | 7.2 s | 8.1 s |
+| During the replay: hook calls that timed out and ran without a judgment | 3 | 0 | 0 | 0 |
+
+- "1.9 before the marks" is the new serving core as it was before the work above: every view already shares one state, but every task is still rebuilt. "1.9, first step" is the marks, the rebuild of marked rows and the task page's memo; "1.9" adds the safety-net scan, the pages that are told instead of asking, and the buttons that answer at once.
+- The hook times also contain the work on judging hook calls side by side, which landed with the first step. With the board's changes alone the median went from 24.3 s to 18.7 s. Since then the median moved from 7.2 s to about 8 s: at that load the hooks and the board share two file lanes of the slowed copy, and most of the work in them is now the hooks' own.
+- A page that is open takes about 0.25 s to show a task a hook changed, in all five places (the List, the Lobby, the Super queue, its badge and the task's own page), when the machine is quiet. During the replay the median is 0.5 to 2.5 s and the worst about 8.6 s.
+
+### The safety-net scan
+
+The board learns of almost every change without looking: a `harness` command tells it, the hook judging service tells it after every tool call and every message of an agent it judged, and the board's own buttons tell it. Three rare cases tell nobody: a task file edited by hand, a hook call that a hook process judged by itself (no board service, or a late answer), and a notice we forgot to wire. For these the board looks at files on a timer.
+
+A missed change only makes the screen late. The hooks, the gate and the `harness` commands never read the board's memory, and a button pressed on a stale screen runs the same code as the command, which reads the files again and refuses what no longer holds. So this insurance is kept cheap:
+
+- **A rebuild of every task every 15 minutes**, not every 2. An agent often works 10 to 20 minutes in one stretch, and each of its calls tells the board anyway.
+- **It backs off while it finds nothing.** After 10 scans in a row with no difference the interval becomes 30 minutes, after 5 more 1 hour, after 2 more 2 hours (the most). One scan that finds a difference sets it back to 15 minutes. A difference is a row that the rebuild computes otherwise than the board held it, in something that does not change with the clock, for a task nothing had marked. The count lives in the board process; a restart begins at 15 minutes.
+- **Only tasks that are neither paused nor closed are scanned.** A paused task joins again when it is resumed: a resume through the board, a command or an agent's call tells the board, and each scan reads the one state file of a paused task to see whether it is still paused.
+- **Only while somebody looks.** With no page open and visible, the timers stop: no scan, no watch of files, no clock rows. A change the board is told of is still applied at once, page or no page.
+- **One rebuild when a page connects or comes back to the foreground**, so what you look at is fresh when you look.
+- **No refresh button.** There is nothing to press and nothing to wonder about.
+
+What you may notice: the five files a task is steered by (`TASK.md`, `REQ.md`, `PLAN.md`, `TODO.md` and the state file) are watched, and a hand edit of one shows within 15 s while a page is open. A hand edit of any other file of a task shows when the agent is told of it (the message itself tells the board), when you come back to the page, or at the next scan. Editing task files by hand is not what the harness expects of you anyway.
+
+### Second step: the screen moves at the press, urgent changes first
+
+- **At the press, the page draws what you asked for**, before the board answers: "Pausing…" beside the state the task still has, a new task as a grey row, a decision as "Sent: Approve", "Saving…" beside a setting. The board says at once that it took the call, so another open tab draws the same. The confirmed state replaces it when it comes; nothing is drawn as done before it is.
+- **"Not applied" is not "failed".** When the task had already changed (paused already, closed meanwhile), the page says so in a neutral line that goes by itself. Words you sent that did not apply are kept on the page with Copy and Retry.
+- **Urgent changes are built first and alone.** A call that may change what you see (a held or refused call, a question, a write, the first call after a wait, the board's own buttons) rebuilds that task's row at once. A read of a task already at work waits up to 5 s and is built with others. Big rebuilds go a few rows at a time, with urgent ones in between, and a row whose text changes with the clock is rebuilt at the moment it changes.
+- **The List redraws only the rows that changed.**
+
+Measured the same way, old and new code back to back on the same machine (10 tasks working, a hook moves one task to "waiting for you"):
+
+| | before | after |
+| --- | ---: | ---: |
+| Press to the intent drawn on the row (List menu Pause, approve, void, new task, rename) | the button said "Working…" until the answer | 2 to 9 ms |
+| Another open tab learns of the press | at the result | 3 to 6 ms |
+| "Waiting for you" reaches the List, median | 2.9 to 13.7 s | 1.8 to 3.4 s |
+| The same, worst | 11.5 to 14 s | 3.8 to 9.4 s |
+| 201 tasks: the page's work for one change, median / worst | 58 / 63 ms | 14 / 37 ms |
+| A hook's PreToolUse, median | 5.2 to 5.5 s | 5.2 to 5.6 s |
+| Right after a busy stretch: rounds where the board's memory differed from a fresh computation | 8 of 13 | 0 of 15 |
+
+The slowed copy charges more for a file operation than the office machine does. Measured there later (one run): reading a small file takes about 0.2 ms, a write about 1 ms, a rename about 1 ms, but starting a Python process 0.4 s at the median, over 5 s for one start in ten, and much more when several start at once. So on that machine the board's file work weighs far less than these tables suggest, and the hooks' own process starts weigh more.
+
+### What is not solved yet
+
+- What the board costs while nothing happens grows with the number of open tasks and with the number of files in their folders, so one number for "the board at rest" says little. Close or archive the tasks that are done.
+- With 10 tasks running at once on the slowed copy, a change still takes 2 to 3 s to reach the List, at worst about 9 s: building one row costs its file operations, and they queue behind the hooks'. That is the right priority, the agents' work before the freshness of the screen. On the office machine, where file operations are cheaper, this should be shorter; it is being measured there.
+- The first rebuild after the board starts covers every task in one piece (about 40 s with 200 tasks on the slowed copy). The open tasks are shown first and the closed ones follow; the List says so meanwhile.

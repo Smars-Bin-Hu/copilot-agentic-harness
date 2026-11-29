@@ -51,6 +51,7 @@ const setTimeout_ = (f, ms) => { const t = {f, at: now + ms, on: true}; timers.p
 const clearTimeout_ = (t) => { if (t) t.on = false; };
 const advance = (ms) => { const end = now + ms; for (;;) { const next = timers.filter((t) => t.on && t.at <= end).sort((a, b) => a.at - b.at)[0]; if (!next) break; now = next.at; next.on = false; next.f(); } now = end; };
 const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+const calls = [], markedNow = new Set();  // the marks the page's calls were given; the (task|act) pairs the store would say are on their way
 const acts = [];  // the pending POSTs to /api/act: {body, ok(data), no(message)}
 const fetch_ = (path, opts) => {
   const body = JSON.parse(opts.body || "{}");
@@ -58,9 +59,9 @@ const fetch_ = (path, opts) => {
   return new Promise((resolve) => acts.push({body, ok: (data) => resolve({ok: true, json: () => Promise.resolve(data)}), no: (message) => resolve({ok: false, status: 409, json: () => Promise.resolve({error: message})})}));
 };
 const code = fs.readFileSync(process.argv[2], "utf8");
-const make = new Function("DATA", "document", "window", "location", "history", "fetch", "Node", "h", "t", "plainWords", "isEnter", "copyCommand", "requestAnimationFrame", "setTimeout", "clearTimeout", "CHAT", "AUTORUN", "DOCK", "TERM",
+const make = new Function("DATA", "document", "window", "location", "history", "fetch", "Node", "h", "t", "plainWords", "isEnter", "copyCommand", "requestAnimationFrame", "setTimeout", "clearTimeout", "CHAT", "AUTORUN", "DOCK", "TERM", "ACTIONS",
   code + "\nreturn SERVE;");
-const SERVE = make({serve: {actions: ["approve-plan", "confirm-req", "accept"]}}, document, {addEventListener() {}}, {hash: "", pathname: "/", reload() {}}, {replaceState() {}}, fetch_, Node_, h, (k) => k, (s) => String(s), () => false, () => {}, (f) => f(), setTimeout_, clearTimeout_, {}, {}, {}, {});
+const SERVE = make({serve: {actions: ["approve-plan", "confirm-req", "accept"]}}, document, {addEventListener() {}}, {hash: "", pathname: "/", reload() {}}, {replaceState() {}}, fetch_, Node_, h, (k) => k, (s) => String(s), () => false, () => {}, (f) => f(), setTimeout_, clearTimeout_, {}, {}, {}, {}, {call: (path, body, mark) => { calls.push(mark); return SERVE.post(path, body); }, marked: (task, act) => markedNow.has(task + "|" + act)});  // ACTIONS: the store is off here, so a marked call is the plain post
 let refreshed = 0; SERVE.onChange(() => { refreshed++; });
 const row = {name: "task-one"}, item = {action: "approve-plan"};
 const button = () => h("button", {class: "act", "data-label": "Approve plan"}, "Approve plan");
@@ -167,6 +168,35 @@ assert.strictEqual(windows().length, 1);                            // it comes 
 assert.ok(windows()[0].textContent.includes("still not right")); assert.strictEqual(field().value, "NOPE");
 """)
 
+    def test_pause_and_resume_are_worked_out_behind_with_a_mark_and_a_redrawn_button_says_working(self) -> None:
+        self.run_js(r"""
+const b = button(); b.setAttribute("data-label", "Pause"); BODY.append(b);
+SERVE.act(b, row, {action: "pause"}); await flush();
+const p = acts.shift(); assert.strictEqual(p.body.action, "pause"); assert.strictEqual(p.body.step, "act"); assert.deepStrictEqual(calls[0], {act: "pause"});
+assert.strictEqual(b.disabled, true); assert.strictEqual(b.textContent, "board.serve.working");     // pending: the click's own frame
+SERVE.act(b, row, {action: "pause"}); await flush(); assert.strictEqual(acts.length, 0);            // not twice
+p.ok({result: {}}); await flush();
+assert.strictEqual(refreshed, 1);
+markedNow.add("task-one|pause");                                                                      // the store's mark is on until the row shows it
+const redrawn = button(); BODY.append(redrawn); assert.strictEqual(SERVE.running("task-one", "pause", redrawn), true);
+assert.strictEqual(redrawn.disabled, true); assert.strictEqual(redrawn.textContent, "board.serve.working");
+assert.strictEqual(SERVE.running("task-two", "pause"), false);
+markedNow.clear(); assert.strictEqual(SERVE.running("task-one", "pause"), false);
+// a refusal: the button has its words back and the reason is told as it always was
+const c = button(); c.setAttribute("data-label", "Resume"); c.textContent = "Resume"; BODY.append(c);
+SERVE.act(c, row, {action: "resume"}); await flush();
+acts.shift().no("the task is not paused"); await flush();
+assert.strictEqual(c.disabled, false); assert.strictEqual(c.textContent, "Resume"); assert.ok(windows()[0].textContent.includes("the task is not paused"));
+""")
+
+    def test_the_dialogs_of_close_and_archive_and_the_code_window_run_through_actions(self) -> None:
+        serve = (WEB / "serve.js").read_text(encoding="utf-8")
+        self.assertIn('ACTIONS.call("/api/close"', serve)
+        self.assertIn('ACTIONS.call("/api/archive"', serve)
+        self.assertIn('ACTIONS.call("/api/act", {...body, step: "act", code', serve)
+        self.assertNotIn('post("/api/close", {task: row.name, reason', serve)
+        self.assertNotIn('post("/api/archive", body("act"))', serve)
+
     def test_accept_with_held_calls_goes_on_behind_after_the_second_yes(self) -> None:
         self.run_js(r"""
 const b = button(); b.setAttribute("data-label", "Accept and close"); BODY.append(b);
@@ -180,6 +210,42 @@ advance(800); assert.strictEqual(windows().length, 0); assert.strictEqual(SERVE.
 send.no("a call changed"); await flush();
 assert.strictEqual(windows().length, 1); assert.ok(windows()[0].textContent.includes("a call changed")); assert.strictEqual(b.disabled, false);
 """)
+
+    def test_batch_c_the_rest_of_the_buttons_run_through_actions_and_the_waiting_ones_stay_as_they_were(self) -> None:
+        def page(name: str) -> str:
+            return (WEB / name).read_text(encoding="utf-8")
+
+        moved = {"desk.js": ["/api/compact", "/api/title", "/api/setting", "/api/chatconfig", "/api/resume", "/api/tell", "/api/fileop"], "super.js": ["/api/compact", "/api/resume", "/api/title", "/api/autorun/stop"],
+                 "autorun.js": ["/api/autorun/on", "/api/autorun/stop"], "live.js": ["/api/bgstop"], "run.js": ["/api/run", "/api/send"], "reply.js": ["/api/resume"], "lobby.js": ["/api/making"], "readyui.js": ["/api/hook-ack", "/api/integrity"],
+                 "board.js": ["/api/void", "/api/act"], "dock.js": ["/api/skill"], "settings.js": ["/api/setup"], "serve.js": ["/api/send"]}
+        for name, paths in moved.items():
+            text = page(name)
+            for path in paths:
+                self.assertRegex(text, r'ACTIONS\.(call|raw)\("' + path + '"', (name, path))
+        for name, path in (("desk.js", "/api/compact"), ("desk.js", "/api/title"), ("desk.js", "/api/resume"), ("desk.js", "/api/tell"), ("live.js", "/api/bgstop"), ("autorun.js", "/api/autorun/stop"), ("board.js", "/api/void"), ("lobby.js", "/api/making")):
+            self.assertNotIn('SERVE.post("' + path + '"', page(name), (name, path))
+        self.assertIn('ask("/api/setting", {task, id: model.value, thinking: level.value, context}, {act: "setting"})', page("chat.js"))  # `ask` takes the mark: actions.js
+        self.assertIn('ACTIONS.raw("/api/autorun/on"', page("autorun.js"))  # these answer {ok, ...}: raw
+        self.assertIn('SERVE.post("/api/autorun/on", {task: row.name, step: "preview"})', page("autorun.js"))  # the preview is a read
+        self.assertIn('op === "raw" ? SERVE.post("/api/fileop"', page("desk.js"))  # reading a file is a read
+        self.assertIn('body.op !== "list" ? ACTIONS.call("/api/draft"', page("desk.js"))
+        for text in ("desk.js", "super.js", "dock.js", "run.js", "settings.js", "board.js"):  # the existing word, and no new message key
+            self.assertIn('t("waits.intent.saving")' if text == "settings.js" else 't("board.serve.working")', page(text), text)  # step 51: a save of Settings says "Saving…" (the class-2 look)
+        # what must be answered before the page can go on stays as it was: the answer's content is drawn, or the pairing, the restart or a picker is the point
+        for name, path in (("reply.js", "/api/unqueue"), ("chat.js", "/api/undo"), ("rounds.js", "/api/rewind"), ("task.js", "/api/verdict"), ("task.js", "/api/export"), ("desk.js", "/api/inbox"), ("desk.js", "/api/intake"),
+                           ("servers.js", "/api/connections"), ("machine.js", "/api/machine"), ("wizard.js", "/api/language"), ("shell.js", "/api/reboard"), ("stop.js", "/api/shutdown"), ("wall.js", "/api/wallpick"), ("wall.js", "/api/wallfolder"),
+                           ("term.js", "/api/term"), ("settings.js", "/api/gh"), ("workbench.js", "/api/super/recharge")):
+            self.assertNotRegex(page(name), r'ACTIONS\.(call|raw|run)\([^)]{0,40}"' + path + '"', (name, path))
+        self.assertIn('"actions.js"', (WEB.parent / "taskhtml.py").read_text(encoding="utf-8").split('build("setup.html"')[1].split("\n")[0])  # the setup page uses readyui.js and dock.js, which now call it
+
+    def test_the_save_of_a_settings_page_answers_at_once(self) -> None:
+        # the newcomer walk of 3b: Settings > You > Save stayed "Save" and clickable while a slow save ran (the page's own call, not one worked out behind)
+        text = (WEB / "settings.js").read_text(encoding="utf-8")
+        start = text.index("function wizardSection(")
+        part = text[start:text.index("function packsSection(", start)]
+        self.assertIn('saving = true; button.disabled = true; button.textContent = t("waits.intent.saving");', part)
+        self.assertIn("Promise.resolve(main.go()).then(back, back);", part)
+        self.assertIn('disabled: saving ? "disabled" : null}, t(saving ? "waits.intent.saving" : "settings.save")', part)  # a footer drawn again while it saves (a keystroke) stays "Working…" (round 2 of the breaker)
 
     def test_the_buttons_of_the_page_ask_the_registry(self) -> None:
         common = (WEB / "common.js").read_text(encoding="utf-8")

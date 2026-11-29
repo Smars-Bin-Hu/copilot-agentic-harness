@@ -10,11 +10,12 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 import support  # noqa: F401 - HARNESS_VSCODE_CLI=off
+from support import counting_stats
 from taskcase import SESSION, TASK, TaskCase
 from test_ahp import FakeHost, TOKEN
 from test_boardserve import ServeCase
 
-from core import ahp, tasks
+from core import ahp, connections as conn_core, tasks
 from modules.task import chatlink, chatstream, task as task_ops, tasklife, tasksub, vslink
 
 
@@ -107,6 +108,72 @@ class KeepTests(TaskCase):
         self.assertNotIn("chat", self.data())
         self.assertFalse(chatlink.keep(self.root, TASK, None))
         self.assertFalse(chatlink.keep(self.root, ".workspace/sandbox/tasks/nope", binding))
+
+    def binding(self, **more: Any) -> Dict[str, Any]:
+        return dict({"session": "ahp-session:/a", "chat": "ahp-chat:/a", "title": "A", "how": "sdk", "bound_at": "2026-10-31T00:00:00+00:00", "sdk": SESSION}, **more)
+
+    def test_an_unchanged_binding_never_touches_the_lock(self) -> None:
+        self.new()
+        self.assertTrue(chatlink.keep(self.root, TASK, self.binding()))
+        with mock.patch.object(chatlink, "state_lock", side_effect=AssertionError("locked")) as lock:
+            self.assertFalse(chatlink.keep(self.root, TASK, self.binding(title="Other")))
+            self.assertFalse(chatlink.keep(self.root, ".workspace/sandbox/tasks/nope", self.binding()))
+        lock.assert_not_called()
+        self.assertTrue(chatlink.keep(self.root, TASK, None))
+        with mock.patch.object(chatlink, "state_lock", side_effect=AssertionError("locked")):
+            self.assertFalse(chatlink.keep(self.root, TASK, None))
+
+    def test_a_changed_binding_takes_the_lock_and_writes_with_the_model_kept(self) -> None:
+        self.new()
+        self.assertTrue(chatlink.keep(self.root, TASK, self.binding(model="gpt-x")))
+        locks = []
+        real = chatlink.state_lock
+
+        def spy(path: Any) -> Any:
+            locks.append(path)
+            return real(path)
+        with mock.patch.object(chatlink, "state_lock", spy):
+            self.assertTrue(chatlink.keep(self.root, TASK, self.binding(chat="ahp-chat:/b")))
+        self.assertEqual(len(locks), 1)
+        self.assertEqual(self.data()["chat"], self.binding(chat="ahp-chat:/b", model="gpt-x"))
+
+    def other_writer(self, chat: Optional[Dict[str, Any]]) -> Any:
+        """A state_lock that, as it is asked for, lets another process write the task first (what the lock is there for)."""
+        real = chatlink.state_lock
+        root = self.root
+
+        def lock(path: Any) -> Any:
+            data = tasks.read(root, TASK)
+            if chat is None:
+                data.pop("chat", None)
+            else:
+                data["chat"] = chat
+            chatlink.atomic_write(path, data)
+            return real(path)
+        return lock
+
+    def test_a_binding_changed_by_another_writer_before_the_lock_is_read_again(self) -> None:
+        self.new()
+        theirs = self.binding(chat="ahp-chat:/b", model="mine")
+        with mock.patch.object(chatlink, "state_lock", self.other_writer(theirs)):
+            self.assertFalse(chatlink.keep(self.root, TASK, self.binding(chat="ahp-chat:/b")))  # it holds what we wanted: no write
+        self.assertEqual(self.data()["chat"], theirs)
+        third = self.binding(chat="ahp-chat:/c")
+        with mock.patch.object(chatlink, "state_lock", self.other_writer(theirs)):
+            self.assertTrue(chatlink.keep(self.root, TASK, third))  # a different one: written, with the model read inside the lock
+        self.assertEqual(self.data()["chat"], dict(third, model="mine"))
+
+    def test_a_task_file_gone_before_the_lock_is_false(self) -> None:
+        self.new()
+        real = chatlink.state_lock
+        path = tasks.state_file(self.root, TASK)
+
+        def lock(p: Any) -> Any:
+            p.unlink()
+            return real(p)
+        with mock.patch.object(chatlink, "state_lock", lock):
+            self.assertFalse(chatlink.keep(self.root, TASK, self.binding()))
+        self.assertFalse(path.exists())
 
 
 class SubLineTests(TaskCase):
@@ -730,6 +797,115 @@ class LinkTests(LinkCase):
         self.assertNotIn("chat", self.data())
 
 
+class ModelsPaceTests(LinkCase):
+    """1.9.x: the models are read every MODELS_EVERY only while a reader asked lately, else every MODELS_IDLE (the loop's clock is driven here)."""
+
+    def run_loop(self, seconds: float, readers: Dict[float, str] = {}) -> List[float]:
+        now = [1000.0]
+        reads: List[float] = []
+        fired = set()
+        link = self.link
+        link.models_wanted_at = -1e9
+
+        class Fake:
+            def next_notice(self, wait: float) -> None:
+                now[0] += 1.0
+                if now[0] - 1000.0 >= seconds:
+                    link.stop_flag.set()
+                for at, name in readers.items():
+                    if at not in fired and now[0] - 1000.0 >= at:
+                        fired.add(at)
+                        getattr(link, name)()
+                return None
+
+            def reading(self) -> bool:
+                return True
+
+        link.listed_at = now[0]  # the first list and read were just made
+        with mock.patch.object(vslink.time, "monotonic", lambda: now[0]), \
+                mock.patch.object(link, "_models", lambda _l: reads.append(now[0] - 1000.0)), \
+                mock.patch.object(link, "_list"), mock.patch.object(link, "_look"), mock.patch.object(link, "_autorun"), \
+                mock.patch.object(link, "_starts"), mock.patch.object(link, "_follow"), mock.patch.object(link, "_login_done"):
+            link.stop_flag.clear()
+            link._background(Fake(), True)
+        return reads
+
+    def test_with_no_reader_there_is_no_read_for_a_minute_after_the_first(self) -> None:
+        reads = self.run_loop(60.0)
+        self.assertEqual(reads, [])  # the first read is made by `_serve`, not by the loop
+
+    def test_with_no_reader_the_next_read_comes_after_the_idle_time(self) -> None:
+        reads = self.run_loop(250.0)
+        self.assertEqual(int(reads[0]), int(vslink.MODELS_IDLE))  # (a later one at 180 s is the whole new list, as before)
+
+    def test_a_reader_called_brings_the_reads_back_every_fifteen_seconds(self) -> None:
+        for name in ("model_list", "model_table", "copilot"):
+            reads = self.run_loop(60.0, {1.0: name})
+            self.assertEqual(reads, [15.0, 30.0, 45.0, 60.0], name)
+
+    def test_the_status_reader_the_page_polls_does_not_count(self) -> None:
+        self.assertEqual(self.run_loop(60.0, {1.0: "status"}), [])
+
+    def test_the_quick_reads_after_a_token_are_unchanged(self) -> None:
+        self.link.models_quick_until = 1000.0 + 10.0
+        reads = self.run_loop(20.0)
+        self.assertEqual(reads[:4], [2.0, 4.0, 6.0, 8.0])  # until the quick time is over (10 s)
+
+
+    def test_no_page_looking_the_models_are_not_read_again_but_the_first_read_is_always_made(self) -> None:
+        """1.9.x (the hub core): the list serves what a page shows, so it is read again only while a page looks; `looking` is set by the board."""
+        asked: List[str] = []
+
+        class Host:
+            def subscribe(self, resource: str) -> Any:
+                asked.append(resource)
+                raise ahp.AhpError("no")
+
+        link = self.link
+        link.looking = lambda: False
+        self.assertIs(link._models(Host()), True)  # nothing was read yet: it is read, whoever looks
+        self.assertEqual(asked, ["ahp-root:/"])
+        link.models_read = True
+        self.assertIs(link._models(Host()), False)
+        self.assertEqual(asked, ["ahp-root:/"])  # not asked again
+        link.looking = lambda: True
+        self.assertIs(link._models(Host()), True)
+        self.assertEqual(len(asked), 2)
+
+    def test_a_read_that_was_not_made_is_tried_at_the_next_turn_not_after_the_idle_time(self) -> None:
+        link = self.link
+        tries: List[float] = []
+        link.models_wanted_at = 1000.0
+        now = [1000.0]
+        front = [False]
+
+        class Fake:
+            def next_notice(self, wait: float) -> None:
+                now[0] += 1.0
+                if now[0] - 1000.0 >= 40:
+                    link.stop_flag.set()
+                if now[0] - 1000.0 >= 30:
+                    front[0] = True
+                return None
+
+            def reading(self) -> bool:
+                return True
+
+        def models(_link: Any) -> bool:
+            tries.append(now[0] - 1000.0)
+            return front[0]
+
+        link.listed_at = now[0]
+        with mock.patch.object(vslink.time, "monotonic", lambda: now[0]), mock.patch.object(link, "_models", models), \
+                mock.patch.object(link, "_list"), mock.patch.object(link, "_look"), mock.patch.object(link, "_autorun"), \
+                mock.patch.object(link, "_starts"), mock.patch.object(link, "_follow"), mock.patch.object(link, "_login_done"):
+            link.stop_flag.clear()
+            link._background(Fake(), True)
+        self.assertEqual(tries[0], 15.0)  # due after the wanted pace
+        self.assertEqual(tries[1:3], [16.0, 17.0])  # not read: the next turn asks again
+        self.assertEqual(tries[-1], 30.0)  # a page looks again: read at once (and not again before the next 15 s)
+
+
 class NotReadyTests(LinkCase):
     def test_no_endpoint_means_not_ready_with_a_reason_and_a_try_again_that_then_works(self) -> None:
         state = {"fail": True}
@@ -900,3 +1076,155 @@ class BusyHostTests(LinkCase):
         self.assertEqual(self.link.live(TASK, "rev-1"), {"rev": "rev-1", "same": True})  # the Live tab keeps what it shows
         with mock.patch.object(vslink, "KEEP_SHOWN", 0.0):
             self.assertFalse(self.row()["chat"]["bound"])  # and after a while it says the link is lost, as before
+
+
+class QuietLookTests(LinkCase):
+    """1.9.x (step 36): the board's own loops ask the file system for nothing while nothing changed."""
+
+    def ready_host(self) -> Any:
+        """The board's own host as `ready`, started with the settings of now."""
+        host = self.link.own_host()
+        host.state = "ready"
+        host.given = host._mark(dict(host.extra() or {}), host._held())
+        return host
+
+    def test_a_second_look_at_the_host_settings_asks_the_files_a_few_times_not_hundreds(self) -> None:
+        host = self.ready_host()
+        with counting_stats() as first:
+            self.assertFalse(self.link.host_stale())
+        with counting_stats() as second:
+            self.assertFalse(self.link.host_stale())
+        self.assertFalse(host.stale())  # the answer with nothing kept is the same
+        self.assertLessEqual(len(second), 25, second)  # a fixed number of looks (the signature), whatever the settings hold; the first look worked the mark out as before
+        self.assertLess(len(second), len(first))
+
+    def test_a_changed_settings_file_is_seen_at_the_next_look(self) -> None:
+        self.ready_host()
+        self.assertFalse(self.link.host_stale())
+        self.assertFalse(self.link.host_stale())
+        tools = self.root / "tools-here"
+        tools.mkdir()
+        conn_core.write_env(self.root, {"HARNESS_TOOL_PATH": str(tools)})  # a tool folder in Local: the host holds the PATH it started with
+        self.assertTrue(self.link.host_stale())
+        host = self.link.own_host()
+        host.given = host._mark(dict(host.extra() or {}), host._held())  # the host started again with it
+        self.assertFalse(self.link.host_stale())
+        conn_core.write_env(self.root, {"HARNESS_TOOL_PATH": None})
+        self.assertTrue(self.link.host_stale())
+
+    def test_a_policy_file_that_comes_into_being_is_seen(self) -> None:
+        from modules.task import hostmemo
+
+        memo = hostmemo.Memo(self.root)
+        calls: List[int] = []
+        self.assertEqual(memo.get(lambda: calls.append(1) or "a"), "a")
+        self.assertEqual(memo.get(lambda: calls.append(1) or "b"), "a", "nothing moved: the kept mark")
+        (self.root / ".harness" / "policies" / "target.override.json").write_text("{}", encoding="utf-8")
+        self.assertEqual(memo.get(lambda: calls.append(1) or "c"), "c")
+        self.assertEqual(len(calls), 2)
+
+    def test_a_kept_mark_ends_with_its_age_and_a_signature_that_cannot_be_read_keeps_nothing(self) -> None:
+        from modules.task import hostmemo
+
+        now = [0.0]
+        memo = hostmemo.Memo(self.root, clock=lambda: now[0], max_age=60.0)
+        answers = iter("abcdef")
+        self.assertEqual(memo.get(lambda: next(answers)), "a")
+        now[0] = 59.0
+        self.assertEqual(memo.get(lambda: next(answers)), "a")
+        now[0] = 61.0
+        self.assertEqual(memo.get(lambda: next(answers)), "b", "old: worked out again")
+        with mock.patch.object(hostmemo, "stamp", side_effect=PermissionError("no")):
+            self.assertEqual(memo.get(lambda: next(answers)), "c")
+            self.assertEqual(memo.get(lambda: next(answers)), "d", "no signature: nothing is kept")
+
+    def test_a_yes_of_the_kept_mark_is_checked_against_the_files(self) -> None:
+        host = self.ready_host()
+        self.assertFalse(self.link.host_stale())
+        with mock.patch.object(host, "stale", side_effect=[True, False]):
+            self.assertFalse(self.link.host_stale(), "the kept mark said stale, the files as they are say the host is current")
+
+    def test_the_look_at_the_tasks_reads_only_the_open_ones_the_board_names(self) -> None:
+        self.link.open_hint = lambda: []
+        with counting_stats() as seen:
+            self.assertEqual(self.link._entries(hinted=True), [])
+        self.assertEqual(seen, [], "no open task in the snapshot: no file is looked at")
+        self.link.open_hint = lambda: [TASK]
+        self.assertEqual([item["task"] for item in self.link._entries(hinted=True)], [TASK], "a change in the snapshot is seen at the next look")
+        self.link.open_hint = lambda: None  # no hub yet
+        self.assertEqual([item["task"] for item in self.link._entries(hinted=True)], [TASK], "listed as before")
+        self.link.open_hint = lambda: 1 / 0
+        self.assertEqual([item["task"] for item in self.link._entries(hinted=True)], [TASK], "a hint that fails is no hint")
+        self.link.open_hint = lambda: []
+        self.assertEqual([item["task"] for item in self.link._entries()], [TASK], "a question about one task lists the folders: a task the snapshot does not hold yet is there")
+
+    def view(self, mark: Any = 1, session: str = SESSION, name: str = "job1") -> Callable[[], List[Dict[str, Any]]]:
+        return lambda: [{"task": TASK, "name": name, "session_id": session, "mark": mark}]
+
+    def test_with_the_hubs_rows_a_task_file_is_read_only_when_its_mark_moved(self) -> None:
+        marks = [1]
+        self.link.open_view = lambda: [{"task": TASK, "name": "job1", "session_id": SESSION, "mark": marks[0]}]
+        with mock.patch.object(tasks, "read", wraps=tasks.read) as first:
+            found = self.link._entries(hinted=True)
+        self.assertEqual([(item["task"], item["name"], item["session_id"]) for item in found], [(TASK, "job1", SESSION)])
+        self.assertEqual(len(first.call_args_list), 1, "the first look reads the file")
+        with mock.patch.object(tasks, "read", wraps=tasks.read) as second:
+            again = self.link._entries(hinted=True)
+        self.assertEqual(second.call_args_list, [], "the mark did not move: no file is looked at")
+        self.assertEqual(again, found)
+        again[0]["chat"] = {"session": "changed"}  # a caller (`_adopt`) changes its entry: the memory is not touched
+        self.assertNotEqual(self.link._entries(hinted=True)[0].get("chat"), {"session": "changed"})
+        marks[0] = 2
+        with mock.patch.object(tasks, "read", wraps=tasks.read) as third:
+            self.link._entries(hinted=True)
+        self.assertEqual(len(third.call_args_list), 1, "the mark moved: the file is read again")
+
+    def test_a_change_of_the_file_is_seen_when_the_mark_moves_and_a_closed_task_goes(self) -> None:
+        marks = [1]
+        self.link.open_view = lambda: [{"task": TASK, "name": "job1", "session_id": SESSION, "mark": marks[0]}]
+        self.assertEqual(self.link._entries(hinted=True)[0]["chat"], None)
+        with task_ops.locked(self.root, TASK) as data:
+            data["chat"] = {"session": "ahp-session:/abc", "chat": "ahp-chat:/abc", "how": "board"}
+        self.assertEqual(self.link._entries(hinted=True)[0]["chat"], None, "no signal yet: the last read stands (the hub's slow look is the net)")
+        marks[0] = 2
+        self.assertEqual(self.link._entries(hinted=True)[0]["chat"]["how"], "board")
+        with task_ops.locked(self.root, TASK) as data:
+            data["status"] = "done"
+        marks[0] = 3
+        self.assertEqual(self.link._entries(hinted=True), [])
+
+    def test_a_session_id_that_is_not_the_one_of_the_read_makes_it_read_again(self) -> None:
+        self.link.open_view = self.view(1, SESSION)
+        self.link._entries(hinted=True)
+        self.link.open_view = self.view(1, "another-session")
+        self.assertEqual(self.link._entries(hinted=True)[0]["session_id"], SESSION, "the file says what it says; the row's id only decides whether the read is used")
+
+    def test_held_is_asked_only_of_tasks_that_share_a_session(self) -> None:
+        self.link.open_view = self.view(1)
+        with mock.patch.object(tasklife, "held", return_value=True) as asked:
+            self.assertFalse(self.link._entries(hinted=True)[0]["held"])
+            asked.assert_not_called()
+            self.link.open_view = lambda: [{"task": TASK, "name": "job1", "session_id": SESSION, "mark": 1}, {"task": TASK + "-b", "name": "b", "session_id": SESSION, "mark": 1}]
+            self.link._entries(hinted=True)  # the second task has no file: it is left out; the first still shares the id with a row
+            asked.assert_called()
+
+    def test_no_view_or_a_view_that_fails_reads_the_files_as_before(self) -> None:
+        self.link.open_view = lambda: None
+        self.assertEqual([item["task"] for item in self.link._entries(hinted=True)], [TASK])
+        self.link.open_view = lambda: 1 / 0
+        self.assertEqual([item["task"] for item in self.link._entries(hinted=True)], [TASK])
+
+    def test_a_binding_the_look_wrote_is_told_to_the_board_and_the_read_is_forgotten(self) -> None:
+        told: List[str] = []
+        self.link.on_written = told.append
+        self.link.open_view = self.view(1)
+        self.link._entries(hinted=True)
+        with mock.patch.object(chatlink, "keep", return_value=True):
+            self.link.forget_entry(TASK)
+            self.link._written(TASK)
+        self.assertEqual(told, [TASK])
+        with mock.patch.object(tasks, "read", wraps=tasks.read) as seen:
+            self.link._entries(hinted=True)
+        self.assertEqual(len(seen.call_args_list), 1, "read again after the write")
+        self.link.on_written = lambda _task: 1 / 0
+        self.link._written(TASK)  # never raises into the look

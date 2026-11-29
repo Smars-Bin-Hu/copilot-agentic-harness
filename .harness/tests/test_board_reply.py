@@ -558,7 +558,7 @@ class PageTests(unittest.TestCase):
         chat = source("chat.js")
         self.assertIn("function modelPick(task)", chat)
         self.assertIn('const pick = (task ? (state.current.id ? state.current : remembered()) : found.small) || {};', chat)  # a task: its own model, else the last one picked; a one-off: the server's default
-        self.assertIn('return ask("/api/setting", {task, id: model.value, thinking: level.value, context})', chat)  # a pick for a task is kept on the task
+        self.assertIn('return ask("/api/setting", {task, id: model.value, thinking: level.value, context}, {act: "setting"})', chat)  # a pick for a task is kept on the task
         self.assertIn("const last = remembered();", chat)  # New task starts on the model last picked for a task
         for name, used in (("chat.js", "const pick = modelPick(row.name);"), ("dock.js", 'CHAT.modelPick(task || "")'), ("run.js", "CHAT.modelPick(task)"), ("serve.js", "CHAT.modelPick(row.name)"), ("desk.js", "CHAT.modelPick(desk.name)")):
             text = source(name)
@@ -681,6 +681,29 @@ class PageTests(unittest.TestCase):
         desk = source("desk.js")
         self.assertIn('fillFor(pick.value, "", 0); save(pick.value, "", 0);', desk)  # the row is not drawn again while its control has the focus
         self.assertIn("sizes.some((item) => item.id === size) ? size :", desk)  # a size of another model never stays
+
+    def test_working_is_written_on_the_key_that_was_pressed(self) -> None:
+        """1.9.x (walk 3b, item 5): Save draft and Queue used to write "Working…" on Send/Steer while the pressed key only went grey."""
+        page = source("reply.js")
+        self.assertIn('mine.busy && mine.by === "go" ? t("board.serve.working") : text', page)
+        self.assertIn('mine.busy && mine.by === "save" ? t("board.serve.working") : t("desk.reply.draft")', page)
+        self.assertIn('mine.busy && mine.by === "later" ? t("board.serve.working") : t("desk.reply.queue")', page)
+        self.assertIn('mine.busy = true; mine.by = "save";', page)
+        self.assertIn('mine.busy = true; mine.by = queue ? "later" : "go";', page)
+
+    def test_a_new_call_clears_the_reason_of_the_one_before(self) -> None:
+        """Item 7: Approve (the card's, the connection buttons', the batch box's) wipes the old red reason when the new call starts."""
+        desk, batch = source("desk.js"), source("batch.js")
+        self.assertIn('yes.disabled = true; yes.textContent = t("board.serve.working");\n      said.replaceChildren();', desk)
+        self.assertIn('opens.forEach((one) => { one.disabled = true; }); yes.disabled = true;\n      said.replaceChildren();', desk)
+        self.assertIn('st.said = ""; said.replaceChildren();  // the reason of the call before', batch)
+
+    def test_not_yet_is_off_while_accept_runs_and_on_again_when_it_ends(self) -> None:
+        """Item 6: the card's Not yet follows the accept call (`SERVE.running`), with no "Working…" word on it."""
+        desk = source("desk.js")
+        self.assertIn('disabled: notOpen() && !SERVE.running(desk.name, "accept") ? null : "disabled"', desk)
+        self.assertIn('not.disabled = !notOpen() || busy; if (busy && not.isConnected) setTimeout(guard, 200);', desk)
+        self.assertIn('if (yes) yes.addEventListener("click", () => setTimeout(guard, 0));', desk)
 
     def test_every_icon_of_the_panel_has_a_size_in_the_style(self) -> None:
         css = source("live.css") + source("ui.css")

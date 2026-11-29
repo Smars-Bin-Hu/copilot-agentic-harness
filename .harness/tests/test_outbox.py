@@ -102,7 +102,8 @@ class OutboxTests(OutboxCase):
         reason = self.term(COMMENT)["permissionDecisionReason"]
         code = code_of(reason)
         self.assertIn(f"wait --approval {code}", reason)
-        self.assertIn("9 分钟", reason)
+        self.assertIn("一次等几分钟", reason)  # one lap at a time (wait.lap_seconds); it said 9 minutes before, longer than the cache lives
+        self.assertIn("TASK.md", reason)
         for command in (f"harness wait --approval {code}", f"harness wait --approval {code} --timeout 540", f"harness.cmd wait --approval {code}",
                         f".harness/bin/harness wait --approval {code}", f"python3 .harness/engine/cli.py wait --approval {code}", f"cd {self.root} && harness wait --approval {code}"):
             self.assertEqual(self.term(command), {}, command)
@@ -389,10 +390,10 @@ class OutboxOnThePageTests(OutboxCase):
         from modules.task import taskhtml
 
         desk = (taskhtml.WEB / "desk.js").read_text(encoding="utf-8")
-        self.assertIn('SERVE.post("/api/act", {action: "approve-action", task: desk.name, step: "act", code: input.value.trim(), seen: {code: item.code, files: viewedCalls.get(item.code) || {}}})', desk)  # the code must be typed (hand test B90-b: an empty box approved)
-        self.assertIn('const ready_ = () => can && viewedCalls.has(item.code) && input.value.trim().length > 0;', desk)
+        self.assertIn('ACTIONS.call("/api/act", {action: "approve-action", task: desk.name, step: "act", code: input.value.trim(), seen: {code: item.code, files: viewedCalls.get(item.code) || {}}}, {act: "approve", key: item.code})', desk)  # the code must be typed (hand test B90-b: an empty box approved)
+        self.assertIn('const ready_ = () => can && !working() && viewedCalls.has(item.code) && input.value.trim().length > 0;', desk)
         self.assertNotIn("placeholder: item.code", desk)  # the box does not show the code
-        self.assertIn('SERVE.post("/api/act", {action: "dismiss action", task: desk.name, step: "act", code: item.code, reason, note: note || ""})', desk)  # 1.7.38: with the reason the person chose
+        self.assertIn('ACTIONS.call("/api/act", {action: "dismiss action", task: desk.name, step: "act", code: item.code, reason, note: note || ""}, {act: "dismiss", key: item.code})', desk)  # 1.7.38: with the reason the person chose
         self.assertIn("shade.addEventListener(\"click\"", (taskhtml.WEB / "serve.js").read_text(encoding="utf-8"))  # a click beside the window closes it
         self.assertIn('view.box.classList.add("wide")', desk)
         self.assertIn(".cmd-scroll{max-height:min(50vh,520px);overflow:auto", (taskhtml.WEB / "callview.css").read_text(encoding="utf-8"))  # the window scrolls both ways

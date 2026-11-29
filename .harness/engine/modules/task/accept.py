@@ -20,7 +20,7 @@ from core import messages, outbox, tasks
 from core.paths import cli_command, utc_now
 
 from . import task as task_ops, tasklife
-from .common import CommandError
+from .common import CommandError, StateRefused
 
 DELIVER_KINDS = ("qa", "rca", "design", "test", "other", "dev", "kb")  # every kind (C13: a look is delivered too)
 SUMMARY_CHARS = 1500
@@ -171,7 +171,7 @@ def accept(root: Path, raw_task: str, void: bool = False, seen: Any = None) -> D
     task = task_ops.resolve(root, raw_task)
     data = tasks.read(root, task) or {}
     if tasklife.waiting(root, task, data)["why"] != "accept":
-        raise CommandError(say("accept.not_waiting", name=task_ops.name_of(task)))
+        raise StateRefused(say("accept.not_waiting", name=task_ops.name_of(task)))
     waiting = held(root, task)
     if unseen(waiting, void, seen):
         raise CommandError(say("accept.held", count=len(waiting)))
@@ -199,11 +199,23 @@ def promoted_and_quiet(root: Path, task: str, data: Dict[str, Any]) -> bool:
     return tasklife.waiting(root, task, data)["why"] in QUIET_WAITS
 
 
-def sweep(root: Path) -> List[str]:
-    """Close the promoted tasks that wait for nothing (the board runs this every few seconds). The names of the tasks closed. A task that cannot be closed stays open; nothing here raises."""
+def could_be_promoted(row: Dict[str, Any]) -> bool:
+    """1.9.x: can the task of this board row be one `promoted_and_quiet` closes? Only the facts a row carries (`tasklife.task_row`): open, a development or knowledge-base task, no autorun, not put aside, and
+    nothing to wait on the person for but what `QUIET_WAITS` allows. The row is no more than a way to leave out the tasks that cannot be one: the file of each task that can is read and judged as before."""
+    return (row.get("status") == "open" and row.get("kind") in ("dev", "kb") and not row.get("autorun") and not row.get("paused_since")
+            and str(row.get("waiting_why") or "") in QUIET_WAITS and bool(row.get("task")))
+
+
+def sweep(root: Path, rows: Optional[List[Dict[str, Any]]] = None) -> List[str]:
+    """Close the promoted tasks that wait for nothing (the board runs this every few seconds). The names of the tasks closed. A task that cannot be closed stays open; nothing here raises.
+    1.9.x: `rows` (the rows of the state hub's last snapshot, which the board gives while it has one): only the files of the tasks that `could_be_promoted` are read, not every task's. None: every task is read."""
     done: List[str] = []
     try:
-        candidates = [item for item in task_ops.open_tasks(root) if (item.get("promote") or {}).get("state") == "done" and item.get("kind") in ("dev", "kb")]
+        if rows is None:
+            opened = task_ops.open_tasks(root)
+        else:
+            opened = [data for data in (tasks.read(root, str(row["task"])) for row in rows if could_be_promoted(row)) if data and data.get("status") == "open"]
+        candidates = [item for item in opened if (item.get("promote") or {}).get("state") == "done" and item.get("kind") in ("dev", "kb")]
     except Exception:  # noqa: BLE001 - a look at the tasks must not stop the board
         return done
     for data in candidates:

@@ -15,6 +15,7 @@ names only: no prompt, no code, nothing leaves this computer. A part that fails 
 
 from __future__ import annotations
 
+import http.client
 import json
 import time
 import unicodedata
@@ -46,6 +47,35 @@ def settings(root: Path) -> Dict[str, Any]:
     }
 
 
+BOARD_WAIT = 3.0  # seconds to wait for the running board's meter (scaled on a slow computer)
+
+
+def board_meter(root: Path) -> Optional[Dict[str, Any]]:
+    """1.9.x: the meter of the board that runs for this copy (`/api/meter`; `/api/status` first names the folder), or None: no board, another copy's board, or no answer."""
+    from urllib.request import Request, urlopen
+
+    from core.paths import board_serve_port
+
+    port = board_serve_port(root)
+    if not port:
+        return None
+    def ask(path: str) -> Any:
+        request = Request(f"http://127.0.0.1:{port}{path}", data=b"{}", headers={"X-Harness-Board": "1", "X-Harness-Probe": "1", "Content-Type": "application/json"})
+        with urlopen(request, timeout=pace.scaled(BOARD_WAIT)) as answer:
+            return json.load(answer) if answer.status == 200 else None
+
+    try:
+        status = ask("/api/status")  # the board on this port must be this copy's (the check of `running_board`): another copy may have taken the port
+        theirs = str(status.get("root") or "") if isinstance(status, dict) else ""
+        if not theirs or Path(theirs).resolve() != root.resolve():
+            return None
+        found = ask("/api/meter")
+    except (OSError, ValueError, http.client.HTTPException):  # a peer that answers garbage raises BadStatusLine, which is no OSError
+        return None
+    found = found.get("result") if isinstance(found, dict) else None
+    return found if isinstance(found, dict) and found.get("on") and isinstance(found.get("rows"), list) else None
+
+
 def part(name: str, make: Callable[[], Any]) -> Any:
     """One part of the run; an error is that part's answer, never the run's end."""
     started = time.monotonic()
@@ -64,13 +94,17 @@ def collect(root: Path, days: Optional[int] = None, parts: Optional[Dict[str, Ca
 
     own = settings(root)
     days = days if isinstance(days, int) and days > 0 else own["days"]
-    use = {"history": speedhist.collect, "host": speedhost.collect, "network": speednet.collect, "vscode": speednet.vscode_starts}
+    use = {"history": speedhist.collect, "host": speedhost.collect, "network": speednet.collect, "vscode": speednet.vscode_starts, "board": board_meter}
     use.update(parts or {})
     result: Dict[str, Any] = {"at": utc_now(), "pace": pace.info(root), "days": days}
     result["history"] = part("history", lambda: use["history"](root, days))
     result["host"] = part("host", lambda: use["host"](root))
     result["network"] = part("network", lambda: use["network"](root, own["host"]))
     result["vscode"] = part("vscode", lambda: {"starts": use["vscode"](root)})
+    try:
+        result["board"] = use["board"](root)  # None when no board runs or it did not answer: nothing is shown then
+    except Exception:  # noqa: BLE001 - a part of the run, never its end
+        result["board"] = None
     result["verdict"] = verdict(result)
     return result
 
@@ -255,6 +289,31 @@ def _get(data: Any, *path: str) -> Any:
     return data
 
 
+BOARD_TOP = 8  # rows of the last minute shown
+
+
+def board_lines(meter: Any) -> List[str]:
+    """The Board block: requests, CPU and file checks of the last minute, then the busiest names. Nothing when no board answered."""
+    rows = [row for row in (meter or {}).get("rows") or [] if isinstance(row, dict) and isinstance(row.get("min1"), dict)] if isinstance(meter, dict) else []
+    if not rows:
+        return []
+    last = lambda row, key: _num(row["min1"].get(key)) or 0.0  # noqa: E731
+    requests = sum(last(row, "n") for row in rows if str(row.get("name", "")).startswith("http "))
+    cpu = sum(last(row, "cpu_ms") for row in rows)
+    checks = next((last(row, "n") for row in rows if row.get("name") == "fc.stat"), None)
+    out = ["", messages.text("speed.board"), "  " + messages.text("speed.board.sum", requests=f"{requests:.0f}", cpu=seconds_text(cpu), checks="—" if checks is None else f"{checks:.0f}")]
+    busy = [row for row in rows if last(row, "n") and (last(row, "wall_ms") or last(row, "cpu_ms") or str(row.get("name", "")).startswith(("http ", "bg.")))]
+    busy.sort(key=lambda row: (-last(row, "wall_ms"), -last(row, "n")))
+    shown = [(str(row.get("name", ""))[:40], f"{last(row, 'n'):.0f}", seconds_text(last(row, "wall_ms")), seconds_text(last(row, "cpu_ms"))) for row in busy[:BOARD_TOP]]
+    if shown:
+        first = max(width(name) for name, *_rest in shown) + 2
+        head = (messages.text("speed.board.name"), messages.text("speed.board.n"), messages.text("speed.board.wall"), messages.text("speed.board.cpu"))
+        first = max(first, width(head[0]) + 2)
+        out.append("  " + pad(head[0], first) + "".join(pad(cell, 10) for cell in head[1:]))
+        out.extend("  " + pad(name, first) + "".join(pad(cell, 10) for cell in cells) for name, *cells in shown)
+    return out
+
+
 def render(result: Dict[str, Any]) -> str:
     """The text a person reads: the verdict first, then history, now, network, VS Code, and where the run was kept."""
     before = result.get("before") if isinstance(result.get("before"), dict) else {}
@@ -315,6 +374,8 @@ def render(result: Dict[str, Any]) -> str:
         lines.append("  " + messages.text("speed.network.cert"))
     if network.get("error"):
         lines.append("  " + messages.text("speed.part.error", error=network["error"]))
+
+    lines.extend(board_lines(result.get("board")))
 
     starts = [item for item in _get(result, "vscode", "starts") or [] if isinstance(item, dict) and _num(item.get("seconds")) is not None]
     lines.append("")

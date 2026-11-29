@@ -53,16 +53,19 @@ def _cannot_load(error: BaseException) -> None:
 
 
 try:
-    from core import approval, company, toolpacks, domainskills, messages, output, pinpython, reinstall, render, skillcheck, user  # noqa: E402
+    from core import messages, output, pinpython  # noqa: E402
+    from core.lazywork import LazyModule  # noqa: E402
     from core.paths import repo_root  # noqa: E402
-    from core.registry import harness_version, version_banner  # noqa: E402
-    import doctor  # noqa: E402
     from modules.evalcheck import commands as eval_commands  # noqa: E402
     from modules.gate import commands as gate_commands  # noqa: E402
     from modules.observe import commands as observe_commands  # noqa: E402
     from modules.task import commands as task_commands  # noqa: E402
 except Exception as _error:  # noqa: BLE001 - a syntax error, a conflict marker, a missing file
     _cannot_load(_error)
+
+approval, company, domainskills, reinstall, render, skillcheck, toolpacks, user, doctor = (
+    LazyModule(name, __package__) for name in "core.approval core.company core.domainskills core.reinstall core.render core.skillcheck core.toolpacks core.user doctor".split()
+)
 
 
 SHORT_FLAG = "--short"
@@ -78,6 +81,8 @@ class ShowVersion(argparse.Action):
 
     def __call__(self, parser, namespace, values, option_string=None):
         try:
+            from core.registry import harness_version, version_banner  # only for --version
+
             if SHORT_FLAG in (ARGV if ARGV is not None else sys.argv[1:]):
                 print(f"harness {harness_version(repo_root())}")  # one line, for scripts
             else:
@@ -222,12 +227,21 @@ def main(argv=None) -> int:
     ARGV = argv
     if argv is None:  # the `harness` command itself (not a test calling main): run on the Python the policy names, if one is
         pinpython.restart_if_pinned(repo_root())
+    if argv is None:  # 1.9.x: a real command may tell the board a task changed (core/notify.py); a test calling main must not
+        from core import notify
+
+        notify.outbound(True)
     safe_streams()
     words = list(sys.argv[1:] if argv is None else argv)
     forced_json = JSON_FLAG in words
     args = build_parser().parse_args([word for word in words if word != JSON_FLAG])
     if args.command == "doctor":
-        return doctor.run(repo_root(), accept=bool(getattr(args, "accept", False)), accept_hooks=bool(getattr(args, "accept_hooks", False)))
+        try:
+            return doctor.run(repo_root(), accept=bool(getattr(args, "accept", False)), accept_hooks=bool(getattr(args, "accept_hooks", False)))
+        except Exception as error:  # noqa: BLE001
+            if getattr(error, "harness_load", False):
+                _cannot_load(error)
+            raise
     try:
         result = args.handler(args)
         code = result.pop("exit_code", 0) if isinstance(result, dict) else 0
@@ -246,6 +260,8 @@ def main(argv=None) -> int:
         print(json.dumps(result, indent=None if compact else 2, separators=(",", ":") if compact else None, sort_keys=True, ensure_ascii=False))
         return code
     except Exception as error:
+        if getattr(error, "harness_load", False):  # a module of the engine that cannot be loaded: the same sentence as at start
+            _cannot_load(error)
         said = f"harness: {error}"
         try:
             if sys.stderr.isatty():  # a person reads it: lines that fit, with commands kept whole

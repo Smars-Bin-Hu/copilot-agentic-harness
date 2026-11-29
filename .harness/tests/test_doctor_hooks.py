@@ -84,227 +84,6 @@ class PythonScriptTests(Case):
         self.assertEqual(self.report.errors, 0)
 
 
-class ServiceUseTests(Case):
-    def rows(self, served: int, local: Dict[str, int]) -> List[Dict[str, Any]]:
-        rows = [{"at": stamp(100 - n), "event": "PreToolUse", "via": "service", "why": ""} for n in range(served)]
-        for why, count in local.items():
-            rows += [{"at": stamp(50 - n), "event": "PreToolUse", "via": "local", "why": why} for n in range(count)]
-        return sorted(rows, key=lambda row: row["at"])
-
-    def test_a_board_that_answers_is_ok(self) -> None:
-        doctor.check_hook_service(self.report, self.root, self.rows(30, {"absent": 4}))
-        self.assertIn("[OK]", self.lines())
-        self.assertEqual(self.report.errors, 0)
-
-    def test_no_board_says_nothing(self) -> None:
-        doctor.check_hook_service(self.report, self.root, self.rows(0, {"absent": 20, "dead": 10}))
-        doctor.check_hook_service(self.report, self.root, [{"at": stamp(), "event": "PreToolUse"}])
-        self.assertEqual(self.report.lines, [])
-
-    def test_a_board_that_runs_and_is_not_used_is_a_warning_with_the_reasons(self) -> None:
-        doctor.check_hook_service(self.report, self.root, self.rows(10, {"tmp": 20, "python": 5, "absent": 3}))
-        text = self.lines()
-        self.assertIn("[WARN]", text)
-        self.assertIn("tmp 20", text)
-        self.assertIn("python 5", text)
-        self.assertNotIn("absent", text)
-
-    def test_stale_says_to_restart_the_board(self) -> None:
-        stale = [{"at": stamp(100 - n), "event": "PreToolUse", "via": "service", "why": ""} for n in range(5)] + [{"at": stamp(10 - n / 10), "event": "PreToolUse", "via": "local", "why": "stale"} for n in range(30)]
-        doctor.check_hook_service(self.report, self.root, stale)
-        self.assertIn("stale", self.lines())
-        self.assertIn(messages.text("doctor.hook.service_stale"), self.lines())
-        self.report = doctor.Report()
-        doctor.check_hook_service(self.report, self.root, self.rows(5, {"tmp": 30}))
-        self.assertNotIn(messages.text("doctor.hook.service_stale"), self.lines())
-
-    def test_half_or_less_is_ok(self) -> None:
-        doctor.check_hook_service(self.report, self.root, self.rows(20, {"tmp": 20}))
-        self.assertIn("[OK]", self.lines())
-
-    def test_it_reads_the_session_logs_of_the_root(self) -> None:
-        self.session_log("s1", self.rows(10, {"python": 25}))
-        doctor.check_hook_service(self.report, self.root)
-        self.assertIn("python 25", self.lines())
-
-    def test_a_service_that_never_answered_is_a_warning_too(self) -> None:
-        """Equivalence N1: with no `via: service` row at all the check used to say nothing, and a service that never worked (another temp folder, another python) went unseen."""
-        doctor.check_hook_service(self.report, self.root, self.rows(0, {"tmp": 30, "absent": 5}))
-        text = self.lines()
-        self.assertIn("[WARN]", text)
-        self.assertIn("tmp 30", text)
-        self.assertNotIn("[OK]", text)
-
-    def test_a_few_calls_of_a_reason_of_their_own_are_not_a_warning_and_other_reasons_than_absent_all_count(self) -> None:
-        doctor.check_hook_service(self.report, self.root, self.rows(0, {"connect": 2}))
-        self.assertEqual(self.report.lines, [])
-        for why in ("connect", "file", "wait", "reply", "mac", "client:ImportError", "born"):
-            self.report = doctor.Report()
-            doctor.check_hook_service(self.report, self.root, self.rows(0, {why: 12}))
-            self.assertIn("[WARN]", self.lines(), why)
-            self.assertIn(f"{why} 12", self.lines(), why)
-
-    def test_born_is_a_problem_and_dead_is_quiet(self) -> None:
-        """The client says `born` when the system would not tell when the board began (Windows: access denied) and `dead` when there is no such process (red team N7)."""
-        self.assertNotIn("born", doctor.SERVICE_QUIET)
-        self.assertIn("dead", doctor.SERVICE_QUIET)
-        doctor.check_hook_service(self.report, self.root, self.rows(0, {"dead": 30}))
-        self.assertEqual(self.report.lines, [])
-        doctor.check_hook_service(self.report, self.root, self.rows(3, {"born": 30}))
-        self.assertIn(messages.text("doctor.hook.service_born"), self.lines())
-
-
-class ServiceFileTests(Case):
-    """The board runs and the hook service is on in the settings, but `hookserve.json` is not there: the service did not start (equivalence N2)."""
-
-    def board(self, pid: int, minutes_ago: float = 10) -> None:
-        path = self.root / ".harness" / "runtime" / "board-serve.json"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"port": 8765, "pid": pid, "started": stamp(minutes_ago)}), encoding="utf-8")
-
-    def check(self) -> str:
-        doctor.check_hook_service(self.report, self.root, [], NOW)
-        return self.lines()
-
-    def test_a_running_board_without_the_file_is_a_warning_that_says_where_the_reason_is(self) -> None:
-        self.board(os.getpid())
-        text = self.check()
-        self.assertIn("[WARN]", text)
-        self.assertIn(str(os.getpid()), text)
-        self.assertIn("hook service not started", text)
-        self.assertIn("hookserve.json", text)
-
-    def test_the_file_a_board_that_is_gone_a_switch_off_and_a_board_just_begun_say_nothing(self) -> None:
-        self.board(os.getpid())
-        (self.root / ".harness" / "runtime" / "hookserve.json").write_text("{}", encoding="utf-8")
-        self.assertEqual(self.check(), "")
-        (self.root / ".harness" / "runtime" / "hookserve.json").unlink()
-        self.board(os.getpid(), minutes_ago=0.1)  # 6 s ago
-        self.assertEqual(self.check(), "")
-        import subprocess
-        import sys
-
-        done = subprocess.Popen([sys.executable, "-c", "pass"])
-        done.wait()
-        self.board(done.pid)
-        self.assertEqual(self.check(), "")
-        self.board(os.getpid())
-        (self.root / ".harness" / "policies" / "task.override.json").write_text(json.dumps({"board": {"hook_service": False}}), encoding="utf-8")
-        self.assertEqual(self.check(), "")
-
-    def test_no_board_file_or_one_that_is_not_one_says_nothing(self) -> None:
-        self.assertEqual(self.check(), "")
-        path = self.root / ".harness" / "runtime" / "board-serve.json"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        for text in ("not json", "[1]", json.dumps({"pid": "x"}), json.dumps({"pid": True}), json.dumps({"pid": -4})):
-            path.write_text(text, encoding="utf-8")
-            self.assertEqual(self.check(), "", text)
-
-    def test_a_pid_the_system_will_not_tell_about_counts_as_a_board_that_may_run(self) -> None:
-        self.board(os.getpid())
-        with mock.patch("hookclient.lookup", return_value=(None, "born")):
-            self.assertIn("[WARN]", self.check())
-
-
-class ClientTraceTests(Case):
-    def client(self, rows: List[Dict[str, Any]]) -> None:
-        self.logs.mkdir(parents=True, exist_ok=True)
-        (self.logs / "hookclient.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
-
-    def line(self, nonce: str, minutes_ago: float = 30, session: str = "s1") -> Dict[str, Any]:
-        return {"at": stamp(minutes_ago), "nonce": nonce, "session_id": session, "event": "PreToolUse"}
-
-    def test_every_answer_has_a_record(self) -> None:
-        self.client([self.line("aa" * 16), self.line("bb" * 16, 20)])
-        self.session_log("s1", [{"at": stamp(30), "nonce": "aa" * 16, "via": "service"}, {"at": stamp(20), "nonce": "bb" * 16, "via": "service"}])
-        doctor.check_hook_client_trace(self.report, self.root, NOW)
-        self.assertIn("[OK]", self.lines())
-        self.assertEqual(self.report.errors, 0)
-
-    def test_an_answer_with_no_record_is_an_error_with_the_newest_time(self) -> None:
-        self.client([self.line("aa" * 16, 300), self.line("cc" * 16, 120), self.line("dd" * 16, 45), self.line("ee" * 16, 200)])
-        self.session_log("s1", [{"at": stamp(300), "nonce": "aa" * 16}, {"at": stamp(200), "nonce": "ee" * 16}])
-        doctor.check_hook_client_trace(self.report, self.root, NOW)
-        self.assertEqual(self.report.errors, 1)
-        text = self.lines()
-        self.assertIn("[ERROR]", text)
-        self.assertIn((NOW - timedelta(minutes=45)).strftime("%Y-%m-%d %H:%M") + " UTC", text)
-        self.assertIn("2", text)
-
-    def test_the_record_may_be_in_any_session_log(self) -> None:
-        self.client([self.line("ab" * 16, session="s9")])
-        self.session_log("other-session", [{"at": stamp(30), "nonce": "ab" * 16}], surface="vscode")
-        doctor.check_hook_client_trace(self.report, self.root, NOW)
-        self.assertEqual(self.report.errors, 0)
-
-    def test_old_lines_and_very_new_ones_and_broken_ones_are_not_counted(self) -> None:
-        self.client([self.line("aa" * 16, 60 * 24 * 9), self.line("bb" * 16, 0.2), {"at": "yesterday", "nonce": "cc" * 16}, {"at": stamp(10)}, {"at": stamp(10), "nonce": 5}])
-        with (self.logs / "hookclient.jsonl").open("a", encoding="utf-8") as handle:
-            handle.write("not json\n{half")
-        doctor.check_hook_client_trace(self.report, self.root, NOW)
-        self.assertEqual(self.report.errors, 0)
-        self.assertEqual(self.report.lines, [])
-
-    def test_no_trace_says_nothing(self) -> None:
-        doctor.check_hook_client_trace(self.report, self.root, NOW)
-        self.assertEqual(self.report.lines, [])
-
-    def test_a_trace_is_read_from_its_end(self) -> None:
-        old = [self.line(f"{n:032x}", 60 * 24 * 3) for n in range(10)]
-        self.client(old)
-        with (self.logs / "hookclient.jsonl").open("a", encoding="utf-8") as handle:
-            handle.write("x" * (doctor.CLIENT_TAIL_BYTES + 10) + "\n" + json.dumps(self.line("ff" * 16, 10)) + "\n")
-        doctor.check_hook_client_trace(self.report, self.root, NOW)
-        self.assertEqual(self.report.errors, 1)  # the old lines are before the part that is read; the one at the end has no record
-
-    def test_the_nonce_is_the_field_of_a_row_not_a_text_anywhere_in_it(self) -> None:
-        """Red team N2: a nonce that only appears inside another field of a row (a command, a reason) is not a record of the call."""
-        self.client([self.line("aa" * 16)])
-        self.session_log("s1", [{"at": stamp(30), "reason": 'said "nonce": "' + "aa" * 16 + '"', "target": {"command": "echo " + "aa" * 16}}, {"at": stamp(29), "nonce": ""}, {"at": stamp(28), "nonce": 5}])
-        doctor.check_hook_client_trace(self.report, self.root, NOW)
-        self.assertEqual(self.report.errors, 1)
-
-    def test_the_record_is_found_at_the_end_of_a_long_log(self) -> None:
-        self.client([self.line("ab" * 16, 30)])
-        path = self.session_log("s1", [{"at": stamp(500 + n), "event": "PreToolUse", "pad": "x" * 200} for n in range(40000)] + [{"at": stamp(30), "nonce": "ab" * 16}])
-        self.assertGreater(path.stat().st_size, doctor.CLIENT_TAIL_BYTES)
-        doctor.check_hook_client_trace(self.report, self.root, NOW)
-        self.assertEqual(self.report.errors, 0)
-        self.assertIn("[OK]", self.lines())
-
-    def test_a_line_older_than_the_part_of_a_long_log_that_is_read_is_not_told(self) -> None:
-        self.client([self.line("ab" * 16, 60 * 24 * 3), self.line("cd" * 16, 5)])
-        self.session_log("s1", [{"at": stamp(60 * 24 * 3), "nonce": "ab" * 16}] + [{"at": stamp(4000 - n * 0.09), "event": "PreToolUse", "pad": "x" * 200} for n in range(40000)] + [{"at": stamp(5), "nonce": "cd" * 16}])
-        doctor.check_hook_client_trace(self.report, self.root, NOW)
-        self.assertEqual(self.report.errors, 0, self.lines())  # the first one is in the beginning that is not read; the second is at the end
-
-    def test_a_pruned_log_is_not_a_fault_when_the_line_is_a_day_old_and_is_when_it_is_younger(self) -> None:
-        self.client([self.line("aa" * 16, 60 * 25, session="gone"), self.line("bb" * 16, 60 * 5, session="gone-too")])
-        self.session_log("elsewhere", [{"at": stamp(10), "nonce": "cc" * 16}])
-        doctor.check_hook_client_trace(self.report, self.root, NOW)
-        self.assertEqual(self.report.errors, 1)  # the one of 5 hours cannot have been pruned by a prune that deletes logs idle for days; the one of 25 hours may
-        self.assertIn((NOW - timedelta(minutes=300)).strftime("%Y-%m-%d %H:%M"), self.lines())
-        self.report = doctor.Report()
-        self.client([self.line("aa" * 16, 60 * 25, session="gone")])
-        doctor.check_hook_client_trace(self.report, self.root, NOW)
-        self.assertEqual(self.report.errors, 0)
-
-    def test_a_session_whose_log_is_there_without_the_nonce_is_a_fault_whatever_its_age(self) -> None:
-        self.client([self.line("aa" * 16, 60 * 25, session="s1")])
-        self.session_log("s1", [{"at": stamp(60 * 25), "nonce": "bb" * 16}])
-        doctor.check_hook_client_trace(self.report, self.root, NOW)
-        self.assertEqual(self.report.errors, 1)
-
-    def test_nothing_is_said_without_the_observe_module(self) -> None:
-        """No observe module, no records: every line would be a fault that is not one (red team N2)."""
-        self.client([self.line("aa" * 16)])
-        doctor.check_hook_client_trace(self.report, self.root, NOW, {"modules": {"observe": {"enabled": False}}})
-        doctor.check_hook_client_trace(self.report, self.root, NOW, {"modules": {}})
-        self.assertEqual(self.report.lines, [])
-        doctor.check_hook_client_trace(self.report, self.root, NOW, REGISTRY)
-        self.assertEqual(self.report.errors, 1)
-
-
 class HooksRanTests(Case):
     def setUp(self) -> None:
         super().setUp()
@@ -462,58 +241,65 @@ class HookStartFilesTests(Case):
         self.assertIn(messages.text("doctor.hookstart.deadline"), self.lines())
 
 
-class DeadlineRowsTests(Case):
-    def row(self, why: str, minutes_ago: float, **stages: float) -> Dict[str, Any]:
-        return {"at": stamp(minutes_ago), "event": "PreToolUse", "via": "local", "why": why, "decision": "deny", "kind": "engine", "t": dict(stages)}
+class AcceptedFilesTests(HookStartFilesTests):
+    """(doctor-split) Files on the accepted list are not looked for again; the hook's start files are compiled every time, accepted or not (review round 1: accepting does not compile)."""
 
-    def test_each_reason_is_counted_with_the_newest_time_and_the_slowest_stage(self) -> None:
-        rows = [self.row("deadline", 30, pre=500.0, lock_hold=60000.0), self.row("deadline", 20, pre=400.0, lock_hold=70000.0), self.row("deadline-start", 10, pre=105000.0), self.row("deadline-arm", 5, pre=300.0)]
-        rows += [{"at": stamp(40), "event": "PreToolUse", "via": "service", "why": ""}]
-        self.session_log("s1", rows)
-        doctor.check_hook_deadline(self.report, self.root)
-        text = self.lines()
-        self.assertEqual(self.report.errors, 0)
-        self.assertIn("[WARN]", text)
-        self.assertIn(messages.text("doctor.hook.deadline", count=4, reasons="deadline 2, deadline-arm 1, deadline-start 1", when="2026-11-25 11:55:00 UTC"), text)
-        self.assertIn(messages.text("doctor.hook.deadline_refused", count=4), text)
-        self.assertNotIn(messages.text("doctor.hook.deadline_other", count=1)[:20], text)
-        self.assertIn(messages.text("doctor.hook.deadline_stage", stage="lock_hold", seconds="70"), text)  # the middle value of each stage: lock_hold 70 s beats pre 0.5 s
+    def setUp(self) -> None:
+        super().setUp()
+        self.folder = self.copy_engine()
+        self.addCleanup(doctor.keep_scan)
+        self.addCleanup(messages.reset)  # the language read here must not stay for the next test
 
-    def test_rows_of_other_events_are_not_called_refused_tool_calls(self) -> None:
-        rows = [dict(self.row("deadline", 5), event="PostToolUse"), dict(self.row("deadline", 4), event="UserPromptSubmit"), dict(self.row("deadline-start", 3), event="Stop")]
-        doctor.check_hook_deadline(self.report, self.root, rows)
-        text = self.lines()
-        self.assertIn("[WARN]", text)
-        self.assertIn(messages.text("doctor.hook.deadline", count=3, reasons="deadline 2, deadline-start 1", when="2026-11-25 11:57:00 UTC"), text)
-        self.assertIn(messages.text("doctor.hook.deadline_other", count=3), text)
-        self.assertNotIn(messages.text("doctor.hook.deadline_refused", count=1)[:20], text)
-        self.assertNotIn("none ran without the gate", text)
+    def accept(self) -> None:
+        import integrity
 
-    def test_tool_calls_and_other_calls_are_counted_apart(self) -> None:
-        rows = [self.row("deadline", 5), self.row("deadline", 4), dict(self.row("deadline", 3), event="Stop")]
-        doctor.check_hook_deadline(self.report, self.root, rows)
-        text = self.lines()
-        self.assertIn(messages.text("doctor.hook.deadline_refused", count=2), text)
-        self.assertIn(messages.text("doctor.hook.deadline_other", count=1), text)
+        integrity.accept(self.root)
+        doctor.begin_run()
 
-    def test_the_stage_is_left_out_when_no_row_has_one(self) -> None:
-        doctor.check_hook_deadline(self.report, self.root, [{"at": stamp(5), "event": "PreToolUse", "via": "local", "why": "deadline"}])
-        self.assertIn("[WARN]", self.lines())
-        self.assertNotIn(messages.text("doctor.hook.deadline_stage", stage="pre", seconds="0")[:6], self.lines())
+    def test_an_accepted_broken_file_is_still_named(self) -> None:
+        (self.folder / "hook.py").write_text("def broken(:\n", encoding="utf-8")
+        self.accept()
+        doctor.check_hook_start(self.report, self.root)
+        self.assertEqual(self.report.errors, 1)
+        self.assertIn(".harness/engine/hook.py", self.lines())
 
-    def test_no_such_row_is_ok_and_no_rows_say_nothing(self) -> None:
-        doctor.check_hook_deadline(self.report, self.root, [{"at": stamp(5), "event": "PreToolUse", "via": "local", "why": "absent"}])
-        self.assertIn("[OK]", self.lines())
-        self.report = doctor.Report()
-        doctor.check_hook_deadline(self.report, self.root, [])
-        self.assertEqual(self.report.lines, [])
+    def test_files_on_the_list_are_not_looked_for_again(self) -> None:
+        self.accept()
+        name = ".harness/engine/hook.py"
+        self.assertIn(name, doctor.accepted_unchanged(self.root))
+        (self.root / name).unlink()
+        doctor.begin_run()
+        self.assertNotIn(name, doctor.accepted_unchanged(self.root))  # gone is a change: it is looked for, and missing
+        doctor.check_files(self.report, self.root, "engine", [name])
+        self.assertEqual(self.report.errors, 1)
 
-    def test_the_messages_and_the_step_exist_in_both_languages(self) -> None:
-        for key in ("deadline", "deadline_stage", "deadline_none", "deadline_refused", "deadline_other", "timeouts_late"):
-            for language in ("en", "zh"):
-                self.assertTrue(messages.table(language).get(f"doctor.hook.{key}"), (key, language))
-        self.assertTrue(messages.table("zh").get("doctor.hookstart.deadline"))
-        self.assertIn("hook_deadline", doctor.STEPS)
+
+class PartTests(unittest.TestCase):
+    """(doctor-split) The board runs the setup or the records of doctor alone; a person's run (no part) runs every step, as before."""
+
+    def steps(self, value: str) -> Any:
+        with mock.patch.dict(os.environ, {doctor.PART: value}):
+            return doctor.part_steps()
+
+    def test_the_two_parts_are_every_step_once_in_order(self) -> None:
+        setup, records = self.steps("setup"), self.steps("records")
+        self.assertEqual(set(setup) | set(records), set(doctor.STEPS))
+        self.assertFalse(set(setup) & set(records))
+        self.assertEqual(records, doctor.RECORD_STEPS)  # also the order of STEPS
+        self.assertTrue(set(doctor.RECORD_STEPS) <= set(doctor.STEPS))
+
+    def test_no_part_or_another_word_is_every_step(self) -> None:
+        for value in ("", "all", "SETUP-x"):
+            self.assertEqual(self.steps(value), doctor.STEPS, value)
+        self.assertEqual(self.steps(" Records "), doctor.RECORD_STEPS)
+
+    def test_a_step_of_the_other_part_does_not_run(self) -> None:
+        with mock.patch.dict(os.environ, {doctor.PART: "records"}):
+            self.assertFalse(doctor.tick("check_skills"))
+            self.assertTrue(doctor.tick("check_hooks_ran"))
+        with mock.patch.dict(os.environ, {doctor.PART: "setup"}):
+            self.assertTrue(doctor.tick("check_skills"))
+            self.assertFalse(doctor.tick("check_hooks_ran"))
 
 
 class LateStartTests(Case):
@@ -650,6 +436,157 @@ class BatchTests(Case):
                 self.assertTrue(messages.table(language).get(f"doctor.hook.{key}"), (key, language))
 
 
+class ScanBoundTests(HooksRanTests):
+    """(doctor-split) A run lists Copilot's folder once, looks only at its newest folders, and reads a record only from where the last run stopped."""
+
+    TIMEOUT = {"type": "hook.end", "timestamp": "2026-11-25T11:02:00.000Z", "data": {"hookInvocationId": "inv1", "hookType": "preToolUse", "success": False, "error": {"message": "HookTimeoutError: Hook command timed out after 600 seconds: python -S .harness/engine/launch.py"}}}
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.addCleanup(doctor.keep_scan)
+
+    def test_two_thousand_other_sessions_are_listed_once_and_the_fault_is_still_found(self) -> None:
+        for number in range(2000):
+            self.record(f"other-{number:04d}", cwd="/elsewhere/project")
+        self.record("11111111-aaaa", minutes_ago=30)
+        real, calls = os.scandir, []
+
+        def counted(*args: Any) -> Any:
+            calls.append(args)
+            return real(*args)
+
+        doctor.begin_run()
+        with mock.patch("os.scandir", counted), mock.patch("os.listdir", side_effect=AssertionError("listdir")):
+            text = self.check()
+        self.assertEqual(self.report.errors, 1, text)
+        self.assertIn("11111111", text)
+        self.assertLessEqual(len(calls), 60)
+
+    def test_an_old_folder_is_not_looked_at(self) -> None:
+        self.record("11111111-aaaa", minutes_ago=30)
+        folder = self.home / "session-state" / "11111111-aaaa"
+        old = (NOW - timedelta(days=doctor.NEVER_RAN_DAYS + 2)).timestamp()
+        os.utime(folder, (old, old))  # a folder made before the floor cannot hold a session that began after it
+        doctor.begin_run()
+        self.assertNotIn("11111111", self.check())
+
+    def timeouts(self, lines: List[Dict[str, Any]], mode: str = "w") -> Path:
+        self.session_log("s1", [{"at": stamp(5), "event": "PreToolUse"}])
+        path = self.home / "session-state" / "s1" / "events.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open(mode, encoding="utf-8") as handle:
+            handle.write("".join(json.dumps(row) + "\n" for row in lines))
+        return path
+
+    def scan(self) -> Any:
+        doctor.begin_run()
+        steps: List[str] = []
+        real = doctor.timeout_step
+        with mock.patch.object(doctor, "timeout_step", lambda line, state: (steps.append(line), real(line, state))):
+            found = doctor.scan_hook_timeouts(self.root)
+        doctor.keep_scan()
+        return found, len(steps)
+
+    def test_a_record_is_read_from_where_the_last_run_stopped(self) -> None:
+        start = {"type": "session.start", "data": {"sessionId": "s1"}, "timestamp": "2026-11-25T11:00:00.000Z"}
+        path = self.timeouts([start, self.TIMEOUT])
+        found, read = self.scan()
+        self.assertEqual((found[2], read), ({"preToolUse": 1}, 2))
+        found, read = self.scan()
+        self.assertEqual((found[2], read), ({"preToolUse": 1}, 0))  # not changed: not opened
+        self.timeouts([dict(self.TIMEOUT, data=dict(self.TIMEOUT["data"], hookInvocationId="inv2"))], mode="a")
+        found, read = self.scan()
+        self.assertEqual((found[2], read), ({"preToolUse": 2}, 1))  # only the added line
+        self.assertEqual(len(found[4]), 2)
+        path.write_text(json.dumps(dict(start, timestamp="2026-11-26T09:00:00.000Z")) + "\n", encoding="utf-8")  # written anew: its start differs
+        found, read = self.scan()
+        self.assertEqual((found[2], read), ({}, 1))
+
+    def test_a_half_written_line_is_read_whole_next_time(self) -> None:
+        path = self.timeouts([{"type": "session.start", "data": {}}])
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(self.TIMEOUT)[:40])
+        found, _read = self.scan()
+        self.assertEqual(found[2], {})
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(self.TIMEOUT)[40:] + "\n")
+        found, _read = self.scan()
+        self.assertEqual(found[2], {"preToolUse": 1})
+
+    def test_a_last_line_with_no_line_end_counts_and_is_read_again_next_time(self) -> None:
+        path = self.timeouts([{"type": "session.start", "data": {}}])
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(self.TIMEOUT))  # whole, but no line end (yet)
+        found, _read = self.scan()
+        self.assertEqual(found[2], {"preToolUse": 1})
+        found, _read = self.scan()
+        self.assertEqual(found[2], {"preToolUse": 1})  # not counted twice
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write("\n")
+        found, _read = self.scan()
+        self.assertEqual(found[2], {"preToolUse": 1})
+
+    def test_a_file_cut_and_written_again_longer_is_read_from_its_start(self) -> None:
+        start = {"type": "session.start", "data": {"sessionId": "s1"}, "timestamp": "2026-11-25T11:00:00.000Z"}
+        path = self.timeouts([start, {"type": "x", "data": {"pad": "a" * 400}}])
+        self.scan()
+        path.write_text("".join(json.dumps(row) + "\n" for row in [start, {"type": "y", "data": {"pad": "b" * 300}}, self.TIMEOUT, {"type": "z", "data": {"pad": "c" * 300}}]), encoding="utf-8")
+        found, read = self.scan()
+        self.assertEqual((found[2], read), ({"preToolUse": 1}, 4))
+
+    def test_a_cache_of_another_version_is_read_in_full(self) -> None:
+        self.timeouts([{"type": "session.start", "data": {}}, self.TIMEOUT])
+        self.scan()
+        cache = self.root / ".harness" / "runtime" / doctor.SCAN_FILE
+        data = json.loads(cache.read_text(encoding="utf-8"))
+        data["version"] = doctor.SCAN_VERSION - 1
+        cache.write_text(json.dumps(data), encoding="utf-8")
+        found, read = self.scan()
+        self.assertEqual((found[2], read), ({"preToolUse": 1}, 2))
+
+    def test_a_session_of_this_folder_behind_many_newer_ones_is_still_found(self) -> None:
+        self.record("11111111-aaaa", minutes_ago=300)
+        for number in range(120):  # newer folders of other workspaces, all after the floor
+            self.record(f"other-{number:04d}", cwd="/elsewhere/project", minutes_ago=200)
+        doctor.begin_run()
+        self.assertIn("11111111", self.check())
+        doctor.keep_scan()
+        doctor.begin_run()
+        self.report = doctor.Report()
+        self.assertIn("11111111", self.check())  # the second run knows the other folders' starts and skips them
+
+    def test_the_acknowledge_button_reads_in_full_and_keeps_nothing(self) -> None:
+        self.timeouts([{"type": "session.start", "data": {}}, self.TIMEOUT])
+        found = doctor.scan_hook_timeouts(self.root, cached=False)
+        self.assertEqual(found[2], {"preToolUse": 1})
+        self.assertFalse((self.root / ".harness" / "runtime" / doctor.SCAN_FILE).exists())
+
+    def test_a_broken_cache_is_read_in_full(self) -> None:
+        self.timeouts([{"type": "session.start", "data": {}}, self.TIMEOUT])
+        cache = self.root / ".harness" / "runtime" / doctor.SCAN_FILE
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_text("{ not json", encoding="utf-8")
+        found, read = self.scan()
+        self.assertEqual((found[2], read), ({"preToolUse": 1}, 2))
+
+    def test_an_idle_scan_that_read_its_limit_does_not_read_more(self) -> None:
+        self.record("11111111-aaaa", minutes_ago=30)
+        path = self.home / "session-state" / "11111111-aaaa" / "events.jsonl"
+        end = {"type": "hook.end", "timestamp": "2026-11-25T11:00:00.010Z", "data": {"hookInvocationId": "x", "hookType": "preToolUse", "success": True}}
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write("".join(json.dumps(end) + "\n" for _ in range(doctor.IDLE_HOOKS + 5)))
+        doctor.begin_run()
+        first = doctor.scan_idle_hooks(path, self.root)
+        doctor.keep_scan()
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(dict(end, data=dict(end["data"], success=False))) + "\n")
+        doctor.begin_run()
+        with mock.patch.object(doctor, "idle_step", side_effect=AssertionError("read again")):
+            again = doctor.scan_idle_hooks(path, self.root)
+        self.assertEqual(first, again)
+        self.assertEqual(first["ended"], doctor.IDLE_HOOKS)
+
+
 class ConfigTests(unittest.TestCase):
     def test_the_hook_arguments_have_no_isolated_flag(self) -> None:
         self.assertEqual(doctor.HOOK_ARGS, ["-S", doctor.HOOK_ENTRY])
@@ -659,13 +596,15 @@ class ConfigTests(unittest.TestCase):
                 self.assertEqual((entry["exec"], entry["args"], entry["cwd"]), ("python", ["-S", ".harness/engine/launch.py"], "."), event)
 
     def test_every_new_message_has_both_languages(self) -> None:
-        for key in ("python_script", "service_ok", "service_local", "service_stale", "service_missing", "service_born", "client_unreadable", "client_foreign", "client_ok", "ran_unreadable", "never_ran", "ran_ok"):
+        for key in ("python_script", "ran_unreadable", "never_ran", "ran_ok"):
             for language in ("en", "zh"):
                 self.assertTrue(messages.table(language).get(f"doctor.hook.{key}"), (key, language))
 
     def test_the_steps_are_told(self) -> None:
-        for name in ("hook_python", "hook_service", "hook_client_trace", "hooks_ran"):
+        for name in ("hook_python", "hooks_ran"):
             self.assertIn(name, doctor.STEPS)
+        for name in ("hook_activity", "hook_service", "hook_deadline", "hook_client_trace", "tool_kinds", "agents", "task_names", "optional_packages"):  # cut in the doctor-split work
+            self.assertNotIn(name, doctor.STEPS)
 
 
 if __name__ == "__main__":

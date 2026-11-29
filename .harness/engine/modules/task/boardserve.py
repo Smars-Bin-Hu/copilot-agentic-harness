@@ -627,6 +627,7 @@ class Board:
         self.ready.looking = self.looks.watching  # 1.9.x: the Enter checks are kept fresh only while a page looks
         self.link.looking = self.looks.watching  # ... and the list of models is read again only while a page looks
         self.hub.scan_set = self.scan_names
+        self.hub.can_slice = self._same_folders  # a build of everything is made in pieces while the folders are the ones the last one saw
         self.hub.clock_set = lambda snap: self._clock_names(snap["rows"])  # the light build builds the rows a clock can change a few at a time
         self.hub.on_scan_every = self.scan_every_is
         filecache.keep(WALK_KEEP_S)
@@ -667,7 +668,9 @@ class Board:
         found = self.space.found
         pulse = self.link.pulse()
         not_ready = pulse if pulse.startswith("x:") else ""  # a hash of the pieces is of the tasks; only the reason the link is not ready belongs to no task
-        general = (not_ready, tuple(sorted(self.link.status().items())), tuple((item["name"], item["stage"]) for item in self.link.making()), found["at"] if found else None)
+        status = self.link.status()
+        # the last part is what the answer shows besides the rows and no row shows (the counts of bound and unbound chats, the size measure): the hub builds it as a part build of no row (`statehub.TAIL`)
+        general = (not_ready, tuple(sorted((key, value) for key, value in status.items() if key not in ("bound", "unbound"))), tuple((item["name"], item["stage"]) for item in self.link.making()), (status.get("bound"), status.get("unbound"), found["at"] if found else None))
         out: Dict[str, Any] = {"": general}
         out.update(self.link.pulses())
         return out
@@ -764,7 +767,7 @@ class Board:
             meter.add("hub.touch.hook.unknown")
             return
         if kind in READ_ONLY_KINDS:
-            routine = Board.routine_call(snap["rows"].get(name) or {}, facts)
+            routine = Board.routine_call(snap["rows"].get(name) or {}, facts, name in (self.approval_seen or {}))
             meter.add("hub.touch.hook.read" if routine else "hub.touch.hook.read.urgent")
             for flags in (({"walk": False, "urgent": False} if routine else {"walk": False}), {"walk": False}):  # a hub that does not know `urgent` is told as before
                 try:
@@ -776,12 +779,15 @@ class Board:
         hub.touch(name)
 
     @staticmethod
-    def routine_call(row: Dict[str, Any], facts: Optional[Dict[str, Any]]) -> bool:
-        """Is this judged read-only call a routine change of its task? Yes only when the service said it was a PreToolUse that was allowed and the row shows the task at work, waiting for nothing: what the screen shows does not change
-        for a call like that but its last-call line and its clock. Any doubt (no facts, another event, a refusal or a question, a task that is not at work or that waited) is not routine."""
-        if not isinstance(facts, dict) or facts.get("event") != "PreToolUse" or facts.get("outcome") != "allowed":
+    def routine_call(row: Dict[str, Any], facts: Optional[Dict[str, Any]], held_call: bool = False) -> bool:
+        """Is this judged read-only call a routine change of its task? Yes when the service said it was a PreToolUse that was allowed and the row is working: what the screen shows changes little for a call like that
+        (its last-call line and its clock). A quiet row is not routine: its first call turns it to working, once per quiet stretch, and that is told at once. Not when the row waits for something (a wait, an ask, a plan or a question to answer, a held call: `held_call`), is paused, is not open or is a state the
+        board does not know: the call may mean "back to work" or a row in trouble, and that is told at once. No facts, another event, a refusal or a question: not routine."""
+        if not isinstance(facts, dict) or facts.get("event") != "PreToolUse" or facts.get("outcome") != "allowed" or held_call:
             return False
-        return row.get("state") == "working" and not row.get("waiting") and not row.get("waiting_why") and not row.get("ask") and not row.get("paused_since") and (row.get("chat") or {}).get("state") != "asking"
+        if row.get("state") != "working" or row.get("status") != "open":
+            return False
+        return not (row.get("waiting") or row.get("waiting_why") or row.get("ask") or row.get("paused_since") or (row.get("chat") or {}).get("state") == "asking")
 
     def hub_rows(self) -> Optional[List[Dict[str, Any]]]:
         """1.9.x: the rows of the state hub's last snapshot, from memory (`peek` never builds), for the board's own background loops; None without a hub or before its first build (they then read the disk as before)."""
@@ -997,6 +1003,10 @@ class Board:
                        "folders": list(tasks.folders(self.root))}  # the folder list: a partial build takes the order of the folders from here instead of listing them again
         return out
 
+    def _same_folders(self, aux: Any) -> bool:
+        """The hub's `can_slice`: the task folders now are the ones the last build of everything saw (one listing). A made, removed or renamed folder is a build of everything in one piece."""
+        return isinstance(aux, dict) and isinstance(aux.get("folders"), list) and list(tasks.folders(self.root)) == aux["folders"]
+
     def _clock_names(self, rows: Dict[str, Dict[str, Any]]) -> List[str]:
         """The rows a clock can change with no file and no chat moving: a task at work (it stops being at work when its hook log is quiet for `active_seconds`, and the stuck rule counts minutes), a
         chat that runs a turn, a row the board just told something (it turns late), an ask, and a closed task whose credits Copilot has not written yet. Every other row changes only when a
@@ -1023,6 +1033,8 @@ class Board:
 
         if not isinstance(aux, dict) or aux.get("dup") or aux.get("everything") != self.everything:
             return None
+        tail_only = statehub.TAIL in names  # only what the answer holds besides the rows moved: no row is asked for, the rest of the work is the same
+        names = frozenset(name for name in names if name != statehub.TAIL)
         old, kept = snap["rows"], aux.get("rows")
         if not isinstance(kept, dict) or set(kept) != set(old) or set(old) != set(snap["order"]):
             return None
@@ -1038,7 +1050,7 @@ class Board:
             chosen = set(names) | (set(self._clock_names(old)) if tick else set())
             chosen |= {name for name, row in old.items() if self._wait_start(row) is None and row.get("waited_s") is not None}  # a wait the row cannot count on by itself (an ask of the chat: its start is not in `waiting_from`) is worked out again
             fresh_names = chosen - set(old)  # names the hub does not hold: a task just made (step 52), built alone when its folder is found
-            if not (chosen or tick):
+            if not (chosen or tick or tail_only):
                 return None
             where: Dict[str, str] = {name: str(old[name]["task"]) for name in chosen & set(old)}
             if fresh_names:  # the one listing of the folders a made task needs; every row must still have its folder

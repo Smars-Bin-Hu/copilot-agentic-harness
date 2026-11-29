@@ -1457,6 +1457,86 @@ class LightSliceTests(unittest.TestCase):
         self.assertGreater(self.stat("hub.time.routine").get("n", 0), 0)
 
 
+class FullSliceTests(LightSliceTests):
+    """1.9.x step 52: a change nobody could name is built as part builds over the rows held, a few at a time, with urgent work between them, while the folders are the ones the last build saw; the light build with `clock_set` is counted from the clock rows' own time."""
+
+    def make(self) -> Hub:
+        hub = super().make()
+        hub.can_slice = lambda aux: self.same
+        return hub
+
+    same = True
+
+    def test_a_build_of_everything_is_made_in_pieces_with_urgent_work_between(self) -> None:
+        hub = self.make()
+        full = self.stat("hub.build.full").get("n", 0)
+        self.touch_at[0] = "t01"
+        hub.touch()  # nobody named it
+        self.f.now += statehub.COALESCE + statehub.BUILD_GAP_MAX + 0.1
+        hub.step()
+        built = [names for names, _tick in self.pieces if names]
+        self.assertEqual(self.stat("hub.build.full").get("n", 0), full)  # no build of everything in one piece
+        self.assertTrue(all(len(names) <= statehub.SLICE or names == {"t01"} for names in built))
+        self.assertEqual(set().union(*built), {row["name"] for row in self.f.rows})
+        self.assertEqual(built.index({"t01"}), 1)  # between the first piece and the second
+        self.assertGreaterEqual(self.stat("hub.full.slice").get("n", 0), 2)
+        self.assertFalse(hub._pend_all)  # noqa: SLF001
+
+    def test_with_the_folders_changed_it_is_one_piece_as_before(self) -> None:
+        hub = self.make()
+        type(self).same = False
+        self.addCleanup(setattr, type(self), "same", True)
+        full = self.stat("hub.build.full").get("n", 0)
+        hub.touch()
+        self.f.now += statehub.COALESCE + statehub.BUILD_GAP_MAX + 0.1
+        hub.step()
+        self.assertEqual(self.stat("hub.build.full").get("n", 0), full + 1)
+
+    def test_the_light_build_is_counted_from_the_clock_rows_and_not_from_other_builds(self) -> None:
+        hub = self.make()
+        self.f.now += statehub.LIGHT_EVERY - 5
+        hub.touch("t00", walk=False, urgent=False)  # a routine build: it does not stand for the light build
+        hub.step()
+        self.f.now += statehub.ROUTINE_EVERY + 1
+        hub.step()
+        clock = [names for names, _tick in self.pieces if names & {"c%02d" % at for at in range(10)}]
+        self.assertTrue(clock)  # the clock rows were built once LIGHT_EVERY had passed since they were last built
+
+    def test_who_names_nobody_is_in_the_meter(self) -> None:
+        hub = self.make()
+        hub.touch()
+        hub.touch("ghost")
+        self.assertEqual(self.stat("hub.touch.all.unnamed").get("n"), 1)
+        self.assertEqual(self.stat("hub.touch.all.new").get("n"), 1)
+
+
+class TailMarkTests(LightSliceTests):
+    """1.9.x step 52: when only the last part of the general mark moved (what the answer shows besides the rows), the hub builds it as a part build of no row, and no task's mark moves."""
+
+    def test_the_last_part_of_the_general_mark_is_a_part_build_of_no_row(self) -> None:
+        general = [("x", "ok", (), (1, 2, 3))]
+        hub = Hub(lambda: dict(self.f.build(), _aux={}), marks=lambda: {"": general[0]}, clock=self.f.clock)
+        hub.part = self.part
+        hub.step()
+        self.hub = hub
+        self.pieces.clear()
+        every = hub.mark("t00")
+        general[0] = ("x", "ok", (), (2, 2, 3))
+        self.f.now += statehub.MARKS_EVERY + 0.01
+        hub.step()
+        self.f.now += statehub.COALESCE + 0.01
+        hub.step()
+        self.assertEqual([names for names, _tick in self.pieces], [{statehub.TAIL}])
+        self.assertEqual(hub.mark("t00"), every)  # no task's mark moved
+        self.assertEqual(self.stat("hub.marks.tail").get("n"), 1)
+        full = self.stat("hub.build.full").get("n", 0)
+        general[0] = ("y", "ok", (), (2, 2, 3))  # the first part moved: every row may differ
+        self.f.now += statehub.MARKS_EVERY + 0.01
+        hub.step()
+        self.assertNotEqual(hub.mark("t00"), every)
+        self.assertEqual(self.stat("hub.marks.all.0").get("n"), 1)
+
+
 class TwoLooksTests(unittest.TestCase):
     def run_looks(self, hub: Scripted, **kw: Any) -> List[Dict[str, str]]:
         return statehub.two_looks(hub, sleep=hub.sleep, clock=hub.clock, **kw)

@@ -7,9 +7,9 @@ This folder is what the super agent knows about you and your work. It is made as
 - `INSTRUCTIONS.md`: the house rules. One short rule per line.
 - `memory/fact-*.md`: one fact each.
 - `skills/<name>/SKILL.md` and `skills/<name>/template.md`: how it does one kind of thing, and the text it sends to a task.
-- `orders.md`: long-term rules in your own words. Nothing runs it yet.
+- `orders.md`: long-term rules in your own words. Only you write it. Nothing runs it yet.
 
-The agent edits the four kinds of file above too, and tells you in the chat when it does. If you change one of them yourself, the chat says so and lets you put the old text back.
+The agent may edit the first three kinds too, and says so in the chat when it does. The board notices when you change one of them yourself and keeps the text it last wrote, so the old text can be put back.
 
 ## Files code owns
 

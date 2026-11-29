@@ -126,6 +126,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const pendingYou = [];  // what the person typed, until the agent's list has it too
 
     // ---------- small helpers ----------
+    SUPERFEED.bind({rich: (text) => rich(text), ask: (body, label) => ask(body, label), add: (node, mine) => add(node, mine), data: () => data, talk: () => talk, rows: () => rowsOf() || [],
+      front: (task) => { if (options.front) options.front(task || ""); }});  // what superfeed.js draws around an answer (super agent rework, step 9)
     const rowFor = (task) => (rowsOf() || []).find((row) => row.name === task || row.task === task) || {name: task, task, state: "waiting", actions: []};
     const mateOf = (task) => [...team.children].find((node) => node.dataset.task === task) || null;
     const hostBox = () => sv.getBoundingClientRect();
@@ -424,7 +426,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     function addAgent(message) {
       const judgment = h("span", {class: "sa-judg", title: t("super.judgment.tip"), "aria-label": t("super.judgment.tip")}, "◇");
       const row = h("div", {class: "sa-row"}, h("span", {class: "sa-mini boss"}, PET.face("calm", "", 0, true)),
-        h("div", {class: "sa-bub agent"}, h("div", {class: "sa-fw"}, h("b", null, t("super.name")), judgment, message.at ? h("span", {class: "sa-when"}, when(message.at, 11, 16)) : null), h("div", {class: "sa-text"}, rich(message.text)), actCard(message)));
+        h("div", {class: "sa-bub agent"}, h("div", {class: "sa-fw"}, h("b", null, t("super.name")), judgment, message.at ? h("span", {class: "sa-when"}, when(message.at, 11, 16)) : null), h("div", {class: "sa-text"}, rich(message.text)), actCard(message), SUPERFEED.under(message)));
       chatRows.push(row);
       add(row);
       foldChat();
@@ -668,10 +670,11 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     }
     function mergeTalk(list) {
       for (const message of list || []) {
-        if (message && seenTalk.has(message.id)) { actRefresh(message); continue; }
+        if (message && seenTalk.has(message.id)) { actRefresh(message); if (message.role !== "you") SUPERFEED.refresh(message); continue; }
         if (!message) continue;
         seenTalk.add(message.id);
         if (message.role === "you") {
+          if (SUPERFEED.you(message)) continue;  // words typed while it answered: superfeed.js draws them, with an undo
           const at = pendingYou.indexOf(message.kind === "summary" ? SUMMARY_ASKED : message.text);  // a summary request is shown with the button's own label
           if (at >= 0) { pendingYou.splice(at, 1); continue; }
           typingBubble(false); addYou(message.kind === "summary" ? t("super.quick.summary") : message.text, message.at);
@@ -1350,6 +1353,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       box.classList.toggle("off", Boolean(off));
       quick.hidden = Boolean(talkOff());
       if (!quick.children.length) {
+        quick.append(...SUPERFEED.quick());
         for (const [key, body] of [["super.quick.next", () => ({text: t("super.quick.next")})], ["super.quick.summary", () => ({kind: "summary"})]]) {
           const button = h("button", {type: "button"}, t(key));
           button.addEventListener("click", () => ask(body(), t(key)));
@@ -1685,6 +1689,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       drawTeam(result.mates || [], result.making, Array.isArray(result.closed) ? result.closed : [], result.closed_more);
       if (talk && talk.state !== "thinking" && localThink && Date.now() - localThink > 4000) localThink = 0;  // the server is done (a message, or nothing to say)
       routeMerge(talk ? talk.messages : [], talk ? talk.asks : [], talk ? talk.says : []);
+      SUPERFEED.settle(talk);
       reconcile(result.items || []);
       drawOrbit();
       applyFilter();

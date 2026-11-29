@@ -1,4 +1,4 @@
-"""One way to find a skill file of the super agent (1.9, pure, not wired yet): the home's over the shipped.
+"""One way to find a skill file of the super agent (1.9, pure): the home's over the shipped.
 
   find(root, name, file) -> {"text", "source": "home" | "factory" | "", "note"}   for `skills/<name>/<file>`; `file` is `SKILL.md` or `template.md`
   listing(root) -> [{"name", "source", "files"}]                                  the skills there are, home and shipped merged, sorted by name

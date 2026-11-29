@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set
 
-from . import superact, superexec, superhome, superjournal, taskarchive, taskreview
+from . import superact, superexec, superhome, superjournal, superprompt, taskarchive, taskreview
 
 MAX_PRESSES = 12
 LOOK = 0.5  # seconds between two looks at the rows
@@ -64,8 +64,25 @@ class Runner:
         """`decide` for `raw[offset:]` against fresh rows (the numbers and cids stay those of the whole turn)."""
         served = self.served() if callable(self.served) else None
         facts = {"archive_to": taskarchive.remembered(self.root)}
-        return superexec.decide(kind, words, raw[offset:], self.board(), list(served) if served is not None else None, turn_id, picked=picked, facts=facts,
-                                max_checks=taskreview.settings(self.root)["max_n"], offset=offset)
+        rows = self.board()
+        found = superexec.decide(kind, words, raw[offset:], rows, list(served) if served is not None else None, turn_id, picked=picked, facts=facts,
+                                 max_checks=taskreview.settings(self.root)["max_n"], offset=offset)
+        for entry in found:
+            self.compose(entry, rows, words)
+        return found
+
+    def compose(self, entry: Dict[str, Any], rows: List[Dict[str, Any]], words: str) -> None:
+        """A `send` that came as `fields`: its call carries the message `superprompt` makes (the template of the task's kind, the fields, then the person's words pasted by code), as the card shows it.
+        Not when the call carries the person's own words alone (a task that waits for an answer). A message that cannot be composed leaves the plain text."""
+        proposal = entry.get("proposal") if isinstance(entry.get("proposal"), dict) else {}
+        if proposal.get("kind") != "send" or not isinstance(proposal.get("fields"), dict):
+            return
+        row = superact.row_of(rows, proposal.get("task"))
+        for call in entry.get("calls") or []:
+            if call.get("path") == "/api/super/send" and row is not None and row.get("waiting_why") not in superexec.OWN_WORDS and call["body"].get("text") == proposal.get("text"):
+                made = superprompt.compose(self.root, row, proposal["fields"], words)
+                if made.get("text"):
+                    call["body"]["text"] = made["text"]
 
     def journaled(self) -> Optional[Dict[str, str]]:
         """What today's journal says of each `cid` it has a `did` line for: an end state, or `start` (no end). None: the journal cannot be read (then nothing is pressed: never on doubt)."""

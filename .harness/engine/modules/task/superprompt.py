@@ -1,4 +1,4 @@
-"""The message to a task (1.9, pure, not wired yet): the `fields` of a `send` proposal put into the template of the task's kind, then the person's own words, pasted by code.
+"""The message to a task (1.9, pure): the `fields` of a `send` proposal put into the template of the task's kind, then the person's own words, pasted by code.
 
   compose(root, row, fields, words, lang=None) -> {"text", "source", "note"}
 

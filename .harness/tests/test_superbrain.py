@@ -180,6 +180,23 @@ class ChatTests(BrainCase):
         self.assertEqual(sent["plan"]["agent"], "file://" + str(self.root).replace("\\", "/") + "/.github/agents/super.agent.md")
         self.assertEqual((sent["plan"]["model"], sent["plan"]["approve"]), ({"id": "claude-haiku-5.5"}, "autoApprove"))
 
+    def test_the_message_says_who_the_words_may_mean_or_whom_the_person_picked_and_nothing_when_a_task_is_named(self) -> None:
+        first = superview.name_of(self.rows["rows"][0])
+        self.rows["rows"][0]["title"] = "Nightly load of orders"
+        self.brain.ask("what about the nightly load")
+        sent = self.link.sent[-1]["text"]
+        self.assertIn(f"\n\nCandidates: {first}\n\nPerson asks: what about the nightly load", sent)
+        self.link.finish("Which one?")
+        self.brain.ask("what about the nightly load", picked={"ref": "nightly load", "task": first})
+        self.assertIn(f'\n\nThe person picked {first} for "nightly load".\n\nPerson asks: ', self.link.sent[-1]["text"])
+        self.link.finish("Ok.")
+        self.brain.ask(f"what about {first}")
+        self.assertNotIn("Candidates:", self.link.sent[-1]["text"])
+        self.assertNotIn("The person picked", self.link.sent[-1]["text"])
+        self.link.finish("Ok.")
+        self.brain.summary()
+        self.assertNotIn("Candidates:", self.link.sent[-1]["text"])
+
     def test_the_summary_is_a_fixed_request(self) -> None:
         self.assertEqual(self.brain.summary(), {"ok": True})
         self.assertTrue(self.link.sent[0]["text"].endswith(superbrain.SUMMARY_ASK))

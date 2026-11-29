@@ -34,7 +34,7 @@ from core import ahp, config, copilot_events
 from core.paths import runtime_dir, utc_now
 from core.state import atomic_write
 
-from . import autorun_spend, superact, superbrief, superjournal, superroute, superview, taskreview, vslink
+from . import autorun_spend, superact, superbrief, supercand, superexec, superjournal, superprompt, superroute, superview, taskreview, vslink
 
 MARKER = "/harness-super"  # the same as `modules/gate/superagent.MARKER`: the gate knows the chat by its first message
 AGENT_FILE = ".github/agents/super.agent.md"
@@ -441,7 +441,8 @@ class Brain:
                 self.save(rec)
             base, extra, spent = limit_of(self.root), self.extra_of(rec), self.spent(rec)
             limit = base + extra
-            messages = self.shown(messages_of(rec["exchanges"], self.partial), True, {item["turn"]: item["did"] for item in rec["exchanges"] if isinstance(item.get("did"), list)})
+            messages = self.shown(messages_of(rec["exchanges"], self.partial), True, {item["turn"]: item["did"] for item in rec["exchanges"] if isinstance(item.get("did"), list)},
+                                  {item["turn"]: str(item.get("you") or "") for item in rec["exchanges"]})
             messages += [{"id": item["id"], "role": "you", "text": item["text"], "at": item["at"], "queued": True, **({"why": self.held} if self.held else {})} for item in rec["queued"]]  # waiting, after the exchanges
             ready = bool(self.link.status().get("ready"))
             state = "asleep" if not ready else "thinking" if self.running(rec) else "tired" if spent >= limit else "idle"
@@ -471,9 +472,10 @@ class Brain:
                 rec["says"] = rec["says"][-superroute.MAX_SAYS:]
                 self.save(rec)
 
-    def shown(self, messages: List[Dict[str, Any]], proposals: bool, did: Optional[Dict[str, List[Dict[str, Any]]]] = None) -> List[Dict[str, Any]]:
+    def shown(self, messages: List[Dict[str, Any]], proposals: bool, did: Optional[Dict[str, List[Dict[str, Any]]]] = None, said: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
         """The agent's messages as the person sees them: the proposal block is cut out of `text`; with `proposals`, a message that had a block gets `proposals`, checked against the rows of this moment.
-        `did`: the results kept for each turn id; a proposal whose turn has results gets `auto` (the verdict of its result, matched by its position `n`) and, when the result has them, `why` and `did: {status, said, at}`."""
+        `did`: the results kept for each turn id; a proposal whose turn has results gets `auto` (the verdict of its result, matched by its position `n`) and, when the result has them, `why` and `did: {status, said, at}`.
+        `said`: the person's words of each turn id; the `text` of a `send` that came as `fields` is the message `superprompt` composes with them (what the board sends when it acts itself, and what the card sends when the person presses)."""
         found: Optional[Dict[str, Any]] = None
         out: List[Dict[str, Any]] = []
         for message in messages:
@@ -494,7 +496,15 @@ class Brain:
                 except Exception:  # noqa: BLE001 - no setting: the default cap
                     top = superact.MAX_CHECKS
                 message["proposals"] = superact.check(raw, found.get("rows") if isinstance(found, dict) else None, list(served) if served is not None else None, max_checks=top)
-                results = (did or {}).get(message["id"][:-len(":agent")]) if message["id"].endswith(":agent") else None
+                turn = message["id"][:-len(":agent")] if message["id"].endswith(":agent") else ""
+                for one in message["proposals"]:
+                    if one.get("kind") == "send" and one.get("ok") and isinstance(one.get("fields"), dict):
+                        row = superact.row_of(found.get("rows") if isinstance(found, dict) else None, one.get("task"))
+                        if row is not None and row.get("waiting_why") not in superexec.OWN_WORDS:
+                            made = superprompt.compose(self.root, row, one["fields"], (said or {}).get(turn, ""))
+                            if made.get("text"):
+                                one["text"] = made["text"]
+                results = (did or {}).get(turn) if turn else None
                 if results is not None:
                     by_n = {item.get("n"): item for item in results}
                     for place, one in enumerate(message["proposals"]):
@@ -669,7 +679,13 @@ class Brain:
             more = self.briefs(found, view, words)
         except Exception:  # noqa: BLE001 - a brief must never stop a turn
             more = ""
-        message = f"{MARKER}\n{digest(view, self.now().strftime('%H:%M'), closed, found.get('rows'))}\n\n" + (more + "\n\n" if more else "") + request
+        who = ""
+        if kind == "ask" and words:
+            try:
+                who = supercand.line(supercand.find(words, found.get("rows"), picked))  # who the words may mean, or the candidate the person pressed: the agent's rules know these two lines
+            except Exception:  # noqa: BLE001 - a helper: no line
+                who = ""
+        message = f"{MARKER}\n{digest(view, self.now().strftime('%H:%M'), closed, found.get('rows'))}\n\n" + (more + "\n\n" if more else "") + (who + "\n\n" if who else "") + request
         done: Dict[str, Any] = {}
         why = ""
         try:
@@ -783,13 +799,13 @@ class Brain:
                 busy = True
             self.wake.wait((RETRY_AFTER if self.held and not self.acting else TICK) if busy else None)  # words that cannot go out (asleep, the limit) are tried less often
 
-    def stop(self) -> None:
-        """End the thread (the tests)."""
+    def stop(self, wait: float = 10.0) -> None:
+        """End the thread (the board's shutdown, with no wait; the tests). A press it is in the middle of is not cut: its `did` line has no end, and the next board tells it as `unknown`."""
         self.stopped.set()
         self.wake.set()
         thread = self.thread
-        if thread is not None and thread is not threading.current_thread():
-            thread.join(10)
+        if wait > 0 and thread is not None and thread is not threading.current_thread():
+            thread.join(wait)
 
     def send(self, rec: Dict[str, Any], message: str) -> Dict[str, Any]:
         """Tell the link to send one turn, making the chat when today has none. A chat the host does not know any more (VS Code lost it) is made again, once."""

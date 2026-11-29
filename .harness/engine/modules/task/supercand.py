@@ -1,4 +1,4 @@
-"""Who the person means (1.9, pure, not wired yet): which tasks the person's words name, and, when none, which ones they may mean.
+"""Who the person means (1.9, pure): which tasks the person's words name, and, when none, which ones they may mean.
 
   find(words, rows, picked=None) -> {"named": [name], "all": bool, "candidates": [{"task", "score", "clue"}], "ask": bool, "picked": {"ref", "task"} | None}
   line(found) -> the one line the board puts into the message for the agent: `Candidates: A, B, C`, `The person picked <task> for "<ref>".`, or "".

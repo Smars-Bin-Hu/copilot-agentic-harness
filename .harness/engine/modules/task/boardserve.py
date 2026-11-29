@@ -82,6 +82,7 @@ from . import rewind
 from . import tasksize
 from . import wallpaper
 from . import superbrain, superdirect, superfacts, superpreview, superroute, superview, taskreopen
+from . import superrun
 from . import taskagents
 from . import accept, autorun, boardacts, boardpairs, autorun_board, boardterm, chatask, chatnew, chatsend, common, gatereview, health, intake, mdtree, task as task_ops, taskarchive, taskboard, taskdesk, taskfiles, taskhtml, taskinbox, taskinsight, tasklife, tasksub, taskreview, vslink
 from . import ready as readiness
@@ -467,6 +468,7 @@ class Board:
         self.version = disk_version(root)  # the release this process loaded: code changed on disk is not used until the board starts again (B63)
         self.checker = reachcheck.Checker(root)  # the board looks at the outside connections itself, in the background (1.7.19)
         self.brain = superbrain.Brain(root, self.link, self.rows, served=lambda: self.served)  # 1.8.1: the super agent chat (`/api/super/ask`, `/api/super/talk`)
+        self.brain.run = superrun.Runner(root, self.press, self.rows, lambda: self.served).run  # 1.9: when a turn the person typed ends, the board presses what the words asked (`superexec` decides, `press` is the page's own path)
         self.ready = readiness.Ready(root, self.link, checker=self.checker)  # the Enter screen (`/api/ready`)
         self.account = copilotacct.Keeper(lambda: copilotacct.fetch(root, launchenv.extra(root)))  # (1.8.38) Settings > Copilot: credits, seat, switches; gh is asked only when a page wants it
         self.ready.bundle = self.bundle_job
@@ -4083,6 +4085,7 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
             hooks.stop()  # first: a hook process then finds no service and judges itself
         server.shutdown()
         board.sweeping.set()  # the streams end with this
+        board.brain.stop(0)  # the super chat's thread: no wait for a press it is in
         board.stop_hub()
         board.runner.stop_all()
         board.terminal.stop_all()

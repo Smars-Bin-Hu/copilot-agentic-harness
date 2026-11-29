@@ -155,7 +155,7 @@ class Notes:
                 ident = str(line.get("id") or note_id(task, why, since, at))
                 if ident not in self.notes:
                     self.notes[ident] = {"id": ident, "task": task, "why": why, "since": since, "said": str(line.get("said") or ""), "at": at}
-            elif line.get("kind") == "did" and line.get("act") == "send" and (at >= self.sent.get(task, "")):
+            elif line.get("kind") == "did" and line.get("act") == "send" and line.get("state") == "done" and (at >= self.sent.get(task, "")):  # the end line of a send that went out (`superrun`); a start line, or a send that failed, is no message to the task
                 self.sent[task] = at
 
     # --- the work ------------------------------------------------------------------------------------

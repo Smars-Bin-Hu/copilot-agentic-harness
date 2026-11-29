@@ -49,7 +49,7 @@ class KindTests(NotesCase):
     def test_each_kind_gives_one_note_with_the_task_the_kind_and_the_words(self) -> None:
         notes = self.make()
         asked = item("a-task", "asking", question={"message": "Which table should it load?", "options": []}, title="Question")
-        sent = superjournal.append(self.root, "did", state="start", by="super", task="d-task", act="send", cid="super:t1:0")
+        sent = superjournal.append(self.root, "did", state="done", by="super", task="d-task", act="send", cid="super:t1:0")
         self.assertTrue(sent)
         first = view(item("p-task", "plan", title="Plan waits for you"), item("e-task", "error", title="The turn ended in an error", detail="exit 2"),
                      item("s-task", "stuck", title="No news for 20 minutes"), item("c-task", "accept", title="Delivered", said="All done."), asked,
@@ -87,7 +87,7 @@ class KindTests(NotesCase):
         self.assertEqual({one["why"] for one in self.notes_in_journal()}, {"stopped", "commit", "something-new"})
 
     def test_an_answer_is_handled_when_its_task_waits_for_nothing_any_more(self) -> None:
-        superjournal.append(self.root, "did", state="start", task="x-task", act="send", moment=None)
+        superjournal.append(self.root, "did", state="done", task="x-task", act="send", moment=None)
         notes = self.make()
         stopped = view(item("x-task", "stopped", since="2999-01-01T00:00:00Z", said="Columns renamed."), mates=["x-task"])
         self.assertEqual(len(notes.update(stopped)), 1)  # one note: the answer, not a second one for the stopped wait
@@ -147,7 +147,7 @@ class KindTests(NotesCase):
         self.assertEqual(topic["items"][-1]["task"], f"task-{total - 1:03d}")
 
     def test_the_answer_is_noted_when_a_stopped_wait_began_after_the_send_even_if_no_work_was_seen(self) -> None:
-        superjournal.append(self.root, "did", state="start", task="x-task", act="send", moment=None)
+        superjournal.append(self.root, "did", state="done", task="x-task", act="send", moment=None)
         notes = self.make()
         quiet = view(mates=["x-task"])
         quiet["mates"][0]["state"] = "idle"
@@ -181,7 +181,7 @@ class JournalReadTests(NotesCase):
             for _ in range(6):
                 notes.update(view())
             self.assertEqual(read.call_count, 1)  # the first work reads; a missing file stays missing
-            superjournal.append(self.root, "did", task="x-task", act="send", state="start")
+            superjournal.append(self.root, "did", task="x-task", act="send", state="done")
             notes.update(view())
             notes.update(view())
             self.assertEqual(read.call_count, 2)  # it grew: read once more, then not again

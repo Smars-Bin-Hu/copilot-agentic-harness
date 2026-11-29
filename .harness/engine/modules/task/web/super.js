@@ -1345,7 +1345,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     let sendOff = false, sendCant = false, toSig = "", reopening = "";  // sendCant: the target is a closed task that cannot be reopened (and no checks after the close are asked): Send waits
     function drawInput() {
       const routing = Boolean(filter);  // one task's avatar is on: the input asks that task, whatever the super chat's state
-      const off = routing ? "" : talkOff(), blocked = routing ? false : Boolean(off) || thinkingNow(), quickOff = Boolean(talkOff()) || thinkingNow();
+      const off = routing ? "" : talkOff(), blocked = routing ? false : Boolean(off), quickOff = Boolean(talkOff()) || thinkingNow();  // words typed while it answers are queued by the server (superfeed.js draws them)
       field.disabled = Boolean(off) || routeBusy;
       sendOff = blocked;
       send.disabled = blocked || sendCant || routeBusy;
@@ -1360,7 +1360,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
           quick.append(button);
         }
       }
-      for (const button of quick.children) button.disabled = quickOff;
+      for (const button of quick.children) button.disabled = button.classList.contains("sf-quick") ? false : quickOff;  // "who waits for me" is answered by the page: it works while the agent thinks
       routeComplete();
       drawDirect();
     }
@@ -1429,18 +1429,24 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       toBottom();
     }
     async function ask(body, text) {
-      if (talkOff() || thinkingNow()) return;
+      if (talkOff()) return;  // while it answers the server queues the words: superfeed.js draws them with an undo
       const typed = text || field.value.trim();
       if (!typed) return;
       if (!text) field.value = "";
       if (filter) setFilter("");
       const mine = body && body.kind === "summary" ? SUMMARY_ASKED : typed;
       pendingYou.push(mine);
-      addYou(typed, new Date().toISOString());
+      const bubble = addYou(typed, new Date().toISOString());
       localThink = Date.now();
       applyMood(); drawInput(); schedule(); emit();
       let result;
       try { result = await SERVE.call("/api/super/ask", body || {text: typed}, 30); } catch (error) { result = (error && error.data && typeof error.data === "object" && error.data.why) ? error.data : {ok: false, why: "none"}; }
+      if (result && result.ok !== false && result.queued && typeof result.id === "string") {  // queued: one bubble, the queued one (the talk that lists these words finds it and draws nothing more)
+        const at = pendingYou.indexOf(mine); if (at >= 0) pendingYou.splice(at, 1);
+        dropYou(bubble);
+        SUPERFEED.queued({id: result.id, text: typed, at: new Date().toISOString()});
+        drawInput();
+      }
       if (result && result.ok === false) {
         localThink = 0;
         const at = pendingYou.indexOf(mine); if (at >= 0) pendingYou.splice(at, 1);

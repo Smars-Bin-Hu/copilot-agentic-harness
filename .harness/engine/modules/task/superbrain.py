@@ -3,6 +3,8 @@
   digest   `digest(view)`: one short text from `superview.build(rows)`, at most DIGEST_CHARS. Names, states, what waits and for how long; no file body, no long text.
   chat     one a local day (the next day, a new one), made with the custom agent `.github/agents/super.agent.md` and Claude Haiku 5.5, Allow all. The link (`vslink`) makes it and sends to it on its thread;
            the chat stays subscribed, so replies are read from the link's cache. What is kept of it: `.harness/runtime/super.json` (the chat, the conversation of the day, what each turn cost).
+  queue    while a turn runs, `ask(text)` keeps the words in `queued` of the day's record and answers `{ok: true, queued: true, id}`. When `sync` finds the turn ended, `ended` sends all queued words as ONE next turn (one sentence as typed; several marked `1) ...`).
+           Words that cannot go out (asleep, limit, error) stay queued and are tried again at a later `sync`. `unqueue(id)` takes one back. At most MAX_QUEUED sentences.
   turn     `ask(text)` / `summary()`: `/harness-super` (the mark the gate knows the chat by), the digest, then the person's words. Refused, with the reason in `why`, when VS Code is not linked (`asleep`),
            when the day's spend reached the limit (`limit`), or when a turn is running (`busy`). `empty`, `long`, `timeout` and `error` are the other reasons.
   talk     `talk()`: the state (`asleep`, `thinking`, `tired`, `idle`), the Credits spent today, the limit, and the conversation read back from the turns of the chat.
@@ -20,6 +22,7 @@ import os
 import re
 import threading
 import time
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -36,6 +39,10 @@ MODEL_ID = "claude-haiku-5.5"
 APPROVE = "autoApprove"  # `config.autoApprove` of the host; the tools the agent has are only read ones
 DIGEST_CHARS = 2000
 MAX_TEXT = 1000  # characters of what the person types
+MAX_QUEUED = 5  # sentences the person can type while a turn runs; more are refused (`queue-full`)
+MAX_QUEUE_CHARS = 3000  # and all of them together
+RETRY_AFTER = 10.0  # seconds between two tries to send the queue after an error or a timeout (asleep and limit are only looked at, so they need no wait)
+SEVERAL = "The person sent these messages while you were answering. Answer each one, in order."
 CLIP_NAME, CLIP_TITLE = 60, 100
 DEFAULT_LIMIT = 50.0  # Credits a local day
 RECHARGES = (25, 50)  # the Credits one press of the recharge button adds
@@ -65,7 +72,9 @@ def messages_of(exchanges: List[Dict[str, Any]], partial: str = "") -> List[Dict
     `partial`: the running turn's text so far, for the last exchange that has no answer yet."""
     messages: List[Dict[str, Any]] = []
     for item in exchanges:
-        messages.append({"id": item["turn"] + ":you", "role": "you", "text": item["you"], "at": item["you_at"], **({"kind": item["kind"]} if item.get("kind") != "ask" else {})})
+        parts = item.get("parts") if isinstance(item.get("parts"), list) and all(isinstance(one, str) for one in item["parts"]) and item["parts"] else [item["you"]]
+        for index, text in enumerate(parts):  # words sent together after a wait are shown as the person typed them, one by one
+            messages.append({"id": item["turn"] + ":you" + (f":{index + 1}" if index else ""), "role": "you", "text": text, "at": item["you_at"], **({"kind": item["kind"]} if item.get("kind") != "ask" else {})})
         text = (item.get("agent") if item.get("end") else partial) or ""
         if item.get("end") or text:
             messages.append({"id": item["turn"] + ":agent", "role": "agent", "text": text, "at": item.get("agent_at") or item["you_at"], **({"end": item["end"]} if item.get("end") not in ("", "complete", None) else {})})
@@ -202,11 +211,13 @@ class Brain:
         self.sending = False
         self.partial = ""  # what the running turn has written so far (memory only)
         self.watched = ""  # the chat the link was told to keep (memory only)
+        self.held = ""  # why the queued words could not go out at the last try (memory only)
+        self.retry_at = 0.0  # time.time() before which an error is not tried again (memory only)
 
     # -- the file --
 
     def fresh(self) -> Dict[str, Any]:
-        return {"day": self.now().date().isoformat(), "session": "", "chat": "", "sdk": "", "exchanges": [], "asks": [], "says": [], "turn_nano": {}, "cost": {"session": "", "pos": 0, "nano": 0}, "prior_nano": 0, "extra": 0.0, "recharges": []}
+        return {"day": self.now().date().isoformat(), "session": "", "chat": "", "sdk": "", "exchanges": [], "asks": [], "says": [], "queued": [], "turn_nano": {}, "cost": {"session": "", "pos": 0, "nano": 0}, "prior_nano": 0, "extra": 0.0, "recharges": []}
 
     def load(self) -> Dict[str, Any]:
         """The record of today. A file of another day, or one that cannot be read, gives a new one (no chat: the next turn makes it)."""
@@ -226,6 +237,7 @@ class Brain:
         base.update({key: found[key] for key in base if key in found})
         base["asks"] = [item for item in base["asks"] if superroute.valid(item)] if isinstance(base["asks"], list) else []
         base["says"] = [item for item in base["says"] if superroute.valid_say(item)] if isinstance(base["says"], list) else []
+        base["queued"] = [{"id": item["id"], "text": item["text"], "at": str(item.get("at") or "")} for item in base["queued"] if isinstance(item, dict) and isinstance(item.get("id"), str) and isinstance(item.get("text"), str) and item["text"].strip()][:MAX_QUEUED] if isinstance(base["queued"], list) else []
         base["extra"] = self.extra_of(base)
         base["recharges"] = [item for item in base["recharges"] if isinstance(item, dict)] if isinstance(base["recharges"], list) else []
         return base
@@ -256,13 +268,14 @@ class Brain:
         exchanges = [item for item in rec.get("exchanges") or [] if isinstance(item, dict) and item.get("turn")]
         asks = [superroute.public(item) for item in rec.get("asks") or [] if superroute.valid(item)]
         says = [dict(item) for item in rec.get("says") or [] if superroute.valid_say(item)]
-        if not exchanges and not asks and not says:
+        unsent = [str(item["text"]) for item in rec.get("queued") or [] if isinstance(item, dict) and isinstance(item.get("text"), str)]  # words typed and never sent: the day ended first
+        if not exchanges and not asks and not says and not unsent:
             return True
         day = str(rec["day"])
         if (history_dir(self.root, True) / f"{day}.json").exists():
             return True  # kept before and archived since
         record = {"day": day, "spent": round(self.spent(rec), 3),
-                  "exchanges": [{key: item.get(key) for key in ("turn", "kind", "you", "you_at", "agent", "agent_at", "end")} for item in exchanges], "asks": asks, "says": says}
+                  "exchanges": [{key: item.get(key) for key in ("turn", "kind", "you", "you_at", "agent", "agent_at", "end")} for item in exchanges], "asks": asks, "says": says, **({"unsent": unsent} if unsent else {})}
         try:
             atomic_write(history_dir(self.root) / f"{day}.json", record)
         except OSError:
@@ -280,6 +293,7 @@ class Brain:
     def sync(self, rec: Dict[str, Any]) -> bool:
         """Take what the chat shows into `rec`: the answers of turns that ended, what they cost, the Copilot session id; then the events file. True when `rec` changed."""
         changed = False
+        done: List[str] = []  # the turns found ended in this call
         if rec["chat"] and self.watched != rec["chat"] and self.link.status().get("ready"):
             self.link.super_watch(rec["session"], rec["chat"])
             self.watched = rec["chat"]
@@ -298,11 +312,13 @@ class Brain:
                     nano = turn_nano(turn)
                     if nano is not None:
                         rec["turn_nano"][item["turn"]] = nano
+                    done.append(item["turn"])
                     changed = True
                 elif active is not None and str(active.get("id")) == item["turn"]:
                     self.partial = turn_text(active)
                 elif active is None and time.time() - float(item.get("sent_ts") or 0) > LOST_AFTER:
                     item.update(agent="", agent_at=utc_now(), end="lost")
+                    done.append(item["turn"])
                     changed = True
             if not rec["sdk"]:
                 found = sorted(ahp.sdk_ids(state))
@@ -310,7 +326,30 @@ class Brain:
                     rec["sdk"] = found[-1]
                     changed = True
         moved = self.read_events(rec)
-        return superroute.read(self, rec) or moved or changed  # the answers of the questions asked to tasks too
+        flushed = self.ended(rec, done)
+        return superroute.read(self, rec) or moved or changed or flushed  # the answers of the questions asked to tasks too
+
+    def ended(self, rec: Dict[str, Any], done: List[str]) -> bool:
+        """What happens when `sync` finds a turn ended (`done`: the turn ids), and at every later `sync` while words are queued: the queued words go out as one next turn. True when `rec` was changed.
+        It works for any caller of `sync`. The checks of `turn` (host ready, daily limit) hold; words that cannot go out stay queued, `self.held` says why, and `asleep` and `limit` are looked at again at each `sync` (they are cheap) while an error or a timeout waits RETRY_AFTER.
+        Order of writes: `rec` is saved, the host is told, then ONE file write drops the words from `queued` and adds the exchange. A stop between the two leaves the words shown as queued (they may then be sent twice, never lost)."""
+        if not rec.get("queued"):
+            self.held = ""
+            return False
+        if self.running(rec) or (self.held not in ("", "asleep", "limit", "busy") and time.time() < self.retry_at):
+            return False
+        queued = list(rec["queued"])
+        texts = [item["text"] for item in queued]
+        request = "Person asks: " + texts[0] if len(texts) == 1 else SEVERAL + "\n" + "\n".join(f"{index}) {text}" for index, text in enumerate(texts, 1))
+        self.save(rec)  # what `sync` found is kept before `launch` loads the record again
+        got = self.launch(rec, "ask", request, "\n".join(texts), "\n".join(texts), texts if len(texts) > 1 else None, [item["id"] for item in queued])
+        self.held = "" if got.get("ok") or got.get("why") == "busy" else str(got.get("why"))
+        if self.held not in ("", "asleep", "limit"):
+            self.retry_at = time.time() + RETRY_AFTER
+        fresh = self.load()  # `launch` wrote the record: the caller goes on with that one
+        rec.clear()
+        rec.update(fresh)
+        return True
 
     def read_events(self, rec: Dict[str, Any]) -> bool:
         """Move the cost forward from the events file of the Copilot session of the chat (new whole lines only). False when nothing is known or nothing moved."""
@@ -357,6 +396,7 @@ class Brain:
             base, extra, spent = limit_of(self.root), self.extra_of(rec), self.spent(rec)
             limit = base + extra
             messages = self.shown(messages_of(rec["exchanges"], self.partial), True)
+            messages += [{"id": item["id"], "role": "you", "text": item["text"], "at": item["at"], "queued": True, **({"why": self.held} if self.held else {})} for item in rec["queued"]]  # waiting, after the exchanges
             ready = bool(self.link.status().get("ready"))
             state = "asleep" if not ready else "thinking" if self.running(rec) else "tired" if spent >= limit else "idle"
             return {"state": state, "spent": round(spent, 3), "limit": limit, "base": base, "extra": extra, "messages": messages, "asks": [superroute.public(item) for item in rec["asks"]], "says": list(rec["says"])}
@@ -482,7 +522,38 @@ class Brain:
             return {"ok": False, "why": "empty"}
         if len(words) > MAX_TEXT:
             return {"ok": False, "why": "long"}
-        return self.turn("ask", "Person asks: " + words, words, words)
+        with self.lock:
+            rec = self.load()
+            if self.sync(rec):
+                self.save(rec)
+            waiting = bool(rec["queued"])  # words already wait (they could not go out): these come after them
+        if not waiting:
+            done = self.turn("ask", "Person asks: " + words, words, words)
+            if done.get("why") != "busy":
+                return done
+        with self.lock:
+            rec = self.load()
+            if len(rec["queued"]) >= MAX_QUEUED or sum(len(item["text"]) for item in rec["queued"]) + len(words) > MAX_QUEUE_CHARS:
+                return {"ok": False, "why": "queue-full"}
+            item = {"id": "q-" + uuid.uuid4().hex[:10], "text": words, "at": utc_now()}
+            rec["queued"].append(item)
+            self.save(rec)
+            if self.sync(rec):  # the turn may have ended since: then the words go out now
+                self.save(rec)
+            return {"ok": True, "queued": True, "id": item["id"]}
+
+    def unqueue(self, ident: Any) -> Dict[str, Any]:
+        """Take back queued words before they are sent: `{ok: true}`, or `{ok: false, why: gone}` (sent already, or never there)."""
+        with self.lock:
+            rec = self.load()
+            if self.sync(rec):
+                self.save(rec)
+            kept = [item for item in rec["queued"] if item["id"] != ident]
+            if len(kept) == len(rec["queued"]):
+                return {"ok": False, "why": "gone"}
+            rec["queued"] = kept
+            self.save(rec)
+            return {"ok": True}
 
     def route(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """A question to one task's chat, read only (1.8.2): `{task, text, lang}`. `{ok: true, id, state}` or `{ok: false, why}`; see `superroute`."""
@@ -504,6 +575,11 @@ class Brain:
             rec = self.load()
             if self.sync(rec):
                 self.save(rec)
+            return self.launch(rec, kind, request, shown, words)
+
+    def launch(self, rec: Dict[str, Any], kind: str, request: str, shown: str, words: str = "", parts: Optional[List[str]] = None, drop: Optional[List[str]] = None) -> Dict[str, Any]:
+        """The checks and the send of one turn on `rec` (already synced and saved; no `sync` here, so `ended` can use it). `parts`: the sentences shown one by one; `drop`: the ids of the queued words this turn carries, removed in the same write that adds the exchange."""
+        with self.lock:
             if not self.link.status().get("ready"):
                 return {"ok": False, "why": "asleep"}
             if self.spent(rec) >= limit_of(self.root) + self.extra_of(rec):
@@ -544,7 +620,9 @@ class Brain:
             if rec["chat"] and rec["chat"] != done["chat"]:  # a new chat in the same day: what the old one spent stays counted
                 rec.update(prior_nano=float(rec.get("prior_nano") or 0) + float((rec.get("cost") or {}).get("nano") or 0), sdk="", cost={"session": "", "pos": 0, "nano": 0})
             rec.update(session=done["session"], chat=done["chat"])
-            rec["exchanges"].append({"turn": done["turn"], "kind": kind, "you": shown, "you_at": utc_now(), "sent_ts": time.time(), "agent": None, "agent_at": "", "end": ""})
+            rec["exchanges"].append({"turn": done["turn"], "kind": kind, "you": shown, "you_at": utc_now(), "sent_ts": time.time(), "agent": None, "agent_at": "", "end": "", **({"parts": list(parts)} if parts else {})})
+            if drop:
+                rec["queued"] = [item for item in rec["queued"] if item["id"] not in drop]
             self.watched = done["chat"]
             self.save(rec)
         return {"ok": True}

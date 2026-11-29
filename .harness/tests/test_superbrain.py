@@ -235,9 +235,11 @@ class RefusalTests(BrainCase):
         self.assertEqual((self.link.made, self.link.sent[-1]["plan"]["chat"]), (0, "ahp-chat:/late"))
 
     def test_a_link_that_refuses_is_told_in_the_same_words(self) -> None:
-        for why, wanted in (("off", "asleep"), ("not-ready", "asleep"), ("not-idle", "busy"), ("timeout", "timeout")):
+        for why, wanted in (("off", "asleep"), ("not-ready", "asleep"), ("timeout", "timeout")):
             self.link.refuse = vslink.Refused(why)
             self.assertEqual(self.brain.ask("hi"), {"ok": False, "why": wanted})
+        self.link.refuse = vslink.Refused("not-idle")
+        self.assertEqual(self.brain.summary(), {"ok": False, "why": "busy"})  # the host runs a turn this board did not send: words typed then wait (the summary does not)
         self.link.refuse = RuntimeError("boom")
         self.assertEqual(self.brain.ask("hi"), {"ok": False, "why": "error"})
         self.link.refuse = None
@@ -246,8 +248,7 @@ class RefusalTests(BrainCase):
     def test_busy_while_a_turn_runs_and_free_when_it_ends(self) -> None:
         self.assertTrue(self.brain.ask("one")["ok"])
         self.assertEqual(self.brain.talk()["state"], "thinking")
-        self.assertEqual(self.brain.ask("two"), {"ok": False, "why": "busy"})
-        self.assertEqual(self.brain.summary(), {"ok": False, "why": "busy"})
+        self.assertEqual(self.brain.summary(), {"ok": False, "why": "busy"})  # only typed words wait
         self.link.finish("done")
         self.assertEqual(self.brain.talk()["state"], "idle")
         self.assertEqual(self.brain.ask("two"), {"ok": True})
@@ -257,14 +258,14 @@ class RefusalTests(BrainCase):
         self.brain.ask("one")
         self.link.finish("a")
         self.link.state["activeTurn"] = {"id": "typed-in-vs-code", "responseParts": []}
-        self.assertEqual(self.brain.ask("two"), {"ok": False, "why": "busy"})
+        self.assertEqual(self.brain.summary(), {"ok": False, "why": "busy"})
         self.link.busy_status = "busy"  # no snapshot of the chat yet: the status of the session decides
         self.link.state = None
-        self.assertEqual(self.brain.ask("two"), {"ok": False, "why": "busy"})
+        self.assertEqual(self.brain.summary(), {"ok": False, "why": "busy"})
 
     def test_busy_while_a_send_is_on_its_way(self) -> None:
         self.brain.sending = True
-        self.assertEqual(self.brain.ask("hi"), {"ok": False, "why": "busy"})
+        self.assertEqual(self.brain.summary(), {"ok": False, "why": "busy"})
 
     def test_empty_and_long_words(self) -> None:
         self.assertEqual(self.brain.ask("   "), {"ok": False, "why": "empty"})
@@ -291,6 +292,149 @@ class RefusalTests(BrainCase):
             self.when = DAY + timedelta(days=1)
             self.assertEqual(self.brain.ask("three"), {"ok": True})
             self.assertEqual(self.brain.talk()["spent"], 0.0)
+
+
+class QueueTests(BrainCase):
+    def queued(self) -> List[Dict[str, Any]]:
+        return [item for item in self.brain.talk()["messages"] if item.get("queued")]
+
+    def test_three_sentences_in_a_row_the_rest_wait_and_go_out_as_one_marked_turn(self) -> None:
+        self.assertEqual(self.brain.ask("one"), {"ok": True})
+        second, third = self.brain.ask("two"), self.brain.ask("three")
+        for got in (second, third):
+            self.assertEqual((got["ok"], got["queued"]), (True, True))
+            self.assertTrue(got["id"])
+        self.assertEqual(len(self.link.sent), 1)  # nothing goes to the host while the first runs
+        self.link.finish("a")
+        self.brain.sync(self.brain.load())
+        self.assertEqual(len(self.link.sent), 2)
+        text = self.link.sent[1]["text"]
+        self.assertTrue(text.startswith("/harness-super\n"))
+        self.assertTrue(text.endswith(superbrain.SEVERAL + "\n1) two\n2) three"))
+        self.assertEqual(self.brain.load()["exchanges"][-1]["you"], "two\nthree")  # the words later code looks for a task name in
+        self.assertEqual(self.brain.load()["queued"], [])
+
+    def test_talk_shows_the_waiting_words_after_the_exchanges_and_then_a_normal_exchange(self) -> None:
+        self.brain.ask("one")
+        self.brain.ask("two")
+        self.brain.ask("three")
+        shown = self.brain.talk()["messages"]
+        self.assertEqual([(item["role"], item["text"], item.get("queued")) for item in shown], [("you", "one", None), ("you", "two", True), ("you", "three", True)])
+        self.assertTrue(all(item["id"] and item["at"] for item in shown))
+        self.link.finish("a")
+        shown = self.brain.talk()["messages"]
+        self.assertEqual([(item["role"], item["text"], item.get("queued")) for item in shown], [("you", "one", None), ("agent", "a", None), ("you", "two", None), ("you", "three", None)])
+        self.assertEqual(self.brain.talk()["state"], "thinking")
+
+    def test_one_waiting_sentence_goes_out_as_typed(self) -> None:
+        self.brain.ask("one")
+        self.brain.ask("two")
+        self.link.finish("a")
+        self.brain.talk()
+        self.assertTrue(self.link.sent[1]["text"].endswith("\n\nPerson asks: two"))
+        self.assertNotIn("1)", self.link.sent[1]["text"])
+
+    def test_the_sixth_is_refused_and_a_long_or_empty_one_as_ask_refuses_it(self) -> None:
+        self.brain.ask("one")
+        for index in range(superbrain.MAX_QUEUED):
+            self.assertTrue(self.brain.ask(f"w{index}")["queued"])
+        self.assertEqual(self.brain.ask("more"), {"ok": False, "why": "queue-full"})
+        self.assertEqual(len(self.queued()), 5)
+        self.assertEqual(self.brain.ask("x" * (superbrain.MAX_TEXT + 1)), {"ok": False, "why": "long"})
+        self.assertEqual(self.brain.ask("  "), {"ok": False, "why": "empty"})
+
+    def test_the_total_is_capped_too(self) -> None:
+        self.brain.ask("one")
+        for _ in range(3):
+            self.assertTrue(self.brain.ask("x" * superbrain.MAX_TEXT)["queued"])
+        self.assertEqual(self.brain.ask("y"), {"ok": False, "why": "queue-full"})
+
+    def test_at_the_limit_the_words_stay_and_talk_says_why_and_they_go_out_when_it_allows(self) -> None:
+        with mock.patch.object(superbrain, "limit_of", return_value=1.0):
+            self.brain.ask("one")
+            self.brain.ask("two")
+            self.link.finish("a", credits=1.0)
+            talk = self.brain.talk()
+            self.assertEqual(len(self.link.sent), 1)
+            self.assertEqual([(item["text"], item["why"]) for item in talk["messages"] if item.get("queued")], [("two", "limit")])
+            self.assertEqual(talk["state"], "tired")
+            self.assertEqual(self.brain.ask("three"), {"ok": True, "queued": True, "id": self.queued()[1]["id"]})  # behind the waiting ones, not around the limit
+            self.assertEqual(len(self.link.sent), 1)
+        self.assertEqual(self.brain.recharge(25)["ok"], True)
+        self.brain.talk()
+        self.assertEqual(len(self.link.sent), 2)
+        self.assertTrue(self.link.sent[1]["text"].endswith("1) two\n2) three"))
+
+    def test_with_the_host_asleep_the_words_stay_and_go_out_at_a_later_sync(self) -> None:
+        self.brain.ask("one")
+        self.brain.ask("two")
+        self.link.finish("a")
+        with mock.patch.object(self.link, "status", return_value={"ready": False}):  # the chat is read, but the host is not linked at the moment of the flush
+            talk = self.brain.talk()
+        self.assertEqual(len(self.link.sent), 1)
+        self.assertEqual([(item["text"], item["why"]) for item in talk["messages"] if item.get("queued")], [("two", "asleep")])
+        self.brain.sync(self.brain.load())
+        self.assertEqual(len(self.link.sent), 2)
+        self.assertEqual(self.brain.load()["queued"], [])
+
+    def test_an_error_keeps_the_words_and_is_tried_again_after_a_wait(self) -> None:
+        self.brain.ask("one")
+        self.brain.ask("two")
+        self.link.finish("a")
+        self.link.refuse = ahp.AhpError("down")
+        self.brain.load()
+        talk = self.brain.talk()
+        self.assertEqual([item["why"] for item in talk["messages"] if item.get("queued")], ["error"])
+        self.link.refuse = None
+        self.brain.talk()
+        self.assertEqual(len(self.link.sent), 1)  # not at once
+        self.brain.retry_at = 0.0
+        self.brain.talk()
+        self.assertEqual(len(self.link.sent), 2)
+
+    def test_unqueue_takes_one_back_and_one_already_sent_is_gone(self) -> None:
+        self.brain.ask("one")
+        two, three = self.brain.ask("two"), self.brain.ask("three")
+        self.assertEqual(self.brain.unqueue(two["id"]), {"ok": True})
+        self.assertEqual([item["text"] for item in self.queued()], ["three"])
+        self.assertEqual(self.brain.unqueue(two["id"]), {"ok": False, "why": "gone"})
+        self.link.finish("a")
+        self.brain.talk()
+        self.assertEqual(self.brain.unqueue(three["id"]), {"ok": False, "why": "gone"})
+        self.assertEqual(self.brain.unqueue(None), {"ok": False, "why": "gone"})
+
+    def test_a_record_without_queued_loads_and_the_queue_survives_a_new_brain(self) -> None:
+        self.brain.ask("one")
+        file = superbrain.file_of(self.root)
+        old = json.loads(file.read_text(encoding="utf-8"))
+        del old["queued"]
+        file.write_text(json.dumps(old), encoding="utf-8")
+        self.assertEqual(self.brain.load()["queued"], [])
+        self.brain.ask("two")
+        again = superbrain.Brain(self.root, self.link, lambda: self.rows, now=lambda: self.when)
+        self.assertEqual([item["text"] for item in again.load()["queued"]], ["two"])
+        self.assertEqual(set(again.load()["queued"][0]), {"id", "text", "at"})
+
+    def test_the_summary_while_a_turn_runs_is_busy_and_does_not_wait(self) -> None:
+        self.brain.ask("one")
+        self.assertEqual(self.brain.summary(), {"ok": False, "why": "busy"})
+        self.assertEqual(self.brain.load()["queued"], [])
+
+    def test_sync_alone_sends_the_queue(self) -> None:
+        self.brain.ask("one")
+        self.brain.ask("two")
+        self.link.finish("a")
+        rec = self.brain.load()
+        self.assertTrue(self.brain.sync(rec))
+        self.assertEqual((len(self.link.sent), rec["queued"], len(rec["exchanges"])), (2, [], 2))  # the caller's record is the one that was written
+
+    def test_a_new_day_drops_words_that_were_never_sent_into_the_history(self) -> None:
+        self.brain.ask("one")
+        self.brain.ask("two")
+        self.when = DAY + timedelta(days=1)
+        self.assertEqual(self.brain.load()["queued"], [])
+        kept = json.loads((self.root / ".harness" / "runtime" / "super-history" / "2026-11-17.json").read_text(encoding="utf-8"))
+        self.assertEqual(kept["unsent"], ["two"])
 
 
 class RechargeTests(BrainCase):
@@ -609,7 +753,12 @@ class HostRouteTests(ServeCase):
         self.assertTrue(message["text"].startswith("/harness-super\n"))
         self.assertEqual((message["agent"], message["model"]), (made["agent"], {"id": "claude-haiku-5.5"}))
         again = self.request("POST", "/api/super/ask", {"text": "again"}, cookie=cookie)[1]
-        self.assertEqual((again["ok"], again["why"]), (False, "busy"))
+        self.assertEqual((again["ok"], again["queued"]), (True, True))  # typed while the agent answers: it waits
+        self.assertEqual([item["text"] for item in self.request("POST", "/api/super/talk", {})[1]["messages"] if item.get("queued")], ["again"])
+        self.assertEqual(self.request("POST", "/api/super/unqueue", {"id": again["id"]}, header=False)[0], 403)
+        self.assertEqual(self.request("POST", "/api/super/unqueue", {"id": again["id"]}, origin="https://evil.example")[0], 403)
+        self.assertEqual(self.request("POST", "/api/super/unqueue", {"id": again["id"]})[0], 403)  # no cookie
+        self.assertEqual(self.request("POST", "/api/super/unqueue", {"id": again["id"]}, cookie=cookie)[1]["ok"], True)
         self.assertEqual(self.request("POST", "/api/super/talk", {})[1]["state"], "thinking")
         turn = started["turnId"]
         self.push({"type": "chat/responsePart", "turnId": turn, "part": {"kind": "markdown", "id": "m", "content": "Open the plan page of the task."}})

@@ -47,7 +47,7 @@ const ACTIONS = (function () {
     if (event.state === "not-applied") {  // the rule refused because the state had already changed. Never a success: a caller must not read it as "saved" or "sent", keep what the person typed and end its busy state, so it is a
       // rejection with a mark (`notApplied`, and `quiet` so no window opens for it); the intent shows the neutral line on the row. The message is the first sentence of the server's words.
       const why = typeof INTENT !== "undefined" ? INTENT.firstSentence(event.why) : String(event.why || "");
-      call.reject(Object.assign(new Error(why), {data: {notApplied: true}, notApplied: true, quiet: true}));
+      call.reject(Object.assign(new Error(why), {data: Object.assign({notApplied: true}, event.fallback ? {fallback: event.fallback} : {}), notApplied: true, quiet: true}));
       return;
     }
     if (event.state === "failed") {

@@ -471,13 +471,15 @@ const Lobby = (function () {
       if (!agents.length && !makers.size) {
         // No task at all: the first-task block (options.first, board.js: the big New task button, or how to run the served board). Tasks that are all closed: the quiet sentence and the same button;
         // a page on disk cannot start a task, so it says where to.
-        const none = !rows.length && typeof options.first === "function";
-        const key = none ? "first" : "quiet";
+        const none = !rows.length && typeof options.first === "function" && !partialNow;  // while the closed tasks load, no task yet is not "no task"
+        const loading = partialNow && !rows.length;
+        const key = loading ? "loading" : none ? "first" : "quiet";
         if (empty.getAttribute("data-kind") !== key) {  // built once for each kind: a poll does not redraw the button under the pointer
           const idle = robot("idle", "other", 0);
           idle.setAttribute("class", "lb-bot lb-pose-idle lb-lone");
           const go = none || typeof options.go !== "function" ? null : options.go();
-          empty.replaceChildren(idle, ...(none ? [options.first()] : [h("p", null, t(go ? "board.lobby.quiet" : "board.lobby.quiet.disk")), go].filter(Boolean)));
+          if (loading) empty.replaceChildren(idle, h("p", null, t("board.closed.loading")));
+          else empty.replaceChildren(idle, ...(none ? [options.first()] : [h("p", null, t(go ? "board.lobby.quiet" : "board.lobby.quiet.disk")), go].filter(Boolean)));
           empty.setAttribute("data-kind", key);
         }
       }

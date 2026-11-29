@@ -190,6 +190,8 @@ class Acts:
                 line = {"state": "done", "result": kept}
             elif status == 409 and common.state_refusal_taken(str(body.get("error") or "") if isinstance(body, dict) else ""):  # the rule refused because the state had already changed: not an error, the page says so in a neutral line
                 line = {"state": "not-applied", "why": _clip(body.get("error") if isinstance(body, dict) else ""), "status": status}
+                if isinstance(body, dict) and body.get("fallback"):
+                    line["fallback"] = body["fallback"]  # the words a send that did not apply gives back, as for a failure
             else:
                 line = {"state": "failed", "why": _clip(body.get("error") if isinstance(body, dict) else ""), "status": status}
                 for key in ("fallback", "changed", "unpaired"):

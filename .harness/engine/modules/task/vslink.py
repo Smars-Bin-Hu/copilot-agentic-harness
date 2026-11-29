@@ -131,6 +131,8 @@ class Refused(Exception):
     def __init__(self, why: str) -> None:
         super().__init__(why)
         self.why = why
+        if why in self.STATE_WHY:
+            common.mark_state_refusal()  # raised on the thread of the call (dispatch, respond, create, check): the board's act thread sees it. One made on the lane thread is marked again where it is raised again (`_reraise`)
 
 
 def _reraise(error: BaseException) -> BaseException:

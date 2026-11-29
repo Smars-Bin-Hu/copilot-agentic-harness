@@ -4071,6 +4071,7 @@
   "waits.intent.busy": "The board is busy, still waiting.",
   "waits.intent.notapplied": "Not applied: {why}",
   "waits.intent.conflict": "Another change of this task is on its way.",
+  "waits.intent.nochange": "Nothing to change: it was already so.",
   "waits.intent.saving": "Saving…",
   "waits.intent.notsaved": "Not saved: {why}",
   "desk.live.subagent.untitled": "no title",

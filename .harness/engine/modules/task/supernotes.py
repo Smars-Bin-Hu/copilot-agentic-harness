@@ -1,7 +1,7 @@
 """The notes of the super agent (super agent rework, step 6; design section 5): news about tasks, written by code, no model, no credits.
 
 Each time the `super` topic is worked out (`boardtopics.Side`), `Notes.update` compares the waits of now (`superview.build`'s items) with the ones it knew. A new one of a kind in NOTED gives one note:
-`wait` (the task waits for the person: an approval, a question, a held call), `error`, `stuck`, `delivery` (a delivery to accept). A fifth, `answered`: a task the super agent sent a message to (a `did`
+`wait` (the task waits for the person: an approval, a question, a held call, the end of a turn that waits for a reply), `error`, `stuck`, `delivery` (a delivery to accept). A turn the person cancelled gives none. A fifth, `answered`: a task the super agent sent a message to (a `did`
 line of today's journal with `act: "send"`) has ended a turn since. The kinds are codes; the page puts words to them.
 
 A note is one `note` line of the journal: `{id, task, why, since, said}` (plus the `at` the journal adds). `why` is the `superview` value (`plan`, `confirm`, `error`, `accept`...) or `answered`; `since` is the
@@ -12,7 +12,7 @@ The same thing is noted once. Identity is task + `why` + `since` (the `since` of
 a new one is a new note. After a restart the known set is read again from today's journal.
 
 Handled is not written: the journal is append-only and a second line per note would double the writes. The topic computes it live: a note is handled when its wait is not among the items of now (`answered`: when the
-task is no longer open). A wait that comes back with the same `since` is the same note, open again.
+task is no longer open or waits for nothing). A wait that comes back with the same `since` is the same note, open again.
 
 The journal is written by one thread behind a queue, so a slow disk never holds the hub (the append takes the home's lock and may wait). A note is in memory at once and in the topic in the same work. When the
 journal cannot be written (the home is blocked, a newer format, a disk error, a full queue) the note stays in memory only and the topic says `memory_only`. The journal file is read again only when its size or
@@ -34,10 +34,11 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from . import superhome, superjournal, superview
 
-NOTED: Dict[str, str] = {}  # superview `why` -> kind; the kinds of waits that are the person's to answer (the first three of the design), plus `answered`
+NOTED: Dict[str, str] = {}  # superview `why` -> kind, for the waits `superview` names; any other wait of the Super queue is a `wait` too (see `kind_of`)
 for _why in superview.BLOCKS + superview.DECISIONS:
     NOTED[_why] = "error" if _why == "error" else "stuck" if _why == "stuck" else "delivery" if _why == "accept" else "wait"
 NOTED["answered"] = "answered"
+NOT_NOTED = ("cancelled",)  # the person stopped that turn themselves: no news
 KINDS = ("wait", "error", "stuck", "delivery", "answered")
 MAX_NOTES = 200  # the topic holds this many of today's notes (the newest); older ones are left out and counted
 LAG_LIMIT = 0.5  # seconds from the work that first sees an item to the push of the topic that holds its note
@@ -52,7 +53,10 @@ _CID = re.compile(r"\bc-[0-9a-f]{16}\b")
 
 
 def kind_of(why: str) -> str:
-    return NOTED.get(why, "")
+    """The kind of note a wait gives, "" for none. Every item of the Super queue waits for the person (also `stopped`: the task ended its turn and waits for a reply; `commit`; a hand-off), so one that is not named is a `wait`."""
+    if not why or why in NOT_NOTED:
+        return ""
+    return NOTED.get(why, "wait")
 
 
 def host_names() -> Tuple[str, ...]:
@@ -176,11 +180,21 @@ class Notes:
                 continue
             key = (task, why, since)
             present.add(key)
+            if why == "stopped" and self._covered(task, since):
+                continue  # the end of the turn the super agent's message started: the `answered` note says it, not a second one
             if key not in self.known:
                 out.append(self._add(task, why, since, words_of(item)))
         for key in [key for key in self.known if key[2] == "" and key not in present and key[1] != "answered"]:
             self.known.discard(key)  # a wait with no time that went away: the next one is new
         return out
+
+    def _covered(self, task: str, since: str) -> bool:
+        """A `stopped` wait that began at or after the last message the super agent sent to the task (or has no time)."""
+        after = when(self.sent.get(task)) if self.sent.get(task) else None
+        if after is None:
+            return False
+        began = when(since) if since else None
+        return began is None or began >= after
 
     def _answered(self, view: Dict[str, Any], items: List[Dict[str, Any]]) -> List[str]:
         """A task the super agent sent to has worked and stopped working, or waits as `stopped` since after the send: it answered."""
@@ -262,8 +276,9 @@ class Notes:
             items = [item for item in view.get("items") or [] if isinstance(item, dict)]
             waits = {(str(item.get("task")), str(item.get("why")), str(item.get("since") or "")) for item in items}
             open_tasks = {str(mate.get("task")) for mate in view.get("mates") or [] if isinstance(mate, dict)}
+            waiting = {str(item.get("task")) for item in items}  # an answer is open while its task still waits for the person
             notes = list(self.notes.values())
             out = [{"id": note["id"], "task": note["task"], "kind": kind_of(note["why"]), "said": note["said"], "at": note["at"],
-                    "handled": (note["task"] not in open_tasks) if note["why"] == "answered" else (note["task"], note["why"], note["since"]) not in waits}
+                    "handled": (note["task"] not in open_tasks or note["task"] not in waiting) if note["why"] == "answered" else (note["task"], note["why"], note["since"]) not in waits}
                    for note in notes[-MAX_NOTES:]]
             return {"items": out, "more": max(0, len(notes) - MAX_NOTES), "memory_only": self.lost > 0}

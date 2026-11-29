@@ -53,9 +53,9 @@ class KindTests(NotesCase):
         self.assertTrue(sent)
         first = view(item("p-task", "plan", title="Plan waits for you"), item("e-task", "error", title="The turn ended in an error", detail="exit 2"),
                      item("s-task", "stuck", title="No news for 20 minutes"), item("c-task", "accept", title="Delivered", said="All done."), asked,
-                     item("d-task", "work", since=""), mates=["p-task", "e-task", "s-task", "c-task", "a-task", "d-task"])
+                     mates=["p-task", "e-task", "s-task", "c-task", "a-task", "d-task"])
         first["mates"][-1]["state"] = "work"
-        self.assertEqual(len(notes.update(first)), 5)  # `d-task` is not a wait; it works
+        self.assertEqual(len(notes.update(first)), 5)  # `d-task` works: a task that works has no item, so no note
         second = view(item("p-task", "plan"), item("e-task", "error"), item("s-task", "stuck"), item("c-task", "accept"), asked, mates=["p-task", "e-task", "s-task", "c-task", "a-task", "d-task"])
         second["mates"][-1]["state"] = "idle"
         self.assertEqual(len(notes.update(second)), 1)  # the task sent to has worked and stopped: it answered
@@ -73,11 +73,28 @@ class KindTests(NotesCase):
         for line in saved:
             self.assertEqual(sorted(line), sorted(["at", "kind", "id", "task", "why", "since", "said"]))
 
-    def test_what_is_not_a_wait_of_the_person_is_not_noted(self) -> None:
+    def test_a_turn_the_person_cancelled_is_not_noted(self) -> None:
         notes = self.make()
-        self.assertEqual(notes.update(view(item(why="stopped"), item("b", "cancelled"), item("c", "commit"))), [])
+        self.assertEqual(notes.update(view(item("b", "cancelled"))), [])
         self.assertEqual(notes.topic(view())["items"], [])
         self.assertEqual(self.notes_in_journal(), [])
+
+    def test_the_end_of_a_turn_that_waits_for_a_reply_and_the_other_waits_of_the_queue_are_waits(self) -> None:
+        notes = self.make()
+        shown = view(item(why="stopped", said="Done. Which table next?"), item("c", "commit"), item("d", "something-new"))
+        self.assertEqual(len(notes.update(shown)), 3)
+        self.assertEqual({one["kind"] for one in notes.topic(shown)["items"]}, {"wait"})
+        self.assertEqual({one["why"] for one in self.notes_in_journal()}, {"stopped", "commit", "something-new"})
+
+    def test_an_answer_is_handled_when_its_task_waits_for_nothing_any_more(self) -> None:
+        superjournal.append(self.root, "did", state="start", task="x-task", act="send", moment=None)
+        notes = self.make()
+        stopped = view(item("x-task", "stopped", since="2999-01-01T00:00:00Z", said="Columns renamed."), mates=["x-task"])
+        self.assertEqual(len(notes.update(stopped)), 1)  # one note: the answer, not a second one for the stopped wait
+        self.assertFalse(notes.topic(stopped)["items"][0]["handled"])
+        quiet = view(mates=["x-task"])
+        notes.update(quiet)
+        self.assertTrue(notes.topic(quiet)["items"][0]["handled"])
 
     def test_the_same_item_in_ten_works_is_one_note_and_so_after_a_restart(self) -> None:
         notes = self.make()

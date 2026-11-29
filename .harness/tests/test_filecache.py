@@ -1146,5 +1146,106 @@ class DirHeldTests(unittest.TestCase):
         self.assertEqual(config.load_policy(self.root, "demo"), {"a": 1, "b": 2})
 
 
+class PrimeAndTailTests(unittest.TestCase):
+    """1.9.x step 52: a file this process just wrote is not opened again by the drawing of the board that follows; a hook log's tail is read once in a drawing, whatever sizes are asked."""
+
+    def setUp(self) -> None:
+        self.folder = Path(tempfile.mkdtemp())
+        self.file = self.folder / "a.json"
+        filecache.enable()
+        self.addCleanup(filecache.enable, False)
+
+    def test_a_drawing_takes_what_this_process_just_wrote_with_no_open_and_a_stat_still_checks_it(self) -> None:
+        state.atomic_write(self.file, {"a": 1})
+        OPENS.clear()
+        with filecache.one_pass():
+            self.assertEqual(json.loads(filecache.read_text(self.file)), {"a": 1})
+        self.assertEqual(opened(self.file), 0)
+        self.assertGreaterEqual(filecache.primed_used[0], 1)
+        state.atomic_write(self.file, {"a": 2})  # written again: the new file has its own stamp
+        with filecache.one_pass():
+            self.assertEqual(json.loads(filecache.read_text(self.file)), {"a": 2})
+        self.file.write_text('{"a": 3}', encoding="utf-8")  # written in place by someone else, the same size
+        with filecache.one_pass():
+            self.assertEqual(json.loads(filecache.read_text(self.file)), {"a": 3})
+
+    def test_a_change_by_another_process_at_the_same_size_is_not_hidden_by_what_was_primed(self) -> None:
+        state.atomic_write(self.file, {"a": 1})
+        other = self.folder / "b.json"
+        other.write_text('{\n  "a": 2\n}\n', encoding="utf-8")
+        os.replace(other, self.file)  # another writer puts a new file in place (a new inode)
+        with filecache.one_pass():
+            self.assertEqual(json.loads(filecache.read_text(self.file)), {"a": 2})
+
+    def test_what_was_primed_is_never_used_outside_a_drawing_of_the_board(self) -> None:
+        """The judging path (the gate, a hook judged inside the board's process) reads outside `one_pass`: it opens the file as before."""
+        state.atomic_write(self.file, {"a": 1})
+        OPENS.clear()
+        before = filecache.primed_used[0]
+        self.assertEqual(json.loads(filecache.read_text(self.file)), {"a": 1})
+        self.assertEqual(opened(self.file), 1)
+        self.assertEqual(filecache.primed_used[0], before)
+
+    def test_what_was_primed_goes_after_the_freshness_time_and_when_the_cache_is_off(self) -> None:
+        state.atomic_write(self.file, {"a": 1})
+        key = [name for name in filecache._primed if name.endswith(str(self.file))][0]  # noqa: SLF001
+        stamp, text, at = filecache._primed[key]  # noqa: SLF001
+        filecache._primed[key] = (stamp, text, at - filecache.PRIME_S - 1)  # noqa: SLF001
+        OPENS.clear()
+        with filecache.one_pass():
+            filecache.read_text(self.file)
+        self.assertEqual(opened(self.file), 1)
+        filecache.enable(False)
+        self.assertEqual(len(filecache._primed), 0)  # noqa: SLF001
+        state.atomic_write(self.file, {"a": 2})
+        self.assertEqual(len(filecache._primed), 0)  # noqa: SLF001
+
+    def test_the_bytes_written_are_the_bytes_of_the_plain_writer(self) -> None:
+        value = {"b": [1, 2, {"c": "\u00e9\u2028"}], "a": None}
+        state.atomic_write(self.file, value)
+        on = self.file.read_bytes()
+        state.atomic_write(self.folder / "compact.json", value, compact=True)
+        on_compact = (self.folder / "compact.json").read_bytes()
+        filecache.enable(False)
+        state.atomic_write(self.file, value)
+        state.atomic_write(self.folder / "compact.json", value, compact=True)
+        self.assertEqual(self.file.read_bytes(), on)
+        self.assertEqual((self.folder / "compact.json").read_bytes(), on_compact)
+
+    def test_a_tail_is_read_once_in_a_drawing_for_every_size_asked_and_each_caller_gets_what_a_plain_read_gives(self) -> None:
+        from core import logs
+
+        log = self.folder / "s.jsonl"
+        lines = [json.dumps({"n": at, "pad": "x" * 200}) for at in range(900)]
+        log.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        sizes = (64 * 1024, 256 * 1024, 768 * 1024, 1000)
+        filecache.enable(False)
+        plain = {size: logs.read_tail(log, size) for size in sizes}
+        filecache.enable()
+        OPENS.clear()
+        with filecache.one_pass():
+            shared = {size: logs.read_tail(log, size) for size in sizes}
+        self.assertEqual(shared, plain)
+        self.assertEqual(opened(log), 1)
+        self.assertLess(len(plain[1000]), len(plain[64 * 1024]))  # the sizes do differ
+        OPENS.clear()
+        with filecache.one_pass():  # the next drawing: the log grew, it is read again once
+            with log.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps({"n": 900}) + "\n")
+            logs.read_tail(log, 1000)
+            logs.read_tail(log, 64 * 1024)
+        self.assertEqual(opened(log), 2)  # the append above is one open, the shared read the other
+
+    def test_a_missing_log_gives_nothing_and_a_tail_larger_than_the_shared_one_is_read_as_before(self) -> None:
+        from core import logs
+
+        with filecache.one_pass():
+            self.assertEqual(logs.read_tail(self.folder / "none.jsonl", 100), [])
+        big = self.folder / "big.jsonl"
+        big.write_text("\n".join(json.dumps({"n": at}) for at in range(10)) + "\n", encoding="utf-8")
+        with filecache.one_pass():
+            self.assertEqual(len(logs.read_tail(big, logs.TAIL_SHARED + 1)), 10)
+
+
 if __name__ == "__main__":
     unittest.main()

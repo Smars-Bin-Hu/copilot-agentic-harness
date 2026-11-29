@@ -5,6 +5,10 @@ In the board server, a file whose (modification time, size, inode, change time) 
 puts a new file in place (a new inode), so a change is always seen. A file changed in the last FRESH_NS is never kept (as git does with a "racy" file): two writes of the same size within
 one tick of a coarse clock (Windows: about 15 ms; there `st_ctime` is the creation time, so it does not move on a write) would look the same, and the second would never be read.
 
+1.9.x (step 52): `prime(path, text)`. A file that this process has just written by putting a new file in place (`state.atomic_write`) is younger than FRESH_NS, so it was never kept, and the drawing of the board that follows
+opened it again. The writer says what it wrote; the stamp of the file as it is then (the same four numbers) is kept for PRIME_S, and a read of `text:utf-8:strict` INSIDE A DRAWING OF THE BOARD (`one_pass`) takes it when the file's stamp
+is still that one, as it takes a kept text: every use is checked with a stat. A read outside a drawing (the gate, a hook judged in this process, the command line) never looks at what was primed: the judging path reads as before.
+
 Off by default: only the board server turns it on (`enable`). A hook, the gate and the command line are short processes and read the file every time, as before.
 What is kept is the text (or the sha256); a JSON value is parsed again for each caller (a caller may change what it gets). At most MAX_FILES entries; a text is kept up to MAX_BYTES.
 
@@ -36,6 +40,10 @@ _pass = threading.local()  # one_pass(): what this thread read in the pass, fres
 MAX_LISTINGS = 500
 _listed: "OrderedDict[str, Tuple[Tuple[int, int, int], Tuple[Tuple[str, bool], ...]]]" = OrderedDict()
 _kept: "OrderedDict[str, Tuple[Tuple[int, int, int, int], Any]]" = OrderedDict()
+MAX_PRIMED = 256
+primed_used = [0]  # how many reads took a primed text (tests and measuring scripts)
+PRIME_S = FRESH_NS / 1e9  # a primed text is used for no longer than a read would be refused for freshness: after that the plain rule keeps the file itself
+_primed: "OrderedDict[str, Tuple[Tuple[int, int, int, int], str, float]]" = OrderedDict()
 counts = {"stat": 0, "hit": 0, "miss": 0, "pass_hit": 0}  # stat: an os.stat made by the cache; hit: served from the kept store after a stat; miss: read from disk; pass_hit: served from the pass with no stat. Plain `+=`: a lost count under threads is fine
 
 
@@ -47,6 +55,7 @@ def enable(on: bool = True) -> None:
         with _lock:
             _listed.clear()
             _kept.clear()
+            _primed.clear()
             _size = 0
 
 
@@ -372,6 +381,13 @@ def _kept_or(target: Path, kind: str, make: Callable[[Path], Any], size_limit: i
             if in_pass is not None:
                 in_pass[key] = (stamp, found[1])
             return found[1]
+    if in_pass is not None and kind == "text:utf-8:strict":  # a board drawing only: what this process wrote a moment ago, while the file still has the stamp it had then
+        with _lock:
+            primed = _primed.get(key)
+        if primed is not None and primed[0] == stamp and time.monotonic() - primed[2] < PRIME_S:
+            primed_used[0] += 1
+            in_pass[key] = (stamp, primed[1])
+            return primed[1]
     global _size
     value = make(target)
     counts["miss"] += 1
@@ -387,6 +403,24 @@ def _kept_or(target: Path, kind: str, make: Callable[[Path], Any], size_limit: i
                 _gone, (_stamp, dropped) = _kept.popitem(last=False)
                 _size -= len(dropped)
     return value
+
+
+def prime(path: Union[str, Path], text: str) -> None:
+    """This process has just put `path` in place with exactly `text` (`state.atomic_write`): keep it, for PRIME_S, for a read of `text:utf-8:strict` in a drawing of the board whose stamp is the one the file has now. One stat. Off, or a text over
+    MAX_BYTES: nothing. Never raises."""
+    if not _on or len(text) > MAX_BYTES:
+        return
+    try:
+        target = Path(path)
+        info = os.stat(target)
+        key = f"text:utf-8:strict\0{os.path.abspath(target)}"
+        with _lock:
+            _primed[key] = ((info.st_mtime_ns, info.st_size, info.st_ino, info.st_ctime_ns), text, time.monotonic())
+            _primed.move_to_end(key)
+            while len(_primed) > MAX_PRIMED:
+                _primed.popitem(last=False)
+    except Exception:  # noqa: BLE001 - a note to the cache must never stop a write
+        return
 
 
 def kept(path: Union[str, Path], kind: str, make: Callable[[Path], Any]) -> Any:

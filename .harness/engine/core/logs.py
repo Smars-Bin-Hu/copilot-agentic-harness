@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import traceback
 from pathlib import Path
@@ -77,17 +78,38 @@ def read_lines(path: Path) -> List[Dict[str, Any]]:
     return rows
 
 
-def read_tail(path: Path, max_bytes: int) -> List[Dict[str, Any]]:
-    """The lines of a JSONL file that parse, from its last `max_bytes` only (the first line of a cut is dropped: it is half). Never raises.
-    The board asks for every open task every few seconds: it must not read a whole log."""
+TAIL_SHARED = 768 * 1024  # the most a hook log's tail is asked for (`tasktrace.TAIL_BYTES`); in a board drawing one read of this size serves every caller
+
+
+def _raw_tail(where: Path) -> bytes:
+    """The size of the file (8 bytes) and its last TAIL_SHARED bytes."""
+    with where.open("rb") as handle:
+        size = handle.seek(0, 2)
+        handle.seek(max(0, size - TAIL_SHARED))
+        return size.to_bytes(8, "big") + handle.read()
+
+
+def _tail_of(path: Path, max_bytes: int) -> Tuple[bool, str]:
+    """(whether the file is longer than `max_bytes`, the text of its last `max_bytes` bytes). In a board drawing (a `one_pass`, with the file cache on) the file is read once for the pass, whatever the sizes the callers ask for
+    (step 52: three callers asked three sizes and each opened the file; the log of a task at work is always younger than the cache's freshness rule, so none of it was kept); the pass's bytes are cut for each caller."""
     def tail(where: Path) -> Tuple[bool, str]:
         with where.open("rb") as handle:
             size = handle.seek(0, 2)
             handle.seek(max(0, size - max_bytes))
             return size > max_bytes, handle.read().decode("utf-8", errors="replace")
 
+    if max_bytes > TAIL_SHARED or max_bytes <= 0 or not (filecache.enabled() and filecache.passing()):
+        return filecache.kept(path, f"tail:{max_bytes}", tail)  # 1.8.25: the board server reads a log again only when it grew
+    shared = filecache.in_pass("logtail\0" + os.fspath(path), lambda: filecache.kept(path, "tail:shared", _raw_tail))
+    size, data = int.from_bytes(shared[:8], "big"), shared[8:]
+    return size > max_bytes, (data if max_bytes >= len(data) else data[len(data) - max_bytes:]).decode("utf-8", errors="replace")
+
+
+def read_tail(path: Path, max_bytes: int) -> List[Dict[str, Any]]:
+    """The lines of a JSONL file that parse, from its last `max_bytes` only (the first line of a cut is dropped: it is half). Never raises.
+    The board asks for every open task every few seconds: it must not read a whole log."""
     try:
-        cut, text = filecache.kept(path, f"tail:{max_bytes}", tail)  # 1.8.25: the board server reads a log again only when it grew
+        cut, text = _tail_of(path, max_bytes)
     except OSError:
         return []
     lines = text.splitlines()

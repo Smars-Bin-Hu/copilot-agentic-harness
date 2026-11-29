@@ -141,6 +141,7 @@ class Side:
         root = getattr(board, "root", None)
         self.notes: Optional[supernotes.Notes] = supernotes.Notes(root) if root is not None else None  # step 6: the news of the tasks, written by code (a board with no root, a unit test of the hub, has none)
         self._nversion = 0
+        self._sums: Dict[Any, str] = {}  # the stop summaries the notes were last joined with (by the `says` id)
         self.lags: "deque[Dict[str, Any]]" = deque(maxlen=64)  # per new note: when the work saw the item, when its topic was ready, when a reader was sent it (`lag`)
 
     def mark(self) -> Tuple[Any, str]:
@@ -182,6 +183,7 @@ class Side:
             try:
                 fresh = self.notes.update(found)
                 found["notes"] = self.notes.topic(found)
+                self._join(found["notes"])
                 self._nversion = self.notes.version
             except Exception:  # noqa: BLE001 - the queue goes without notes
                 trouble("super topic: the notes failed")
@@ -193,11 +195,21 @@ class Side:
         """The notes changed outside a work (the journal failed to take one): the same queue with the new `notes`."""
         try:
             found = dict(self.view or {}, notes=self.notes.topic(self.view or {}))  # type: ignore[union-attr]
+            self._join(found["notes"])
             self._nversion = self.notes.version  # type: ignore[union-attr]
         except Exception:  # noqa: BLE001
             trouble("super topic: the notes failed")
             return
         self.view, self.vrev, self._vsig, self._vexact, self._vtime = self._put(found, self.vrev, self._vsig, self._vexact, self._vtime, now)
+
+    def _join(self, topic: Dict[str, Any]) -> None:
+        """The stop summary of the super agent hangs under the note of its wait: the note items get `summary` (the brain's sentences, by task, why and since of the note)."""
+        found = getattr(getattr(self.board, "brain", None), "summaries", None)
+        sums = found() if callable(found) and self.notes is not None else {}
+        for item in topic.get("items") or []:
+            note = self.notes.notes.get(item.get("id")) if sums and self.notes is not None else None
+            if note is not None and (note["task"], note["why"], note["since"]) in sums:
+                item["summary"] = sums[(note["task"], note["why"], note["since"])]
 
     def sent(self, rev: int) -> None:
         """A reader was sent the queue of number `rev`: the notes new up to it have been pushed; their `lag` is the time since the work that first saw their item (the hub's own clock)."""
@@ -216,6 +228,11 @@ class Side:
             trouble("super topic: the talk failed")
             return
         self.talk, self.trev, self._tsig, self._texact, self._ttime = self._put(found, self.trev, self._tsig, self._texact, self._ttime, now)
+        sums = {item["id"]: item["summary"] for item in found.get("says") or [] if isinstance(item, dict) and item.get("summary")}
+        if sums != self._sums:
+            self._sums = sums
+            if self.notes is not None and self.view is not None and self.view.get("notes"):
+                self._refresh_notes(now)  # a sentence came in: the notes carry it at once
 
     @staticmethod
     def _put(found: Dict[str, Any], rev: int, sig: str, exact: str, at: float, now: float) -> Tuple[Dict[str, Any], int, str, str, float]:

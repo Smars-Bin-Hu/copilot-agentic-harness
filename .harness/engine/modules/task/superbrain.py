@@ -34,7 +34,7 @@ from core import ahp, config, copilot_events
 from core.paths import runtime_dir, utc_now
 from core.state import atomic_write
 
-from . import autorun_spend, superact, superbrief, supercand, superexec, superjournal, superprompt, superroute, superview, taskreview, vslink
+from . import autorun_spend, superact, superbrief, supercand, superexec, superjournal, superprompt, superroute, superstops, superview, taskreview, vslink
 
 MARKER = "/harness-super"  # the same as `modules/gate/superagent.MARKER`: the gate knows the chat by its first message
 AGENT_FILE = ".github/agents/super.agent.md"
@@ -75,6 +75,8 @@ def messages_of(exchanges: List[Dict[str, Any]], partial: str = "") -> List[Dict
     `partial`: the running turn's text so far, for the last exchange that has no answer yet."""
     messages: List[Dict[str, Any]] = []
     for item in exchanges:
+        if item.get("kind") == superstops.KIND:
+            continue  # a stop summary is not part of the conversation: its sentence hangs under the note
         parts = item.get("parts") if isinstance(item.get("parts"), list) and all(isinstance(one, str) for one in item["parts"]) and item["parts"] else [item["you"]]
         for index, text in enumerate(parts):  # words sent together after a wait are shown as the person typed them, one by one
             messages.append({"id": item["turn"] + ":you" + (f":{index + 1}" if index else ""), "role": "you", "text": text, "at": item["you_at"], **({"kind": item["kind"]} if item.get("kind") != "ask" else {})})
@@ -255,6 +257,7 @@ class Brain:
         self.thread: Optional[threading.Thread] = None
         self.wake = threading.Event()
         self.stopped = threading.Event()
+        self.stops = superstops.Stops()  # stops waiting for their summary turn (memory only)
         self.sent: set = set()  # ids of queued words this process told the host already: never sent again, also when the write that drops them from the file failed (memory only)
 
     # -- the file --
@@ -432,6 +435,11 @@ class Brain:
 
     # -- the page side --
 
+    def summaries(self) -> Dict[Any, str]:
+        """The stop summaries of today by the wait they hang under, `(task, why, since)` (see `superstops.summaries`); for the note items of the `super` topic."""
+        with self.lock:
+            return superstops.summaries(self.load())
+
     def talk(self) -> Dict[str, Any]:
         """`{state, spent, limit, base, extra, acting, messages}` (`acting`: the board is carrying out what the last words asked; `limit` = `base`, the policy, + `extra`, what the person added today): `state` is asleep (VS Code is not linked), thinking (a turn runs), tired (today's limit is reached) or idle; `messages`: the person's and the agent's, oldest first,
         as `messages_of` gives them (the running turn's text so far is shown as it grows)."""
@@ -458,19 +466,22 @@ class Brain:
         with self.lock:
             rec = self.load()
             have = {item["id"]: item for item in rec["says"]}
-            changed = False
+            changed = offered = False
             for item in fresh:
                 kept = have.get(item["id"])
                 if kept is None:
                     rec["says"].append(item)
                     have[item["id"]] = item
                     changed = True
+                    offered = self.stops.offer(self.root, item, self.now().timestamp()) or offered
                 elif kept["text"] != item["text"]:
                     kept["text"] = item["text"]
                     changed = True
             if changed:
                 rec["says"] = rec["says"][-superroute.MAX_SAYS:]
                 self.save(rec)
+            if offered:
+                self.poke(rec)
 
     def shown(self, messages: List[Dict[str, Any]], proposals: bool, did: Optional[Dict[str, List[Dict[str, Any]]]] = None, said: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
         """The agent's messages as the person sees them: the proposal block is cut out of `text`; with `proposals`, a message that had a block gets `proposals`, checked against the rows of this moment.
@@ -676,7 +687,7 @@ class Brain:
                 return {"ok": False, "why": "error"}
             self.sending = True
         try:
-            more = self.briefs(found, view, words)
+            more = "" if kind == superstops.KIND else self.briefs(found, view, words)  # a stop turn carries the briefs of its own tasks
         except Exception:  # noqa: BLE001 - a brief must never stop a turn
             more = ""
         who = ""
@@ -725,7 +736,7 @@ class Brain:
 
     def pending(self, rec: Dict[str, Any]) -> bool:
         """Is there something `tick` has to look at again: a turn that runs, words that wait, or an ended turn that is not carried out yet."""
-        return bool(self.acting or rec.get("queued") or any(not item.get("end") for item in rec["exchanges"]) or self.owed(rec))
+        return bool(self.acting or rec.get("queued") or self.stops.waiting() or any(not item.get("end") for item in rec["exchanges"]) or self.owed(rec))
 
     def owed(self, rec: Dict[str, Any]) -> List[Dict[str, Any]]:
         """The ended `ask` turns that are not carried out yet, oldest first."""
@@ -757,6 +768,7 @@ class Brain:
             rec = self.load()
             self.sync(rec)  # again: a record that could not be written still shows its ended turn here
         self.ended(rec, False)  # `launch` takes and releases the lock itself, so the host is told outside it. A turn that ended since (a) counts as running (`owed`): the next round carries it out first
+        superstops.step(self)  # the summaries of stops that ended are read; a due one is sent (the person's queued words had their chance above)
         with self.lock:
             return self.pending(self.load())
 

@@ -81,7 +81,7 @@ from . import taskrun
 from . import rewind
 from . import tasksize
 from . import wallpaper
-from . import superbrain, superdirect, superfacts, superpreview, superroute, superview, taskreopen
+from . import superbrain, superdirect, superfacts, superhome, superpreview, superroute, superview, taskreopen
 from . import superrun
 from . import taskagents
 from . import accept, autorun, boardacts, boardpairs, autorun_board, boardterm, chatask, chatnew, chatsend, common, gatereview, health, intake, mdtree, task as task_ops, taskarchive, taskboard, taskdesk, taskfiles, taskhtml, taskinbox, taskinsight, tasklife, tasksub, taskreview, vslink
@@ -98,7 +98,7 @@ KNOWN_POST = frozenset((
     "/api/reach", "/api/ready", "/api/reboard", "/api/reopen", "/api/resume", "/api/rewind", "/api/rounds", "/api/run", "/api/send", "/api/setting",
     "/api/setup", "/api/shutdown", "/api/skill", "/api/status", "/api/steer", "/api/stop", "/api/super", "/api/super/ask", "/api/super/history",
     "/api/super/history/act", "/api/super/preview", "/api/super/pulse", "/api/super/recharge", "/api/super/route", "/api/super/send",
-    "/api/super/talk", "/api/super/unqueue", "/api/tell", "/api/term", "/api/title", "/api/undo", "/api/unqueue", "/api/verdict", "/api/void", "/api/wall",
+    "/api/super/settings", "/api/super/talk", "/api/super/unqueue", "/api/tell", "/api/term", "/api/title", "/api/undo", "/api/unqueue", "/api/verdict", "/api/void", "/api/wall",
     "/api/wallfolder", "/api/wallpick", "/api/stream", "/api/state", "/api/notice", "/api/part", "/api/look",
 ))  # 1.9.x: the POST paths the handler answers; the meter names any other path `http POST other` (test_meter checks this list against the handler)
 READ_ONLY = frozenset((
@@ -3581,6 +3581,21 @@ def handler_for(board: Board) -> type:
                 if not board.paired(self.token()):
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
                 return self.answer(200, superpreview.preview(board.root, data))
+            if path == "/api/super/settings":  # the switches of the super agent's home ({set?: {name: bool}}): without `set` a read, `{ok: true, settings}`; with it the paired browser only, `{ok: true, settings}` or `{ok: false, why}` (outside | the home's refusal)
+                changes = data.get("set")
+                if changes is not None:
+                    if not board.paired(self.token()):
+                        return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
+                    if not isinstance(changes, dict) or not all(name in superhome.SWITCHES and isinstance(value, bool) for name, value in changes.items()):
+                        return self.answer(200, {"ok": False, "why": "outside"})
+                    for name, value in changes.items():
+                        done = superhome.set_setting(board.root, name, value)
+                        if not done.ok:
+                            return self.answer(200, {"ok": False, "why": done.why})
+                try:
+                    return self.answer(200, {"ok": True, "settings": superhome.settings(board.root)})
+                except Exception as error:  # noqa: BLE001 - the page keeps what it shows
+                    return self.answer(500, {"error": str(error)})
             if path == "/api/super/talk":  # the conversation of today, the state, the spend and the limit: a read
                 try:
                     return self.answer(200, board.brain.talk())

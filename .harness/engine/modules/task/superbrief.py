@@ -13,6 +13,9 @@ BRIEF_CHARS = 700
 READ_BYTES = 64 * 1024  # most that is read of one file
 LOG_CHARS, QUESTION_CHARS, ERROR_CHARS = 240, 160, 120
 MAX_BRIEFS = 3
+MAX_MANY = 8  # a request that names more than MAX_BRIEFS tasks, or says "all", carries this many
+NEXT_CHARS = 120  # the text of the next TODO step
+STEP = re.compile(r"\s*[-*+]\s*\[([ xX?])\]\s*(.*)")  # one step of a task's TODO.md: `- [ ]`, `- [x]`, or `- [?]` (an open question)
 PREFIX_MIN = 12  # a name given by its first characters must be at least this long
 LOG_MARKERS = ("<!-- New entries go here -->", "<!-- 新条目写在这里 -->")  # the en and zh templates (`contracts/templates/task/<lang>/LOG.md`)
 TASK_FIELDS = ((("Status", "状态"), "status"), (("Doing now", "现在在做"), "doing now"), (("Next step", "下一步"), "next"), (("Updated", "更新"), "updated"))  # en and zh labels of TASK.md
@@ -86,6 +89,28 @@ def chat_line(row: Dict[str, Any]) -> str:
     return f"chat: {state or 'idle'}"
 
 
+def todo_lines(text: Optional[str]) -> List[str]:
+    """How far the task's TODO.md is, and what comes next: `todo: <done>/<all> steps done` and `todo next: <first step that is not done>` (`todo next (open question): ...` for a `[?]` step). One pass over the text read (64 KB at most).
+    No file, or no checkbox line, gives none. A step that is only the template's hint (`<step 1>`) is not a step."""
+    done = total = 0
+    first = ""
+    for line in (text or "").splitlines():
+        found = STEP.match(line)
+        if not found:
+            continue
+        step = found.group(2).strip()
+        if not step or (step.startswith("<") and step.endswith(">")):
+            continue
+        total += 1
+        if found.group(1) in "xX":
+            done += 1
+        elif not first:
+            first = ("todo next (open question): " if found.group(1) == "?" else "todo next: ") + clip(step, NEXT_CHARS)
+    if not total:
+        return []
+    return [f"todo: {done}/{total} steps done"] + ([first] if first else [])
+
+
 def brief(root: Path, row: Dict[str, Any]) -> str:
     """The brief of the task of `row`, at most BRIEF_CHARS (cut with `…`). Reads TASK.md, LOG.md and QUESTIONS.md of the task folder, 64 KB each at most."""
     try:
@@ -108,8 +133,15 @@ def brief(root: Path, row: Dict[str, Any]) -> str:
         found = chat_line(row)
         if found:
             lines.append(found)
+        try:
+            todo = "\n".join(todo_lines(read(folder / "TODO.md")))
+        except (OSError, ValueError):
+            todo = ""
         text = "\n".join(lines)
-        return text if len(text) <= BRIEF_CHARS else text[:BRIEF_CHARS - 1].rstrip() + "…"
+        if not todo:
+            return text if len(text) <= BRIEF_CHARS else text[:BRIEF_CHARS - 1].rstrip() + "…"
+        room = BRIEF_CHARS - len(todo) - 1  # the two TODO lines stay; the older parts are cut
+        return (text if len(text) <= room else text[:max(room - 1, 0)].rstrip() + "…") + "\n" + todo
     except Exception:  # noqa: BLE001 - a brief must never stop a turn
         return "status: unreadable"
 
@@ -127,14 +159,23 @@ def named(words: str, rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return found
 
 
-def chosen(words: str, rows: List[Dict[str, Any]], waiting: str = "", only_waiting: bool = False) -> List[Dict[str, Any]]:
+def chosen(words: str, rows: List[Dict[str, Any]], waiting: str = "", only_waiting: bool = False, everyone: bool = False, order: Optional[List[str]] = None) -> List[Dict[str, Any]]:
     """The rows that get a brief, at most MAX_BRIEFS: the ones the words name, then the top waiting task (`waiting`: its name) when it was not named.
-    `only_waiting`: only that one (the summary has no words)."""
+    `only_waiting`: only that one (the summary has no words).
+    More than MAX_BRIEFS named, or `everyone` (the words say "all"): up to MAX_MANY, the named ones first in the order named; with `everyone` and room left the other open rows, those in `order` (names, longest-waiting first) before the rest in board order."""
     open_rows = [row for row in rows if isinstance(row, dict) and row.get("status") == "open"]
     top = next((row for row in open_rows if waiting and str(row.get("name") or row.get("task")) == waiting), None)
     if only_waiting:
         return [top] if top else []
     picked = named(words, open_rows)
+    if everyone or len(picked) > MAX_BRIEFS:
+        picked = picked[:MAX_MANY]
+        if everyone:
+            rank = {str(name): index for index, name in enumerate(order or [])}
+            rest = [row for row in open_rows if row not in picked]
+            rest.sort(key=lambda row: rank.get(str(row.get("name") or row.get("task")), len(rank)))  # stable: the rest stay in board order
+            picked += rest[:MAX_MANY - len(picked)]
+        return picked
     if top is not None and top not in picked:
         return picked[:MAX_BRIEFS - 1] + [top]
     return picked[:MAX_BRIEFS]

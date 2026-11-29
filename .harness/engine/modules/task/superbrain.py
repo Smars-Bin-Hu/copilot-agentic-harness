@@ -34,7 +34,7 @@ from core import ahp, config, copilot_events
 from core.paths import runtime_dir, utc_now
 from core.state import atomic_write
 
-from . import autorun_spend, superact, superbrief, supercand, superexec, superjournal, superprompt, superroute, superview, taskreview, vslink
+from . import autorun_spend, superact, superbrief, supercand, superexec, superjournal, superprompt, superroute, superskills, superview, taskreview, vslink
 
 MARKER = "/harness-super"  # the same as `modules/gate/superagent.MARKER`: the gate knows the chat by its first message
 AGENT_FILE = ".github/agents/super.agent.md"
@@ -54,6 +54,11 @@ LOST_AFTER = 180.0  # seconds after which a turn that the chat does not show and
 NANO = copilot_events.NANO
 SUMMARY_ASK = "Give a short summary of what waits for me now, most urgent first."
 SUMMARY_SHOWN = "Summary of what waits"
+REPORT_ASK = "Give a progress report of the tasks that have a brief above."
+REPORT_SHOWN = "Progress report"
+REPORT_HOW = "How to report:"
+REPORT_BRIEFS = 8  # briefs in one report
+REPORT_SKILL_CHARS = 1500  # of the skill text `report/SKILL.md`
 STATES = {"you": "needs the person", "work": "working", "idle": "idle"}
 
 
@@ -80,7 +85,7 @@ def messages_of(exchanges: List[Dict[str, Any]], partial: str = "") -> List[Dict
             messages.append({"id": item["turn"] + ":you" + (f":{index + 1}" if index else ""), "role": "you", "text": text, "at": item["you_at"], **({"kind": item["kind"]} if item.get("kind") != "ask" else {})})
         text = (item.get("agent") if item.get("end") else partial) or ""
         if item.get("end") or text:
-            messages.append({"id": item["turn"] + ":agent", "role": "agent", "text": text, "at": item.get("agent_at") or item["you_at"], **({"end": item["end"]} if item.get("end") not in ("", "complete", None) else {})})
+            messages.append({"id": item["turn"] + ":agent", "role": "agent", "text": text, "at": item.get("agent_at") or item["you_at"], **({"end": item["end"]} if item.get("end") not in ("", "complete", None) else {}), **({"more": item["more"]} if isinstance(item.get("more"), int) and item["more"] > 0 else {})})
     return messages
 
 
@@ -644,11 +649,58 @@ class Brain:
         """A request for the short summary (the morning one, or when the person presses for it)."""
         return self.turn("summary", SUMMARY_ASK, SUMMARY_SHOWN)
 
+    report_names: Any = ()  # the tasks the running `report` call was asked for, and how many open ones have no brief (memory only; set under the lock for the one call)
+    report_more = 0
+
+    def report(self, names: Any = None) -> Dict[str, Any]:
+        """The person pressed "Report": a progress report of the tasks that have a brief (REPORT_BRIEFS at most, longest-waiting first; or the tasks in `names`, the short names the digest shows, in that order).
+        `{ok: true}` or `{ok: false, why}`; `empty` when no open task is left to report. Like `summary()` it is a button: while a turn runs it is refused (`busy`), never queued. Nothing is carried out for the turn (`sync` marks only `ask` turns)."""
+        wanted = [name for name in names if isinstance(name, str)] if isinstance(names, (list, tuple)) else []
+        wanted = list(dict.fromkeys(wanted))
+        with self.lock:
+            try:
+                open_rows = [row for row in (self.rows().get("rows") or []) if isinstance(row, dict) and row.get("status") == "open"]
+                if not [row for row in open_rows if not wanted or superview.name_of(row) in wanted]:
+                    return {"ok": False, "why": "empty"}
+            except Exception:  # noqa: BLE001 - no rows, no report
+                return {"ok": False, "why": "error"}
+            self.report_names, self.report_more = tuple(wanted), 0
+            try:
+                done = self.turn("report", REPORT_ASK, REPORT_SHOWN + (": " + ", ".join(wanted) if wanted else ""))
+                if done.get("ok") and self.report_more:
+                    rec = self.load()
+                    if rec["exchanges"]:
+                        rec["exchanges"][-1]["more"] = self.report_more  # the answer the person sees says it too (`messages_of`)
+                        self.save(rec)
+                return done
+            finally:
+                self.report_names, self.report_more = (), 0
+
+    def report_briefs(self, found: Dict[str, Any], view: Dict[str, Any]) -> str:
+        """The text a `report` turn carries after the digest: the briefs (the open tasks of `self.report_names`, else all; the waiting ones first in the view's order, then the rest in board order; REPORT_BRIEFS at most),
+        one line when open tasks have no brief (`self.report_more` keeps the number), and the skill `report/SKILL.md` cut to REPORT_SKILL_CHARS under REPORT_HOW."""
+        rows = [row for row in (found.get("rows") if isinstance(found, dict) else None) or [] if isinstance(row, dict) and row.get("status") == "open"]
+        by_name = {superview.name_of(row): row for row in rows}
+        if self.report_names:
+            pool = [by_name[name] for name in self.report_names if name in by_name]
+        else:
+            first = [by_name[name] for name in dict.fromkeys(str(item["task"]) for item in view.get("items") or []) if name in by_name]
+            pool = first + [row for row in rows if row not in first]
+        chosen = pool[:REPORT_BRIEFS]
+        self.report_more = len(pool) - len(chosen)
+        parts = [f"Brief of {superview.name_of(row)}:\n{superbrief.brief(self.root, row)}" for row in chosen]
+        if self.report_more:
+            parts.append(f"{self.report_more} more open task{' has' if self.report_more == 1 else 's have'} no brief.")
+        skill = superskills.find(self.root, "report", "SKILL.md").get("text") or ""
+        if skill.strip():
+            parts.append(REPORT_HOW + "\n" + skill.strip()[:REPORT_SKILL_CHARS])
+        return "\n\n".join(parts)
+
     def briefs(self, found: Dict[str, Any], view: Dict[str, Any], words: str) -> str:
         """The briefs of the tasks that get one (`superbrief.chosen`: the ones the words name, and the top waiting one; for the summary only that one). Empty text when none."""
         rows = found.get("rows") if isinstance(found, dict) else None
         items = view.get("items") or []
-        chosen = superbrief.chosen(words, rows or [], str(items[0]["task"]) if items else "", only_waiting=not words)
+        chosen = superbrief.chosen(words, rows or [], str(items[0]["task"]) if items else "", only_waiting=not words, everyone=superexec.all_said(words), order=[str(item["task"]) for item in items])
         return "\n\n".join(f"Brief of {superview.name_of(row)}:\n{superbrief.brief(self.root, row)}" for row in chosen)
 
     def turn(self, kind: str, request: str, shown: str, words: str = "", picked: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
@@ -676,7 +728,7 @@ class Brain:
                 return {"ok": False, "why": "error"}
             self.sending = True
         try:
-            more = self.briefs(found, view, words)
+            more = self.report_briefs(found, view) if kind == "report" else self.briefs(found, view, words)
         except Exception:  # noqa: BLE001 - a brief must never stop a turn
             more = ""
         who = ""

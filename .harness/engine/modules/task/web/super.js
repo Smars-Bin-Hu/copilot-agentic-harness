@@ -109,7 +109,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     foldLine.addEventListener("click", () => setFold(false, true));
     drawFold();
     let shown = false, pet = null, data = null, talk = null, heard = false, talkGone = 0, first = true, vsDown = false, filter = "";
-    let teamSig = "", bannerSig = "", mates = [], making = [], closedList = [], closedMore = 0, localThink = 0, failed = "";
+    let teamSig = "", bannerSig = "", mates = [], making = [], served = [], closedList = [], closedMore = 0, localThink = 0, failed = "";
     const PULSE_MS = 1500, PULSE_POLL_MS = 2500, PULSE_QUICK_MS = 15000;
     let pulseTimer = 0, pulseLast = "", pulseQuick = 0, pulseOff = 0;
     let pollTimer = 0, patrolToken = 0, noticeBusy = false, chain = Promise.resolve(), lastMate = "";
@@ -182,10 +182,13 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const modeLine = (info) => { const key = modeKey(info); return key === "new" ? t("super.reopen.line.new", {n: Number(info.next_round) || (Number(info.round) || 1) + 1}) : key === "same" ? t("super.reopen.line.same") : MODE_WHY[key] ? t(MODE_WHY[key]) : ""; };
     const modeTag = (info) => { const key = modeKey(info); return key ? h("span", {class: "sa-mtag " + MODES[key][0], title: modeLine(info)}, t(MODES[key][1])) : null; };
     function drawTeam(list, creating, shut, more) {
-      mates = list; making = creating || [];
+      // 1.9.x, step 51: the avatars are drawn from the server's queue AND the intents of the store (one reader, STORE.read): a task this page just asked for, or another tab did, has its avatar in the frame the press was made, not
+      // after the server's `making` list says so. `served` is what the server said; `making` is that and the intents.
+      mates = list; served = creating || [];
+      making = typeof STORE !== "undefined" && STORE.on() ? STORE.read().making(served) : served;
       if (shut) closedList = shut;
       closedMore = Number(more) > 0 ? Number(more) : 0;
-      const sig = JSON.stringify([list, making, closedList, closedMore]) + "|" + filter;
+      const sig = JSON.stringify([list, making, closedList, closedMore, list.map((mate) => INTENT.sigOf(mate.task))]) + "|" + filter;
       if (sig === teamSig) return;
       teamSig = sig;
       if (filter && !list.some((mate) => mate.task === filter) && !isClosed(filter)) filter = "";
@@ -195,8 +198,10 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         const ring = h("span", {class: "sa-ring"}, state === "start" ? spinner("sa-spin") : PET.face(state === "you" || state === "error" ? "you" : state === "work" || state === "stuck" ? "work" : "idle", mate.kind, ((at * .37) % 3).toFixed(2)));
         const late = Boolean(mate.starting && mate.starting.late);  // 1.8.5: the board sent something and has not seen the agent start
         const tip = t("super.mate.tip", {task: mate.task, state: t(MATE[state])}) + (nameTip(mate) ? "\n" + nameTip(mate) : "") + (mate.starting ? "\n" + startingTip(mate.starting) : "");
-        return h("button", {type: "button", class: "sa-mate " + state + (late ? " late" : "") + (filter === mate.task ? " on" : ""), "data-task": mate.task, "data-state": state, title: tip},
+        const avatar = h("button", {type: "button", class: "sa-mate " + state + (late ? " late" : "") + (filter === mate.task ? " on" : ""), "data-task": mate.task, "data-state": state, title: tip},
           ring, mate.count ? h("span", {class: "sa-cnt"}, mate.count) : null, late ? h("span", {class: "sa-late", "aria-hidden": "true"}) : null, h("span", {class: "sa-nm"}, shownName(mate)));
+        INTENT.badge(avatar, mate.task);  // a turning dot while a state change of this task is on its way (the avatar's own state stays the confirmed one)
+        return avatar;
       });
       // One avatar for each task the board is still making: a spinner and its name; not a filter, no menu.
       const makes = making.map((one) => h("span", {class: "sa-mk", "data-making": one.name, title: makingTip(one)},
@@ -278,7 +283,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const end = Date.now() + 90000;
       const look = () => {
         if (!button.isConnected || Date.now() > end) return;
-        const marks = STORE.marks(task), live = marks.some((one) => one.state !== "failed");
+        const marks = STORE.marks(task), live = marks.some((one) => STORE.live(one));
         if (live) { if (!painted) { working(button); painted = true; } }
         else if (painted) { if (marks.some((one) => one.state === "failed")) rested(button); else restWhenSettled(button); return; }
         setTimeout(look, 100);
@@ -346,7 +351,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     function setFilter(task) {
       filter = task;
       teamSig = "";
-      drawTeam(mates, making);
+      drawTeam(mates, served);
       filterEl.hidden = !task;
       filterEl.replaceChildren(...(task ? [t("super.filter.only") + " ", taskLink(task, undefined, undefined, mates.find((mate) => mate.task === task)), " ", h("button", {type: "button", class: "sa-x", title: t("super.filter.clear"), "aria-label": t("super.filter.clear")}, "×")] : []));
       const clear = filterEl.querySelector(".sa-x");
@@ -755,15 +760,18 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
           TYPED.delete(code); VIEWED.delete(code);
           SERVE.done(); poll(); emit();
         }, (error) => {
+          INTENT.collapse(node, item.task, "approve", code);  // refused: the card is open again, with the reason
           if (error && error.data && error.data.changed) { VIEWED.delete(code); CHANGED.set(code, error.message); }  // a file changed since View: View is asked for again
           said.replaceChildren(...actBad(error));
           yes.textContent = t("desk.outbox.approve");
           armAll(code);
         });
+        INTENT.collapse(node, item.task, "approve", code);  // the decision is on its way: the card is one line, "Sent: Approve", until the board confirms (intent.js)
       };
       yes.addEventListener("click", send);
       input.addEventListener("keydown", (event) => { if (isEnter(event) && !yes.disabled) send(); });
       arm();
+      INTENT.collapse(node, item.task, "approve", code);  // a card drawn while its decision is on its way is the one line too
       return node;
     }
 
@@ -1736,6 +1744,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       }, () => { pulseOff = Date.now() + 60000; });  // an older board has no pulse: the 5 s poll alone, look again in a minute
     }
     document.addEventListener("visibilitychange", () => { if (live() && !document.hidden) poll().then(schedule, schedule); });
+    if (typeof STORE !== "undefined") STORE.watch(() => { if (STORE.on() && heard) drawTeam(mates, served); });  // an intent came or went (this page's press, another tab's, the super agent's): the avatars show it in this frame (drawTeam does nothing when nothing changed)
     // 1.9.x: with the store on, a change of the rows asks for the queue at once; the timer stays as the fallback. Never two at a time: a change that comes meanwhile asks once more.
     if (typeof STORE !== "undefined") {
       STORE.onSide((topic) => { if (topic === "super") fromStream(); });

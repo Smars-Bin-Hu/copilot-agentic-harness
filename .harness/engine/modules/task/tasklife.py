@@ -28,7 +28,7 @@ from core.paths import cli_command, repo_root, utc_now
 from core.state import SUBAGENT_ACTIVE_TTL_SECONDS, admin_on, atomic_write, session, state_lock, state_path
 
 from . import commitmsg, reviewcheck, task as task_ops, taskstages
-from .common import CommandError
+from .common import CommandError, StateRefused
 
 NAME_LIMIT = 80
 ON_WINDOWS = os.name == "nt"
@@ -740,7 +740,7 @@ def pause(root: Path, raw_task: str = "", interactive: Optional[bool] = None, fo
     with task_ops.locked(root, task) as data:
         task_ops.require_open(data)
         if paused_since(data):
-            raise CommandError(messages.text("task.pause.already", command=cli_command(), name=task_ops.name_of(task)))
+            raise StateRefused(messages.text("task.pause.already", command=cli_command(), name=task_ops.name_of(task)))
         require_idle(root, data, "task pause", force)
         data["paused"] = {"since": utc_now()}
         task_ops.note(data, "pause")
@@ -762,7 +762,7 @@ def resume(root: Path, raw_task: str = "", interactive: Optional[bool] = None) -
     with task_ops.locked(root, task) as data:
         task_ops.require_open(data)
         if not resume_in(data):
-            raise CommandError(messages.text("task.resume.not_paused", name=task_ops.name_of(task)))
+            raise StateRefused(messages.text("task.resume.not_paused", name=task_ops.name_of(task)))
     return {"task": task, "paused": False}
 
 

@@ -53,8 +53,8 @@ class ActsCase(HubCase):
         return self.request("POST", path, body, cookie=self.pair())
 
     def outcome(self, cid: str = CID) -> Dict[str, Any]:
-        self.assertTrue(wait_for(lambda: any(line.get("cid") == cid for line in self.told)), self.told)
-        return [line for line in self.told if line.get("cid") == cid][-1]
+        self.assertTrue(wait_for(lambda: any(line.get("cid") == cid and line.get("state") != "accepted" for line in self.told)), self.told)  # 1.9.x step 51: "accepted" comes first, then the outcome
+        return [line for line in self.told if line.get("cid") == cid and line.get("state") != "accepted"][-1]
 
 
 class AcceptedTests(ActsCase):
@@ -87,6 +87,40 @@ class AcceptedTests(ActsCase):
             line = self.outcome(cid)
             self.assertEqual(line["state"], "done", line)  # the same function as the terminal's `task pause` / `task resume`
         self.assertIn("c-%016x" % 8, self.board_acts().cids_of(boardserve.Board.row_name(TASK)))
+
+    def test_accepted_comes_first_with_everything_a_page_needs_to_draw_the_intent(self) -> None:
+        status, data, _ = self.post("/api/act", {"action": "pause", "task": TASK, "step": "act", "cid": CID})
+        self.assertEqual((status, data.get("accepted")), (200, True))
+        self.outcome()
+        lines = [line for line in self.told if line.get("cid") == CID]
+        self.assertEqual([line["state"] for line in lines], ["accepted", "done"])
+        taken = lines[0]
+        self.assertEqual((taken["task"], taken["action"], taken["class"], taken["by"]), (TASK, "pause", 3, "page"))
+        self.assertNotIn("result", taken)  # memory only, nothing of the work in it
+
+    def test_a_refusal_because_the_state_had_changed_is_not_applied_not_failed(self) -> None:
+        self.post("/api/act", {"action": "pause", "task": TASK, "step": "act", "cid": "c-%016x" % 1})
+        self.assertEqual(self.outcome("c-%016x" % 1)["state"], "done")
+        self.post("/api/act", {"action": "pause", "task": TASK, "step": "act", "cid": "c-%016x" % 2})  # it is paused already
+        line = self.outcome("c-%016x" % 2)
+        self.assertEqual(line["state"], "not-applied", line)
+        self.assertTrue(line["why"])
+        self.assertNotIn("c-%016x" % 2, self.board_acts().cids_of(boardserve.Board.row_name(TASK)))  # nothing changed, so the row names no call
+        old = self.post("/api/act", {"action": "pause", "task": TASK, "step": "act"})  # the old answer is the same refusal, as it always was
+        self.assertEqual((old[0], old[1]["error"]), (409, line["why"]))
+
+    def test_a_refusal_that_is_not_about_the_state_stays_failed(self) -> None:
+        self.post("/api/act", {"action": "dismiss action", "task": TASK, "code": "ZZZZZZ", "step": "act", "cid": CID})
+        self.assertEqual(self.outcome()["state"], "failed")
+
+    def test_the_super_agent_calls_start_itself_and_every_page_is_told_by_super(self) -> None:
+        board = mock.Mock()
+        seen: List[Dict[str, Any]] = []
+        board.hub.announce = seen.append
+        acts = boardacts.Acts(board)
+        self.assertTrue(acts.start("c-00000000000000aa", {"task": "job1", "action": "pause"}, lambda: (200, {"result": {}}, [], False), path="/api/act", by="super"))
+        self.assertTrue(wait_for(lambda: len(seen) >= 2))
+        self.assertEqual((seen[0]["state"], seen[0]["by"], seen[0]["task"], seen[0]["class"]), ("accepted", "super", "job1", 3))
 
     def test_the_super_views_refusal_is_a_failed_line_with_its_why_and_the_whole_answer(self) -> None:
         body = {"task": "no-such-task", "text": "hello"}
@@ -174,7 +208,8 @@ class AcceptedTests(ActsCase):
         self.assertEqual((first.get("accepted"), second.get("accepted")), (True, True))
         self.outcome()
         time.sleep(0.2)
-        self.assertEqual(len([line for line in self.told if line.get("cid") == CID]), 1)
+        self.assertEqual(len([line for line in self.told if line.get("cid") == CID and line.get("state") != "accepted"]), 1)
+        self.assertEqual(len([line for line in self.told if line.get("cid") == CID and line.get("state") == "accepted"]), 1)  # taken once: one "accepted" too
         self.assertEqual(len(self.post("/api/draft", {"task": TASK, "op": "list"})[1]["result"]["items"]), 1)
 
     def test_an_unpaired_browser_is_refused_the_old_way(self) -> None:
@@ -225,7 +260,10 @@ class RealHubTests(ServeCase):
         status, data, _ = self.request("POST", "/api/draft", {"task": TASK, "op": "add", "text": "a note", "cid": CID}, cookie=cookie)
         self.assertEqual((status, data.get("accepted"), data.get("cid")), (200, True, CID))
         seen = self.lines(response, lambda line: line.get("topic") == "rows" and CID in ((line.get("put") or {}).get(name) or {}).get("cids", []))
-        acts = [line for line in seen if line.get("topic") == "acts"]
+        both = [line for line in seen if line.get("topic") == "acts"]
+        self.assertEqual([line["state"] for line in both], ["accepted", "done"])  # taken, then done, numbered in this order
+        self.assertEqual((both[0]["task"], both[0]["action"], both[0]["class"], both[0]["by"]), (TASK, "draft", 1, "page"))
+        acts = [line for line in both if line["state"] != "accepted"]
         self.assertEqual(len(acts), 1)
         self.assertEqual((acts[0]["cid"], acts[0]["state"], acts[0]["result"]["saved"]), (CID, "done", True))
         numbers = [line["seq"] for line in seen if line.get("t") == "ev"]
@@ -239,7 +277,7 @@ class RealHubTests(ServeCase):
         hello = self.lines(response, lambda line: line.get("t") == "hello")[-1]
         body = {"action": "dismiss action", "task": TASK, "code": "ZZZZZZ", "step": "act"}
         self.assertEqual(self.request("POST", "/api/act", dict(body, cid=CID), cookie=cookie)[1].get("accepted"), True)
-        line = self.lines(response, lambda one: one.get("topic") == "acts")[-1]
+        line = self.lines(response, lambda one: one.get("topic") == "acts" and one.get("state") != "accepted")[-1]
         self.assertEqual((line["state"], line["cid"]), ("failed", CID))
         self.assertGreater(line["seq"], hello["seq"])  # numbered after the hello; a scan the connecting page asked for may come first
         self.assertEqual(line["why"], self.request("POST", "/api/act", body, cookie=cookie)[1]["error"])
@@ -341,8 +379,9 @@ class BoundsTests(unittest.TestCase):
             raise RuntimeError("it broke")
 
         acts.start(CID, {"task": "t"}, boom)
-        self.assertTrue(wait_for(lambda: seen))
-        self.assertEqual((seen[0]["state"], seen[0]["cid"], seen[0]["why"]), ("failed", CID, "it broke"))
+        self.assertTrue(wait_for(lambda: len(seen) >= 2))
+        self.assertEqual((seen[0]["state"], seen[0]["cid"], seen[0]["by"]), ("accepted", CID, "page"))  # taken first
+        self.assertEqual((seen[1]["state"], seen[1]["cid"], seen[1]["why"]), ("failed", CID, "it broke"))
         self.assertEqual(acts.running, 0)
 
 

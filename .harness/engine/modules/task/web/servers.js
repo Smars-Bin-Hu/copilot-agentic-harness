@@ -64,8 +64,10 @@ const SERVERS = (function () {
     const changed = () => { save.disabled = true; said.replaceChildren(); };
     [account, password, keyfile].filter(Boolean).forEach((input) => input.addEventListener("input", changed));
     test.addEventListener("click", () => {
-      test.disabled = true; save.disabled = true; said.replaceChildren(h("span", {class: "sub"}, t("connections.testing")));
-      ask("test", values()).then((found) => { said.replaceChildren(...[result(found), layersBox(found, go)].filter(Boolean)); save.disabled = !["ok", "mcp"].includes(found.state); }, (error) => { said.replaceChildren(h("span", {class: "bad"}, error.message)); })
+      test.disabled = true; save.disabled = true; said.replaceChildren();
+      const testing = ask("test", values());  // class 6, the answer is the result (step 51): the progress is drawn where the answer will appear, with the seconds waited after 5 s (intent.js)
+      INTENT.where(said, testing, t("connections.testing"));
+      testing.then((found) => { said.replaceChildren(...[result(found), layersBox(found, go)].filter(Boolean)); save.disabled = !["ok", "mcp"].includes(found.state); }, (error) => { said.replaceChildren(h("span", {class: "bad"}, error.message)); })
         .then(() => { test.disabled = false; });
     });
     save.addEventListener("click", () => {
@@ -86,8 +88,10 @@ const SERVERS = (function () {
     const values = () => ({alias: own ? own.alias() : row.alias, account: "", password: "", keyfile: "", own: own ? own.fields() : undefined});
     test.addEventListener("click", () => {
       test.classList.remove("hot", "live");
-      test.disabled = true; save.disabled = true; said.replaceChildren(h("span", {class: "sub"}, t("connections.testing")));
-      ask("test", values()).then((found) => { said.replaceChildren(...[result(found), layersBox(found, go)].filter(Boolean)); save.disabled = found.state !== "ok"; }, (error) => { said.replaceChildren(h("span", {class: "bad"}, error.message)); })
+      test.disabled = true; save.disabled = true; said.replaceChildren();
+      const testing = ask("test", values());  // class 6, the answer is the result (step 51): the progress is drawn where the answer will appear, with the seconds waited after 5 s (intent.js)
+      INTENT.where(said, testing, t("connections.testing"));
+      testing.then((found) => { said.replaceChildren(...[result(found), layersBox(found, go)].filter(Boolean)); save.disabled = found.state !== "ok"; }, (error) => { said.replaceChildren(h("span", {class: "bad"}, error.message)); })
         .then(() => { test.disabled = false; });
     });
     save.addEventListener("click", () => { save.disabled = true; ask("save", values()).then(redraw, (error) => { said.replaceChildren(h("span", {class: "bad"}, error.message)); }); });

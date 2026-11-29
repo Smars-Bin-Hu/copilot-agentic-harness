@@ -446,6 +446,7 @@ class Board:
         self.session_rows: Tuple[Any, Dict[str, str]] = (None, {})  # the hub snapshot `judged` last read and its session id -> row name
         self.hub_told: Dict[str, str] = {}  # 1.9.x: task name -> what its page said when the hub was last told that it is behind (`hub_behind`)
         self.notices = boardstream.Limit()  # the rate limit of /api/notice
+        self.press_with: Optional[Tuple[Any, Any]] = None  # (Handler, Echo) of the served board, set by `handler_for`: `press` works a call out with them
         self.acts = boardacts.Acts(self)  # 1.9.x: calls with a `cid` are answered "accepted" and worked out behind (boardacts); with no hub nothing is taken
         self.stop_asked = threading.Event()  # 1.8.11: set by POST /api/shutdown; the main loop of `serve` then ends as after Ctrl+C
         self.page_served = False  # the page (/) was sent since the launch or the last reopen ...
@@ -609,6 +610,30 @@ class Board:
 
     def paired(self, token: str) -> bool:
         return self.pairs.has(token)
+
+    def press(self, token: str, path: str, data: Dict[str, Any], cid: str, wait: float = 150.0) -> Dict[str, Any]:
+        """1.9: the board presses one button for the super agent, as a paired page's call with a `cid` does (same `work`, same `acts` events, `by: "super"`).
+        Gives `{status, code, body}`: `status` is `unpaired` (nothing ran), `busy` (the board did not take it), `timeout`, or the outcome the `acts` event carries (`done`, `failed`, `not-applied`) with the HTTP code and body the work gave."""
+        handlers = self.press_with
+        if not isinstance(token, str) or not token or not self.paired(token) or handlers is None:
+            return {"status": "unpaired", "code": 0, "body": {}}
+        handler, echo_class = handlers
+
+        def work() -> Tuple[int, Dict[str, Any], List[str], bool]:
+            echo = echo_class(token, False)
+            handler.route(echo, path, data)
+            return echo.status, echo.body, list(echo.told), bool(echo.handled and not echo.quiet and not echo.refused and path not in boardacts.QUIET_PATHS)
+
+        if not self.acts.start(cid, data, work, raw=path in boardacts.RAW_PATHS, path=path, by="super"):
+            return {"status": "busy", "code": 0, "body": {}}
+        end = time.monotonic() + max(0.0, wait)
+        while True:
+            found = self.acts.outcome(cid)
+            if found is not None:
+                return {"status": found["state"], "code": found["status"], "body": found["body"]}
+            if time.monotonic() >= end:
+                return {"status": "timeout", "code": 0, "body": {}}
+            time.sleep(0.02)
 
     def rows(self) -> Dict[str, Any]:
         """The rows of the board as the page draws them, and how many older closed tasks are left out. With the hub: the last answer it holds, from memory."""
@@ -3768,6 +3793,7 @@ def handler_for(board: Board) -> type:
 
     Handler.do_GET = metered(Handler.do_GET)  # type: ignore[method-assign]
     Handler.do_POST = metered(touching(Handler.do_POST))  # type: ignore[method-assign]
+    board.press_with = (Handler, Echo)  # for `Board.press`
     return Handler
 
 

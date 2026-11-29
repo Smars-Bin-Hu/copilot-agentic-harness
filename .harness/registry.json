@@ -164,6 +164,7 @@
         ".harness/tests/test_superbrief.py",
         ".harness/tests/test_superact.py",
         ".harness/tests/test_superexec.py",
+        ".harness/tests/test_superrun.py",
         ".harness/tests/test_superroute.py",
         ".harness/tests/test_superdirect.py",
         ".harness/tests/test_superpreview.py",

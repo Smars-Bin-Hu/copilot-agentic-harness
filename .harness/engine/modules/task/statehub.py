@@ -57,6 +57,7 @@ SLOW = "slow"
 KEEP_EVENTS = 500  # events kept for `since`
 BUILD_GAP_MAX = 5.0  # after a build the next one waits as long as the last took (at least COALESCE), but never longer than this
 RETRY_EVERY = 2.0  # after a build that raised
+INCOMPLETE_MAX_S = 120.0  # how long the check leaves a partial first snapshot alone: after this it compares anyway (and reports the closed tasks that are still missing)
 COMPARE_MIN, COMPARE_MAX = 5.0, 3600.0  # HARNESS_HUB_COMPARE: seconds between two checks
 LOOK_GAP = 2.0  # the least wait between the two looks of a check
 LOOK_MAX = 10.0  # the most it waits for the hub to build again
@@ -124,6 +125,8 @@ class Hub:
         self._routine_at = 0.0  # no routine build before this time
         self.deadlines: Optional[Callable[[Any], Dict[str, float]]] = None  # 1.9.x: from what the last build left (`_aux`), the wall-clock time each row next changes by the clock alone (a quiet limit, a window the gate counts in). Supplied by the board
         self.first_build: Optional[Callable[[], Dict[str, Any]]] = None  # 1.9.x: the first build in two steps: this gives the rows that matter first (the open tasks), the build of everything follows at once. Supplied by the board
+        self.incomplete_skips = 0  # checks that found the snapshot partial and compared nothing (the checker's report says how many)
+        self._incomplete_at = 0.0  # when the partial first snapshot was made
         self._incomplete = False  # the snapshot held is the first, partial one: the check has nothing to compare yet
         self._fired: Dict[str, float] = {}  # name -> wall time a deadline last made a touch of it
         self._pend_tail = False  # 1.9.x: only what the answer holds besides the rows moved (the last part of the board's general mark): built as a part build of no row
@@ -750,6 +753,7 @@ class Hub:
                     try:
                         data, how = self.first_build(), "full"
                         self._incomplete = True
+                        self._incomplete_at = self._clock()
                     except Exception:  # noqa: BLE001 - what cannot be given in two steps is built in one
                         trouble("statehub first build failed")
                         data = None
@@ -855,6 +859,8 @@ class Hub:
         new_rows = [dict(row) for row in (data.get("rows") or []) if isinstance(row, dict) and row.get("name") is not None]
         new_order = [str(row["name"]) for row in new_rows]
         new_extra = {key: value for key, value in data.items() if key != "rows"}
+        if self._incomplete:
+            new_extra["partial"] = True  # what the page gets while the first snapshot holds the open tasks only: it may say the closed ones are still loading. Gone (sent as null) when the build of everything lands
         if self._state is None:
             rows = {str(row["name"]): dict(row, v=1) for row in new_rows}
             snap = {"epoch": self.epoch, "seq": 0, "rows": rows, "order": new_order, "extra": new_extra, "built_at": now}
@@ -996,8 +1002,9 @@ class Hub:
     def compare(self) -> List[Dict[str, str]]:
         """Build from the start now and list what differs from memory (the time fields do not count)."""
         snap = self.current()
-        if self._incomplete:
-            return []  # the first snapshot holds the open tasks only: the build of everything is on its way
+        if self._incomplete and self._clock() - self._incomplete_at < INCOMPLETE_MAX_S:
+            self.incomplete_skips += 1
+            return []  # the first snapshot holds the open tasks only: the build of everything is on its way. After INCOMPLETE_MAX_S it is not: the closed tasks still missing are a difference
         self._tell("")  # from the start means from the files: nothing the board kept of a task's folder serves this build
         with self._build_lock:
             began = self._clock()
@@ -1096,7 +1103,7 @@ class Checker:
         self._halt = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._lock = threading.Lock()
-        self._info: Dict[str, Any] = {"rounds": 0, "mismatch_rounds": 0, "last": [], "at": 0.0}
+        self._info: Dict[str, Any] = {"rounds": 0, "mismatch_rounds": 0, "skipped": 0, "last": [], "at": 0.0}
 
     def start(self) -> None:
         if self._thread is None:
@@ -1127,6 +1134,7 @@ class Checker:
         with self._lock:
             self._info["rounds"] += 1
             self._info["at"] = time.time()
+            self._info["skipped"] = int(getattr(self._hub, "incomplete_skips", 0) or 0)  # rounds that found the first snapshot partial and compared nothing
             self._info["last"] = found[:NAMED]
             if found:
                 self._info["mismatch_rounds"] += 1

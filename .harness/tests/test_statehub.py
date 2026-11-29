@@ -1639,6 +1639,37 @@ class FirstBuildTests(unittest.TestCase):
         self.assertEqual(hub.compare(), [])
         self.assertFalse(hub._incomplete)  # noqa: SLF001
 
+    def test_the_page_is_told_the_snapshot_is_partial_until_everything_lands(self) -> None:
+        def build() -> Dict[str, Any]:
+            return {"rows": [{"name": "o1"}, {"name": "c1"}], "hidden": 0, "_aux": {"rows": {}}}
+
+        hub = Hub(build, clock=self.clock)
+        hub.first_build = lambda: {"rows": [{"name": "o1"}], "hidden": 0}
+        self.assertTrue(hub.current()["extra"]["partial"])
+        self.assertTrue(hub.answer()["partial"])
+        self.now += statehub.BUILD_GAP_MAX + 1
+        hub.step()
+        self.assertNotIn("partial", hub.current()["extra"])
+        event = hub.since(0, hub.epoch)[-1]
+        self.assertIsNone(event["extra"]["partial"])  # told to the page as null: it stops saying it
+
+    def test_a_partial_snapshot_that_is_never_completed_is_compared_after_a_time_and_the_skips_are_counted(self) -> None:
+        def build() -> Dict[str, Any]:
+            return {"rows": [{"name": "o1"}, {"name": "c1"}], "hidden": 0, "_aux": {"rows": {}}}
+
+        hub = Hub(build, clock=self.clock)
+        hub.first_build = lambda: {"rows": [{"name": "o1"}], "hidden": 0}
+        hub.current()
+        hub._retry_at = 1e9  # noqa: SLF001 - the builds of everything keep failing
+        self.assertEqual((hub.compare(), hub.compare(), hub.incomplete_skips), ([], [], 2))
+        checker = statehub.Checker(hub, 5.0)
+        checker.round()
+        self.assertEqual(checker.info()["skipped"], 3)
+        self.now += statehub.INCOMPLETE_MAX_S + 1
+        found = hub.compare()
+        self.assertIn({"task": "c1", "field": "(missing)"}, found)  # what is still missing is a difference now (and the page was still told "partial")
+        self.assertIn({"task": "", "field": "partial"}, found)
+
     def test_a_first_build_that_fails_is_a_build_of_everything(self) -> None:
         def first() -> Dict[str, Any]:
             raise RuntimeError("boom")

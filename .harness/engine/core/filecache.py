@@ -92,7 +92,7 @@ def in_pass(key: str, make: Callable[[], Any]) -> Any:
     return store[marked][1]
 
 
-_keep_s = 0.0  # 1.9: how long `held` keeps a value across passes; 0: not at all (the classic board, a hook, the command line)
+_keep_s = 0.0  # 1.9: how long `held` keeps a value across passes; 0: not at all (a hook, the command line)
 _held: "OrderedDict[str, Tuple[float, Any]]" = OrderedDict()
 _drop_seq = 0  # 1.9.x: counts every drop of kept values; a value made while a drop that concerns it happened is not kept (its walk may have begun before the change)
 _drop_log: List[Tuple[int, str, str]] = []  # the last drops: (number, "all" | "word" | "path", what); a drop that concerns another task must not stop this task's walk from being kept
@@ -157,7 +157,7 @@ def keep(seconds: float) -> None:
 
 def keeping() -> bool:
     """True when `held` keeps values across drawings and this thread is inside a pass: exactly where a walk of a task folder is kept, so the board may take the cheaper walk by directory entries.
-    False in the command line, a hook, the gate and the classic board: there the folder is walked as always."""
+    False in the command line, a hook and the gate: there the folder is walked as always."""
     return bool(_keep_s) and getattr(_pass, "kept", None) is not None
 
 

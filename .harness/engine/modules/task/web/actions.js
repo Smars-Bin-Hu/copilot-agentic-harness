@@ -1,6 +1,6 @@
 // One way to run an action of the page (1.9.x, interface 1.9 section 3.4 and 4.3). Needs serve.js and store.js.
 // ACTIONS.run({path, body, pending}) gives the call a cid, puts the pending item in STORE at once, posts, and turns the item to "failed" with the reason the server gave when the answer is an
-// error (or when an `acts` event says failed). A real row with the same cid replaces the item. With STORE off (a classic board, a file) it only posts: the same call works in both modes.
+// error (or when an `acts` event says failed). A real row with the same cid replaces the item. With STORE off (a saved copy) it only posts: the same call works in both modes.
 //
 // A call of a button of the task page (decisions, answers, Stop, Steer, drafts, Reopen, Accept) is the same call with a `mark` in `pending` (or `ACTIONS.call(path, body, mark)`): the server
 // answers `{accepted: true, cid}` at once, works the call out behind, and tells how it went as an `acts` event (`done` with the `result` the old answer had, or `failed` with `why`, and
@@ -9,7 +9,7 @@
 // 1.9.x, step 51: every action has a class (1 to 6) in ONE table (`TABLE` below, the same table as boardacts.py `describe`: a test compares them). The press puts an intent in STORE with its class; the views draw
 // the intent from it with the three shared looks of intent.js, never one look per button. Conflicting state changes of one task are held off while one is on its way (`conflicts`).
 // A mark is no row (`STORE.marks(task, act)`): it goes when the row that names its cid comes, on a failure at once (the control shows the reason where it always did), at most five seconds
-// after `done`. A call the server answers the old way (no `accepted`: a classic board, a preview, a busy server) is just that old answer.
+// after `done`. A call the server answers the old way (no `accepted`: a preview, a busy server) is just that old answer.
 "use strict";
 
 const ACTIONS = (function () {

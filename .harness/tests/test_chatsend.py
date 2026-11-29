@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import unittest
+from unittest import mock
 from typing import Any, Dict, List
 
 import support  # noqa: F401 - HARNESS_VSCODE_CLI=off
@@ -363,6 +364,11 @@ class SendTests(SendCase):
 
     def test_the_binding_is_worked_out_again_before_a_send(self) -> None:
         self.go_mark()
+        self.settle()  # the board shows the page what the hub holds: let the hub look at the wait first, then stop it, so no build of it (and no look of the link it asks for) comes after the change below
+        self.served_boards[0].hub.stop()
+        patch = mock.patch.object(self.vs, "_look", lambda _link: None)  # the link's own look works the binding out again and would put back what the change below takes away; the check before a send does its own fresh look (`_recheck`)
+        patch.start()
+        self.addCleanup(patch.stop)
         with self.vs.lock:
             self.vs.bound[TASK] = dict(self.vs.bound[TASK], sdk="another-session-id")  # what the page was shown is not what a fresh look finds
         status, data, _ = self.post("/api/send", {"kind": "go", "step": "act"})

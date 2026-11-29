@@ -363,15 +363,6 @@ class RealHubTests(ServeCase):
         self.assertEqual(line["why"], self.request("POST", "/api/act", body, cookie=cookie)[1]["error"])
 
 
-class ClassicTests(ServeCase):
-    def test_with_no_hub_a_cid_changes_nothing(self) -> None:
-        cookie = self.pair()
-        status, data, _ = self.request("POST", "/api/draft", {"task": TASK, "op": "add", "text": "x", "cid": CID}, cookie=cookie)
-        self.assertEqual(status, 200)
-        self.assertNotIn("accepted", data)
-        self.assertEqual(data["result"]["saved"], True)
-
-
 class BoundsTests(unittest.TestCase):
     def test_cid_for_only_takes_what_changes_something(self) -> None:
         board = mock.Mock()

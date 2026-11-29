@@ -2,7 +2,7 @@
 
 The rows are numbered events of the state hub. These two are not: they are made for the reader, from memory, and sent on its stream without a number (a line `ev` with `topic` and no `seq`),
 so a page that is not looking at them is never told, the hub's list of events does not fill with them, and the numbers of the rows stay a line with no gap. Both are the answers the pages poll
-today, sent when they changed; the endpoints stay (the fallback, and the classic board).
+today, sent when they changed; the endpoints stay (the fallback while the stream is down).
 
 `super`: the view of `/api/super` (`super_view`, made from the hub's rows and the task folders as that endpoint always did) and the talk of `/api/super/talk`. One `Side` per board works them out
 and keeps the last (`current`): the readers share it, so ten pages are one computation. It is worked out again when the hub's number or the chats' pulse moved (at most every MIN_GAP seconds), and every

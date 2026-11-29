@@ -728,7 +728,7 @@ class CoreWalkTests(Staged):
         self.board.part(NAME, "files", 0, look=True)
         self.assertIn(threading.current_thread().name, self.walks() or [threading.current_thread().name])
 
-    def test_a_drop_never_walks_in_the_classic_board(self) -> None:
+    def test_a_drop_outside_a_pass_notes_nothing(self) -> None:
         self.assertTrue(hasattr(filecache, "lenient"))
         with filecache.one_pass():
             with filecache.lenient() as noted:
@@ -784,28 +784,6 @@ class EndpointTests(Staged):
         self.assertEqual(status, 200)
         self.assertEqual(plain(data["desk"]), plain(self.full(NAME, False)))
         self.assertNotIn("parts", data["desk"])
-
-
-class ClassicTests(Staged):
-    core = "classic"
-
-    def setUp(self) -> None:
-        super().setUp()
-        self.stage_job()
-
-    def test_with_the_classic_core_the_page_and_the_desk_are_what_they_were(self) -> None:
-        self.assertIsNone(self.board.hub)
-        page = self.request("GET", "/task/" + NAME)[1]["text"]
-        desk = json.loads(DATA.search(page).group(1))["desk"]
-        self.assertEqual(plain(desk), plain(self.board.desk(NAME)))
-        for key in ("parts", "hints", "docs_core"):
-            self.assertNotIn(key, desk)
-        self.assertTrue(desk["docs"] and desk["files"] is not None and "evidence" in desk)
-        data = self.post("/api/desk", {"task": NAME})[1]["desk"]
-        self.assertEqual(plain(data), plain(self.board.desk(NAME)))
-        self.assertLessEqual(set(taskdesk.desk(self.root, NAME)), set(data))  # the board adds its own keys
-        self.assertEqual(self.post("/api/part", {"task": NAME, "part": "core"})[0], 404)
-        self.assertEqual(self.board.versions.tasks, {}, "nothing is kept with the classic core")
 
 
 if __name__ == "__main__":

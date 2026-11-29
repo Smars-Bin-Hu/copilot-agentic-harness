@@ -496,7 +496,7 @@ class PageWords(unittest.TestCase):
         """Item 4: Stop, Steer, Accept, Reopen only, Retry hold their pending look after `done`; the board's own held buttons say `data-settle`; window buttons follow the store's mark."""
         page, serve = self.source("super.js"), self.source("serve.js")
         self.assertIn("const SETTLE_MS = 3000;", page)
-        self.assertIn('if (typeof STORE === "undefined" || !STORE.on()) { then(); return; }', page)  # a classic board: as it always was
+        self.assertIn('if (typeof STORE === "undefined" || !STORE.on()) { then(); return; }', page)  # a page with no store: as it always was
         self.assertIn("restWhenSettled(node, () => { busy = false; });", page)
         self.assertIn("afterSettled(() => !isClosed(task), () => { reopening = \"\"; toSig = \"\"; drawDirect(); });", page)
         self.assertEqual(page.count("button.dataset.settle = String(SETTLE_MS);"), 2)

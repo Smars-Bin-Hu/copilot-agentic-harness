@@ -385,7 +385,7 @@ const early = api.ACTIONS.call("/api/stop", {task: "a"}, {act: "stop"}); const q
 s.feed({t: "ev", seq: 9, topic: "acts", cid: q.body.cid, state: "done", result: {stopped: true}}); await settle();
 q.ok({accepted: true, cid: q.body.cid});
 assert.deepStrictEqual((await early).result, {stopped: true});
-// the old answer shape (no `accepted`: a classic server, a preview, a busy one) is the answer as it was
+// the old answer shape (no `accepted`: a preview, a busy server) is the answer as it was
 const old = api.ACTIONS.call("/api/stop", {task: "a"}, {act: "stop"}); posts[2].ok({result: {x: 1}});
 assert.deepStrictEqual(await old, {result: {x: 1}}); assert.strictEqual(api.STORE.marks("a")[0].state, "done"); await advance(5100); assert.strictEqual(api.STORE.marks("a").length, 0);
 // a rejected post (HTTP error) drops the mark too
@@ -413,7 +413,7 @@ const three = api.ACTIONS.raw("/api/super/send", {task: "a", text: "hi"}, {act: 
 const caught = three.then(() => null, (e) => e);
 s.feed({t: "ev", seq: 10, topic: "acts", cid: r.body.cid, state: "failed", why: "it broke", status: 500, answer: {error: "it broke"}}); await settle();
 const error = await caught; assert.strictEqual(error.message, "it broke"); assert.deepStrictEqual(error.data, {error: "it broke"}); assert.strictEqual(error.status, 500);
-// the old answer (a classic board, a busy server) is passed on as it is
+// the old answer (a preview, a busy server) is passed on as it is
 const old = api.ACTIONS.raw("/api/super/history/act", {day: "d", action: "archive"}, {act: "history", key: "d", task: "super"}); assert.ok(api.ACTIONS.marked("super", "history", "d"));
 posts[3].ok({ok: true}); assert.deepStrictEqual(await old, {ok: true});
 // one call for several tasks (Archive) is a mark of each of them
@@ -650,7 +650,7 @@ assert.deepStrictEqual(wants.filter((w) => w[1] === false), [["ready:live", fals
         if not NODE:
             self.skipTest("node is not installed")
         text = (WEB / "readyui.js").read_text(encoding="utf-8")
-        self.assertIn('typeof STORE !== "undefined" && STORE.on()', text)  # a page with no store (the setup page, a classic board) never touches it
+        self.assertIn('typeof STORE !== "undefined" && STORE.on()', text)  # a page with no store (the setup page, a saved copy) never touches it
         self.assertIn('SERVE.call("/api/ready", live ? {live: true} : {}, seconds || 8)', text)
 
 

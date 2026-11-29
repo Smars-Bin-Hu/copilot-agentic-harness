@@ -499,20 +499,19 @@ await answer({}, 5); await p; assert.strictEqual(ended, true);
 api.setChecking(false); assert.strictEqual(api.footText(before), 'desk.footer{"as_of":"' + before + '"}');
 """)
 
-    def test_the_tab_loading_state_the_body_and_the_classic_poll(self) -> None:
+    def test_the_tab_loading_state_the_body_and_no_poll_of_its_own(self) -> None:
         text = source("desk.js")
-        self.assertIn("if (loader) return pullParts();", text)
         pull = text[text.index("  function pull() {"):text.index("  function pullFailed")]
-        # classic: the poll is /api/desk as before
-        code = (
-            "const loader = null, SERVE = {post(path, body) { posts.push({path, body}); return new Promise(() => {}); }};\n"
-            "const desk = {name: 't1'}; let current = 'trace';\n"
-            "const pullParts = () => { throw new Error('the new path ran'); }, pullFailed = () => {};\n"
-            "const pull = (function () {\n" + pull + "\n return pull; })();\n"
-            "pull(); assert.strictEqual(posts.length, 1); assert.strictEqual(posts[0].path, '/api/desk'); assert.deepStrictEqual(posts[0].body, {task: 't1', trace: true});\n"
-        )
-        self.run_js(code)
-        # hub: the same word is a request for parts, never /api/desk
+        self.assertNotIn("/api/desk", pull)  # 1.9: no whole-desk poll; the page asks for parts
+        for loader, want in (("null", 0), ("{}", 1)):
+            code = (
+                "const loader = " + loader + ", SERVE = {post(path, body) { posts.push({path, body}); return new Promise(() => {}); }};\n"
+                "let pulledAt = 0, ran = 0; const pullParts = () => { ran += 1; return Promise.resolve(); }, pullFailed = () => {};\n"
+                "const pull = (function () {\n" + pull + "\n return pull; })();\n"
+                "pull(); assert.strictEqual(posts.length, 0); assert.strictEqual(ran, " + str(want) + ");\n"
+            )
+            self.run_js(code)
+        # the same word is a request for parts, never /api/desk
         self.assertIn("function pullParts() {", text)
         self.assertNotIn("/api/desk", text[text.index("  function pullParts() {"):text.index("  // 1.9.x parts: end")])
 

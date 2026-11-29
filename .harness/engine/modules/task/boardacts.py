@@ -88,6 +88,7 @@ class Acts:
         self.stamps: "OrderedDict[str, List[str]]" = OrderedDict()
         self.locks: Dict[str, threading.Lock] = {}  # one call of a task at a time (as the requests of one page were in order), others of other tasks go on
         self.on = True  # a test or an operator may switch it off
+        self.ended: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()  # cid -> how it ended (`state`, HTTP `status`, `body`): what `Board.press` waits for; bounded like `seen`
 
     # ---- what is taken
     def cid_for(self, path: str, data: Dict[str, Any]) -> str:
@@ -166,6 +167,7 @@ class Acts:
             told.wait(5.0)  # never longer: a missing "accepted" must not hold the work
         names: List[str] = []
         line: Dict[str, Any]
+        status, body = 0, {}  # what the work answered (0: it raised)
         try:
             with self._gate(key):
                 common.state_refusal_clear()  # `work` runs on this thread: a refusal that says the state had already changed leaves its mark here (common.StateRefused)
@@ -216,6 +218,15 @@ class Acts:
                 hub.announce(dict(line, cid=cid))
             except Exception:  # noqa: BLE001 - the page's own timeout tells it that no word came
                 pass
+        with self.lock:  # after the event, so a caller that sees the outcome here finds the event told
+            self.ended[cid] = {"state": line.get("state"), "status": status, "body": body if isinstance(body, dict) else {}, "why": line.get("why", "")}
+            while len(self.ended) > SEEN_MAX:
+                self.ended.popitem(last=False)
+
+    def outcome(self, cid: str) -> Optional[Dict[str, Any]]:
+        """How the call `cid` ended (`{state, status, body, why}`), or None while it runs or when it is not known."""
+        with self.lock:
+            return self.ended.get(cid)
 
     # ---- the rows
     def stamp(self, names: List[str], cid: str) -> None:

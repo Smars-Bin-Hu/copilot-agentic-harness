@@ -52,6 +52,10 @@ class ActsCase(HubCase):
     def post(self, path: str, body: Dict[str, Any]) -> Any:
         return self.request("POST", path, body, cookie=self.pair())
 
+    def token(self) -> str:
+        """The pairing token of the test's browser (the cookie's value)."""
+        return self.pair().split("=", 1)[1]
+
     def outcome(self, cid: str = CID) -> Dict[str, Any]:
         self.assertTrue(wait_for(lambda: any(line.get("cid") == cid and line.get("state") != "accepted" for line in self.told)), self.told)  # 1.9.x step 51: "accepted" comes first, then the outcome
         return [line for line in self.told if line.get("cid") == cid and line.get("state") != "accepted"][-1]
@@ -300,6 +304,63 @@ class AcceptedTests(ActsCase):
 
     def board_acts(self) -> Any:
         return self.boards[0].acts
+
+
+class PressTests(ActsCase):
+    """`Board.press`: the board presses a button for the super agent, as a paired page's call with a `cid` does."""
+
+    def press(self, path: str, data: Dict[str, Any], cid: str = CID, token: str = "") -> Dict[str, Any]:
+        return self.boards[0].press(token or self.token(), path, data, cid, wait=10.0)
+
+    def test_a_pause_is_accepted_by_super_then_done_and_the_answer_says_done(self) -> None:
+        answer = self.press("/api/act", {"action": "pause", "task": TASK, "step": "act"})
+        self.assertEqual((answer["status"], answer["code"]), ("done", 200))
+        lines = [line for line in self.told if line.get("cid") == CID]
+        self.assertEqual([line["state"] for line in lines], ["accepted", "done"])
+        self.assertEqual((lines[0]["by"], lines[0]["task"], lines[0]["action"], lines[0]["class"]), ("super", TASK, "pause", 3))
+        self.assertIn(CID, self.boards[0].acts.cids_of(boardserve.Board.row_name(TASK)))
+
+    def test_an_unpaired_token_runs_nothing_and_tells_nothing(self) -> None:
+        for token in ("not-a-token", ""):
+            answer = self.boards[0].press(token, "/api/act", {"action": "pause", "task": TASK, "step": "act"}, CID, wait=1.0)
+            self.assertEqual(answer["status"], "unpaired")
+        self.assertEqual(self.told, [])
+        status, _data, _ = self.post("/api/act", {"action": "resume", "task": TASK, "step": "act"})
+        self.assertEqual(status, 409)  # the task was not paused, so the refused press did not pause it
+
+    def test_the_same_cid_twice_does_not_run_the_work_twice(self) -> None:
+        body = {"action": "pause", "task": TASK, "step": "act"}
+        first = self.press("/api/act", body)
+        second = self.press("/api/act", body)
+        self.assertEqual((first["status"], second["status"]), ("done", "done"))
+        time.sleep(0.2)
+        self.assertEqual([line["state"] for line in self.told if line.get("cid") == CID], ["accepted", "done"])
+
+    def test_a_refusal_of_the_handler_comes_back_as_failed_or_not_applied_with_the_boards_words(self) -> None:
+        failed = self.press("/api/act", {"action": "dismiss action", "task": TASK, "code": "ZZZZZZ", "step": "act"})
+        self.assertEqual((failed["status"], failed["code"]), ("failed", 409))
+        self.assertTrue(failed["body"]["error"])
+        self.assertEqual(failed["body"]["error"], [line for line in self.told if line.get("state") == "failed"][-1]["why"])
+        self.press("/api/act", {"action": "pause", "task": TASK, "step": "act"}, "c-%016x" % 1)
+        again = self.press("/api/act", {"action": "pause", "task": TASK, "step": "act"}, "c-%016x" % 2)  # paused already
+        self.assertEqual(again["status"], "not-applied")
+        self.assertTrue(again["body"]["error"])
+
+    def test_only_what_a_page_call_is_worked_out_behind_for_is_pressed(self) -> None:
+        for path, data, cid in (("/api/super/ask", {"text": "hello"}, CID),  # not a button of a task
+                                ("/api/act", {"action": "pause", "task": TASK, "step": "preview"}, CID),  # a preview is a read
+                                ("/api/act", {"action": "close", "task": TASK, "step": "act"}, CID),  # not an action that is worked out behind
+                                ("/api/act", {"action": "pause", "task": TASK, "step": "act"}, "not a cid"), ("/api/act", {"action": "pause", "task": TASK, "step": "act"}, "")):
+            self.assertEqual(self.boards[0].press(self.token(), path, data, cid, wait=1.0)["status"], "busy", (path, data, cid))
+        self.assertEqual(self.told, [])
+        status, _data, _ = self.post("/api/act", {"action": "resume", "task": TASK, "step": "act"})
+        self.assertEqual(status, 409)  # nothing was paused
+
+    def test_a_raw_path_failure_gives_its_why_in_the_body(self) -> None:
+        answer = self.press("/api/super/send", {"task": "no-such-task", "text": "hello"})
+        self.assertEqual((answer["status"], answer["code"]), ("failed", 200))
+        self.assertFalse(answer["body"]["ok"])
+        self.assertTrue(answer["body"]["why"])
 
 
 class RealHubTests(ServeCase):

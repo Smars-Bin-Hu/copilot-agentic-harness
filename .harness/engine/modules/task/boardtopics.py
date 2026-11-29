@@ -34,7 +34,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from core import meter
 from core.paths import utc_now
 
-from . import superfacts, supernotes, superroute, superview, taskparts, tasklife
+from . import superaccounts, superfacts, supernotes, superroute, superview, taskparts, tasklife
 
 MIN_GAP = 0.25  # the least time between two works of the same kind, when only the hub's number or the pulse moved
 VIEW_EVERY = 20.0  # the queue is worked out at least this often: the net under the signals (the hub's number, the chats' pulse) for a task folder that changes with no row changing (step 52: it was 5 s, and each look reads a file or more for every open task)
@@ -141,6 +141,7 @@ class Side:
         root = getattr(board, "root", None)
         self.notes: Optional[supernotes.Notes] = supernotes.Notes(root) if root is not None else None  # step 6: the news of the tasks, written by code (a board with no root, a unit test of the hub, has none)
         self._nversion = 0
+        self._ncode = 0  # the notes of today the talk's `accounts` counted
         self.lags: "deque[Dict[str, Any]]" = deque(maxlen=64)  # per new note: when the work saw the item, when its topic was ready, when a reader was sent it (`lag`)
 
     def mark(self) -> Tuple[Any, str]:
@@ -164,7 +165,7 @@ class Side:
                 self._work_view(now)
             elif self.notes is not None and self.notes.version != self._nversion:
                 self._refresh_notes(now)  # the writer could not take a note: the topic says `memory_only` at once
-            if self.talk is None or moved or now - self._talk_at >= (TALK_THINKING if thinking else TALK_EVERY):
+            if self.talk is None or moved or self._noted() or now - self._talk_at >= (TALK_THINKING if thinking else TALK_EVERY):
                 self._work_talk(now)
             if moved:
                 self._mark, self._last = mark, now
@@ -208,6 +209,10 @@ class Side:
                     record["pushed"], record["lag"] = now, now - record["seen"]
                     meter.add("super.note.lag", record["lag"])
 
+    def _noted(self) -> bool:
+        """A note was written since the talk was worked out: its `accounts` count changes."""
+        return self.notes is not None and isinstance(self.talk, dict) and isinstance(self.talk.get("accounts"), dict) and self.notes.today() != self._ncode
+
     def _work_talk(self, now: float) -> None:
         self._talk_at = now
         try:
@@ -215,6 +220,9 @@ class Side:
         except Exception:  # noqa: BLE001 - the readers keep the last talk
             trouble("super topic: the talk failed")
             return
+        if self.notes is not None and isinstance(found.get("accounts"), dict):  # the chat does not know the notes: code does
+            self._ncode = self.notes.today()
+            found = dict(found, accounts=superaccounts.with_notes(found["accounts"], self._ncode))
         self.talk, self.trev, self._tsig, self._texact, self._ttime = self._put(found, self.trev, self._tsig, self._texact, self._ttime, now)
 
     @staticmethod

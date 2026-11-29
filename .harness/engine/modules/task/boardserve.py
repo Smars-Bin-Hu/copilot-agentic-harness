@@ -441,6 +441,7 @@ class Board:
         self.surfaces: Dict[Tuple[str, str], str] = {}  # 1.9.x: (task folder, session id) -> the surface of that session, for the path of its hook log (`surface_of`)
         self.approval_seen: Optional[Dict[str, str]] = None  # 1.9.x: task name ("" = entries with no task) -> digest of its entries in the approvals file at the last look (`approvals_moved`)
         self.hook_touching = False  # 1.9.x: True while the hook service runs and tells the hub of each call it judged (`judged`, set in `serve`); `watched` then looks at the hook log and session state file slowly
+        self._kb_held: Optional[Tuple[float, List[str]]] = None  # (when, the answer) of the last look at the knowledge base being in place (`_kb_found`)
         self.session_rows: Tuple[Any, Dict[str, str]] = (None, {})  # the hub snapshot `judged` last read and its session id -> row name
         self.hub_told: Dict[str, str] = {}  # 1.9.x: task name -> what its page said when the hub was last told that it is behind (`hub_behind`)
         self.notices = boardstream.Limit()  # the rate limit of /api/notice
@@ -742,11 +743,14 @@ class Board:
                 found[str(base / part)] = (name, "slow")
         return found
 
-    def judged(self, session: str, kind: str = "") -> None:
+    def judged(self, session: str, kind: str = "", facts: Optional[Dict[str, Any]] = None) -> None:
         """1.9.x: the hook service's `on_judged`: it judged a call of `session` and its answer is given, so the task that holds the session is marked at once (the hook log and the state file moved). A session no open row holds: nothing,
         the watch stays the net. Memory only: the rows come from the hub's snapshot, the dict is made again only when the snapshot is another one.
         `kind` (optional) is the kind of the tool call: a read-only call still marks the row (the state file and the log moved) but keeps the task's kept walk (no file of the folder can have changed);
-        a write, a terminal command, an unknown kind or none drops it, as before."""
+        a write, a terminal command, an unknown kind or none drops it, as before.
+        `facts` (optional, step 52): what the service says of the call (`event`, `outcome`). The change is routine, and may be built with the others at most every few seconds, only when ALL of these hold: the call is a read-only
+        one, it is a PreToolUse that was allowed, and the task is at work and waits for nothing (so it is not the first call after a wait). Anything else is urgent and is built at once, that row alone: a stop, a call held or
+        refused, a question to the person, the first call after a wait, a write. No facts: urgent."""
         hub = self.hub
         snap = hub.peek() if hub is not None and hasattr(hub, "peek") else None
         if snap is None:
@@ -759,14 +763,24 @@ class Board:
             meter.add("hub.touch.hook.unknown")
             return
         if kind in READ_ONLY_KINDS:
-            meter.add("hub.touch.hook.read")
-            try:
-                hub.touch(name, walk=False)
-                return
-            except TypeError:  # a hub that does not know `walk`
-                pass
+            routine = Board.routine_call(snap["rows"].get(name) or {}, facts)
+            meter.add("hub.touch.hook.read" if routine else "hub.touch.hook.read.urgent")
+            for flags in (({"walk": False, "urgent": False} if routine else {"walk": False}), {"walk": False}):  # a hub that does not know `urgent` is told as before
+                try:
+                    hub.touch(name, **flags)
+                    return
+                except TypeError:  # a hub that does not know `walk` or `urgent`
+                    continue
         meter.add("hub.touch.hook")
         hub.touch(name)
+
+    @staticmethod
+    def routine_call(row: Dict[str, Any], facts: Optional[Dict[str, Any]]) -> bool:
+        """Is this judged read-only call a routine change of its task? Yes only when the service said it was a PreToolUse that was allowed and the row shows the task at work, waiting for nothing: what the screen shows does not change
+        for a call like that but its last-call line and its clock. Any doubt (no facts, another event, a refusal or a question, a task that is not at work or that waited) is not routine."""
+        if not isinstance(facts, dict) or facts.get("event") != "PreToolUse" or facts.get("outcome") != "allowed":
+            return False
+        return row.get("state") == "working" and not row.get("waiting") and not row.get("waiting_why") and not row.get("ask") and not row.get("paused_since") and (row.get("chat") or {}).get("state") != "asking"
 
     def hub_rows(self) -> Optional[List[Dict[str, Any]]]:
         """1.9.x: the rows of the state hub's last snapshot, from memory (`peek` never builds), for the board's own background loops; None without a hub or before its first build (they then read the disk as before)."""
@@ -938,8 +952,21 @@ class Board:
             self._steer_row(row)
         return info
 
-    def _tail(self, rows: List[Dict[str, Any]], hidden: int) -> Dict[str, Any]:
-        """The answer with the rows: what belongs to no task, worked out from the rows as they are (the same for a full and for a partial build)."""
+    KB_EVERY = 30.0  # seconds a partial build keeps what it was told of the knowledge base being in place (a build of everything asks again; the answer changes with a setting or a command, which touch every task)
+
+    def _kb_found(self, fresh: bool) -> List[str]:
+        """`company.found_in_place` for the answer. 1.9.x (step 52): it is some 14 file looks, and a partial build is for one row: the full build (`fresh`) asks, a partial build takes the last answer while it is younger than KB_EVERY."""
+        held = self._kb_held
+        now = time.monotonic()
+        if fresh or held is None or now - held[0] >= self.KB_EVERY:
+            held = self._kb_held = (now, list(company.found_in_place(self.root)))
+            meter.add("board.kb.read")
+        else:
+            meter.add("board.kb.kept")
+        return list(held[1])
+
+    def _tail(self, rows: List[Dict[str, Any]], hidden: int, fresh: bool = True) -> Dict[str, Any]:
+        """The answer with the rows: what belongs to no task, worked out from the rows as they are (the same for a full and for a partial build; `fresh` False: a partial build, which does not look at the knowledge base again at once)."""
         elsewhere = outbox.held_elsewhere(self.root, self.task_is_open)
         names = {str(row.get("name") or "") for row in rows}
         making = [item for item in self.link.making() if item["stage"] in ("refused", "lost") or (item["name"] not in names and not tasks.find(self.root, item["name"]))]  # a new chat for a task that exists (Go on in a new chat) is no task being made; its refusal or lost connection still shows
@@ -948,7 +975,7 @@ class Board:
             item["warn"] = say("create.warn.initiator", initiator=initiator) if initiator and initiator != "vscode" else ""
             if item.get("error"):
                 item["error"] = say("host.copilot") if item["error"] == "copilot" else say("host.never") if item["error"] == "never" else say("host.other", error="AhpError") if item["error"] in ("other", "slow") else say("host.said", words=item["error"])
-        return {"held_elsewhere": elsewhere, "rows": rows, "making": making, "hidden": hidden, "as_of": utc_now(), "kb_found": company.found_in_place(self.root), "archive_to": taskarchive.remembered(self.root), "vscode": self.link.status(),
+        return {"held_elsewhere": elsewhere, "rows": rows, "making": making, "hidden": hidden, "as_of": utc_now(), "kb_found": self._kb_found(fresh), "archive_to": taskarchive.remembered(self.root), "vscode": self.link.status(),
                 "space": self.space.view(rows)}
 
     @staticmethod
@@ -965,7 +992,8 @@ class Board:
         info = self._stages(rows, True)
         out = self._tail(rows, result["closed_hidden"])
         names = [str(row.get("name") or "") for row in rows]
-        out["_aux"] = {"everything": self.everything, "computed": len(rows), "dup": len(set(names)) != len(names), "rows": {name: self._entry(row, info[id(row)], began) for name, row in zip(names, rows)}}
+        out["_aux"] = {"everything": self.everything, "computed": len(rows), "dup": len(set(names)) != len(names), "rows": {name: self._entry(row, info[id(row)], began) for name, row in zip(names, rows)},
+                       "folders": list(tasks.folders(self.root))}  # the folder list: a partial build takes the order of the folders from here instead of listing them again
         return out
 
     def _clock_names(self, rows: Dict[str, Dict[str, Any]]) -> List[str]:
@@ -986,8 +1014,10 @@ class Board:
     def _rows_part(self, names: Any, tick: bool, snap: Dict[str, Any], aux: Any) -> Optional[Dict[str, Any]]:
         """1.9.x: the rows of the tasks in `names` (and, with `tick`, of the rows a clock can change) worked out again; every other row is the one the hub holds, its wait and idle time put forward by
         the time that passed. What the rows have in common (their order, the held calls, the tasks being made, the space) is worked out again from the rows as they are. The same answer as `_rows`, or None
-        when it cannot be sure of that: the caller builds all. None, too, for: a task that is new, gone, renamed or whose status changed; a closed task that changed (it may move the line of the
-        closed tasks that are left out, and the cost rule of the open ones); a promote that was closed just now; anything the hub keeps for it that does not fit the snapshot."""
+        when it cannot be sure of that: the caller builds all. None, too, for: a task that is gone or renamed; a task that is new, whose status changed, or a closed task that changed, when a closed task is left out
+        of the list (the line of the closed ones that are left out moves) or the closed ones no longer fit in it; a promote that was closed just now; anything the hub keeps for it that does not fit the snapshot.
+        1.9.x (step 52): a task just made (a name the hub does not hold), one closed and one opened again are built alone, the cost rule of the open rows of their kind is worked out again, and the row is put in its place; the folder list
+        comes from the last build of everything (`folders` of the aux) unless a name is new."""
         from . import statehub
 
         if not isinstance(aux, dict) or aux.get("dup") or aux.get("everything") != self.everything:
@@ -995,32 +1025,53 @@ class Board:
         old, kept = snap["rows"], aux.get("rows")
         if not isinstance(kept, dict) or set(kept) != set(old) or set(old) != set(snap["order"]):
             return None
+        folders = aux.get("folders")
+        if not isinstance(folders, list):
+            return None
         now = time.time()
         with filecache.one_pass():
             if self.close_promoted():  # a task was closed here: its row and the line of the closed ones changed
                 return None
-            index = {folder: place for place, folder in enumerate(tasks.folders(self.root))}
-            if any(str(row.get("task")) not in index for row in old.values()):
-                return None
             chosen = set(names) | (set(self._clock_names(old)) if tick else set())
             chosen |= {name for name, row in old.items() if self._wait_start(row) is None and row.get("waited_s") is not None}  # a wait the row cannot count on by itself (an ask of the chat: its start is not in `waiting_from`) is worked out again
-            if not chosen <= set(old) or not (chosen or tick):
+            fresh_names = chosen - set(old)  # names the hub does not hold: a task just made (step 52), built alone when its folder is found
+            if not (chosen or tick):
                 return None
+            where: Dict[str, str] = {name: str(old[name]["task"]) for name in chosen & set(old)}
+            if fresh_names:  # the one listing of the folders a made task needs; every row must still have its folder
+                folders = list(tasks.folders(self.root))
+                have = set(folders)
+                if any(str(row.get("task")) not in have for row in old.values()):
+                    return None
+                held_folders = {str(row.get("task")) for row in old.values()}
+                for name in sorted(fresh_names):
+                    found = [folder for folder in folders if folder not in held_folders and self.row_name(folder) == name]
+                    if len(found) != 1:
+                        return None
+                    where[name] = found[0]
+            index = {folder: place for place, folder in enumerate(folders)}
             listed = list(old.values())
             use_events = taskinsight.events_allowed(self.root)
             fresh: Dict[str, Dict[str, Any]] = {}
-            for name in sorted(chosen):
-                row, _problems = taskboard.board_one(self.root, str(old[name]["task"]), self.everything, listed, 0, self.served, False, False, use_events)
-                if row is None or str(row.get("name") or "") != name or row.get("status") != old[name].get("status"):
+            for name in sorted(where):
+                row, _problems = taskboard.board_one(self.root, where[name], self.everything, listed, 0, self.served, False, False, use_events)
+                if row is None or str(row.get("name") or "") != name or (name in old and row.get("status") != old[name].get("status") and not self._shape_ok(snap)):
+                    return None
+                if name not in old and not self._shape_ok(snap):
                     return None
                 fresh[name] = row
             order = list(fresh)
             info = self._stages([fresh[name] for name in order], False)
+            moved_closed: List[Dict[str, Any]] = []  # the rows whose change may move the cost rule of the open ones: the old and the new row of a closed task that changed, or of a task that changed its status
             for name in order:
-                if fresh[name]["status"] != "open":  # a closed row must come out as it stands: if it changed, the line of the closed ones or the peers of the cost rule may have
-                    if not statehub._same(old[name], fresh[name], ("v",)):
+                before = old.get(name)
+                if fresh[name]["status"] == "closed" or (before is not None and before.get("status") == "closed"):
+                    if before is not None and fresh[name]["status"] == before.get("status") and statehub._same(before, fresh[name], ("v",)):
+                        del fresh[name]  # a closed row that did not change comes out as it stands
+                        continue
+                    if not self._shape_ok(snap):  # the line of the closed ones that are left out may move
                         return None
-                    del fresh[name]
+                    moved_closed.extend(item for item in (before, fresh[name]) if item is not None)
             rows: Dict[str, Dict[str, Any]] = {}
             entries: Dict[str, Dict[str, Any]] = {}
             delta: Dict[str, int] = {}  # seconds a kept row's wait has grown since its keys were taken
@@ -1038,8 +1089,20 @@ class Board:
                     since = self._stamp(row.get("updated_at"))
                     row["unheld_s"] = int(round(max(0.0, now - since))) if since is not None else entry["unheld"] + max(0, int(round(now - entry["at"])))
                 rows[name], entries[name] = row, entry
+            for name in sorted(fresh):  # a task just made
+                if name not in rows:
+                    rows[name] = fresh[name]
+                    entries[name] = self._entry(fresh[name], info[id(fresh[name])], now)
             if any(key is None for entry in entries.values() for key in entry["k"]):  # a row whose state is not one of the list's: the order cannot be found again here
                 return None
+            if (moved_closed or fresh_names) and sum(1 for row in rows.values() if row.get("status") == "closed") > taskboard.closed_shown(self.root):
+                return None  # a closed row would be left out of the list: the rows that stay depend on the whole table
+            if moved_closed:  # the cost rule of an open row compares with the closed tasks of its kind: those of the kinds that moved are worked out again, on the rows as they are now
+                kinds = {str(item.get("kind") or "") for item in moved_closed}
+                now_listed = list(rows.values())
+                for row in now_listed:
+                    if row.get("status") == "open" and str(row.get("kind") or "") in kinds:
+                        taskboard.board_warn(self.root, row, now_listed)
             listing = list(rows)  # the order `list_tasks` and `_rows` make: the folders' order, the newest first, the key of the list; and, as `_rows` does it, once more by each later key when any row moved or waits for an ask
             listing.sort(key=lambda name: index[str(entries[name]["task"])])
             listing.sort(key=lambda name: entries[name]["upd"], reverse=True)
@@ -1047,9 +1110,15 @@ class Board:
                 if flag is None or any(entries[name][flag] for name in listing):
                     listing.sort(key=lambda name, step=step: self._shifted(entries[name]["k"][step], delta.get(name, 0)))
             ordered = [rows[name] for name in listing]
-            out = self._tail(ordered, int(snap["extra"].get("hidden") or 0))
-        out["_aux"] = {"everything": self.everything, "computed": len(fresh), "dup": False, "rows": entries}
+            out = self._tail(ordered, int(snap["extra"].get("hidden") or 0), False)
+        out["_aux"] = {"everything": self.everything, "computed": len(fresh), "dup": False, "rows": entries, "folders": folders}
         return out
+
+    @staticmethod
+    def _shape_ok(snap: Dict[str, Any]) -> bool:
+        """May a partial build change the set of rows or the status of one (a task made, closed, opened again)? Only while no closed task is left out of the list (`hidden` is 0); `_rows_part` then also
+        checks that the closed ones still fit in what the board shows, so no row comes in or goes out for it. Else the whole table is built."""
+        return not int(snap["extra"].get("hidden") or 0)
 
     def off_work_sets(self) -> Tuple[List[str], List[str]]:
         """What the page counts for Off work (1.8.25), after the link to VS Code: (the tasks that wait for the person or are not at work, the tasks the board shows as working). A chat that asks "Allow this

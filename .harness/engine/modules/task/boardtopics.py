@@ -30,13 +30,14 @@ import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from core import meter
 from core.paths import utc_now
 
 from . import superfacts, superroute, superview, taskparts, tasklife
 
 MIN_GAP = 0.25  # the least time between two works of the same kind, when only the hub's number or the pulse moved
-VIEW_EVERY = 5.0  # the queue is worked out at least this often (the poll of the page it replaces ran every 5 s)
-TALK_EVERY = 5.0
+VIEW_EVERY = 20.0  # the queue is worked out at least this often: the net under the signals (the hub's number, the chats' pulse) for a task folder that changes with no row changing (step 52: it was 5 s, and each look reads a file or more for every open task)
+TALK_EVERY = 20.0  # the talk too: it is worked out at once when a signal moves, and TALK_THINKING while the agent thinks
 TALK_THINKING = 1.5  # while the agent thinks the talk grows
 TIME_EVERY = 30.0  # a change in time fields only
 LIVE_GAP = 0.2  # the least time between two answers of one Live topic
@@ -44,6 +45,7 @@ READY_GAP = 1.0  # the least time between two looks at the Enter checks for one 
 READY_TOPICS = ("ready", "ready:live")  # the answer of `/api/ready`, sent when it changed: `ready` is the kept answer (a quiet reader), `ready:live` keeps the checks fresh while it is asked (the Enter screen, the wizard)
 MAX_LIVE = 8  # Live topics one reader may have
 TASK_GAP = 0.25  # the least time between two looks at one `task:<name>` topic
+STREAM_EVERY = 2.0  # the least often the stream file of a task is stat-ed when nothing else about the task moved (step 52: it was every look, up to 4 a second); a mark, a row version or the chat link's digest that moved asks for the stat at once
 MAX_TASK = 4  # task topics one reader may have
 TIME_KEYS = ("as_of", "waited_s", "waiting_s", "unheld_s", "idle_s", "oldest_s")  # change with the clock
 LISTS = ("messages", "asks", "says")
@@ -311,11 +313,18 @@ class Conn:
         task = str(row.get("task") or "")
         stream = link = None
         if task and getattr(self.board, "root", None) is not None:
-            stat = taskparts._stat_of(taskparts.chatstream.stream_file(self.board.root, task))
-            stream = list(stat) if stat is not None else None
             view = getattr(self.board, "part_link_view", None)
             if view is not None:
                 link = taskparts.digest(view(task, name))[:16]
+            moved = [str(getattr(hub, "epoch", "")), hub.mark(name), row.get("v"), link, hub.mark("")]
+            if held.get("moved") == moved and held["sig"] is not None and now - held.get("stat_at", -1e9) < STREAM_EVERY:
+                stream = held["sig"][3]  # nothing the board knows of moved and the stat was taken lately: the last one stands
+                meter.add("topic.task.stat.kept")
+            else:
+                stat = taskparts._stat_of(taskparts.chatstream.stream_file(self.board.root, task))
+                stream = list(stat) if stat is not None else None
+                held["moved"], held["stat_at"] = moved, now
+                meter.add("topic.task.stat")
         sig = [str(getattr(hub, "epoch", "")), hub.mark(name), row.get("v"), stream, link, hub.mark("")]  # `hub.mark("")`: the changes nobody could name (they are in every task's mark)
         if held["sig"] == sig:
             return None

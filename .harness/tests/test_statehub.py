@@ -1108,6 +1108,162 @@ class PartTests(unittest.TestCase):
 IDLE_SHOULD_BE = 900.0  # the first step of the scan ladder (it was 120 s until 2026-11-28, then a decision of the person: the scan is insurance for what nobody tells the board of); a change of it is a decision
 
 
+class TierTests(unittest.TestCase):
+    """1.9.x step 52: an urgent touch of a named task is built at once, that row alone, and is not held back by the pause after the last build; a routine one is gathered and built at most every ROUTINE_EVERY seconds."""
+
+    setUp, part, make, count, later = PartTests.setUp, PartTests.part, PartTests.make, PartTests.count, PartTests.later
+
+    def quiet_hub(self) -> Hub:
+        hub = self.make()
+        self.later(hub, statehub.ROUTINE_EVERY + statehub.BUILD_GAP_MAX + 1)  # the pause after the first build is over, so is the routine wait
+        self.parts.clear()
+        return hub
+
+    def test_an_urgent_touch_inside_the_pause_is_built_at_once_and_alone(self) -> None:
+        hub = self.quiet_hub()
+        self.f.rows[0]["stage"] = "x"
+        hub.touch("a")
+        self.later(hub, statehub.COALESCE + 0.01)
+        self.f.rows[0]["stage"] = "y"
+        hub._gap_until = self.f.now + 4.0  # noqa: SLF001 - the last build was long: a change of the old kind would wait for this
+        hub.touch("a")
+        self.later(hub, statehub.COALESCE + 0.01)
+        self.assertEqual([item[0] for item in self.parts], [{"a"}, {"a"}])
+        self.assertEqual(hub.current()["rows"]["a"]["stage"], "y")
+        self.assertEqual(self.count("hub.build.urgent"), 2)
+
+    def test_routine_touches_are_gathered_and_built_once_per_routine_wait(self) -> None:
+        hub = self.quiet_hub()
+        self.f.rows[0]["stage"] = "r1"
+        hub.touch("a", walk=False, urgent=False)
+        self.later(hub, statehub.COALESCE + 0.01)
+        self.assertEqual([item[0] for item in self.parts], [{"a"}])  # the first one after a quiet time is built at once
+        self.f.rows[0]["stage"] = "r2"
+        hub.touch("a", walk=False, urgent=False)
+        hub.touch("b", walk=False, urgent=False)
+        self.later(hub, statehub.COALESCE + 0.01)
+        self.later(hub, 2.0)
+        self.assertEqual(len(self.parts), 1)  # inside the routine wait: gathered
+        self.later(hub, statehub.ROUTINE_EVERY)
+        self.assertEqual([item[0] for item in self.parts], [{"a"}, {"a", "b"}])  # one build for both
+        self.assertEqual(hub.current()["rows"]["a"]["stage"], "r2")
+
+    def test_an_urgent_touch_goes_first_and_leaves_the_routine_ones_pending(self) -> None:
+        hub = self.quiet_hub()
+        self.f.rows[0]["stage"] = "r1"
+        hub.touch("a", walk=False, urgent=False)
+        self.later(hub, statehub.COALESCE + 0.01)
+        self.parts.clear()
+        hub.touch("a", walk=False, urgent=False)  # routine, inside the wait
+        hub.touch("b")  # urgent
+        self.later(hub, statehub.COALESCE + 0.01)
+        self.assertEqual([item[0] for item in self.parts], [{"b"}])  # only the urgent row
+        self.later(hub, statehub.ROUTINE_EVERY)
+        self.assertEqual([item[0] for item in self.parts], [{"b"}, {"a"}])  # the routine one later
+
+    def test_a_touch_that_says_nothing_is_urgent(self) -> None:
+        hub = self.quiet_hub()
+        hub.touch("a")
+        self.assertEqual(self.count("hub.touch.urgent"), 1)
+        hub.touch("a", walk=False, urgent=False)
+        self.assertEqual(self.count("hub.touch.routine"), 1)
+
+    def test_a_change_nobody_can_name_still_waits_for_the_pause(self) -> None:
+        hub = self.quiet_hub()
+        hub._gap_until = self.f.now + 4.0  # noqa: SLF001
+        hub.touch()
+        self.later(hub, statehub.COALESCE + 0.01)
+        self.assertEqual(self.parts, [])
+        self.later(hub, 4.0)
+        self.assertEqual(self.count("hub.build.full"), 2)
+
+    def test_a_name_the_hub_does_not_hold_is_built_alone_when_part_can(self) -> None:
+        hub = self.quiet_hub()
+        full = self.count("hub.build.full")
+        mark = hub.mark("a")
+        hub.touch("made")
+        self.assertEqual(hub.mark("a"), mark + 1)  # every task's mark moves, as for any change nobody could place
+        self.later(hub, statehub.COALESCE + 0.01)
+        self.assertEqual([item[0] for item in self.parts], [{"made"}])
+        self.assertEqual(self.count("hub.build.full"), full)
+
+    def test_a_name_the_hub_does_not_hold_builds_everything_when_part_cannot(self) -> None:
+        hub = self.quiet_hub()
+        self.answer = None
+        full = self.count("hub.build.full")
+        hub.touch("made")
+        self.later(hub, statehub.COALESCE + 0.01)
+        self.assertEqual(self.count("hub.build.full"), full + 1)
+
+
+class SliceTests(unittest.TestCase):
+    """1.9.x step 52: a scan builds its rows a few at a time and lets urgent work in between; its difference is counted when the round has ended."""
+
+    def setUp(self) -> None:
+        self.f = Fake()
+        self.addCleanup(meter.enable, False)
+        quiet = mock.patch.object(statehub, "trouble", lambda what: None)
+        quiet.start()
+        self.addCleanup(quiet.stop)
+        meter.enable(True)
+        self.f.rows = [{"name": "t%02d" % at, "stage": "plan"} for at in range(10)]
+        self.parts: List[Any] = []
+        self.urgent_at: Dict[int, str] = {}  # piece number -> a name to touch (urgent) just before that piece is built
+        self.hub: Any = None
+
+    def part(self, names: Any, tick: bool, snap: Dict[str, Any], aux: Any) -> Any:
+        if len(self.parts) in self.urgent_at and self.hub is not None:
+            self.hub.touch(self.urgent_at.pop(len(self.parts)))
+        self.parts.append(set(names))
+        rows = [dict(row, **({"stage": self.f.rows[int(row["name"][1:])]["stage"]} if row["name"] in names else {})) for row in snap["rows"].values()]
+        return dict(self.f.extra, rows=rows, _aux={"computed": len(names)})
+
+    def make(self) -> Hub:
+        hub = Hub(lambda: dict(self.f.build(), _aux={"full": True}), clock=self.f.clock)
+        hub.part = self.part
+        hub.scan_set = lambda snap: set(snap["rows"])
+        hub.step()
+        self.hub = hub
+        return hub
+
+    def count(self, name: str) -> int:
+        for row in meter.snapshot().get("rows", []):
+            if row.get("name") == name:
+                return int(row.get("n", 0))
+        return 0
+
+    def test_a_scan_builds_the_rows_in_pieces(self) -> None:
+        hub = self.make()
+        self.f.now += statehub.IDLE_EVERY + 1
+        hub.step()
+        scan_pieces = [piece for piece in self.parts if len(piece) <= statehub.SLICE and piece]
+        built = set().union(*scan_pieces)
+        self.assertEqual(built, {row["name"] for row in self.f.rows})
+        self.assertGreaterEqual(len([piece for piece in scan_pieces if len(piece) == statehub.SLICE]), 2)
+        self.assertEqual(hub.scan_info()["scans"], 1)  # one round, counted once
+        self.assertGreaterEqual(self.count("hub.scan.slice"), 2)
+
+    def test_an_urgent_touch_is_built_between_two_pieces(self) -> None:
+        hub = self.make()
+        self.urgent_at[2] = "t09"  # while the first piece is built (the calls before it: the light build of the step, the light build of the scan)
+        self.f.now += statehub.IDLE_EVERY + 1
+        self.f.rows[9]["stage"] = "urgent"
+        hub.step()
+        pieces = [piece for piece in self.parts if piece]
+        first_scan_piece = next(at for at, piece in enumerate(pieces) if len(piece) == statehub.SLICE)
+        self.assertIn({"t09"}, pieces[first_scan_piece + 1:first_scan_piece + 3])  # right after the first piece, before the last pieces
+        self.assertEqual(hub.current()["rows"]["t09"]["stage"], "urgent")
+
+    def test_a_difference_is_counted_when_the_whole_round_has_ended(self) -> None:
+        hub = self.make()
+        self.f.now += statehub.IDLE_EVERY + 1
+        self.f.rows[9]["stage"] = "hand edit"  # nobody told: the last piece finds it
+        hub.step()
+        self.assertEqual(hub.scan_info()["diffs"], 1)
+        self.assertEqual(hub.scan_info()["scans"], 1)
+        self.assertEqual(hub.scan_info()["last_diff"], ["t09"])
+
+
 class TwoLooksTests(unittest.TestCase):
     def run_looks(self, hub: Scripted, **kw: Any) -> List[Dict[str, str]]:
         return statehub.two_looks(hub, sleep=hub.sleep, clock=hub.clock, **kw)

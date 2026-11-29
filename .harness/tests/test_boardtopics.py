@@ -131,7 +131,7 @@ class SideTests(unittest.TestCase):
             self.assertEqual(self.side.current()[0], 1 if self.clock.now - 1000.0 < boardtopics.TIME_EVERY else 2, waited)
         self.clock.now += boardtopics.TIME_EVERY
         self.board.queue = {"status": {"as_of": "t9", "oldest_s": 40}, "items": [{"id": "a", "waited_s": 40}]}
-        self.assertEqual(self.side.current()[0], 2)
+        self.assertEqual(self.side.current()[0], 3)  # the number of the second look was at 40 s; 30 s after the last look it is due again
 
     def test_a_work_that_fails_keeps_the_last_answer(self) -> None:
         self.side.current()
@@ -269,12 +269,41 @@ class TaskTopicTests(unittest.TestCase):
             first = self.conn.lines()[0]
             self.assertEqual(first["stream"], [0, -1])  # the file is not there: a value of its own
             path.write_text("{}\n", encoding="utf-8")
-            self.clock.now += 1
+            self.clock.now += boardtopics.STREAM_EVERY  # a stream that moved with no mark and no link change is seen at the slow look
             found = self.conn.lines()
             self.assertEqual(len(found), 1)
             self.assertEqual(found[0]["stream"][1], 3)
             self.clock.now += 1
             self.assertEqual(self.conn.lines(), [])
+
+    def test_the_stream_file_is_stat_ed_when_a_mark_moved_or_every_few_seconds_and_not_at_every_look(self) -> None:
+        from modules.task import taskparts
+
+        path = self.board.root / "stream.jsonl"
+        stats: List[int] = []
+        real = taskparts._stat_of
+        with mock.patch.object(taskparts.chatstream, "stream_file", lambda root, task: path), mock.patch.object(taskparts, "_stat_of", lambda where: (stats.append(1), real(where))[1]):
+            self.conn.lines()
+            self.assertEqual(len(stats), 1)
+            for _ in range(5):  # looks, nothing moved: the stat of a moment ago stands
+                self.clock.now += boardtopics.TASK_GAP + 0.01
+                self.assertEqual(self.conn.lines(), [])
+            self.assertEqual(len(stats), 1)
+            self.board.marks["alpha"] = 7  # a mark moved: stat now
+            self.clock.now += boardtopics.TASK_GAP + 0.01
+            self.assertEqual(len(self.conn.lines()), 1)
+            self.assertEqual(len(stats), 2)
+            path.write_text("{}\n", encoding="utf-8")  # the stream moved with nothing else: seen at the slow look
+            self.clock.now += boardtopics.TASK_GAP + 0.01
+            self.assertEqual(self.conn.lines(), [])
+            self.clock.now += boardtopics.STREAM_EVERY
+            found = self.conn.lines()
+            self.assertEqual((len(found), found[0]["stream"][1], len(stats)), (1, 3, 3))
+
+    def test_the_queue_is_not_worked_out_again_when_nothing_moved_until_the_slow_net(self) -> None:
+        self.assertGreaterEqual(boardtopics.VIEW_EVERY, 20.0)  # it was 5: the files it reads are read four times less
+        self.assertGreaterEqual(boardtopics.TALK_EVERY, 20.0)
+        self.assertLess(boardtopics.VIEW_EVERY, boardtopics.TIME_EVERY)
 
     def test_it_is_looked_at_no_more_often_than_the_gap(self) -> None:
         self.conn.lines()

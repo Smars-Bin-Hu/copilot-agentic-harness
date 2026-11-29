@@ -20,6 +20,10 @@ and then the whole table is built. A build of everything is made when anything u
 insurance for what nobody tells the board of (a file edited by hand, a hook call a hook process judged itself, a notice not wired): every SCAN_LADDER interval it builds again the rows `scan_set` names (open tasks that are
 not paused) and counts as a difference a row that changed in a field that is not a time field and that no mark explains. After the ladder's count of scans with no difference the interval goes up (15 min, 30 min, 1 h, 2 h);
 a difference sends it back to 15 min. A page that connects or comes to the front asks for one scan (`look_again`): after a time of AWAY_MIN or more when no page looked, else at most one in WAKE_GAP seconds. While no page looks the file signatures are kept, so the first look after one comes back sees what moved meanwhile. In memory only: a restart starts at 15 min.
+
+1.9.x, two tiers (step 52): a touch is urgent unless the caller says it is routine (`touch(..., urgent=False)`: a read-only call of a task already at work). An urgent change of a named task (and a task the hub does not hold yet: a
+created one) is built at once, that row only, after COALESCE and not held back by the pause after the last build; a routine one is gathered and built at most every ROUTINE_EVERY seconds with the rest. A change nobody can name
+(and the first build) waits for the pause as before. The scan builds the rows it covers SLICE at a time and lets urgent work go first between two slices; its difference count is made when the whole round has ended.
 """
 
 from __future__ import annotations
@@ -37,6 +41,8 @@ from core import meter
 TIME_FIELDS = ("as_of", "waited_s", "waiting_s", "unheld_s")  # change with the clock: sent now and then, never raise `v`
 TIME_EVERY = 30.0  # the most often a change in time fields only is sent
 COALESCE = 0.2  # touches inside this time make one build
+ROUTINE_EVERY = 5.0  # 1.9.x: the most often the routine touches (a read-only call of a task at work) are built
+SLICE = 4  # 1.9.x: rows a scan builds in one piece; between two pieces the urgent work goes first
 SCAN_LADDER = ((900.0, 10), (1800.0, 5), (3600.0, 2), (7200.0, 0))  # 1.9.x: the safety-net scan: (seconds between two scans, scans in a row with no difference before the next step); the last step stays. A scan that finds a difference goes back to the first step
 IDLE_EVERY = SCAN_LADDER[0][0]  # the first step of the ladder (it was 120 s, then a build of everything; the scan checks the open tasks that are not paused)
 WAKE_GAP = 10.0  # a page that comes to the front asks for one scan; a scan that ended less than this ago is enough, unless nobody looked for AWAY_MIN or more since
@@ -109,6 +115,11 @@ class Hub:
         self._named: Dict[str, int] = {}  # task name -> how many times that task was named as changed
         self._pend_all = True  # for the next build: the first build is a build of everything
         self._pend_names: Set[str] = set()
+        self._urg_names: Set[str] = set()  # 1.9.x: the part of `_pend_names` that is urgent (it is built at once, alone)
+        self._pend_new: Set[str] = set()  # 1.9.x: names touched that the hub does not hold (a task just made): urgent, built alone when `part` can
+        self._urgent_at = 0.0  # when the first urgent name of the pending ones arrived
+        self._routine_at = 0.0  # no routine build before this time
+        self._how = "full"  # how the last build was made (full or part)
         self._building: Tuple[bool, FrozenSet[str]] = (True, frozenset())  # what the last build that began was started for (all, names)
         self._last_marks = 0.0
         self.looking: Optional[Callable[[], bool]] = None  # 1.9.x: does a page look (connected and in front)? None: always. The timers (the file watch, the light build, the scan) run only while it says yes; a told change is always built
@@ -167,10 +178,11 @@ class Hub:
             self._wake.wait(max(0.01, delay))
             self._wake.clear()
 
-    def touch(self, task: str = "", part: str = "state", walk: bool = True) -> None:
-        """Mark the task (or everything, when no task is named or the hub does not hold the name), mark dirty and wake the refresher. No disk, a lock held for a few operations.
-        `walk=False`: the caller knows no file of the task's folder was changed (a read-only tool call), so `on_touch` is not told and what the board kept of the folder stays."""
-        kind = self._count(task if isinstance(task, str) else "")
+    def touch(self, task: str = "", part: str = "state", walk: bool = True, urgent: bool = True) -> None:
+        """Mark the task (or everything, when no task is named), mark dirty and wake the refresher. No disk, a lock held for a few operations.
+        `walk=False`: the caller knows no file of the task's folder was changed (a read-only tool call), so `on_touch` is not told and what the board kept of the folder stays.
+        `urgent=False` (1.9.x): the change is routine, it may wait and be built with the others at most every ROUTINE_EVERY seconds. The default is urgent: what nobody sorted is never held back."""
+        kind = self._count(task if isinstance(task, str) else "", urgent)
         if walk:
             self._tell(task)
         if not self._dirty:
@@ -179,6 +191,7 @@ class Hub:
         self._wake.set()
         meter.add("hub.touch")
         meter.add("hub.touch." + kind)
+        meter.add("hub.touch.urgent" if urgent else "hub.touch.routine")
 
     def mark(self, task: str) -> int:
         """A number that grows every time this task may have changed (a touch that names it, a watched file of it that moved, a changed key of `marks`) and every time anything
@@ -186,17 +199,31 @@ class Hub:
         with self._mlock:
             return self._all + self._named.get(task, 0)
 
-    def _count(self, name: str) -> str:
-        """Count one change under the task's name when the hub holds that task, else under 'all'. Returns 'named' or 'all'."""
+    def _count(self, name: str, urgent: bool = True) -> str:
+        """Count one change under the task's name when the hub holds that task, else under 'all'. Returns 'named' or 'all'.
+        1.9.x: a name the hub does not hold counts for every task's mark as before, but with a board that can build part of the table it does not ask for a build of everything: the name is kept (`_pend_new`) for a build of that row alone
+        (a task just made); if the board cannot, that build gives nothing and all is built. An urgent name is built at once."""
         state = self._state
         held = state is not None and name in state[0]["rows"]
         with self._mlock:
+            first = not (self._urg_names or self._pend_new or self._pend_all)
             if name and held:
                 self._named[name] = self._named.get(name, 0) + 1
                 self._pend_names.add(name)
+                if urgent:
+                    self._urg_names.add(name)
+                    if first:
+                        self._urgent_at = self._clock()
                 return "named"
             self._all += 1
+            if name and state is not None and self.part is not None:
+                self._pend_new.add(name)
+                if first:
+                    self._urgent_at = self._clock()
+                return "all"
             self._pend_all = True
+            if first:
+                self._urgent_at = self._clock()
             return "all"
 
     def _drop_gone(self) -> None:
@@ -243,11 +270,46 @@ class Hub:
                     meter.add("hub.missed")
                     self._dirty = True
                     self._dirty_at = now - COALESCE  # no one is going to add more: build now
-            if (self._dirty and now >= self._dirty_at + COALESCE and now >= self._retry_at and now >= self._gap_until) or (looking and self.part is not None and now - self._last_try >= LIGHT_EVERY):
+                    self._urgent_at = min(self._urgent_at, now - COALESCE)
+            mode = self._due(now)
+            if mode is not None:
+                self._refresh(now, only_urgent=mode)
+            elif looking and self.part is not None and now - self._last_try >= LIGHT_EVERY:
                 self._refresh(now)
             if looking and self._scan_due(now):
                 self._scan(self._clock())
             return self._next(now, looking)
+
+    def _due(self, now: float) -> Optional[bool]:
+        """What the refresher builds now because of what was told: None (nothing is due), True (the urgent rows only: they are not held back by the pause after the last build) or False (everything pending: a change nobody could name,
+        or the routine ones whose time has come, and the urgent ones with them)."""
+        if now < self._retry_at or not self._dirty:
+            return None
+        settled, quiet = now >= self._dirty_at + COALESCE, now >= self._gap_until
+        urgent = bool(self._urg_names or self._pend_new)
+        if self._pend_all or not (self._pend_names or urgent):  # a change nobody could name, or a flag with nothing named: doubtful, all
+            if settled and quiet:
+                return False
+        elif settled and quiet and now >= self._routine_at and (self._pend_names - self._urg_names):
+            return False
+        if urgent and now >= self._urgent_at + COALESCE:
+            return True
+        return None
+
+    def _due_in(self, now: float) -> float:
+        """Seconds until `_due` says something, for the refresher's sleep."""
+        if not self._dirty:
+            return IDLE_SLEEP
+        base = max(self._dirty_at + COALESCE, self._retry_at, self._gap_until)
+        routine = bool(self._pend_names - self._urg_names)
+        times = []
+        if self._pend_all or not (self._pend_names or self._urg_names or self._pend_new):
+            times.append(base)
+        elif routine:
+            times.append(max(base, self._routine_at))
+        if self._urg_names or self._pend_new:
+            times.append(max(self._urgent_at + COALESCE, self._retry_at))
+        return min(times) - now if times else COALESCE
 
     def _looking(self) -> bool:
         if self.looking is None:
@@ -321,11 +383,37 @@ class Hub:
             found |= set(self._refresh(now, light=True, covered=covered) or ())
             now = self._clock()
         built = self._built
-        found |= set(self._refresh(now, scan=True, covered=covered) or ())
-        if self._built > built:
+        whole = True
+        if covered is not None and self.part is not None and len(covered) > SLICE:  # 1.9.x: a few rows at a time; the urgent work goes first between two pieces
+            names = sorted(covered)
+            for at in range(0, len(names), SLICE):
+                if at:
+                    self._let_urgent_go()
+                    meter.add("hub.scan.slice")
+                    now = self._clock()
+                before = self._built
+                got = self._refresh(now, scan=True, covered=set(names[at:at + SLICE]), count_in=covered, slice_of_scan=at > 0)
+                if self._built == before:  # a piece failed: the round is not over, it is tried again after RETRY_EVERY
+                    whole = False
+                    break
+                found |= set(got or ())
+                if self._how == "full":  # the piece had to build everything: every row was looked at
+                    break
+        else:
+            found |= set(self._refresh(now, scan=True, covered=covered) or ())
+        if self._built > built and whole:  # the difference is counted when the whole round has ended
             self._scan_done(sorted(found), wake)
         elif wake:  # the build failed: the page's request stays, and it is tried again after RETRY_EVERY
             self._wake_full = True
+
+    def _let_urgent_go(self) -> None:
+        """Between two pieces of a scan: build what is due because of what was told (urgent rows first; a routine or unnamed change whose time has come too)."""
+        now = self._clock()
+        mode = self._due(now)
+        if mode is None and (self._urg_names or self._pend_new) and now >= self._retry_at:
+            mode = True  # nobody is going to add more to a scan that waits: no coalescing here
+        if mode is not None:
+            self._refresh(now, only_urgent=mode)
 
     def _covered(self) -> Optional[Set[str]]:
         """The names a scan builds again (`scan_set` of the snapshot held), None for all."""
@@ -377,7 +465,7 @@ class Hub:
         if self._marks is not None:
             due.append(self._last_marks + MARKS_EVERY - now)
         if self._dirty:
-            due.append(max(self._dirty_at + COALESCE, self._retry_at, self._gap_until) - now)
+            due.append(self._due_in(now))
         return max(0.0, min(due))
 
     def _read_marks(self) -> Any:
@@ -469,11 +557,13 @@ class Hub:
         except Exception:  # noqa: BLE001 - what cannot be explained concerns everyone
             return None
 
-    def _refresh(self, now: float, scan: bool = False, light: bool = False, covered: Optional[Set[str]] = None) -> Optional[List[str]]:
+    def _refresh(self, now: float, scan: bool = False, light: bool = False, covered: Optional[Set[str]] = None, only_urgent: bool = False, count_in: Optional[Set[str]] = None, slice_of_scan: bool = False) -> Optional[List[str]]:
         """One build. `scan`: the safety net (see `_scan`): the rows of `covered` (`scan_set`) are built again. Returns the names of the rows that differ from the rows held, in a field that is not a time field,
         that nobody marked (no pending mark when the build began, none moved during it): for a scan, and for the build of everything that a light build falls back to; else None. `light`: a build with no
-        touch behind it that builds the rows a clock can change (the scan's first step)."""
-        idle = not self._dirty or light  # a build with no touch behind it is a build of everything (or, with `part`, of the rows a clock can change)
+        touch behind it that builds the rows a clock can change (the scan's first step).
+        1.9.x: `only_urgent`: build only the urgent names told (and the names of a task just made); the routine ones and a change nobody could name stay pending. `slice_of_scan` (with `scan` and `covered`): one piece of a scan; `count_in`:
+        the rows the whole scan covers (a piece that had to build everything counts a difference in any of them)."""
+        idle = (not self._dirty or light) and not (only_urgent or slice_of_scan)  # a build with no touch behind it is a build of everything (or, with `part`, of the rows a clock can change)
         self._dirty = False  # a touch during the build sets it again
         # What moved since the last look is counted now, before the pending names are taken: this build is for it, and the signatures and marks taken here are what a change DURING the
         # build is compared with at the next look. (Replacing them without a compare would swallow a move that happened between the last look and this build.) The first build has nothing to compare.
@@ -490,17 +580,26 @@ class Hub:
                 self._look_files(now)
         part = self.part
         with self._mlock:
-            pending_all = self._pend_all
-            pending = frozenset(self._pend_names)
+            pending_all = self._pend_all and not only_urgent
+            if only_urgent:  # the urgent names alone: what is routine, and a change nobody could name, waits for its own time
+                pending = frozenset(self._urg_names | self._pend_new)
+                self._pend_names -= pending
+                self._urg_names, self._pend_new = set(), set()
+            else:
+                pending = frozenset(self._pend_names | self._pend_new)
+                self._pend_names, self._urg_names, self._pend_new = set(), set(), set()
             if part is None:
-                took_all = self._pend_all or idle or scan
+                took_all = pending_all or idle or scan
             else:  # a build of everything for what nobody could name and for the first build; the safety net is the scan, which builds the rows of the open tasks that are not paused
-                took_all = self._pend_all or self._state is None or self._aux is None or (scan and covered is None)
+                took_all = pending_all or self._state is None or self._aux is None or (scan and covered is None)
             took_names = pending | (covered if scan and covered else frozenset())  # the light step of a scan builds no more than a light build does: `covered` is what a scan builds, and what its differences are counted for
-            tick = scan or idle or (now - self._last_light >= LIGHT_EVERY and self._looking())  # no page looks: the clock is not looked at for a told change
+            tick = (scan and not slice_of_scan) or idle or (now - self._last_light >= LIGHT_EVERY and self._looking() and not only_urgent)  # no page looks: the clock is not looked at for a told change
             cheap = part is not None and not took_all and bool(took_names or tick)  # no name and no clock to look at: doubtful, build all
             took_all = took_all or (part is not None and not cheap)
-            self._pend_all, self._pend_names = False, set()
+            if not only_urgent:
+                self._pend_all = False
+            if self._pend_names or self._pend_all or self._urg_names or self._pend_new:
+                self._dirty = True  # what was left (routine names, a change nobody could name) is still to build
             all0, named0 = self._all, dict(self._named)
         self._building = (took_all, took_names)
         self._last_try = now
@@ -521,6 +620,7 @@ class Hub:
             with self._mlock:  # what this build was for is still to do, with what came meanwhile
                 self._pend_all = self._pend_all or took_all
                 self._pend_names |= pending
+                self._urg_names |= pending  # a retry is not a reason to wait longer
             self._dirty = True
             self._dirty_at = now
             self._retry_at = now + RETRY_EVERY
@@ -530,6 +630,11 @@ class Hub:
         self._retry_at = 0.0
         ended = self._clock()
         self._aux = aux
+        self._how = how
+        if not only_urgent:
+            self._routine_at = now + ROUTINE_EVERY  # the routine names were built with this one
+        else:
+            meter.add("hub.build.urgent")
         if how == "full":
             self._last_full = ended
         if how == "full" or tick:
@@ -552,7 +657,8 @@ class Hub:
                 found_diff = []  # something nobody could name was told: every row may differ for that
             else:
                 marked = set(pending) | moved
-                seen_by_scan = set(changed) if covered is None else {name for name in changed if name in covered}
+                counted = count_in if (count_in is not None and how == "full") else covered
+                seen_by_scan = set(changed) if counted is None else {name for name in changed if name in counted}
                 found_diff = sorted(((seen_by_scan | structural) - marked))
         self._drop_gone()
         return found_diff

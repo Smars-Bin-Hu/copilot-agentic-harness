@@ -44,6 +44,9 @@ def enable(on: bool = True) -> None:
             if isinstance(counts, dict):
                 for key, label in (("stat", "fc.stat"), ("hit", "fc.hit"), ("miss", "fc.miss"), ("pass_hit", "fc.pass_hit")):
                     watch(label, lambda key=key: int(counts.get(key, 0)))
+                used = getattr(filecache, "primed_used", None)
+                if isinstance(used, list) and used:  # step 52: reads that took a text this process had just written
+                    watch("fc.primed", lambda: int(used[0]))
         except Exception:  # noqa: BLE001 - the meter must not stop the server from starting
             pass
 

@@ -240,15 +240,22 @@ def upgrade(state: Any) -> None:
 def atomic_write(path: Path, value: Any, compact: bool = False) -> None:
     """Write JSON so that a reader never sees half a file. `compact`: one line, for big caches nobody reads by eye."""
     path.parent.mkdir(parents=True, exist_ok=True)
+    text = None
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=str(path.parent), delete=False) as handle:
-        if compact:
-            json.dump(value, handle, ensure_ascii=False, separators=(",", ":"))
+        if filecache.enabled():  # the board server: what is written is also what the next drawing of the board reads (`filecache.prime`); the same bytes `json.dump` writes
+            text = (json.dumps(value, ensure_ascii=False, separators=(",", ":")) if compact else json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False)) + "\n"
+            handle.write(text)
         else:
-            json.dump(value, handle, indent=2, sort_keys=True, ensure_ascii=False)
-        handle.write("\n")
+            if compact:
+                json.dump(value, handle, ensure_ascii=False, separators=(",", ":"))
+            else:
+                json.dump(value, handle, indent=2, sort_keys=True, ensure_ascii=False)
+            handle.write("\n")
         temporary = handle.name
     try:
         _replace(temporary, str(path))
+        if text is not None:
+            filecache.prime(path, text)
     except Exception:
         try:
             os.unlink(temporary)

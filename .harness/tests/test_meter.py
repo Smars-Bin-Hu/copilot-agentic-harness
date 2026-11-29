@@ -146,7 +146,8 @@ class WatchTests(MeterCase):
         with mock.patch.object(filecache, "counts", {"stat": 4, "hit": 3, "miss": 1, "pass_hit": 2}, create=True):
             meter.enable()
             names = {row["name"]: row["n"] for row in meter.snapshot()["rows"]}
-        self.assertEqual(names, {"fc.stat": 4, "fc.hit": 3, "fc.miss": 1, "fc.pass_hit": 2})
+        self.assertEqual({key: value for key, value in names.items() if key != "fc.primed"}, {"fc.stat": 4, "fc.hit": 3, "fc.miss": 1, "fc.pass_hit": 2})
+        self.assertIn("fc.primed", names)  # step 52: the reads that took a text this process had just written
 
 
 class OffTests(unittest.TestCase):

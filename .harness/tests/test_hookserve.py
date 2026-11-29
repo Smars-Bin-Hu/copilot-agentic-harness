@@ -957,6 +957,35 @@ class JudgedKindTests(Rig):
         self.assertEqual(kind(json.dumps(ALLOWED), None), "")
         self.assertEqual(kind(json.dumps(ALLOWED), hook), "read")
 
+    @needs_procenv
+    def test_a_callback_with_three_arguments_gets_the_facts_of_the_call(self) -> None:
+        seen: List[Tuple[str, str, Dict[str, Any]]] = []
+        self.service.on_judged = lambda session, kind, facts: seen.append((session, kind, facts))
+        for data in (ALLOWED, REFUSED):
+            self.call(data)
+        self.drain()
+        self.assertEqual([(item[0], item[1]) for item in seen], [(SESSION, "read"), (SESSION, "terminal")])
+        self.assertEqual(seen[0][2], {"event": "PreToolUse", "outcome": "allowed"})
+        self.assertEqual(seen[1][2], {"event": "PreToolUse", "outcome": "denied"})
+
+    def test_the_facts_say_what_the_call_was_told(self) -> None:
+        facts = hookserve.HookService.facts_of
+        raw = json.dumps(ALLOWED)
+        self.assertEqual(facts(raw, {}, hook), {"event": "PreToolUse", "outcome": "allowed"})
+        self.assertEqual(facts(raw, {"permissionDecision": "ask"}, hook)["outcome"], "asked")
+        self.assertEqual(facts(raw, {"permissionDecision": "deny"}, hook)["outcome"], "denied")
+        self.assertEqual(facts(raw, {"decision": "block", "reason": "x"}, hook)["outcome"], "blocked")
+        self.assertEqual(facts(raw, None, hook)["outcome"], "")  # no answer: unknown, which the board takes as urgent
+        self.assertEqual(facts("not json", {}, hook), {"event": "", "outcome": "allowed"})
+        self.assertEqual(facts(raw, {}, None)["event"], "PreToolUse")
+
+    def test_takes_facts(self) -> None:
+        self.assertTrue(hookserve.takes_facts(lambda a, b, c: None))
+        self.assertTrue(hookserve.takes_facts(lambda a, b, c=None: None))
+        self.assertFalse(hookserve.takes_facts(lambda a, b: None))
+        self.assertFalse(hookserve.takes_facts(lambda *a: None))
+        self.assertFalse(hookserve.takes_facts([].append))
+
     def test_takes_kind(self) -> None:
         self.assertTrue(hookserve.takes_kind(lambda a, b: None))
         self.assertTrue(hookserve.takes_kind(lambda a, b="": None))

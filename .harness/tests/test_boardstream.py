@@ -1016,7 +1016,103 @@ class PartialBuildTests(ServeCase):
         self.assertIsNone(self.board._rows_part(frozenset({"job2"}), False, self.hub.current(), dict(self.hub._aux, dup=True)))  # noqa: SLF001
         with task_ops.locked(self.root, f"{tasks.TASKS_DIR}/job3") as data:
             data["status"] = "closed"
-        self.assertIsNone(self.part("job3"))  # the status changed: the closed ones may be counted again
+        policy = config.override_path(self.root, "task")
+        policy.write_text(json.dumps({"board": {"core": "hub", "closed_shown": 0}}), encoding="utf-8")
+        self.assertIsNone(self.part("job3"))  # the closed ones no longer fit in the list: the rows that stay depend on the whole table
+
+    def test_a_task_that_closes_and_opens_again_is_built_alone_and_gives_what_everything_gives(self) -> None:
+        with task_ops.locked(self.root, f"{tasks.TASKS_DIR}/job3") as data:
+            data["status"] = "closed"
+        part = self.part("job3")
+        self.assertSameAs(part)
+        self.assertEqual(part["_aux"]["computed"], 1)
+        self.hub.touch("job3")
+        self.step(statehub.COALESCE + 0.1)
+        self.assertEqual(self.hub.current()["rows"]["job3"]["status"], "closed")
+        self.assertEqual(self.hub.compare(), [])
+        with task_ops.locked(self.root, f"{tasks.TASKS_DIR}/job3") as data:
+            data["status"] = "open"
+        part = self.part("job3")
+        self.assertSameAs(part)
+        self.assertEqual(part["_aux"]["computed"], 1)
+
+    def test_the_cost_rule_of_the_open_rows_follows_a_closed_task_of_their_kind(self) -> None:
+        """A closed task's credits are what the cost rule of the open ones of its kind compares with: closing one alone moves those rows' `warn` as a build of everything does."""
+        import modules.task.taskboard as taskboard
+
+        seen: List[Any] = []
+        real = taskboard.board_warn
+
+        def spy(root: Any, row: Dict[str, Any], listed: List[Dict[str, Any]]) -> None:
+            seen.append((row["name"], sorted(item["name"] for item in listed if item.get("status") == "closed")))
+            real(root, row, listed)
+
+        with task_ops.locked(self.root, f"{tasks.TASKS_DIR}/job3") as data:
+            data["status"] = "closed"
+        with mock.patch.object(taskboard, "board_warn", spy):
+            part = self.part("job3")
+        self.assertSameAs(part)
+        self.assertIn(("job2", ["job3"]), seen)  # the open rows of the kind were worked out again with the closed one among the rows
+
+    def test_a_task_just_made_is_built_alone_and_put_in_its_place(self) -> None:
+        self.prompt("start", "sess-job4")
+        self.new(name="job4", session="sess-job4")
+        part = self.part("job4")
+        self.assertSameAs(part)
+        self.assertEqual(part["_aux"]["computed"], 1)
+        self.assertIn("job4", [row["name"] for row in part["rows"]])
+        self.assertEqual(part["_aux"]["folders"], sorted(part["_aux"]["folders"]))
+        self.hub.touch("job4")
+        self.step(statehub.COALESCE + 0.1)
+        self.assertEqual(self.hub.current()["rows"]["job4"]["v"], 1)
+        self.assertEqual(self.hub.compare(), [])
+
+    def test_a_partial_build_does_not_look_at_the_knowledge_base_or_list_the_folders_again(self) -> None:
+        asked: List[int] = []
+        listed: List[int] = []
+        real_found, real_folders = boardserve.company.found_in_place, tasks.folders
+        with mock.patch.object(boardserve.company, "found_in_place", lambda root: (asked.append(1), real_found(root))[1]), mock.patch.object(tasks, "folders", lambda root: (listed.append(1), real_folders(root))[1]):
+            self.whole()
+            self.assertEqual((len(asked), len(listed) > 0), (1, True))
+            asked.clear()
+            listed.clear()
+            self.mark("job2")
+            self.part("job2")
+            self.assertEqual((asked, listed), ([], []))
+            self.board._kb_held = (self.board._kb_held[0] - boardserve.Board.KB_EVERY - 1, self.board._kb_held[1])  # noqa: SLF001 - the slow timer
+            self.part("job2")
+            self.assertEqual((len(asked), listed), (1, []))
+
+    def test_a_judged_call_is_routine_only_when_it_is_a_read_that_was_allowed_for_a_task_at_work(self) -> None:
+        read_ok = {"event": "PreToolUse", "outcome": "allowed"}
+        self.assertEqual(self.hub.current()["rows"]["job2"]["state"], "working")
+        routine = boardserve.Board.routine_call
+        rows = self.hub.current()["rows"]
+        self.assertTrue(routine(rows["job2"], read_ok))
+        self.assertFalse(routine(rows["job2"], None))  # no facts: unknown is urgent
+        self.assertFalse(routine(rows["job2"], {"event": "PreToolUse", "outcome": "denied"}))
+        self.assertFalse(routine(rows["job2"], {"event": "PreToolUse", "outcome": "asked"}))
+        self.assertFalse(routine(rows["job2"], {"event": "Stop", "outcome": "allowed"}))
+        self.assertFalse(routine(rows["job2"], {"event": "PreToolUse", "outcome": ""}))
+        self.assertFalse(routine(rows["job1"], read_ok))  # the task waits for the person: this is the first call after a wait
+        self.assertFalse(routine({}, read_ok))
+
+    def test_the_board_tells_the_hub_which_tier_a_judged_call_is(self) -> None:
+        read_ok = {"event": "PreToolUse", "outcome": "allowed"}
+        board, hub = self.board, self.hub
+        board.judged("sess-job2", "read", read_ok)
+        self.assertEqual((set(hub._pend_names), set(hub._urg_names)), ({"job2"}, set()))  # noqa: SLF001
+        board.judged("sess-job2", "read", {"event": "PreToolUse", "outcome": "denied"})
+        self.assertEqual(set(hub._urg_names), {"job2"})  # noqa: SLF001
+        self.step(statehub.COALESCE + 0.1)
+        board.judged("sess-job3", "edit", read_ok)  # a write
+        self.assertEqual(set(hub._urg_names), {"job3"})  # noqa: SLF001
+        self.step(statehub.COALESCE + 0.1)
+        board.judged("sess-job3", "read")  # a callback of before: no facts, urgent
+        self.assertEqual(set(hub._urg_names), {"job3"})  # noqa: SLF001
+        self.step(statehub.COALESCE + 0.1)
+        board.judged("nobody", "read", read_ok)
+        self.assertEqual(set(hub._pend_names), set())  # noqa: SLF001
 
     def test_a_closed_task_that_did_not_change_is_built_alone(self) -> None:
         with task_ops.locked(self.root, f"{tasks.TASKS_DIR}/job3") as data:

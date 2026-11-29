@@ -1030,6 +1030,12 @@ class PartialBuildTests(ServeCase):
         policy.write_text(json.dumps({"board": {"core": "hub", "closed_shown": 0}}), encoding="utf-8")
         self.assertIsNone(self.part("job3"))  # the closed ones no longer fit in the list: the rows that stay depend on the whole table
 
+    def test_what_the_answer_shows_besides_the_rows_is_built_with_no_row(self) -> None:
+        part = self.part(statehub.TAIL)
+        self.assertSameAs(part)
+        self.assertEqual(part["_aux"]["computed"], 0)
+        self.assertTrue(self.board.marks()[""][-1][:2] == (self.board.link.status().get("bound"), self.board.link.status().get("unbound")))
+
     def test_a_task_that_closes_and_opens_again_is_built_alone_and_gives_what_everything_gives(self) -> None:
         with task_ops.locked(self.root, f"{tasks.TASKS_DIR}/job3") as data:
             data["status"] = "closed"
@@ -1106,6 +1112,23 @@ class PartialBuildTests(ServeCase):
         self.assertFalse(routine(rows["job2"], {"event": "PreToolUse", "outcome": ""}))
         self.assertFalse(routine(rows["job1"], read_ok))  # the task waits for the person: this is the first call after a wait
         self.assertFalse(routine({}, read_ok))
+        quiet = dict(rows["job2"], state="quiet", active=False)
+        self.assertFalse(routine(quiet, read_ok))  # a quiet row's first call turns it to working: told at once
+        self.assertFalse(routine(quiet, read_ok, True))  # a call of the task is held: told at once
+        for state in ("waiting", "paused", "unheld", "error", "broken", "closed", "new", "unknown state"):
+            self.assertFalse(routine(dict(rows["job2"], state=state), read_ok), state)
+        self.assertFalse(routine(dict(rows["job2"], ask={"x": 1}), read_ok))
+        self.assertFalse(routine(dict(rows["job2"], status="closed"), read_ok))
+
+    def test_the_real_board_is_wired_to_slice_the_light_build_and_a_build_of_everything(self) -> None:
+        """The hub of the real board has the rows a clock can change and the folder check, so the light build and a change nobody could name are made a few rows at a time."""
+        hub = self.hub
+        self.assertIsNotNone(hub.clock_set)
+        self.assertIsNotNone(hub.can_slice)
+        self.assertEqual(set(hub.clock_set(hub.current())), set(self.board._clock_names(hub.current()["rows"])))  # noqa: SLF001
+        self.assertTrue(hub.can_slice(hub._aux))  # noqa: SLF001
+        self.assertFalse(hub.can_slice({"folders": []}))
+        self.assertFalse(hub.can_slice(None))
 
     def test_the_board_tells_the_hub_which_tier_a_judged_call_is(self) -> None:
         read_ok = {"event": "PreToolUse", "outcome": "allowed"}

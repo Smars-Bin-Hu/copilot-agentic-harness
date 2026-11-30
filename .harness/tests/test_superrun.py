@@ -87,9 +87,10 @@ class JournalTests(RunCase):
         self.assertEqual((first["kind"], first["act"], first["task"], first["by"], first["text"]), ("did", "send", A, "super", "please rerun the load"))
         self.assertEqual(lines[2]["act"], "pause")
         self.assertNotIn("text", lines[2])
+        self.assertEqual((found[0]["sent"], "sent" in found[1]), ("please rerun the load", False))  # the card shows what really went, from the same text as the start line
         self.assertNotIn(TOKEN, json.dumps(lines))
         self.assertEqual({call["token"] for call in self.board.calls}, {TOKEN})
-        self.assertEqual(sorted(found[0]), sorted(["n", "cid", "kind", "task", "action", "verdict", "why", "status", "said", "at"]))
+        self.assertEqual(sorted(found[0]), sorted(["n", "cid", "kind", "task", "action", "verdict", "why", "status", "said", "at", "sent"]))  # `sent`: a send's text as it went
 
     def test_the_same_turn_run_twice_presses_nothing_the_second_time_and_gives_the_same_states(self) -> None:
         self.board.table = [open_row(A)]

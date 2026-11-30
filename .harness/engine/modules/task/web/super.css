@@ -307,6 +307,7 @@ a.sa-task:hover{text-decoration:underline}
 .sa-matebad{padding:2px 6px;font-size:12px}
 .sa-matebad:empty{display:none}
 /* the proposal card (1.8.3) under an agent message */
+.sa-act[hidden]{display:none}
 .sa-act{margin-top:8px;border:1px solid var(--line2);border-radius:10px;padding:6px 8px;display:flex;flex-direction:column;gap:6px}
 .sa-acthd{font-size:12px;opacity:.7}
 .sa-actrow{display:flex;flex-direction:column;gap:4px;min-width:0}

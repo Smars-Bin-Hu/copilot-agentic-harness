@@ -5,6 +5,7 @@
           `now`: a callable giving the local time (for the `at` of a result and the day of the journal). `sleep`: the pause between two looks at the rows.
   result  `{n, cid, kind, task, action, verdict, why, status, said, at}`, one for each raw item, in order. `status`: `done`, `failed`, `not-applied` (the board's own words for how a call ended), `skipped` (an earlier step of the same task did not end `done`),
           `unknown` (a `did` line of this `cid` has no end: the board stopped in between), or "" when nothing was pressed. `said`: for a failure, the board's reason in one line. `file` (only when a pressed call ended `done` and the board's answer names one: `save report`): the path of the file it wrote, up to 300 characters.
+          `sent` (only for a pressed `send`, `reopen` or `steer`): the text the call carried, as the journal's start line holds it.
 
 Rules: a `do` entry gets a `did` line with `state: "start"` before its first call and one with the end state after it (the journal is written first: if the start line cannot be written nothing is pressed); an entry whose `cid` has a `did` line in today's journal is never pressed again.
 A failed step stops the later entries of the same task, not the others. After a `do` that ended `done`, an entry that was a `wait` is judged again against fresh rows (a few looks over at most WAIT_RULES seconds; only a `do` ends the waiting, because the rows may lag a moment behind a press). No token, or a board that does not take the call: a card.
@@ -226,6 +227,8 @@ class Runner:
         found = self.result(entry, state, said)
         if state == "done" and wrote:
             found["file"] = wrote
+        if isinstance(start.get("text"), str):
+            found["sent"] = start["text"]  # what the task was sent, as it went (the person's own words to a task that waits for an answer): the card shows this, not a text made again later
         return found
 
     def unpaused(self, task: str) -> bool:

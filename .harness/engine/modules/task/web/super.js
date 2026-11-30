@@ -553,7 +553,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       look();
     }
     function actRow(state, one, at) {
-      if (one && one.kind === "pick") return null;  // a question "which task": superfeed.js draws its candidate buttons; the proposal card has nothing to press
+      if (one && one.kind === "pick") return null;
+      if (one && one.auto === "do") return null;  // the board pressed it for the person: superfeed.js draws what happened; no button is left to press again  // a question "which task": superfeed.js draws its candidate buttons; the proposal card has nothing to press
       const mark = () => { state.done.set(at, stamp()); actDraw(state); emit(); };
       const said = h("div", {class: "bad sa-actbad"});
       if (state.done.has(at)) return h("div", {class: "sa-actrow done"}, "✓ " + actWhat(one) + " · " + state.done.get(at), state.files && state.files.has(at) ? [" · ", h("span", {class: "sa-actfile", title: state.files.get(at)}, state.files.get(at))] : null);
@@ -689,7 +690,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     }
     function actAll(state) {
       const groups = new Map();
-      (state.list || []).forEach((one, at) => { if (one.kind === "action" && one.ok && ACT_ALL.includes(one.action) && !state.done.has(at)) { const key = one.action === "review set" ? "review set:" + one.n : one.action; groups.set(key, [...(groups.get(key) || []), [one, at]]); } });
+      (state.list || []).forEach((one, at) => { if (one.kind === "action" && one.ok && one.auto !== "do" && ACT_ALL.includes(one.action) && !state.done.has(at)) { const key = one.action === "review set" ? "review set:" + one.n : one.action; groups.set(key, [...(groups.get(key) || []), [one, at]]); } });
       const found = [...groups.values()].find((group) => group.length > 1);
       if (!found) return null;
       const said = h("div", {class: "bad sa-actbad"});
@@ -711,6 +712,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const rows = (state.list || []).map((one, at) => actRow(state, one, at)).filter(Boolean);
       const all = actAll(state);
       state.box.replaceChildren(h("div", {class: "sa-acthd"}, t("super.act.head")), ...rows, ...(all ? [all] : []));
+      state.box.hidden = !rows.length;  // all of it was pressed by the board: the card has nothing left ("Nothing happens until you press" would be untrue)
       state.sig = actSig(state.list);
     }
     function actCard(message) {

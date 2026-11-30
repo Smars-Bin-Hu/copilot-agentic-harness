@@ -227,3 +227,14 @@ class RegistryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PressedByTheBoardTests(unittest.TestCase):
+    """Real run 2026-11-29: the board had pressed all three items, and the proposal card under the answer still said "Nothing happens until you press" with live buttons."""
+
+    def test_an_item_the_board_pressed_has_no_row_and_a_card_with_none_left_is_hidden(self) -> None:
+        page = (WEB / "super.js").read_text(encoding="utf-8")
+        self.assertIn('if (one && one.auto === "do") return null;', page)
+        self.assertIn("state.box.hidden = !rows.length;", page)
+        self.assertIn('one.auto !== "do" && ACT_ALL.includes(one.action)', page)
+        self.assertIn(".sa-act[hidden]{display:none}", (WEB / "super.css").read_text(encoding="utf-8"))

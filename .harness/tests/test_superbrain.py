@@ -16,7 +16,7 @@ from unittest import mock
 import support  # noqa: F401 - puts the engine on the path
 from core import ahp, copilot_events, schema
 from modules.gate import superagent
-from modules.task import policy, superbrain, superroute, superview, vslink
+from modules.task import policy, superact, superbrain, superroute, superview, vslink
 from test_ahp import FakeHost, TOKEN
 from test_boardserve import ServeCase
 from test_superview import result, row
@@ -687,6 +687,15 @@ class FilesTests(unittest.TestCase):
         self.assertIn("agents: []", head)
         self.assertIn("tools: ['read', 'search']", head)
         self.assertIn("Haiku 5.5", head)
+
+
+class SentTextTests(unittest.TestCase):
+    """A send the board pressed shows the text that went (`did` result `sent`), not one composed again when the page asks (real run 2026-11-29: the task had waited for an answer, so the
+    person's own words went; later the task worked and the card showed a template text that never went)."""
+
+    def test_the_sent_text_of_a_result_is_the_text_of_the_proposal_and_a_bad_one_is_dropped(self) -> None:
+        kept = superbrain.results_of([{"n": 0, "verdict": "do", "status": "done", "sent": "yes, write a small SQL example"}, {"n": 1, "sent": 5}, {"n": 2, "sent": "x" * (superact.MAX_SEND + 1)}])
+        self.assertEqual([one.get("sent") for one in kept], ["yes, write a small SQL example", None, None])
 
 
 class RunTests(BrainCase):

@@ -292,6 +292,24 @@ class NamesTests(ContextCase):
         journal = (self.root / HOME / "journal").glob("*.jsonl").__next__().read_text(encoding="utf-8")
         self.assertIn("name 'the login one'", journal)
 
+    def test_the_list_op_carries_the_names_the_day_the_home_was_made_and_whether_the_file_is_trusted(self) -> None:
+        name = self.tasks()[1]
+        self.say("the login one")
+        self.pick("the login one", name)
+        self.pick("the login one", name)
+        listed = supercontext.learned(self.root, {"op": "list"})
+        self.assertEqual([(one["ref"], one["task"], one["picked"]) for one in listed["names"]], [("the login one", name, 2)])
+        self.assertEqual((listed["names_trusted"], listed["since"]), (True, superhome.status(self.root)["born"]))
+        self.assertRegex(listed["since"], r"^\d{4}-\d{2}-\d{2}$")
+        target = self.root / HOME / "memory" / "names.json"
+        target.write_text(target.read_text(encoding="utf-8") + "\n", encoding="utf-8")  # an outside edit: shown, but not trusted
+        again = supercontext.learned(self.root, {"op": "list"})
+        self.assertEqual((len(again["names"]), again["names_trusted"]), (1, False))
+        self.assertTrue(supercontext.learned(self.root, {"op": "trust-names"})["ok"])
+        self.assertTrue(supercontext.learned(self.root, {"op": "list"})["names_trusted"])
+        self.assertTrue(supercontext.learned(self.root, {"op": "unname", "ref": "the login one"})["ok"])
+        self.assertEqual(supercontext.learned(self.root, {"op": "list"})["names"], [])
+
     def test_a_press_with_words_the_person_did_not_type_before_counts_nothing(self) -> None:
         name = self.tasks()[1]
         self.say("fresh words", picked={"ref": "fresh words", "task": name})  # the words are new: the press is dropped

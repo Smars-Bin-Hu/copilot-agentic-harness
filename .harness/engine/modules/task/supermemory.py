@@ -784,15 +784,29 @@ def item_view(one: Dict[str, Any]) -> Dict[str, Any]:
             "before": text_of(before, item) if before is not None else None, "after": text_of(after, item) if after is not None else None}
 
 
-def public(root: Path, home: Any) -> Dict[str, Any]:
-    """The change an answer made, as `talk` shows it. The items and the state are read from the record each time (an undo changes the state); the counts are worked out from the ops that were written."""
+def corrections(root: Path) -> Dict[str, List[str]]:
+    """`{change: [the changes that corrected it]}` from the records (`redo_of`); only a correction that still stands (`applied`) counts. Reads the records once."""
+    out: Dict[str, List[str]] = {}
+    for n in change_numbers(Path(root)):
+        record = read_change(Path(root), f"H{n}")
+        if record is not None and record.get("state") == "applied" and isinstance(record.get("redo_of"), str) and CHANGE_ID.match(record["redo_of"]):
+            out.setdefault(record["redo_of"], []).append(record["id"])
+    return out
+
+
+def public(root: Path, home: Any, fixes: Optional[Dict[str, List[str]]] = None) -> Dict[str, Any]:
+    """The change an answer made, as `talk` shows it. The items and the state are read from the record each time (an undo changes the state); the counts are worked out from the ops that were written.
+    `redo_of`: the change this one corrected ('' when none); `fixed_by`: the corrections of this change that stand now (`fixes` is `corrections(root)` when the caller has it already)."""
     home = home if isinstance(home, dict) else {}
     record = read_change(Path(root), home.get("change")) if home.get("change") else None
     skipped = record["skipped"] if record is not None and isinstance(record.get("skipped"), list) else home.get("skipped") or []
     ops = record["ops"] if record is not None else []
+    mine = str(home.get("change") or "")
+    by = (fixes if fixes is not None else corrections(root)).get(mine, []) if mine else []
     return {"change": home.get("change"), "say": str(home.get("say") or ""), "counts": counts_of(ops) if record is not None else dict(home.get("counts") or {"set": 0, "add": 0, "drop": 0}),
             "skipped": [{"op": str(one.get("op") or ""), "id": str(one.get("id") or ""), "code": str(one.get("code") or ""), "why": reason(str(one.get("code") or ""))} for one in skipped if isinstance(one, dict)],
-            "items": [item_view(one) for one in ops], "state": str(record.get("state")) if record is not None else "applied"}
+            "items": [item_view(one) for one in ops], "state": str(record.get("state")) if record is not None else "applied",
+            "redo_of": str(record.get("redo_of") or "") if record is not None else "", "fixed_by": list(by)}
 
 
 def listing(root: Path) -> Dict[str, Any]:
@@ -810,7 +824,7 @@ def listing(root: Path) -> Dict[str, Any]:
                 last[str(one.get("id"))] = record["id"]
     versions: Dict[str, List[Dict[str, Any]]] = {}
     for name, n, day, _rel in archived(root):
-        versions.setdefault(name, []).append({"n": n, "date": day[:4] + "-" + day[4:6] + "-" + day[6:]})
+        versions.setdefault(name, []).append({"n": n, "date": day[:4] + "-" + day[4:6] + "-" + day[6:], "_rel": _rel})
     work = Work(root)
     out: Dict[str, List[Dict[str, Any]]] = {"rule": [], "fact": [], "skill": []}
 
@@ -818,7 +832,7 @@ def listing(root: Path) -> Dict[str, Any]:
         parts = note_parts(note)
         record = changes.get(parts["change"]) or changes.get(last.get(item, ""))
         return {"id": item, "shelf": shelf_of(item), "text": text_of(raw, item), "tag": tag_of(raw) if shelf_of(item) == "rule" else "", "from": parts["from"], "date": parts["day"], "review": parts["review"], "change": parts["change"] or (record["id"] if record else ""),
-                "said": str(record.get("words") or "") if record else "", "used": None, "versions": versions.get(safe(item), [])}
+                "said": str(record.get("words") or "") if record else "", "used": None, "versions": [{"n": v["n"], "date": v["date"], "text": text_of(superhome.read_text(root, v["_rel"]).value, item)[:LIMITS["template.md"]]} for v in versions.get(safe(item), [])]}
 
     for one in work.entries():
         out["rule"].append(entry(one["id"], one["raw"], one["note"]))

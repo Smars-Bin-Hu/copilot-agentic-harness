@@ -163,3 +163,34 @@ a.sg-task:hover{text-decoration:underline}
  .sg-line{margin-left:0}
  .sg-pop{left:10px}
 }
+/* the lines the board puts into the chat by itself (superlines.js): a home file edited, a name noted, a rule due for a look, a tidy, a routine card and what it did */
+.sl-wrap{margin:3px 14px;min-width:0}
+.sl-line .sl-txt{flex:1 1 220px;min-width:0;font-size:12.5px;overflow-wrap:anywhere}
+.sl-edit{border-left-color:var(--hot)}
+.sl-review{border-left-color:var(--hot)}
+.sl-name{border-left-color:var(--line2)}
+.sl-learn.none{border-left-color:var(--line2)}
+.sl-card,.sl-ran{border-left-color:var(--run)}
+.sl-steps{margin:4px 0 2px;padding:0;list-style:none;display:flex;flex-wrap:wrap;gap:4px 6px;counter-reset:step}
+.sl-steps li{counter-increment:step;font-size:11.5px;border:1px solid var(--line);border-radius:999px;padding:0 9px;color:var(--ink);white-space:nowrap}
+.sl-steps li::before{content:counter(step) ". ";color:var(--soft)}
+.sl-ran .sf-did{margin-top:4px}
+.sl-quick{display:contents}
+.sl-quick[hidden]{display:none}
+.sa-quick{position:relative}
+.sa-quick .sl-routine{border-style:dashed}
+.sa-quick .sl-routine.on{border-color:var(--run);color:var(--run)}
+.sl-pop{position:absolute;left:14px;bottom:100%;margin-bottom:4px;z-index:60;min-width:200px;max-width:min(360px,92vw);max-height:260px;overflow:auto;background:var(--pop);border:1px solid var(--line2);border-radius:10px;box-shadow:var(--shadow);padding:6px;display:flex;flex-direction:column;gap:3px}
+.sl-pop[hidden]{display:none}
+.sl-pophead{display:flex;flex-direction:column;gap:1px;padding:0 4px 4px;font-size:12px;border-bottom:1px solid var(--line);margin-bottom:2px}
+.sl-popsteps{font-size:11.5px;color:var(--soft);overflow-wrap:anywhere}
+.sa-quick .sl-poptask{display:block;width:100%;text-align:left;border:0;border-radius:6px;padding:3px 8px;font:inherit;font-size:12px;color:var(--ink);font-family:var(--mono,ui-monospace,Menlo,Consolas,monospace);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:transparent;cursor:pointer}
+.sa-quick .sl-poptask:hover{background:var(--hover)}
+.sl-popnone{padding:6px 8px;color:var(--soft);font-size:12px}
+/* the panel: names, routines, an older version before and after */
+.sg-warn{border-left:3px solid var(--hot);padding-left:8px}
+.sg-vwrap{margin:2px 0}
+.sg-ver.on{color:var(--run)}
+.sg-vwrap .sg-dif{margin:3px 0 4px 8px}
+.sg-vgo{margin-top:4px;display:flex;justify-content:flex-end}
+.sg-tag{max-width:100%}

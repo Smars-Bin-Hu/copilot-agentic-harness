@@ -52,7 +52,7 @@ const SUPERFEED = (function () {
   }
   const held = (one) => obj(one.did).status === "held";
   const undone = new Set();  // functions to call after an Undo or Redo went through (`listen`)
-  const redrawAll = () => { for (const entry of nodes.values()) draw(entry, entry.message); };
+  const redrawAll = () => { for (const entry of nodes.values()) draw(entry, entry.message); if (typeof SUPERLINES !== "undefined") SUPERLINES.redrawLines(); };  // the rows of a routine's steps (superlines.js) have the same Undo buttons
   const UNDO_FREE = 4500;
   // The call of Undo and Redo: a plain paired call (not the action table of actions.js: its `cid` is the target of a press, and here `cid` is the press that is taken back).
   function callUndo(cid, op) {
@@ -118,7 +118,7 @@ const SUPERFEED = (function () {
   //   front(task)                 open a task (the board's own way)
   //   refresh()                   ask for a fresh talk (an undo was pressed, or a held press is due)
   //   form(task)                  open the autorun Start form of a task (the undo of "autorun off")
-  function bind(given) { ctx = given || null; }
+  function bind(given) { ctx = given || null; if (typeof SUPERLINES !== "undefined") SUPERLINES.watch(redrawAll); }
 
   // ---------- what the board did, under an answer ----------
   const baseName = (path) => str(path).split(/[\\/]/).pop();
@@ -215,12 +215,17 @@ const SUPERFEED = (function () {
     const cost = typeof message.credits === "number" && isFinite(message.credits) && message.credits >= 0 ? message.credits : null;
     return h("div", {class: "sf-mark", title: cost === null ? t("super.feed.mark.tip.plain") : t("super.feed.mark.tip", {n: amount(cost)})}, "◆" + (cost === null ? "" : " " + amount(cost)));
   }
+  // The rows of what a routine pressed (superlines.js): the same rows as under an answer, each with its own Undo. `items`: the results the server kept (`{n, cid, task, action, status, said, undo, ...}`).
+  function stepRows(items) {
+    return list(items).filter((one) => one && typeof one === "object").slice(0, MAX_ROWS).map((one) => didRow({kind: "action", action: str(one.action), task: str(one.task), did: one}, false, 0, new Set())).filter(Boolean);
+  }
   function build(message, opened) {
     const acting = Boolean(talkNow().acting), proposals = list(message.proposals).filter((one) => one && typeof one === "object");
     const rows = [], chips = [], picksOut = [];
     let more = 0;
     proposals.forEach((one, at) => {
       if (one.kind === "pick") { const node = pickNodes(message, one, at); if (node) picksOut.push(node); return; }
+      if (one.kind === "routine") { const node = typeof SUPERLINES !== "undefined" ? SUPERLINES.card(one) : null; if (node) picksOut.push(node); return; }  // a routine in trial the agent named: its steps and one button
       if (one.auto === "do") {
         const row = didRow(one, acting, at, opened);
         if (row) { if (rows.length < MAX_ROWS) rows.push(row); else more += 1; }
@@ -243,7 +248,7 @@ const SUPERFEED = (function () {
   }
   const sigOf = (message) => {
     const acting = Boolean(talkNow().acting);
-    return JSON.stringify([typeof SUPERGROW !== "undefined" ? SUPERGROW.sig(message) : "", message.layer, message.credits, message.more, acting, list(message.proposals).map((one) => { const p = obj(one); return [p.kind, p.action, p.task, p.auto, p.why, p.did, p.text, p.tasks, p.ref, p.n, p.title]; })]);
+    return JSON.stringify([typeof SUPERGROW !== "undefined" ? SUPERGROW.sig(message) : "", message.layer, message.credits, message.more, acting, list(message.proposals).map((one) => { const p = obj(one); return [p.kind, p.action, p.task, p.auto, p.why, p.did, p.text, p.tasks, p.ref, p.n, p.title, p.card, p.steps, p.trial]; })]);
   };
   function draw(entry, message) {
     const opened = new Set([...entry.node.querySelectorAll(".sf-full")].filter((node) => node.open).map((node) => node.getAttribute("data-at")));
@@ -426,5 +431,5 @@ const SUPERFEED = (function () {
 
   // Other parts of the page draw the same buttons: `undoButton(cid, op, label, tip, main)`; `listen(fn)` is told after an Undo or Redo went through; `redraw()` draws every answer again.
   const listen = (fn) => { if (typeof fn === "function") undone.add(fn); };
-  return {bind, under, refresh, you, queued, rebind, unlocal, settle, quick, waiters, badge, undoButton, listen, redraw: redrawAll};
+  return {bind, under, refresh, stepRows, you, queued, rebind, unlocal, settle, quick, waiters, badge, undoButton, listen, redraw: redrawAll};
 })();

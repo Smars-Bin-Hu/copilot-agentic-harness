@@ -496,11 +496,12 @@ class Brain:
             messages = self.shown(messages_of(rec["exchanges"], self.partial), True, self.undoable({item["turn"]: item["did"] for item in rec["exchanges"] if isinstance(item.get("did"), list)}),
                                   {item["turn"]: str(item.get("you") or "") for item in rec["exchanges"]})
             homes = {item["turn"]: item["home"] for item in rec["exchanges"] if isinstance(item.get("home"), dict)}
+            fixes = supermemory.corrections(self.root) if homes else {}
             for message in messages:
                 if message["role"] == "agent":  # who gave it, and what it cost (None while not known)
                     message.update(layer="super", credits=superaccounts.credits_of(rec["turn_nano"].get(message["id"][:-len(":agent")])))
                     if message["id"][:-len(":agent")] in homes:  # what the answer changed in the home: counted by code from what was written, state read from the change now
-                        message["home"] = supermemory.public(self.root, homes[message["id"][:-len(":agent")]])
+                        message["home"] = supermemory.public(self.root, homes[message["id"][:-len(":agent")]], fixes)
             messages += [{"id": item["id"], "role": "you", "text": item["text"], "at": item["at"], "queued": True, **({"why": self.held} if self.held else {})} for item in rec["queued"]]  # waiting, after the exchanges
             ready = bool(self.link.status().get("ready"))
             state = "asleep" if not ready else "thinking" if self.running(rec) else "tired" if spent >= limit else "idle"
@@ -594,6 +595,7 @@ class Brain:
                             made = superprompt.compose(self.root, row, one["fields"], (said or {}).get(turn, ""))
                             if made.get("text"):
                                 one["text"] = made["text"]
+                                superlearn.note_rule_used(self.root, made.get("used"), f"{turn}:{place}")  # the counted rules that went into this card (once for each proposal)
                 results = (did or {}).get(turn) if turn else None
                 if results is not None:
                     by_n = {item.get("n"): item for item in results}

@@ -64,12 +64,17 @@ class FlowTests(ActsCase):
         reply = "Saving it." + block({"kind": "action", "action": "save report", "task": self.name})
         runs, real = [], self.brain.run
         self.brain.run = lambda *args: runs.append(args) or real(*args)  # the turn's own id and token, to run the same turn again
+        made, page_of = [], self.board.saved_report
+        self.board.saved_report = lambda name: made.append(page_of(name)) or made[-1]  # the page the board made at the moment it wrote (a second later the page's own clock may say another "waited" time)
         said = self.turn(words, reply, self.token())
+        self.board.saved_report = page_of
         one = said["proposals"][0]
         self.assertEqual((one["auto"], one["did"]["status"]), ("do", "done"))
         wanted = self.root / one["did"]["file"]
         self.assertEqual(wanted.parent, self.root / ".workspace" / "reports" / "tasks" / self.name)
-        self.assertEqual(wanted.read_text(encoding="utf-8"), self.board.saved_report(self.name)[1])
+        self.assertEqual(len(made), 1)
+        self.assertEqual(wanted.read_text(encoding="utf-8"), made[0][1])  # what was written is the page "Save as one file" gives, whole
+        self.assertEqual(wanted.name, made[0][0])
         lines = self.by_super()
         self.assertEqual((lines[0]["state"], lines[0]["by"], lines[0]["action"]), ("accepted", "super", "report"))
         before, writes = wanted.stat().st_mtime_ns, []

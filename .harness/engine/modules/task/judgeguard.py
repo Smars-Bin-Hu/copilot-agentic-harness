@@ -1,0 +1,145 @@
+"""(hook extension, stage 2) What the board decides about its own chats when the Copilot extension that judges their tool calls may be missing. Pure functions: no host, no socket, no clock of their own
+(`preflight` reads the extension files, nothing else). `vslink` reads the cache, asks these, and does what they say.
+
+The chats of the board do not run on Allow all. The extension of the harness answers every tool call (allow or deny), so a call it did not judge waits for Copilot's own confirmation. Two things follow:
+  - before the board sends anything, the extension must be able to run (`preflight`): the host lets extensions load (`canvasesEnabled`), the files are there and are as accepted;
+  - while a turn runs, the board stops it as soon as judgment is lost (`look`): the extension did not connect (`nostart`), went away (`lost`), or a call waits for a confirmation nobody judged (`unjudged`).
+Design: section 3 of the hook extension goal (3.1 preflight, 3.2 the look, 3.4 no Allow all)."""
+
+from __future__ import annotations
+
+import datetime
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
+
+from core import ahp
+
+from . import chatask
+
+ARM_S = 30.0  # seconds after a turn began in which the extension may still connect (it starts with the first turn of a chat); after that, no connection stops the turn
+CONSENT_TOOL = "extension_permission_consent"  # the host's own question: may this extension load? Answered once, for this one load
+ALLOW_ONCE = "allow-once"
+NOT_NOW = "not-now"  # the host's "not this time" for an extension: no setting that stays
+HARNESS_EXT = "(project:harness)"  # how the host names the extension of `.github/extensions/harness/` in its load question ("Extension 'harness' (project:harness) wants to load ..."; test/consent-shape.md of the goal)
+DEFAULT = "default"  # the host's value of `autoApprove` that asks for what no one allowed (`ahp.PERMISSIONS`)
+REASONS = ("off", "policy", "missing", "changed", "noservice")  # why the board does not send (`preflight`, and `noservice`: the board's judging service is not running)
+STOPS = ("nostart", "lost", "unjudged")  # why a turn is stopped
+
+
+def canvases_on(root_state: Any) -> bool:
+    """`canvasesEnabled` of the host's root config: the host loads extensions only while it is true."""
+    return ahp.config_values(root_state).get("canvasesEnabled") is True if isinstance(root_state, dict) else False
+
+
+def policy_locked(root_state: Any) -> bool:
+    """The root config says the setting cannot be changed (a policy of the organization): its schema marks `canvasesEnabled` as read only or as set by a policy. False when the host does not say."""
+    config = root_state.get("config") if isinstance(root_state, dict) and isinstance(root_state.get("config"), dict) else {}
+    schema = ((config.get("schema") or {}).get("properties") or {}).get("canvasesEnabled")
+    return isinstance(schema, dict) and any(bool(schema.get(key)) for key in ("readOnly", "policy", "policyValue", "locked"))
+
+
+def extension_problem(root: Path) -> str:
+    """"" when both files of the extension are there and as the person accepted them (what `doctor.check_extension` checks), else `missing` or `changed`. A list that cannot be read is `changed`: unknown never passes."""
+    import doctor  # the engine's own folder is on the path; imported when used, as the other modules do
+    import integrity
+    folder = Path(root) / doctor.EXTENSION_DIR
+    if any(not (folder / name).is_file() for name in doctor.EXTENSION_FILES):
+        return "missing"
+    try:
+        listed = integrity.read(Path(root))
+        found = [name for name in (integrity.changes(Path(root), listed) if listed else []) if name.startswith(doctor.EXTENSION_DIR + "/")]
+    except Exception:  # noqa: BLE001
+        return "changed"
+    if not found:
+        return ""
+    return "missing" if any(name.endswith("(gone)") for name in found) else "changed"
+
+
+def preflight(root_state: Any, root: Path) -> Optional[str]:
+    """Why the board must not send to a chat now: `off` (canvases are off in the host), `policy` (off, and the organization's policy keeps it so), `missing` or `changed` (the files of the extension). None: send."""
+    if not canvases_on(root_state):
+        return "policy" if policy_locked(root_state) else "off"
+    return extension_problem(root) or None
+
+
+def started_at(state: Any) -> Optional[float]:
+    """When the running turn of a chat state began (epoch seconds), or None: no running turn, or a start that cannot be read."""
+    active = state.get("activeTurn") if isinstance(state, dict) else None
+    if not isinstance(active, dict) or not active.get("id"):
+        return None
+    try:
+        return datetime.datetime.fromisoformat(str(active.get("startedAt")).replace("Z", "+00:00")).timestamp()
+    except (ValueError, TypeError):
+        return None
+
+
+def waiting_calls(state: Any) -> List[Dict[str, Any]]:
+    """The tool calls of the running turn that wait for Copilot's own confirmation, in order."""
+    active = state.get("activeTurn") if isinstance(state, dict) else None
+    found = []
+    for part in (active.get("responseParts") if isinstance(active, dict) else None) or []:
+        call = part.get("toolCall") if isinstance(part, dict) else None
+        if isinstance(call, dict) and call.get("status") == chatask.PENDING and call.get("toolCallId"):
+            found.append(call)
+    return found
+
+
+def ours(call: Dict[str, Any]) -> bool:
+    """The load question is about the harness extension of this repository (its folder is a guardrail); any other extension is not let in by the board."""
+    return HARNESS_EXT in str(call.get("invocationMessage") or "")
+
+
+def refuse_action(turn: str, call: Dict[str, Any]) -> Dict[str, Any]:
+    """Not this time, for an extension that is not the harness's: no setting that stays."""
+    return {"type": "chat/toolCallConfirmed", "turnId": turn, "toolCallId": call["toolCallId"], "approved": False, "selectedOptionId": NOT_NOW}
+
+
+def consent_action(turn: str, call: Dict[str, Any]) -> Dict[str, Any]:
+    """Allow this one load of the extension: `allow-once`, never a setting that stays."""
+    return {"type": "chat/toolCallConfirmed", "turnId": turn, "toolCallId": call["toolCallId"], "approved": True, "selectedOptionId": ALLOW_ONCE}
+
+
+def _asked(asked: Callable[[str], bool], ident: str) -> bool:
+    try:
+        return asked(ident) is True
+    except Exception:  # noqa: BLE001 - not known: the call is taken as not judged, the strict side
+        return False
+
+
+def look(state: Any, presence: Dict[str, Any], now: float, turn_started: Optional[float] = None, approve: Any = None, main: bool = True, asked: Optional[Callable[[str], bool]] = None) -> List[Dict[str, Any]]:
+    """What to do about one chat, from its cached state and the extension's presence (`hookserve.present`: `{state: connected|gone|never, since, why}`) at `now` (epoch seconds), in this order:
+      {"do": "consent", "call", "action"}   the extension's own load question: allow once
+      {"do": "deny", "call", "command", "action"}   a call that waits for Copilot's confirmation: nobody judged it, so it does not run
+      {"do": "cancel", "why": nostart|lost|unjudged, "turn", "started", ...}   stop the running turn (it ends as cancelled)
+      {"do": "reset", "value": "default"}   the chat is on a permission that asks for nothing (not the default): put it back
+    `turn_started`: when the running turn began (default: read from the state). `approve`: the `autoApprove` value of the chat, or None when not known. `main`: false for the chat of a subagent: its presence is the
+    one of its parent, so only the calls are looked at (a deny there is for the caller to turn into a stop of the parent's turn). `asked`: whether the gate answered a call id with `ask` (`hookserve.was_asked`):
+    Copilot's confirmation of such a call is the gate's question for the person, so it is left to the person (the task page shows it as before)."""
+    acts: List[Dict[str, Any]] = []
+    active = state.get("activeTurn") if isinstance(state, dict) and isinstance(state.get("activeTurn"), dict) else None
+    turn = str(active.get("id") or "") if active else ""
+    if turn:
+        for call in waiting_calls(state):
+            if call.get("toolName") != CONSENT_TOOL and asked is not None and _asked(asked, str(call["toolCallId"])):
+                continue
+            if call.get("toolName") == CONSENT_TOOL:
+                acts.append({"do": "consent", "call": str(call["toolCallId"]), "action": consent_action(turn, call) if ours(call) else refuse_action(turn, call)})
+            else:
+                acts.append({"do": "deny", "call": str(call["toolCallId"]), "command": chatask.one_line(chatask.command_of(call), chatask.MAX_COMMAND),
+                             "action": chatask.confirm_action({"toolCall": call, "turnId": turn}, False)})
+    if main and turn and active is not None:
+        began = turn_started if turn_started is not None else started_at(state)
+        gone = presence.get("state") == "gone"
+        since = presence.get("since") if isinstance(presence.get("since"), (int, float)) else 0.0
+        stop: Dict[str, Any] = {}
+        if gone and began is not None and since >= began:
+            stop = {"why": "lost", "reason": str(presence.get("why") or ""), "gone": since}  # it was there for this turn, and went
+        elif presence.get("state") != "connected" and began is not None and now - began > ARM_S:
+            stop = {"why": "nostart", "reason": str(presence.get("why") or "never")}
+        elif any(act["do"] == "deny" for act in acts):
+            stop = {"why": "unjudged", "command": next(act["command"] for act in acts if act["do"] == "deny")}
+        if stop:
+            acts.append({"do": "cancel", "turn": turn, "started": active.get("startedAt"), **stop})
+    if approve is not None and approve != DEFAULT:
+        acts.append({"do": "reset", "value": DEFAULT})
+    return acts

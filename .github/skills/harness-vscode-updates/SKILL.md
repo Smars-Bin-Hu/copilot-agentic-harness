@@ -32,7 +32,7 @@ The harness is built on the extension points of VS Code and Copilot. Every modul
 4. **Read the harness as it is now.** Do not judge from memory. Read:
    - `.harness/registry.json`: the modules and their `retire_when`.
    - `docs/05-design.md`: the design, and what the harness chose not to do and why.
-   - `.github/hooks/harness.json` and `.harness/engine/adapters/tool_kinds.json`: the hook events and the tool names the harness relies on.
+   - `.github/extensions/harness/hooks.mjs` and `.harness/engine/adapters/tool_kinds.json`: the hook events and the tool names the harness relies on.
    - `.harness/policies/gate.json`: what the gate stops.
    - The last two reports in `.local/vscode-updates/`, so the advice does not repeat or contradict them without saying so.
    Read more only when an item points at it (a skill, an agent, `AGENTS.md`).

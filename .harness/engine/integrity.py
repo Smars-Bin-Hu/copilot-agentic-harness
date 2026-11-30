@@ -1,6 +1,6 @@
 """The integrity list of the guardrail files (1.7.38, C13 FR 17a). Standard library only: the hook reads it before it imports any of the engine.
 
-The files that hold the guardrails' code and policy (`.harness/engine/**`, `.harness/bin/**`, `.github/hooks/**`, `.harness/toolpacks/**`, `.harness/registry.json`, the shipped files of `.harness/policies/`) are
+The files that hold the guardrails' code and policy (`.harness/engine/**`, `.harness/bin/**`, `.github/hooks/**`, `.github/extensions/**`, `.harness/toolpacks/**`, `.harness/registry.json`, the shipped files of `.harness/policies/`) are
 listed with their size, time and SHA-256 when the person accepts them: at the first start of the board, at the start of the board after an upgrade (another version in `registry.json`), with `harness doctor --accept`, and
 when admin mode ends. The list is kept in the person's home, outside the workspace (`~/.copilot-harness/integrity/`), one file for each copy of the harness. The hook asks `problem()` before every call: size and time first,
 the hash only of a file whose size or time changed. A file that is not what was accepted, a new file and a missing one are a problem; the hook then refuses commands and writes (hook.py) and says which files.
@@ -24,7 +24,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from core import procenv, treewatch  # standard library only itself, so this file still needs none of the engine that can be broken
 
-DIRS = (".harness/engine", ".harness/bin", ".github/hooks", ".harness/toolpacks")  # walked: every file, but the cache of Python
+DIRS = (".harness/engine", ".harness/bin", ".github/hooks", ".github/extensions", ".harness/toolpacks")  # walked: every file, but the cache of Python
 FILES = (".harness/registry.json",)
 POLICIES = ".harness/policies"  # the files of the folder itself, but not the settings the person's tools write (`*.override.json`) and the company's (`*.company.json`)
 SKIP_DIRS = frozenset(["__pycache__", ".pytest_cache", ".git"])
@@ -269,12 +269,28 @@ def write_problem() -> str:
         return " ".join(f"{type(error).__name__}: {error}".split())[:200]
 
 
+def retire_old_hooks(root: Path) -> None:
+    """(hook extension, stage 2) A copy that is upgraded loses the command-hook file of the harness (`core/oldhooks.py`): the extension is the only path now. A file the person changed stays. Says what it did on stderr. Never raises."""
+    try:
+        import sys
+        from core import oldhooks
+
+        removed, kept = oldhooks.retire(root)
+        for name in removed:
+            print(f"harness: removed the old hook file {oldhooks.FOLDER}/{name} (the Copilot extension answers the hooks now)", file=sys.stderr)
+        for name in kept:
+            print(f"harness: {oldhooks.FOLDER}/{name} still starts the harness hook and was changed: not removed; remove it yourself (`harness doctor` says so)", file=sys.stderr)
+    except Exception:  # noqa: BLE001 - the board must start
+        pass
+
+
 def accept_on_start(root: Path) -> str:
     """For the start of the board (the person's own action): make the list when there is none, or when the harness is another version than the list was made for (an upgrade by the documented steps).
     A list for this version that the files do not match is NOT replaced: that is a change nobody accepted, and `harness doctor` says which files. Returns `made`, `kept` (matches), `changed` (does not), `none` (could not write)."""
     try:
         listed = read(root)
         if listed is None or str(listed.get("harness") or "") != _registry_version(root):
+            retire_old_hooks(root)  # before the list is made: it must not list a file that is about to go
             accept(root)
             return "made"
         return "changed" if changes(root, listed) else "kept"

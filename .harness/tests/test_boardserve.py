@@ -23,7 +23,7 @@ from taskcase import SESSION, TASK, TaskCase
 
 from core import messages, tasks
 from core.paths import board_serve_file
-from modules.task import boardpairs, boardserve, tasklife, task as task_ops
+from modules.task import boardpairs, boardserve, tasklife, task as task_ops, vslink
 from modules.task.common import CommandError
 
 
@@ -48,6 +48,26 @@ class OldCoreOverrideTests(unittest.TestCase):
             self.assertNotIn("core", plain)
 
 
+class NoGuard:
+    """A data descriptor for `VsLink.presence_of` that always says None and ignores what the board sets: the guard (preflight, `_guard`) stays off in the tests of the board's pages."""
+
+    def __get__(self, instance: Any, owner: Any = None) -> None:
+        return None
+
+    def __set__(self, instance: Any, value: Any) -> None:
+        pass
+
+
+class NotGuarding:
+    """The same for `VsLink.guarding`: always False, so a board with its service plugged out (above) still sends in these tests."""
+
+    def __get__(self, instance: Any, owner: Any = None) -> bool:
+        return False
+
+    def __set__(self, instance: Any, value: Any) -> None:
+        pass
+
+
 class ServeCase(TaskCase):
     def setUp(self) -> None:
         super().setUp()
@@ -65,6 +85,12 @@ class ServeCase(TaskCase):
         patch = mock.patch.object(boardserve.Board, "start_hub", start_hub)
         patch.start()
         self.addCleanup(patch.stop)
+        guard = mock.patch.object(vslink.VsLink, "presence_of", NoGuard(), create=True)  # (hook extension) the board gives its link the judging service's presence table when it starts one; these tests are not about the guard (test_judgeguard.py is)
+        guard.start()
+        self.addCleanup(guard.stop)
+        guarding = mock.patch.object(vslink.VsLink, "guarding", NotGuarding(), create=True)
+        guarding.start()
+        self.addCleanup(guarding.stop)
         started = threading.Event()
         holder: Dict[str, Any] = {}
 
@@ -492,7 +518,7 @@ class HookAckTests(ServeCase):
         folder = Path(self.home) / "session-state" / "s1"
         folder.mkdir(parents=True, exist_ok=True)
         rows = [{"type": "hook.end", "timestamp": stamp, "data": {"hookInvocationId": f"h{number}", "hookType": "preToolUse", "success": False,
-                                                              "error": {"message": "HookTimeoutError: Hook command timed out after 120 seconds: x"}}} for number, stamp in enumerate(stamps)]
+                                                              "error": {"message": "HookTimeoutError: Hook command timed out after 600 seconds: x"}}} for number, stamp in enumerate(stamps)]
         (folder / "events.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
 
     def test_only_the_paired_browser_acknowledges_and_never_beyond_what_it_showed(self) -> None:

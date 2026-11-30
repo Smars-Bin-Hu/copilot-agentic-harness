@@ -39,7 +39,7 @@ from . import autorun_spend, superaccounts, superhome, superact, superbrief, sup
 MARKER = "/harness-super"  # the same as `modules/gate/superagent.MARKER`: the gate knows the chat by its first message
 AGENT_FILE = ".github/agents/super.agent.md"
 MODEL_ID = "claude-haiku-5.5"
-APPROVE = "autoApprove"  # `config.autoApprove` of the host; the tools the agent has are only read ones
+APPROVE = "default"  # `config.autoApprove` of the host: the host's default (hook extension: no chat of the board runs on Allow all; the extension judges its calls)
 DIGEST_CHARS = 2000
 MAX_TEXT = 1000  # characters of what the person types
 MAX_QUEUED = 5  # sentences the person can type while a turn runs; more are refused (`queue-full`)

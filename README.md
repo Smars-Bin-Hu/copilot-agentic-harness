@@ -183,6 +183,7 @@ If you'd rather not read docs, the board and the lessons above are enough.
 | [11 Tool calling check](docs/11-tool-calling-check.md) | [**Before the agent reaches outside systems.**](docs/11-tool-calling-check.md) A probe folder and a list of checks for your work computer: do hooks run, can an MCP server start, do MCP, extension and terminal calls reach a hook, can a hook refuse them |
 | [12 Guardrails and the gate](docs/12-guardrails-and-gate.md) | [**What the agent may do outside, and why.**](docs/12-guardrails-and-gate.md) A guardrail, not a sandbox: what passes, what waits for you, who answers (code, not the model), the two checkpoints and what comes next |
 | [13 Tool packs and MCP servers](docs/13-tool-packs-and-mcp.md) | [**Why a tool pack and not only an MCP server.**](docs/13-tool-packs-and-mcp.md) Whether the company can use it, who holds "a write waits for the person", the skills, and the cost |
+| [14 What is not supported](docs/14-not-supported.md) | [**Before you rely on it.**](docs/14-not-supported.md) What the harness does not cover or no longer does, since which version, and what to do instead |
 
 ## Directory layout
 
@@ -201,7 +202,7 @@ This repository (the harness)
 │   │                              knowledge base and must be plugged in (ships empty)
 │   ├── skills/                    skills: harness-*, generic-* (companies add their own domain-*)
 │   ├── agents/                    reviewer, mapper
-│   └── hooks/harness.json         hook configuration
+│   └── extensions/harness/        the Copilot extension that answers the hooks
 ├── .harness/
 │   ├── INDEX.md                   path index (for the agent)
 │   ├── engine/                    hooks and the command line (the engine)

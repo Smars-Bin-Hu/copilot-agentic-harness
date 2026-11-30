@@ -30,6 +30,7 @@ Before adding one, answer: which failure does it prevent? Why can the default ag
 - `model` is the display name, and can be a fallback list. Use the names the company's Copilot shows.
 - The body holds only: the input, how to work, what not to do, the output format. A hook must be able to read the output: the reviewer's first line, for example, is `VERDICT: PASS` or `VERDICT: FAIL`.
 - No budget numbers in the body. Numbers live only in `.harness/policies/*.json`.
+- The lines between the `---` marks are YAML. In a value with no quotes, a colon followed by a space makes them not YAML: Copilot then drops the whole agent and says nothing. A space followed by `#` cuts the line there. Put such a value in quotes or write it another way. The harness's own tests check the shipped files (`test_agent_series.py`).
 
 ## The agents there are
 

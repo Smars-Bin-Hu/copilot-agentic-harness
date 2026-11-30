@@ -348,7 +348,7 @@ class IntegrityTests(unittest.TestCase):
         shutil.copytree(REPO / ".harness" / "engine", cls.root / ".harness" / "engine", ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copytree(REPO / ".harness" / "policies", cls.root / ".harness" / "policies", ignore=shutil.ignore_patterns("*.override.json"))
         shutil.copytree(REPO / ".harness" / "toolpacks", cls.root / ".harness" / "toolpacks", ignore=shutil.ignore_patterns("__pycache__"))
-        shutil.copytree(REPO / ".github" / "hooks", cls.root / ".github" / "hooks")
+        shutil.copytree(REPO / ".github" / "extensions" / "harness", cls.root / ".github" / "extensions" / "harness")
         shutil.copytree(REPO / ".harness" / "bin", cls.root / ".harness" / "bin")
         shutil.copy(REPO / ".harness" / "registry.json", cls.root / ".harness" / "registry.json")
         cls.hook = cls.root / ".harness" / "engine" / "hook.py"
@@ -391,6 +391,21 @@ class IntegrityTests(unittest.TestCase):
         path = self.integrity.list_path(self.root)
         self.assertTrue(path.is_file())
         self.assertNotIn(str(self.root), str(path.parent), "kept in the home of the person, not in the workspace")
+        self.assertEqual(self.integrity.problem(self.root), "")
+
+    def test_a_changed_extension_file_is_told_by_name(self) -> None:
+        self.integrity.accept(self.root)
+        self.assertEqual(self.integrity.problem(self.root), "")
+        self.change(".github/extensions/harness/hooks.mjs", "\n// a slip\n")
+        self.assertIn("extensions/harness/hooks.mjs", self.integrity.problem(self.root))
+        self.assertEqual(self.integrity.changes(self.root), [".github/extensions/harness/hooks.mjs (changed)"])
+
+    def test_a_new_file_in_another_extension_folder_is_told_by_name(self) -> None:
+        self.integrity.accept(self.root)
+        path = self.change(".github/extensions/other/x.mjs", "export {}\n")
+        self.assertIn("extensions/other/x.mjs", self.integrity.problem(self.root))
+        self.assertEqual(self.integrity.changes(self.root), [".github/extensions/other/x.mjs (new)"])
+        path.unlink()
         self.assertEqual(self.integrity.problem(self.root), "")
 
     def test_a_changed_a_new_and_a_missing_file_are_told_by_name(self) -> None:

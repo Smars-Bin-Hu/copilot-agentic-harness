@@ -46,26 +46,12 @@ class Case(unittest.TestCase):
 
 
 class HookTimeoutTests(Case):
-    def test_a_configured_timeout_of_120_seconds_is_an_error_now(self) -> None:
+    def test_the_limit_is_the_deadline_of_the_hook_and_no_file_sets_it(self) -> None:
+        self.assertEqual(doctor.hook_timeout(self.root), float(doctor.hookdeadline.LIMIT))
         path = self.root / ".github" / "hooks" / "harness.json"
         path.parent.mkdir(parents=True, exist_ok=True)
-        data = json.loads((Path(__file__).resolve().parents[2] / ".github" / "hooks" / "harness.json").read_text(encoding="utf-8"))
-        for entries in data["hooks"].values():
-            for entry in entries:
-                entry["timeout"] = entry["timeoutSec"] = 120
-        path.write_text(json.dumps(data), encoding="utf-8")
-        doctor.check_hook_config(self.report, self.root, {"modules": {"observe": {"enabled": True, "status": "active", "events": []}}})
-        self.assertEqual(doctor.MIN_HOOK_TIMEOUT, 600)
-        self.assertIn(messages.text("doctor.hookcfg.timeout_low", name="harness.json", event="SessionStart", seconds=120, least=600), self.lines())
-        self.assertGreaterEqual(self.report.errors, 1)
-
-    def test_the_shipped_timeout_is_not_an_error(self) -> None:
-        path = self.root / ".github" / "hooks" / "harness.json"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text((Path(__file__).resolve().parents[2] / ".github" / "hooks" / "harness.json").read_text(encoding="utf-8"), encoding="utf-8")
-        doctor.check_hook_config(self.report, self.root, {"modules": {"observe": {"enabled": True, "status": "active", "events": []}}})
-        self.assertNotIn("doctor.hookcfg.timeout_low", self.lines())
-        self.assertNotIn(messages.text("doctor.hookcfg.timeout_low", name="harness.json", event="SessionStart", seconds=600, least=600), self.lines())
+        path.write_text(json.dumps({"hooks": {"PreToolUse": [{"exec": "python", "timeoutSec": 30}]}}), encoding="utf-8")
+        self.assertEqual(doctor.hook_timeout(self.root), float(doctor.hookdeadline.LIMIT))
 
 
 class PythonScriptTests(Case):
@@ -91,11 +77,16 @@ class HooksRanTests(Case):
         patcher = mock.patch.dict(os.environ, {"COPILOT_HOME": str(self.home)})
         patcher.start()
         self.addCleanup(patcher.stop)
-        hooks = self.root / ".github" / "hooks"
-        hooks.mkdir(parents=True, exist_ok=True)
-        (hooks / "harness.json").write_text("{}", encoding="utf-8")
-        old = (NOW - timedelta(days=30)).timestamp()
-        os.utime(hooks / "harness.json", (old, old))
+        self.put_extension(30)
+
+    def put_extension(self, days_old: float) -> None:
+        """The two files that put the hooks in place, written `days_old` days before NOW."""
+        folder = self.root / ".github" / "extensions" / "harness"
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in doctor.EXTENSION_FILES:
+            (folder / name).write_text("//\n", encoding="utf-8")
+            old = (NOW - timedelta(days=days_old)).timestamp()
+            os.utime(folder / name, (old, old))
 
     def record(self, session: str, cwd: Any = None, tools: bool = True, minutes_ago: float = 60, age: float = 0.0) -> None:
         folder = self.home / "session-state" / session
@@ -136,12 +127,11 @@ class HooksRanTests(Case):
         self.assertEqual(self.report.errors, 0)
         self.assertEqual(self.report.lines, [])
 
-    def test_a_session_older_than_the_hook_configuration_is_not_judged(self) -> None:
+    def test_a_session_older_than_the_extension_files_is_not_judged(self) -> None:
         self.record("66666666-aaaa", minutes_ago=60 * 24 * 40)
         self.check()
         self.assertEqual(self.report.errors, 0)
-        newer = (NOW - timedelta(days=5)).timestamp()
-        os.utime(self.root / ".github" / "hooks" / "harness.json", (newer, newer))  # the configuration was written 5 days ago
+        self.put_extension(5)  # the extension files were written 5 days ago
         self.record("77777777-aaaa", minutes_ago=60 * 24 * 10)  # a session of before it
         self.check()
         self.assertEqual(self.report.errors, 0)
@@ -162,6 +152,106 @@ class HooksRanTests(Case):
         self.assertEqual(self.report.lines, [])
         self.check()
         self.assertEqual(self.report.lines, [])
+
+
+class ExtensionFilesTests(Case):
+    """The Copilot extension (`.github/extensions/harness/`): both files there and as accepted; node is not required."""
+
+    def put(self, *names: str) -> None:
+        folder = self.root / ".github" / "extensions" / "harness"
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in names:
+            (folder / name).write_text("// x\n", encoding="utf-8")
+
+    def test_missing_files_are_red_in_words_a_person_reads(self) -> None:
+        doctor.check_extension(self.report, self.root)
+        self.assertEqual(self.report.errors, 1, self.lines())
+        self.assertIn(".github/extensions/harness/hooks.mjs", self.lines())
+        self.assertIn(".github/extensions/harness/extension.mjs", self.lines())
+        self.assertIn("harness doctor --accept", self.lines())
+        self.report = doctor.Report()
+        self.put("extension.mjs")
+        doctor.check_extension(self.report, self.root)
+        self.assertEqual(self.report.errors, 1)
+        self.assertIn("hooks.mjs", self.lines())
+        self.assertNotIn("extension.mjs,", self.lines())
+
+    def test_both_files_there_is_green_and_a_changed_one_is_red(self) -> None:
+        import integrity
+
+        self.put("extension.mjs", "hooks.mjs")
+        with mock.patch.dict(os.environ, {"HARNESS_INTEGRITY_DIR": str(self.root / "home")}):
+            doctor.check_extension(self.report, self.root)
+            self.assertEqual(self.report.errors, 0, self.lines())
+            self.assertNotIn("[WARN]", self.lines())
+            integrity.accept(self.root)
+            self.report = doctor.Report()
+            doctor.check_extension(self.report, self.root)
+            self.assertEqual(self.report.errors, 0, self.lines())
+            (self.root / ".github" / "extensions" / "harness" / "hooks.mjs").write_text("// changed, longer\n", encoding="utf-8")
+            self.report = doctor.Report()
+            doctor.check_extension(self.report, self.root)
+            self.assertEqual(self.report.errors, 1, self.lines())
+            self.assertIn("hooks.mjs", self.lines())
+
+    def test_the_messages_exist_in_both_languages(self) -> None:
+        for key in ("missing", "changed", "unchecked", "ok", "chats", "gone"):
+            for language in ("en", "zh"):
+                data = json.loads((support.REPO / ".harness" / "engine" / "core" / f"messages.{language}.json").read_text(encoding="utf-8"))
+                self.assertIn(f"doctor.extension.{key}", data)
+
+
+class ExtensionChatsTests(Case):
+    """(hook extension, stage 2) `.harness/runtime/presence.json`, written by the board's hook service: how many board chats are connected, a warning for each that is gone."""
+
+    def put(self, sessions: Dict[str, Any], pid: Any = None) -> None:
+        path = self.root / ".harness" / "runtime" / "presence.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"at": 1.0, "pid": os.getpid() if pid is None else pid, "sessions": sessions}), encoding="utf-8")
+
+    def test_no_file_says_nothing(self) -> None:
+        doctor.check_extension_chats(self.report, self.root)
+        self.assertEqual(self.report.lines, [])
+
+    def test_all_connected_is_one_ok_line_with_the_number(self) -> None:
+        self.put({"s1": {"state": "connected", "since": 5.0, "pid": 1}, "s2": {"state": "connected", "since": 6.0, "pid": 2}})
+        doctor.check_extension_chats(self.report, self.root)
+        self.assertEqual(self.report.lines, ["[OK]    " + messages.text("doctor.extension.chats", n=2)])
+
+    def test_a_gone_chat_is_a_warning_with_the_task_name_the_time_and_the_reason(self) -> None:
+        task = self.root / ".workspace" / "sandbox" / "tasks" / "2026-11-29-fix-it"
+        task.mkdir(parents=True)
+        (task / ".task").mkdir()
+        (task / ".task" / "task.json").write_text(json.dumps({"status": "open", "name": "Fix it", "session_id": "s2"}), encoding="utf-8")
+        self.put({"s1": {"state": "connected", "since": 5.0, "pid": 1}, "s2": {"state": "gone", "since": 86400.0, "pid": 2, "why": "timeout"}, "s3": {"state": "gone", "since": 0.0, "pid": 3, "why": "end"}})
+        doctor.check_extension_chats(self.report, self.root)
+        warns = [line for line in self.report.lines if line.startswith("[WARN]")]
+        self.assertEqual(len(warns), 2, self.lines())
+        self.assertIn("Fix it", warns[0])
+        self.assertIn("1970-01-02 00:00:00 UTC", warns[0])
+        self.assertIn("timeout", warns[0])
+        self.assertIn("s3", warns[1])  # no task has it: the id is shown
+        self.assertIn("[OK]    " + messages.text("doctor.extension.chats", n=1), self.lines())
+        self.assertEqual(self.report.errors, 0)
+
+    def test_a_file_of_a_board_that_is_not_running_or_that_cannot_be_read_says_nothing(self) -> None:
+        self.put({"s1": {"state": "gone", "since": 5.0, "pid": 1, "why": "end"}}, pid=2 ** 22 - 3)
+        with mock.patch("hookclient.lookup", return_value=(None, "dead")):
+            doctor.check_extension_chats(self.report, self.root)
+        self.assertEqual(self.report.lines, [])
+        (self.root / ".harness" / "runtime" / "presence.json").write_text("{not json", encoding="utf-8")
+        doctor.check_extension_chats(self.report, self.root)
+        self.assertEqual(self.report.lines, [])
+
+    def test_it_is_a_records_step_right_after_the_extension_step(self) -> None:
+        self.assertIn("extension_chats", doctor.RECORD_STEPS)
+        self.assertEqual(doctor.STEPS.index("extension_chats"), doctor.STEPS.index("extension") + 1)
+
+    def test_the_missing_message_says_that_board_chats_do_not_start(self) -> None:
+        for language, said in (("en", "Board chats will not start"), ("zh", "看板的聊天无法启动")):
+            data = json.loads((support.REPO / ".harness" / "engine" / "core" / f"messages.{language}.json").read_text(encoding="utf-8"))
+            self.assertIn(said, data["doctor.extension.missing"])
+            self.assertNotIn("still run", data["doctor.extension.missing"])
 
 
 class HookStartFilesTests(Case):
@@ -522,31 +612,14 @@ class ScanBoundTests(HooksRanTests):
         found, read = self.scan()
         self.assertEqual((found[2], read), ({"preToolUse": 1}, 2))
 
-    def test_an_idle_scan_that_read_its_limit_does_not_read_more(self) -> None:
-        self.record("11111111-aaaa", minutes_ago=30)
-        path = self.home / "session-state" / "11111111-aaaa" / "events.jsonl"
-        end = {"type": "hook.end", "timestamp": "2026-11-25T11:00:00.010Z", "data": {"hookInvocationId": "x", "hookType": "preToolUse", "success": True}}
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write("".join(json.dumps(end) + "\n" for _ in range(doctor.IDLE_HOOKS + 5)))
-        doctor.begin_run()
-        first = doctor.scan_idle_hooks(path, self.root)
-        doctor.keep_scan()
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(dict(end, data=dict(end["data"], success=False))) + "\n")
-        doctor.begin_run()
-        with mock.patch.object(doctor, "idle_step", side_effect=AssertionError("read again")):
-            again = doctor.scan_idle_hooks(path, self.root)
-        self.assertEqual(first, again)
-        self.assertEqual(first["ended"], doctor.IDLE_HOOKS)
-
-
 class ConfigTests(unittest.TestCase):
-    def test_the_hook_arguments_have_no_isolated_flag(self) -> None:
-        self.assertEqual(doctor.HOOK_ARGS, ["-S", doctor.HOOK_ENTRY])
-        entries = json.loads((support.REPO / ".github" / "hooks" / "harness.json").read_text(encoding="utf-8"))["hooks"]
-        for event, items in entries.items():
-            for entry in items:
-                self.assertEqual((entry["exec"], entry["args"], entry["cwd"]), ("python", ["-S", ".harness/engine/launch.py"], "."), event)
+    def test_the_steps_of_the_command_hooks_are_gone_and_the_config_step_stays(self) -> None:
+        for name in ("hook_matcher", "hook_idle"):
+            self.assertNotIn(name, doctor.STEPS)
+            self.assertNotIn(name, doctor.RECORD_STEPS)
+        self.assertIn("hook_config", doctor.STEPS)
+        self.assertNotIn("hook_config", doctor.RECORD_STEPS)
+        self.assertEqual(tuple(step for step in doctor.STEPS if step in doctor.RECORD_STEPS), doctor.RECORD_STEPS)  # the same order
 
     def test_every_new_message_has_both_languages(self) -> None:
         for key in ("python_script", "ran_unreadable", "never_ran", "ran_ok"):

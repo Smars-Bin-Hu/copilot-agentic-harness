@@ -93,9 +93,9 @@ class LinkTests(unittest.TestCase):
         for doc in (REPO / "docs").glob("*.md"):
             self.assertTrue(f"docs/{doc.name}" in readme, doc.name)
 
-    def test_the_fourteen_docs_exist(self) -> None:
+    def test_the_fifteen_docs_exist(self) -> None:  # 14: what is not supported (the hook-extension release)
         names = sorted(item.name for item in (REPO / "docs").glob("*.md"))
-        self.assertEqual(len(names), 14, names)
+        self.assertEqual(len(names), 15, names)
 
 
 
@@ -251,7 +251,9 @@ class PolicyFieldTests(unittest.TestCase):
 
 class ReferenceCoverageTests(unittest.TestCase):
     def test_every_hook_event_is_listed(self) -> None:
-        events = json.loads(text(REPO / ".github" / "hooks" / "harness.json"))["hooks"]
+        table = text(REPO / ".github" / "extensions" / "harness" / "hooks.mjs")
+        events = re.findall(r'^\s+on\w+: "(\w+)",$', table[table.index("export const HOOKS"):], re.M)
+        self.assertEqual(len(events), 9)
         reference = section(text(REFERENCE), "Hook events")
         for event in events:
             self.assertIn(f"`{event}`", reference, event)

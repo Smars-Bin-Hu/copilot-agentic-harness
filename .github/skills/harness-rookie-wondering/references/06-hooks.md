@@ -8,7 +8,7 @@ A hook is a command Copilot runs by itself at a certain moment. It receives a pi
 
 ### 6.1 Which moments there are
 
-They are set in `.github/hooks/harness.json`, and every event points at the same entry, `launch.py`: a few lines that load `hook.py` and answer for it (commands and writes refused, reads allowed) when `hook.py` itself is broken.
+They are answered by the Copilot extension in `.github/extensions/harness/`, which asks the board's judging service. When the service does not answer, the extension starts `launch.py`: a few lines that load `hook.py` and answer for it (commands and writes refused, reads allowed) when `hook.py` itself is broken.
 
 | Event | When | What the harness uses it for |
 | --- | --- | --- |
@@ -65,13 +65,13 @@ A subagent runs in **its own session**, and its tool calls go through hooks all 
 
 ## Hands on
 
-- Read `.github/hooks/harness.json` and count the events, and where they all point.
+- Read `.github/extensions/harness/hooks.mjs` and count the events it answers.
 - Run `harness doctor` and look at the lines about hooks.
 - In Copilot, let the agent try to change `.harness/policies/gate.json`, and see what is shown when it is refused.
 
 ## Where to look
 
-- `.github/hooks/harness.json`, `.harness/engine/launch.py`, `.harness/engine/hook.py`, `.harness/engine/adapters/copilot_vscode.py`
+- `.github/extensions/harness/hooks.mjs`, `.harness/engine/launch.py`, `.harness/engine/hook.py`, `.harness/engine/adapters/copilot_vscode.py`
 - The part of [05-design.md](../../../../docs/05-design.md) about letting a call through when the hook itself fails
 
 ## Common questions

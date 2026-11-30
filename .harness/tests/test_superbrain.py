@@ -178,7 +178,7 @@ class ChatTests(BrainCase):
         self.assertIn("Open tasks: 4", sent["text"])
         self.assertTrue(sent["text"].endswith("Person asks: what first?"))
         self.assertEqual(sent["plan"]["agent"], "file://" + str(self.root).replace("\\", "/") + "/.github/agents/super.agent.md")
-        self.assertEqual((sent["plan"]["model"], sent["plan"]["approve"]), ({"id": "claude-haiku-5.5"}, "autoApprove"))
+        self.assertEqual((sent["plan"]["model"], sent["plan"]["approve"]), ({"id": "claude-haiku-5.5"}, "default"))
 
     def test_the_message_says_who_the_words_may_mean_or_whom_the_person_picked_and_nothing_when_a_task_is_named(self) -> None:
         first = superview.name_of(self.rows["rows"][0])
@@ -1081,7 +1081,7 @@ class HostRouteTests(ServeCase):
         self.assertEqual((status, data["ok"]), (200, True))
         made = next(item for item in self.host.seen if item.get("method") == "createSession")["params"]
         self.assertTrue(made["agent"]["uri"].endswith("/.github/agents/super.agent.md"))
-        self.assertEqual((made["config"]["autoApprove"], made["config"]["isolation"]), ("autoApprove", "folder"))
+        self.assertEqual((made["config"]["autoApprove"], made["config"]["isolation"]), ("default", "folder"))
         started = self.wait(lambda: next((item["params"]["action"] for item in self.host.seen if item.get("method") == "dispatchAction" and item["params"]["action"]["type"] == "chat/turnStarted"), None), "no turn was sent")
         message = started["message"]
         self.assertTrue(message["text"].startswith("/harness-super\n"))

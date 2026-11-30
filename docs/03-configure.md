@@ -319,6 +319,7 @@ The custom agents are in `.github/agents/`: `reviewer`, `mapper` and `worker` (s
 - The `model` list of every agent file falls back in order. [agents.json](../.harness/policies/agents.json) rules: a fallback stays within one series, except for the agents under `any_series` (the repository test `test_agent_series.py` checks the shipped files).
 - The reviewer is Sonnet by default and falls back to Haiku. When a subagent's model is a class above the main model, the platform may not run it, so do not make it more expensive than the main model you usually use.
 - To change a model name, change `model` in the agent file and keep it inside one series.
+- The lines at the top of an agent file, between the `---` marks, are YAML. When they are not, Copilot leaves the agent out and says nothing. The usual cause is a description with a colon followed by a space and no quotes round it: put such a value in quotes.
 
 ## Python packages
 

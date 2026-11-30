@@ -4,8 +4,8 @@ On a slow computer every hook process costs seconds, and most of what the post h
 expression over the name Copilot gives its tool, and the hook payload carries a different name for some of them (`view` is `Read`, `create` is `Write`, `task` is `Agent`), so the matcher lists both.
 
 The one source of truth is `adapters/tool_kinds.json`: `post_kinds` (the kinds of tool something is done after) and, for the surface, `tools` (the payload names, with their kind) and `copilot_names`
-(Copilot's own names, with their kind). `matcher()` builds the expression from them; `.github/hooks/harness.json` holds it on its `PostToolUse` entry, and a test and `harness doctor` check that the two are the same.
-Add a tool name to `tool_kinds.json`, run `python3 .harness/engine/core/postmatch.py` and put what it prints in `harness.json`.
+(Copilot's own names, with their kind). `matcher()` builds the expression from them; no configuration holds it any more (the extension is started for every tool); `matches()` tells which tools an old record, written under a command hook with a matcher, has no post row for.
+Run `python3 .harness/engine/core/postmatch.py` to print it.
 
 Standard library only (the hook starts it); the file is read as a file, since a module does not import the adapters.
 """
@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Pattern, Tuple
 
 SURFACE = "vscode"
-EVENT = "PostToolUse"  # the entry of harness.json that carries the matcher; no other entry has one (the gate must see every call, and the other events are rare)
+EVENT = "PostToolUse"  # the event whose command hook once carried the matcher; no other had one (the gate must see every call)
 
 _cache: Dict[str, Any] = {}
 

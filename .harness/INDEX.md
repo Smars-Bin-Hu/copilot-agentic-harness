@@ -60,7 +60,7 @@ The introduction for people is in `README.md` and `docs/`; agents need not read 
 
 | Path | What it is for |
 | --- | --- |
-| `.github/hooks/harness.json` | The one hook configuration; every event goes to the same entry |
+| `.github/extensions/harness/` | The Copilot extension: the one path of the hooks. It sends each event to the board's judging service, and starts `.harness/engine/launch.py` itself when the service does not answer. There is no command-hook file (an old `.github/hooks/harness.json` is removed when the board starts after an upgrade: `core/oldhooks.py`) |
 | `.harness/registry.json` | The version; the module registry: switches, the events each module listens to, file lists |
 | `.harness/policies/` | Policies: `task`, `gate`, `observe`, `agents`, `target`, `cli`, `user` (the user's name and the language). An override goes in the `.override.json` of the same name |
 | `.harness/contracts/` | The templates of the task files: `TASK.md`, `REQ.md`, `TODO.md`, `LOG.md` under `templates/task/<language>/` (`en`, `zh`). `kb/`: the knowledge base standard (README) and its templates; `map.md`, the contract of the repository map and of a team's toolkit |

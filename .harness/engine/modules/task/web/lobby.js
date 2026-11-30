@@ -13,14 +13,14 @@ function makingKind(item) { return Object.prototype.hasOwnProperty.call(TEXT, "t
 function makingSecs(stamp) { const at = Date.parse(stamp || ""); return isNaN(at) ? null : Math.max(0, Math.floor((Date.now() - at) / 1000)); }
 function makingClock(secs) { return Math.floor(secs / 60) + ":" + String(secs % 60).padStart(2, "0"); }
 function makingInfo(item) {
-  const stage = ["asking", "sent", "opening", "refused", "lost"].includes(item.stage) ? item.stage : "asking";
+  const stage = ["asking", "sent", "judge", "opening", "refused", "lost"].includes(item.stage) ? item.stage : "asking";
   const kind = makingKind(item), at = when(item.since, 11, 19), secs = makingSecs(item.stage_since);
   const tone = stage === "refused" ? "bad" : (stage === "lost" || item.slow) ? "warn" : "";
-  const tips = [stage === "asking" ? t("waits.stage.asking.tip", {kind, at}) : stage === "lost" ? t("waits.stage.lost.tip") : stage === "refused" ? (String(item.error || "").trim() || t("waits.stage.refused.none")) : stage === "sent" ? t("waits.stage.sent.tip", {kind}) : t("waits.stage.opening.tip", {kind})];
+  const tips = [stage === "asking" ? t("waits.stage.asking.tip", {kind, at}) : stage === "lost" ? t("waits.stage.lost.tip") : stage === "refused" ? (String(item.error || "").trim() || t("waits.stage.refused.none")) : stage === "sent" ? t("waits.stage.sent.tip", {kind}) : stage === "judge" ? t("waits.stage.judge.tip") : t("waits.stage.opening.tip", {kind})];
   if (item.slow) tips.push(t("waits.stage.slow", {min: Math.max(3, Math.floor((secs || 0) / 60))}));
-  if (secs !== null && ["asking", "sent", "opening"].includes(stage)) tips.push(t("waits.stage.since", {time: makingClock(secs)}));
+  if (secs !== null && ["asking", "sent", "judge", "opening"].includes(stage)) tips.push(t("waits.stage.since", {time: makingClock(secs)}));
   if (item.warn) tips.push(item.warn);
-  return {stage, tone, tips, text: stage === "asking" ? t("waits.stage.asking") : stage === "sent" ? t("waits.stage.sent") : stage === "opening" ? t("waits.stage.opening") : stage === "refused" ? t(item.pending ? "waits.stage.notmade" : "waits.stage.refused") : t("waits.stage.lost"), timed: secs !== null && ["asking", "sent", "opening"].includes(stage), stamp: item.stage_since};
+  return {stage, tone, tips, text: stage === "asking" ? t("waits.stage.asking") : stage === "sent" ? t("waits.stage.sent") : stage === "judge" ? t("waits.stage.judge") : stage === "opening" ? t("waits.stage.opening") : stage === "refused" ? t(item.pending ? "waits.stage.notmade" : "waits.stage.refused") : t("waits.stage.lost"), timed: secs !== null && ["asking", "sent", "judge", "opening"].includes(stage), stamp: item.stage_since};
 }
 function makingTip(item) { return makingInfo(item).tips.join("\n"); }
 function makingDismiss(item) {
@@ -42,6 +42,18 @@ function makingRetry(item) {
   });
   return go;
 }
+// (hook extension) The one button of a new task whose chat the board did not make because the harness could not judge its calls: Turn on and send (extensions are off in the agent host), else Check again.
+// Either way the board looks again and, when it may, makes the chat with what was typed.
+function makingGuard(item) {
+  const turnOn = item.guard === "off";
+  const label = t(turnOn ? "desk.guard.turnon" : "desk.guard.check");
+  const go = h("button", {type: "button", class: "act mk-retry", title: t(turnOn ? "desk.guard.turnon.tip" : "desk.guard.check.tip")}, label);
+  go.addEventListener("click", (event) => {
+    event.stopPropagation(); go.disabled = true; go.textContent = t("board.serve.working");
+    ACTIONS.call("/api/guardon", Object.assign({task: item.name}, turnOn ? {} : {check: true}), {act: "guardon"}).then(() => SERVE.done(), (error) => { go.disabled = false; go.textContent = label; SERVE.failed(error); });
+  });
+  return go;
+}
 // The marks of a being-created item as one inline node: [circle or red dot] [words] [m:ss] [yellow mark] [note mark] [x].
 function makingMarks(item, short) {
   const info = makingInfo(item);
@@ -57,6 +69,7 @@ function makingMarks(item, short) {
   const mine = Boolean(item.pending) && info.stage === "refused";  // 1.9.x: the person's own row that failed: the reason first, then Retry and the x (a x in front of the reason read as its icon)
   if (mine && !short && item.error) node.append(h("span", {class: "mk-err"}, item.error));
   if (mine && item.form) node.append(makingRetry(item));
+  if (!mine && info.stage === "refused" && item.guard && typeof ACTIONS !== "undefined") node.append(makingGuard(item));
   if ((info.stage === "refused" || info.stage === "lost") && typeof SERVE !== "undefined" && SERVE.post) { node.append(makingDismiss(item)); if (!mine && !short && info.stage === "refused" && item.error) node.append(h("span", {class: "mk-err"}, item.error)); }
   return node;
 }

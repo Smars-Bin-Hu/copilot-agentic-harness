@@ -4,9 +4,9 @@
   line(found) -> the one line the board puts into the message for the agent: `Candidates: A, B, C`, `The person picked <task> for "<ref>".`, or "".
 
 `named` is the existing rule (`superbrief.named`) and nothing else: the task's name as a whole word, or a long enough start of it. Open rows first, then closed ones. A valid `picked` (the person pressed a candidate button; its `ref` is in the words) adds its task.
-`all` is `superexec.all_said`. Only `named` and `all` let the board act without a card.
+`all` is `superexec.all_said`. All of this is material for the agent, which decides; the board does not check the words (2026-11-30).
 
-Weak clues never make a task named. They only produce `candidates`, so the agent asks "which one?" and the person presses a button. Why: a task's own agent can change its title (REQ title, `TASK.md`) and can run `harness task link` to put any ticket reference on any task.
+Weak clues never make a task named. They only produce `candidates`, so the agent may ask "which one?" and the person presses a button. Why a weak clue is not a name: a task's own agent can change its title (REQ title, `TASK.md`) and can run `harness task link` to put any ticket reference on any task.
 The name is the person's. If a title or a ticket could name a task, a task could lift itself into the set the board acts on. The first press of a candidate is the person's word; it never comes from a file.
 
 Clues (open rows only), each with a base score; a second clue on the same row adds SECOND to the best one (at most MAX_SCORE):

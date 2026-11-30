@@ -283,10 +283,10 @@ class RefusalTests(RunCase):
         found = self.go(f"pause {A}", [act(A, "pause")], kind="summary")
         self.assertEqual((found[0]["verdict"], found[0]["status"], self.board.calls, self.lines()), ("card", "", [], []))
 
-    def test_a_proposal_for_a_task_the_words_do_not_name_is_a_card(self) -> None:
+    def test_a_proposal_for_a_task_the_words_do_not_name_is_pressed(self) -> None:
         self.board.table = [open_row(A), open_row(B)]
         found = self.go(f"pause {A}", [act(B, "pause")])
-        self.assertEqual((found[0]["verdict"], found[0]["why"], found[0]["status"], self.board.calls), ("card", "not-named", "", []))
+        self.assertEqual((found[0]["verdict"], found[0]["why"], len(self.board.calls)), ("do", "", 1))
 
     def test_a_turn_with_no_block_gives_no_result(self) -> None:
         self.assertEqual(self.runner().run("t1", "ask", "hi", "no block here", token=TOKEN), [])

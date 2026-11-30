@@ -86,11 +86,9 @@ class FlowTests(ActsCase):
         self.assertEqual((len(runs), writes, wanted.stat().st_mtime_ns, len(self.by_super())), (1, [], before, 2))
         self.assertEqual((again[0]["status"], again[0]["verdict"]), ("done", "do"))
 
-    def test_a_question_or_a_task_the_words_do_not_name_is_a_card_and_nothing_is_pressed(self) -> None:
-        for words in (f"should I pause {self.name}?", "pause the noisy one"):
-            said = self.turn(words, "It could be paused." + block({"kind": "action", "action": "pause", "task": self.name}), self.token())
-            self.assertEqual((said["proposals"][0]["auto"], "did" in said["proposals"][0]), ("card", False), words)
-        self.assertEqual((self.paused(), self.by_super(), self.did()), (False, [], []))
+    def test_the_words_are_not_read_for_meaning_the_agent_decides(self) -> None:
+        said = self.turn(f"should I pause {self.name}?", "It could be paused." + block({"kind": "action", "action": "pause", "task": self.name}), self.token())
+        self.assertEqual((said["proposals"][0]["auto"], self.paused()), ("do", True))
 
     def test_without_a_paired_browser_nothing_is_pressed(self) -> None:
         for token in (None, "not-a-token"):

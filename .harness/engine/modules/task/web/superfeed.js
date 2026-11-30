@@ -37,15 +37,13 @@ const SUPERFEED = (function () {
     return action ? t("board.action." + action.replace(" ", "-")) + " · " + task : task;
   }
   // Why the board left a proposal to the person: the short chip and its one sentence (the codes of superexec.py `why`).
-  const CARD = {"not-named": ["super.feed.card.notnamed", "super.feed.card.notnamed.tip"], question: ["super.feed.card.question", "super.feed.card.question.tip"],
-    "no-word": ["super.feed.card.noword", "super.feed.card.noword.tip"], "all-group": ["super.feed.card.allgroup", "super.feed.card.allgroup.tip"], kind: ["super.feed.card.kind", "super.feed.card.kind.tip"],
+  const CARD = {kind: ["super.feed.card.kind", "super.feed.card.kind.tip"],
     "not-pressable": ["super.feed.card.notpressable", "super.feed.card.notpressable.tip"], doubt: ["super.feed.card.doubt", "super.feed.card.doubt.tip"], unpaired: ["super.feed.card.unpaired", "super.feed.card.unpaired.tip"],
     limit: ["super.feed.card.limit", "super.feed.card.limit.tip"], busy: ["super.feed.card.busy", "super.feed.card.busy.tip"], working: ["super.feed.card.working", "super.feed.card.working.tip"],
     words: ["super.feed.card.words", "super.feed.card.words.tip"], codes: ["super.feed.card.codes", "super.feed.card.codes.tip"], "reopen-new": ["super.feed.card.reopennew", "super.feed.card.reopennew.tip"],
     "reopen-unknown": ["super.feed.card.reopenunknown", "super.feed.card.reopenunknown.tip"], held: ["super.feed.card.held", "super.feed.card.held.tip"], todo: ["super.feed.card.todo", "super.feed.card.todo.tip"],
-    "no-folder": ["super.feed.card.nofolder", "super.feed.card.nofolder.tip"], negated: ["super.feed.card.negated", "super.feed.card.negated.tip"],
-    param: ["super.feed.card.param", "super.feed.card.param.tip"], "new-chat": ["super.feed.card.newchat", "super.feed.card.newchat.tip"],
-    "doubt-words": ["super.feed.card.doubt2", "super.feed.card.doubt2.tip"], "after-close": ["super.feed.card.afterclose", "super.feed.card.afterclose.tip"]};
+    "no-folder": ["super.feed.card.nofolder", "super.feed.card.nofolder.tip"],
+    "new-chat": ["super.feed.card.newchat", "super.feed.card.newchat.tip"]};
   const OTHER = ["super.feed.card.other", "super.feed.card.other.tip"];
   const cardWords = (why) => (Object.prototype.hasOwnProperty.call(CARD, why) ? CARD[why] : OTHER);
 

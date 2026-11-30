@@ -37,7 +37,7 @@ class FeedWordsTests(unittest.TestCase):
 
     def test_every_card_reason_has_a_chip_and_a_sentence(self) -> None:
         text = source("superfeed.js")
-        for why in ("not-named", "question", "no-word", "all-group", "kind", "not-pressable", "doubt", "unpaired", "limit", "busy", "working", "words", "codes", "reopen-new", "reopen-unknown"):
+        for why in ("kind", "new-chat", "not-pressable", "doubt", "unpaired", "limit", "busy", "working", "words", "codes", "reopen-new", "reopen-unknown"):
             self.assertRegex(text, r'(?:"%s"|\b%s):\s*\["super\.feed\.card\.[a-z]+", "super\.feed\.card\.[a-z]+\.tip"\]' % (why, why), why)
 
     def test_the_words_are_in_the_table_next_to_the_other_super_keys_and_in_the_same_order(self) -> None:
@@ -128,15 +128,15 @@ const message = {id: "t1:agent", role: "agent", text: "ok", layer: "super", cred
   {kind: "action", action: "save report", ok: true, task: "fix-login-timeout", auto: "do", did: {status: "done", said: "", at: "x", file: ".workspace/reports/tasks/fix-login-timeout/report-2026-11-29.html"}},
   {kind: "action", action: "resume", ok: true, task: "kb-update-glossary", auto: "do", did: {status: "skipped", said: "", at: "x"}},
   {kind: "action", action: "close", ok: true, task: "report-columns-cleanup", auto: "do", did: {status: "unknown", said: "", at: "x"}},
-  {kind: "action", action: "close", ok: true, task: "test-export", auto: "card", why: "not-named"},
+  {kind: "action", action: "close", ok: true, task: "test-export", auto: "card", why: "new-chat"},
 ]};
 const node = SF.under(message);
 const text = node.textContent;
-for (const part of ["✓", "✗", "–", "?", "Open task", "Failed: one held call waits for you", "report-2026-11-29.html", "Skipped: an earlier step of this task did not end done", "12 more tasks were not in this report", "◆ 0.4", "Not done: your words did not name it.", "The full text that was sent"]) assert.ok(text.includes(part), part + " in " + text);
+for (const part of ["✓", "✗", "–", "?", "Open task", "Failed: one held call waits for you", "report-2026-11-29.html", "Skipped: an earlier step of this task did not end done", "12 more tasks were not in this report", "◆ 0.4", "Not done: it would start a new chat.", "The full text that was sent"]) assert.ok(text.includes(part), part + " in " + text);
 assert.strictEqual(node.byClass("sf-full").length, 1);
 assert.ok(node.byClass("sf-full")[0].textContent.includes("Goal: fix the column names."));
 assert.ok(node.byClass("sf-out").some((n) => n.title.endsWith("report-2026-11-29.html")));  // the full path on hover
-assert.ok(node.byClass("sf-chip")[0].title.includes("do not name this task"));
+assert.ok(node.byClass("sf-chip")[0].title.includes("Starting a new one"));
 assert.strictEqual(node.byClass("sf-mark")[0].title, "The super agent answered this. It cost 0.4 Credits.");
 node.byClass("sf-open")[0].click();
 assert.deepStrictEqual(env.fronted, ["report-columns-cleanup"]);

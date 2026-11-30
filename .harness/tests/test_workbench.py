@@ -154,7 +154,7 @@ class WorkbenchDeckTests(unittest.TestCase):
 
     def test_the_pet_of_super_js_is_replaced_by_a_stand_in_that_does_nothing(self) -> None:
         script = source("workbench.js")
-        self.assertIn("return {create, taskOf, stillPet};", script)
+        self.assertIn("return {create, taskOf, stillPet, bill};", script)
         self.assertIn("(options.makePet || PET.create)(sv)", source("super.js"))
         self.assertIn("makePet: typeof WORKBENCH !== \"undefined\" ? WORKBENCH.stillPet : undefined", source("board.js"))
         self.assertIn("new Proxy(own", script)
@@ -201,7 +201,8 @@ class WorkbenchPanelsTests(unittest.TestCase):
     def test_before_the_first_answer_the_view_does_not_say_nothing_waits_or_that_the_agent_is_gone(self) -> None:
         sup, bench = source("super.js"), source("workbench.js")
         self.assertIn("talk = null, heard = false,", sup)  # not heard yet is its own state
-        self.assertIn("heard = true;", sup.split("function apply(")[1].split("function morning")[0])  # set by an answer of /api/super
+        self.assertNotIn("function morning", sup)  # no automatic summary on the first open of the day (person 2026-11-30)
+        self.assertIn("heard = true;", sup.split("function apply(")[1].split("function fromStream")[0])  # set by an answer of /api/super
         self.assertIn('!talk && heard ? "none" : ""', sup)  # the red bar only from a real answer, never from the initial null
         self.assertIn('const talkOff = () => (!talk ? (heard ? "none" : "") :', sup)  # the input stays enabled until then
         self.assertIn('heard ? "" : failed || t("board.enter.checking")', sup)  # a failed request shows as the failure, otherwise "Checking"

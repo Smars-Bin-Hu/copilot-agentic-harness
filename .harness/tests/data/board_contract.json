@@ -153,23 +153,29 @@
    "/api/stream": 1
   },
   "super.js": {
-   "/api/act": 9,
+   "/api/act": 10,
    "/api/autorun/stop": 1,
    "/api/compact": 1,
+   "/api/report/save": 1,
    "/api/resume": 2,
    "/api/send": 1,
    "/api/steer": 1,
    "/api/stop": 1,
    "/api/super": 1,
    "/api/super/ask": 1,
-   "/api/super/preview": 2,
+   "/api/super/preview": 3,
    "/api/super/pulse": 1,
+   "/api/super/settings": 2,
    "/api/super/talk": 1,
    "/api/title": 1
   },
   "superdirect.js": {
    "/api/skill": 1,
    "/api/super/send": 1
+  },
+  "superfeed.js": {
+   "/api/super/undo": 1,
+   "/api/super/unqueue": 1
   },
   "superhist.js": {
    "/api/super/history": 2,
@@ -371,12 +377,26 @@
    "/api/super/ask": {
     "count": 1,
     "reason": "the answer is the result and is drawn at once (rows: super.input.enter, super.input.send, super.morning, super.pet.double and more)"
+   },
+   "/api/super/settings": {
+    "count": 2,
+    "reason": "the stop-summary switch of the super agent's home: a setting, no task changes; the switch shows the answer"
    }
   },
   "superdirect.js": {
    "/api/skill": {
     "count": 1,
     "reason": "a read or a preview that changes nothing (rows: superdirect.options.load)"
+   }
+  },
+  "superfeed.js": {
+   "/api/super/undo": {
+    "count": 1,
+    "reason": "the Undo and Redo buttons of a did row (`cid` is the press taken back, `op` undo or redo); the answer decides the row, a fresh talk is asked for after it"
+   },
+   "/api/super/unqueue": {
+    "count": 1,
+    "reason": "takes back words typed to the super agent and not sent yet; no task changes; the answer decides the bubble"
    }
   },
   "task.js": {
@@ -437,6 +457,7 @@
    "/api/integrity",
    "/api/making",
    "/api/queue",
+   "/api/report/save",
    "/api/resume",
    "/api/run",
    "/api/send",
@@ -807,6 +828,11 @@
      "serve.js"
     ]
    },
+   "/api/report/save": {
+    "callers": [
+     "super.js"
+    ]
+   },
    "/api/resume": {
     "callers": [
      "desk.js",
@@ -939,10 +965,25 @@
      "superdirect.js"
     ]
    },
+   "/api/super/settings": {
+    "callers": [
+     "super.js"
+    ]
+   },
    "/api/super/talk": {
     "callers": [
      "super.js",
      "workbench.js"
+    ]
+   },
+   "/api/super/undo": {
+    "callers": [
+     "superfeed.js"
+    ]
+   },
+   "/api/super/unqueue": {
+    "callers": [
+     "superfeed.js"
     ]
    },
    "/api/tell": {
@@ -1137,6 +1178,12 @@
    }
   },
   "superdirect.js": {},
+  "superfeed.js": {
+   "setInterval": {
+    "count": 1,
+    "reason": "the countdown of a held did row and of the held mark on an avatar: one 1 s clock, on only while a held press is on the page"
+   }
+  },
   "superhist.js": {},
   "task.js": {},
   "taskframes.js": {},

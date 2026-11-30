@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import sys
 import threading
 import time
 import unittest
@@ -49,8 +50,22 @@ class ActsCase(HubCase):
             self.addCleanup(patch.stop)
         return super().make_link()
 
+    def frozen(self) -> None:
+        """The page holds the time it was made: stop the clock every module reads (`core.paths.utc_now`, however it was imported), so two pages of one moment can be compared whole."""
+        from core import paths
+        original, fixed = paths.utc_now, "2026-11-29T12:00:00+00:00"
+        for module in list(sys.modules.values()):
+            if getattr(module, "utc_now", None) is original:
+                patch = mock.patch.object(module, "utc_now", lambda: fixed)
+                patch.start()
+                self.addCleanup(patch.stop)
+
     def post(self, path: str, body: Dict[str, Any]) -> Any:
         return self.request("POST", path, body, cookie=self.pair())
+
+    def token(self) -> str:
+        """The pairing token of the test's browser (the cookie's value)."""
+        return self.pair().split("=", 1)[1]
 
     def outcome(self, cid: str = CID) -> Dict[str, Any]:
         self.assertTrue(wait_for(lambda: any(line.get("cid") == cid and line.get("state") != "accepted" for line in self.told)), self.told)  # 1.9.x step 51: "accepted" comes first, then the outcome
@@ -300,6 +315,131 @@ class AcceptedTests(ActsCase):
 
     def board_acts(self) -> Any:
         return self.boards[0].acts
+
+
+class PressTests(ActsCase):
+    """`Board.press`: the board presses a button for the super agent, as a paired page's call with a `cid` does."""
+
+    def press(self, path: str, data: Dict[str, Any], cid: str = CID, token: str = "") -> Dict[str, Any]:
+        return self.boards[0].press(token or self.token(), path, data, cid, wait=10.0)
+
+    def test_a_pause_is_accepted_by_super_then_done_and_the_answer_says_done(self) -> None:
+        answer = self.press("/api/act", {"action": "pause", "task": TASK, "step": "act"})
+        self.assertEqual((answer["status"], answer["code"]), ("done", 200))
+        lines = [line for line in self.told if line.get("cid") == CID]
+        self.assertEqual([line["state"] for line in lines], ["accepted", "done"])
+        self.assertEqual((lines[0]["by"], lines[0]["task"], lines[0]["action"], lines[0]["class"]), ("super", TASK, "pause", 3))
+        self.assertIn(CID, self.boards[0].acts.cids_of(boardserve.Board.row_name(TASK)))
+
+    def test_save_report_writes_the_page_by_super_and_tells_the_file(self) -> None:
+        self.frozen()
+        board = self.boards[0]
+        name = board.saved_report(TASK)[0]
+        answer = self.press("/api/report/save", {"task": TASK})
+        self.assertEqual((answer["status"], answer["code"]), ("done", 200))
+        folder = boardserve.Board.row_name(TASK)
+        wanted = f".workspace/reports/tasks/{folder}/{name}"
+        self.assertEqual(answer["body"]["result"], {"file": wanted, "name": name})
+        self.assertEqual((self.root / wanted).read_text(encoding="utf-8"), board.saved_report(TASK)[1])  # as the download gives it, nothing left out
+        lines = [line for line in self.told if line.get("cid") == CID]
+        self.assertEqual([line["state"] for line in lines], ["accepted", "done"])
+        self.assertEqual((lines[0]["by"], lines[0]["action"], lines[0]["class"]), ("super", "report", 1))
+
+    def test_save_report_needs_a_paired_browser_and_a_task(self) -> None:
+        self.assertEqual(self.boards[0].press("nope", "/api/report/save", {"task": TASK}, CID, wait=1.0)["status"], "unpaired")
+        status, _data, _ = self.request("POST", "/api/report/save", {"task": TASK})
+        self.assertEqual(status, 403)
+        failed = self.press("/api/report/save", {"task": ""})
+        self.assertEqual(failed["status"], "failed")
+        self.assertFalse((self.root / ".workspace" / "reports").exists())
+
+    def test_save_report_refuses_a_target_that_is_a_file_or_a_link_and_writes_nothing_else(self) -> None:
+        folder = self.root / ".workspace" / "reports" / "tasks" / boardserve.Board.row_name(TASK)
+        for index, make in enumerate(("file", "link")):
+            if folder.is_symlink() or folder.is_file():
+                folder.unlink()
+            folder.parent.mkdir(parents=True, exist_ok=True)
+            elsewhere = self.root / f"elsewhere{index}"
+            elsewhere.mkdir()
+            if make == "file":
+                folder.write_text("in the way", encoding="utf-8")
+            else:
+                try:
+                    folder.symlink_to(elsewhere, target_is_directory=True)
+                except (OSError, NotImplementedError):
+                    self.skipTest("no symbolic links here")
+            answer = self.press("/api/report/save", {"task": TASK}, "c-%016x" % (index + 7))
+            self.assertEqual((answer["status"], answer["code"]), ("failed", 409), make)
+            self.assertTrue(answer["body"]["error"])
+            self.assertEqual(list(elsewhere.iterdir()), [], make)
+            if make == "file":
+                self.assertEqual(folder.read_text(encoding="utf-8"), "in the way")
+
+    def test_save_report_refuses_a_link_where_the_half_written_file_goes(self) -> None:
+        board = self.boards[0]
+        folder = self.root / ".workspace" / "reports" / "tasks" / boardserve.Board.row_name(TASK)
+        folder.mkdir(parents=True, exist_ok=True)
+        name = board.saved_report(TASK)[0]
+        outside = self.root / "outside.txt"
+        outside.write_text("mine", encoding="utf-8")
+        try:
+            (folder / (name + ".tmp")).symlink_to(outside)
+        except (OSError, NotImplementedError):
+            self.skipTest("no symbolic links here")
+        answer = self.press("/api/report/save", {"task": TASK})
+        self.assertEqual((answer["status"], answer["code"]), ("failed", 409))
+        self.assertEqual(outside.read_text(encoding="utf-8"), "mine")  # the page did not go through the link
+        self.assertFalse((folder / name).exists())
+        (folder / (name + ".tmp")).unlink()
+        (folder / (name + ".tmp")).write_text("left by a write that stopped", encoding="utf-8")  # a plain leftover is no reason to refuse
+        self.assertEqual(self.press("/api/report/save", {"task": TASK}, "c-%016x" % 99)["status"], "done")
+        self.assertTrue((folder / name).is_file())
+
+    def test_save_report_is_in_both_tables(self) -> None:
+        self.assertEqual(boardacts.describe("/api/report/save", {}), ("report", 1))
+        self.assertEqual(self.boards[0].acts.cid_for("/api/report/save", {"task": TASK, "cid": CID}), CID)
+
+    def test_an_unpaired_token_runs_nothing_and_tells_nothing(self) -> None:
+        for token in ("not-a-token", ""):
+            answer = self.boards[0].press(token, "/api/act", {"action": "pause", "task": TASK, "step": "act"}, CID, wait=1.0)
+            self.assertEqual(answer["status"], "unpaired")
+        self.assertEqual(self.told, [])
+        status, _data, _ = self.post("/api/act", {"action": "resume", "task": TASK, "step": "act"})
+        self.assertEqual(status, 409)  # the task was not paused, so the refused press did not pause it
+
+    def test_the_same_cid_twice_does_not_run_the_work_twice(self) -> None:
+        body = {"action": "pause", "task": TASK, "step": "act"}
+        first = self.press("/api/act", body)
+        second = self.press("/api/act", body)
+        self.assertEqual((first["status"], second["status"]), ("done", "done"))
+        time.sleep(0.2)
+        self.assertEqual([line["state"] for line in self.told if line.get("cid") == CID], ["accepted", "done"])
+
+    def test_a_refusal_of_the_handler_comes_back_as_failed_or_not_applied_with_the_boards_words(self) -> None:
+        failed = self.press("/api/act", {"action": "dismiss action", "task": TASK, "code": "ZZZZZZ", "step": "act"})
+        self.assertEqual((failed["status"], failed["code"]), ("failed", 409))
+        self.assertTrue(failed["body"]["error"])
+        self.assertEqual(failed["body"]["error"], [line for line in self.told if line.get("state") == "failed"][-1]["why"])
+        self.press("/api/act", {"action": "pause", "task": TASK, "step": "act"}, "c-%016x" % 1)
+        again = self.press("/api/act", {"action": "pause", "task": TASK, "step": "act"}, "c-%016x" % 2)  # paused already
+        self.assertEqual(again["status"], "not-applied")
+        self.assertTrue(again["body"]["error"])
+
+    def test_only_what_a_page_call_is_worked_out_behind_for_is_pressed(self) -> None:
+        for path, data, cid in (("/api/super/ask", {"text": "hello"}, CID),  # not a button of a task
+                                ("/api/act", {"action": "pause", "task": TASK, "step": "preview"}, CID),  # a preview is a read
+                                ("/api/act", {"action": "close", "task": TASK, "step": "act"}, CID),  # not an action that is worked out behind
+                                ("/api/act", {"action": "pause", "task": TASK, "step": "act"}, "not a cid"), ("/api/act", {"action": "pause", "task": TASK, "step": "act"}, "")):
+            self.assertEqual(self.boards[0].press(self.token(), path, data, cid, wait=1.0)["status"], "busy", (path, data, cid))
+        self.assertEqual(self.told, [])
+        status, _data, _ = self.post("/api/act", {"action": "resume", "task": TASK, "step": "act"})
+        self.assertEqual(status, 409)  # nothing was paused
+
+    def test_a_raw_path_failure_gives_its_why_in_the_body(self) -> None:
+        answer = self.press("/api/super/send", {"task": "no-such-task", "text": "hello"})
+        self.assertEqual((answer["status"], answer["code"]), ("failed", 200))
+        self.assertFalse(answer["body"]["ok"])
+        self.assertTrue(answer["body"]["why"])
 
 
 class RealHubTests(ServeCase):

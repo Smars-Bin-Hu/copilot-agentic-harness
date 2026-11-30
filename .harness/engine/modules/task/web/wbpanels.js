@@ -588,9 +588,18 @@ const WBPANELS = (function () {
       if (vis.scene) paintBridge(scene, "scene", true, vis);
       if (vis.bridge) paintBridge(bridge, "bridge", false, vis);
       if (popSpec && pop) fillList();
+      busyMarks();
       tick();
       if (current && current.isConnected) showHover(current); else if (current) hideHover();
     }
+    // The in-progress mark (INTENT.badge) on the avatars of the tree and the Data panel, while a state change of the task is on its way: the person's press, another tab's, or the
+    // board pressing for the super agent (scenario bench 2026-11-29: a task the board stopped showed nothing on the workbench). Drawn again when an intent comes or goes.
+    function busyMarks() {
+      if (typeof INTENT === "undefined" || !INTENT.badge) return;
+      for (const root of [tree, data]) for (const node of root.querySelectorAll(".wbp-av[data-wbp-task]")) INTENT.badge(node, node.dataset.wbpTask);
+    }
+    let marksVer = -1;
+    if (typeof STORE !== "undefined") STORE.watch(() => { if (!STORE.on()) return; const ver = STORE.read().ver; if (ver === marksVer) return; marksVer = ver; busyMarks(); });
     function paint(key, node, sig, make) {
       if (sigs[key] === sig && node.firstChild) return;
       sigs[key] = sig;

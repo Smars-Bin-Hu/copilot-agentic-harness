@@ -15,7 +15,8 @@ const AUTORUN = (function () {
     return h("option", {value, title: title || value, selected: selected ? "" : null}, label);
   }
 
-  function form(row, data) {
+  function form(row, data, preset) {
+    const want = preset && typeof preset === "object" ? preset : {};  // what the super agent filled in from the person's words (`budget`, `model`): shown chosen, the person reads it and types the code
     const problems = data.problems || [];
     if (problems.length) {
       const close = h("button", {class: "act", type: "button"}, t("board.serve.cancel"));
@@ -25,13 +26,15 @@ const AUTORUN = (function () {
     }
     const noClaude = !(data.manager_models || []).length;
     const manager = h("select", {"aria-label": t("desk.autorun.field.manager")}, (data.manager_models || []).map((model) => option(model.id, model.name, model.id, model.id === data.manager_default)));
-    const worker = h("select", {"aria-label": t("desk.autorun.field.worker")}, (data.models || []).map((model) => option(model.id, model.name, model.id, model.id === data.worker_default)));
+    const workerPick = want.model && (data.models || []).some((model) => model.id === want.model) ? want.model : data.worker_default;
+    const worker = h("select", {"aria-label": t("desk.autorun.field.worker")}, (data.models || []).map((model) => option(model.id, model.name, model.id, model.id === workerPick)));
     const percent = h("input", {type: "number", min: 0, max: 95, step: 1, value: data.compact_percent, "aria-label": t("desk.autorun.field.percent")});
     const minutes = h("input", {type: "number", min: 1, step: 1, value: data.minutes, "aria-label": t("desk.autorun.field.minutes")});
     const field = (key, input) => h("label", {title: t("desk.autorun.field." + key + ".tip")}, h("span", null, t("desk.autorun.field." + key)), input);
-    const choices = (data.budget && data.budget.choices) || [null];
+    const choices = ((data.budget && data.budget.choices) || [null]).slice();
+    if (typeof want.budget === "number" && want.budget > 0 && !choices.includes(want.budget)) choices.unshift(want.budget);  // the amount the person said, first
     const radios = choices.map((add, index) => {
-      const recommended = add !== null && add === data.budget.recommended;
+      const recommended = typeof want.budget === "number" ? add === want.budget : add !== null && add === data.budget.recommended;
       const input = h("input", {type: "radio", name: "ar-budget", value: add === null ? "none" : String(add), checked: recommended ? "" : null});
       return h("label", {class: "ar-opt", title: add === null ? t("desk.autorun.budget.none.tip") : t("desk.autorun.budget.tip")}, input,
         h("span", null, add === null ? t("desk.autorun.budget.none") : t("desk.autorun.budget.add", {n: amount(add)})), recommended ? tag(t("desk.autorun.budget.rec"), "good") : null,
@@ -45,6 +48,7 @@ const AUTORUN = (function () {
     const list = h("ul", {class: "ar-list", "data-keep": "ar-list"}, steps.map((step) => h("li", null, h("span", {class: "n"}, step.n), h("span", {class: "t", title: step.text}, step.text), step.model ? tag(step.model, "model") : null)));
     const view = SERVE.dialog([
       h("h2", null, t("desk.autorun.start.title", {name: row.name})),
+      want.budget || want.model ? h("p", {class: "sub ar-prefilled"}, t("desk.autorun.prefilled")) : null,
       h("p", {class: "sub"}, t("desk.autorun.start.steps", {open: steps.length, total: data.total}), (data.screen || []).length ? info(t("desk.autorun.start.screen") + "\n" + data.screen.join("\n")) : null),
       list, noClaude ? h("p", {class: "bad"}, t("desk.autorun.start.noclaude")) : null,
       h("div", {class: "ar-grid"}, field("manager", manager), field("worker", worker), field("percent", percent), field("minutes", minutes)),
@@ -70,8 +74,8 @@ const AUTORUN = (function () {
   }
 
   // The Start button of the task page and of the board: the form is made from what the server says now.
-  function start(row) {
-    return SERVE.post("/api/autorun/on", {task: row.name, step: "preview"}).then((data) => form(row, data), (error) => SERVE.failed(error));
+  function start(row, preset) {
+    return SERVE.post("/api/autorun/on", {task: row.name, step: "preview"}).then((data) => form(row, data, preset), (error) => SERVE.failed(error));
   }
 
   // --- the run card -----------------------------------------------------------------------------------------------

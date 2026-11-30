@@ -30,7 +30,7 @@ ACT_ACTIONS = ("approve-action", "dismiss action", "task allow", "accept", "reop
 PATHS = ("/api/act", "/api/batch", "/api/confirm", "/api/answer", "/api/stop", "/api/steer", "/api/queue", "/api/draft",
          "/api/close", "/api/archive", "/api/send", "/api/super/send", "/api/super/history/act",  # batch b: Close, Archive, a message to the chat (`/api/send`), the Super view's direct message and its history panel
          "/api/compact", "/api/resume", "/api/title", "/api/bgstop", "/api/setting", "/api/chatconfig", "/api/guardon", "/api/tell", "/api/void", "/api/making", "/api/hook-ack",  # batch c: the buttons that change something and draw nothing from the answer
-         "/api/autorun/on", "/api/autorun/stop", "/api/fileop", "/api/run", "/api/skill", "/api/setup", "/api/integrity")  # (`ONLY` names the steps and ops of seven of them that change something; the others of those paths read, preview or wait for their answer)
+         "/api/autorun/on", "/api/autorun/stop", "/api/fileop", "/api/run", "/api/skill", "/api/setup", "/api/integrity", "/api/report/save")  # (`ONLY` names the steps and ops of seven of them that change something; the others of those paths read, preview or wait for their answer)
 RAW_PATHS = ("/api/super/send", "/api/super/history/act", "/api/autorun/on", "/api/autorun/stop")  # these answer `{ok, why ...}` (not `{result}`) with status 200: an `ok: false` is the call's failure, and the whole answer goes in the event (`answer`) so the page's own code reads it as it always did
 QUIET_PATHS = ("/api/super/history/act",)  # a change of the chat's old days, no task: no touch of the hub
 DRAFT_OPS = ("add", "edit", "delete", "use")  # the notes the page saves from a panel (batch c: also a change of one note; the answer's list rides in the event, and a list over the cap is read again by the page); `list` is a read and stays as it was
@@ -46,7 +46,7 @@ CLASS_OF_PATH = {"/api/batch": ("approve", 4), "/api/confirm": ("confirm", 4), "
                  "/api/close": ("close", 3), "/api/archive": ("archive", 5), "/api/send": ("send", 1), "/api/super/send": ("direct", 1), "/api/super/history/act": ("history", 5), "/api/compact": ("compact", 3),
                  "/api/resume": ("retry", 3), "/api/title": ("title", 2), "/api/bgstop": ("bgstop", 3), "/api/setting": ("setting", 2), "/api/chatconfig": ("chatconfig", 2), "/api/guardon": ("guardon", 3), "/api/tell": ("tell", 4),
                  "/api/void": ("void", 5), "/api/making": ("making", 5), "/api/hook-ack": ("hook-ack", 4), "/api/autorun/on": ("autorun", 3), "/api/autorun/stop": ("autorun", 3),
-                 "/api/run": ("run", 3), "/api/skill": ("skill", 1), "/api/setup": ("setup", 2), "/api/integrity": ("integrity", 4)}
+                 "/api/run": ("run", 3), "/api/skill": ("skill", 1), "/api/setup": ("setup", 2), "/api/integrity": ("integrity", 4), "/api/report/save": ("report", 1)}
 CLASS_OF_DRAFT = {"add": 1, "edit": 2, "use": 2, "delete": 5}
 CLASS_OF_FILEOP = {"write": 1, "file": 1, "folder": 1, "rename": 2, "delete": 5}
 
@@ -88,6 +88,7 @@ class Acts:
         self.stamps: "OrderedDict[str, List[str]]" = OrderedDict()
         self.locks: Dict[str, threading.Lock] = {}  # one call of a task at a time (as the requests of one page were in order), others of other tasks go on
         self.on = True  # a test or an operator may switch it off
+        self.ended: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()  # cid -> how it ended (`state`, HTTP `status`, `body`): what `Board.press` waits for; bounded like `seen`
 
     # ---- what is taken
     def cid_for(self, path: str, data: Dict[str, Any]) -> str:
@@ -166,6 +167,7 @@ class Acts:
             told.wait(5.0)  # never longer: a missing "accepted" must not hold the work
         names: List[str] = []
         line: Dict[str, Any]
+        status, body = 0, {}  # what the work answered (0: it raised)
         try:
             with self._gate(key):
                 common.state_refusal_clear()  # `work` runs on this thread: a refusal that says the state had already changed leaves its mark here (common.StateRefused)
@@ -216,6 +218,15 @@ class Acts:
                 hub.announce(dict(line, cid=cid))
             except Exception:  # noqa: BLE001 - the page's own timeout tells it that no word came
                 pass
+        with self.lock:  # after the event, so a caller that sees the outcome here finds the event told
+            self.ended[cid] = {"state": line.get("state"), "status": status, "body": body if isinstance(body, dict) else {}, "why": line.get("why", "")}
+            while len(self.ended) > SEEN_MAX:
+                self.ended.popitem(last=False)
+
+    def outcome(self, cid: str) -> Optional[Dict[str, Any]]:
+        """How the call `cid` ended (`{state, status, body, why}`), or None while it runs or when it is not known."""
+        with self.lock:
+            return self.ended.get(cid)
 
     # ---- the rows
     def stamp(self, names: List[str], cid: str) -> None:

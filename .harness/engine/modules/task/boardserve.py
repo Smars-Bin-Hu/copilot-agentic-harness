@@ -81,7 +81,8 @@ from . import taskrun
 from . import rewind
 from . import tasksize
 from . import wallpaper
-from . import superbrain, superdirect, superfacts, superpreview, superroute, superview, taskreopen
+from . import superbrain, superdirect, superfacts, superhome, superpreview, superroute, superview, taskreopen
+from . import superrun
 from . import taskagents
 from . import accept, autorun, boardacts, boardpairs, autorun_board, boardterm, chatask, chatnew, chatsend, common, gatereview, health, intake, mdtree, task as task_ops, taskarchive, taskboard, taskdesk, taskfiles, taskhtml, taskinbox, taskinsight, tasklife, tasksub, taskreview, vslink
 from . import ready as readiness
@@ -94,10 +95,10 @@ KNOWN_POST = frozenset((
     "/api/chatconfig", "/api/close", "/api/compact", "/api/company", "/api/confirm", "/api/connections", "/api/copilot-account", "/api/create",
     "/api/desk", "/api/doctor-again", "/api/draft", "/api/export", "/api/file", "/api/fileop", "/api/gh", "/api/guardon", "/api/hook-ack", "/api/host", "/api/inbox",
     "/api/intake", "/api/integrity", "/api/kb", "/api/language", "/api/live", "/api/machine", "/api/making", "/api/meter", "/api/pair", "/api/queue",
-    "/api/reach", "/api/ready", "/api/reboard", "/api/reopen", "/api/resume", "/api/rewind", "/api/rounds", "/api/run", "/api/send", "/api/setting",
+    "/api/reach", "/api/ready", "/api/reboard", "/api/reopen", "/api/report/save", "/api/resume", "/api/rewind", "/api/rounds", "/api/run", "/api/send", "/api/setting",
     "/api/setup", "/api/shutdown", "/api/skill", "/api/status", "/api/steer", "/api/stop", "/api/super", "/api/super/ask", "/api/super/history",
     "/api/super/history/act", "/api/super/preview", "/api/super/pulse", "/api/super/recharge", "/api/super/route", "/api/super/send",
-    "/api/super/talk", "/api/tell", "/api/term", "/api/title", "/api/undo", "/api/unqueue", "/api/verdict", "/api/void", "/api/wall",
+    "/api/super/settings", "/api/super/talk", "/api/super/undo", "/api/super/unqueue", "/api/tell", "/api/term", "/api/title", "/api/undo", "/api/unqueue", "/api/verdict", "/api/void", "/api/wall",
     "/api/wallfolder", "/api/wallpick", "/api/stream", "/api/state", "/api/notice", "/api/part", "/api/look",
 ))  # 1.9.x: the POST paths the handler answers; the meter names any other path `http POST other` (test_meter checks this list against the handler)
 READ_ONLY = frozenset((
@@ -466,6 +467,7 @@ class Board:
         self.session_rows: Tuple[Any, Dict[str, str]] = (None, {})  # the hub snapshot `judged` last read and its session id -> row name
         self.hub_told: Dict[str, str] = {}  # 1.9.x: task name -> what its page said when the hub was last told that it is behind (`hub_behind`)
         self.notices = boardstream.Limit()  # the rate limit of /api/notice
+        self.press_with: Optional[Tuple[Any, Any]] = None  # (Handler, Echo) of the served board, set by `handler_for`: `press` works a call out with them
         self.acts = boardacts.Acts(self)  # 1.9.x: calls with a `cid` are answered "accepted" and worked out behind (boardacts); with no hub nothing is taken
         self.stop_asked = threading.Event()  # 1.8.11: set by POST /api/shutdown; the main loop of `serve` then ends as after Ctrl+C
         self.page_served = False  # the page (/) was sent since the launch or the last reopen ...
@@ -486,6 +488,13 @@ class Board:
         self.version = disk_version(root)  # the release this process loaded: code changed on disk is not used until the board starts again (B63)
         self.checker = reachcheck.Checker(root)  # the board looks at the outside connections itself, in the background (1.7.19)
         self.brain = superbrain.Brain(root, self.link, self.rows, served=lambda: self.served)  # 1.8.1: the super agent chat (`/api/super/ask`, `/api/super/talk`)
+        self.super_run = superrun.Runner(root, self.press, self.rows, lambda: self.served)  # 1.9: when a turn the person typed ends, the board presses what the words asked (`superexec` decides, `press` is the page's own path)
+        self.brain.run = self.super_run.run
+        self.brain.release, self.brain.holding = self.super_run.release, self.super_run.waiting  # the brain's thread presses what was held and is due (a `send` is held 10 s so that the person can take it back)
+        try:
+            self.super_run.expire()  # a press that was held when the last board stopped is never pressed now
+        except Exception:  # noqa: BLE001 - a helper
+            pass
         self.ready = readiness.Ready(root, self.link, checker=self.checker)  # the Enter screen (`/api/ready`)
         self.account = copilotacct.Keeper(lambda: copilotacct.fetch(root, launchenv.extra(root)))  # (1.8.38) Settings > Copilot: credits, seat, switches; gh is asked only when a page wants it
         self.ready.bundle = self.bundle_job
@@ -629,6 +638,32 @@ class Board:
 
     def paired(self, token: str) -> bool:
         return self.pairs.has(token)
+
+    def press(self, token: str, path: str, data: Dict[str, Any], cid: str, wait: float = 150.0, by: str = "super") -> Dict[str, Any]:
+        """1.9: the board presses one button for the super agent, as a paired page's call with a `cid` does (same `work`, same `acts` events, `by: "super"`).
+        Gives `{status, code, body}`: `status` is `unpaired` (nothing ran), `busy` (the board did not take it), `timeout`, or the outcome the `acts` event carries (`done`, `failed`, `not-applied`) with the HTTP code and body the work gave."""
+        handlers = self.press_with
+        if not isinstance(token, str) or not token or not self.paired(token) or handlers is None:
+            return {"status": "unpaired", "code": 0, "body": {}}
+        handler, echo_class = handlers
+
+        def work() -> Tuple[int, Dict[str, Any], List[str], bool]:
+            echo = echo_class(token, False)
+            handler.route(echo, path, data)
+            return echo.status, echo.body, list(echo.told), bool(echo.handled and not echo.quiet and not echo.refused and path not in boardacts.QUIET_PATHS)
+
+        if not cid or self.acts.cid_for(path, dict(data, cid=cid)) != cid:  # the page's own rule for a call that is worked out behind: a known path, a step that changes something, a well-formed `cid`. Anything else is not pressed
+            return {"status": "busy", "code": 0, "body": {}}
+        if not self.acts.start(cid, data, work, raw=path in boardacts.RAW_PATHS, path=path, by="page" if by == "page" else "super"):
+            return {"status": "busy", "code": 0, "body": {}}
+        end = time.monotonic() + max(0.0, wait)
+        while True:
+            found = self.acts.outcome(cid)
+            if found is not None:
+                return {"status": found["state"], "code": found["status"], "body": found["body"]}
+            if time.monotonic() >= end:
+                return {"status": "timeout", "code": 0, "body": {}}
+            time.sleep(0.02)
 
     def rows(self) -> Dict[str, Any]:
         """The rows of the board as the page draws them, and how many older closed tasks are left out: the last answer the hub holds, from memory. With no hub (a Board built by hand in a test, before `start_hub`) the work is done from the files, as the hub's own build does."""
@@ -1629,6 +1664,25 @@ class Board:
         _task, info, now = self.report_info(name)
         stem = re.sub(r"[^\w.-]+", "-", info["name"]).strip("-.") or "task"
         return f"{stem}-report-{time.strftime('%Y-%m-%d')}.html", taskhtml.saved_report(info, now)
+
+    def keep_report(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """1.9: write the report page (`saved_report`) to `.workspace/reports/tasks/<task>/<file name>`. A folder or file that is a link is refused; the file is written in one step."""
+        task = self.named(data)
+        filename, page = self.saved_report(task)
+        folder = self.root / common.TASK_REPORTS_DIR / task_ops.name_of(task.replace("\\", "/"))
+        target = folder / filename
+        for one in (self.root / ".workspace", self.root / common.REPORTS_DIR, self.root / common.TASK_REPORTS_DIR, folder, target):
+            if one.is_symlink() or (one.exists() and one != target and not one.is_dir()) or (one == target and one.exists() and not one.is_file()):
+                raise CommandError(say("serve.report.unsafe", path=str(one.relative_to(self.root)).replace("\\", "/")))
+        half = target.with_name(target.name + ".tmp")  # `replace_text` writes this first: a link there would send the page somewhere else
+        if half.is_symlink():
+            raise CommandError(say("serve.report.unsafe", path=str(half.relative_to(self.root)).replace("\\", "/")))
+        try:
+            common.replace_text(target, page)
+        except OSError as error:
+            raise CommandError(say("serve.report.failed", error=str(error)))
+        print(say("serve.did", action="save report", task=folder.name), flush=True)
+        return {"file": str(target.relative_to(self.root)).replace("\\", "/"), "name": filename}
 
     def named(self, data: Dict[str, Any]) -> str:
         """The task a page named: a name is needed (an empty one would pick the one open task, and a verdict must not go by luck)."""
@@ -3573,7 +3627,25 @@ def handler_for(board: Board) -> type:
                 if not board.paired(self.token()):
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
                 try:
-                    return self.answer(200, board.brain.summary() if data.get("kind") == "summary" else board.brain.ask(data.get("text")))
+                    return self.answer(200, board.brain.summary() if data.get("kind") == "summary" else board.brain.report(data.get("tasks") if isinstance(data.get("tasks"), list) and len(data["tasks"]) <= 8 and all(isinstance(one, str) for one in data["tasks"]) else None) if data.get("kind") == "report" else board.brain.ask(data.get("text"), self.token(), data.get("picked")))
+                except Exception as error:  # noqa: BLE001 - the page shows the refusal
+                    return self.answer(500, {"error": str(error)})
+            if path == "/api/super/unqueue":  # words typed while the super agent answered and not sent yet ({id}): take one back. {ok: true} or {ok: false, why: gone}. The paired browser only, as /api/super/ask is
+                if not board.paired(self.token()):
+                    return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
+                try:
+                    return self.answer(200, board.brain.unqueue(data.get("id")))
+                except Exception as error:  # noqa: BLE001 - the page shows the refusal
+                    return self.answer(500, {"error": str(error)})
+            if path == "/api/super/undo":  # 1.9: take back or repeat what the super agent pressed ({cid, op: undo | redo}): cancels a held press, presses the reverse of a done one, or presses it again. {ok: true, state: undone | done | held, due?} or {ok: false, why}. The paired browser only, as /api/super/history/act is
+                if not board.paired(self.token()):
+                    return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
+                try:
+                    result = board.super_run.undo(self.token(), data.get("cid"), data.get("op"))
+                    board.brain.nudge()
+                    if result.get("ok"):
+                        print(say("serve.did", action=f"super {data.get('op')}", task=str(data.get("cid"))), flush=True)
+                    return self.answer(200, result)
                 except Exception as error:  # noqa: BLE001 - the page shows the refusal
                     return self.answer(500, {"error": str(error)})
             if path == "/api/super/recharge":  # 1.8.25: more Credits for the super agent, today only ({amount: 25 | 50}; 200 a day at most). {ok: true, extra, base, limit} or {ok: false, why: amount | cap}. It lifts a spend limit: the paired browser only (an agent has no cookie, and the gate refuses its request to the port)
@@ -3609,6 +3681,21 @@ def handler_for(board: Board) -> type:
                 if not board.paired(self.token()):
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
                 return self.answer(200, superpreview.preview(board.root, data))
+            if path == "/api/super/settings":  # the switches of the super agent's home ({set?: {name: bool}}): without `set` a read, `{ok: true, settings}`; with it the paired browser only, `{ok: true, settings}` or `{ok: false, why}` (outside | the home's refusal)
+                changes = data.get("set")
+                if changes is not None:
+                    if not board.paired(self.token()):
+                        return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
+                    if not isinstance(changes, dict) or not all(name in superhome.SWITCHES and isinstance(value, bool) for name, value in changes.items()):
+                        return self.answer(200, {"ok": False, "why": "outside"})
+                    for name, value in changes.items():
+                        done = superhome.set_setting(board.root, name, value)
+                        if not done.ok:
+                            return self.answer(200, {"ok": False, "why": done.why})
+                try:
+                    return self.answer(200, {"ok": True, "settings": superhome.settings(board.root)})
+                except Exception as error:  # noqa: BLE001 - the page keeps what it shows
+                    return self.answer(500, {"error": str(error)})
             if path == "/api/super/talk":  # the conversation of today, the state, the spend and the limit: a read
                 try:
                     return self.answer(200, board.brain.talk())
@@ -3670,6 +3757,13 @@ def handler_for(board: Board) -> type:
                     print(say("serve.did", action="void-held", task="-"), flush=True)
                     return self.answer(200, {"result": result})
                 except Exception as error:  # noqa: BLE001 - a refusal is shown on the page
+                    return self.answer(409, {"error": str(error)})
+            if path == "/api/report/save":  # 1.9: the super agent's `save report`: writes the report page to the task's reports folder; the paired browser only
+                if not board.paired(self.token()):
+                    return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
+                try:
+                    return self.answer(200, {"result": board.keep_report(data)})
+                except Exception as error:  # noqa: BLE001 - a refusal is shown, as the terminal shows it
                     return self.answer(409, {"error": str(error)})
             if path == "/api/archive":
                 if not board.paired(self.token()):
@@ -3825,6 +3919,7 @@ def handler_for(board: Board) -> type:
 
     Handler.do_GET = metered(Handler.do_GET)  # type: ignore[method-assign]
     Handler.do_POST = metered(touching(Handler.do_POST))  # type: ignore[method-assign]
+    board.press_with = (Handler, Echo)  # for `Board.press`
     return Handler
 
 
@@ -4119,6 +4214,7 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
             hooks.stop()  # first: a hook process then finds no service and judges itself
         server.shutdown()
         board.sweeping.set()  # the streams end with this
+        board.brain.stop(0)  # the super chat's thread: no wait for a press it is in
         board.stop_hub()
         board.runner.stop_all()
         board.terminal.stop_all()

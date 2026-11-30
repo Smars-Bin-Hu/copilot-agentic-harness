@@ -527,6 +527,26 @@ class GateHookTests(HarnessTestCase):
             with self.subTest(command):
                 self.assertEqual(self.pre("run_in_terminal", {"command": command}), {})
 
+    def test_the_super_agent_home_is_cli_owned(self) -> None:
+        """A write tool, a write through a link, and a terminal command that names the path: all refused, with no task too."""
+        import os
+
+        home = ".workspace/super"
+        output = self.pre("create_file", {"filePath": self.path(f"{home}/INSTRUCTIONS.md"), "content": "x"})
+        self.assertEqual(self.decision(output), "deny")
+        self.assertIn("CLI", self.reason(output))
+        (self.root / ".workspace" / "super").mkdir(parents=True, exist_ok=True)
+        os.symlink(str(self.root / ".workspace" / "super"), str(self.root / "docs-link"))
+        for relative in ("docs-link/INSTRUCTIONS.md", "docs-link/memory/names.json"):
+            with self.subTest(relative):
+                self.assertEqual(self.decision(self.pre("create_file", {"filePath": self.path(relative), "content": "x"})), "deny")
+        for command in (f"echo x > {home}/INSTRUCTIONS.md", f"rm {home}/journal/2026-11-29.jsonl", f"tee {home}/memory/fact-0001.md"):
+            with self.subTest(command):
+                output = self.pre("run_in_terminal", {"command": command})
+                self.assertEqual(self.decision(output), "deny")
+                self.assertIn("CLI", self.reason(output))
+        self.assertEqual(self.pre("run_in_terminal", {"command": f"cat {home}/INSTRUCTIONS.md"}), {})
+
     def test_a_powershell_location_change_does_not_hide_the_write_either(self) -> None:
         task = ".workspace\\sandbox\\tasks\\t1"
         for command in (

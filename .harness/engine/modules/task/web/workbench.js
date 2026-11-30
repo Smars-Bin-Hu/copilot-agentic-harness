@@ -1,7 +1,7 @@
 // The super agent workbench, the "command deck" (1.8.25): a full-screen layer that takes the place of the narrow super agent view while the board is in its "super" mode.
 // It does not draw the chat or the queue. It MOVES the nodes of super.js into its own places (never a clone: their listeners and their data stay) and puts them back when it closes:
 //   - the `.sa` section (the chat, the input; its avatar row stays in the DOM, hidden: the bridge clicks it) goes into the middle column, under the bridge;
-//   - the `.sa-queue` node (the cards that wait for the person) goes into the left Queue panel (the deck) or into one card at the bottom right (Focus: the first item only);
+//   - the `.sa-queue` node (the short backlog of the tasks that wait for the person; step 9) goes into the left Queue panel (the deck) or into one card at the bottom right (Focus: the first item only);
 //   - the history and pop-out buttons of its head go into the top bar.
 // The layer has no board chrome: the round buttons, the search and account pill and the dock are hidden under `html.wb-lock` (workbench.css); the board's dialogs stay above it.
 // The deck: the chat in the middle, four panels that fold (Queue, Agents on the left; Data, Task on the right), two bars that resize the columns, a battery of today's Credits in the top bar,
@@ -45,6 +45,22 @@ const WORKBENCH = (function () {
     return new Proxy(own, {get: (target, key) => (key in target ? target[key] : idle)});
   }
 
+  // The bill of the day by layer (`talk.accounts`, superaccounts.py): what the code answered (no Credits), the super agent's answers, its stop summaries, what no turn explains, and what the tasks' own chats spent when asked.
+  // Returns {rows: [{key, n, credits}], total} or null; a field of an unexpected type counts as 0 (credits: null when unknown).
+  const BILL = {code: ["super.bill.code", "super.bill.code.tip"], super: ["super.bill.super", "super.bill.super.tip"], stop: ["super.bill.stop", "super.bill.stop.tip"], other: ["super.bill.other", "super.bill.other.tip"], asked: ["super.bill.asked", "super.bill.asked.tip"]};  // written out: a search for a key finds its place
+  const nOf = (value) => (typeof value === "number" && isFinite(value) && value > 0 ? Math.floor(value) : 0);
+  const cOf = (value) => (typeof value === "number" && isFinite(value) ? value : null);
+  function bill(answer) {
+    const found = answer && typeof answer === "object" && answer.accounts && typeof answer.accounts === "object" ? answer.accounts : null;
+    if (!found) return null;
+    const code = found.code && typeof found.code === "object" ? found.code : {}, sup = found.super && typeof found.super === "object" ? found.super : {}, asked = found.asked && typeof found.asked === "object" ? found.asked : {};
+    const stop = sup.by && typeof sup.by === "object" && sup.by.stop && typeof sup.by.stop === "object" ? sup.by.stop : {};
+    const stopN = nOf(stop.n), stopC = cOf(stop.credits) || 0, supC = cOf(sup.credits) || 0, other = Math.max(0, cOf(sup.other) || 0);
+    const rows = [{key: "code", n: nOf(code.n), credits: 0}, {key: "super", n: Math.max(0, nOf(sup.n) - stopN), credits: Math.max(0, supC - stopC)}, {key: "stop", n: stopN, credits: stopC}];
+    if (other > 0) rows.push({key: "other", n: null, credits: other});
+    rows.push({key: "asked", n: nOf(asked.n), credits: cOf(asked.credits)});
+    return {rows, total: rows.filter((one) => one.key !== "asked").reduce((sum, one) => sum + (one.credits || 0), 0)};
+  }
   function create(options) {
     const superView = options.superView;
     const sv = superView.node;
@@ -83,7 +99,7 @@ const WORKBENCH = (function () {
     let taskOn = false;  // the Task layer where the panel is not a fixed one: the window of Focus, the layer of Tall (not kept)
     let cardMin = false;  // Focus: the card is put away (not kept)
     let open = false, tall = false, down = false, minimized = false;
-    let home = null, queueHome = null, queueNode = null, queueList = null, observer = null, costObserver = null, moved = [], headHome = null;
+    let home = null, queueHome = null, queueNode = null, queueList = null, observer = null, costObserver = null, moved = [], headHome = null, hbarNode = null, hbarHome = null;
     let cardSig = "", cardId = "";
     const later = new Map();  // task item id -> the number of the "Later" that moved it to the end
     let laterNo = 0;
@@ -210,6 +226,14 @@ const WORKBENCH = (function () {
         drawPop();
       }, () => { /* the numbers of super.js stay */ });
     }
+    function billNode(answer) {
+      const found = bill(answer);
+      if (!found) return null;
+      const body = found.rows.map((one) => h("tr", {title: t(BILL[one.key][1])}, h("td", null, t(BILL[one.key][0])), h("td", {class: "wb-bn"}, one.n === null ? "" : String(one.n)), h("td", {class: "wb-bn"}, one.credits === null ? "-" : amount(one.credits))));
+      const limit = Number(answer.limit) || 0;
+      body.push(h("tr", {class: "wb-bt"}, h("td", null, t("super.bill.total")), h("td", {class: "wb-bn"}, ""), h("td", {class: "wb-bn"}, limit ? amount(found.total) + " / " + amount(limit) : amount(found.total))));
+      return h("table", {class: "wb-bill"}, h("thead", null, h("tr", null, h("th", null, t("super.bill.layer")), h("th", {class: "wb-bn"}, t("super.bill.n")), h("th", {class: "wb-bn"}, t("super.bill.credits")))), h("tbody", null, ...body));
+    }
     let popError = "", popBusy = false;
     function drawPop() {
       if (pop.hidden) return;
@@ -222,7 +246,7 @@ const WORKBENCH = (function () {
         one.addEventListener("click", () => recharge(n));
         return one;
       });
-      pop.replaceChildren(...[h("h5", null, t("super.wb.batt.head")), h("div", {class: "wb-pl"}, line), extra > 0 ? h("div", {class: "wb-pa"}, t("super.wb.batt.added", {n: extra})) : null,
+      pop.replaceChildren(...[h("h5", null, t("super.wb.batt.head")), h("div", {class: "wb-pl"}, line), billNode(talk), extra > 0 ? h("div", {class: "wb-pa"}, t("super.wb.batt.added", {n: extra})) : null,
         h("div", {class: "wb-prow"}, ...buttons), h("div", {class: "wb-pnote"}, t("super.wb.batt.today")), popError ? h("div", {class: "wb-perr", role: "alert"}, popError) : null].filter(Boolean));
     }
     function recharge(amountNow) {
@@ -258,6 +282,8 @@ const WORKBENCH = (function () {
 
     // ---- the queue: items, the current one ----
     const items = () => (queueList ? [...queueList.children].filter((node) => node.classList.contains("item") && !node.hidden) : []);
+    // Step 9: in the deck the cards are rows of the chat and the queue panel keeps one short line for each task that waits (`.sa-bl`, super.js); the count and the empty line follow those.
+    const lines = () => (queueNode ? [...queueNode.querySelectorAll(".sa-bl")].filter((node) => !node.hidden) : []);
     function ordered() {  // the card's order: what was not put "Later" first (the order of the queue), then the later ones in the order they were put
       const list = items(), ids = new Set(list.map((node) => node.dataset.id));
       for (const id of [...later.keys()]) if (!ids.has(id)) later.delete(id);
@@ -265,14 +291,15 @@ const WORKBENCH = (function () {
     }
     function drawQueue() {
       if (!queueList) return;
-      const list = items(), line = ordered(), count = list.length, now = line[0] || null;
+      const list = items(), line = ordered(), count = mode === "wb" ? lines().length : list.length, now = line[0] || null;
       const nowId = now ? now.dataset.id : "";
       panels2.decorate(queueList);  // the task of each item: its avatar and name at the top
       const sig = mode + "|" + count + "|" + line.map((node) => node.dataset.id).join(",");
       for (const node of queueList.children) node.classList.toggle("wb-cur", mode === "focus" && node === now);
       queueEmpty.hidden = count > 0;
       queueEmpty.textContent = superView.note ? superView.note() || t("super.wb.queue.empty") : t("super.wb.queue.empty");  // 1.8.x: before the first answer of the board the list does not know yet: "Checking", or the failure; never "Nothing waits"
-      queueTotal.textContent = count ? String(count) : "";
+      const errs = mode === "wb" ? lines().filter((node) => node.classList.contains("nk-error")).length : 0;  // "17 · ✕ 2": the same numbers as the header (review 2026-11-29: 19 here, 17 there)
+      queueTotal.textContent = count ? (errs && errs < count ? (count - errs) + " · \u2715 " + errs : String(count)) : "";
       for (const badge of [queueCount, dockCount]) { badge.hidden = !count; badge.textContent = count; }
       const shownCard = mode === "focus" && count > 0;
       cardBox.hidden = !shownCard;
@@ -339,6 +366,7 @@ const WORKBENCH = (function () {
       bridge.hidden = !panels2.bridge || mode === "focus";
       sizes();
       // the queue node: in its panel (the deck) or in the card (Focus); the card: at the bottom right, or in the chat above the input (Tall Focus)
+      if (superView.centre) superView.centre(mode === "wb");  // the cards are rows of the chat in the deck, cards of the queue in Focus
       if (queueNode) { const target = mode === "wb" ? queueBody : cardBody; if (queueNode.parentNode !== target) target.append(queueNode); }
       const inChat = mode === "focus" && tall;
       if (inChat) { if (cardBox.parentNode !== sv) sv.insertBefore(cardBox, sv.querySelector(".sa-quick")); } else if (cardBox.parentNode !== root) root.append(cardBox);
@@ -452,6 +480,8 @@ const WORKBENCH = (function () {
       headHome = sv.querySelector(".sa-head");
       moved = headHome ? [...headHome.children].filter((node) => node.classList.contains("sa-pop")) : [];  // the history and the pop-out buttons
       tools.append(...moved);
+      hbarNode = sv.querySelector(".sa-hbar");  // step 9: the header of the deck (what waits, Report, the stop-summary switch) is the top bar's
+      if (hbarNode) { hbarHome = {parent: hbarNode.parentNode, next: hbarNode.nextSibling}; top.insertBefore(hbarNode, batt); }
       if (!root.parentNode) { document.body.append(root); panels2.bind(root); }
       center.append(sv);
       root.hidden = false;
@@ -464,7 +494,7 @@ const WORKBENCH = (function () {
       panels2.intro(root);
       if (queueList) {
         observer = new MutationObserver(changed);
-        observer.observe(queueList, {childList: true, attributes: true, attributeFilter: ["hidden"], subtree: true});
+        observer.observe(queueNode, {childList: true, attributes: true, attributeFilter: ["hidden"], subtree: true});
       }
       const costNode = sv.querySelector(".sa-cost");
       if (costNode) { costObserver = new MutationObserver(costChanged); costObserver.observe(costNode, {childList: true, subtree: true, attributes: true}); }
@@ -482,12 +512,15 @@ const WORKBENCH = (function () {
       closePop();
       panels2.stop();
       if (observer) { observer.disconnect(); observer = null; }
+      if (superView.centre) superView.centre(false);  // the cards go back to the queue of the plain view
       if (costObserver) { costObserver.disconnect(); costObserver = null; }
       cardBox.remove();
       for (const node of queueList ? queueList.children : []) node.classList.remove("wb-cur");
       if (queueNode && queueHome) { if (queueHome.next && queueHome.next.parentNode === queueHome.parent) queueHome.parent.insertBefore(queueNode, queueHome.next); else queueHome.parent.append(queueNode); }
       if (headHome) headHome.append(...moved);
       moved = [];
+      if (hbarNode && hbarHome) { if (hbarHome.next && hbarHome.next.parentNode === hbarHome.parent) hbarHome.parent.insertBefore(hbarNode, hbarHome.next); else hbarHome.parent.append(hbarNode); }
+      hbarNode = hbarHome = null;
       if (home && home.parent) { if (home.next && home.next.parentNode === home.parent) home.parent.insertBefore(sv, home.next); else home.parent.append(sv); }
       root.hidden = true;
       document.documentElement.classList.remove("wb-lock");
@@ -504,5 +537,5 @@ const WORKBENCH = (function () {
     return {node: root, show, hide, update, setVscode, isOpen: () => open, openTask: (name) => { if (open) openTask(name); }};  // openTask: the pop-out's Open (the board shows the deck first)
   }
 
-  return {create, taskOf, stillPet};
+  return {create, taskOf, stillPet, bill};
 })();

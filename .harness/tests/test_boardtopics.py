@@ -11,9 +11,10 @@ import unittest
 from typing import Any, Dict, List
 from unittest import mock
 
+from support import HarnessTestCase
 from test_boardstream import HubCase
 
-from modules.task import boardserve, boardstream, boardtopics
+from modules.task import boardserve, boardstream, boardtopics, superjournal, supernotes
 
 
 def merge(held: Any, delta: Dict[str, Any]) -> Dict[str, Any]:
@@ -142,6 +143,78 @@ class SideTests(unittest.TestCase):
             vrev, trev, view, talk = self.side.current()
         self.assertEqual((trev, talk["state"]), (1, "idle"))
         said.assert_called_once()
+
+
+class NotesSideTests(HarnessTestCase):
+    """Step 6: the `super` topic carries the notes of today, made in the same work that sees a new wait."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.board, self.clock = fake_board(), Clock()
+        self.board.root = self.root
+        self.board.side = boardtopics.Side(self.board, self.clock)
+        self.board.queue = {"status": {}, "mates": [{"task": "orders-nightly-load", "state": "you"}], "items": []}
+        patch = mock.patch.object(boardtopics, "super_view", lambda board: copy.deepcopy(board.queue))
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.addCleanup(lambda: self.board.side.notes.flush())
+
+    def wait(self, since: str = "2026-11-29T10:00:00Z") -> None:
+        self.board.queue["items"] = [{"id": "x", "task": "orders-nightly-load", "why": "plan", "since": since, "title": "Plan waits for you", "detail": "", "waited_s": 5}]
+        self.board.hub.seq += 1
+        self.clock.now += boardtopics.MIN_GAP
+
+    def test_a_new_wait_is_in_the_topic_in_the_same_work_and_the_push_is_inside_the_limit_by_the_hubs_records(self) -> None:
+        conn = boardtopics.Conn(self.board, ["super"], self.clock)
+        conn.lines()
+        self.wait()
+        line = conn.lines()[0]
+        notes = line["queue"]["notes"]
+        self.assertEqual([(note["task"], note["kind"], note["handled"]) for note in notes["items"]], [("orders-nightly-load", "wait", False)])
+        self.assertEqual(notes["items"][0]["said"], "Plan waits for you")
+        self.assertEqual(set(notes["items"][0]), {"id", "task", "kind", "said", "at", "handled"})
+        records = [record for record in self.board.side.lags if record["id"] == notes["items"][0]["id"]]
+        self.assertEqual(len(records), 1)
+        self.assertIsNotNone(records[0]["lag"])
+        self.assertLess(records[0]["lag"], supernotes.LAG_LIMIT)
+        self.assertLessEqual(records[0]["ready"] - records[0]["seen"], supernotes.LAG_LIMIT)
+
+    def test_the_same_wait_seen_again_adds_nothing_to_the_topic_and_a_wait_that_goes_is_handled(self) -> None:
+        conn = boardtopics.Conn(self.board, ["super"], self.clock)
+        self.wait()
+        conn.lines()
+        for _ in range(4):
+            self.wait()
+            conn.lines()
+        self.assertEqual(len(self.board.side.view["notes"]["items"]), 1)
+        self.board.queue["items"] = []
+        self.board.hub.seq += 1
+        self.clock.now += boardtopics.MIN_GAP
+        line = conn.lines()[0]
+        self.assertTrue(line["queue"]["notes"]["items"][0]["handled"])
+
+    def test_a_journal_that_cannot_be_written_does_not_break_the_topic(self) -> None:
+        conn = boardtopics.Conn(self.board, ["super"], self.clock)
+        with mock.patch.object(supernotes.superjournal, "append", side_effect=OSError("blocked")):
+            self.wait()
+            line = conn.lines()[0]
+            self.assertTrue(self.board.side.notes.flush())
+            self.clock.now += boardtopics.MIN_GAP
+            later = conn.lines()  # the writer's failure is told without a new work of the queue
+        self.assertEqual(len(line["queue"]["notes"]["items"]), 1)
+        self.assertTrue(later and later[0]["queue"]["notes"]["memory_only"])
+        self.assertEqual(len(later[0]["queue"]["notes"]["items"]), 1)
+
+    def test_a_board_with_no_root_has_no_notes(self) -> None:
+        board = fake_board()
+        self.assertIsNone(boardtopics.Side(board, self.clock).notes)
+
+    def test_the_journal_has_the_note_after_the_writer_ran(self) -> None:
+        self.wait()
+        self.board.side.current()
+        self.assertTrue(self.board.side.notes.flush())
+        saved = [line for line in superjournal.read(self.root, supernotes.superhome.local_day())["lines"] if line["kind"] == "note"]
+        self.assertEqual([(line["task"], line["why"]) for line in saved], [("orders-nightly-load", "plan")])
 
 
 class ConnTests(unittest.TestCase):

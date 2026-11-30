@@ -1,6 +1,6 @@
 # .workspace
 
-The work area of agents and people. What runs here stays out of git; only this file and three `.gitkeep` files are tracked.
+The work area of agents and people. What runs here stays out of git; only this file and four `.gitkeep` files are tracked.
 
 ## Folders
 
@@ -8,6 +8,7 @@ The work area of agents and people. What runs here stays out of git; only this f
 | --- | --- | --- |
 | `sandbox/tasks/<task>/` | A task folder. One per task; `harness task new` makes it | See the table below |
 | `goals/<id>/` | The goal files of a long task: `GOAL.md`, `TODO.md`, `NOW.md`, `LOG.md`, and `accept/` for complex steps. Made only when the user types `/generic-goal-driven` | People and agents; not writable while a task is open |
+| `super/` | The home of the super agent: its rules, memory, skills, notes and journal. Made file by file as it is used; carried by `harness reinstall`. `README.md` in it says which files you may edit | The board's code only |
 | `reports/` | A folder per task, `tasks/<task>/`, with the task report (`report.md`) and the analysis page (`report.html`): written by itself at `task close`, or again with `harness task report`. The board `board.html`: written by `harness task board` | The CLI |
 
 What a task folder holds:
@@ -48,7 +49,7 @@ How an agent should write is in [workspace.instructions.md](../.github/instructi
 - Admin mode (the session the user ran `admin on` for in the terminal): guardrail files can be changed, except `.harness/runtime/`. The other rules below stay.
 - A session with a task: the edit tools can write this task folder only. `DEV/` can be written only after the user runs `task approve-plan`; when the plan changes, the approval ends. `REQ/` and `REF/` cannot be written.
 - Files in the working tree of a target repository cannot be changed directly (by the edit tools, or by the common terminal spellings with the full path of the repository). Only promote writes them.
-- `.task/`, `REVIEW/`, `SNAPSHOT/`, `OUTBOX/`, `READ/` and the two `.diff` files of a task folder, and the reports under `reports/`, are written by the CLI only. A direct write by an agent is refused.
+- `.task/`, `REVIEW/`, `SNAPSHOT/`, `OUTBOX/`, `READ/` and the two `.diff` files of a task folder, the reports under `reports/` and the whole of `super/`, are written by the CLI only. A direct write by an agent is refused.
 - No `.git` folder and no `refused_paths` of a target repository can be written (terminal spellings included). With a target repository set up, an agent's git write commands need a person's approval, and `push` and the like can never be approved: see [docs/02-features.md](../docs/02-features.md).
 - The gate does not guard reads. Anyone can read skills, instructions and the knowledge base.
 

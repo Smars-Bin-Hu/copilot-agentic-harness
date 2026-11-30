@@ -13,7 +13,7 @@ board-order: 6
 
 # Reinstall: carry the old copy over to the new one
 
-`harness reinstall --from <old copy>` copies what git does not keep from the old copy to this one: the person's tasks, reports, goals, `.harness/runtime/`, `*.override.json` and the knowledge base. The old copy is not changed. Your part is one question, a dry run the user reads, and the check after.
+`harness reinstall --from <old copy>` copies what git does not keep from the old copy to this one: the person's tasks, reports, goals, the super agent's home (`.workspace/super/`), `.harness/runtime/`, `*.override.json` and the knowledge base. The old copy is not changed. Your part is one question, a dry run the user reads, and the check after.
 
 ## When to Use This Skill
 
@@ -26,7 +26,7 @@ board-order: 6
 
 1. **Ask for one thing: the full path of the old copy** (the folder that holds `.harness/` and `AGENTS.md`). It must be a different folder from this repository.
 2. **Dry run.** Run `harness reinstall --from "<path>" --json`. Nothing is written. Show the user, short:
-   - `would_copy`: per group (`tasks`, `reports`, `goals`, `runtime`, `policies`, `knowledge-base`, `company`).
+   - `would_copy`: per group (`tasks`, `reports`, `goals`, `runtime`, `super`, `policies`, `knowledge-base`, `company`).
    - `skipped`: what is in this copy already, with the reason. Nothing is overwritten.
    - `changed_in_old_not_copied`: files changed in the old copy that nothing carries. The user decides what to do with each.
 3. **Hand over the copy.** Tell the user to stop the board of the old copy and close its VS Code windows, then run the same command with `--apply` **in their own terminal**. You cannot run it. It runs `doctor` and checks every copied task at the end.
@@ -41,6 +41,7 @@ board-order: 6
 - **A knowledge base that already has content is not merged.** Only the empty shipped one is replaced by the old one (with its own `.git`).
 - **`--apply` ends with `company sync`.** The copies in `.github/` come from the knowledge base's `company/` folder when it has one. Read `company_sync`: an `error` there is fixed by hand, then `harness company sync`; nothing else is undone.
 - **Do not copy by hand** (`cp`, `Copy-Item`, `mv`). The command skips what exists, keeps the knowledge base's `.git`, and leaves out the debug capture. A hand copy of `runtime/` over a new one mixes sessions.
+- **The super agent's home comes over file by file (`super`).** A file that is in both copies stays as it is here and is listed in `skipped`; `home.json` keeps the old `born`. `doctor` says when the home's format is newer than this copy knows: the board then neither reads nor writes it.
 - **The repository map cache comes over with `runtime/kbmap/`.** If `kb status` still says the map is missing or old, run `kb map` again: a cache of an older version is built again by script, with no model cost.
 
 ## Troubleshooting

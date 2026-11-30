@@ -4,8 +4,8 @@
   check   `check(raw_items, rows, served_actions) -> [proposal]`: each item checked against the rows of the board as they are now. A proposal is `{kind, task, ..., ok, why?}`; what is not ok has a `why` and no button.
           `rows`: the `rows` of `BoardServer.rows()`; `served_actions`: what the board server runs (None: not known, `review set` is then judged by the row alone).
           `kind` `action`: ok when the task is a row of the board and the board offers the action for that row now (its `actions`), or `review set` (open task, `n` 0-9), or `steer` / `stop` (open task that works).
-          `kind` `action` judged from the row state, not from its `actions`: `compact` (open, bound chat, idle), `retry` (open, chat in error that can be resumed), `rename` (`title` 1-200 characters; open or closed), `autorun off` (open, `row["autorun"]` is true), `task link` (open; `ref` is `<type>:<id>`, as the task page takes it), `dismiss action` (open; held calls in `row["super"]["calls"]` or `waiting_why` outbox).
-          `kind` `send`: ok for an open task, paused or not, with or without a chat; the text up to 10000 characters. It carries `steps`, what the card does in order, and `new_chat` (true when `new-chat` is a step): `resume` (paused), `new-chat` (no bound chat, or `new_chat` true), `send`. `/api/super/send` still refuses a paused task: the card resumes first. `kind` `reopen` (1.8.17): `{task, text, checks?}`, ok for a task that is closed and still on the board (an open one is `why: open`: use `send`); `checks` 0-9, else `why: checks`. `kind` `new`: ok for a free, valid folder name. Anything else is `{kind: bad, ok: false, why: bad}`.
+          `kind` `action` judged from the row state, not from its `actions`: `compact` (open, bound chat, idle), `retry` (open, chat in error that can be resumed), `rename` (`title` 1-200 characters; open or closed), `autorun off` (open, `row["autorun"]` is true), `task link` (open; `ref` is `<type>:<id>`, as the task page takes it), `dismiss action` (open; held calls in `row["super"]["calls"]` or `waiting_why` outbox), `save report` (a row of the board, open or closed: the board writes the task's report page to its reports folder).
+          `kind` `send`: ok for an open task, paused or not, with or without a chat; the text up to 10000 characters. It carries `steps`, what the card does in order, and `new_chat` (true when `new-chat` is a step): `resume` (paused), `new-chat` (no bound chat, or `new_chat` true), `send`. `/api/super/send` still refuses a paused task: the card resumes first. `kind` `reopen` (1.8.17): `{task, text, checks?}`, ok for a task that is closed and still on the board (an open one is `why: open`: use `send`); `checks` 0-9, else `why: checks`. `kind` `new`: ok for a free, valid folder name. `kind` `pick` (1.9): `{ref, tasks}`, ok for a `ref` of 1-80 characters and 1-3 different names of rows (`why`: `ref`, `tasks`, `unknown`); never an action. `send` and `reopen` take `fields` `{goal, scope, done}` (each up to 600 characters, `goal` not empty) in place of `text`: the proposal then carries `fields` and a `text` built from them (`fields_text`); `why: fields` when they are not valid. Limits follow the board: `rename` up to 80 characters, `review set` `n` and `reopen` `checks` up to `max_checks` (the `review.max_n` setting, default 5), at most 12 items. Anything else is `{kind: bad, ok: false, why: bad}`.
 """
 
 from __future__ import annotations
@@ -18,15 +18,19 @@ from . import superview, tasklife
 from .common import CommandError
 
 OPEN, CLOSE = "<harness-proposals>", "</harness-proposals>"
-MAX_ITEMS = 8
+MAX_ITEMS = 12
 MAX_TEXT = 2000
 MAX_SEND = 10000  # characters of a `send` proposal: it goes to `/api/super/send`, which takes this much
 MAX_BLOCK = 40000  # characters of one block: more is one bad item, not parsed
 TASK_KINDS = ("qa", "rca", "design", "dev", "test", "kb", "other")
 BOARD_ACTIONS = {"confirm-req", "approve-plan", "approve-promote", "recover", "review extend", "review waive", "approve-action", "send", "answer", "accept", "review dismiss", "review set",
                  "autorun on", "pause", "resume", "close", "archive", "confirm", "question", "steer", "stop", "dismiss action", "task allow", "task link", "test runner",
-                 "compact", "retry", "rename", "autorun off"}
-MAX_TITLE = 200
+                 "compact", "retry", "rename", "autorun off", "save report"}
+MAX_TITLE = 80  # `boardserve.TITLE_MAX`: a longer title passes the check and fails on the board (a test keeps the two equal)
+MAX_CHECKS = 5  # the server's default `review.max_n`; the caller passes the real setting to `check`
+MAX_FIELD = 600  # characters of one of `fields` (goal, scope, done)
+MAX_REF = 80  # characters of the `ref` of a `pick`
+MAX_PICK = 3  # tasks of one `pick`
 LINK_FORM = re.compile(r"^[a-z][a-z0-9]{0,15}:[A-Za-z0-9._#/-]{1,64}$")
 BAD = {"kind": "bad", "ok": False, "why": "bad"}
 
@@ -74,7 +78,7 @@ def row_of(rows: List[Dict[str, Any]], name: Any) -> Optional[Dict[str, Any]]:
     return next((row for row in rows if isinstance(row, dict) and superview.name_of(row) == name), None)
 
 
-def action_of(item: Dict[str, Any], rows: List[Dict[str, Any]], served: Optional[Any]) -> Dict[str, Any]:
+def action_of(item: Dict[str, Any], rows: List[Dict[str, Any]], served: Optional[Any], max_checks: int = MAX_CHECKS) -> Dict[str, Any]:
     task, action = item.get("task"), item.get("action")
     out: Dict[str, Any] = {"kind": "action", "task": task if isinstance(task, str) else "", "action": action if isinstance(action, str) else "", "ok": False}
     row = row_of(rows, task)
@@ -85,7 +89,7 @@ def action_of(item: Dict[str, Any], rows: List[Dict[str, Any]], served: Optional
     open_row = row.get("status") == "open"
     if action == "review set":
         n = item.get("n")
-        if not isinstance(n, int) or isinstance(n, bool) or not 0 <= n <= 9:
+        if not isinstance(n, int) or isinstance(n, bool) or not 0 <= n <= max_checks:
             return dict(out, why="n")
         if not open_row or (served is not None and action not in served):
             return dict(out, why="state")
@@ -103,7 +107,25 @@ def action_of(item: Dict[str, Any], rows: List[Dict[str, Any]], served: Optional
         return STATE_ACTIONS[action](out, item, row)
     if not any(isinstance(one, dict) and one.get("action") == action for one in row.get("actions") or []):
         return dict(out, why="state")
+    if action == "autorun on":
+        return dict(out, ok=True, **preset_of(item))  # the Start form opens filled in with what the person said; they read it and type the code
     return dict(out, ok=True)
+
+
+MAX_BUDGET = 1000  # Credits of a filled-in spend limit
+MODEL_FORM = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$")
+
+
+def preset_of(item: Dict[str, Any]) -> Dict[str, Any]:
+    """What an `autorun on` item may fill in on the Start form: `budget` (Credits, 1 to MAX_BUDGET) and `model` (a model id). Anything else is left out, never an error."""
+    out: Dict[str, Any] = {}
+    budget = item.get("budget")
+    if isinstance(budget, (int, float)) and not isinstance(budget, bool) and 0 < budget <= MAX_BUDGET:
+        out["budget"] = int(budget) if float(budget).is_integer() else round(float(budget), 1)
+    model = item.get("model")
+    if isinstance(model, str) and MODEL_FORM.match(model):
+        out["model"] = model
+    return {"preset": out} if out else {}
 
 
 def chat_of(row: Dict[str, Any]) -> Dict[str, Any]:
@@ -155,7 +177,49 @@ def dismiss_of(out: Dict[str, Any], item: Dict[str, Any], row: Dict[str, Any]) -
     return dict(out, why="state")
 
 
-STATE_ACTIONS = {"compact": compact_of, "retry": retry_of, "rename": rename_of, "autorun off": autorun_off_of, "task link": link_of, "dismiss action": dismiss_of}
+def report_of(out: Dict[str, Any], item: Dict[str, Any], row: Dict[str, Any]) -> Dict[str, Any]:
+    return dict(out, ok=True)  # any row of the board: the report of a closed task is read later
+
+
+STATE_ACTIONS = {"save report": report_of, "compact": compact_of, "retry": retry_of, "rename": rename_of, "autorun off": autorun_off_of, "task link": link_of, "dismiss action": dismiss_of}
+
+
+FIELD_LABELS = (("goal", "Goal"), ("scope", "Scope"), ("done", "Done when"))
+
+
+def fields_of(item: Dict[str, Any]) -> Optional[Dict[str, str]]:
+    """The `fields` of a send or reopen, trimmed: `{goal, scope, done}`. None: the item gives none. `{}`: given but not valid (`goal` empty, a value that is not a string, one over MAX_FIELD)."""
+    found = item.get("fields")
+    if found is None:
+        return None
+    if not isinstance(found, dict):
+        return {}
+    out: Dict[str, str] = {}
+    for key, _label in FIELD_LABELS:
+        value = found.get(key)
+        if value is not None and not isinstance(value, str):
+            return {}
+        out[key] = (value or "").strip()
+        if len(out[key]) > MAX_FIELD:
+            return {}
+    return out if out["goal"] else {}
+
+
+def fields_text(fields: Dict[str, str]) -> str:
+    """The message of valid `fields`: one line each, an empty one left out. A later step replaces this with the task kind's template."""
+    return "\n".join(f"{label}: {fields[key]}" for key, label in FIELD_LABELS if fields.get(key))
+
+
+def message_of(item: Dict[str, Any], out: Dict[str, Any]) -> Optional[str]:
+    """Put the words of a send or reopen into `out`: `fields` win over `text`. Returns the `why` when `fields` are not valid, else None."""
+    fields = fields_of(item)
+    if fields is None:
+        return None
+    if not fields:
+        return "fields"
+    out["fields"] = fields
+    out["text"] = fields_text(fields)
+    return None
 
 
 def send_of(item: Dict[str, Any], rows: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -167,6 +231,10 @@ def send_of(item: Dict[str, Any], rows: List[Dict[str, Any]]) -> Dict[str, Any]:
         return dict(out, why="unknown")
     if row.get("status") != "open":
         return dict(out, why="closed")
+    bad = message_of(item, out)
+    if bad:
+        return dict(out, why=bad)
+    text = out["text"]
     if not text:
         return dict(out, why="empty")
     if len(text) > MAX_SEND:
@@ -176,7 +244,7 @@ def send_of(item: Dict[str, Any], rows: List[Dict[str, Any]]) -> Dict[str, Any]:
     return dict(out, steps=steps, new_chat=fresh, ok=True)
 
 
-def reopen_of(item: Dict[str, Any], rows: List[Dict[str, Any]], max_checks: int = 9) -> Dict[str, Any]:
+def reopen_of(item: Dict[str, Any], rows: List[Dict[str, Any]], max_checks: int = MAX_CHECKS) -> Dict[str, Any]:
     task = item.get("task")
     text = words(item)
     out: Dict[str, Any] = {"kind": "reopen", "task": task if isinstance(task, str) else "", "text": text, "ok": False}
@@ -192,6 +260,10 @@ def reopen_of(item: Dict[str, Any], rows: List[Dict[str, Any]], max_checks: int 
         return dict(out, why="state")
     if checks is not None and (out["checks"] is None or not 0 <= checks <= max_checks):
         return dict(out, why="checks")
+    bad = message_of(item, out)
+    if bad:
+        return dict(out, why=bad)
+    text = out["text"]
     if not text:
         return dict(out, why="empty")
     if len(text) > MAX_SEND:
@@ -220,7 +292,21 @@ def new_of(item: Dict[str, Any], rows: List[Dict[str, Any]]) -> Dict[str, Any]:
     return dict(out, ok=True)
 
 
-def check(raw_items: Optional[List[Any]], rows: Any, served_actions: Optional[Any] = None) -> List[Dict[str, Any]]:
+def pick_of(item: Dict[str, Any], rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """`{kind: pick, ref, tasks}`: the person's words did not name a task; the agent asks which one of up to MAX_PICK. Never an action."""
+    ref, found = item.get("ref"), item.get("tasks")
+    names = [one for one in found if isinstance(one, str)] if isinstance(found, list) else []
+    out: Dict[str, Any] = {"kind": "pick", "ref": ref.strip() if isinstance(ref, str) else "", "tasks": names, "ok": False}
+    if not out["ref"] or len(out["ref"]) > MAX_REF:
+        return dict(out, why="ref")
+    if not isinstance(found, list) or len(names) != len(found) or not 1 <= len(names) <= MAX_PICK or len(set(names)) != len(names):
+        return dict(out, why="tasks")
+    if any(row_of(rows, name) is None for name in names):
+        return dict(out, why="unknown")
+    return dict(out, ok=True)
+
+
+def check(raw_items: Optional[List[Any]], rows: Any, served_actions: Optional[Any] = None, max_checks: int = MAX_CHECKS) -> List[Dict[str, Any]]:
     """The proposals of one answer (see the head). What cannot be judged is not ok."""
     if raw_items is None:
         return []
@@ -231,13 +317,15 @@ def check(raw_items: Optional[List[Any]], rows: Any, served_actions: Optional[An
         kind = item.get("kind") if isinstance(item, dict) else None
         try:
             if kind == "action":
-                found.append(action_of(item, rows, served_actions))
+                found.append(action_of(item, rows, served_actions, max_checks))
             elif kind == "send":
                 found.append(send_of(item, rows))
             elif kind == "reopen":
-                found.append(reopen_of(item, rows))
+                found.append(reopen_of(item, rows, max_checks))
             elif kind == "new":
                 found.append(new_of(item, rows))
+            elif kind == "pick":
+                found.append(pick_of(item, rows))
             else:
                 found.append(dict(BAD))
         except Exception:  # noqa: BLE001 - an item that cannot be judged does not pass

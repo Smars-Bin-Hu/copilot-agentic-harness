@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import unittest
+from pathlib import Path
 from typing import Any, Dict, List
 
 import support  # noqa: F401 - puts the engine on the path
@@ -57,10 +59,11 @@ class SplitTests(BrainCase):
     def test_a_broken_or_too_big_block_is_one_bad_item_and_an_open_block_is_hidden(self) -> None:
         self.assertEqual(superact.split("a <harness-proposals>{oops</harness-proposals>")[1], [None])
         self.assertEqual(superact.split("a <harness-proposals>{}</harness-proposals>")[1], [None])
-        self.assertEqual(superact.split("a " + block(*[{}] * 9))[1], [None])
+        self.assertEqual(superact.split("a " + block(*[{}] * 13))[1], [None])
         self.assertEqual(superact.split("a <harness-proposals>[{\"kind\": \"se")[0], "a")
         self.assertEqual(superact.check([None], rows(), SERVED), [{"kind": "bad", "ok": False, "why": "bad"}])
-        self.assertEqual(check(*[{"kind": "stop"}] * 9)[0]["why"], "bad")
+        self.assertEqual(check(*[{"kind": "stop"}] * 13)[0]["why"], "bad")
+        self.assertEqual(len(superact.split("a " + block(*[{"kind": "stop"}] * 12))[1]), 12)  # 12 items are read
 
     def test_the_block_never_shows_in_talk(self) -> None:
         self.rows = result(*rows())
@@ -148,7 +151,7 @@ class InvalidTests(BrainCase):
         self.assertEqual(self.why({"kind": "action", "task": "rest", "action": "pause"}), "state")
 
     def test_review_set(self) -> None:
-        for n in (-1, 10, "3", None, True, 2.5):
+        for n in (-1, 6, 10, "3", None, True, 2.5):
             self.assertEqual(self.why({"kind": "action", "task": "alpha", "action": "review set", "n": n}), "n")
         self.assertEqual(self.why({"kind": "action", "task": "done", "action": "review set", "n": 1}), "state")
         self.assertEqual(self.why({"kind": "action", "task": "alpha", "action": "review set", "n": 1}, served=["pause"]), "state")
@@ -182,7 +185,7 @@ class InvalidTests(BrainCase):
         self.assertEqual(self.why({"kind": "reopen", "task": "done", "text": " "}), "empty")
         self.assertEqual(self.why({"kind": "reopen", "task": "done"}), "empty")
         self.assertEqual(self.why({"kind": "reopen", "task": "done", "text": "x" * 10001}), "long")
-        for value in (-1, 10, "2", 2.5, True, [1]):
+        for value in (-1, 6, 10, "2", 2.5, True, [1]):
             self.assertEqual(self.why({"kind": "reopen", "task": "done", "text": "x", "checks": value}), "checks", value)
         good = one({"kind": "reopen", "task": "done", "text": "  go again ", "checks": 2})
         self.assertEqual((good["ok"], good["kind"], good["task"], good["text"], good["checks"]), (True, "reopen", "done", "go again", 2))
@@ -255,9 +258,13 @@ class StateActionTests(BrainCase):
     def test_rename_works_on_open_and_closed_tasks(self) -> None:
         self.assertEqual(self.act(row("a"), "rename", title=" New name ")["title"], "New name")
         self.assertTrue(self.act(row("a", status="closed"), "rename", title="t")["ok"])
-        for title in ("", "  ", "x" * 201, 5, None):
+        for title in ("", "  ", "x" * 81, 5, None):
             self.assertEqual(self.act(row("a"), "rename", title=title)["why"], "title")
-        self.assertTrue(self.act(row("a"), "rename", title="x" * 200)["ok"])
+        self.assertTrue(self.act(row("a"), "rename", title="x" * 80)["ok"])
+
+    def test_the_title_limit_is_the_boards(self) -> None:
+        from modules.task import boardserve
+        self.assertEqual(superact.MAX_TITLE, boardserve.TITLE_MAX)
 
     def test_autorun_off(self) -> None:
         self.assertTrue(self.act(row("a", autorun=True), "autorun off")["ok"])
@@ -273,9 +280,76 @@ class StateActionTests(BrainCase):
             self.assertEqual(self.act(row("a"), "task link", ref=ref)["why"], "ref")
         self.assertFalse(self.act(row("a", status="closed"), "task link", ref="ado:1")["ok"])
 
+    def test_save_report_is_ok_for_any_row_of_the_board(self) -> None:
+        for one in (row("a"), row("a", status="closed"), row("a", state="working")):
+            self.assertTrue(self.act(one, "save report")["ok"])
+        self.assertEqual(superact.check([{"kind": "action", "task": "nope", "action": "save report"}], [row("a")], SERVED)[0]["why"], "unknown")
+        self.assertEqual(superact.check([{"kind": "action", "task": "a", "action": "save reports"}], [row("a")], SERVED)[0]["why"], "kind")
+
     def test_dismiss_action_needs_held_calls(self) -> None:
         self.assertTrue(self.act(row("a", **{"super": {"calls": [{"code": "c1"}]}}), "dismiss action")["ok"])
         self.assertTrue(self.act(row("a", why="outbox"), "dismiss action")["ok"])
         self.assertFalse(self.act(row("a", **{"super": {"calls": []}}), "dismiss action")["ok"])
         self.assertFalse(self.act(row("a"), "dismiss action")["ok"])
         self.assertFalse(self.act(row("a", status="closed", **{"super": {"calls": [{"code": "c1"}]}}), "dismiss action")["ok"])
+
+
+class VocabularyTests(BrainCase):
+    def test_review_set_and_reopen_checks_follow_the_cap_given(self) -> None:
+        item = {"kind": "action", "task": "alpha", "action": "review set", "n": 6}
+        self.assertEqual(superact.check([item], rows(), SERVED)[0]["why"], "n")
+        self.assertTrue(superact.check([item], rows(), SERVED, 9)[0]["ok"])
+        self.assertEqual(superact.check([dict(item, n=3)], rows(), SERVED, 2)[0]["why"], "n")
+        self.assertEqual(superact.check([{"kind": "reopen", "task": "done", "text": "x", "checks": 6}], rows(), SERVED)[0]["why"], "checks")
+        self.assertTrue(superact.check([{"kind": "reopen", "task": "done", "text": "x", "checks": 6}], rows(), SERVED, 6)[0]["ok"])
+
+    def test_pick(self) -> None:
+        good = one({"kind": "pick", "ref": " the nightly one ", "tasks": ["alpha", "done"]})
+        self.assertEqual(good, {"kind": "pick", "ref": "the nightly one", "tasks": ["alpha", "done"], "ok": True})
+        for ref in ("", "  ", "x" * 81, 5, None):
+            self.assertEqual(one({"kind": "pick", "ref": ref, "tasks": ["alpha"]})["why"], "ref")
+        for tasks in ([], ["alpha", "busy", "rest", "done"], ["alpha", "alpha"], "alpha", None, ["alpha", 3]):
+            self.assertEqual(one({"kind": "pick", "ref": "x", "tasks": tasks})["why"], "tasks", tasks)
+        self.assertEqual(one({"kind": "pick", "ref": "x", "tasks": ["alpha", "ghost"]})["why"], "unknown")
+        self.assertTrue(one({"kind": "pick", "ref": "x" * 80, "tasks": ["alpha", "busy", "rest"]})["ok"])
+
+    def test_fields_build_the_text(self) -> None:
+        found = one({"kind": "send", "task": "alpha", "fields": {"goal": " rename columns ", "scope": "DEV only", "done": "tests pass"}})
+        self.assertEqual((found["ok"], found["text"]), (True, "Goal: rename columns\nScope: DEV only\nDone when: tests pass"))
+        self.assertEqual(found["fields"], {"goal": "rename columns", "scope": "DEV only", "done": "tests pass"})
+        found = one({"kind": "send", "task": "alpha", "fields": {"goal": "g", "scope": ""}})
+        self.assertEqual(found["text"], "Goal: g")
+        self.assertEqual(superact.fields_text({"goal": "g", "scope": "", "done": "d"}), "Goal: g\nDone when: d")
+        again = one({"kind": "reopen", "task": "done", "fields": {"goal": "g"}, "checks": 1})
+        self.assertEqual((again["ok"], again["text"], again["checks"]), (True, "Goal: g", 1))
+
+    def test_fields_win_over_text_and_text_alone_works(self) -> None:
+        found = one({"kind": "send", "task": "alpha", "text": "plain words", "fields": {"goal": "g"}})
+        self.assertEqual(found["text"], "Goal: g")
+        found = one({"kind": "send", "task": "alpha", "text": "plain words"})
+        self.assertEqual((found["text"], "fields" in found), ("plain words", False))
+
+    def test_bad_fields_are_refused(self) -> None:
+        for fields in ({"goal": "x" * 601}, {"goal": "g", "scope": "x" * 601}, {"goal": "g", "done": "x" * 601}, {"goal": " "}, {"scope": "s"}, {"goal": 5}, {"goal": "g", "scope": 5}, "goal", [], {}):
+            for kind, task in (("send", "alpha"), ("reopen", "done")):
+                self.assertEqual(self.why(kind, task, fields), "fields", (kind, fields))
+        self.assertTrue(one({"kind": "send", "task": "alpha", "fields": {"goal": "x" * 600, "scope": "x" * 600, "done": "x" * 600}})["ok"])
+        self.assertEqual(self.why("send", "alpha", {"goal": "x" * 601}, text="fine"), "fields")  # bad fields are not hidden by a good text
+
+    def why(self, kind: str, task: str, fields: Any, **more: Any) -> str:
+        return superact.check([dict({"kind": kind, "task": task, "fields": fields}, **more)], rows(), SERVED)[0]["why"]
+
+
+class AutorunPresetTests(unittest.TestCase):
+    """GOAL item 1 (H, review 2026-11-29): "autorun on" opens the Start form filled in with what the person said; only a sane budget and a model id pass through."""
+
+    def test_budget_and_model_pass_through_and_bad_ones_are_left_out(self) -> None:
+        self.assertEqual(superact.preset_of({"budget": 20, "model": "claude-sonnet-5.5"}), {"preset": {"budget": 20, "model": "claude-sonnet-5.5"}})
+        for bad in ({"budget": 0}, {"budget": -3}, {"budget": 5000}, {"budget": True}, {"budget": "20"}, {"model": "a b"}, {"model": "x" * 200}, {}):
+            self.assertEqual(superact.preset_of(bad), {}, bad)
+
+    def test_the_page_opens_the_start_form_with_the_preset(self) -> None:
+        web = Path(__file__).resolve().parents[1] / "engine" / "modules" / "task" / "web"
+        self.assertIn("AUTORUN.start(row, item.preset)", (web / "serve.js").read_text(encoding="utf-8"))
+        self.assertIn("function start(row, preset)", (web / "autorun.js").read_text(encoding="utf-8"))
+        self.assertIn('desk.autorun.prefilled', (web / "autorun.js").read_text(encoding="utf-8"))

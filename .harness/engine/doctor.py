@@ -910,6 +910,30 @@ def check_user(report: Report, root: Path) -> None:
         report.ok(say("doctor.user.name", name=found["name"], source=found["source"]))
 
 
+def check_super_home(report: Report, root: Path) -> None:
+    """The home of the super agent (`.workspace/super/`): its `home.json` reads and its format is one this code knows, and the folder can be written. One small file is read; the folder is not scanned. A warning at most: the board works without a home."""
+    try:
+        from modules.task import superhome
+
+        home = superhome.home_dir(root)
+        info = superhome.status(root)
+        shown = {"format": info["format"], "now": superhome.FORMAT, "born": info["born"] or "?"}
+        if info["state"] == "none":
+            report.ok(say("doctor.super_home.none"))
+        elif info["state"] == "newer":
+            report.warn(say("doctor.super_home.newer", **shown))
+        elif info["state"] == "bad":
+            report.warn(say("doctor.super_home.bad"))
+        elif home.is_symlink() or not os.access(str(home), os.W_OK):
+            report.warn(say("doctor.super_home.readonly", folder=".workspace/super"))
+        elif info["state"] == "old":
+            report.ok(say("doctor.super_home.old", **shown))
+        else:
+            report.ok(say("doctor.super_home.ok", **shown))
+    except Exception as error:  # noqa: BLE001 - a check that fails itself must not hurt doctor
+        report.warn(say("doctor.super_home.bad") + f" ({type(error).__name__})")
+
+
 def _connection_fault_names(root: Path) -> set:
     try:
         from core import connections
@@ -1353,7 +1377,7 @@ def check_integrity(report: Report, root: Path) -> None:
 
 PROGRESS = "HARNESS_DOCTOR_PROGRESS"  # set by the board (1.7.43): each step is told on stderr as it starts, for the Enter screen's progress bar
 PROGRESS_MARK = "harness-doctor-step"
-STEPS = ('python', 'interpreter', 'short_command', 'files', 'hook_config', 'extension', 'extension_chats', 'hook_start', 'messages', 'hook_timeouts', 'hook_python', 'hooks_ran', 'logs', 'unseen', 'overrides', 'output', 'user', 'targets', 'location', 'knowledge_base', 'skills', 'company', 'toolpacks', 'integrity', 'standards', 'vscode', 'systems', 'modules')
+STEPS = ('python', 'interpreter', 'short_command', 'files', 'hook_config', 'extension', 'extension_chats', 'hook_start', 'messages', 'hook_timeouts', 'hook_python', 'hooks_ran', 'logs', 'unseen', 'overrides', 'output', 'user', 'super_home', 'targets', 'location', 'knowledge_base', 'skills', 'company', 'toolpacks', 'integrity', 'standards', 'vscode', 'systems', 'modules')
 
 
 PART = "HARNESS_DOCTOR_PART"  # (doctor-split) set by the board: `setup` or `records` runs only that part; anything else (a person's run) runs every step
@@ -1470,6 +1494,8 @@ def run(root: Path, accept: bool = False, accept_hooks: bool = False) -> int:
         sample = check_output(report, root)
     if tick('check_user'):
         check_user(report, root)
+    if tick('check_super_home'):
+        check_super_home(report, root)
     report.topic = "company"
     if tick('check_targets'):
         check_targets(report, root)

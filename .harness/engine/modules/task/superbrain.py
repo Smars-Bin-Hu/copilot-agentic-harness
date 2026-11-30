@@ -161,9 +161,15 @@ CLOSED_CHARS = 300  # of the digest, for the line of the closed tasks
 
 
 def closed_names(result: Any) -> List[str]:
-    """The names of the closed tasks the board still shows (not archived), in board order."""
+    """The names of the closed tasks the board still shows (not archived), in board order, each with the day it was closed when the row has it
+    (scenarios 3, 2026-11-30: a skill "only this week's deliveries" could not tell this week's from older ones)."""
     rows = result.get("rows") if isinstance(result, dict) else None
-    return [superview.name_of(row) for row in rows or [] if isinstance(row, dict) and row.get("status") == "closed"]
+    out = []
+    for row in rows or []:
+        if isinstance(row, dict) and row.get("status") == "closed":
+            day = str(row.get("closed_at") or "")[:10]
+            out.append(superview.name_of(row) + (f" ({day})" if re.match(r"^\d{4}-\d{2}-\d{2}$", day) else ""))
+    return out
 
 
 def closed_line(names: List[str]) -> str:

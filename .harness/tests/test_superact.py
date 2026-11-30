@@ -111,6 +111,8 @@ class SplitTests(BrainCase):
         found = result(row("a"), row("x1", status="closed"), row("x2", status="closed"))
         text = superbrain.digest(superbrain.superview.build(found), "", superbrain.closed_names(found))
         self.assertEqual(text.splitlines()[-1], "Closed (not archived): x1, x2")
+        dated = result(row("x3", status="closed", closed_at="2026-11-28T10:00:00+00:00"), row("x4", status="closed", closed_at="soon"))
+        self.assertEqual(superbrain.closed_names(dated), ["x3 (2026-11-28)", "x4"])  # the day it was closed, when the row has a real one
         self.assertNotIn("Closed", superbrain.digest(superbrain.superview.build(result(row("a")))))
         many = result(*[row(f"closed-{index:03d}-" + "z" * 40, status="closed") for index in range(60)], *[row(f"t{index}") for index in range(80)])
         big = superbrain.digest(superbrain.superview.build(many), "", superbrain.closed_names(many))

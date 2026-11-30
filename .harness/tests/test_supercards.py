@@ -257,3 +257,17 @@ class ScenarioBenchFixTests(unittest.TestCase):
         self.assertIn("drawTeam(mates, served);\n      markBusy();", page)
         self.assertIn("applyMood(); markBusy();", page)
         self.assertIn(".sa-mini,.sa-blr{position:relative}", (WEB / "super.css").read_text(encoding="utf-8"))
+
+
+class QueuedAtOnceTests(unittest.TestCase):
+    """GOAL item 9, measured on a slow copy (2026-11-29): the queued bubble came 708 ms after the keypress, after the server's answer. It is drawn at the keypress now."""
+
+    def test_the_queued_bubble_is_drawn_before_the_server_answers_and_is_rebound(self) -> None:
+        page = (WEB / "super.js").read_text(encoding="utf-8")
+        ask = page.split("async function ask(body, text) {", 1)[1].split("\n    }\n", 1)[0]
+        self.assertLess(ask.index("SUPERFEED.queued({id: local"), ask.index('SERVE.call("/api/super/ask"'))
+        self.assertIn("SUPERFEED.rebind(local, result.id)", ask)
+        self.assertIn("SUPERFEED.unlocal(local)", ask)
+        feed = (WEB / "superfeed.js").read_text(encoding="utf-8")
+        self.assertIn("function rebind(local, id)", feed)
+        self.assertIn("{id: entry.id}", feed)  # the undo uses the server's id once it is known

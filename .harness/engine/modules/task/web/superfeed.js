@@ -206,9 +206,10 @@ const SUPERFEED = (function () {
     const why = str(info.why), cross = h("button", {type: "button", class: "sf-x", title: t("super.feed.unqueue"), "aria-label": t("super.feed.unqueue")}, "✕");
     const line = h("div", {class: "sf-qline"}, h("span", {class: "sf-qtext"}, why ? t("super.feed.queued.held", {why}) : t("super.feed.queued")), cross);
     const row = h("div", {class: "sa-row me sf-queued", "data-queued": id}, h("div", {class: "sa-bub", title: str(info.at) ? str(info.at) : null}, h("div", {class: "sa-ytext"}, text), line));
-    const entry = {row, born: Date.now(), seen: Boolean(info.seen)};
+    const entry = {row, born: Date.now(), seen: Boolean(info.seen), id, local: Boolean(info.local)};  // `local`: drawn at the keypress, before the server gave its id (`rebind`)
+    if (entry.local) cross.disabled = true;  // nothing to take back until the server has it
     queuedRows.set(id, entry);
-    const drop = () => { row.remove(); queuedRows.delete(id); };
+    const drop = () => { row.remove(); queuedRows.delete(entry.id); };
     const sent = () => {  // too late: the words went out before the undo. Say so for a moment instead of letting the bubble vanish as if taken back
       entry.gone = Date.now();
       line.replaceChildren(h("span", {class: "sf-qtext"}, t("super.feed.unqueue.gone")));
@@ -218,7 +219,7 @@ const SUPERFEED = (function () {
       if (cross.disabled) return;
       cross.disabled = true;
       let call;
-      try { call = SERVE.post("/api/super/unqueue", {id}); } catch (error) { call = Promise.reject(error); }
+      try { call = SERVE.post("/api/super/unqueue", {id: entry.id}); } catch (error) { call = Promise.reject(error); }
       call.then((answer) => {
         if (answer && answer.ok === false && answer.why !== "gone") { cross.disabled = false; return; }
         if (answer && answer.why === "gone") sent(); else drop();  // taken back; or sent already: the next talk draws them as a sent message
@@ -237,6 +238,22 @@ const SUPERFEED = (function () {
   }
   // super.js `ask` calls this when the server said "queued": the bubble of the typed words is replaced by this one at once (the talk that lists them later finds it and draws nothing).
   function queued(info) { return queuedBubble(obj(info)); }
+  // The bubble drawn at the keypress gets the server's id (GOAL item 9: "queued" shows at once, 708 ms on a slow copy when it waited for the answer); or goes when the words were not queued after all.
+  function rebind(local, id) {
+    const entry = queuedRows.get(str(local));
+    if (!entry) return;
+    queuedRows.delete(entry.id);
+    if (queuedRows.has(str(id))) { entry.row.remove(); return; }  // the talk drew it first
+    entry.id = str(id); entry.local = false; entry.born = Date.now();
+    entry.row.dataset.queued = entry.id;
+    queuedRows.set(entry.id, entry);
+    const cross = entry.row.querySelector(".sf-x");
+    if (cross) cross.disabled = false;
+  }
+  function unlocal(local) {
+    const entry = queuedRows.get(str(local));
+    if (entry && entry.local) { entry.row.remove(); queuedRows.delete(entry.id); }
+  }
 
   // The talk was merged (all its messages are known): what this file drew may go (a queued message that was sent or taken back), the "pressing" line may change.
   function settle(talk) {
@@ -286,5 +303,5 @@ const SUPERFEED = (function () {
     return [button];
   }
 
-  return {bind, under, refresh, you, queued, settle, quick, waiters};
+  return {bind, under, refresh, you, queued, rebind, unlocal, settle, quick, waiters};
 })();

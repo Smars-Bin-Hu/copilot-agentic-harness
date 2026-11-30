@@ -97,7 +97,7 @@ DID_MAX = 40  # results kept on one exchange
 DID_SAID = 300
 DID_KEYS = ("n", "cid", "kind", "task", "action", "verdict", "why", "status", "said", "at", "file", "sent")  # `sent`: the text a pressed send carried (at most superact.MAX_SEND)  # `file`: what a done `save report` wrote (a path of up to 300 characters, cut below)
 TICK = 1.5  # seconds between two `tick()` of the thread while something is pending
-TICK_QUEUED = 0.25  # ... while words wait in the queue for the running turn to end: they go out within this of its end (GOAL item 9: handed to the host in 0.5 s at most)
+TICK_QUEUED = 0.1  # ... while words wait in the queue for the running turn to end: they go out within this of its end (GOAL item 9: handed to the host in 0.5 s at most)
 TOKENS_KEPT = 20  # turns whose pairing token is remembered
 
 

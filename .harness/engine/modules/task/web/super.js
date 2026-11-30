@@ -1812,17 +1812,25 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       if (!text) field.value = "";
       if (filter) setFilter("");
       const mine = (body && asked(body.kind)) || typed;
-      pendingYou.push(mine);
-      const bubble = addYou(typed, new Date().toISOString());
+      const local = !body && thinkingNow() ? "local-" + Date.now().toString(36) : "";  // it answers now: the words will queue, so they show as queued at the keypress (GOAL item 9)
+      let bubble = null;
+      if (local) SUPERFEED.queued({id: local, text: typed, at: new Date().toISOString(), local: true});
+      else { pendingYou.push(mine); bubble = addYou(typed, new Date().toISOString()); }
       localThink = Date.now();
       applyMood(); drawInput(); schedule(); emit();
       let result;
       try { result = await SERVE.call("/api/super/ask", body || {text: typed}, 30); } catch (error) { result = (error && error.data && typeof error.data === "object" && error.data.why) ? error.data : {ok: false, why: "none"}; }
       if (result && result.ok !== false && result.queued && typeof result.id === "string") {  // queued: one bubble, the queued one (the talk that lists these words finds it and draws nothing more)
-        const at = pendingYou.indexOf(mine); if (at >= 0) pendingYou.splice(at, 1);
-        dropYou(bubble);
-        SUPERFEED.queued({id: result.id, text: typed, at: new Date().toISOString()});
+        if (local) SUPERFEED.rebind(local, result.id);
+        else {
+          const at = pendingYou.indexOf(mine); if (at >= 0) pendingYou.splice(at, 1);
+          dropYou(bubble);
+          SUPERFEED.queued({id: result.id, text: typed, at: new Date().toISOString()});
+        }
         drawInput();
+      } else if (local) {  // not queued after all (the turn ended meanwhile, or a refusal): the plain bubble of before
+        SUPERFEED.unlocal(local);
+        if (!result || result.ok !== false) { pendingYou.push(mine); addYou(typed, new Date().toISOString()); }
       }
       if (result && result.ok === false) {
         localThink = 0;

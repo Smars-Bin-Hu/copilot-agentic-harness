@@ -273,7 +273,7 @@ class GuardLinkTests(LinkCase):
         self.assertNotIn("guard", self.link.chat_of(TASK))
 
     def test_a_new_task_the_guard_refused_is_made_again_with_what_the_board_kept_of_it(self) -> None:
-        made = {"name": "new", "kind": "task", "source": "s", "lang": "en", "permission": "p", "model": {"id": "m1"}, "text": "do it", "session": "ahp-session:/q", "stage": "refused", "error": "unguarded",
+        made = {"name": "new", "kind": "task", "source": "s", "lang": "en", "permission": "p", "model": {"id": "m1"}, "text": "do it", "session": "ahp-session:/q", "stage": "refused", "error": "off",  # `_create` keeps the guard's code as the error (the lab copy: a row refused as "off" was never made again)
                 "made_at": "x", "stage_at": "x", "stage_clock": 0}
         self.link.created.append(made)
         self.link.refused_files["new"] = [{"name": "a.txt"}]

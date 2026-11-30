@@ -1515,9 +1515,10 @@ class VsLink:
         job.result = {"guard": "on"}
 
     def remake(self, name: str) -> bool:
-        """A new task whose chat the guard refused (`refused`, error `unguarded`) is made again from what the board kept of it, once the guard says yes. False: no such row."""
+        """A new task whose chat the guard refused (`refused`, error `unguarded` or the guard's code: off, policy, missing, changed) is made again from what the board kept of it, once the guard says yes.
+        False: no such row."""
         with self.lock:
-            found = [made for made in self.created if made.get("name") == name and made.get("stage") == "refused" and made.get("error") == "unguarded"]
+            found = [made for made in self.created if made.get("name") == name and made.get("stage") == "refused" and made.get("error") in ("unguarded",) + judgeguard.REASONS]
             if not found:
                 return False
             made = found[-1]

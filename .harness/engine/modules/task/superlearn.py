@@ -22,8 +22,7 @@ import os
 import re
 import time
 import uuid
-from calendar import timegm
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -101,7 +100,7 @@ def _today(day: str = "") -> str:
 
 def _stamp(value: Any) -> Optional[float]:
     try:
-        return float(timegm(datetime.strptime(str(value), "%Y-%m-%dT%H:%M:%SZ").timetuple()))
+        return datetime.strptime(str(value), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
     except ValueError:
         return None
 

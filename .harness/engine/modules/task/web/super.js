@@ -188,7 +188,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     // ---------- small helpers ----------
     SUPERFEED.bind({rich: (text) => rich(text), ask: (body, label) => ask(body, label), add: (node, mine) => add(node, mine), data: () => data, talk: () => talk, rows: () => rowsOf() || [],
       front: (task) => { if (options.front) options.front(task || ""); }});  // what superfeed.js draws around an answer (super agent rework, step 9)
-    const rowsNow = () => (typeof STORE !== "undefined" && STORE.on() ? STORE.rows() : rowsOf()) || [];  // the store's rows when it is on: this page's watcher runs before the board page has taken the new rows
+    const rowsNow = () => (typeof STORE !== "undefined" && STORE.on() ? STORE.read().rows : rowsOf()) || [];  // the store's rows when it is on: this page's watcher runs before the board page has taken the new rows
     const rowFor = (task) => rowsNow().find((row) => row.name === task || row.task === task) || {name: task, task, state: "waiting", actions: []};
     const mateOf = (task) => [...team.children].find((node) => node.dataset.task === task) || null;
     const hostBox = () => sv.getBoundingClientRect();
@@ -1251,6 +1251,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       doneLog.push({task: entry.item.task, text: line, at: stamp()});
       if (doneLog.length > 30) doneLog.shift();
     }
+    function cardsFollow() { for (const entry of known.values()) if (!entry.done && entry.sig !== sigOf(entry)) drawActs(entry); }
     function reconcile(items) {
       const top0 = queueList.firstElementChild ? queueList.firstElementChild.dataset.id : "";
       const ids = new Set(items.map((item) => item.id));
@@ -2170,7 +2171,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         if (!STORE.on()) return;
         const sig = JSON.stringify(list.filter((row) => !row.pending).map((row) => [row.name, row.v]));
         if (sig === seen) return;
-        for (const entry of known.values()) if (!entry.done && entry.sig !== sigOf(entry)) drawActs(entry);  // a card's buttons follow the row at once (a plan card stayed locked 30-40 s after the agent stopped, scenario bench 2026-11-29): the queue may come later
+        if (typeof cardsFollow === "function") cardsFollow();  // a card's buttons follow the row at once (a plan card stayed locked 30-40 s after the agent stopped, scenario bench 2026-11-29): the queue may come later
         const first = seen === "";
         seen = sig;
         if (first || !live() || document.hidden) return;

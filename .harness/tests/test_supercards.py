@@ -252,7 +252,7 @@ class ScenarioBenchFixTests(unittest.TestCase):
 
     def test_card_buttons_follow_the_rows_at_once_and_the_workbench_avatars_get_the_mark(self) -> None:
         page = (WEB / "super.js").read_text(encoding="utf-8")
-        self.assertIn("for (const entry of known.values()) if (!entry.done && entry.sig !== sigOf(entry)) drawActs(entry);", page)
+        self.assertIn("if (typeof cardsFollow === \"function\") cardsFollow();", page)
         self.assertIn("function markBusy()", page)
         self.assertIn("drawTeam(mates, served);\n      markBusy();", page)
         self.assertIn("applyMood(); markBusy();", page)

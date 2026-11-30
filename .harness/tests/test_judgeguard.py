@@ -53,6 +53,19 @@ class LookTests(unittest.TestCase):
         self.assertEqual((acts[0]["action"]["type"], acts[0]["action"]["approved"], acts[0]["action"]["selectedOptionId"]), ("chat/toolCallConfirmed", False, "skip"))
         self.assertEqual((acts[1]["why"], acts[1]["turn"], acts[1]["command"]), ("unjudged", "t9", "rm -rf build"))
 
+    def test_a_call_the_gate_answered_with_ask_is_left_to_the_person(self) -> None:
+        """The gate's own question (`ask`) makes Copilot ask the person: that confirmation was judged, so it is neither denied nor a reason to stop; another call that waits still is."""
+        asked = lambda ident: ident == "c1"  # noqa: E731
+        self.assertEqual(judgeguard.look(chat([call("c1")]), CONNECTED, NOW, asked=asked), [])
+        acts = judgeguard.look(chat([call("c1"), call("c2", command="rm x")]), CONNECTED, NOW, asked=asked)
+        self.assertEqual([(act["do"], act.get("call", act.get("why"))) for act in acts], [("deny", "c2"), ("cancel", "unjudged")])
+
+    def test_an_ask_lookup_that_fails_counts_as_not_judged(self) -> None:
+        def broken(ident: str) -> bool:
+            raise RuntimeError("gone")
+        self.assertEqual(kinds(judgeguard.look(chat([call("c1")]), CONNECTED, NOW, asked=broken)), ["deny", "cancel"])
+        self.assertEqual(kinds(judgeguard.look(chat([call("c1")]), CONNECTED, NOW, asked=lambda ident: "yes")), ["deny", "cancel"])  # only a plain True counts
+
     def test_the_consent_is_answered_before_a_denial_and_a_running_call_is_left_alone(self) -> None:
         acts = judgeguard.look(chat([call("c0", status="running"), call("c1", judgeguard.CONSENT_TOOL), call("c2")]), CONNECTED, NOW)
         self.assertEqual(kinds(acts), ["consent", "deny", "cancel"])

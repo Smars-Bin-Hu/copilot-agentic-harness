@@ -42,6 +42,18 @@ function makingRetry(item) {
   });
   return go;
 }
+// (hook extension) The one button of a new task whose chat the board did not make because the harness could not judge its calls: Turn on and send (extensions are off in the agent host), else Check again.
+// Either way the board looks again and, when it may, makes the chat with what was typed.
+function makingGuard(item) {
+  const turnOn = item.guard === "off";
+  const label = t(turnOn ? "desk.guard.turnon" : "desk.guard.check");
+  const go = h("button", {type: "button", class: "act mk-retry", title: t(turnOn ? "desk.guard.turnon.tip" : "desk.guard.check.tip")}, label);
+  go.addEventListener("click", (event) => {
+    event.stopPropagation(); go.disabled = true; go.textContent = t("board.serve.working");
+    ACTIONS.call("/api/guardon", Object.assign({task: item.name}, turnOn ? {} : {check: true}), {act: "guardon"}).then(() => SERVE.done(), (error) => { go.disabled = false; go.textContent = label; SERVE.failed(error, label); });
+  });
+  return go;
+}
 // The marks of a being-created item as one inline node: [circle or red dot] [words] [m:ss] [yellow mark] [note mark] [x].
 function makingMarks(item, short) {
   const info = makingInfo(item);
@@ -57,6 +69,7 @@ function makingMarks(item, short) {
   const mine = Boolean(item.pending) && info.stage === "refused";  // 1.9.x: the person's own row that failed: the reason first, then Retry and the x (a x in front of the reason read as its icon)
   if (mine && !short && item.error) node.append(h("span", {class: "mk-err"}, item.error));
   if (mine && item.form) node.append(makingRetry(item));
+  if (!mine && info.stage === "refused" && item.guard && typeof ACTIONS !== "undefined") node.append(makingGuard(item));
   if ((info.stage === "refused" || info.stage === "lost") && typeof SERVE !== "undefined" && SERVE.post) { node.append(makingDismiss(item)); if (!mine && !short && info.stage === "refused" && item.error) node.append(h("span", {class: "mk-err"}, item.error)); }
   return node;
 }

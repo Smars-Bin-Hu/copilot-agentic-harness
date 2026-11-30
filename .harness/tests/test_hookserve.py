@@ -2077,6 +2077,24 @@ class ExtensionTests(Rig):
         self.service.stop()
         self.assertFalse(hookserve.presence_file(self.root).exists())
 
+    def test_a_call_answered_with_ask_is_remembered_by_its_id(self) -> None:
+        """The board's guard asks `was_asked` before it takes a confirmation Copilot shows for a call nobody judged; the service keeps the newest ASKED_KEEP ids."""
+        self.service.note_asked(json.dumps({"hook_event_name": "PreToolUse", "tool_use_id": "call-1"}))
+        self.service.note_asked(json.dumps({"hookEventName": "preToolUse", "toolCallId": "call-2"}))
+        self.service.note_asked("not json")
+        self.assertEqual((self.service.was_asked("call-1"), self.service.was_asked("call-2"), self.service.was_asked("call-3")), (True, True, False))
+        with mock.patch.object(hookserve, "ASKED_KEEP", 2):
+            self.service.note_asked(json.dumps({"tool_use_id": "call-3"}))
+        self.assertEqual((self.service.was_asked("call-1"), self.service.was_asked("call-3")), (False, True))
+
+    def test_a_judged_ask_is_noted_on_the_way_out(self) -> None:
+        payload = dict(REFUSED, tool_use_id="call-ask")
+        with mock.patch.object(self.service.hook, "answer", return_value={"permissionDecision": "ask", "permissionDecisionReason": "the gate asks"}):
+            output, why = hookclient.ask(json.dumps(payload), self.root)
+        self.assertEqual((output.get("permissionDecision"), why), ("ask", ""))
+        self.assertTrue(self.service.was_asked("call-ask"))
+        self.assertFalse(self.service.was_asked("call-other"))
+
     def test_a_gone_after_stop_does_not_write_the_file_again(self) -> None:
         """`stop` closes the extensions' connections after it removed the file: the "gone" their threads then report must not bring the file back."""
         self.connect("ext-1", "1" * 32)

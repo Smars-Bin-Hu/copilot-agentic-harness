@@ -68,6 +68,8 @@ SKIP_SUFFIXES = (".pyc", ".pyo", ".lock", ".tmp")
 Stamp = Dict[str, Tuple[int, int]]
 
 
+ASKED_KEEP = 500  # (extension) tool call ids answered with `ask` that the service remembers for the board's guard
+
 def presence_file(root: Path) -> Path:
     return runtime_dir(root) / PRESENCE_FILE
 
@@ -221,6 +223,7 @@ class HookService:
         self.presence: Dict[str, Dict[str, Any]] = {}  # (extension) session -> the record of its newest "present" connection, read and written under `present_lock` only
         self.present_lock = threading.Lock()
         self.present_filing = threading.Lock()  # the presence file is written by one thread at a time (taken after `present_lock` is released, never inside it)
+        self.asked: "collections.OrderedDict[str, float]" = collections.OrderedDict()  # (extension) tool call id -> when the engine answered it with `ask`: Copilot then asks the person, and the board's guard must not take that for a call nobody judged. The newest ASKED_KEEP only, under `present_lock`
         self.ending = False  # set by `stop` before it closes the extensions' connections: their "gone" must not write the presence file again after `stop` removed it
         self.on_presence: Optional[Callable[[str, Dict[str, Any]], None]] = None  # (extension) the board sets it; called with the session id and its record (`present`'s shape) each time the record changes state. A mark only, never read by the judgment
         self.local = threading.local()  # the measures of the request this thread serves (`serve_one`, `serve`)
@@ -569,6 +572,8 @@ class HookService:
             if not isinstance(output, dict):
                 return
             board = self.is_board(raw)
+            if output.get("permissionDecision") == "ask":
+                self.note_asked(raw)
             self.say(sock, {"ok": True, "output": output, "mac": sign(self.key, nonce, canonical(output)), "board": board, "bmac": sign(self.key, nonce, "board:1" if board else "board:0")})
             if counting:
                 meter.add("hookserve.call", time.monotonic() - began)
@@ -678,6 +683,26 @@ class HookService:
             record.pop("sock", None)
         if current:
             self.presence_changed(session)
+
+    def note_asked(self, raw: str) -> None:
+        """(extension) Keep the tool call id of a call the engine answered with `ask` (the payload's `tool_use_id`, or `toolCallId`). A helper: never raises."""
+        try:
+            data = json.loads(raw)
+            ident = data.get("tool_use_id") or data.get("toolCallId") if isinstance(data, dict) else None
+            if not isinstance(ident, str) or not ident:
+                return
+            with self.present_lock:
+                self.asked[ident] = time.time()
+                self.asked.move_to_end(ident)
+                while len(self.asked) > ASKED_KEEP:
+                    self.asked.popitem(last=False)
+        except BaseException:  # noqa: BLE001
+            pass
+
+    def was_asked(self, ident: str) -> bool:
+        """(extension) Whether the engine answered this tool call with `ask`: then a confirmation Copilot shows for it is the gate's own question, for the person."""
+        with self.present_lock:
+            return str(ident) in self.asked
 
     def presence_changed(self, session: str) -> None:
         """(extension) A record changed state: write the presence file and tell the board. Both are helpers: neither can raise, and neither is called with `present_lock` held."""

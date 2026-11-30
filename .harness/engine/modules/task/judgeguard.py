@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from core import ahp
 
@@ -87,19 +87,29 @@ def consent_action(turn: str, call: Dict[str, Any]) -> Dict[str, Any]:
     return {"type": "chat/toolCallConfirmed", "turnId": turn, "toolCallId": call["toolCallId"], "approved": True, "selectedOptionId": ALLOW_ONCE}
 
 
-def look(state: Any, presence: Dict[str, Any], now: float, turn_started: Optional[float] = None, approve: Any = None, main: bool = True) -> List[Dict[str, Any]]:
+def _asked(asked: Callable[[str], bool], ident: str) -> bool:
+    try:
+        return asked(ident) is True
+    except Exception:  # noqa: BLE001 - not known: the call is taken as not judged, the strict side
+        return False
+
+
+def look(state: Any, presence: Dict[str, Any], now: float, turn_started: Optional[float] = None, approve: Any = None, main: bool = True, asked: Optional[Callable[[str], bool]] = None) -> List[Dict[str, Any]]:
     """What to do about one chat, from its cached state and the extension's presence (`hookserve.present`: `{state: connected|gone|never, since, why}`) at `now` (epoch seconds), in this order:
       {"do": "consent", "call", "action"}   the extension's own load question: allow once
       {"do": "deny", "call", "command", "action"}   a call that waits for Copilot's confirmation: nobody judged it, so it does not run
       {"do": "cancel", "why": nostart|lost|unjudged, "turn", "started", ...}   stop the running turn (it ends as cancelled)
       {"do": "reset", "value": "default"}   the chat is on a permission that asks for nothing (not the default): put it back
     `turn_started`: when the running turn began (default: read from the state). `approve`: the `autoApprove` value of the chat, or None when not known. `main`: false for the chat of a subagent: its presence is the
-    one of its parent, so only the calls are looked at (a deny there is for the caller to turn into a stop of the parent's turn)."""
+    one of its parent, so only the calls are looked at (a deny there is for the caller to turn into a stop of the parent's turn). `asked`: whether the gate answered a call id with `ask` (`hookserve.was_asked`):
+    Copilot's confirmation of such a call is the gate's question for the person, so it is left to the person (the task page shows it as before)."""
     acts: List[Dict[str, Any]] = []
     active = state.get("activeTurn") if isinstance(state, dict) and isinstance(state.get("activeTurn"), dict) else None
     turn = str(active.get("id") or "") if active else ""
     if turn:
         for call in waiting_calls(state):
+            if call.get("toolName") != CONSENT_TOOL and asked is not None and _asked(asked, str(call["toolCallId"])):
+                continue
             if call.get("toolName") == CONSENT_TOOL:
                 acts.append({"do": "consent", "call": str(call["toolCallId"]), "action": consent_action(turn, call)})
             else:

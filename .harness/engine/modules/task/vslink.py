@@ -258,6 +258,7 @@ class VsLink:
         self.looking: Optional[Callable[[], bool]] = None  # 1.9.x (hub core): true while a page is connected and in front; the board sets it. The models serve what a page shows, so they are not read again while none looks
         self.models_read = False  # the host's models were read once (the first read is made whoever looks)
         self.models_wanted_at = -1e9  # 1.9.x: when a reader of the models (`model_list`, `model_table`, `copilot`) was last called; a plain float, set under `self.lock`
+        self.asked_of: Optional[Callable[[str], bool]] = None  # (hook extension) the board gives `hookserve.was_asked`: a call the gate answered with ask waits for the person, it is not unjudged
         self.presence_of: Optional[Callable[[str], Dict[str, Any]]] = None  # (hook extension) the board gives `hookserve.present` when its judging service runs; None: no guard (no preflight, `_guard` does nothing)
         self.guards: Dict[str, Dict[str, Any]] = {}  # (hook extension) task (or SUPER_KEY) -> {state: off|nostart|lost|unjudged, why, at, call}: why the board refused or stopped; cleared by the next send that goes out; memory only
         self.guard_at = 0.0
@@ -1569,9 +1570,9 @@ class VsLink:
         for key, session, chat, state, subs, approve in plans:
             try:
                 presence = self.presence_of(self._tail(session))
-                todo = [(chat, act) for act in judgeguard.look(state, presence, wall, approve=approve)]
+                todo = [(chat, act) for act in judgeguard.look(state, presence, wall, approve=approve, asked=self.asked_of)]
                 for sub_chat, sub_state in subs:
-                    todo = [(sub_chat, act) for act in judgeguard.look(sub_state, presence, wall, main=False)] + todo
+                    todo = [(sub_chat, act) for act in judgeguard.look(sub_state, presence, wall, main=False, asked=self.asked_of)] + todo
                 if not any(act["do"] == "cancel" for _chat, act in todo):
                     denied = next((act for _chat, act in todo if act["do"] == "deny" and _chat != chat), None)
                     active = state.get("activeTurn") if isinstance(state.get("activeTurn"), dict) else None

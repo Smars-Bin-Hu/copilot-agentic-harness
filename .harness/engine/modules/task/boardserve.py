@@ -987,8 +987,10 @@ class Board:
         for item in making:  # who VS Code says made the chat, and why it refused (1.8.7: told on the placeholder, the window closed at once)
             initiator = item.pop("initiator", "")
             item["warn"] = say("create.warn.initiator", initiator=initiator) if initiator and initiator != "vscode" else ""
-            if item.get("error") == "unguarded":  # (hook extension) the board did not make the chat: it says why in the reason's words
-                item["error"] = vslink.guard_view(self.link.guard_of(str(item.get("name") or ""))).get("reason") or say("send.refused.unguarded")
+            if item.get("error") == "unguarded":  # (hook extension) the board did not make the chat: it says why in the reason's words, and the code picks the row's one button
+                guard = self.link.guard_of(str(item.get("name") or ""))
+                item["error"] = vslink.guard_view(guard).get("reason") or say("send.refused.unguarded")
+                item["guard"] = str(guard.get("why") or "") if guard.get("state") == "off" else ""
             elif item.get("error"):
                 item["error"] = say("host.copilot") if item["error"] == "copilot" else say("host.never") if item["error"] == "never" else say("host.other", error="AhpError") if item["error"] in ("other", "slow") else say("host.said", words=item["error"])
         return {"held_elsewhere": elsewhere, "rows": rows, "making": making, "hidden": hidden, "as_of": utc_now(), "kb_found": self._kb_found(fresh), "archive_to": taskarchive.remembered(self.root), "vscode": self.link.status(),
@@ -4074,6 +4076,7 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
             hooks.on_judged = board.judged  # 1.9.x: the hub learns of a judged call at once; the watch of the hook log and state file is slow while this holds
             hooks.board_session = link.knows_session  # (hook extension) the extension allows what the engine passes only in the chats the board made
             setattr(hooks, "on_presence", link.presence_changed)  # the guard of the link looks at once when an extension connects or goes away
+            link.asked_of = hooks.was_asked  # a confirmation Copilot shows for a call the gate answered with ask is the person's to answer, as before
             link.presence_of = hooks.present  # from now the link checks before it sends and stops a turn that is not judged
             board.hook_touching = True
     try:
@@ -4093,6 +4096,7 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
             board.hook_touching = False
             hooks.on_judged = None
             link.presence_of = None
+            link.asked_of = None
             setattr(hooks, "on_presence", None)
             hooks.stop()  # first: a hook process then finds no service and judges itself
         server.shutdown()

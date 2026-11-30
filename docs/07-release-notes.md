@@ -21,7 +21,7 @@ To see which version you have: `harness --version`.
 
 - **Command hooks**: `.github/hooks/harness.json` is gone. The first board start after the upgrade removes the harness's own copy; a copy you changed stays and `harness doctor` warns. The doctor checks for the hook file and the `PostToolUse` matcher are dropped.
 - **Allow all in board chats**: the Permissions choice is gone from the chat settings, autorun Start no longer sets it, and the gate refuses an agent's command or write that would switch a chat to it. A chat you set to Allow all in the VS Code editor is not run by the harness.
-- **Known risk**: with no extension, reads and read-only commands still run until the board stops the turn. Chats opened in the VS Code editor are not covered.
+- **Known risk**: with no extension, reads and read-only commands still run until the board stops the turn. Chats opened in the VS Code editor are not covered. All of it, and what to do instead: [14 What is not supported](14-not-supported.md).
 
 ## 1.8.61 (1.8.0 – 1.8.61, 2026-11-17 – 2026-11-27)
 

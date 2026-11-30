@@ -8,7 +8,7 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
-## Next (hook extension, no version yet)
+## 1.9.0-beta (a build to try out, 2026-11-30; the full notes of 1.9 come with 1.9.0)
 
 ### Added
 

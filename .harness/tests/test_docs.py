@@ -127,7 +127,7 @@ class ReadmeStructureTests(unittest.TestCase):
     def test_the_readme_shows_the_version_of_the_registry(self) -> None:
         readme = text(REPO / "README.md")
         version = json.loads(text(REPO / ".harness" / "registry.json"))["version"]
-        self.assertIn(f"badge/version-{version}-", readme)
+        self.assertIn(f"badge/version-{version.replace('-', '--')}-", readme)  # shields.io writes a dash of the text as two
         self.assertIn(f"Version {version} ·", readme)
         self.assertIn(f"## {version} (", text(REPO / "docs" / "07-release-notes.md"))
 

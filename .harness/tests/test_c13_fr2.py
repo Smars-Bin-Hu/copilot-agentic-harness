@@ -887,7 +887,7 @@ class IntegrityWordsTests(unittest.TestCase):
 
     def new_version(self) -> None:
         text = self.original[".harness/registry.json"]
-        (self.root / ".harness" / "registry.json").write_text(re.sub(r'"version": "(\d+)\.(\d+)\.(\d+)"', lambda hit: f'"version": "{hit.group(1)}.{hit.group(2)}.{int(hit.group(3)) + 1}"', text, count=1), encoding="utf-8")  # the next version, whatever the current one is
+        (self.root / ".harness" / "registry.json").write_text(re.sub(r'"version": "(\d+)\.(\d+)\.(\d+)[^"]*"', lambda hit: f'"version": "{hit.group(1)}.{hit.group(2)}.{int(hit.group(3)) + 1}"', text, count=1), encoding="utf-8")  # the next version, whatever the current one is
         self.change_a_file()
 
     def test_a_new_version_says_start_the_board_and_not_git(self) -> None:

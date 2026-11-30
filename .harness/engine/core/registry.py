@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -17,7 +18,7 @@ REGISTRY_SCHEMA = {
     "required": ["schema_version", "version", "engine", "modules"],
     "properties": {
         "schema_version": {"type": "integer", "enum": [1]},
-        "version": {"type": "string", "pattern": r"^\d+\.\d+\.\d+$"},
+        "version": {"type": "string", "pattern": r"^\d+\.\d+\.\d+(-[0-9A-Za-z.]{1,16})?$"},  # 1.9.0-beta: a build to try out
         "released": {"type": "string", "pattern": r"^\d{4}-\d{2}-\d{2}$"},
         "copyright": {"type": "string"},
         "contributors": {"type": "array", "items": {"type": "string"}},
@@ -53,8 +54,14 @@ def load_registry(root: Path) -> Dict[str, Any]:
 
 
 def harness_version(root: Path) -> str:
-    """The harness release, `major.minor.patch`. `registry.json` is its only source."""
+    """The harness release, `major.minor.patch`, with a pre-release word after a dash for a build to try out (`1.9.0-beta`). `registry.json` is its only source."""
     return load_registry(root)["version"]
+
+
+def version_numbers(version: str) -> tuple:
+    """The numbers of a version for comparing: `(1, 9, 0)` for `1.9.0` and for `1.9.0-beta` (the word after the dash is no number); `(0,)` when it is no version."""
+    found = re.match(r"\d+(?:\.\d+){0,2}", str(version).strip())
+    return tuple(int(part) for part in found.group(0).split(".")) if found else (0,)
 
 
 BANNER = r"""

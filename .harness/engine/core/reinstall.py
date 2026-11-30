@@ -53,10 +53,9 @@ def say(key: str, /, **values: Any) -> str:
 
 
 def numbers(version: str) -> tuple:
-    try:
-        return tuple(int(part) for part in str(version).split(".")[:3])
-    except ValueError:
-        return (0,)
+    from .registry import version_numbers
+
+    return version_numbers(version)  # `1.9.0-beta` is 1.9.0, not (0,)
 
 
 def source_of(root: Path, raw: str) -> Path:

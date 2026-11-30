@@ -19,7 +19,8 @@ const SUPERGROW = (function () {
   const OP = {set: "super.grow.op.set", add: "super.grow.op.add", drop: "super.grow.op.drop"};
   const FROM = {said: "super.grow.src.said", redo: "super.grow.src.redo", restore: "super.grow.src.restore"};
   const opened = new Set();  // change ids whose before and after are open
-  const sentFix = new Set();  // change ids the person sent a correction for (this page only)
+  const sentFix = new Map();  // change id -> ms: the person sent a correction for it (this page only); it stands as "Corrected" for FIX_MS, then the line says what the board knows
+  const FIX_MS = 120000;
   const calling = new Set();  // change ids with a call in flight
   const sorry = new Map();  // change id -> {why, at}: the short reason of a refused call
   const local = new Map();  // change id -> {state, at}: the state this page set after a call that went through
@@ -70,6 +71,8 @@ const SUPERGROW = (function () {
     return home.state === "undone" ? "undone" : "applied";
   }
   const skippedWhy = (home) => [...new Set(list(home.skipped).map((one) => str(obj(one).why)).filter(Boolean))].join("; ");
+  // The plain note for the parts the board did not write ("1 part not written: ..."): a neutral note, not an error (the change itself went through).
+  const skipNote = (home, why) => { const n = Math.max(1, list(home.skipped).length); return h("div", {class: "sg-skipped", title: why}, n === 1 ? t("super.grow.skip", {why}) : t("super.grow.skip.many", {n, why})); };
   function itemNode(one, undone) {
     const row = obj(one), op = str(row.op), shelf = str(row.shelf);
     const was = typeof row.before === "string" ? row.before : "", now = typeof row.after === "string" ? row.after : "";
@@ -87,7 +90,7 @@ const SUPERGROW = (function () {
   function homeNode(home, lead) {
     const change = str(home.change), why = skippedWhy(home), items = list(home.items).slice(0, MAX_ITEMS);
     const state = change ? stateOf(change, home) : "applied", undone = state === "undone", open = opened.has(change);
-    if (!change) return h("div", {class: "sg-home none"}, h("div", {class: "sg-hrow"}, h("div", {class: "sg-sum"}, h("b", null, t("super.grow.home.none"))), ), why ? h("div", {class: "sg-skip"}, t("super.grow.skip", {why})) : null);
+    if (!change) return h("div", {class: "sg-home none"}, h("div", {class: "sg-hrow"}, h("div", {class: "sg-sum"}, h("b", null, t("super.grow.home.none"))), ), why ? skipNote(home, why) : null);
     const say = str(home.say).trim(), cnt = wordsOfCounts(obj(home.counts));
     const sum = h("div", {class: "sg-sum", role: "button", tabindex: "0", "aria-expanded": open ? "true" : "false", title: say}, h("b", null, t(lead)), " " + (say || cnt));
     const toggle = () => { if (opened.has(change)) opened.delete(change); else opened.add(change); redraw(); };
@@ -96,15 +99,17 @@ const SUPERGROW = (function () {
     const busy = calling.has(change);
     const button = (key, tip, main, run) => { const node = h("button", {type: "button", class: "sg-btn" + (main ? " main" : ""), title: t(tip), disabled: busy ? "disabled" : null}, t(key)); node.addEventListener("click", () => { if (!node.disabled) run(); }); return node; };
     const btns = [];
-    const fixedBy = list(home.fixed_by).length > 0;  // a later correction of this change stands: this line points at it
+    const standing = list(home.fixed_by).filter((id) => { const one = local.get(str(id)); return !(one && one.state === "undone" && Date.now() - one.at < LOCAL_MS * 6); });  // a correction undone on this page does not count, whatever the last talk said
+    const fixedBy = standing.length > 0;  // a later correction of this change stands: this line points at it
+    const sent = sentFix.has(change) && Date.now() - sentFix.get(change) < FIX_MS && !list(home.fixed_by).length;
     if (undone) btns.push(h("span", {class: "sg-tag"}, t("super.grow.cnt.undone")), button("super.grow.redo", "super.grow.redo.tip", true, () => changeCall(change, "redo")));
     else {
       btns.push(button("super.grow.undo", "super.grow.undo.tip", false, () => changeCall(change, "undo")));
-      btns.push(fixedBy ? h("span", {class: "sg-tag", title: t("super.grow.fixed.by.tip")}, t("super.grow.fixed.by")) : sentFix.has(change) ? h("span", {class: "sg-tag"}, t("super.grow.fixed")) : button("super.grow.fix", "super.grow.fix.tip", true, () => { if (ctx && typeof ctx.correct === "function") ctx.correct(change, say || cnt); }));
+      btns.push(fixedBy ? h("span", {class: "sg-tag", title: t("super.grow.fixed.by.tip")}, t("super.grow.fixed.by")) : sent ? h("span", {class: "sg-tag", title: t("super.grow.fixed.tip")}, t("super.grow.fixed")) : button("super.grow.fix", "super.grow.fix.tip", true, () => { if (ctx && typeof ctx.correct === "function") ctx.correct(change, say || cnt); }));
     }
     const fixes = str(home.redo_of) ? h("span", {class: "sg-tag", title: t("super.grow.fixes.tip")}, t("super.grow.fixes")) : null;  // this change corrected an earlier one
     const out = h("div", {class: "sg-home" + (undone ? " undone" : "") + (open ? " open" : "")}, h("div", {class: "sg-hrow"}, sum, cnt ? h("span", {class: "sg-cnt", title: t("super.grow.cnt.tip")}, (undone ? t("super.grow.cnt.undone") + " · " : "") + cnt) : null, fixes, h("span", {class: "sg-btns"}, btns)));
-    if (why) out.append(h("div", {class: "sg-skip"}, t("super.grow.skip", {why})));
+    if (why) out.append(skipNote(home, why));
     const bad = change ? sorry.get(change) : null;
     if (bad) out.append(h("div", {class: "sg-skip", role: "status"}, t("super.grow.failed", {why: bad.why})));
     if (open) out.append(h("div", {class: "sg-diff"}, items.map((one) => itemNode(one, undone))));
@@ -113,7 +118,7 @@ const SUPERGROW = (function () {
   // A string that changes when what the line draws changes (superfeed.js adds it to the sign of an answer).
   const sig = (message) => { const home = obj(message && message.home); return JSON.stringify([home.change, home.say, home.state, home.counts, list(home.skipped).length, list(home.items).length, home.redo_of, list(home.fixed_by)]); };
   // The person sent a correction for this change: its Correct button becomes a mark.
-  function corrected(change) { if (change) { sentFix.add(change); redraw(); } }
+  function corrected(change) { if (change) { sentFix.set(change, Date.now()); redraw(); } }
 
   // ---------- the counts of the button on the robot ----------
   function countOf(answer) {
@@ -177,7 +182,7 @@ const SUPERGROW = (function () {
     const id = str(one.id), text = str(one.text), from = str(one.from), said = str(one.said), versions = list(one.versions).filter((v) => v && typeof v === "object" && Number.isInteger(v.n));
     const used = typeof one.used === "number" && one.used >= 0 ? one.used : null;
     const tag = shelf === "rule" ? tagWords(str(one.tag)) : "";
-    const meta = h("div", {class: "sg-meta"}, h("span", {class: "sg-src " + (SRC_CLASS[from] || "s3")}, t(FROM[from] || "super.grow.src.other")), tag ? h("span", null, tag) : null, str(one.date) ? h("span", null, str(one.date)) : null, used === null ? null : h("span", null, t("super.grow.used", {n: used})));
+    const meta = h("div", {class: "sg-meta"}, h("span", {class: "sg-src " + (SRC_CLASS[from] || "s3")}, t(FROM[from] || "super.grow.src.other")), tag ? h("span", null, tag) : null, str(one.date) ? h("span", null, str(one.date)) : null, used === null ? null : h("span", null, t(used === 1 ? "super.grow.used.one" : "super.grow.used", {n: used})));
     const older = h("button", {type: "button", class: "sg-btn", title: t("super.grow.versions.tip"), disabled: versions.length ? null : "disabled"}, t("super.grow.versions"));
     older.addEventListener("click", () => { if (picked.has(id)) picked.delete(id); else picked.add(id); if (lastList) paint(lastList); });
     const del = h("button", {type: "button", class: "sg-btn", title: t("super.grow.delete.tip")}, t("super.grow.delete"));
@@ -194,7 +199,7 @@ const SUPERGROW = (function () {
     if (picked.has(id)) {
       node.append(h("div", {class: "sg-vers"}, h("div", {class: "sg-vhead"}, t("super.grow.versions.head")), versions.map((v) => {
         const key = id + "#" + v.n, open = previewing.has(key), then = typeof v.text === "string" ? v.text : "";
-        const pick = h("div", {class: "sg-ver" + (open ? " on" : ""), role: "button", tabindex: "0", "aria-expanded": open ? "true" : "false"}, t("super.grow.version", {n: v.n, date: str(v.date)}));
+        const pick = h("div", {class: "sg-ver" + (open ? " on" : ""), role: "button", tabindex: "0", "aria-expanded": open ? "true" : "false"}, t("super.grow.version", {n: v.n, date: str(v.date), time: str(v.time)}).trim());
         const toggle = () => { if (previewing.has(key)) previewing.delete(key); else previewing.add(key); if (lastList) paint(lastList); };
         pick.addEventListener("click", toggle);
         pick.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggle(); } });
@@ -202,9 +207,9 @@ const SUPERGROW = (function () {
         const back = h("button", {type: "button", class: "sg-btn main"}, t("super.grow.version.put"));
         back.addEventListener("click", () => { back.disabled = true; post({op: "restore", item: id, version: v.n}).then((answer) => {
           if (answer.ok === false) { back.disabled = false; toast(t("super.grow.failed", {why: str(answer.reason || answer.why)})); return; }
-          picked.delete(id); previewing.delete(key); toast(t("super.grow.put.back", {date: str(v.date)})); counting();
+          picked.delete(id); previewing.delete(key); toast(t("super.grow.put.back", {date: (str(v.date) + " " + str(v.time)).trim()})); counting();
         }); });
-        return h("div", {class: "sg-vwrap"}, pick, h("div", {class: "sg-dif"}, h("div", {class: "sg-where"}, t("super.grow.version.now")), h("div", {class: "sg-b"}, text), h("div", {class: "sg-where"}, t("super.grow.version.then", {date: str(v.date)})), h("div", {class: "sg-a"}, then || "-"), h("div", {class: "sg-vgo"}, back)));
+        return h("div", {class: "sg-vwrap"}, pick, h("div", {class: "sg-dif"}, h("div", {class: "sg-where"}, t("super.grow.version.now")), h("div", {class: "sg-b"}, text), h("div", {class: "sg-where"}, t("super.grow.version.then", {date: (str(v.date) + " " + str(v.time)).trim()})), h("div", {class: "sg-a"}, then || "-"), h("div", {class: "sg-vgo"}, back)));
       })));
     }
     return node;
@@ -218,6 +223,7 @@ const SUPERGROW = (function () {
   const STEP = {"save report": "super.act.report", accept: "board.action.accept", archive: "board.action.archive", close: "board.action.close", pause: "board.action.pause", resume: "board.action.resume", stop: "board.action.stop", retry: "super.act.retry", compact: "super.act.compact"};
   const stepWord = (act) => (STEP[act] ? t(STEP[act]) : act);
   const RSTATE = {trial: "super.lines.routine.state.trial", on: "super.lines.routine.state.on", archived: "super.lines.routine.state.archived"};
+  const RSTATE_TIP = {trial: "super.lines.routine.state.trial.tip", on: "super.lines.routine.state.on.tip", archived: "super.lines.routine.state.archived.tip"};
   function routineRow(one) {
     const name = str(one.name), item = name + "/SKILL.md", steps = list(one.steps).map(stepWord).join(" > "), uses = typeof one.uses === "number" && one.uses >= 0 ? one.uses : 0;
     const del = h("button", {type: "button", class: "sg-btn", title: t("super.grow.delete.tip")}, t("super.grow.delete"));
@@ -229,8 +235,8 @@ const SUPERGROW = (function () {
         counting();
       });
     });
-    const meta = h("div", {class: "sg-meta"}, h("span", {class: "sg-src s3"}, t(RSTATE[str(one.state)] || RSTATE.trial)), h("span", {title: steps}, steps), h("span", null, t("super.grow.used", {n: uses})), h("span", {class: "sg-btns"}, del));
-    return h("div", {class: "sg-item"}, h("div", {class: "sg-it", title: str(one.text) || null}, h("b", null, name), str(one.text) ? " " + str(one.text) : ""), meta);
+    const meta = h("div", {class: "sg-meta"}, h("span", {class: "sg-src s3", title: t(RSTATE_TIP[str(one.state)] || RSTATE_TIP.trial)}, t(RSTATE[str(one.state)] || RSTATE.trial)), h("span", {title: steps}, steps), h("span", null, t(uses === 1 ? "super.grow.used.one" : "super.grow.used", {n: uses})), h("span", {class: "sg-btns"}, del));
+    return h("div", {class: "sg-item"}, h("div", {class: "sg-it", title: str(one.text) || null}, h("b", {class: "sg-rname"}, name), str(one.text) ? h("div", {class: "sg-rdesc"}, str(one.text)) : null), meta);
   }
   // A name the person uses for a task (`names.json`): Delete takes the name away (no undo: it is made again after two more presses of the same button).
   function nameRow(one) {

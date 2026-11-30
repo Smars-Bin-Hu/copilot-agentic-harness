@@ -181,7 +181,7 @@ assert.ok(text(1).includes("Not archived yet · archives in 7 s"), text(1));
 assert.strictEqual(node.byClass("sf-bar").length, 2);
 assert.ok(parseInt(node.byClass("sf-bar")[0].style.width) > 50);
 assert.ok(text(2).includes("✓") && text(2).includes("Undo"));
-assert.ok(text(3).includes("↶") && text(3).includes("Undone · the board pressed resume") && text(3).includes("Redo") && !text(3).includes("nothing was sent"));
+assert.ok(text(3).includes("↶") && text(3).includes("You undid it. The board pressed resume to put it back.") && text(3).includes("Redo") && !text(3).includes("nothing was sent"));
 assert.ok(text(4).includes("Undone, nothing was sent") && text(4).includes("Redo"));
 assert.ok(rows[3].className.includes("undone"));
 assert.ok(text(5).includes("✓") && text(5).includes("Can't undo") && !text(5).includes("Undo"));

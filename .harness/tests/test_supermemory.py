@@ -236,7 +236,7 @@ class UndoTests(MemoryCase):
         item = listed["shelves"]["rule"][0]
         self.assertEqual((item["id"], item["text"], item["from"], item["said"], [one["n"] for one in item["versions"]]), ("R1", "v3 text.", "said", "please", [1, 2]))
         self.assertEqual([one["text"] for one in item["versions"]], ["v1 text.", "v2 text."])  # the panel shows the old words before the person puts one back
-        self.assertTrue(all(set(one) == {"n", "date", "text"} for one in item["versions"]))
+        self.assertTrue(all(set(one) == {"n", "date", "time", "text"} for one in item["versions"]))
         done = supermemory.learned(self.root, {"op": "restore", "item": "R1", "version": 1}, DAY)
         self.assertTrue(done["ok"], done)
         self.assertEqual(self.read("INSTRUCTIONS.md"), original)

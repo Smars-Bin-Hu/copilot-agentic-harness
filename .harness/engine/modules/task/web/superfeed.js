@@ -306,7 +306,7 @@ const SUPERFEED = (function () {
     if (!id || !text || queuedRows.has(id) || !ctx || typeof ctx.add !== "function") return Boolean(id && queuedRows.has(id));
     const why = str(info.why), cross = h("button", {type: "button", class: "sf-x", title: t("super.feed.unqueue"), "aria-label": t("super.feed.unqueue")}, "✕");
     const line = h("div", {class: "sf-qline"}, h("span", {class: "sf-qtext"}, why ? t("super.feed.queued.held", {why}) : t("super.feed.queued")), cross);
-    const row = h("div", {class: "sa-row me sf-queued", "data-queued": id}, h("div", {class: "sa-bub", title: str(info.at) ? str(info.at) : null}, h("div", {class: "sa-ytext"}, text), line));
+    const row = h("div", {class: "sa-row me sf-queued", "data-queued": id}, h("div", {class: "sa-bub", title: str(info.at) ? str(info.at) : null}, h("div", {class: "sa-ytext"}, info.redo || /^\/redo\s+\S/.test(text) ? t("super.grow.fix.said", {say: text.replace(/^\/redo\s+/, "")}) : text), line));  // a correction reads "Correction: <words>", not the command
     const entry = {row, born: Date.now(), seen: Boolean(info.seen), id, local: Boolean(info.local)};  // `local`: drawn at the keypress, before the server gave its id (`rebind`)
     if (entry.local) cross.disabled = true;  // nothing to take back until the server has it
     queuedRows.set(id, entry);

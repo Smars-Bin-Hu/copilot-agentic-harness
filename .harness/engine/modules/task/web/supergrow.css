@@ -17,7 +17,7 @@ a.sg-task:hover{text-decoration:underline}
 .sg-home.undone{border-left-color:var(--line2)}
 .sg-home.none{border-left-color:var(--bad)}
 .sg-hrow{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:flex-start;min-width:0}
-.sg-sum{flex:1 1 200px;min-width:0;font-size:12.5px;cursor:pointer;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.sg-sum{flex:1 1 200px;min-width:0;font-size:12.5px;cursor:pointer;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;overflow-wrap:break-word}
 .sg-sum::before{content:"\25B8  ";color:var(--soft)}
 .sg-home.open .sg-sum{-webkit-line-clamp:unset;line-clamp:unset;display:block}
 .sg-home.open .sg-sum::before{content:"\25BE  "}
@@ -93,7 +93,7 @@ a.sg-task:hover{text-decoration:underline}
 .sg-k{flex:none;min-width:3.4em;padding:0 6px;font-size:11.5px;border-radius:999px;text-align:center;border:1px solid var(--line2);color:var(--soft);white-space:nowrap}
 .sg-k.ok{color:var(--good);border-color:var(--good-line)}.sg-k.bad{color:var(--bad);border-color:var(--bad-line)}.sg-k.hot{color:var(--hot);border-color:var(--hot-line)}.sg-k.run{color:var(--run);border-color:var(--run-line)}
 .sg-at{flex:none;font-family:var(--mono,ui-monospace,Menlo,Consolas,monospace);font-size:11.5px;color:var(--soft)}
-.sg-t{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--soft)}
+.sg-t{flex:1 1 0;min-width:0;overflow-wrap:anywhere;color:var(--soft)}
 .sg-amore{font-size:11.5px;color:var(--soft);margin-top:2px}
 /* the input while a change is corrected */
 .sa-box{position:relative}
@@ -101,9 +101,6 @@ a.sg-task:hover{text-decoration:underline}
 .sg-fixtag{display:flex;gap:6px;align-items:center;padding:0 0 6px;font-size:11.5px;color:var(--run);min-width:0}
 .sg-fixtag[hidden]{display:none}
 .sg-fixsay{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;border:1px solid var(--run-line);background:var(--run-bg);border-radius:999px;padding:0 10px}
-.sg-ghost{position:absolute;left:13px;top:9px;line-height:22px;pointer-events:none;font-size:13.5px;color:var(--soft);white-space:nowrap;overflow:hidden;right:56px}
-.sg-ghost[hidden]{display:none}
-.sg-ghost i{font-style:normal;visibility:hidden}
 /* the page Today */
 .sa .sg-day{flex:1;min-height:0;overflow:auto;padding:12px 14px 20px;overscroll-behavior:contain}
 .sa .sg-day[hidden]{display:none}
@@ -194,3 +191,9 @@ a.sg-task:hover{text-decoration:underline}
 .sg-vwrap .sg-dif{margin:3px 0 4px 8px}
 .sg-vgo{margin-top:4px;display:flex;justify-content:flex-end}
 .sg-tag{max-width:100%}
+.sg-skipped{margin-top:3px;font-size:11.5px;color:var(--soft);overflow-wrap:anywhere}
+.sg-rname{display:block;overflow-wrap:anywhere}
+.sg-rdesc{margin-top:2px;color:var(--soft);font-size:12px;overflow-wrap:anywhere}
+.sg-trow .sg-rs[title]{cursor:help}
+.sg-diary p[title]{cursor:help}
+.sg-fixing .sa-field::placeholder{color:var(--soft)}

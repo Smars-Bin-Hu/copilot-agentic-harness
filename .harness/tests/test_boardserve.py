@@ -505,7 +505,7 @@ class HookAckTests(ServeCase):
         folder = Path(self.home) / "session-state" / "s1"
         folder.mkdir(parents=True, exist_ok=True)
         rows = [{"type": "hook.end", "timestamp": stamp, "data": {"hookInvocationId": f"h{number}", "hookType": "preToolUse", "success": False,
-                                                              "error": {"message": "HookTimeoutError: Hook command timed out after 120 seconds: x"}}} for number, stamp in enumerate(stamps)]
+                                                              "error": {"message": "HookTimeoutError: Hook command timed out after 600 seconds: x"}}} for number, stamp in enumerate(stamps)]
         (folder / "events.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
 
     def test_only_the_paired_browser_acknowledges_and_never_beyond_what_it_showed(self) -> None:

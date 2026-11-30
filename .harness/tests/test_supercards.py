@@ -238,3 +238,10 @@ class PressedByTheBoardTests(unittest.TestCase):
         self.assertIn("state.box.hidden = !rows.length;", page)
         self.assertIn('one.auto !== "do" && ACT_ALL.includes(one.action)', page)
         self.assertIn(".sa-act[hidden]{display:none}", (WEB / "super.css").read_text(encoding="utf-8"))
+
+
+class ReportBubbleTests(unittest.TestCase):
+    def test_the_report_button_draws_one_bubble_of_the_person(self) -> None:
+        page = (WEB / "super.js").read_text(encoding="utf-8")
+        self.assertIn('kind === "report" ? REPORT_ASKED', page)  # the bubble the button drew is matched with the server's "Progress report" line (real run 2026-11-29: two bubbles)
+        self.assertIn("pendingYou.indexOf(asked(message.kind) || message.text)", page)

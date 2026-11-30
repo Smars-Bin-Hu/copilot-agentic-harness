@@ -181,6 +181,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const queued = new Set();
     const seenTalk = new Set();
     const SUMMARY_ASKED = "\u0000summary";  // stands for a summary request in pendingYou: the server writes its own words for it
+    const REPORT_ASKED = "\u0000report";  // the same for the header's Report button (the server writes "Progress report")
+    const asked = (kind) => (kind === "summary" ? SUMMARY_ASKED : kind === "report" ? REPORT_ASKED : "");
     const pendingYou = [];  // what the person typed, until the agent's list has it too
 
     // ---------- small helpers ----------
@@ -746,9 +748,9 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         seenTalk.add(message.id);
         if (message.role === "you") {
           if (SUPERFEED.you(message)) continue;  // words typed while it answered: superfeed.js draws them, with an undo
-          const at = pendingYou.indexOf(message.kind === "summary" ? SUMMARY_ASKED : message.text);  // a summary request is shown with the button's own label
+          const at = pendingYou.indexOf(asked(message.kind) || message.text);  // a summary request is shown with the button's own label
           if (at >= 0) { pendingYou.splice(at, 1); continue; }
-          typingBubble(false); addYou(message.kind === "summary" ? t("super.quick.summary") : message.text, message.at);
+          typingBubble(false); addYou(message.kind === "summary" ? t("super.quick.summary") : message.kind === "report" ? t("super.head.report") : message.text, message.at);
         } else {
           typingBubble(false);
           if (localThink && Date.parse(message.at || "") >= localThink - 5000) localThink = 0;
@@ -1799,7 +1801,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       if (!typed) return;
       if (!text) field.value = "";
       if (filter) setFilter("");
-      const mine = body && body.kind === "summary" ? SUMMARY_ASKED : typed;
+      const mine = (body && asked(body.kind)) || typed;
       pendingYou.push(mine);
       const bubble = addYou(typed, new Date().toISOString());
       localThink = Date.now();
@@ -2226,7 +2228,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
           line: one.state === "sent" ? t("super.route.waiting") : one.state === "queued" ? t("super.route.queued") : one.state === "failed" ? t(routeKey(one.why || one.end)) : ""});
       }
       out.sort((a, b) => a.at.localeCompare(b.at));
-      pendingYou.forEach((text, at) => out.push({id: "p" + at + text, role: "you", text: text === SUMMARY_ASKED ? t("super.quick.summary") : text, at: "", pending: true}));
+      pendingYou.forEach((text, at) => out.push({id: "p" + at + text, role: "you", text: text === SUMMARY_ASKED ? t("super.quick.summary") : text === REPORT_ASKED ? t("super.head.report") : text, at: "", pending: true}));
       return out;
     }
     // What the person types in the pop-out goes the way the view's own input sends it: "@task words" is a direct message (directSend), any other words ask the super agent (ask). {ok, text}: the line to show.

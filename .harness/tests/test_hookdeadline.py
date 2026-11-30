@@ -1,4 +1,4 @@
-"""The hook answers before Copilot stops waiting for it (hook concurrency). Copilot waits `LIMIT` seconds (`timeoutSec` of `.github/hooks/harness.json`) and then runs the call without the harness; `launch.py` loads `hookdeadline.py`, which answers `MARGIN` seconds before that,
+"""The hook answers before Copilot stops waiting for it (hook concurrency). Copilot waits `LIMIT` seconds for a hook and then runs the call without the harness; `launch.py` loads `hookdeadline.py`, which answers `MARGIN` seconds before that,
 counted from the `timestamp` of the payload: a refusal for a tool call, the words as context for a prompt or a session start, `{}` for any other event, and one line in the log of the session. See
 `.claude/loops/2026-11-25-hook-concurrency/DESIGN.md` section 2.
 
@@ -571,14 +571,12 @@ class TheLine(HarnessTestCase):
 
 
 class TheLimit(unittest.TestCase):
-    def test_the_limit_is_every_timeout_of_the_hook_configuration(self) -> None:
-        configured = json.loads((REPO / ".github" / "hooks" / "harness.json").read_text(encoding="utf-8"))["hooks"]
-        seen = [(event, key, entry[key]) for event, entries in configured.items() for entry in entries for key in ("timeout", "timeoutSec") if key in entry]
-        self.assertTrue(seen)
-        self.assertEqual({value for _, _, value in seen}, {deadline.LIMIT}, sorted(seen))
-        self.assertEqual(sum(1 for entries in configured.values() for _ in entries) * 2, len(seen), "each entry has both keys")
+    def test_the_limit_is_the_wait_of_copilot_and_the_extension_answers_before_it(self) -> None:
+        self.assertFalse((REPO / ".github" / "hooks").exists(), "no command hook file: nothing sets a timeout in the repository")
         self.assertEqual(deadline.LIMIT, 600, "the owner's decision: Copilot waits 600 s, the hook answers by itself at second 540")
-        self.assertEqual({value for _, _, value in seen}, {600})
+        text = (REPO / ".github" / "extensions" / "harness" / "hooks.mjs").read_text(encoding="utf-8")
+        due = int(re.search(r"export const DUE = (\d+);", text).group(1))
+        self.assertEqual(due, deadline.LIMIT - deadline.MARGIN, "the extension's own deadline is the hook process's")
 
     def test_the_client_waits_are_fitted_to_the_deadline(self) -> None:
         self.assertEqual(hookclient.ENDS, deadline.LIMIT - deadline.MARGIN)

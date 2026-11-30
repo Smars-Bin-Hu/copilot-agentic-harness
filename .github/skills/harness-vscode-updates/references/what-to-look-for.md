@@ -15,7 +15,7 @@ Read these sections of a release page. Section names change now and then; go by 
 
 | Topic in the notes | Part of the harness | What to check |
 | --- | --- | --- |
-| Hook events, hook payload, hook output keys | `.github/hooks/harness.json`, `adapters/copilot_vscode.py`, every module | Event names, top-level output keys (`permissionDecision`, `additionalContext`), fail behaviour on timeout |
+| Hook events, hook payload, hook output keys | `.github/extensions/harness/hooks.mjs`, `adapters/copilot_vscode.py`, every module | Event names, top-level output keys (`permissionDecision`, `additionalContext`), fail behaviour on timeout |
 | Built-in tool renamed, added or removed | `adapters/tool_kinds.json`, `gate.json` | Tool names the gate sorts into read, write, terminal |
 | Restrict writes by path, file or folder permissions, sandbox for the agent | `gate` module (`retire_when`) | Does it deny, or only ask? Does it hold under Allow all and Autopilot? Does it cover the terminal? |
 | Terminal auto-approve, command allow and deny lists | `gate.json` terminal rules | Can a list deny, not just ask? Can the agent edit the list? |

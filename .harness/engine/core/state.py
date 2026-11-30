@@ -30,7 +30,7 @@ from .paths import state_dir, utc_now
 SCHEMA_VERSION = 3
 # How long a call waits for a lock before it gives up (the hook then refuses the call: it could not decide). A hook holds the session lock while
 # every module decides, which takes seconds on a slow computer (a work PC scans each file read): 7 s refused calls queued behind three others
-# (2026-11-17). It stays well under the hook timeout (600 s in .github/hooks/harness.json, deadline 540 s: Copilot lets a call through when its hook times out), which also pays the start of the process.
+# (2026-11-17). It stays well under the hook timeout (600 s `hookdeadline.LIMIT`, deadline 540 s: Copilot lets a call through when its hook times out), which also pays the start of the process.
 LOCK_TIMEOUT_SECONDS = 20.0
 # (hook concurrency) The lock of a SESSION is waited for longer. 20 s was set when Copilot stopped waiting for a hook after 120 s; it waits 600 s now and the hook answers by itself at second 540 (`hookdeadline.py`), so a call
 # that keeps the session's lock (a prompt, a Stop, a subagent call, the call after a write: seconds each, a minute for a prompt that saves a rewind point with ten tasks at work) is waited for, not refused as "busy"

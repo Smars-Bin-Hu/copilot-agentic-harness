@@ -10,7 +10,7 @@ One hook entry; one adapter that reads what the platform sends into one common e
 
 ```text
 A Copilot event
-  -> .github/hooks/harness.json
+  -> .github/extensions/harness/ (the board's judging service, or launch.py)
   -> hook.py (one process per event)
   -> adapter: turns the platform's payload into one HookEvent
   -> core: reads the session state (with a lock; a state file of an older version is upgraded first)

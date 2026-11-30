@@ -22,26 +22,20 @@ from core.events import CONFIG_KEYS
 from core.state import TRACKED_EVENTS
 
 # (doctor-split) what only some checks use is loaded when a check first uses it: the board's records part, every ten minutes, needs none of these
-ahp, pace, company, govern, kbstd, output, postmatch, render, skillcheck, standards, targets, unseen, user, procrun, core_setup = (LazyModule(f"core.{name}") for name in "ahp pace company govern kbstd output postmatch render skillcheck standards targets unseen user procrun setup".split())
+ahp, pace, company, govern, kbstd, output, render, skillcheck, standards, targets, unseen, user, procrun, core_setup = (LazyModule(f"core.{name}") for name in "ahp pace company govern kbstd output render skillcheck standards targets unseen user procrun setup".split())
 
 
 def say(key: str, /, **values: Any) -> str:
     return messages.text(key, command=cli_command(), **values)
 
-HOOK_ENTRY = ".harness/engine/launch.py"  # the one file the hook configuration starts (1.7.38, C13 FR2 4); it loads hook.py
-HOOK_EXEC = "python"  # (1.8.58) the program every hook entry starts with `exec`, found on PATH by Copilot: no PowerShell or shell in between (about 1.7 s a hook on a work PC)
-HOOK_ARGS = ["-S", HOOK_ENTRY]  # no site packages: the engine is the standard library only, and Python starts faster. Not `-I` (1.8.58): `-E` in it turns off the bytecode cache of the Mac's system Python (+140 ms a hook) and `-I` ignores PYTHONUTF8 (a file encoding on Windows could change)
-SHELL_KEYS = ("command", "windows", "linux", "osx", "bash", "powershell")  # Copilot skips an entry that has `exec` and any of these: the hook would not run at all
+HOOK_EXEC = "python"  # the program the extension starts for its fallback (`launch.py`), found on PATH; a command hook started it the same way until stage 2 of the hook extension
 KB_DIR = "knowledge-base"
 BROAD_APPLY_TO = {"**", "**/*", "*", "**/**"}
 MARKDOWN_LINK = re.compile(r"\]\(([^)\s]+)\)")
 SHOWN_BROKEN_LINKS = 5
 UNSEEN_SHOWN = 10
-UNMATCHED_SHOWN = 8  # the names a warning about the PostToolUse matcher says
 INTERPRETER_SECONDS = 15
 RECENT_LOG_FILES = 20  # the hook self-check reads only the newest session logs
-DEFAULT_HOOK_TIMEOUT = 30
-MIN_HOOK_TIMEOUT = hookdeadline.LIMIT  # seconds (600): Copilot lets a call through when its hook times out, and the limit exists only to keep a stuck hook from hanging the agent; a long one makes a hook process that did not start in time, so that the call ran unguarded, practically impossible, and the deadline of the hook is late (`hookdeadline.MARGIN` before it), so far fewer calls are refused and run again on a busy computer. A lower timeout is an error
 MAX_ACK = 200  # events one acknowledgement can hold (core/hookack.py MAX_EVENTS)
 TIMEOUT_SESSIONS = 5  # the newest sessions whose Copilot record is read for hooks that timed out
 TIMED_OUT = re.compile(r"timed out after (\d+) seconds", re.I)
@@ -114,13 +108,8 @@ def check_interpreter(report: Report) -> None:
 
 
 def hook_timeout(root: Path) -> float:
-    """The PreToolUse timeout of the hook config, in seconds. The default when the config cannot be read."""
-    try:
-        path = sorted((root / ".github" / "hooks").glob("*.json"))[0]
-        entry = config.read_json(path)["hooks"]["PreToolUse"][0]
-        return float(entry.get("timeoutSec") or entry.get("timeout") or DEFAULT_HOOK_TIMEOUT)
-    except Exception:
-        return float(DEFAULT_HOOK_TIMEOUT)
+    """The seconds Copilot waits for a hook: the deadline of `hookdeadline.py`. Nothing in the repository sets it any more (the command-hook file is gone); a timeout recorded under a shorter one is an older record."""
+    return float(hookdeadline.LIMIT)
 
 
 SCAN_FILE = "doctor-scan.json"  # in .harness/runtime: what the last doctor read of each Copilot record, so that the next one reads only what was added (doctor-split)
@@ -357,10 +346,6 @@ def scan_hook_timeouts(root: Path, cached: bool = True) -> Any:
     return read, limit, counts, older, pre
 
 
-IDLE_LOOK = 40  # the newest session folders of Copilot looked at to find the newest session of this workspace
-IDLE_MS = 150  # a hook that started Python and answered takes longer on any computer; the idle ones took 0-60 ms
-IDLE_HOOKS = 2000  # hook rows of one session read
-SAYING_HOOKS = ("sessionStart", "userPromptSubmitted")  # the hooks of the harness that always answer with words (the session id)
 
 
 def copilot_folders() -> Optional[List[Tuple[float, str]]]:
@@ -383,131 +368,6 @@ def copilot_folders() -> Optional[List[Tuple[float, str]]]:
         return sorted(found, reverse=True)
 
     return once(f"copilot\0{base}", listing)
-
-
-def newest_session_here(root: Path) -> Optional[Path]:
-    """The events file of the newest Copilot session whose working folder is this workspace, from Copilot's own folder (not from the hook logs: a session whose hooks never ran has none).
-    Only the first line of each of the IDLE_LOOK newest is read."""
-    from core import ahp, copilot_events
-
-    found = copilot_folders()
-    if found is None:
-        return None
-    for _at, name in found[:IDLE_LOOK]:
-        path = copilot_events.events_path(name)
-        if path is None:
-            continue
-        try:
-            with path.open(encoding="utf-8", errors="replace") as handle:
-                first = handle.readline(MAX_RECORD_LINE + 1)
-            if len(first) > MAX_RECORD_LINE:
-                continue
-            row = json.loads(first)
-            where = ((row.get("data") or {}).get("context") or {}).get("cwd") if row.get("type") == "session.start" else None
-        except (OSError, ValueError, AttributeError, RecursionError):
-            continue
-        if isinstance(where, str) and where and (ahp.same_folder(where, str(root)) or ahp.same_folder(os.path.realpath(where), os.path.realpath(str(root)))):  # /var and /private/var, a link
-            return path
-    return None
-
-
-def idle_step(line: str, out: Dict[str, Any]) -> None:
-    """One line of a Copilot record for `scan_idle_hooks`. `out` also carries `lines` (lines seen), `rows` (hook rows seen), `starts` and `done` (IDLE_HOOKS hook rows were read: the rest is not)."""
-    from core import copilot_events
-
-    number = out["lines"]
-    out["lines"] += 1
-    if number == 0 and len(line) <= MAX_RECORD_LINE:
-        try:
-            out["began"] = copilot_events.seconds(json.loads(line).get("timestamp"))
-        except (ValueError, AttributeError, RecursionError):
-            pass
-    if '"hook.start"' not in line and '"hook.end"' not in line:
-        return
-    out["rows"] += 1
-    if out["rows"] > IDLE_HOOKS:
-        out["done"] = True
-        return
-    if len(line) > MAX_RECORD_LINE:
-        out["answered"] += 1  # not read: never counted as a hook that did nothing
-        return
-    try:
-        row = json.loads(line)
-        data = row.get("data") or {}
-        kind, key = row.get("type"), str(data.get("hookInvocationId") or "")
-        at = copilot_events.seconds(row.get("timestamp"))
-    except (ValueError, AttributeError, RecursionError):
-        out["answered"] += 1
-        return
-    starts = out["starts"]
-    if kind == "hook.start":
-        starts[key] = at
-        return
-    if kind != "hook.end":
-        return
-    if data.get("success") is not True or data.get("output") or data.get("error"):
-        out["answered"] += 1
-        return
-    out["ended"] += 1
-    out["gate"] += data.get("hookType") == "preToolUse"
-    out["saying"] += data.get("hookType") in SAYING_HOOKS
-    began = starts.pop(key, None)
-    if at is None or began is None:
-        out["answered"] += 1  # no time: not known to be idle
-        return
-    took = max(0.0, (at - began) * 1000)
-    out["slowest"] = took if out["slowest"] is None else max(out["slowest"], took)
-
-
-def idle_fresh() -> Dict[str, Any]:
-    return {"ended": 0, "gate": 0, "slowest": None, "answered": 0, "saying": 0, "began": None, "lines": 0, "rows": 0, "starts": {}, "done": False}
-
-
-def scan_idle_hooks(path: Path, root: Optional[Path] = None) -> Dict[str, Any]:
-    """The hooks of one session as Copilot recorded them: `{ended, gate, slowest, answered, saying, began}`. `ended`: hooks that ended well; `gate`: preToolUse among them; `slowest`: the longest
-    in ms (None when no time could be read); `answered`: hooks that ended with an answer, failed or timed out (so something ran); `saying`: sessionStart and userPromptSubmitted hooks that ended;
-    `began`: when the session started, seconds since 1970 (None when unreadable). With `root` (doctor-split), only what was added since the last run of doctor is read (`read_added`)."""
-    if root is not None:
-        out = read_added(root, "idle", path, idle_fresh, idle_step)
-    else:
-        out = idle_fresh()
-        with path.open(encoding="utf-8", errors="replace") as handle:
-            for line in handle:
-                idle_step(line, out)
-                if out["done"]:
-                    break
-    return {key: out[key] for key in ("ended", "gate", "slowest", "answered", "saying", "began")}
-
-
-def check_hook_idle(report: Report, root: Path) -> None:
-    """(1.8.x) Did the hooks do anything in the newest session of this workspace? Since VS Code 1.148 the agent host runs the hooks of a repository only in a folder it holds as trusted;
-    in any other, Copilot's record shows every hook "ended" in milliseconds with no answer, the hook log has no line, and every call ran without the gate (Mac, 2026-11-25). Idle means:
-    the hooks that always answer with words (sessionStart, userPromptSubmitted) ended without any, no hook answered, failed or timed out, and the slowest took under IDLE_MS. That is an
-    error, unless the board declared the workspace trusted after that session began (`core/agenthost.py` trust.json): then it is a record of the past, a warning, until the next chat shows it. Needs `report.copilot_events`."""
-    if not (config.policy_or_empty(root, "task").get("report") or {}).get("copilot_events", True):
-        return
-    from core import agenthost
-
-    try:
-        path = newest_session_here(root)
-        if path is None:
-            return
-        found = scan_idle_hooks(path, root)
-    except Exception as error:  # noqa: BLE001 - a record that cannot be read is said, not taken for fine
-        report.warn(say("doctor.hook.timeouts_unreadable", error=" ".join(str(error).split())[:200]))
-        return
-    if not found["ended"] and not found["answered"]:
-        return  # no hook was called yet in it: nothing to say
-    idle = found["saying"] > 0 and not found["answered"] and found["slowest"] is not None and found["slowest"] < IDLE_MS
-    if not idle:
-        report.ok(say("doctor.hook.idle_none"))
-        return
-    text = say("doctor.hook.idle", n=found["ended"], ms=IDLE_MS, gate=found["gate"])
-    trust = agenthost.read_trust(root)
-    if trust is not None and trust["state"] == "declared" and found["began"] is not None and trust["at"] > found["began"]:
-        report.warn(say("doctor.hook.idle_before", text=text))  # a plain warning: the board lists it with doctor's notes; Enter stays open, the next chat is the proof
-    else:
-        report.error(text)
 
 
 def can_acknowledge(event: Dict[str, Any], now: Optional[float] = None) -> bool:
@@ -673,7 +533,7 @@ def _stamp(at: Any) -> Optional[datetime]:
 
 def check_hooks_ran(report: Report, root: Path, registry: Dict[str, Any], now: Optional[datetime] = None) -> None:
     """(1.8.58, red team F6) A session whose Copilot record shows tool calls and for which the harness has no hook row at all: the hooks did not run in it (a Copilot that ignores `exec`, VS Code's Local mode), so no call of it was
-    judged. The newest `NEVER_RAN_SESSIONS` sessions that Copilot ran in this folder, started after the hook configuration was last written."""
+    judged. The newest `NEVER_RAN_SESSIONS` sessions that Copilot ran in this folder, started after the extension files were last written."""
     entry = registry["modules"].get("observe")
     if entry is None or not entry["enabled"]:
         return
@@ -683,7 +543,7 @@ def check_hooks_ran(report: Report, root: Path, registry: Dict[str, Any], now: O
         from core import copilot_events
         now = now or datetime.now(timezone.utc)
         floor = now - timedelta(days=NEVER_RAN_DAYS)
-        configs = sorted((root / ".github" / "hooks").glob("*.json"))
+        configs = [item for item in (root / EXTENSION_DIR / name for name in EXTENSION_FILES) if item.is_file()]  # the files that put the hooks in place
         if configs:
             floor = max(floor, datetime.fromtimestamp(max(item.stat().st_mtime for item in configs), timezone.utc))
         here = os.path.normcase(os.path.realpath(str(root)))
@@ -792,71 +652,6 @@ def check_files(report: Report, root: Path, owner: str, files: List[str]) -> Non
         report.ok(say("doctor.files.ok", owner=owner, count=len(files)))
 
 
-def interpreter_problems(entry: Dict[str, Any]) -> List[str]:
-    """(1.8.58) A hook entry starts `python` itself (`exec`); it may not carry a shell command too. Copilot does not pick one of the two: it skips the whole entry with one line in its own log, so the gate
-    would not run at all (found on the Mac, 2026-11-24). Nor is there an `exec` per system: `windows`/`osx`/`linux` only replace `command`."""
-    return [say("doctor.hookcfg.shell_key", key=key) for key in SHELL_KEYS if key in entry]
-
-
-def matcher_problem(report: Report, name: str, event: str, entry: Dict[str, Any]) -> None:
-    """(hook speed) The `matcher` of an entry. Only PostToolUse may have one, and it is exactly what `core/postmatch.py` derives from tool_kinds.json: the tools something is done after. PreToolUse and the other events have none: the gate must
-    see every call. A PostToolUse entry with no matcher works, only slower (a process for every call, also for a skill or a web fetch): a warning. A different one is an error: a tool missing from it gets no post hook, and what is done after a
-    write, a command or a reviewer's answer is lost."""
-    given = postmatch.configured(entry)
-    if event.lower() != postmatch.EVENT.lower():
-        if "matcher" in entry:
-            report.error(say("doctor.hookcfg.matcher_other", name=name, event=event))
-        return
-    try:
-        wanted = postmatch.matcher()
-    except Exception as error:  # noqa: BLE001 - tool_kinds.json is checked by check_tool_kinds; this says only that the matcher cannot be compared
-        report.error(say("doctor.hookcfg.matcher_unknown", name=name, event=event, error=" ".join(str(error).split())[:200]))
-        return
-    if "matcher" not in entry:
-        report.warn(say("doctor.hookcfg.matcher_missing", name=name, event=event, matcher=wanted))
-    elif given != wanted:
-        report.error(say("doctor.hookcfg.matcher_wrong", name=name, event=event, got=given if given is not None else json.dumps(entry.get("matcher")), matcher=wanted))
-    else:
-        report.ok(say("doctor.hookcfg.matcher_ok", event=event, count=len(postmatch.names())))
-
-
-def configured_post_matcher(root: Path) -> Optional[str]:
-    """The `matcher` of the PostToolUse entry of the hook configuration, or None (no configuration, none readable, no matcher)."""
-    directory = root / ".github" / "hooks"
-    for path in sorted(directory.glob("*.json")) if directory.is_dir() else []:
-        try:
-            for entry in config.read_json(path)["hooks"][postmatch.EVENT]:
-                found = postmatch.configured(entry)
-                if found:
-                    return found
-        except Exception:  # noqa: BLE001 - check_hook_config says what is wrong with the file
-            continue
-    return None
-
-
-def check_post_matcher(report: Report, root: Path, rows: Optional[List[Dict[str, Any]]] = None) -> None:
-    """(hook speed) A PreToolUse row of the hook log whose tool is of a kind something is done after, but whose name the `matcher` of PostToolUse does not match: the post hook is not started for it, so what is done after it is lost
-    (a new tool name that the matcher does not list yet). The names are said. No matcher, or none that is a valid expression: nothing to compare (check_hook_config says the latter)."""
-    try:
-        text = configured_post_matcher(root)
-        if not text:
-            return
-        pattern = re.compile(text)
-        kinds = set(postmatch.kinds())
-        found = recent_calls(root) if rows is None else rows
-    except Exception:  # noqa: BLE001 - a log that cannot be read is check_hook_activity's to say
-        return
-    counts: Dict[str, int] = {}
-    for row in found:
-        name = row.get("tool_name")
-        if row.get("event") == "PreToolUse" and row.get("tool_kind") in kinds and isinstance(name, str) and name and not pattern.search(name):
-            counts[name] = counts.get(name, 0) + 1
-    if counts:
-        shown = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
-        names = ", ".join(f"{name} ({count})" for name, count in shown[:UNMATCHED_SHOWN]) + (f" (+{len(shown) - UNMATCHED_SHOWN} more)" if len(shown) > UNMATCHED_SHOWN else "")
-        report.warn(say("doctor.hook.post_unmatched", names=names, matcher=postmatch.matcher()))
-
-
 EXTENSION_DIR = ".github/extensions/harness"
 EXTENSION_FILES = ("extension.mjs", "hooks.mjs")
 
@@ -915,44 +710,38 @@ def check_extension_chats(report: Report, root: Path) -> None:
         return
 
 
+def extension_events(root: Path) -> Set[str]:
+    """The events the extension answers (the `HOOKS` table of `hooks.mjs`), named as `core/state.py` names them. Empty when the file cannot be read."""
+    try:
+        text = (root / EXTENSION_DIR / "hooks.mjs").read_text(encoding="utf-8-sig")
+        table = text[text.index("export const HOOKS"):]
+        table = table[:table.index("};")]
+    except (OSError, ValueError):
+        return set()
+    names = re.findall(r':\s*"([A-Za-z]+)"', table)
+    return {next((name for name, key in CONFIG_KEYS.items() if key.lower() == event.lower()), event) for event in names}
+
+
 def check_hook_config(report: Report, root: Path, registry: Dict[str, Any]) -> None:
-    directory = root / ".github" / "hooks"
-    configs = sorted(directory.glob("*.json")) if directory.is_dir() else []
-    if not configs:
-        report.error(say("doctor.hookcfg.none"))
-        return
-    if len(configs) > 1:
-        names = ", ".join(path.name for path in configs)
-        report.error(say("doctor.hookcfg.many", count=len(configs), names=names))
-    configured: Set[str] = set()
-    for path in configs:
-        try:
-            data = config.read_json(path)
-            hooks = data["hooks"]
-        except Exception as error:
-            report.error(say("doctor.hookcfg.unparsable", name=path.name, error=error))
-            continue
-        for event, entries in hooks.items():
-            configured.add(next((name for name, key in CONFIG_KEYS.items() if key == event), event))
-            for entry in entries:
-                limit = entry.get("timeoutSec") or entry.get("timeout")
-                if not isinstance(limit, (int, float)) or isinstance(limit, bool) or limit < MIN_HOOK_TIMEOUT:
-                    report.error(say("doctor.hookcfg.timeout_low", name=path.name, event=event, seconds=limit if limit is not None else "-", least=MIN_HOOK_TIMEOUT))
-                if entry.get("exec") != HOOK_EXEC or entry.get("args") != HOOK_ARGS or entry.get("cwd") != ".":
-                    report.error(say("doctor.hookcfg.wrong_entry", name=path.name, event=event, entry=f"exec {HOOK_EXEC} {' '.join(HOOK_ARGS)}, cwd ."))
-                for problem in interpreter_problems(entry):
-                    report.error(say("doctor.hookcfg.problem", name=path.name, event=event, problem=problem))
-                matcher_problem(report, path.name, event, entry)
+    """(hook extension, stage 2) The extension is the one path: no command hook is configured. A `.github/hooks/*.json` that still starts the harness engine is a warning (one that is the harness's own is removed when the board starts after an upgrade, `core/oldhooks.py`; one the
+    person changed stays): the hook would run twice, and the slow way. The events the harness needs (the core's and the modules') must be in the extension's table."""
+    from core import oldhooks
+
+    ours, changed = oldhooks.found(root)
+    for name in ours:
+        report.warn(say("doctor.hookcfg.old", name=name))
+    for name in changed:
+        report.warn(say("doctor.hookcfg.old_changed", name=name))
     needed: Set[str] = set(TRACKED_EVENTS)
     for name, entry in registry["modules"].items():
         if entry["enabled"] and entry["status"] != "retired":
             needed.update(entry["events"])
-    for event in sorted(needed - configured):
+    covered = extension_events(root)
+    missing = sorted(needed - covered) if covered else []
+    for event in missing:
         report.error(say("doctor.hookcfg.event_missing", event=event))
-    for event in sorted(configured - needed):
-        report.warn(say("doctor.hookcfg.event_unused", event=event))
-    if configured >= needed:
-        report.ok(say("doctor.hookcfg.ok", count=len(configured & needed)))
+    if not ours and not changed and not missing:
+        report.ok(say("doctor.hookcfg.extension"))
 
 
 HOOK_START_CONSEQUENCE = {"launch.py": "doctor.hookstart.launch", "hookdeadline.py": "doctor.hookstart.deadline", "hook.py": "doctor.hookstart.hook"}
@@ -1564,11 +1353,11 @@ def check_integrity(report: Report, root: Path) -> None:
 
 PROGRESS = "HARNESS_DOCTOR_PROGRESS"  # set by the board (1.7.43): each step is told on stderr as it starts, for the Enter screen's progress bar
 PROGRESS_MARK = "harness-doctor-step"
-STEPS = ('python', 'interpreter', 'short_command', 'files', 'hook_config', 'extension', 'extension_chats', 'hook_matcher', 'hook_start', 'messages', 'hook_timeouts', 'hook_idle', 'hook_python', 'hooks_ran', 'logs', 'unseen', 'overrides', 'output', 'user', 'targets', 'location', 'knowledge_base', 'skills', 'company', 'toolpacks', 'integrity', 'standards', 'vscode', 'systems', 'modules')
+STEPS = ('python', 'interpreter', 'short_command', 'files', 'hook_config', 'extension', 'extension_chats', 'hook_start', 'messages', 'hook_timeouts', 'hook_python', 'hooks_ran', 'logs', 'unseen', 'overrides', 'output', 'user', 'targets', 'location', 'knowledge_base', 'skills', 'company', 'toolpacks', 'integrity', 'standards', 'vscode', 'systems', 'modules')
 
 
 PART = "HARNESS_DOCTOR_PART"  # (doctor-split) set by the board: `setup` or `records` runs only that part; anything else (a person's run) runs every step
-RECORD_STEPS = ('extension_chats', 'hook_matcher', 'hook_timeouts', 'hook_idle', 'hooks_ran', 'logs', 'unseen')  # what Copilot and the hooks recorded: it changes while sessions run. The rest is the setup: it changes only when a file does
+RECORD_STEPS = ('extension_chats', 'hook_timeouts', 'hooks_ran', 'logs', 'unseen')  # what Copilot and the hooks recorded: it changes while sessions run. The rest is the setup: it changes only when a file does
 
 
 _current: List["Report"] = []  # the report of the run under way, for `tick`'s marks
@@ -1661,16 +1450,12 @@ def run(root: Path, accept: bool = False, accept_hooks: bool = False) -> int:
         check_extension(report, root)
     if tick('check_extension_chats'):
         check_extension_chats(report, root)
-    if tick('check_hook_matcher'):
-        check_post_matcher(report, root)
     if tick('check_hook_start'):
         check_hook_start(report, root)
     if tick('check_messages'):
         check_messages(report)
     if tick('check_hook_timeouts'):
         check_hook_timeouts(report, root)
-    if tick('check_hook_idle'):
-        check_hook_idle(report, root)
     if tick('check_hook_python'):
         check_hook_python(report)
     if tick('check_hooks_ran'):

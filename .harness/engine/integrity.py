@@ -269,12 +269,28 @@ def write_problem() -> str:
         return " ".join(f"{type(error).__name__}: {error}".split())[:200]
 
 
+def retire_old_hooks(root: Path) -> None:
+    """(hook extension, stage 2) A copy that is upgraded loses the command-hook file of the harness (`core/oldhooks.py`): the extension is the only path now. A file the person changed stays. Says what it did on stderr. Never raises."""
+    try:
+        import sys
+        from core import oldhooks
+
+        removed, kept = oldhooks.retire(root)
+        for name in removed:
+            print(f"harness: removed the old hook file {oldhooks.FOLDER}/{name} (the Copilot extension answers the hooks now)", file=sys.stderr)
+        for name in kept:
+            print(f"harness: {oldhooks.FOLDER}/{name} still starts the harness hook and was changed: not removed; remove it yourself (`harness doctor` says so)", file=sys.stderr)
+    except Exception:  # noqa: BLE001 - the board must start
+        pass
+
+
 def accept_on_start(root: Path) -> str:
     """For the start of the board (the person's own action): make the list when there is none, or when the harness is another version than the list was made for (an upgrade by the documented steps).
     A list for this version that the files do not match is NOT replaced: that is a change nobody accepted, and `harness doctor` says which files. Returns `made`, `kept` (matches), `changed` (does not), `none` (could not write)."""
     try:
         listed = read(root)
         if listed is None or str(listed.get("harness") or "") != _registry_version(root):
+            retire_old_hooks(root)  # before the list is made: it must not list a file that is about to go
             accept(root)
             return "made"
         return "changed" if changes(root, listed) else "kept"

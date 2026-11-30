@@ -1,4 +1,4 @@
-// The harness as a Copilot extension: the nine hooks of .github/hooks/harness.json, answered by the board's judging service in one long-lived process instead of one Python process per call.
+// The harness as a Copilot extension: the nine hooks, answered by the board's judging service in one long-lived process instead of one Python process per call.
 // Only the wiring is here; all logic is in hooks.mjs (the translation of each input, the judging request with its fallback, the answer, the "present" connection).
 import { joinSession } from "@github/copilot-sdk/extension";
 import { HOOKS, ROOT, handle, present } from "./hooks.mjs";

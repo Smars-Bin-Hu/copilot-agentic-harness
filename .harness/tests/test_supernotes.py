@@ -29,6 +29,12 @@ def view(*items: Dict[str, Any], mates: Any = None) -> Dict[str, Any]:
 
 
 class NotesCase(HarnessTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        patch = mock.patch.object(superhome, "local_day", lambda moment=None: DAY)  # the journal's day is the notes' day: on any other date the tests wrote one file and read another (failed on 2026-11-30)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def make(self, threaded: bool = False) -> supernotes.Notes:
         return supernotes.Notes(self.root, threaded=threaded, local_day=lambda: DAY)
 
@@ -40,12 +46,6 @@ class NotesCase(HarnessTestCase):
 
 
 class KindTests(NotesCase):
-    def setUp(self) -> None:
-        super().setUp()
-        patch = mock.patch.object(superhome, "local_day", lambda moment=None: DAY)
-        patch.start()
-        self.addCleanup(patch.stop)
-
     def test_each_kind_gives_one_note_with_the_task_the_kind_and_the_words(self) -> None:
         notes = self.make()
         asked = item("a-task", "asking", question={"message": "Which table should it load?", "options": []}, title="Question")

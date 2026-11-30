@@ -168,6 +168,7 @@
         ".harness/tests/test_superskills.py",
         ".harness/tests/test_superprompt.py",
         ".harness/tests/test_superrun.py",
+        ".harness/tests/test_superundo.py",
         ".harness/tests/test_superflow.py",
         ".harness/tests/test_superaccounts.py",
         ".harness/tests/test_supercenter.py",

@@ -91,9 +91,10 @@ class GuardrailsTests(unittest.TestCase):
             text = path.read_text(encoding="utf-8")
             self.assertNotIn("import pace", text, path.name)
             self.assertNotIn("pace.", text.replace("space.", ""), path.name)
-        hooks = json.loads((engine.parents[1] / ".github" / "hooks" / "harness.json").read_text(encoding="utf-8"))
-        limits = {entry.get("timeoutSec", entry.get("timeout")) for group in hooks.get("hooks", {}).values() for entry in (group if isinstance(group, list) else [group]) if isinstance(entry, dict)}
-        self.assertEqual(limits - {None}, {600})
+        self.assertFalse((engine.parents[1] / ".github" / "hooks").exists(), "no command hook sets a timeout any more")
+        import hookdeadline
+
+        self.assertEqual(hookdeadline.LIMIT, 600)
 
 
 if __name__ == "__main__":

@@ -1846,3 +1846,265 @@ class SessionWindowTests(Rig):
         self.assertEqual(self.service.windows, {})
         with self.holding("hs-bad"):  # the window of the one that raised can be taken again
             pass
+
+
+class ExtensionTests(Rig):
+    """(extension) The two things a Copilot extension needs from the service: `board` and `bmac` on every answer, and the long "present" connection."""
+
+    def open(self, nonce: str = "b" * 32) -> Any:
+        found = self.info()
+        sock = socket.create_connection(("127.0.0.1", found["port"]), timeout=20)
+        self.addCleanup(sock.close)
+        reader = sock.makefile("rb")
+        sock.sendall(line({"v": 2, "nonce": nonce}))
+        self.assertEqual(json.loads(reader.readline()), {"hello": hookserve.sign(found["key"], nonce, "hello")})
+        return sock, reader, found["key"], nonce
+
+    def present_line(self, key: str, nonce: str, session: str = "ext-1", sign: bool = True) -> Dict[str, Any]:
+        info = {"session": session, "pid": 4242, "node": "v22.0.0"}
+        return {"v": 1, "present": info, "mac": hookserve.sign(key if sign else "w" * 64, nonce, hookserve.canonical(info))}
+
+    def connect(self, session: str = "ext-1", nonce: str = "b" * 32) -> Any:
+        sock, reader, key, nonce = self.open(nonce)
+        sock.sendall(line(self.present_line(key, nonce, session)))
+        self.assertEqual(json.loads(reader.readline()), {"ok": True, "mac": hookserve.sign(key, nonce, "present")})
+        return sock, reader, key, nonce
+
+    def beat(self, sock: Any, key: str, nonce: str, number: int, good: bool = True) -> None:
+        sock.sendall(line({"beat": number, "mac": hookserve.sign(key if good else "w" * 64, nonce, "beat:" + str(number))}))
+
+    def until(self, session: str, state: str) -> Dict[str, Any]:
+        stop = time.monotonic() + 10
+        while time.monotonic() < stop:
+            found = self.service.present(session)
+            if found["state"] == state:
+                return found
+            time.sleep(0.02)
+        self.fail("%s is %s, not %s" % (session, self.service.present(session), state))
+
+    def judge(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        lines = self.talk(data=data)
+        self.assertEqual(len(lines) , 2)  # start, answer
+        return lines[1]
+
+    # --- board / bmac ---
+
+    def test_default_provider_says_false(self) -> None:
+        said = self.judge(ALLOWED)
+        self.assertIs(said["board"], False)
+        self.assertEqual(said["bmac"], hookserve.sign(self.info()["key"], "a" * 32, "board:0"))
+        self.assertEqual(said["mac"], hookserve.sign(self.info()["key"], "a" * 32, hookserve.canonical(said["output"])))
+
+    def test_true_provider_says_true_for_its_session(self) -> None:
+        seen: List[str] = []
+        self.service.board_session = lambda session_id: (seen.append(session_id), session_id == SESSION)[1]
+        said = self.judge(ALLOWED)
+        self.assertIs(said["board"], True)
+        self.assertEqual(said["bmac"], hookserve.sign(self.info()["key"], "a" * 32, "board:1"))
+        self.assertIn(SESSION, seen)
+        other = dict(ALLOWED, session_id="elsewhere")
+        self.assertIs(self.judge(other)["board"], False)
+
+    def test_subagent_call_is_looked_up_by_parent(self) -> None:
+        self.service.board_session = lambda session_id: session_id == "parent-1"
+        said = self.judge(dict(ALLOWED, session_id="sub-1", parent_agent_id="parent-1"))
+        self.assertIs(said["board"], True)
+
+    def test_provider_that_fails_or_is_not_a_bool_says_false(self) -> None:
+        def broken(session_id: str) -> bool:
+            raise RuntimeError("no")
+        self.service.board_session = broken
+        self.assertIs(self.judge(ALLOWED)["board"], False)
+        self.service.board_session = lambda session_id: "yes"  # type: ignore[assignment,return-value]
+        self.assertIs(self.judge(ALLOWED)["board"], False)
+
+    def test_hookclient_still_gets_its_answers(self) -> None:
+        self.service.board_session = lambda session_id: True
+        for data in (REFUSED, ALLOWED):
+            output, why = hookclient.ask(json.dumps(data), self.root)
+            self.assertEqual(why, "")
+            self.assertEqual(output, self.plain(data))
+
+    # --- present ---
+
+    def test_never(self) -> None:
+        self.assertEqual(self.service.present("nobody"), {"state": "never"})
+
+    def test_connected_then_gone_end(self) -> None:
+        sock, reader, key, nonce = self.connect()
+        found = self.until("ext-1", "connected")
+        self.assertEqual(found["pid"], 4242)
+        self.assertLessEqual(abs(found["since"] - time.time()), 10)
+        self.beat(sock, key, nonce, 1)
+        self.beat(sock, key, nonce, 2)
+        time.sleep(0.1)
+        self.assertEqual(self.service.present("ext-1")["state"], "connected")
+        sock.shutdown(socket.SHUT_RDWR)  # (the reader made by `makefile` keeps the descriptor open: a plain close would not end the connection)
+        gone = self.until("ext-1", "gone")
+        self.assertEqual(gone["why"], "end")
+
+    def test_gone_timeout_without_beats(self) -> None:
+        with mock.patch.object(hookserve, "PRESENT_TIMEOUT", 0.3):
+            sock, reader, key, nonce = self.connect()
+            self.beat(sock, key, nonce, 1)
+            self.assertEqual(self.until("ext-1", "gone")["why"], "timeout")
+            self.assertEqual(reader.read(), b"")  # the service closed the connection
+
+    def test_beats_keep_it_alive_past_the_timeout(self) -> None:
+        with mock.patch.object(hookserve, "PRESENT_TIMEOUT", 0.4):
+            sock, reader, key, nonce = self.connect()
+            for number in range(1, 8):
+                self.beat(sock, key, nonce, number)
+                time.sleep(0.1)
+            self.assertEqual(self.service.present("ext-1")["state"], "connected")
+
+    def test_gone_bad_on_wrong_beat_mac(self) -> None:
+        sock, reader, key, nonce = self.connect()
+        self.beat(sock, key, nonce, 1, good=False)
+        self.assertEqual(self.until("ext-1", "gone")["why"], "bad")
+        self.assertEqual(reader.read(), b"")
+
+    def test_gone_bad_on_malformed_beat(self) -> None:
+        for text in (b"not json\n", b'{"beat":"1","mac":"x"}\n', b'{"nope":1}\n', b'[1]\n'):
+            sock, reader, key, nonce = self.connect("ext-1", "c" * 32)
+            sock.sendall(text)
+            self.assertEqual(self.until("ext-1", "gone")["why"], "bad", text)
+            sock.close()
+
+    def test_beat_replayed_is_bad(self) -> None:
+        sock, reader, key, nonce = self.connect()
+        self.beat(sock, key, nonce, 1)
+        self.beat(sock, key, nonce, 1)
+        self.assertEqual(self.until("ext-1", "gone")["why"], "bad")
+
+    def test_present_with_wrong_mac_or_shape_is_refused(self) -> None:
+        sock, reader, key, nonce = self.open()
+        sock.sendall(line(self.present_line(key, nonce, sign=False)))
+        said = json.loads(reader.readline())
+        self.assertIs(said["ok"], False)
+        self.assertEqual(reader.read(), b"")
+        self.assertEqual(self.service.present("ext-1"), {"state": "never"})
+        for bad in ({"v": 1, "present": {"session": "", "pid": 1, "node": "x"}}, {"v": 2, "present": {"session": "s", "pid": 1, "node": "x"}},
+                    {"v": 1, "present": {"session": "s", "pid": "1", "node": "x"}}, {"v": 1, "present": "s"}):
+            sock, reader, key, nonce = self.open("d" * 32)
+            if isinstance(bad["present"], dict):
+                bad["mac"] = hookserve.sign(key, nonce, hookserve.canonical(bad["present"]))
+            else:
+                bad["mac"] = "0"
+            sock.sendall(line(bad))
+            self.assertIs(json.loads(reader.readline())["ok"], False, bad)
+        self.assertEqual(self.service.present("s"), {"state": "never"})
+
+    def test_second_connection_for_the_session_replaces_the_first(self) -> None:
+        first, first_reader, key, nonce = self.connect("ext-1", "e" * 32)
+        old = self.until("ext-1", "connected")
+        time.sleep(0.02)
+        second, second_reader, key2, nonce2 = self.connect("ext-1", "f" * 32)
+        self.assertEqual(first_reader.read(), b"")  # the old one was closed
+        time.sleep(0.2)  # its thread has ended: it must not have made the session gone
+        now = self.service.present("ext-1")
+        self.assertEqual(now["state"], "connected")
+        self.assertGreaterEqual(now["since"], old["since"])
+        self.beat(second, key2, nonce2, 1)
+        first.close()
+        time.sleep(0.1)
+        self.assertEqual(self.service.present("ext-1")["state"], "connected")
+        second.shutdown(socket.SHUT_RDWR)
+        self.assertEqual(self.until("ext-1", "gone")["why"], "end")
+
+    def test_sessions_are_kept_apart(self) -> None:
+        one, _, _, _ = self.connect("ext-1", "1" * 32)
+        two, _, _, _ = self.connect("ext-2", "2" * 32)
+        one.shutdown(socket.SHUT_RDWR)
+        self.until("ext-1", "gone")
+        self.assertEqual(self.service.present("ext-2")["state"], "connected")
+
+    def file(self) -> Dict[str, Any]:
+        return json.loads(hookserve.presence_file(self.root).read_text(encoding="utf-8"))
+
+    def test_on_presence_is_told_of_each_change_and_not_of_each_beat(self) -> None:
+        told: List[Tuple[str, Dict[str, Any]]] = []
+        self.service.on_presence = lambda session, record: told.append((session, record))
+        sock, _, key, nonce = self.connect("ext-1", "1" * 32)
+        for number in range(1, 4):
+            self.beat(sock, key, nonce, number)
+        time.sleep(0.15)
+        self.assertEqual([(session, record["state"]) for session, record in told], [("ext-1", "connected")])
+        sock.shutdown(socket.SHUT_RDWR)
+        self.until("ext-1", "gone")
+        time.sleep(0.1)
+        self.assertEqual([(session, record["state"]) for session, record in told], [("ext-1", "connected"), ("ext-1", "gone")])
+        self.assertEqual(told[1][1]["why"], "end")
+
+    def test_the_presence_file_follows_the_table(self) -> None:
+        one, _, _, _ = self.connect("ext-1", "1" * 32)
+        self.connect("ext-2", "2" * 32)
+        self.until("ext-2", "connected")
+        time.sleep(0.1)
+        found = self.file()
+        self.assertEqual(found["pid"], os.getpid())
+        self.assertIsInstance(found["at"], float)
+        self.assertEqual({name: record["state"] for name, record in found["sessions"].items()}, {"ext-1": "connected", "ext-2": "connected"})
+        self.assertEqual(found["sessions"]["ext-1"]["pid"], 4242)
+        one.shutdown(socket.SHUT_RDWR)
+        self.until("ext-1", "gone")
+        time.sleep(0.1)
+        gone = self.file()["sessions"]["ext-1"]
+        self.assertEqual((gone["state"], gone["why"]), ("gone", "end"))
+        self.assertEqual(set(gone), {"state", "since", "why", "pid"})
+        self.assertEqual(self.file()["sessions"]["ext-2"]["state"], "connected")
+
+    def test_a_failing_callback_or_an_unwritable_file_breaks_neither_presence_nor_judging(self) -> None:
+        def broken(session: str, record: Dict[str, Any]) -> None:
+            raise RuntimeError("no")
+        self.service.on_presence = broken
+        with mock.patch.object(hookserve.state, "atomic_write", side_effect=OSError("read only")):
+            sock, reader, key, nonce = self.connect("ext-1", "1" * 32)
+            self.assertEqual(self.service.present("ext-1")["state"], "connected")
+            output, why = hookclient.ask(json.dumps(REFUSED), self.root)
+            self.assertEqual(why, "")
+            self.assertEqual(output, self.plain(REFUSED))
+            self.beat(sock, key, nonce, 1)
+            sock.shutdown(socket.SHUT_RDWR)
+            self.assertEqual(self.until("ext-1", "gone")["why"], "end")
+        self.assertFalse(hookserve.presence_file(self.root).exists())
+
+    def test_the_file_goes_with_the_service(self) -> None:
+        self.connect("ext-1", "1" * 32)
+        self.until("ext-1", "connected")
+        time.sleep(0.1)
+        self.assertTrue(hookserve.presence_file(self.root).is_file())
+        self.service.stop()
+        self.assertFalse(hookserve.presence_file(self.root).exists())
+
+    def test_a_call_answered_with_ask_is_remembered_by_its_id(self) -> None:
+        """The board's guard asks `was_asked` before it takes a confirmation Copilot shows for a call nobody judged; the service keeps the newest ASKED_KEEP ids."""
+        self.service.note_asked(json.dumps({"hook_event_name": "PreToolUse", "tool_use_id": "call-1"}))
+        self.service.note_asked(json.dumps({"hookEventName": "preToolUse", "toolCallId": "call-2"}))
+        self.service.note_asked("not json")
+        self.assertEqual((self.service.was_asked("call-1"), self.service.was_asked("call-2"), self.service.was_asked("call-3")), (True, True, False))
+        with mock.patch.object(hookserve, "ASKED_KEEP", 2):
+            self.service.note_asked(json.dumps({"tool_use_id": "call-3"}))
+        self.assertEqual((self.service.was_asked("call-1"), self.service.was_asked("call-3")), (False, True))
+
+    def test_a_judged_ask_is_noted_on_the_way_out(self) -> None:
+        payload = dict(REFUSED, tool_use_id="call-ask")
+        with mock.patch.object(self.service.hook, "answer", return_value={"permissionDecision": "ask", "permissionDecisionReason": "the gate asks"}):
+            output, why = hookclient.ask(json.dumps(payload), self.root)
+        self.assertEqual((output.get("permissionDecision"), why), ("ask", ""))
+        self.assertTrue(self.service.was_asked("call-ask"))
+        self.assertFalse(self.service.was_asked("call-other"))
+
+    def test_a_gone_after_stop_does_not_write_the_file_again(self) -> None:
+        """`stop` closes the extensions' connections after it removed the file: the "gone" their threads then report must not bring the file back."""
+        self.connect("ext-1", "1" * 32)
+        self.until("ext-1", "connected")
+        self.service.stop()
+        self.service.presence_changed("ext-1")
+        self.assertFalse(hookserve.presence_file(self.root).exists())
+
+    def test_judging_works_while_a_present_connection_is_open(self) -> None:
+        sock, reader, key, nonce = self.connect()
+        output, why = hookclient.ask(json.dumps(REFUSED), self.root)
+        self.assertEqual(why, "")
+        self.assertEqual(output, self.plain(REFUSED))

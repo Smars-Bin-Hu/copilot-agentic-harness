@@ -72,7 +72,7 @@ from core.paths import board_serve_file, board_serve_port, utc_now
 from core import company, programs as core_programs, reinstall, setup as core_setup, shortcmd, skillboard, wizard as core_wizard
 
 from . import chatrounds, testrecord
-from . import boardlook, boardstream, boardtopics, hookserve, taskparts
+from . import boardlook, boardstream, boardtopics, hookserve, judgeguard, taskparts
 from . import kbview
 from . import bundlejob, setupjob
 from . import taskfileedit
@@ -92,7 +92,7 @@ HEADER = "X-Harness-Board"
 KNOWN_POST = frozenset((
     "/api/act", "/api/answer", "/api/archive", "/api/autorun/on", "/api/autorun/stop", "/api/batch", "/api/bgstop", "/api/board", "/api/callrecord",
     "/api/chatconfig", "/api/close", "/api/compact", "/api/company", "/api/confirm", "/api/connections", "/api/copilot-account", "/api/create",
-    "/api/desk", "/api/doctor-again", "/api/draft", "/api/export", "/api/file", "/api/fileop", "/api/gh", "/api/hook-ack", "/api/host", "/api/inbox",
+    "/api/desk", "/api/doctor-again", "/api/draft", "/api/export", "/api/file", "/api/fileop", "/api/gh", "/api/guardon", "/api/hook-ack", "/api/host", "/api/inbox",
     "/api/intake", "/api/integrity", "/api/kb", "/api/language", "/api/live", "/api/machine", "/api/making", "/api/meter", "/api/pair", "/api/queue",
     "/api/reach", "/api/ready", "/api/reboard", "/api/reopen", "/api/resume", "/api/rewind", "/api/rounds", "/api/run", "/api/send", "/api/setting",
     "/api/setup", "/api/shutdown", "/api/skill", "/api/status", "/api/steer", "/api/stop", "/api/super", "/api/super/ask", "/api/super/history",
@@ -277,6 +277,7 @@ START_LATE = 120.0  # 1.8.5: seconds after the board sent something before "star
 START_FORGET = 600.0  # and seconds after that before the board lets go of the mark
 NEW_CHAT_MARKS = {"newchat": ("asking", "sent"), "reopen": ("asking", "sent", "opening"), "after": ("asking", "sent")}  # 1.8.50: a mark whose message goes in a new chat, and the stages of that chat that are never late
 CLOSED_MARKS = ("reopen", "after")  # 1.8.50: marks that hold while the task is still closed: the agent of the new chat opens it (reopen) or checks it closed (after)
+GO_ON = "Go on."  # (hook extension) what Try again says to a chat whose turn the board stopped
 TITLE_MAX = 80  # characters of a task's display name (1.8.5)
 WAIT_FIELDS = tasklife.WAIT_FIELDS
 ANSWERED_BY_A_TURN = ("go-req", "go-plan", "go-promote", "go-recover", "go-review", "asking", "stopped", "cancelled")  # marks a running turn has answered; the hooks take them away later (slowly on a busy computer)
@@ -401,6 +402,25 @@ def servers_view(root: Path, vscode_open: bool) -> Dict[str, Any]:
 
 
 EMBEDDED = re.compile(r"\bElectron/\d")  # the user agent of VS Code's own browser (an Electron app); Chrome, Edge and Firefox never send it
+
+def shown_name(root: Path, task: Any) -> str:
+    """The task's name for the board's own log line, or the words as given: a log line never fails a call that went through (a new task the guard refused has no folder yet when its
+    button makes its chat)."""
+    try:
+        return task_ops.name_of(task_ops.resolve(root, str(task or "")))
+    except Exception:  # noqa: BLE001
+        return str(task or "")
+
+
+def guarded_making(item: Dict[str, Any], guard: Dict[str, Any]) -> bool:
+    """(hook extension) A new task whose chat the board did not make because the harness could not judge its calls (the row's error is `unguarded` or the guard's code): the row gets the reason
+    in the board's words and `guard`, the code that picks its one button (Turn on and send, Check again). False: not such a row, nothing changed."""
+    if not (item.get("error") == "unguarded" or (guard.get("state") == "off" and item.get("error") in judgeguard.REASONS)):
+        return False
+    item["error"] = vslink.guard_view(guard).get("reason") or say("send.refused.unguarded")
+    item["guard"] = str(guard.get("why") or "") if guard.get("state") == "off" else ""
+    return True
+
 
 class Board:
     """What one server holds: the settings, the pairing codes (memory only) and the paired browsers (fingerprints kept for 30 days, `boardpairs`)."""
@@ -986,7 +1006,9 @@ class Board:
         for item in making:  # who VS Code says made the chat, and why it refused (1.8.7: told on the placeholder, the window closed at once)
             initiator = item.pop("initiator", "")
             item["warn"] = say("create.warn.initiator", initiator=initiator) if initiator and initiator != "vscode" else ""
-            if item.get("error"):
+            if guarded_making(item, self.link.guard_of(str(item.get("name") or "")) if item.get("stage") == "refused" else {}):
+                pass
+            elif item.get("error"):
                 item["error"] = say("host.copilot") if item["error"] == "copilot" else say("host.never") if item["error"] == "never" else say("host.other", error="AhpError") if item["error"] in ("other", "slow") else say("host.said", words=item["error"])
         return {"held_elsewhere": elsewhere, "rows": rows, "making": making, "hidden": hidden, "as_of": utc_now(), "kb_found": self._kb_found(fresh), "archive_to": taskarchive.remembered(self.root), "vscode": self.link.status(),
                 "space": self.space.view(rows)}
@@ -1414,7 +1436,7 @@ class Board:
         found["chat"], found["sub"], found["recent"], found["vscode"] = chat, sub, recent, self.link.status()
         self.settle(found)
         health.with_context(self.root, found, chat)
-        if found["status"] == "open" and not starting_now(found):
+        if found["status"] == "open" and not starting_now(found) and (chat.get("guard") or {}).get("state") != "unjudged":  # (hook extension) a call nobody judged is denied by the board: Copilot's own question about it is not shown
             taskboard.with_ask(found, self.link.ask_of(found["task"]), tuple(self.served), self.root)
         if chat.get("state") == "busy" and found["status"] == "open" and "steer" in self.served:
             found["actions"] = [item for item in found["actions"] if item["action"] not in ("steer", "stop")] + [{"action": "steer", "command": ""}, {"action": "stop", "command": ""}]
@@ -2637,6 +2659,50 @@ class Board:
             task_ops.note(again, "chat-resume", "-")
         return {"resumed": True}
 
+    def guardon(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """(hook extension) "Turn on and send" (`check` false: the board sets the host's extension setting) or "Check again" (`check` true): the guard looks again, and when it says yes the message it refused goes
+        the way the person sent it (a send of a task: its text, model and files; a new task: its chat is made again). `task`: a task, or the name of a new task whose chat was refused. Nothing kept: the guard is only cleared."""
+        name = str(data.get("task", ""))
+        try:
+            resolved = task_ops.resolve(self.root, name)
+            exists = tasks.read(self.root, resolved) is not None
+        except CommandError:
+            resolved, exists = name, False
+        if not name.strip() or (not exists and not self.link.guard_of(name)):
+            raise CommandError(self.refusal("setting"))  # no task, and no refused new task of that name
+        task = resolved if exists else name
+        if exists:
+            task_ops.require_open(tasks.read(self.root, task) or {})
+        try:
+            self.link.guard_on(task, data.get("check") is not True)
+        except vslink.Refused as error:
+            raise CommandError(self.refusal(error.why)) from None
+        except Exception as error:  # noqa: BLE001
+            raise CommandError(ahp_scrub(error)) from None
+        if not exists:
+            return {"guard": "on", "made": self.link.remake(name)}
+        kept = self.link.take_refused(task)
+        found = tasks.read(self.root, task) or {}
+        if not kept and data.get("again") is True:  # a turn the board stopped: a short "go on" in the same chat starts the extension again
+            text, _problem = chatsend.steer_text(GO_ON, chatsend.reply_of(self.root, task))
+            kept = {"text": text, "model": chatsend.model_of(found), "attachments": []}
+        if not kept:
+            return {"guard": "on", "sent": False}
+        pre = self.before(task)
+        try:
+            done = self.link.dispatch("send", task, kept["text"], kept["model"], kept["attachments"])
+        except vslink.Refused as error:
+            raise CommandError(self.refusal(error.why)) from None  # a refusal keeps the message again (`dispatch`)
+        except Exception as error:  # noqa: BLE001
+            raise CommandError(ahp_scrub(error)) from None
+        try:
+            tasklife.set_waiting(self.root, task, None)
+        except Exception:  # noqa: BLE001
+            pass
+        self.begin(task, "go", pre)
+        self.sent(task, found, "send", kept["text"], done, {"why": "", "lang": "", "model": kept["model"] or {}, "drafts": 0, "files": chatsend.listed(kept["attachments"] or [])})
+        return {"guard": "on", "sent": True}
+
     def bgstop(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """B16: stop one shell the chat of the task runs in the background (`id`, as the Live tab lists it)."""
         task, _found = self.target(data)
@@ -2691,11 +2757,7 @@ class Board:
         out = io.StringIO()
         result = autorun.turn_on(self.root, task, reader=lambda _asked: str(data.get("code", "")), interactive=True, out=out, force=still, options=options)
         noted(self.root, task, "autorun on")
-        allow = ""
-        choices = [item["id"] for item in (self.link.chat_options(task).get("autoApprove") or {}).get("choices") or []]
-        if not choices or chatnew.PERMISSIONS["allow-all"] in choices:  # the host did not say what it offers: try; it says what it offers: only a value it lists
-            allow = chatnew.PERMISSIONS["allow-all"]
-        self.link.start_order(task, options["manager_model"], allow)
+        self.link.start_order(task, options["manager_model"])
         return {"autorun": result["autorun"], "next": say("autorun.board.started"), "open_steps": result["open_steps"], "max_steps": result["max_steps"], "minutes": result["minutes"], "budget": result["budget"]}
 
     def autorun_form(self, task: str, models: List[Dict[str, Any]], still: bool) -> Dict[str, Any]:
@@ -2960,6 +3022,8 @@ class Board:
         task, _found = self.target(data)
         offered = self.link.chat_options(task)
         values = {key: data[key] for key in ("mode", "autoApprove") if key in data}
+        if "autoApprove" in values:  # (hook extension) no chat of the board runs on Allow all: the harness extension judges its calls, and only a person in VS Code changes this
+            raise CommandError(self.refusal("setting"))
         if not values or data.get("mode", "interactive") != "interactive" or any(value not in [item["id"] for item in (offered.get(key) or {}).get("choices") or []] for key, value in values.items()):
             raise CommandError(self.refusal("setting"))
         try:
@@ -3278,7 +3342,7 @@ def handler_for(board: Board) -> type:
                     return self.answer(200, {"ok": True, **result})
                 except Exception as error:  # noqa: BLE001 - a refusal is shown on the page, as the terminal shows it
                     return self.answer(409, {"ok": False, "error": str(error)})
-            if path in ("/api/send", "/api/steer", "/api/queue", "/api/unqueue", "/api/stop", "/api/resume", "/api/compact", "/api/draft", "/api/setting", "/api/chatconfig", "/api/undo", "/api/rewind", "/api/verdict", "/api/export", "/api/confirm", "/api/answer", "/api/title", "/api/bgstop"):  # talk to the chat, its settings, the Gate verdicts: the paired browser, nothing else
+            if path in ("/api/send", "/api/steer", "/api/queue", "/api/unqueue", "/api/stop", "/api/resume", "/api/compact", "/api/draft", "/api/setting", "/api/chatconfig", "/api/undo", "/api/rewind", "/api/verdict", "/api/export", "/api/confirm", "/api/answer", "/api/title", "/api/bgstop", "/api/guardon"):  # talk to the chat, its settings, the Gate verdicts: the paired browser, nothing else
                 if not board.paired(self.token()):
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
                 try:
@@ -3287,7 +3351,7 @@ def handler_for(board: Board) -> type:
                     else:
                         result = getattr(board, path[len("/api/"):])(data)
                     if path not in ("/api/send", "/api/rewind") or str(data.get("step", "act")) == "act":
-                        print(say("serve.did", action=path[len("/api/"):], task=task_ops.name_of(task_ops.resolve(board.root, str(data.get("task", ""))))), flush=True)
+                        print(say("serve.did", action=path[len("/api/"):], task=shown_name(board.root, data.get("task", ""))), flush=True)
                     return self.answer(200, {"result": result})
                 except Fallback as error:  # not sent: the reason, and the text to copy
                     return self.answer(409, {"error": str(error), "fallback": error.text})
@@ -4024,9 +4088,14 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
         threading.Thread(target=wait_for_enter, args=(board, address, out), daemon=True).start()
     reason = ""
     restore_signals = stop_on_signal(board)
+    link.guarding = True  # (hook extension) a board with no judging service sends nothing to its chats (`noservice`), from here
     if hooks is not None:
         if hooks.start():  # never raises: without it every hook process judges its own calls, as before
             hooks.on_judged = board.judged  # 1.9.x: the hub learns of a judged call at once; the watch of the hook log and state file is slow while this holds
+            hooks.board_session = link.knows_session  # (hook extension) the extension allows what the engine passes only in the chats the board made
+            setattr(hooks, "on_presence", link.presence_changed)  # the guard of the link looks at once when an extension connects or goes away
+            link.asked_of = hooks.was_asked  # a confirmation Copilot shows for a call the gate answered with ask is the person's to answer, as before
+            link.presence_of = hooks.present  # from now the link checks before it sends and stops a turn that is not judged
             board.hook_touching = True
     try:
         meter.enable()  # 1.9.x: counts and times for `harness speed` and /api/meter; the only place it is turned on
@@ -4044,6 +4113,9 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
         if hooks is not None:
             board.hook_touching = False
             hooks.on_judged = None
+            link.presence_of = None
+            link.asked_of = None
+            setattr(hooks, "on_presence", None)
             hooks.stop()  # first: a hook process then finds no service and judges itself
         server.shutdown()
         board.sweeping.set()  # the streams end with this

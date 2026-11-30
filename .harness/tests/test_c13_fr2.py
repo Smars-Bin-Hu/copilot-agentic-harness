@@ -703,12 +703,10 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(self.run_launch(bash).get("permissionDecision"), "deny")
         self.assertNotIn("cannot start", self.run_launch(bash)["permissionDecisionReason"])  # the answer of the gate itself, not the one of the launcher
 
-    def test_every_event_of_the_hook_configuration_starts_launch_py_for_every_engine(self) -> None:
-        data = json.loads((self.repo / ".github" / "hooks" / "harness.json").read_text(encoding="utf-8"))
-        for event, entries in data["hooks"].items():
-            for entry in entries:  # (1.8.58) Copilot starts Python itself, with no shell: one entry, the same on every system
-                self.assertEqual((entry["exec"], entry["args"], entry["cwd"]), ("python", ["-S", ".harness/engine/launch.py"], "."), event)
-                self.assertFalse({"command", "windows", "linux", "osx", "bash", "powershell"} & set(entry), event)
+    def test_the_extension_starts_launch_py_the_same_way_the_command_hook_did(self) -> None:
+        text = (self.repo / ".github" / "extensions" / "harness" / "hooks.mjs").read_text(encoding="utf-8")
+        self.assertIn('["-S", path.join(root, ".harness", "engine", "launch.py")]', text)  # (1.8.58) Python itself, no shell: one way on every system
+        self.assertFalse((self.repo / ".github" / "hooks").exists(), "no command hook file starts it any more")
 
     def test_the_launcher_is_small_standard_library_only_and_keeps_the_tool_list_of_hook_py(self) -> None:
         import ast
@@ -769,7 +767,7 @@ class HookStartDoctorTests(unittest.TestCase):
         shutil.copytree(REPO / ".harness" / "engine", self.root / ".harness" / "engine", ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copy(REPO / ".harness" / "registry.json", self.root / ".harness" / "registry.json")
         shutil.copytree(REPO / ".harness" / "policies", self.root / ".harness" / "policies", ignore=shutil.ignore_patterns("*.override.json"))
-        shutil.copytree(REPO / ".github" / "hooks", self.root / ".github" / "hooks")
+        shutil.copytree(REPO / ".github" / "extensions", self.root / ".github" / "extensions")
 
     def report(self, check: str) -> Any:
         import doctor
@@ -802,27 +800,20 @@ class HookStartDoctorTests(unittest.TestCase):
         (self.root / ".harness" / "engine" / "hook.py").unlink()
         self.assertEqual(self.report("start").errors, 1)
 
-    def test_a_hook_configuration_that_cannot_be_read_or_is_not_json_or_starts_another_file_is_red(self) -> None:
+    def test_a_command_hook_file_that_is_left_over_is_a_warning_and_one_that_cannot_be_read_is_not_a_problem(self) -> None:
         import os
 
         path = self.root / ".github" / "hooks" / "harness.json"
-        original = path.read_text(encoding="utf-8")
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("{ not json", encoding="utf-8")
-        self.assertGreaterEqual(self.report("config").errors, 1)
-        path.write_text(original.replace("launch.py", "hook.py"), encoding="utf-8")  # the old entry: the launcher is not started
+        self.assertEqual(self.report("config").errors, 0)  # Copilot ignores a file it cannot read: nothing starts the harness from it
+        path.write_text(json.dumps({"hooks": {"PreToolUse": [{"exec": "python", "args": ["-S", ".harness/engine/launch.py"], "cwd": "."}]}}), encoding="utf-8")
         found = self.report("config")
-        self.assertGreaterEqual(found.errors, 1)
-        self.assertIn("launch.py", "\n".join(found.lines))
-        path.write_text("[]", encoding="utf-8")
-        self.assertGreaterEqual(self.report("config").errors, 1)
-        path.write_text(original, encoding="utf-8")
+        self.assertEqual(found.errors, 0)
+        self.assertIn("harness.json", "\n".join(found.lines))
+        self.assertIn("[WARN]", "\n".join(found.lines))
+        path.unlink()
         self.assertEqual(self.report("config").errors, 0)
-        path.chmod(0)
-        try:
-            if os.geteuid() != 0:
-                self.assertGreaterEqual(self.report("config").errors, 1)  # not readable
-        finally:
-            path.chmod(0o644)
 
 
 class IntegrityWordsTests(unittest.TestCase):
@@ -848,7 +839,7 @@ class IntegrityWordsTests(unittest.TestCase):
             shutil.copy(REPO / ".harness" / name, cls.root / ".harness" / name)
         shutil.copytree(REPO / ".harness" / "policies", cls.root / ".harness" / "policies", ignore=shutil.ignore_patterns("*.override.json"))
         shutil.copytree(REPO / ".harness" / "contracts", cls.root / ".harness" / "contracts")
-        shutil.copytree(REPO / ".github" / "hooks", cls.root / ".github" / "hooks")
+        shutil.copytree(REPO / ".github" / "extensions", cls.root / ".github" / "extensions")
 
     @classmethod
     def tearDownClass(cls) -> None:

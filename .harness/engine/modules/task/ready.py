@@ -301,7 +301,7 @@ class Ready:
 
     # --- doctor: once, off the request thread ----------------------------------------------------------------------
 
-    CONFIG_FILES = (".github/hooks/*.json", ".github/agents/*.agent.md", ".github/skills/*/SKILL.md", ".harness/policies/*.json", ".harness/registry.json", ".harness/toolpacks/*/toolpack.json", ".harness/toolpacks/*/types/*.json", ".harness/toolpacks/*/rules.json", "knowledge-base/company/tools/*.json",
+    CONFIG_FILES = (".github/hooks/*.json", ".github/extensions/harness/*", ".github/agents/*.agent.md", ".github/skills/*/SKILL.md", ".harness/policies/*.json", ".harness/registry.json", ".harness/toolpacks/*/toolpack.json", ".harness/toolpacks/*/types/*.json", ".harness/toolpacks/*/rules.json", "knowledge-base/company/tools/*.json",
                     "knowledge-base/company/tools/packs/*/toolpack.json", "knowledge-base/company/tools/packs/*/types/*.json", "knowledge-base/company/tools/packs/*/rules.json")  # the files whose change `doctor` may report (1.7.38, C13 FR 13)
 
     def config_mark(self) -> str:

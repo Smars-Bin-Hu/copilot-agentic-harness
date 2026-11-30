@@ -48,6 +48,7 @@ from core import meter, pace, state, treewatch
 from core.paths import runtime_dir, utc_now
 
 FILE = "hookserve.json"
+PRESENCE_FILE = "presence.json"  # (extension) the table of `present`, for `harness doctor`
 LOG = "hookserve.jsonl"  # (1.8.59) one line for each call the service read and did not judge, in the logs folder: its nonce is the `asked` of the record the hook process wrote when it judged the call itself
 LOG_LIMIT = 1024 * 1024  # bytes: past this the file is renamed `hookserve.jsonl.1` (over the old one) and a new one begins
 LIMIT = 8 * 1024 * 1024  # bytes of a request: a payload with a long file in it
@@ -60,9 +61,17 @@ TOOK_CAP = 30.0  # seconds: what a judgment is thought to take never counts for 
 MARGIN = 0.3  # seconds that must be left before the deadline of the request when the start line is sent: a call that the hook process is about to give up on is not begun
 NONCE = re.compile(r"[0-9a-f]{32}\Z")
 WAIT = 3.0  # seconds a hook process waits for the queued line (the service is alive and has the call), before the pace factor; the start line is waited for far longer (hookclient.QUEUE)
+PRESENT_TIMEOUT = 5.0  # seconds without a valid beat from a Copilot extension before its connection counts as gone (`timeout`); a module constant so a test can lower it
+PRESENT_LIMIT = 1024  # bytes of a beat line
 SKIP_DIRS = frozenset(["__pycache__", ".pytest_cache", ".git"])
 SKIP_SUFFIXES = (".pyc", ".pyo", ".lock", ".tmp")
 Stamp = Dict[str, Tuple[int, int]]
+
+
+ASKED_KEEP = 500  # (extension) tool call ids answered with `ask` that the service remembers for the board's guard
+
+def presence_file(root: Path) -> Path:
+    return runtime_dir(root) / PRESENCE_FILE
 
 
 def file_of(root: Path) -> Path:
@@ -210,6 +219,13 @@ class HookService:
         self.times_taken: Deque[float] = collections.deque(maxlen=9)  # seconds the last 9 judgments took (`serve` writes it and `not_worth_starting` reads it, both under `timing`)
         self.busy = 0  # connections being served: a test waits for it to be 0 before it counts the records
         self.hook: Any = None
+        self.board_session: Callable[[str], bool] = lambda session_id: False  # (extension) whether a session was opened from the board; the board sets it (default: no session is)
+        self.presence: Dict[str, Dict[str, Any]] = {}  # (extension) session -> the record of its newest "present" connection, read and written under `present_lock` only
+        self.present_lock = threading.Lock()
+        self.present_filing = threading.Lock()  # the presence file is written by one thread at a time (taken after `present_lock` is released, never inside it)
+        self.asked: "collections.OrderedDict[str, float]" = collections.OrderedDict()  # (extension) tool call id -> when the engine answered it with `ask`: Copilot then asks the person, and the board's guard must not take that for a call nobody judged. The newest ASKED_KEEP only, under `present_lock`
+        self.ending = False  # set by `stop` before it closes the extensions' connections: their "gone" must not write the presence file again after `stop` removed it
+        self.on_presence: Optional[Callable[[str, Dict[str, Any]], None]] = None  # (extension) the board sets it; called with the session id and its record (`present`'s shape) each time the record changes state. A mark only, never read by the judgment
         self.local = threading.local()  # the measures of the request this thread serves (`serve_one`, `serve`)
         self.on_judged: Optional[Callable[..., None]] = None  # 1.9.x: the board sets it; called with the session key (and, when it takes a second argument, the kind of the call) after a call was judged and its answer given (`serve_one`). A mark for the board's state hub only, never read by the judgment
 
@@ -218,6 +234,7 @@ class HookService:
     def start(self) -> bool:
         """True when it listens. Never raises: a board that cannot run the service is still a board (the hook processes judge themselves)."""
         try:
+            self.ending = False
             import hook  # the engine's own judgment (hook.py is in the folder of the engine, which is on the path of the board)
             import hookclient  # (here and not above: a file that cannot be loaded keeps the service from starting, not the board from starting)
 
@@ -259,6 +276,8 @@ class HookService:
 
     def stop(self) -> None:
         """Close, and remove the file when it is ours (a board that started after a crash may have written its own)."""
+        with self.present_filing:  # a write under way ends first; no write begins after this
+            self.ending = True
         server, self.server = self.server, None
         if server is not None:
             try:
@@ -270,12 +289,20 @@ class HookService:
                 server.server_close()
             except BaseException:  # noqa: BLE001
                 pass
-        try:
-            path = file_of(self.root)
-            if json.loads(path.read_text(encoding="utf-8")).get("pid") == os.getpid():
-                path.unlink()
-        except (OSError, ValueError, AttributeError):
-            pass
+        with self.present_lock:
+            socks = [record.get("sock") for record in self.presence.values() if record.get("state") == "connected"]
+        for held in socks:
+            try:
+                held.shutdown(socket.SHUT_RDWR)
+            except (OSError, AttributeError):
+                pass
+        with self.present_filing:
+            for path in (file_of(self.root), presence_file(self.root)):
+                try:
+                    if json.loads(path.read_text(encoding="utf-8")).get("pid") == os.getpid():
+                        path.unlink()
+                except (OSError, ValueError, AttributeError):
+                    pass
 
     # --- one request --------------------------------------------------------------------------
 
@@ -486,6 +513,8 @@ class HookService:
         request, whole = self.read(sock, buffer, LIMIT, READ_SECONDS)
         if not request:
             return self.refuse(sock, "request", mark) if whole else None
+        if "present" in request:
+            return self.serve_present(sock, buffer, request, nonce, mark)
         sent = request.pop("mac", None)
         if not isinstance(sent, str) or request.get("nonce") != nonce or not same(sent, sign(self.key, nonce, hashlib.sha256(canonical(request).encode("utf-8")).hexdigest())):
             return self.refuse(sock, "key", mark)
@@ -542,7 +571,10 @@ class HookService:
                 meter.add("hookserve.judge", time.monotonic() - judging)
             if not isinstance(output, dict):
                 return
-            self.say(sock, {"ok": True, "output": output, "mac": sign(self.key, nonce, canonical(output))})
+            board = self.is_board(raw)
+            if output.get("permissionDecision") == "ask":
+                self.note_asked(raw)
+            self.say(sock, {"ok": True, "output": output, "mac": sign(self.key, nonce, canonical(output)), "board": board, "bmac": sign(self.key, nonce, "board:1" if board else "board:0")})
             if counting:
                 meter.add("hookserve.call", time.monotonic() - began)
         except OSError:
@@ -555,6 +587,140 @@ class HookService:
                 window.release()
             if window is not None:
                 self.give_window(key)
+
+    def is_board(self, raw: str) -> bool:
+        """(extension) Whether the call belongs to a session opened from the board: `board_session` of the payload's `session_id`, or, for a subagent call, of its `parent_agent_id`. Anything but a plain True, and any error, is False."""
+        try:
+            data = json.loads(raw)
+            if not isinstance(data, dict):
+                return False
+            for name in ("session_id", "parent_agent_id"):
+                value = data.get(name)
+                if isinstance(value, str) and value and self.board_session(value) is True:
+                    return True
+        except BaseException:  # noqa: BLE001
+            pass
+        return False
+
+    def present(self, session_id: str) -> Dict[str, Any]:
+        """(extension) `{"state": "connected"|"gone"|"never", "since": epoch, "pid": int, "why": "end"|"error"|"timeout"|"bad"}` (`since` `pid` for the first two, `why` for gone only) of the newest extension connection of the session."""
+        with self.present_lock:
+            record = self.presence.get(session_id) if isinstance(session_id, str) else None
+            if record is None:
+                return {"state": "never"}
+            found = {key: record[key] for key in ("state", "since", "pid", "why") if key in record}
+        return found
+
+    def serve_present(self, sock: socket.socket, buffer: list, request: Dict[str, Any], nonce: str, mark: Dict[str, Any]) -> None:
+        """(extension) The long connection of a Copilot extension process: a signed `present` line, answered with a signed ok, then a signed beat line each 2 seconds. No beat for PRESENT_TIMEOUT is `timeout`, a wrong signature or a malformed line is `bad`,
+        the other side closing is `end`, a failure of the socket `error`. A newer connection for the same session replaces this one (this one is closed and says nothing more)."""
+        sent = request.get("mac")
+        info = request.get("present")
+        pid = info.get("pid") if isinstance(info, dict) else None
+        session = info.get("session") if isinstance(info, dict) else None
+        node = info.get("node") if isinstance(info, dict) else None
+        if (request.get("v") != 1 or set(request) != {"v", "present", "mac"} or not isinstance(sent, str) or not isinstance(session, str) or not session or not isinstance(node, str)
+                or not isinstance(pid, int) or isinstance(pid, bool) or set(info) != {"session", "pid", "node"}
+                or not same(sent, sign(self.key, nonce, canonical(info)))):
+            return self.refuse(sock, "present", mark)
+        record: Dict[str, Any] = {"state": "connected", "since": time.time(), "pid": pid, "sock": sock}
+        with self.present_lock:
+            old = self.presence.get(session)
+            self.presence[session] = record
+        if old is not None and old.get("state") == "connected":
+            try:
+                old.get("sock").shutdown(socket.SHUT_RDWR)  # wakes its thread, which sees that it is no longer the record of the session
+            except (OSError, AttributeError):
+                pass
+        self.presence_changed(session)
+        try:
+            self.say(sock, {"ok": True, "mac": sign(self.key, nonce, "present")})
+        except OSError:
+            return self.end_present(session, record, "error")
+        last = 0
+        until = time.monotonic() + PRESENT_TIMEOUT
+        try:
+            while True:
+                while b"\n" not in buffer[0]:
+                    left = until - time.monotonic()
+                    if left <= 0:
+                        return self.end_present(session, record, "timeout")
+                    if len(buffer[0]) > PRESENT_LIMIT:
+                        return self.end_present(session, record, "bad")
+                    sock.settimeout(left)
+                    try:
+                        chunk = sock.recv(4096)
+                    except socket.timeout:
+                        return self.end_present(session, record, "timeout")
+                    except OSError:
+                        return self.end_present(session, record, "error")
+                    if not chunk:
+                        return self.end_present(session, record, "end")
+                    buffer[0] += chunk
+                text, _, buffer[0] = buffer[0].partition(b"\n")
+                try:
+                    line = json.loads(text.decode("utf-8")) if len(text) <= PRESENT_LIMIT else None
+                except ValueError:
+                    line = None
+                number = line.get("beat") if isinstance(line, dict) else None
+                mac = line.get("mac") if isinstance(line, dict) else None
+                if (not isinstance(number, int) or isinstance(number, bool) or number <= last or not isinstance(mac, str) or set(line) != {"beat", "mac"}
+                        or not same(mac, sign(self.key, nonce, "beat:" + str(number)))):
+                    return self.end_present(session, record, "bad")
+                last = number
+                until = time.monotonic() + PRESENT_TIMEOUT
+        except BaseException:  # noqa: BLE001
+            return self.end_present(session, record, "error")
+
+    def end_present(self, session: str, record: Dict[str, Any], why: str) -> None:
+        """The connection of `record` ended: it becomes gone, unless a newer connection has replaced it (then nothing changes). The socket is closed by `serve_one` when this returns."""
+        with self.present_lock:
+            current = self.presence.get(session) is record
+            if current:
+                record["state"] = "gone"
+                record["since"] = time.time()
+                record["why"] = why
+            record.pop("sock", None)
+        if current:
+            self.presence_changed(session)
+
+    def note_asked(self, raw: str) -> None:
+        """(extension) Keep the tool call id of a call the engine answered with `ask` (the payload's `tool_use_id`, or `toolCallId`). A helper: never raises."""
+        try:
+            data = json.loads(raw)
+            ident = data.get("tool_use_id") or data.get("toolCallId") if isinstance(data, dict) else None
+            if not isinstance(ident, str) or not ident:
+                return
+            with self.present_lock:
+                self.asked[ident] = time.time()
+                self.asked.move_to_end(ident)
+                while len(self.asked) > ASKED_KEEP:
+                    self.asked.popitem(last=False)
+        except BaseException:  # noqa: BLE001
+            pass
+
+    def was_asked(self, ident: str) -> bool:
+        """(extension) Whether the engine answered this tool call with `ask`: then a confirmation Copilot shows for it is the gate's own question, for the person."""
+        with self.present_lock:
+            return str(ident) in self.asked
+
+    def presence_changed(self, session: str) -> None:
+        """(extension) A record changed state: write the presence file and tell the board. Both are helpers: neither can raise, and neither is called with `present_lock` held."""
+        try:
+            with self.present_filing:
+                if not self.ending:  # a stopping service has removed its file, and it stays removed
+                    with self.present_lock:
+                        table = {key: {name: record[name] for name in ("state", "since", "pid", "why") if name in record} for key, record in self.presence.items()}
+                    state.atomic_write(presence_file(self.root), {"at": time.time(), "pid": os.getpid(), "sessions": table})
+        except BaseException:  # noqa: BLE001
+            pass
+        callback = self.on_presence
+        if callback is None:
+            return
+        try:
+            callback(session, self.present(session))
+        except BaseException:  # noqa: BLE001
+            pass
 
     @property
     def took(self) -> float:

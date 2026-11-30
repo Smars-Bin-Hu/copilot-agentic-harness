@@ -3,6 +3,7 @@
   "description": "The gate only guards writes. It never blocks a read. Guardrail files cannot be changed, except in a session a person switched to admin mode (admin_locked_paths stay closed there too); a session that holds a task writes inside the task folder only; dangerous terminal commands are denied or need a person to confirm.",
   "guardrail_paths": [
     ".github/hooks/**",
+    ".github/extensions/**",
     ".harness/policies/**",
     ".harness/engine/**",
     ".harness/bin/**",

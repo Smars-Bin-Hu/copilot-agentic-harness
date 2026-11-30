@@ -158,7 +158,7 @@ flowchart TB
 | Harness | This repository | Rules (`AGENTS.md`, instructions), limits (the gate, approvals, independent checks), the task way of working, general skills, logs, the board, reports |
 | Targets | Your environment | Code repositories, the knowledge base, and what the agent reaches through tools |
 
-The harness is plain files and Python with no required dependency (two optional packages read old Excel and PDF files): hooks in `.github/hooks/`, rules in `AGENTS.md` and `.github/`, the engine in `.harness/`. Nothing runs outside your computer. Details: [Design](05-design.md).
+The harness is plain files and Python with no required dependency (two optional packages read old Excel and PDF files): a Copilot extension in `.github/extensions/harness/` that answers the hooks, rules in `AGENTS.md` and `.github/`, the engine in `.harness/`. Nothing runs outside your computer. Details: [Design](05-design.md).
 
 ## 7. The ideas behind it
 
@@ -188,4 +188,4 @@ The harness is plain files and Python with no required dependency (two optional 
 | 4 | Write domain skills (names start with `domain-`) | [Configure and customise](03-configure.md) |
 | 5 | Try it on real tasks, and improve the knowledge base and the skills by the results | [What to say day to day](01-quickstart.md#7-what-to-say-day-to-day) |
 
-The gate checks the text of commands. **It guards against mistakes, not against someone set on getting around it.** Do not treat it as a sandbox.
+The gate checks the text of commands. **It guards against mistakes, not against someone set on getting around it.** Do not treat it as a sandbox. What it does not cover at all, such as chats you open in the VS Code editor: [14 What is not supported](14-not-supported.md).

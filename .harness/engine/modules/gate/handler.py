@@ -698,6 +698,31 @@ def check_secrets(event: HookEvent, ctx: Context) -> Optional[Decision]:
     return None
 
 
+CHAT_LOCK = re.compile(r"autoapprove|chat/configchanged", re.IGNORECASE)  # (hook extension, stage 2) the words that switch a chat to Allow all: the setting `chat.tools.global.autoApprove` / `chat.tools.autoApprove`, the `autoApprove` of a chat's config, the `chat/configChanged` event that carries it
+READERS = frozenset({"grep", "egrep", "fgrep", "rg", "ag", "cat", "head", "tail", "less", "more", "wc", "ls", "diff", "cmp", "git", "type", "findstr", "select-string", "get-content", "sls"})  # commands that only read a file: naming the words to them changes nothing
+QUIET_REDIRECT = re.compile(r"\d?>&\d|\d?>>?\s*(?:/dev/null|nul)\b", re.IGNORECASE)
+
+
+def check_chat_lock(event: HookEvent, ctx: Context) -> Optional[Decision]:
+    """(hook extension, stage 2) An agent may not switch a board chat to Allow all: a terminal command or a file write whose text holds one of the words is refused. A read (`grep autoApprove file`) passes. In the person's admin session the check is off:
+    the engine's own files hold these words."""
+    if ctx.admin:
+        return None
+    if event.tool_kind in WRITE_KINDS:
+        text = json.dumps(tool_arguments(event) or event.raw, ensure_ascii=False, default=str)
+        return Decision(permission="deny", reason=rules.say("gate.chatlock.refused"), facts={"kind": "chat-lock"}) if CHAT_LOCK.search(text) else None
+    if event.tool_kind != "terminal" or not event.command or not CHAT_LOCK.search(event.command):
+        return None
+    for tokens in gitcmd.split_segments(event.command):
+        if not any(CHAT_LOCK.search(token) for token in tokens):
+            continue
+        words = [token for token in tokens if not re.match(r"[A-Za-z_]\w*=", token)]
+        program = shellwords.name(words[0]).lower() if words else ""
+        if program not in READERS or any(">" in QUIET_REDIRECT.sub("", token) for token in tokens):
+            return Decision(permission="deny", reason=rules.say("gate.chatlock.refused"), facts={"kind": "chat-lock"})
+    return None
+
+
 def secret_refusal(kind: str) -> Decision:
     return Decision(permission="deny", reason=rules.say("gate.connections.secret" if kind == "env" else "gate.hookserve.secret"), facts={"kind": "secret"})
 
@@ -838,6 +863,9 @@ def _handle(event: HookEvent, ctx: Context) -> Optional[Decision]:
     if event.event == "PreToolUse":
         unseen.note_call(ctx.root, event)
         refused = check_secrets(event, ctx)
+        if refused:
+            return refused
+        refused = check_chat_lock(event, ctx)
         if refused:
             return refused
     if event.event != "PreToolUse" or event.tool_kind not in WRITE_KINDS + ("terminal",):

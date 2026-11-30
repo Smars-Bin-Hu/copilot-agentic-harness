@@ -94,6 +94,7 @@ EXCLUDED: Dict[str, str] = {
     "test_once": "its subject is the scope of one judgment (`core/once.py`): it wraps `hook.process` to see whether the scope is open, which says nothing through the service",
     "test_hookconcurrent": "its subject is judgments at once in the service: it has its own service and its own comparison (one session after another against all at once), and sends its calls by `hook.answer` and `hookclient.ask`",
     "test_hooktimes": "its subject is the stage times of the record: it runs `launch.py` and `hook.answer` itself, with a lock held or the engine changed under the service",
+    "test_once": "its subject is the scope of once.judgment: it calls `hook.answer` in its own process to see what is worked out once per judgment",
     "test_procenv": "its subject is the environment of the asking process: it runs the hook process itself with environments of its own",
 }
 MASK_KEYS = {"at", "created_at", "updated_at", "started", "ts", "time", "timestamp", "captured_at", "stamp", "reason_hash"}  # times, and a hash that has an approval code in it: by name, wherever they are

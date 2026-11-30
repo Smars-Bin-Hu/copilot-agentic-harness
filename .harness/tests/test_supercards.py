@@ -245,3 +245,15 @@ class ReportBubbleTests(unittest.TestCase):
         page = (WEB / "super.js").read_text(encoding="utf-8")
         self.assertIn('kind === "report" ? REPORT_ASKED', page)  # the bubble the button drew is matched with the server's "Progress report" line (real run 2026-11-29: two bubbles)
         self.assertIn("pendingYou.indexOf(asked(message.kind) || message.text)", page)
+
+
+class ScenarioBenchFixTests(unittest.TestCase):
+    """Scenario bench 2026-11-29: F1 a plan card stayed locked 30-40 s after the agent stopped; F2 no in-progress mark on the Super page while the board pressed."""
+
+    def test_card_buttons_follow_the_rows_at_once_and_the_workbench_avatars_get_the_mark(self) -> None:
+        page = (WEB / "super.js").read_text(encoding="utf-8")
+        self.assertIn("for (const entry of known.values()) if (!entry.done && entry.sig !== sigOf(entry)) drawActs(entry);", page)
+        self.assertIn("function markBusy()", page)
+        self.assertIn("drawTeam(mates, served);\n      markBusy();", page)
+        self.assertIn("applyMood(); markBusy();", page)
+        self.assertIn(".sa-mini,.sa-blr{position:relative}", (WEB / "super.css").read_text(encoding="utf-8"))

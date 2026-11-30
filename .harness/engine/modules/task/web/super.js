@@ -1275,6 +1275,14 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       if (first) { queueList.scrollTop = 0; stream.scrollTop = stream.scrollHeight; pill.hidden = true; }  // the most urgent item is the first one of the queue, in view; the chat shows its newest
     }
 
+    // The in-progress mark (INTENT.badge) on the avatars the workbench shows: the backlog lines and the centre's rows. In the workbench the team strip, where drawTeam puts it, is hidden
+    // (scenario bench 2026-11-29: while the board pressed for the person, nothing on the Super page said so).
+    function markBusy() {
+      if (typeof INTENT === "undefined" || !INTENT.badge) return;
+      for (const node of queue.querySelectorAll(".sa-bl[data-task] .sa-blr")) INTENT.badge(node, node.closest("[data-task]").dataset.task);
+      for (const node of stream.querySelectorAll(".sa-row[data-task] > .sa-mini")) INTENT.badge(node, node.closest("[data-task]").dataset.task);
+    }
+
     // ---------- the notes in the centre (super agent rework, step 9) ----------
     // With the workbench open (`setCentre(true)`) a task's news is a row of the chat, in time order with the messages: a coloured bar on the left by kind, the avatar, the task, what it is, the task's words. While the wait is live the row is the wait card itself
     // (the same buttons, the same code); when it is handled the row is one dim line that still says what it was. The queue list keeps only the short backlog: one line per task that waits or has an error.
@@ -2077,7 +2085,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       drawBacklog();
       drawOrbit();
       applyFilter();
-      drawStatus(); drawBanner(); drawInput(); applyMood();
+      drawStatus(); drawBanner(); drawInput(); applyMood(); markBusy();
       first = false;
       emit();
       morning();
@@ -2143,6 +2151,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       if (ver === teamVer) return;
       teamVer = ver;
       drawTeam(mates, served);
+      markBusy();
     });  // an intent came or went (this page's press, another tab's, the super agent's): the avatars show it in this frame (drawTeam does nothing when nothing changed)
     // 1.9.x: with the store on, a change of the rows asks for the queue at once; the timer stays as the fallback. Never two at a time: a change that comes meanwhile asks once more.
     if (typeof STORE !== "undefined") {
@@ -2160,6 +2169,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         if (!STORE.on()) return;
         const sig = JSON.stringify(list.filter((row) => !row.pending).map((row) => [row.name, row.v]));
         if (sig === seen) return;
+        for (const entry of known.values()) if (!entry.done && entry.sig !== sigOf(entry)) drawActs(entry);  // a card's buttons follow the row at once (a plan card stayed locked 30-40 s after the agent stopped, scenario bench 2026-11-29): the queue may come later
         const first = seen === "";
         seen = sig;
         if (first || !live() || document.hidden) return;

@@ -239,6 +239,13 @@ class LearnTurnTests(LearnCase):
         self.assertLessEqual(len(text.split(superlearn.REQUEST)[1]), superlearn.MATERIAL + 4)
         self.assertEqual([one for one in self.brain.talk()["messages"] if one.get("kind") == "learn"], [])  # the turn is no part of the conversation
 
+    def test_the_learn_turn_names_the_language_of_the_board(self) -> None:
+        self.candidate()
+        with mock.patch.object(supermemory, "language", return_value="zh"):
+            self.learn()
+        text = self.link.sent[0]["text"].split(superlearn.REQUEST)[1]
+        self.assertIn("The person's language is Chinese", text)  # real run 2026-11-30: the routine's description came back in English for a Chinese home
+
     def test_the_material_is_cut_at_three_thousand_characters(self) -> None:
         for number in range(20):
             supermemory.commit(self.root, [{"op": "add", "shelf": "fact", "text": f"fact {number} " + " ".join(f"note{number}x{word}" for word in range(18))}], "said")

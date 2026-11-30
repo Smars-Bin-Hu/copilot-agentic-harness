@@ -53,6 +53,7 @@ SINCE_CHANGES = 5
 MATERIAL = 3000
 RETRY_AFTER = 300.0  # seconds between two looks at whether a learn turn is due (a look reads the journal)
 MAX_NAME_TEXT = 300
+LANGUAGES = {"en": "English", "zh": "Chinese"}  # the `language` setting, named for the learn request
 STATES = ("trial", "on", "archived")
 
 REQUEST = ("Tidy your home. Below are your house rules and facts, and the routine candidates the board counted. Answer with one <harness-home> block and nothing that presses anything:\n"
@@ -505,7 +506,8 @@ def changes_since(root: Path, mark: int) -> int:
 def material(root: Path, cands: List[Dict[str, Any]]) -> str:
     """The text of a learn turn after the fixed request: the candidates as action names, then every rule and fact. At most MATERIAL characters; no task name, no digest."""
     work = supermemory.Work(Path(root))
-    lines: List[str] = []
+    tongue = LANGUAGES.get(supermemory.language(Path(root)), "English")
+    lines: List[str] = [f"The person's language is {tongue}: write `say`, names and every text in {tongue}."]  # a learn turn has no words of the person to take the language from (real run 2026-11-30: an English description for a Chinese home)
     if cands:
         lines.append("Routine candidates:")
         lines += [f"- {one['id']}: {' > '.join(one['steps'])} (done on {one['tasks']} tasks)" for one in cands]

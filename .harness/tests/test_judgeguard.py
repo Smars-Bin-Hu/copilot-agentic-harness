@@ -91,15 +91,31 @@ class LookTests(unittest.TestCase):
 
     def test_an_extension_that_went_before_the_turn_is_given_ARM_S_to_come_back(self) -> None:
         old = {"state": "gone", "since": NOW - 1000, "why": "end"}
-        self.assertEqual(judgeguard.look(chat([]), old, NOW), [])  # 5 s into the turn
-        late = chat([], datetime.fromtimestamp(NOW - judgeguard.ARM_S - 1, timezone.utc).isoformat())
-        self.assertEqual([(act["do"], act["why"]) for act in judgeguard.look(late, old, NOW)], [("cancel", "nostart")])
+        running = [call("c1", status="running")]
+        self.assertEqual(judgeguard.look(chat(running), old, NOW), [])  # 5 s into the turn
+        late = datetime.fromtimestamp(NOW - judgeguard.ARM_S - 1, timezone.utc).isoformat()
+        self.assertEqual([(act["do"], act["why"]) for act in judgeguard.look(chat(running, late), old, NOW)], [("cancel", "nostart")])
 
-    def test_an_extension_that_never_connected_stops_the_turn_only_after_ARM_S(self) -> None:
-        self.assertEqual(judgeguard.look(chat([]), NEVER, NOW), [])
-        self.assertEqual(judgeguard.look(chat([]), NEVER, NOW, turn_started=NOW - judgeguard.ARM_S + 1), [])
-        acts = judgeguard.look(chat([]), NEVER, NOW, turn_started=NOW - judgeguard.ARM_S - 1)
+    def test_an_extension_that_never_connected_stops_the_turn_only_after_ARM_S_and_only_once_a_tool_call_came(self) -> None:
+        running = [call("c1", status="running")]
+        self.assertEqual(judgeguard.look(chat(running), NEVER, NOW), [])
+        self.assertEqual(judgeguard.look(chat(running), NEVER, NOW, turn_started=NOW - judgeguard.ARM_S + 1), [])
+        acts = judgeguard.look(chat(running), NEVER, NOW, turn_started=NOW - judgeguard.ARM_S - 1)
         self.assertEqual([(act["do"], act["why"], act["reason"]) for act in acts], [("cancel", "nostart", "never")])
+        self.assertEqual(judgeguard.look(chat([]), NEVER, NOW, turn_started=NOW - judgeguard.ARM_S - 600), [])  # a turn that only writes text ran nothing unjudged
+
+    def test_no_turn_is_stopped_while_the_extension_s_load_question_waits_or_the_extension_loads(self) -> None:
+        late = NOW - judgeguard.ARM_S - 60  # the work PC, 2026-12-01: the question came 41 s after the message, and the board stopped the turn as it answered it
+        waiting = chat([load_question("c1")])
+        acts = judgeguard.look(waiting, NEVER, NOW, turn_started=late)
+        self.assertEqual(kinds(acts), ["consent"])
+        loading = chat([load_question("c1")])
+        loading["activeTurn"]["responseParts"][0]["toolCall"]["status"] = "running"
+        self.assertEqual(judgeguard.look(loading, NEVER, NOW, turn_started=late), [])
+        loaded = chat([load_question("c1"), call("c2", status="running")])
+        loaded["activeTurn"]["responseParts"][0]["toolCall"]["status"] = "completed"
+        self.assertEqual([(act["do"], act["why"]) for act in judgeguard.look(loaded, NEVER, NOW, turn_started=late)], [("cancel", "nostart")])
+        self.assertEqual(judgeguard.look(loaded, NEVER, NOW, turn_started=NOW - 5), [])  # the board answered 5 s ago: ARM_S counts from then
 
     def test_while_the_chat_s_copilot_session_id_is_unknown_the_turn_is_stopped_only_once_a_tool_call_came(self) -> None:
         unknown = {"state": "unknown"}
@@ -107,6 +123,7 @@ class LookTests(unittest.TestCase):
         self.assertEqual(judgeguard.look(chat([]), unknown, NOW, turn_started=late), [])  # a long first model call: nothing could run, nothing to stop
         acts = judgeguard.look(chat([call("c1", status="running")]), unknown, NOW, turn_started=late)
         self.assertEqual([(act["do"], act["why"], act["reason"]) for act in acts], [("cancel", "nostart", "unknown")])
+        self.assertEqual(kinds(judgeguard.look(chat([load_question("c1")]), unknown, NOW, turn_started=late)), ["consent"])  # the load question is not a tool call of the agent
         self.assertEqual(judgeguard.look(chat([call("c1", status="running")]), unknown, NOW, turn_started=NOW - 5), [])  # within ARM_S
 
     def test_a_connected_extension_and_no_waiting_call_means_nothing_to_do_and_an_idle_chat_nothing_either(self) -> None:
@@ -266,15 +283,24 @@ class GuardLinkTests(LinkCase):
         time.sleep(1.3)
         self.assertEqual(len([action for action in self.told() if action["type"] == "chat/turnCancelled"]), 1)  # told once, not at every look
 
-    def test_the_load_question_is_answered_and_a_turn_without_an_extension_stops_after_the_wait(self) -> None:
+    def test_the_load_question_is_answered_and_the_wait_for_the_extension_counts_from_the_answer(self) -> None:
         self.states[ahp.ROOT_CHANNEL]["config"]["values"]["canvasesEnabled"] = True
         self.present = NEVER
-        started = datetime.fromtimestamp(time.time() - judgeguard.ARM_S - 2, timezone.utc).isoformat().replace("+00:00", "Z")
+        started = datetime.fromtimestamp(time.time() - judgeguard.ARM_S - 60, timezone.utc).isoformat().replace("+00:00", "Z")  # the work PC: the question came 41 s after the message
         self.states[self.chat] = chat([load_question("c1")], started=started)
-        self.bound()
-        self.assertTrue(until(lambda: [action for action in self.told() if action["type"] == "chat/turnCancelled"]), self.told())
-        consent = [action for action in self.told() if action["type"] == "chat/toolCallConfirmed"]
-        self.assertEqual([(action["approved"], action["selectedOptionId"]) for action in consent], [(True, "allow-once")])
+        with mock.patch.object(judgeguard, "ARM_S", 2.0):
+            self.bound()
+            self.assertTrue(until(lambda: [action for action in self.told() if action["type"] == "chat/toolCallConfirmed"]), self.told())
+            consent = [action for action in self.told() if action["type"] == "chat/toolCallConfirmed"]
+            self.assertEqual([(action["approved"], action["selectedOptionId"]) for action in consent], [(True, "allow-once")])
+            with self.link.lock:  # the extension loaded, and a tool call came; the extension never said it is here
+                parts = self.link.chats[self.chat]["state"]["activeTurn"]["responseParts"]
+                parts[0]["toolCall"]["status"] = "completed"
+                parts.append(call("c2", status="running"))
+            self.link.guard_poke = True
+            time.sleep(0.6)
+            self.assertEqual([action for action in self.told() if action["type"] == "chat/turnCancelled"], [])  # not yet: ARM_S from the answer, not from the start of the turn
+            self.assertTrue(until(lambda: [action for action in self.told() if action["type"] == "chat/turnCancelled"], 6), self.told())
         self.assertEqual(self.link.chat_of(TASK)["guard"]["state"], "nostart")
 
     def test_a_long_turn_whose_extension_is_connected_under_the_chat_s_copilot_session_id_runs_on(self) -> None:

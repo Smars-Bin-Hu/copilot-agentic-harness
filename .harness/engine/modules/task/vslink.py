@@ -279,6 +279,7 @@ class VsLink:
         self.refused_send: Dict[str, Dict[str, Any]] = {}  # (hook extension) task -> the message of a send the guard refused (kind, text, model, attachments), kept for "Turn on and send" and "Check again"; memory only, never given to the page
         self.refused_files: Dict[str, List[Dict[str, Any]]] = {}  # (hook extension) task name -> the files of a new task whose chat the guard refused (the bytes are in `created` never: only here, until it is made again or taken away)
         self.guard_done: Dict[str, float] = {}  # call or turn ids the guard dealt with (answered, denied, stopped), so a slow host is not told twice
+        self.consented: Dict[str, float] = {}  # turn id -> when the guard answered the extension's load question in it (epoch seconds): the extension can only start from then (`judgeguard.look`)
         self.gh_login: Optional[ghauth.Login] = None  # 1.8.x: the sign-in the Enter page started (`gh auth login --web`)
         self.gh_login_handed = False
 
@@ -1626,7 +1627,11 @@ class VsLink:
         for key, session, chat, state, subs, approve in plans:
             try:
                 presence = self._presence(session, chat)
-                todo = [(chat, act) for act in judgeguard.look(state, presence, wall, approve=approve, asked=self.asked_of)]
+                began = judgeguard.started_at(state)
+                answered = self.consented.get(str((state.get("activeTurn") or {}).get("id") or ""))
+                if answered is not None and (began is None or answered > began):
+                    began = answered
+                todo = [(chat, act) for act in judgeguard.look(state, presence, wall, turn_started=began, approve=approve, asked=self.asked_of)]
                 for sub_chat, sub_state in subs:
                     todo = [(sub_chat, act) for act in judgeguard.look(sub_state, presence, wall, main=False, asked=self.asked_of)] + todo
                 if not any(act["do"] == "cancel" for _chat, act in todo):
@@ -1646,6 +1651,11 @@ class VsLink:
         if kind in ("consent", "deny"):
             if self._guard_once(act["call"]):
                 link.dispatch(chat, act["action"])
+                if kind == "consent":
+                    with self.lock:
+                        self.consented[str(act["action"].get("turnId") or "")] = time.time()
+                        while len(self.consented) > GUARD_KEEP:
+                            self.consented.pop(next(iter(self.consented)))
             return
         if kind == "reset":
             if self._guard_once("reset|" + chat + "|" + str(int(time.time() // RESET_EVERY))):  # at most once in RESET_EVERY seconds, whatever the host does with it: a second switch to Allow all is put back as soon

@@ -5802,7 +5802,7 @@
   "super.away.row.time": "提醒：{text}",
   "super.away.row.time.bare": "提醒",
   "super.away.row.dropped": "跟进列表满了，所以它不再等了",
-  "super.loop.wait.time.what": "等一个时间点",
+  "super.loop.wait.time.what": "等一个时间",
   "super.grow.skip.many": "有 {n} 处没写入：{why}",
   "super.grow.fixed.tip": "你的纠正已发出。它做了什么，见下面。",
   "super.grow.fix.said": "纠正：{say}",

@@ -5802,7 +5802,7 @@
   "super.away.row.time": "Reminder: {text}",
   "super.away.row.time.bare": "Reminder",
   "super.away.row.dropped": "The follow-up list was full, so it stopped waiting",
-  "super.loop.wait.time.what": "Waiting for a set time",
+  "super.loop.wait.time.what": "Waiting for a time",
   "super.grow.skip.many": "{n} parts not written: {why}",
   "super.grow.fixed.tip": "Your correction was sent. What it did is below.",
   "super.grow.fix.said": "Correction: {say}",

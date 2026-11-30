@@ -375,7 +375,7 @@ assert.ok(L.tray.title.includes("3 letters") && L.tray.title.includes("too long"
 L.tray.click();
 assert.strictEqual(L.pop.byClass("sg-fu").length, 3);
 assert.ok(L.pop.byClass("sg-what").every((n) => n.textContent.length > 0), "every follow-up says what it waits for");
-assert.ok(L.pop.textContent.includes("Waiting for a set time"), L.pop.textContent);
+assert.ok(L.pop.textContent.includes("Waiting for a time"), L.pop.textContent);
 assert.ok(L.pop.textContent.includes("Waiting for its reply") && L.pop.textContent.includes("Waiting until it is done") && L.pop.textContent.includes("Reminder at"), L.pop.textContent);
 L.pop.byClass("sg-no")[1].click();
 assert.deepStrictEqual(posts.map((p) => [p.path, p.body]), [["/api/super/loops", {op: "drop", id: "L2"}]]);

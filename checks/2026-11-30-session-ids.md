@@ -94,6 +94,16 @@ python .\2026-11-30-session-ids.py 6 20261130T150840
 
 **照片 5**：第 6 段的最后一节（"the extension's load question"）。
 
+## 第六次（12-01）：直接打出加载询问那几行
+
+第五次跑的还是旧脚本（每个任务后面只有 `{}`）。不用脚本，在 `C:\copilot-agentic-harness` 的 PowerShell 里直接运行（只读）：
+
+```powershell
+Select-String -Path .workspace\sandbox\tasks\*\.task\stream.jsonl -Pattern "extension_permission_consent" | ForEach-Object { $_.Path.Split('\')[-3] + "  " + $_.Line.Substring(0, [Math]::Min(700, $_.Line.Length)) }
+```
+
+**照片 6**：整段输出。每行开头是任务名，后面是看板记下的加载询问：状态（status）、怎么答的（confirmed、selectedOptionId）、原话（invocationMessage）。
+
 ## 修好以前
 
 1.9.0-beta 的其余检查先停。要用看板，在旧的 harness 文件夹里起。

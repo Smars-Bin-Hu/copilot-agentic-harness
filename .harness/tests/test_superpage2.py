@@ -216,6 +216,32 @@ assert.strictEqual(G.line({id: "x", role: "agent", text: "plain"}), null);
 assert.notStrictEqual(G.sig(home("applied")), G.sig(home("undone")));
 """)
 
+    def test_the_learned_button_shows_for_a_home_that_holds_only_names_or_routines(self) -> None:
+        self.run_js(r"""
+const G = load("supergrow.js", "SUPERGROW");
+G.bind({redraw() {}, refresh() {}, correct() {}});
+G.start();
+assert.strictEqual(posts[0].path, "/api/super/learned");
+posts[0].ok({ok: true, shelves: {rule: [], fact: [], skill: []}, names: [], routines: []});
+await settle(); await settle();
+assert.strictEqual(G.button.hidden, true, "nothing learned: no button");
+posts.length = 0;
+// a name was noted: the talk carries a `name` line; the button asks again and shows
+G.settle({messages: [], lines: [{id: "l-1", kind: "name", ref: "the login one", task: "login-fix"}]});
+assert.strictEqual(posts.length, 1, "a new name line asks for the counts again");
+posts[0].ok({ok: true, shelves: {rule: [], fact: [], skill: []}, names: [{ref: "the login one", task: "login-fix", picked: 2, since: ""}], routines: []});
+await settle(); await settle();
+assert.strictEqual(G.button.hidden, false, "a home with one name only: the panel is reachable");
+posts.length = 0;
+G.settle({messages: [], lines: [{id: "l-1", kind: "name"}]});  // the same line again: no new call
+assert.strictEqual(posts.length, 0);
+// only a routine
+G.settle({messages: [], lines: [{id: "l-1", kind: "name"}, {id: "l-2", kind: "routine"}]});
+posts[0].ok({ok: true, shelves: {rule: [], fact: [], skill: []}, names: [], routines: [{name: "wrap-up", steps: ["pause"], state: "on", uses: 3}]});
+await settle(); await settle();
+assert.strictEqual(G.button.hidden, false, "a home with one routine only");
+""")
+
     def test_the_lines_the_board_puts_in_the_chat_call_the_board_and_never_the_agent(self) -> None:
         self.run_js(r"""
 const G = load("supergrow.js", "SUPERGROW");

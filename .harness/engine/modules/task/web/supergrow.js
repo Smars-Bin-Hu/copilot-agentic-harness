@@ -119,7 +119,8 @@ const SUPERGROW = (function () {
   function countOf(answer) {
     const shelves = obj(obj(answer).shelves), rules = list(shelves.rule), facts = list(shelves.fact), skills = list(shelves.skill);
     const dates = [...rules, ...facts, ...skills].map((one) => str(obj(one).date)).filter((day) => /^\d{4}-\d{2}-\d{2}$/.test(day)).sort();
-    return {rules: rules.length, facts: facts.length, skills: skills.length, since: dates.length ? dates[0] : ""};
+    // names and routines have their own shelves on the panel: a home that holds only those still needs the button (2026-11-30, scenarios 3)
+    return {rules: rules.length, facts: facts.length, skills: skills.length, own: list(obj(answer).names).length + list(obj(answer).routines).length, since: dates.length ? dates[0] : ""};
   }
   function counting() {
     return post({op: "list"}).then((answer) => {
@@ -131,13 +132,14 @@ const SUPERGROW = (function () {
   }
   const button = h("button", {type: "button", class: "sg-learned", hidden: "", title: t("super.grow.learned.btn.tip")});
   function draw() {
-    const total = counts ? counts.rules + counts.facts + counts.skills : 0;
+    const total = counts ? counts.rules + counts.facts + counts.skills + counts.own : 0;
     button.hidden = !total;
     if (counts) button.textContent = t("super.grow.learned.btn", {rules: counts.rules, facts: counts.facts});
   }
   // super.js tells it about each talk: a new change, or one whose state changed, asks for the counts again.
   function settle(talk) {
-    const seen = JSON.stringify(list(talk && talk.messages).map((one) => { const home = obj(obj(one).home); return home.change ? [home.change, home.state] : null; }).filter(Boolean));
+    const own = list(talk && talk.lines).filter((one) => ["name", "routine", "learn"].includes(str(obj(one).kind))).map((one) => str(obj(one).id));  // a name noted or a routine named is a new item of the panel
+    const seen = JSON.stringify([list(talk && talk.messages).map((one) => { const home = obj(obj(one).home); return home.change ? [home.change, home.state] : null; }).filter(Boolean), own]);
     if (seen !== lastSeen) { lastSeen = seen; counting(); }
   }
   const start = () => { if (!counts) counting(); };

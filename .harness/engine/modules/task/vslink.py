@@ -126,6 +126,17 @@ def clean_cid(value: Any) -> str:
     return value if isinstance(value, str) and _CID.match(value) else ""
 
 
+GONE_WHY = {"end": "guard.gone.end", "error": "guard.gone.error", "timeout": "guard.gone.timeout", "bad": "guard.gone.bad", "never": "guard.gone.never"}  # why the judging service says an extension went (`hookserve.present`) -> its words
+
+
+def _clock_of(stamp: Any) -> str:
+    """The local clock time (HH:MM:SS) of an ISO time, or "-"."""
+    try:
+        return datetime.datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).astimezone().strftime("%H:%M:%S")
+    except (TypeError, ValueError):
+        return "-"
+
+
 def guard_view(guard: Dict[str, Any]) -> Dict[str, Any]:
     """What the page is given of a guard record: the record and `reason`, the sentence for it (the board's words, in the language of the board). `state` is `off` for a send that was not made (`why`: off, policy, missing,
     changed) and the stop (nostart, lost, unjudged) otherwise."""
@@ -133,12 +144,12 @@ def guard_view(guard: Dict[str, Any]) -> Dict[str, Any]:
     if state == "off":
         key = {"off": "guard.why.off", "policy": "guard.why.policy", "missing": "guard.why.missing", "changed": "guard.why.changed"}.get(why, "send.refused.unguarded")
         reason = messages.text(key)
-    elif state == "unjudged":
-        reason = messages.text("guard.stopped.unjudged", command=str(guard.get("call") or "-"))
+    elif state == "unjudged":  # the page's words follow the card's title, which already says the board stopped the turn (the `guard.stopped.*` sentences are for the task's timeline)
+        reason = messages.text("guard.reason.unjudged", command=str(guard.get("call") or "-"))
     elif state == "lost":
-        reason = messages.text("guard.stopped.lost", why=why or "-")
+        reason = messages.text("guard.reason.lost", time=_clock_of(guard.get("gone") or guard.get("at")), why=messages.text(GONE_WHY[why]) if why in GONE_WHY else why or "-")
     elif state == "nostart":
-        reason = messages.text("guard.stopped.nostart", seconds=int(judgeguard.ARM_S))
+        reason = messages.text("guard.reason.nostart", seconds=int(judgeguard.ARM_S))
     else:
         reason = ""
     return dict(guard, reason=reason)

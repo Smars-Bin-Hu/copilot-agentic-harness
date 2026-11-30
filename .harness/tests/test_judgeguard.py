@@ -286,8 +286,8 @@ class GuardLinkTests(LinkCase):
 
     def test_the_page_is_given_the_reason_in_words_for_each_state(self) -> None:
         from core import messages
-        for state, why, call, key, args in (("off", "policy", "", "guard.why.policy", {}), ("off", "missing", "", "guard.why.missing", {}), ("nostart", "never", "", "guard.stopped.nostart", {"seconds": 30}),
-                                            ("lost", "end", "", "guard.stopped.lost", {"why": "end"}), ("unjudged", "", "rm x", "guard.stopped.unjudged", {"command": "rm x"})):
+        for state, why, call, key, args in (("off", "policy", "", "guard.why.policy", {}), ("off", "missing", "", "guard.why.missing", {}), ("nostart", "never", "", "guard.reason.nostart", {"seconds": 30}),
+                                            ("lost", "end", "", "guard.reason.lost", {"time": "-", "why": messages.text("guard.gone.end")}), ("unjudged", "", "rm x", "guard.reason.unjudged", {"command": "rm x"})):
             self.link.guards[TASK] = {"state": state, "why": why, "at": "t", "call": call}
             self.assertEqual(vslink.guard_view(self.link.guards[TASK])["reason"], messages.text(key, **args), state)
 

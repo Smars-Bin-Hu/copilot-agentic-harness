@@ -309,6 +309,7 @@ class ServeTests(SendCase):
         self.assertIn('guardCode() === "unjudged") return null', desk)  # D: Copilot's own question about a call nobody judged is not drawn
         self.assertIn('ACTIONS.call("/api/guardon"', desk)
         self.assertIn('t("waits.notsent")', common)  # the List's tag
+        self.assertIn('["off", "nostart"].includes(guard.state)) { const node = tag(t("waits.notsent"), "hot")', common)  # B1 and B2 are the yellow tag, as the yellow card; only C is red
         self.assertIn('stage === "judge" ? t("waits.stage.judge")', lobby)  # a new task in the judge step
         self.assertIn('ACTIONS.call("/api/guardon", Object.assign({task: item.name}, turnOn ? {} : {check: true})', lobby)  # B1 for a new task: the refused row has the one button too
         self.assertIn('if (!mine && info.stage === "refused" && item.guard && typeof ACTIONS !== "undefined") node.append(makingGuard(item));', lobby)

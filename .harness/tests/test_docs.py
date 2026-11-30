@@ -251,7 +251,9 @@ class PolicyFieldTests(unittest.TestCase):
 
 class ReferenceCoverageTests(unittest.TestCase):
     def test_every_hook_event_is_listed(self) -> None:
-        events = json.loads(text(REPO / ".github" / "hooks" / "harness.json"))["hooks"]
+        table = text(REPO / ".github" / "extensions" / "harness" / "hooks.mjs")
+        events = re.findall(r'^\s+on\w+: "(\w+)",$', table[table.index("export const HOOKS"):], re.M)
+        self.assertEqual(len(events), 9)
         reference = section(text(REFERENCE), "Hook events")
         for event in events:
             self.assertIn(f"`{event}`", reference, event)

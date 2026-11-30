@@ -33,6 +33,9 @@ def copy_repo(destination: Path) -> None:
 REGISTRY = json.loads((REPO / ".harness" / "registry.json").read_text(encoding="utf-8"))
 VERSION = REGISTRY["version"]
 
+# A command-hook file as the harness shipped it before the extension: what an old install may still have.
+OLD_HOOK_FILE = '''{"version": 1, "hooks": {"PreToolUse": [{"type": "command", "exec": "python", "args": ["-S", ".harness/engine/launch.py"], "cwd": ".", "timeout": 600, "timeoutSec": 600}]}}'''
+
 # The Level entry skills are an exception to the prefix rule (skills.instructions.md).
 LEVEL_ENTRY_SKILLS = ("l1", "l2", "l3")
 
@@ -243,58 +246,47 @@ class DoctorTests(unittest.TestCase):
         (self.root / ".harness" / "engine" / "adapters" / "copilot_vscode.py").unlink()
         self.assertEqual(self.doctor().returncode, 1)
 
-    def test_a_second_hook_config_is_an_error(self) -> None:
-        shutil.copy(self.root / ".github" / "hooks" / "harness.json", self.root / ".github" / "hooks" / "extra.json")
-        result = self.doctor()
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("只保留一份", result.stdout)
+    def put_old_hook(self, name: str = "harness.json", change=None) -> Path:
+        """A command-hook file as the harness shipped it before the extension (stage 2 of the hook extension removed it)."""
+        data = json.loads(OLD_HOOK_FILE)
+        if change:
+            change(data)
+        path = self.root / ".github" / "hooks" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        return path
 
-    def test_a_hook_entry_that_does_not_start_launch_py_is_an_error(self) -> None:
-        def change(data: dict) -> None:
-            data["hooks"]["PreToolUse"][0]["args"] = ["-S", "something_else.py"]
-
-        self.edit_json(".github/hooks/harness.json", change)
-        self.assertEqual(self.doctor().returncode, 1)
-
-    def test_a_hook_entry_that_starts_another_program_is_an_error(self) -> None:
-        for key, value in (("exec", "python3"), ("exec", "py"), ("cwd", ".harness")):
-            with self.subTest(key=key, value=value):
-                def change(data: dict, key: str = key, value: str = value) -> None:
-                    data["hooks"]["Stop"][0][key] = value
-
-                self.edit_json(".github/hooks/harness.json", change)
-                self.assertEqual(self.doctor().returncode, 1)
-                shutil.copy(REPO / ".github" / "hooks" / "harness.json", self.root / ".github" / "hooks" / "harness.json")
-
-    def test_a_shell_command_beside_exec_is_an_error_because_copilot_skips_the_entry(self) -> None:
-        for key in ("command", "windows", "bash", "powershell"):
-            with self.subTest(key):
-                def change(data: dict, key: str = key) -> None:
-                    data["hooks"]["PreToolUse"][0][key] = "python .harness/engine/launch.py"
-
-                self.edit_json(".github/hooks/harness.json", change)
-                result = self.doctor()
-                self.assertEqual(result.returncode, 1, result.stdout)
-                self.assertIn(f"不能有 `{key}`", result.stdout)
-                shutil.copy(REPO / ".github" / "hooks" / "harness.json", self.root / ".github" / "hooks" / "harness.json")
-
-    def test_a_missing_event_in_the_hook_config_is_an_error(self) -> None:
-        def change(data: dict) -> None:
-            del data["hooks"]["SubagentStop"]
-
-        self.edit_json(".github/hooks/harness.json", change)
-        result = self.doctor()
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("SubagentStop", result.stdout)
-
-    def test_an_event_nobody_needs_is_only_a_warning(self) -> None:
-        def change(data: dict) -> None:
-            data["hooks"]["PreCompact"] = data["hooks"]["Stop"]
-
-        self.edit_json(".github/hooks/harness.json", change)
+    def test_no_command_hook_is_configured_and_doctor_says_the_extension_is_the_path(self) -> None:
+        self.assertFalse((self.root / ".github" / "hooks").exists())
         result = self.doctor()
         self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertIn("[WARN]", result.stdout)
+        self.assertIn("没有配置命令 hook", result.stdout)
+
+    def test_an_old_command_hook_file_is_a_warning_because_every_call_would_be_judged_twice(self) -> None:
+        self.put_old_hook()
+        result = self.doctor()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertRegex(result.stdout, r"\[WARN\]\s+harness.json（在 .github/hooks 里）还在启动")
+        self.assertNotIn("没有配置命令 hook", result.stdout)
+
+    def test_a_command_hook_file_the_person_changed_is_a_warning_that_says_it_was_not_removed(self) -> None:
+        self.put_old_hook("mine.json", lambda data: data["hooks"]["PreToolUse"][0].update(args=["-S", ".harness/engine/launch.py", "--mine"], extra=1))
+        result = self.doctor()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("和 harness 发出的不一样", result.stdout)
+
+    def test_a_hook_file_that_does_not_start_the_harness_is_not_a_problem(self) -> None:
+        self.put_old_hook("other.json", lambda data: data["hooks"]["PreToolUse"][0].update(args=["-S", "somewhere/else.py"]))
+        result = self.doctor()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn("还在启动", result.stdout)
+
+    def test_an_event_the_extension_does_not_answer_is_an_error(self) -> None:
+        path = self.root / ".github" / "extensions" / "harness" / "hooks.mjs"
+        path.write_text(path.read_text(encoding="utf-8").replace('    onSubagentStop: "SubagentStop",\n', ""), encoding="utf-8")
+        result = self.doctor()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("SubagentStop", result.stdout)
 
     def test_a_broken_policy_is_an_error(self) -> None:
         def change(data: dict) -> None:
@@ -341,20 +333,6 @@ class DoctorTests(unittest.TestCase):
         at = (datetime.now(timezone.utc) - timedelta(days=days_ago)).isoformat()
         return {"at": at, "event": event, "engine": engine, "ms": ms, "session_id": "s1", "surface": "vscode"}
 
-    def test_a_hook_timeout_under_the_least_is_an_error_because_a_timeout_lets_the_call_through(self) -> None:
-        def change(data: dict) -> None:
-            for entry in data["hooks"]["PreToolUse"]:
-                entry["timeout"] = entry["timeoutSec"] = 30
-
-        self.edit_json(".github/hooks/harness.json", change)
-        result = self.doctor()
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("超时是 30 秒，至少要 600 秒", result.stdout)
-
-    def test_the_shipped_hook_config_waits_long_enough(self) -> None:
-        result = self.doctor()
-        self.assertNotIn("至少要 600 秒", result.stdout)
-
     def copilot_record(self, rows: list, session: str = "s1") -> Path:
         home = self.root / "copilot-home"
         folder = home / "session-state" / session
@@ -384,63 +362,6 @@ class DoctorTests(unittest.TestCase):
         result = self.doctor(COPILOT_HOME=str(home))
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("在 600 秒超时后不再等 Hook：postToolUse 1, preToolUse 2。有 2 个调用没经过 gate", result.stdout)
-
-    # (1.8.x) VS Code 1.148: the agent host runs the hooks only in a folder it holds as trusted; elsewhere every hook "ends" in milliseconds with no answer.
-    def idle_session(self, began: str = "2026-11-25T14:10:15.000Z", took_ms: int = 5, said: bool = False, cwd: str = "", session: str = "idle") -> Path:
-        def pair(kind: str, number: int, output: bool = False) -> list:
-            end = {"hookInvocationId": f"i{number}", "hookType": kind, "success": True}
-            if output:
-                end["output"] = {"additionalContext": "Current session id: x"}
-            return [{"type": "hook.start", "data": {"hookInvocationId": f"i{number}", "hookType": kind, "input": {}}, "timestamp": f"2026-11-25T14:10:{20 + number}.000Z"},
-                    {"type": "hook.end", "data": end, "timestamp": f"2026-11-25T14:10:{20 + number}.{took_ms:03d}Z"}]
-
-        rows = [{"type": "session.start", "data": {"copilotVersion": "1.0.114", "context": {"cwd": cwd or str(self.root)}}, "timestamp": began}]
-        rows += pair("sessionStart", 0, said) + pair("userPromptSubmitted", 1, said) + pair("preToolUse", 2) + pair("postToolUse", 3) + pair("preToolUse", 4)
-        return self.copilot_record(rows, session)
-
-    def trust(self, state: str, at: float) -> None:
-        folder = self.root / ".harness" / "runtime" / "agent-host"
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / "trust.json").write_text(json.dumps({"state": state, "at": at}), encoding="utf-8")
-
-    BEGAN = 1795615815.0  # 2026-11-25T14:10:15Z
-
-    def test_hooks_that_ended_in_milliseconds_with_no_answer_are_an_error(self) -> None:
-        result = self.doctor(COPILOT_HOME=str(self.idle_session()))
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("没有一个真的运行：5 个 Hook", result.stdout)
-        self.assertIn("其中 2 个在工具调用之前", result.stdout)
-
-    def test_hooks_that_answered_are_fine(self) -> None:
-        result = self.doctor(COPILOT_HOME=str(self.idle_session(took_ms=300, said=True)))
-        self.assertNotIn("没有一个真的运行", result.stdout)
-        self.assertIn("Hook 有回答", result.stdout)
-
-    def test_quick_hooks_with_an_answer_and_slow_hooks_without_are_not_idle(self) -> None:
-        for home in (self.idle_session(said=True), self.idle_session(took_ms=400)):
-            result = self.doctor(COPILOT_HOME=str(home))
-            self.assertNotIn("没有一个真的运行", result.stdout)
-
-    def test_a_session_of_another_folder_is_not_read(self) -> None:
-        result = self.doctor(COPILOT_HOME=str(self.idle_session(cwd=str(self.root.parent / "elsewhere"))))
-        self.assertNotIn("没有一个真的运行", result.stdout)
-        self.assertNotIn("Hook 有回答", result.stdout)
-
-    def test_an_idle_session_from_before_the_board_declared_trust_is_a_warning(self) -> None:
-        home = self.idle_session()
-        self.trust("declared", self.BEGAN + 60)
-        result = self.doctor(COPILOT_HOME=str(home))
-        self.assertRegex(result.stdout, r"\[WARN\]\s+在看板声明这个文件夹受信任之前")
-        self.assertNotIn("最新的会话里 Copilot 调用了 Hook", "".join(line for line in result.stdout.splitlines() if line.startswith("[ERROR]")))
-
-    def test_an_idle_session_after_the_declaration_a_refused_one_and_a_broken_record_stay_errors(self) -> None:
-        home = self.idle_session()
-        for state, at in (("declared", self.BEGAN - 60), ("refused", self.BEGAN + 60), ("declared", 9e12), ("declared", True), ("yes", self.BEGAN + 60)):
-            self.trust(state, at)
-            result = self.doctor(COPILOT_HOME=str(home))
-            self.assertRegex(result.stdout, r"\[ERROR\]\s+最新的会话里", (state, at))
-        (self.root / ".harness" / "runtime" / "agent-host" / "trust.json").write_text("{not json", encoding="utf-8")
-        self.assertRegex(self.doctor(COPILOT_HOME=str(home)).stdout, r"\[ERROR\]\s+最新的会话里")
 
     # (1.8.x, F13) A timed-out preToolUse hook is a record of the past: the person acknowledges what they have seen, and only that.
 
@@ -957,19 +878,19 @@ class DoctorTests(unittest.TestCase):
         self.assertIn("gate.json 有问题", result.stdout)
 
     def test_a_disabled_module_is_not_asked_for_events(self) -> None:
-        def registry(data: dict) -> None:
-            data["modules"]["gate"]["events"].append("PreCompact")
-            data["modules"]["gate"]["enabled"] = False
+        def registry(enabled: bool):
+            def change(data: dict) -> None:
+                data["modules"]["gate"]["events"].append("PreCompact")
+                data["modules"]["gate"]["enabled"] = enabled
 
-        def hooks(data: dict) -> None:
-            data["hooks"]["PreCompact"] = data["hooks"]["Stop"]
+            return change
 
-        self.edit_json(".harness/registry.json", registry)
-        self.edit_json(".github/hooks/harness.json", hooks)
+        self.edit_json(".harness/registry.json", registry(True))
         result = self.doctor()
-        self.assertIn("[WARN]", result.stdout)  # PreCompact is no longer needed by the hook config
+        self.assertEqual(result.returncode, 1, result.stdout)  # a module that needs an event the extension does not answer
         self.assertIn("PreCompact", result.stdout)
-        self.assertEqual(result.returncode, 0, result.stdout)
+        self.edit_json(".harness/registry.json", registry(False))
+        self.assertEqual(self.doctor().returncode, 0, result.stdout)
 
 
 class SystemReachTests(unittest.TestCase):
@@ -1079,8 +1000,8 @@ class LayoutTests(unittest.TestCase):
                         if root == "modules":
                             self.assertEqual(node.module.split(".")[1], own)
 
-    def test_there_is_exactly_one_hook_config_and_the_old_files_are_gone(self) -> None:
-        self.assertEqual([p.name for p in (REPO / ".github" / "hooks").glob("*.json")], ["harness.json"])
+    def test_there_is_no_command_hook_config_and_the_old_files_are_gone(self) -> None:
+        self.assertFalse((REPO / ".github" / "hooks").exists(), "the extension is the one path of the hooks")
         for gone in (".tests", ".harness/task-policy", ".github/skills/task-level-policy"):
             self.assertFalse((REPO / gone).exists(), gone)
 

@@ -46,26 +46,12 @@ class Case(unittest.TestCase):
 
 
 class HookTimeoutTests(Case):
-    def test_a_configured_timeout_of_120_seconds_is_an_error_now(self) -> None:
+    def test_the_limit_is_the_deadline_of_the_hook_and_no_file_sets_it(self) -> None:
+        self.assertEqual(doctor.hook_timeout(self.root), float(doctor.hookdeadline.LIMIT))
         path = self.root / ".github" / "hooks" / "harness.json"
         path.parent.mkdir(parents=True, exist_ok=True)
-        data = json.loads((Path(__file__).resolve().parents[2] / ".github" / "hooks" / "harness.json").read_text(encoding="utf-8"))
-        for entries in data["hooks"].values():
-            for entry in entries:
-                entry["timeout"] = entry["timeoutSec"] = 120
-        path.write_text(json.dumps(data), encoding="utf-8")
-        doctor.check_hook_config(self.report, self.root, {"modules": {"observe": {"enabled": True, "status": "active", "events": []}}})
-        self.assertEqual(doctor.MIN_HOOK_TIMEOUT, 600)
-        self.assertIn(messages.text("doctor.hookcfg.timeout_low", name="harness.json", event="SessionStart", seconds=120, least=600), self.lines())
-        self.assertGreaterEqual(self.report.errors, 1)
-
-    def test_the_shipped_timeout_is_not_an_error(self) -> None:
-        path = self.root / ".github" / "hooks" / "harness.json"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text((Path(__file__).resolve().parents[2] / ".github" / "hooks" / "harness.json").read_text(encoding="utf-8"), encoding="utf-8")
-        doctor.check_hook_config(self.report, self.root, {"modules": {"observe": {"enabled": True, "status": "active", "events": []}}})
-        self.assertNotIn("doctor.hookcfg.timeout_low", self.lines())
-        self.assertNotIn(messages.text("doctor.hookcfg.timeout_low", name="harness.json", event="SessionStart", seconds=600, least=600), self.lines())
+        path.write_text(json.dumps({"hooks": {"PreToolUse": [{"exec": "python", "timeoutSec": 30}]}}), encoding="utf-8")
+        self.assertEqual(doctor.hook_timeout(self.root), float(doctor.hookdeadline.LIMIT))
 
 
 class PythonScriptTests(Case):
@@ -91,11 +77,16 @@ class HooksRanTests(Case):
         patcher = mock.patch.dict(os.environ, {"COPILOT_HOME": str(self.home)})
         patcher.start()
         self.addCleanup(patcher.stop)
-        hooks = self.root / ".github" / "hooks"
-        hooks.mkdir(parents=True, exist_ok=True)
-        (hooks / "harness.json").write_text("{}", encoding="utf-8")
-        old = (NOW - timedelta(days=30)).timestamp()
-        os.utime(hooks / "harness.json", (old, old))
+        self.put_extension(30)
+
+    def put_extension(self, days_old: float) -> None:
+        """The two files that put the hooks in place, written `days_old` days before NOW."""
+        folder = self.root / ".github" / "extensions" / "harness"
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in doctor.EXTENSION_FILES:
+            (folder / name).write_text("//\n", encoding="utf-8")
+            old = (NOW - timedelta(days=days_old)).timestamp()
+            os.utime(folder / name, (old, old))
 
     def record(self, session: str, cwd: Any = None, tools: bool = True, minutes_ago: float = 60, age: float = 0.0) -> None:
         folder = self.home / "session-state" / session
@@ -136,12 +127,11 @@ class HooksRanTests(Case):
         self.assertEqual(self.report.errors, 0)
         self.assertEqual(self.report.lines, [])
 
-    def test_a_session_older_than_the_hook_configuration_is_not_judged(self) -> None:
+    def test_a_session_older_than_the_extension_files_is_not_judged(self) -> None:
         self.record("66666666-aaaa", minutes_ago=60 * 24 * 40)
         self.check()
         self.assertEqual(self.report.errors, 0)
-        newer = (NOW - timedelta(days=5)).timestamp()
-        os.utime(self.root / ".github" / "hooks" / "harness.json", (newer, newer))  # the configuration was written 5 days ago
+        self.put_extension(5)  # the extension files were written 5 days ago
         self.record("77777777-aaaa", minutes_ago=60 * 24 * 10)  # a session of before it
         self.check()
         self.assertEqual(self.report.errors, 0)
@@ -622,31 +612,14 @@ class ScanBoundTests(HooksRanTests):
         found, read = self.scan()
         self.assertEqual((found[2], read), ({"preToolUse": 1}, 2))
 
-    def test_an_idle_scan_that_read_its_limit_does_not_read_more(self) -> None:
-        self.record("11111111-aaaa", minutes_ago=30)
-        path = self.home / "session-state" / "11111111-aaaa" / "events.jsonl"
-        end = {"type": "hook.end", "timestamp": "2026-11-25T11:00:00.010Z", "data": {"hookInvocationId": "x", "hookType": "preToolUse", "success": True}}
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write("".join(json.dumps(end) + "\n" for _ in range(doctor.IDLE_HOOKS + 5)))
-        doctor.begin_run()
-        first = doctor.scan_idle_hooks(path, self.root)
-        doctor.keep_scan()
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(dict(end, data=dict(end["data"], success=False))) + "\n")
-        doctor.begin_run()
-        with mock.patch.object(doctor, "idle_step", side_effect=AssertionError("read again")):
-            again = doctor.scan_idle_hooks(path, self.root)
-        self.assertEqual(first, again)
-        self.assertEqual(first["ended"], doctor.IDLE_HOOKS)
-
-
 class ConfigTests(unittest.TestCase):
-    def test_the_hook_arguments_have_no_isolated_flag(self) -> None:
-        self.assertEqual(doctor.HOOK_ARGS, ["-S", doctor.HOOK_ENTRY])
-        entries = json.loads((support.REPO / ".github" / "hooks" / "harness.json").read_text(encoding="utf-8"))["hooks"]
-        for event, items in entries.items():
-            for entry in items:
-                self.assertEqual((entry["exec"], entry["args"], entry["cwd"]), ("python", ["-S", ".harness/engine/launch.py"], "."), event)
+    def test_the_steps_of_the_command_hooks_are_gone_and_the_config_step_stays(self) -> None:
+        for name in ("hook_matcher", "hook_idle"):
+            self.assertNotIn(name, doctor.STEPS)
+            self.assertNotIn(name, doctor.RECORD_STEPS)
+        self.assertIn("hook_config", doctor.STEPS)
+        self.assertNotIn("hook_config", doctor.RECORD_STEPS)
+        self.assertEqual(tuple(step for step in doctor.STEPS if step in doctor.RECORD_STEPS), doctor.RECORD_STEPS)  # the same order
 
     def test_every_new_message_has_both_languages(self) -> None:
         for key in ("python_script", "ran_unreadable", "never_ran", "ran_ok"):

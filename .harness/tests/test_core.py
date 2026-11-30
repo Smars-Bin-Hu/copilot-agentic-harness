@@ -224,13 +224,11 @@ class StateTests(unittest.TestCase):
         self.assertNotEqual(state.lock_file(path), state.lock_file(path.with_name("t.json")))
 
     def test_the_lock_waits_longer_than_a_slow_hook_and_less_than_the_hook_timeout(self) -> None:
-        hooks = json.loads((ENGINE.parent.parent / ".github" / "hooks" / "harness.json").read_text(encoding="utf-8"))
-        timeouts = [entry.get("timeoutSec") or entry.get("timeout") for entries in hooks["hooks"].values() for entry in entries]
-        self.assertTrue(timeouts)
-        self.assertGreaterEqual(state.LOCK_TIMEOUT_SECONDS, 15)
-        self.assertLessEqual(state.LOCK_TIMEOUT_SECONDS, min(timeouts) - 5)
         import hookclient
         import hookdeadline
+
+        self.assertGreaterEqual(state.LOCK_TIMEOUT_SECONDS, 15)
+        self.assertLessEqual(state.LOCK_TIMEOUT_SECONDS, hookdeadline.LIMIT - 5)
 
         self.assertEqual(state.SESSION_LOCK_SECONDS, 120.0)  # (hook concurrency) the lock of a session is waited for as long as a hook process keeps for its own judgment, and far under the deadline of the hook
         self.assertGreater(state.SESSION_LOCK_SECONDS, state.LOCK_TIMEOUT_SECONDS)

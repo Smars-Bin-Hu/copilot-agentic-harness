@@ -201,7 +201,7 @@ This repository (the harness)
 │   │                              knowledge base and must be plugged in (ships empty)
 │   ├── skills/                    skills: harness-*, generic-* (companies add their own domain-*)
 │   ├── agents/                    reviewer, mapper
-│   └── hooks/harness.json         hook configuration
+│   └── extensions/harness/        the Copilot extension that answers the hooks
 ├── .harness/
 │   ├── INDEX.md                   path index (for the agent)
 │   ├── engine/                    hooks and the command line (the engine)

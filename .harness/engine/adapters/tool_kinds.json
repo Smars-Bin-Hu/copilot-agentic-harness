@@ -58,7 +58,7 @@
         "subagent",
         "ask"
       ],
-      "post_kinds_note": "The kinds of tool a PostToolUse call is acted on for (hook speed: `.github/hooks/harness.json` starts the post hook only for these, with the `matcher` that `core/postmatch.py` derives from this file; a test and doctor keep the two the same). read/search/terminal: the knowledge base reads and the call record (commands, paths), the reach of a system; edit/create: the task's writes and the health of a task; subagent: the reviewer's verdict; ask: the question tool's return. A kind not listed (web, skill, meta, mcp, other) has nothing done after it: its PreToolUse row is its whole record.",
+      "post_kinds_note": "The kinds of tool a PostToolUse call is acted on for (hook speed: the post hook was started only for these (command hooks, before the extension), with the `matcher` that `core/postmatch.py` derives from this file; a test and doctor keep the two the same). read/search/terminal: the knowledge base reads and the call record (commands, paths), the reach of a system; edit/create: the task's writes and the health of a task; subagent: the reviewer's verdict; ask: the question tool's return. A kind not listed (web, skill, meta, mcp, other) has nothing done after it: its PreToolUse row is its whole record.",
       "copilot_names": {
         "view": "read",
         "edit": "edit",

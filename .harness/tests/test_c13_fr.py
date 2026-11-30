@@ -348,7 +348,6 @@ class IntegrityTests(unittest.TestCase):
         shutil.copytree(REPO / ".harness" / "engine", cls.root / ".harness" / "engine", ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copytree(REPO / ".harness" / "policies", cls.root / ".harness" / "policies", ignore=shutil.ignore_patterns("*.override.json"))
         shutil.copytree(REPO / ".harness" / "toolpacks", cls.root / ".harness" / "toolpacks", ignore=shutil.ignore_patterns("__pycache__"))
-        shutil.copytree(REPO / ".github" / "hooks", cls.root / ".github" / "hooks")
         shutil.copytree(REPO / ".github" / "extensions" / "harness", cls.root / ".github" / "extensions" / "harness")
         shutil.copytree(REPO / ".harness" / "bin", cls.root / ".harness" / "bin")
         shutil.copy(REPO / ".harness" / "registry.json", cls.root / ".harness" / "registry.json")

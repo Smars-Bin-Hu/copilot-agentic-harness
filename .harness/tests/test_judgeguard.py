@@ -101,6 +101,14 @@ class LookTests(unittest.TestCase):
         acts = judgeguard.look(chat([]), NEVER, NOW, turn_started=NOW - judgeguard.ARM_S - 1)
         self.assertEqual([(act["do"], act["why"], act["reason"]) for act in acts], [("cancel", "nostart", "never")])
 
+    def test_while_the_chat_s_copilot_session_id_is_unknown_the_turn_is_stopped_only_once_a_tool_call_came(self) -> None:
+        unknown = {"state": "unknown"}
+        late = NOW - judgeguard.ARM_S - 60
+        self.assertEqual(judgeguard.look(chat([]), unknown, NOW, turn_started=late), [])  # a long first model call: nothing could run, nothing to stop
+        acts = judgeguard.look(chat([call("c1", status="running")]), unknown, NOW, turn_started=late)
+        self.assertEqual([(act["do"], act["why"], act["reason"]) for act in acts], [("cancel", "nostart", "unknown")])
+        self.assertEqual(judgeguard.look(chat([call("c1", status="running")]), unknown, NOW, turn_started=NOW - 5), [])  # within ARM_S
+
     def test_a_connected_extension_and_no_waiting_call_means_nothing_to_do_and_an_idle_chat_nothing_either(self) -> None:
         self.assertEqual(judgeguard.look(chat([call("c1", status="running")]), CONNECTED, NOW), [])
         self.assertEqual(judgeguard.look({"turns": [], "activeTurn": None}, NEVER, NOW), [])
@@ -163,10 +171,15 @@ class GuardLinkTests(LinkCase):
         self.present: Dict[str, Any] = dict(CONNECTED, since=time.time() - 100)
         self.states[ahp.ROOT_CHANNEL] = {"config": {"values": {"canvasesEnabled": False}}}
         self.accepts = True
-        self.link.presence_of = lambda _session: dict(self.present)
+        self.asked_ids: List[str] = []
+        self.link.presence_of = self.presence  # as the service keys it: by the Copilot session id (`SESSION`, from the chat's turns), never by the chat's address (`ahp-session:/abc`)
         patch = mock.patch.object(judgeguard, "extension_problem", return_value="")
         patch.start()
         self.addCleanup(patch.stop)
+
+    def presence(self, session_id: str) -> Dict[str, Any]:
+        self.asked_ids.append(session_id)
+        return dict(self.present) if session_id in (SESSION, "sess-new") else {"state": "never"}
 
     def subscribe(self, params: Dict[str, Any]) -> Dict[str, Any]:
         """The host takes `canvasesEnabled` from a root/configChanged it was told (an action has no id, so the table of answers never sees it)."""
@@ -264,19 +277,34 @@ class GuardLinkTests(LinkCase):
         self.assertEqual([(action["approved"], action["selectedOptionId"]) for action in consent], [(True, "allow-once")])
         self.assertEqual(self.link.chat_of(TASK)["guard"]["state"], "nostart")
 
+    def test_a_long_turn_whose_extension_is_connected_under_the_chat_s_copilot_session_id_runs_on(self) -> None:
+        self.states[ahp.ROOT_CHANNEL]["config"]["values"]["canvasesEnabled"] = True
+        started = datetime.fromtimestamp(time.time() - judgeguard.ARM_S - 5, timezone.utc).isoformat().replace("+00:00", "Z")
+        self.states[self.chat] = chat([call("c1", status="running")], started=started)  # 2026-12-01 work PC: "did not connect within 30 s" while every extension was connected
+        self.bound()
+        self.link.guard_poke = True
+        time.sleep(1.5)
+        self.assertEqual([action for action in self.told() if action["type"] in ("chat/turnCancelled", "chat/toolCallConfirmed")], [])
+        self.assertIn(SESSION, self.asked_ids)
+        self.assertNotIn("guard", self.link.chat_of(TASK))
+
     def test_a_chat_being_made_is_at_the_judge_step_until_its_extension_connects(self) -> None:
-        resource = "ahp-session:/zzz"
-        self.link.created.append({"name": "new", "kind": "task", "session": resource, "stage": "sent", "made_at": "2026-11-29T10:00:00Z", "stage_at": "2026-11-29T10:00:01Z"})
+        resource, chat_id = "ahp-session:/zzz", "ahp-chat:/zzz"
+        self.link.created.append({"name": "new", "kind": "task", "session": resource, "chat": chat_id, "stage": "sent", "made_at": "2026-11-29T10:00:00Z", "stage_at": "2026-11-29T10:00:01Z"})
         self.link.sessions[resource] = {"resource": resource, "status": ahp.IDLE}  # listed by the host: the next step would be `opening`
         self.present = NEVER
+        self.link.chats[chat_id] = {"state": {"turns": [], "activeTurn": {"id": "t1", "startedAt": ahp.utc_stamp(), "responseParts": []}}, "tool_at": ""}
+        self.assertEqual(self.link.making()[0]["stage"], "opening")  # no model call yet: its Copilot session id, and so its extension, cannot be known
+        self.link.chats[chat_id]["state"]["activeTurn"]["usage"] = {"_meta": {"vscode.modelCall": {"sdkSessionId": "sess-new"}}}  # the first model call names it
         self.assertEqual((self.link.making()[0]["stage"], self.link.made_stage("new")), ("judge", "judge"))
+        self.assertIn("sess-new", self.asked_ids)
         self.present = dict(CONNECTED)
         self.assertEqual((self.link.making()[0]["stage"], self.link.made_stage("new")), ("opening", "opening"))
         self.link.presence_of = None  # no guard: the step is never shown
         self.present = NEVER
         self.assertEqual(self.link.making()[0]["stage"], "opening")
         self.link.created[0]["stage"] = "asking"
-        self.link.presence_of = lambda _session: dict(self.present)
+        self.link.presence_of = self.presence
         self.assertEqual(self.link.making()[0]["stage"], "asking")  # only a chat that was sent is waiting for its judge
 
     def test_a_refused_send_is_kept_in_memory_and_goes_after_turn_on_and_never_to_the_page(self) -> None:
@@ -333,7 +361,8 @@ class GuardLinkTests(LinkCase):
                 self.link.chats[self.chat]["state"]["config"] = {"values": {"autoApprove": "autoApprove"}}  # the host tells the board of a second switch
             self.link.guard_poke = True
             self.assertTrue(until(lambda: len([action for action in self.told() if action["type"] == "chat/configChanged"]) >= 2, 5), self.told())
-        self.assertTrue(self.link.knows_session("abc"))  # ahp-session:/abc
+        self.assertTrue(self.link.knows_session("abc"))  # ahp-session:/abc: a host that does not tell the two ids apart
+        self.assertTrue(self.link.knows_session(SESSION))  # the Copilot session id the chat's turns name: what a hook sends (2026-12-01, the work PC: every real host has two ids)
         self.assertFalse(self.link.knows_session("elsewhere"))
         self.assertFalse(self.link.knows_session(""))
 

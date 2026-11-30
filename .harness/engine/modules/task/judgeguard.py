@@ -73,6 +73,12 @@ def started_at(state: Any) -> Optional[float]:
         return None
 
 
+def called(state: Any) -> bool:
+    """The running turn has a tool call. Before one, nothing ran unjudged: a chat's Copilot session id (and so its extension's presence) is known only from its first model call."""
+    active = state.get("activeTurn") if isinstance(state, dict) else None
+    return any(isinstance(part, dict) and isinstance(part.get("toolCall"), dict) for part in (active.get("responseParts") if isinstance(active, dict) else None) or [])
+
+
 def waiting_calls(state: Any) -> List[Dict[str, Any]]:
     """The tool calls of the running turn that wait for Copilot's own confirmation, in order."""
     active = state.get("activeTurn") if isinstance(state, dict) else None
@@ -107,7 +113,8 @@ def _asked(asked: Callable[[str], bool], ident: str) -> bool:
 
 
 def look(state: Any, presence: Dict[str, Any], now: float, turn_started: Optional[float] = None, approve: Any = None, main: bool = True, asked: Optional[Callable[[str], bool]] = None) -> List[Dict[str, Any]]:
-    """What to do about one chat, from its cached state and the extension's presence (`hookserve.present`: `{state: connected|gone|never, since, why}`) at `now` (epoch seconds), in this order:
+    """What to do about one chat, from its cached state and the extension's presence (`hookserve.present`: `{state: connected|gone|never, since, why}`, or `unknown` while the board knows no Copilot
+    session id of the chat) at `now` (epoch seconds), in this order:
       {"do": "consent", "call", "action"}   the extension's own load question: allow once
       {"do": "deny", "call", "command", "action"}   a call that waits for Copilot's confirmation: nobody judged it, so it does not run
       {"do": "cancel", "why": nostart|lost|unjudged, "turn", "started", ...}   stop the running turn (it ends as cancelled)
@@ -134,8 +141,8 @@ def look(state: Any, presence: Dict[str, Any], now: float, turn_started: Optiona
         stop: Dict[str, Any] = {}
         if gone and began is not None and since >= began:
             stop = {"why": "lost", "reason": str(presence.get("why") or ""), "gone": since}  # it was there for this turn, and went
-        elif presence.get("state") != "connected" and began is not None and now - began > ARM_S:
-            stop = {"why": "nostart", "reason": str(presence.get("why") or "never")}
+        elif presence.get("state") != "connected" and began is not None and now - began > ARM_S and (presence.get("state") != "unknown" or called(state)):
+            stop = {"why": "nostart", "reason": str(presence.get("why") or presence.get("state") or "never")}  # `unknown`: the board knows no Copilot session id of the chat, and a tool call came
         elif any(act["do"] == "deny" for act in acts):
             stop = {"why": "unjudged", "command": next(act["command"] for act in acts if act["do"] == "deny")}
         if stop:

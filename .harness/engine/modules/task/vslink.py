@@ -777,7 +777,7 @@ class VsLink:
             return stage
         if self.presence_of is not None and item.get("session"):
             try:
-                if self.presence_of(self._tail(item["session"])).get("state") != "connected":
+                if self._presence_locked(item["session"], item.get("chat")).get("state") not in ("connected", "unknown"):  # unknown: the chat's Copilot session id comes with its first model call
                     return "judge"
             except Exception:  # noqa: BLE001 - a helper: without it the page shows the step before
                 pass
@@ -1005,7 +1005,7 @@ class VsLink:
         """1.8.x: the board's own agent host, made once (`core.agenthost`); it gets the tool folders and the CA bundle of Local when it starts."""
         with self.lock:
             if self.own is None:
-                self.own = agenthost.Host(self.root, extra=lambda: launchenv.extra(self.root), identities=lambda: conn_core.host_identities(self.root),
+                self.own = agenthost.Host(self.root, extra=lambda: {**launchenv.extra(self.root), agenthost.BOARD_VAR: agenthost.board_mark(self.root)}, identities=lambda: conn_core.host_identities(self.root),
                                           path=shortcmd.fresh_path)  # H5b: and the identities chosen; H6: and the PATH of a new terminal
             return self.own
 
@@ -1446,14 +1446,50 @@ class VsLink:
         return str(resource).rsplit("/", 1)[-1]
 
     def knows_session(self, session_id: str) -> bool:
-        """The hook service's `board_session`: is this Copilot session one the board made or follows (a bound task's chat, a chat being made, the super agent's)? A chat a person opened in VS Code is not."""
+        """The hook service's `board_session`: is this Copilot session one the board made or follows (a bound task's chat, a chat being made, the super agent's)? A chat a person opened in VS Code is not.
+        The hook names a chat by its Copilot session id, which is not the chat's address (`ahp-session:/<id>`): it is matched against the ids the board read from each chat's turns. The service
+        asks this only for a call that does not carry the mark of the board's host (`agenthost.BOARD_VAR`)."""
         if not isinstance(session_id, str) or not session_id:
             return False
         with self.lock:
-            resources = [binding.get("session") for binding in self.bound.values()] + [item.get("session") for item in self.created] + list(self.expect)
+            pairs = [(binding.get("session"), binding.get("chat")) for binding in self.bound.values()] + [(item.get("session"), item.get("chat")) for item in self.created]
+            pairs += [(resource, None) for resource in self.expect]
             if self.super_chat:
-                resources.append(self.super_chat.get("session"))
-            return any(isinstance(resource, str) and self._tail(resource) == session_id for resource in resources)
+                pairs.append((self.super_chat.get("session"), self.super_chat.get("chat")))
+            return any(isinstance(resource, str) and session_id in self._ids_of(resource, chat) for resource, chat in pairs)
+
+    def _sdk_of(self, session: str, chat: Any) -> Set[str]:
+        """(under the lock) The Copilot session ids read from the chat's turns (`ahp.sdk_ids`: its first model call gives one), from the chat held here and from the scan of the host's chats."""
+        ids = set(self.sdk.get(session) or ())
+        held = self.chats.get(chat) if isinstance(chat, str) and chat else None
+        if held and isinstance(held.get("state"), dict):
+            ids |= ahp.sdk_ids(held["state"])
+        return ids
+
+    def _ids_of(self, session: str, chat: Any) -> Set[str]:
+        """(under the lock) The ids a hook may name this chat by: its Copilot session ids, and the tail of its address (the same id on a host that does not tell them apart)."""
+        return {self._tail(session)} | self._sdk_of(session, chat)
+
+    def _presence(self, session: str, chat: Any) -> Dict[str, Any]:
+        """The extension's presence for one chat (`hookserve.present` of each id it may have; connected wins, then gone). `{"state": "unknown"}` while the board knows no Copilot session id of
+        the chat yet (before its first model call nothing can run, and the id comes with that call) and no id answers. Not under the lock (`_presence_locked` is)."""
+        with self.lock:
+            ids, known = self._ids_of(session, chat), bool(self._sdk_of(session, chat))
+        return self._pick_presence(ids, known)
+
+    def _presence_locked(self, session: str, chat: Any) -> Dict[str, Any]:
+        return self._pick_presence(self._ids_of(session, chat), bool(self._sdk_of(session, chat)))
+
+    def _pick_presence(self, ids: Set[str], known: bool) -> Dict[str, Any]:
+        best: Dict[str, Any] = {"state": "never"}
+        rank = {"connected": 2, "gone": 1}
+        for ident in sorted(ids):
+            found = self.presence_of(ident) if self.presence_of is not None else {"state": "never"}
+            if isinstance(found, dict) and rank.get(str(found.get("state")), 0) > rank.get(str(best.get("state")), 0):
+                best = found
+        if best.get("state") == "never" and not known:
+            return {"state": "unknown"}
+        return best
 
     def presence_changed(self, session_id: Any = None, record: Any = None) -> None:
         """The hook service's `on_presence`: an extension connected or went away, so `_guard` looks at once (at its next turn of the loop, at most `turn` seconds). Never raises."""
@@ -1589,7 +1625,7 @@ class VsLink:
         wall = time.time()
         for key, session, chat, state, subs, approve in plans:
             try:
-                presence = self.presence_of(self._tail(session))
+                presence = self._presence(session, chat)
                 todo = [(chat, act) for act in judgeguard.look(state, presence, wall, approve=approve, asked=self.asked_of)]
                 for sub_chat, sub_state in subs:
                     todo = [(sub_chat, act) for act in judgeguard.look(sub_state, presence, wall, main=False, asked=self.asked_of)] + todo

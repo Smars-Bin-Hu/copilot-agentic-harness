@@ -1882,8 +1882,8 @@ class ExtensionTests(Rig):
             time.sleep(0.02)
         self.fail("%s is %s, not %s" % (session, self.service.present(session), state))
 
-    def judge(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        lines = self.talk(data=data)
+    def judge(self, data: Dict[str, Any], **over: Any) -> Dict[str, Any]:
+        lines = self.talk(data=data, **over)
         self.assertEqual(len(lines) , 2)  # start, answer
         return lines[1]
 
@@ -1904,6 +1904,17 @@ class ExtensionTests(Rig):
         self.assertIn(SESSION, seen)
         other = dict(ALLOWED, session_id="elsewhere")
         self.assertIs(self.judge(other)["board"], False)
+
+    def test_a_call_from_the_board_s_own_host_says_true_whatever_its_session_id(self) -> None:
+        from core import agenthost
+        mark = agenthost.board_mark(self.root)
+        self.assertEqual(self.service.board_host, mark)
+        said = self.judge(dict(ALLOWED, session_id="sdk-not-yet-known"), env=dict(os.environ, **{agenthost.BOARD_VAR: mark}))  # 2026-12-01 work PC: a chat's Copilot session id is not its address
+        self.assertIs(said["board"], True)
+        self.assertEqual(said["bmac"], hookserve.sign(self.info()["key"], "a" * 32, "board:1"))
+        self.assertIs(self.judge(ALLOWED, env=dict(os.environ, **{agenthost.BOARD_VAR.lower(): mark}))["board"], True)  # Windows keeps the case a name was set with
+        self.assertIs(self.judge(ALLOWED, env=dict(os.environ, **{agenthost.BOARD_VAR: "another-copy"}))["board"], False)
+        self.assertIs(self.judge(ALLOWED)["board"], False)  # a process of VS Code's own host: no mark
 
     def test_subagent_call_is_looked_up_by_parent(self) -> None:
         self.service.board_session = lambda session_id: session_id == "parent-1"

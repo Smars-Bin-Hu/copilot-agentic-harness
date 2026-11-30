@@ -897,18 +897,6 @@
     pick.addEventListener("change", () => { fillFor(pick.value, "", 0); save(pick.value, "", 0); warnSwitch(); });  // a new model starts at its own default level and size
     think.addEventListener("change", () => save(pick.value, think.value, Number(room.value) || 0));
     room.addEventListener("change", () => save(pick.value, think.value, Number(room.value) || 0));
-    const hostSetting = (key, label) => {  // offered by the host, told to it at once; it holds from the next turn
-      const found = (info.options || {})[key];
-      if (!found) return null;
-      const select = h("select", {"aria-label": label}, found.choices.map((item) => h("option", {value: item.id, selected: item.id === found.value ? "" : null}, item.label)));
-      let was = select.value;  // the value the board holds: a refusal puts it back
-      select.addEventListener("change", () => {
-        const call = ACTIONS.call("/api/chatconfig", {task: desk.name, [key]: select.value}, {act: "chatconfig"});
-        call.then(() => { was = select.value; SERVE.done(); }, () => { /* told beside the control by INTENT.saving */ SERVE.done(); });
-        INTENT.saving(select, call, () => { select.value = was; });
-      });
-      return h("label", {class: "set-field"}, h("span", {class: "sub"}, label), select);
-    };
     const otherMode = () => {  // Plan and Autopilot are not offered here: a task has its own plan and autorun. One set in VS Code is shown, with the way back
       const found = (info.options || {}).mode;
       if (!found || !found.value || found.value === "interactive") { leavingMode = false; return null; }
@@ -924,7 +912,7 @@
     };
     return h("section", {class: "card chatbar settings", title: t("desk.set.note")}, h("span", {class: "chat-k"}, t("desk.set.label")),
       h("label", {class: "set-field"}, h("span", {class: "sub"}, t("desk.set.model")), pick), h("label", {class: "set-field"}, h("span", {class: "sub"}, t("desk.set.thinking")), think),
-      h("label", {class: "set-field"}, h("span", {class: "sub"}, t("desk.set.context")), room), switching, h("p", {class: "set-tip"}, t("desk.set.thinking.hint")), otherMode(), hostSetting("autoApprove", t("desk.set.permission")),
+      h("label", {class: "set-field"}, h("span", {class: "sub"}, t("desk.set.context")), room), switching, h("p", {class: "set-tip"}, t("desk.set.thinking.hint")), otherMode(),
       h("p", {class: "sub set-note", title: t("desk.set.note")}, t("desk.set.note")));
   }
 
@@ -1294,7 +1282,7 @@
   // The card of what the chat waits for (B5): drawn by chat.js. The page gives the Stop button (a sign-in has no other way out from here) and the button that opens the dialog of a question
   // that needs more than one box. Not on a page that cannot act, nor for a wait that is not the chat's.
   function chatCard() {
-    if (!desk.ask || !served() || !canAct() || typeof CHAT === "undefined" || !CHAT.card || !["confirm", "question", "auth"].includes(desk.waiting_why)) return null;
+    if (!desk.ask || !served() || !canAct() || typeof CHAT === "undefined" || !CHAT.card || !["confirm", "question", "auth"].includes(desk.waiting_why) || guardCode() === "unjudged") return null;  // a call nobody judged is denied by the board: Copilot's own question about it is not shown
     const row = actionRow();
     const find = (name) => desk.actions.find((entry) => entry.action === name);
     const first = CHAT.card(row, {stop: find("stop") ? actionButton(row, find("stop")) : null, answer: find("question") ? actionButton(row, find("question")) : null, waited: waitedLine()});
@@ -1321,12 +1309,30 @@
   const handed = () => desk.status === "open" || (desk.status === "closed" && Boolean(desk.starting) && ["reopen", "after"].includes(desk.starting.what));
   const STARTING_PULL = 1500;  // 1.8.50: ms between looks while the card of the start shows
   const startingNow = () => Boolean(served() && !desk.past && handed() && desk.starting && !desk.starting.late);
-  const lateNow = () => Boolean(served() && !desk.past && handed() && desk.starting && desk.starting.late);
-  const errorNow = () => Boolean(served() && !desk.past && !saved && desk.status === "open" && desk.state === "error");
+  // (hook extension) `desk.chat.guard` {state, why, reason, at, call}: why the board did not send, or stopped the turn, because the harness extension could not judge the calls of the chat. `state` is `off` for a send that was not made
+  // (`why`: off, policy, missing, changed); else nostart (the extension did not connect: yellow card), lost or unjudged (a turn stopped in the middle: the red bar).
+  const guardCode = () => { const guard = served() && !desk.past && !saved && desk.status === "open" && desk.chat && desk.chat.guard; return guard ? (guard.state === "off" ? guard.why : guard.state) : ""; };
+  const guardLate = () => ["off", "policy", "missing", "changed", "nostart"].includes(guardCode());
+  const guardStop = () => ["lost", "unjudged"].includes(guardCode());
+  const lateNow = () => Boolean(served() && !desk.past && handed() && desk.starting && desk.starting.late) || guardLate();
+  const errorNow = () => Boolean(served() && !desk.past && !saved && desk.status === "open" && desk.state === "error") || guardStop();
   const canRetry = () => Boolean((desk.chat && desk.chat.error && desk.chat.error.resumable) || (desk.error && desk.error.resumable) || (typeof LIVE !== "undefined" && LIVE.data() && LIVE.data().retry));
   function retryButton() {
     const button = h("button", {type: "button", class: "act chat-act", title: t("desk.reply.retry.tip")}, t("desk.waits.retry"));
     button.addEventListener("click", () => { button.disabled = true; button.textContent = t("board.serve.working"); ACTIONS.call("/api/resume", {task: desk.name}, {act: "retry"}).then(() => SERVE.done(), (error) => { button.disabled = false; button.textContent = t("desk.waits.retry"); SERVE.failed(error, t("desk.reply.retry")); }); });
+    return button;
+  }
+
+  // The one button of the guard's cards: Turn on and send (the extension setting is off), Check again (a policy or the files: the board cannot change them), Try again (the extension did not start, or went away: a short "go on" starts it again).
+  function guardButton() {
+    const code = guardCode();
+    const turnOn = code === "off", again = ["nostart", "lost", "unjudged"].includes(code);
+    const label = t(turnOn ? "desk.guard.turnon" : again ? "desk.waits.retry" : "desk.guard.check");
+    const button = h("button", {type: "button", class: "act chat-act", title: turnOn ? t("desk.guard.turnon.tip") : again ? t("desk.guard.stopped.tip") : t("desk.guard.check.tip")}, label);
+    button.addEventListener("click", () => {
+      button.disabled = true; button.textContent = t("board.serve.working");
+      ACTIONS.call("/api/guardon", Object.assign({task: desk.name}, turnOn ? {} : {check: true}, again ? {again: true} : {}), {act: "guardon"}).then(() => SERVE.done(), (error) => { button.disabled = false; button.textContent = label; SERVE.failed(error, label); });
+    });
     return button;
   }
 
@@ -1338,7 +1344,7 @@
     return h("span", {class: "sub tk-waited st-run", "data-since": String(from)}, before, h("span", {class: "st-time"}, clock(Math.max(0, Math.floor((Date.now() - from) / 1000)))), after);
   }
   // 1.8.50: the steps of a new chat (`starting.stage`: asking, sent, opening), the one it is at in bold; none while it is not known.
-  const STAGES = {reopen: ["asking", "sent", "opening"], newchat: ["asking", "sent"], after: ["asking", "sent"]};
+  const STAGES = {reopen: ["asking", "sent", "judge", "opening"], newchat: ["asking", "sent", "judge"], after: ["asking", "sent", "judge"]};
   function stageLine(starting) {
     const steps = STAGES[starting.what] || [], at = steps.indexOf(starting.stage);
     if (at < 0) return null;
@@ -1347,11 +1353,18 @@
     return h("p", {class: "tk-start-steps", "data-stage": starting.stage}, parts);
   }
   function startingCard() {
-    return h("section", {class: "tk-need tk-starting", title: startingTip(desk.starting)},
+    return h("section", {class: "tk-need tk-starting", title: desk.starting.stage === "judge" ? t("waits.stage.judge.tip") : startingTip(desk.starting)},
       h("div", {class: "tk-need-h"}, h("span", {class: "tk-need-t"}, spinner(), h("b", null, t("desk.waits.starting.title"))), sinceLine(desk.starting.since)),
       stageLine(desk.starting));
   }
   function lateCard() {
+    if (guardLate()) {  // the board did not send, or stopped the turn before any call: the title, the reason and one button of the guard
+      const guard = desk.chat.guard;
+      return h("section", {class: "tk-need tk-late", title: guard.reason || ""},
+        h("div", {class: "tk-need-h"}, h("b", null, t(guardCode() === "nostart" ? "desk.guard.nostart.title" : "desk.guard.notsent.title")), sinceLine(guard.at)),
+        h("p", {class: "tk-need-p"}, guard.reason || ""),
+        h("div", {class: "tk-need-go"}, guardButton()));
+    }
     return h("section", {class: "tk-need tk-late", title: startingTip(desk.starting)},
       h("div", {class: "tk-need-h"}, h("b", null, t("desk.waits.late.title")), sinceLine(desk.starting.since)),
       h("p", {class: "tk-need-p"}, t("desk.waits.late.hint")),
@@ -1359,11 +1372,19 @@
   }
   function paintErr() {
     const on = errorNow();
-    const sig = on ? JSON.stringify([desk.name, desk.error, canRetry(), Boolean(desk.chat && desk.chat.bound)]) : "";
+    const sig = on ? JSON.stringify([desk.name, desk.error, canRetry(), Boolean(desk.chat && desk.chat.bound), guardStop() ? desk.chat.guard : null]) : "";
     if (ui.err.dataset.sig === sig) return;
     ui.err.dataset.sig = sig;
     ui.err.hidden = !on;
     if (!on) { ui.err.replaceChildren(); return; }
+    if (guardStop()) {  // the board stopped the turn because a call could not be judged: its own title and reason, and Try again
+      const guard = desk.chat.guard;
+      ui.err.title = t("desk.guard.stopped.tip");
+      ui.err.replaceChildren(h("b", {class: "tk-err-h"}, t("desk.guard.stopped.title")), h("p", {class: "tk-err-p"}, guard.reason || "", " ", h("span", {class: "sub"}, when(guard.at, 11, 19))),
+        h("div", {class: "tk-need-go"}, guardButton()));
+      return;
+    }
+    ui.err.removeAttribute("title");
     ui.err.replaceChildren(h("b", {class: "tk-err-h"}, t("waits.error.long")), h("p", {class: "tk-err-p"}, errorWords(desk)),
       h("div", {class: "tk-need-go"}, canRetry() ? retryButton() : null, goOnButton(desk.name)));
   }

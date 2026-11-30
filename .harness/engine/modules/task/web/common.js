@@ -156,6 +156,9 @@ function stateTag(row, live) {
 function confirmedTag(row, live) {
   const state = stateOf(row, live);
   if (row.starting && !row.starting.late && live !== false) { const node = tag("", "run starting"); node.append(spinner(), t("waits.starting")); node.title = startingTip(row.starting); return node; }
+  const guard = live !== false && row.status === "open" && row.chat && row.chat.guard;  // (hook extension) the board did not send, or stopped the turn: the harness could not judge the calls
+  if (guard && guard.state === "off") { const node = tag(t("waits.notsent"), "hot"); node.title = guard.reason || ""; return node; }
+  if (guard && ["nostart", "lost", "unjudged"].includes(guard.state)) { const node = tag(t("waits.error"), "bad"); node.title = guard.reason || ""; return node; }
   if (state === "error") { const node = tag(t("waits.error"), "bad"); node.title = errorWords(row); return node; }
   if (state === "waiting") { const node = tag(waitText(row), "hot long"); const tip = waitTip(row); if (tip) node.title = tip; return node; }
   if (state === "working") return tag(t("board.state.working"), "good run");

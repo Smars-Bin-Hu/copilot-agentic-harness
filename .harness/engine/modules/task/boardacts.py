@@ -29,7 +29,7 @@ ACT_ACTIONS = ("approve-action", "dismiss action", "task allow", "accept", "reop
                "test runner", "offwork", "onwork")  # and (batch c) the test-runner switch of a task, and Off work / On work (they name no task: every task)
 PATHS = ("/api/act", "/api/batch", "/api/confirm", "/api/answer", "/api/stop", "/api/steer", "/api/queue", "/api/draft",
          "/api/close", "/api/archive", "/api/send", "/api/super/send", "/api/super/history/act",  # batch b: Close, Archive, a message to the chat (`/api/send`), the Super view's direct message and its history panel
-         "/api/compact", "/api/resume", "/api/title", "/api/bgstop", "/api/setting", "/api/chatconfig", "/api/tell", "/api/void", "/api/making", "/api/hook-ack",  # batch c: the buttons that change something and draw nothing from the answer
+         "/api/compact", "/api/resume", "/api/title", "/api/bgstop", "/api/setting", "/api/chatconfig", "/api/guardon", "/api/tell", "/api/void", "/api/making", "/api/hook-ack",  # batch c: the buttons that change something and draw nothing from the answer
          "/api/autorun/on", "/api/autorun/stop", "/api/fileop", "/api/run", "/api/skill", "/api/setup", "/api/integrity")  # (`ONLY` names the steps and ops of seven of them that change something; the others of those paths read, preview or wait for their answer)
 RAW_PATHS = ("/api/super/send", "/api/super/history/act", "/api/autorun/on", "/api/autorun/stop")  # these answer `{ok, why ...}` (not `{result}`) with status 200: an `ok: false` is the call's failure, and the whole answer goes in the event (`answer`) so the page's own code reads it as it always did
 QUIET_PATHS = ("/api/super/history/act",)  # a change of the chat's old days, no task: no touch of the hub
@@ -44,7 +44,7 @@ CLASS_OF_ACT = {"approve-action": ("approve", 4), "dismiss action": ("dismiss", 
                 "offwork": ("offwork", 3), "onwork": ("onwork", 3)}  # the `action` of `/api/act`
 CLASS_OF_PATH = {"/api/batch": ("approve", 4), "/api/confirm": ("confirm", 4), "/api/answer": ("answer", 4), "/api/stop": ("stop", 3), "/api/steer": ("steer", 1), "/api/queue": ("queue", 1),
                  "/api/close": ("close", 3), "/api/archive": ("archive", 5), "/api/send": ("send", 1), "/api/super/send": ("direct", 1), "/api/super/history/act": ("history", 5), "/api/compact": ("compact", 3),
-                 "/api/resume": ("retry", 3), "/api/title": ("title", 2), "/api/bgstop": ("bgstop", 3), "/api/setting": ("setting", 2), "/api/chatconfig": ("chatconfig", 2), "/api/tell": ("tell", 4),
+                 "/api/resume": ("retry", 3), "/api/title": ("title", 2), "/api/bgstop": ("bgstop", 3), "/api/setting": ("setting", 2), "/api/chatconfig": ("chatconfig", 2), "/api/guardon": ("guardon", 3), "/api/tell": ("tell", 4),
                  "/api/void": ("void", 5), "/api/making": ("making", 5), "/api/hook-ack": ("hook-ack", 4), "/api/autorun/on": ("autorun", 3), "/api/autorun/stop": ("autorun", 3),
                  "/api/run": ("run", 3), "/api/skill": ("skill", 1), "/api/setup": ("setup", 2), "/api/integrity": ("integrity", 4)}
 CLASS_OF_DRAFT = {"add": 1, "edit": 2, "use": 2, "delete": 5}

@@ -15,7 +15,7 @@ from test_chatsend import ROOT_STATE, SendCase
 from test_vslink import until
 
 from core import ahp, messages, tasks
-from modules.task import boardserve, chatlive, chatsend, taskhtml, tasklife
+from modules.task import boardserve, chatlive, chatsend, taskhtml, tasklife, vslink
 from taskcase import TASK
 
 WEB = taskhtml.WEB
@@ -213,6 +213,55 @@ class ServeTests(SendCase):
         self.assertEqual(self.told(), {"type": "chat/configChanged", "config": {"mode": "interactive"}})
         self.assertEqual(len(self.actions()), before + 1)
 
+    def refused_then_asked_again(self, check: bool) -> None:
+        from modules.task import judgeguard
+
+        plain = mock.patch.object(vslink.VsLink, "presence_of", None, create=True)  # the board tests put a descriptor there that ignores what is set (test_boardserve.NoGuard)
+        plain.start()
+        self.addCleanup(plain.stop)
+        self.vs.presence_of = lambda _session: {"state": "connected", "since": 1.0}
+        turned = lambda: [item for item in self.actions() if item.get("type") == "root/configChanged"]  # noqa: E731
+        fixed = [False]  # Turn on and send: the host takes the setting once told. Check again: the person turned it on in the editor
+        with mock.patch.object(judgeguard, "preflight", side_effect=lambda _state, _root: (None if fixed[0] or turned() else "off")):
+            status, data, _ = self.post("/api/send", {"kind": "answer", "lang": "en", "note": "", "body": "Look at this", "step": "act"})
+            self.assertEqual(status, 409, data)
+            self.assertEqual(data["error"], messages.text("send.refused.unguarded"))
+            shown = self.vs.chat_of(TASK)
+            self.assertEqual((shown["guard"]["state"], shown["guard"]["why"]), ("off", "off"))
+            self.assertNotIn("Look at this", repr(shown))  # the kept words never reach the page
+            self.assertEqual([item for item in self.actions() if item.get("type") == "chat/turnStarted"], [])
+            fixed[0] = check
+            status, data, _ = self.post("/api/guardon", {"check": True} if check else {})
+            self.assertEqual((status, data["result"]), (200, {"guard": "on", "sent": True}), data)
+            self.assertTrue(until(lambda: [item for item in self.actions() if item.get("type") == "chat/turnStarted"]), self.actions())
+            self.assertIn("Look at this", [item for item in self.actions() if item.get("type") == "chat/turnStarted"][0]["message"]["text"])
+        self.assertEqual(bool(turned()), not check)  # Check again does not touch the host's setting
+
+    def test_turn_on_and_send_sends_the_message_the_guard_refused(self) -> None:
+        self.refused_then_asked_again(False)
+
+    def test_check_again_sends_the_message_the_guard_refused_without_touching_the_setting(self) -> None:
+        self.refused_then_asked_again(True)
+
+    def test_try_again_after_a_stopped_turn_sends_a_short_go_on(self) -> None:
+        from modules.task import judgeguard
+
+        plain = mock.patch.object(vslink.VsLink, "presence_of", None, create=True)  # the board tests put a descriptor there that ignores what is set (test_boardserve.NoGuard)
+        plain.start()
+        self.addCleanup(plain.stop)
+        self.vs.presence_of = lambda _session: {"state": "connected", "since": 1.0}
+        with mock.patch.object(judgeguard, "preflight", return_value=None):
+            status, data, _ = self.post("/api/guardon", {"check": True, "again": True})
+        self.assertEqual((status, data["result"]), (200, {"guard": "on", "sent": True}), data)
+        self.assertTrue(until(lambda: [item for item in self.actions() if item.get("type") == "chat/turnStarted"]), self.actions())
+        self.assertTrue([item["message"]["text"] for item in self.actions() if item.get("type") == "chat/turnStarted"][0].endswith(boardserve.GO_ON))  # with `[ZH]` first when the reply language is Chinese
+
+    def test_turn_on_and_send_needs_a_paired_browser_and_a_task_or_a_refused_new_one(self) -> None:
+        status, data, _ = self.request("POST", "/api/guardon", {"task": "job1"})
+        self.assertEqual((status, data.get("unpaired")), (403, True))
+        status, data, _ = self.post("/api/guardon", {"task": "no-such-task"})
+        self.assertEqual((status, data["error"]), (409, messages.text("send.refused.setting")))
+
     def test_the_mode_only_goes_back_to_interactive(self) -> None:
         with mock.patch.object(self.vs, "chat_options", return_value=self.options()):
             before = len(self.actions())
@@ -229,6 +278,19 @@ class ServeTests(SendCase):
         self.assertNotIn('hostSetting("mode"', desk)
         self.assertIn('found.value === "interactive") { leavingMode = false; return null; }', desk)
         self.assertIn('{task: desk.name, mode: "interactive"}', desk)
+
+    def test_the_panel_has_no_permission_select_and_the_guard_uses_the_cards_that_were_there(self) -> None:  # hook extension, stage 2
+        desk, common, lobby = source("desk.js"), source("common.js"), source("lobby.js")
+        self.assertNotIn("hostSetting", desk)
+        self.assertNotIn("desk.set.permission", desk)
+        self.assertNotIn("desk.set.permission", messages.table("en"))
+        self.assertIn('STAGES = {reopen: ["asking", "sent", "judge", "opening"], newchat: ["asking", "sent", "judge"], after: ["asking", "sent", "judge"]}', desk)  # A: one step more in the stage line
+        self.assertIn('"desk.guard.nostart.title" : "desk.guard.notsent.title"', desk)  # B1, B2: the yellow card of the late start has its own title
+        self.assertIn('t("desk.guard.stopped.title")', desk)  # C: the red bar
+        self.assertIn('guardCode() === "unjudged") return null', desk)  # D: Copilot's own question about a call nobody judged is not drawn
+        self.assertIn('ACTIONS.call("/api/guardon"', desk)
+        self.assertIn('t("waits.notsent")', common)  # the List's tag
+        self.assertIn('stage === "judge" ? t("waits.stage.judge")', lobby)  # a new task in the judge step
 
     def test_nothing_changes_without_a_paired_browser(self) -> None:
         for path in ("/api/chatconfig", "/api/undo"):

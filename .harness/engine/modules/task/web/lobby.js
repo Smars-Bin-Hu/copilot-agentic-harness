@@ -13,14 +13,14 @@ function makingKind(item) { return Object.prototype.hasOwnProperty.call(TEXT, "t
 function makingSecs(stamp) { const at = Date.parse(stamp || ""); return isNaN(at) ? null : Math.max(0, Math.floor((Date.now() - at) / 1000)); }
 function makingClock(secs) { return Math.floor(secs / 60) + ":" + String(secs % 60).padStart(2, "0"); }
 function makingInfo(item) {
-  const stage = ["asking", "sent", "opening", "refused", "lost"].includes(item.stage) ? item.stage : "asking";
+  const stage = ["asking", "sent", "judge", "opening", "refused", "lost"].includes(item.stage) ? item.stage : "asking";
   const kind = makingKind(item), at = when(item.since, 11, 19), secs = makingSecs(item.stage_since);
   const tone = stage === "refused" ? "bad" : (stage === "lost" || item.slow) ? "warn" : "";
-  const tips = [stage === "asking" ? t("waits.stage.asking.tip", {kind, at}) : stage === "lost" ? t("waits.stage.lost.tip") : stage === "refused" ? (String(item.error || "").trim() || t("waits.stage.refused.none")) : stage === "sent" ? t("waits.stage.sent.tip", {kind}) : t("waits.stage.opening.tip", {kind})];
+  const tips = [stage === "asking" ? t("waits.stage.asking.tip", {kind, at}) : stage === "lost" ? t("waits.stage.lost.tip") : stage === "refused" ? (String(item.error || "").trim() || t("waits.stage.refused.none")) : stage === "sent" ? t("waits.stage.sent.tip", {kind}) : stage === "judge" ? t("waits.stage.judge.tip") : t("waits.stage.opening.tip", {kind})];
   if (item.slow) tips.push(t("waits.stage.slow", {min: Math.max(3, Math.floor((secs || 0) / 60))}));
-  if (secs !== null && ["asking", "sent", "opening"].includes(stage)) tips.push(t("waits.stage.since", {time: makingClock(secs)}));
+  if (secs !== null && ["asking", "sent", "judge", "opening"].includes(stage)) tips.push(t("waits.stage.since", {time: makingClock(secs)}));
   if (item.warn) tips.push(item.warn);
-  return {stage, tone, tips, text: stage === "asking" ? t("waits.stage.asking") : stage === "sent" ? t("waits.stage.sent") : stage === "opening" ? t("waits.stage.opening") : stage === "refused" ? t(item.pending ? "waits.stage.notmade" : "waits.stage.refused") : t("waits.stage.lost"), timed: secs !== null && ["asking", "sent", "opening"].includes(stage), stamp: item.stage_since};
+  return {stage, tone, tips, text: stage === "asking" ? t("waits.stage.asking") : stage === "sent" ? t("waits.stage.sent") : stage === "judge" ? t("waits.stage.judge") : stage === "opening" ? t("waits.stage.opening") : stage === "refused" ? t(item.pending ? "waits.stage.notmade" : "waits.stage.refused") : t("waits.stage.lost"), timed: secs !== null && ["asking", "sent", "judge", "opening"].includes(stage), stamp: item.stage_since};
 }
 function makingTip(item) { return makingInfo(item).tips.join("\n"); }
 function makingDismiss(item) {

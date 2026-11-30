@@ -39,12 +39,13 @@
   "companytab.js": {},
   "desk.js": {
    "/api/act": 8,
-   "/api/chatconfig": 2,
+   "/api/chatconfig": 1,
    "/api/compact": 1,
    "/api/desk": 1,
    "/api/draft": 3,
    "/api/file": 1,
    "/api/fileop": 2,
+   "/api/guardon": 1,
    "/api/inbox": 1,
    "/api/intake": 1,
    "/api/live": 1,
@@ -430,6 +431,7 @@
    "/api/confirm",
    "/api/draft",
    "/api/fileop",
+   "/api/guardon",
    "/api/hook-ack",
    "/api/integrity",
    "/api/making",
@@ -694,6 +696,11 @@
      "readyui.js",
      "settings.js",
      "wizard.js"
+    ]
+   },
+   "/api/guardon": {
+    "callers": [
+     "desk.js"
     ]
    },
    "/api/hook-ack": {

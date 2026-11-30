@@ -220,6 +220,64 @@ class GuardLinkTests(LinkCase):
         self.assertEqual([(action["approved"], action["selectedOptionId"]) for action in consent], [(True, "allow-once")])
         self.assertEqual(self.link.chat_of(TASK)["guard"]["state"], "nostart")
 
+    def test_a_chat_being_made_is_at_the_judge_step_until_its_extension_connects(self) -> None:
+        resource = "ahp-session:/zzz"
+        self.link.created.append({"name": "new", "kind": "task", "session": resource, "stage": "sent", "made_at": "2026-11-29T10:00:00Z", "stage_at": "2026-11-29T10:00:01Z"})
+        self.link.sessions[resource] = {"resource": resource, "status": ahp.IDLE}  # listed by the host: the next step would be `opening`
+        self.present = NEVER
+        self.assertEqual((self.link.making()[0]["stage"], self.link.made_stage("new")), ("judge", "judge"))
+        self.present = dict(CONNECTED)
+        self.assertEqual((self.link.making()[0]["stage"], self.link.made_stage("new")), ("opening", "opening"))
+        self.link.presence_of = None  # no guard: the step is never shown
+        self.present = NEVER
+        self.assertEqual(self.link.making()[0]["stage"], "opening")
+        self.link.created[0]["stage"] = "asking"
+        self.link.presence_of = lambda _session: dict(self.present)
+        self.assertEqual(self.link.making()[0]["stage"], "asking")  # only a chat that was sent is waiting for its judge
+
+    def test_a_refused_send_is_kept_in_memory_and_goes_after_turn_on_and_never_to_the_page(self) -> None:
+        self.bound()
+        with self.assertRaises(vslink.Refused):
+            self.link.dispatch("send", TASK, "secret words", {"id": "m1"}, [{"name": "a.txt"}])
+        self.assertNotIn("secret words", repr(self.link.chat_of(TASK)))
+        self.assertNotIn("secret words", repr(self.link.making()))
+        self.link.guard_on(TASK)
+        kept = self.link.take_refused(TASK)
+        self.assertEqual((kept["kind"], kept["text"], kept["model"], kept["attachments"]), ("send", "secret words", {"id": "m1"}, [{"name": "a.txt"}]))
+        self.assertIsNone(self.link.take_refused(TASK))  # once
+        self.link.dispatch("send", TASK, kept["text"], kept["model"])
+        self.assertTrue(until(lambda: [action for action in self.told() if action["type"] == "chat/turnStarted"]))
+
+    def test_check_again_asks_nothing_of_the_host_and_still_refuses_while_the_setting_is_off(self) -> None:
+        self.bound()
+        with self.assertRaises(vslink.Refused) as caught:
+            self.link.guard_on(TASK, False)
+        self.assertEqual(caught.exception.why, "unguarded")
+        self.assertEqual([action for action in self.told() if action["type"] == "root/configChanged"], [])
+        self.assertEqual(self.link.chat_of(TASK)["guard"]["why"], "off")  # not `policy`: nothing was told, so nothing is known to hold it
+        self.states[ahp.ROOT_CHANNEL]["config"]["values"]["canvasesEnabled"] = True  # the person turned it on in the editor
+        self.assertEqual(self.link.guard_on(TASK, False), {"guard": "on"})
+        self.assertNotIn("guard", self.link.chat_of(TASK))
+
+    def test_a_new_task_the_guard_refused_is_made_again_with_what_the_board_kept_of_it(self) -> None:
+        made = {"name": "new", "kind": "task", "source": "s", "lang": "en", "permission": "p", "model": {"id": "m1"}, "text": "do it", "session": "ahp-session:/q", "stage": "refused", "error": "unguarded",
+                "made_at": "x", "stage_at": "x", "stage_clock": 0}
+        self.link.created.append(made)
+        self.link.refused_files["new"] = [{"name": "a.txt"}]
+        self.assertTrue(self.link.remake("new"))
+        job = self.link.jobs.get_nowait()
+        self.assertEqual((job.kind, job.text, job.model, job.attachments, job.plan["approve"], job.plan["again"]), ("create", "do it", {"id": "m1"}, [{"name": "a.txt"}], judgeguard.DEFAULT, False))
+        self.assertEqual((made["stage"], made["error"]), ("asking", ""))
+        self.assertFalse(self.link.remake("new"))  # it is being made now
+        self.assertFalse(self.link.remake("other"))
+
+    def test_the_page_is_given_the_reason_in_words_for_each_state(self) -> None:
+        from core import messages
+        for state, why, call, key, args in (("off", "policy", "", "guard.why.policy", {}), ("off", "missing", "", "guard.why.missing", {}), ("nostart", "never", "", "guard.stopped.nostart", {"seconds": 30}),
+                                            ("lost", "end", "", "guard.stopped.lost", {"why": "end"}), ("unjudged", "", "rm x", "guard.stopped.unjudged", {"command": "rm x"})):
+            self.link.guards[TASK] = {"state": state, "why": why, "at": "t", "call": call}
+            self.assertEqual(vslink.guard_view(self.link.guards[TASK])["reason"], messages.text(key, **args), state)
+
     def test_a_chat_on_allow_all_is_put_back_and_a_session_of_the_board_is_known_by_its_tail(self) -> None:
         self.states[ahp.ROOT_CHANNEL]["config"]["values"]["canvasesEnabled"] = True
         self.states[self.chat] = dict(chat_state(SESSION), config={"values": {"autoApprove": "autoApprove"}})

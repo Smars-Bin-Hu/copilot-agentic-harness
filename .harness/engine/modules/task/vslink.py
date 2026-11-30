@@ -126,6 +126,24 @@ def clean_cid(value: Any) -> str:
     return value if isinstance(value, str) and _CID.match(value) else ""
 
 
+def guard_view(guard: Dict[str, Any]) -> Dict[str, Any]:
+    """What the page is given of a guard record: the record and `reason`, the sentence for it (the board's words, in the language of the board). `state` is `off` for a send that was not made (`why`: off, policy, missing,
+    changed) and the stop (nostart, lost, unjudged) otherwise."""
+    state, why = str(guard.get("state") or ""), str(guard.get("why") or "")
+    if state == "off":
+        key = {"off": "guard.why.off", "policy": "guard.why.policy", "missing": "guard.why.missing", "changed": "guard.why.changed"}.get(why, "send.refused.unguarded")
+        reason = messages.text(key)
+    elif state == "unjudged":
+        reason = messages.text("guard.stopped.unjudged", command=str(guard.get("call") or "-"))
+    elif state == "lost":
+        reason = messages.text("guard.stopped.lost", why=why or "-")
+    elif state == "nostart":
+        reason = messages.text("guard.stopped.nostart", seconds=int(judgeguard.ARM_S))
+    else:
+        reason = ""
+    return dict(guard, reason=reason)
+
+
 class Refused(Exception):
     """A send, steer or stop that was not done, and why (`why` is a key of `send.refused.*`): off, not-ready, unbound, unsure, changed, not-idle, not-busy, no-turn, timeout."""
 
@@ -244,6 +262,8 @@ class VsLink:
         self.guards: Dict[str, Dict[str, Any]] = {}  # (hook extension) task (or SUPER_KEY) -> {state: off|nostart|lost|unjudged, why, at, call}: why the board refused or stopped; cleared by the next send that goes out; memory only
         self.guard_at = 0.0
         self.guard_poke = False  # the presence changed: look at once
+        self.refused_send: Dict[str, Dict[str, Any]] = {}  # (hook extension) task -> the message of a send the guard refused (kind, text, model, attachments), kept for "Turn on and send" and "Check again"; memory only, never given to the page
+        self.refused_files: Dict[str, List[Dict[str, Any]]] = {}  # (hook extension) task name -> the files of a new task whose chat the guard refused (the bytes are in `created` never: only here, until it is made again or taken away)
         self.guard_done: Dict[str, float] = {}  # call or turn ids the guard dealt with (answered, denied, stopped), so a slow host is not told twice
         self.gh_login: Optional[ghauth.Login] = None  # 1.8.x: the sign-in the Enter page started (`gh auth login --web`)
         self.gh_login_handed = False
@@ -286,13 +306,13 @@ class VsLink:
                     return dict(self.shown[task], kept=True)
                 gone: Dict[str, Any] = {"bound": False, "why": self.unbound.get(task, "") if self.ready else self.why}
                 if task in self.guards:
-                    gone["guard"] = dict(self.guards[task])
+                    gone["guard"] = guard_view(self.guards[task])
                 return gone
             summary = self.sessions.get(binding["session"]) or {}
             cached = self.chats.get(binding["chat"]) or {}
             out: Dict[str, Any] = {"bound": True, "how": binding.get("how", ""), "title": str(summary.get("title") or binding.get("title") or ""), "state": chat_state(summary, cached)}
             if task in self.guards:
-                out["guard"] = dict(self.guards[task])  # (hook extension) why the board refused to send or stopped the turn, until the next send goes out
+                out["guard"] = guard_view(self.guards[task])  # (hook extension) why the board refused to send or stopped the turn, until the next send goes out
             if cached.get("state"):
                 if out["state"] == "error":
                     out["error"] = ahp.last_error(cached["state"])  # 1.8.4: what the last turn failed with, and whether Try again can run it (the super view)
@@ -721,15 +741,13 @@ class VsLink:
 
     def making(self) -> List[Dict[str, Any]]:
         """The tasks the board made a chat for that are not there yet, for the board's placeholders, oldest first (1.8.5): `{name, kind, since, stage, stage_since, slow, error}`.
-        `stage` (1.8.7): `asking` (VS Code is making the chat), `sent` (made, the first message went), `opening` (VS Code lists it: its first turn runs), `refused` (with `error`),
+        `stage` (1.8.7): `asking` (VS Code is making the chat), `sent` (made, the first message went), `judge` (sent; the harness extension of the chat has not connected yet), `opening` (VS Code lists it: its first turn runs), `refused` (with `error`),
         `lost` (the connection went before VS Code answered: picked up again when it comes back). `slow`: `asking` for longer than STAGE_SLOW."""
         now = time.monotonic()
         with self.lock:
             out = []
             for item in self.created:
-                stage = str(item.get("stage") or "sent")
-                if stage == "sent" and item.get("session") and item["session"] not in self.expect and item["session"] in self.sessions:
-                    stage = "opening"
+                stage = self._shown_stage(item)
                 out.append({"name": str(item.get("name") or ""), "kind": str(item.get("kind") or ""), "since": str(item.get("made_at") or ""), "stage": stage,
                             "stage_since": str(item.get("stage_at") or item.get("made_at") or ""), "slow": stage == "asking" and now - float(item.get("stage_clock") or now) > STAGE_SLOW,
                             "error": str(item.get("error") or ""), "initiator": str(item.get("initiator") or "")})
@@ -737,17 +755,35 @@ class VsLink:
                     out[-1]["cid"] = str(item["cid"])
             return out
 
+    def _shown_stage(self, item: Dict[str, Any]) -> str:
+        """The stage of a chat being made as the page shows it (under the lock): `sent` becomes `judge` while the harness extension of the chat has not connected yet (hook extension: nothing runs before it can judge),
+        then `opening` once the host lists the chat. No guard (`presence_of` not given): `judge` is never shown."""
+        stage = str(item.get("stage") or "sent")
+        if stage != "sent":
+            return stage
+        if self.presence_of is not None and item.get("session"):
+            try:
+                if self.presence_of(self._tail(item["session"])).get("state") != "connected":
+                    return "judge"
+            except Exception:  # noqa: BLE001 - a helper: without it the page shows the step before
+                pass
+        if item.get("session") and item["session"] not in self.expect and item["session"] in self.sessions:
+            return "opening"
+        return stage
+
     def made_stage(self, name: str) -> str:
-        """1.8.7: how far the chat the board is making for the task `name` is (`asking`, `sent`, ...), or "" when none is being made."""
+        """1.8.7: how far the chat the board is making for the task `name` is (`asking`, `sent`, `judge`, ...), or "" when none is being made."""
         with self.lock:
             found = [item for item in self.created if item.get("name") == name]
-            return str(found[-1].get("stage") or "") if found else ""
+            return self._shown_stage(found[-1]) if found else ""
 
     def dismiss_making(self, name: str) -> bool:
         """Take away a task being made that VS Code refused, or whose connection went before VS Code answered (1.8.7, the × of its placeholder). One that is being asked cannot be taken away."""
         with self.lock:
             found = [item for item in self.created if item.get("name") == name and item.get("stage") in ("refused", "lost")]
             self.created = [item for item in self.created if item not in found]
+            if found:
+                self.refused_files.pop(name, None)
             return bool(found)
 
     def _stage(self, made: Dict[str, Any], stage: str, error: str = "") -> None:
@@ -859,8 +895,22 @@ class VsLink:
             job.cancelled = True  # a late thread must not send what the person was told failed
             raise Refused("timeout")
         if job.error is not None:
-            raise _reraise(job.error)
+            error = _reraise(job.error)
+            if kind == "send" and isinstance(error, Refused) and error.why == "unguarded":
+                with self.lock:
+                    self.refused_send[task] = {"kind": kind, "text": text, "model": model, "attachments": attachments}
+            raise error
         return job.result
+
+    def guard_of(self, key: str) -> Dict[str, Any]:
+        """What the guard says of a chat or a task being made (`state`, `why`, ...), or {}."""
+        with self.lock:
+            return dict(self.guards.get(key) or {})
+
+    def take_refused(self, task: str) -> Optional[Dict[str, Any]]:
+        """The message of the send the guard refused for `task` (once), or None."""
+        with self.lock:
+            return self.refused_send.pop(task, None)
 
     def pulse(self) -> str:
         """1.8.47: a short mark of where the bound chats are, from memory only (no file, no call to the host): per task, the chat's state and how many turns ended. The super view asks for it
@@ -873,8 +923,13 @@ class VsLink:
                 binding = self.bound[task]
                 cached = self.chats.get(binding["chat"]) or {}
                 state = cached.get("state") if isinstance(cached.get("state"), dict) else {}
-                parts.append(f"{task}:{chat_state(self.sessions.get(binding['session']) or {}, cached)}:{len(state.get('turns') or [])}:{1 if state.get('activeTurn') else 0}")
+                parts.append(f"{task}:{chat_state(self.sessions.get(binding['session']) or {}, cached)}:{len(state.get('turns') or [])}:{1 if state.get('activeTurn') else 0}{self._guard_mark(task)}")
             return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:16]
+
+    def _guard_mark(self, task: str) -> str:
+        """(under the lock) the part of a pulse that says the guard has something to say about the task, so the rows and the page are built again when it changes."""
+        guard = self.guards.get(task)
+        return ":g" + str(guard["state"]) + str(guard["why"])[:12] if guard else ""
 
     def pulses(self) -> Dict[str, str]:
         """1.9.x: the pieces `pulse` is made of, one for each bound task (task row name -> the chat's state and turns), from memory only, under the same lock. {} when the link is not ready."""
@@ -886,7 +941,7 @@ class VsLink:
                 binding = self.bound[task]
                 cached = self.chats.get(binding["chat"]) or {}
                 state = cached.get("state") if isinstance(cached.get("state"), dict) else {}
-                found[task_ops.name_of(task)] = f"{chat_state(self.sessions.get(binding['session']) or {}, cached)}:{len(state.get('turns') or [])}:{1 if state.get('activeTurn') else 0}"
+                found[task_ops.name_of(task)] = f"{chat_state(self.sessions.get(binding['session']) or {}, cached)}:{len(state.get('turns') or [])}:{1 if state.get('activeTurn') else 0}{self._guard_mark(task)}"
             return found
 
     def ask_of(self, task: str) -> Optional[Dict[str, Any]]:
@@ -1319,8 +1374,7 @@ class VsLink:
             for made in lost:
                 made.update(stage="asking", stage_at=utc_now(), stage_clock=time.monotonic())  # taken: a second look does not start it twice
         for made in lost:
-            plan = {"name": made["name"], "kind": made["kind"], "source": made["source"], "lang": made["lang"], "permission": made["permission"], "model": made["model"],
-                    "approve": made.get("approve") or "autoApprove", "session": made["session"], "made": made, "again": bool(made.get("asked"))}  # never asked: made now, as new
+            plan = self._made_plan(made, bool(made.get("asked")))  # never asked: made now, as new
             job = Job("create", "", made["text"], made["model"], plan)
             threading.Thread(target=self._do_alone, args=(link, job), name="board-create", daemon=True).start()
 
@@ -1421,13 +1475,13 @@ class VsLink:
             self._guard_record(key, "off", why)
         return why
 
-    def guard_on(self, task: str) -> Dict[str, Any]:
-        """The button "Turn on and send": ask the host to load extensions (`canvasesEnabled`), then check again. Done on the thread. Raises Refused (`unguarded` when it is still not safe to send: the host kept the
-        setting off, or a file of the extension is missing; `off`, `not-ready`, `timeout`)."""
+    def guard_on(self, task: str, turn_on: bool = True) -> Dict[str, Any]:
+        """The button "Turn on and send" (`turn_on`) or "Check again" (not): ask the host to load extensions (`canvasesEnabled`; not for "Check again"), then check again. Done on the thread. Raises Refused (`unguarded` when it is
+        still not safe to send: the host kept the setting off, or a file of the extension is missing; `off`, `not-ready`, `timeout`). The caller then sends what was kept (`take_refused`, `remake`)."""
         why = self.create_blocked()
         if why:
             raise Refused(why)
-        job = Job("guard-on", task)
+        job = Job("guard-on", task, plan={"set": bool(turn_on)})
         self.jobs.put(job)
         self.wake.set()
         if not job.done.wait(pace.scaled(JOB_WAIT)):
@@ -1438,9 +1492,11 @@ class VsLink:
         return job.result
 
     def _guard_turn_on(self, link: Any, job: Job) -> None:
-        link.dispatch(ahp.ROOT_CHANNEL, {"type": "root/configChanged", "config": {"canvasesEnabled": True}})
+        turn_on = bool((job.plan or {}).get("set", True))
+        if turn_on:
+            link.dispatch(ahp.ROOT_CHANNEL, {"type": "root/configChanged", "config": {"canvasesEnabled": True}})
         why: Optional[str] = "off"
-        for _ in range(4):  # the host takes the setting a moment after it is told
+        for _ in range(4 if turn_on else 1):  # the host takes the setting a moment after it is told
             if job.cancelled:
                 raise Refused("timeout")
             state = link.subscribe(ahp.ROOT_CHANNEL)
@@ -1449,13 +1505,31 @@ class VsLink:
             if why != "off":
                 break
             time.sleep(pace.scaled(0.5))
-        if why == "off":
+        if why == "off" and turn_on:
             why = "policy"  # told, and it stays off: something keeps it so
         if why:
             self._guard_record(job.task, "off", why)
             raise Refused("unguarded")
         self._guard_clear(job.task)
         job.result = {"guard": "on"}
+
+    def remake(self, name: str) -> bool:
+        """A new task whose chat the guard refused (`refused`, error `unguarded`) is made again from what the board kept of it, once the guard says yes. False: no such row."""
+        with self.lock:
+            found = [made for made in self.created if made.get("name") == name and made.get("stage") == "refused" and made.get("error") == "unguarded"]
+            if not found:
+                return False
+            made = found[-1]
+            made.update(stage="asking", stage_at=utc_now(), stage_clock=time.monotonic(), error="")
+        job = Job("create", "", made["text"], made["model"], self._made_plan(made, False), self.refused_files.pop(str(name), None))
+        self.jobs.put(job)
+        self.wake.set()
+        return True
+
+    @staticmethod
+    def _made_plan(made: Dict[str, Any], again: bool) -> Dict[str, Any]:
+        return {"name": made["name"], "kind": made["kind"], "source": made["source"], "lang": made["lang"], "permission": made["permission"], "model": made["model"],
+                "approve": made.get("approve") or judgeguard.DEFAULT, "session": made["session"], "made": made, "again": again}
 
     def _guard_once(self, key: str) -> bool:
         """True the first time `key` (a call or a turn) is dealt with; the memory is cut to GUARD_KEEP."""
@@ -1819,6 +1893,9 @@ class VsLink:
         unguarded = self._unguarded(link, str(plan.get("name") or resource))  # (hook extension) before the chat is made: a chat nobody judges is not started
         if unguarded:
             if made is not None:
+                with self.lock:
+                    if job.attachments:
+                        self.refused_files[str(made.get("name") or "")] = list(job.attachments)
                 self._stage(made, "refused", unguarded)
             raise Refused("unguarded")
         try:
@@ -2074,6 +2151,8 @@ class VsLink:
                 self.dirty = True
             if job.kind in ("send", "relay"):
                 self._guard_clear(job.task)
+                with self.lock:
+                    self.refused_send.pop(job.task, None)  # a message went: an older refused one is not sent later
             job.result = {"chat": chat, "title": title, "turn": str(action.get("turnId") or ""), "parts": dict(job.parts)}
         except ahp.ConnectionClosed as error:
             job.error = error

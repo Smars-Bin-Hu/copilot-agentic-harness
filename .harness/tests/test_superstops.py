@@ -407,6 +407,7 @@ class JoinTests(StopCase):
             clock.now += boardtopics.MIN_GAP
             again = board.side.current()[2]["notes"]["items"][0]
             self.assertEqual((again["handled"], again["summary"]), (True, "It asks which date to use."))
+        self.assertTrue(board.side.notes.flush())
 
     def test_a_board_whose_brain_has_no_summaries_gets_notes_as_before(self) -> None:
         board, clock = fake_board(), Clock()
@@ -415,18 +416,21 @@ class JoinTests(StopCase):
         board.queue = {"status": {}, "mates": [], "items": [{"id": "x", "task": NAMES[0], "why": "stopped", "since": stamp(self.when), "title": "t", "detail": "", "waited_s": 5}]}
         with mock.patch.object(boardtopics, "super_view", lambda held: copy.deepcopy(held.queue)):
             self.assertNotIn("summary", board.side.current()[2]["notes"]["items"][0])
+        self.assertTrue(board.side.notes.flush())  # the notes are written to the journal by a thread: let it finish before the folder goes (3.9 under load: "Directory not empty: 'super'")
 
 
 class RouteTests(ServeCase):
     PATH = "/api/super/settings"
 
-    def test_a_read_needs_no_pairing_and_a_set_needs_it(self) -> None:
+    def test_a_read_and_a_set_need_the_pairing(self) -> None:  # 1.9 full run: every endpoint but the reads of the board refuses an unpaired browser (test_boardpairs); this one reads a file of the person's home
         self.assertEqual(self.request("POST", self.PATH, {}, header=False)[0], 403)
         status, data, _ = self.request("POST", self.PATH, {})
-        self.assertEqual((status, data["ok"], data["settings"]), (200, True, {"stop_summary": False}))
+        self.assertEqual((status, data.get("unpaired")), (403, True))
         status, data, _ = self.request("POST", self.PATH, {"set": {"stop_summary": True}})
         self.assertEqual((status, data.get("unpaired")), (403, True))
         self.assertFalse(superhome.setting(self.root, "stop_summary"))
+        status, data, _ = self.request("POST", self.PATH, {}, cookie=self.pair())
+        self.assertEqual((status, data["ok"], data["settings"]), (200, True, {"stop_summary": False}))
 
     def test_a_paired_set_changes_the_home_and_the_next_stop_obeys_it(self) -> None:
         cookie = self.pair()
@@ -436,7 +440,7 @@ class RouteTests(ServeCase):
         stops = superstops.Stops()
         now = datetime(2026, 11, 17, 9, 30, tzinfo=timezone.utc)
         self.assertTrue(stops.offer(self.root, {"id": "a", "task": "t", "why": "stopped", "text": "x", "at": stamp(now)}, now.timestamp()))
-        self.assertEqual(self.request("POST", self.PATH, {})[1]["settings"], {"stop_summary": True})
+        self.assertEqual(self.request("POST", self.PATH, {}, cookie=cookie)[1]["settings"], {"stop_summary": True})
         self.request("POST", self.PATH, {"set": {"stop_summary": False}}, cookie=cookie)
         self.assertFalse(superstops.Stops().offer(self.root, {"id": "b", "task": "t", "why": "stopped", "text": "x", "at": stamp(now)}, now.timestamp()))
 

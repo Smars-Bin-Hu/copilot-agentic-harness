@@ -3728,11 +3728,11 @@ def handler_for(board: Board) -> type:
                 if not board.paired(self.token()):
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
                 return self.answer(200, superpreview.preview(board.root, data))
-            if path == "/api/super/settings":  # the switches of the super agent's home ({set?: {name: bool}}): without `set` a read, `{ok: true, settings}`; with it the paired browser only, `{ok: true, settings}` or `{ok: false, why}` (outside | the home's refusal)
+            if path == "/api/super/settings":  # the switches of the super agent's home ({set?: {name: bool}}): without `set` a read, `{ok: true, settings}`; with it a change, `{ok: true, settings}` or `{ok: false, why}` (outside | the home's refusal). The paired browser only, the read too: it is a file of the person's home, like /api/super/day
+                if not board.paired(self.token()):
+                    return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
                 changes = data.get("set")
                 if changes is not None:
-                    if not board.paired(self.token()):
-                        return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
                     if not isinstance(changes, dict) or not all(name in superhome.SWITCHES and isinstance(value, bool) for name, value in changes.items()):
                         return self.answer(200, {"ok": False, "why": "outside"})
                     for name, value in changes.items():

@@ -2198,7 +2198,7 @@
   "super.feed.did.done": "Done",
   "super.feed.did.failed": "Failed",
   "super.feed.did.notapplied": "Not applied",
-  "super.feed.did.skipped": "Skipped: an earlier step of this task did not end done",
+  "super.feed.did.skipped": "Not pressed: an earlier step of this task did not end done",
   "super.feed.did.unknown": "Not sure it finished: the board stopped before it saw the end",
   "super.feed.did.opentask": "Open {task}",
   "super.feed.did.open": "Open task",

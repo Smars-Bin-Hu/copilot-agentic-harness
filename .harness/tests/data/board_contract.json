@@ -1,0 +1,1172 @@
+{
+ "about": "The board's front-end contract, compared with the code by test_board_protocol.py. Keyed by file and name, never by line. A count that grew, a new timer, a new direct post, a route nobody calls without a reason, or a name on one side only fails the test until this file says so, with a reason. Regenerate with the inventory's contract.py, or edit by hand.",
+ "calls": {
+  "acct.js": {
+   "/api/copilot-account": 1
+  },
+  "actions.js": {},
+  "autorun.js": {
+   "/api/autorun": 1,
+   "/api/autorun/on": 2,
+   "/api/autorun/stop": 1
+  },
+  "batch.js": {
+   "/api/act": 1,
+   "/api/batch": 2
+  },
+  "board.js": {
+   "/api/act": 1,
+   "/api/void": 1
+  },
+  "bot3d.js": {},
+  "callrows.js": {
+   "/api/callrecord": 1
+  },
+  "callview.js": {},
+  "chat.js": {
+   "/api/answer": 2,
+   "/api/confirm": 2,
+   "/api/create": 5,
+   "/api/draft": 1,
+   "/api/send": 2,
+   "/api/setting": 1,
+   "/api/skill": 1,
+   "/api/stop": 1,
+   "/api/undo": 1
+  },
+  "common.js": {},
+  "companion.js": {},
+  "companytab.js": {},
+  "desk.js": {
+   "/api/act": 8,
+   "/api/chatconfig": 2,
+   "/api/compact": 1,
+   "/api/desk": 1,
+   "/api/draft": 3,
+   "/api/file": 1,
+   "/api/fileop": 2,
+   "/api/inbox": 1,
+   "/api/intake": 1,
+   "/api/live": 1,
+   "/api/resume": 1,
+   "/api/send": 1,
+   "/api/setting": 1,
+   "/api/tell": 1,
+   "/api/title": 1
+  },
+  "diffview.js": {},
+  "dock.js": {
+   "/api/company": 8,
+   "/api/kb": 2,
+   "/api/setup": 2,
+   "/api/skill": 2
+  },
+  "enter.js": {
+   "/api/gh": 2,
+   "/api/host": 1,
+   "/api/reopen": 1
+  },
+  "highlight.js": {},
+  "intent.js": {},
+  "kbatlas.js": {},
+  "live.js": {
+   "/api/bgstop": 1,
+   "/api/live": 10
+  },
+  "lobby.js": {
+   "/api/making": 1
+  },
+  "machine.js": {
+   "/api/machine": 1
+  },
+  "motion.js": {},
+  "parts.js": {
+   "/api/part": 1
+  },
+  "perf.js": {},
+  "perfpage.js": {},
+  "pet.js": {},
+  "programicons.js": {},
+  "readybar.js": {},
+  "readyui.js": {
+   "/api/doctor-again": 1,
+   "/api/gh": 1,
+   "/api/hook-ack": 1,
+   "/api/integrity": 2,
+   "/api/ready": 1
+  },
+  "reopen.js": {
+   "/api/act": 2,
+   "/api/super/send": 1
+  },
+  "reply.js": {
+   "/api/queue": 1,
+   "/api/resume": 1,
+   "/api/send": 3,
+   "/api/skill": 1,
+   "/api/steer": 1,
+   "/api/unqueue": 1
+  },
+  "robot.js": {},
+  "rounds.js": {
+   "/api/rewind": 2,
+   "/api/rounds": 2
+  },
+  "run.js": {
+   "/api/run": 4,
+   "/api/send": 2
+  },
+  "serve.js": {
+   "/api/act": 5,
+   "/api/archive": 2,
+   "/api/close": 3,
+   "/api/pair": 1,
+   "/api/reopen": 1,
+   "/api/send": 1,
+   "/api/status": 2
+  },
+  "servers.js": {
+   "/api/connections": 1
+  },
+  "settings.js": {
+   "/api/gh": 1,
+   "/api/machine": 1,
+   "/api/setup": 7
+  },
+  "shell.js": {
+   "/api/board": 1,
+   "/api/reboard": 1,
+   "/api/status": 1
+  },
+  "space.js": {},
+  "status.js": {},
+  "stmts.js": {},
+  "stop.js": {
+   "/api/shutdown": 1,
+   "/api/status": 1
+  },
+  "store.js": {
+   "/api/look": 1,
+   "/api/state": 1,
+   "/api/stream": 1
+  },
+  "super.js": {
+   "/api/act": 9,
+   "/api/autorun/stop": 1,
+   "/api/compact": 1,
+   "/api/resume": 2,
+   "/api/send": 1,
+   "/api/steer": 1,
+   "/api/stop": 1,
+   "/api/super": 1,
+   "/api/super/ask": 1,
+   "/api/super/preview": 2,
+   "/api/super/pulse": 1,
+   "/api/super/talk": 1,
+   "/api/title": 1
+  },
+  "superdirect.js": {
+   "/api/skill": 1,
+   "/api/super/send": 1
+  },
+  "superhist.js": {
+   "/api/super/history": 2,
+   "/api/super/history/act": 1
+  },
+  "task.js": {
+   "/api/export": 1,
+   "/api/verdict": 1
+  },
+  "taskframes.js": {},
+  "taskwin.js": {},
+  "term.js": {
+   "/api/term": 1
+  },
+  "theme.js": {},
+  "tools.js": {},
+  "topmenu.js": {
+   "/api/ready": 1
+  },
+  "wall.js": {
+   "/api/wall": 1,
+   "/api/wallfolder": 1,
+   "/api/wallpick": 1
+  },
+  "wbpanels.js": {},
+  "wizard.js": {
+   "/api/copilot-account": 1,
+   "/api/gh": 1,
+   "/api/host": 1,
+   "/api/language": 1,
+   "/api/machine": 2,
+   "/api/ready": 1,
+   "/api/setup": 2,
+   "/api/status": 1
+  },
+  "workbench.js": {
+   "/api/super/recharge": 1,
+   "/api/super/talk": 1
+  }
+ },
+ "direct_posts": {
+  "autorun.js": {
+   "/api/autorun/on": {
+    "count": 1,
+    "reason": "a read or a preview that changes nothing; sent at once, the person waits for the outcome (rows: autorun.start.code.enter, autorun.start.go, autorun.start.preview)"
+   }
+  },
+  "batch.js": {
+   "/api/batch": {
+    "count": 1,
+    "reason": "a read or a preview that changes nothing; sent at once, the person waits for the outcome (rows: batch.approve, batch.approve.key, batch.code.preview)"
+   }
+  },
+  "chat.js": {
+   "/api/answer": {
+    "count": 2,
+    "reason": "the answer is the result and is drawn at once (rows: chat.card.answer, chat.question.send)"
+   },
+   "/api/confirm": {
+    "count": 2,
+    "reason": "sent at once, the person waits for the outcome (rows: chat.card.allow, chat.card.deny, chat.confirm.allow, chat.confirm.deny)"
+   },
+   "/api/create": {
+    "count": 4,
+    "reason": "a read or a preview that changes nothing; the answer is the result and is drawn at once (rows: chat.create.go, chat.create.options, chat.create.options.retry, chat.create.preview)"
+   },
+   "/api/draft": {
+    "count": 1,
+    "reason": "the answer is the result and is drawn at once (rows: chat.panel.draft)"
+   },
+   "/api/send": {
+    "count": 2,
+    "reason": "a read or a preview that changes nothing; the answer is the result and is drawn at once (rows: chat.panel.preview, chat.panel.send)"
+   },
+   "/api/setting": {
+    "count": 1,
+    "reason": "the answer is the result and is drawn at once (rows: chat.model.apply, chat.panel.send)"
+   },
+   "/api/skill": {
+    "count": 1,
+    "reason": "a read or a preview that changes nothing (rows: chat.model.options)"
+   },
+   "/api/stop": {
+    "count": 1,
+    "reason": "sent at once, the person waits for the outcome (rows: chat.stop.go)"
+   },
+   "/api/undo": {
+    "count": 1,
+    "reason": "sent at once, the person waits for the outcome (rows: chat.withdraw.go)"
+   }
+  },
+  "desk.js": {
+   "/api/draft": {
+    "count": 2,
+    "reason": "a read or a preview that changes nothing; the answer is the result and is drawn at once (rows: desk.drafts.add, desk.drafts.delete, desk.drafts.edit.commit, desk.drafts.list and more)"
+   },
+   "/api/fileop": {
+    "count": 1,
+    "reason": "a read or a preview that changes nothing; the answer is the result and is drawn at once (rows: desk.files.dialog.delete, desk.files.dialog.new_file, desk.files.dialog.new_folder, desk.files.dialog.rename and more)"
+   },
+   "/api/inbox": {
+    "count": 1,
+    "reason": "the answer is the result and is drawn at once (rows: desk.results.save)"
+   },
+   "/api/intake": {
+    "count": 1,
+    "reason": "a read or a preview that changes nothing; the answer is the result and is drawn at once (rows: desk.intake.delete_many, desk.intake.editor.delete, desk.intake.editor.rename, desk.intake.editor.reset and more)"
+   }
+  },
+  "dock.js": {
+   "/api/setup": {
+    "count": 2,
+    "reason": "a read or a preview that changes nothing; the answer is the result and is drawn at once; the person waits for the answer before anything moves (rows: dock.pick.drive, dock.pick.open, dock.pick.row, dock.pick.system and more)"
+   },
+   "/api/skill": {
+    "count": 1,
+    "reason": "a read or a preview that changes nothing; the answer is the result and is drawn at once (rows: dock.skills.list, dock.start.again, dock.start.more.input, dock.start.preview.open and more)"
+   }
+  },
+  "enter.js": {
+   "/api/host": {
+    "count": 1,
+    "reason": "the person waits for the answer before anything moves (rows: enter.go.restarthost)"
+   }
+  },
+  "readyui.js": {
+   "/api/integrity": {
+    "count": 1,
+    "reason": "a read or a preview that changes nothing; sent at once, the person waits for the outcome (rows: readyui.integrity.accept, readyui.integrity.open)"
+   }
+  },
+  "reopen.js": {
+   "/api/act": {
+    "count": 1,
+    "reason": "a read or a preview that changes nothing; sent at once, the person waits for the outcome (rows: reopen.card.only, reopen.open.preview, reopen.pill)"
+   }
+  },
+  "reply.js": {
+   "/api/send": {
+    "count": 2,
+    "reason": "a read or a preview that changes nothing; the answer is the result and is drawn at once (rows: live.pending.retry, reply.preview, reply.retry.bubble, reply.send)"
+   },
+   "/api/skill": {
+    "count": 1,
+    "reason": "a read or a preview that changes nothing (rows: reply.skills.list)"
+   },
+   "/api/unqueue": {
+    "count": 1,
+    "reason": "the person waits for the answer before anything moves (rows: reply.unqueue)"
+   }
+  },
+  "rounds.js": {
+   "/api/rewind": {
+    "count": 2,
+    "reason": "a read or a preview that changes nothing; sent at once, the person waits for the outcome (rows: rounds.rewind.ask, rounds.rewind.go)"
+   }
+  },
+  "run.js": {
+   "/api/run": {
+    "count": 3,
+    "reason": "a read or a preview that changes nothing; the person waits for the answer before anything moves (rows: run.go.confirm, run.panel.attach, run.panel.poll, run.panel.stop)"
+   },
+   "/api/send": {
+    "count": 1,
+    "reason": "a read or a preview that changes nothing; the answer is the result and is drawn at once (rows: run.ask.go, run.ask.open)"
+   }
+  },
+  "serve.js": {
+   "/api/act": {
+    "count": 2,
+    "reason": "a read or a preview that changes nothing; sent at once, the person waits for the outcome (rows: serve.act.accept, serve.act.approve-action, serve.act.approve-plan, serve.act.approve-promote and more)"
+   },
+   "/api/archive": {
+    "count": 1,
+    "reason": "a read or a preview that changes nothing; sent at once, the person waits for the outcome (rows: serve.archive.check, serve.archive.go)"
+   },
+   "/api/close": {
+    "count": 2,
+    "reason": "a read or a preview that changes nothing; sent at once, the person waits for the outcome (rows: serve.close.go, serve.close.preview, serve.close.steps)"
+   }
+  },
+  "settings.js": {
+   "/api/setup": {
+    "count": 6,
+    "reason": "a read or a preview that changes nothing; the answer is the result and is drawn at once; the person waits for the answer before anything moves (rows: settings.adv.path.add, settings.adv.save, settings.older.apply, settings.older.look and more)"
+   }
+  },
+  "shell.js": {
+   "/api/reboard": {
+    "count": 1,
+    "reason": "the person waits for the answer before anything moves (rows: shell.restart.reboard)"
+   }
+  },
+  "super.js": {
+   "/api/act": {
+    "count": 1,
+    "reason": "a read or a preview that changes nothing; sent at once, the person waits for the outcome; the answer is the result and is drawn at once (rows: super.accept.end, super.accept.press, super.call.approve, super.call.approve.enter and more)"
+   },
+   "/api/super/ask": {
+    "count": 1,
+    "reason": "the answer is the result and is drawn at once (rows: super.input.enter, super.input.send, super.morning, super.pet.double and more)"
+   }
+  },
+  "superdirect.js": {
+   "/api/skill": {
+    "count": 1,
+    "reason": "a read or a preview that changes nothing (rows: superdirect.options.load)"
+   }
+  },
+  "task.js": {
+   "/api/export": {
+    "count": 1,
+    "reason": "sent at once, the person waits for the outcome (rows: task.report.gate.export)"
+   },
+   "/api/verdict": {
+    "count": 1,
+    "reason": "the answer is the result and is drawn at once (rows: task.report.gate.verdict.right, task.report.gate.verdict.unsure, task.report.gate.verdict.wrong)"
+   }
+  },
+  "wizard.js": {
+   "/api/host": {
+    "count": 1,
+    "reason": "the person waits for the answer before anything moves (rows: wizard.copilot.restart.card, wizard.copilot.restart.page)"
+   },
+   "/api/language": {
+    "count": 1,
+    "reason": "known, see report: api.language is never called (dead helper)"
+   },
+   "/api/setup": {
+    "count": 2,
+    "reason": "a read or a preview that changes nothing; sent at once, the person waits for the outcome; the answer is the result and is drawn at once; the person waits for the answer before anything moves (rows: wizard.kb.follow, wizard.kb.import, wizard.kb.recheck, wiza..."
+   }
+  },
+  "workbench.js": {
+   "/api/super/recharge": {
+    "count": 1,
+    "reason": "sent at once, the person waits for the outcome (rows: workbench.battery.recharge)"
+   }
+  }
+ },
+ "known": [
+  {
+   "file": "wizard.js",
+   "reason": "known, see report: a literal no code path calls (dead); the route has no real caller",
+   "thing": "/api/language"
+  }
+ ],
+ "names": {
+  "actions": [
+   "/api/act",
+   "/api/answer",
+   "/api/archive",
+   "/api/autorun/on",
+   "/api/autorun/stop",
+   "/api/batch",
+   "/api/bgstop",
+   "/api/chatconfig",
+   "/api/close",
+   "/api/compact",
+   "/api/confirm",
+   "/api/draft",
+   "/api/fileop",
+   "/api/hook-ack",
+   "/api/integrity",
+   "/api/making",
+   "/api/queue",
+   "/api/resume",
+   "/api/run",
+   "/api/send",
+   "/api/setting",
+   "/api/setup",
+   "/api/skill",
+   "/api/steer",
+   "/api/stop",
+   "/api/super/history/act",
+   "/api/super/send",
+   "/api/tell",
+   "/api/title",
+   "/api/void"
+  ],
+  "actions_unmarked": {
+   "/api/create": "the server answers with a `making` entry of its own and the new row, not an acts event; the pending item only shows the form while it waits (chat.js)"
+  },
+  "parts": [
+   "access",
+   "changes",
+   "core",
+   "docs",
+   "files",
+   "intake",
+   "review",
+   "rounds",
+   "runs",
+   "scripts",
+   "test",
+   "trace",
+   "tree"
+  ],
+  "prefixes": [
+   "live:",
+   "task:"
+  ],
+  "side": [
+   "ready",
+   "ready:live",
+   "super"
+  ],
+  "stream_parts": [
+   "runs",
+   "scripts",
+   "trace",
+   "tree"
+  ],
+  "topics": [
+   "acts",
+   "rows"
+  ]
+ },
+ "routes": {
+  "get": {
+   "/": {
+    "no_caller": "the board page itself: the browser asks for it, no script does"
+   },
+   "/api/autorun": {
+    "callers": [
+     "autorun.js"
+    ]
+   },
+   "/asset/": {
+    "no_caller": "the styles, scripts and texts of a served page: the page's own tags load them, no script asks"
+   },
+   "/board.html": {
+    "no_caller": "the board page itself: the browser asks for it, no script does"
+   },
+   "/download/": {
+    "callers": [
+     "desk.js"
+    ]
+   },
+   "/file/": {
+    "callers": [
+     "desk.js"
+    ]
+   },
+   "/report-save/": {
+    "callers": [
+     "task.js"
+    ]
+   },
+   "/setup": {
+    "callers": [
+     "dock.js",
+     "enter.js",
+     "readyui.js",
+     "settings.js",
+     "topmenu.js"
+    ]
+   },
+   "/snapshot/": {
+    "callers": [
+     "desk.js"
+    ]
+   },
+   "/task/": {
+    "callers": [
+     "board.js",
+     "chat.js",
+     "desk.js",
+     "dock.js",
+     "perf.js",
+     "perfpage.js",
+     "serve.js",
+     "shell.js",
+     "super.js",
+     "task.js",
+     "taskframes.js",
+     "wbpanels.js"
+    ]
+   },
+   "/tasks/*/performance": {
+    "callers": [
+     "perf.js"
+    ]
+   },
+   "/tasks/*/report.html": {
+    "callers": [
+     "perfpage.js"
+    ]
+   },
+   "/wall/": {
+    "callers": [
+     "wall.js"
+    ]
+   }
+  },
+  "post": {
+   "/api/act": {
+    "callers": [
+     "batch.js",
+     "board.js",
+     "desk.js",
+     "reopen.js",
+     "serve.js",
+     "super.js"
+    ]
+   },
+   "/api/answer": {
+    "callers": [
+     "chat.js"
+    ]
+   },
+   "/api/archive": {
+    "callers": [
+     "serve.js"
+    ]
+   },
+   "/api/autorun/on": {
+    "callers": [
+     "autorun.js"
+    ]
+   },
+   "/api/autorun/stop": {
+    "callers": [
+     "autorun.js",
+     "super.js"
+    ]
+   },
+   "/api/batch": {
+    "callers": [
+     "batch.js"
+    ]
+   },
+   "/api/bgstop": {
+    "callers": [
+     "live.js"
+    ]
+   },
+   "/api/board": {
+    "callers": [
+     "shell.js"
+    ]
+   },
+   "/api/callrecord": {
+    "callers": [
+     "callrows.js"
+    ]
+   },
+   "/api/chatconfig": {
+    "callers": [
+     "desk.js"
+    ]
+   },
+   "/api/close": {
+    "callers": [
+     "serve.js"
+    ]
+   },
+   "/api/compact": {
+    "callers": [
+     "desk.js",
+     "super.js"
+    ]
+   },
+   "/api/company": {
+    "callers": [
+     "dock.js"
+    ]
+   },
+   "/api/confirm": {
+    "callers": [
+     "chat.js"
+    ]
+   },
+   "/api/connections": {
+    "callers": [
+     "servers.js"
+    ]
+   },
+   "/api/copilot-account": {
+    "callers": [
+     "acct.js",
+     "wizard.js"
+    ]
+   },
+   "/api/create": {
+    "callers": [
+     "chat.js"
+    ]
+   },
+   "/api/desk": {
+    "callers": [
+     "desk.js"
+    ]
+   },
+   "/api/doctor-again": {
+    "callers": [
+     "readyui.js"
+    ]
+   },
+   "/api/draft": {
+    "callers": [
+     "chat.js",
+     "desk.js"
+    ]
+   },
+   "/api/export": {
+    "callers": [
+     "task.js"
+    ]
+   },
+   "/api/file": {
+    "callers": [
+     "desk.js"
+    ]
+   },
+   "/api/fileop": {
+    "callers": [
+     "desk.js"
+    ]
+   },
+   "/api/gh": {
+    "callers": [
+     "enter.js",
+     "readyui.js",
+     "settings.js",
+     "wizard.js"
+    ]
+   },
+   "/api/hook-ack": {
+    "callers": [
+     "readyui.js"
+    ]
+   },
+   "/api/host": {
+    "callers": [
+     "enter.js",
+     "wizard.js"
+    ]
+   },
+   "/api/inbox": {
+    "callers": [
+     "desk.js"
+    ]
+   },
+   "/api/intake": {
+    "callers": [
+     "desk.js"
+    ]
+   },
+   "/api/integrity": {
+    "callers": [
+     "readyui.js"
+    ]
+   },
+   "/api/kb": {
+    "callers": [
+     "dock.js"
+    ]
+   },
+   "/api/language": {
+    "callers": [
+     "wizard.js"
+    ],
+    "known": "known, see report: the only caller is dead code"
+   },
+   "/api/live": {
+    "callers": [
+     "desk.js",
+     "live.js"
+    ]
+   },
+   "/api/look": {
+    "callers": [
+     "store.js"
+    ]
+   },
+   "/api/machine": {
+    "callers": [
+     "machine.js",
+     "settings.js",
+     "wizard.js"
+    ]
+   },
+   "/api/making": {
+    "callers": [
+     "lobby.js"
+    ]
+   },
+   "/api/meter": {
+    "no_caller": "read by `harness speed`, not by a page"
+   },
+   "/api/notice": {
+    "no_caller": "sent by the `harness` command (no pairing on purpose), not by a page"
+   },
+   "/api/pair": {
+    "callers": [
+     "serve.js"
+    ]
+   },
+   "/api/part": {
+    "callers": [
+     "parts.js"
+    ]
+   },
+   "/api/queue": {
+    "callers": [
+     "reply.js"
+    ]
+   },
+   "/api/reach": {
+    "no_caller": "the Enter screen's checks come with `/api/ready`; no page has a Check button that calls it (the ready checks start the probe)"
+   },
+   "/api/ready": {
+    "callers": [
+     "readyui.js",
+     "topmenu.js",
+     "wizard.js"
+    ]
+   },
+   "/api/reboard": {
+    "callers": [
+     "shell.js"
+    ]
+   },
+   "/api/reopen": {
+    "callers": [
+     "enter.js",
+     "serve.js"
+    ]
+   },
+   "/api/resume": {
+    "callers": [
+     "desk.js",
+     "reply.js",
+     "super.js"
+    ]
+   },
+   "/api/rewind": {
+    "callers": [
+     "rounds.js"
+    ]
+   },
+   "/api/rounds": {
+    "callers": [
+     "rounds.js"
+    ]
+   },
+   "/api/run": {
+    "callers": [
+     "run.js"
+    ]
+   },
+   "/api/send": {
+    "callers": [
+     "chat.js",
+     "desk.js",
+     "reply.js",
+     "run.js",
+     "serve.js",
+     "super.js"
+    ]
+   },
+   "/api/setting": {
+    "callers": [
+     "chat.js",
+     "desk.js"
+    ]
+   },
+   "/api/setup": {
+    "callers": [
+     "dock.js",
+     "settings.js",
+     "wizard.js"
+    ]
+   },
+   "/api/shutdown": {
+    "callers": [
+     "stop.js"
+    ]
+   },
+   "/api/skill": {
+    "callers": [
+     "chat.js",
+     "dock.js",
+     "reply.js",
+     "superdirect.js"
+    ]
+   },
+   "/api/state": {
+    "callers": [
+     "store.js"
+    ]
+   },
+   "/api/status": {
+    "callers": [
+     "serve.js",
+     "shell.js",
+     "stop.js",
+     "wizard.js"
+    ]
+   },
+   "/api/steer": {
+    "callers": [
+     "reply.js",
+     "super.js"
+    ]
+   },
+   "/api/stop": {
+    "callers": [
+     "chat.js",
+     "super.js"
+    ]
+   },
+   "/api/stream": {
+    "callers": [
+     "store.js"
+    ]
+   },
+   "/api/super": {
+    "callers": [
+     "super.js"
+    ]
+   },
+   "/api/super/ask": {
+    "callers": [
+     "super.js"
+    ]
+   },
+   "/api/super/history": {
+    "callers": [
+     "superhist.js"
+    ]
+   },
+   "/api/super/history/act": {
+    "callers": [
+     "superhist.js"
+    ]
+   },
+   "/api/super/preview": {
+    "callers": [
+     "super.js"
+    ]
+   },
+   "/api/super/pulse": {
+    "callers": [
+     "super.js"
+    ]
+   },
+   "/api/super/recharge": {
+    "callers": [
+     "workbench.js"
+    ]
+   },
+   "/api/super/route": {
+    "no_caller": "the 1.8.2 ask-a-task call; the Super view no longer calls it"
+   },
+   "/api/super/send": {
+    "callers": [
+     "reopen.js",
+     "superdirect.js"
+    ]
+   },
+   "/api/super/talk": {
+    "callers": [
+     "super.js",
+     "workbench.js"
+    ]
+   },
+   "/api/tell": {
+    "callers": [
+     "desk.js"
+    ]
+   },
+   "/api/term": {
+    "callers": [
+     "term.js"
+    ]
+   },
+   "/api/title": {
+    "callers": [
+     "desk.js",
+     "super.js"
+    ]
+   },
+   "/api/undo": {
+    "callers": [
+     "chat.js"
+    ]
+   },
+   "/api/unqueue": {
+    "callers": [
+     "reply.js"
+    ]
+   },
+   "/api/verdict": {
+    "callers": [
+     "task.js"
+    ]
+   },
+   "/api/void": {
+    "callers": [
+     "board.js"
+    ]
+   },
+   "/api/wall": {
+    "callers": [
+     "wall.js"
+    ]
+   },
+   "/api/wallfolder": {
+    "callers": [
+     "wall.js"
+    ]
+   },
+   "/api/wallpick": {
+    "callers": [
+     "wall.js"
+    ]
+   }
+  }
+ },
+ "timers": {
+  "acct.js": {},
+  "actions.js": {},
+  "autorun.js": {
+   "pollEvery": {
+    "count": 1,
+    "reason": "pollEvery (common.js:179) skipped hidden pages before 1.9.x already (rows: autorun.card.poll)"
+   }
+  },
+  "batch.js": {},
+  "board.js": {},
+  "bot3d.js": {},
+  "callrows.js": {},
+  "callview.js": {},
+  "chat.js": {
+   "setInterval": {
+    "count": 1,
+    "reason": "the 5 s poll while the panel is open (chat.js:200) now skips a hidden page (step 40) (rows: chat.panel.preview)"
+   }
+  },
+  "common.js": {
+   "inFront": {
+    "count": 1,
+    "reason": "inFront(fn, ms) (common.js:193): a chained timer that waits while the page is hidden and runs fn when it sh... (rows: plumbing)"
+   },
+   "pollEvery": {
+    "count": 1,
+    "reason": "pollEvery(seconds, tick): an interval (rows: common.pollEvery.interval)"
+   },
+   "setInterval": {
+    "count": 2,
+    "reason": "liveClock (common.js:124): one page timer, every second, counts the waited clocks up between the hub's time... (rows: common.pollEvery.interval, plumbing)"
+   }
+  },
+  "companion.js": {},
+  "companytab.js": {},
+  "desk.js": {
+   "pollEvery": {
+    "count": 1,
+    "reason": "while the stream carries `task:<name>` (STORE.sideOk) this asks nothing (rows: desk.pull.poll)"
+   },
+   "setInterval": {
+    "count": 2,
+    "reason": "setInterval 250 ms countTick: counts the green card down and folds it (display only, no request) (rows: desk.pull.starting, plumbing)"
+   }
+  },
+  "diffview.js": {},
+  "dock.js": {
+   "inFront": {
+    "count": 6,
+    "reason": "inFront (common.js:171) or a document.hidden check: a hidden page asks nothing and asks once when it shows... (rows: dock.company.watch, dock.kb.detail, dock.kb.load, dock.kb.stale.watch)"
+   }
+  },
+  "enter.js": {
+   "setInterval": {
+    "count": 2,
+    "reason": "READY.fetch answers from the stream's `ready:live` topic (rows: enter.poll, plumbing)"
+   }
+  },
+  "highlight.js": {},
+  "intent.js": {
+   "setInterval": {
+    "count": 1,
+    "reason": "INTENT clockOn (intent.js:48): one 1 s interval for every clock of an intent on the page (the seconds waite... (rows: plumbing)"
+   }
+  },
+  "kbatlas.js": {},
+  "live.js": {
+   "inFront": {
+    "count": 3,
+    "reason": "inFront (common.js:171) or a document.hidden check: a hidden page asks nothing and asks once when it shows... (rows: live.receipt.fetch, live.sub.ask)"
+   }
+  },
+  "lobby.js": {},
+  "machine.js": {},
+  "motion.js": {},
+  "parts.js": {},
+  "perf.js": {},
+  "perfpage.js": {},
+  "pet.js": {},
+  "programicons.js": {},
+  "readybar.js": {
+   "setInterval": {
+    "count": 1,
+    "reason": "tick every 1 s that fires a poll of /api/ready at most every 6 s (EVERY=6000) (rows: readybar.poll)"
+   }
+  },
+  "readyui.js": {
+   "inFront": {
+    "count": 1,
+    "reason": "READY.fetch (readyui.js:110): the helper itself (rows: plumbing)"
+   }
+  },
+  "reopen.js": {},
+  "reply.js": {
+   "setInterval": {
+    "count": 1,
+    "reason": "the pill bar fades when a button of the page lies under it (scroll, resize, 800 ms interval skipped while h... (rows: plumbing)"
+   }
+  },
+  "robot.js": {},
+  "rounds.js": {},
+  "run.js": {
+   "inFront": {
+    "count": 2,
+    "reason": "inFront (common.js:171) or a document.hidden check: a hidden page asks nothing and asks once when it shows... (rows: run.panel.poll)"
+   }
+  },
+  "serve.js": {},
+  "servers.js": {},
+  "settings.js": {
+   "setInterval": {
+    "count": 3,
+    "reason": "the ask() helper itself (POST path with {step, ...}; its callers are the rows) (rows: plumbing, settings.foot.refresh)"
+   }
+  },
+  "shell.js": {},
+  "space.js": {},
+  "status.js": {
+   "setInterval": {
+    "count": 1,
+    "reason": "the one hover tip and the held card of the status marks: show/hide on pointer, focus, Esc, scroll, resize (rows: plumbing)"
+   }
+  },
+  "stmts.js": {},
+  "stop.js": {},
+  "store.js": {
+   "setInterval": {
+    "count": 1,
+    "reason": "only with the meter on, only in front and with numbers to send (rows: store.meter.report)"
+   }
+  },
+  "super.js": {
+   "setInterval": {
+    "count": 2,
+    "reason": "setInterval 250 ms redraws the countdown text (rows: plumbing, super.refusal.resume)"
+   }
+  },
+  "superdirect.js": {},
+  "superhist.js": {},
+  "task.js": {},
+  "taskframes.js": {},
+  "taskwin.js": {},
+  "term.js": {
+   "inFront": {
+    "count": 1,
+    "reason": "inFront (common.js:171) or a document.hidden check: a hidden page asks nothing and asks once when it shows... (rows: term.follow.poll)"
+   }
+  },
+  "theme.js": {},
+  "tools.js": {},
+  "topmenu.js": {
+   "inFront": {
+    "count": 1,
+    "reason": "inFront (common.js:171) or a document.hidden check: a hidden page asks nothing and asks once when it shows... (rows: topmenu.read.credits)"
+   },
+   "setInterval": {
+    "count": 2,
+    "reason": "setInterval 2 s / setTimeout 800 ms that only decide whether to draw the one-time hint (no server) (rows: plumbing, topmenu.read.copilot)"
+   }
+  },
+  "wall.js": {},
+  "wbpanels.js": {
+   "setInterval": {
+    "count": 1,
+    "reason": "a 1 s interval that rewrites the running times from Date.now() (skipped while hidden), and a requestAnimati... (rows: plumbing)"
+   }
+  },
+  "wizard.js": {
+   "inFront": {
+    "count": 9,
+    "reason": "READY.fetch answers from the stream's `ready:live` topic (rows: wizard.cert.recheck, wizard.copilot.account, wizard.copilot.poll, wizard.kb.follow and more)"
+   },
+   "setInterval": {
+    "count": 4,
+    "reason": "after the card shows 'signed in' the wizard goes to the next page after HOLD ms (900-1500) unless ?hold=1 (... (rows: plumbing, wizard.kbconn.refresh, wizard.ready.timer, wizard.unpaired.poll)"
+   }
+  },
+  "workbench.js": {}
+ }
+}

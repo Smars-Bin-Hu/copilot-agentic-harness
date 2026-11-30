@@ -50,7 +50,7 @@ function makingGuard(item) {
   const go = h("button", {type: "button", class: "act mk-retry", title: t(turnOn ? "desk.guard.turnon.tip" : "desk.guard.check.tip")}, label);
   go.addEventListener("click", (event) => {
     event.stopPropagation(); go.disabled = true; go.textContent = t("board.serve.working");
-    ACTIONS.call("/api/guardon", Object.assign({task: item.name}, turnOn ? {} : {check: true}), {act: "guardon"}).then(() => SERVE.done(), (error) => { go.disabled = false; go.textContent = label; SERVE.failed(error, label); });
+    ACTIONS.call("/api/guardon", Object.assign({task: item.name}, turnOn ? {} : {check: true}), {act: "guardon"}).then(() => SERVE.done(), (error) => { go.disabled = false; go.textContent = label; SERVE.failed(error); });
   });
   return go;
 }

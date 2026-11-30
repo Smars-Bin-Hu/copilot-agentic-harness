@@ -403,6 +403,15 @@ def servers_view(root: Path, vscode_open: bool) -> Dict[str, Any]:
 
 EMBEDDED = re.compile(r"\bElectron/\d")  # the user agent of VS Code's own browser (an Electron app); Chrome, Edge and Firefox never send it
 
+def shown_name(root: Path, task: Any) -> str:
+    """The task's name for the board's own log line, or the words as given: a log line never fails a call that went through (a new task the guard refused has no folder yet when its
+    button makes its chat)."""
+    try:
+        return task_ops.name_of(task_ops.resolve(root, str(task or "")))
+    except Exception:  # noqa: BLE001
+        return str(task or "")
+
+
 def guarded_making(item: Dict[str, Any], guard: Dict[str, Any]) -> bool:
     """(hook extension) A new task whose chat the board did not make because the harness could not judge its calls (the row's error is `unguarded` or the guard's code): the row gets the reason
     in the board's words and `guard`, the code that picks its one button (Turn on and send, Check again). False: not such a row, nothing changed."""
@@ -3342,7 +3351,7 @@ def handler_for(board: Board) -> type:
                     else:
                         result = getattr(board, path[len("/api/"):])(data)
                     if path not in ("/api/send", "/api/rewind") or str(data.get("step", "act")) == "act":
-                        print(say("serve.did", action=path[len("/api/"):], task=task_ops.name_of(task_ops.resolve(board.root, str(data.get("task", ""))))), flush=True)
+                        print(say("serve.did", action=path[len("/api/"):], task=shown_name(board.root, data.get("task", ""))), flush=True)
                     return self.answer(200, {"result": result})
                 except Fallback as error:  # not sent: the reason, and the text to copy
                     return self.answer(409, {"error": str(error), "fallback": error.text})

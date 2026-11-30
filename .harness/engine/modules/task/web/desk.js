@@ -1331,7 +1331,7 @@
     const button = h("button", {type: "button", class: "act chat-act", title: turnOn ? t("desk.guard.turnon.tip") : again ? t("desk.guard.stopped.tip") : t("desk.guard.check.tip")}, label);
     button.addEventListener("click", () => {
       button.disabled = true; button.textContent = t("board.serve.working");
-      ACTIONS.call("/api/guardon", Object.assign({task: desk.name}, turnOn ? {} : {check: true}, again ? {again: true} : {}), {act: "guardon"}).then(() => SERVE.done(), (error) => { button.disabled = false; button.textContent = label; SERVE.failed(error, label); });
+      ACTIONS.call("/api/guardon", Object.assign({task: desk.name}, turnOn ? {} : {check: true}, again ? {again: true} : {}), {act: "guardon"}).then(() => SERVE.done(), (error) => { button.disabled = false; button.textContent = label; SERVE.failed(error); });
     });
     return button;
   }

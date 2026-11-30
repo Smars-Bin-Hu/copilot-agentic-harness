@@ -256,6 +256,25 @@ class ServeTests(SendCase):
         self.assertTrue(until(lambda: [item for item in self.actions() if item.get("type") == "chat/turnStarted"]), self.actions())
         self.assertTrue([item["message"]["text"] for item in self.actions() if item.get("type") == "chat/turnStarted"][0].endswith(boardserve.GO_ON))  # with `[ZH]` first when the reply language is Chinese
 
+    def test_turn_on_and_send_for_a_refused_new_task_answers_done_though_it_has_no_folder_yet(self) -> None:
+        """The lab copy: the button made the chat, and the page was told it failed (the board's log line looked for the task's folder, which a new task does not have yet)."""
+        from modules.task import judgeguard
+
+        plain = mock.patch.object(vslink.VsLink, "presence_of", None, create=True)
+        plain.start()
+        self.addCleanup(plain.stop)
+        self.vs.presence_of = lambda _session: {"state": "connected", "since": 1.0}
+        made = {"name": "fresh-one", "kind": "rca", "source": "s", "lang": "en", "permission": "p", "model": {"id": "m1"}, "text": "do it", "session": "ahp-session:/fresh", "stage": "refused",
+                "error": "off", "made_at": "x", "stage_at": "x", "stage_clock": 0}
+        with self.vs.lock:
+            self.vs.created.append(made)
+            self.vs.guards["fresh-one"] = {"state": "off", "why": "off", "at": "x", "call": ""}
+        with mock.patch.object(judgeguard, "preflight", return_value=None), mock.patch.object(vslink.VsLink, "remake", return_value=True) as remade:
+            status, data, _ = self.post("/api/guardon", {"task": "fresh-one", "check": True})
+        self.assertEqual((status, data.get("result")), (200, {"guard": "on", "made": True}), data)
+        remade.assert_called_once_with("fresh-one")
+        self.assertEqual(boardserve.shown_name(self.root, "fresh-one"), "fresh-one")
+
     def test_turn_on_and_send_needs_a_paired_browser_and_a_task_or_a_refused_new_one(self) -> None:
         status, data, _ = self.request("POST", "/api/guardon", {"task": "job1"})
         self.assertEqual((status, data.get("unpaired")), (403, True))

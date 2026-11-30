@@ -97,6 +97,7 @@ DID_MAX = 40  # results kept on one exchange
 DID_SAID = 300
 DID_KEYS = ("n", "cid", "kind", "task", "action", "verdict", "why", "status", "said", "at", "file", "sent")  # `sent`: the text a pressed send carried (at most superact.MAX_SEND)  # `file`: what a done `save report` wrote (a path of up to 300 characters, cut below)
 TICK = 1.5  # seconds between two `tick()` of the thread while something is pending
+TICK_QUEUED = 0.25  # ... while words wait in the queue for the running turn to end: they go out within this of its end (GOAL item 9: handed to the host in 0.5 s at most)
 TOKENS_KEPT = 20  # turns whose pairing token is remembered
 
 
@@ -256,6 +257,7 @@ class Brain:
         self.partial = ""  # what the running turn has written so far (memory only)
         self.watched = ""  # the chat the link was told to keep (memory only)
         self.held = ""  # why the queued words could not go out at the last try (memory only)
+        self.rec_queued = 0  # how many words wait in the queue, as the last save left it (for the loop's pause only)
         self.retry_at = 0.0  # time.time() before which an error is not tried again (memory only)
         self.run = run  # `run(turn_id, kind, words, agent_text, picked, token) -> [result]` carries out what the words asked; None: nothing is ever carried out
         self.threaded = threaded
@@ -341,6 +343,7 @@ class Brain:
         return True
 
     def save(self, rec: Dict[str, Any]) -> None:
+        self.rec_queued = len(rec.get("queued") or []) if isinstance(rec, dict) else 0
         try:
             atomic_write(file_of(self.root), rec)
         except OSError:
@@ -883,7 +886,14 @@ class Brain:
                 busy = self.tick()
             except Exception:  # noqa: BLE001 - the thread must outlive one bad round
                 busy = True
-            self.wake.wait((RETRY_AFTER if self.held and not self.acting else TICK) if busy else None)  # words that cannot go out (asleep, the limit) are tried less often
+            self.wake.wait((RETRY_AFTER if self.held and not self.acting else TICK_QUEUED if self.queued_now() else TICK) if busy else None)  # words that cannot go out (asleep, the limit) are tried less often
+
+    def queued_now(self) -> bool:
+        """Words wait in the queue and nothing holds them (asleep, the limit, an error): the loop looks often, so they go out right after the turn ends. Read without the lock: a stale answer only changes the pause once."""
+        try:
+            return bool(self.rec_queued) and not self.held
+        except Exception:  # noqa: BLE001
+            return False
 
     def stop(self, wait: float = 10.0) -> None:
         """End the thread (the board's shutdown, with no wait; the tests). A press it is in the middle of is not cut: its `did` line has no end, and the next board tells it as `unknown`."""

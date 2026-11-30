@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import unittest
+from pathlib import Path
 from typing import Any, Dict, List
 
 import support  # noqa: F401 - puts the engine on the path
@@ -336,3 +338,18 @@ class VocabularyTests(BrainCase):
 
     def why(self, kind: str, task: str, fields: Any, **more: Any) -> str:
         return superact.check([dict({"kind": kind, "task": task, "fields": fields}, **more)], rows(), SERVED)[0]["why"]
+
+
+class AutorunPresetTests(unittest.TestCase):
+    """GOAL item 1 (H, review 2026-11-29): "autorun on" opens the Start form filled in with what the person said; only a sane budget and a model id pass through."""
+
+    def test_budget_and_model_pass_through_and_bad_ones_are_left_out(self) -> None:
+        self.assertEqual(superact.preset_of({"budget": 20, "model": "claude-sonnet-5.5"}), {"preset": {"budget": 20, "model": "claude-sonnet-5.5"}})
+        for bad in ({"budget": 0}, {"budget": -3}, {"budget": 5000}, {"budget": True}, {"budget": "20"}, {"model": "a b"}, {"model": "x" * 200}, {}):
+            self.assertEqual(superact.preset_of(bad), {}, bad)
+
+    def test_the_page_opens_the_start_form_with_the_preset(self) -> None:
+        web = Path(__file__).resolve().parents[1] / "engine" / "modules" / "task" / "web"
+        self.assertIn("AUTORUN.start(row, item.preset)", (web / "serve.js").read_text(encoding="utf-8"))
+        self.assertIn("function start(row, preset)", (web / "autorun.js").read_text(encoding="utf-8"))
+        self.assertIn('desk.autorun.prefilled', (web / "autorun.js").read_text(encoding="utf-8"))

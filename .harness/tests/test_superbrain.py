@@ -701,6 +701,20 @@ class PickWordsTests(BrainCase):
         self.assertEqual([call[4] for call in calls], [None])
 
 
+class QueuePaceTests(BrainCase):
+    """GOAL item 9 (review 2026-11-29): words queued while a turn runs go out within 0.5 s of its end, so the loop looks every TICK_QUEUED while words wait."""
+
+    def test_the_loop_looks_often_only_while_words_wait(self) -> None:
+        self.assertLessEqual(superbrain.TICK_QUEUED, 0.5)
+        self.assertFalse(self.brain.queued_now())
+        self.brain.ask("one")
+        self.brain.ask("two")  # the first turn runs: queued
+        self.assertTrue(self.brain.queued_now())
+        self.link.finish("a")
+        self.brain.tick()
+        self.assertFalse(self.brain.queued_now())
+
+
 class SentTextTests(unittest.TestCase):
     """A send the board pressed shows the text that went (`did` result `sent`), not one composed again when the page asks (real run 2026-11-29: the task had waited for an answer, so the
     person's own words went; later the task worked and the card showed a template text that never went)."""

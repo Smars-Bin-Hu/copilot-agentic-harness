@@ -81,7 +81,9 @@ const SUPERFEED = (function () {
     } else return null;
     const open = status === "unknown" && str(one.task) ? h("button", {type: "button", class: "sf-open"}, t("super.feed.did.open")) : null;
     if (open) open.addEventListener("click", () => { if (ctx && typeof ctx.front === "function") ctx.front(str(one.task)); });
-    const line = h("div", {class: "sf-row " + cls, title}, h("span", {class: "sf-mk", "aria-hidden": "true"}, mark), h("span", {class: "sf-what"}, what), out, open);
+    const whatNode = str(one.task) ? h("a", {class: "sf-what sf-link", href: "#", title: t("super.feed.did.opentask", {task: str(one.task)})}, what) : h("span", {class: "sf-what"}, what);
+    if (str(one.task)) whatNode.addEventListener("click", (event) => { event.preventDefault(); if (ctx && typeof ctx.front === "function") ctx.front(str(one.task)); });  // the task of each row opens (GOAL item 1: "with the task's link")
+    const line = h("div", {class: "sf-row " + cls, title}, h("span", {class: "sf-mk", "aria-hidden": "true"}, mark), whatNode, out, open);
     const text = (one.kind === "send" || one.kind === "reopen" || one.action === "steer") && status === "done" ? str(one.text).trim() : "";
     if (!text) return line;
     const full = h("details", {class: "sf-full", "data-at": String(at)}, h("summary", null, t("super.feed.did.sent")), h("pre", null, text.length > MAX_TEXT ? text.slice(0, MAX_TEXT) + "…" : text));

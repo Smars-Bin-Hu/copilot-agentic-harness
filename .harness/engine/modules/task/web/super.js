@@ -683,7 +683,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         button = h("button", {type: "button", class: "act hot live", title: actLabel(one)}, actLabel(one));
         button.addEventListener("click", () => post(button, () => actCall(one).then((result) => { SERVE.done(); poll(); return result; })));
       } else {
-        button = actionButton(rowFor(one.task), {action: one.action});
+        button = actionButton(rowFor(one.task), {action: one.action, ...(one.preset ? {preset: one.preset} : {})});  // autorun on: the Start form opens filled in
         button.dataset.settle = String(SETTLE_MS);
         button.addEventListener("click", () => { state.pressed.set(at, stamp()); holdAfterMark(button, one.task); });  // the board's button does the work (and asks its code or dialog); the next check shows the result
       }

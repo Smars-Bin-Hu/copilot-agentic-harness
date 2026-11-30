@@ -393,7 +393,7 @@ const SERVE = (function () {
     if (item.action === "confirm") return CHAT.confirm(row);  // the chat waits for a tool to be allowed (B75)
     if (item.action === "question") return CHAT.question(row);
     if (item.action === "stop") return CHAT.stop(row);
-    if (item.action === "autorun on") return AUTORUN.start(row);  // autorun.js: the Start form (models, spend limit, the code), not the code window of an approval
+    if (item.action === "autorun on") return AUTORUN.start(row, item.preset);  // autorun.js: the Start form (models, spend limit, the code), not the code window of an approval
     if (item.action === "close") return close(row);
     if (item.action === "archive") return archive([row.name], serve.archive_to);
     const body = {action: item.action, task: row.name};  // 1.8.49: a plan is approved only on a confirmed requirement; there is no code for both

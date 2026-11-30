@@ -298,7 +298,8 @@ const WORKBENCH = (function () {
       for (const node of queueList.children) node.classList.toggle("wb-cur", mode === "focus" && node === now);
       queueEmpty.hidden = count > 0;
       queueEmpty.textContent = superView.note ? superView.note() || t("super.wb.queue.empty") : t("super.wb.queue.empty");  // 1.8.x: before the first answer of the board the list does not know yet: "Checking", or the failure; never "Nothing waits"
-      queueTotal.textContent = count ? String(count) : "";
+      const errs = mode === "wb" ? lines().filter((node) => node.classList.contains("nk-error")).length : 0;  // "17 · ✕ 2": the same numbers as the header (review 2026-11-29: 19 here, 17 there)
+      queueTotal.textContent = count ? (errs && errs < count ? (count - errs) + " · \u2715 " + errs : String(count)) : "";
       for (const badge of [queueCount, dockCount]) { badge.hidden = !count; badge.textContent = count; }
       const shownCard = mode === "focus" && count > 0;
       cardBox.hidden = !shownCard;

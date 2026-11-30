@@ -1,0 +1,235 @@
+"""The guard of the board's own chats (hook extension, stage 2): `judgeguard` (pure decisions) and what `vslink` does with them against a fake host."""
+
+from __future__ import annotations
+
+import time
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List
+from unittest import mock
+
+import support  # noqa: F401 - HARNESS_VSCODE_CLI=off
+from taskcase import SESSION, TASK
+from test_vslink import LinkCase, chat_state, until
+
+from core import ahp
+from modules.task import judgeguard, vslink
+
+NOW = 1_800_000_000.0
+STARTED = datetime.fromtimestamp(NOW - 5, timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def call(ident: str, tool: str = "bash", command: str = "mkdir x", status: str = "pending-confirmation") -> Dict[str, Any]:
+    return {"kind": "toolCall", "toolCall": {"toolCallId": ident, "toolName": tool, "status": status, "toolInput": '{"command": "%s"}' % command,
+                                              "options": [{"id": "allow-once", "kind": "approve"}, {"id": "skip", "kind": "deny"}]}}
+
+
+def chat(parts: List[Dict[str, Any]], started: str = STARTED, approve: Any = None) -> Dict[str, Any]:
+    state: Dict[str, Any] = chat_state(SESSION)  # one finished turn that names the Copilot session: it is what binds the chat to the task
+    state["activeTurn"] = {"id": "t9", "startedAt": started, "responseParts": parts}
+    if approve is not None:
+        state["config"] = {"values": {"autoApprove": approve}}
+    return state
+
+
+CONNECTED = {"state": "connected", "since": NOW - 100}
+NEVER = {"state": "never"}
+
+
+def kinds(acts: List[Dict[str, Any]]) -> List[str]:
+    return [act["do"] for act in acts]
+
+
+class LookTests(unittest.TestCase):
+    def test_the_load_question_of_the_extension_is_answered_allow_once_and_nothing_longer(self) -> None:
+        acts = judgeguard.look(chat([call("c1", judgeguard.CONSENT_TOOL)]), CONNECTED, NOW)
+        self.assertEqual(kinds(acts), ["consent"])
+        self.assertEqual(acts[0]["action"], {"type": "chat/toolCallConfirmed", "turnId": "t9", "toolCallId": "c1", "approved": True, "selectedOptionId": "allow-once"})
+
+    def test_a_call_that_waits_for_copilot_is_denied_and_the_turn_is_stopped_as_unjudged(self) -> None:
+        acts = judgeguard.look(chat([call("c1", command="rm -rf build")]), CONNECTED, NOW)
+        self.assertEqual(kinds(acts), ["deny", "cancel"])
+        self.assertEqual((acts[0]["action"]["type"], acts[0]["action"]["approved"], acts[0]["action"]["selectedOptionId"]), ("chat/toolCallConfirmed", False, "skip"))
+        self.assertEqual((acts[1]["why"], acts[1]["turn"], acts[1]["command"]), ("unjudged", "t9", "rm -rf build"))
+
+    def test_the_consent_is_answered_before_a_denial_and_a_running_call_is_left_alone(self) -> None:
+        acts = judgeguard.look(chat([call("c0", status="running"), call("c1", judgeguard.CONSENT_TOOL), call("c2")]), CONNECTED, NOW)
+        self.assertEqual(kinds(acts), ["consent", "deny", "cancel"])
+
+    def test_an_extension_that_went_away_during_the_turn_stops_it_as_lost_at_once(self) -> None:
+        gone = {"state": "gone", "since": NOW - 1, "why": "timeout"}
+        acts = judgeguard.look(chat([]), gone, NOW)
+        self.assertEqual([(act["do"], act["why"], act["reason"]) for act in acts], [("cancel", "lost", "timeout")])
+
+    def test_an_extension_that_went_before_the_turn_is_given_ARM_S_to_come_back(self) -> None:
+        old = {"state": "gone", "since": NOW - 1000, "why": "end"}
+        self.assertEqual(judgeguard.look(chat([]), old, NOW), [])  # 5 s into the turn
+        late = chat([], datetime.fromtimestamp(NOW - judgeguard.ARM_S - 1, timezone.utc).isoformat())
+        self.assertEqual([(act["do"], act["why"]) for act in judgeguard.look(late, old, NOW)], [("cancel", "nostart")])
+
+    def test_an_extension_that_never_connected_stops_the_turn_only_after_ARM_S(self) -> None:
+        self.assertEqual(judgeguard.look(chat([]), NEVER, NOW), [])
+        self.assertEqual(judgeguard.look(chat([]), NEVER, NOW, turn_started=NOW - judgeguard.ARM_S + 1), [])
+        acts = judgeguard.look(chat([]), NEVER, NOW, turn_started=NOW - judgeguard.ARM_S - 1)
+        self.assertEqual([(act["do"], act["why"], act["reason"]) for act in acts], [("cancel", "nostart", "never")])
+
+    def test_a_connected_extension_and_no_waiting_call_means_nothing_to_do_and_an_idle_chat_nothing_either(self) -> None:
+        self.assertEqual(judgeguard.look(chat([call("c1", status="running")]), CONNECTED, NOW), [])
+        self.assertEqual(judgeguard.look({"turns": [], "activeTurn": None}, NEVER, NOW), [])
+
+    def test_a_subagent_chat_only_has_its_calls_looked_at(self) -> None:
+        acts = judgeguard.look(chat([call("s1")]), NEVER, NOW, turn_started=NOW - 999, main=False)
+        self.assertEqual(kinds(acts), ["deny"])
+
+    def test_a_chat_on_allow_all_is_put_back_to_the_default_and_the_default_or_unknown_is_left(self) -> None:
+        self.assertEqual(judgeguard.look({"turns": [], "activeTurn": None}, NEVER, NOW, approve="autoApprove"), [{"do": "reset", "value": "default"}])
+        self.assertEqual(kinds(judgeguard.look({"turns": []}, NEVER, NOW, approve="assisted")), ["reset"])
+        self.assertEqual(judgeguard.look({"turns": []}, NEVER, NOW, approve="default"), [])
+        self.assertEqual(judgeguard.look({"turns": []}, NEVER, NOW, approve=None), [])
+
+
+class PreflightTests(unittest.TestCase):
+    def root_state(self, on: Any, **schema: Any) -> Dict[str, Any]:
+        return {"config": {"values": {"canvasesEnabled": on}, "schema": {"properties": {"canvasesEnabled": dict(schema)}}}}
+
+    def test_canvases_off_is_off_and_a_policy_that_holds_it_is_policy(self) -> None:
+        self.assertEqual(judgeguard.preflight(self.root_state(False), Path("/nowhere")), "off")
+        self.assertEqual(judgeguard.preflight({}, Path("/nowhere")), "off")
+        self.assertEqual(judgeguard.preflight(None, Path("/nowhere")), "off")
+        self.assertEqual(judgeguard.preflight(self.root_state(False, readOnly=True), Path("/nowhere")), "policy")
+
+    def test_the_extension_files_missing_or_changed_are_told_apart_and_good_ones_pass(self) -> None:
+        on = self.root_state(True)
+        with mock.patch.object(judgeguard, "extension_problem", return_value="missing"):
+            self.assertEqual(judgeguard.preflight(on, Path("/nowhere")), "missing")
+        with mock.patch.object(judgeguard, "extension_problem", return_value="changed"):
+            self.assertEqual(judgeguard.preflight(on, Path("/nowhere")), "changed")
+        with mock.patch.object(judgeguard, "extension_problem", return_value=""):
+            self.assertIsNone(judgeguard.preflight(on, Path("/nowhere")))
+
+    def test_the_real_check_reads_the_files_and_the_integrity_list(self) -> None:
+        import tempfile
+        import integrity
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.assertEqual(judgeguard.extension_problem(root), "missing")
+            place = root / ".github" / "extensions" / "harness"
+            place.mkdir(parents=True)
+            (place / "extension.mjs").write_text("a", encoding="utf-8")
+            (place / "hooks.mjs").write_text("b", encoding="utf-8")
+            with mock.patch.object(integrity, "read", return_value={"files": {}}), mock.patch.object(integrity, "changes", return_value=[".github/extensions/harness/hooks.mjs (changed)", "other (changed)"]):
+                self.assertEqual(judgeguard.extension_problem(root), "changed")
+            with mock.patch.object(integrity, "read", return_value={"files": {}}), mock.patch.object(integrity, "changes", return_value=[".github/extensions/harness/hooks.mjs (gone)"]):
+                self.assertEqual(judgeguard.extension_problem(root), "missing")
+            with mock.patch.object(integrity, "read", return_value={"files": {}}), mock.patch.object(integrity, "changes", return_value=["other (changed)"]):
+                self.assertEqual(judgeguard.extension_problem(root), "")
+            with mock.patch.object(integrity, "read", side_effect=OSError("x")):
+                self.assertEqual(judgeguard.extension_problem(root), "changed")  # unknown never passes
+
+
+class GuardLinkTests(LinkCase):
+    """The link against a fake host: a root state that says whether extensions load, a chat with a call that waits."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.present: Dict[str, Any] = dict(CONNECTED, since=time.time() - 100)
+        self.states[ahp.ROOT_CHANNEL] = {"config": {"values": {"canvasesEnabled": False}}}
+        self.accepts = True
+        self.link.presence_of = lambda _session: dict(self.present)
+        patch = mock.patch.object(judgeguard, "extension_problem", return_value="")
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def subscribe(self, params: Dict[str, Any]) -> Dict[str, Any]:
+        """The host takes `canvasesEnabled` from a root/configChanged it was told (an action has no id, so the table of answers never sees it)."""
+        if params["channel"] == ahp.ROOT_CHANNEL and self.accepts:
+            for action in self.told():
+                if action["type"] == "root/configChanged":
+                    self.states[ahp.ROOT_CHANNEL]["config"]["values"].update(action["config"])
+        return super().subscribe(params)
+
+    def told(self) -> List[Dict[str, Any]]:
+        return [dict(message["params"]["action"], channel=message["params"]["channel"]) for message in list(self.host.seen) if message.get("method") == "dispatchAction"]
+
+    def bound(self) -> None:
+        self.link.start()
+        self.assertTrue(until(lambda: self.link.status()["bound"] == 1), self.link.status())
+        self.assertTrue(until(lambda: self.chat in self.link.chats))
+
+    def test_a_send_is_refused_while_extensions_are_off_and_the_reason_is_kept_for_the_task(self) -> None:
+        self.bound()
+        with self.assertRaises(vslink.Refused) as caught:
+            self.link.dispatch("send", TASK, "hello")
+        self.assertEqual(caught.exception.why, "unguarded")
+        self.assertEqual([action for action in self.told() if action["type"] == "chat/turnStarted"], [])  # nothing reached the chat
+        guard = self.link.chat_of(TASK)["guard"]
+        self.assertEqual((guard["state"], guard["why"]), ("off", "off"))
+
+    def test_turn_on_and_send_works_and_the_next_send_clears_the_reason(self) -> None:
+        self.bound()
+        with self.assertRaises(vslink.Refused):
+            self.link.dispatch("send", TASK, "hello")
+        self.assertEqual(self.link.guard_on(TASK), {"guard": "on"})
+        self.assertIn({"type": "root/configChanged", "config": {"canvasesEnabled": True}, "channel": ahp.ROOT_CHANNEL}, self.told())
+        self.assertNotIn("guard", self.link.chat_of(TASK))
+        self.link.dispatch("send", TASK, "hello")
+        self.assertTrue(until(lambda: [action for action in self.told() if action["type"] == "chat/turnStarted"]))  # a dispatch has no answer: it is on the wire a moment later
+        self.assertEqual([action["message"]["text"] for action in self.told() if action["type"] == "chat/turnStarted"], ["hello"])
+
+    def test_a_host_that_keeps_extensions_off_after_the_ask_is_a_policy(self) -> None:
+        self.bound()
+        self.accepts = False  # told, and the setting stays off
+        with mock.patch.object(vslink.time, "sleep"):
+            with self.assertRaises(vslink.Refused) as caught:
+                self.link.guard_on(TASK)
+        self.assertEqual(caught.exception.why, "unguarded")
+        self.assertEqual(self.link.chat_of(TASK)["guard"]["why"], "policy")
+
+    def test_no_guard_without_the_hook_service_the_link_sends_as_before(self) -> None:
+        self.link.presence_of = None
+        self.bound()
+        self.link.dispatch("send", TASK, "hello")
+        self.assertTrue(until(lambda: [action for action in self.told() if action["type"] == "chat/turnStarted"]))  # a dispatch has no answer: it is on the wire a moment later
+        self.assertEqual([action["message"]["text"] for action in self.told() if action["type"] == "chat/turnStarted"], ["hello"])
+
+    def test_a_call_that_waits_for_copilot_in_a_bound_chat_is_denied_and_its_turn_cancelled(self) -> None:
+        self.states[ahp.ROOT_CHANNEL]["config"]["values"]["canvasesEnabled"] = True
+        self.states[self.chat] = chat([call("c1", command="rm -rf build")], started=ahp.utc_stamp())
+        self.bound()
+        self.assertTrue(until(lambda: [action for action in self.told() if action["type"] == "chat/turnCancelled"]), self.told())
+        told = self.told()
+        denied = [action for action in told if action["type"] == "chat/toolCallConfirmed"]
+        self.assertEqual([(action["toolCallId"], action["approved"], action["channel"]) for action in denied], [("c1", False, self.chat)])
+        stopped = [action for action in told if action["type"] == "chat/turnCancelled"]
+        self.assertEqual([(action["turnId"], action["channel"]) for action in stopped], [("t9", self.chat)])
+        self.assertLess(told.index(denied[0]), told.index(stopped[0]))  # the call first, then the turn
+        guard = self.link.chat_of(TASK)["guard"]
+        self.assertEqual((guard["state"], guard["call"]), ("unjudged", "rm -rf build"))
+        time.sleep(1.3)
+        self.assertEqual(len([action for action in self.told() if action["type"] == "chat/turnCancelled"]), 1)  # told once, not at every look
+
+    def test_the_load_question_is_answered_and_a_turn_without_an_extension_stops_after_the_wait(self) -> None:
+        self.states[ahp.ROOT_CHANNEL]["config"]["values"]["canvasesEnabled"] = True
+        self.present = NEVER
+        started = datetime.fromtimestamp(time.time() - judgeguard.ARM_S - 2, timezone.utc).isoformat().replace("+00:00", "Z")
+        self.states[self.chat] = chat([call("c1", judgeguard.CONSENT_TOOL)], started=started)
+        self.bound()
+        self.assertTrue(until(lambda: [action for action in self.told() if action["type"] == "chat/turnCancelled"]), self.told())
+        consent = [action for action in self.told() if action["type"] == "chat/toolCallConfirmed"]
+        self.assertEqual([(action["approved"], action["selectedOptionId"]) for action in consent], [(True, "allow-once")])
+        self.assertEqual(self.link.chat_of(TASK)["guard"]["state"], "nostart")
+
+    def test_a_chat_on_allow_all_is_put_back_and_a_session_of_the_board_is_known_by_its_tail(self) -> None:
+        self.states[ahp.ROOT_CHANNEL]["config"]["values"]["canvasesEnabled"] = True
+        self.states[self.chat] = dict(chat_state(SESSION), config={"values": {"autoApprove": "autoApprove"}})
+        self.bound()
+        self.assertTrue(until(lambda: [action for action in self.told() if action["type"] == "chat/configChanged"]), self.told())
+        self.assertEqual([action["config"] for action in self.told() if action["type"] == "chat/configChanged"], [{"autoApprove": "default"}])
+        self.assertTrue(self.link.knows_session("abc"))  # ahp-session:/abc
+        self.assertFalse(self.link.knows_session("elsewhere"))
+        self.assertFalse(self.link.knows_session(""))
+
+
+if __name__ == "__main__":
+    unittest.main()

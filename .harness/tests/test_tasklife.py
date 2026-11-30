@@ -902,6 +902,7 @@ class MessageTests(unittest.TestCase):
             "desk.stmt.zone.",  # 1.7.38 (F3): the zone of a statement is the end of the key (read, write, ask, refuse; and `.tip`)
             "gate.external.unpinned.why.", "gate.external.hidden.", "gate.external.invalid", "gate.policy.unreadable.note",  # 1.7.38 (F2): the end of the key is the state of the call (`rules.py`, `external.py`, `failclosed.py`), or the key is written between single quotes inside an f-string (`fallback.py`)
             "desk.autorun.field.", "desk.autorun.warn.", "desk.autorun.result.",  # 1.8.0: autorun.js builds the key from a field name, a warning code or a step result
+            "guard.why.",  # hook extension: the task page builds the key from `chat.guard.why` (off, policy, missing, changed) that the link gives
             "ready.act.", "ready.r.copilot.",  # 1.8.x: the button and the problems of the board's own agent host are built from the line's `why` (ready.py)
             "board.ask.auth.reason.",  # 1.8.x B5: chat.js builds the key from why a tool waits for a sign-in (required, expired, insufficientScope)
             "acct.plan.", "acct.sw.", "menu.copilot.",  # 1.8.38, 1.8.39 (topmenu.js: the state of the Copilot check): acct.js builds the key from the plan and the switch's name (copilotacct.SWITCHES)

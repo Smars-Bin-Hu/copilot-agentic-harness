@@ -1,6 +1,6 @@
 """autorun, the Start order of the board (1.8, step 9; design §9). After `autorun.turn_on` the board does, on the link thread and with no sleep:
 
-  config   set Allow all on the chat (`autoApprove`), so the worker's tools do not wait for a click
+  config   (nothing to set: the chat is not put on Allow all, the harness extension judges its calls) only decides the next stage
   compact  the chat has history: send `/compact`, and wait until it is over (5 minutes at most)
   send     send `/harness-autorun` with `message.model` = the scheduler model the person chose (a changed agent file is not read by a chat that exists, so the chat is the task's own, as it is)
   verify   the first turn's `usage.model` is the chosen one; if not, the warning `model-not-switched` goes on the run card and the run goes on
@@ -28,13 +28,14 @@ COMPACT_SETTLE = autorun_relay.COMPACT_SETTLE
 IDLE_WAIT = 300  # seconds the chat may stay busy before a step of the order can be done
 VERIFY_WAIT = 3600  # seconds the first turn may take to show which model ran it
 BEFORE_VERIFY = ("config", "compact", "send")
+UNGUARDED = "the harness extension cannot judge the tool calls of this chat (the board refused to send); see the task page"  # (hook extension) a Start order waits for nothing it cannot get: the run ends
 
 Do = Callable[[str, str, Optional[Dict[str, Any]], Optional[Dict[str, Any]]], Optional[BaseException]]
 
 
-def new_order(model: Dict[str, Any], allow: str, now: datetime) -> Dict[str, Any]:
-    """`model`: the `message.model` of the scheduler; `allow`: the host's value of Allow all (`autoApprove`), or "" to leave the setting alone."""
-    return {"stage": "config", "model": model, "allow": allow, "at": utc_now(), "stage_at": now.isoformat(), "sent": "", "busy": False}
+def new_order(model: Dict[str, Any], now: datetime) -> Dict[str, Any]:
+    """`model`: the `message.model` of the scheduler."""
+    return {"stage": "config", "model": model, "at": utc_now(), "stage_at": now.isoformat(), "sent": "", "busy": False}
 
 
 def turn_of(state: Dict[str, Any], text: str, skip: Any = ()) -> Optional[Dict[str, Any]]:
@@ -97,9 +98,6 @@ def step(root: Path, task: str, order: Dict[str, Any], state: Dict[str, Any], st
     stage = order["stage"]
     waited = seconds_since(order["stage_at"], now)
     if stage == "config":
-        error = do("config", "", None, {"autoApprove": order["allow"]}) if order.get("allow") else None
-        if error is not None:
-            warn(root, task, "allow-all-not-set", allow_all=str(error)[:200])
         order.update(stage="compact" if state.get("turns") else "send", stage_at=now.isoformat())
         return "config"
     if stage == "compact":
@@ -110,6 +108,9 @@ def step(root: Path, task: str, order: Dict[str, Any], state: Dict[str, Any], st
             if status not in ("idle", "error"):
                 return "wait"
             error = do("relay", COMPACT_TEXT, None, None)
+            if getattr(error, "why", "") == "unguarded":
+                order["stage"] = "over"
+                return fail(root, task, UNGUARDED)
             if error is None:
                 order.update(sent=now.isoformat(), busy=False, stage_at=now.isoformat())
             elif not hasattr(error, "why"):
@@ -131,6 +132,9 @@ def step(root: Path, task: str, order: Dict[str, Any], state: Dict[str, Any], st
             return "wait"
         before = [str(turn.get("id") or "") for turn in state.get("turns") or [] if isinstance(turn, dict)]
         error = do("relay", START_TEXT, order["model"], None)
+        if getattr(error, "why", "") == "unguarded":
+            order["stage"] = "over"
+            return fail(root, task, UNGUARDED)
         if error is None:
             order.update(stage="verify", stage_at=now.isoformat(), sent=now.isoformat(), before=before)
             return "sent"

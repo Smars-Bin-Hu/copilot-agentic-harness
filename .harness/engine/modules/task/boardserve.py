@@ -2691,11 +2691,7 @@ class Board:
         out = io.StringIO()
         result = autorun.turn_on(self.root, task, reader=lambda _asked: str(data.get("code", "")), interactive=True, out=out, force=still, options=options)
         noted(self.root, task, "autorun on")
-        allow = ""
-        choices = [item["id"] for item in (self.link.chat_options(task).get("autoApprove") or {}).get("choices") or []]
-        if not choices or chatnew.PERMISSIONS["allow-all"] in choices:  # the host did not say what it offers: try; it says what it offers: only a value it lists
-            allow = chatnew.PERMISSIONS["allow-all"]
-        self.link.start_order(task, options["manager_model"], allow)
+        self.link.start_order(task, options["manager_model"])
         return {"autorun": result["autorun"], "next": say("autorun.board.started"), "open_steps": result["open_steps"], "max_steps": result["max_steps"], "minutes": result["minutes"], "budget": result["budget"]}
 
     def autorun_form(self, task: str, models: List[Dict[str, Any]], still: bool) -> Dict[str, Any]:
@@ -2960,6 +2956,8 @@ class Board:
         task, _found = self.target(data)
         offered = self.link.chat_options(task)
         values = {key: data[key] for key in ("mode", "autoApprove") if key in data}
+        if "autoApprove" in values:  # (hook extension) no chat of the board runs on Allow all: the harness extension judges its calls, and only a person in VS Code changes this
+            raise CommandError(self.refusal("setting"))
         if not values or data.get("mode", "interactive") != "interactive" or any(value not in [item["id"] for item in (offered.get(key) or {}).get("choices") or []] for key, value in values.items()):
             raise CommandError(self.refusal("setting"))
         try:
@@ -4027,6 +4025,9 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
     if hooks is not None:
         if hooks.start():  # never raises: without it every hook process judges its own calls, as before
             hooks.on_judged = board.judged  # 1.9.x: the hub learns of a judged call at once; the watch of the hook log and state file is slow while this holds
+            hooks.board_session = link.knows_session  # (hook extension) the extension allows what the engine passes only in the chats the board made
+            setattr(hooks, "on_presence", link.presence_changed)  # the guard of the link looks at once when an extension connects or goes away
+            link.presence_of = hooks.present  # from now the link checks before it sends and stops a turn that is not judged
             board.hook_touching = True
     try:
         meter.enable()  # 1.9.x: counts and times for `harness speed` and /api/meter; the only place it is turned on
@@ -4044,6 +4045,8 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
         if hooks is not None:
             board.hook_touching = False
             hooks.on_judged = None
+            link.presence_of = None
+            setattr(hooks, "on_presence", None)
             hooks.stop()  # first: a hook process then finds no service and judges itself
         server.shutdown()
         board.sweeping.set()  # the streams end with this

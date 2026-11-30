@@ -205,10 +205,13 @@ class ServeTests(SendCase):
         with mock.patch.object(self.vs, "chat_options", return_value=self.options()):
             status, data, _ = self.post("/api/chatconfig", {"autoApprove": "nothing-offered"})
             self.assertEqual((status, data["error"]), (409, messages.text("send.refused.setting")))
-            status, data, _ = self.post("/api/chatconfig", {"autoApprove": "default"})
+            before = len(self.actions())
+            status, data, _ = self.post("/api/chatconfig", {"autoApprove": "default"})  # (hook extension) the board never sets the permission of a chat
+            self.assertEqual((status, data["error"]), (409, messages.text("send.refused.setting")))
+            status, data, _ = self.post("/api/chatconfig", {"mode": "interactive"})
         self.assertEqual(status, 200, data)
-        self.assertEqual(self.told(), {"type": "chat/configChanged", "config": {"autoApprove": "default"}})
-        self.assertEqual(ahp.config_values(self.vs.chats[self.chat]["state"])["autoApprove"], "default")
+        self.assertEqual(self.told(), {"type": "chat/configChanged", "config": {"mode": "interactive"}})
+        self.assertEqual(len(self.actions()), before + 1)
 
     def test_the_mode_only_goes_back_to_interactive(self) -> None:
         with mock.patch.object(self.vs, "chat_options", return_value=self.options()):

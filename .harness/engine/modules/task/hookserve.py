@@ -221,6 +221,7 @@ class HookService:
         self.presence: Dict[str, Dict[str, Any]] = {}  # (extension) session -> the record of its newest "present" connection, read and written under `present_lock` only
         self.present_lock = threading.Lock()
         self.present_filing = threading.Lock()  # the presence file is written by one thread at a time (taken after `present_lock` is released, never inside it)
+        self.ending = False  # set by `stop` before it closes the extensions' connections: their "gone" must not write the presence file again after `stop` removed it
         self.on_presence: Optional[Callable[[str, Dict[str, Any]], None]] = None  # (extension) the board sets it; called with the session id and its record (`present`'s shape) each time the record changes state. A mark only, never read by the judgment
         self.local = threading.local()  # the measures of the request this thread serves (`serve_one`, `serve`)
         self.on_judged: Optional[Callable[..., None]] = None  # 1.9.x: the board sets it; called with the session key (and, when it takes a second argument, the kind of the call) after a call was judged and its answer given (`serve_one`). A mark for the board's state hub only, never read by the judgment
@@ -230,6 +231,7 @@ class HookService:
     def start(self) -> bool:
         """True when it listens. Never raises: a board that cannot run the service is still a board (the hook processes judge themselves)."""
         try:
+            self.ending = False
             import hook  # the engine's own judgment (hook.py is in the folder of the engine, which is on the path of the board)
             import hookclient  # (here and not above: a file that cannot be loaded keeps the service from starting, not the board from starting)
 
@@ -271,6 +273,8 @@ class HookService:
 
     def stop(self) -> None:
         """Close, and remove the file when it is ours (a board that started after a crash may have written its own)."""
+        with self.present_filing:  # a write under way ends first; no write begins after this
+            self.ending = True
         server, self.server = self.server, None
         if server is not None:
             try:
@@ -289,12 +293,13 @@ class HookService:
                 held.shutdown(socket.SHUT_RDWR)
             except (OSError, AttributeError):
                 pass
-        for path in (file_of(self.root), presence_file(self.root)):
-            try:
-                if json.loads(path.read_text(encoding="utf-8")).get("pid") == os.getpid():
-                    path.unlink()
-            except (OSError, ValueError, AttributeError):
-                pass
+        with self.present_filing:
+            for path in (file_of(self.root), presence_file(self.root)):
+                try:
+                    if json.loads(path.read_text(encoding="utf-8")).get("pid") == os.getpid():
+                        path.unlink()
+                except (OSError, ValueError, AttributeError):
+                    pass
 
     # --- one request --------------------------------------------------------------------------
 
@@ -678,9 +683,10 @@ class HookService:
         """(extension) A record changed state: write the presence file and tell the board. Both are helpers: neither can raise, and neither is called with `present_lock` held."""
         try:
             with self.present_filing:
-                with self.present_lock:
-                    table = {key: {name: record[name] for name in ("state", "since", "pid", "why") if name in record} for key, record in self.presence.items()}
-                state.atomic_write(presence_file(self.root), {"at": time.time(), "pid": os.getpid(), "sessions": table})
+                if not self.ending:  # a stopping service has removed its file, and it stays removed
+                    with self.present_lock:
+                        table = {key: {name: record[name] for name in ("state", "since", "pid", "why") if name in record} for key, record in self.presence.items()}
+                    state.atomic_write(presence_file(self.root), {"at": time.time(), "pid": os.getpid(), "sessions": table})
         except BaseException:  # noqa: BLE001
             pass
         callback = self.on_presence

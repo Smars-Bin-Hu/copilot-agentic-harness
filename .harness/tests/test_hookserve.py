@@ -2077,6 +2077,14 @@ class ExtensionTests(Rig):
         self.service.stop()
         self.assertFalse(hookserve.presence_file(self.root).exists())
 
+    def test_a_gone_after_stop_does_not_write_the_file_again(self) -> None:
+        """`stop` closes the extensions' connections after it removed the file: the "gone" their threads then report must not bring the file back."""
+        self.connect("ext-1", "1" * 32)
+        self.until("ext-1", "connected")
+        self.service.stop()
+        self.service.presence_changed("ext-1")
+        self.assertFalse(hookserve.presence_file(self.root).exists())
+
     def test_judging_works_while_a_present_connection_is_open(self) -> None:
         sock, reader, key, nonce = self.connect()
         output, why = hookclient.ask(json.dumps(REFUSED), self.root)

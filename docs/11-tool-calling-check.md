@@ -13,6 +13,8 @@ This page answers six questions:
 
 The harness decides what it can guard from these answers: what a hook sees, it can refuse; what it does not see, only the rights of the account can stop.
 
+The check uses a command hook (a small file in the test folder), because that needs no extension. The harness itself answers the same hook events through a Copilot extension ([05 Design](05-design.md#how-a-hook-call-reaches-the-gate)); the answers here tell what Copilot's hook layer sees on this machine.
+
 Nothing here writes to a real system. The MCP server used here only echoes what it gets. The refusal is tried on harmless commands (`echo probe-deny-me`).
 
 ## 1. Make a probe folder

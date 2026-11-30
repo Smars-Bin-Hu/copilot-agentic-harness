@@ -119,7 +119,7 @@ const SUPERLINES = (function () {
   // The words of a tidy or a count of the board: "Merged 2 rules. Learned a routine: name" (the sentence the server stored has counts in it, with no plural). A count (`from` "counted") keeps its own sentence.
   function learnText(one) {
     if (str(one.from) === "counted") return str(one.text);
-    const tidied = Number(one.tidied) || 0, names = list(one.routines).map(str).filter(Boolean), learned = Math.max(Number(one.learned) || 0, names.length);
+    const tidied = Number(one.tidied) || list(one.items).filter((item) => obj(item).shelf !== "skill").length, names = list(one.routines).map(str).filter(Boolean), learned = Math.max(Number(one.learned) || 0, names.length);
     const parts = [tidied ? t(tidied === 1 ? "super.line.learn.merged.one" : "super.line.learn.merged", {n: tidied}) : "",
       learned === 1 ? t("super.line.learn.routine", {name: names[0] || ""}) : learned > 1 ? t("super.line.learn.routines", {n: learned, names: names.join(", ")}) : ""].filter(Boolean);
     return parts.join(". ");  // nothing counted: the line shows the board's own counts of what was written

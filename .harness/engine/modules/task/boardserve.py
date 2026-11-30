@@ -97,7 +97,7 @@ KNOWN_POST = frozenset((
     "/api/intake", "/api/integrity", "/api/kb", "/api/language", "/api/live", "/api/machine", "/api/making", "/api/meter", "/api/pair", "/api/queue",
     "/api/reach", "/api/ready", "/api/reboard", "/api/reopen", "/api/report/save", "/api/resume", "/api/rewind", "/api/rounds", "/api/run", "/api/send", "/api/setting",
     "/api/setup", "/api/shutdown", "/api/skill", "/api/status", "/api/steer", "/api/stop", "/api/super", "/api/super/ask", "/api/super/history",
-    "/api/super/history/act", "/api/super/learned", "/api/super/preview", "/api/super/pulse", "/api/super/recharge", "/api/super/route", "/api/super/seen", "/api/super/send",
+    "/api/super/history/act", "/api/super/learned", "/api/super/loops", "/api/super/preview", "/api/super/pulse", "/api/super/recharge", "/api/super/route", "/api/super/seen", "/api/super/send",
     "/api/super/settings", "/api/super/day", "/api/super/talk", "/api/super/undo", "/api/super/unqueue", "/api/tell", "/api/term", "/api/title", "/api/undo", "/api/unqueue", "/api/verdict", "/api/void", "/api/wall",
     "/api/wallfolder", "/api/wallpick", "/api/stream", "/api/state", "/api/notice", "/api/part", "/api/look",
 ))  # 1.9.x: the POST paths the handler answers; the meter names any other path `http POST other` (test_meter checks this list against the handler)
@@ -3649,6 +3649,17 @@ def handler_for(board: Board) -> type:
                     result = supermemory.learned(board.root, data)
                     if result.get("ok") and data.get("op") != "list":
                         print(say("serve.did", action=f"super learned {data.get('op')}", task=str(result.get("change") or data.get("item") or "-")), flush=True)
+                    return self.answer(200, result)
+                except Exception as error:  # noqa: BLE001 - the page shows the refusal
+                    return self.answer(500, {"error": str(error)})
+            if path == "/api/super/loops":  # step 22: the person stops waiting for one follow-up of the tray ({op: drop, id: "L<n>"}). {ok: true} or {ok: false, why: gone | op}. It changes the follow-up book and the journal only, no task: the paired browser only
+                if not board.paired(self.token()):
+                    return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
+                try:
+                    result = board.loops.drop(data.get("id")) if data.get("op") == "drop" else {"ok": False, "why": "op"}
+                    if result.get("ok"):
+                        board.brain.nudge()
+                        print(say("serve.did", action="super loop drop", task=str(data.get("id"))), flush=True)
                     return self.answer(200, result)
                 except Exception as error:  # noqa: BLE001 - the page shows the refusal
                     return self.answer(500, {"error": str(error)})

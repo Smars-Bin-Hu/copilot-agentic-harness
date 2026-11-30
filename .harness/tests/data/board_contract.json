@@ -169,6 +169,9 @@
    "/api/super/talk": 1,
    "/api/title": 1
   },
+  "superday.js": {
+   "/api/super/day": 1
+  },
   "superdirect.js": {
    "/api/skill": 1,
    "/api/super/send": 1
@@ -177,9 +180,16 @@
    "/api/super/undo": 1,
    "/api/super/unqueue": 1
   },
+  "supergrow.js": {
+   "/api/super/learned": 1
+  },
   "superhist.js": {
    "/api/super/history": 2,
    "/api/super/history/act": 1
+  },
+  "superloop.js": {
+   "/api/super/loops": 1,
+   "/api/super/seen": 1
   },
   "task.js": {
    "/api/export": 1,
@@ -397,6 +407,18 @@
    "/api/super/unqueue": {
     "count": 1,
     "reason": "takes back words typed to the super agent and not sent yet; no task changes; the answer decides the bubble"
+   }
+  },
+  "supergrow.js": {
+   "/api/super/learned": {
+    "count": 1,
+    "reason": "what the super agent learned (list, Undo and Redo of a change to its home, restore a version, delete): the board's own files of the agent's home, no task changes, no model is called; the answer decides the line or the panel"
+   }
+  },
+  "superloop.js": {
+   "/api/super/loops": {
+    "count": 1,
+    "reason": "the person stops waiting for one follow-up of the tray: the follow-up book and the journal change, no task does; the answer takes the row away"
    }
   },
   "task.js": {
@@ -932,7 +954,9 @@
     ]
    },
    "/api/super/day": {
-    "no_caller": "step 21: one day of the super agent for the Today page and the diary; the page that calls it is a later step"
+    "callers": [
+     "superday.js"
+    ]
    },
    "/api/super/history": {
     "callers": [
@@ -945,7 +969,14 @@
     ]
    },
    "/api/super/learned": {
-    "no_caller": "the \"What it learned\" page of the super agent (list, undo, redo, restore, delete of what it wrote into its home) is a later step; the route works and is tested now, no script calls it yet"
+    "callers": [
+     "supergrow.js"
+    ]
+   },
+   "/api/super/loops": {
+    "callers": [
+     "superloop.js"
+    ]
    },
    "/api/super/preview": {
     "callers": [
@@ -966,7 +997,9 @@
     "no_caller": "the 1.8.2 ask-a-task call; the Super view no longer calls it"
    },
    "/api/super/seen": {
-    "no_caller": "step 21: the Super page says once a minute that it is in front (the away block); the page that calls it is a later step"
+    "callers": [
+     "superloop.js"
+    ]
    },
    "/api/super/send": {
     "callers": [
@@ -1186,6 +1219,7 @@
     "reason": "setInterval 250 ms redraws the countdown text (rows: plumbing, super.refusal.resume)"
    }
   },
+  "superday.js": {},
   "superdirect.js": {},
   "superfeed.js": {
    "setInterval": {
@@ -1193,7 +1227,9 @@
     "reason": "the countdown of a held did row and of the held mark on an avatar: one 1 s clock, on only while a held press is on the page"
    }
   },
+  "supergrow.js": {},
   "superhist.js": {},
+  "superloop.js": {},
   "task.js": {},
   "taskframes.js": {},
   "taskwin.js": {},

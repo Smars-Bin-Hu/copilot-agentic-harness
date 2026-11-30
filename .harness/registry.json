@@ -172,6 +172,7 @@
         ".harness/tests/test_supermemory.py",
         ".harness/tests/test_superloops.py",
         ".harness/tests/test_superday.py",
+        ".harness/tests/test_superpage2.py",
         ".harness/tests/test_superflow.py",
         ".harness/tests/test_superaccounts.py",
         ".harness/tests/test_supercenter.py",

@@ -197,6 +197,19 @@ class Loops:
             self._save()
             return {"ok": True}
 
+    def drop(self, loop_id: Any) -> Dict[str, Any]:
+        """The person stops waiting (the tray's "stop waiting"): the loop goes, a journal line `dropped` (`why: person`), no centre line. `{ok}` or `{ok: false, why: gone}`."""
+        if not isinstance(loop_id, str) or not loop_id:
+            return {"ok": False, "why": "gone"}
+        with self.lock:
+            self._load()
+            found = next((one for one in self.items if one["id"] == loop_id), None)
+            if found is None:
+                return {"ok": False, "why": "gone"}
+            self._end(found, self.now(), "dropped", why="person")
+            self._save()
+            return {"ok": True}
+
     # --- the check -----------------------------------------------------------------------------------
 
     def check(self, view: Dict[str, Any], notify: Optional[Callable[[str, str, str, str], Any]] = None, moment: Optional[datetime] = None) -> int:

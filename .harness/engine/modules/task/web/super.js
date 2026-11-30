@@ -102,7 +102,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const reportBtn = h("button", {type: "button", class: "sa-hrep", title: t("super.head.report.tip")}, t("super.head.report"));
     const sumBtn = h("button", {type: "button", class: "sa-hsum", role: "switch", "aria-checked": "false", hidden: "", title: t("super.head.sum.tip")}, h("i", {"aria-hidden": "true"}), h("span", null, t("super.head.sum")));
     const statEl = h("span", {class: "sa-hstat"});  // "N wait for you · longest Xm · K errors": the header of the workbench (workbench.js moves the whole bar into its top bar; the plain view has the line under the name)
-    const hbar = h("div", {class: "sa-hbar"}, statEl, reportBtn, sumBtn);
+    const hbar = h("div", {class: "sa-hbar"}, statEl, reportBtn, sumBtn, SUPERDAY.button);  // the button "Today" (superday.js) is in the header too
     const team = h("div", {class: "sa-team", role: "group", "aria-label": t("super.team")});
     const filterEl = h("div", {class: "sa-filter", hidden: ""});
     const banner = h("div", {class: "sa-banner", hidden: "", role: "status"});
@@ -119,7 +119,12 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const direct = SUPERDIRECT.menu(field, sv, (task) => isClosed(task));  // the task is closed: its checks are "Checks after the close"
     direct.button.hidden = true;
     direct.onchange = () => { drawHolder(); drawDirect(); };  // the checks were changed in the menu: the placeholder and the mark above the input follow (a closed task: checks after the close)
-    const box = h("div", {class: "sa-box"}, field, newTask, counter, direct.button, send);
+    // The correction of a change of its home (supergrow.js `Correct`): the box holds `/redo ` with a grey hint, a tag above it says which change; sending gives the change to `/api/super/ask` (`redo`).
+    const fixHint = h("div", {class: "sg-ghost", hidden: "", "aria-hidden": "true"}, h("i", null, "/redo "), t("super.grow.fix.hint"));
+    const fixSay = h("span", {class: "sg-fixsay"});
+    const fixX = h("button", {type: "button", class: "sg-x", title: t("super.grow.fix.cancel"), "aria-label": t("super.grow.fix.cancel")}, "\u2715");
+    const fixTag = h("div", {class: "sg-fixtag", hidden: ""}, fixSay, fixX);
+    const box = h("div", {class: "sa-box"}, field, fixHint, newTask, counter, direct.button, send);
     const to = h("div", {class: "sa-to", hidden: "", title: t("super.direct.to.tip")});  // "To: <task>": where the words go while a task is targeted
     const complete = h("div", {class: "sa-comp", role: "listbox", hidden: "", "aria-label": t("super.route.pick")});
     // The pop-out (companion.js): a small window that stays on top of every other window. Only where the browser can open one (Document Picture-in-Picture: Chrome, Edge).
@@ -157,8 +162,10 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     queue.append(backlog);
     queue.insertBefore(backlog, doneBox);
     const hist = typeof SUPERHIST !== "undefined" ? SUPERHIST.create(streamWrap, (text) => rich(text)) : null;  // the earlier days (superhist.js)
-    sv.append(h("div", {class: "sa-head"}, h("div", {class: "sa-who"}, h("div", {class: "sa-name"}, t("super.name")), lineEl), hbar, costEl, hist ? hist.button : null, popUp), team, filterEl, banner,
-      h("div", {class: "sa-body"}, queue, streamWrap), quick, h("div", {class: "sa-input"}, complete, direct.tray, to, box));
+    const robot = typeof ROBOT !== "undefined" ? ROBOT.svg({glow: true}) : null;  // the robot's own drawing (robot.js); the tray and its letters are drawn by superloop.js in CSS
+    const stage = h("div", {class: "sg-stage"}, h("div", {class: "sg-bot"}, h("span", {class: "sg-robot"}, robot), SUPERLOOP.tray), SUPERGROW.button, SUPERLOOP.pop);
+    sv.append(h("div", {class: "sa-head"}, h("div", {class: "sa-who"}, h("div", {class: "sa-name"}, t("super.name")), lineEl), hbar, costEl, hist ? hist.button : null, popUp), stage, team, filterEl, banner,
+      h("div", {class: "sa-body"}, queue, streamWrap), SUPERDAY.node, quick, h("div", {class: "sa-input"}, complete, direct.tray, to, fixTag, box));
 
     foldBtn.addEventListener("click", () => setFold(!chatFolded, true));
     foldLine.addEventListener("click", () => setFold(false, true));
@@ -189,6 +196,10 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     SUPERFEED.bind({rich: (text) => rich(text), ask: (body, label) => ask(body, label), add: (node, mine) => add(node, mine), data: () => data, talk: () => talk, rows: () => rowsOf() || [],
       front: (task) => { if (options.front) options.front(task || ""); },
       refresh: () => poll(), form: (task) => { if (typeof AUTORUN !== "undefined") AUTORUN.start(rowFor(task)); }});  // what superfeed.js draws around an answer (super agent rework, step 9)
+    SUPERGROW.bind({redraw: () => SUPERFEED.redraw(), refresh: () => poll(), correct: (change, say) => fixOn(change, say)});  // what it learned (supergrow.js); a change to correct goes to the input
+    SUPERLOOP.bind({front: (task) => { if (options.front) options.front(task || ""); }, refresh: () => poll(), place: (node, at) => placeLine(node, at), top: (node) => addTop(node)});  // what it waits for and the block "While you were away" (superloop.js)
+    SUPERDAY.bind({front: (task) => { if (options.front) options.front(task || ""); }, mode: (on) => sv.classList.toggle("sg-dayon", on)});  // the page "Today" (superday.js) takes the place of the chat
+    SUPERFEED.listen(() => SUPERDAY.again());
     const rowsNow = () => (typeof STORE !== "undefined" && STORE.on() ? STORE.read().rows : rowsOf()) || [];  // the store's rows when it is on: this page's watcher runs before the board page has taken the new rows
     const rowFor = (task) => rowsNow().find((row) => row.name === task || row.task === task) || {name: task, task, state: "waiting", actions: []};
     const mateOf = (task) => [...team.children].find((node) => node.dataset.task === task) || null;
@@ -203,6 +214,9 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       applyFilter();
       if (forceDown || near) toBottom(); else if (!node.hidden) pill.hidden = false;
     }
+    // A block at the very top of the chat ("While you were away"), and a line put in by its time (the follow-up lines): neither is a message of the talk.
+    function addTop(node) { stream.insertBefore(node, empty); applyFilter(); stream.scrollTop = 0; }
+    function placeLine(node, at) { const near = atBottom(); placeNote(node, at); applyFilter(); if (near) toBottom(); else if (!node.hidden) pill.hidden = false; }
     pill.addEventListener("click", toBottom);
     stream.addEventListener("scroll", () => { if (atBottom()) pill.hidden = true; });
 
@@ -1401,11 +1415,11 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       node.dataset.ms = String(at);
       let after = null;
       for (const one of stream.children) {
-        if (one === node || one === empty || one === earlier || one === noteEarlier) continue;
+        if (one === node || one === empty || one === earlier || one === noteEarlier || one.dataset.away !== undefined) continue;  // the block "While you were away" stays at the top
         if (Number(one.dataset.ms) <= at) after = one;
       }
       if (after) { if (node.previousElementSibling !== after) after.after(node); return; }
-      const first = [...stream.children].find((one) => one !== node && one !== empty && one !== earlier && one !== noteEarlier);
+      const first = [...stream.children].find((one) => one !== node && one !== empty && one !== earlier && one !== noteEarlier && one.dataset.away === undefined);
       if (first) stream.insertBefore(node, first); else stream.append(node);
     }
     function setCentre(on) {
@@ -1807,10 +1821,38 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       drawDirect();
       toBottom();
     }
+    let fixing = null;  // {change, say}: the change the person corrects; the box holds "/redo "
+    const fixDraw = () => { fixHint.hidden = !fixing || field.value !== "/redo "; };
+    function fixOn(change, say) {
+      if (!change) return;
+      if (filter) setFilter("");  // the words go to the super agent, never to a task
+      fixing = {change, say: String(say || "")};
+      fixSay.textContent = t("super.grow.fix.tag", {say: fixing.say});
+      fixTag.title = t("super.grow.fix.tag.tip");
+      fixTag.hidden = false;
+      box.classList.add("sg-fixing");
+      field.value = "/redo ";
+      fixDraw();
+      field.focus();
+      field.setSelectionRange(6, 6);
+    }
+    function fixOff() {
+      if (!fixing) return;
+      fixing = null;
+      fixTag.hidden = true;
+      box.classList.remove("sg-fixing");
+      if (field.value.trim() === "/redo") field.value = "";
+      fixDraw();
+    }
+    fixX.addEventListener("click", fixOff);
+    field.addEventListener("input", fixDraw);
     async function ask(body, text) {
       if (talkOff()) return;  // while it answers the server queues the words: superfeed.js draws them with an undo
       const typed = text || field.value.trim();
       if (!typed) return;
+      const redo = !body && !text && fixing && /^\/redo\b/.test(typed) ? fixing.change : "";  // the words correct a change of its home
+      if (redo && !typed.replace(/^\/redo\s*/, "")) return;  // nothing said yet: the hint stays
+      if (redo) body = {text: typed, redo};
       if (!text) field.value = "";
       if (filter) setFilter("");
       const mine = (body && asked(body.kind)) || typed;
@@ -1834,7 +1876,13 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         SUPERFEED.unlocal(local);
         if (!result || result.ok !== false) { pendingYou.push(mine); addYou(typed, new Date().toISOString()); }
       }
+      if (redo && result && result.ok !== false) { SUPERGROW.corrected(redo); fixOff(); }
+      if (result && result.ok !== false && result.answered && result.text) {  // answered by code (no turn): say it in the chat
+        const at = pendingYou.indexOf(mine); if (at >= 0) pendingYou.splice(at, 1);
+        addSys(String(result.text));
+      }
       if (result && result.ok === false) {
+        if (redo) { field.value = typed; fixDraw(); }  // refused: the words stay in the box
         localThink = 0;
         const at = pendingYou.indexOf(mine); if (at >= 0) pendingYou.splice(at, 1);
         addSys(t(OFF[result.why] || OFF.none));
@@ -2092,6 +2140,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       routeMerge(talk ? talk.messages : [], talk ? talk.asks : [], talk ? talk.says : []);
       listAts = [];
       SUPERFEED.settle(talk);
+      SUPERGROW.settle(talk);
+      SUPERLOOP.settle(talk, result);
       reconcile(result.items || []);
       drawNotes();
       drawBacklog();
@@ -2190,6 +2240,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       shown = true;
       wantStream();
       loadSettings();
+      SUPERLOOP.show();
+      SUPERGROW.start();
       sv.hidden = false;
       fit();
       if (!pet) {
@@ -2210,6 +2262,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     function hide() {
       shown = false;
       wantStream();
+      SUPERLOOP.hide();
       mateMenuClose(false);
       sv.hidden = true;
       if (!watchers) { clearTimeout(pollTimer); clearTimeout(pulseTimer); }

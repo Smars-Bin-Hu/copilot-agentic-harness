@@ -213,7 +213,7 @@ const SUPERGROW = (function () {
   }
   function goneRow(id, one) {
     const back = h("button", {type: "button", class: "sg-btn main"}, t("super.grow.undelete"));
-    back.addEventListener("click", () => { back.disabled = true; post({op: "undo", change: one.change}).then((answer) => { if (answer.ok === false) { back.disabled = false; toast(t("super.grow.failed", {why: str(answer.reason || answer.why)})); return; } gone.delete(id); counting(); }); });
+    back.addEventListener("click", () => { back.disabled = true; post({op: "undo", change: one.change}).then((answer) => { if (answer.ok === false) { back.disabled = false; toast(t("super.grow.failed", {why: str(answer.reason || answer.why)})); return; } gone.delete(id); refresh(); counting(); }); });
     return h("div", {class: "sg-item del"}, h("div", {class: "sg-it"}, one.text), h("div", {class: "sg-meta"}, h("span", null, t("super.grow.deleted")), h("span", {class: "sg-btns"}, back)));
   }
   // A routine the board counted (superlearn): its steps, trial or on, how many times it ran, and Delete (the item `<name>/SKILL.md`, which can be brought back).
@@ -228,6 +228,7 @@ const SUPERGROW = (function () {
       post({op: "delete", item}).then((answer) => {
         if (answer.ok === false) { del.disabled = false; toast(t("super.grow.failed", {why: str(answer.reason || answer.why)})); return; }
         gone.set(item, {change: str(answer.change), text: name, shelf: "routine"});
+        refresh();  // the quick button of the routine is drawn from the talk: ask for a fresh one now, not at the next poll (10 to 16 s in scenarios 3)
         counting();
       });
     });

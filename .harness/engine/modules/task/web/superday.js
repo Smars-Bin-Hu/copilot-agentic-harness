@@ -31,7 +31,8 @@ const SUPERDAY = (function () {
 
   function actWords(act) {
     const key = "board.action." + str(act).replace(/ /g, "-");
-    return typeof TEXT !== "undefined" && Object.prototype.hasOwnProperty.call(TEXT, key) ? t(key).replace(/\s*(\.{3}|…)$/, "") : str(act);
+    const word = typeof TEXT !== "undefined" && Object.prototype.hasOwnProperty.call(TEXT, key) ? t(key).replace(/\s*(\.{3}|…)$/, "") : str(act);
+    return word.charAt(0).toUpperCase() + word.slice(1);  // all the actions start with a capital letter, as the board names them
   }
   const dateWords = (key) => { const at = new Date(key + "T00:00:00"); return isNaN(at.getTime()) ? key : at.toLocaleDateString(document.documentElement.lang || undefined, {month: "long", day: "numeric", weekday: "short"}); };
   function rowNode(one) {
@@ -41,9 +42,10 @@ const SUPERDAY = (function () {
     const tail = [];
     if (cid && (undo.can === "undo" || undo.can === "cancel")) tail.push(SUPERFEED.undoButton(cid, "undo", t("super.feed.undo"), undo.can === "cancel" ? t("super.feed.held.tip") : t("super.feed.undo.tip", {via: str(undo.via)}), false));
     else if (cid && undo.can === "redo") tail.push(SUPERFEED.undoButton(cid, "redo", t("super.feed.redo"), t("super.feed.redo.tip"), false));
-    return h("div", {class: "sg-trow" + (result === "undone" ? " undone" : ""), title: act + " · " + words},
+    const why = str(row.why);  // a press that did not end done says why (the board's own words), on hover
+    return h("div", {class: "sg-trow" + (result === "undone" ? " undone" : ""), title: act + " · " + words + (why ? "\n" + why : "")},
       h("span", {class: "sg-tm"}, when(str(row.at), 11, 16)), h("span", {class: "sg-who " + by}, t(by === "you" ? "super.day.by.you" : "super.day.by.super")),
-      str(row.task) ? h("span", {class: "sg-tk"}, link(str(row.task))) : null, h("span", {class: "sg-ac"}, act), h("span", {class: "sg-rs" + (GOOD.has(result) ? " good" : BAD.has(result) ? " bad" : "")}, words), ...tail);
+      str(row.task) ? h("span", {class: "sg-tk"}, link(str(row.task))) : null, h("span", {class: "sg-ac"}, act), h("span", {class: "sg-rs" + (GOOD.has(result) ? " good" : BAD.has(result) ? " bad" : ""), title: why ? words + ": " + why : null}, words), ...tail);
   }
   function draw() {
     if (!last) return;
@@ -56,13 +58,15 @@ const SUPERDAY = (function () {
     prev.addEventListener("click", () => { day = older; load(); });
     next.addEventListener("click", () => { day = newer === todayKey ? "" : newer; load(); });
     const diary = list(answer.diary).filter((one) => typeof one === "string" && one);
+    const full = list(answer.diary_full).filter((one) => typeof one === "string" && one);
+    if (full.join(" ") === diary.join(" ")) full.length = 0;  // the sentences are not cut: nothing more to say on hover
     node.replaceChildren(...[
       h("div", {class: "sg-big"}, h("div", {class: "sg-bigc it"}, h("div", {class: "sg-num"}, Number(counts.super) || 0), h("div", {class: "sg-lb"}, t("super.day.n.super"))),
         h("div", {class: "sg-bigc me"}, h("div", {class: "sg-num"}, Number(counts.you) || 0), h("div", {class: "sg-lb"}, t("super.day.n.you")))),
       h("div", {class: "sg-dayl"}, label),
       h("div", {class: "sg-trows"}, rows.length ? rows.map(rowNode) : h("div", {class: "sg-none"}, t("super.day.empty"))),
       Number(answer.more) > 0 ? h("div", {class: "sg-amore"}, t("super.day.more", {n: Math.floor(Number(answer.more))})) : null,
-      h("div", {class: "sg-diary"}, h("h3", null, t("super.day.diary"), h("span", {class: "sg-dnav"}, prev, next)), h("p", null, diary.join(" ")))].filter(Boolean));  // the native replaceChildren would write "null" for a part that is not there
+      h("div", {class: "sg-diary"}, h("h3", null, t("super.day.diary"), h("span", {class: "sg-dnav"}, prev, next)), h("p", {title: full.length ? t("super.day.diary.tip", {text: full.join(" ")}) : null}, diary.join(" ")))].filter(Boolean));  // the native replaceChildren would write "null" for a part that is not there
   }
   function load() {
     const mine = ++token;

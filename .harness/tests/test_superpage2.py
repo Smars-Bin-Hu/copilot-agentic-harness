@@ -180,7 +180,7 @@ const home = (state) => ({id: "m:agent", role: "agent", text: "ok", home: {chang
   items: [{op: "set", id: "R1", shelf: "rule", tag: "report", before_tag: "always", before: "One by one.", after: "Errors first."}, {op: "add", id: "fact-0002", shelf: "fact", tag: "", before_tag: "", before: null, after: "No releases on Friday."}]}});
 let node = G.line(home("applied"));
 let text = node.textContent;
-for (const part of ["Changed its home:", "Reports: errors first.", "1 changed", "1 added", "Undo", "Correct", "Not written: too long"]) assert.ok(text.includes(part), part + " in " + text);
+for (const part of ["Changed its home:", "Reports: errors first.", "1 changed", "1 added", "Undo", "Correct", "1 part not written: too long"]) assert.ok(text.includes(part), part + " in " + text);
 assert.ok(!text.includes("R1") && !text.includes("fact-0002") && !text.includes("H4"), text);  // no ids, no file names on the surface
 assert.strictEqual(node.byClass("sg-diff").length, 0);  // closed: before and after are one click away
 node.byClass("sg-sum")[0].click();
@@ -211,7 +211,7 @@ node.byClass("sg-btn").find((b) => b.textContent === "Correct").click();
 assert.deepStrictEqual(env.corrected, [["H4", "Reports: errors first."]]);
 G.corrected("H4");
 node = G.line(home("applied"));
-assert.ok(node.textContent.includes("Correction sent") && !node.byClass("sg-btn").some((b) => b.textContent === "Correct"));
+assert.ok(node.textContent.includes("Corrected, see below") && !node.byClass("sg-btn").some((b) => b.textContent === "Correct"));
 assert.strictEqual(G.line({id: "x", role: "agent", text: "plain"}), null);
 assert.notStrictEqual(G.sig(home("applied")), G.sig(home("undone")));
 """)
@@ -233,10 +233,10 @@ S.settle(talk({lines: [
 ]}));
 assert.strictEqual(env.placed.length, 4);
 const text = (i) => env.placed[i][0].textContent;
-assert.ok(text(0).includes("You edited INSTRUCTIONS.md") && text(0).includes("Restore what it last wrote") && !text(0).includes("Trust"), text(0));
+assert.ok(text(0).includes("You changed its house rules outside the board") && !text(0).includes("INSTRUCTIONS.md") && text(0).includes("Restore what it last wrote") && !text(0).includes("Trust"), text(0));
 assert.ok(text(1).includes("Noted: 'the login one' = login-fix") && text(1).includes("Undo"), text(1));
 assert.ok(text(2).includes("Still want") && text(2).includes("Keep") && text(2).includes("Drop"), text(2));
-assert.ok(text(3).includes("Tidied its home:") && text(3).includes("Tidied 2, learned 1 routines.") && text(3).includes("Undo") && text(3).includes("Correct"), text(3));  // the home line, another lead
+assert.ok(text(3).includes("Tidy-up:") && text(3).includes("Merged 2 rules. Learned a routine: wrap-up") && text(3).includes("Undo") && text(3).includes("Correct"), text(3));  // the home line, another lead
 const press = (node, label) => node.byClass("sg-btn").find((b) => b.textContent === label).click();
 const answer = async (body) => {  // the call; the list the page asks for after it is answered with an error (the counts are not what this checks)
   await settle();
@@ -306,7 +306,7 @@ assert.strictEqual(env.placed.length, 2);
 const result = env.placed[1][0];
 assert.ok(result.textContent.includes("Did routine wrap-up") && result.textContent.includes("accept:done") && result.textContent.includes("save report:held"), result.textContent);
 assert.strictEqual(result.dataset.task, "login-fix");
-assert.ok(node.textContent.includes("Done"));  // the card of a pressed routine stays pressed
+assert.strictEqual(node.textContent, "");  // its result is in the chat now: the steps are told once, the card is not drawn any more
 // a card nobody can press any more
 S.settle({lines: [{...card, id: "l-old", card: "k-0", open: false, go: null}], routines});
 assert.ok(env.placed[2][0].textContent.includes("Not available"), env.placed[2][0].textContent);
@@ -374,6 +374,8 @@ assert.ok(L.tray.title.includes("3 letters") && L.tray.title.includes("too long"
 // the list opens on a click; "Stop waiting" calls the board and the row goes
 L.tray.click();
 assert.strictEqual(L.pop.byClass("sg-fu").length, 3);
+assert.ok(L.pop.byClass("sg-what").every((n) => n.textContent.length > 0), "every follow-up says what it waits for");
+assert.ok(L.pop.textContent.includes("Waiting for a set time"), L.pop.textContent);
 assert.ok(L.pop.textContent.includes("Waiting for its reply") && L.pop.textContent.includes("Waiting until it is done") && L.pop.textContent.includes("Reminder at"), L.pop.textContent);
 L.pop.byClass("sg-no")[1].click();
 assert.deepStrictEqual(posts.map((p) => [p.path, p.body]), [["/api/super/loops", {op: "drop", id: "L2"}]]);
@@ -401,12 +403,18 @@ L.settle({loops: {open: 0, overdue: 0, items: []}}, {notes: {items: notes}});
 assert.strictEqual(env.placed.length, 3);
 // the away block: counts, rows by kind, a close that tells the board
 const block = {id: "2026-11-30T07:00:00Z", from: "2026-11-30T07:00:00Z", to: "2026-11-30T10:12:00Z", counts: {delivered: 2, errors: 1, waiting: 0, pressed: 4}, more: 3,
-  rows: [{at: "2026-11-30T08:05:00Z", task: "beta-build", kind: "delivered", text: "All checks pass.", src: "d:1"}, {at: "2026-11-30T08:10:00Z", task: "orders-load", kind: "error", text: "", src: "d:2"}, {at: "2026-11-30T09:00:00Z", task: "docs-lint", kind: "pressed", text: "archive", src: "d:3"}]};
+  rows: [{at: "2026-11-30T08:05:00Z", task: "beta-build", kind: "delivered", text: "All checks pass.", src: "d:1"}, {at: "2026-11-30T08:10:00Z", task: "orders-load", kind: "error", text: "", src: "d:2"}, {at: "2026-11-30T09:00:00Z", task: "docs-lint", kind: "pressed", text: "archive", src: "d:3"},
+    {at: "2026-11-30T09:10:00Z", task: "cache-warm", kind: "late", text: "40", src: "d:4"}, {at: "2026-11-30T09:20:00Z", task: "old-task", kind: "cleared", text: "person", src: "d:5"}, {at: "2026-11-30T09:21:00Z", task: "gone-task", kind: "cleared", text: "closed", src: "d:6"},
+    {at: "2026-11-30T09:30:00Z", task: "invoice-sync", kind: "time", text: "", src: "d:7"}, {at: "2026-11-30T09:40:00Z", task: "login-fix", kind: "delivered", text: "Delivered. Please accept on the board.\nto accept", src: "d:8"}]};
 L.settle({away: block}, {});
 assert.strictEqual(env.tops.length, 1);
 const away = env.tops[0], atext = away.textContent;
 for (const part of ["While you were away", "Away 192 min", "2 delivered", "1 with an error", "the board pressed 4 for you", "Delivered", "Error", "Pressed", "All checks pass.", "and 3 more"]) assert.ok(atext.includes(part), part + " in " + atext);
 assert.ok(!atext.includes("waiting for you"), atext);  // a zero is left out
+// each row says it in words: no bare number, no raw word, no builder talk, one clean sentence for a note with two lines
+for (const part of ["Archive", "Waited 40 min for a reply", "Stopped waiting: you dropped it", "Stopped waiting: the task closed", "Reminder", "Delivered. Please accept on the board."]) assert.ok(atext.includes(part), part + " in " + atext);
+for (const bad of ["no model call", "written by code", "person", "Please accept on the board. to accept"]) assert.ok(!atext.includes(bad), bad + " in " + atext);
+assert.ok(away.byClass("sg-t").some((n) => n.title.includes("to accept")));  // the other line is on hover
 L.settle({away: block}, {});
 assert.strictEqual(env.tops.length, 1);  // the same block is drawn once
 posts.length = 0;
@@ -435,7 +443,7 @@ const answer = {ok: true, day: "2026-11-30", days: ["2026-11-29", "2026-11-30"],
 posts[0].ok(answer);
 await settle(); await settle();
 const text = D.node.textContent;
-for (const part of ["12", "5", "times it pressed", "times you pressed", "Today ·", "It", "You", "Done", "Failed", "Taken back", "2 earlier rows are not shown", "Diary", "Today the board pressed 12 for you; you pressed 5. Delivered: beta-build."]) assert.ok(text.includes(part), part + " in " + text);
+for (const part of ["12", "5", "times the super agent pressed", "times you pressed", "Today ·", "Super agent", "You", "Restart", "Done", "Failed", "Taken back", "2 earlier rows are not shown", "Diary", "Today the board pressed 12 for you; you pressed 5. Delivered: beta-build."]) assert.ok(text.includes(part), part + " in " + text);
 assert.deepStrictEqual(undoButtons, [["c3", "redo"], ["c1", "undo"]]);  // newest first; a row the board cannot take back has no button
 const rows = D.node.byClass("sg-trow");
 assert.strictEqual(rows.length, 4);

@@ -183,7 +183,7 @@ class DayTests(DayCase):
     def test_the_diary_is_made_from_fixed_sentences_in_both_languages(self) -> None:
         self.build()
         en = self.day(lang="en")["diary"]
-        self.assertEqual(en, ["Today the board pressed 1 for you; you pressed 2.", "Delivered: " + A + ".", "Errors: " + B + ".", "Taken back: 2.", "Follow-ups closed: 1.", "Turns with you: 1."])
+        self.assertEqual(en, ["Today the board pressed 1 for you; you pressed 2.", "Delivered: " + A + ".", "Errors: " + B + ".", "Taken back: 2.", "Follow-ups closed: 1.", "Chats with you: 1."])
         zh = self.day(lang="zh")["diary"]
         self.assertEqual(zh[0], "今天它替你按了 1 下，你按了 2 下。")
         self.assertEqual(zh[1:3], ["交付了：" + A + "。", "出错了：" + B + "。"])
@@ -202,6 +202,22 @@ class DayTests(DayCase):
         found = self.day(lang="en")
         self.assertEqual(found["diary"], ["Today nothing was pressed.", "Delivered: task-0, task-1, task-2 +2."])
         self.assertEqual((found["counts"], found["rows"]), ({"super": 0, "you": 0}, []))
+
+    def test_a_long_task_name_is_cut_in_the_diary_but_whole_in_diary_full_and_a_failed_press_says_why(self) -> None:
+        long = "customer-orders-nightly-load-reconciliation-retry-v2-staging-eu-west"
+        put(self.root, "note", MOMENT, id="n1", task=long, why="accept", since="", said="x")
+        put(self.root, "did", MOMENT, state="start", by="super", task=A, act="pause", cid="c-9")
+        put(self.root, "did", MOMENT, state="failed", by="super", task=A, act="pause", cid="c-9", why="the task is not running")
+        found = self.day(lang="en")
+        self.assertIn("…", found["diary"][1])
+        self.assertNotIn(long, found["diary"][1])
+        self.assertIn(long, " ".join(found["diary_full"]))
+        self.assertEqual([row.get("why") for row in found["rows"]], ["the task is not running"])
+
+    def test_the_two_lines_of_a_note_stay_apart_for_the_page(self) -> None:
+        put(self.root, "note", MOMENT, id="n1", task=A, why="accept", since="", said="Delivered. Please accept on the board.\nto accept")
+        rows = superday.rows_between(self.root, MOMENT - timedelta(minutes=1), MOMENT + timedelta(minutes=1))["rows"]
+        self.assertEqual(rows[0]["text"], "Delivered. Please accept on the board.\nto accept")
 
     def test_an_earlier_day_only_when_it_has_a_journal_file(self) -> None:
         yesterday = MOMENT - timedelta(days=1)

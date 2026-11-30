@@ -33,7 +33,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -418,6 +418,15 @@ def archived(root: Path, item: str = "") -> List[Tuple[str, int, str, str]]:
         if match and (not item or match.group("safe") == safe(item)):
             found.append((match.group("safe"), int(match.group("n")), match.group("day"), f"{ARCHIVE}/{name}"))
     return sorted(found, key=lambda one: (one[0], one[1]))
+
+
+def _saved_time(root: Path, rel: str) -> str:
+    """`HH:MM` (local) at which the archive file was written, or '' when it cannot be read: the page tells versions of one day apart by it."""
+    try:
+        found = superhome.path(root, rel)
+        return datetime.fromtimestamp(found.stat().st_mtime).strftime("%H:%M") if found is not None else ""
+    except (OSError, ValueError, OverflowError):
+        return ""
 
 
 def keep_version(root: Path, item: str, raw: str, day: str) -> int:
@@ -827,7 +836,7 @@ def listing(root: Path) -> Dict[str, Any]:
                 last[str(one.get("id"))] = record["id"]
     versions: Dict[str, List[Dict[str, Any]]] = {}
     for name, n, day, _rel in archived(root):
-        versions.setdefault(name, []).append({"n": n, "date": day[:4] + "-" + day[4:6] + "-" + day[6:], "_rel": _rel})
+        versions.setdefault(name, []).append({"n": n, "date": day[:4] + "-" + day[4:6] + "-" + day[6:], "time": _saved_time(root, _rel), "_rel": _rel})
     work = Work(root)
     out: Dict[str, List[Dict[str, Any]]] = {"rule": [], "fact": [], "skill": []}
 
@@ -835,7 +844,7 @@ def listing(root: Path) -> Dict[str, Any]:
         parts = note_parts(note)
         record = changes.get(parts["change"]) or changes.get(last.get(item, ""))
         return {"id": item, "shelf": shelf_of(item), "text": text_of(raw, item), "tag": tag_of(raw) if shelf_of(item) == "rule" else "", "from": parts["from"], "date": parts["day"], "review": parts["review"], "change": parts["change"] or (record["id"] if record else ""),
-                "said": str(record.get("words") or "") if record else "", "used": None, "versions": [{"n": v["n"], "date": v["date"], "text": text_of(superhome.read_text(root, v["_rel"]).value, item)[:LIMITS["template.md"]]} for v in versions.get(safe(item), [])]}
+                "said": str(record.get("words") or "") if record else "", "used": None, "versions": [{"n": v["n"], "date": v["date"], "time": v["time"], "text": text_of(superhome.read_text(root, v["_rel"]).value, item)[:LIMITS["template.md"]]} for v in versions.get(safe(item), [])]}
 
     for one in work.entries():
         out["rule"].append(entry(one["id"], one["raw"], one["note"]))

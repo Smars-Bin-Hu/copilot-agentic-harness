@@ -21,6 +21,7 @@ const SUPERLINES = (function () {
   const calling = new Set();  // keys of calls in flight
   const sorry = new Map();  // line id -> short reason of a refused call
   const pressed = new Set();  // routine cards (their ids) that were pressed, as the lines say
+  const shownRan = new Set();  // cards whose result is in the chat (a line "Did routine ..."): the card itself is not drawn any more, so the steps are told once
   const cards = new Map();  // card id -> {state, why}: the page's own state of a card of a message (superfeed.js draws it)
   let routines = [];  // the last `talk.routines`
   let popFor = "";  // the routine whose task list is open
@@ -67,10 +68,24 @@ const SUPERLINES = (function () {
   const tag = (key, tip) => h("span", {class: "sg-tag", title: tip || null}, t(key));
 
   // ---------- the lines ----------
-  const shell = (cls, text, btns, id) => {
+  const shell = (cls, text, btns, id, hover) => {
     const bad = sorry.get(id);
-    return h("div", {class: "sg-home sl-line " + cls}, h("div", {class: "sg-hrow"}, h("div", {class: "sl-txt"}, text), h("span", {class: "sg-btns"}, btns)), bad ? h("div", {class: "sg-skip", role: "status"}, t("super.grow.failed", {why: bad})) : null);
+    return h("div", {class: "sg-home sl-line " + cls}, h("div", {class: "sg-hrow"}, h("div", {class: "sl-txt", title: hover || null}, text), h("span", {class: "sg-btns"}, btns)), bad ? h("div", {class: "sg-skip", role: "status"}, t("super.grow.failed", {why: bad})) : null);
   };
+  // What an edited home file is, in words ("its house rules"); the file name itself goes to the hover.
+  function editWhat(file) {
+    const name = str(file);
+    if (name === "INSTRUCTIONS.md") return t("super.lines.edit.what.rules");
+    if (name === "MEMORY.md" || name.startsWith("memory/")) return t("super.lines.edit.what.facts");
+    if (name.startsWith("skills/")) return t("super.lines.edit.what.skill");
+    return t("super.lines.edit.what.file");
+  }
+  function editText(one) {
+    const file = str(one.file), what = str(one.what);
+    if (!file || what === "adopted") return str(one.text);  // a home copied in: the board's own sentence has no file name
+    if (obj(one).acts === true) return file === "names.json" || file.endsWith("/names.json") ? t("super.lines.edit.names") : t("super.lines.edit.acts", {what: editWhat(file)});
+    return t(what === "gone" ? "super.lines.edit.said.gone" : "super.lines.edit.said", {what: editWhat(file)});
+  }
   function editLine(one) {
     const id = str(one.id), btns = [], local = mine.get(id) || {};
     const restore = obj(one.restore), trust = obj(one.trust);
@@ -78,7 +93,7 @@ const SUPERLINES = (function () {
     else if (restore.op) btns.push(button(id, id + ":restore", t("super.lines.edit.restore"), t("super.lines.edit.restore.tip"), true, restore, () => mine.set(id, {state: "restored"})));
     if (local.state === "trusted") btns.push(tag("super.lines.edit.trusted"));
     else if (trust.op) btns.push(button(id, id + ":trust", t("super.lines.edit.trust"), t("super.lines.edit.trust.tip"), false, trust, () => mine.set(id, {state: "trusted"})));
-    return shell("sl-edit", str(one.text), btns, id);
+    return shell("sl-edit", editText(one), btns, id, str(one.file));
   }
   function nameLine(one) {
     const id = str(one.id), undo = obj(one.undo), local = mine.get(id) || {};
@@ -98,11 +113,19 @@ const SUPERLINES = (function () {
     return shell("sl-review", str(one.text), btns, id);
   }
   // The board's own tidy or count: the line of "it changed its home" with another lead (the state is read from the record each time by the server).
+  // The words of a tidy or a count of the board: "Merged 2 rules. Learned a routine: name" (the sentence the server stored has counts in it, with no plural). A count (`from` "counted") keeps its own sentence.
+  function learnText(one) {
+    if (str(one.from) === "counted") return str(one.text);
+    const tidied = Number(one.tidied) || 0, names = list(one.routines).map(str).filter(Boolean), learned = Math.max(Number(one.learned) || 0, names.length);
+    const parts = [tidied ? t(tidied === 1 ? "super.line.learn.merged.one" : "super.line.learn.merged", {n: tidied}) : "",
+      learned === 1 ? t("super.line.learn.routine", {name: names[0] || ""}) : learned > 1 ? t("super.line.learn.routines", {n: learned, names: names.join(", ")}) : ""].filter(Boolean);
+    return parts.length ? parts.join(". ") : str(one.text);
+  }
   function learnLine(one) {
     const items = list(one.items), state = str(one.state);
     if (state === "gone" || !str(one.change)) return h("div", {class: "sg-home sl-line sl-learn none"}, h("div", {class: "sg-hrow"}, h("div", {class: "sl-txt"}, str(one.text))));
     const count = (op) => items.filter((item) => obj(item).op === op).length;
-    const home = {change: str(one.change), say: str(one.text), state: state === "undone" ? "undone" : "applied", counts: {set: count("set"), add: count("add"), drop: count("drop")}, items, skipped: []};
+    const home = {change: str(one.change), say: learnText(one), state: state === "undone" ? "undone" : "applied", counts: {set: count("set"), add: count("add"), drop: count("drop")}, items, skipped: []};
     return SUPERGROW.homeNode(home, LEAD[str(one.from)] || LEAD.tidy);
   }
 
@@ -115,6 +138,7 @@ const SUPERLINES = (function () {
     const id = str(info.id), card = str(info.card), name = str(info.name), task = str(info.task), go = obj(info.go);
     const local = cards.get(card) || {};
     const done = local.state === "pressed" || pressed.has(card);
+    if (card && shownRan.has(card)) return h("div", {class: "sl-card-gone", hidden: ""});  // its result is shown below: one place for the steps
     const bad = sorry.get(id);
     const btns = done ? [tag("super.lines.routine.done")] : info.open === false || !go.op ? [tag("super.lines.routine.gone", t("super.lines.routine.gone.tip"))]
       : [button(id, id + ":go", t("super.lines.routine.go"), t("super.lines.routine.go.tip"), true, go, () => { cards.set(card, {state: "pressed"}); pressed.add(card); })];
@@ -151,6 +175,7 @@ const SUPERLINES = (function () {
     entry.node.dataset.task = str(entry.line.task) && str(entry.line.kind) === "routine" ? str(entry.line.task) : "";
     if (!entry.node.dataset.task) delete entry.node.dataset.task;
     entry.node.replaceChildren(fresh);
+    entry.node.hidden = fresh.classList.contains("sl-card-gone");
   }
   const sigOf = (one) => JSON.stringify(one);
   function lines(found) {
@@ -158,7 +183,10 @@ const SUPERLINES = (function () {
     for (const one of list(found)) {
       const line = obj(one), id = str(line.id);
       if (!KINDS[str(line.kind)] || !id) continue;
-      if (str(line.kind) === "routine" && str(line.card) && str(line.state) === "ran" && !pressed.has(str(line.card))) { pressed.add(str(line.card)); again = true; }
+      if (str(line.kind) === "routine" && str(line.card) && str(line.state) === "ran") {
+        if (!pressed.has(str(line.card))) { pressed.add(str(line.card)); again = true; }
+        if (!shownRan.has(str(line.card))) { shownRan.add(str(line.card)); again = true; }
+      }
       const known = nodes.get(id), sig = sigOf(line);
       if (known) {
         if (known.sig !== sig) { known.sig = sig; known.line = line; if (mine.has(id) && stateMatches(line, mine.get(id))) mine.delete(id); draw(known); }

@@ -39,12 +39,19 @@ MAX_DAYS = 7  # journal days an away block reads
 DAY_FORM = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 NOTE_KIND = {"accept": "delivered", "error": "error", "stuck": "error", "answered": "answered", "loop-reply": "reply", "loop-done": "reply", "loop-late": "late", "loop-time": "time", "loop-dropped": "dropped", "cancelled": ""}
 COUNT_OF = {"delivered": "delivered", "error": "errors", "waiting": "waiting", "pressed": "pressed"}
+DIARY_NAME = 30  # characters of a task name in a diary sentence (the full sentences are `diary_full`, for the hover)
 DIARY_TASKS = 3  # names a diary sentence lists before it says "+n"
 
 
 def cut(text: Any) -> str:
     flat = " ".join(str(text or "").split())
     return flat if len(flat) <= TEXT_CHARS else flat[:TEXT_CHARS - 1].rstrip() + "…"
+
+
+def cut_lines(text: Any) -> str:
+    """The lines of a note's words (at most two), each cut as `cut` does, kept apart by a newline: the page shows the longest and puts the rest in its hover."""
+    lines = [cut(one) for one in str(text or "").splitlines() if one.strip()][:2]
+    return "\n".join(lines)
 
 
 def _at(line: Dict[str, Any]) -> Optional[datetime]:
@@ -73,7 +80,7 @@ def rows_between(root: Path, begin: datetime, end: datetime) -> Dict[str, Any]:
             if kind == "note":
                 why = str(line.get("why") or "")
                 row["kind"] = NOTE_KIND.get(why, "waiting")
-                row["text"] = cut(line.get("said"))  # for `late`: the whole minutes waited
+                row["text"] = cut_lines(line.get("said"))  # for `late`: the whole minutes waited
             elif kind == "did" and line.get("state") == "done" and line.get("by") == "super":
                 row["kind"], row["text"] = "pressed", cut(f"{line.get('act') or ''} {text_of.get(str(line.get('cid')), '')}".strip())
             elif kind == "loop" and line.get("state") in ("cleared", "dropped"):
@@ -181,6 +188,8 @@ def press_rows(lines: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 by_cid[cid] = row
                 rows.append(row)
             row["result"] = _mapped(state)
+            if isinstance(line.get("why"), str) and line["why"] and state not in ("start", "done"):
+                row["why"] = cut(line["why"])  # the reason a press ended as it did: the page shows it on hover
             target = by_cid.get(str(line.get("undo_of") or ""))
             if state == "done" and target is not None:
                 target["result"] = "undone"
@@ -196,13 +205,15 @@ def _say(lang: Optional[str], key: str, **values: Any) -> str:
         return template
 
 
-def _names(lang: Optional[str], tasks: List[str]) -> str:
+def _names(lang: Optional[str], tasks: List[str], size: int = 0) -> str:
     seen = list(dict.fromkeys(tasks))
     comma = _say(lang, "list.comma")
+    if size:
+        seen = [one if len(one) <= size else one[:size - 1].rstrip() + "…" for one in seen]
     return comma.join(seen[:DIARY_TASKS]) + (f" +{len(seen) - DIARY_TASKS}" if len(seen) > DIARY_TASKS else "")
 
 
-def diary(lines: List[Dict[str, Any]], rows: List[Dict[str, Any]], counts: Dict[str, int], today: bool, lang: Optional[str] = None) -> List[str]:
+def diary(lines: List[Dict[str, Any]], rows: List[Dict[str, Any]], counts: Dict[str, int], today: bool, lang: Optional[str] = None, size: int = 0) -> List[str]:
     """The sentences of a day, from fixed templates (`super.diary.*`). Code counts; no model writes them."""
     when = _say(lang, "super.diary.when.today" if today else "super.diary.when.day")
     out = [_say(lang, "super.diary.pressed", when=when, n=counts["super"], m=counts["you"]) if counts["super"] + counts["you"] else _say(lang, "super.diary.quiet", when=when)]
@@ -214,9 +225,9 @@ def diary(lines: List[Dict[str, Any]], rows: List[Dict[str, Any]], counts: Dict[
     home = sum(1 for line in lines if line.get("kind") == "home")
     turns = sum(1 for line in lines if line.get("kind") == "turn" and line.get("layer") == "super")
     if delivered:
-        out.append(_say(lang, "super.diary.delivered", tasks=_names(lang, delivered)))
+        out.append(_say(lang, "super.diary.delivered", tasks=_names(lang, delivered, size)))
     if failed:
-        out.append(_say(lang, "super.diary.errors", tasks=_names(lang, failed)))
+        out.append(_say(lang, "super.diary.errors", tasks=_names(lang, failed, size)))
     if taken:
         out.append(_say(lang, "super.diary.undone", n=taken))
     if closed:
@@ -247,4 +258,4 @@ def day(root: Path, key: Any = None, lang: Optional[str] = None, now: Optional[d
             if can.get("can") != "none":
                 row["undo"] = can
     return {"ok": True, "day": wanted, "days": sorted(set(have) | {today} if wanted == today else set(have)), "counts": counts, "rows": rows[-MAX_DAY_ROWS:], "more": max(0, len(rows) - MAX_DAY_ROWS),
-            "diary": diary(lines, rows, counts, wanted == today, lang)}
+            "diary": diary(lines, rows, counts, wanted == today, lang, DIARY_NAME), "diary_full": diary(lines, rows, counts, wanted == today, lang)}

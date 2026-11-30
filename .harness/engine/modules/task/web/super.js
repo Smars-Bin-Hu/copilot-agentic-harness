@@ -119,12 +119,12 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const direct = SUPERDIRECT.menu(field, sv, (task) => isClosed(task));  // the task is closed: its checks are "Checks after the close"
     direct.button.hidden = true;
     direct.onchange = () => { drawHolder(); drawDirect(); };  // the checks were changed in the menu: the placeholder and the mark above the input follow (a closed task: checks after the close)
-    // The correction of a change of its home (supergrow.js `Correct`): the box holds `/redo ` with a grey hint, a tag above it says which change; sending gives the change to `/api/super/ask` (`redo`).
-    const fixHint = h("div", {class: "sg-ghost", hidden: "", "aria-hidden": "true"}, h("i", null, "/redo "), t("super.grow.fix.hint"));
+    // The correction of a change of its home (supergrow.js `Correct`): a tag above the box says which change, the box is empty and its placeholder says what to type; sending gives the change to `/api/super/ask` (`redo`), the words go as `/redo <words>`.
+    let fixing = null;  // {change, say}: the change the person corrects
     const fixSay = h("span", {class: "sg-fixsay"});
     const fixX = h("button", {type: "button", class: "sg-x", title: t("super.grow.fix.cancel"), "aria-label": t("super.grow.fix.cancel")}, "\u2715");
     const fixTag = h("div", {class: "sg-fixtag", hidden: ""}, fixSay, fixX);
-    const box = h("div", {class: "sa-box"}, field, fixHint, newTask, counter, direct.button, send);
+    const box = h("div", {class: "sa-box"}, field, newTask, counter, direct.button, send);
     const to = h("div", {class: "sa-to", hidden: "", title: t("super.direct.to.tip")});  // "To: <task>": where the words go while a task is targeted
     const complete = h("div", {class: "sa-comp", role: "listbox", hidden: "", "aria-label": t("super.route.pick")});
     // The pop-out (companion.js): a small window that stays on top of every other window. Only where the browser can open one (Document Picture-in-Picture: Chrome, Edge).
@@ -483,8 +483,9 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     earlier.addEventListener("click", () => { unfolded = true; foldChat(); });
     // The person's words. With a `task` they are a message to that task (a direct one): the row belongs to its thread, and long words fold after FOLD_LINES lines behind "Show more".
     const FOLD_LINES = 8;
+    const youWords = (text) => (/^\/redo\s+\S/.test(String(text)) ? t("super.grow.fix.said", {say: String(text).replace(/^\/redo\s+/, "")}) : text);  // a correction is shown as "Correction: <words>", never as the command
     function addYou(text, at, task) {
-      const body = h("div", {class: "sa-ytext"}, text), bub = h("div", {class: "sa-bub", title: at ? when(at, 11, 16) : null}, body);
+      const body = h("div", {class: "sa-ytext"}, youWords(text)), bub = h("div", {class: "sa-bub", title: at ? when(at, 11, 16) : null}, body);
       if (task && routeEstimate(text) > FOLD_LINES) {
         const more = h("button", {type: "button", class: "sa-askmore sa-ymore"}, t("super.more"));
         body.classList.add("sa-clip");
@@ -1733,7 +1734,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     function drawHolder(off, routing) {
       if (off === undefined) { routing = Boolean(filter); off = routing ? "" : talkOff(); }
       const after = routing && isClosed(filter) && direct.checks() > 0;
-      field.placeholder = off ? t(OFF[off]) : routing ? t(isClosed(filter) ? (after ? "super.direct.after.ph" : "super.direct.reopen.ph") : "super.direct.ph", {task: filter}) : t("super.input.ph");
+      field.placeholder = fixing && !off ? t("super.grow.fix.hint") : off ? t(OFF[off]) : routing ? t(isClosed(filter) ? (after ? "super.direct.after.ph" : "super.direct.reopen.ph") : "super.direct.ph", {task: filter}) : t("super.input.ph");
       field.title = field.placeholder;
     }
     let routeBusy = false;  // a direct message is on its way: its words stay in the box (disabled) with Send saying "Working…" until the outcome
@@ -1823,8 +1824,6 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       drawDirect();
       toBottom();
     }
-    let fixing = null;  // {change, say}: the change the person corrects; the box holds "/redo "
-    const fixDraw = () => { fixHint.hidden = !fixing || field.value !== "/redo "; };
     function fixOn(change, say) {
       if (!change) return;
       if (filter) setFilter("");  // the words go to the super agent, never to a task
@@ -1833,10 +1832,9 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       fixTag.title = t("super.grow.fix.tag.tip");
       fixTag.hidden = false;
       box.classList.add("sg-fixing");
-      field.value = "/redo ";
-      fixDraw();
+      field.value = "";
+      drawHolder();
       field.focus();
-      field.setSelectionRange(6, 6);
     }
     function fixOff() {
       if (!fixing) return;
@@ -1844,16 +1842,15 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       fixTag.hidden = true;
       box.classList.remove("sg-fixing");
       if (field.value.trim() === "/redo") field.value = "";
-      fixDraw();
+      drawHolder();
     }
     fixX.addEventListener("click", fixOff);
-    field.addEventListener("input", fixDraw);
     async function ask(body, text) {
       if (talkOff()) return;  // while it answers the server queues the words: superfeed.js draws them with an undo
-      const typed = text || field.value.trim();
+      let typed = text || field.value.trim();
       if (!typed) return;
-      const redo = !body && !text && fixing && /^\/redo\b/.test(typed) ? fixing.change : "";  // the words correct a change of its home
-      if (redo && !typed.replace(/^\/redo\s*/, "")) return;  // nothing said yet: the hint stays
+      const redo = !body && !text && fixing ? fixing.change : "";  // the words correct a change of its home
+      if (redo && !/^\/redo\b/.test(typed)) typed = "/redo " + typed;  // the server takes `/redo <words>`; the person's bubble says "Correction: <words>"
       if (redo) body = {text: typed, redo};
       if (!text) field.value = "";
       if (filter) setFilter("");
@@ -1884,7 +1881,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         addSys(String(result.text));
       }
       if (result && result.ok === false) {
-        if (redo) { field.value = typed; fixDraw(); }  // refused: the words stay in the box
+        if (redo) { field.value = typed.replace(/^\/redo\s*/, ""); }  // refused: the words stay in the box
         localThink = 0;
         const at = pendingYou.indexOf(mine); if (at >= 0) pendingYou.splice(at, 1);
         addSys(t(OFF[result.why] || OFF.none));

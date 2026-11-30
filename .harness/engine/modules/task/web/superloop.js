@@ -63,7 +63,7 @@ const SUPERLOOP = (function () {
     tray.title = n ? t(late ? "super.loop.tray.tip.late" : "super.loop.tray.tip", {n}) : t("super.loop.tray.empty");
     tray.dataset.n = String(n);
     if (!popOpen) return;
-    const rows = items.filter((one) => one && typeof one === "object" && str(one.id) && str(one.task)).slice(0, MAX_ROWS);
+    const rows = items.filter((one) => one && typeof one === "object" && str(one.id) && str(one.task)).sort((a, b) => sortTime(a) - sortTime(b)).slice(0, MAX_ROWS);
     pop.replaceChildren(h("div", {class: "sg-ph"}, h("b", null, t("super.loop.title")), h("span", null, n ? t("super.loop.n", {n}) : ""), closeButton()),
       h("div", {class: "sg-pl"}, rows.length ? rows.map(row) : h("div", {class: "sg-pe"}, t("super.loop.none"))));
   }
@@ -80,10 +80,12 @@ const SUPERLOOP = (function () {
   function row(one) {
     const id = str(one.id), no = h("button", {type: "button", class: "sg-no", title: t("super.loop.drop.tip"), disabled: dropping.has(id) ? "disabled" : null}, t("super.loop.drop"));
     no.addEventListener("click", () => drop(id));
-    const kind = str(one.wait);
-    return h("div", {class: "sg-fu" + (one.overdue === true ? " late" : "")}, link(str(one.task)), h("span", {class: "sg-what"}, WAIT[kind] && kind !== "time" ? t(WAIT[kind]) : kind === "time" ? t("super.loop.title") : ""),
+    const kind = str(one.wait), what = kind === "time" ? t("super.loop.wait.time.what") : WAIT[kind] ? t(WAIT[kind]) : t("super.loop.wait.reply");  // every row says what it waits for
+    return h("div", {class: "sg-fu" + (one.overdue === true ? " late" : "")}, link(str(one.task)), h("span", {class: "sg-what"}, what),
       h("span", {class: "sg-wait"}, waitText(one)), no);
   }
+  // The time a follow-up is ordered by: the time it is to remind (a wait for a time), else the time it began.
+  const sortTime = (one) => { const at = Date.parse(str(one.wait) === "time" ? str(one.due) : str(one.opened)); return isNaN(at) ? 0 : at; };
   function drop(id) {
     if (!id || dropping.has(id)) return;
     dropping.add(id);
@@ -130,10 +132,32 @@ const SUPERLOOP = (function () {
   }
 
   // ---------- the block "While you were away" ----------
+  // The words of an action as the board names it (`board.action.*`), with its dots taken off and a capital letter.
+  function actWords(act) {
+    const key = "board.action." + str(act).trim().replace(/ /g, "-");
+    const word = typeof TEXT !== "undefined" && Object.prototype.hasOwnProperty.call(TEXT, key) ? t(key).replace(/\s*(\.{3}|…)$/, "") : str(act).trim();
+    return word.charAt(0).toUpperCase() + word.slice(1);
+  }
+  const CLEARED = {closed: "super.away.row.cleared.closed", gone: "super.away.row.cleared.closed", person: "super.away.row.cleared.person", undone: "super.away.row.cleared.undone", full: "super.away.row.cleared.full"};
+  // What one row says, in words: the server sends the raw value of a row (minutes waited, why a follow-up ended, the action pressed). Returns {text, more}: the line shown and the full text for the hover.
+  function awayWords(kind, raw, task) {
+    const lines = str(raw).split("\n").map((one) => one.trim()).filter(Boolean), first = lines[0] || "";
+    if (kind === "late") return {text: /^\d+$/.test(first) ? t("super.away.row.late", {n: Number(first)}) : t("super.away.row.late.any"), more: ""};
+    if (kind === "cleared") return {text: t(CLEARED[first] || "super.away.row.cleared.other"), more: ""};
+    if (kind === "time") return {text: first ? t("super.away.row.time", {text: first}) : t("super.away.row.time.bare"), more: ""};
+    if (kind === "dropped") return {text: t("super.away.row.dropped"), more: ""};
+    if (kind === "pressed") {
+      const at = first.indexOf(" "), act = at < 0 ? first : first.slice(0, at), rest = at < 0 ? "" : first.slice(at + 1).trim();
+      return {text: actWords(act) + (rest ? ": " + rest : ""), more: ""};
+    }
+    const best = lines.slice().sort((a, b) => b.length - a.length)[0] || "";  // a note has up to two lines of the task's words: the longer one is shown, all of them are in the hover
+    return {text: best, more: lines.length > 1 ? lines.join("\n") : ""};
+  }
   function awayRows(block) {
     return list(block.rows).filter((one) => one && typeof one === "object").slice(0, MAX_AWAY).map((one) => {
-      const kind = KIND[str(one.kind)] || ["super.away.kind.cleared", ""], task = str(one.task), text = str(one.text);
-      return h("div", {class: "sg-arow"}, h("span", {class: "sg-k " + kind[1]}, t(kind[0])), h("span", {class: "sg-at"}, when(str(one.at), 11, 16)), h("span", {class: "sg-t", title: text || task}, task ? [link(task), " "] : null, text));
+      const kindName = str(one.kind), kind = KIND[kindName] || ["super.away.kind.cleared", ""], task = str(one.task), words = awayWords(kindName, str(one.text), task);
+      return h("div", {class: "sg-arow"}, h("span", {class: "sg-k " + kind[1]}, t(kind[0])), h("span", {class: "sg-at"}, when(str(one.at), 11, 16)),
+        h("span", {class: "sg-t", title: words.more || words.text || task}, task ? [link(task), " "] : null, words.text));
     });
   }
   function awayNote(block) {

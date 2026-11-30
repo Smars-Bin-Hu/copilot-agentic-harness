@@ -386,7 +386,7 @@ assert.strictEqual(node.byClass("sg-btn").length, 0);
 const L = load("superloop.js", "SUPERLOOP");
 const env = {fronted: [], placed: [], tops: [], refreshes: 0};
 L.bind({front: (task) => env.fronted.push(task), refresh: () => { env.refreshes += 1; }, place: (node, at) => env.placed.push([node, at]), top: (node) => env.tops.push(node)});
-const loop = (id, task, wait, overdue) => ({id, task, wait, opened: new Date(Date.now() - 600000).toISOString(), due: wait === "time" ? "2026-11-30T15:00:00Z" : "", overdue});
+const loop = (id, task, wait, overdue) => ({id, task, wait, opened: new Date(Date.now() - 600000).toISOString(), due: wait === "time" ? new Date(Date.now() + 3600000).toISOString() : "", overdue});  // the time follow-up is due after the others were opened: the rows are sorted by time (a fixed day here broke the order once that day had passed)
 // 0, then 3 (one late): letters, the number, the words on hover
 assert.ok(L.tray.byClass("sg-n")[0].hidden === true || L.tray.byClass("sg-n")[0].hidden);
 assert.ok(L.tray.title.includes("nothing is being waited for"), L.tray.title);

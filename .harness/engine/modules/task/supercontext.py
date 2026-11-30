@@ -2,7 +2,8 @@
 
   new chat    one chat a local day, as before. In the same day a new chat also starts when the last turn ended more than NEW_CHAT_IDLE seconds ago AND the chat has NEW_CHAT_TURNS turns or more (`new_chat_due`).
               The first turn of a new chat carries the stable block and the last RECENT exchanges (`recent_text`).
-  stable      the house rules (without the code's comment lines), the memory index, the names of the skills in the home and the names the person uses (`supernames`). `stable_text` makes it, `fingerprint` hashes it.
+  stable      the house rules (without the code's comment lines), the memory index, the names of the skills in the home, the names the person uses (`supernames`) and the open follow-ups (`superloops`, a few lines at the end). `stable_text` makes it, `fingerprint` hashes it
+              WITHOUT the follow-ups: they change at every send and every reply, and a chat that goes on has them in its own talk; a new chat (a new day) gets the block whole.
               It goes in the first turn of a chat, and again only when its fingerprint is not the one kept in `super.json` (`stable`): the agent changed its home, the person edited a file, an undo, a restore, a name came or went.
               Every turn kind may carry it (a report needs the report rules; a stop summary the rules of answering); only an `ask` and a `redo` turn may change the home, and the heading says so (one heading for all kinds, so the fingerprint does not move with the kind).
   gone        in the memory index a fact whose text names a task that is not open is marked "(task archived)" or "(task closed)". The tasks seen open are kept in `.harness/runtime/super-tasks.json` (the board has no list of archived tasks).
@@ -25,13 +26,16 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from core import messages, state
 from core.paths import runtime_dir
 
-from . import superact, superhome, superjournal, superlearn, supermemory, supernames, superskills, superview
+from . import superact, superhome, superjournal, superlearn, superloops, supermemory, supernames, superskills, superview
 
 NEW_CHAT_IDLE = 5 * 60  # seconds without a turn after which a long chat is not continued
 NEW_CHAT_TURNS = 20  # turns a chat has before it can be left
 RECENT = 3  # exchanges a new chat's first turn carries
 RECENT_YOU, RECENT_AGENT = 300, 600  # characters of each side of an exchange
 STABLE_CHARS = 6000
+LOOPS_MARK = "\nOpen follow-ups"  # the part of the block that lists the open loops; the fingerprint stops here
+LOOPS_LINES = 5  # loops listed; the rest is one line of count
+LOOP_TASK_CHARS = 60
 LINES_KEPT = 30  # centre lines of one day that are kept
 HAND_DIR = "memory/archive/hand"  # the text a file had before an outside change (code-owned, not fingerprinted)
 SEEN_FILE = "super-tasks.json"  # in `.harness/runtime/`
@@ -114,6 +118,20 @@ def marked(text: str, open_tasks: Set[str], closed: Set[str], seen: Set[str]) ->
 
 # --- the stable block -------------------------------------------------------------------------------------
 
+def loops_text(root: Path) -> str:
+    """The open loops as the tail of the stable block: one line each (task, what it waits for, since when), LOOPS_LINES at most; empty when there are none."""
+    found = superloops.open_items(root)
+    if not found:
+        return ""
+    lines = []
+    for one in found[:LOOPS_LINES]:
+        what = {"reply": "its reply", "done": "it to finish"}.get(one["wait"], "the time " + one["due"][:16].replace("T", " "))
+        lines.append(f"- {_plain(one['task'], LOOP_TASK_CHARS)}: waits for {what}, since {one['opened'][:16].replace('T', ' ')} UTC")
+    if len(found) > LOOPS_LINES:
+        lines.append(f"- (+{len(found) - LOOPS_LINES} more)")
+    return LOOPS_MARK + " (loops you keep for the person):\n" + "\n".join(lines)
+
+
 def stable_text(root: Path, open_tasks: Set[str], closed: Set[str], seen: Set[str]) -> str:
     """The stable block (see the head); empty when the home has nothing. The same text for every turn kind, so its fingerprint does not move with the kind."""
     root = Path(root)
@@ -134,8 +152,9 @@ def stable_text(root: Path, open_tasks: Set[str], closed: Set[str], seen: Set[st
             full = facts.get(found.group(1)) or one
             tagged = marked(full, open_tasks, closed, seen)
             index.append(one.rstrip() + tagged[len(full):])
+    tail = loops_text(root)  # cut last: the loops have their own room in STABLE_CHARS
     if not lines and not index and not skills and not names:
-        return ""
+        return tail.lstrip("\n")
     body = "Your home (change it only with a <harness-home> block, in a turn of the person's words or a correction):"
     if lines:
         body += "\nHouse rules:\n" + "\n".join(lines)
@@ -145,10 +164,13 @@ def stable_text(root: Path, open_tasks: Set[str], closed: Set[str], seen: Set[st
         body += "\nSkills in your home: " + ", ".join(skills)
     if names:
         body += "\nNames the person uses: " + "; ".join(f"'{ref}' = {task}" for ref, task in names.items())
-    return body if len(body) <= STABLE_CHARS else body[:STABLE_CHARS - 1] + "…"
+    room = STABLE_CHARS - len(tail)
+    return (body if len(body) <= room else body[:room - 1] + "…") + tail
 
 
 def fingerprint(text: str) -> str:
+    """The hash of the block without its follow-ups (see the head): a loop that opens or closes does not make the chat be told its home again."""
+    text = ("\n" + text).split(LOOPS_MARK, 1)[0].strip("\n")  # a block of loops only starts at the mark
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16] if text else ""
 
 
@@ -325,7 +347,7 @@ def learned(root: Path, data: Any, day: str = "") -> Dict[str, Any]:
                 done.update(listing_extras(root, done))
             elif op == "delete":
                 superlearn.mark_removed(root, data.get("item"))  # the sequence of a routine the person removes is never counted again
-            elif op in ("undo", "redo"):
+            elif op in ("undo", "redo", "restore"):  # anything that brings an item back: a routine whose SKILL.md is back is live again (no removed mark)
                 superlearn.sync_flags(root)
         return done
     except Exception:  # noqa: BLE001 - the page shows the refusal

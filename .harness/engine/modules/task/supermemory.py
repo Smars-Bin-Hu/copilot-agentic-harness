@@ -722,13 +722,13 @@ def change_op(root: Path, cid: Any, op: Any, day: str = "") -> Dict[str, Any]:
         return refuse("home")
 
 
-def person_change(root: Path, one: Dict[str, Any], via: str, day: str) -> Dict[str, Any]:
-    """A change of the person's own (a restore, a delete) is a change too: it has an id and an undo."""
+def person_change(root: Path, one: Dict[str, Any], via: str, day: str, why: str = "") -> Dict[str, Any]:
+    """A change of the person's own (a restore, a delete) is a change too: it has an id and an undo. `why`: a reason the diary line carries when the board made the change itself (`remove` with `via` `counted`)."""
     cid = f"H{max(change_numbers(root) or [0]) + 1}"
     record = {"id": cid, "at": superhome.now().strftime("%Y-%m-%dT%H:%M:%S%z"), "day": day, "turn": "", "from": via, "words": "", "say": "", "state": "applied", "redo_of": "", "ops": [one], "skipped": []}
     write_record(root, record)
     done_line, _ = line_of([one], [])
-    superjournal.append(root, "home", change=cid, via=via, ops=done_line, state="applied")
+    superjournal.append(root, "home", change=cid, via=via, ops=done_line, state="applied", **({"why": why} if why else {}))
     return {"ok": True, "change": cid, "state": "applied"}
 
 
@@ -757,8 +757,8 @@ def restore(root: Path, item: Any, version: Any, day: str = "") -> Dict[str, Any
         return refuse("home")
 
 
-def remove(root: Path, item: Any, day: str = "") -> Dict[str, Any]:
-    """Take one item away (its last version stays in the archive)."""
+def remove(root: Path, item: Any, day: str = "", via: str = "person", why: str = "") -> Dict[str, Any]:
+    """Take one item away (its last version stays in the archive). `via`: who did it; the board's own sweep of a rule nobody used (`superlearn`) passes `counted` and a `why`, and gets the same record, undo and `home` line."""
     root = Path(root)
     day = day or superhome.local_day()
     if not isinstance(item, str) or not shelf_of(item):
@@ -772,7 +772,7 @@ def remove(root: Path, item: Any, day: str = "") -> Dict[str, Any]:
                 return refuse("id")
             one = {"op": "drop", "shelf": shelf_of(item), "id": item, "tag": tag_of(current), "before": current, "after": None}
             code = replay(root, [one], True, day)
-            return refuse(code) if code else person_change(root, one, "person", day)
+            return refuse(code) if code else person_change(root, one, via, day, why)
     except TimeoutError:
         return refuse("home")
 

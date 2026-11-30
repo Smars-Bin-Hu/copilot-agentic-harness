@@ -2019,6 +2019,64 @@ class ExtensionTests(Rig):
         self.until("ext-1", "gone")
         self.assertEqual(self.service.present("ext-2")["state"], "connected")
 
+    def file(self) -> Dict[str, Any]:
+        return json.loads(hookserve.presence_file(self.root).read_text(encoding="utf-8"))
+
+    def test_on_presence_is_told_of_each_change_and_not_of_each_beat(self) -> None:
+        told: List[Tuple[str, Dict[str, Any]]] = []
+        self.service.on_presence = lambda session, record: told.append((session, record))
+        sock, _, key, nonce = self.connect("ext-1", "1" * 32)
+        for number in range(1, 4):
+            self.beat(sock, key, nonce, number)
+        time.sleep(0.15)
+        self.assertEqual([(session, record["state"]) for session, record in told], [("ext-1", "connected")])
+        sock.shutdown(socket.SHUT_RDWR)
+        self.until("ext-1", "gone")
+        time.sleep(0.1)
+        self.assertEqual([(session, record["state"]) for session, record in told], [("ext-1", "connected"), ("ext-1", "gone")])
+        self.assertEqual(told[1][1]["why"], "end")
+
+    def test_the_presence_file_follows_the_table(self) -> None:
+        one, _, _, _ = self.connect("ext-1", "1" * 32)
+        self.connect("ext-2", "2" * 32)
+        self.until("ext-2", "connected")
+        time.sleep(0.1)
+        found = self.file()
+        self.assertEqual(found["pid"], os.getpid())
+        self.assertIsInstance(found["at"], float)
+        self.assertEqual({name: record["state"] for name, record in found["sessions"].items()}, {"ext-1": "connected", "ext-2": "connected"})
+        self.assertEqual(found["sessions"]["ext-1"]["pid"], 4242)
+        one.shutdown(socket.SHUT_RDWR)
+        self.until("ext-1", "gone")
+        time.sleep(0.1)
+        gone = self.file()["sessions"]["ext-1"]
+        self.assertEqual((gone["state"], gone["why"]), ("gone", "end"))
+        self.assertEqual(set(gone), {"state", "since", "why", "pid"})
+        self.assertEqual(self.file()["sessions"]["ext-2"]["state"], "connected")
+
+    def test_a_failing_callback_or_an_unwritable_file_breaks_neither_presence_nor_judging(self) -> None:
+        def broken(session: str, record: Dict[str, Any]) -> None:
+            raise RuntimeError("no")
+        self.service.on_presence = broken
+        with mock.patch.object(hookserve.state, "atomic_write", side_effect=OSError("read only")):
+            sock, reader, key, nonce = self.connect("ext-1", "1" * 32)
+            self.assertEqual(self.service.present("ext-1")["state"], "connected")
+            output, why = hookclient.ask(json.dumps(REFUSED), self.root)
+            self.assertEqual(why, "")
+            self.assertEqual(output, self.plain(REFUSED))
+            self.beat(sock, key, nonce, 1)
+            sock.shutdown(socket.SHUT_RDWR)
+            self.assertEqual(self.until("ext-1", "gone")["why"], "end")
+        self.assertFalse(hookserve.presence_file(self.root).exists())
+
+    def test_the_file_goes_with_the_service(self) -> None:
+        self.connect("ext-1", "1" * 32)
+        self.until("ext-1", "connected")
+        time.sleep(0.1)
+        self.assertTrue(hookserve.presence_file(self.root).is_file())
+        self.service.stop()
+        self.assertFalse(hookserve.presence_file(self.root).exists())
+
     def test_judging_works_while_a_present_connection_is_open(self) -> None:
         sock, reader, key, nonce = self.connect()
         output, why = hookclient.ask(json.dumps(REFUSED), self.root)

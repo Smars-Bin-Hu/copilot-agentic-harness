@@ -205,10 +205,63 @@ class ExtensionFilesTests(Case):
             self.assertIn("hooks.mjs", self.lines())
 
     def test_the_messages_exist_in_both_languages(self) -> None:
-        for key in ("missing", "changed", "unchecked", "ok"):
+        for key in ("missing", "changed", "unchecked", "ok", "chats", "gone"):
             for language in ("en", "zh"):
                 data = json.loads((support.REPO / ".harness" / "engine" / "core" / f"messages.{language}.json").read_text(encoding="utf-8"))
                 self.assertIn(f"doctor.extension.{key}", data)
+
+
+class ExtensionChatsTests(Case):
+    """(hook extension, stage 2) `.harness/runtime/presence.json`, written by the board's hook service: how many board chats are connected, a warning for each that is gone."""
+
+    def put(self, sessions: Dict[str, Any], pid: Any = None) -> None:
+        path = self.root / ".harness" / "runtime" / "presence.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"at": 1.0, "pid": os.getpid() if pid is None else pid, "sessions": sessions}), encoding="utf-8")
+
+    def test_no_file_says_nothing(self) -> None:
+        doctor.check_extension_chats(self.report, self.root)
+        self.assertEqual(self.report.lines, [])
+
+    def test_all_connected_is_one_ok_line_with_the_number(self) -> None:
+        self.put({"s1": {"state": "connected", "since": 5.0, "pid": 1}, "s2": {"state": "connected", "since": 6.0, "pid": 2}})
+        doctor.check_extension_chats(self.report, self.root)
+        self.assertEqual(self.report.lines, ["[OK]    " + messages.text("doctor.extension.chats", n=2)])
+
+    def test_a_gone_chat_is_a_warning_with_the_task_name_the_time_and_the_reason(self) -> None:
+        task = self.root / ".workspace" / "sandbox" / "tasks" / "2026-11-29-fix-it"
+        task.mkdir(parents=True)
+        (task / ".task").mkdir()
+        (task / ".task" / "task.json").write_text(json.dumps({"status": "open", "name": "Fix it", "session_id": "s2"}), encoding="utf-8")
+        self.put({"s1": {"state": "connected", "since": 5.0, "pid": 1}, "s2": {"state": "gone", "since": 86400.0, "pid": 2, "why": "timeout"}, "s3": {"state": "gone", "since": 0.0, "pid": 3, "why": "end"}})
+        doctor.check_extension_chats(self.report, self.root)
+        warns = [line for line in self.report.lines if line.startswith("[WARN]")]
+        self.assertEqual(len(warns), 2, self.lines())
+        self.assertIn("Fix it", warns[0])
+        self.assertIn("1970-01-02 00:00:00 UTC", warns[0])
+        self.assertIn("timeout", warns[0])
+        self.assertIn("s3", warns[1])  # no task has it: the id is shown
+        self.assertIn("[OK]    " + messages.text("doctor.extension.chats", n=1), self.lines())
+        self.assertEqual(self.report.errors, 0)
+
+    def test_a_file_of_a_board_that_is_not_running_or_that_cannot_be_read_says_nothing(self) -> None:
+        self.put({"s1": {"state": "gone", "since": 5.0, "pid": 1, "why": "end"}}, pid=2 ** 22 - 3)
+        with mock.patch("hookclient.lookup", return_value=(None, "dead")):
+            doctor.check_extension_chats(self.report, self.root)
+        self.assertEqual(self.report.lines, [])
+        (self.root / ".harness" / "runtime" / "presence.json").write_text("{not json", encoding="utf-8")
+        doctor.check_extension_chats(self.report, self.root)
+        self.assertEqual(self.report.lines, [])
+
+    def test_it_is_a_records_step_right_after_the_extension_step(self) -> None:
+        self.assertIn("extension_chats", doctor.RECORD_STEPS)
+        self.assertEqual(doctor.STEPS.index("extension_chats"), doctor.STEPS.index("extension") + 1)
+
+    def test_the_missing_message_says_that_board_chats_do_not_start(self) -> None:
+        for language, said in (("en", "Board chats will not start"), ("zh", "看板的聊天无法启动")):
+            data = json.loads((support.REPO / ".harness" / "engine" / "core" / f"messages.{language}.json").read_text(encoding="utf-8"))
+            self.assertIn(said, data["doctor.extension.missing"])
+            self.assertNotIn("still run", data["doctor.extension.missing"])
 
 
 class HookStartFilesTests(Case):

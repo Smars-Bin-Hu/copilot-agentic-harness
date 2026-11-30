@@ -1,0 +1,99 @@
+"""Work-PC check: does the board look up the harness extension under the right id?
+
+Run in the harness folder (the one with `.harness`) while the board runs. Standard library only, Python 3.9+.
+It reads the harness's own records and the agent host's log; it changes nothing and sends nothing. No Copilot call.
+
+  python 2026-11-30-session-ids.py [hours]     hours of hook records to show (default 2)
+
+Part 1: the extension reports the Copilot SDK session id (presence.json). The board looks it up by the tail of the chat address
+(`ahp-session:/<id>`). The agent host log says which SDK id belongs to which chat address. If no extension id equals any chat
+address, the board can never find the extension of its own chats.
+Part 2: the last tool calls the hook judged: what the harness decided (`none` = it let the call pass) and who judged it (`via`).
+"""
+import json
+import re
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+ROOT = Path.cwd()
+RUNTIME = ROOT / ".harness" / "runtime"
+PRESENCE = RUNTIME / "presence.json"
+HOST = RUNTIME / "agent-host"
+HOOKLOGS = RUNTIME / "logs" / "vscode"
+LINE = re.compile(r"\[Copilot:([0-9a-f-]{36})\] Preparing SDK session: kind=(\w+), configuration=([\w-]+):/([0-9a-f-]{36})")
+
+
+def short(value):
+    return str(value or "")[:8]
+
+
+def links():
+    """{sdk id: chat address id} from every agent host log under the board's host folder, and the files read."""
+    found, files = {}, sorted(HOST.rglob("agenthost.log"), key=lambda p: p.stat().st_mtime) if HOST.is_dir() else []
+    for path in files:
+        try:
+            for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                match = LINE.search(line)
+                if match:
+                    found[match.group(1)] = match.group(4)
+        except OSError:
+            continue
+    return found, files
+
+
+def part1():
+    print("== Part 1: ids ==")
+    if not PRESENCE.is_file():
+        print("no presence.json: the board is not running, or no extension has connected yet")
+        return
+    sessions = (json.loads(PRESENCE.read_text(encoding="utf-8")).get("sessions") or {})
+    found, files = links()
+    print("agent host logs read: %d (%s)" % (len(files), files[-1] if files else "none found under " + str(HOST)))
+    print("chats in the host log: %d" % len(found))
+    addresses = set(found.values())
+    same = 0
+    print("extension id  state      in host log  its chat address  same id")
+    for sid, rec in sorted(sessions.items(), key=lambda item: -(item[1].get("since") or 0)):
+        address = found.get(sid)
+        equal = sid in addresses
+        same += 1 if equal else 0
+        print("%-12s  %-9s  %-11s  %-16s  %s" % (short(sid), rec.get("state"), "yes" if address else "no", short(address) or "-", "yes" if equal else "NO"))
+    if sessions and found and same == 0:
+        print("RESULT: no extension id equals a chat address: the board cannot find the extension of its chats (the cause)")
+    elif sessions and same == len(sessions):
+        print("RESULT: every extension id equals a chat address: the cause is something else")
+    else:
+        print("RESULT: mixed or not enough data (%d of %d equal)" % (same, len(sessions)))
+
+
+def part2(hours):
+    print()
+    print("== Part 2: tool calls of the last %g h ==" % hours)
+    since = datetime.now(timezone.utc) - timedelta(hours=hours)
+    rows = []
+    for path in sorted(HOOKLOGS.glob("*.jsonl"), key=lambda p: p.stat().st_mtime)[-40:] if HOOKLOGS.is_dir() else []:
+        try:
+            for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                try:
+                    row = json.loads(line)
+                    if row.get("event") != "PreToolUse":
+                        continue
+                    when = datetime.fromisoformat(str(row.get("at")).replace("Z", "+00:00"))
+                except (ValueError, TypeError, AttributeError):
+                    continue
+                if when >= since:
+                    rows.append((when, row))
+        except OSError:
+            continue
+    rows.sort(key=lambda item: item[0])
+    print("time      session   tool              kind     decision  via      why")
+    for when, row in rows[-20:]:
+        print("%s  %-8s  %-16s  %-7s  %-8s  %-7s  %s" % (when.astimezone().strftime("%H:%M:%S"), short(row.get("session_id")), str(row.get("tool_name"))[:16],
+                                                    str(row.get("tool_kind") or "")[:7], row.get("decision"), row.get("via"), row.get("why") or ""))
+    print("%d call(s) in all" % len(rows))
+
+
+if __name__ == "__main__":
+    part1()
+    part2(float(sys.argv[1]) if len(sys.argv) > 1 else 2.0)

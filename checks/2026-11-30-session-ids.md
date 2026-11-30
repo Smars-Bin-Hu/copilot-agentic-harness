@@ -1,0 +1,40 @@
+# 2026-11-30：看板是不是用错了号去找扩展
+
+1.9.0-beta 在公司电脑上的两个错：
+- "the harness extension did not connect within 30 s"；
+- 扩展明明都是 connected，任务还是被停："a call could not be judged"。
+
+猜的原因：同一个聊天有两个号。扩展报的是 Copilot 的会话号，看板拿聊天地址的号去找，永远对不上。Mac 上（host 1.148）已经看到这两个号不一样。这一步在公司电脑上确认。
+
+- 只读：脚本读 harness 自己的记录和 agent host 的日志，只打印，不改、不发任何东西。
+- 不花 credits，不用跑新任务。
+
+## 步骤
+
+1. 用 **1.9.0-beta 的新 harness 文件夹**，看板开着，刚才出过错的任务还在。
+2. 在这个文件夹（和 `.harness` 同一层）开 PowerShell，下载脚本：
+
+```powershell
+Invoke-WebRequest https://github.com/Smars-Bin-Hu/copilot-agentic-harness/raw/pc-tests/checks/2026-11-30-session-ids.py -OutFile 2026-11-30-session-ids.py
+```
+
+3. 运行：
+
+```powershell
+python .\2026-11-30-session-ids.py
+```
+
+**照片 1**：整段输出。
+
+刚才的错如果已经过去两个多小时，用 `python .\2026-11-30-session-ids.py 6`（看 6 小时）。
+
+## 怎么看
+
+- 第 1 段的最后一行：
+  - `RESULT: no extension id equals a chat address …`：原因对了。
+  - `RESULT: every extension id equals a chat address …`：原因不对，要接着查。
+- 第 2 段：被停的那一轮（时间对得上的几行）里，`decision` 是 `none`、`via` 是 `service`，就说明 harness 已经让这个调用通过，是看板后面把它拦了。
+
+## 修好以前
+
+1.9.0-beta 的其余检查先停。要用看板，在旧的 harness 文件夹里起。

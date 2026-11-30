@@ -75,6 +75,7 @@
    "/api/live": 10
   },
   "lobby.js": {
+   "/api/guardon": 1,
    "/api/making": 1
   },
   "machine.js": {
@@ -700,7 +701,8 @@
    },
    "/api/guardon": {
     "callers": [
-     "desk.js"
+     "desk.js",
+     "lobby.js"
     ]
    },
    "/api/hook-ack": {

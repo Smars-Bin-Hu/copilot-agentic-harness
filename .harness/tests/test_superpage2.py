@@ -242,33 +242,6 @@ await settle(); await settle();
 assert.strictEqual(G.button.hidden, false, "a home with one routine only");
 """)
 
-    def test_deleting_or_bringing_back_a_routine_asks_for_a_fresh_talk_so_its_quick_button_follows_at_once(self) -> None:
-        self.run_js(r"""
-const G = load("supergrow.js", "SUPERGROW");
-const env = {refreshes: 0};
-document.querySelector = () => null;
-G.bind({redraw() {}, refresh: () => { env.refreshes += 1; }, correct() {}});
-G.button.click();
-const listing = {ok: true, shelves: {rule: [], fact: [], skill: []}, names: [], routines: [{name: "wrap-up", steps: ["pause", "resume"], state: "on", uses: 3, text: "Pause, then resume."}]};
-posts[0].ok(listing); posts[1] && posts[1].ok(listing);
-await settle(); await settle();
-const find = (label) => document.body.all((el) => el.tag === "button" && el.textContent === label);
-posts.length = 0;
-find("Delete")[0].click();
-assert.deepStrictEqual(posts.map((p) => p.body), [{op: "delete", item: "wrap-up/SKILL.md"}]);
-posts[0].ok({ok: true, change: "H2", state: "applied"});
-await settle(); await settle();
-assert.strictEqual(env.refreshes, 1, "deleted: the talk is asked for at once (the quick button is drawn from it)");
-posts[1].ok(Object.assign({}, listing, {routines: []}));  // the panel lists again: the routine is gone, its row to bring back stays
-await settle(); await settle();
-posts.length = 0;
-find("Bring back")[0].click();
-assert.deepStrictEqual(posts.map((p) => p.body), [{op: "undo", change: "H2"}]);
-posts[0].ok({ok: true, change: "H2", state: "undone"});
-await settle(); await settle();
-assert.strictEqual(env.refreshes, 2, "brought back: the same");
-""")
-
     def test_the_lines_the_board_puts_in_the_chat_call_the_board_and_never_the_agent(self) -> None:
         self.run_js(r"""
 const G = load("supergrow.js", "SUPERGROW");

@@ -114,7 +114,7 @@ class AutorunTests(unittest.TestCase):
         script = source("super.js")
         self.assertIn('if (one.action === "autorun on") { nodes.push(autorunStart(row, one)); continue; }', script)
         self.assertIn("button.addEventListener(\"click\", () => SERVE.act(button, row, one));", body_of(script, "function autorunStart(row, one)"))
-        self.assertIn('if (item.action === "autorun on") return AUTORUN.start(row);', source("serve.js"))  # what SERVE.act does with it
+        self.assertIn('if (item.action === "autorun on") return AUTORUN.start(row, item.preset);', source("serve.js"))  # what SERVE.act does with it
 
     def test_only_a_stopped_autorun_card_offers_start(self) -> None:
         actions = [{"action": "autorun on", "command": ""}, {"action": "approve-plan", "command": "x"}, {"action": "close", "command": ""}]

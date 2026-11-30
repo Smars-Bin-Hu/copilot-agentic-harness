@@ -1,4 +1,4 @@
-.sa-bub.agent:has(.sf-did){min-width:min(440px,100%)}  /* a short answer with rows of what the board did: wide enough that the task names are not cut */
+.sf-did{min-width:min(400px,62vw)}  /* a short answer with rows of what the board did: the bubble grows wide enough that the task names are not cut */
 .sf-link{color:inherit;text-decoration:none;border-bottom:1px dotted var(--soft)}.sf-link:hover{border-bottom-style:solid}
 /* The super agent view: what superfeed.js draws (did rows, the acting line, the marks, the queued words, candidate buttons). Colours are the page's own variables. */
 .sf{margin-top:7px;display:flex;flex-direction:column;gap:5px;min-width:0}

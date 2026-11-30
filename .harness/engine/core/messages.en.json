@@ -5560,5 +5560,15 @@
   "settings.saved": "Saved",
   "settings.repos.sub": "The repositories the agent may work in.",
   "settings.packs.nokb": "These packs are turned on once a knowledge base is brought in.",
-  "settings.adv.older.go": "Bring its settings over"
+  "settings.adv.older.go": "Bring its settings over",
+  "super.diary.when.today": "Today",
+  "super.diary.when.day": "On this day",
+  "super.diary.pressed": "{when} the board pressed {n} for you; you pressed {m}.",
+  "super.diary.quiet": "{when} nothing was pressed.",
+  "super.diary.delivered": "Delivered: {tasks}.",
+  "super.diary.errors": "Errors: {tasks}.",
+  "super.diary.undone": "Taken back: {n}.",
+  "super.diary.loops": "Follow-ups closed: {n}.",
+  "super.diary.home": "Changes to its home: {n}.",
+  "super.diary.turns": "Turns with you: {n}."
 }

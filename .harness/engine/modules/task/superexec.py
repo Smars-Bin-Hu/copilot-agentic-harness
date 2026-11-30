@@ -21,9 +21,9 @@ import hashlib
 import json
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import superact, superbrief, superview
+from . import superact, superbrief, superundo, superview
 
-CAN_PRESS = ("send", "reopen", "steer", "stop", "pause", "resume", "close", "archive", "accept", "autorun off", "review set", "retry", "compact", "rename", "task link", "dismiss action", "save report")
+CAN_PRESS = ("send", "reopen", "steer", "stop", "pause", "resume", "close", "archive", "accept", "autorun off", "review set", "retry", "compact", "rename", "task link", "dismiss action", "save report", "follow")  # `follow` changes no task: the board only opens a follow-up in its book (`superloops`)
 # Card only (a typed code, the person's own decision, or a new task): approve-plan, confirm-req, approve-promote, approve-action, recover, review extend, review waive, review dismiss, autorun on, task allow, confirm, new, pick.
 CLOSED_ACTIONS = ("archive", "reopen", "save report")  # these name a closed task
 ALL_WORDS = ("all", "every", "everything", "全部", "所有")
@@ -156,6 +156,8 @@ def calls_of(key: str, proposal: Dict[str, Any], row: Dict[str, Any], words: str
         return [act_call(task, "task link", env=proposal["ref"], runner="on")]
     if key == "save report":
         return [put(task, "/api/report/save")]
+    if key == "follow":
+        return [{"path": superundo.LOOP_PATH, "body": dict({"task": task, "wait": proposal["wait"]}, **({"at": proposal["at"]} if proposal.get("at") else {}))}]  # not a board call: `superrun` runs it itself
     if key == "dismiss action":
         return [act_call(task, "dismiss action", code=code, reason="", note="") for code in held_codes(row)]
     return []
@@ -248,7 +250,7 @@ def decide(kind: str, words: Any, raw_items: Optional[List[Any]], rows: Any, ser
         task = str(proposal.get("task") or "")
         if found["ready"] and found["key"] in AFTER and any(one in AFTER[found["key"]] for one in pressed.get(task, [])) and (verdict == "no" or why == "working"):
             verdict, why, calls = "wait", "after", []
-        sig = json.dumps([found["key"], task, proposal.get("text") or "", proposal.get("ref") or "", proposal.get("n"), proposal.get("title") or ""], sort_keys=True)
+        sig = json.dumps([found["key"], task, proposal.get("text") or "", proposal.get("ref") or "", proposal.get("n"), proposal.get("title") or "", proposal.get("wait") or "", proposal.get("at") or ""], sort_keys=True)
         if verdict == "do" and sig in seen:
             verdict, why, calls = "no", "dup", []  # the same item twice in one answer is pressed once
         if verdict == "do":

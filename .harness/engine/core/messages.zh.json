@@ -5560,5 +5560,15 @@
   "settings.saved": "已保存",
   "settings.repos.sub": "agent 可以在里面工作的代码仓库。",
   "settings.packs.nokb": "带入知识库后，这些包才会打开。",
-  "settings.adv.older.go": "把它的设置带过来"
+  "settings.adv.older.go": "把它的设置带过来",
+  "super.diary.when.today": "今天",
+  "super.diary.when.day": "这一天",
+  "super.diary.pressed": "{when}它替你按了 {n} 下，你按了 {m} 下。",
+  "super.diary.quiet": "{when}没有按过什么。",
+  "super.diary.delivered": "交付了：{tasks}。",
+  "super.diary.errors": "出错了：{tasks}。",
+  "super.diary.undone": "撤回了 {n} 下。",
+  "super.diary.loops": "收尾的跟进：{n} 条。",
+  "super.diary.home": "它的家改了 {n} 次。",
+  "super.diary.turns": "和你聊了 {n} 轮。"
 }

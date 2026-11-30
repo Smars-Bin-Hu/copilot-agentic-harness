@@ -38,8 +38,11 @@ NOTED: Dict[str, str] = {}  # superview `why` -> kind, for the waits `superview`
 for _why in superview.BLOCKS + superview.DECISIONS:
     NOTED[_why] = "error" if _why == "error" else "stuck" if _why == "stuck" else "delivery" if _why == "accept" else "wait"
 NOTED["answered"] = "answered"
+LOOP_KINDS = ("loop-reply", "loop-done", "loop-late", "loop-time", "loop-dropped")  # the centre lines of the follow-up book (`superloops`): the `why` is the kind
+for _why in LOOP_KINDS:
+    NOTED[_why] = _why
 NOT_NOTED = ("cancelled",)  # the person stopped that turn themselves: no news
-KINDS = ("wait", "error", "stuck", "delivery", "answered")
+KINDS = ("wait", "error", "stuck", "delivery", "answered")  # the kinds the queue gives; the follow-up book adds LOOP_KINDS
 MAX_NOTES = 200  # the topic holds this many of today's notes (the newest); older ones are left out and counted
 LAG_LIMIT = 0.5  # seconds from the work that first sees an item to the push of the topic that holds its note
 QUEUE_MAX = 256  # notes waiting for the writer; past this a note stays in memory only
@@ -119,6 +122,7 @@ class Notes:
         self.lost = 0  # notes the journal did not take
         self.notes: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()  # today's notes, oldest first
         self.known: Set[Tuple[str, str, str]] = set()  # (task, why, since) noted
+        self.loop_open: Optional[Callable[[str], bool]] = None  # `superloops.Loops.is_open`: a `loop-late` line is handled when its loop is no longer open
         self.sent: Dict[str, str] = {}  # task -> time of the last send of the super agent (from the journal)
         self.worked: Set[str] = set()  # sent-to tasks seen to work since
         self._day = ""
@@ -216,6 +220,16 @@ class Notes:
                 out.append(self._add(task, "answered", sent, words_of(back) if back else ""))
         return out
 
+    def add_loop(self, task: str, why: str, since: str, said: str = "") -> str:
+        """A centre line of the follow-up book (`superloops`): `why` is one of LOOP_KINDS, `since` the loop (`L17`, or `L17:1` for the second reminder). Returns the id of the note, "" for a `why` that is not one."""
+        if why not in LOOP_KINDS:
+            return ""
+        with self.lock:
+            self._sync()
+            if (task, why, since) in self.known:
+                return ""
+            return self._add(task, why, since, said)
+
     def _add(self, task: str, why: str, since: str, said: str) -> str:
         moment = superhome.now()
         at = stamp(moment)
@@ -273,6 +287,16 @@ class Notes:
         with self.lock:
             return len(self.notes)
 
+    def _handled(self, note: Dict[str, Any], waits: Set[Tuple[str, str, str]], open_tasks: Set[str], waiting: Set[str]) -> bool:
+        why = note["why"]
+        if why == "answered":
+            return note["task"] not in open_tasks or note["task"] not in waiting
+        if why == "loop-late":  # handled when the loop it reminds of is closed or gone
+            return not (callable(self.loop_open) and self.loop_open(str(note["since"]).split(":")[0]))
+        if why in LOOP_KINDS:
+            return True  # news, nothing to do
+        return (note["task"], why, note["since"]) not in waits
+
     # --- the topic -----------------------------------------------------------------------------------
 
     def topic(self, view: Dict[str, Any]) -> Dict[str, Any]:
@@ -284,6 +308,6 @@ class Notes:
             waiting = {str(item.get("task")) for item in items}  # an answer is open while its task still waits for the person
             notes = list(self.notes.values())
             out = [{"id": note["id"], "task": note["task"], "kind": kind_of(note["why"]), "said": note["said"], "at": note["at"],
-                    "handled": (note["task"] not in open_tasks or note["task"] not in waiting) if note["why"] == "answered" else (note["task"], note["why"], note["since"]) not in waits}
+                    "handled": self._handled(note, waits, open_tasks, waiting)}
                    for note in notes[-MAX_NOTES:]]
             return {"items": out, "more": max(0, len(notes) - MAX_NOTES), "memory_only": self.lost > 0}

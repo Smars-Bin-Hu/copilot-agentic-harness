@@ -261,6 +261,8 @@ class Brain:
         self.retry_at = 0.0  # time.time() before which an error is not tried again (memory only)
         self.release: Optional[Callable[[], Any]] = None  # presses what is held and due (`superrun.Runner.release`); None: nothing is held
         self.holding: Optional[Callable[[], bool]] = None  # something is held (`superrun.Runner.waiting`): the thread looks again until it is pressed or taken back
+        self.loops: Optional[Any] = None  # the follow-up book (`superloops.Loops`): `talk` carries its summary for the tray
+        self.away: Optional[Any] = None  # `superday.Away`: `talk` carries the block "while you were away" after a return
         self.run = run  # `run(turn_id, kind, words, agent_text, picked, token) -> [result]` carries out what the words asked; None: nothing is ever carried out
         self.threaded = threaded
         self.pairing = ""  # the pairing token of the browser that typed last (memory only: never in a file, a log or an answer)
@@ -476,7 +478,12 @@ class Brain:
             ready = bool(self.link.status().get("ready"))
             state = "asleep" if not ready else "thinking" if self.running(rec) else "tired" if spent >= limit else "idle"
             self.poke(rec)
-            return {"state": state, "spent": round(spent, 3), "limit": limit, "base": base, "extra": extra, "acting": self.acting, "messages": messages, "asks": [superroute.public(item) for item in rec["asks"]], "says": list(rec["says"]), "accounts": superaccounts.totals(rec, 0)}
+            out = {"state": state, "spent": round(spent, 3), "limit": limit, "base": base, "extra": extra, "acting": self.acting, "messages": messages, "asks": [superroute.public(item) for item in rec["asks"]], "says": list(rec["says"]), "accounts": superaccounts.totals(rec, 0)}
+            out["loops"] = self.loops.summary() if self.loops is not None else {"open": 0, "overdue": 0, "items": []}  # step 21: what the person waits for (code only)
+            away = self.away.block() if self.away is not None else None
+            if away is not None:
+                out["away"] = away  # step 21: the block of the last return, until the person has read it
+            return out
 
     def undoable(self, did: Dict[str, List[Dict[str, Any]]]) -> Dict[str, List[Dict[str, Any]]]:
         """The results of the turns with `undo` (and the state the journal says now: held, how it ended, undone), worked out from today's journal each time, so a page that was reloaded shows the right state.

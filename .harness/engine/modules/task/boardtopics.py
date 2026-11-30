@@ -141,6 +141,7 @@ class Side:
         root = getattr(board, "root", None)
         self.notes: Optional[supernotes.Notes] = supernotes.Notes(root) if root is not None else None  # step 6: the news of the tasks, written by code (a board with no root, a unit test of the hub, has none)
         self._nversion = 0
+        self._lversion = 0  # the follow-up book's number the talk was last worked out with (`superloops`)
         self._ncode = 0  # the notes of today the talk's `accounts` counted
         self._sums: Dict[Any, str] = {}  # the stop summaries the notes were last joined with (by the `says` id)
         self.lags: "deque[Dict[str, Any]]" = deque(maxlen=64)  # per new note: when the work saw the item, when its topic was ready, when a reader was sent it (`lag`)
@@ -166,7 +167,7 @@ class Side:
                 self._work_view(now)
             elif self.notes is not None and self.notes.version != self._nversion:
                 self._refresh_notes(now)  # the writer could not take a note: the topic says `memory_only` at once
-            if self.talk is None or moved or self._noted() or now - self._talk_at >= (TALK_THINKING if thinking else TALK_EVERY):
+            if self.talk is None or moved or self._noted() or self._looped() or now - self._talk_at >= (TALK_THINKING if thinking else TALK_EVERY):
                 self._work_talk(now)
             if moved:
                 self._mark, self._last = mark, now
@@ -188,6 +189,18 @@ class Side:
                 self._nversion = self.notes.version
             except Exception:  # noqa: BLE001 - the queue goes without notes
                 trouble("super topic: the notes failed")
+        loops = getattr(self.board, "loops", None)
+        if loops is not None:  # step 21: the follow-up book looks at the queue each time it is worked out (no thread of its own); its centre lines are notes
+            try:
+                if self.notes is not None:
+                    self.notes.loop_open = loops.is_open
+                if loops.check(found, self.notes.add_loop if self.notes is not None else None):
+                    if self.notes is not None:
+                        found["notes"] = self.notes.topic(found)
+                        self._join(found["notes"])
+                        self._nversion = self.notes.version
+            except Exception:  # noqa: BLE001 - the queue goes without the book's news
+                trouble("super topic: the follow-up book failed")
         self.view, self.vrev, self._vsig, self._vexact, self._vtime = self._put(found, self.vrev, self._vsig, self._vexact, self._vtime, now)
         for ident in fresh:
             self.lags.append({"id": ident, "seen": now, "ready": self.clock(), "rev": self.vrev, "pushed": None, "lag": None})
@@ -221,6 +234,11 @@ class Side:
                     record["pushed"], record["lag"] = now, now - record["seen"]
                     meter.add("super.note.lag", record["lag"])
 
+    def _looped(self) -> bool:
+        """The follow-up book changed since the talk was worked out: the talk's `loops` (the tray) changes."""
+        loops = getattr(self.board, "loops", None)
+        return loops is not None and loops.version != self._lversion
+
     def _noted(self) -> bool:
         """A note was written since the talk was worked out: its `accounts` count changes."""
         return self.notes is not None and isinstance(self.talk, dict) and isinstance(self.talk.get("accounts"), dict) and self.notes.today() != self._ncode
@@ -235,6 +253,9 @@ class Side:
         if self.notes is not None and isinstance(found.get("accounts"), dict):  # the chat does not know the notes: code does
             self._ncode = self.notes.today()
             found = dict(found, accounts=superaccounts.with_notes(found["accounts"], self._ncode))
+        loops = getattr(self.board, "loops", None)
+        if loops is not None:
+            self._lversion = loops.version
         self.talk, self.trev, self._tsig, self._texact, self._ttime = self._put(found, self.trev, self._tsig, self._texact, self._ttime, now)
         sums = {item["id"]: item["summary"] for item in found.get("says") or [] if isinstance(item, dict) and item.get("summary")}
         if sums != self._sums:

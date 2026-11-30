@@ -82,7 +82,7 @@ from . import rewind
 from . import tasksize
 from . import wallpaper
 from . import superbrain, superdirect, superfacts, superhome, superpreview, superroute, superview, taskreopen
-from . import superrun
+from . import superday, superjournal, superloops, superrun
 from . import taskagents
 from . import accept, autorun, boardacts, boardpairs, autorun_board, boardterm, chatask, chatnew, chatsend, common, gatereview, health, intake, mdtree, task as task_ops, taskarchive, taskboard, taskdesk, taskfiles, taskhtml, taskinbox, taskinsight, tasklife, tasksub, taskreview, vslink
 from . import ready as readiness
@@ -97,14 +97,14 @@ KNOWN_POST = frozenset((
     "/api/intake", "/api/integrity", "/api/kb", "/api/language", "/api/live", "/api/machine", "/api/making", "/api/meter", "/api/pair", "/api/queue",
     "/api/reach", "/api/ready", "/api/reboard", "/api/reopen", "/api/report/save", "/api/resume", "/api/rewind", "/api/rounds", "/api/run", "/api/send", "/api/setting",
     "/api/setup", "/api/shutdown", "/api/skill", "/api/status", "/api/steer", "/api/stop", "/api/super", "/api/super/ask", "/api/super/history",
-    "/api/super/history/act", "/api/super/preview", "/api/super/pulse", "/api/super/recharge", "/api/super/route", "/api/super/send",
-    "/api/super/settings", "/api/super/talk", "/api/super/undo", "/api/super/unqueue", "/api/tell", "/api/term", "/api/title", "/api/undo", "/api/unqueue", "/api/verdict", "/api/void", "/api/wall",
+    "/api/super/history/act", "/api/super/preview", "/api/super/pulse", "/api/super/recharge", "/api/super/route", "/api/super/seen", "/api/super/send",
+    "/api/super/settings", "/api/super/day", "/api/super/talk", "/api/super/undo", "/api/super/unqueue", "/api/tell", "/api/term", "/api/title", "/api/undo", "/api/unqueue", "/api/verdict", "/api/void", "/api/wall",
     "/api/wallfolder", "/api/wallpick", "/api/stream", "/api/state", "/api/notice", "/api/part", "/api/look",
 ))  # 1.9.x: the POST paths the handler answers; the meter names any other path `http POST other` (test_meter checks this list against the handler)
 READ_ONLY = frozenset((
     "/api/board", "/api/callrecord", "/api/company", "/api/connections", "/api/copilot-account", "/api/desk", "/api/doctor-again", "/api/file", "/api/gh", "/api/kb", "/api/live", "/api/machine", "/api/meter",
     "/api/look", "/api/notice", "/api/pair", "/api/part", "/api/reach", "/api/ready", "/api/reopen", "/api/rounds", "/api/shutdown", "/api/state", "/api/status", "/api/stream", "/api/super", "/api/super/history", "/api/super/preview",
-    "/api/super/pulse", "/api/super/talk", "/api/term", "/api/wall", "/api/wallfolder", "/api/wallpick",
+    "/api/super/pulse", "/api/super/talk", "/api/super/seen", "/api/super/day", "/api/term", "/api/wall", "/api/wallfolder", "/api/wallpick",
 ))  # 1.9.x: the POST paths that change no task file, approval, queue or chat (they read, or change a setting of the person): the board calls `hub.touch()` after every other POST.
 # A path missing here costs a rebuild of every task each time it is called, so a path the pages poll (/api/desk, /api/super, /api/super/talk, /api/super/pulse) must never be missing.
 PREVIEWS = ("/api/act", "/api/batch", "/api/close")  # these read when the body says `step`: preview (or steps): the call changes nothing
@@ -468,8 +468,12 @@ class Board:
         self.version = disk_version(root)  # the release this process loaded: code changed on disk is not used until the board starts again (B63)
         self.checker = reachcheck.Checker(root)  # the board looks at the outside connections itself, in the background (1.7.19)
         self.brain = superbrain.Brain(root, self.link, self.rows, served=lambda: self.served)  # 1.8.1: the super agent chat (`/api/super/ask`, `/api/super/talk`)
-        self.super_run = superrun.Runner(root, self.press, self.rows, lambda: self.served)  # 1.9: when a turn the person typed ends, the board presses what the words asked (`superexec` decides, `press` is the page's own path)
+        self.loops = superloops.Loops(root)  # step 21: what the person waits for (`loops.json`); the topic's work checks it, the runner opens it
+        self.away = superday.Away(root)  # step 21: the last time the Super page was seen, and the block "while you were away"
+        self.brain.loops, self.brain.away = self.loops, self.away
+        self.super_run = superrun.Runner(root, self.press, self.rows, lambda: self.served, loops=self.loops)  # 1.9: when a turn the person typed ends, the board presses what the words asked (`superexec` decides, `press` is the page's own path)
         self.brain.run = self.super_run.run
+        self.acts.pressed = self.journal_pressed
         self.brain.release, self.brain.holding = self.super_run.release, self.super_run.waiting  # the brain's thread presses what was held and is due (a `send` is held 10 s so that the person can take it back)
         try:
             self.super_run.expire()  # a press that was held when the last board stopped is never pressed now
@@ -644,6 +648,14 @@ class Board:
             if time.monotonic() >= end:
                 return {"status": "timeout", "code": 0, "body": {}}
             time.sleep(0.02)
+
+    def journal_pressed(self, cid: str, path: str, data: Dict[str, Any], state: str) -> None:
+        """Step 21: a call a page made ended: one `pressed` line of the super agent's journal (`by: you`), so that "today" counts what the person pressed too. What the runner pressed (the super agent's own, and the person's undo or redo of one) has its `did` lines already."""
+        if path in boardacts.QUIET_PATHS or self.super_run.owns(cid):
+            return
+        act, _cls = boardacts.describe(path, data)
+        task = data.get("task") if isinstance(data.get("task"), str) else ""
+        superjournal.append(self.root, "pressed", by="you", task=task, act=act, result=state, cid=cid)
 
     def rows(self) -> Dict[str, Any]:
         """The rows of the board as the page draws them, and how many older closed tasks are left out: the last answer the hub holds, from memory. With no hub (a Board built by hand in a test, before `start_hub`) the work is done from the files, as the hub's own build does."""
@@ -3651,6 +3663,20 @@ def handler_for(board: Board) -> type:
                         print(say("serve.did", action=f"super history {data.get('action')}", task=str(data.get("day"))), flush=True)
                     return self.answer(200, result)
                 except Exception as error:  # noqa: BLE001 - the panel shows the refusal
+                    return self.answer(500, {"error": str(error)})
+            if path == "/api/super/seen":  # step 21: the Super page is in front ({ack?: the id of the block "while you were away" the person read}); the page says so once a minute. {ok: true, away: <block> | null}. It keeps a time and changes no task: the paired browser only
+                if not board.paired(self.token()):
+                    return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
+                try:
+                    return self.answer(200, board.away.seen(data.get("ack")))
+                except Exception as error:  # noqa: BLE001 - the page tries again in a minute
+                    return self.answer(500, {"error": str(error)})
+            if path == "/api/super/day":  # step 21: one day of the super agent, from its journal ({day?: yyyy-mm-dd, lang?: en | zh}): {ok: true, day, days, counts, rows, more, diary} or {ok: false, why: day | read}. It reads what the board did and what the person pressed: the paired browser only
+                if not board.paired(self.token()):
+                    return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
+                try:
+                    return self.answer(200, superday.day(board.root, data.get("day"), data.get("lang") if isinstance(data.get("lang"), str) else None))
+                except Exception as error:  # noqa: BLE001 - the page shows it could not read
                     return self.answer(500, {"error": str(error)})
             if path == "/api/super/pulse":  # 1.8.47: a mark of the bound chats from memory, asked often; the page runs its full /api/super poll when the mark changes
                 try:

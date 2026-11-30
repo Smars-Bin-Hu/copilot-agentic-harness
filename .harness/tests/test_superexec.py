@@ -288,6 +288,7 @@ class CallTests(unittest.TestCase):
             ("compact", f"compact {A}", act(A, "compact"), open_row(A, chat=idle), [("/api/compact", {"task": A})]),
             ("rename", f"rename {A}", act(A, "rename", title=" Nightly "), open_row(A), [("/api/title", {"task": A, "title": "Nightly"})]),
             ("task link", f"link {A} to ado:123", act(A, "task link", ref="ado:123"), open_row(A), [("/api/act", {"action": "task link", "task": A, "env": "ado:123", "runner": "on", "step": "act"})]),
+            ("follow", f"tell me when {A} is done", {"kind": "follow", "task": A, "wait": "done"}, open_row(A), [("super:loop", {"task": A, "wait": "done"})]),  # no board call: `superrun` runs it against the follow-up book
             ("save report", f"save a report of {A}", act(A, "save report"), open_row(A), [("/api/report/save", {"task": A})]),
             ("dismiss action", f"dismiss the call of {A}", act(A, "dismiss action"), open_row(A, **{"super": {"calls": [{"code": "k1"}, {"code": "k2"}]}}),
              [("/api/act", {"action": "dismiss action", "task": A, "step": "act", "code": code, "reason": "", "note": ""}) for code in ("k1", "k2")]),

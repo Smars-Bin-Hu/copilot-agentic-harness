@@ -2098,14 +2098,6 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       drawStatus(); drawBanner(); drawInput(); applyMood(); markBusy();
       first = false;
       emit();
-      morning();
-    }
-    // The first open of the day: the agent sums up what waits, once a day in this browser, when it is free and nobody talked to it yet today (about 0.2 Credits).
-    function morning() {
-      if (!shown || !talk || talk.state !== "idle" || (talk.messages || []).length || !((data && data.items) || []).length) return;
-      const today = new Date().toISOString().slice(0, 10);
-      try { if (localStorage.getItem("super.morning") === today) return; localStorage.setItem("super.morning", today); } catch (error) { return; }  // no storage: no automatic call, the button stays
-      ask({kind: "summary"}, t("super.quick.summary"));
     }
     // 1.9.x: with the store on, the stream carries the queue and the talk (topic `super`: boardtopics.py), so the polls below are the fallback: they run only while the stream does not carry the topic
     // (it is down or not yet said its first line). The stream is asked for while this view is shown or watched.

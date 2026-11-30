@@ -445,7 +445,7 @@ class ReopenTests(DirectCase):
 
 WEB = Path(__file__).resolve().parents[1] / "engine" / "modules" / "task" / "web"
 CORE = Path(__file__).resolve().parents[1] / "engine" / "core"
-NOT_WORDS = {"super.chatfold", "super.morning", "super.direct"}  # keys of the browser's storage, not message keys
+NOT_WORDS = {"super.chatfold", "super.direct"}  # keys of the browser's storage, not message keys
 
 
 class PageWords(unittest.TestCase):

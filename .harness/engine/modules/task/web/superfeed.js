@@ -52,6 +52,7 @@ const SUPERFEED = (function () {
   }
   const held = (one) => obj(one.did).status === "held";
   const redrawAll = () => { for (const entry of nodes.values()) draw(entry, entry.message); };
+  const UNDO_FREE = 4500;
   // The call of Undo and Redo: a plain paired call (not the action table of actions.js: its `cid` is the target of a press, and here `cid` is the press that is taken back).
   function callUndo(cid, op) {
     if (!cid || calling.has(cid)) return;
@@ -68,7 +69,8 @@ const SUPERFEED = (function () {
     try { call = SERVE.post("/api/super/undo", {cid, op}); } catch (error) { call = Promise.reject(error); }
     call.then((answer) => {
       if (answer && answer.ok === false) { fail(answer.why); return; }
-      calling.set(cid, Date.now());  // stays off until the talk that shows the new state (`settle` frees it)
+      calling.set(cid, Date.now());  // stays off until the talk that shows the new state (`settle` frees it), or UNDO_FREE ms at most: a talk that does not change calls no `settle`
+      setTimeout(() => { if (calling.has(cid) && Date.now() - calling.get(cid) >= UNDO_FREE - 100) { calling.delete(cid); redrawAll(); } }, UNDO_FREE);
       if (ctx && typeof ctx.refresh === "function") ctx.refresh();
     }, (error) => { const data = error && error.data; fail((data && (data.why || data.error)) || (error && error.message)); });
   }

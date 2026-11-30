@@ -379,3 +379,19 @@ class PackTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ArchivedSinceTests(unittest.TestCase):
+    """Lab run 2026-11-30: "accept, then archive" left an Undo on the accept row, and a reopen of an archived task has nothing to reopen."""
+
+    @staticmethod
+    def pressed(task: str, act: str, cid: str) -> List[Dict[str, Any]]:
+        return [{"kind": "did", "state": "start", "by": "super", "task": task, "act": act, "cid": cid}, {"kind": "did", "state": "done", "by": "super", "task": task, "act": act, "cid": cid}]
+
+    def test_an_accept_can_be_undone_until_the_task_is_archived(self) -> None:
+        lines = self.pressed("t-one", "accept", "c-1")
+        self.assertEqual(superundo.annotate([{"cid": "c-1", "status": "done"}], lines)[0]["undo"]["can"], "undo")
+        lines += self.pressed("t-one", "archive", "c-2")
+        self.assertEqual(superundo.annotate([{"cid": "c-1", "status": "done"}], lines)[0]["undo"]["can"], "none")
+        lines += self.pressed("t-two", "close", "c-3")
+        self.assertEqual(superundo.annotate([{"cid": "c-3", "status": "done"}], lines)[0]["undo"]["can"], "undo")  # another task's archive does not count

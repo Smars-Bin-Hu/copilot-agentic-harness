@@ -56,6 +56,7 @@ class FeedWordsTests(unittest.TestCase):
             self.assertNotIn(word, text)
         self.assertEqual(text.count("setInterval("), 1)  # the countdown of the held rows
         self.assertIn("clearInterval(clockTimer)", text)  # and it stops when no held row is left
+        self.assertIn("UNDO_FREE);", text)  # lab run 2026-11-30: a talk that does not change calls no settle, so the Undo/Redo buttons are freed by time too
         self.assertEqual(re.findall(r'SERVE\.post\("([^"]+)"', text), ["/api/super/undo", "/api/super/unqueue"])
         self.assertNotIn("ACTIONS", text)  # a plain paired call: the `cid` of the ACTIONS machinery is the target of a press, here it is the press taken back
 

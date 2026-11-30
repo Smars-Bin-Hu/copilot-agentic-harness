@@ -161,10 +161,13 @@ def can_of(info: Optional[Dict[str, Any]]) -> Dict[str, str]:
 def annotate(results: List[Dict[str, Any]], lines: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Copies of the results of a turn, each with `undo`, and, for a press the journal tells more of, `status` (and `said`): a held press is `held` until it is pressed, then how it ended; a taken back one is `undone`."""
     out: List[Dict[str, Any]] = []
+    archived = {str(line.get("task") or "") for line in lines if line.get("kind") == "did" and line.get("act") == "archive" and line.get("state") == "done"}
     for item in results:
         one = dict(item)
         info = trace(lines, item.get("cid")) if item.get("status") else None
         one["undo"] = can_of(info)
+        if one["undo"]["can"] == "undo" and info and info.get("act") in ("close", "accept") and str(info.get("task") or "") in archived:
+            one["undo"] = {"can": "none", "due": "", "via": ""}  # archived since: there is nothing on the board to reopen
         if info is not None and info["state"]:
             state = info["state"]
             one["status"] = {"held": "held", "start": "held", "undone": "undone", "expired": "expired", "failed": info["end"] or "failed"}.get(state, state)

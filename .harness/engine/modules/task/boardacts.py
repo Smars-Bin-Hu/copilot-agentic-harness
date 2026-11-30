@@ -88,6 +88,7 @@ class Acts:
         self.stamps: "OrderedDict[str, List[str]]" = OrderedDict()
         self.locks: Dict[str, threading.Lock] = {}  # one call of a task at a time (as the requests of one page were in order), others of other tasks go on
         self.on = True  # a test or an operator may switch it off
+        self.pressed: Optional[Callable[[str, str, Dict[str, Any], str], Any]] = None  # step 21: `pressed(cid, path, data, state)` is told when a call a page made ends (the journal of the super agent keeps "you pressed this"); a helper: it never raises into the call
         self.ended: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()  # cid -> how it ended (`state`, HTTP `status`, `body`): what `Board.press` waits for; bounded like `seen`
 
     # ---- what is taken
@@ -128,7 +129,7 @@ class Acts:
             self.running += 1
         try:
             told = threading.Event()  # the thread waits for it: "accepted" is announced only once the thread is really running, and always before the outcome in the numbering
-            threading.Thread(target=self._run, args=(cid, (str(data.get("task") or "")[:200] if isinstance(data.get("task"), str) and data.get("task") else "path:" + path), work, raw, since, told), name="board-act", daemon=True).start()
+            threading.Thread(target=self._run, args=(cid, (str(data.get("task") or "")[:200] if isinstance(data.get("task"), str) and data.get("task") else "path:" + path), work, raw, since, told, by, path, data), name="board-act", daemon=True).start()
         except Exception:  # noqa: BLE001 - no thread to be had: the caller works it out itself
             with self.lock:
                 self.running -= 1
@@ -162,7 +163,7 @@ class Acts:
         with self.lock:
             return self.locks.setdefault(name, threading.Lock())
 
-    def _run(self, cid: str, key: str, work: Callable[[], Tuple[int, Dict[str, Any], List[str], bool]], raw: bool = False, since: float = 0.0, told: Optional[threading.Event] = None) -> None:
+    def _run(self, cid: str, key: str, work: Callable[[], Tuple[int, Dict[str, Any], List[str], bool]], raw: bool = False, since: float = 0.0, told: Optional[threading.Event] = None, by: str = "page", path: str = "", data: Optional[Dict[str, Any]] = None) -> None:
         if told is not None:
             told.wait(5.0)  # never longer: a missing "accepted" must not hold the work
         names: List[str] = []
@@ -217,6 +218,11 @@ class Acts:
             try:
                 hub.announce(dict(line, cid=cid))
             except Exception:  # noqa: BLE001 - the page's own timeout tells it that no word came
+                pass
+        if by == "page" and callable(self.pressed):
+            try:
+                self.pressed(cid, path, data or {}, str(line.get("state") or ""))
+            except Exception:  # noqa: BLE001 - the journal of the super agent is a helper
                 pass
         with self.lock:  # after the event, so a caller that sees the outcome here finds the event told
             self.ended[cid] = {"state": line.get("state"), "status": status, "body": body if isinstance(body, dict) else {}, "why": line.get("why", "")}

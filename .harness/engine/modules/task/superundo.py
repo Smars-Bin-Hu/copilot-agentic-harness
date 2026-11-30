@@ -8,7 +8,7 @@
   annotate(results, lines)  the results of a turn with `undo` and the state the journal says now (a held press shows `held`, then how it ended).
   pack(calls, text) / unpack(line)  the calls of a press as a journal line keeps them (JSON text; the text of a send is left out, the line's `text` holds it).
 
-Held: `send`, `steer`, a `reopen` that carries text, and `archive` (HOLD_ACTS). Reversible: pause, resume, close, accept, rename, review set, task link (REVERSE). `autorun off` is taken back with the page's Start form (`form`).
+Held: `send`, `steer`, a `reopen` that carries text, and `archive` (HOLD_ACTS). Reversible: pause, resume, close, accept, rename, review set, task link, follow (REVERSE; a `follow` is taken back by removing its loop). `autorun off` is taken back with the page's Start form (`form`).
 Everything else (stop, retry, compact, dismiss action, save report) cannot be taken back. An `archive` has no restore: its undo is the cancel while it is held.
 """
 
@@ -19,7 +19,8 @@ import json
 from typing import Any, Dict, List, Optional, Tuple
 
 HOLD_ACTS = ("send", "steer", "reopen", "archive")  # not pressed at once: the board waits HOLD seconds, so that the person can take them back
-REVERSE = ("pause", "resume", "close", "accept", "rename", "review set", "task link")
+REVERSE = ("pause", "resume", "close", "accept", "rename", "review set", "task link", "follow")
+LOOP_PATH, LOOP_OFF = "super:loop", "super:loop/off"  # the calls of a `follow`: not board calls, `superrun` runs them against the follow-up book (`superloops`)
 REDO_ACTS = HOLD_ACTS + REVERSE  # the acts whose calls the journal keeps, so that a redo can press them again
 FORM = ("autorun off",)  # taken back by the page: the Start form, with the typed code
 ENDS = ("done", "failed", "not-applied", "undone", "expired")
@@ -180,6 +181,8 @@ def reverse(info: Dict[str, Any]) -> Optional[Tuple[str, str, Dict[str, Any]]]:
     if act == "review set":
         was = info.get("was")
         return ("review set", "/api/act", {"action": "review set", "task": task, "n": was, "step": "act"}) if info.get("has_was") and isinstance(was, int) and not isinstance(was, bool) else None
+    if act == "follow":
+        return "follow off", LOOP_OFF, {"task": task, "cid": str(info.get("cid") or "")}
     if act == "task link":
         if info.get("changed") is not True or not info.get("calls_whole", True):
             return None  # the press added nothing (already linked), or the item is not kept whole: taking the link off would undo someone else's

@@ -5609,5 +5609,15 @@
   "super.home.why.failed": "写不进去",
   "super.home.why.words": "说一句哪里不对",
   "super.home.why.change": "没有可以纠正的改动",
-  "super.home.redo.what": "那次改动哪里不对？输入 /redo，后面写要改什么。"
+  "super.home.redo.what": "那次改动哪里不对？输入 /redo，后面写要改什么。",
+  "super.diary.when.today": "今天",
+  "super.diary.when.day": "这一天",
+  "super.diary.pressed": "{when}它替你按了 {n} 下，你按了 {m} 下。",
+  "super.diary.quiet": "{when}没有按过什么。",
+  "super.diary.delivered": "交付了：{tasks}。",
+  "super.diary.errors": "出错了：{tasks}。",
+  "super.diary.undone": "撤回了 {n} 下。",
+  "super.diary.loops": "收尾的跟进：{n} 条。",
+  "super.diary.home": "它的家改了 {n} 次。",
+  "super.diary.turns": "和你聊了 {n} 轮。"
 }

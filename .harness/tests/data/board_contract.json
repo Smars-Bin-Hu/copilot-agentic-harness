@@ -931,6 +931,9 @@
      "super.js"
     ]
    },
+   "/api/super/day": {
+    "no_caller": "step 21: one day of the super agent for the Today page and the diary; the page that calls it is a later step"
+   },
    "/api/super/history": {
     "callers": [
      "superhist.js"
@@ -961,6 +964,9 @@
    },
    "/api/super/route": {
     "no_caller": "the 1.8.2 ask-a-task call; the Super view no longer calls it"
+   },
+   "/api/super/seen": {
+    "no_caller": "step 21: the Super page says once a minute that it is in front (the away block); the page that calls it is a later step"
    },
    "/api/super/send": {
     "callers": [

@@ -14,6 +14,8 @@ and the result has `status: "held"`. The calls and the pairing token wait in mem
 `undo(token, cid, op)` is the `/api/super/undo` endpoint: `undo` cancels a held press (nothing is pressed) or presses the reverse of a done one (`superundo.reverse`; a new `cid`, `by: "person"`, `undo_of`); `redo` presses the original again (`redo_of`; a held kind is held again). `expire()`, at the board's start, writes `expired` for every held line of today that has no end.
 An undo or a redo of one press runs one at a time (`busy` for a second call). The exact calls of a press are kept in memory for the day (`kept`); the journal line carries a digest of them (`sha`, `wsha`), so that a line the journal redacted or cut is not pressed again as if it were whole (`not kept whole`).
 A held press can be cancelled after midnight: the cancel looks in `holds` first and writes its line in the journal of the day it is cancelled.
+Follow-ups (step 21): a `send`, `steer` or `reopen` with text that ends `done` and was pressed by the super agent opens a `reply` loop in the follow-up book (`superloops`); one that was taken back while held never reaches `go`, so it opens none.
+A `follow` is code only: its call (`super:loop`) is not a board call, `go` runs it against the book (`local`), and its undo (`super:loop/off`) takes the loop away. `owns(cid)` says that a `cid` is a press of this runner (the board's own record of what the person pressed leaves those out).
 At most MAX_PRESSES calls in one run. `run` never raises, starts no thread and holds no lock of the chat; it may take up to a minute. A pairing token is never written anywhere.
 """
 
@@ -23,13 +25,14 @@ import copy
 import threading
 import time
 import uuid
+from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from core import tasks
 
-from . import superact, superexec, superhome, superjournal, superprompt, superundo, taskarchive, taskreview
+from . import superact, superexec, superhome, superjournal, superloops, superprompt, superundo, taskarchive, taskreview
 
 MAX_PRESSES = 12
 LOOK = 0.5  # seconds between two looks at the rows
@@ -62,8 +65,11 @@ def file_of(answer: Dict[str, Any]) -> str:
 
 
 class Runner:
-    def __init__(self, root: Path, press: Callable[..., Dict[str, Any]], rows: Callable[[], Any], served: Optional[Callable[[], Any]] = None, now: Optional[Callable[[], datetime]] = None, sleep: Callable[[float], Any] = time.sleep, hold: float = HOLD) -> None:
+    def __init__(self, root: Path, press: Callable[..., Dict[str, Any]], rows: Callable[[], Any], served: Optional[Callable[[], Any]] = None, now: Optional[Callable[[], datetime]] = None, sleep: Callable[[float], Any] = time.sleep, hold: float = HOLD,
+                 loops: Optional[superloops.Loops] = None) -> None:
         self.root = root
+        self.loops = loops  # the follow-up book; None: no loop is opened and a `follow` fails
+        self.mine: "OrderedDict[str, bool]" = OrderedDict()  # the cids of the calls this runner pressed (bounded): `owns`
         self.press = press
         self.rows = rows
         self.served = served
@@ -342,8 +348,11 @@ class Runner:
         state, said, wrote, was, changed = "done", "", "", None, None
         for number, call in enumerate(job["calls"]):
             call_cid = job["ids"][number]
+            self.own(call_cid)
             try:
-                if job["by"] == "super":
+                if call["path"].startswith("super:"):
+                    answer = self.local(call["path"], call["body"], str(job["extra"].get("redo_of") or call_cid))  # a redo opens the loop under the cid of the press it repeats, so that the press can be taken back again
+                elif job["by"] == "super":
                     answer = self.press(token, call["path"], dict(call["body"]), call_cid)
                 else:
                     answer = self.press(token, call["path"], dict(call["body"]), call_cid, by="page")  # the person pressed this: the board's event says so
@@ -379,7 +388,35 @@ class Runner:
             end["changed"] = changed
             self.remember(cid, changed=changed)
         self.log(**end)
+        if state == "done" and job["by"] == "super" and key in TEXT_ACTS and isinstance(job.get("text"), str) and job["text"].strip() and self.loops is not None:
+            try:  # the message went out: wait for the task's reply (a book that fails is no failed press)
+                self.loops.open_reply(task, cid, self.now())
+            except Exception:  # noqa: BLE001 - a helper
+                pass
         return state, said, wrote
+
+    def own(self, cid: str) -> None:
+        with self.gate:
+            self.mine[cid] = True
+            while len(self.mine) > 400:
+                self.mine.popitem(last=False)
+
+    def owns(self, cid: Any) -> bool:
+        """This runner pressed (or is pressing) the call `cid`: a press of the super agent, or the person's undo or redo of one."""
+        with self.gate:
+            return cid in self.mine
+
+    def local(self, path: str, body: Dict[str, Any], cid: str) -> Dict[str, Any]:
+        """The calls of a `follow` (no board call): open the loop, or take it away. Answers as `press` does."""
+        if self.loops is None:
+            return {"status": "failed", "body": {"why": "no follow-up book"}}
+        if path == superundo.LOOP_PATH:
+            found = self.loops.open_follow(str(body.get("task") or ""), str(body.get("wait") or ""), str(body.get("at") or ""), cid)
+        elif path == superundo.LOOP_OFF:
+            found = self.loops.remove_cid(body.get("cid"), str(body.get("task") or ""))
+        else:
+            found = {"ok": False, "why": "path"}
+        return {"status": "done", "body": {"result": {}}} if found.get("ok") else {"status": "failed", "body": {"why": str(found.get("why") or "failed")}}
 
     # ---- the hold, its timer, and the endpoint of undo and redo
     def waiting(self) -> bool:

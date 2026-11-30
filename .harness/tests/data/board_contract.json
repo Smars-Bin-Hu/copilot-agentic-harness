@@ -187,6 +187,7 @@
    "/api/super/history": 2,
    "/api/super/history/act": 1
   },
+  "superlines.js": {},
   "superloop.js": {
    "/api/super/loops": 1,
    "/api/super/seen": 1
@@ -1229,6 +1230,7 @@
   },
   "supergrow.js": {},
   "superhist.js": {},
+  "superlines.js": {},
   "superloop.js": {},
   "task.js": {},
   "taskframes.js": {},

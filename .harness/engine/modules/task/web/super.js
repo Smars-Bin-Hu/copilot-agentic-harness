@@ -198,6 +198,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       refresh: () => poll(), form: (task) => { if (typeof AUTORUN !== "undefined") AUTORUN.start(rowFor(task)); }});  // what superfeed.js draws around an answer (super agent rework, step 9)
     SUPERGROW.bind({redraw: () => SUPERFEED.redraw(), refresh: () => poll(), correct: (change, say) => fixOn(change, say)});  // what it learned (supergrow.js); a change to correct goes to the input
     SUPERLOOP.bind({front: (task) => { if (options.front) options.front(task || ""); }, refresh: () => poll(), place: (node, at) => placeLine(node, at), top: (node) => addTop(node)});  // what it waits for and the block "While you were away" (superloop.js)
+    SUPERLINES.bind({front: (task) => { if (options.front) options.front(task || ""); }, refresh: () => poll(), place: (node, at) => placeLine(node, at), rows: () => rowsNow()});  // the lines the board puts into the chat by itself and the routine buttons (superlines.js)
     SUPERDAY.bind({front: (task) => { if (options.front) options.front(task || ""); }, mode: (on) => sv.classList.toggle("sg-dayon", on)});  // the page "Today" (superday.js) takes the place of the chat
     SUPERFEED.listen(() => SUPERDAY.again());
     const rowsNow = () => (typeof STORE !== "undefined" && STORE.on() ? STORE.read().rows : rowsOf()) || [];  // the store's rows when it is on: this page's watcher runs before the board page has taken the new rows
@@ -573,6 +574,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     }
     function actRow(state, one, at) {
       if (one && one.kind === "pick") return null;
+      if (one && one.kind === "routine" && one.ok) return null;  // the card of a routine is drawn by superlines.js, under the answer
       if (one && one.auto === "do") return null;  // the board pressed it for the person: superfeed.js draws what happened; no button is left to press again  // a question "which task": superfeed.js draws its candidate buttons; the proposal card has nothing to press
       const mark = () => { state.done.set(at, stamp()); actDraw(state); emit(); };
       const said = h("div", {class: "bad sa-actbad"});
@@ -1746,7 +1748,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       box.classList.toggle("off", Boolean(off));
       quick.hidden = Boolean(talkOff());
       if (!quick.children.length) {
-        quick.append(...SUPERFEED.quick());
+        quick.append(...SUPERFEED.quick(), SUPERLINES.quick);
         for (const [key, body] of [["super.quick.next", () => ({text: t("super.quick.next")})], ["super.quick.summary", () => ({kind: "summary"})]]) {
           const button = h("button", {type: "button"}, t(key));
           button.addEventListener("click", () => ask(body(), t(key)));
@@ -2141,6 +2143,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       listAts = [];
       SUPERFEED.settle(talk);
       SUPERGROW.settle(talk);
+      SUPERLINES.settle(talk);
       SUPERLOOP.settle(talk, result);
       reconcile(result.items || []);
       drawNotes();

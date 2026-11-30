@@ -1,6 +1,6 @@
 """The message to a task (1.9, pure): the `fields` of a `send` proposal put into the template of the task's kind, then the person's own words, pasted by code.
 
-  compose(root, row, fields, words, lang=None) -> {"text", "source", "note"}
+  compose(root, row, fields, words, lang=None) -> {"text", "source", "note", "used"}   (`used`: the ids of the counted rules put in; the caller counts them with `superlearn.note_rule_used`)
 
 The template is `skills/send-<kind>/template.md` (`superskills.find`: the home's first, then the shipped one), `kind` from the board's row (an unknown one is `other`; a kind with no template anywhere uses `send-other`).
 Placeholders `{goal}`, `{scope}`, `{done}`, `{words}` are replaced in one pass over the TEMPLATE only (`re.sub` with a function): text that was put in is never looked at again, so a `{goal}` or a brace inside the person's words or a field stays as typed and expands nothing. `str.format` is not used.
@@ -81,7 +81,7 @@ def _fit(template: str, fields: Dict[str, str], words: str) -> Tuple[str, str]:
     return text, note
 
 
-def compose(root: Path, row: Any, fields: Any, words: Any, lang: Optional[str] = None) -> Dict[str, str]:
+def compose(root: Path, row: Any, fields: Any, words: Any, lang: Optional[str] = None) -> Dict[str, Any]:
     try:
         said = words if isinstance(words, str) and words.strip() else ""
         given = _fields(fields)
@@ -100,9 +100,12 @@ def compose(root: Path, row: Any, fields: Any, words: Any, lang: Optional[str] =
         elif "{words}" not in template:
             template = template.rstrip("\n") + "\n\n" + LABEL.get(language, LABEL["en"]) + "\n{words}\n"
         text, cut = _fit(template, given, said)
-        extra = [one for one in superlearn.counted_sentences(root, kind) if superlearn.normalize(one) not in superlearn.normalize(text)]  # the sentence the person always adds to tasks of this kind (code counted it): put in by code
+        found_rules = [one for one in superlearn.counted_items(root, kind) if superlearn.normalize(one[1]) not in superlearn.normalize(text)]  # the sentence the person always adds to tasks of this kind (code counted it): put in by code
+        extra = [one[1] for one in found_rules]
+        used: List[str] = []
         if extra and len(text) + 2 + len("\n".join(extra)) <= superact.MAX_SEND:
             text += "\n\n" + "\n".join(extra)
-        return {"text": text, "source": source, "note": cut or note}
+            used = [one[0] for one in found_rules]
+        return {"text": text, "source": source, "note": cut or note, "used": used}
     except Exception:  # noqa: BLE001 - a message that cannot be composed must not stop a turn
-        return {"text": "", "source": "", "note": "failed"}
+        return {"text": "", "source": "", "note": "failed", "used": []}

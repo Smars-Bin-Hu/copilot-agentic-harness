@@ -43,6 +43,7 @@ MISS_LIMIT = 3
 UNUSED_DAYS = 60
 CARD_TTL = 24 * 3600  # seconds after which a card nobody pressed is a miss
 CARDS_KEPT = 30
+SEEN_USE_KEPT = 200
 SENTENCE_TIMES = 3
 SENTENCE_MAX = 200  # a rule is at most this long
 SENTENCES_KEPT = 200
@@ -77,11 +78,12 @@ def refuse(code: str) -> Dict[str, Any]:
 # --- the state file --------------------------------------------------------------------------------------
 
 def load(root: Path) -> Dict[str, Any]:
-    """`{last, mark, sentences, cards}`; a file that is not there or not readable is the empty state."""
+    """`{last, mark, sentences, cards, used, seen_use}`; a file that is not there or not readable is the empty state. `used`: item id of a counted rule -> how many times `superprompt` added it; `seen_use`: the keys already counted."""
     found = superhome.read_json(Path(root), FILE).value
     data = found if isinstance(found, dict) else {}
     return {"last": str(data.get("last") or ""), "mark": int(data["mark"]) if isinstance(data.get("mark"), int) and not isinstance(data.get("mark"), bool) else 0,
-            "sentences": data["sentences"] if isinstance(data.get("sentences"), dict) else {}, "cards": data["cards"] if isinstance(data.get("cards"), dict) else {}}
+            "sentences": data["sentences"] if isinstance(data.get("sentences"), dict) else {}, "cards": data["cards"] if isinstance(data.get("cards"), dict) else {},
+            "used": data["used"] if isinstance(data.get("used"), dict) else {}, "seen_use": [str(one) for one in data["seen_use"]] if isinstance(data.get("seen_use"), list) else []}
 
 
 def save(root: Path, data: Dict[str, Any]) -> bool:
@@ -403,13 +405,49 @@ def note_direct(root: Path, kind: Any, text: Any, day: str = "") -> Optional[Dic
         return None
 
 
-def counted_sentences(root: Path, kind: Any) -> List[str]:
-    """The sentences the code made house rules for tasks of `kind` (rules `send:<kind>` whose note says `counted`), for `superprompt`."""
+def counted_items(root: Path, kind: Any) -> List[Tuple[str, str]]:
+    """`(item id, sentence)` of the rules the code made for tasks of `kind` (rules `send:<kind>` whose note says `counted`)."""
     try:
         want = f"send:{kind}"
-        return [one["text"] for one in supermemory.Work(Path(root)).entries() if one["tag"] == want and supermemory.note_parts(one["note"])["from"] == "counted"]
+        return [(one["id"], one["text"]) for one in supermemory.Work(Path(root)).entries() if one["tag"] == want and supermemory.note_parts(one["note"])["from"] == "counted"]
     except Exception:  # noqa: BLE001 - a helper
         return []
+
+
+def counted_sentences(root: Path, kind: Any) -> List[str]:
+    """The sentences the code made house rules for tasks of `kind`, for `superprompt`."""
+    return [text for _item, text in counted_items(root, kind)]
+
+
+def note_rule_used(root: Path, items: Any, key: str) -> None:
+    """`superprompt` put the counted rules `items` into a message (`key`: the proposal it was for, so that one proposal drawn again is counted once). Never raises."""
+    try:
+        ids = [str(one) for one in items or [] if isinstance(one, str)]
+        if not ids or not key:
+            return
+        with superhome.lock(root):
+            state = load(root)
+            if key in state["seen_use"]:
+                return
+            for item in ids:
+                state["used"][item] = int(state["used"].get(item) or 0) + 1
+            state["seen_use"] = (state["seen_use"] + [key])[-SEEN_USE_KEPT:]
+            save(root, state)
+    except Exception:  # noqa: BLE001 - a helper
+        return
+
+
+def uses_of(root: Path) -> Dict[str, int]:
+    """How many times each item was used where code knows: a counted rule (`superprompt` added it), a routine (`steps.json` `uses`, keyed `<name>/SKILL.md`). Never raises."""
+    try:
+        out = {str(item): int(n) for item, n in load(root)["used"].items() if isinstance(n, int) and not isinstance(n, bool)}
+        for name in names(root):
+            data = read_steps(root, name)
+            if data is not None:
+                out[f"{name}/SKILL.md"] = data["uses"]
+        return out
+    except Exception:  # noqa: BLE001 - a helper
+        return {}
 
 
 # --- the lines of the chat ----------------------------------------------------------------------------------------

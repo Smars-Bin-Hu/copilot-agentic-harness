@@ -8,7 +8,7 @@
   gone        in the memory index a fact whose text names a task that is not open is marked "(task archived)" or "(task closed)". The tasks seen open are kept in `.harness/runtime/super-tasks.json` (the board has no list of archived tasks).
   lines       centre lines made by code, no model: `hand_lines` (a file of the home was changed outside the board: "you edited ..."; the old text is kept so the page can offer "restore to what it last wrote"),
               `name_line` (a name was noted, with its undo), `review_line` (a rule or a fact is due for a look: Keep / Drop).
-  learned     `learned(root, data)` is `/api/super/learned`: the ops of `supermemory.learned` and `restore-written {file}`, `keep {item}`, `unname {ref}`, `trust-names`; `list` also carries `routines` (delivery 3: `superlearn.shown`). The ops `routine` and `routine-go` need the board and are served by `superlearn.use` and `superlearn.go`.
+  learned     `learned(root, data)` is `/api/super/learned`: the ops of `supermemory.learned` and `restore-written {file}`, `keep {item}`, `unname {ref}`, `trust-names`; `list` also carries `routines` (delivery 3: `superlearn.shown`), `names`, `since` and `used` counts (`listing_extras`). The ops `routine` and `routine-go` need the board and are served by `superlearn.use` and `superlearn.go`.
 """
 
 from __future__ import annotations
@@ -283,6 +283,25 @@ def restore_written(root: Path, file: Any) -> Dict[str, Any]:
         return supermemory.refuse("home")
 
 
+def listing_extras(root: Path, done: Dict[str, Any]) -> Dict[str, Any]:
+    """What `list` carries besides the shelves: `names` (the names the person uses: `{ref, task, picked, since, live}`; `trusted` says whether the file is the one code wrote), `since` (the day the home was made: "followed you N days")
+    and `used` filled in on the items where code counts it (a counted rule, a routine). Never raises."""
+    out: Dict[str, Any] = {"names": [], "names_trusted": True, "since": ""}
+    try:
+        found = supernames.read(root)
+        out["names"] = [{"ref": ref, "task": one["task"], "picked": one["picked"], "since": one["since"]} for ref, one in found["names"].items()]
+        out["names_trusted"] = bool(found["trusted"])
+        out["since"] = str(superhome.status(root).get("born") or "")
+        uses = superlearn.uses_of(root)
+        for items in (done.get("shelves") or {}).values():
+            for one in items:
+                if isinstance(one, dict) and str(one.get("id")) in uses and (one.get("shelf") == "skill" or str(one.get("tag") or "").startswith("send:")):
+                    one["used"] = uses[str(one["id"])]
+    except Exception:  # noqa: BLE001 - a helper
+        pass
+    return out
+
+
 def learned(root: Path, data: Any, day: str = "") -> Dict[str, Any]:
     """`/api/super/learned`: the ops of `supermemory.learned` (`list` also gives `routines`), and `restore-written {file}`, `keep {item}`, `unname {ref}`, `trust-names`. The routine ops need the board (`superlearn.use`, `superlearn.go`). Never raises."""
     root = Path(root)
@@ -303,6 +322,7 @@ def learned(root: Path, data: Any, day: str = "") -> Dict[str, Any]:
         if done.get("ok"):
             if op == "list":
                 done["routines"] = superlearn.shown(root, day)
+                done.update(listing_extras(root, done))
             elif op == "delete":
                 superlearn.mark_removed(root, data.get("item"))  # the sequence of a routine the person removes is never counted again
             elif op in ("undo", "redo"):

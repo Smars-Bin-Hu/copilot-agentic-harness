@@ -235,6 +235,8 @@ class UndoTests(MemoryCase):
         listed = supermemory.learned(self.root, {"op": "list"})
         item = listed["shelves"]["rule"][0]
         self.assertEqual((item["id"], item["text"], item["from"], item["said"], [one["n"] for one in item["versions"]]), ("R1", "v3 text.", "said", "please", [1, 2]))
+        self.assertEqual([one["text"] for one in item["versions"]], ["v1 text.", "v2 text."])  # the panel shows the old words before the person puts one back
+        self.assertTrue(all(set(one) == {"n", "date", "text"} for one in item["versions"]))
         done = supermemory.learned(self.root, {"op": "restore", "item": "R1", "version": 1}, DAY)
         self.assertTrue(done["ok"], done)
         self.assertEqual(self.read("INSTRUCTIONS.md"), original)
@@ -348,6 +350,11 @@ class BrainTests(BrainCase):
         line = [json.loads(one) for one in (self.root / HOME / "journal").glob("*.jsonl").__next__().read_text(encoding="utf-8").splitlines()]
         homes = [one for one in line if one["kind"] == "home"]
         self.assertEqual((homes[-1]["change"], homes[-1]["via"], homes[-1]["words"], homes[-1]["redo_of"]), ("H2", "redo", "the waiting ones first", "H1"))
+        first = [one for one in messages if one["role"] == "agent"][0]
+        self.assertEqual((first["home"]["change"], first["home"]["redo_of"], first["home"]["fixed_by"]), ("H1", "", ["H2"]))  # the old line points at its correction
+        self.assertEqual((agent["home"]["redo_of"], agent["home"]["fixed_by"]), ("H1", []))
+        supermemory.change_op(self.root, "H2", "undo", "2026-11-30")  # a correction that was taken back is no correction
+        self.assertEqual([one for one in self.brain.talk()["messages"] if one["role"] == "agent"][0]["home"]["fixed_by"], [])
 
     def test_without_a_button_slash_redo_corrects_the_newest_change_of_today(self) -> None:
         self.brain.ask("teach")

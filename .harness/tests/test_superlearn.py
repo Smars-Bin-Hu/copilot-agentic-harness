@@ -166,6 +166,25 @@ class SentenceTests(HarnessTestCase):
         self.assertNotIn("Reply in English.", superprompt.compose(self.root, {"kind": "qa"}, {"goal": "Fix it"}, "please")["text"])
 
 
+    def test_a_counted_rule_is_counted_as_used_once_for_each_proposal_and_the_list_says_so(self) -> None:
+        self.three()
+        made = superprompt.compose(self.root, {"kind": "dev"}, {"goal": "Fix it"}, "please")
+        self.assertEqual(len(made["used"]), 1)
+        item = made["used"][0]
+        superlearn.note_rule_used(self.root, made["used"], "t1:0")
+        superlearn.note_rule_used(self.root, made["used"], "t1:0")  # the same card drawn again at the next poll
+        self.assertEqual(superlearn.uses_of(self.root), {item: 1})
+        superlearn.note_rule_used(self.root, made["used"], "t2:0")
+        self.assertEqual(superlearn.uses_of(self.root)[item], 2)
+        again = superprompt.compose(self.root, {"kind": "dev"}, {"goal": "Fix it. Reply in English."}, "please")
+        self.assertEqual(again["used"], [])  # the agent put it in itself: not used
+        shown = [one for one in supercontext.learned(self.root, {"op": "list"})["shelves"]["rule"] if one["id"] == item][0]
+        self.assertEqual(shown["used"], 2)
+        superlearn.note_rule_used(self.root, None, "t3:0")
+        superlearn.note_rule_used(self.root, ["R1"], "")
+        self.assertEqual(superlearn.uses_of(self.root)[item], 2)
+
+
 class LearnCase(BrainCase):
     def setUp(self) -> None:
         super().setUp()
@@ -512,6 +531,13 @@ class AccountsTests(UseCase):
     def test_the_list_op_carries_the_routines(self) -> None:
         self.assertEqual([one["name"] for one in supercontext.learned(self.root, {"op": "list"})["routines"]], [OFFICE])
         self.assertEqual(supercontext.learned(self.root, {"op": "routine"})["why"], "op")
+
+    def test_the_list_op_carries_the_uses_of_a_routine_on_its_skill_item(self) -> None:
+        make_routine(self.root, state="on", uses=4)
+        listed = supercontext.learned(self.root, {"op": "list"})
+        skill = [one for one in listed["shelves"]["skill"] if one["id"] == f"{OFFICE}/SKILL.md"][0]
+        self.assertEqual(skill["used"], 4)
+        self.assertEqual([(one["name"], one["uses"]) for one in listed["routines"]], [(OFFICE, 4)])
 
 
 if __name__ == "__main__":

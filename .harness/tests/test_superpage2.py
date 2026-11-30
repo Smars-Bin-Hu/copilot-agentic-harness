@@ -21,7 +21,7 @@ WEB = HERE.parent / "engine" / "modules" / "task" / "web"
 CORE = HERE.parent / "engine" / "core"
 REGISTRY = HERE.parent / "registry.json"
 NODE = shutil.which("node")
-FILES = ("supergrow.js", "superloop.js", "superday.js")
+FILES = ("supergrow.js", "superlines.js", "superloop.js", "superday.js")
 
 
 def source(name: str) -> str:
@@ -35,7 +35,7 @@ def tables() -> list:
 class PageWordsTests(unittest.TestCase):
     def test_every_key_the_new_files_name_is_in_both_languages(self) -> None:
         for name in (*FILES, "super.js"):
-            used = set(re.findall(r'"(super\.(?:grow|loop|away|day)\.[a-z0-9.\-]+)"', source(name)))
+            used = set(re.findall(r'"(super\.(?:grow|lines|loop|away|day)\.[a-z0-9.\-]+)"', source(name)))
             for table in tables():
                 for key in used:
                     self.assertIn(key, table, f"{name}: {key}")
@@ -43,7 +43,7 @@ class PageWordsTests(unittest.TestCase):
     def test_the_two_tables_keep_the_same_keys_and_placeholders(self) -> None:
         en, zh = tables()
         for key in en:
-            if re.match(r"super\.(grow|loop|away|day)\.", key):
+            if re.match(r"super\.(grow|lines|loop|away|day)\.", key):
                 self.assertIn(key, zh, key)
                 self.assertEqual(sorted(re.findall(r"\{\w+\}", en[key])), sorted(re.findall(r"\{\w+\}", zh[key])), key)
 
@@ -69,12 +69,12 @@ class PageWordsTests(unittest.TestCase):
 
     def test_the_files_are_loaded_in_the_order_they_need(self) -> None:
         page = (HERE.parent / "engine" / "modules" / "task" / "taskhtml.py").read_text(encoding="utf-8")
-        self.assertIn('"supergrow.js", "superloop.js", "superday.js", "superfeed.js", "super.js"', page)  # the files super.js calls come before it
+        self.assertIn('"supergrow.js", "superlines.js", "superloop.js", "superday.js", "superfeed.js", "super.js"', page)  # the files super.js calls come before it
         self.assertIn("SUPERGROW_CSS", page)
 
     def test_super_js_wires_the_pieces(self) -> None:
         page = source("super.js")
-        for part in ("SUPERGROW.bind(", "SUPERLOOP.bind(", "SUPERDAY.bind(", "SUPERFEED.listen(", "SUPERGROW.settle(talk)", "SUPERLOOP.settle(talk, result)", "SUPERLOOP.show()", "SUPERLOOP.hide()", "SUPERDAY.button", "ROBOT.svg("):
+        for part in ("SUPERGROW.bind(", "SUPERLOOP.bind(", "SUPERDAY.bind(", "SUPERFEED.listen(", "SUPERGROW.settle(talk)", "SUPERLINES.bind(", "SUPERLINES.settle(talk)", "SUPERLOOP.settle(talk, result)", "SUPERLOOP.show()", "SUPERLOOP.hide()", "SUPERDAY.button", "ROBOT.svg("):
             self.assertIn(part, page, part)
         self.assertIn("body = {text: typed, redo};", page)  # the correction: the words and the change go to `/api/super/ask`
         self.assertIn("SUPERGROW.corrected(redo)", page)
@@ -130,7 +130,7 @@ class El {
   replaceChildren(...kids) { for (const k of this.children) k.parentNode = null; this.children = []; this.append(...kids); }
   remove() { if (this.parentNode) this.parentNode.children = this.parentNode.children.filter((k) => k !== this); this.parentNode = null; }
   addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
-  click() { if (this.disabled) return; for (const fn of this.listeners.click || []) fn({preventDefault() {}, target: this}); }
+  click() { if (this.disabled) return; for (const fn of this.listeners.click || []) fn({preventDefault() {}, stopPropagation() {}, target: this}); }
   setAttribute(k, v) { this.attrs[k] = v; }
   getAttribute(k) { return this.attrs[k] === undefined ? null : this.attrs[k]; }
   get classList() { const el = this; const list = () => el.className.split(" ").filter(Boolean); return {contains: (c) => list().includes(c), add(c) { if (!list().includes(c)) el.className = list().concat(c).join(" "); }, remove(c) { el.className = list().filter((x) => x !== c).join(" "); }, toggle(c, on) { const has = list().includes(c); if (on && !has) el.className = list().concat(c).join(" "); if (!on && has) el.className = list().filter((x) => x !== c).join(" "); }}; }
@@ -151,6 +151,11 @@ const settle = () => new Promise((r) => setImmediate(r));
 function load(file, name, extra) {
   const make = new Function("h", "t", "clock", "when", "SERVE", "document", "SUPERFEED", "TEXT", "Date", fs.readFileSync(W + "/" + file, "utf8") + "\nreturn " + name + ";");
   return make(h, t, clock, when, SERVE, document, extra || {}, TEXT, Date);
+}
+function loadWith(file, name, globals) {
+  const names = Object.keys(globals);
+  const make = new Function("h", "t", "clock", "when", "SERVE", "document", ...names, fs.readFileSync(W + "/" + file, "utf8") + "\nreturn " + name + ";");
+  return make(h, t, clock, when, SERVE, document, ...names.map((key) => globals[key]));
 }
 """
 
@@ -209,6 +214,136 @@ node = G.line(home("applied"));
 assert.ok(node.textContent.includes("Correction sent") && !node.byClass("sg-btn").some((b) => b.textContent === "Correct"));
 assert.strictEqual(G.line({id: "x", role: "agent", text: "plain"}), null);
 assert.notStrictEqual(G.sig(home("applied")), G.sig(home("undone")));
+""")
+
+    def test_the_lines_the_board_puts_in_the_chat_call_the_board_and_never_the_agent(self) -> None:
+        self.run_js(r"""
+const G = load("supergrow.js", "SUPERGROW");
+const env = {placed: [], refreshes: 0, fronted: []};
+G.bind({redraw() {}, refresh() {}, correct() {}});
+const S = loadWith("superlines.js", "SUPERLINES", {SUPERGROW: G, SUPERFEED: {stepRows: (items) => items.map((one) => h("div", {class: "sf-row"}, one.action + ":" + one.status))}});
+S.bind({front: (task) => env.fronted.push(task), refresh: () => { env.refreshes += 1; }, place: (node, at) => env.placed.push([node, at]), rows: () => [{status: "open", name: "login-fix"}, {status: "closed", name: "old-one"}, {status: "open", task: "orders-load"}]});
+const line = (kind, extra) => Object.assign({id: "l-" + kind, kind, at: "2026-11-30T10:00:00+0000", text: kind + " text"}, extra);
+const talk = (more) => Object.assign({lines: [], routines: []}, more);
+S.settle(talk({lines: [
+  line("edit", {file: "INSTRUCTIONS.md", what: "changed", acts: false, can: true, restore: {op: "restore-written", file: "INSTRUCTIONS.md"}, trust: null, text: "You edited INSTRUCTIONS.md, or it changed elsewhere."}),
+  line("name", {ref: "the login one", task: "login-fix", live: true, undo: {op: "unname", ref: "the login one"}, text: "Noted: 'the login one' = login-fix"}),
+  line("review", {item: "R1", shelf: "rule", said: "Errors first.", review: "2026-11-01", open: true, keep: {op: "keep", item: "R1"}, drop: {op: "delete", item: "R1"}, text: "Still want: 'Errors first.'?"}),
+  line("learn", {from: "tidy", change: "H5", tidied: 2, learned: 1, routines: ["wrap-up"], state: "applied", items: [{op: "set", id: "R1", shelf: "rule", tag: "always", before: "a", after: "b"}, {op: "add", id: "wrap-up/SKILL.md", shelf: "skill", tag: "", before: null, after: "x"}], undo: {op: "undo", change: "H5"}, redo: null, text: "Tidied 2, learned 1 routines."}),
+]}));
+assert.strictEqual(env.placed.length, 4);
+const text = (i) => env.placed[i][0].textContent;
+assert.ok(text(0).includes("You edited INSTRUCTIONS.md") && text(0).includes("Restore what it last wrote") && !text(0).includes("Trust"), text(0));
+assert.ok(text(1).includes("Noted: 'the login one' = login-fix") && text(1).includes("Undo"), text(1));
+assert.ok(text(2).includes("Still want") && text(2).includes("Keep") && text(2).includes("Drop"), text(2));
+assert.ok(text(3).includes("Tidied its home:") && text(3).includes("Tidied 2, learned 1 routines.") && text(3).includes("Undo") && text(3).includes("Correct"), text(3));  // the home line, another lead
+const press = (node, label) => node.byClass("sg-btn").find((b) => b.textContent === label).click();
+const answer = async (body) => {  // the call; the list the page asks for after it is answered with an error (the counts are not what this checks)
+  await settle();
+  const at = posts.findIndex((one) => one.body.op !== "list");
+  const one = posts.splice(at, 1)[0];
+  assert.deepStrictEqual(one.body, body);
+  one.ok({ok: true, change: "H9"});
+  await settle(); await settle();
+  for (const rest of posts.splice(0)) rest.ok({ok: false});
+};
+posts.length = 0;
+press(env.placed[0][0], "Restore what it last wrote");
+await answer({op: "restore-written", file: "INSTRUCTIONS.md"});
+assert.ok(text(0).includes("Restored") && !text(0).includes("Restore what it last wrote"), text(0));
+press(env.placed[1][0], "Undo");
+await answer({op: "unname", ref: "the login one"});
+assert.ok(text(1).includes("Removed"), text(1));
+press(env.placed[2][0], "Drop");
+await answer({op: "delete", item: "R1"});
+assert.ok(text(2).includes("Dropped") && text(2).includes("Bring back"), text(2));
+press(env.placed[2][0], "Bring back");
+await answer({op: "undo", change: "H9"});
+assert.ok(text(2).includes("Keep") && text(2).includes("Drop") && !text(2).includes("Dropped"), text(2));  // brought back: the choice is open again
+press(env.placed[3][0], "Undo");
+await answer({op: "undo", change: "H5"});
+assert.ok(env.refreshes >= 4, String(env.refreshes));
+// the same talk again draws nothing new; a line whose state moved is drawn in place; a refusal says why under the line
+S.settle(talk({lines: [line("edit", {id: "l-edit2", file: "names.json", what: "changed", acts: true, restore: null, trust: {op: "trust-names"}, text: "names.json changed elsewhere."})]}));
+assert.strictEqual(env.placed.length, 5);
+posts.length = 0;
+press(env.placed[4][0], "Trust");
+await settle();
+posts.splice(posts.findIndex((one) => one.body.op !== "list"), 1)[0].no(Object.assign(new Error("x"), {data: {reason: "could not be done"}}));
+await settle(); await settle();
+assert.ok(text(4).includes("Not done: could not be done"), text(4));
+S.settle(talk({lines: [line("name", {ref: "the login one", task: "login-fix", live: false, undo: null, text: "Noted: 'the login one' = login-fix"})]}));
+assert.strictEqual(env.placed.length, 5);
+S.settle(talk({lines: [line("learn", {id: "l-learn2", from: "counted", change: "H6", state: "gone", items: [], undo: null, redo: null, text: "I noted a rule."})]}));
+assert.ok(text(5).includes("I noted a rule.") && !text(5).includes("Undo"), text(5));
+""")
+
+    def test_a_routine_card_one_button_its_result_and_the_quick_buttons(self) -> None:
+        self.run_js(r"""
+const G = load("supergrow.js", "SUPERGROW");
+G.bind({redraw() {}, refresh() {}, correct() {}});
+const env = {placed: [], refreshes: 0};
+const S = loadWith("superlines.js", "SUPERLINES", {SUPERGROW: G, SUPERFEED: {stepRows: (items) => items.map((one) => h("div", {class: "sf-row"}, one.action + ":" + one.status))}});
+S.bind({front() {}, refresh: () => { env.refreshes += 1; }, place: (node, at) => env.placed.push([node, at]), rows: () => [{status: "open", name: "login-fix"}, {status: "closed", name: "old-one"}, {status: "open", task: "orders-load"}]});
+const go = {op: "routine-go", name: "wrap-up", task: "login-fix", card: "k-1"};
+const card = {id: "l-card", kind: "routine", at: "2026-11-30T10:00:00+0000", name: "wrap-up", task: "login-fix", steps: ["accept", "save report", "archive"], state: "card", card: "k-1", open: true, go, text: "wrap-up on login-fix"};
+const routines = [{name: "wrap-up", text: "Wrap up a task.", steps: ["accept", "save report", "archive"], state: "trial", uses: 1}, {name: "old", text: "", steps: ["pause", "resume"], state: "archived", uses: 0}];
+S.settle({lines: [card], routines});
+const node = env.placed[0][0];
+assert.ok(node.textContent.includes("Routine wrap-up") && node.textContent.includes("login-fix") && node.textContent.includes("Do these steps"), node.textContent);
+assert.deepStrictEqual(node.byClass("sl-steps")[0].children.map((li) => li.textContent), ["Accept and close", "Save report", "Archive"]);
+assert.strictEqual(node.byClass("sg-btn").length, 1);  // one button for all the steps
+posts.length = 0;
+node.byClass("sg-btn")[0].click();
+assert.deepStrictEqual(posts.map((p) => [p.path, p.body]), [["/api/super/learned", go]]);
+posts[0].ok({ok: true, how: "ran"});
+await settle(); await settle();
+assert.ok(node.textContent.includes("Done") && !node.textContent.includes("Do these steps"), node.textContent);
+// the result: its rows come from superfeed.js, the line is the one the talk gave
+const ran = {id: "l-ran", kind: "routine", at: "2026-11-30T10:01:00+0000", name: "wrap-up", task: "login-fix", steps: card.steps, state: "ran", card: "k-1", did: [{action: "accept", status: "done"}, {action: "save report", status: "held"}], text: "x"};
+S.settle({lines: [{...card, open: false, go: null}, ran], routines});
+assert.strictEqual(env.placed.length, 2);
+const result = env.placed[1][0];
+assert.ok(result.textContent.includes("Did routine wrap-up") && result.textContent.includes("accept:done") && result.textContent.includes("save report:held"), result.textContent);
+assert.strictEqual(result.dataset.task, "login-fix");
+assert.ok(node.textContent.includes("Done"));  // the card of a pressed routine stays pressed
+// a card nobody can press any more
+S.settle({lines: [{...card, id: "l-old", card: "k-0", open: false, go: null}], routines});
+assert.ok(env.placed[2][0].textContent.includes("Not available"), env.placed[2][0].textContent);
+// the quick buttons: only routines that are not archived; a click lists the open tasks; a task is the call
+const buttons = S.quick.byClass("sl-routine");
+assert.deepStrictEqual(buttons.map((b) => b.textContent), ["wrap-up…"]);
+assert.strictEqual(S.quick.hidden, false);
+posts.length = 0;
+buttons[0].click();
+const pop = S.quick.byClass("sl-pop")[0];
+assert.strictEqual(pop.hidden, false);
+assert.deepStrictEqual(pop.byClass("sl-poptask").map((b) => b.textContent), ["login-fix", "orders-load"]);  // open tasks only
+pop.byClass("sl-poptask")[1].click();
+assert.deepStrictEqual(posts.map((p) => [p.path, p.body]), [["/api/super/learned", {op: "routine", name: "wrap-up", task: "orders-load"}]]);
+posts[0].ok({ok: true, how: "card"});
+await settle(); await settle();
+assert.ok(env.refreshes >= 2);
+S.settle({lines: [], routines: []});
+assert.strictEqual(S.quick.hidden, true);
+// the card of a proposal in an answer
+const proposal = {kind: "routine", ok: true, name: "wrap-up", task: "login-fix", steps: ["accept", "archive"], trial: true, card: "t4:0"};
+const under = S.card(proposal);
+assert.ok(under.textContent.includes("Do these steps"));
+assert.strictEqual(S.card({kind: "routine", ok: false, name: "x", task: "y"}), null);
+assert.strictEqual(S.card({...proposal, trial: false}), null);
+""")
+
+    def test_a_change_that_was_corrected_says_so_and_the_correction_says_what_it_corrects(self) -> None:
+        self.run_js(r"""
+const G = load("supergrow.js", "SUPERGROW");
+G.bind({redraw() {}, refresh() {}, correct() {}});
+const home = (extra) => ({id: "m:agent", role: "agent", text: "ok", home: Object.assign({change: "H1", say: "Errors first.", counts: {set: 1, add: 0, drop: 0}, skipped: [], state: "applied", items: [], redo_of: "", fixed_by: []}, extra)});
+let node = G.line(home({fixed_by: ["H2"]}));
+assert.ok(node.textContent.includes("Corrected, see below") && node.textContent.includes("Undo") && !node.byClass("sg-btn").some((b) => b.textContent === "Correct"), node.textContent);
+node = G.line(home({change: "H2", redo_of: "H1"}));
+assert.ok(node.textContent.includes("Corrects an earlier change") && node.byClass("sg-btn").some((b) => b.textContent === "Correct"), node.textContent);
+assert.notStrictEqual(G.sig(home({fixed_by: ["H2"]})), G.sig(home({})));
 """)
 
     def test_a_block_with_nothing_written_says_so(self) -> None:

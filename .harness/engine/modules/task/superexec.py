@@ -16,6 +16,7 @@ Five guards, all for `do`; a failing one is a `card`, never a guess: (1) the tur
 from __future__ import annotations
 
 import hashlib
+import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import superact, superbrief, superview
@@ -33,6 +34,15 @@ AFTER = {"archive": ("accept", "close"), "pause": ("stop",)}  # an item that may
 QUESTION_STARTS = ("did", "is", "has", "have", "whether", "are", "does", "do", "should", "shall", "was", "were", "what", "why", "how", "when", "which", "who")  # not can / could / would / will: "can you archive A" is an order
 QUESTION_ENDS = ("?", "？", "吗", "么", "没有")
 QUESTION_MARKS = ("?", "？", "吗", "是不是", "要不要", "能不能", "可不可以", "该不该", "有没有", "了没", "是否", "为什么", "怎么", "什么时候", "哪个", "哪些", "多少")  # anywhere in the words: the person is asking or weighing, not ordering
+WORDS_MAX = 2000  # characters of the words that are cut into parts
+CLAUSE_CUT = re.compile(r"[,;!?，；！？。\n]+|\.(?=\s|$)|\s+(?:then|but|also)\s+|然后|并且|但是|另外")  # one pass, no nested repeat; not "and" / 和: "pause alpha and beta" is one part
+NEG_TOKENS = ("don't", "dont", "never", "not", "nothing", "no")  # "no" as a whole word ("no need")
+NEG_PHRASES = ("don't", "don\u2019t", "dont ", "do not", "no need", "不要", "不用", "无需", "不必", "先不", "没必要", "别动", "别把", "别再", "别关", "别停", "别归档", "别发")
+SEND_WORDS = ("tell", "ask", "send", "say", "reply", "answer", "let", "have", "告诉", "让", "叫", "问", "回复", "回答", "说", "跟", "转告", "发给")
+STEER_WORDS = ("steer", "redirect", "instead", "switch", "change", "改成", "改为", "转向", "纠正", "插话", "换成")
+ALL_ZH = ("全部", "所有")  # with the action in the same part, every task
+NO_CHECKS = ("no checks", "without checks", "不要检查", "不检查", "关掉检查")  # "set the checks to 0" said in words
+HEAD = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}\s*[:：]")  # "orders-count-check: yes ..." (a name, then a colon) is a message to that task
 CLOSE_REASON = 500  # characters of a close reason (`Board.close` cuts there)
 HELD_WAITS = ("outbox",)
 
@@ -76,6 +86,9 @@ WHY = {
     "pick": "the agent asks which task is meant; the person picks",
     "after": "waits for an earlier step of the same task in this turn",
     "doubt": "the item could not be judged",
+    "negated": "the part of the words that names the task says not to (don't, never, no need, or the same in Chinese)",
+    "param": "what the agent filled in (a ticket, a number of checks, a title) is not in the person's words",
+    "new-chat": "a message in a new chat starts the task's chat again: the person presses",
 }
 
 
@@ -222,24 +235,129 @@ def dialog(key: str, proposal: Dict[str, Any], row: Dict[str, Any], words: str, 
     return "", ""
 
 
+def clauses(text: str) -> List[str]:
+    """The person's words cut into short parts at , ; . ! ? (also the Chinese ones), line ends, and "then / but / also" (然后 并且 但是 另外): an action counts only for a
+    task named in the same part (review 2026-11-29: "accept alpha, close beta" must not close alpha). A dot inside a name (v1.2) does not cut. Bounded: WORDS_MAX characters."""
+    cut = CLAUSE_CUT.split(text[:WORDS_MAX])
+    return [part.strip() for part in cut if part and part.strip()]
+
+
+LINK_WORDS = ("and", "&", "plus", "also", "all", "和", "以及", "跟", "还有")  # "accept A, B, C and all"
+PRONOUNS = ("it", "them", "this", "that", "它", "它们", "这个", "那个")
+
+
+def scoped(parts: List[str], pool: List[Dict[str, Any]]) -> List[Tuple[str, List[str]]]:
+    """Each part with the tasks it is about: its own names; a part that holds only names (and "and") belongs to the part before ("accept A, B and C"); a part with no name
+    but "it" / "them" / 它 is about the names of the part before ("accept A, then archive it")."""
+    out: List[Tuple[str, List[str]]] = []
+    for part in parts:
+        names = names_in(part, pool)
+        rest = [token for token in tokens(part) if token and token not in {name.lower() for name in names} and token not in LINK_WORDS]
+        if names and not rest and out:
+            text, before = out[-1]
+            out[-1] = (text + ", " + part, before + [name for name in names if name not in before])
+            continue
+        if not names and out and (any(token in PRONOUNS for token in tokens(part)) or any(one in part for one in PRONOUNS if not one.isascii())):
+            names = list(out[-1][1])
+        out.append((part, names))
+    return out
+
+
+def negated(part: str) -> bool:
+    """The part says not to: "don't", "do not", "never", "no need", 不要, 不用, 别 + a verb ... Then nothing in it is pressed."""
+    low, found = part.lower(), tokens(part)
+    return any(one in found for one in NEG_TOKENS) or any(one in low for one in NEG_PHRASES)
+
+
+def names_in(part: str, pool: List[Dict[str, Any]]) -> List[str]:
+    """The tasks a part names (`superbrief.named`), with two changes: a word that only starts a name but is an action word or a word of "all" names nothing ("close" is not
+    `closeout-notes`), and a name followed by a dot or a colon still counts."""
+    names = {superview.name_of(row).lower() for row in pool}
+    words_ok = []
+    for token in superbrief.WORD.findall(part.lower()):
+        token = token.strip(".:,;-_")
+        if not token:
+            continue
+        if token not in names and (any(token.startswith(one) for entries in ACTION_WORDS.values() for one in entries if one.isascii()) or token in ALL_WORDS or token in SEND_WORDS or token in STEER_WORDS):
+            continue
+        words_ok.append(token)
+    return [superview.name_of(row) for row in superbrief.named(" ".join(words_ok), pool)]
+
+
+def all_in(part: str, key: str, words: str = "") -> bool:
+    """The part means every task for this action: "all tasks", "all of them", "every task", "everything", "<action> all", 全部 / 所有 with the action in the same part.
+    "run all the tests" does not (review 2026-11-29)."""
+    low, found, whole = part.lower(), tokens(part), words
+    words = ACTION_WORDS.get(key, ()) or (SEND_WORDS if key == "send" else STEER_WORDS if key == "steer" else ())
+    if any(one in low for one in ALL_ZH):
+        return has_word(part, words)
+    if any(phrase in low for phrase in ("all tasks", "all the tasks", "all of them", "every task", "each task")) or "everything" in found:
+        return has_word(whole or part, words)  # an explicit "every task" may stand apart from its verb ("turn off autorun everywhere, every task")
+    for at, token in enumerate(found[:-1]):
+        if found[at + 1] == "all" and any(token.startswith(one) for one in words if one.isascii()):
+            return True
+    return False
+
+
+def param_said(key: str, proposal: Dict[str, Any], words: str) -> bool:
+    """What the agent filled in is in the person's words: the ticket of a link, the number of checks, the new title (review 2026-11-29: they were taken as given)."""
+    low = words.lower()
+    if key == "task link":
+        ref = str(proposal.get("ref") or "").lower()
+        return bool(ref) and (ref in low or (":" in ref and ref.split(":", 1)[1] in tokens(words)))
+    if key == "review set":
+        return str(proposal.get("n")) in tokens(words) or (proposal.get("n") == 0 and any(one in low for one in NO_CHECKS))
+    if key == "rename":
+        title = " ".join(str(proposal.get("title") or "").split()).lower()
+        return bool(title) and title in " ".join(low.split())
+    return True
+
+
 def guard(kind: str, key: str, proposal: Dict[str, Any], words: str, rows: List[Dict[str, Any]], picked: Any, said_all: bool) -> Tuple[str, bool]:
-    """The first guard that fails, as its `why` ("" when all pass), and whether the task is named only by "all"."""
+    """The first guard that fails, as its `why` ("" when all pass), and whether the task is named only by "all". `said_all` is kept for the callers; "all" is judged per part here.
+    An action counts only in a part of the words that names its task (by name, by the person's pick, or by "all") and holds a word of the action and no "not" (review 2026-11-29)."""
     if kind != "ask":
         return "kind", False
     if key not in CAN_PRESS:
         return "not-pressable", False
     task = proposal["task"]
     pool = rows if key in CLOSED_ACTIONS else [row for row in rows if isinstance(row, dict) and row.get("status") == "open"]
-    by_name = any(superview.name_of(row) == task for row in superbrief.named(words, pool))
-    by_pick = isinstance(picked, dict) and picked.get("task") == task and isinstance(picked.get("ref"), str) and bool(picked["ref"]) and picked["ref"].lower() in words.lower()
-    if not by_name and not by_pick and not said_all:
+    parts = clauses(words)
+    about = scoped(parts, pool)
+    ref = picked.get("ref") if isinstance(picked, dict) and picked.get("task") == task and isinstance(picked.get("ref"), str) and picked.get("ref") else ""
+    by_name = [part for part, names in about if task in names]
+    by_pick = [part for part, _names in about if ref and ref.lower() in part.lower()] if ref else []
+    by_all = [part for part, _names in about if all_in(part, key, words)]
+    if not by_name and not by_pick and not by_all:
         return "not-named", False
+    mine = by_name + [part for part in by_pick if part not in by_name]
+    if is_question(words):
+        return "question", False
     if key in NEEDS_WORD:
         if not has_word(words, ACTION_WORDS[key]):
             return "no-word", False
-        if is_question(words):
-            return "question", False
-    return "", said_all and not by_name and not by_pick
+        good = [part for part in mine if has_word(part, ACTION_WORDS[key])] if mine else [part for part in by_all if not negated(part)] or by_all
+        if not good:
+            return "no-word", False  # the word is there, but in a part about another task
+        if all(negated(part) for part in good):
+            return "negated", False
+        if not param_said(key, proposal, words):
+            return "param", False
+    else:  # send, steer: the person's words go to the task, or the agent's text made from them
+        if not mine:
+            return "", True  # by "all" only: `decide` makes it one card for the group (ALL_TEXT)
+        if any(negated(part) for part in mine):
+            return "negated", False
+        row = superact.row_of(rows, task)
+        chat = row.get("chat") if isinstance(row, dict) and isinstance(row.get("chat"), dict) else {}
+        if key == "send" and proposal.get("new_chat") and chat.get("bound") is True:
+            return "new-chat", False  # the task has a chat and the agent asks for a new one: the person decides
+        if key == "send" and isinstance(row, dict) and row.get("waiting_why") in OWN_WORDS and any(other != task for part in parts for other in names_in(part, pool)):
+            return "words", False  # the whole sentence would be the task's answer, and it names another task too (review 2026-11-29, S5)
+        wanted = SEND_WORDS if key == "send" else STEER_WORDS
+        if not any(has_word(part, wanted) or HEAD.match(part.strip()) for part in mine):
+            return "no-word", False
+    return "", not by_name and not by_pick
 
 
 def judge(kind: str, words: str, proposal: Dict[str, Any], rows: List[Dict[str, Any]], picked: Any, facts: Dict[str, Any], said_all: bool) -> Dict[str, Any]:

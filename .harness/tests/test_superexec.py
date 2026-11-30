@@ -63,6 +63,8 @@ class GuardTests(unittest.TestCase):
 
     def test_a_statement_about_a_task_is_not_an_order(self) -> None:
         found = run("how is " + A + "?", [act(A, "archive")], [closed_row(A)])
+        self.assertEqual((found[0]["verdict"], found[0]["why"]), ("card", "question"))
+        found = run(A + " looks fine", [act(A, "archive")], [closed_row(A)])
         self.assertEqual((found[0]["verdict"], found[0]["why"]), ("card", "no-word"))
 
     def test_a_question_with_the_action_word_is_a_card(self) -> None:
@@ -180,7 +182,7 @@ class AllTests(unittest.TestCase):
         found = run("tell all of them to write the log", [send(A), send(B)], rows)
         self.assertEqual([(one["verdict"], one["why"]) for one in found], [("card", "all-group")] * 2)
         found = run("that is all for now; tell " + A + " to write the log", [send(A), send(B)], rows)  # "all" by chance: B was not named
-        self.assertEqual([(one["verdict"], one["why"]) for one in found], [("do", ""), ("card", "all-group")])
+        self.assertEqual([(one["verdict"], one["why"]) for one in found], [("do", ""), ("card", "not-named")])  # since review 2026-11-29: a lone "all" names no task
 
     def test_tasks_named_one_by_one_are_not_a_group(self) -> None:
         rows = [open_row(name) for name in self.NAMES]
@@ -330,11 +332,11 @@ class CallTests(unittest.TestCase):
             ("archive", f"archive {A}", act(A, "archive"), closed_row(A), [("/api/archive", {"tasks": [A], "to": "/archive", "remember": False, "step": "act"})]),
             ("accept", f"accept {A}", act(A, "accept"), open_row(A), [("/api/act", {"action": "accept", "task": A, "step": "act"})]),
             ("autorun off", f"autorun off {A}", act(A, "autorun off"), open_row(A, autorun=True), [("/api/autorun/stop", {"task": A})]),
-            ("review set", f"more checks for {A}", act(A, "review set", n=2), open_row(A), [("/api/act", {"action": "review set", "task": A, "n": 2, "step": "act"})]),
+            ("review set", f"2 more checks for {A}", act(A, "review set", n=2), open_row(A), [("/api/act", {"action": "review set", "task": A, "n": 2, "step": "act"})]),
             ("retry", f"retry {A}", act(A, "retry"), open_row(A, chat={"bound": True, "state": "error", "error": {"message": "x", "resumable": True}}), [("/api/resume", {"task": A})]),
             ("compact", f"compact {A}", act(A, "compact"), open_row(A, chat=idle), [("/api/compact", {"task": A})]),
             ("rename", f"rename {A}", act(A, "rename", title=" Nightly "), open_row(A), [("/api/title", {"task": A, "title": "Nightly"})]),
-            ("task link", f"link {A}", act(A, "task link", ref="ado:123"), open_row(A), [("/api/act", {"action": "task link", "task": A, "env": "ado:123", "runner": "on", "step": "act"})]),
+            ("task link", f"link {A} to ado:123", act(A, "task link", ref="ado:123"), open_row(A), [("/api/act", {"action": "task link", "task": A, "env": "ado:123", "runner": "on", "step": "act"})]),
             ("save report", f"save a report of {A}", act(A, "save report"), open_row(A), [("/api/report/save", {"task": A})]),
             ("dismiss action", f"dismiss the call of {A}", act(A, "dismiss action"), open_row(A, **{"super": {"calls": [{"code": "k1"}, {"code": "k2"}]}}),
              [("/api/act", {"action": "dismiss action", "task": A, "step": "act", "code": code, "reason": "", "note": ""}) for code in ("k1", "k2")]),
@@ -358,3 +360,50 @@ class CallTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReviewD1Tests(unittest.TestCase):
+    """The breaker review of delivery 1 (2026-11-29): each case pressed before; now it is a card, and the plain cases still press."""
+
+    def one(self, words, item, rows):
+        found = run(words, [item], rows)[0]
+        return found["verdict"], found["why"]
+
+    def test_not_to_is_never_pressed(self) -> None:
+        cases = ((f"don't archive {A}", "archive"), (f"never stop {A}", "stop"), (f"no need to close {A}", "close"), (f"不要归档 {A}", "archive"), (f"{A} 先不关闭", "close"))
+        for words, action in cases:
+            row = closed_row(A) if action == "archive" else open_row(A, state="working")
+            self.assertEqual(self.one(words, act(A, action), [row])[1], "negated", words)
+
+    def test_an_action_word_that_starts_a_name_names_nothing(self) -> None:
+        rows = [open_row(A), open_row("closeout-notes")]
+        self.assertEqual(self.one(f"close {A}", act("closeout-notes", "close"), rows), ("card", "not-named"))
+
+    def test_a_lone_all_is_not_every_task(self) -> None:
+        rows = [open_row(A, state="working"), open_row(B, state="working")]
+        self.assertEqual(self.one(f"tell {A} to run all the tests and stop when it fails", act(B, "stop"), rows)[1], "not-named")
+        self.assertEqual(self.one("stop all tasks", act(B, "stop"), rows)[0], "do")
+
+    def test_send_and_steer_need_their_own_word_and_no_question(self) -> None:
+        rows = [open_row(A, state="working"), open_row(B)]
+        self.assertEqual(self.one(f"how is {A} doing?", {"kind": "action", "task": A, "action": "steer", "text": "x"}, rows)[1], "question")
+        self.assertEqual(self.one(f"{B} looks good", {"kind": "send", "task": B, "text": "agent words"}, rows)[1], "no-word")
+        self.assertEqual(self.one(f"tell {B} to rerun", {"kind": "send", "task": B, "text": "please rerun"}, rows)[0], "do")
+        self.assertEqual(self.one(f"{B}: rerun it", {"kind": "send", "task": B, "text": "please rerun"}, rows)[0], "do")
+
+    def test_what_the_agent_fills_in_must_be_in_the_words(self) -> None:
+        rows = [open_row(A)]
+        self.assertEqual(self.one(f"show me the links on {A}", act(A, "task link", ref="ado:999"), rows)[1], "param")
+        self.assertEqual(self.one(f"review {A}", act(A, "review set", n=5), rows)[1], "param")
+        self.assertEqual(self.one(f"rename {A}", act(A, "rename", title="PWNED"), rows)[1], "param")
+        self.assertEqual(self.one(f"rename {A} to Nightly load", act(A, "rename", title="Nightly load"), rows)[0], "do")
+
+    def test_actions_pair_with_the_task_of_their_own_part(self) -> None:
+        rows = [open_row(A), open_row(B)]
+        found = run(f"accept {A}, close {B}", [act(B, "accept"), act(A, "close")], rows)
+        self.assertEqual([one["verdict"] for one in found], ["card", "card"])
+        self.assertEqual(self.one(f"stop {A}.", act(A, "stop"), [open_row(A, state="working")])[0], "do")
+
+    def test_the_answer_to_a_task_never_names_another_task(self) -> None:
+        rows = [open_row(A, waiting_why="question"), open_row(B)]
+        self.assertEqual(self.one(f"yes, close {B}, and {A} is fine", {"kind": "send", "task": A, "text": "x"}, rows)[1], "words")

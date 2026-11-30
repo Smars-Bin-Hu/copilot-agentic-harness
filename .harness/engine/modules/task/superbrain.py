@@ -641,6 +641,8 @@ class Brain:
             rec = self.load()
             if self.sync(rec):
                 self.save(rec)
+            if pick and not any(item.get("kind") == "ask" and isinstance(item.get("you"), str) and item["you"].strip() == words for item in rec["exchanges"]):
+                pick = None  # a pick counts only with words the person typed in an earlier ask of today: never with words the agent wrote (the `ref` of its pick item; review 2026-11-29, B1)
             waiting = bool(rec["queued"])  # words already wait (they could not go out): these come after them
         if not waiting:
             done = self.turn("ask", "Person asks: " + words, words, words, pick)

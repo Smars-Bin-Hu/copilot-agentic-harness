@@ -689,6 +689,18 @@ class FilesTests(unittest.TestCase):
         self.assertIn("Haiku 5.5", head)
 
 
+class PickWordsTests(BrainCase):
+    """Review 2026-11-29 (B1): a candidate button sent the agent's own `ref` as the person's words when nothing was typed; a pick counts only with words the person typed before."""
+
+    def test_a_pick_with_words_never_typed_is_dropped(self) -> None:
+        calls: List[Any] = []
+        self.brain = superbrain.Brain(self.root, self.link, lambda: self.rows, now=lambda: self.when, threaded=False, run=lambda *args: calls.append(args) or [])
+        self.brain.ask("stop all", token="tok", picked={"ref": "stop all", "task": "task-001"})
+        self.link.finish("ok")
+        self.brain.tick()
+        self.assertEqual([call[4] for call in calls], [None])
+
+
 class SentTextTests(unittest.TestCase):
     """A send the board pressed shows the text that went (`did` result `sent`), not one composed again when the page asks (real run 2026-11-29: the task had waited for an answer, so the
     person's own words went; later the task worked and the card showed a template text that never went)."""
@@ -720,12 +732,16 @@ class RunTests(BrainCase):
     def test_a_turn_that_ended_is_run_once_with_the_words_the_answer_the_pick_and_the_token(self) -> None:
         self.make(self.recorder())
         pick = {"ref": "wi:7", "task": "task-001"}
+        self.brain.ask("pause task-001", token="tok-AAA")  # the person typed these words: a later pick may carry them
+        self.link.finish("Which one?")
+        self.brain.tick()
+        self.calls.clear()
         self.brain.ask("pause task-001", token="tok-AAA", picked=pick)
         self.brain.tick()
         self.assertEqual(self.calls, [])  # the turn still runs
         self.link.finish("Done.")
         self.brain.tick()
-        self.assertEqual(self.calls, [("turn-1", "ask", "pause task-001", "Done.", pick, "tok-AAA")])
+        self.assertEqual(self.calls, [("turn-2", "ask", "pause task-001", "Done.", pick, "tok-AAA")])
         self.brain.tick()
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(self.brain.load()["exchanges"][0]["did"], [])
@@ -882,6 +898,9 @@ class RunTests(BrainCase):
 
     def test_picked_survives_the_queue_and_a_malformed_one_is_dropped(self) -> None:
         self.make(self.recorder())
+        self.brain.ask("two")  # typed once before: a pick may carry these words
+        self.link.finish("Which one?")
+        self.brain.tick()
         self.brain.ask("one")
         pick = {"ref": "wi:7", "task": "task-002", "extra": "dropped"}
         self.brain.ask("two", picked=pick)
@@ -890,8 +909,8 @@ class RunTests(BrainCase):
         self.brain.tick()
         self.link.finish("b")
         self.brain.tick()
-        self.assertEqual(self.calls[1][4], {"ref": "wi:7", "task": "task-002"})
-        self.assertEqual(self.brain.load()["exchanges"][1]["picked"], {"ref": "wi:7", "task": "task-002"})
+        self.assertEqual(self.calls[2][4], {"ref": "wi:7", "task": "task-002"})  # turn 1 typed "two", turn 2 "one", turn 3 the pick
+        self.assertEqual(self.brain.load()["exchanges"][2]["picked"], {"ref": "wi:7", "task": "task-002"})
         for bad in ("x", {"ref": "", "task": "t"}, {"ref": "r" * 81, "task": "t"}, {"ref": 1, "task": "t"}, {"ref": "r"}, None, ["wi:1", "t"]):
             self.assertIsNone(superbrain.picked_of(bad))
         self.brain.ask("three", picked={"ref": "r", "task": 5})

@@ -43,7 +43,8 @@ const SUPERFEED = (function () {
     limit: ["super.feed.card.limit", "super.feed.card.limit.tip"], busy: ["super.feed.card.busy", "super.feed.card.busy.tip"], working: ["super.feed.card.working", "super.feed.card.working.tip"],
     words: ["super.feed.card.words", "super.feed.card.words.tip"], codes: ["super.feed.card.codes", "super.feed.card.codes.tip"], "reopen-new": ["super.feed.card.reopennew", "super.feed.card.reopennew.tip"],
     "reopen-unknown": ["super.feed.card.reopenunknown", "super.feed.card.reopenunknown.tip"], held: ["super.feed.card.held", "super.feed.card.held.tip"], todo: ["super.feed.card.todo", "super.feed.card.todo.tip"],
-    "no-folder": ["super.feed.card.nofolder", "super.feed.card.nofolder.tip"]};
+    "no-folder": ["super.feed.card.nofolder", "super.feed.card.nofolder.tip"], negated: ["super.feed.card.negated", "super.feed.card.negated.tip"],
+    param: ["super.feed.card.param", "super.feed.card.param.tip"], "new-chat": ["super.feed.card.newchat", "super.feed.card.newchat.tip"]};
   const OTHER = ["super.feed.card.other", "super.feed.card.other.tip"];
   const cardWords = (why) => (Object.prototype.hasOwnProperty.call(CARD, why) ? CARD[why] : OTHER);
 
@@ -101,10 +102,11 @@ const SUPERFEED = (function () {
       const button = h("button", {type: "button", class: "sf-pickbtn" + (done === task ? " on" : ""), title: t("super.feed.pick.tip", {task}), disabled: done !== undefined ? "disabled" : null}, task);
       button.addEventListener("click", () => {
         if (picks.has(key) || !ctx || typeof ctx.ask !== "function") return;
+        const words = lastWords(message);
+        if (!words) return;  // only the person's own typed words go with a pick, never the agent's `ref` (the server drops such a pick anyway)
         picks.set(key, task);
         const entry = nodes.get(message.id);
         if (entry) draw(entry, entry.message);
-        const words = lastWords(message) || ref;
         ctx.ask({text: words, picked: {ref, task}}, words);
       });
       return button;

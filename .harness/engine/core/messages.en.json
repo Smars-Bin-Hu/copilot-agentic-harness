@@ -5823,6 +5823,8 @@
   "super.line.learn.merged.one": "Merged 1 rule",
   "super.line.learn.routine": "Learned a routine: {name}",
   "super.line.learn.routines": "Learned {n} routines: {names}",
+  "super.line.learn.changed.one": "Changed 1 item",
+  "super.line.learn.changed": "Changed {n} items",
   "super.line.learn.none": "Looked over its rules. Nothing needed to change.",
   "super.day.diary.tip": "In full: {text}"
 }

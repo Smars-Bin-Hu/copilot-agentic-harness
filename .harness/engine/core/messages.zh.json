@@ -5823,6 +5823,8 @@
   "super.line.learn.merged.one": "合并了 1 条家规",
   "super.line.learn.routine": "学会了一个做法：{name}",
   "super.line.learn.routines": "学会了 {n} 个做法：{names}",
+  "super.line.learn.changed.one": "改了 1 处",
+  "super.line.learn.changed": "改了 {n} 处",
   "super.line.learn.none": "看过家规，没有要改的。",
   "super.day.diary.tip": "完整内容：{text}"
 }

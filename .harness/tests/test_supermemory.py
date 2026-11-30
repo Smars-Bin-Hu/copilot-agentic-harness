@@ -57,7 +57,8 @@ class BlockTests(MemoryCase):
     def test_the_block_is_cut_out_and_parsed_once_and_a_bad_one_is_one_bad_block(self) -> None:
         shown, found = supermemory.split("Hello.\n" + block({"op": "drop", "id": "R1"}, say=WORDS) + "\nBye.")
         self.assertEqual(shown, "Hello.\n\nBye.")
-        self.assertEqual((found["ops"], len(found["say"])), ([{"op": "drop", "id": "R1"}], supermemory.MAX_SAY))
+        self.assertEqual(found["ops"], [{"op": "drop", "id": "R1"}])
+        self.assertLessEqual(len(found["say"]), supermemory.MAX_SAY)
         self.assertEqual(supermemory.split("no block"), ("no block", None))
         self.assertEqual(supermemory.split("a <harness-home>{not json}</harness-home> b"), ("a  b", {"bad": "bad"}))
         self.assertEqual(supermemory.split("a <harness-home>[1]</harness-home>")[1], {"bad": "bad"})
@@ -72,6 +73,18 @@ class BlockTests(MemoryCase):
         self.assertIsNone(supermemory.apply(self.root, "ask", "t1", "x", block(), DAY))
         self.assertIsNone(supermemory.apply(self.root, "ask", "t1", "x", "plain answer", DAY))
         self.assertEqual(self.files(), [])
+
+
+class SayTests(unittest.TestCase):
+    def test_a_long_summary_is_cut_at_a_word_with_an_ellipsis(self) -> None:
+        text = "Reports have three lines at most and no tables; 'the login one' means customer-orders-nightly"
+        out = supermemory.short_say(text)
+        self.assertLessEqual(len(out), supermemory.MAX_SAY)
+        self.assertTrue(out.endswith("\u2026"))
+        self.assertTrue(text.startswith(out[:-1]))
+        self.assertIn(out[:-1].split(" ")[-1], text.split(" "))  # a whole word ends it
+        self.assertEqual(supermemory.short_say("short"), "short")
+        self.assertEqual(len(supermemory.short_say("汇" * 200)), supermemory.MAX_SAY)  # no spaces: cut at the limit
 
 
 class WriteTests(MemoryCase):

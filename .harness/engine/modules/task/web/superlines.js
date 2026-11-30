@@ -122,7 +122,8 @@ const SUPERLINES = (function () {
     const tidied = Number(one.tidied) || list(one.items).filter((item) => obj(item).shelf !== "skill").length, names = list(one.routines).map(str).filter(Boolean), learned = Math.max(Number(one.learned) || 0, names.length);
     const parts = [tidied ? t(tidied === 1 ? "super.line.learn.merged.one" : "super.line.learn.merged", {n: tidied}) : "",
       learned === 1 ? t("super.line.learn.routine", {name: names[0] || ""}) : learned > 1 ? t("super.line.learn.routines", {n: learned, names: names.join(", ")}) : ""].filter(Boolean);
-    return parts.length ? parts.join(". ") : t("super.line.learn.none");  // a tidy that wrote nothing says so
+    const items = list(one.items).length;
+    return parts.length ? parts.join(". ") : items ? t(items === 1 ? "super.line.learn.changed.one" : "super.line.learn.changed", {n: items}) : t("super.line.learn.none");  // a tidy that wrote nothing says so; one that changed only a name or a text says how many
   }
   function learnLine(one) {
     const items = list(one.items), state = str(one.state);

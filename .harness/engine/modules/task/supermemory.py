@@ -130,10 +130,19 @@ def split(text: Any) -> Tuple[str, Optional[Dict[str, Any]]]:
     if not isinstance(found, dict) or not isinstance(found.get("ops"), list):
         return shown, {"bad": "bad"}
     say = found.get("say")
-    return shown, {"say": " ".join(say.split())[:MAX_SAY] if isinstance(say, str) else "", "ops": found["ops"]}
+    return shown, {"say": short_say(" ".join(say.split())) if isinstance(say, str) else "", "ops": found["ops"]}
 
 
 # --- words, tags, ids -----------------------------------------------------------------------------
+
+def short_say(text: str) -> str:
+    """The agent's one-line summary, at most MAX_SAY characters: cut at a word with an ellipsis, never in the middle of a word (newcomer review 2026-11-30: "... means customer-o")."""
+    if len(text) <= MAX_SAY:
+        return text
+    head = text[:MAX_SAY - 1]
+    space = head.rfind(" ")
+    return (head[:space] if space > MAX_SAY // 2 else head).rstrip(" ,;:") + "\u2026"
+
 
 def language(root: Path) -> str:
     try:
@@ -654,7 +663,7 @@ def _commit(root: Path, ops: List[Any], say_in: str, from_: str, turn: Any, word
                     applied.append(done)
                 else:
                     skipped.append({"op": str(op.get("op")) if isinstance(op, dict) and isinstance(op.get("op"), str) else "?", "id": item, "code": code})
-            say = redact.text(say_in)[:MAX_SAY]
+            say = short_say(redact.text(say_in))
             for one in applied:  # the old version of each item is kept before anything is written
                 if one["before"] is not None:
                     keep_version(root, one["id"], one["before"], day.replace("-", ""))

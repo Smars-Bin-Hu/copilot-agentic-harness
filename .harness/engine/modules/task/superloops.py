@@ -39,7 +39,7 @@ LATE = 30 * 60  # seconds: a reply that takes this long is late; then again each
 WAITS = ("reply", "done", "time")
 FOLLOWS = ("done", "time")  # what the agent may ask for
 NOTE = {"reply": "loop-reply", "done": "loop-done", "late": "loop-late", "time": "loop-time", "dropped": "loop-dropped"}
-WORKING = ("work", "start")  # `superview` mate states of a chat that runs
+WORKING = ("work", "start")  # `superview` mate states of a chat that runs (a `stuck` one runs too: `_judge` adds it)
 SAID_CHARS = 120
 OUTBOX_MAX = 100
 AT_FORM = re.compile(r"^(\d{1,2}):(\d{2})$")
@@ -248,7 +248,7 @@ class Loops:
                     self._notice("time", task, loop["id"])
                     changed += 1
             else:
-                changed += self._wait(loop, state[task] in WORKING, [item for item in items if item.get("task") == task], moment, utc)
+                changed += self._wait(loop, state[task] in WORKING + ("stuck",), [item for item in items if item.get("task") == task and item.get("why") != "stuck"], moment, utc)  # a stuck chat still runs: it is no answer
         return changed
 
     def _wait(self, loop: Dict[str, Any], working: bool, mine: List[Dict[str, Any]], moment: datetime, utc: datetime) -> int:

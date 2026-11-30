@@ -27,7 +27,7 @@ CAN_PRESS = ("send", "reopen", "steer", "stop", "pause", "resume", "close", "arc
 # Card only (a typed code, the person's own decision, or a new task): approve-plan, confirm-req, approve-promote, approve-action, recover, review extend, review waive, review dismiss, autorun on, task allow, confirm, new, pick.
 CLOSED_ACTIONS = ("archive", "reopen", "save report")  # these name a closed task
 ALL_WORDS = ("all", "every", "everything", "全部", "所有")
-AFTER = {"archive": ("accept", "close"), "pause": ("stop",)}  # an item that may wait for an earlier `do` of the same task
+AFTER = {"archive": ("accept", "close"), "pause": ("stop", "resume"), "resume": ("pause",)}  # an item that may wait for an earlier `do` of the same task
 CLOSE_REASON = 500  # characters of a close reason (`Board.close` cuts there)
 HELD_WAITS = ("outbox",)
 

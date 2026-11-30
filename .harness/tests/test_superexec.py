@@ -239,6 +239,20 @@ class SequenceTests(unittest.TestCase):
         self.assertEqual(found[0]["calls"], [{"path": "/api/stop", "body": {"task": A}}])
         self.assertEqual(verdicts(run(words, items[1:], [open_row(A)], offset=1)), ["do"])  # the turn stopped: idle now
 
+    def test_pause_then_resume_of_one_task_waits_for_the_pause(self) -> None:
+        """A routine of two steps (pause, resume): the resume is not valid while the row says the task runs, so it waits (it was a `no`, and the second step was dropped)."""
+        def only(*names: str, **more: Any) -> Dict[str, Any]:
+            return row(A, **dict({"actions": [{"action": one, "command": "x"} for one in names], "todo_left": 0}, **more))
+        items = [act(A, "pause"), act(A, "resume")]
+        found = run("anything", items, [only("pause", "close")])
+        self.assertEqual([(one["verdict"], one["why"]) for one in found], [("do", ""), ("wait", "after")])
+        later = run("anything", items[1:], [only("resume", "close", paused_since="2026-11-01T00:00:00+00:00")], offset=1)  # the pause happened
+        self.assertEqual((verdicts(later), later[0]["cid"]), (["do"], found[1]["cid"]))
+        back = run("anything", [act(A, "resume"), act(A, "pause")], [only("resume", "close", paused_since="2026-11-01T00:00:00+00:00")])
+        self.assertEqual([(one["verdict"], one["why"]) for one in back], [("do", ""), ("wait", "after")])
+        alone = run("anything", [act(A, "resume")], [only("pause", "close")])
+        self.assertEqual(verdicts(alone), ["no"])
+
     def test_a_wait_needs_an_earlier_do_of_the_same_task(self) -> None:
         found = run(f"accept {A}, archive {B}", [act(A, "accept"), act(B, "archive")], [open_row(A), open_row(B)])
         self.assertEqual(verdicts(found), ["do", "no"])

@@ -81,7 +81,7 @@ from . import taskrun
 from . import rewind
 from . import tasksize
 from . import wallpaper
-from . import superbrain, superdirect, superfacts, superhome, supermemory, superpreview, superroute, superview, taskreopen
+from . import superbrain, supercontext, superdirect, superfacts, superhome, superpreview, superroute, superview, taskreopen
 from . import superday, superjournal, superloops, superrun
 from . import taskagents
 from . import accept, autorun, boardacts, boardpairs, autorun_board, boardterm, chatask, chatnew, chatsend, common, gatereview, health, intake, mdtree, task as task_ops, taskarchive, taskboard, taskdesk, taskfiles, taskhtml, taskinbox, taskinsight, tasklife, tasksub, taskreview, vslink
@@ -3642,11 +3642,11 @@ def handler_for(board: Board) -> type:
                     return self.answer(200, board.brain.summary() if data.get("kind") == "summary" else board.brain.report(data.get("tasks") if isinstance(data.get("tasks"), list) and len(data["tasks"]) <= 8 and all(isinstance(one, str) for one in data["tasks"]) else None) if data.get("kind") == "report" else board.brain.ask(data.get("text"), self.token(), data.get("picked"), data.get("redo")))
                 except Exception as error:  # noqa: BLE001 - the page shows the refusal
                     return self.answer(500, {"error": str(error)})
-            if path == "/api/super/learned":  # 2026-11-30: what the super agent has learned (its house rules, facts and skills): {op: list} reads; {op: undo | redo, change: "H<n>"} takes back or repeats one change it made to its home; {op: restore, item, version} puts an old version back; {op: delete, item} takes one item away. No model is called. {ok: true, ...} or {ok: false, why, reason}. It changes files of the home: the paired browser only, as /api/super/history/act is
+            if path == "/api/super/learned":  # 2026-11-30: what the super agent has learned (its house rules, facts and skills): {op: list} reads; {op: undo | redo, change: "H<n>"} takes back or repeats one change it made to its home; {op: restore, item, version} puts an old version back; {op: delete, item} takes one item away; {op: restore-written, file} puts a file of the home back to what the board last wrote after an outside edit; {op: keep, item} pushes the review date of a rule or fact 90 days on; {op: unname, ref} removes a name noted; {op: trust-names} takes the names file as it is. No model is called. {ok: true, ...} or {ok: false, why, reason}. It changes files of the home: the paired browser only, as /api/super/history/act is
                 if not board.paired(self.token()):
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
                 try:
-                    result = supermemory.learned(board.root, data)
+                    result = supercontext.learned(board.root, data)
                     if result.get("ok") and data.get("op") != "list":
                         print(say("serve.did", action=f"super learned {data.get('op')}", task=str(result.get("change") or data.get("item") or "-")), flush=True)
                     return self.answer(200, result)

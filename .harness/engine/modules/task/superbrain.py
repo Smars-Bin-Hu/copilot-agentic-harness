@@ -10,6 +10,9 @@
            (`ask(text, token)`) is kept in memory only (`self.pairing`), never in a file.
   turn     `ask(text)` / `summary()`: `/harness-super` (the mark the gate knows the chat by), the digest, then the person's words. Refused, with the reason in `why`, when VS Code is not linked (`asleep`),
            when the day's spend reached the limit (`limit`), or when a turn is running (`busy`). `empty`, `long`, `timeout` and `error` are the other reasons.
+  context  (step 17, `supercontext`) a turn that opens a chat carries the stable block of the home (rules, memory index, skill names, the names the person uses) and the last 3 exchanges; later turns carry the block again only when it changed.
+           A chat is left in the same day when the last turn ended over 5 minutes ago and the chat has 20 turns. Before each turn code tidies the names, takes a file edited outside as known (a line with a restore), and on the first `ask` of a day gives the review line.
+           The lines are kept in `lines` of the day's record and `talk()` returns them (`lines`), judged against the files now.
   talk     `talk()`: the state (`asleep`, `thinking`, `tired`, `idle`), the Credits spent today, the limit, and the conversation read back from the turns of the chat.
   history  When a new day starts, the conversation of the day before is kept in `.harness/runtime/super-history/<day>.json` (what was said, and what the day spent) before `super.json` starts again.
            `history()` lists the days, newest first; `history_day(day)` reads one back; `history_act(day, action)` archives one (into `archived/`, hidden from the list), restores it, or deletes it.
@@ -34,7 +37,7 @@ from core import ahp, config, copilot_events
 from core.paths import runtime_dir, utc_now
 from core.state import atomic_write
 
-from . import autorun_spend, superaccounts, superhome, superact, superbrief, supercand, superexec, superjournal, supermemory, superprompt, superroute, superskills, superstops, superundo, superview, taskreview, vslink
+from . import autorun_spend, superaccounts, supercontext, superhome, superact, superbrief, supercand, superexec, superjournal, supermemory, supernames, superprompt, superroute, superskills, superstops, superundo, superview, taskreview, vslink
 
 MARKER = "/harness-super"  # the same as `modules/gate/superagent.MARKER`: the gate knows the chat by its first message
 AGENT_FILE = ".github/agents/super.agent.md"
@@ -278,7 +281,7 @@ class Brain:
     # -- the file --
 
     def fresh(self) -> Dict[str, Any]:
-        return {"day": self.now().date().isoformat(), "session": "", "chat": "", "sdk": "", "exchanges": [], "asks": [], "says": [], "queued": [], "turn_nano": {}, "cost": {"session": "", "pos": 0, "nano": 0}, "prior_nano": 0, "extra": 0.0, "recharges": []}
+        return {"day": self.now().date().isoformat(), "session": "", "chat": "", "sdk": "", "exchanges": [], "asks": [], "says": [], "queued": [], "turn_nano": {}, "cost": {"session": "", "pos": 0, "nano": 0}, "prior_nano": 0, "extra": 0.0, "recharges": [], "lines": [], "stable": {"fp": ""}, "review_day": ""}
 
     def load(self) -> Dict[str, Any]:
         """The record of today. A file of another day, or one that cannot be read, gives a new one (no chat: the next turn makes it)."""
@@ -303,6 +306,9 @@ class Brain:
         base["queued"] = [item for item in base["queued"] if item["id"] not in self.sent]  # sent, and the file could not be written: not waiting, and never sent twice by this board
         base["extra"] = self.extra_of(base)
         base["recharges"] = [item for item in base["recharges"] if isinstance(item, dict)] if isinstance(base["recharges"], list) else []
+        base["lines"] = [item for item in base["lines"] if isinstance(item, dict) and isinstance(item.get("id"), str)][-supercontext.LINES_KEPT:] if isinstance(base["lines"], list) else []
+        base["stable"] = {"fp": str(base["stable"].get("fp") or "")} if isinstance(base["stable"], dict) else {"fp": ""}
+        base["review_day"] = str(base["review_day"]) if isinstance(base["review_day"], str) else ""
         return base
 
     @staticmethod
@@ -373,7 +379,7 @@ class Brain:
                     continue
                 turn = ended.get(item["turn"])
                 if turn is not None:
-                    item.update(agent=turn_text(turn), agent_at=utc_now(), end=str(turn.get("state") or "complete"))
+                    item.update(agent=turn_text(turn), agent_at=utc_now(), end=str(turn.get("state") or "complete"), end_ts=time.time())
                     nano = turn_nano(turn)
                     if nano is not None:
                         rec["turn_nano"][item["turn"]] = nano
@@ -392,7 +398,7 @@ class Brain:
                 elif active is not None and str(active.get("id")) == item["turn"]:
                     self.partial = turn_text(active)
                 elif active is None and time.time() - float(item.get("sent_ts") or 0) > LOST_AFTER:
-                    item.update(agent="", agent_at=utc_now(), end="lost")
+                    item.update(agent="", agent_at=utc_now(), end="lost", end_ts=time.time())
                     changed = True
             if not rec["sdk"]:
                 found = sorted(ahp.sdk_ids(state))
@@ -495,6 +501,7 @@ class Brain:
             state = "asleep" if not ready else "thinking" if self.running(rec) else "tired" if spent >= limit else "idle"
             self.poke(rec)
             out = {"state": state, "spent": round(spent, 3), "limit": limit, "base": base, "extra": extra, "acting": self.acting, "messages": messages, "asks": [superroute.public(item) for item in rec["asks"]], "says": list(rec["says"]), "accounts": superaccounts.totals(rec, 0)}
+            out["lines"] = supercontext.shown_lines(self.root, rec["lines"], self.now().date().isoformat())  # step 17: lines made by code (a file edited outside, a name noted, a rule due for a look); the page puts them among the messages by `at`
             out["loops"] = self.loops.summary() if self.loops is not None else {"open": 0, "overdue": 0, "items": []}  # step 21: what the person waits for (code only)
             away = self.away.block() if self.away is not None else None
             if away is not None:
@@ -689,6 +696,8 @@ class Brain:
         if not waiting:
             done = self.turn("ask", "Person asks: " + words, words, words, pick)
             if done.get("why") != "busy":
+                if done.get("ok"):
+                    self.note_pick(pick)  # the press counts when its words were taken
                 return done
         with self.lock:
             rec = self.load()
@@ -700,7 +709,8 @@ class Brain:
             if self.sync(rec):  # the turn may have ended since: `tick` sends the words
                 self.save(rec)
             self.poke(rec)
-            return {"ok": True, "queued": True, "id": item["id"]}
+        self.note_pick(pick)
+        return {"ok": True, "queued": True, "id": item["id"]}
 
     def correct(self, text: str, change: Any, token: Any = None) -> Dict[str, Any]:
         """A correction of one change the agent made to its home (`/redo <words>`, or the button with `change`: `H<n>`): the words and the change's before and after go to the agent as a turn of kind `redo`, which may change the home and presses nothing.
@@ -847,12 +857,18 @@ class Brain:
                 who = supercand.line(supercand.find(words, found.get("rows"), picked))  # who the words may mean, or the candidate the person pressed: the agent's rules know these two lines
             except Exception:  # noqa: BLE001 - a helper: no line
                 who = ""
-        home = supermemory.home_text(self.root) if kind in supermemory.KINDS else ""  # the house rules and the memory index (a later step will say when they need to go again)
-        message = f"{MARKER}\n{digest(view, self.now().strftime('%H:%M'), closed, found.get('rows'))}\n\n" + (more + "\n\n" if more else "") + (who + "\n\n" if who else "") + (home + "\n\n" if home else "") + request
+        context = self.context(rec, kind, found)  # the stable block, the last exchanges of a new chat, the lines made by code
+        fresh_chat = context["fresh"]
+
+        def compose(forced: bool) -> str:
+            stable = context["stable_full"] if forced or fresh_chat else context["stable"]
+            recent = context["recent"] if forced or fresh_chat else ""
+            return f"{MARKER}\n{digest(view, self.now().strftime('%H:%M'), closed, found.get('rows'))}\n\n" + (more + "\n\n" if more else "") + (who + "\n\n" if who else "") + (stable + "\n\n" if stable else "") + (recent + "\n\n" if recent else "") + request
+
         done: Dict[str, Any] = {}
         why = ""
         try:
-            done = self.send(rec, message)
+            done = self.send(rec, compose(False), fresh_chat, lambda: compose(True))
         except vslink.Refused as error:
             why = "asleep" if error.why in ("off", "not-ready") else "busy" if error.why == "not-idle" else error.why
         except Exception:  # noqa: BLE001 - the host's words are not for the page
@@ -871,7 +887,8 @@ class Brain:
             if rec["chat"] and rec["chat"] != done["chat"]:  # a new chat in the same day: what the old one spent stays counted
                 rec.update(prior_nano=float(rec.get("prior_nano") or 0) + float((rec.get("cost") or {}).get("nano") or 0), sdk="", cost={"session": "", "pos": 0, "nano": 0})
             rec.update(session=done["session"], chat=done["chat"])
-            rec["exchanges"].append({"turn": done["turn"], "kind": kind, "you": shown, "you_at": utc_now(), "sent_ts": time.time(), "agent": None, "agent_at": "", "end": "", **({"parts": list(parts)} if parts else {}), **({"picked": dict(picked)} if picked else {}), **({"redo": redo} if redo else {})})
+            rec["stable"] = {"fp": context["fp"]}  # what the chat has been told of its home (it was in this turn when it changed or the chat is new)
+            rec["exchanges"].append({"turn": done["turn"], "chat": done["chat"], "kind": kind, "you": shown, "you_at": utc_now(), "sent_ts": time.time(), "agent": None, "agent_at": "", "end": "", **({"parts": list(parts)} if parts else {}), **({"picked": dict(picked)} if picked else {}), **({"redo": redo} if redo else {})})
             if drop:
                 self.sent.update(drop)
                 rec["queued"] = [item for item in rec["queued"] if item["id"] not in drop]
@@ -994,16 +1011,81 @@ class Brain:
         if wait > 0 and thread is not None and thread is not threading.current_thread():
             thread.join(wait)
 
-    def send(self, rec: Dict[str, Any], message: str) -> Dict[str, Any]:
-        """Tell the link to send one turn, making the chat when today has none. A chat the host does not know any more (VS Code lost it) is made again, once."""
+    def context(self, rec: Dict[str, Any], kind: str, found: Any) -> Dict[str, Any]:
+        """What the turn carries besides its request (`supercontext`), and the lines code puts into the talk before it (no model is called). `{fresh, stable, stable_full, recent, fp}`: `fresh` is True when this turn opens a new chat
+        (none yet, or the long idle one was left); `stable` is the block when it is due (new chat, or its fingerprint is not the one the chat was told), `stable_full` the block as it is, `recent` the last exchanges of the chat before.
+        Before the block is made: the names of tasks that are not open go (a journal line), a file of the home that was changed outside the board gives a line and is taken as known, and on the first `ask` turn of a day a rule or a fact due for a review gives one line.
+        A helper: whatever fails here leaves the turn as it was, with no block and no line."""
+        fresh = not rec["chat"] or supercontext.new_chat_due(rec)
+        out = {"fresh": fresh, "stable": "", "stable_full": "", "recent": "", "fp": str((rec.get("stable") or {}).get("fp") or "")}
+        try:
+            today = self.now().date().isoformat()
+            open_tasks, closed = supercontext.task_sets(found)
+            if isinstance(found, dict) and isinstance(found.get("rows"), list):  # a board with no rows says nothing about the tasks
+                supernames.tidy(self.root, open_tasks)
+            seen = supercontext.remember_tasks(self.root, open_tasks)
+            lines = supercontext.hand_lines(self.root)
+            if kind == "ask" and rec.get("review_day") != today:
+                one = supercontext.review_line(self.root, today)
+                if one is not None:
+                    lines.append(one)
+                    self.add_lines(lines, review_day=today)
+                    lines = []
+            if lines:
+                self.add_lines(lines)
+            text = supercontext.stable_text(self.root, open_tasks, closed, seen)
+            out.update(fp=supercontext.fingerprint(text), stable=supercontext.due_text(text, str((rec.get("stable") or {}).get("fp") or ""), fresh), stable_full=text)
+            if fresh:
+                before = [item for item in rec["exchanges"] if isinstance(item, dict)] or self.last_day_exchanges()
+                out["recent"] = supercontext.recent_text(before)
+        except Exception:  # noqa: BLE001 - a helper: no block, no line
+            pass
+        return out
+
+    def last_day_exchanges(self) -> List[Dict[str, Any]]:
+        """The exchanges of the newest day in the history (a day that has no exchange yet starts its chat with the last words of the day before)."""
+        try:
+            folder = history_dir(self.root)
+            for path in sorted(folder.glob("*.json"), reverse=True)[:1] if folder.is_dir() else []:
+                found = self.read_day(path)
+                if found:
+                    return found["exchanges"]
+        except Exception:  # noqa: BLE001 - a helper
+            pass
+        return []
+
+    def add_lines(self, items: List[Dict[str, Any]], review_day: str = "") -> None:
+        """Keep centre lines in today's record (the page reads them with the talk). The newest `supercontext.LINES_KEPT`."""
+        with self.lock:
+            rec = self.load()
+            rec["lines"] = (rec["lines"] + [dict(item) for item in items])[-supercontext.LINES_KEPT:]
+            if review_day:
+                rec["review_day"] = review_day
+            self.save(rec)
+
+    def note_pick(self, pick: Optional[Dict[str, str]]) -> None:
+        """A candidate button the person pressed was accepted with its words: count it (`supernames.pick`); the press that makes a name gives one line, with its undo. A helper."""
+        if not pick:
+            return
+        try:
+            open_tasks, _closed = supercontext.task_sets(self.rows())
+            made = supernames.pick(self.root, pick["ref"], pick["task"], open_tasks)
+            if made is not None:
+                self.add_lines([supercontext.name_line(made["ref"], made["task"])])
+        except Exception:  # noqa: BLE001 - a helper
+            pass
+
+    def send(self, rec: Dict[str, Any], message: str, fresh: bool = False, again: Optional[Callable[[], str]] = None) -> Dict[str, Any]:
+        """Tell the link to send one turn, making the chat when today has none. `fresh`: leave the chat of today and make a new one (a long chat that was left idle). A chat the host does not know any more (VS Code lost it) is made again, once,
+        with `again()` as its message (the first turn of a new chat carries more than the others)."""
         models = self.link.model_list()
         found = next((item for item in models if item.get("id") == MODEL_ID), None)
-        plan = {"session": rec["session"], "chat": rec["chat"], "agent": agent_uri(self.root), "model": ahp.model_choice(found) if found else {"id": MODEL_ID}, "approve": APPROVE}
+        plan = {"session": "" if fresh else rec["session"], "chat": "" if fresh else rec["chat"], "agent": agent_uri(self.root), "model": ahp.model_choice(found) if found else {"id": MODEL_ID}, "approve": APPROVE}
         try:
             return self.link.super_send(plan, message)
         except vslink.Refused:
             raise
         except ahp.AhpError:
-            if not (rec["session"] or rec["chat"]):
+            if not (plan["session"] or plan["chat"]):
                 raise
-        return self.link.super_send(dict(plan, session="", chat=""), message)
+        return self.link.super_send(dict(plan, session="", chat=""), again() if again is not None else message)

@@ -20,7 +20,8 @@ Ids: rules `R<n>`, facts `fact-<4 digits>`, skills `<name>/<SKILL.md|template.md
   restore, remove          the person's own: an old version of one item, or the item taken away.
   learned(root, data)      `/api/super/learned`: `list`, `undo`, `redo`, `restore`, `delete`.
   public(root, home)       what `talk` shows of the change an answer made: `{change, say, counts: {set, add, drop}, skipped, items, state}`. The counts are worked out from what was written, never from the agent's `say`.
-  home_text, redo_request  what an `ask` or `redo` turn carries to the agent: the house rules and the memory index; the change to correct and the person's words.
+  home_text, redo_request  `home_text`: the house rules and the memory index (a turn now carries `supercontext.stable_text`, which also has the skills and the names); `redo_request`: the change to correct and the person's words.
+  due_reviews, keep        the rules and facts whose review date has come; `keep` pushes it 90 days (`supercontext.learned` routes the op).
 
 The free zone only: `INSTRUCTIONS.md`, `memory/fact-*.md`, `skills/<name>/SKILL.md`, `skills/<name>/template.md`. Anything else (`names.json`, `loops.json`, the journal, `steps.json`, `settings.json`, `home.json`, `orders.md`) is dropped (`path`).
 Every text goes through `core/redact.py`. The comment under a rule and the header of a fact are written by code. Limits: a rule 200 characters (40 rules, 2000 characters together), a fact 200 (40), a skill 1500, a template 3000 (20 new skills);
@@ -49,6 +50,7 @@ MAX_WORDS = 300
 LIMITS = {"rule": 200, "fact": 200, "SKILL.md": 1500, "template.md": 3000}
 MAX_RULES, MAX_RULE_CHARS, MAX_FACTS, MAX_SKILLS = 40, 2000, 40, 20
 REVIEW_DAYS = 30
+KEEP_REVIEW_DAYS = 90  # what "keep" adds to the review date of a rule or a fact
 KEEP_VERSIONS, KEEP_DAYS, KEEP_CHANGES = 5, 90, 200
 INDEX_CHARS = 80
 HOME_TEXT = 6000  # characters of the home as it goes into a turn
@@ -835,6 +837,63 @@ def learned(root: Path, data: Any, day: str = "") -> Dict[str, Any]:
     except Exception:  # noqa: BLE001 - the page shows the refusal
         return refuse("failed")
     return refuse("op")
+
+
+def due_reviews(root: Path, today: str) -> List[Dict[str, Any]]:
+    """The rules and facts whose review date is `today` or earlier, oldest review first: `{item, shelf, text, review}`. A date that is not a date is not due. Reads only."""
+    try:
+        work = Work(Path(root))
+        found: List[Dict[str, Any]] = []
+        for one in work.entries():
+            review = note_parts(one["note"])["review"]
+            if DAY.match(review) and review <= today:
+                found.append({"item": one["id"], "shelf": "rule", "text": one["text"], "review": review})
+        for fid in work.ids("fact"):
+            raw = work.get(fid) or ""
+            review = fact_note(raw)[1]
+            if DAY.match(review) and review <= today:
+                found.append({"item": fid, "shelf": "fact", "text": fact_text(raw), "review": review})
+        return sorted(found, key=lambda one: (one["review"], one["item"]))
+    except Exception:  # noqa: BLE001 - a helper
+        return []
+
+
+def review_of(root: Path, item: Any) -> str:
+    """The review date of a rule or a fact now; '' when it has none or is not there."""
+    if not isinstance(item, str) or shelf_of(item) not in ("rule", "fact"):
+        return ""
+    raw = Work(Path(root)).get(item)
+    if raw is None:
+        return ""
+    return note_parts(rule_entries(raw)[1][0]["note"])["review"] if shelf_of(item) == "rule" and rule_entries(raw)[1] else fact_note(raw)[1]
+
+
+def keep(root: Path, item: Any, day: str = "") -> Dict[str, Any]:
+    """The person wants a rule or a fact to stay: its review date goes to `day` + KEEP_REVIEW_DAYS. Only the date changes (no new version, no change record); one `home` line. `{ok: true, item, review}` or a refusal."""
+    root = Path(root)
+    day = day or superhome.local_day()
+    if not isinstance(item, str) or shelf_of(item) not in ("rule", "fact") or not DAY.match(day):
+        return refuse("id")
+    new = (date.fromisoformat(day) + timedelta(days=KEEP_REVIEW_DAYS)).isoformat()
+    try:
+        with superhome.lock(root):
+            if not superhome.prepare(root).ok:
+                return refuse("home")
+            work = Work(root)
+            raw = work.get(item)
+            if raw is None:
+                return refuse("id")
+            changed = re.sub(r"review \d{4}-\d{2}-\d{2}", "review " + new, raw, count=1) if shelf_of(item) == "rule" else re.sub(r"(?m)^review: .*$", "review: " + new, raw, count=1)
+            if changed == raw:
+                return refuse("same")
+            work.put(item, changed)
+            saved = work.save()
+            if not saved.ok:
+                return refuse("failed")
+            superjournal.append(root, "home", via="keep", ops=f"keep {item}", review=new)
+            return {"ok": True, "item": item, "review": new}
+    except TimeoutError:
+        return refuse("home")
 
 
 # --- what a turn carries to the agent -------------------------------------------------------------

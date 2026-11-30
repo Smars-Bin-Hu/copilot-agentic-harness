@@ -62,6 +62,17 @@ python .\2026-11-30-session-ids.py 3
 
 **照片 3**：第 5 段。
 
+## 第四次（12-01 加了第 6 段）
+
+Mac 上的实验推翻了"开关打开以前续上的会话一直没有扩展"：在 Mac 的 host 上，打开开关后再发一句，host 会把那个会话重新续一次，扩展就有了。所以要看公司电脑上那两个会话（e8838787、b22fcee8）在 host 日志里到底发生了什么。
+
+```powershell
+Invoke-WebRequest https://github.com/Smars-Bin-Hu/copilot-agentic-harness/raw/pc-tests/checks/2026-11-30-session-ids.py -OutFile 2026-11-30-session-ids.py
+python .\2026-11-30-session-ids.py 3
+```
+
+**照片 4**：第 5 段和第 6 段（长的话分几张拍）。
+
 ## 修好以前
 
 1.9.0-beta 的其余检查先停。要用看板，在旧的 harness 文件夹里起。

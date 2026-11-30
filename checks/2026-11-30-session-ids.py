@@ -12,6 +12,7 @@ Part 2: the last tool calls the hook judged: what the harness decided (`none` = 
 Part 3: the newest hook record files: which session, which events, when the last one was written (does the extension of the open chats judge anything?).
 Part 4: the last lines of the agent host log about extensions, hooks and confirmations.
 Part 5: when the newest agent host made each chat's Copilot session (create or resume), and the board's lines about turning the extension on.
+Part 6: every host log line of the sessions whose tool calls waited for Copilot's own confirmation; and the extension's load question in the tasks' chat streams.
 """
 import json
 import re
@@ -162,6 +163,41 @@ def part5():
             print("  " + line[:150])
 
 
+def part6(hours):
+    print()
+    print("== Part 6: sessions whose calls waited for Copilot's confirmation: all their host lines ==")
+    files = sorted(HOST.rglob("agenthost.log"), key=lambda p: p.stat().st_mtime) if HOST.is_dir() else []
+    if files:
+        lines = files[-1].read_text(encoding="utf-8", errors="replace").splitlines()
+        asked = []
+        for line in lines:
+            m = re.search(r"\[Copilot:([0-9a-f-]{36})\] Requesting confirmation", line)
+            if m and m.group(1) not in asked:
+                asked.append(m.group(1))
+        for sid in asked:
+            mine = [line for line in lines if sid in line and "Requesting confirmation" not in line]
+            print("-- session %s: %d line(s) besides the confirmations" % (short(sid), len(mine)))
+            for line in mine[:30]:
+                print("  " + line[11:23] + " " + line[24:].replace("[Copilot:" + sid + "]", "")[:150])
+    print()
+    print("-- the extension's load question in the tasks' chat streams (last %g h)" % hours)
+    since = datetime.now().timestamp() - hours * 3600
+    tasks = ROOT / ".workspace" / "sandbox" / "tasks"
+    shown = 0
+    for stream in sorted(tasks.glob("*/.task/stream.jsonl")) if tasks.is_dir() else []:
+        if stream.stat().st_mtime < since:
+            continue
+        for line in stream.read_text(encoding="utf-8", errors="replace").splitlines():
+            if "extension_permission_consent" in line or "wants to load" in line:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    row = {}
+                print("  %-28s %s" % (stream.parent.parent.name[:28], json.dumps({k: row.get(k) for k in ("at", "kind", "status", "tool", "toolName", "state", "began", "ended") if k in row})[:150] or line[:150]))
+                shown += 1
+    print("  %d such line(s)" % shown)
+
+
 if __name__ == "__main__":
     hours = float(sys.argv[1]) if len(sys.argv) > 1 else 2.0
     part1()
@@ -169,3 +205,4 @@ if __name__ == "__main__":
     part3(hours)
     part4()
     part5()
+    part6(hours)

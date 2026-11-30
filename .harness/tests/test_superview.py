@@ -258,3 +258,9 @@ class RouteTests(ServeCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ErrorCountTests(unittest.TestCase):
+    def test_a_chat_in_error_counts_as_an_error_also_when_its_card_waits_for_something_else(self) -> None:
+        out = superview.build(result(row("a", "asking", 140, state="error"), row("b", "plan", 5)))
+        self.assertEqual(([mate["state"] for mate in out["mates"]], out["status"]["error"], out["status"]["waiting"]), (["error", "you"], 1, 1))

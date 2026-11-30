@@ -116,7 +116,7 @@ def build(result: Dict[str, Any], age_up: Optional[int] = None) -> Dict[str, Any
     tally = [mate["state"] for mate in mates]
     waited = [item["waited_s"] for item in items if isinstance(item["waited_s"], (int, float))]
     status = {"watching": len(mates), "working": tally.count("work") + tally.count("start"), "waiting": tally.count("you"), "idle": tally.count("idle"), "as_of": result.get("as_of") or "",
-              "oldest_s": max(waited) if waited else None, "stuck": sum(1 for item in items if item["why"] == "stuck"), "error": sum(1 for item in items if item["why"] == "error")}
+              "oldest_s": max(waited) if waited else None, "stuck": sum(1 for item in items if item["why"] == "stuck"), "error": tally.count("error")}  # an avatar in error counts, also one whose card waits for something else (real run 2026-11-29: a chat in error with an `asking` card made the header say "nothing waits")
     return {"status": status, "mates": mates, "items": items}
 
 

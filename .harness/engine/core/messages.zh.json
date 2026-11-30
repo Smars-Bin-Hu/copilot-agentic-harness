@@ -5781,7 +5781,7 @@
   "super.lines.routine.gone": "不能做了",
   "super.lines.routine.gone.tip": "这张卡已经按过了，或者这个做法没有了。",
   "super.lines.routine.ran": "做了做法 {name}",
-  "super.lines.routine.btn": "{name}…",
+  "super.lines.routine.btn": "用 {name}…",
   "super.lines.routine.btn.tip": "对一个任务用这个做法：{steps}",
   "super.lines.routine.pick": "对哪个任务？",
   "super.lines.routine.notask": "现在没有开着的任务。",

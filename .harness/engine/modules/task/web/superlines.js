@@ -175,7 +175,7 @@ const SUPERLINES = (function () {
   // What this page set is dropped once the talk says the same (the server's truth wins).
   function stateMatches(line, local) {
     if (str(line.kind) === "name") return line.live === false;
-    if (str(line.kind) === "review") return line.open === false;
+    if (str(line.kind) === "review") return local.state !== "dropped" && line.open === false;  // a dropped item keeps its "Bring back" until the page is opened again
     if (str(line.kind) === "edit") return local.state === "restored" ? !obj(line.restore).op : !obj(line.trust).op;
     return false;
   }

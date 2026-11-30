@@ -108,11 +108,11 @@ class WizardPolishTests(unittest.TestCase):
         self.assertIn('t("wizard.step", {n: M.page, m: 6})', SCRIPT)  # the step counter stays
 
     def test_the_review_gear_is_the_docks_gear_with_the_dot(self) -> None:  # w2 #20
-        dock = (WEB / "dock.js").read_text(encoding="utf-8")
+        menu = (WEB / "topmenu.js").read_text(encoding="utf-8")  # the Settings gear left the dock for the account menu in 1.8.39
         paths = re.findall(r'"(M12 [^"]+)"', SCRIPT.split("const GEAR = [")[1].split("];")[0])
         self.assertEqual(len(paths), 2)
         for path in paths:
-            self.assertIn('"' + path + '"', dock)
+            self.assertIn('"' + path + '"', menu)
         self.assertNotIn("\\u2699", SCRIPT)
         self.assertRegex(SHEET, r"\.wz-gear\{[^}]*width:2[4-9]px")
         self.assertIn(".wz-gear svg{", SHEET)

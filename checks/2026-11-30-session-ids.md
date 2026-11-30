@@ -51,6 +51,17 @@ python .\2026-11-30-session-ids.py 3
 - 第 3 段：每个记录文件属于哪个会话、是不是现在开着的聊天（`open chat`）、记了哪些事件。开着的聊天如果只有 `SessionStart`、`UserPromptSubmit`，没有 `PreToolUse`，说明扩展没被叫去判工具调用。
 - 第 4 段：agent host 日志里关于扩展、hook、确认的最后 25 行。
 
+## 第三次（12-01 加了第 5 段）
+
+第二次的结果：15:08:40 host 重起以后，没有任何会话再写过 hook 记录；干活的两个会话（e8838787、b22fcee8）每个工具调用都在 "Requesting confirmation"，而 connected 的 6 个扩展属于别的会话。第 5 段看顺序：host 重起后每个会话是什么时候建或续上的，和打开扩展的先后。
+
+```powershell
+Invoke-WebRequest https://github.com/Smars-Bin-Hu/copilot-agentic-harness/raw/31b822f7/checks/2026-11-30-session-ids.py -OutFile 2026-11-30-session-ids.py
+python .\2026-11-30-session-ids.py 3
+```
+
+**照片 3**：第 5 段。
+
 ## 修好以前
 
 1.9.0-beta 的其余检查先停。要用看板，在旧的 harness 文件夹里起。

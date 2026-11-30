@@ -11,6 +11,7 @@ address, the board can never find the extension of its own chats.
 Part 2: the last tool calls the hook judged: what the harness decided (`none` = it let the call pass) and who judged it (`via`).
 Part 3: the newest hook record files: which session, which events, when the last one was written (does the extension of the open chats judge anything?).
 Part 4: the last lines of the agent host log about extensions, hooks and confirmations.
+Part 5: when the newest agent host made each chat's Copilot session (create or resume), and the board's lines about turning the extension on.
 """
 import json
 import re
@@ -135,9 +136,36 @@ def part4():
     print("%d such line(s) in %s" % (len(found), files[-1].name))
 
 
+def part5():
+    print()
+    print("== Part 5: newest agent host: sessions made, in order; board lines about the extension ==")
+    files = sorted(HOST.rglob("agenthost.log"), key=lambda p: p.stat().st_mtime) if HOST.is_dir() else []
+    if files:
+        made = re.compile(r"^(\S+ \S+) .*\[Copilot:([0-9a-f-]{36})\] Preparing SDK session: kind=(\w+), configuration=[\w-]+:/([0-9a-f-]{36})")
+        sent = re.compile(r"^(\S+ \S+) .*\[Copilot:([0-9a-f-]{36})\] sendMessage called")
+        lines = files[-1].read_text(encoding="utf-8", errors="replace").splitlines()
+        print("host log %s, first line: %s" % (files[-1].parent.name, lines[0][:23] if lines else "-"))
+        for line in lines:
+            m = made.search(line)
+            if m:
+                print("%s  made %-6s  session %s  chat %s" % (m.group(1)[11:19], m.group(3), short(m.group(2)), short(m.group(4))))
+                continue
+            m = sent.search(line)
+            if m:
+                print("%s  send         session %s" % (m.group(1)[11:19], short(m.group(2))))
+    board = RUNTIME / "board.log"
+    if board.is_file():
+        words = re.compile(r"guardon|turn on|extension|restart|host", re.I)
+        found = [line for line in board.read_text(encoding="utf-8", errors="replace").splitlines() if words.search(line)]
+        print("board.log (no times; in order), last 15 such lines:")
+        for line in found[-15:]:
+            print("  " + line[:150])
+
+
 if __name__ == "__main__":
     hours = float(sys.argv[1]) if len(sys.argv) > 1 else 2.0
     part1()
     part2(hours)
     part3(hours)
     part4()
+    part5()

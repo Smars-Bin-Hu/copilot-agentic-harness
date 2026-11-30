@@ -8,7 +8,7 @@
   gone        in the memory index a fact whose text names a task that is not open is marked "(task archived)" or "(task closed)". The tasks seen open are kept in `.harness/runtime/super-tasks.json` (the board has no list of archived tasks).
   lines       centre lines made by code, no model: `hand_lines` (a file of the home was changed outside the board: "you edited ..."; the old text is kept so the page can offer "restore to what it last wrote"),
               `name_line` (a name was noted, with its undo), `review_line` (a rule or a fact is due for a look: Keep / Drop).
-  learned     `learned(root, data)` is `/api/super/learned`: the ops of `supermemory.learned` and `restore-written {file}`, `keep {item}`, `unname {ref}`, `trust-names`.
+  learned     `learned(root, data)` is `/api/super/learned`: the ops of `supermemory.learned` and `restore-written {file}`, `keep {item}`, `unname {ref}`, `trust-names`; `list` also carries `routines` (delivery 3: `superlearn.shown`). The ops `routine` and `routine-go` need the board and are served by `superlearn.use` and `superlearn.go`.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from core import messages, state
 from core.paths import runtime_dir
 
-from . import superact, supermemory, supernames, superhome, superjournal, superskills, superview
+from . import superact, superhome, superjournal, superlearn, supermemory, supernames, superskills, superview
 
 NEW_CHAT_IDLE = 5 * 60  # seconds without a turn after which a long chat is not continued
 NEW_CHAT_TURNS = 20  # turns a chat has before it can be left
@@ -245,6 +245,8 @@ def shown_lines(root: Path, lines: List[Dict[str, Any]], today: str = "") -> Lis
                 live = supernames.read(root)["names"].get(str(line.get("ref"))) or {}
                 line["live"] = live.get("task") == line.get("task")
                 line["undo"] = line.get("undo") if line["live"] else None
+            elif line.get("kind") in ("learn", "routine"):  # delivery 3: a change the board made from habit or tidy, and a routine card or what it did (`superlearn`)
+                line = superlearn.shown_line(root, line, today)
             elif line.get("kind") == "review":
                 review = supermemory.review_of(root, line.get("item"))
                 line["open"] = bool(review) and review <= today
@@ -282,7 +284,7 @@ def restore_written(root: Path, file: Any) -> Dict[str, Any]:
 
 
 def learned(root: Path, data: Any, day: str = "") -> Dict[str, Any]:
-    """`/api/super/learned`: the ops of `supermemory.learned`, and `restore-written {file}`, `keep {item}`, `unname {ref}`, `trust-names`. Never raises."""
+    """`/api/super/learned`: the ops of `supermemory.learned` (`list` also gives `routines`), and `restore-written {file}`, `keep {item}`, `unname {ref}`, `trust-names`. The routine ops need the board (`superlearn.use`, `superlearn.go`). Never raises."""
     root = Path(root)
     data = data if isinstance(data, dict) else {}
     op = data.get("op")
@@ -297,6 +299,14 @@ def learned(root: Path, data: Any, day: str = "") -> Dict[str, Any]:
         if op == "trust-names":
             found = supernames.trust(root)
             return found if found.get("ok") else supermemory.refuse("failed")
+        done = supermemory.learned(root, data, day)
+        if done.get("ok"):
+            if op == "list":
+                done["routines"] = superlearn.shown(root, day)
+            elif op == "delete":
+                superlearn.mark_removed(root, data.get("item"))  # the sequence of a routine the person removes is never counted again
+            elif op in ("undo", "redo"):
+                superlearn.sync_flags(root)
+        return done
     except Exception:  # noqa: BLE001 - the page shows the refusal
         return supermemory.refuse("failed")
-    return supermemory.learned(root, data, day)

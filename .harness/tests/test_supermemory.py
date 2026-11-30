@@ -120,7 +120,7 @@ class WriteTests(MemoryCase):
         self.assertEqual((found["counts"], self.codes(found)), ({"set": 0, "add": 1, "drop": 0}, ["id"]))
 
     def test_turns_that_may_not_change_the_home_write_nothing(self) -> None:
-        for kind in ("report", "summary", "stop", "learn", ""):
+        for kind in ("report", "summary", "stop", ""):
             self.assertIsNone(self.apply(self.rule(), kind=kind), kind)
         self.assertEqual(self.files(), [])
 

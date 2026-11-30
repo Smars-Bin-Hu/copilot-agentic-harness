@@ -37,7 +37,7 @@ from core import ahp, config, copilot_events
 from core.paths import runtime_dir, utc_now
 from core.state import atomic_write
 
-from . import autorun_spend, superaccounts, supercontext, superhome, superact, superbrief, supercand, superexec, superjournal, supermemory, supernames, superprompt, superroute, superskills, superstops, superundo, superview, taskreview, vslink
+from . import autorun_spend, superaccounts, supercontext, superhome, superact, superbrief, supercand, superexec, superjournal, superlearn, supermemory, supernames, superprompt, superroute, superskills, superstops, superundo, superview, taskreview, vslink
 
 MARKER = "/harness-super"  # the same as `modules/gate/superagent.MARKER`: the gate knows the chat by its first message
 AGENT_FILE = ".github/agents/super.agent.md"
@@ -83,8 +83,8 @@ def messages_of(exchanges: List[Dict[str, Any]], partial: str = "") -> List[Dict
     `partial`: the running turn's text so far, for the last exchange that has no answer yet."""
     messages: List[Dict[str, Any]] = []
     for item in exchanges:
-        if item.get("kind") == superstops.KIND:
-            continue  # a stop summary is not part of the conversation: its sentence hangs under the note
+        if item.get("kind") in (superstops.KIND, superlearn.KIND):
+            continue  # a stop summary and the daily tidy are not part of the conversation: the sentence hangs under the note, the tidy is one line of the centre (`superlearn.home_line`)
         parts = item.get("parts") if isinstance(item.get("parts"), list) and all(isinstance(one, str) for one in item["parts"]) and item["parts"] else [item["you"]]
         for index, text in enumerate(parts):  # words sent together after a wait are shown as the person typed them, one by one
             messages.append({"id": item["turn"] + ":you" + (f":{index + 1}" if index else ""), "role": "you", "text": text, "at": item["you_at"], **({"kind": item["kind"]} if item.get("kind") != "ask" else {})})
@@ -276,6 +276,7 @@ class Brain:
         self.wake = threading.Event()
         self.stopped = threading.Event()
         self.stops = superstops.Stops()  # stops waiting for their summary turn (memory only)
+        self.learn_at = 0.0  # time.time() before which `superlearn.step` does not look again (memory only)
         self.sent: set = set()  # ids of queued words this process told the host already: never sent again, also when the write that drops them from the file failed (memory only)
 
     # -- the file --
@@ -392,6 +393,10 @@ class Brain:
                             done = supermemory.apply(self.root, superaccounts.kind_of(item), item["turn"], item.get("words") or item.get("you"), item.get("agent"), self.now().date().isoformat(), str(item.get("redo") or ""))
                             if done is not None:
                                 item["home"] = done
+                            if item.get("kind") == superlearn.KIND:  # the tidy: one line for the chat, and the mark for the next one
+                                line = superlearn.after_turn(self.root, done)
+                                if line is not None:
+                                    rec["lines"] = (rec["lines"] + [line])[-supercontext.LINES_KEPT:]
                     if self.run is not None and item.get("kind") == "ask" and item["end"] == "complete":
                         item["act"] = True  # noticed: `tick` carries it out (kept in the file, so a stop of the board does not lose it)
                     changed = True
@@ -502,6 +507,7 @@ class Brain:
             self.poke(rec)
             out = {"state": state, "spent": round(spent, 3), "limit": limit, "base": base, "extra": extra, "acting": self.acting, "messages": messages, "asks": [superroute.public(item) for item in rec["asks"]], "says": list(rec["says"]), "accounts": superaccounts.totals(rec, 0)}
             out["lines"] = supercontext.shown_lines(self.root, rec["lines"], self.now().date().isoformat())  # step 17: lines made by code (a file edited outside, a name noted, a rule due for a look); the page puts them among the messages by `at`
+            out["routines"] = superlearn.shown(self.root, self.now().date().isoformat())  # delivery 3: the routines the agent named (quick buttons); the page uses one with `{op: routine, name, task}` on `/api/super/learned`
             out["loops"] = self.loops.summary() if self.loops is not None else {"open": 0, "overdue": 0, "items": []}  # step 21: what the person waits for (code only)
             away = self.away.block() if self.away is not None else None
             if away is not None:
@@ -576,9 +582,12 @@ class Brain:
                     top = int(taskreview.settings(self.root)["max_n"])
                 except Exception:  # noqa: BLE001 - no setting: the default cap
                     top = superact.MAX_CHECKS
+                raw = superlearn.expand(self.root, raw)[0]  # a routine of the agent's becomes the board's own steps (a card in trial)
                 message["proposals"] = superact.check(raw, found.get("rows") if isinstance(found, dict) else None, list(served) if served is not None else None, max_checks=top)
                 turn = message["id"][:-len(":agent")] if message["id"].endswith(":agent") else ""
-                for one in message["proposals"]:
+                for place, one in enumerate(message["proposals"]):
+                    if one.get("kind") == "routine" and one.get("ok") and turn:
+                        one["card"] = superexec.cid_of(turn, place)  # the id the card is pressed with (`routine-go`): the same the runner kept when it saw the card
                     if one.get("kind") == "send" and one.get("ok") and isinstance(one.get("fields"), dict):
                         row = superact.row_of(found.get("rows") if isinstance(found, dict) else None, one.get("task"))
                         if row is not None and row.get("waiting_why") not in superexec.OWN_WORDS:
@@ -848,7 +857,7 @@ class Brain:
                 return {"ok": False, "why": "error"}
             self.sending = True
         try:
-            more = "" if kind in (superstops.KIND, "redo") else self.report_briefs(found, view) if kind == "report" else self.briefs(found, view, words)  # a stop turn carries the briefs of its own tasks (its request holds them)
+            more = "" if kind in (superstops.KIND, "redo", superlearn.KIND) else self.report_briefs(found, view) if kind == "report" else self.briefs(found, view, words)  # a stop turn carries the briefs of its own tasks (its request holds them)
         except Exception:  # noqa: BLE001 - a brief must never stop a turn
             more = ""
         who = ""
@@ -859,11 +868,14 @@ class Brain:
                 who = ""
         context = self.context(rec, kind, found)  # the stable block, the last exchanges of a new chat, the lines made by code
         fresh_chat = context["fresh"]
+        if kind == superlearn.KIND:  # the tidy carries its own material (the rules and facts): no stable block, no recent exchanges, no digest of tasks. A chat it opens has been told nothing of the home yet
+            context.update(stable="", stable_full="", recent="", fp="" if fresh_chat else str((rec.get("stable") or {}).get("fp") or ""))
 
         def compose(forced: bool) -> str:
             stable = context["stable_full"] if forced or fresh_chat else context["stable"]
             recent = context["recent"] if forced or fresh_chat else ""
-            return f"{MARKER}\n{digest(view, self.now().strftime('%H:%M'), closed, found.get('rows'))}\n\n" + (more + "\n\n" if more else "") + (who + "\n\n" if who else "") + (stable + "\n\n" if stable else "") + (recent + "\n\n" if recent else "") + request
+            head = "\n" if kind == superlearn.KIND else f"{digest(view, self.now().strftime('%H:%M'), closed, found.get('rows'))}\n\n"
+            return f"{MARKER}\n{head}" + (more + "\n\n" if more else "") + (who + "\n\n" if who else "") + (stable + "\n\n" if stable else "") + (recent + "\n\n" if recent else "") + request
 
         done: Dict[str, Any] = {}
         why = ""
@@ -905,7 +917,7 @@ class Brain:
 
     def pending(self, rec: Dict[str, Any]) -> bool:
         """Is there something `tick` has to look at again: a turn that runs, words that wait, or an ended turn that is not carried out yet."""
-        return bool(self.acting or rec.get("queued") or self.held_now() or self.stops.waiting() or any(not item.get("end") for item in rec["exchanges"]) or self.owed(rec))
+        return bool(self.acting or rec.get("queued") or self.held_now() or self.stops.waiting() or superlearn.wants(self) or any(not item.get("end") for item in rec["exchanges"]) or self.owed(rec))
 
     def held_now(self) -> bool:
         try:
@@ -954,6 +966,7 @@ class Brain:
             self.sync(rec)  # again: a record that could not be written still shows its ended turn here
         self.ended(rec, False)  # `launch` takes and releases the lock itself, so the host is told outside it. A turn that ended since (a) counts as running (`owed`): the next round carries it out first
         superstops.step(self)  # the summaries of stops that ended are read; a due one is sent (the person's queued words had their chance above)
+        superlearn.step(self)  # the daily tidy, when it is due (the page is open, the chat idle, nothing queued)
         with self.lock:
             return self.pending(self.load())
 

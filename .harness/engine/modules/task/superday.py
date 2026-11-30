@@ -135,6 +135,12 @@ class Away:
                     self.kept = now
             return {"ok": True, "away": self.found}
 
+    def recent(self, seconds: float) -> bool:
+        """The page was seen in the last `seconds` seconds."""
+        with self.lock:
+            self._load()
+            return self.last is not None and (self.now().astimezone(timezone.utc) - self.last).total_seconds() <= seconds
+
     def block(self) -> Optional[Dict[str, Any]]:
         """The block of the last return, for the talk. Asked before the page's first sign, it is made from the gap since the last sign."""
         with self.lock:

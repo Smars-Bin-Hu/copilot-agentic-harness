@@ -5,7 +5,7 @@
           `rows`: the `rows` of `BoardServer.rows()`; `served_actions`: what the board server runs (None: not known, `review set` is then judged by the row alone).
           `kind` `action`: ok when the task is a row of the board and the board offers the action for that row now (its `actions`), or `review set` (open task, `n` 0-9), or `steer` / `stop` (open task that works).
           `kind` `action` judged from the row state, not from its `actions`: `compact` (open, bound chat, idle), `retry` (open, chat in error that can be resumed), `rename` (`title` 1-200 characters; open or closed), `autorun off` (open, `row["autorun"]` is true), `task link` (open; `ref` is `<type>:<id>`, as the task page takes it), `dismiss action` (open; held calls in `row["super"]["calls"]` or `waiting_why` outbox), `save report` (a row of the board, open or closed: the board writes the task's report page to its reports folder).
-          `kind` `send`: ok for an open task, paused or not, with or without a chat; the text up to 10000 characters. It carries `steps`, what the card does in order, and `new_chat` (true when `new-chat` is a step): `resume` (paused), `new-chat` (no bound chat, or `new_chat` true), `send`. `/api/super/send` still refuses a paused task: the card resumes first. `kind` `reopen` (1.8.17): `{task, text, checks?}`, ok for a task that is closed and still on the board (an open one is `why: open`: use `send`); `checks` 0-9, else `why: checks`. `kind` `new`: ok for a free, valid folder name. `kind` `pick` (1.9): `{ref, tasks}`, ok for a `ref` of 1-80 characters and 1-3 different names of rows (`why`: `ref`, `tasks`, `unknown`); never an action. `send` and `reopen` take `fields` `{goal, scope, done}` (each up to 600 characters, `goal` not empty) in place of `text`: the proposal then carries `fields` and a `text` built from them (`fields_text`); `why: fields` when they are not valid. Limits follow the board: `rename` up to 80 characters, `review set` `n` and `reopen` `checks` up to `max_checks` (the `review.max_n` setting, default 5), at most 12 items. `kind` `follow` (step 21): `{task, wait: done | time, at?}`, ok for an open task; `time` needs an `at` (`HH:MM` or an ISO time; `why: at`), `wait` is `done` or `time` (`why: wait`), `why: closed` for a task that is not open. It changes no task: pressing it only opens a follow-up in the book of the board (`superloops`). Anything else is `{kind: bad, ok: false, why: bad}`.
+          `kind` `send`: ok for an open task, paused or not, with or without a chat; the text up to 10000 characters. It carries `steps`, what the card does in order, and `new_chat` (true when `new-chat` is a step): `resume` (paused), `new-chat` (no bound chat, or `new_chat` true), `send`. `/api/super/send` still refuses a paused task: the card resumes first. `kind` `reopen` (1.8.17): `{task, text, checks?}`, ok for a task that is closed and still on the board (an open one is `why: open`: use `send`); `checks` 0-9, else `why: checks`. `kind` `new`: ok for a free, valid folder name. `kind` `pick` (1.9): `{ref, tasks}`, ok for a `ref` of 1-80 characters and 1-3 different names of rows (`why`: `ref`, `tasks`, `unknown`); never an action. `send` and `reopen` take `fields` `{goal, scope, done}` (each up to 600 characters, `goal` not empty) in place of `text`: the proposal then carries `fields` and a `text` built from them (`fields_text`); `why: fields` when they are not valid. Limits follow the board: `rename` up to 80 characters, `review set` `n` and `reopen` `checks` up to `max_checks` (the `review.max_n` setting, default 5), at most 12 items. `kind` `follow` (step 21): `{task, wait: done | time, at?}`, ok for an open task; `time` needs an `at` (`HH:MM` or an ISO time; `why: at`), `wait` is `done` or `time` (`why: wait`), `why: closed` for a task that is not open. It changes no task: pressing it only opens a follow-up in the book of the board (`superloops`). `kind` `routine` (delivery 3): `{task, name, steps, trial}` as `superlearn.expand` leaves it, a card (never pressed by the board). Anything else is `{kind: bad, ok: false, why: bad}`.
 """
 
 from __future__ import annotations
@@ -325,6 +325,19 @@ def follow_of(item: Dict[str, Any], rows: List[Dict[str, Any]]) -> Dict[str, Any
     return dict(out, ok=True)
 
 
+def routine_of(item: Dict[str, Any], rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """A routine of the super agent's home (`superlearn`): `{kind, task, name, steps?, trial?, ok, why?}`. `superlearn.expand` has put the board's own steps in the item (the agent's own are never there); a routine in trial is a card:
+    `superexec` never presses it. `why`: `unknown` (no such task), `routine` (no such routine, an archived one, or steps that are not the board's)."""
+    task, name = item.get("task"), item.get("name")
+    out: Dict[str, Any] = {"kind": "routine", "task": task if isinstance(task, str) else "", "name": name if isinstance(name, str) else "", "ok": False}
+    if row_of(rows, task) is None:
+        return dict(out, why="unknown")
+    steps = item.get("steps")
+    if item.get("missing") or item.get("trial") is not True or not out["name"] or not isinstance(steps, list) or not 2 <= len(steps) <= 5 or not all(isinstance(one, str) and one in BOARD_ACTIONS for one in steps):
+        return dict(out, why="routine")
+    return dict(out, steps=list(steps), trial=True, ok=True)
+
+
 def check(raw_items: Optional[List[Any]], rows: Any, served_actions: Optional[Any] = None, max_checks: int = MAX_CHECKS) -> List[Dict[str, Any]]:
     """The proposals of one answer (see the head). What cannot be judged is not ok."""
     if raw_items is None:
@@ -347,6 +360,8 @@ def check(raw_items: Optional[List[Any]], rows: Any, served_actions: Optional[An
                 found.append(pick_of(item, rows))
             elif kind == "follow":
                 found.append(follow_of(item, rows))
+            elif kind == "routine":
+                found.append(routine_of(item, rows))
             else:
                 found.append(dict(BAD))
         except Exception:  # noqa: BLE001 - an item that cannot be judged does not pass

@@ -32,7 +32,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from core import tasks
 
-from . import superact, superexec, superhome, superjournal, superloops, superprompt, superundo, taskarchive, taskreview
+from . import superact, superexec, superhome, superjournal, superlearn, superloops, superprompt, superundo, taskarchive, taskreview
 
 MAX_PRESSES = 12
 LOOK = 0.5  # seconds between two looks at the rows
@@ -80,6 +80,7 @@ class Runner:
         self.past: Optional[Dict[str, str]] = {}  # cid -> how an earlier run of the turn left it (today's journal)
         self.hold = hold
         self.holds: Dict[str, Dict[str, Any]] = {}  # cid -> a held press: {job, token, due} (memory only: the token is never written, and a restart expires them)
+        self.serial = threading.Lock()  # one `run` at a time: the chat's thread and the page's routine button both call it
         self.gate = threading.Lock()  # the timer's press and a cancel never both take the same held press
         self.busy: Set[str] = set()  # the press an undo or a redo is working on now: a second call for it is refused (`busy`)
         self.kept: Dict[str, Dict[str, Any]] = {}  # cid -> the exact calls, text and old value of a press, as it was made, of today: the journal redacts and cuts, so a redo or an undo uses this when it has it
@@ -130,15 +131,24 @@ class Runner:
 
     # ---- the run
     def run(self, turn_id: Any, kind: str, words: str, agent_text: str, picked: Optional[Dict[str, Any]] = None, token: Optional[str] = None) -> List[Dict[str, Any]]:
+        with self.serial:
+            return self.run_one(turn_id, kind, words, agent_text, picked, token)
+
+    def run_one(self, turn_id: Any, kind: str, words: str, agent_text: str, picked: Optional[Dict[str, Any]] = None, token: Optional[str] = None) -> List[Dict[str, Any]]:
         out: List[Dict[str, Any]] = []
         try:
             _shown, raw = superact.split(agent_text)
             if not raw:
                 return []
+            raw, used = superlearn.expand(self.root, raw)  # a routine of the agent's: its stored steps (one item each, one cid each, so each can be taken back), or a card in trial
             text = words if isinstance(words, str) else ""
             self.presses, self.unpaired = 0, False
             self.past = self.journaled()  # read once: the lines of an earlier run of this turn (this run's own lines are of other cids)
             current = self.judge(kind, text, raw, turn_id, picked, 0)
+            for entry in current:  # a trial card is kept, so that one nobody presses is counted as a miss
+                found = entry.get("proposal") if isinstance(entry.get("proposal"), dict) else {}
+                if found.get("kind") == "routine" and found.get("ok"):
+                    superlearn.card_made(self.root, str(found.get("name")), str(found.get("task")), str(entry["cid"]))
             failed: Set[str] = set()
             for index, entry in enumerate(current):
                 try:
@@ -158,6 +168,9 @@ class Runner:
                         pass
         except Exception:  # noqa: BLE001 - nothing readable: no result, nothing pressed
             return out
+        if used and any(one.get("status") in ("done", "held") for one in out):
+            for name in used:
+                superlearn.note_use(self.root, name)
         return out
 
     def again(self, kind: str, words: str, raw: List[Any], turn_id: Any, picked: Any, index: int, entry: Dict[str, Any], failed: Set[str]) -> Dict[str, Any]:

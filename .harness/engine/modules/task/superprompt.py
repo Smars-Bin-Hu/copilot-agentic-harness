@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from core import messages
 
-from . import superact, superskills
+from . import superact, superlearn, superskills
 
 HOLES = re.compile(r"\{(goal|scope|done|words)\}")
 KEYS = ("goal", "scope", "done")
@@ -100,6 +100,9 @@ def compose(root: Path, row: Any, fields: Any, words: Any, lang: Optional[str] =
         elif "{words}" not in template:
             template = template.rstrip("\n") + "\n\n" + LABEL.get(language, LABEL["en"]) + "\n{words}\n"
         text, cut = _fit(template, given, said)
+        extra = [one for one in superlearn.counted_sentences(root, kind) if superlearn.normalize(one) not in superlearn.normalize(text)]  # the sentence the person always adds to tasks of this kind (code counted it): put in by code
+        if extra and len(text) + 2 + len("\n".join(extra)) <= superact.MAX_SEND:
+            text += "\n\n" + "\n".join(extra)
         return {"text": text, "source": source, "note": cut or note}
     except Exception:  # noqa: BLE001 - a message that cannot be composed must not stop a turn
         return {"text": "", "source": "", "note": "failed"}

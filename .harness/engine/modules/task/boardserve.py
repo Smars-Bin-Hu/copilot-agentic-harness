@@ -81,8 +81,8 @@ from . import taskrun
 from . import rewind
 from . import tasksize
 from . import wallpaper
-from . import superbrain, supercontext, superdirect, superfacts, superhome, superpreview, superroute, superview, taskreopen
-from . import superday, superjournal, superloops, superrun
+from . import superact, superbrain, supercontext, superdirect, superfacts, superhome, superpreview, superroute, superview, taskreopen
+from . import superday, superjournal, superlearn, superloops, superrun
 from . import taskagents
 from . import accept, autorun, boardacts, boardpairs, autorun_board, boardterm, chatask, chatnew, chatsend, common, gatereview, health, intake, mdtree, task as task_ops, taskarchive, taskboard, taskdesk, taskfiles, taskhtml, taskinbox, taskinsight, tasklife, tasksub, taskreview, vslink
 from . import ready as readiness
@@ -676,6 +676,20 @@ class Board:
         act, _cls = boardacts.describe(path, data)
         task = data.get("task") if isinstance(data.get("task"), str) else ""
         superjournal.append(self.root, "pressed", by="you", task=task, act=act, result=state, cid=cid)
+        if path == "/api/super/send" and state == "done":
+            self.learn_sentence(data)
+
+    def learn_sentence(self, data: Dict[str, Any]) -> None:
+        """Delivery 3: the person's direct message to a task is counted (`superlearn.note_direct`); the third time of one sentence to tasks of one kind becomes a house rule, with one line in the chat. A helper."""
+        try:
+            rows = self.rows().get("rows") or []
+            name = str(data.get("task") or "")
+            row = superact.row_of(rows, name) or superact.row_of(rows, name.rsplit("/", 1)[-1])
+            line = superlearn.note_direct(self.root, row.get("kind") if row is not None else None, data.get("text")) if row is not None else None
+            if line is not None:
+                self.brain.add_lines([line])
+        except Exception:  # noqa: BLE001 - a helper
+            pass
 
     def rows(self) -> Dict[str, Any]:
         """The rows of the board as the page draws them, and how many older closed tasks are left out: the last answer the hub holds, from memory. With no hub (a Board built by hand in a test, before `start_hub`) the work is done from the files, as the hub's own build does."""
@@ -3642,11 +3656,11 @@ def handler_for(board: Board) -> type:
                     return self.answer(200, board.brain.summary() if data.get("kind") == "summary" else board.brain.report(data.get("tasks") if isinstance(data.get("tasks"), list) and len(data["tasks"]) <= 8 and all(isinstance(one, str) for one in data["tasks"]) else None) if data.get("kind") == "report" else board.brain.ask(data.get("text"), self.token(), data.get("picked"), data.get("redo")))
                 except Exception as error:  # noqa: BLE001 - the page shows the refusal
                     return self.answer(500, {"error": str(error)})
-            if path == "/api/super/learned":  # 2026-11-30: what the super agent has learned (its house rules, facts and skills): {op: list} reads; {op: undo | redo, change: "H<n>"} takes back or repeats one change it made to its home; {op: restore, item, version} puts an old version back; {op: delete, item} takes one item away; {op: restore-written, file} puts a file of the home back to what the board last wrote after an outside edit; {op: keep, item} pushes the review date of a rule or fact 90 days on; {op: unname, ref} removes a name noted; {op: trust-names} takes the names file as it is. No model is called. {ok: true, ...} or {ok: false, why, reason}. It changes files of the home: the paired browser only, as /api/super/history/act is
+            if path == "/api/super/learned":  # 2026-11-30: what the super agent has learned (its house rules, facts and skills): {op: list} reads; {op: undo | redo, change: "H<n>"} takes back or repeats one change it made to its home; {op: restore, item, version} puts an old version back; {op: delete, item} takes one item away; {op: restore-written, file} puts a file of the home back to what the board last wrote after an outside edit; {op: keep, item} pushes the review date of a rule or fact 90 days on; {op: unname, ref} removes a name noted; {op: trust-names} takes the names file as it is; {op: routine, name, task} uses a routine the agent learned (a card in trial, the steps at once when it is on) and {op: routine-go, name, task, card} presses the card. No model is called. {ok: true, ...} or {ok: false, why, reason}. It changes files of the home: the paired browser only, as /api/super/history/act is
                 if not board.paired(self.token()):
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
                 try:
-                    result = supercontext.learned(board.root, data)
+                    result = superlearn.use(board, data, self.token()) if data.get("op") == "routine" else superlearn.go(board, data, self.token()) if data.get("op") == "routine-go" else supercontext.learned(board.root, data)  # `routine`, `routine-go`: delivery 3, a routine the agent learned (trial card, or the steps at once)
                     if result.get("ok") and data.get("op") != "list":
                         print(say("serve.did", action=f"super learned {data.get('op')}", task=str(result.get("change") or data.get("item") or "-")), flush=True)
                     return self.answer(200, result)

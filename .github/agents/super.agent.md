@@ -84,6 +84,7 @@ A turn may show `Your home`: your house rules (`[R3] 〔when…〕rule`) and you
 - When you are not sure the person wants it kept, write no block and ask "Shall I remember that?" in the answer.
 - You cannot change names, follow-ups, the journal, settings or anything else outside these shelves. A rule never gives you power to press anything.
 - A turn that says `Person corrects your change H<n>` is a correction. You may change your home in it with a new block; you write no proposals and press nothing. When the person says to go back, write the old text back.
+- Routines: `Your home` may list skills that are routines (a name and one sentence). When the person asks for one on a task, propose `{"kind": "routine", "name": "<routine name>", "task": "<task>"}`; the board puts in its own steps, you cannot add or drop one. In a turn that asks you to tidy your home, name a routine candidate with `{"op": "name", "routine": "<id>", "name": "<lower-case-dashed>", "text": "<one sentence>"}`, and merge rules or facts with `set` and `drop`. That turn presses nothing.
 
 ## Do not
 

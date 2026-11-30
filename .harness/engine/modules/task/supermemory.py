@@ -41,7 +41,7 @@ from core import messages, redact
 
 from . import superact, superhome, superjournal, superskills
 
-KINDS = ("ask", "redo")  # the turn kinds that may change the home
+KINDS = ("ask", "redo", "learn")  # the turn kinds that may change the home (`learn`: the daily tidy, `superlearn`)
 OPEN, CLOSE = "<harness-home>", "</harness-home>"
 MAX_BLOCK = 20000
 MAX_OPS = 5
@@ -604,35 +604,54 @@ def _apply(root: Path, kind: str, turn: Any, words: Any, text: Any, day: str, re
         return {"change": None, "say": "", "counts": zero, "skipped": [{"op": "block", "id": "", "code": block["bad"]}]}
     if not block["ops"]:
         return None
+    return _commit(root, block["ops"], block["say"], "redo" if kind == "redo" else "tidy" if kind == "learn" else "said", turn, words, day, redo_of)
+
+
+def commit(root: Path, ops: List[Any], from_: str, turn: Any = "", words: Any = "", say: str = "", day: str = "") -> Optional[Dict[str, Any]]:
+    """Write ops that code made itself (`superlearn`: a house rule counted from the person's habit), as one change with its record, its journal line and its undo. Same checks as an agent's block. Never raises."""
+    try:
+        return _commit(Path(root), list(ops), say, from_, turn, words, day or superhome.local_day(), "")
+    except Exception:  # noqa: BLE001 - a helper
+        return None
+
+
+def _commit(root: Path, ops: List[Any], say_in: str, from_: str, turn: Any, words: Any, day: str, redo_of: str) -> Optional[Dict[str, Any]]:
+    zero = {"set": 0, "add": 0, "drop": 0}
     lang = language(root)
     try:
         with superhome.lock(root):
             if not superhome.prepare(root).ok:
-                return {"change": None, "say": block["say"], "counts": zero, "skipped": [{"op": "block", "id": "", "code": "home"}]}
+                return {"change": None, "say": say_in, "counts": zero, "skipped": [{"op": "block", "id": "", "code": "home"}]}
             cid = f"H{max(change_numbers(root) or [0]) + 1}"
-            from_ = "redo" if kind == "redo" else "said"
             who = {"from": from_, "day": day, "turn": clean_line(turn).replace(" ", "")[:30], "change": cid, "review": (date.fromisoformat(day) + timedelta(days=REVIEW_DAYS)).isoformat()}
             work = Work(root)
             applied: List[Dict[str, Any]] = []
             skipped: List[Dict[str, str]] = []
             seen: List[str] = []
-            for place, op in enumerate(block["ops"]):
+            for place, op in enumerate(ops):
                 if place >= MAX_OPS:
                     if place == MAX_OPS:
                         skipped.append({"op": str(op.get("op")) if isinstance(op, dict) else "?", "id": "", "code": "many"})
                     continue
-                done, code, item = judge(op, work, seen, who, lang)
+                if from_ == "tidy" and isinstance(op, dict) and op.get("op") == "name":
+                    from . import superlearn  # a routine is named in a learn turn only; superlearn imports this module
+                    done, code, item = superlearn.judge_name(op, work, seen, who, lang)
+                else:
+                    done, code, item = judge(op, work, seen, who, lang)
                 if done is not None:
                     applied.append(done)
                 else:
                     skipped.append({"op": str(op.get("op")) if isinstance(op, dict) and isinstance(op.get("op"), str) else "?", "id": item, "code": code})
-            say = redact.text(block["say"])[:MAX_SAY]
+            say = redact.text(say_in)[:MAX_SAY]
             for one in applied:  # the old version of each item is kept before anything is written
                 if one["before"] is not None:
                     keep_version(root, one["id"], one["before"], day.replace("-", ""))
             saved = work.save() if applied else superhome.Outcome(True)
             if not saved.ok:
                 return {"change": None, "say": say, "counts": zero, "skipped": [{"op": "block", "id": "", "code": "failed"}]}
+            if any(one.get("routine") for one in applied):
+                from . import superlearn
+                superlearn.write_steps(root, work, applied, day)
             record = {"id": cid, "at": superhome.now().strftime("%Y-%m-%dT%H:%M:%S%z"), "day": day, "turn": str(turn), "from": from_, "words": words_of(words), "say": say, "state": "applied", "redo_of": redo_of,
                       "ops": applied, "skipped": skipped}
             write_record(root, record)

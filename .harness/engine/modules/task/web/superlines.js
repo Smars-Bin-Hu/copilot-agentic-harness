@@ -80,10 +80,13 @@ const SUPERLINES = (function () {
     if (name.startsWith("skills/")) return t("super.lines.edit.what.skill");
     return t("super.lines.edit.what.file");
   }
-  function editText(one) {
+  function editText(one, local) {
     const file = str(one.file), what = str(one.what);
     if (!file || what === "adopted") return str(one.text);  // a home copied in: the board's own sentence has no file name
-    if (obj(one).acts === true) return file === "names.json" || file.endsWith("/names.json") ? t("super.lines.edit.names") : t("super.lines.edit.acts", {what: editWhat(file)});
+    if (obj(one).acts === true) {
+      if (file === "names.json" || file.endsWith("/names.json")) return t(obj(one.trust).op && !(local && local.state === "trusted") ? "super.lines.edit.names" : "super.lines.edit.names.done");  // no Trust button left: the names are trusted
+      return t("super.lines.edit.acts", {what: editWhat(file)});
+    }
     return t(what === "gone" ? "super.lines.edit.said.gone" : "super.lines.edit.said", {what: editWhat(file)});
   }
   function editLine(one) {
@@ -93,7 +96,7 @@ const SUPERLINES = (function () {
     else if (restore.op) btns.push(button(id, id + ":restore", t("super.lines.edit.restore"), t("super.lines.edit.restore.tip"), true, restore, () => mine.set(id, {state: "restored"})));
     if (local.state === "trusted") btns.push(tag("super.lines.edit.trusted"));
     else if (trust.op) btns.push(button(id, id + ":trust", t("super.lines.edit.trust"), t("super.lines.edit.trust.tip"), false, trust, () => mine.set(id, {state: "trusted"})));
-    return shell("sl-edit", editText(one), btns, id, str(one.file));
+    return shell("sl-edit", editText(one, local), btns, id, str(one.file));
   }
   function nameLine(one) {
     const id = str(one.id), undo = obj(one.undo), local = mine.get(id) || {};
@@ -119,7 +122,7 @@ const SUPERLINES = (function () {
     const tidied = Number(one.tidied) || 0, names = list(one.routines).map(str).filter(Boolean), learned = Math.max(Number(one.learned) || 0, names.length);
     const parts = [tidied ? t(tidied === 1 ? "super.line.learn.merged.one" : "super.line.learn.merged", {n: tidied}) : "",
       learned === 1 ? t("super.line.learn.routine", {name: names[0] || ""}) : learned > 1 ? t("super.line.learn.routines", {n: learned, names: names.join(", ")}) : ""].filter(Boolean);
-    return parts.length ? parts.join(". ") : str(one.text);
+    return parts.join(". ");  // nothing counted: the line shows the board's own counts of what was written
   }
   function learnLine(one) {
     const items = list(one.items), state = str(one.state);

@@ -5817,6 +5817,7 @@
   "super.lines.edit.what.skill": "one of its skills",
   "super.lines.edit.what.file": "one of its files",
   "super.lines.edit.names": "The names it learned for your tasks were changed outside the board. It does not use them yet. Press Trust to let it use them.",
+  "super.lines.edit.names.done": "The names it learned for your tasks were changed outside the board. You trusted them, so it uses them.",
   "super.lines.edit.acts": "{what} was changed outside the board. It does not use it yet.",
   "super.line.learn.merged": "Merged {n} rules",
   "super.line.learn.merged.one": "Merged 1 rule",

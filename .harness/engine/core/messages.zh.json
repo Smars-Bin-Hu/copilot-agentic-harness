@@ -5817,6 +5817,7 @@
   "super.lines.edit.what.skill": "它的一个做法",
   "super.lines.edit.what.file": "它的一个文件",
   "super.lines.edit.names": "它为你的任务学到的叫法在看板外被改了。它暂时不用。点“信任”后它才会用。",
+  "super.lines.edit.names.done": "它为你的任务学到的叫法在看板外被改了。你信任了它们，所以它会用。",
   "super.lines.edit.acts": "{what}在看板外被改了。它暂时不用。",
   "super.line.learn.merged": "合并了 {n} 条家规",
   "super.line.learn.merged.one": "合并了 1 条家规",

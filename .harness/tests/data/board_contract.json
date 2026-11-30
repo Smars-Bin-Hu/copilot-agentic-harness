@@ -932,6 +932,9 @@
      "superhist.js"
     ]
    },
+   "/api/super/learned": {
+    "no_caller": "the \"What it learned\" page of the super agent (list, undo, redo, restore, delete of what it wrote into its home) is a later step; the route works and is tested now, no script calls it yet"
+   },
    "/api/super/preview": {
     "callers": [
      "super.js"

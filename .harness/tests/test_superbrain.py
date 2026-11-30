@@ -996,7 +996,7 @@ class RouteTests(ServeCase):
             self.assertEqual(self.request("POST", "/api/super/ask", {"text": "hi", "picked": pick}, cookie=cookie)[1]["ok"], True)
             self.assertEqual(self.request("POST", "/api/super/ask", {"text": "hi"})[0], 403)  # no cookie: not asked
         self.assertEqual(spy.call_count, 1)
-        self.assertEqual(spy.call_args[0], ("hi", cookie.split("=", 1)[1], pick))
+        self.assertEqual(spy.call_args[0], ("hi", cookie.split("=", 1)[1], pick, None))
 
     def test_the_recharge_needs_a_paired_browser_and_takes_25_or_50(self) -> None:
         path = "/api/super/recharge"

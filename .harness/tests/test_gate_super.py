@@ -54,6 +54,13 @@ class RefusedTests(SuperCase):
         for tool, given in (("create_file", {"filePath": "a.txt"}), ("replace_string_in_file", {"filePath": "a.txt"}), ("Write", {"path": "a.txt"}), ("Edit", {"path": "a.txt"})):
             self.assertTrue(self.refused(self.call(SUPER, tool, **given)), tool)
 
+    def test_the_chat_cannot_write_its_own_home_the_board_writes_it_for_the_block(self) -> None:
+        """2026-11-30: the agent changes its home with a `<harness-home>` block in its answer; it still has no way to write there itself."""
+        for relative in (".workspace/super/INSTRUCTIONS.md", ".workspace/super/memory/fact-0001.md", ".workspace/super/skills/x/SKILL.md", ".workspace/super/memory/names.json"):
+            for tool, given in (("create_file", {"filePath": relative}), ("replace_string_in_file", {"filePath": relative}), ("Write", {"path": relative})):
+                self.assertEqual(self.decision(self.call(SUPER, tool, **given)), "deny", (tool, relative))
+        self.assertTrue(self.refused(self.run_in(SUPER, "echo x > .workspace/super/INSTRUCTIONS.md")))
+
     def test_terminal_other_than_a_read_is_refused(self) -> None:
         for command in ("ls", "echo hi > a.txt", "harness task approve-plan", "harness task autorun on", "harness task allow --conn x --on", "harness task promote",
                         "harness task list; rm -rf x", "harness task list && ls", "harness task list --watch", "harness task status --task", "harness task review start", "harness task list | cat"):

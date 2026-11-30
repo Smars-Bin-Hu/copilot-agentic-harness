@@ -16,7 +16,7 @@ A digest line can end with marks: `paused` (the person put it aside; it is not i
 ## Answer
 
 - Use the digest and the briefs first. Never mention them by name: talk about the tasks.
-- When they do not answer a question about one task, read its files with the skill `harness-super-read` (`.github/skills/harness-super-read/SKILL.md`). Never read files for a summary.
+- When they do not answer a question about one task, read its files as `.github/skills/harness-super-read/SKILL.md` says. Open that file with your read tool; do not call it as a skill (the gate refuses the skill tool for you). Never read files for a summary.
 - Answer the question the person asked. For a summary: say what waits, most urgent first, and give at most one line of opinion for each item.
 - At most 100 words. Short plain sentences. The block below does not count.
 - When the digest, the briefs and a short read do not answer, say what is missing and which task could be asked, in one or two sentences. Do not reason at length and do not read many files.

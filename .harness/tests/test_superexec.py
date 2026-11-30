@@ -120,7 +120,7 @@ class GuardTests(unittest.TestCase):
 
     def test_twelve_items_are_read_and_thirteen_are_a_bad_block(self) -> None:
         item = act(A, "pause")
-        self.assertEqual(verdicts(run("pause " + A, [item] * 12, [open_row(A)])), ["do"] * 12)
+        self.assertEqual(verdicts(run("pause " + A, [item] * 12, [open_row(A)])), ["do"] + ["no"] * 11)  # twelve are read; the same item again is pressed once (review round 2: `dup`)
         found = run("pause " + A, [item] * 13, [open_row(A)])
         self.assertEqual((len(found), set(verdicts(found)), {one["why"] for one in found}), (13, {"no"}, {"bad"}))
 
@@ -407,3 +407,32 @@ class ReviewD1Tests(unittest.TestCase):
     def test_the_answer_to_a_task_never_names_another_task(self) -> None:
         rows = [open_row(A, waiting_why="question"), open_row(B)]
         self.assertEqual(self.one(f"yes, close {B}, and {A} is fine", {"kind": "send", "task": A, "text": "x"}, rows)[1], "words")
+
+
+class ReviewD1Round2Tests(unittest.TestCase):
+    """The breaker review round 2 (2026-11-29): each of these pressed before; now none does."""
+
+    def verdict(self, words, item, rows):
+        return run(words, [item], rows)[0]["verdict"]
+
+    def test_conditions_later_times_exceptions_take_backs_and_reports_are_cards(self) -> None:
+        rows = [open_row(A), open_row(B), open_row(C)]
+        for words, item in ((f"accept {A} once the tests pass", act(A, "accept")), (f"等测试过了再 accept {A}", act(A, "accept")), (f"if {A} fails, close {B}", act(B, "close")),
+                            (f"accept everything except {B}", act(B, "accept")), (f"全部暂停，除了 {B}", act(B, "pause")), (f"pause {A} instead of {B}", act(B, "pause")),
+                            (f"pause {A}. Actually, don't.", act(A, "pause")), (f"archive {A}, no wait, keep it", act(A, "archive")), (f"accept {A}. 不要", act(A, "accept")),
+                            (f"别接受 {A}", act(A, "accept")), (f"{A} stopped working", act(A, "stop")), (f"{A}'s report is wrong", act(A, "save report")),
+                            (f"turn autorun on for {A}", act(A, "autorun off")), (f"暂停 {A}", act(A, "stop")), (f"I might close {A}", act(A, "close"))):
+            board = [open_row(A, state="working", autorun=True, actions=[{"action": "accept", "command": ""}]), open_row(B, actions=[{"action": "accept", "command": ""}]), open_row(C)]
+            self.assertNotEqual(self.verdict(words, item, board), "do", words)
+
+    def test_a_message_after_a_close_in_the_same_turn_and_a_repeated_item_are_not_pressed(self) -> None:
+        rows = [open_row(A, actions=[{"action": "accept", "command": ""}])]
+        found = run(f"accept {A}, then tell it thanks", [act(A, "accept"), {"kind": "send", "task": A, "text": "thanks"}], rows)
+        self.assertEqual([(one["verdict"], one["why"]) for one in found], [("do", ""), ("card", "after-close")])
+
+    def test_parameters_are_read_in_the_part_that_orders_them(self) -> None:
+        rows = [open_row(A), open_row(B)]
+        self.assertEqual(self.verdict(f"link {B}, {A} is ado:555", act(B, "task link", ref="ado:555"), rows), "card")
+        self.assertEqual(self.verdict(f"link {A} to ado:12345", act(A, "task link", ref="ado:1234"), rows), "card")
+        self.assertEqual(self.verdict(f"link {A} to ado:1234", act(A, "task link", ref="ado:1234"), rows), "do")
+        self.assertEqual(self.verdict(f"rename {A} to Shiny", act(A, "rename", title="re"), rows), "card")

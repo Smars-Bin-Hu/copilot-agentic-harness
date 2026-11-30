@@ -16,6 +16,7 @@ Five guards, all for `do`; a failing one is a `card`, never a guess: (1) the tur
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -36,10 +37,17 @@ QUESTION_ENDS = ("?", "？", "吗", "么", "没有")
 QUESTION_MARKS = ("?", "？", "吗", "是不是", "要不要", "能不能", "可不可以", "该不该", "有没有", "了没", "是否", "为什么", "怎么", "什么时候", "哪个", "哪些", "多少")  # anywhere in the words: the person is asking or weighing, not ordering
 WORDS_MAX = 2000  # characters of the words that are cut into parts
 CLAUSE_CUT = re.compile(r"[,;!?，；！？。\n]+|\.(?=\s|$)|\s+(?:then|but|also)\s+|然后|并且|但是|另外")  # one pass, no nested repeat; not "and" / 和: "pause alpha and beta" is one part
-NEG_TOKENS = ("don't", "dont", "never", "not", "nothing", "no")  # "no" as a whole word ("no need")
-NEG_PHRASES = ("don't", "don\u2019t", "dont ", "do not", "no need", "不要", "不用", "无需", "不必", "先不", "没必要", "别动", "别把", "别再", "别关", "别停", "别归档", "别发")
+NEG_TOKENS = ("don't", "dont", "never", "not", "nothing", "no", "nope", "nah", "skip", "ignore")  # "no" as a whole word ("no need")
+NEG_PHRASES = ("n't", "取消", "无须", "无需", "不需要", "don't", "don\u2019t", "dont ", "do not", "no need", "不要", "不用", "无需", "不必", "先不", "没必要", "别动", "别把", "别再", "别关", "别停", "别归档", "别发")
 SEND_WORDS = ("tell", "ask", "send", "say", "reply", "answer", "let", "have", "告诉", "让", "叫", "问", "回复", "回答", "说", "跟", "转告", "发给")
 STEER_WORDS = ("steer", "redirect", "instead", "switch", "change", "改成", "改为", "转向", "纠正", "插话", "换成")
+OFF_WORDS = ("off", "stop", "disable", "end", "关", "停")  # "autorun off" needs one of them: "turn autorun on" must not turn it off
+SAVE_WORDS = ("save", "keep", "store", "export", "write", "存", "保存", "导出", "留")  # "save report" needs one of them: "the report is wrong" orders nothing
+DOUBT_TOKENS = ("if", "once", "when", "whenever", "after", "later", "until", "unless", "before", "except", "besides", "excluding", "instead", "actually", "maybe", "might", "already", "alone", "why", "otherwise", "wait", "cancel", "leave", "tomorrow", "tonight", "eventually", "someday", "remember", "because", "since")
+DOUBT_PHRASES = ("all but", "不包括", "明天", "下周", "昨天", "被", "不了", "no wait", "too early", "too soon", "but not", "other than", "never mind", "hold on", "hold off", "rather than", "如果", "要是", "假如", "万一", "等到", "之后", "以后", "再说", "除了", "除外", "不对", "算了", "可能", "也许", "已经", "太早", "先别", "回头", "晚点", "过会")
+BIE = "别"  # "don't" in Chinese when the next character is not one of BIE_NOT
+BIE_NOT = ("的", "人", "处")  # "other", "others", "elsewhere"
+WAIT_THEN = ("等", "再")  # "wait for ... then ..." in Chinese: a later time
 ALL_ZH = ("全部", "所有")  # with the action in the same part, every task
 NO_CHECKS = ("no checks", "without checks", "不要检查", "不检查", "关掉检查")  # "set the checks to 0" said in words
 HEAD = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}\s*[:：]")  # "orders-count-check: yes ..." (a name, then a colon) is a message to that task
@@ -50,19 +58,19 @@ HELD_WAITS = ("outbox",)
 # Only words that mean the action: `check`, `again`, `hold`, `title`, `不要` are in many sentences that order nothing, so they are not here. A missing word costs the person one press of a card.
 ACTION_WORDS = {
     "reopen": ("reopen", "re-open", "重开", "重新打开", "重新开"),
-    "stop": ("stop", "halt", "interrupt", "停"),
+    "stop": ("stop", "halt", "interrupt", "停下", "停掉", "停止", "叫停", "停一下"),  # not the one-character "stop" alone: it is inside the word for pause
     "pause": ("paus", "aside", "暂停", "放一边", "搁置"),
     "resume": ("resum", "unpaus", "continue", "恢复", "继续"),
-    "close": ("clos", "关闭", "关掉", "关了"),
+    "close": ("clos", "关闭", "关掉", "关了", "关一下", "关上"),
     "archive": ("archiv", "归档"),
     "accept": ("accept", "收下", "验收", "接受"),
-    "autorun off": ("autorun", "auto-run", "自动运行", "自动跑"),
+    "autorun off": ("autorun", "auto-run", "自动运行", "自动跑"),  # and a word of OFF_WORDS in the same part (`order_in`)
     "review set": ("review", "checks", "检查", "评审"),  # `checks` (the board's own word for them), not `check`: "check how A is doing" asks for none
     "retry": ("retry", "重试", "再试"),
     "compact": ("compact", "压缩"),
     "rename": ("renam", "retitle", "改名", "重命名", "改标题"),
     "task link": ("link", "关联", "链接", "挂上", "挂到"),
-    "save report": ("report", "报告"),
+    "save report": ("report", "报告"),  # and a word of SAVE_WORDS in the same part (`order_in`)
     "dismiss action": ("dismiss", "reject", "deny", "拒绝", "驳回"),
 }
 
@@ -89,6 +97,10 @@ WHY = {
     "negated": "the part of the words that names the task says not to (don't, never, no need, or the same in Chinese)",
     "param": "what the agent filled in (a ticket, a number of checks, a title) is not in the person's words",
     "new-chat": "a message in a new chat starts the task's chat again: the person presses",
+    "doubt-words": "the words hold a condition, a later time, an exception, a change of mind or a guess",
+    "paused": "the task is put aside; a message would resume it first",
+    "after-close": "an earlier item of this turn accepts or closes the task; a message would open it again",
+    "dup": "the same item twice in one answer",
 }
 
 
@@ -116,7 +128,7 @@ def is_question(text: str) -> bool:
     if not flat:
         return False
     first = tokens(flat)[:1]
-    return flat.rstrip(" .!。！…").endswith(QUESTION_ENDS) or flat.endswith(QUESTION_ENDS) or any(mark in flat for mark in QUESTION_MARKS) or bool(first and first[0] in QUESTION_STARTS)
+    return flat.rstrip(" .!。！…").endswith(QUESTION_ENDS) or flat.endswith(QUESTION_ENDS) or any(mark in flat for mark in QUESTION_MARKS) or bool(first and first[0] in QUESTION_STARTS) or "why" in tokens(flat)
 
 
 def key_of(proposal: Dict[str, Any]) -> str:
@@ -266,7 +278,8 @@ def scoped(parts: List[str], pool: List[Dict[str, Any]]) -> List[Tuple[str, List
 def negated(part: str) -> bool:
     """The part says not to: "don't", "do not", "never", "no need", 不要, 不用, 别 + a verb ... Then nothing in it is pressed."""
     low, found = part.lower(), tokens(part)
-    return any(one in found for one in NEG_TOKENS) or any(one in low for one in NEG_PHRASES)
+    plain_bie = any(low[at + 1:at + 2] not in BIE_NOT for at in range(len(low)) if low[at] == BIE)  # "don't" in Chinese, not "other"
+    return any(one in found for one in NEG_TOKENS) or any(one in low for one in NEG_PHRASES) or plain_bie
 
 
 def names_in(part: str, pool: List[Dict[str, Any]]) -> List[str]:
@@ -282,6 +295,28 @@ def names_in(part: str, pool: List[Dict[str, Any]]) -> List[str]:
             continue
         words_ok.append(token)
     return [superview.name_of(row) for row in superbrief.named(" ".join(words_ok), pool)]
+
+
+def order_in(part: str, key: str) -> bool:
+    """The part orders this action: a word of it (an English word that starts with it but is past or ongoing, "stopped", "closing", is a report, not an order), and for
+    `autorun off` a word of off, for `save report` a word of saving (review round 2, 2026-11-29: "turn autorun on" turned it off; "A's report is wrong" saved one)."""
+    entries = ACTION_WORDS.get(key, ())
+    found, low = tokens(part), part.lower()
+    hit = any((one.isascii() and any(token.startswith(one) and len(token) - len(one) <= 2 and not token.endswith(("ed", "ing")) for token in found)) or (not one.isascii() and one in low) for one in entries)  # the word or a short form of it ("acceptance" is not "accept")
+    if key == "autorun off":
+        return hit and has_word(part, OFF_WORDS)
+    if key == "save report":
+        return hit and has_word(part, SAVE_WORDS)
+    return hit
+
+
+def doubtful(words: str) -> bool:
+    """The words hold a condition, a later time, an exception, a change of mind or a guess ("once the tests pass", "except B", "actually, don't", 等…再, 除了, 算了): then
+    nothing in them is pressed, every proposal is a card (review round 2, 2026-11-29). Too long to read whole: also a card."""
+    if len(words) > WORDS_MAX:
+        return True
+    found, low = tokens(words), words.lower()
+    return any(one in found for one in DOUBT_TOKENS) or any(one in low for one in DOUBT_PHRASES) or all(one in low for one in WAIT_THEN)
 
 
 def all_in(part: str, key: str, words: str = "") -> bool:
@@ -304,12 +339,12 @@ def param_said(key: str, proposal: Dict[str, Any], words: str) -> bool:
     low = words.lower()
     if key == "task link":
         ref = str(proposal.get("ref") or "").lower()
-        return bool(ref) and (ref in low or (":" in ref and ref.split(":", 1)[1] in tokens(words)))
+        return bool(ref) and re.search(r"(?<![\w:])" + re.escape(ref) + r"(?![\w])", low) is not None  # the whole ticket, its type too: ado:1234 is not ado:12345 nor jira:1234
     if key == "review set":
         return str(proposal.get("n")) in tokens(words) or (proposal.get("n") == 0 and any(one in low for one in NO_CHECKS))
     if key == "rename":
         title = " ".join(str(proposal.get("title") or "").split()).lower()
-        return bool(title) and title in " ".join(low.split())
+        return len(title) >= 3 and title in " ".join(low.split())
     return True
 
 
@@ -326,22 +361,24 @@ def guard(kind: str, key: str, proposal: Dict[str, Any], words: str, rows: List[
     about = scoped(parts, pool)
     ref = picked.get("ref") if isinstance(picked, dict) and picked.get("task") == task and isinstance(picked.get("ref"), str) and picked.get("ref") else ""
     by_name = [part for part, names in about if task in names]
-    by_pick = [part for part, _names in about if ref and ref.lower() in part.lower()] if ref else []
+    by_pick = [part for part, _names in about if len(ref) >= 3 and re.search(r"(?<!\w)" + re.escape(ref.lower()) + r"(?!\w)", part.lower())] if ref else []  # a whole word of 3+ characters: an agent-written "o" names nothing
     by_all = [part for part, _names in about if all_in(part, key, words)]
     if not by_name and not by_pick and not by_all:
         return "not-named", False
     mine = by_name + [part for part in by_pick if part not in by_name]
     if is_question(words):
         return "question", False
+    if doubtful(words):
+        return "doubt-words", False
     if key in NEEDS_WORD:
-        if not has_word(words, ACTION_WORDS[key]):
+        if not any(order_in(part, key) for part in parts):
             return "no-word", False
-        good = [part for part in mine if has_word(part, ACTION_WORDS[key])] if mine else [part for part in by_all if not negated(part)] or by_all
+        good = [part for part in mine if order_in(part, key)] if mine else [part for part in by_all if not negated(part)] or by_all
         if not good:
             return "no-word", False  # the word is there, but in a part about another task
         if all(negated(part) for part in good):
             return "negated", False
-        if not param_said(key, proposal, words):
+        if not param_said(key, proposal, " / ".join(good)):  # in the part that orders it, not anywhere in the words
             return "param", False
     else:  # send, steer: the person's words go to the task, or the agent's text made from them
         if not mine:
@@ -357,6 +394,8 @@ def guard(kind: str, key: str, proposal: Dict[str, Any], words: str, rows: List[
         wanted = SEND_WORDS if key == "send" else STEER_WORDS
         if not any(has_word(part, wanted) or HEAD.match(part.strip()) for part in mine):
             return "no-word", False
+    if any(negated(part) for part in parts):
+        return "doubt-words", False  # a "not" in another part may take this back ("accept A. do not", "pause A. no, leave it"): the person presses
     return "", not by_name and not by_pick
 
 
@@ -406,6 +445,7 @@ def decide(kind: str, words: Any, raw_items: Optional[List[Any]], rows: Any, ser
             counts[found["key"]] = counts.get(found["key"], 0) + 1
     entries: List[Dict[str, Any]] = []
     pressed: Dict[str, List[str]] = {}  # task -> actions the board presses in this call, in order
+    seen: set = set()  # the items pressed in this call (`dup`)
     for index, (proposal, found) in enumerate(firsts):
         verdict, why, calls = found["verdict"], found["why"], found["calls"]
         task = str(proposal.get("task") or "")
@@ -413,7 +453,13 @@ def decide(kind: str, words: Any, raw_items: Optional[List[Any]], rows: Any, ser
             verdict, why, calls = "card", "all-group", []
         elif found["ready"] and found["key"] in AFTER and any(one in AFTER[found["key"]] for one in pressed.get(task, [])) and (verdict == "no" or why == "working"):
             verdict, why, calls = "wait", "after", []
+        if verdict == "do" and found["key"] in ("send", "steer", "reopen") and any(one in ("accept", "close", "archive") for one in pressed.get(task, [])):
+            verdict, why, calls = "card", "after-close", []  # a message to a task this turn closes would open it again (review round 2: accept, then send, undid the accept)
+        sig = json.dumps([found["key"], task, proposal.get("text") or "", proposal.get("ref") or "", proposal.get("n"), proposal.get("title") or ""], sort_keys=True)
+        if verdict == "do" and sig in seen:
+            verdict, why, calls = "no", "dup", []  # the same item twice in one answer is pressed once
         if verdict == "do":
+            seen.add(sig)
             pressed.setdefault(task, []).append(found["key"])
         n = offset + index
         entries.append({"n": n, "cid": cid_of(turn_id, n), "proposal": proposal, "verdict": verdict, "why": why, "calls": calls})

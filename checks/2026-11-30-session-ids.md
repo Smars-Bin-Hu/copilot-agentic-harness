@@ -83,6 +83,17 @@ python .\2026-11-30-session-ids.py 6 20261130T150840
 
 第一行会说找到了哪个文件夹；写 `none found` 就是日志已经没了。
 
+## 第五次（12-01）：扩展的加载询问
+
+第 6 段末尾在 3 个任务的聊天记录里找到了扩展的加载询问，但没打出内容。这次把它的状态、回答和原话打出来：
+
+```powershell
+Invoke-WebRequest https://github.com/Smars-Bin-Hu/copilot-agentic-harness/raw/pc-tests/checks/2026-11-30-session-ids.py -OutFile 2026-11-30-session-ids.py
+python .\2026-11-30-session-ids.py 6 20261130T150840
+```
+
+**照片 5**：第 6 段的最后一节（"the extension's load question"）。
+
 ## 修好以前
 
 1.9.0-beta 的其余检查先停。要用看板，在旧的 harness 文件夹里起。

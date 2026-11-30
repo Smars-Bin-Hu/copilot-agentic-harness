@@ -200,14 +200,21 @@ def part6(hours):
     for stream in sorted(tasks.glob("*/.task/stream.jsonl")) if tasks.is_dir() else []:
         if stream.stat().st_mtime < since:
             continue
+        started = {}
         for line in stream.read_text(encoding="utf-8", errors="replace").splitlines():
-            if "extension_permission_consent" in line or "wants to load" in line:
-                try:
-                    row = json.loads(line)
-                except ValueError:
-                    row = {}
-                print("  %-28s %s" % (stream.parent.parent.name[:28], json.dumps({k: row.get(k) for k in ("at", "kind", "status", "tool", "toolName", "state", "began", "ended") if k in row})[:150] or line[:150]))
-                shown += 1
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if row.get("k") == "turn":
+                started[row.get("turn")] = str(row.get("at") or "")
+            if "extension_permission_consent" not in line and "wants to load" not in line:
+                continue
+            call = ((row.get("part") or {}).get("toolCall") or {}) if isinstance(row.get("part"), dict) else {}
+            keep = {key: call.get(key) for key in ("status", "confirmed", "reason", "selectedOptionId", "invocationMessage", "pastTenseMessage", "options") if key in call}
+            print("  %-22s turn at %s  t=%s" % (stream.parent.parent.name[:22], started.get(row.get("turn"), "?")[11:19], row.get("t")))
+            print("     " + json.dumps(keep, ensure_ascii=False)[:600])
+            shown += 1
     print("  %d such line(s)" % shown)
 
 

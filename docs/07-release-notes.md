@@ -8,6 +8,21 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
+## Next (hook extension, no version yet)
+
+### Added
+
+- **Hooks run in a Copilot extension**: `.github/extensions/harness/` gets every hook event of a chat in one long-lived process and asks the board's judging service. A call no longer starts a Python process. When the service is not there, the extension starts `launch.py` once. How it works: [05 Design](05-design.md#how-a-hook-call-reaches-the-gate).
+- **The board checks before it sends**: extensions must be able to load (the agent host setting `canvasesEnabled`, the extension files as accepted). When not, nothing is sent, the task says why, and one button fixes it (**Turn on and send**, or **Check again**).
+- **The board stops a turn nobody judges**: the extension did not connect in 30 seconds, went away, or a call waits for Copilot's own confirmation. The task page shows it in the starting card, the yellow card and the red bar.
+- **Doctor reports the extension**: its files, the events it answers, and which board chats are connected (from `.harness/runtime/presence.json`).
+
+### Retired
+
+- **Command hooks**: `.github/hooks/harness.json` is gone. The first board start after the upgrade removes the harness's own copy; a copy you changed stays and `harness doctor` warns. The doctor checks for the hook file and the `PostToolUse` matcher are dropped.
+- **Allow all in board chats**: the Permissions choice is gone from the chat settings, autorun Start no longer sets it, and the gate refuses an agent's command or write that would switch a chat to it. A chat you set to Allow all in the VS Code editor is not run by the harness.
+- **Known risk**: with no extension, reads and read-only commands still run until the board stops the turn. Chats opened in the VS Code editor are not covered.
+
 ## 1.8.61 (1.8.0 – 1.8.61, 2026-11-17 – 2026-11-27)
 
 ### Added

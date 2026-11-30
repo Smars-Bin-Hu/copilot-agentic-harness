@@ -259,7 +259,7 @@ class Runner:
         if isinstance(found, dict) and found.get("mode") in ("same", "new", "refused"):
             return str(found["mode"])
         try:
-            data = tasks.read(self.root, task)
+            data = tasks.read(self.root, str(row.get("task") or task))  # the row's `task` is the folder's path from the root, which `tasks.read` wants; the short name is not (lab run 2026-11-30)
         except Exception:  # noqa: BLE001 - not read: not known
             return ""
         if not isinstance(data, dict):

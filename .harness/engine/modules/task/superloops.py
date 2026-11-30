@@ -77,6 +77,17 @@ def valid_at(text: Any) -> bool:
     return parse_at(flat, datetime(2000, 1, 1, tzinfo=timezone.utc)) is not None
 
 
+def open_items(root: Path) -> List[Dict[str, Any]]:
+    """`[{id, task, wait, opened, due}]` of the open loops as the file holds them, oldest first (read only, no lock: `supercontext` tells a new chat). Never raises."""
+    try:
+        found = superhome.read_json(Path(root), FILE).value
+        loops = found.get("loops") if isinstance(found, dict) else None
+        return [{"id": str(one["id"]), "task": one["task"], "wait": one["wait"], "opened": str(one["opened"]), "due": str(one.get("due") or "")} for one in loops or []
+                if isinstance(one, dict) and one.get("wait") in WAITS and isinstance(one.get("task"), str) and isinstance(one.get("id"), str) and one.get("opened")]
+    except Exception:  # noqa: BLE001 - a helper
+        return []
+
+
 class Loops:
     """The open loops of one board. One lock; the file is read once and written on each change."""
 

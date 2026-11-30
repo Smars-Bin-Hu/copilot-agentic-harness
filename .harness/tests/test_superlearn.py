@@ -6,7 +6,7 @@ import json
 import time
 import unittest
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 from unittest import mock
 
@@ -185,6 +185,61 @@ class SentenceTests(HarnessTestCase):
         self.assertEqual(superlearn.uses_of(self.root)[item], 2)
 
 
+class SendRuleTests(SentenceTests):
+    """Fix: a rule tagged `send:<kind>` is added by code whatever made it; a counted rule nobody uses for 60 days is taken away, the person's and the tidy's never."""
+
+    def later(self, days: int = superlearn.UNUSED_DAYS + 1) -> str:
+        return (date.fromisoformat(superhome.local_day()) + timedelta(days=days)).isoformat()
+
+    def test_a_rule_the_person_taught_for_a_kind_is_added_like_a_counted_one(self) -> None:
+        supermemory.commit(self.root, [{"op": "add", "shelf": "rule", "when": "send:dev", "text": "Give the branch name."}], "said")
+        row = {"kind": "dev"}
+        made = superprompt.compose(self.root, row, {"goal": "Fix it"}, "please")
+        self.assertEqual(made["text"].count("Give the branch name."), 1)
+        self.assertEqual(len(made["used"]), 1)
+        self.assertEqual(superprompt.compose(self.root, row, {"goal": "Fix it. Give the branch name!"}, "please")["used"], [])  # already in the text
+        self.assertNotIn("Give the branch name.", superprompt.compose(self.root, {"kind": "qa"}, {"goal": "Fix it"}, "please")["text"])
+        with mock.patch.object(superact, "MAX_SEND", len(made["text"]) - 5):
+            self.assertNotIn("Give the branch name.", superprompt.compose(self.root, row, {"goal": "Fix it"}, "please")["text"])  # no room: not added
+
+    def test_a_rule_the_tidy_kept_is_added_too(self) -> None:
+        supermemory.commit(self.root, [{"op": "add", "shelf": "rule", "when": "send:dev", "text": "Give the branch name."}], "said")
+        self.assertIsNotNone(supermemory.commit(self.root, [{"op": "set", "id": "R1", "text": "Always give the branch name."}], "tidy"))
+        self.assertIn("Always give the branch name.", superprompt.compose(self.root, {"kind": "dev"}, {"goal": "Fix it"}, "please")["text"])
+
+    def test_a_counted_rule_unused_for_sixty_days_is_taken_away_with_a_home_line_and_an_undo(self) -> None:
+        self.three()
+        item = self.rules()[0]["id"]
+        superlearn.sweep(self.root, self.later(superlearn.UNUSED_DAYS - 1))
+        self.assertEqual(len(self.rules()), 1)  # 59 days: it stays
+        superlearn.sweep(self.root, self.later())
+        self.assertEqual(self.rules(), [])
+        lines = [one for one in superjournal.read(self.root, superhome.local_day())["lines"] if one["kind"] == "home" and one.get("why") == "unused"]
+        self.assertEqual(len(lines), 1)
+        self.assertEqual((lines[0]["via"], lines[0]["state"]), ("counted", "applied"))
+        done = supercontext.learned(self.root, {"op": "undo", "change": lines[0]["change"]})
+        self.assertTrue(done["ok"], done)
+        self.assertEqual([one["id"] for one in self.rules()], [item])
+        superlearn.sweep(self.root, self.later())  # the undo starts the count again
+        self.assertEqual([one["id"] for one in self.rules()], [item])
+
+    def test_a_counted_rule_that_was_used_lately_stays(self) -> None:
+        self.three()
+        made = superprompt.compose(self.root, {"kind": "dev"}, {"goal": "Fix it"}, "please")
+        superlearn.note_rule_used(self.root, made["used"], "t1:0")
+        self.assertEqual(superlearn.load(self.root)["used_at"][made["used"][0]], superhome.local_day())
+        superlearn.sweep(self.root, self.later(superlearn.UNUSED_DAYS - 1))
+        self.assertEqual(len(self.rules()), 1)
+        self.assertEqual(superlearn.unused_rules(self.root, self.later()), [(made["used"][0], superhome.local_day())])
+
+    def test_rules_of_the_person_and_the_tidy_are_never_taken_away_by_code_only_asked_about(self) -> None:
+        supermemory.commit(self.root, [{"op": "add", "shelf": "rule", "when": "send:dev", "text": "Give the branch name."}, {"op": "add", "shelf": "rule", "when": "send:qa", "text": "Name the test run."}], "said")
+        supermemory.commit(self.root, [{"op": "set", "id": "R2", "text": "Always name the test run."}], "tidy")
+        superlearn.sweep(self.root, self.later(400))
+        self.assertEqual(len(self.rules()), 2)
+        self.assertEqual({one["item"] for one in supermemory.due_reviews(self.root, self.later(31))}, {"R1", "R2"})  # the 30-day question for both
+
+
 class LearnCase(BrainCase):
     def setUp(self) -> None:
         super().setUp()
@@ -309,6 +364,54 @@ class LearnTurnTests(LearnCase):
         self.assertEqual(self.sent(), 1)
         self.assertIn("rule 3", self.link.sent[0]["text"])
         self.assertNotIn("Routine candidates", self.link.sent[0]["text"])
+
+
+class LostTurnTests(LearnCase):
+    def lose(self) -> None:
+        """The turn ends with an error (no answer), a while ago."""
+        self.link.finish("", end="error")
+        self.brain.talk()
+        rec = self.brain.load()
+        rec["exchanges"][-1]["end_ts"] = time.time() - 1000
+        self.brain.save(rec)
+
+    def test_the_day_is_done_when_the_answer_comes_back_not_when_the_turn_is_sent(self) -> None:
+        self.candidate()
+        self.learn()
+        self.assertEqual(self.sent(), 1)
+        self.assertEqual(superlearn.load(self.root)["last"], "")
+        self.finish("nothing")
+        self.assertEqual(superlearn.load(self.root)["last"], self.when.date().isoformat())
+        self.brain.learn_at = 0
+        self.learn()
+        self.assertEqual(self.sent(), 1)
+
+    def test_a_turn_that_got_no_answer_is_sent_once_more_after_the_wait_and_no_more_than_twice_a_day(self) -> None:
+        self.candidate()
+        self.learn()
+        self.assertEqual(self.sent(), 1)
+        self.lose()
+        self.brain.learn_at = 0
+        self.learn()
+        self.assertEqual(self.sent(), 1)  # RETRY_AFTER has not passed since it was sent
+        state = superlearn.load(self.root)
+        state["tries"]["ts"] = time.time() - superlearn.RETRY_AFTER - 1
+        superlearn.save(self.root, state)
+        self.brain.learn_at = 0
+        self.learn()
+        self.assertEqual(self.sent(), 2)
+        self.lose()
+        state = superlearn.load(self.root)
+        state["tries"]["ts"] = time.time() - superlearn.RETRY_AFTER - 1
+        superlearn.save(self.root, state)
+        self.brain.learn_at = 0
+        self.learn()
+        self.assertEqual(self.sent(), 2)  # two tries a day
+        self.when = self.when + timedelta(days=1)
+        self.brain.learn_at = 0
+        self.brain.away.seen()
+        self.learn()
+        self.assertEqual(self.sent(), 3)
 
 
 class NamingTests(LearnCase):
@@ -534,6 +637,17 @@ class AccountsTests(UseCase):
         self.assertEqual([(one["name"], one["state"]) for one in found], [(OFFICE, "archived")])
         make_routine(self.root, state="on", last_used=(MOMENT - timedelta(days=59)).strftime("%Y-%m-%d"))
         self.assertEqual(superlearn.shown(self.root)[0]["state"], "on")
+
+    def test_restoring_a_deleted_routine_makes_it_live_again(self) -> None:
+        make_routine(self.root)
+        found = supercontext.learned(self.root, {"op": "delete", "item": f"{OFFICE}/SKILL.md"})
+        self.assertTrue(found["ok"], found)
+        self.assertTrue(superlearn.read_steps(self.root, OFFICE)["removed"])
+        old = supermemory.archived(self.root, f"{OFFICE}/SKILL.md")
+        back = supercontext.learned(self.root, {"op": "restore", "item": f"{OFFICE}/SKILL.md", "version": old[0][1]})
+        self.assertTrue(back["ok"], back)
+        self.assertFalse(superlearn.read_steps(self.root, OFFICE)["removed"])
+        self.assertEqual(superlearn.routine(self.root, OFFICE)["name"], OFFICE)
 
     def test_the_list_op_carries_the_routines(self) -> None:
         self.assertEqual([one["name"] for one in supercontext.learned(self.root, {"op": "list"})["routines"]], [OFFICE])

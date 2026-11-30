@@ -1,6 +1,6 @@
 """The message to a task (1.9, pure): the `fields` of a `send` proposal put into the template of the task's kind, then the person's own words, pasted by code.
 
-  compose(root, row, fields, words, lang=None) -> {"text", "source", "note", "used"}   (`used`: the ids of the counted rules put in; the caller counts them with `superlearn.note_rule_used`)
+  compose(root, row, fields, words, lang=None) -> {"text", "source", "note", "used"}   (`used`: the ids of the `send:<kind>` rules put in; the caller counts them with `superlearn.note_rule_used`)
 
 The template is `skills/send-<kind>/template.md` (`superskills.find`: the home's first, then the shipped one), `kind` from the board's row (an unknown one is `other`; a kind with no template anywhere uses `send-other`).
 Placeholders `{goal}`, `{scope}`, `{done}`, `{words}` are replaced in one pass over the TEMPLATE only (`re.sub` with a function): text that was put in is never looked at again, so a `{goal}` or a brace inside the person's words or a field stays as typed and expands nothing. `str.format` is not used.
@@ -100,7 +100,7 @@ def compose(root: Path, row: Any, fields: Any, words: Any, lang: Optional[str] =
         elif "{words}" not in template:
             template = template.rstrip("\n") + "\n\n" + LABEL.get(language, LABEL["en"]) + "\n{words}\n"
         text, cut = _fit(template, given, said)
-        found_rules = [one for one in superlearn.counted_items(root, kind) if superlearn.normalize(one[1]) not in superlearn.normalize(text)]  # the sentence the person always adds to tasks of this kind (code counted it): put in by code
+        found_rules = [one for one in superlearn.send_items(root, kind) if superlearn.normalize(one[1]) not in superlearn.normalize(text)]  # the rules tagged `send:<kind>`, whatever made them (the person, the tidy, code's count): put in by code, by the tag only
         extra = [one[1] for one in found_rules]
         used: List[str] = []
         if extra and len(text) + 2 + len("\n".join(extra)) <= superact.MAX_SEND:

@@ -12,7 +12,8 @@ from typing import Any, Dict, List, Optional
 from unittest import mock
 
 import support  # noqa: F401 - puts the engine on the path
-from modules.task import superbrain, supercontext, superhome, supermemory, supernames
+from modules.task import superbrain, supercontext, superhome, superloops, supermemory, supernames
+from support import HarnessTestCase
 from test_boardserve import ServeCase
 from test_superbrain import BrainCase, many
 from test_superview import result, row
@@ -170,6 +171,74 @@ class StableBlockTests(ContextCase):
         self.say("teach", block({"op": "add", "shelf": "skill", "name": "weekly", "text": "Weekly\nSay what changed."}))
         self.say("x")
         self.assertIn("Skills in your home: weekly", self.sent())
+
+
+class LoopsInBlockTests(HarnessTestCase):
+    """The open loops are the tail of the stable block (a new chat of a new day is told them); the fingerprint does not move with them."""
+
+    def make(self, *tasks: str) -> None:
+        loops = superloops.Loops(self.root)
+        for task in tasks:
+            self.assertTrue(loops.open_follow(task, "done")["ok"])
+
+    def block(self) -> str:
+        return supercontext.stable_text(self.root, set(), set(), set())
+
+    def test_one_line_for_each_open_loop_and_nothing_when_there_is_none(self) -> None:
+        self.assertEqual(self.block(), "")
+        self.make("job-a", "job-b")
+        text = self.block()
+        self.assertIn("Open follow-ups", text)
+        self.assertEqual(len([one for one in text.split("\n") if one.startswith("- job-")]), 2)
+        self.assertIn("- job-a: waits for it to finish, since ", text)
+
+    def test_at_most_five_lines_and_the_block_keeps_its_size_limit(self) -> None:
+        self.make(*[f"job-{n}" for n in range(8)])
+        text = self.block()
+        self.assertEqual(len([one for one in text.split("\n") if one.startswith("- ")]), supercontext.LOOPS_LINES + 1)
+        self.assertIn("- (+3 more)", text)
+        supermemory.commit(self.root, [rule("Long rule. " + "x" * 150) for _ in range(5)], "said", day="2026-11-30")
+        for number in range(30):
+            supermemory.commit(self.root, [{"op": "add", "shelf": "fact", "text": f"Fact {number} " + "y" * 150}], "said", day="2026-11-30")
+        full = self.block()
+        self.assertLessEqual(len(full), supercontext.STABLE_CHARS)
+        self.assertIn("- job-0: waits", full)  # the loops are cut last: the rest gives room
+
+    def test_the_fingerprint_does_not_move_when_a_loop_opens_or_closes(self) -> None:
+        supermemory.commit(self.root, [rule("Errors first.")], "said", day="2026-11-30")
+        before = supercontext.fingerprint(self.block())
+        self.make("job-a")
+        self.assertIn("Open follow-ups", self.block())
+        self.assertEqual(supercontext.fingerprint(self.block()), before)  # a chat that goes on is not told its home at each send
+        self.assertEqual(supercontext.due_text(self.block(), before, False), "")
+        self.assertIn("job-a", supercontext.due_text(self.block(), before, True))  # a new chat gets the block whole, loops too
+
+
+class RemovedNameTests(HarnessTestCase):
+    """A name the person removed is never counted again (`supernames.unname`)."""
+
+    def test_two_more_presses_do_not_bring_a_removed_name_back(self) -> None:
+        superhome.prepare(self.root)
+        open_tasks = {"job-a", "job-b"}
+        supernames.pick(self.root, "the login one", "job-a", open_tasks)
+        self.assertEqual(supernames.pick(self.root, "the login one", "job-a", open_tasks), {"ref": "the login one", "task": "job-a"})
+        self.assertTrue(supernames.unname(self.root, "the login one")["ok"])
+        for _ in range(4):
+            self.assertIsNone(supernames.pick(self.root, "the login one", "job-a", open_tasks))
+        self.assertEqual(supernames.read(self.root)["names"], {})
+        self.assertNotIn("removed", json.dumps(supernames.shown(self.root)))  # the agent never sees the list
+        self.assertNotIn("the login one", (self.root / HOME / "memory" / "names.json").read_text(encoding="utf-8") if (self.root / HOME / "memory" / "names.json").exists() else "")
+
+    def test_only_that_ref_and_task_pair_is_blocked(self) -> None:
+        superhome.prepare(self.root)
+        open_tasks = {"job-a", "job-b"}
+        supernames.pick(self.root, "the login one", "job-a", open_tasks)
+        supernames.pick(self.root, "the login one", "job-a", open_tasks)
+        supernames.unname(self.root, "the login one")
+        supernames.pick(self.root, "the login one", "job-b", open_tasks)
+        self.assertEqual(supernames.pick(self.root, "the login one", "job-b", open_tasks), {"ref": "the login one", "task": "job-b"})  # the same words for another task
+        supernames.pick(self.root, "other", "job-a", open_tasks)
+        self.assertEqual(supernames.pick(self.root, "other", "job-a", open_tasks), {"ref": "other", "task": "job-a"})
 
 
 class HandEditTests(ContextCase):

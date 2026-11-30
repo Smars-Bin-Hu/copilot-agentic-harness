@@ -4,12 +4,12 @@
 At most MAX_NAMES. Every turn that carries the stable block shows them to the agent as "Names the person uses: '<ref>' = <task>" (`supercontext`); the agent decides what they mean.
 
   pick(root, ref, task, open_tasks, moment)   one press. `{ref, task}` when this press recorded a name, else None. A press for a task that is not open counts nothing. A `ref` that was pressed for two tasks is never recorded (ambiguous).
-  unname(root, ref)                           the undo of the "noted" line: the name is removed.
+  unname(root, ref)                           the undo of the "noted" line: the name is removed, and that ref for that task is never counted again (`removed` in the record; `pick` skips the pair).
   tidy(root, open_tasks)                      the names of tasks that are not open any more are removed; returns what went.
   shown(root)                                 `{ref: task}` for the agent: nothing unless the file is the one code wrote (see below).
   trust(root)                                 the person says the file as it is now is fine.
 
-The presses that did not make a name yet (and which tasks they named) are kept in `.harness/runtime/super-names.json` with the hash of the names file as code wrote it. A names file that differs from that hash was changed by hand or copied in:
+The presses that did not make a name yet (and which tasks they named), and the pairs the person removed (`removed`: ref -> tasks), are kept in `.harness/runtime/super-names.json` with the hash of the names file as code wrote it. A names file that differs from that hash was changed by hand or copied in:
 it is not shown to the agent (`trusted` False) until `trust`. A home copied in from elsewhere has no hash, so its names file is not trusted either.
 """
 
@@ -31,6 +31,7 @@ RECORD = "super-names.json"  # in `.harness/runtime/`
 MAX_NAMES = 100
 NEEDED = 2  # presses of the same ref for the same task
 MAX_PENDING = 200  # refs with presses that are not a name yet
+MAX_REMOVED = 200  # refs kept in the removed list
 REF_CHARS, TASK_CHARS = 80, 120
 
 
@@ -45,7 +46,8 @@ def _record(root: Path) -> Dict[str, Any]:
         found = None
     found = found if isinstance(found, dict) else {}
     picks = found.get("picks")
-    return {"hash": str(found.get("hash") or ""), "picks": picks if isinstance(picks, dict) else {}}
+    removed = found.get("removed")
+    return {"hash": str(found.get("hash") or ""), "picks": picks if isinstance(picks, dict) else {}, "removed": removed if isinstance(removed, dict) else {}}
 
 
 def _save(root: Path, record: Dict[str, Any]) -> None:
@@ -124,6 +126,8 @@ def pick(root: Path, ref: Any, task: Any, open_tasks: Set[str], moment: Optional
         if ref_key in names:
             return None
         record = _record(root)
+        if name in (record["removed"].get(ref_key) or []):
+            return None  # the person removed this name: pressing again does not bring it back
         picks = record["picks"]
         mine = picks.get(ref_key) if isinstance(picks.get(ref_key), dict) else {}
         mine[name] = int(mine.get(name) or 0) + 1
@@ -152,7 +156,13 @@ def unname(root: Path, ref: Any) -> Dict[str, Any]:
         if key not in names:
             return {"ok": False, "why": "gone"}
         task = names.pop(key)["task"]
-        if not _write(root, names, _record(root)):
+        record = _record(root)
+        gone = [one for one in record["removed"].get(key) or [] if isinstance(one, str)]  # kept in the record, not in names.json: the agent never sees it
+        record["removed"][key] = (gone if task in gone else gone + [task])[-10:]
+        record["picks"].pop(key, None)  # the old presses are not carried over to a later name
+        while len(record["removed"]) > MAX_REMOVED:
+            record["removed"].pop(next(iter(record["removed"])))
+        if not _write(root, names, record):
             return {"ok": False, "why": "failed"}
         _log(root, f"unname '{key}' = {task}")
         return {"ok": True}

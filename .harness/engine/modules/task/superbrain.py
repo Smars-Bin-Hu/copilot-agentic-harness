@@ -394,7 +394,7 @@ class Brain:
                             if done is not None:
                                 item["home"] = done
                             if item.get("kind") == superlearn.KIND:  # the tidy: one line for the chat, and the mark for the next one
-                                line = superlearn.after_turn(self.root, done)
+                                line = superlearn.after_turn(self.root, done, self.now().date().isoformat())
                                 if line is not None:
                                     rec["lines"] = (rec["lines"] + [line])[-supercontext.LINES_KEPT:]
                     if self.run is not None and item.get("kind") == "ask" and item["end"] == "complete":

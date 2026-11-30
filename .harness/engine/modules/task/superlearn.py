@@ -4,7 +4,7 @@
              (`COUNT_ACTS`), no other action on that task between, and the same sequence on MIN_TASKS different tasks. A sequence of a routine the person removed is never counted again. Code never reads the person's words here.
   sentence   `note_direct`: the person's direct messages to tasks (`/api/super/send`). The same sentence (no difference in space or punctuation) sent SENTENCE_TIMES times to tasks of one kind becomes a house rule
              `send:<kind>` with `from: counted` (no model call), through `supermemory.commit`, so the normal change record and its undo work. `counted_sentences` gives them to `superprompt`.
-  learn      kind `learn`, `step(brain)`: at most once a local day, only when there is a routine to name or SINCE_CHANGES changes of rules and facts since the last learn, only while the Super page was seen in the last SEEN_WITHIN seconds,
+  learn      kind `learn`, `step(brain)`: at most once a local day (`last` is set when the answer comes back, `after_turn`; a turn that got no answer is sent once more after RETRY_AFTER, TRIES a day at most), only when there is a routine to name or SINCE_CHANGES changes of rules and facts since the last learn, only while the Super page was seen in the last SEEN_WITHIN seconds,
              the chat idle for IDLE seconds, and never ahead of the person's queued words. It carries the candidates as action names, and all rules and facts (MATERIAL characters at most; no task material, no digest). The answer is one
              `<harness-home>` block that may hold `{"op": "name", "routine": "<id>", "name": "<lower-case-dashed>", "text": "<one sentence>"}` too (`judge_name`); a merge is `set` and `drop`. Same checks as any change (`supermemory`); nothing is pressed.
   routine    `skills/<name>/SKILL.md` (the agent's name and sentence: free zone) and `skills/<name>/steps.json` (code only): `steps`, `counted`, `state` (trial | on | archived), `uses`, `trial_ok`, `misses`, `last_used`, `created`, `seq`.
@@ -12,6 +12,8 @@
   use        the page: `use` (`{op: routine, name, task}`) and `go` (`{op: routine-go, name, task, card}`) on `/api/super/learned`; the agent: a proposal `{"kind": "routine", "name", "task"}`, which `expand` turns into the stored steps (the agent cannot add or drop one).
              Trial: the first TRIAL_USES uses are one card that lists the steps with one "do these steps" action; pressed, it counts; after TRIAL_USES pressed cards the state is `on` and a use runs the steps at once (each step its own press: held where held, undo for each).
              A card not pressed is a miss; MISS_LIMIT in a row archive the routine; UNUSED_DAYS without a use archive it (a `home` line in the journal). Only actions of `COUNT_ACTS` are ever expanded: a step that is not in it is never pressed.
+  unused     a rule of origin `counted` that `superprompt` has not added for UNUSED_DAYS (`used_at` in the state; a rule never used counts from the day it was made) is taken away by `supermemory.remove` (the path of a person's delete: record, undo, a `home` line with `why: unused`).
+             A rule of origin `tidy` or `said` is never taken away by code: it carries the person's own preferences and goes through the 30-day review question (`supermemory.due_reviews`) like the person's own rules.
 """
 
 from __future__ import annotations
@@ -51,6 +53,7 @@ SEEN_WITHIN = 120
 IDLE = 120
 SINCE_CHANGES = 5
 MATERIAL = 3000
+TRIES = 2  # learn turns sent in one day when the first got no answer
 RETRY_AFTER = 300.0  # seconds between two looks at whether a learn turn is due (a look reads the journal)
 MAX_NAME_TEXT = 300
 LANGUAGES = {"en": "English", "zh": "Chinese"}  # the `language` setting, named for the learn request
@@ -79,12 +82,14 @@ def refuse(code: str) -> Dict[str, Any]:
 # --- the state file --------------------------------------------------------------------------------------
 
 def load(root: Path) -> Dict[str, Any]:
-    """`{last, mark, sentences, cards, used, seen_use}`; a file that is not there or not readable is the empty state. `used`: item id of a counted rule -> how many times `superprompt` added it; `seen_use`: the keys already counted."""
+    """`{last, mark, sentences, cards, used, used_at, seen_use, tries}`; a file that is not there or not readable is the empty state. `used`: item id of a rule -> how many times `superprompt` added it; `used_at`: item id -> the day of the last time;
+    `seen_use`: the keys already counted; `tries`: `{day, n, ts}`, the learn turns sent on that day (`last` is set only when an answer came back, see `after_turn`)."""
     found = superhome.read_json(Path(root), FILE).value
     data = found if isinstance(found, dict) else {}
     return {"last": str(data.get("last") or ""), "mark": int(data["mark"]) if isinstance(data.get("mark"), int) and not isinstance(data.get("mark"), bool) else 0,
             "sentences": data["sentences"] if isinstance(data.get("sentences"), dict) else {}, "cards": data["cards"] if isinstance(data.get("cards"), dict) else {},
-            "used": data["used"] if isinstance(data.get("used"), dict) else {}, "seen_use": [str(one) for one in data["seen_use"]] if isinstance(data.get("seen_use"), list) else []}
+            "used": data["used"] if isinstance(data.get("used"), dict) else {}, "used_at": data["used_at"] if isinstance(data.get("used_at"), dict) else {},
+            "seen_use": [str(one) for one in data["seen_use"]] if isinstance(data.get("seen_use"), list) else [], "tries": data["tries"] if isinstance(data.get("tries"), dict) else {}}
 
 
 def save(root: Path, data: Dict[str, Any]) -> bool:
@@ -270,11 +275,29 @@ def stale(root: Path, found: List[Dict[str, Any]], today: str = "", moment: Opti
     if any(isinstance(card, dict) and card.get("state") == "open" and now - float(card.get("ts") or 0) > CARD_TTL for card in load(root)["cards"].values()):
         return True
     limit = (date.fromisoformat(_today(today)) - timedelta(days=UNUSED_DAYS)).isoformat()
-    return any(one["state"] != "archived" and (one["last_used"] or one["created"]) and (one["last_used"] or one["created"]) < limit for one in found)
+    return any(one["state"] != "archived" and (one["last_used"] or one["created"]) and (one["last_used"] or one["created"]) < limit for one in found) or bool(unused_rules(root, today))
+
+
+def unused_rules(root: Path, today: str = "") -> List[Tuple[str, str]]:
+    """`(item id, last day)` of the rules code counted (`from: counted`, tag `send:<kind>`) that `superprompt` has not added for UNUSED_DAYS. The last day is the last use, else the day the rule was made. Rules of other origins are never in it. Never raises."""
+    try:
+        limit = (date.fromisoformat(_today(today)) - timedelta(days=UNUSED_DAYS)).isoformat()
+        seen = load(root)["used_at"]
+        out = []
+        for one in supermemory.Work(Path(root)).entries():
+            parts = supermemory.note_parts(one["note"])
+            if not one["tag"].startswith("send:") or parts["from"] != "counted":
+                continue
+            last = str(seen.get(one["id"]) or parts["day"] or "")
+            if supermemory.DAY.match(last) and last < limit:
+                out.append((one["id"], last))
+        return out
+    except Exception:  # noqa: BLE001 - a helper
+        return []
 
 
 def sweep(root: Path, today: str = "", moment: Optional[float] = None) -> None:
-    """The accounts of routines: an open card older than CARD_TTL is a miss; MISS_LIMIT misses in a row, or UNUSED_DAYS without a use, archive the routine."""
+    """The accounts of routines: an open card older than CARD_TTL is a miss; MISS_LIMIT misses in a row, or UNUSED_DAYS without a use, archive the routine. A counted rule unused for UNUSED_DAYS is taken away (`unused_rules`)."""
     day, now = _today(today), moment if moment is not None else time.time()
     try:
         with superhome.lock(root):
@@ -293,6 +316,12 @@ def sweep(root: Path, today: str = "", moment: Optional[float] = None) -> None:
                     last = item["last_used"] or item["created"]
                     if last and last < limit:
                         archive(root, item["name"], "unused")
+            for item, _last in unused_rules(root, day):
+                done = supermemory.remove(root, item, day, via="counted", why="unused")  # the path of a person's delete: record, undo, `home` line
+                if done.get("ok"):
+                    state = load(root)
+                    state["used_at"][item] = day  # an undo of this starts the count again, and the rule is not taken away at the next look
+                    save(root, state)
     except (TimeoutError, ValueError):
         return
 
@@ -406,6 +435,15 @@ def note_direct(root: Path, kind: Any, text: Any, day: str = "") -> Optional[Dic
         return None
 
 
+def send_items(root: Path, kind: Any) -> List[Tuple[str, str]]:
+    """`(item id, sentence)` of every rule tagged `send:<kind>`, whatever its origin (the person taught it, the tidy kept it, code counted it). By the tag only: code does not read the sentence."""
+    try:
+        want = f"send:{kind}"
+        return [(one["id"], one["text"]) for one in supermemory.Work(Path(root)).entries() if one["tag"] == want]
+    except Exception:  # noqa: BLE001 - a helper
+        return []
+
+
 def counted_items(root: Path, kind: Any) -> List[Tuple[str, str]]:
     """`(item id, sentence)` of the rules the code made for tasks of `kind` (rules `send:<kind>` whose note says `counted`)."""
     try:
@@ -421,7 +459,7 @@ def counted_sentences(root: Path, kind: Any) -> List[str]:
 
 
 def note_rule_used(root: Path, items: Any, key: str) -> None:
-    """`superprompt` put the counted rules `items` into a message (`key`: the proposal it was for, so that one proposal drawn again is counted once). Never raises."""
+    """`superprompt` put the rules `items` (tagged `send:<kind>`) into a message (`key`: the proposal it was for, so that one proposal drawn again is counted once). The day is kept too: a counted rule nobody uses is taken away (`unused_rules`). Never raises."""
     try:
         ids = [str(one) for one in items or [] if isinstance(one, str)]
         if not ids or not key:
@@ -432,6 +470,7 @@ def note_rule_used(root: Path, items: Any, key: str) -> None:
                 return
             for item in ids:
                 state["used"][item] = int(state["used"].get(item) or 0) + 1
+                state["used_at"][item] = _today()
             state["seen_use"] = (state["seen_use"] + [key])[-SEEN_USE_KEPT:]
             save(root, state)
     except Exception:  # noqa: BLE001 - a helper
@@ -569,6 +608,10 @@ def _step(brain: Any) -> None:
         if state["last"] == today:
             brain.learn_at = moment + RETRY_AFTER
             return
+        tries = state["tries"] if state["tries"].get("day") == today else {}
+        if int(tries.get("n") or 0) >= TRIES or moment - float(tries.get("ts") or 0) < RETRY_AFTER:  # a turn was sent and has no answer yet: not again at once, and not more than TRIES in a day
+            brain.learn_at = moment + RETRY_AFTER
+            return
         if not page_open(brain):
             return
         rec = brain.load()
@@ -585,18 +628,21 @@ def _step(brain: Any) -> None:
     if got.get("ok"):
         with brain.lock:
             state = load(brain.root)
-            state.update(last=today, mark=max(supermemory.change_numbers(brain.root) or [0]))
+            tries = state["tries"] if state["tries"].get("day") == today else {}
+            state.update(mark=max(supermemory.change_numbers(brain.root) or [0]), tries={"day": today, "n": int(tries.get("n") or 0) + 1, "ts": moment})  # `last` waits for the answer (`after_turn`): a lost turn is tried again
             save(brain.root, state)
     else:
         brain.learn_at = moment + RETRY_AFTER
 
 
-def after_turn(root: Path, done: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    """The answer of a learn turn was carried out (`supermemory.apply`): the line for the chat when it changed something, and the mark for the next time. None when nothing was written."""
+def after_turn(root: Path, done: Optional[Dict[str, Any]], day: str = "") -> Optional[Dict[str, Any]]:
+    """The answer of a learn turn was carried out (`supermemory.apply`): the day is done (`last`), and the line for the chat when it changed something, and the mark for the next time. None when nothing was written."""
     try:
-        state = load(root)
-        state["mark"] = max(supermemory.change_numbers(root) or [0])
-        save(root, state)
+        with superhome.lock(root):
+            state = load(root)
+            state["mark"] = max(supermemory.change_numbers(root) or [0])
+            state["last"] = _today(day)
+            save(root, state)
         if isinstance(done, dict) and done.get("change"):
             return home_line(root, "tidy", done["change"])
     except Exception:  # noqa: BLE001 - a helper

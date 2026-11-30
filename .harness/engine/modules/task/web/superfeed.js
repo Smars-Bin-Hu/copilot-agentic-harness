@@ -51,6 +51,7 @@ const SUPERFEED = (function () {
     if (!clockTimer && typeof setInterval === "function") { clockTimer = setInterval(tick, 1000); if (clockTimer && clockTimer.unref) clockTimer.unref(); }
   }
   const held = (one) => obj(one.did).status === "held";
+  const undone = new Set();  // functions to call after an Undo or Redo went through (`listen`)
   const redrawAll = () => { for (const entry of nodes.values()) draw(entry, entry.message); };
   const UNDO_FREE = 4500;
   // The call of Undo and Redo: a plain paired call (not the action table of actions.js: its `cid` is the target of a press, and here `cid` is the press that is taken back).
@@ -72,6 +73,7 @@ const SUPERFEED = (function () {
       calling.set(cid, Date.now());  // stays off until the talk that shows the new state (`settle` frees it), or UNDO_FREE ms at most: a talk that does not change calls no `settle`
       setTimeout(() => { if (calling.has(cid) && Date.now() - calling.get(cid) >= UNDO_FREE - 100) { calling.delete(cid); redrawAll(); } }, UNDO_FREE);
       if (ctx && typeof ctx.refresh === "function") ctx.refresh();
+      for (const fn of [...undone]) { try { fn(cid, op); } catch (error) { /* a page that is gone must not stop the others */ } }  // the page of today lists the presses too
     }, (error) => { const data = error && error.data; fail((data && (data.why || data.error)) || (error && error.message)); });
   }
   const undoButton = (cid, op, label, tip, main) => {
@@ -228,6 +230,8 @@ const SUPERFEED = (function () {
       }
     });
     const out = [];
+    const home = typeof SUPERGROW !== "undefined" ? SUPERGROW.line(message) : null;  // "it changed its home": the line with Undo and Correct (supergrow.js)
+    if (home) out.push(home);
     if (rows.length) out.push(h("div", {class: "sf-did"}, rows, more ? h("div", {class: "sf-rest"}, t("super.feed.did.more", {n: more})) : null));
     if (chips.length) out.push(h("div", {class: "sf-chips"}, chips));
     out.push(...picksOut);
@@ -239,7 +243,7 @@ const SUPERFEED = (function () {
   }
   const sigOf = (message) => {
     const acting = Boolean(talkNow().acting);
-    return JSON.stringify([message.layer, message.credits, message.more, acting, list(message.proposals).map((one) => { const p = obj(one); return [p.kind, p.action, p.task, p.auto, p.why, p.did, p.text, p.tasks, p.ref, p.n, p.title]; })]);
+    return JSON.stringify([typeof SUPERGROW !== "undefined" ? SUPERGROW.sig(message) : "", message.layer, message.credits, message.more, acting, list(message.proposals).map((one) => { const p = obj(one); return [p.kind, p.action, p.task, p.auto, p.why, p.did, p.text, p.tasks, p.ref, p.n, p.title]; })]);
   };
   function draw(entry, message) {
     const opened = new Set([...entry.node.querySelectorAll(".sf-full")].filter((node) => node.open).map((node) => node.getAttribute("data-at")));
@@ -420,5 +424,7 @@ const SUPERFEED = (function () {
     return [button];
   }
 
-  return {bind, under, refresh, you, queued, rebind, unlocal, settle, quick, waiters, badge};
+  // Other parts of the page draw the same buttons: `undoButton(cid, op, label, tip, main)`; `listen(fn)` is told after an Undo or Redo went through; `redraw()` draws every answer again.
+  const listen = (fn) => { if (typeof fn === "function") undone.add(fn); };
+  return {bind, under, refresh, you, queued, rebind, unlocal, settle, quick, waiters, badge, undoButton, listen, redraw: redrawAll};
 })();

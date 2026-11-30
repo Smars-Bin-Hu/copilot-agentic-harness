@@ -259,7 +259,7 @@ await answer({op: "delete", item: "R1"});
 assert.ok(text(2).includes("Dropped") && text(2).includes("Bring back"), text(2));
 press(env.placed[2][0], "Bring back");
 await answer({op: "undo", change: "H9"});
-assert.ok(text(2).includes("Kept"), text(2));
+assert.ok(text(2).includes("Keep") && text(2).includes("Drop") && !text(2).includes("Dropped"), text(2));  // brought back: the choice is open again
 press(env.placed[3][0], "Undo");
 await answer({op: "undo", change: "H5"});
 assert.ok(env.refreshes >= 4, String(env.refreshes));

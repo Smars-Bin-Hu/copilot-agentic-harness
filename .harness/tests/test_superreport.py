@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from pathlib import Path
 from typing import Any, List
@@ -122,7 +123,7 @@ class ReportTurnTests(ReportCase):
         self.brain.report()
         text = self.last()
         part = text[text.index(superbrain.REPORT_HOW):text.index(superbrain.REPORT_ASK)]
-        self.assertEqual(part.count("y"), superbrain.REPORT_SKILL_CHARS)
+        self.assertEqual(max(len(run) for run in re.findall("y+", part)), superbrain.REPORT_SKILL_CHARS)  # the skill's own run of y: the stable block between the marks has words with a y in them (step 17)
 
     def test_a_report_while_a_turn_runs_is_busy_and_is_not_queued(self) -> None:
         self.rows = board(3)

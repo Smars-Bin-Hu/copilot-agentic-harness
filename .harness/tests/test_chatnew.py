@@ -45,14 +45,14 @@ class ValidationTests(TaskCase):
 
     def test_a_good_request_becomes_a_plan_with_the_defaults(self) -> None:
         found = self.plan()
-        self.assertEqual((found["name"], found["kind"], found["source"], found["lang"], found["permission"], found["approve"]), ("fresh-load", "dev", "", "en", "allow-all", "autoApprove"))
+        self.assertEqual((found["name"], found["kind"], found["source"], found["lang"], found["permission"], found["approve"]), ("fresh-load", "dev", "", "en", "allow-all", "default"))
         self.assertEqual(found["model"], {"id": "claude-haiku-5.5", "config": {"thinkingLevel": "low"}})
         self.assertIsNone(self.plan(model="", thinking="")["model"])  # no model chosen: the chat keeps VS Code's own
         self.assertEqual(self.plan(model="claude-haiku-4.5", thinking="")["model"], {"id": "claude-haiku-4.5"})
         self.assertEqual(self.plan(source="job1")["source"], "job1")
 
-    def test_a_chat_of_the_board_is_allow_all_and_nothing_else_is_taken(self) -> None:
-        self.assertEqual((self.plan()["approve"], self.plan(permission="allow-all")["approve"]), ("autoApprove", "autoApprove"))
+    def test_a_chat_of_the_board_is_on_the_hosts_default_and_nothing_else_is_taken(self) -> None:
+        self.assertEqual((self.plan()["approve"], self.plan(permission="allow-all")["approve"]), ("default", "default"))  # the page's word stays; the value is never Allow all
         for word in ("default", "assisted", "autoApprove", "plan", "autopilot", "bypass", "ALLOW-ALL", "x"):  # with another, its first command waits in VS Code before there is a task on the board
             with self.subTest(word=word):
                 self.bad("permission", permission=word)
@@ -372,7 +372,7 @@ class CreateTests(CreateCase):
         self.assertTrue(call["channel"].startswith("ahp-session:/"))
         self.assertEqual(call["provider"], "copilotcli")
         self.assertEqual(call["workingDirectories"], [ahp.folder_uri(self.root)])
-        self.assertEqual(call["config"], {"isolation": "folder", "mode": "interactive", "autoApprove": "autoApprove"})
+        self.assertEqual(call["config"], {"isolation": "folder", "mode": "interactive", "autoApprove": "default"})
         self.assertNotIn("model", call)  # createSession does not honour it: it goes on the message
         self.assertTrue(until(lambda: [item for item in self.dispatched() if item["channel"] == self.new_chat]))
         action = [item for item in self.dispatched() if item["channel"] == self.new_chat][0]["action"]
@@ -383,10 +383,10 @@ class CreateTests(CreateCase):
         self.assertIn("harness-my-task", action["message"]["text"])
         self.assertTrue(action["message"]["text"].endswith("Add a column to the load."))
 
-    def test_the_host_gets_autoApprove(self) -> None:
+    def test_the_host_gets_the_default_permission_never_allow_all(self) -> None:
         self.assertEqual(self.make()[0], 200)
         self.assertTrue(until(lambda: self.made))  # 1.8.7: the page is answered at once; the chat is made on a thread of its own
-        self.assertEqual(self.made[0]["config"]["autoApprove"], "autoApprove")
+        self.assertEqual(self.made[0]["config"]["autoApprove"], "default")
 
     def test_the_client_name_is_not_sent_and_dispose_is_never_called(self) -> None:
         self.assertEqual(self.make()[0], 200)

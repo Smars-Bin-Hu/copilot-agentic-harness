@@ -99,8 +99,7 @@ class StartTests(BoardCase):
         self.assertEqual(made["manager_model"]["config"]["thinkingLevel"], "low")
         self.assertEqual((made["worker"]["default"], made["worker"]["allowed"], made["minutes"], made["compact_percent"], made["budget"]["add_credits"]),
                          ("claude-sonnet-5.5", ["claude-sonnet-5.5"], 60, 70, 500))
-        self.assertTrue(until(lambda: self.config_actions()), self.vs.status())
-        self.assertEqual(self.config_actions()[0]["config"], {"autoApprove": "autoApprove"})  # Allow all first
+        self.assertFalse(self.config_actions())  # no Allow all: the chat is not set to anything (hook extension)
         self.assertTrue(until(lambda: [item for item in self.sends() if item["message"]["text"] == "/compact"]))  # the chat has history: compact
         self.assertEqual(self.sends()[0]["message"].get("model"), None)
         self.assertFalse(until(lambda: len(self.sends()) > 1, 0.6))  # nothing else is sent while it compacts (the relay waits too)
@@ -223,13 +222,13 @@ class OrderFlowTests(BoardCase):
         self.vs.cancel_start(TASK)
         sent: List[Any] = []
         now = datetime.now(timezone.utc)
-        order = autorun_start.new_order({"id": "claude-haiku-5.5"}, "autoApprove", now)
+        order = autorun_start.new_order({"id": "claude-haiku-5.5"}, now)
         do = lambda kind, text, model, plan: sent.append((kind, text)) or None  # noqa: E731
         autorun_start.step(self.root, TASK, order, {"turns": []}, "idle", do, now)
-        self.assertEqual((order["stage"], sent), ("send", [("config", "")]))
+        self.assertEqual((order["stage"], sent), ("send", []))
         autorun_start.step(self.root, TASK, order, {"turns": []}, "idle", do, now)
         self.assertEqual((order["stage"], sent[-1]), ("verify", ("relay", "/harness-autorun")))
-        stuck = autorun_start.new_order({"id": "claude-haiku-5.5"}, "", now)
+        stuck = autorun_start.new_order({"id": "claude-haiku-5.5"}, now)
         stuck["stage"], stuck["sent"], stuck["stage_at"] = "compact", now.isoformat(), now.isoformat()
         later = now + timedelta(seconds=autorun_start.COMPACT_WAIT + 5)
         self.assertEqual(autorun_start.step(self.root, TASK, stuck, {"turns": [{"id": "t"}]}, "busy", do, later), "failed")

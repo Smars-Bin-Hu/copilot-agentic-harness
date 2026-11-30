@@ -23,7 +23,7 @@ from taskcase import SESSION, TASK, TaskCase
 
 from core import messages, tasks
 from core.paths import board_serve_file
-from modules.task import boardpairs, boardserve, tasklife, task as task_ops
+from modules.task import boardpairs, boardserve, tasklife, task as task_ops, vslink
 from modules.task.common import CommandError
 
 
@@ -48,6 +48,16 @@ class OldCoreOverrideTests(unittest.TestCase):
             self.assertNotIn("core", plain)
 
 
+class NoGuard:
+    """A data descriptor for `VsLink.presence_of` that always says None and ignores what the board sets: the guard (preflight, `_guard`) stays off in the tests of the board's pages."""
+
+    def __get__(self, instance: Any, owner: Any = None) -> None:
+        return None
+
+    def __set__(self, instance: Any, value: Any) -> None:
+        pass
+
+
 class ServeCase(TaskCase):
     def setUp(self) -> None:
         super().setUp()
@@ -65,6 +75,9 @@ class ServeCase(TaskCase):
         patch = mock.patch.object(boardserve.Board, "start_hub", start_hub)
         patch.start()
         self.addCleanup(patch.stop)
+        guard = mock.patch.object(vslink.VsLink, "presence_of", NoGuard(), create=True)  # (hook extension) the board gives its link the judging service's presence table when it starts one; these tests are not about the guard (test_judgeguard.py is)
+        guard.start()
+        self.addCleanup(guard.stop)
         started = threading.Event()
         holder: Dict[str, Any] = {}
 

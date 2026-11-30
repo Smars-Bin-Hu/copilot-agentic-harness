@@ -22,7 +22,7 @@ from .common import CommandError
 MAX_TEXT = 10000  # characters of what the person asks for
 MAX_DOMAINS = 20  # domains a request may name (a knowledge base has few)
 MAX_LINKS = 10  # tickets a new task may be linked to at once
-PERMISSIONS = {"allow-all": "autoApprove"}  # the page's word -> `config.autoApprove` of the host. One only (1.6.38): with another, the agent's first command waits in VS Code before there is a task to show on the board
+PERMISSIONS = {"allow-all": "default"}  # the page's word -> `config.autoApprove` of the host. One only. The word stays "allow-all" while the page still sends it (the front end is changed later); the value is the host's default (hook extension): no chat of the board runs on Allow all, the extension judges every call and Copilot's own lock is the backstop
 DEFAULT_PERMISSION = "allow-all"
 KEEP_PENDING = 3600.0  # seconds a made chat waits for its task to appear before the board lets go of it
 

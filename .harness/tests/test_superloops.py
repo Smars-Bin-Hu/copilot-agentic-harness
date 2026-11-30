@@ -128,6 +128,19 @@ class CloseTests(LoopCase):
         self.assertEqual(self.loops.items, [])
         self.assertEqual([one[1] for one in self.notices], ["loop-reply"])
 
+    def test_a_task_that_goes_stuck_has_not_answered(self) -> None:
+        """Seen in a scenario: the chat ran for more than a minute with no tool call, the queue made it a `stuck` item and the loop closed as "replied: Stuck for 31 min"."""
+        self.sent()
+        self.check(view((A, "work")))
+        self.clock += timedelta(minutes=2)
+        self.assertEqual(self.check(view((A, "stuck"), items=[stopped(A, self.clock - timedelta(seconds=30), why="stuck", said="The chat runs, but no tool call for 2 min.")])), 0)
+        self.assertEqual((len(self.loops.items), self.notices), (1, []))
+        self.minutes(31)
+        self.check(view((A, "stuck"), items=[stopped(A, self.clock - timedelta(minutes=29), why="stuck")]))
+        self.assertEqual([one[1] for one in self.notices], ["loop-late"])  # still waiting: the reminder comes
+        self.check(view((A, "you"), items=[stopped(A, self.clock - timedelta(seconds=1))]))
+        self.assertEqual((self.loops.items, [one[1] for one in self.notices]), ([], ["loop-late", "loop-reply"]))  # it ended its turn: the reply
+
     def test_a_wait_older_than_the_loop_is_not_an_answer(self) -> None:
         self.sent()
         self.check(view((A, "you"), items=[stopped(A, self.loops_opened - timedelta(minutes=5))]))

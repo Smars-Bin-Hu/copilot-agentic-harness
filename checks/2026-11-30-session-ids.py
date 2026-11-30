@@ -9,6 +9,8 @@ Part 1: the extension reports the Copilot SDK session id (presence.json). The bo
 (`ahp-session:/<id>`). The agent host log says which SDK id belongs to which chat address. If no extension id equals any chat
 address, the board can never find the extension of its own chats.
 Part 2: the last tool calls the hook judged: what the harness decided (`none` = it let the call pass) and who judged it (`via`).
+Part 3: the newest hook record files: which session, which events, when the last one was written (does the extension of the open chats judge anything?).
+Part 4: the last lines of the agent host log about extensions, hooks and confirmations.
 """
 import json
 import re
@@ -94,6 +96,48 @@ def part2(hours):
     print("%d call(s) in all" % len(rows))
 
 
+def part3(hours):
+    print()
+    print("== Part 3: newest hook record files (last %g h) ==" % hours)
+    live = set()
+    if PRESENCE.is_file():
+        live = set((json.loads(PRESENCE.read_text(encoding="utf-8")).get("sessions") or {}).keys())
+    since = datetime.now(timezone.utc) - timedelta(hours=hours)
+    files = sorted(HOOKLOGS.glob("*.jsonl"), key=lambda p: p.stat().st_mtime)[-12:] if HOOKLOGS.is_dir() else []
+    print("file      written   open chat  events (count)")
+    for path in files:
+        counts, last = {}, ""
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                row = json.loads(line)
+                when = datetime.fromisoformat(str(row.get("at")).replace("Z", "+00:00"))
+                if when.tzinfo is None or when < since:
+                    continue
+            except (ValueError, TypeError, AttributeError):
+                continue
+            name = str(row.get("event"))
+            counts[name] = counts.get(name, 0) + 1
+        print("%-8s  %s  %-9s  %s" % (path.stem[:8], datetime.fromtimestamp(path.stat().st_mtime).strftime("%H:%M:%S"), "yes" if path.stem in live else "no",
+                                       ", ".join("%s %d" % item for item in sorted(counts.items())) or "-"))
+
+
+def part4():
+    print()
+    print("== Part 4: agent host log, lines about extensions, hooks, confirmations (last 25) ==")
+    files = sorted(HOST.rglob("agenthost.log"), key=lambda p: p.stat().st_mtime) if HOST.is_dir() else []
+    if not files:
+        print("no agenthost.log under " + str(HOST))
+        return
+    words = re.compile(r"extension|hook|confirm", re.I)
+    found = [line for line in files[-1].read_text(encoding="utf-8", errors="replace").splitlines() if words.search(line)]
+    for line in found[-25:]:
+        print(line[:170])
+    print("%d such line(s) in %s" % (len(found), files[-1].name))
+
+
 if __name__ == "__main__":
+    hours = float(sys.argv[1]) if len(sys.argv) > 1 else 2.0
     part1()
-    part2(float(sys.argv[1]) if len(sys.argv) > 1 else 2.0)
+    part2(hours)
+    part3(hours)
+    part4()

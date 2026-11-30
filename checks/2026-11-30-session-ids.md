@@ -35,6 +35,22 @@ python .\2026-11-30-session-ids.py
   - `RESULT: every extension id equals a chat address …`：原因不对，要接着查。
 - 第 2 段：被停的那一轮（时间对得上的几行）里，`decision` 是 `none`、`via` 是 `service`，就说明 harness 已经让这个调用通过，是看板后面把它拦了。
 
+## 第二次（12-01 加了第 3、4 段）
+
+第一次的结果：第 1 段 6 个都是 `NO`，原因确认。但第 2 段最后一条是 15:06，15:15 和 15:22 那两轮的调用一条都没记下来。第 3、4 段看这是为什么。
+
+1. 重新下载脚本（同一个命令，会覆盖旧的），再运行一次：
+
+```powershell
+Invoke-WebRequest https://github.com/Smars-Bin-Hu/copilot-agentic-harness/raw/pc-tests/checks/2026-11-30-session-ids.py -OutFile 2026-11-30-session-ids.py
+python .\2026-11-30-session-ids.py 3
+```
+
+**照片 2**：第 3 段和第 4 段（输出长的话拍两张）。
+
+- 第 3 段：每个记录文件属于哪个会话、是不是现在开着的聊天（`open chat`）、记了哪些事件。开着的聊天如果只有 `SessionStart`、`UserPromptSubmit`，没有 `PreToolUse`，说明扩展没被叫去判工具调用。
+- 第 4 段：agent host 日志里关于扩展、hook、确认的最后 25 行。
+
 ## 修好以前
 
 1.9.0-beta 的其余检查先停。要用看板，在旧的 harness 文件夹里起。

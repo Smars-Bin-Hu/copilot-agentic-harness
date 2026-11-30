@@ -1,7 +1,8 @@
 // What the super agent view draws around an answer (super agent rework, step 9): the rows of what the board did for the person ("did"), the line "pressing 2 / 3..." while it acts,
 // the small mark under an answer (who answered and what it cost), "N more tasks were not in this report", the candidate buttons when a name fits more than one task, the words
 // typed while it answered (queued, with an undo), and the quick button "who waits for me" (answered by the page from its own data, no call, no Credits).
-// super.js calls it at a few fixed places (see `bind`); this file owns everything it draws. It starts no timer of its own and asks the server only when the person presses.
+// super.js calls it at a few fixed places (see `bind`); this file owns everything it draws. It asks the server only when the person presses (Undo, Redo, the cross of a queued text).
+// One clock (`setInterval`, 1 s) runs only while a held press or its avatar mark is on the page: it counts the seconds down from the server's `due` and asks for a fresh talk when one reaches 0.
 // Needs common.js (h, t, amount, clock), serve.js, store.js, actions.js, intent.js; loaded before super.js.
 "use strict";
 
@@ -21,6 +22,63 @@ const SUPERFEED = (function () {
   const list = (value) => (Array.isArray(value) ? value : []);
   const obj = (value) => (value && typeof value === "object" && !Array.isArray(value) ? value : {});
   const talkNow = () => (ctx && typeof ctx.talk === "function" ? obj(ctx.talk()) : {});
+
+  const HOLD_S = 10;  // the board's hold in seconds (superrun.py): the bar of a held row starts full at this
+  const calling = new Map();  // cid -> ms: an undo or redo call that runs (or just ended well and waits for the talk that shows it): its buttons are off
+  const failedUndo = new Map();  // cid -> {why, at}: the short reason of a refused undo or redo, shown under the row for a while
+  const REVERSE_OF = {pause: "resume", resume: "pause", close: "reopen", accept: "reopen", rename: "rename", "review set": "review set", "task link": "task link off"};  // what the board presses to take an action back (superundo.reverse)
+  const actOf = (one) => (one.kind === "send" ? "send" : one.kind === "reopen" ? "reopen" : str(one.action));
+  const heldAct = (act) => act === "send" || act === "steer" || act === "reopen" || act === "archive";  // the acts the board holds (superundo.HOLD_ACTS)
+
+  // The clock of the held rows. `watch(node, due, paint)` calls `paint(secondsLeft)` now and every second until the node leaves the page.
+  const clocks = new Map();  // node -> {due ms, paint}
+  let clockTimer = 0, askedAt = 0;
+  const leftOf = (due) => Math.max(0, Math.ceil((due - Date.now()) / 1000));
+  function tick() {
+    for (const [node, one] of [...clocks]) {
+      if (node.isConnected === false) { clocks.delete(node); continue; }
+      const left = leftOf(one.due);
+      one.paint(left);
+      if (left === 0 && Date.now() - askedAt > 2000 && ctx && typeof ctx.refresh === "function") { askedAt = Date.now(); ctx.refresh(); }  // due: the board presses now, the talk says how it ended
+    }
+    if (!clocks.size && clockTimer) { clearInterval(clockTimer); clockTimer = 0; }
+  }
+  function watch(node, due, paint) {
+    const at = Date.parse(str(due));
+    if (isNaN(at)) { paint(null); return; }
+    clocks.set(node, {due: at, paint});
+    paint(leftOf(at));
+    if (!clockTimer && typeof setInterval === "function") { clockTimer = setInterval(tick, 1000); if (clockTimer && clockTimer.unref) clockTimer.unref(); }
+  }
+  const held = (one) => obj(one.did).status === "held";
+  const redrawAll = () => { for (const entry of nodes.values()) draw(entry, entry.message); };
+  // The call of Undo and Redo: a plain paired call (not the action table of actions.js: its `cid` is the target of a press, and here `cid` is the press that is taken back).
+  function callUndo(cid, op) {
+    if (!cid || calling.has(cid)) return;
+    calling.set(cid, Date.now());
+    failedUndo.delete(cid);
+    redrawAll();  // the buttons of this press are off while the call runs
+    const fail = (why) => {
+      calling.delete(cid);
+      failedUndo.set(cid, {why: str(why).slice(0, 90) || "?", at: Date.now()});
+      redrawAll();
+      setTimeout(() => { const one = failedUndo.get(cid); if (one && Date.now() - one.at >= 7900) { failedUndo.delete(cid); redrawAll(); } }, 8000);
+    };
+    let call;
+    try { call = SERVE.post("/api/super/undo", {cid, op}); } catch (error) { call = Promise.reject(error); }
+    call.then((answer) => {
+      if (answer && answer.ok === false) { fail(answer.why); return; }
+      calling.set(cid, Date.now());  // stays off until the talk that shows the new state (`settle` frees it)
+      if (ctx && typeof ctx.refresh === "function") ctx.refresh();
+    }, (error) => { const data = error && error.data; fail((data && (data.why || data.error)) || (error && error.message)); });
+  }
+  const undoButton = (cid, op, label, tip, main) => {
+    const button = h("button", {type: "button", class: "sf-undo" + (main ? " main" : ""), title: tip, disabled: calling.has(cid) ? "disabled" : null}, label);
+    button.addEventListener("click", () => { if (!button.disabled) callUndo(cid, op); });
+    return button;
+  };
+  // The small dashed tag of a done press that cannot be taken back, with the reason on hover.
+  const cantWhy = (act) => (act === "stop" ? "super.feed.cant.stop" : act === "archive" ? "super.feed.cant.archived" : heldAct(act) ? "super.feed.cant.sent" : "super.feed.cant.other");
 
   // The words of an action, as the proposal card says it (the keys are the card's own, written out so a search for a key finds its place).
   const NEW_ACT = {compact: "super.act.compact", retry: "super.act.retry", rename: "super.act.rename", "autorun off": "super.act.autorun.off", "task link": "super.act.link", "dismiss action": "super.act.dismiss"};
@@ -54,14 +112,34 @@ const SUPERFEED = (function () {
   //   data() -> object            the last `/api/super` view (items, mates, ...), as `apply` got it
   //   talk() -> object | null     the last talk (`state`, `acting`, `accounts`, `messages`, ...)
   //   front(task)                 open a task (the board's own way)
+  //   refresh()                   ask for a fresh talk (an undo was pressed, or a held press is due)
+  //   form(task)                  open the autorun Start form of a task (the undo of "autorun off")
   function bind(given) { ctx = given || null; }
 
   // ---------- what the board did, under an answer ----------
   const baseName = (path) => str(path).split(/[\\/]/).pop();
   function didRow(one, acting, at, opened) {
     const did = obj(one.did), status = str(did.status), what = whatOf(one), said = str(did.said);
-    let mark = "", cls = "", out = null, title = what;
-    if (status === "done") {
+    let mark = "", cls = "", out = null, title = what, bar = null;
+    const act = actOf(one), undo = obj(did.undo), can = str(undo.can), cid = str(did.cid);
+    if (status === "held") {
+      mark = "◷"; cls = "held";
+      const archive = act === "archive", word = h("span", {class: "sf-out", title: t("super.feed.held.tip")});
+      bar = h("div", {class: "sf-bar", "aria-hidden": "true"});
+      bar.style.width = "100%";
+      out = word;
+      watch(word, undo.due, (left) => {
+        word.textContent = left === null ? t("super.feed.did.progress") : left > 0 ? t(archive ? "super.feed.held.archive" : "super.feed.held.send", {n: left}) : t("super.feed.did.progress");
+        bar.style.width = left === null ? "100%" : Math.round(Math.min(1, left / HOLD_S) * 100) + "%";
+      });
+    } else if (status === "undone") {
+      mark = "↶"; cls = "undone";
+      const via = REVERSE_OF[act] || "";
+      out = h("span", {class: "sf-out", title: via ? t("super.feed.undone.tip", {via}) : null}, heldAct(act) ? t(act === "archive" ? "super.feed.undone.heldarchive" : "super.feed.undone.held") : t("super.feed.undone"));
+    } else if (status === "expired") {
+      mark = "–"; cls = "skip";
+      out = h("span", {class: "sf-out"}, t("super.feed.did.expired"));
+    } else if (status === "done") {
       mark = "✓"; cls = "ok";
       out = one.action === "save report" && str(did.file) ? h("span", {class: "sf-out", title: str(did.file)}, baseName(did.file)) : h("span", {class: "sf-out"}, t("super.feed.did.done"));
     } else if (status === "failed" || status === "not-applied") {
@@ -82,12 +160,25 @@ const SUPERFEED = (function () {
     if (open) open.addEventListener("click", () => { if (ctx && typeof ctx.front === "function") ctx.front(str(one.task)); });
     const whatNode = str(one.task) ? h("a", {class: "sf-what sf-link", href: "#", title: t("super.feed.did.opentask", {task: str(one.task)})}, what) : h("span", {class: "sf-what"}, what);
     if (str(one.task)) whatNode.addEventListener("click", (event) => { event.preventDefault(); if (ctx && typeof ctx.front === "function") ctx.front(str(one.task)); });  // the task of each row opens (GOAL item 1: "with the task's link")
-    const line = h("div", {class: "sf-row " + cls, title}, h("span", {class: "sf-mk", "aria-hidden": "true"}, mark), whatNode, out, open);
+    const tail = [];
+    if (status === "held" && can === "cancel" && cid) tail.push(undoButton(cid, "undo", t("super.feed.undo"), t("super.feed.held.tip"), true));
+    else if (status === "done" && cid && (can === "undo" || can === "form")) {
+      const via = str(undo.via);
+      if (can === "form") {
+        const button = h("button", {type: "button", class: "sf-undo", title: t("super.feed.undo.form")}, t("super.feed.undo"));
+        button.addEventListener("click", () => { if (ctx && typeof ctx.form === "function") ctx.form(str(one.task)); });  // no call: the Start form opens filled in, the person types the code
+        tail.push(button);
+      } else tail.push(undoButton(cid, "undo", t("super.feed.undo"), t("super.feed.undo.tip", {via}), false));
+    } else if (status === "done" && did.undo && can === "none") tail.push(h("span", {class: "sf-cant", title: t(cantWhy(act))}, t("super.feed.cant")));
+    else if (status === "undone" && cid && can === "redo") tail.push(undoButton(cid, "redo", t("super.feed.redo"), t("super.feed.redo.tip"), false));
+    const line = h("div", {class: "sf-row " + cls, title}, h("span", {class: "sf-mk", "aria-hidden": "true"}, mark), whatNode, out, open, ...tail);
+    const sorry = cid ? failedUndo.get(cid) : null;
+    const extra = [bar, sorry ? h("div", {class: "sf-err", role: "status"}, t("super.feed.undo.failed", {why: sorry.why})) : null].filter(Boolean);
     const text = (one.kind === "send" || one.kind === "reopen" || one.action === "steer") && status === "done" ? str(one.text).trim() : "";
-    if (!text) return line;
+    if (!text) return extra.length ? h("div", {class: "sf-item"}, line, ...extra) : line;
     const full = h("details", {class: "sf-full", "data-at": String(at)}, h("summary", null, t("super.feed.did.sent")), h("pre", null, text.length > MAX_TEXT ? text.slice(0, MAX_TEXT) + "…" : text));
     if (opened.has(String(at))) full.open = true;
-    return h("div", {class: "sf-item"}, line, full);
+    return h("div", {class: "sf-item"}, line, ...extra, full);
   }
   const lastWords = (message) => {
     const all = list(talkNow().messages), at = all.findIndex((one) => one && one.id === message.id);
@@ -256,6 +347,9 @@ const SUPERFEED = (function () {
 
   // The talk was merged (all its messages are known): what this file drew may go (a queued message that was sent or taken back), the "pressing" line may change.
   function settle(talk) {
+    let freed = false;
+    for (const [cid, at] of [...calling]) if (Date.now() - at > 4000) { calling.delete(cid); freed = true; }  // the talk of a finished undo has had its time: the buttons answer again
+    if (freed) redrawAll();
     if (talk && Array.isArray(talk.messages)) {
       const live = new Set(talk.messages.filter((one) => one && one.role === "you" && one.queued === true).map((one) => one.id));
       for (const [id, entry] of [...queuedRows]) {
@@ -265,6 +359,28 @@ const SUPERFEED = (function () {
       }
     }
     acting(talk || {});
+  }
+
+  // ---------- the mark of a held press on the avatars ----------
+  // The first held press of a task in the talk (`{act, due}`), or null.
+  function holdOf(task) {
+    for (const message of list(talkNow().messages)) {
+      for (const one of list(obj(message).proposals)) {
+        const p = obj(one);
+        if (p.auto === "do" && str(p.task) === task && held(p) && Date.parse(str(obj(obj(p.did).undo).due)) > 0) return {act: actOf(p), due: str(obj(obj(p.did).undo).due)};
+      }
+    }
+    return null;
+  }
+  // The turning dot on an avatar of the task while the board holds a press for it ("Sending in 6 s…" on hover). Not the intent badge of intent.js (that one is for presses in flight); it does not touch it.
+  function badge(host, task) {
+    if (!host || !task || typeof host.querySelector !== "function") return;
+    const had = host.querySelector(".hold-badge"), found = holdOf(task);
+    if (!found) { if (had) { clocks.delete(had); had.remove(); } return; }
+    const node = had || h("span", {class: "hold-badge", "aria-hidden": "true"}, typeof spinner === "function" ? spinner() : null);
+    if (!had) host.append(node);
+    watch(node, found.due, (left) => { node.title = t(found.act === "archive" ? "super.feed.badge.archive" : "super.feed.badge.send", {n: left === null ? 0 : left}); });
+    return node;
   }
 
   // ---------- the quick button "who waits for me" ----------
@@ -302,5 +418,5 @@ const SUPERFEED = (function () {
     return [button];
   }
 
-  return {bind, under, refresh, you, queued, rebind, unlocal, settle, quick, waiters};
+  return {bind, under, refresh, you, queued, rebind, unlocal, settle, quick, waiters, badge};
 })();

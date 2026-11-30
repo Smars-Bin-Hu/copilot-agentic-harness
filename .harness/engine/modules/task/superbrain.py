@@ -568,7 +568,7 @@ class Brain:
                         if isinstance(got.get("sent"), str) and got["sent"]:
                             one["text"] = got["sent"]  # what really went to the task; a text composed now could differ (the task's wait changed since)
                         if got.get("status") or got.get("said"):
-                            one["did"] = {"status": got.get("status") or "", "said": got.get("said") or "", "at": got.get("at") or "", **({"file": got["file"]} if isinstance(got.get("file"), str) else {}), **({"undo": got["undo"]} if isinstance(got.get("undo"), dict) else {})}
+                            one["did"] = {"status": got.get("status") or "", "said": got.get("said") or "", "at": got.get("at") or "", **({"file": got["file"]} if isinstance(got.get("file"), str) else {}), **({"cid": got["cid"]} if isinstance(got.get("cid"), str) and got["cid"] else {}), **({"undo": got["undo"]} if isinstance(got.get("undo"), dict) else {})}
             out.append(message)
         return out
 

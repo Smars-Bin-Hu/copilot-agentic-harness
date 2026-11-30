@@ -172,6 +172,7 @@
    "/api/super/send": 1
   },
   "superfeed.js": {
+   "/api/super/undo": 1,
    "/api/super/unqueue": 1
   },
   "superhist.js": {
@@ -387,6 +388,10 @@
    }
   },
   "superfeed.js": {
+   "/api/super/undo": {
+    "count": 1,
+    "reason": "the Undo and Redo buttons of a did row (`cid` is the press taken back, `op` undo or redo); the answer decides the row, a fresh talk is asked for after it"
+   },
    "/api/super/unqueue": {
     "count": 1,
     "reason": "takes back words typed to the super agent and not sent yet; no task changes; the answer decides the bubble"
@@ -963,7 +968,9 @@
     ]
    },
    "/api/super/undo": {
-    "no_caller": "undo and redo of what the super agent pressed (backend of design section 15): the page that calls it is a later step"
+    "callers": [
+     "superfeed.js"
+    ]
    },
    "/api/super/unqueue": {
     "callers": [
@@ -1162,7 +1169,12 @@
    }
   },
   "superdirect.js": {},
-  "superfeed.js": {},
+  "superfeed.js": {
+   "setInterval": {
+    "count": 1,
+    "reason": "the countdown of a held did row and of the held mark on an avatar: one 1 s clock, on only while a held press is on the page"
+   }
+  },
   "superhist.js": {},
   "task.js": {},
   "taskframes.js": {},

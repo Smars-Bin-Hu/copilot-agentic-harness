@@ -187,7 +187,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
 
     // ---------- small helpers ----------
     SUPERFEED.bind({rich: (text) => rich(text), ask: (body, label) => ask(body, label), add: (node, mine) => add(node, mine), data: () => data, talk: () => talk, rows: () => rowsOf() || [],
-      front: (task) => { if (options.front) options.front(task || ""); }});  // what superfeed.js draws around an answer (super agent rework, step 9)
+      front: (task) => { if (options.front) options.front(task || ""); },
+      refresh: () => poll(), form: (task) => { if (typeof AUTORUN !== "undefined") AUTORUN.start(rowFor(task)); }});  // what superfeed.js draws around an answer (super agent rework, step 9)
     const rowsNow = () => (typeof STORE !== "undefined" && STORE.on() ? STORE.read().rows : rowsOf()) || [];  // the store's rows when it is on: this page's watcher runs before the board page has taken the new rows
     const rowFor = (task) => rowsNow().find((row) => row.name === task || row.task === task) || {name: task, task, state: "waiting", actions: []};
     const mateOf = (task) => [...team.children].find((node) => node.dataset.task === task) || null;
@@ -264,6 +265,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         const tip = t("super.mate.tip", {task: mate.task, state: t(MATE[state])}) + (nameTip(mate) ? "\n" + nameTip(mate) : "") + (mate.starting ? "\n" + startingTip(mate.starting) : "");
         const avatar = h("button", {type: "button", class: "sa-mate " + state + (late ? " late" : "") + (filter === mate.task ? " on" : ""), "data-task": mate.task, "data-state": state, title: tip},
           ring, mate.count ? h("span", {class: "sa-cnt"}, mate.count) : null, late ? h("span", {class: "sa-late", "aria-hidden": "true"}) : null, h("span", {class: "sa-nm"}, shownName(mate)));
+        SUPERFEED.badge(avatar, mate.task);  // the board holds a press for this task: "Sending in N s…" on hover
         INTENT.badge(avatar, mate.task);  // a turning dot while a state change of this task is on its way (the avatar's own state stays the confirmed one)
         return avatar;
       });
@@ -1281,8 +1283,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     // (scenario bench 2026-11-29: while the board pressed for the person, nothing on the Super page said so).
     function markBusy() {
       if (typeof INTENT === "undefined" || !INTENT.badge) return;
-      for (const node of queue.querySelectorAll(".sa-bl[data-task] .sa-blr")) INTENT.badge(node, node.closest("[data-task]").dataset.task);
-      for (const node of stream.querySelectorAll(".sa-row[data-task] > .sa-mini")) INTENT.badge(node, node.closest("[data-task]").dataset.task);
+      for (const node of queue.querySelectorAll(".sa-bl[data-task] .sa-blr")) { INTENT.badge(node, node.closest("[data-task]").dataset.task); SUPERFEED.badge(node, node.closest("[data-task]").dataset.task); }
+      for (const node of stream.querySelectorAll(".sa-row[data-task] > .sa-mini")) { INTENT.badge(node, node.closest("[data-task]").dataset.task); SUPERFEED.badge(node, node.closest("[data-task]").dataset.task); }
     }
 
     // ---------- the notes in the centre (super agent rework, step 9) ----------

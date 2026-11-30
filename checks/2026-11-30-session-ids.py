@@ -3,7 +3,8 @@
 Run in the harness folder (the one with `.harness`) while the board runs. Standard library only, Python 3.9+.
 It reads the harness's own records and the agent host's log; it changes nothing and sends nothing. No Copilot call.
 
-  python 2026-11-30-session-ids.py [hours]     hours of hook records to show (default 2)
+  python 2026-11-30-session-ids.py [hours] [host log]     hours of hook records to show (default 2); parts 5 and 6 read the newest agent host log,
+                                                         or the one whose folder name holds [host log] (for example 20261130T150840)
 
 Part 1: the extension reports the Copilot SDK session id (presence.json). The board looks it up by the tail of the chat address
 (`ahp-session:/<id>`). The agent host log says which SDK id belongs to which chat address. If no extension id equals any chat
@@ -137,13 +138,22 @@ def part4():
     print("%d such line(s) in %s" % (len(found), files[-1].name))
 
 
+def host_logs():
+    """The agent host logs, oldest first; with a second argument, only the one whose folder name holds it."""
+    files = sorted(HOST.rglob("agenthost.log"), key=lambda p: p.stat().st_mtime) if HOST.is_dir() else []
+    if len(sys.argv) > 2:
+        files = [path for path in files if sys.argv[2] in path.parent.name]
+    return files
+
+
 def part5():
     print()
     print("== Part 5: newest agent host: sessions made, in order; board lines about the extension ==")
-    files = sorted(HOST.rglob("agenthost.log"), key=lambda p: p.stat().st_mtime) if HOST.is_dir() else []
+    files = host_logs()
     if files:
         made = re.compile(r"^(\S+ \S+) .*\[Copilot:([0-9a-f-]{36})\] Preparing SDK session: kind=(\w+), configuration=[\w-]+:/([0-9a-f-]{36})")
         sent = re.compile(r"^(\S+ \S+) .*\[Copilot:([0-9a-f-]{36})\] sendMessage called")
+        other = re.compile(r"canvas|xtension|configChanged|Evicting|disconnect|attached", re.I)
         lines = files[-1].read_text(encoding="utf-8", errors="replace").splitlines()
         print("host log %s, first line: %s" % (files[-1].parent.name, lines[0][:23] if lines else "-"))
         for line in lines:
@@ -154,6 +164,9 @@ def part5():
             m = sent.search(line)
             if m:
                 print("%s  send         session %s" % (m.group(1)[11:19], short(m.group(2))))
+                continue
+            if other.search(line):
+                print("%s  %s" % (line[11:19], line[24:].strip()[:140]))
     board = RUNTIME / "board.log"
     if board.is_file():
         words = re.compile(r"guardon|turn on|extension|restart|host", re.I)
@@ -166,7 +179,7 @@ def part5():
 def part6(hours):
     print()
     print("== Part 6: sessions whose calls waited for Copilot's confirmation: all their host lines ==")
-    files = sorted(HOST.rglob("agenthost.log"), key=lambda p: p.stat().st_mtime) if HOST.is_dir() else []
+    files = host_logs()
     if files:
         lines = files[-1].read_text(encoding="utf-8", errors="replace").splitlines()
         asked = []
@@ -200,6 +213,8 @@ def part6(hours):
 
 if __name__ == "__main__":
     hours = float(sys.argv[1]) if len(sys.argv) > 1 else 2.0
+    if len(sys.argv) > 2:
+        print("host log: only the one whose folder holds %r: %s" % (sys.argv[2], [str(path.parent.name) for path in host_logs()] or "none found"))
     part1()
     part2(hours)
     part3(hours)

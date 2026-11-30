@@ -24,7 +24,7 @@ const SUPERDIRECT = (function () {
     if (!String(text || "").trim() && !allowEmpty) return {ok: false, why: "text.empty"};
     if (String(text).length > MAX) return {ok: false, why: "text.long"};
     try {
-      const result = await ACTIONS.raw("/api/super/send", {task, text, ...(options || {})}, {act: "direct"});  // 1.9.x: worked out behind (actions.js): `ok: false` is an answer here, as it was
+      const result = await ACTIONS.raw("/api/super/send", {task, text, typed: true, ...(options || {})}, {act: "direct"});  // 1.9.x: worked out behind (actions.js): `ok: false` is an answer here, as it was
       if (!result || result.ok === false) return {ok: false, why: (result && result.why) || "error", error: result && result.error};
       const spent = (options && options.new_chat && state.newChat) || (options && options.checks !== undefined && String(options.checks) === state.checks);
       if (options && options.new_chat && state.newChat) state.newChat = false;  // New chat and Independent checks are for this message only: off again once it went

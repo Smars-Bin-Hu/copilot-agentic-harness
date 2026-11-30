@@ -66,6 +66,8 @@ def parse_at(text: Any, now: datetime) -> Optional[datetime]:
         found = datetime.fromisoformat(flat.replace("Z", "+00:00"))
     except ValueError:
         return None
+    if not 2000 <= found.year <= 2999:
+        return None  # a year near the end of the calendar overflows when the time is moved to the local zone (breaker, delivery 2-3)
     return found if found.tzinfo else found.replace(tzinfo=now.tzinfo)
 
 

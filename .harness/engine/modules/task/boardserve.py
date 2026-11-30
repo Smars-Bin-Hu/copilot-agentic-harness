@@ -676,7 +676,7 @@ class Board:
         act, _cls = boardacts.describe(path, data)
         task = data.get("task") if isinstance(data.get("task"), str) else ""
         superjournal.append(self.root, "pressed", by="you", task=task, act=act, result=state, cid=cid)
-        if path == "/api/super/send" and state == "done":
+        if path == "/api/super/send" and state == "done" and data.get("typed") is True:  # only words typed in the direct input: a card's text is the agent's (breaker, delivery 2-3)
             self.learn_sentence(data)
 
     def learn_sentence(self, data: Dict[str, Any]) -> None:

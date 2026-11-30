@@ -111,9 +111,9 @@ def events(root: Path, today: str = "") -> List[Tuple[float, str, str, bool]]:
     """`(time, task, act, counts)` of what was pressed in the last DAYS days, oldest first: every press of the person, and every press of the board that ended `done` (a reverse or a repeat is not one)."""
     first = (date.fromisoformat(_today(today)) - timedelta(days=DAYS)).isoformat()
     out: List[Tuple[float, str, str, bool]] = []
-    for day in superjournal.days(root):
-        if day < first:
-            continue
+    days = [day for day in superjournal.days(root) if day >= first]
+    taken_back = {str(line.get("undo_of")) for day in days for line in superjournal.read(root, day)["lines"] if line.get("kind") == "did" and line.get("undo_of")}  # the person undid it: not a habit (breaker, delivery 2-3)
+    for day in days:
         for line in superjournal.read(root, day)["lines"]:
             kind, moment = line.get("kind"), _stamp(line.get("at"))
             if moment is None:
@@ -121,7 +121,7 @@ def events(root: Path, today: str = "") -> List[Tuple[float, str, str, bool]]:
             act = str(line.get("act") or "")
             if kind == "pressed" and line.get("result") == "done":
                 act = PRESSED_NAME.get(act, act)
-            elif not (kind == "did" and line.get("state") == "done" and not line.get("undo_of") and not line.get("redo_of")):
+            elif not (kind == "did" and line.get("state") == "done" and not line.get("undo_of") and not line.get("redo_of") and str(line.get("cid")) not in taken_back):
                 continue
             task = _short(line.get("task"))
             if task and act:
@@ -232,7 +232,7 @@ def routine(root: Path, name: Any) -> Optional[Dict[str, Any]]:
     if not isinstance(name, str):
         return None
     data = read_steps(root, name)
-    text = live(root, name) if data is not None else None
+    text = live(root, name) if data is not None and not data["removed"] else None  # removed by the person: only an undo of that delete brings it back (`unmark`), never a SKILL.md the agent writes again (breaker, delivery 2-3)
     return None if data is None or text is None else dict(data, name=name, text=text)
 
 

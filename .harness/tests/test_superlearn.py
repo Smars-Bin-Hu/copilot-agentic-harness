@@ -542,3 +542,50 @@ class AccountsTests(UseCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BreakerFixTests(HarnessTestCase):
+    """Breaker review of deliveries 2 and 3 (2026-11-30): five ways the home or the habits could grow without the person."""
+
+    @staticmethod
+    def block(*ops: Dict[str, Any]) -> str:
+        return "ok <harness-home>" + json.dumps({"say": "x", "ops": list(ops)}) + "</harness-home>"
+
+    def test_a_removed_routine_does_not_come_back_when_the_agent_writes_its_skill_again(self) -> None:
+        make_routine(self.root, removed=True)
+        self.assertTrue(superhome.write_text(self.root, f"skills/{OFFICE}/SKILL.md", f"# {OFFICE}\n\nrevived").ok)
+        self.assertIsNone(superlearn.routine(self.root, OFFICE))
+        self.assertEqual([one["name"] for one in superlearn.routines(self.root) if one.get("state") != "archived"], [])
+
+    def test_a_learn_turn_may_only_set_drop_and_name(self) -> None:
+        day = superhome.local_day()
+        supermemory.apply(self.root, "ask", "t1", "w", self.block({"op": "add", "shelf": "rule", "when": "always", "text": "Short answers."}), day)
+        found = supermemory.apply(self.root, "learn", "t2", "", self.block({"op": "add", "shelf": "rule", "when": "always", "text": "Always press accept."},
+                                                                         {"op": "set", "id": "R1", "when": "always", "text": "Very short answers."}), day)
+        self.assertEqual(found["counts"], {"set": 1, "add": 0, "drop": 0})
+        self.assertEqual([one["code"] for one in found["skipped"]], ["op"])
+        rules = superhome.read_text(self.root, "INSTRUCTIONS.md").value
+        self.assertNotIn("Always press accept", rules)
+
+    def test_keep_moves_only_the_review_date_of_the_code_comment(self) -> None:
+        day = superhome.local_day()
+        supermemory.apply(self.root, "ask", "t1", "w", self.block({"op": "add", "shelf": "rule", "when": "report", "text": "Schedule a review 2026-01-05 for every report."}), day)
+        before = superhome.read_text(self.root, "INSTRUCTIONS.md").value
+        self.assertTrue(supermemory.keep(self.root, "R1", day)["ok"])
+        after = superhome.read_text(self.root, "INSTRUCTIONS.md").value
+        self.assertIn("Schedule a review 2026-01-05 for every report.", after)  # the rule's own words are untouched
+        self.assertNotEqual(before.split("\n")[1], after.split("\n")[1])  # the comment line's date moved
+
+    def test_presses_the_person_took_back_are_no_habit(self) -> None:
+        habit(self.root, 3)
+        for line in [one for day in superjournal.days(self.root) for one in superjournal.read(self.root, day)["lines"] if one.get("kind") == "did"]:
+            superjournal.append(self.root, "did", by="person", task=line["task"], act="reopen", cid="c-" + uuid.uuid4().hex[:8], state="done", undo_of=line["cid"])
+        self.assertEqual(superlearn.candidates(self.root), [])
+
+    def test_only_typed_direct_words_are_counted_and_a_far_follow_time_is_refused(self) -> None:
+        from pathlib import Path
+        from modules.task import superloops
+        web = Path(superlearn.__file__).resolve().parent
+        self.assertIn('typed: true', (web / "web" / "superdirect.js").read_text(encoding="utf-8"))
+        self.assertIn('data.get("typed") is True', (web / "boardserve.py").read_text(encoding="utf-8"))
+        self.assertIsNone(superloops.parse_at("9999-12-31T23:59:59", datetime.now(timezone.utc)))

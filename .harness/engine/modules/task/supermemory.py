@@ -633,6 +633,9 @@ def _commit(root: Path, ops: List[Any], say_in: str, from_: str, turn: Any, word
                     if place == MAX_OPS:
                         skipped.append({"op": str(op.get("op")) if isinstance(op, dict) else "?", "id": "", "code": "many"})
                     continue
+                if from_ == "tidy" and not (isinstance(op, dict) and op.get("op") in ("set", "drop", "name")):
+                    skipped.append({"op": str(op.get("op")) if isinstance(op, dict) and isinstance(op.get("op"), str) else "?", "id": "", "code": "op"})  # the daily tidy only merges, drops and names: an add there would be words nobody said (breaker, delivery 2-3)
+                    continue
                 if from_ == "tidy" and isinstance(op, dict) and op.get("op") == "name":
                     from . import superlearn  # a routine is named in a learn turn only; superlearn imports this module
                     done, code, item = superlearn.judge_name(op, work, seen, who, lang)
@@ -916,7 +919,7 @@ def keep(root: Path, item: Any, day: str = "") -> Dict[str, Any]:
             raw = work.get(item)
             if raw is None:
                 return refuse("id")
-            changed = re.sub(r"review \d{4}-\d{2}-\d{2}", "review " + new, raw, count=1) if shelf_of(item) == "rule" else re.sub(r"(?m)^review: .*$", "review: " + new, raw, count=1)
+            changed = re.sub(r"(?m)^(\s*<!--.*?)review \d{4}-\d{2}-\d{2}", lambda found: found.group(1) + "review " + new, raw, count=1) if shelf_of(item) == "rule" else re.sub(r"(?m)^review: .*$", "review: " + new, raw, count=1)
             if changed == raw:
                 return refuse("same")
             work.put(item, changed)

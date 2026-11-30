@@ -682,7 +682,7 @@ class Brain:
         return superroute.ask(self, data)
 
     def summary(self) -> Dict[str, Any]:
-        """A request for the short summary (the morning one, or when the person presses for it)."""
+        """A request for the short summary (when the person presses for it; nothing asks for it by itself)."""
         return self.turn("summary", SUMMARY_ASK, SUMMARY_SHOWN)
 
     report_names: Any = ()  # the tasks the running `report` call was asked for, and how many open ones have no brief (memory only; set under the lock for the one call)

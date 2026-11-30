@@ -43,7 +43,7 @@ A session with no task cannot call the reviewer, except to check a closed task a
 
 The `super` agent is not a subagent. The board opens one chat a day with it (the prompt starts with `/harness-super`) and feeds it. It only reads and talks. It never changes task state itself: it writes proposals, the board carries out those the person's own typed words asked for, and the person presses a card for the rest (anything that needs a code stays a card). The gate keeps that chat to reading (`modules/gate/superagent.py`). Its spend limit is `super.daily_credits` in `task.json`.
 
-What the board carries out for the super agent counts as the person's own press: the person typed the words in that turn and named the task, and the board pressed the button a page would press. The chat of the super agent itself stays read-only.
+What the board carries out for the super agent counts as the person's own press: the person typed the words in that turn, the super agent judged what they meant, and the board pressed the button a page would press. The person can undo each press. The chat of the super agent itself stays read-only.
 
 The super agent's home is `.workspace/super/` (its rules, memory, skills, journal and settings). Only the board's code writes there, for the super agent and for the person. It needs no task. In any other chat, do not change it: when the person asks for a change there, tell them to say it to the super agent on the board, or to edit by hand the files its `README.md` marks as theirs.
 

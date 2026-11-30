@@ -25,6 +25,13 @@ def call(ident: str, tool: str = "bash", command: str = "mkdir x", status: str =
                                               "options": [{"id": "allow-once", "kind": "approve"}, {"id": "skip", "kind": "deny"}]}}
 
 
+def load_question(ident: str, extension: str = "harness", scope: str = "project") -> Dict[str, Any]:
+    """The host's load question for an extension, as the lab copy showed it (test/consent-shape.md of the goal)."""
+    part = call(ident, judgeguard.CONSENT_TOOL)
+    part["toolCall"]["invocationMessage"] = "Extension '%s' (%s:%s) wants to load with these permissions: register hooks." % (extension, scope, extension)
+    return part
+
+
 def chat(parts: List[Dict[str, Any]], started: str = STARTED, approve: Any = None) -> Dict[str, Any]:
     state: Dict[str, Any] = chat_state(SESSION)  # one finished turn that names the Copilot session: it is what binds the chat to the task
     state["activeTurn"] = {"id": "t9", "startedAt": started, "responseParts": parts}
@@ -43,7 +50,7 @@ def kinds(acts: List[Dict[str, Any]]) -> List[str]:
 
 class LookTests(unittest.TestCase):
     def test_the_load_question_of_the_extension_is_answered_allow_once_and_nothing_longer(self) -> None:
-        acts = judgeguard.look(chat([call("c1", judgeguard.CONSENT_TOOL)]), CONNECTED, NOW)
+        acts = judgeguard.look(chat([load_question("c1")]), CONNECTED, NOW)
         self.assertEqual(kinds(acts), ["consent"])
         self.assertEqual(acts[0]["action"], {"type": "chat/toolCallConfirmed", "turnId": "t9", "toolCallId": "c1", "approved": True, "selectedOptionId": "allow-once"})
 
@@ -66,8 +73,15 @@ class LookTests(unittest.TestCase):
         self.assertEqual(kinds(judgeguard.look(chat([call("c1")]), CONNECTED, NOW, asked=broken)), ["deny", "cancel"])
         self.assertEqual(kinds(judgeguard.look(chat([call("c1")]), CONNECTED, NOW, asked=lambda ident: "yes")), ["deny", "cancel"])  # only a plain True counts
 
+    def test_only_the_harness_extension_of_this_repository_is_let_in(self) -> None:
+        """Review A: any other extension (another name, or a `harness` that is not the project's) gets "not now", never a setting that stays; it is no reason to stop the turn."""
+        for part in (load_question("c1", "helper"), load_question("c1", "harness", "user"), call("c1", judgeguard.CONSENT_TOOL)):
+            acts = judgeguard.look(chat([part]), CONNECTED, NOW)
+            self.assertEqual(kinds(acts), ["consent"], part)
+            self.assertEqual(acts[0]["action"], {"type": "chat/toolCallConfirmed", "turnId": "t9", "toolCallId": "c1", "approved": False, "selectedOptionId": "not-now"})
+
     def test_the_consent_is_answered_before_a_denial_and_a_running_call_is_left_alone(self) -> None:
-        acts = judgeguard.look(chat([call("c0", status="running"), call("c1", judgeguard.CONSENT_TOOL), call("c2")]), CONNECTED, NOW)
+        acts = judgeguard.look(chat([call("c0", status="running"), load_question("c1"), call("c2")]), CONNECTED, NOW)
         self.assertEqual(kinds(acts), ["consent", "deny", "cancel"])
 
     def test_an_extension_that_went_away_during_the_turn_stops_it_as_lost_at_once(self) -> None:
@@ -179,6 +193,23 @@ class GuardLinkTests(LinkCase):
         guard = self.link.chat_of(TASK)["guard"]
         self.assertEqual((guard["state"], guard["why"]), ("off", "off"))
 
+    def test_a_board_whose_judging_service_does_not_run_sends_nothing(self) -> None:
+        """Review A: with no service nothing could allow a call nor see one nobody judged, so the board that serves the link refuses every send (`noservice`); a link with no board (`guarding` off) sends as before."""
+        self.states[ahp.ROOT_CHANNEL]["config"]["values"]["canvasesEnabled"] = True
+        self.link.presence_of = None
+        self.link.guarding = True
+        self.bound()
+        with self.assertRaises(vslink.Refused) as caught:
+            self.link.dispatch("send", TASK, "hello")
+        self.assertEqual(caught.exception.why, "unguarded")
+        self.assertEqual(self.link.chat_of(TASK)["guard"]["why"], "noservice")
+        with self.assertRaises(vslink.Refused):
+            self.link.guard_on(TASK, False)  # Check again: still no service
+        self.assertEqual([action for action in self.told() if action["type"] == "chat/turnStarted"], [])
+        self.link.guarding = False
+        self.link.dispatch("send", TASK, "hello")
+        self.assertTrue(until(lambda: [action for action in self.told() if action["type"] == "chat/turnStarted"]))
+
     def test_turn_on_and_send_works_and_the_next_send_clears_the_reason(self) -> None:
         self.bound()
         with self.assertRaises(vslink.Refused):
@@ -226,7 +257,7 @@ class GuardLinkTests(LinkCase):
         self.states[ahp.ROOT_CHANNEL]["config"]["values"]["canvasesEnabled"] = True
         self.present = NEVER
         started = datetime.fromtimestamp(time.time() - judgeguard.ARM_S - 2, timezone.utc).isoformat().replace("+00:00", "Z")
-        self.states[self.chat] = chat([call("c1", judgeguard.CONSENT_TOOL)], started=started)
+        self.states[self.chat] = chat([load_question("c1")], started=started)
         self.bound()
         self.assertTrue(until(lambda: [action for action in self.told() if action["type"] == "chat/turnCancelled"]), self.told())
         consent = [action for action in self.told() if action["type"] == "chat/toolCallConfirmed"]
@@ -297,6 +328,11 @@ class GuardLinkTests(LinkCase):
         self.bound()
         self.assertTrue(until(lambda: [action for action in self.told() if action["type"] == "chat/configChanged"]), self.told())
         self.assertEqual([action["config"] for action in self.told() if action["type"] == "chat/configChanged"], [{"autoApprove": "default"}])
+        with mock.patch.object(vslink, "RESET_EVERY", 1):  # review A: a chat switched to Allow all again is put back again within seconds, not once a minute
+            with self.link.lock:
+                self.link.chats[self.chat]["state"]["config"] = {"values": {"autoApprove": "autoApprove"}}  # the host tells the board of a second switch
+            self.link.guard_poke = True
+            self.assertTrue(until(lambda: len([action for action in self.told() if action["type"] == "chat/configChanged"]) >= 2, 5), self.told())
         self.assertTrue(self.link.knows_session("abc"))  # ahp-session:/abc
         self.assertFalse(self.link.knows_session("elsewhere"))
         self.assertFalse(self.link.knows_session(""))

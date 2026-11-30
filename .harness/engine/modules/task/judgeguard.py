@@ -19,8 +19,10 @@ from . import chatask
 ARM_S = 30.0  # seconds after a turn began in which the extension may still connect (it starts with the first turn of a chat); after that, no connection stops the turn
 CONSENT_TOOL = "extension_permission_consent"  # the host's own question: may this extension load? Answered once, for this one load
 ALLOW_ONCE = "allow-once"
+NOT_NOW = "not-now"  # the host's "not this time" for an extension: no setting that stays
+HARNESS_EXT = "(project:harness)"  # how the host names the extension of `.github/extensions/harness/` in its load question ("Extension 'harness' (project:harness) wants to load ..."; test/consent-shape.md of the goal)
 DEFAULT = "default"  # the host's value of `autoApprove` that asks for what no one allowed (`ahp.PERMISSIONS`)
-REASONS = ("off", "policy", "missing", "changed")  # why `preflight` fails
+REASONS = ("off", "policy", "missing", "changed", "noservice")  # why the board does not send (`preflight`, and `noservice`: the board's judging service is not running)
 STOPS = ("nostart", "lost", "unjudged")  # why a turn is stopped
 
 
@@ -82,6 +84,16 @@ def waiting_calls(state: Any) -> List[Dict[str, Any]]:
     return found
 
 
+def ours(call: Dict[str, Any]) -> bool:
+    """The load question is about the harness extension of this repository (its folder is a guardrail); any other extension is not let in by the board."""
+    return HARNESS_EXT in str(call.get("invocationMessage") or "")
+
+
+def refuse_action(turn: str, call: Dict[str, Any]) -> Dict[str, Any]:
+    """Not this time, for an extension that is not the harness's: no setting that stays."""
+    return {"type": "chat/toolCallConfirmed", "turnId": turn, "toolCallId": call["toolCallId"], "approved": False, "selectedOptionId": NOT_NOW}
+
+
 def consent_action(turn: str, call: Dict[str, Any]) -> Dict[str, Any]:
     """Allow this one load of the extension: `allow-once`, never a setting that stays."""
     return {"type": "chat/toolCallConfirmed", "turnId": turn, "toolCallId": call["toolCallId"], "approved": True, "selectedOptionId": ALLOW_ONCE}
@@ -111,7 +123,7 @@ def look(state: Any, presence: Dict[str, Any], now: float, turn_started: Optiona
             if call.get("toolName") != CONSENT_TOOL and asked is not None and _asked(asked, str(call["toolCallId"])):
                 continue
             if call.get("toolName") == CONSENT_TOOL:
-                acts.append({"do": "consent", "call": str(call["toolCallId"]), "action": consent_action(turn, call)})
+                acts.append({"do": "consent", "call": str(call["toolCallId"]), "action": consent_action(turn, call) if ours(call) else refuse_action(turn, call)})
             else:
                 acts.append({"do": "deny", "call": str(call["toolCallId"]), "command": chatask.one_line(chatask.command_of(call), chatask.MAX_COMMAND),
                              "action": chatask.confirm_action({"toolCall": call, "turnId": turn}, False)})

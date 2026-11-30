@@ -4034,6 +4034,7 @@
   "guard.why.policy": "Copilot extensions are switched off in the agent host, and a policy of your organization keeps them off. The harness cannot judge tool calls here. Ask your administrator, then check again.",
   "guard.why.missing": "A file of the harness extension (.github/extensions/harness) is missing. Run `harness doctor`, then check again.",
   "guard.why.changed": "A file of the harness extension (.github/extensions/harness) is not as it was accepted. Run `harness doctor`, then check again.",
+  "guard.why.noservice": "The board's judging service is not running, so nothing could judge the calls of this chat. Run `harness doctor`, start the board again, then check again.",
   "guard.stopped.nostart": "The board stopped the turn: the harness extension did not connect within {seconds} s, so tool calls were not judged. Check `harness doctor`.",
   "guard.stopped.lost": "The board stopped the turn: the harness extension went away ({why}), so tool calls were no longer judged.",
   "guard.stopped.unjudged": "The board stopped the turn: a tool call waited for Copilot's own confirmation, which means nobody judged it. It was denied: {command}",

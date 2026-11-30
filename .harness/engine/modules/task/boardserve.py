@@ -4088,6 +4088,7 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
         threading.Thread(target=wait_for_enter, args=(board, address, out), daemon=True).start()
     reason = ""
     restore_signals = stop_on_signal(board)
+    link.guarding = True  # (hook extension) a board with no judging service sends nothing to its chats (`noservice`), from here
     if hooks is not None:
         if hooks.start():  # never raises: without it every hook process judges its own calls, as before
             hooks.on_judged = board.judged  # 1.9.x: the hub learns of a judged call at once; the watch of the hook log and state file is slow while this holds

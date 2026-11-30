@@ -58,6 +58,16 @@ class NoGuard:
         pass
 
 
+class NotGuarding:
+    """The same for `VsLink.guarding`: always False, so a board with its service plugged out (above) still sends in these tests."""
+
+    def __get__(self, instance: Any, owner: Any = None) -> bool:
+        return False
+
+    def __set__(self, instance: Any, value: Any) -> None:
+        pass
+
+
 class ServeCase(TaskCase):
     def setUp(self) -> None:
         super().setUp()
@@ -78,6 +88,9 @@ class ServeCase(TaskCase):
         guard = mock.patch.object(vslink.VsLink, "presence_of", NoGuard(), create=True)  # (hook extension) the board gives its link the judging service's presence table when it starts one; these tests are not about the guard (test_judgeguard.py is)
         guard.start()
         self.addCleanup(guard.stop)
+        guarding = mock.patch.object(vslink.VsLink, "guarding", NotGuarding(), create=True)
+        guarding.start()
+        self.addCleanup(guarding.stop)
         started = threading.Event()
         holder: Dict[str, Any] = {}
 

@@ -126,6 +126,7 @@ def clean_cid(value: Any) -> str:
     return value if isinstance(value, str) and _CID.match(value) else ""
 
 
+RESET_EVERY = 3  # (hook extension) seconds: a chat seen on Allow all again is put back again after at most this long
 GONE_WHY = {"end": "guard.gone.end", "error": "guard.gone.error", "timeout": "guard.gone.timeout", "bad": "guard.gone.bad", "never": "guard.gone.never"}  # why the judging service says an extension went (`hookserve.present`) -> its words
 
 
@@ -142,7 +143,7 @@ def guard_view(guard: Dict[str, Any]) -> Dict[str, Any]:
     changed) and the stop (nostart, lost, unjudged) otherwise."""
     state, why = str(guard.get("state") or ""), str(guard.get("why") or "")
     if state == "off":
-        key = {"off": "guard.why.off", "policy": "guard.why.policy", "missing": "guard.why.missing", "changed": "guard.why.changed"}.get(why, "send.refused.unguarded")
+        key = {"off": "guard.why.off", "policy": "guard.why.policy", "missing": "guard.why.missing", "changed": "guard.why.changed", "noservice": "guard.why.noservice"}.get(why, "send.refused.unguarded")
         reason = messages.text(key)
     elif state == "unjudged":  # the page's words follow the card's title, which already says the board stopped the turn (the `guard.stopped.*` sentences are for the task's timeline)
         reason = messages.text("guard.reason.unjudged", command=str(guard.get("call") or "-"))
@@ -269,6 +270,7 @@ class VsLink:
         self.looking: Optional[Callable[[], bool]] = None  # 1.9.x (hub core): true while a page is connected and in front; the board sets it. The models serve what a page shows, so they are not read again while none looks
         self.models_read = False  # the host's models were read once (the first read is made whoever looks)
         self.models_wanted_at = -1e9  # 1.9.x: when a reader of the models (`model_list`, `model_table`, `copilot`) was last called; a plain float, set under `self.lock`
+        self.guarding = False  # (hook extension) the board serves this link: with no judging service (`presence_of` None) it then sends nothing (`noservice`); tests and a link without a board leave it off
         self.asked_of: Optional[Callable[[str], bool]] = None  # (hook extension) the board gives `hookserve.was_asked`: a call the gate answered with ask waits for the person, it is not unjudged
         self.presence_of: Optional[Callable[[str], Dict[str, Any]]] = None  # (hook extension) the board gives `hookserve.present` when its judging service runs; None: no guard (no preflight, `_guard` does nothing)
         self.guards: Dict[str, Dict[str, Any]] = {}  # (hook extension) task (or SUPER_KEY) -> {state: off|nostart|lost|unjudged, why, at, call}: why the board refused or stopped; cleared by the next send that goes out; memory only
@@ -1473,7 +1475,10 @@ class VsLink:
         """The reason the board must not send to its chats now (`judgeguard.preflight`), or None. No guard (`presence_of` not given, as in most tests): None. The host's root state is read each time (one subscribe).
         A root state that cannot be read is `off`: unknown never passes. The reason is kept for `key` (the task, or SUPER_KEY)."""
         if self.presence_of is None:
-            return None
+            if not self.guarding:
+                return None
+            self._guard_record(key, "off", "noservice")  # the board serves, and its judging service does not run: nothing could allow a call, and nothing would see a call nobody judged
+            return "noservice"
         state: Any = None
         try:
             state = link.subscribe(ahp.ROOT_CHANNEL)
@@ -1493,6 +1498,9 @@ class VsLink:
         why = self.create_blocked()
         if why:
             raise Refused(why)
+        if self.presence_of is None and self.guarding:
+            self._guard_record(task, "off", "noservice")
+            raise Refused("unguarded")
         job = Job("guard-on", task, plan={"set": bool(turn_on)})
         self.jobs.put(job)
         self.wake.set()
@@ -1604,7 +1612,7 @@ class VsLink:
                 link.dispatch(chat, act["action"])
             return
         if kind == "reset":
-            if self._guard_once("reset|" + chat + "|" + utc_now()[:16]):  # once a minute at most, whatever the host does with it
+            if self._guard_once("reset|" + chat + "|" + str(int(time.time() // RESET_EVERY))):  # at most once in RESET_EVERY seconds, whatever the host does with it: a second switch to Allow all is put back as soon
                 action = {"type": "chat/configChanged", "config": {"autoApprove": act["value"]}}
                 link.dispatch(chat, action)
                 with self.lock:

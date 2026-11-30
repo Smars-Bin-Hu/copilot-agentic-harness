@@ -90,7 +90,7 @@ const SUPERLINES = (function () {
     if (local.state === "kept") btns.push(tag("super.lines.review.kept"));
     else if (local.state === "dropped") {
       btns.push(tag("super.lines.review.dropped"));
-      if (local.change) btns.push(button(id, id + ":back", t("super.grow.undelete"), t("super.grow.delete.tip"), false, {op: "undo", change: local.change}, () => mine.set(id, {state: "kept"})));
+      if (local.change) btns.push(button(id, id + ":back", t("super.grow.undelete"), t("super.grow.delete.tip"), false, {op: "undo", change: local.change}, () => mine.delete(id)));
     } else if (one.open === true && keep.op) {
       btns.push(button(id, id + ":drop", t("super.lines.review.drop"), t("super.lines.review.drop.tip"), false, drop, (answer) => mine.set(id, {state: "dropped", change: str(answer.change)})));
       btns.push(button(id, id + ":keep", t("super.lines.review.keep"), t("super.lines.review.keep.tip"), true, keep, () => mine.set(id, {state: "kept"})));
@@ -198,11 +198,11 @@ const SUPERLINES = (function () {
     if (!popFor) return;
     const found = list(routines).find((one) => str(obj(one).name) === name), tasks = ctx ? openTasks() : [];
     pop.replaceChildren(h("div", {class: "sl-pophead"}, h("b", null, t("super.lines.routine.pick")), found ? h("span", {class: "sl-popsteps"}, list(found.steps).map(stepWord).join(" > ")) : null),
-      tasks.length ? tasks.map((task) => {
+      ...(tasks.length ? tasks.map((task) => {
         const pick = h("button", {type: "button", class: "sl-poptask", title: task}, task);
         pick.addEventListener("click", () => use(name, task));
         return pick;
-      }) : h("div", {class: "sl-popnone"}, t("super.lines.routine.notask")));
+      }) : [h("div", {class: "sl-popnone"}, t("super.lines.routine.notask"))]));
   }
   function use(name, task) {
     popFor = ""; pop.hidden = true;

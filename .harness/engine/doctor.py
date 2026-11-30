@@ -863,7 +863,7 @@ EXTENSION_FILES = ("extension.mjs", "hooks.mjs")
 
 def check_extension(report: Report, root: Path) -> None:
     """(hook extension) The Copilot extension that answers the hooks in one long-lived process: both files are there and are as the person accepted them (`integrity.py` lists them like the hook files). Node is not looked for: the
-    host that loads the extension brings its own. An error when a file is missing or changed: the extension is a guardrail file, and without it the hooks of `.github/hooks/` still run, only slower."""
+    host that loads the extension brings its own. An error when a file is missing or changed: the extension is a guardrail file, and without it a board chat does not start."""
     missing = [f"{EXTENSION_DIR}/{name}" for name in EXTENSION_FILES if not (root / EXTENSION_DIR / name).is_file()]
     if missing:
         report.error(say("doctor.extension.missing", files=", ".join(missing)))
@@ -879,6 +879,40 @@ def check_extension(report: Report, root: Path) -> None:
         report.error(say("doctor.extension.changed", files=", ".join(changed)))
     else:
         report.ok(say("doctor.extension.ok", count=len(EXTENSION_FILES)))
+
+
+def check_extension_chats(report: Report, root: Path) -> None:
+    """(hook extension, stage 2) The table the board's hook service writes (`.harness/runtime/presence.json`): which chats of the board have an extension process connected, and which lost it (and when and why). Nothing when the file is
+    absent, unreadable or left by a board that is no longer running: no board, nothing to say. A chat whose extension is gone has its calls held by the board, so it is a warning for each."""
+    try:
+        import hookclient
+        found = json.loads((root / ".harness" / "runtime" / "presence.json").read_text(encoding="utf-8"))
+        sessions = found.get("sessions") if isinstance(found, dict) else None
+        if not isinstance(sessions, dict) or hookclient.lookup(found.get("pid"))[1] == "dead":
+            return
+        names: Dict[str, str] = {}
+        try:
+            from core import tasks
+            for task in tasks.folders(root):
+                data = tasks.read(root, task)
+                if data and data.get("session_id"):
+                    names[str(data["session_id"])] = str(data.get("name") or task)
+        except Exception:  # noqa: BLE001 - a name is a help: the session id is shown instead
+            pass
+        connected = 0
+        for session in sorted(sessions):
+            record = sessions[session]
+            if not isinstance(record, dict):
+                continue
+            if record.get("state") == "connected":
+                connected += 1
+            elif record.get("state") == "gone":
+                since = record.get("since")
+                when = datetime.fromtimestamp(since, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC") if isinstance(since, (int, float)) and not isinstance(since, bool) else "?"
+                report.warn(say("doctor.extension.gone", chat=names.get(session) or session, when=when, why=str(record.get("why") or "?")))
+        report.ok(say("doctor.extension.chats", n=connected))
+    except Exception:  # noqa: BLE001 - a helper: no file, or one that cannot be read, says nothing
+        return
 
 
 def check_hook_config(report: Report, root: Path, registry: Dict[str, Any]) -> None:
@@ -1530,11 +1564,11 @@ def check_integrity(report: Report, root: Path) -> None:
 
 PROGRESS = "HARNESS_DOCTOR_PROGRESS"  # set by the board (1.7.43): each step is told on stderr as it starts, for the Enter screen's progress bar
 PROGRESS_MARK = "harness-doctor-step"
-STEPS = ('python', 'interpreter', 'short_command', 'files', 'hook_config', 'extension', 'hook_matcher', 'hook_start', 'messages', 'hook_timeouts', 'hook_idle', 'hook_python', 'hooks_ran', 'logs', 'unseen', 'overrides', 'output', 'user', 'targets', 'location', 'knowledge_base', 'skills', 'company', 'toolpacks', 'integrity', 'standards', 'vscode', 'systems', 'modules')
+STEPS = ('python', 'interpreter', 'short_command', 'files', 'hook_config', 'extension', 'extension_chats', 'hook_matcher', 'hook_start', 'messages', 'hook_timeouts', 'hook_idle', 'hook_python', 'hooks_ran', 'logs', 'unseen', 'overrides', 'output', 'user', 'targets', 'location', 'knowledge_base', 'skills', 'company', 'toolpacks', 'integrity', 'standards', 'vscode', 'systems', 'modules')
 
 
 PART = "HARNESS_DOCTOR_PART"  # (doctor-split) set by the board: `setup` or `records` runs only that part; anything else (a person's run) runs every step
-RECORD_STEPS = ('hook_matcher', 'hook_timeouts', 'hook_idle', 'hooks_ran', 'logs', 'unseen')  # what Copilot and the hooks recorded: it changes while sessions run. The rest is the setup: it changes only when a file does
+RECORD_STEPS = ('extension_chats', 'hook_matcher', 'hook_timeouts', 'hook_idle', 'hooks_ran', 'logs', 'unseen')  # what Copilot and the hooks recorded: it changes while sessions run. The rest is the setup: it changes only when a file does
 
 
 _current: List["Report"] = []  # the report of the run under way, for `tick`'s marks
@@ -1625,6 +1659,8 @@ def run(root: Path, accept: bool = False, accept_hooks: bool = False) -> int:
         check_hook_config(report, root, registry)
     if tick('check_extension'):
         check_extension(report, root)
+    if tick('check_extension_chats'):
+        check_extension_chats(report, root)
     if tick('check_hook_matcher'):
         check_post_matcher(report, root)
     if tick('check_hook_start'):

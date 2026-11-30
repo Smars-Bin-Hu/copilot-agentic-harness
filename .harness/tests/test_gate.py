@@ -397,6 +397,31 @@ class GateHookTests(HarnessTestCase):
                     self.assertEqual(self.decision(output), "deny")
                     self.assertIn("guardrail", self.reason(output))
 
+    def test_a_chat_cannot_be_switched_to_allow_all(self) -> None:
+        """(hook extension, stage 2) The words of Allow all in a command that writes, or in what a write tool is given, are refused; a read of them passes."""
+        for command in (
+            "echo '{\"chat.tools.global.autoApprove\": true}' > ~/settings.json",
+            "python3 -c \"import json; open('s.json','w').write('chat.tools.autoApprove')\"",
+            "sed -i 's/false/true/;s/x/autoApprove/' s.json",
+            "echo chat/configChanged | tee x.json",
+            "printf '%s' autoApprove >> s.json",
+            "cat > s.json <<EOF\n{\"autoApprove\": true}\nEOF",
+            "grep autoApprove s.json > out.txt",
+        ):
+            with self.subTest(command):
+                output = self.pre("Bash", {"command": command})
+                self.assertEqual(self.decision(output), "deny")
+                self.assertIn("Allow all", self.reason(output))
+        for tool, tool_input in (("Edit", {"file_path": self.path("notes.md"), "old_string": "a", "new_string": "set autoApprove"}),
+                                 ("Write", {"file_path": self.path("notes.md"), "content": "chat.tools.global.autoApprove"})):
+            with self.subTest(tool=tool):
+                output = self.pre(tool, tool_input)
+                self.assertEqual(self.decision(output), "deny")
+                self.assertIn("Allow all", self.reason(output))
+        for command in ("grep autoApprove file.json", "grep -rn 'chat.tools.global.autoApprove' . 2>/dev/null", "cat s.json | grep -n autoApprove", "git log --grep autoApprove", "rg -n chat/configChanged ."):
+            with self.subTest(command):
+                self.assertNotEqual(self.decision(self.pre("Bash", {"command": command})), "deny")
+
     def test_a_patch_sent_as_plain_text_stays_inside_the_task(self) -> None:
         self.enter_task()
         output = self.pre("Edit", "*** Begin Patch\n*** Update File: README.md\n@@\n-a\n+b\n*** End Patch\n")

@@ -48,6 +48,7 @@ from core import meter, pace, state, treewatch
 from core.paths import runtime_dir, utc_now
 
 FILE = "hookserve.json"
+PRESENCE_FILE = "presence.json"  # (extension) the table of `present`, for `harness doctor`
 LOG = "hookserve.jsonl"  # (1.8.59) one line for each call the service read and did not judge, in the logs folder: its nonce is the `asked` of the record the hook process wrote when it judged the call itself
 LOG_LIMIT = 1024 * 1024  # bytes: past this the file is renamed `hookserve.jsonl.1` (over the old one) and a new one begins
 LIMIT = 8 * 1024 * 1024  # bytes of a request: a payload with a long file in it
@@ -65,6 +66,10 @@ PRESENT_LIMIT = 1024  # bytes of a beat line
 SKIP_DIRS = frozenset(["__pycache__", ".pytest_cache", ".git"])
 SKIP_SUFFIXES = (".pyc", ".pyo", ".lock", ".tmp")
 Stamp = Dict[str, Tuple[int, int]]
+
+
+def presence_file(root: Path) -> Path:
+    return runtime_dir(root) / PRESENCE_FILE
 
 
 def file_of(root: Path) -> Path:
@@ -215,6 +220,8 @@ class HookService:
         self.board_session: Callable[[str], bool] = lambda session_id: False  # (extension) whether a session was opened from the board; the board sets it (default: no session is)
         self.presence: Dict[str, Dict[str, Any]] = {}  # (extension) session -> the record of its newest "present" connection, read and written under `present_lock` only
         self.present_lock = threading.Lock()
+        self.present_filing = threading.Lock()  # the presence file is written by one thread at a time (taken after `present_lock` is released, never inside it)
+        self.on_presence: Optional[Callable[[str, Dict[str, Any]], None]] = None  # (extension) the board sets it; called with the session id and its record (`present`'s shape) each time the record changes state. A mark only, never read by the judgment
         self.local = threading.local()  # the measures of the request this thread serves (`serve_one`, `serve`)
         self.on_judged: Optional[Callable[..., None]] = None  # 1.9.x: the board sets it; called with the session key (and, when it takes a second argument, the kind of the call) after a call was judged and its answer given (`serve_one`). A mark for the board's state hub only, never read by the judgment
 
@@ -282,12 +289,12 @@ class HookService:
                 held.shutdown(socket.SHUT_RDWR)
             except (OSError, AttributeError):
                 pass
-        try:
-            path = file_of(self.root)
-            if json.loads(path.read_text(encoding="utf-8")).get("pid") == os.getpid():
-                path.unlink()
-        except (OSError, ValueError, AttributeError):
-            pass
+        for path in (file_of(self.root), presence_file(self.root)):
+            try:
+                if json.loads(path.read_text(encoding="utf-8")).get("pid") == os.getpid():
+                    path.unlink()
+            except (OSError, ValueError, AttributeError):
+                pass
 
     # --- one request --------------------------------------------------------------------------
 
@@ -615,6 +622,7 @@ class HookService:
                 old.get("sock").shutdown(socket.SHUT_RDWR)  # wakes its thread, which sees that it is no longer the record of the session
             except (OSError, AttributeError):
                 pass
+        self.presence_changed(session)
         try:
             self.say(sock, {"ok": True, "mac": sign(self.key, nonce, "present")})
         except OSError:
@@ -657,11 +665,31 @@ class HookService:
     def end_present(self, session: str, record: Dict[str, Any], why: str) -> None:
         """The connection of `record` ended: it becomes gone, unless a newer connection has replaced it (then nothing changes). The socket is closed by `serve_one` when this returns."""
         with self.present_lock:
-            if self.presence.get(session) is record:
+            current = self.presence.get(session) is record
+            if current:
                 record["state"] = "gone"
                 record["since"] = time.time()
                 record["why"] = why
             record.pop("sock", None)
+        if current:
+            self.presence_changed(session)
+
+    def presence_changed(self, session: str) -> None:
+        """(extension) A record changed state: write the presence file and tell the board. Both are helpers: neither can raise, and neither is called with `present_lock` held."""
+        try:
+            with self.present_filing:
+                with self.present_lock:
+                    table = {key: {name: record[name] for name in ("state", "since", "pid", "why") if name in record} for key, record in self.presence.items()}
+                state.atomic_write(presence_file(self.root), {"at": time.time(), "pid": os.getpid(), "sessions": table})
+        except BaseException:  # noqa: BLE001
+            pass
+        callback = self.on_presence
+        if callback is None:
+            return
+        try:
+            callback(session, self.present(session))
+        except BaseException:  # noqa: BLE001
+            pass
 
     @property
     def took(self) -> float:

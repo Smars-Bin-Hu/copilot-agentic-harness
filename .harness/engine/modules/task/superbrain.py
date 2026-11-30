@@ -34,7 +34,7 @@ from core import ahp, config, copilot_events
 from core.paths import runtime_dir, utc_now
 from core.state import atomic_write
 
-from . import autorun_spend, superaccounts, superact, superbrief, supercand, superexec, superjournal, superprompt, superroute, superskills, superstops, superview, taskreview, vslink
+from . import autorun_spend, superaccounts, superhome, superact, superbrief, supercand, superexec, superjournal, superprompt, superroute, superskills, superstops, superundo, superview, taskreview, vslink
 
 MARKER = "/harness-super"  # the same as `modules/gate/superagent.MARKER`: the gate knows the chat by its first message
 AGENT_FILE = ".github/agents/super.agent.md"
@@ -95,7 +95,7 @@ PICK_REF = 80  # characters of the `ref` of a candidate button the person presse
 PICK_TASK = 120
 DID_MAX = 40  # results kept on one exchange
 DID_SAID = 300
-DID_KEYS = ("n", "cid", "kind", "task", "action", "verdict", "why", "status", "said", "at", "file", "sent")  # `sent`: the text a pressed send carried (at most superact.MAX_SEND)  # `file`: what a done `save report` wrote (a path of up to 300 characters, cut below)
+DID_KEYS = ("n", "cid", "kind", "task", "action", "verdict", "why", "status", "said", "at", "file", "sent", "undo")  # `undo`: `{can, due, via}`, worked out from the journal when `talk` builds the exchange (never stored; see `superundo`)  # `sent`: the text a pressed send carried (at most superact.MAX_SEND)  # `file`: what a done `save report` wrote (a path of up to 300 characters, cut below)
 TICK = 1.5  # seconds between two `tick()` of the thread while something is pending
 TICK_QUEUED = 0.1  # ... while words wait in the queue for the running turn to end: they go out within this of its end (GOAL item 9: handed to the host in 0.5 s at most)
 TOKENS_KEPT = 20  # turns whose pairing token is remembered
@@ -115,7 +115,7 @@ def results_of(found: Any) -> List[Dict[str, Any]]:
         return []
     out: List[Dict[str, Any]] = []
     for item in found[:DID_MAX]:
-        one = {key: (item[key] if isinstance(item[key], (str, int, float, bool)) or item[key] is None else str(item[key])) for key in DID_KEYS if key in item}
+        one = {key: (item[key] if isinstance(item[key], (str, int, float, bool)) or item[key] is None else str(item[key])) for key in DID_KEYS if key in item and key != "undo"}
         if isinstance(one.get("said"), str):
             one["said"] = one["said"][:DID_SAID]
         if "file" in one and not (isinstance(one["file"], str) and 0 < len(one["file"]) <= DID_SAID):
@@ -259,6 +259,8 @@ class Brain:
         self.held = ""  # why the queued words could not go out at the last try (memory only)
         self.rec_queued = 0  # how many words wait in the queue, as the last save left it (for the loop's pause only)
         self.retry_at = 0.0  # time.time() before which an error is not tried again (memory only)
+        self.release: Optional[Callable[[], Any]] = None  # presses what is held and due (`superrun.Runner.release`); None: nothing is held
+        self.holding: Optional[Callable[[], bool]] = None  # something is held (`superrun.Runner.waiting`): the thread looks again until it is pressed or taken back
         self.run = run  # `run(turn_id, kind, words, agent_text, picked, token) -> [result]` carries out what the words asked; None: nothing is ever carried out
         self.threaded = threaded
         self.pairing = ""  # the pairing token of the browser that typed last (memory only: never in a file, a log or an answer)
@@ -465,7 +467,7 @@ class Brain:
                 self.save(rec)
             base, extra, spent = limit_of(self.root), self.extra_of(rec), self.spent(rec)
             limit = base + extra
-            messages = self.shown(messages_of(rec["exchanges"], self.partial), True, {item["turn"]: item["did"] for item in rec["exchanges"] if isinstance(item.get("did"), list)},
+            messages = self.shown(messages_of(rec["exchanges"], self.partial), True, self.undoable({item["turn"]: item["did"] for item in rec["exchanges"] if isinstance(item.get("did"), list)}),
                                   {item["turn"]: str(item.get("you") or "") for item in rec["exchanges"]})
             for message in messages:
                 if message["role"] == "agent":  # who gave it, and what it cost (None while not known)
@@ -475,6 +477,18 @@ class Brain:
             state = "asleep" if not ready else "thinking" if self.running(rec) else "tired" if spent >= limit else "idle"
             self.poke(rec)
             return {"state": state, "spent": round(spent, 3), "limit": limit, "base": base, "extra": extra, "acting": self.acting, "messages": messages, "asks": [superroute.public(item) for item in rec["asks"]], "says": list(rec["says"]), "accounts": superaccounts.totals(rec, 0)}
+
+    def undoable(self, did: Dict[str, List[Dict[str, Any]]]) -> Dict[str, List[Dict[str, Any]]]:
+        """The results of the turns with `undo` (and the state the journal says now: held, how it ended, undone), worked out from today's journal each time, so a page that was reloaded shows the right state.
+        The journal is read only when a result has a press to look up. A journal that cannot be read leaves the results as they are, each with `undo: none`."""
+        if not any(isinstance(one, dict) and one.get("status") for items in did.values() for one in items):
+            return {turn: [dict(one, undo=superundo.can_of(None)) for one in items] for turn, items in did.items()}
+        try:
+            found = superjournal.read(self.root, superhome.local_day(self.now()))
+            lines = found["lines"] if found.get("problem") in ("", "missing") else []
+        except Exception:  # noqa: BLE001 - the journal is a helper
+            lines = []
+        return {turn: superundo.annotate(items, lines) for turn, items in did.items()}
 
     def journal_turn(self, item: Dict[str, Any], nano: Any) -> None:
         """One `turn` line of the journal for a turn that ended: `{turn, layer: super, what: <kind>, cost: <Credits or None>}`. A helper: a line that cannot be written changes nothing."""
@@ -554,7 +568,7 @@ class Brain:
                         if isinstance(got.get("sent"), str) and got["sent"]:
                             one["text"] = got["sent"]  # what really went to the task; a text composed now could differ (the task's wait changed since)
                         if got.get("status") or got.get("said"):
-                            one["did"] = {"status": got.get("status") or "", "said": got.get("said") or "", "at": got.get("at") or "", **({"file": got["file"]} if isinstance(got.get("file"), str) else {})}
+                            one["did"] = {"status": got.get("status") or "", "said": got.get("said") or "", "at": got.get("at") or "", **({"file": got["file"]} if isinstance(got.get("file"), str) else {}), **({"undo": got["undo"]} if isinstance(got.get("undo"), dict) else {})}
             out.append(message)
         return out
 
@@ -813,7 +827,18 @@ class Brain:
 
     def pending(self, rec: Dict[str, Any]) -> bool:
         """Is there something `tick` has to look at again: a turn that runs, words that wait, or an ended turn that is not carried out yet."""
-        return bool(self.acting or rec.get("queued") or self.stops.waiting() or any(not item.get("end") for item in rec["exchanges"]) or self.owed(rec))
+        return bool(self.acting or rec.get("queued") or self.held_now() or self.stops.waiting() or any(not item.get("end") for item in rec["exchanges"]) or self.owed(rec))
+
+    def held_now(self) -> bool:
+        try:
+            return bool(callable(self.holding) and self.holding())
+        except Exception:  # noqa: BLE001 - a helper
+            return False
+
+    def nudge(self) -> None:
+        """Wake the thread after something was held from outside the thread (a redo that holds again)."""
+        with self.lock:
+            self.poke(self.load())
 
     def owed(self, rec: Dict[str, Any]) -> List[Dict[str, Any]]:
         """The ended `ask` turns that are not carried out yet, oldest first."""
@@ -841,6 +866,11 @@ class Brain:
             if todo:
                 with self.lock:
                     self.acting = False
+        if callable(self.release) and self.held_now():
+            try:
+                self.release()  # outside the lock: it presses (the held ones that are due), and a press may take long
+            except Exception:  # noqa: BLE001 - one bad round must not stop the thread
+                pass
         with self.lock:
             rec = self.load()
             self.sync(rec)  # again: a record that could not be written still shows its ended turn here

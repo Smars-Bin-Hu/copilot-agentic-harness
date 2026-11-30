@@ -885,7 +885,7 @@ class RunTests(BrainCase):
         self.brain.tick()
         proposals = self.brain.talk()["messages"][1]["proposals"]
         self.assertEqual(len(proposals), 2)
-        self.assertEqual((proposals[0]["auto"], proposals[0]["did"]), ("do", {"status": "done", "said": "ok", "at": "2026-11-17T09:31:00Z"}))
+        self.assertEqual((proposals[0]["auto"], proposals[0]["did"]), ("do", {"status": "done", "said": "ok", "at": "2026-11-17T09:31:00Z", "undo": {"can": "none", "due": "", "via": ""}}))
         self.assertEqual((proposals[1]["auto"], proposals[1]["why"], "did" in proposals[1]), ("card", "needs-word", False))
 
     def test_a_turn_with_no_results_yet_has_none_of_the_keys(self) -> None:

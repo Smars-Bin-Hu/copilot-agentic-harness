@@ -27,7 +27,7 @@ class FlowTests(ActsCase):
         self.name = boardserve.Board.row_name(TASK)
         self.host = FakeLink()
         self.brain = superbrain.Brain(self.root, self.host, self.board.rows, now=lambda: DAY, served=lambda: self.board.served, threaded=False)
-        self.brain.run = superrun.Runner(self.root, self.board.press, self.board.rows, lambda: self.board.served).run  # as `Board.__init__` wires its own
+        self.brain.run = superrun.Runner(self.root, self.board.press, self.board.rows, lambda: self.board.served, hold=0).run  # as `Board.__init__` wires its own (hold 0: a send is pressed at once here; the hold has its own tests in test_superundo)
 
     def by_super(self) -> List[Dict[str, Any]]:
         return [line for line in self.told if line.get("by") == "super" or line.get("state") in ("done", "failed", "not-applied")]
@@ -82,7 +82,7 @@ class FlowTests(ActsCase):
         with mock.patch.object(boardserve.common, "replace_text", lambda *args: writes.append(args) or original(*args)):
             self.brain.tick()
             self.brain.tick()
-            again = superrun.Runner(self.root, self.board.press, self.board.rows, lambda: self.board.served).run(runs[0][0], "ask", words, reply, token=self.token())
+            again = superrun.Runner(self.root, self.board.press, self.board.rows, lambda: self.board.served, hold=0).run(runs[0][0], "ask", words, reply, token=self.token())
         self.assertEqual((len(runs), writes, wanted.stat().st_mtime_ns, len(self.by_super())), (1, [], before, 2))
         self.assertEqual((again[0]["status"], again[0]["verdict"]), ("done", "do"))
 

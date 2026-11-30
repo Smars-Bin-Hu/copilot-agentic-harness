@@ -98,7 +98,7 @@ KNOWN_POST = frozenset((
     "/api/reach", "/api/ready", "/api/reboard", "/api/reopen", "/api/report/save", "/api/resume", "/api/rewind", "/api/rounds", "/api/run", "/api/send", "/api/setting",
     "/api/setup", "/api/shutdown", "/api/skill", "/api/status", "/api/steer", "/api/stop", "/api/super", "/api/super/ask", "/api/super/history",
     "/api/super/history/act", "/api/super/preview", "/api/super/pulse", "/api/super/recharge", "/api/super/route", "/api/super/send",
-    "/api/super/settings", "/api/super/talk", "/api/super/unqueue", "/api/tell", "/api/term", "/api/title", "/api/undo", "/api/unqueue", "/api/verdict", "/api/void", "/api/wall",
+    "/api/super/settings", "/api/super/talk", "/api/super/undo", "/api/super/unqueue", "/api/tell", "/api/term", "/api/title", "/api/undo", "/api/unqueue", "/api/verdict", "/api/void", "/api/wall",
     "/api/wallfolder", "/api/wallpick", "/api/stream", "/api/state", "/api/notice", "/api/part", "/api/look",
 ))  # 1.9.x: the POST paths the handler answers; the meter names any other path `http POST other` (test_meter checks this list against the handler)
 READ_ONLY = frozenset((
@@ -468,7 +468,13 @@ class Board:
         self.version = disk_version(root)  # the release this process loaded: code changed on disk is not used until the board starts again (B63)
         self.checker = reachcheck.Checker(root)  # the board looks at the outside connections itself, in the background (1.7.19)
         self.brain = superbrain.Brain(root, self.link, self.rows, served=lambda: self.served)  # 1.8.1: the super agent chat (`/api/super/ask`, `/api/super/talk`)
-        self.brain.run = superrun.Runner(root, self.press, self.rows, lambda: self.served).run  # 1.9: when a turn the person typed ends, the board presses what the words asked (`superexec` decides, `press` is the page's own path)
+        self.super_run = superrun.Runner(root, self.press, self.rows, lambda: self.served)  # 1.9: when a turn the person typed ends, the board presses what the words asked (`superexec` decides, `press` is the page's own path)
+        self.brain.run = self.super_run.run
+        self.brain.release, self.brain.holding = self.super_run.release, self.super_run.waiting  # the brain's thread presses what was held and is due (a `send` is held 10 s so that the person can take it back)
+        try:
+            self.super_run.expire()  # a press that was held when the last board stopped is never pressed now
+        except Exception:  # noqa: BLE001 - a helper
+            pass
         self.ready = readiness.Ready(root, self.link, checker=self.checker)  # the Enter screen (`/api/ready`)
         self.account = copilotacct.Keeper(lambda: copilotacct.fetch(root, launchenv.extra(root)))  # (1.8.38) Settings > Copilot: credits, seat, switches; gh is asked only when a page wants it
         self.ready.bundle = self.bundle_job
@@ -613,7 +619,7 @@ class Board:
     def paired(self, token: str) -> bool:
         return self.pairs.has(token)
 
-    def press(self, token: str, path: str, data: Dict[str, Any], cid: str, wait: float = 150.0) -> Dict[str, Any]:
+    def press(self, token: str, path: str, data: Dict[str, Any], cid: str, wait: float = 150.0, by: str = "super") -> Dict[str, Any]:
         """1.9: the board presses one button for the super agent, as a paired page's call with a `cid` does (same `work`, same `acts` events, `by: "super"`).
         Gives `{status, code, body}`: `status` is `unpaired` (nothing ran), `busy` (the board did not take it), `timeout`, or the outcome the `acts` event carries (`done`, `failed`, `not-applied`) with the HTTP code and body the work gave."""
         handlers = self.press_with
@@ -628,7 +634,7 @@ class Board:
 
         if not cid or self.acts.cid_for(path, dict(data, cid=cid)) != cid:  # the page's own rule for a call that is worked out behind: a known path, a step that changes something, a well-formed `cid`. Anything else is not pressed
             return {"status": "busy", "code": 0, "body": {}}
-        if not self.acts.start(cid, data, work, raw=path in boardacts.RAW_PATHS, path=path, by="super"):
+        if not self.acts.start(cid, data, work, raw=path in boardacts.RAW_PATHS, path=path, by="page" if by == "page" else "super"):
             return {"status": "busy", "code": 0, "body": {}}
         end = time.monotonic() + max(0.0, wait)
         while True:
@@ -3565,6 +3571,17 @@ def handler_for(board: Board) -> type:
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
                 try:
                     return self.answer(200, board.brain.unqueue(data.get("id")))
+                except Exception as error:  # noqa: BLE001 - the page shows the refusal
+                    return self.answer(500, {"error": str(error)})
+            if path == "/api/super/undo":  # 1.9: take back or repeat what the super agent pressed ({cid, op: undo | redo}): cancels a held press, presses the reverse of a done one, or presses it again. {ok: true, state: undone | done | held, due?} or {ok: false, why}. The paired browser only, as /api/super/history/act is
+                if not board.paired(self.token()):
+                    return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
+                try:
+                    result = board.super_run.undo(self.token(), data.get("cid"), data.get("op"))
+                    board.brain.nudge()
+                    if result.get("ok"):
+                        print(say("serve.did", action=f"super {data.get('op')}", task=str(data.get("cid"))), flush=True)
+                    return self.answer(200, result)
                 except Exception as error:  # noqa: BLE001 - the page shows the refusal
                     return self.answer(500, {"error": str(error)})
             if path == "/api/super/recharge":  # 1.8.25: more Credits for the super agent, today only ({amount: 25 | 50}; 200 a day at most). {ok: true, extra, base, limit} or {ok: false, why: amount | cap}. It lifts a spend limit: the paired browser only (an agent has no cookie, and the gate refuses its request to the port)

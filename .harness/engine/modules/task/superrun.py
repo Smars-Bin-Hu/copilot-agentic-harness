@@ -9,17 +9,22 @@
 
 Rules: a `do` entry gets a `did` line with `state: "start"` before its first call and one with the end state after it (the journal is written first: if the start line cannot be written nothing is pressed); an entry whose `cid` has a `did` line in today's journal is never pressed again.
 A failed step stops the later entries of the same task, not the others. After a `do` that ended `done`, an entry that was a `wait` is judged again against fresh rows (a few looks over at most WAIT_RULES seconds; only a `do` ends the waiting, because the rows may lag a moment behind a press). No token, or a board that does not take the call: a card.
+Held (design section 15): `send`, `steer`, a `reopen` that carries text and `archive` are not pressed at once. `press_entry` writes a `did` line `state: "held"` with `due` (UTC, now + HOLD), the calls (`calls`, as `superundo.pack` makes them) and the text,
+and the result has `status: "held"`. The calls and the pairing token wait in memory (`holds`; the token is never written); `release()` (the board's thread calls it) presses what is due: the same `cid`, `by: "super"`, a `start` line and the end line as always.
+`undo(token, cid, op)` is the `/api/super/undo` endpoint: `undo` cancels a held press (nothing is pressed) or presses the reverse of a done one (`superundo.reverse`; a new `cid`, `by: "person"`, `undo_of`); `redo` presses the original again (`redo_of`; a held kind is held again). `expire()`, at the board's start, writes `expired` for every held line of today that has no end.
 At most MAX_PRESSES calls in one run. `run` never raises, starts no thread and holds no lock of the chat; it may take up to a minute. A pairing token is never written anywhere.
 """
 
 from __future__ import annotations
 
+import threading
 import time
-from datetime import datetime, timezone
+import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Set
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
-from . import superact, superexec, superhome, superjournal, superprompt, taskarchive, taskreview
+from . import superact, superexec, superhome, superjournal, superprompt, superundo, taskarchive, taskreview
 
 MAX_PRESSES = 12
 LOOK = 0.5  # seconds between two looks at the rows
@@ -28,6 +33,7 @@ WAIT_UNPAUSED = 15.0  # seconds a resumed task may take to show it is no longer 
 SAID_MAX = 300
 FILE_MAX = 300  # characters of a `file` of a result
 ENDS = ("done", "failed", "not-applied")
+HOLD = 10.0  # seconds a `send`, `steer`, `reopen` with text and `archive` wait before the board presses them: the person can take them back (design section 15)
 TEXT_ACTS = ("send", "reopen", "steer")  # their calls carry the text the person's words made; the start line holds it
 
 
@@ -51,7 +57,7 @@ def file_of(answer: Dict[str, Any]) -> str:
 
 
 class Runner:
-    def __init__(self, root: Path, press: Callable[..., Dict[str, Any]], rows: Callable[[], Any], served: Optional[Callable[[], Any]] = None, now: Optional[Callable[[], datetime]] = None, sleep: Callable[[float], Any] = time.sleep) -> None:
+    def __init__(self, root: Path, press: Callable[..., Dict[str, Any]], rows: Callable[[], Any], served: Optional[Callable[[], Any]] = None, now: Optional[Callable[[], datetime]] = None, sleep: Callable[[float], Any] = time.sleep, hold: float = HOLD) -> None:
         self.root = root
         self.press = press
         self.rows = rows
@@ -61,6 +67,9 @@ class Runner:
         self.presses = 0
         self.unpaired = False  # the board said the token is not paired, in this run
         self.past: Optional[Dict[str, str]] = {}  # cid -> how an earlier run of the turn left it (today's journal)
+        self.hold = hold
+        self.holds: Dict[str, Dict[str, Any]] = {}  # cid -> a held press: {job, token, due} (memory only: the token is never written, and a restart expires them)
+        self.gate = threading.Lock()  # the timer's press and a cancel never both take the same held press
 
     # ---- what is read
     def board(self) -> List[Dict[str, Any]]:
@@ -103,7 +112,7 @@ class Runner:
         for line in found["lines"]:
             if line.get("kind") == "did" and isinstance(line.get("cid"), str):
                 one = str(line.get("state") or "")
-                states[line["cid"]] = one if one in ENDS else states.get(line["cid"]) or "start"
+                states[line["cid"]] = one if one in ENDS + ("held", "undone", "expired") else "start"  # the last line of a cid says how it stands: held, start, an end, undone, expired
         return states
 
     # ---- the run
@@ -165,7 +174,7 @@ class Runner:
         task = str(entry["proposal"].get("task") or "")
         before = (self.past or {}).get(entry["cid"], "")
         if before:  # an earlier run of this turn pressed it: told as it ended then, whatever the rows say now, and never pressed again
-            if before != "done":  # as in that run: what did not end `done` stops the later steps of its task
+            if before not in ("done", "held"):  # as in that run: what did not end `done` stops the later steps of its task
                 failed.add(task)
             return self.result(entry, "unknown" if before == "start" else before, "the board stopped before this ended" if before == "start" else "", verdict="do", why="-")
         if entry["verdict"] != "do":
@@ -181,7 +190,7 @@ class Runner:
         if self.presses + len(entry["calls"]) > MAX_PRESSES:
             return self.result(entry, "", verdict="card", why="limit")
         found = self.press_entry(turn_id, entry, token)
-        if found["status"] not in ("done", ""):  # "": the board did not take it, a card
+        if found["status"] not in ("done", "held", ""):  # "": the board did not take it, a card
             failed.add(task)
         return found
 
@@ -190,46 +199,225 @@ class Runner:
 
     def press_entry(self, turn_id: Any, entry: Dict[str, Any], token: str) -> Dict[str, Any]:
         task, cid, key = str(entry["proposal"].get("task") or ""), entry["cid"], superexec.key_of(entry["proposal"])
-        start: Dict[str, Any] = {"state": "start", "by": "super", "task": task, "act": key, "cid": cid}
+        calls = entry["calls"]
+        job: Dict[str, Any] = {"task": task, "cid": cid, "key": key, "calls": calls, "by": "super", "extra": {},
+                               "ids": [cid if number == 0 else superexec.cid_of(turn_id, f"{entry['n']}.{number}") for number in range(len(calls))]}
         if key in TEXT_ACTS:
-            for call in entry["calls"]:
+            for call in calls:
                 if isinstance(call["body"].get("text"), str):
-                    start["text"] = call["body"]["text"]
-        if not self.log(**start):
-            return self.result(entry, "failed", "the journal could not be written")  # no line, no press
-        state, said, why, wrote = "done", "", "", ""
-        for number, call in enumerate(entry["calls"]):
-            call_cid = cid if number == 0 else superexec.cid_of(turn_id, f"{entry['n']}.{number}")
-            self.presses += 1
+                    job["text"] = call["body"]["text"]
+        self.was_before(job)
+        if self.holds_it(key, calls):
+            return self.hold_job(entry, job, token)
+        state, said, wrote = self.go(job, token)
+        self.presses += len(calls)
+        if state == "unpaired":  # nothing ran: the person's card
+            self.unpaired = True  # the pairing is gone: the rest of the run is cards, with no line each
+            return self.result(entry, "", verdict="card", why="unpaired")
+        if state == "busy":
+            return self.result(entry, "", verdict="card", why="busy")
+        found = self.result(entry, state, said)
+        if state == "done" and wrote:
+            found["file"] = wrote
+        if isinstance(job.get("text"), str):
+            found["sent"] = job["text"]  # what the task was sent, as it went (the person's own words to a task that waits for an answer): the card shows this, not a text made again later
+        return found
+
+    def holds_it(self, key: str, calls: List[Dict[str, Any]]) -> bool:
+        """A `send`, `steer`, `archive`, and a `reopen` that carries text, wait before they are pressed (`hold` 0: they are pressed at once)."""
+        if key not in superundo.HOLD_ACTS or self.hold <= 0:
+            return False
+        return key != "reopen" or any(isinstance(call["body"].get("text"), str) and call["body"]["text"].strip() for call in calls)
+
+    def was_before(self, job: Dict[str, Any]) -> None:
+        """What a reverse needs and only the board's rows tell before the press: the old title of a `rename`. (The old number of a `review set` comes in the board's answer.)"""
+        if job["key"] != "rename":
+            return
+        try:
+            row = superact.row_of(self.board(), job["task"])
+        except Exception:  # noqa: BLE001 - not read: the press has no undo
+            return
+        if row is not None and isinstance(row.get("title"), str):
+            job["was"] = row["title"]
+
+    def fields(self, job: Dict[str, Any]) -> Dict[str, Any]:
+        """The fields every `did` line of a press has: the person or the agent, the task, the act, the `cid`, and `undo_of` / `redo_of` when it is the reverse or the repeat of an earlier press."""
+        return {"by": job["by"], "task": job["task"], "act": job["key"], "cid": job["cid"], **job["extra"]}
+
+    def start_fields(self, job: Dict[str, Any], state: str) -> Dict[str, Any]:
+        """The line a press begins with (`start`, or `held` with its `due`): the text it sends, the old title, and the calls when a redo may need them."""
+        line = dict(self.fields(job), state=state)
+        if isinstance(job.get("text"), str):
+            line["text"] = job["text"]
+        if "was" in job:
+            line["was"] = job["was"]
+        packed = superundo.pack(job["calls"], job.get("text")) if job["key"] in superundo.REDO_ACTS else ""
+        if packed:
+            line["calls"] = packed
+        return line
+
+    def hold_job(self, entry: Dict[str, Any], job: Dict[str, Any], token: str) -> Dict[str, Any]:
+        """Keep a press for HOLD seconds: a `held` line with its due time, the calls and the token in memory. Nothing is pressed."""
+        due = self.now().astimezone(timezone.utc) + timedelta(seconds=self.hold)
+        line = self.start_fields(job, "held")
+        line["due"] = due.strftime("%Y-%m-%dT%H:%M:%SZ")
+        if not self.log(**line):
+            return self.result(entry, "failed", "the journal could not be written")  # no line, no hold
+        with self.gate:
+            self.holds[job["cid"]] = {"job": job, "token": token, "due": due}
+        self.presses += len(job["calls"])
+        found = self.result(entry, "held")
+        if isinstance(job.get("text"), str):
+            found["sent"] = job["text"]
+        return found
+
+    def go(self, job: Dict[str, Any], token: str) -> Tuple[str, str, str]:
+        """Press the calls of a job: a `start` line, the calls through `press`, the end line. Gives `(state, said, wrote)`; `state` is also `unpaired` or `busy` when the board did not take the first call (a `not-applied` line says why)."""
+        cid, task, key = job["cid"], job["task"], job["key"]
+        if not self.log(**self.start_fields(job, "start")):
+            return "failed", "the journal could not be written", ""  # no line, no press
+        state, said, wrote, was = "done", "", "", None
+        for number, call in enumerate(job["calls"]):
+            call_cid = job["ids"][number]
             try:
-                answer = self.press(token, call["path"], dict(call["body"]), call_cid)
+                if job["by"] == "super":
+                    answer = self.press(token, call["path"], dict(call["body"]), call_cid)
+                else:
+                    answer = self.press(token, call["path"], dict(call["body"]), call_cid, by="page")  # the person pressed this: the board's event says so
                 if not isinstance(answer, dict):
                     answer = {"status": "failed", "body": {}}
             except Exception as error:  # noqa: BLE001 - a press that raises is a failed press
                 answer = {"status": "failed", "body": {"why": one_line(error) or "error"}}
             got = str(answer.get("status") or "")
-            if number == 0 and got in ("unpaired", "busy"):  # nothing ran: the person's card
-                self.unpaired = self.unpaired or got == "unpaired"  # the pairing is gone: the rest of the run is cards, with no line each
-                self.log(state="not-applied", by="super", task=task, act=key, cid=cid, why=got)
-                return self.result(entry, "", verdict="card", why=got)
+            if number == 0 and got in ("unpaired", "busy"):  # nothing ran
+                self.log(**dict(self.fields(job), state="not-applied", why=got))
+                return got, "", ""
             if got != "done":
                 state = got if got in ENDS else "failed"
                 said = reason_of(answer) or ("no answer in time" if got == "timeout" else got)
                 break
             wrote = file_of(answer) or wrote
+            body = answer.get("body") if isinstance(answer.get("body"), dict) else {}
+            found = body.get("result") if isinstance(body.get("result"), dict) else {}
+            if key == "review set" and isinstance(found.get("was"), int) and not isinstance(found.get("was"), bool):
+                was = found["was"]
             if call.get("wait") == "unpaused" and not self.unpaused(task):
                 state, said = "failed", "the task is still paused"
                 break
-        end: Dict[str, Any] = {"state": state, "by": "super", "task": task, "act": key, "cid": cid}
+        end = dict(self.fields(job), state=state)
         if said:
             end["why"] = said
+        if was is not None:
+            end["was"] = was
         self.log(**end)
-        found = self.result(entry, state, said)
-        if state == "done" and wrote:
-            found["file"] = wrote
-        if isinstance(start.get("text"), str):
-            found["sent"] = start["text"]  # what the task was sent, as it went (the person's own words to a task that waits for an answer): the card shows this, not a text made again later
-        return found
+        return state, said, wrote
+
+    # ---- the hold, its timer, and the endpoint of undo and redo
+    def waiting(self) -> bool:
+        """Something is held (the board's thread looks again until it is pressed or taken back)."""
+        with self.gate:
+            return bool(self.holds)
+
+    def release(self, now: Optional[datetime] = None) -> int:
+        """Press every held press that is due; gives how many. Never raises. The press itself runs outside the gate, one after the other."""
+        moment = (now or self.now()).astimezone(timezone.utc)
+        count = 0
+        while True:
+            with self.gate:
+                due = [(held["due"], cid) for cid, held in self.holds.items() if held["due"] <= moment]
+                if not due:
+                    return count
+                cid = min(due)[1]
+                held = self.holds.pop(cid)
+            count += 1
+            try:
+                self.go(held["job"], held["token"])
+            except Exception:  # noqa: BLE001 - a press that cannot be worked is a line less, never a thread less
+                self.log(**dict(self.fields(held["job"]), state="failed", why="error"))
+
+    def expire(self) -> int:
+        """At the board's start: every `held` line of today that has no end is `expired` (`why: "board restarted"`); nothing is pressed. Gives how many."""
+        found = superjournal.read(self.root, superhome.local_day(self.now()))
+        if found.get("problem") not in ("", "missing"):
+            return 0
+        last: Dict[str, Dict[str, Any]] = {}
+        for line in found["lines"]:
+            if line.get("kind") == "did" and isinstance(line.get("cid"), str):
+                last[line["cid"]] = line
+        count = 0
+        for cid, line in last.items():
+            if line.get("state") == "held":
+                extra = {name: line[name] for name in ("undo_of", "redo_of") if isinstance(line.get(name), str)}
+                if self.log(state="expired", by=str(line.get("by") or "super"), task=str(line.get("task") or ""), act=str(line.get("act") or ""), cid=cid, why="board restarted", **extra):
+                    count += 1
+        return count
+
+    @staticmethod
+    def fresh() -> str:
+        return "c-" + uuid.uuid4().hex[:16]
+
+    def undo(self, token: Any, cid: Any, op: Any) -> Dict[str, Any]:
+        """`{cid, op}` of `/api/super/undo` (the caller has checked that the browser is paired). `{ok: true, state, due?}` or `{ok: false, why}` with a short plain reason."""
+        if op not in ("undo", "redo"):
+            return {"ok": False, "why": "op"}
+        if not isinstance(token, str) or not token:
+            return {"ok": False, "why": "unpaired"}
+        found = superjournal.read(self.root, superhome.local_day(self.now()))
+        if found.get("problem") not in ("", "missing"):
+            return {"ok": False, "why": "the journal cannot be read"}
+        info = superundo.trace(found["lines"], cid)
+        if info is None:
+            return {"ok": False, "why": "unknown"}
+        state, key = info["state"], info["act"]
+        if op == "undo":
+            if state == "held":
+                return self.cancel(info)
+            if state == "undone":
+                return {"ok": False, "why": "already undone"}
+            if state != "done":
+                return {"ok": False, "why": "none"}
+            back = superundo.reverse(info)
+            if back is None:
+                return {"ok": False, "why": "already pressed" if key in superundo.HOLD_ACTS else "none"}
+            name, path, body = back
+            job = {"task": info["task"], "cid": self.fresh(), "key": name, "calls": [{"path": path, "body": body}], "by": "person", "extra": {"undo_of": info["cid"]}}
+            job["ids"] = [job["cid"]]
+            return self.person_press(job, token, "undone", info)
+        if state != "undone":
+            return {"ok": False, "why": "held" if state == "held" else "not undone"}
+        if not info.get("calls"):
+            return {"ok": False, "why": "none"}
+        job = {"task": info["task"], "cid": self.fresh(), "key": key, "calls": info["calls"], "by": "person", "extra": {"redo_of": info["cid"]}}
+        if isinstance(info.get("text"), str):
+            job["text"] = info["text"]
+        job["ids"] = [job["cid"]] + [self.fresh() for _ in info["calls"][1:]]
+        if self.holds_it(key, info["calls"]):
+            due = self.now().astimezone(timezone.utc) + timedelta(seconds=self.hold)
+            line = self.start_fields(job, "held")
+            line["due"] = due.strftime("%Y-%m-%dT%H:%M:%SZ")
+            if not self.log(**line):
+                return {"ok": False, "why": "the journal could not be written"}
+            with self.gate:
+                self.holds[job["cid"]] = {"job": job, "token": token, "due": due}
+            return {"ok": True, "state": "held", "due": line["due"]}
+        return self.person_press(job, token, "done", info)
+
+    def cancel(self, info: Dict[str, Any]) -> Dict[str, Any]:
+        """Take back a held press: nothing is pressed. A press the timer took already is not held any more."""
+        with self.gate:
+            held = self.holds.pop(info["cur"], None)
+        if held is None:
+            return {"ok": False, "why": "already pressed"}
+        job = held["job"]
+        self.log(**dict(self.fields(job), state="undone", by="person"))
+        return {"ok": True, "state": "undone"}
+
+    def person_press(self, job: Dict[str, Any], token: str, state: str, info: Dict[str, Any]) -> Dict[str, Any]:
+        """Press the reverse or the repeat of a done press as the person's own: `{ok: true, state}` when it ended `done`, else the board's reason."""
+        end, said, _wrote = self.go(job, token)
+        if end == "done":
+            return {"ok": True, "state": state}
+        return {"ok": False, "why": said or ("unpaired" if end == "unpaired" else end)}
 
     def unpaused(self, task: str) -> bool:
         """Wait (at most WAIT_UNPAUSED seconds) until the task's row says it is no longer paused."""

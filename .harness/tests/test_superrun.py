@@ -55,6 +55,8 @@ class FakeBoard:
 
 
 class RunCase(HarnessTestCase):
+    hold = 0  # seconds a send, steer, reopen or archive is held; 0 presses them at once (the hold has its own tests in test_superundo)
+
     def setUp(self) -> None:
         super().setUp()
         self.board = FakeBoard()
@@ -64,7 +66,7 @@ class RunCase(HarnessTestCase):
         self.addCleanup(patch.stop)
 
     def runner(self) -> superrun.Runner:
-        return superrun.Runner(self.root, self.board.press, self.board.rows, served=lambda: SERVED, now=lambda: MOMENT, sleep=self.sleeps.append)
+        return superrun.Runner(self.root, self.board.press, self.board.rows, served=lambda: SERVED, now=lambda: MOMENT, sleep=self.sleeps.append, hold=self.hold)
 
     def go(self, words: str, items: List[Any], kind: str = "ask", token: Optional[str] = TOKEN, turn: str = "t1") -> List[Dict[str, Any]]:
         return self.runner().run(turn, kind, words, text_of(items), token=token)

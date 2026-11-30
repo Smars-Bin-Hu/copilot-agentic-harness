@@ -962,6 +962,9 @@
      "workbench.js"
     ]
    },
+   "/api/super/undo": {
+    "no_caller": "undo and redo of what the super agent pressed (backend of design section 15): the page that calls it is a later step"
+   },
    "/api/super/unqueue": {
     "callers": [
      "superfeed.js"

@@ -13,7 +13,7 @@ import support  # noqa: F401 - HARNESS_VSCODE_CLI=off
 from taskcase import SESSION, TASK
 from test_vslink import LinkCase, chat_state, until
 
-from core import ahp
+from core import ahp, messages
 from modules.task import judgeguard, vslink
 
 NOW = 1_800_000_000.0
@@ -300,6 +300,23 @@ class GuardLinkTests(LinkCase):
         self.assertTrue(self.link.knows_session("abc"))  # ahp-session:/abc
         self.assertFalse(self.link.knows_session("elsewhere"))
         self.assertFalse(self.link.knows_session(""))
+
+
+class MakingRowTests(unittest.TestCase):
+    def test_a_refused_new_task_row_gets_the_reason_and_the_code_of_its_button(self) -> None:
+        from modules.task import boardserve
+
+        row = {"name": "n1", "stage": "refused", "error": "off"}
+        self.assertTrue(boardserve.guarded_making(row, {"state": "off", "why": "off"}))
+        self.assertEqual((row["error"], row["guard"]), (messages.text("guard.why.off"), "off"))
+        row = {"name": "n2", "stage": "refused", "error": "changed"}
+        self.assertTrue(boardserve.guarded_making(row, {"state": "off", "why": "changed"}))
+        self.assertEqual(row["guard"], "changed")
+        other = {"name": "n3", "stage": "refused", "error": "copilot"}
+        self.assertFalse(boardserve.guarded_making(other, {}))
+        self.assertEqual(other, {"name": "n3", "stage": "refused", "error": "copilot"})
+        off_but_no_guard = {"name": "n4", "stage": "refused", "error": "off"}
+        self.assertFalse(boardserve.guarded_making(off_but_no_guard, {}))  # "off" from the host itself, not the guard's: told as the host's words
 
 
 if __name__ == "__main__":

@@ -72,7 +72,7 @@ from core.paths import board_serve_file, board_serve_port, utc_now
 from core import company, programs as core_programs, reinstall, setup as core_setup, shortcmd, skillboard, wizard as core_wizard
 
 from . import chatrounds, testrecord
-from . import boardlook, boardstream, boardtopics, hookserve, taskparts
+from . import boardlook, boardstream, boardtopics, hookserve, judgeguard, taskparts
 from . import kbview
 from . import bundlejob, setupjob
 from . import taskfileedit
@@ -402,6 +402,16 @@ def servers_view(root: Path, vscode_open: bool) -> Dict[str, Any]:
 
 
 EMBEDDED = re.compile(r"\bElectron/\d")  # the user agent of VS Code's own browser (an Electron app); Chrome, Edge and Firefox never send it
+
+def guarded_making(item: Dict[str, Any], guard: Dict[str, Any]) -> bool:
+    """(hook extension) A new task whose chat the board did not make because the harness could not judge its calls (the row's error is `unguarded` or the guard's code): the row gets the reason
+    in the board's words and `guard`, the code that picks its one button (Turn on and send, Check again). False: not such a row, nothing changed."""
+    if not (item.get("error") == "unguarded" or (guard.get("state") == "off" and item.get("error") in judgeguard.REASONS)):
+        return False
+    item["error"] = vslink.guard_view(guard).get("reason") or say("send.refused.unguarded")
+    item["guard"] = str(guard.get("why") or "") if guard.get("state") == "off" else ""
+    return True
+
 
 class Board:
     """What one server holds: the settings, the pairing codes (memory only) and the paired browsers (fingerprints kept for 30 days, `boardpairs`)."""
@@ -987,10 +997,8 @@ class Board:
         for item in making:  # who VS Code says made the chat, and why it refused (1.8.7: told on the placeholder, the window closed at once)
             initiator = item.pop("initiator", "")
             item["warn"] = say("create.warn.initiator", initiator=initiator) if initiator and initiator != "vscode" else ""
-            if item.get("error") == "unguarded":  # (hook extension) the board did not make the chat: it says why in the reason's words, and the code picks the row's one button
-                guard = self.link.guard_of(str(item.get("name") or ""))
-                item["error"] = vslink.guard_view(guard).get("reason") or say("send.refused.unguarded")
-                item["guard"] = str(guard.get("why") or "") if guard.get("state") == "off" else ""
+            if guarded_making(item, self.link.guard_of(str(item.get("name") or "")) if item.get("stage") == "refused" else {}):
+                pass
             elif item.get("error"):
                 item["error"] = say("host.copilot") if item["error"] == "copilot" else say("host.never") if item["error"] == "never" else say("host.other", error="AhpError") if item["error"] in ("other", "slow") else say("host.said", words=item["error"])
         return {"held_elsewhere": elsewhere, "rows": rows, "making": making, "hidden": hidden, "as_of": utc_now(), "kb_found": self._kb_found(fresh), "archive_to": taskarchive.remembered(self.root), "vscode": self.link.status(),

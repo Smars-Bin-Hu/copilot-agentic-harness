@@ -128,7 +128,7 @@ const SUPERFEED = (function () {
         if (row) { if (rows.length < MAX_ROWS) rows.push(row); else more += 1; }
       } else if (one.auto === "card" && chips.length < MAX_CHIPS) {
         const words = cardWords(str(one.why));
-        chips.push(h("span", {class: "sf-chip", title: t(words[1])}, one.task ? h("span", {class: "sf-chip-task"}, str(one.task)) : null, t(words[0])));
+        chips.push(h("span", {class: "sf-chip", title: t(words[1])}, one.task ? h("span", {class: "sf-chip-task"}, str(one.task)) : null, t(words[0], {action: str(one.action || one.kind)})));  // a whole short sentence on the surface (real run 2026-11-29: "No order word" read like code)
       }
     });
     const out = [];

@@ -132,7 +132,7 @@ const message = {id: "t1:agent", role: "agent", text: "ok", layer: "super", cred
 ]};
 const node = SF.under(message);
 const text = node.textContent;
-for (const part of ["✓", "✗", "–", "?", "Open task", "Failed: one held call waits for you", "report-2026-11-29.html", "Skipped: an earlier step of this task did not end done", "12 more tasks were not in this report", "◆ 0.4", "Not named", "The full text that was sent"]) assert.ok(text.includes(part), part + " in " + text);
+for (const part of ["✓", "✗", "–", "?", "Open task", "Failed: one held call waits for you", "report-2026-11-29.html", "Skipped: an earlier step of this task did not end done", "12 more tasks were not in this report", "◆ 0.4", "Not done: your words did not name it.", "The full text that was sent"]) assert.ok(text.includes(part), part + " in " + text);
 assert.strictEqual(node.byClass("sf-full").length, 1);
 assert.ok(node.byClass("sf-full")[0].textContent.includes("Goal: fix the column names."));
 assert.ok(node.byClass("sf-out").some((n) => n.title.endsWith("report-2026-11-29.html")));  // the full path on hover

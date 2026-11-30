@@ -188,7 +188,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     // ---------- small helpers ----------
     SUPERFEED.bind({rich: (text) => rich(text), ask: (body, label) => ask(body, label), add: (node, mine) => add(node, mine), data: () => data, talk: () => talk, rows: () => rowsOf() || [],
       front: (task) => { if (options.front) options.front(task || ""); }});  // what superfeed.js draws around an answer (super agent rework, step 9)
-    const rowFor = (task) => (rowsOf() || []).find((row) => row.name === task || row.task === task) || {name: task, task, state: "waiting", actions: []};
+    const rowsNow = () => (typeof STORE !== "undefined" && STORE.on() ? STORE.rows() : rowsOf()) || [];  // the store's rows when it is on: this page's watcher runs before the board page has taken the new rows
+    const rowFor = (task) => rowsNow().find((row) => row.name === task || row.task === task) || {name: task, task, state: "waiting", actions: []};
     const mateOf = (task) => [...team.children].find((node) => node.dataset.task === task) || null;
     const hostBox = () => sv.getBoundingClientRect();
     function fit() { sv.style.height = Math.max(460, Math.round(innerHeight - (sv.getBoundingClientRect().top + scrollY) - 14)) + "px"; }

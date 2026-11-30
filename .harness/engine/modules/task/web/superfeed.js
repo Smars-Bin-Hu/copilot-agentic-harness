@@ -80,7 +80,7 @@ const SUPERFEED = (function () {
     return button;
   };
   // The small dashed tag of a done press that cannot be taken back, with the reason on hover.
-  const cantWhy = (act) => (act === "stop" ? "super.feed.cant.stop" : act === "archive" ? "super.feed.cant.archived" : heldAct(act) ? "super.feed.cant.sent" : "super.feed.cant.other");
+  const cantWhy = (act, why) => (why === "reopen" ? "super.feed.cant.reopen" : act === "stop" ? "super.feed.cant.stop" : act === "archive" ? "super.feed.cant.archived" : heldAct(act) ? "super.feed.cant.sent" : "super.feed.cant.other");
 
   // The words of an action, as the proposal card says it (the keys are the card's own, written out so a search for a key finds its place).
   const NEW_ACT = {compact: "super.act.compact", retry: "super.act.retry", rename: "super.act.rename", "autorun off": "super.act.autorun.off", "task link": "super.act.link", "dismiss action": "super.act.dismiss"};
@@ -137,7 +137,7 @@ const SUPERFEED = (function () {
     } else if (status === "undone") {
       mark = "↶"; cls = "undone";
       const via = REVERSE_OF[act] || "";
-      out = h("span", {class: "sf-out", title: via ? t("super.feed.undone.tip", {via}) : null}, heldAct(act) ? t(act === "archive" ? "super.feed.undone.heldarchive" : "super.feed.undone.held") : t("super.feed.undone"));
+      out = h("span", {class: "sf-out"}, heldAct(act) ? t(act === "archive" ? "super.feed.undone.heldarchive" : "super.feed.undone.held") : via ? t("super.feed.undone.via", {via}) : t("super.feed.undone"));
     } else if (status === "expired") {
       mark = "–"; cls = "skip";
       out = h("span", {class: "sf-out"}, t("super.feed.did.expired"));
@@ -171,7 +171,7 @@ const SUPERFEED = (function () {
         button.addEventListener("click", () => { if (ctx && typeof ctx.form === "function") ctx.form(str(one.task)); });  // no call: the Start form opens filled in, the person types the code
         tail.push(button);
       } else tail.push(undoButton(cid, "undo", t("super.feed.undo"), t("super.feed.undo.tip", {via}), false));
-    } else if (status === "done" && did.undo && can === "none") tail.push(h("span", {class: "sf-cant", title: t(cantWhy(act))}, t("super.feed.cant")));
+    } else if (status === "done" && did.undo && can === "none") tail.push(h("span", {class: "sf-cant", title: t(cantWhy(act, str(undo.why)))}, t("super.feed.cant")));
     else if (status === "undone" && cid && can === "redo") tail.push(undoButton(cid, "redo", t("super.feed.redo"), t("super.feed.redo.tip"), false));
     const line = h("div", {class: "sf-row " + cls, title}, h("span", {class: "sf-mk", "aria-hidden": "true"}, mark), whatNode, out, open, ...tail);
     const sorry = cid ? failedUndo.get(cid) : null;

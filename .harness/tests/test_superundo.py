@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
+import threading
 import unittest
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 from unittest import mock
 
@@ -15,7 +16,7 @@ from modules.task import boardserve, superbrain, superexec, superhome, superjour
 from taskcase import TASK
 from test_boardacts import ActsCase
 from test_superbrain import DAY, FakeLink
-from test_superexec import SERVED, A, B, closed_row, open_row
+from test_superexec import SAME, SERVED, A, B, closed_row, open_row
 from test_superrun import DONE, MOMENT, TOKEN, FakeBoard, act, text_of
 
 EVERY_ACT = SERVED + ["steer", "stop", "task link", "rename", "dismiss action", "retry", "compact", "save report"]
@@ -205,7 +206,7 @@ class ReverseTests(HoldCase):
         self.assertEqual(self.board.calls[-1]["body"]["action"], "pause")
         for key in ("close", "accept"):
             self.board.calls.clear()
-            one = self.done([act(A, key)], [open_row(A)])
+            one = self.done([act(A, key)], [open_row(A, reopen=SAME)])
             self.assertEqual(self.state_of(one)["via"], "reopen")
             self.assertEqual(self.run_.undo(TOKEN, one, "undo")["ok"], True)
             self.assertEqual(self.board.calls[-1]["body"], {"action": "reopen", "task": A, "step": "act"})
@@ -233,6 +234,7 @@ class ReverseTests(HoldCase):
 
     def test_task_link_is_undone_by_taking_the_runner_off(self) -> None:
         self.board.table = [open_row(A)]
+        self.board.answers["task link"] = {"status": "done", "code": 200, "body": {"result": {"changed": True}}}
         found = self.go("link", [{"kind": "action", "task": A, "action": "task link", "ref": "ado:1"}])
         cid = found[0]["cid"]
         self.assertEqual((found[0]["status"], self.state_of(cid)["via"]), ("done", "task link off"))
@@ -363,6 +365,143 @@ class EndpointTests(ActsCase):
         self.assertEqual([line["state"] for line in superjournal.read(self.root, superhome.local_day(superhome.now()))["lines"]][-1], "expired")
 
 
+class RoundThreeTests(HoldCase):
+    """The review of the undo (round 3): a second call at once, the exact text, the mode of a reopen, a link that was there, a cancel after midnight, an undo of an undo."""
+
+    def forget(self) -> None:
+        """The board restarted: memory is gone, only the journal is left."""
+        self.run_.kept.clear()
+
+    def test_two_redo_calls_at_once_press_it_once(self) -> None:
+        cid = self.send()
+        self.assertEqual(self.run_.undo(TOKEN, cid, "undo")["state"], "undone")
+        real, bar, outs = superjournal.read, threading.Barrier(2), []
+
+        def slow(*args: Any, **kwargs: Any) -> Any:  # both calls read the journal before either one writes
+            found = real(*args, **kwargs)
+            try:
+                bar.wait(2)
+            except threading.BrokenBarrierError:
+                pass
+            return found
+
+        with mock.patch.object(superjournal, "read", slow):
+            threads = [threading.Thread(target=lambda: outs.append(self.run_.undo(TOKEN, cid, "redo"))) for _ in range(2)]
+            [one.start() for one in threads]
+            [one.join() for one in threads]
+        self.assertEqual(sorted(str(one.get("why") or one["state"]) for one in outs), ["busy", "held"])
+        self.assertEqual(len(self.run_.holds), 1)
+
+    def test_a_reverse_that_has_no_end_yet_is_in_progress_and_a_second_undo_waits(self) -> None:
+        self.board.table = [open_row(A)]
+        cid = self.go("pause", [act(A, "pause")])[0]["cid"]
+        lines = self.lines_all() + [{"kind": "did", "state": "start", "by": "person", "task": A, "act": "resume", "cid": "c-x", "undo_of": cid}]
+        self.assertEqual(superundo.trace(lines, cid)["state"], "start")
+        self.assertEqual(superundo.can_of(superundo.trace(lines, cid))["can"], "none")
+
+    def test_a_redo_is_pressed_with_the_exact_text_even_one_the_journal_redacted_and_cut(self) -> None:
+        self.board.table = [open_row(A, chat={"bound": True})]
+        for text in ("use password=Hunter2xyz and token ghp_abcdefghijklmnopqrstuvwxyz0123456789 to log in", "数据" * 3000):
+            cid = self.go("tell", [{"kind": "send", "task": A, "text": text}], turn="t" + str(len(text)))[0]["cid"]
+            self.assertEqual(self.run_.undo(TOKEN, cid, "undo")["state"], "undone")
+            self.assertEqual(self.run_.undo(TOKEN, cid, "redo")["state"], "held")  # memory has the whole text
+            self.after(40)
+            self.board.calls.clear()
+            self.run_.release(self.clock)
+            self.assertEqual(self.board.calls[-1]["body"]["text"], text)
+            self.clock = MOMENT
+
+    def test_after_a_restart_a_redo_with_a_text_the_journal_changed_is_refused_and_has_no_redo_button(self) -> None:
+        self.board.table = [open_row(A, chat={"bound": True})]
+        text = "use password=Hunter2xyz and token ghp_abcdefghijklmnopqrstuvwxyz0123456789 to log in"
+        cid = self.go("tell", [{"kind": "send", "task": A, "text": text}])[0]["cid"]
+        self.run_.undo(TOKEN, cid, "undo")
+        self.forget()
+        self.assertEqual(self.state_of(cid)["can"], "none")
+        self.assertEqual(superundo.annotate([{"cid": cid, "status": "held"}], self.lines_all())[0]["undo"]["can"], "none")
+        self.assertEqual(self.run_.undo(TOKEN, cid, "redo"), {"ok": False, "why": "not kept whole"})
+        self.assertEqual(self.run_.holds, {})
+
+    def test_after_a_restart_a_whole_line_can_still_be_redone_and_the_text_is_the_original(self) -> None:
+        cid = self.send()
+        self.run_.undo(TOKEN, cid, "undo")
+        self.forget()
+        self.assertEqual(self.state_of(cid)["can"], "redo")
+        self.assertEqual(self.run_.undo(TOKEN, cid, "redo")["state"], "held")
+        self.assertEqual(next(iter(self.run_.holds.values()))["job"]["text"], "please rerun the load")
+
+    def test_a_rename_is_undone_to_the_exact_old_title_and_after_a_restart_only_when_the_journal_has_it_whole(self) -> None:
+        old = "Fix load for bob@example.com ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+        self.board.table = [open_row(A, title=old)]
+        cid = self.go("rename", [{"kind": "action", "task": A, "action": "rename", "title": "New name"}])[0]["cid"]
+        self.assertEqual(self.run_.undo(TOKEN, cid, "undo")["ok"], True)
+        self.assertEqual(self.board.calls[-1]["body"]["title"], old)
+        self.board.calls.clear()
+        self.board.table = [open_row(A, title=old)]
+        again = self.go("rename", [{"kind": "action", "task": A, "action": "rename", "title": "Other"}], turn="t9")[0]["cid"]
+        self.forget()
+        self.assertEqual(self.state_of(again)["can"], "none")
+        self.assertEqual(self.run_.undo(TOKEN, again, "undo"), {"ok": False, "why": "not kept whole"})
+        self.assertEqual(len(self.board.calls), 1)  # only the rename itself
+
+    def test_a_plain_old_title_is_undone_after_a_restart(self) -> None:
+        self.board.table = [open_row(A, title="Old name")]
+        cid = self.go("rename", [{"kind": "action", "task": A, "action": "rename", "title": "New name"}])[0]["cid"]
+        self.forget()
+        self.assertEqual(self.state_of(cid)["via"], "rename")
+        self.assertEqual(self.run_.undo(TOKEN, cid, "undo")["ok"], True)
+        self.assertEqual(self.board.calls[-1]["body"]["title"], "Old name")
+
+    def test_a_close_of_a_promoted_task_has_no_undo_and_says_why(self) -> None:
+        self.board.table = [open_row(A, reopen={"mode": "new", "round": 1})]
+        cid = self.go("close", [act(A, "close")])[0]["cid"]
+        self.assertEqual([one for one in self.lines() if one["state"] == "start"][0]["reopen"], "new")
+        self.assertEqual(self.state_of(cid), {"can": "none", "due": "", "via": "", "why": "reopen"})
+        self.assertEqual(self.run_.undo(TOKEN, cid, "undo"), {"ok": False, "why": "none"})
+        self.assertEqual(len(self.board.calls), 1)  # the close; no reopen
+
+    def test_the_mode_comes_from_the_task_file_when_the_row_is_open(self) -> None:
+        self.board.table = [open_row(A)]
+        for state, mode in (("done", "new"), ("none", "same"), ("partial", "refused")):
+            with mock.patch.object(superrun.tasks, "read", lambda root, task, state=state: {"promote": {"state": state}}):
+                self.assertEqual(self.run_.reopen_of(open_row(A), A), mode)
+        with mock.patch.object(superrun.tasks, "read", lambda root, task: None):
+            self.assertEqual(self.run_.reopen_of(open_row(A), A), "")
+
+    def test_a_link_that_was_there_already_is_not_taken_off(self) -> None:
+        self.board.table = [open_row(A)]
+        self.board.answers["task link"] = {"status": "done", "code": 200, "body": {"result": {"changed": False}}}
+        cid = self.go("link", [{"kind": "action", "task": A, "action": "task link", "ref": "ado:1"}])[0]["cid"]
+        self.assertEqual([one for one in self.lines() if one["state"] == "done"][0]["changed"], False)
+        self.assertEqual(self.state_of(cid)["can"], "none")
+        self.assertEqual(self.run_.undo(TOKEN, cid, "undo"), {"ok": False, "why": "none"})
+        self.assertEqual(len(self.board.calls), 1)
+
+    def test_a_press_held_before_midnight_is_cancelled_after_it(self) -> None:
+        self.clock = datetime(2026, 11, 29, 23, 59, 55, tzinfo=timezone.utc)
+        self.board.table = [open_row(A, chat={"bound": True})]
+        cid = self.go("tell", [{"kind": "send", "task": A, "text": "hi"}])[0]["cid"]
+        self.clock = datetime(2026, 12, 3, 0, 0, 3, tzinfo=timezone.utc)  # a later day, whatever the local zone
+        self.assertEqual(self.run_.undo(TOKEN, cid, "undo"), {"ok": True, "state": "undone"})
+        self.assertEqual(self.run_.holds, {})
+        self.run_.release(self.clock + timedelta(seconds=60))
+        self.assertEqual(self.board.calls, [])
+        today = superjournal.read(self.root, superhome.local_day(self.clock))["lines"]
+        self.assertEqual([one["state"] for one in today if one["kind"] == "did"], ["undone"])  # written to the journal of the day of the cancel
+        self.assertEqual(superundo.can_of(superundo.trace(today, cid))["can"], "redo")  # and it can be redone from there
+
+    def test_an_undo_of_an_undo_is_unknown_but_the_original_can_be_redone(self) -> None:
+        self.board.table = [open_row(A)]
+        cid = self.go("pause", [act(A, "pause")])[0]["cid"]
+        self.assertEqual(self.run_.undo(TOKEN, cid, "undo")["ok"], True)
+        derived = next(one["cid"] for one in self.lines_all() if one.get("undo_of"))
+        before = len(self.board.calls)
+        self.assertEqual(self.run_.undo(TOKEN, derived, "undo"), {"ok": False, "why": "unknown"})
+        self.assertEqual(self.run_.undo(TOKEN, derived, "redo"), {"ok": False, "why": "unknown"})
+        self.assertEqual(len(self.board.calls), before)
+        self.assertEqual(self.run_.undo(TOKEN, cid, "redo")["ok"], True)
+
+
 class PackTests(unittest.TestCase):
     def test_the_calls_are_kept_without_the_text_and_come_back_with_it(self) -> None:
         calls = [{"path": "/api/act", "body": {"action": "resume", "task": A}, "wait": "unpaused"}, {"path": "/api/super/send", "body": {"text": "hello", "new_chat": True, "task": A}}]
@@ -386,7 +525,7 @@ class ArchivedSinceTests(unittest.TestCase):
 
     @staticmethod
     def pressed(task: str, act: str, cid: str) -> List[Dict[str, Any]]:
-        return [{"kind": "did", "state": "start", "by": "super", "task": task, "act": act, "cid": cid}, {"kind": "did", "state": "done", "by": "super", "task": task, "act": act, "cid": cid}]
+        return [{"kind": "did", "state": "start", "by": "super", "task": task, "act": act, "cid": cid, "reopen": "same"}, {"kind": "did", "state": "done", "by": "super", "task": task, "act": act, "cid": cid}]
 
     def test_an_accept_can_be_undone_until_the_task_is_archived(self) -> None:
         lines = self.pressed("t-one", "accept", "c-1")

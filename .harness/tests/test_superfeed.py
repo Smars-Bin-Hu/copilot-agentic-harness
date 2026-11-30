@@ -171,22 +171,23 @@ const message = {id: "u:agent", role: "agent", text: "ok", layer: "super", propo
   {kind: "action", action: "stop", ok: true, task: "late-data-glossary", auto: "do", did: did("done", {can: "none", due: "", via: ""})},
   {kind: "action", action: "autorun off", ok: true, task: "schema-drift-note", auto: "do", did: did("done", {can: "form", due: "", via: "autorun on"})},
   {kind: "send", ok: true, task: "gone", text: "x", auto: "do", did: did("expired", {can: "none", due: "", via: ""})},
+  {kind: "action", action: "close", ok: true, task: "promoted-one", auto: "do", did: did("done", {can: "none", due: "", via: "", why: "reopen"})},
 ]};
 const node = SF.under(message);
 const rows = node.byClass("sf-row");
 const text = (i) => rows[i].textContent;
-assert.ok(text(0).includes("◷") && text(0).includes("Sends in 7 s") && text(0).includes("Undo"), text(0));
-assert.ok(text(1).includes("Archives in 7 s"), text(1));
+assert.ok(text(0).includes("◷") && text(0).includes("Not sent yet · sends in 7 s") && text(0).includes("Undo"), text(0));
+assert.ok(text(1).includes("Not archived yet · archives in 7 s"), text(1));
 assert.strictEqual(node.byClass("sf-bar").length, 2);
 assert.ok(parseInt(node.byClass("sf-bar")[0].style.width) > 50);
 assert.ok(text(2).includes("✓") && text(2).includes("Undo"));
-assert.ok(text(3).includes("↶") && text(3).includes("Undone") && text(3).includes("Redo") && !text(3).includes("nothing was sent"));
-assert.ok(rows[3].byClass("sf-out")[0].title.includes("resume"));
+assert.ok(text(3).includes("↶") && text(3).includes("Undone · the board pressed resume") && text(3).includes("Redo") && !text(3).includes("nothing was sent"));
 assert.ok(text(4).includes("Undone, nothing was sent") && text(4).includes("Redo"));
 assert.ok(rows[3].className.includes("undone"));
 assert.ok(text(5).includes("✓") && text(5).includes("Can't undo") && !text(5).includes("Undo"));
 assert.ok(rows[5].byClass("sf-cant")[0].title.includes("Stop has no reverse button"));
 assert.ok(text(7).includes("restarted"));
+assert.ok(rows[8].byClass("sf-cant")[0].title.includes("Reopening would start a new round; open the task to do it"), rows[8].textContent);
 // the form: no call, the Start form opens
 const formButton = rows[6].byClass("sf-undo")[0];
 formButton.click();

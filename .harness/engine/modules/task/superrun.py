@@ -12,17 +12,22 @@ A failed step stops the later entries of the same task, not the others. After a 
 Held (design section 15): `send`, `steer`, a `reopen` that carries text and `archive` are not pressed at once. `press_entry` writes a `did` line `state: "held"` with `due` (UTC, now + HOLD), the calls (`calls`, as `superundo.pack` makes them) and the text,
 and the result has `status: "held"`. The calls and the pairing token wait in memory (`holds`; the token is never written); `release()` (the board's thread calls it) presses what is due: the same `cid`, `by: "super"`, a `start` line and the end line as always.
 `undo(token, cid, op)` is the `/api/super/undo` endpoint: `undo` cancels a held press (nothing is pressed) or presses the reverse of a done one (`superundo.reverse`; a new `cid`, `by: "person"`, `undo_of`); `redo` presses the original again (`redo_of`; a held kind is held again). `expire()`, at the board's start, writes `expired` for every held line of today that has no end.
+An undo or a redo of one press runs one at a time (`busy` for a second call). The exact calls of a press are kept in memory for the day (`kept`); the journal line carries a digest of them (`sha`, `wsha`), so that a line the journal redacted or cut is not pressed again as if it were whole (`not kept whole`).
+A held press can be cancelled after midnight: the cancel looks in `holds` first and writes its line in the journal of the day it is cancelled.
 At most MAX_PRESSES calls in one run. `run` never raises, starts no thread and holds no lock of the chat; it may take up to a minute. A pairing token is never written anywhere.
 """
 
 from __future__ import annotations
 
+import copy
 import threading
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+
+from core import tasks
 
 from . import superact, superexec, superhome, superjournal, superprompt, superundo, taskarchive, taskreview
 
@@ -70,6 +75,8 @@ class Runner:
         self.hold = hold
         self.holds: Dict[str, Dict[str, Any]] = {}  # cid -> a held press: {job, token, due} (memory only: the token is never written, and a restart expires them)
         self.gate = threading.Lock()  # the timer's press and a cancel never both take the same held press
+        self.busy: Set[str] = set()  # the press an undo or a redo is working on now: a second call for it is refused (`busy`)
+        self.kept: Dict[str, Dict[str, Any]] = {}  # cid -> the exact calls, text and old value of a press, as it was made, of today: the journal redacts and cuts, so a redo or an undo uses this when it has it
 
     # ---- what is read
     def board(self) -> List[Dict[str, Any]]:
@@ -207,6 +214,7 @@ class Runner:
                 if isinstance(call["body"].get("text"), str):
                     job["text"] = call["body"]["text"]
         self.was_before(job)
+        self.keep(job)
         if self.holds_it(key, calls):
             return self.hold_job(entry, job, token)
         state, said, wrote = self.go(job, token)
@@ -230,15 +238,65 @@ class Runner:
         return key != "reopen" or any(isinstance(call["body"].get("text"), str) and call["body"]["text"].strip() for call in calls)
 
     def was_before(self, job: Dict[str, Any]) -> None:
-        """What a reverse needs and only the board's rows tell before the press: the old title of a `rename`. (The old number of a `review set` comes in the board's answer.)"""
-        if job["key"] != "rename":
+        """What a reverse needs and only the board's rows tell before the press: the old title of a `rename`, and what a reopen would be after a `close` or `accept` (`reopen`). (The old number of a `review set` comes in the board's answer.)"""
+        if job["key"] not in ("rename", "close", "accept"):
             return
         try:
             row = superact.row_of(self.board(), job["task"])
         except Exception:  # noqa: BLE001 - not read: the press has no undo
             return
-        if row is not None and isinstance(row.get("title"), str):
-            job["was"] = row["title"]
+        if row is None:
+            return
+        if job["key"] == "rename":
+            if isinstance(row.get("title"), str):
+                job["was"] = row["title"]
+            return
+        job["reopen"] = self.reopen_of(row, job["task"])
+
+    def reopen_of(self, row: Dict[str, Any], task: str) -> str:
+        """What a reopen of this task would be once it is closed: `same`, `new` (it was promoted: a new round, DEV/ moves aside), `refused`, or "" when not known. The row says it when it carries `reopen`; else the task's own file does."""
+        found = row.get("reopen")
+        if isinstance(found, dict) and found.get("mode") in ("same", "new", "refused"):
+            return str(found["mode"])
+        try:
+            data = tasks.read(self.root, task)
+        except Exception:  # noqa: BLE001 - not read: not known
+            return ""
+        if not isinstance(data, dict):
+            return ""
+        promote = data.get("promote")
+        state = str(promote.get("state") or "none") if isinstance(promote, dict) else "none"
+        return "new" if state == "done" else "refused" if state == "partial" else "same"
+
+    def keep(self, job: Dict[str, Any]) -> None:
+        """Keep the exact calls, text and old title of a press in memory for the day (never written, never the token)."""
+        day = superhome.local_day(self.now())
+        with self.gate:
+            for old in [name for name, one in self.kept.items() if one.get("day") != day]:
+                del self.kept[old]
+            one: Dict[str, Any] = {"day": day, "calls": copy.deepcopy(job["calls"])}
+            for name in ("text", "was"):
+                if name in job:
+                    one[name] = job[name]
+            self.kept[job["cid"]] = one
+
+    def remember(self, cid: str, **more: Any) -> None:
+        with self.gate:
+            if cid in self.kept:
+                self.kept[cid].update(more)
+
+    def recalled(self, info: Dict[str, Any]) -> None:
+        """Put what memory has of the press into what the journal told (the exact text and calls; the journal may have redacted or cut them)."""
+        one = self.kept.get(str(info.get("cid")))
+        if not one or one.get("day") != superhome.local_day(self.now()):
+            return
+        info["calls"], info["calls_whole"] = copy.deepcopy(one["calls"]), True
+        if "text" in one:
+            info["text"] = one["text"]
+        if "was" in one:
+            info["was"], info["has_was"], info["was_whole"] = one["was"], True, True
+        if isinstance(one.get("changed"), bool):
+            info["changed"] = one["changed"]
 
     def fields(self, job: Dict[str, Any]) -> Dict[str, Any]:
         """The fields every `did` line of a press has: the person or the agent, the task, the act, the `cid`, and `undo_of` / `redo_of` when it is the reverse or the repeat of an earlier press."""
@@ -251,9 +309,14 @@ class Runner:
             line["text"] = job["text"]
         if "was" in job:
             line["was"] = job["was"]
+            if isinstance(job["was"], str):
+                line["wsha"] = superundo.digest(job["was"])
+        if "reopen" in job:
+            line["reopen"] = job["reopen"]
         packed = superundo.pack(job["calls"], job.get("text")) if job["key"] in superundo.REDO_ACTS else ""
         if packed:
             line["calls"] = packed
+            line["sha"] = superundo.calls_digest(job["calls"], job.get("text"))
         return line
 
     def hold_job(self, entry: Dict[str, Any], job: Dict[str, Any], token: str) -> Dict[str, Any]:
@@ -264,7 +327,7 @@ class Runner:
         if not self.log(**line):
             return self.result(entry, "failed", "the journal could not be written")  # no line, no hold
         with self.gate:
-            self.holds[job["cid"]] = {"job": job, "token": token, "due": due}
+            self.holds[job["cid"]] = {"job": job, "token": token, "due": due, "day": superhome.local_day(self.now())}
         self.presses += len(job["calls"])
         found = self.result(entry, "held")
         if isinstance(job.get("text"), str):
@@ -276,7 +339,7 @@ class Runner:
         cid, task, key = job["cid"], job["task"], job["key"]
         if not self.log(**self.start_fields(job, "start")):
             return "failed", "the journal could not be written", ""  # no line, no press
-        state, said, wrote, was = "done", "", "", None
+        state, said, wrote, was, changed = "done", "", "", None, None
         for number, call in enumerate(job["calls"]):
             call_cid = job["ids"][number]
             try:
@@ -301,6 +364,8 @@ class Runner:
             found = body.get("result") if isinstance(body.get("result"), dict) else {}
             if key == "review set" and isinstance(found.get("was"), int) and not isinstance(found.get("was"), bool):
                 was = found["was"]
+            if key == "task link" and isinstance(found.get("changed"), bool):
+                changed = found["changed"]
             if call.get("wait") == "unpaused" and not self.unpaused(task):
                 state, said = "failed", "the task is still paused"
                 break
@@ -309,6 +374,10 @@ class Runner:
             end["why"] = said
         if was is not None:
             end["was"] = was
+            self.remember(cid, was=was)
+        if changed is not None:
+            end["changed"] = changed
+            self.remember(cid, changed=changed)
         self.log(**end)
         return state, said, wrote
 
@@ -357,27 +426,59 @@ class Runner:
         return "c-" + uuid.uuid4().hex[:16]
 
     def undo(self, token: Any, cid: Any, op: Any) -> Dict[str, Any]:
-        """`{cid, op}` of `/api/super/undo` (the caller has checked that the browser is paired). `{ok: true, state, due?}` or `{ok: false, why}` with a short plain reason."""
+        """`{cid, op}` of `/api/super/undo` (the caller has checked that the browser is paired). `{ok: true, state, due?}` or `{ok: false, why}` with a short plain reason. One call at a time for one press: a second one gets `busy`."""
         if op not in ("undo", "redo"):
             return {"ok": False, "why": "op"}
         if not isinstance(token, str) or not token:
             return {"ok": False, "why": "unpaired"}
+        if not isinstance(cid, str) or not cid:
+            return {"ok": False, "why": "unknown"}
+        with self.gate:
+            if cid in self.busy:
+                return {"ok": False, "why": "busy"}
+            self.busy.add(cid)
+        try:
+            return self.undo_one(token, cid, op)
+        finally:
+            with self.gate:
+                self.busy.discard(cid)
+
+    def held_of(self, cid: str) -> Optional[str]:
+        """The key in `holds` of the held press the person means by `cid`: the press itself, or the redo of it that is held now."""
+        with self.gate:
+            if cid in self.holds:
+                return cid
+            for name, held in self.holds.items():
+                if held["job"]["extra"].get("redo_of") == cid:
+                    return name
+        return None
+
+    def undo_one(self, token: str, cid: str, op: str) -> Dict[str, Any]:
+        if op == "undo":
+            name = self.held_of(cid)  # memory first: a press held before midnight is in yesterday's journal, not today's
+            if name is not None:
+                return self.cancel(name)
         found = superjournal.read(self.root, superhome.local_day(self.now()))
         if found.get("problem") not in ("", "missing"):
             return {"ok": False, "why": "the journal cannot be read"}
         info = superundo.trace(found["lines"], cid)
-        if info is None:
+        if info is None or info.get("derived"):  # a reverse or a repeat is not a press to take back: the person redoes the original
             return {"ok": False, "why": "unknown"}
+        self.recalled(info)
         state, key = info["state"], info["act"]
+        if state == "start":
+            return {"ok": False, "why": "busy"}
         if op == "undo":
             if state == "held":
-                return self.cancel(info)
+                return self.cancel(info["cur"])
             if state == "undone":
                 return {"ok": False, "why": "already undone"}
             if state != "done":
                 return {"ok": False, "why": "none"}
             back = superundo.reverse(info)
             if back is None:
+                if (key == "rename" and not info.get("was_whole", True)) or (key == "task link" and not info.get("calls_whole", True)):
+                    return {"ok": False, "why": "not kept whole"}
                 return {"ok": False, "why": "already pressed" if key in superundo.HOLD_ACTS else "none"}
             name, path, body = back
             job = {"task": info["task"], "cid": self.fresh(), "key": name, "calls": [{"path": path, "body": body}], "by": "person", "extra": {"undo_of": info["cid"]}}
@@ -387,7 +488,9 @@ class Runner:
             return {"ok": False, "why": "held" if state == "held" else "not undone"}
         if not info.get("calls"):
             return {"ok": False, "why": "none"}
-        job = {"task": info["task"], "cid": self.fresh(), "key": key, "calls": info["calls"], "by": "person", "extra": {"redo_of": info["cid"]}}
+        if not info.get("calls_whole", True):
+            return {"ok": False, "why": "not kept whole"}  # the journal redacted or cut what it kept: not pressed again as if it were the original
+        job = {"task": info["task"], "cid": self.fresh(), "key": key, "calls": copy.deepcopy(info["calls"]), "by": "person", "extra": {"redo_of": info["cid"]}}
         if isinstance(info.get("text"), str):
             job["text"] = info["text"]
         job["ids"] = [job["cid"]] + [self.fresh() for _ in info["calls"][1:]]
@@ -396,20 +499,23 @@ class Runner:
             line = self.start_fields(job, "held")
             line["due"] = due.strftime("%Y-%m-%dT%H:%M:%SZ")
             if not self.log(**line):
-                return {"ok": False, "why": "the journal could not be written"}
+                return {"ok": False, "why": "the journal cannot be written"}
             with self.gate:
-                self.holds[job["cid"]] = {"job": job, "token": token, "due": due}
+                self.holds[job["cid"]] = {"job": job, "token": token, "due": due, "day": superhome.local_day(self.now())}
             return {"ok": True, "state": "held", "due": line["due"]}
         return self.person_press(job, token, "done", info)
 
-    def cancel(self, info: Dict[str, Any]) -> Dict[str, Any]:
-        """Take back a held press: nothing is pressed. A press the timer took already is not held any more."""
+    def cancel(self, name: str) -> Dict[str, Any]:
+        """Take back a held press (`name`: its key in `holds`): nothing is pressed. A press the timer took already is not held any more. A press held on an earlier day is written to the journal of today, with its calls and text, so that it can be redone."""
         with self.gate:
-            held = self.holds.pop(info["cur"], None)
+            held = self.holds.pop(name, None)
         if held is None:
             return {"ok": False, "why": "already pressed"}
         job = held["job"]
-        self.log(**dict(self.fields(job), state="undone", by="person"))
+        if held.get("day") not in (None, superhome.local_day(self.now())):
+            self.log(**dict(self.start_fields(job, "undone"), by="person"))
+        else:
+            self.log(**dict(self.fields(job), state="undone", by="person"))
         return {"ok": True, "state": "undone"}
 
     def person_press(self, job: Dict[str, Any], token: str, state: str, info: Dict[str, Any]) -> Dict[str, Any]:

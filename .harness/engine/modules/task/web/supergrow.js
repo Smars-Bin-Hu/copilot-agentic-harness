@@ -267,7 +267,7 @@ const SUPERGROW = (function () {
     if (names.length || answer.names_trusted === false) sections.push(h("div", {class: "sg-shelf"}, h("h4", null, t("super.lines.names.shelf"), " ", h("span", null, names.length)), answer.names_trusted === false ? trustNote() : null, names.map(nameRow)));
     const born = /^\d{4}-\d{2}-\d{2}$/.test(str(answer.since)) ? str(answer.since) : countOf(answer).since;
     const days = born ? Math.max(1, Math.round((Date.now() - Date.parse(born + "T00:00:00")) / 86400000)) : 0;
-    head.textContent = born && days ? t("super.grow.learned.followed", {n: days}) : "";
+    head.textContent = born && days ? t(days === 1 ? "super.grow.learned.followed.one" : "super.grow.learned.followed", {n: days}) : "";
     head.title = born ? t("super.grow.learned.days", {date: born}) : "";
     const empty = sections.length === 3 && ["rule", "fact", "skill"].every((shelf) => !list(shelves[shelf]).length && ![...gone.values()].some((one) => one.shelf === shelf));
     body.replaceChildren(...(empty ? [h("div", {class: "sg-none"}, t("super.grow.learned.empty"))] : sections));

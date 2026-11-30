@@ -5790,5 +5790,6 @@
   "super.lines.routine.state.on": "On",
   "super.lines.routine.state.archived": "Archived",
   "super.lines.names.shelf": "Names you use",
-  "super.lines.names.untrusted": "The names file was changed outside the board. The agent does not use it until you trust it."
+  "super.lines.names.untrusted": "The names file was changed outside the board. The agent does not use it until you trust it.",
+  "super.grow.learned.followed.one": "Followed you 1 day"
 }

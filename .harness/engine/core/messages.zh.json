@@ -5790,5 +5790,6 @@
   "super.lines.routine.state.on": "已转正",
   "super.lines.routine.state.archived": "已归档",
   "super.lines.names.shelf": "你用的叫法",
-  "super.lines.names.untrusted": "叫法文件是在看板外改的。你信任它之前，它不会被用。"
+  "super.lines.names.untrusted": "叫法文件是在看板外改的。你信任它之前，它不会被用。",
+  "super.grow.learned.followed.one": "跟了你 1 天"
 }

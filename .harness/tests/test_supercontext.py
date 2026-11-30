@@ -428,6 +428,20 @@ class ReviewTests(ContextCase):
         self.say("next day")
         self.assertEqual(len(self.lines("review")), 1)  # a new day, a new record: one line again (the oldest due item)
 
+    def test_a_review_line_put_in_by_another_path_counts_as_the_one_of_the_day(self) -> None:
+        """The second "Still want" of one day (seen in a scenario): a review line added with `add_lines` had not set the day, so the first ask added another."""
+        self.teach()
+        self.when = datetime(2026, 12, 17, 9, 30)
+        line = supercontext.review_line(self.root, "2026-12-17")
+        self.assertIsNotNone(line)
+        self.brain.add_lines([line])
+        self.say("the first ask of the day")
+        self.say("and another")
+        self.assertEqual(len(self.lines("review")), 1)
+        self.when = datetime(2026, 12, 18, 9, 30)
+        self.say("next day")
+        self.assertEqual(len(self.lines("review")), 1)
+
     def test_a_summary_does_not_give_the_line_and_the_model_is_not_called_for_it(self) -> None:
         self.teach()
         self.when = datetime(2026, 12, 20, 9, 30)

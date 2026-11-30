@@ -1040,7 +1040,7 @@ class Brain:
                 supernames.tidy(self.root, open_tasks)
             seen = supercontext.remember_tasks(self.root, open_tasks)
             lines = supercontext.hand_lines(self.root)
-            if kind == "ask" and rec.get("review_day") != today:
+            if kind == "ask" and rec.get("review_day") != today and not any(isinstance(item, dict) and item.get("kind") == "review" for item in rec["lines"]):  # one line a day: a review line put in by another path counts
                 one = supercontext.review_line(self.root, today)
                 if one is not None:
                     lines.append(one)
@@ -1076,6 +1076,8 @@ class Brain:
             rec["lines"] = (rec["lines"] + [dict(item) for item in items])[-supercontext.LINES_KEPT:]
             if review_day:
                 rec["review_day"] = review_day
+            elif any(isinstance(item, dict) and item.get("kind") == "review" for item in items):
+                rec["review_day"] = self.now().date().isoformat()
             self.save(rec)
 
     def note_pick(self, pick: Optional[Dict[str, str]]) -> None:

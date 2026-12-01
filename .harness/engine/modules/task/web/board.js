@@ -172,7 +172,7 @@ function homeMark() {
   }
   const rule = () => h("div", {class: "br-hr", role: "separator"});
   function menuItem(label, run, extra) {
-    const node = h("button", {type: "button", class: "act item" + (extra && extra.cls ? " " + extra.cls : ""), role: "menuitem", title: extra && extra.tip ? extra.tip : null}, extra && extra.on ? uiIcon("check", 14, "br-on") : h("span", {class: "br-sp"}), label);
+    const node = h("button", {type: "button", class: "act item" + (extra && extra.cls ? " " + extra.cls : ""), role: "menuitem", title: extra && extra.tip ? extra.tip : null}, extra && extra.on ? uiIcon("check", 14, "br-on") : extra && "on" in extra ? h("span", {class: "br-sp"}) : null, label);
     node.addEventListener("click", run);
     return node;
   }
@@ -200,6 +200,7 @@ function homeMark() {
       else if (row.status === "closed") { const arch = items.find((item) => item.action === "archive"); if (arch) { main = actionButton(row, arch, "br-main"); used.add(arch); } }
     }
     if (main && main.classList.contains("act") && !main.classList.contains("ro-ic")) main.classList.add("br-main");
+    if (main && hot && !main.getAttribute("title") && !main.disabled) main.title = [waitText(row), waitTip(row)].filter(Boolean).join("\n");  // what the button answers, on hover and on a long press
     const rest = items.filter((item) => !used.has(item));
     const common = rest.filter((item) => !DANGER.includes(item.action) && CONTROLS.includes(item.action) === false);
     const controls = rest.filter((item) => CONTROLS.includes(item.action) && !DANGER.includes(item.action));
@@ -208,7 +209,7 @@ function homeMark() {
   }
   function rowMenu(row, got, button, byKey) {
     const nodes = [];
-    if (DATA.serve && row.status !== "new") nodes.push(menuItem(t("desk.open"), () => openTask(row)));
+    if (DATA.serve && row.status !== "new") nodes.push(menuItem(t("br.open"), () => openTask(row)));
     nodes.push(...got.common.map((item) => actionButton(row, item, "item")));
     if (got.goOn) nodes.push(goOnButton(row.name, "item"));
     nodes.push(...got.controls.map((item) => actionButton(row, item, "item")));
@@ -303,7 +304,7 @@ function homeMark() {
   }
   function clockCell(row) {
     const brief = figures(row);
-    const node = h("span", {class: "c-clock fact", tabindex: "0", "aria-label": t("board.col.time") + " " + (brief ? clock(brief.active_s) : "-")}, uiIcon("clock", 14), h("b", null, brief ? clock(brief.active_s) : "–"));
+    const node = h("span", {class: "c-clock fact", tabindex: "0", "aria-label": t("board.col.time") + " " + (brief ? clock(brief.active_s) : "-")}, uiIcon("clock", 14), h("b", null, brief ? shortClock(brief.active_s) : "\u2013"));
     return tipped(node, () => timeCard(row));
   }
   function creditsCell(row) {
@@ -335,7 +336,7 @@ function homeMark() {
   function waitCell(row) {
     if (!(row.waiting && row.waited_s !== null && row.waited_s !== undefined) || row.status === "closed") return h("span", {class: "wt"});
     const since = row.waiting_from || row.waiting_since || "";
-    const node = h("span", {class: "fact wt", tabindex: "0", "aria-label": t("board.col.waited") + " " + clock(row.waited_s)}, uiIcon("hourglass", 14), h("b", null, liveClock(row.waited_s)));
+    const node = h("span", {class: "fact wt", tabindex: "0", "aria-label": t("board.col.waited") + " " + clock(row.waited_s)}, uiIcon("hourglass", 14), h("b", null, liveClock(row.waited_s, true)));
     return h("span", {class: "wt"}, tipped(node, () => h("div", null, cardHead(t("br.wait.tip", {time: clock(row.waited_s + 0), at: since ? when(since, 11, 16) : "-"})), waitText(row) ? mute(waitText(row)) : null)));
   }
   function nameCell(row) {
@@ -455,6 +456,32 @@ function homeMark() {
     elsewhereBox.replaceChildren(h("span", {class: "sdw waits", title: t("board.held.tip")}, t(list.length === 1 ? "board.held.title.one" : "board.held.title", {n: list.length})), open);
   }
 
+  // 1.9.x views: begin
+  // The rows come from STORE in the frame they change, and nothing asks /api/board. A page with no store (a saved copy) draws what it was saved with.
+  const stored = () => typeof STORE !== "undefined" && STORE.on();
+  // What the board's answer holds, made from the store: the other keys keep what the page has until the stream brings them (meta.extra).
+  function storeData() {
+    const meta = STORE.meta(), seen_ = STORE.read();
+    return Object.assign({as_of: asOf, archive_to: archiveTo, vscode, kb_found: DATA.serve && DATA.serve.kb_found, space: DATA.serve && DATA.serve.space}, meta.extra,
+      {rows: seen_.rows, hidden: meta.hidden === undefined ? hidden : meta.hidden, making: seen_.making(), intents: seen_.ver, partial: seen_.partial});
+  }
+  function follow() {
+    const data = storeData();
+    if (openMenu) { later = data; return; }
+    later = null;
+    apply(data);
+  }
+  function onStore() { follow(); paintLink(); }
+  // The live updates (1.9): after 10 s without the stream the plug says so (amber: asks every 20 s, red: no answer). It goes at once when the stream is back.
+  let linkShown = false, linkTimer = 0;
+  function paintLink() {
+    const state = stored() ? STORE.link() : "stream";
+    if (state === "stream") { clearTimeout(linkTimer); linkTimer = 0; if (linkShown) { linkShown = false; paintSystems(); } return; }
+    if (!linkShown && !linkTimer) linkTimer = setTimeout(() => { linkTimer = 0; if (stored() && STORE.link() !== "stream") { linkShown = true; paintSystems(); } }, 10000);
+    if (linkShown) paintSystems();
+  }
+
+  // 1.9.x views: end
   // --- the systems mark (F6): one plug, no words. All fine: quiet grey. One that needs a look: the plug takes its colour and a dot that shows without a hover.
   // Its card lists every system with its state and why: the agent host, the pairing, Company Context (what the knowledge base has), the live updates.
   const pairNode = typeof SERVE !== "undefined" ? SERVE.pairMark() : null;  // serve.js keeps the pairing state on this node (asked once: asking paints it again)
@@ -480,15 +507,6 @@ function homeMark() {
       h("tr", null, h("td", null, h("i", {class: "sysd " + item.c}), " ", item.n), h("td", null, item.w)),
       h("tr", null, h("td"), h("td", {class: "mute"}, item.tip, item.list ? item.list.map((text) => [h("br"), text]) : null))]))));
   }
-  // The live updates (1.9): after 10 s without the stream the plug says so (amber: asks every 20 s, red: no answer). It goes at once when the stream is back.
-  let linkShown = false, linkTimer = 0;
-  function paintLink() {
-    const state = stored() ? STORE.link() : "stream";
-    if (state === "stream") { clearTimeout(linkTimer); linkTimer = 0; if (linkShown) { linkShown = false; paintSystems(); } return; }
-    if (!linkShown && !linkTimer) linkTimer = setTimeout(() => { linkTimer = 0; if (stored() && STORE.link() !== "stream") { linkShown = true; paintSystems(); } }, 10000);
-    if (linkShown) paintSystems();
-  }
-
   // --- Off work and back to work (M38-2): one icon button that flips. Every open task that waits for the person, or is not at work, is paused at once, and later only those are taken back.
   // A task under autorun, and one really at work, is left. Served, the button acts; a page on disk copies the command. Both show when both have something to do.
   const shift = h("span", {class: "shift"});
@@ -654,6 +672,7 @@ function homeMark() {
       return node;
     };
     seg.replaceChildren(button("needs"), button("all"));
+    filterLine.hidden = !rows.length && !making.length;  // no task: the empty state has the one New task button
     drawChips();
   }
 
@@ -663,7 +682,6 @@ function homeMark() {
   const kept = new Map();  // key -> {node, sig}
   const ids = new WeakMap();
   let nextId = 0, listAsleep = false, seen = new Map(), touched = new Set();
-  const stored = () => typeof STORE !== "undefined" && STORE.on();
   const identity = (row) => { let id = ids.get(row); if (!id) { id = ++nextId; ids.set(row, id); } return id; };
   const rowSig = (row, zone) => [stored() ? identity(row) : JSON.stringify(row), typeof INTENT !== "undefined" ? INTENT.sigOf(row.name) : "", touched.has(row.name) ? 1 : 0, selected.has(row.name) ? 1 : 0, view.select ? 1 : 0, zone, canArchive ? 1 : 0, archiveTo, current ? 1 : 0].join("|");
   function drawList() {
@@ -770,6 +788,7 @@ function homeMark() {
     if (event.defaultPrevented || event.button !== 0) return;
     const rowNode = event.target.closest(".br-row[data-name]");
     if (!rowNode || event.target.closest("a,button,input,select,textarea,label,.hover-card")) return;
+    if (event.pointerType === "touch" && event.target.closest("[data-tip],[title]") !== rowNode && event.target.closest("[data-tip],[title]")) return;  // a tap on a mark opens its card (common.js HOVER), not the task
     const row = rows.find((one) => one.name === rowNode.getAttribute("data-name"));
     if (row) openTask(row);
   });
@@ -832,19 +851,6 @@ function homeMark() {
     if (strict !== true) closeMenu();
     return Promise.resolve();
   }
-  // What the board's answer holds, made from the store: the other keys keep what the page has until the stream brings them (meta.extra).
-  function storeData() {
-    const meta = STORE.meta(), seen_ = STORE.read();
-    return Object.assign({as_of: asOf, archive_to: archiveTo, vscode, kb_found: DATA.serve && DATA.serve.kb_found, space: DATA.serve && DATA.serve.space}, meta.extra,
-      {rows: seen_.rows, hidden: meta.hidden === undefined ? hidden : meta.hidden, making: seen_.making(), intents: seen_.ver, partial: seen_.partial});
-  }
-  function follow() {
-    const data = storeData();
-    if (openMenu) { later = data; return; }
-    later = null;
-    apply(data);
-  }
-  function onStore() { follow(); paintLink(); }
   function apply(data) {
     if (data.as_of !== undefined) asOf = data.as_of;
     if (typeof CHAT !== "undefined") CHAT.seen(data.rows);

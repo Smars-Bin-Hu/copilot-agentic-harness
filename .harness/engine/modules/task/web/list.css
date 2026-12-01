@@ -64,7 +64,7 @@ html.br-board main.br-main{max-width:1180px;margin:0 auto;padding:0 28px 56px}
 .gh .chip{height:30px}
 .gh .chip .br-rot{transform:rotate(-90deg)}
 /* ---------- a row: robot | name over the details line | state | waited | the one button | ⋯ */
-.br-row{position:relative;display:grid;align-items:center;grid-template-columns:64px minmax(0,1fr) 96px 104px auto 36px;column-gap:10px;padding:12px 8px 12px 4px;border-radius:18px;transition:background .3s ease;cursor:pointer}
+.br-row{position:relative;display:grid;align-items:center;grid-template-columns:64px minmax(0,1fr) 92px 92px 172px 36px;column-gap:10px;padding:12px 8px 12px 4px;border-radius:18px;transition:background .3s ease;cursor:pointer}
 .br-row::before{content:"";position:absolute;left:18px;right:18px;top:0;height:1px;background:var(--line)}
 .gh+.br-row::before,.br-row.hot::before,.br-row.hot+.br-row::before{display:none}
 .br-row:hover{background:var(--hover)}
@@ -172,3 +172,4 @@ html.has-wall .br-list,html.has-wall .lt{background:var(--glass);border:1px soli
 html.has-wall .lt{padding:8px 10px;margin-top:12px}
 html.has-wall .br-list{padding:4px 10px 10px;margin-top:10px}
 html.lite.has-wall .br-list,html.lite.has-wall .lt{-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--flat)}
+.br-menu .act,.br-menu .act.live{font-weight:400}

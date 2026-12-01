@@ -1112,8 +1112,8 @@
     "reason": "pollEvery(seconds, tick): an interval (rows: common.pollEvery.interval)"
    },
    "setInterval": {
-    "count": 2,
-    "reason": "liveClock (common.js:124): one page timer, every second, counts the waited clocks up between the hub's time... (rows: common.pollEvery.interval, plumbing)"
+    "count": 3,
+    "reason": "liveClock (common.js:124): one page timer, every second, counts the waited clocks up between the hub's time... (rows: common.pollEvery.interval, plumbing); the hover card (HOVER, front-end rework) refills a card with a running time once a second while it is open, and asks nothing"
    }
   },
   "companion.js": {},

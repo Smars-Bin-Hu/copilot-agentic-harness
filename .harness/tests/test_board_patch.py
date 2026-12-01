@@ -133,8 +133,8 @@ class OffWorkPillTests(unittest.TestCase):
 
     def test_the_header_has_the_pill_with_the_words_in_the_hover(self) -> None:
         source = between((WEB / "board.js").read_text(encoding="utf-8"), "const realWait = ", "newSlot.replaceChildren")
-        self.assertIn('"\\u263e"', source)
-        self.assertIn('"\\u2600"', source)
+        self.assertIn('"moon"', source)  # (front-end rework) one icon button that flips: the moon, and the sun once Off work paused some
+        self.assertIn('"sun"', source)
         self.assertIn('"aria-label": words', source)
         self.assertIn('title: words + "\\n" + t(hint)', source)
         self.assertIn("node.disabled = true", source)

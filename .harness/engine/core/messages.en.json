@@ -1805,6 +1805,8 @@
   "board.mode.super": "Super agent",
   "board.mode.super.tip": "One chat for everything that waits for you, and a robot that watches your tasks. The board opens as before.",
   "board.mode.super.badge": "{n} wait for you",
+  "br.open": "Open task",
+  "br.unit.min": "{m} min",
   "br.needs": "Needs you",
   "br.all": "All",
   "br.needs.tip": "Needs you: only what waits for you",

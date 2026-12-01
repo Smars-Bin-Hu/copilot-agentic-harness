@@ -110,17 +110,26 @@ function stateOf(row, live) { return row.state === "working" && !live ? "quiet" 
 const PLAIN_WAITS = ["plan", "promote", "recover", "review", "req", "commit", "stopped", "cancelled", "go-req", "go-plan", "go-promote", "go-recover", "go-review", "outbox", "asking", "accept"];
 // A clock that goes on counting between the board's events (the hub sends the time fields at most every 30 s): the node holds the seconds of the row and the moment it was drawn, and one timer of the page
 // (it stops itself when no such node is on the page) writes seconds + the time since. Used for the "waited" of a row and the unheld time of a robot.
+// (front-end rework) A time on the surface of a row is short: 45 s, 12 min, 1 h 40 min, 2 d 3 h; the exact one is in its hover card (clock()).
+function shortClock(seconds) {
+  if (seconds === null || seconds === undefined) return "\u2013";
+  const total = Math.round(Math.max(0, seconds));
+  if (total < 60) return t("unit.seconds", {s: total});
+  if (total < 3600) return t("br.unit.min", {m: Math.floor(total / 60)});
+  if (total < 86400) return t("unit.hours", {h: Math.floor(total / 3600), m: Math.floor((total % 3600) / 60)});
+  return t("unit.days", {d: Math.floor(total / 86400), h: Math.floor((total % 86400) / 3600)});
+}
 let liveClockTimer = 0;
 function tickLiveClocks() {
   const nodes = document.querySelectorAll(".live-clock");
   for (const node of nodes) {
-    const text = clock(Number(node.getAttribute("data-s")) + Math.floor((Date.now() - Number(node.getAttribute("data-at"))) / 1000));
+    const text = (node.getAttribute("data-short") ? shortClock : clock)(Number(node.getAttribute("data-s")) + Math.floor((Date.now() - Number(node.getAttribute("data-at"))) / 1000));
     if (node.textContent !== text) node.textContent = text;
   }
   if (!nodes.length) { clearInterval(liveClockTimer); liveClockTimer = 0; }
 }
-function liveClock(seconds) {
-  const node = h("span", {class: "live-clock", "data-s": String(seconds), "data-at": String(Date.now())}, clock(seconds));
+function liveClock(seconds, short) {  // short: the row's form (shortClock)
+  const node = h("span", {class: "live-clock", "data-s": String(seconds), "data-at": String(Date.now()), "data-short": short ? "1" : null}, (short ? shortClock : clock)(seconds));
   if (!liveClockTimer && typeof setInterval === "function" && typeof document !== "undefined") liveClockTimer = setInterval(tickLiveClocks, 1000);
   return node;
 }
@@ -409,7 +418,7 @@ const HOVER = (function hoverCard() {
   if (typeof document === "undefined") return {quietly: (fn) => fn(), close() {}, open() {}, isOpen: () => false};
   if (window.HOVER) return window.HOVER;
   const WAIT = 220, LEAVE = 300, PRESS = 500, GAP = 7, EDGE = 8, GRACE = 200;
-  const SEL = "[title],[data-tip]";
+  const SEL = "[title],[data-tip],[data-tip-kept]";  // data-tip-kept: the element whose card is up (its title is kept aside meanwhile)
   const ACTION = "button,a[href],input,select,textarea,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=switch],[role=checkbox]";
   let cur = null;  // {target, card, text}
   let showTimer = 0, hideTimer = 0, pressTimer = 0, liveTimer = 0, suppress = null, lastType = "mouse", quiet = 0, focusAt = 0, watch = null, gone = null;

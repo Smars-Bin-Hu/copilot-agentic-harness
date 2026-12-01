@@ -1805,6 +1805,8 @@
   "board.mode.super": "Super agent 助手",
   "board.mode.super.tip": "把所有等你处理的事放进一个对话，并有一个机器人看着你的任务。看板仍按原样打开。",
   "board.mode.super.badge": "{n} 项等你处理",
+  "br.open": "打开任务",
+  "br.unit.min": "{m} 分",
   "br.needs": "等你",
   "br.all": "全部",
   "br.needs.tip": "等你：只看等你处理的",

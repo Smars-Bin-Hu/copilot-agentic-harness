@@ -346,3 +346,4 @@ ol.md-tl::before{content:"";position:absolute;left:calc(7.5em + 19px);top:10px;b
 article.md a{color:var(--ink);text-decoration:underline;text-decoration-color:var(--line2);text-underline-offset:3px;overflow-wrap:anywhere}article.md a:hover{text-decoration-color:var(--ink)}
 article.md a[target="_blank"]::after{content:"\2197";margin-left:2px;font-size:.85em;color:var(--soft)}
 article.md a.md-img-link::after{content:none}
+ul.checks li.done>span:not(.box){text-decoration:none}  /* a step done is grey, not struck through: its code chips stay readable (markdown prototype) */

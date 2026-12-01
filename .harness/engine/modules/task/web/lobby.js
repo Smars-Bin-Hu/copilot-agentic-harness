@@ -20,7 +20,9 @@ function makingInfo(item) {
   if (item.slow) tips.push(t("waits.stage.slow", {min: Math.max(3, Math.floor((secs || 0) / 60))}));
   if (secs !== null && ["asking", "sent", "judge", "opening"].includes(stage)) tips.push(t("waits.stage.since", {time: makingClock(secs)}));
   if (item.warn) tips.push(item.warn);
-  return {stage, tone, tips, text: stage === "asking" ? t("waits.stage.asking") : stage === "sent" ? t("waits.stage.sent") : stage === "judge" ? t("waits.stage.judge") : stage === "opening" ? t("waits.stage.opening") : stage === "refused" ? t(item.pending ? "waits.stage.notmade" : "waits.stage.refused") : t("waits.stage.lost"), timed: secs !== null && ["asking", "sent", "judge", "opening"].includes(stage), stamp: item.stage_since};
+  const queued = stage === "asking" && item.queued > 0;  // ext-startup: it waits until fewer new chats are starting their harness extension
+  if (queued) tips.unshift(t("waits.stage.queued.tip", {n: item.queued}));
+  return {stage, tone, tips, text: queued ? t("waits.stage.queued", {n: item.queued}) : stage === "asking" ? t("waits.stage.asking") : stage === "sent" ? t("waits.stage.sent") : stage === "judge" ? t("waits.stage.judge") : stage === "opening" ? t("waits.stage.opening") : stage === "refused" ? t(item.pending ? "waits.stage.notmade" : "waits.stage.refused") : t("waits.stage.lost"), timed: secs !== null && ["asking", "sent", "judge", "opening"].includes(stage), stamp: item.stage_since};
 }
 function makingTip(item) { return makingInfo(item).tips.join("\n"); }
 function makingDismiss(item) {
@@ -45,12 +47,12 @@ function makingRetry(item) {
 // (hook extension) The one button of a new task whose chat the board did not make because the harness could not judge its calls: Turn on and send (extensions are off in the agent host), else Check again.
 // Either way the board looks again and, when it may, makes the chat with what was typed.
 function makingGuard(item) {
-  const turnOn = item.guard === "off";
-  const label = t(turnOn ? "desk.guard.turnon" : "desk.guard.check");
-  const go = h("button", {type: "button", class: "act mk-retry", title: t(turnOn ? "desk.guard.turnon.tip" : "desk.guard.check.tip")}, label);
+  const turnOn = item.guard === "off", again = item.guard === "nostart";  // ext-startup: nostart: its first turn was stopped, the extension did not start: Try again makes the chat anew
+  const label = t(turnOn ? "desk.guard.turnon" : again ? "desk.waits.retry" : "desk.guard.check");
+  const go = h("button", {type: "button", class: "act mk-retry", title: t(turnOn ? "desk.guard.turnon.tip" : again ? "desk.guard.stopped.tip" : "desk.guard.check.tip")}, label);
   go.addEventListener("click", (event) => {
     event.stopPropagation(); go.disabled = true; go.textContent = t("board.serve.working");
-    ACTIONS.call("/api/guardon", Object.assign({task: item.name}, turnOn ? {} : {check: true}), {act: "guardon"}).then(() => SERVE.done(), (error) => { go.disabled = false; go.textContent = label; SERVE.failed(error); });
+    ACTIONS.call("/api/guardon", Object.assign({task: item.name}, turnOn ? {} : {check: true}, again ? {again: true} : {}), {act: "guardon"}).then(() => SERVE.done(), (error) => { go.disabled = false; go.textContent = label; SERVE.failed(error); });
   });
   return go;
 }

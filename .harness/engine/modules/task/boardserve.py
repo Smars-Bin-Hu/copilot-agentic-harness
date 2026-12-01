@@ -416,10 +416,11 @@ def shown_name(root: Path, task: Any) -> str:
 def guarded_making(item: Dict[str, Any], guard: Dict[str, Any]) -> bool:
     """(hook extension) A new task whose chat the board did not make because the harness could not judge its calls (the row's error is `unguarded` or the guard's code): the row gets the reason
     in the board's words and `guard`, the code that picks its one button (Turn on and send, Check again). False: not such a row, nothing changed."""
-    if not (item.get("error") == "unguarded" or (guard.get("state") == "off" and item.get("error") in judgeguard.REASONS)):
+    stopped = guard.get("state") == "nostart" and item.get("error") == "nostart"  # ext-startup: its first turn was stopped: the extension did not start (Copilot gave up on it)
+    if not (stopped or item.get("error") == "unguarded" or (guard.get("state") == "off" and item.get("error") in judgeguard.REASONS)):
         return False
     item["error"] = vslink.guard_view(guard).get("reason") or say("send.refused.unguarded")
-    item["guard"] = str(guard.get("why") or "") if guard.get("state") == "off" else ""
+    item["guard"] = "nostart" if stopped else str(guard.get("why") or "") if guard.get("state") == "off" else ""
     return True
 
 
@@ -2761,6 +2762,7 @@ class Board:
         task = resolved if exists else name
         if exists:
             task_ops.require_open(tasks.read(self.root, task) or {})
+        guard = self.link.guard_of(task)  # read before `guard_on`, which clears it
         try:
             self.link.guard_on(task, data.get("check") is not True)
         except vslink.Refused as error:
@@ -2769,9 +2771,16 @@ class Board:
             raise CommandError(ahp_scrub(error)) from None
         if not exists:
             return {"guard": "on", "made": self.link.remake(name)}
+        if data.get("again") is True and guard.get("state") in ("nostart", "lost", "unjudged"):  # ext-startup: the same live session never gets its extension back (Copilot gives up on it after 30 s): let the chat go and take it again first
+            try:
+                self.link.rejoin(task)
+            except vslink.Refused as error:
+                raise CommandError(self.refusal(error.why)) from None
+            except Exception as error:  # noqa: BLE001
+                raise CommandError(ahp_scrub(error)) from None
         kept = self.link.take_refused(task)
         found = tasks.read(self.root, task) or {}
-        if not kept and data.get("again") is True:  # a turn the board stopped: a short "go on" in the same chat starts the extension again
+        if not kept and data.get("again") is True:  # a turn the board stopped: a short "go on" in the chat taken again starts the extension again
             text, _problem = chatsend.steer_text(GO_ON, chatsend.reply_of(self.root, task))
             kept = {"text": text, "model": chatsend.model_of(found), "attachments": []}
         if not kept:

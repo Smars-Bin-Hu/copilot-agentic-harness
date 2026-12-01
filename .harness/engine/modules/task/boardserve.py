@@ -1503,7 +1503,20 @@ class Board:
             found["actions"] = [item for item in found["actions"] if item["action"] not in ("steer", "stop")] + [{"action": "steer", "command": ""}, {"action": "stop", "command": ""}]
         found["settings"] = self.settings_of(found["task"])
         found["reply_lang"] = chatsend.reply_of(self.root, found["task"])
+        row = self.peek_row(found["name"])  # the head of the task page: time and credits of all rounds, and the brain level when the board has one (memory only, never a build)
+        found["brief"] = (row or {}).get("brief") or found.get("brief")
+        if isinstance((row or {}).get("think"), dict):
+            found["think"] = row["think"]
         return found
+
+    def peek_row(self, name: str) -> Optional[Dict[str, Any]]:
+        """The row of the task in the hub's last snapshot, from memory (`peek` never builds); None without one."""
+        try:
+            snap = self.hub.peek() if self.hub is not None and hasattr(self.hub, "peek") else None
+            found = snap["rows"].get(name) if snap is not None else None
+            return found if isinstance(found, dict) else None
+        except Exception:  # noqa: BLE001 - the head then shows no numbers
+            return None
 
     def part_value(self, name: str, part: str) -> Dict[str, Any]:
         """The keys of one part of the task page (1.9.x, taskparts). `core` is decorated like the desk and tells the hub when the page is behind its row."""
@@ -2557,6 +2570,8 @@ class Board:
         step = str(data.get("step", ""))
         if step == "list":
             return {"skills": skillboard.skills(self.root)}
+        if step == "menu":  # the `/ Skill` menu of Say something on a task page: every skill, and which only a person starts
+            return {"skills": skillsend.menu(self.root)}
         if step == "options":  # the model picker of a dialog that sends to an agent (1.6.101): the models, the task's own model, and the default of a short one-off chat
             task = task_ops.resolve(self.root, str(data["task"])) if data.get("task") else ""
             own = chatsend.model_of(tasks.read(self.root, task) or {}) if task else None

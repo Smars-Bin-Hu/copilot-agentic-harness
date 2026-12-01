@@ -35,6 +35,20 @@ class MessageTests(unittest.TestCase):
         self.assertEqual((found["name"], found["keep_model"]), ("old-job", False))
 
 
+class MenuTests(unittest.TestCase):
+    """Front-end rework (F7): the `/ Skill` menu of a task page lists every skill of the copy, with the ones only a person starts marked."""
+
+    def test_every_skill_is_listed_with_its_first_sentence_and_who_starts_it(self) -> None:
+        found = {item["name"]: item for item in skillsend.menu(support.REPO)}
+        on_disk = sorted(path.parent.name for path in (support.REPO / ".github" / "skills").glob("*/SKILL.md"))
+        self.assertEqual(sorted(found), on_disk)
+        self.assertTrue(found["harness-task-report"]["person"])  # disable-model-invocation: true
+        self.assertFalse(found["harness-my-task"]["person"])
+        for item in found.values():
+            self.assertLessEqual(len(item["about"]), skillsend.MENU_ABOUT + 3, item["name"])
+            self.assertNotIn("\n", item["about"])
+
+
 class ViewTests(unittest.TestCase):
     def test_a_view_is_worked_out_on_a_thread_and_kept(self) -> None:
         view = kbview.View(support.REPO)

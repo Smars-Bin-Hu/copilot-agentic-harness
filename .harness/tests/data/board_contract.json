@@ -38,7 +38,7 @@
   "companion.js": {},
   "companytab.js": {},
   "desk.js": {
-   "/api/act": 8,
+   "/api/act": 9,
    "/api/chatconfig": 1,
    "/api/compact": 1,
    "/api/desk": 1,
@@ -575,7 +575,7 @@
    },
    "/snapshot/": {
     "callers": [
-     "desk.js"
+     "task.js"
     ]
    },
    "/task/": {

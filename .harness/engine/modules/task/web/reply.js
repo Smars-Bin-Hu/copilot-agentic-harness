@@ -75,29 +75,106 @@ const REPLY = (function () {
   const go = h("button", {type: "button", class: "act hot live big"}, t("desk.reply.send"));
   const later = h("button", {type: "button", class: "act", hidden: "", title: t("desk.reply.queue.tip")}, t("desk.reply.queue"));
   const waiting = h("div", {class: "rp-q", hidden: ""});  // the queued messages of the chat
-  // The skills that work on this task (1.6.64): a click puts the slash command in the box, and the person presses Send. Nothing goes by itself.
-  const skillRow = h("div", {class: "rp-skills", hidden: ""});
-  function fillSkills() {
-    if (skillRow.dataset.done) return;
-    skillRow.dataset.done = "1";
-    SERVE.post("/api/skill", {step: "list"}).then((data) => {
-      const items = data.result.skills.filter((item) => item.opens === "reply" && (item.place.includes("task") || item.place.includes("all")));
-      skillRow.replaceChildren(...items.map((item) => {
-        const chip = h("button", {type: "button", class: "chip", title: item.about}, item.label);
-        chip.addEventListener("click", () => { box.value = "/" + item.name + " " + box.value; box.dispatchEvent(new Event("input", {bubbles: true})); box.focus(); });
-        return chip;
-      }));
-      skillRow.hidden = !items.length;
-    }, () => { delete skillRow.dataset.done; });
+  // The `/ Skill` menu (front-end rework, F7): every skill of this copy that a person may start, grouped by the word before the first dash (harness-, generic-, a domain's or the company's),
+  // with a search. A pick puts `/<skill> ` at the start of the box; the person presses Send. Nothing goes by itself. A skill marked `disable-model-invocation: true` is one only a person starts: it says so
+  // on hover. There is no mark yet for a skill meant only for agents, so every other skill is listed too.
+  const SEARCH = ["M7 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10z", "M10.6 10.6L14 14"];
+  const PERSON = ["M8 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z", "M3 14a5 5 0 0 1 10 0"];
+  const skill = {items: null, loading: false, open: false, failed: "", at: 0};
+  const skillBtn = h("button", {type: "button", class: "act rp-skill-b", "aria-haspopup": "listbox", "aria-expanded": "false", title: t("desk.rw.skill.tip")}, h("b", null, "/"), " " + t("desk.rw.skill"), icon(["M4.5 6.5L8 10l3.5-3.5"], 12));
+  const skillFind = h("input", {type: "search", class: "rp-skill-find", placeholder: t("desk.rw.skill.find"), "aria-label": t("desk.rw.skill.find"), autocomplete: "off", spellcheck: "false"});
+  const skillList = h("div", {class: "rp-skill-list", role: "listbox", "aria-label": t("desk.rw.skill")});
+  const skillMenu = h("div", {class: "rp-skill-menu", hidden: ""}, h("label", {class: "rp-skill-s"}, icon(SEARCH, 14), skillFind), skillList);
+  const groupOf = (name) => name.split("-")[0];
+  const GROUP_ORDER = ["harness", "generic"];
+  function skillRows() {
+    if (skill.loading) return [h("p", {class: "sub rp-skill-note"}, t("desk.loading"))];
+    if (skill.failed) return [h("p", {class: "bad rp-skill-note"}, skill.failed)];
+    const words = skillFind.value.trim().toLowerCase().replace(/^\//, "");
+    const found = (skill.items || []).filter((item) => !words || item.name.includes(words) || item.about.toLowerCase().includes(words));
+    if (!found.length) return [h("p", {class: "sub rp-skill-note"}, t("desk.rw.skill.none"))];
+    const groups = [...new Set(found.map((item) => groupOf(item.name)))].sort((a, b) => {
+      const ia = GROUP_ORDER.indexOf(a), ib = GROUP_ORDER.indexOf(b);
+      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
+    });
+    const rows = [];
+    let index = 0;
+    for (const group of groups) {
+      const mine = found.filter((item) => groupOf(item.name) === group);
+      rows.push(h("div", {class: "rp-skill-g", role: "presentation"}, group + "-", h("span", null, " · " + mine.length)));
+      for (const item of mine) {
+        const at = index++;
+        const row = h("button", {type: "button", role: "option", class: "rp-skill-o" + (at === skill.at ? " on" : ""), "data-at": String(at), "aria-selected": String(at === skill.at),
+          title: [("/" + item.name + (item.hint ? " " + item.hint : "")), item.about, item.person ? t("desk.rw.skill.person") : ""].filter(Boolean).join("\n")},
+          h("span", {class: "rp-skill-n"}, h("span", {class: "sub"}, group + "-"), h("b", null, item.name.slice(group.length + 1) || item.name), item.person ? h("span", {class: "rp-skill-p", "aria-label": t("desk.rw.skill.person")}, icon(PERSON, 12)) : null),
+          item.about ? h("span", {class: "rp-skill-a"}, item.about) : null);
+        row.addEventListener("click", () => pickSkill(item));
+        row.addEventListener("mousemove", () => { if (skill.at !== at) { skill.at = at; paintSkillOn(); } });
+        row._skill = item;
+        rows.push(row);
+      }
+    }
+    return rows;
   }
+  const paintSkills = () => { skillList.replaceChildren(...skillRows()); };
+  function paintSkillOn() {
+    for (const row of skillList.querySelectorAll(".rp-skill-o")) { const on = Number(row.dataset.at) === skill.at; row.classList.toggle("on", on); row.setAttribute("aria-selected", String(on)); if (on) row.scrollIntoView({block: "nearest"}); }
+  }
+  function placeSkillMenu() {
+    const r = skillBtn.getBoundingClientRect();
+    const width = Math.min(360, innerWidth - 16);
+    skillMenu.style.width = width + "px";
+    skillMenu.style.left = Math.max(8, Math.min(r.left, innerWidth - width - 8)) + "px";
+    const above = r.top - 8, below = innerHeight - r.bottom - 8;
+    if (above >= 240 || above >= below) { skillMenu.style.top = ""; skillMenu.style.bottom = (innerHeight - r.top + 6) + "px"; skillMenu.style.maxHeight = Math.max(160, above - 6) + "px"; }
+    else { skillMenu.style.bottom = ""; skillMenu.style.top = (r.bottom + 6) + "px"; skillMenu.style.maxHeight = Math.max(160, below - 6) + "px"; }
+  }
+  function openSkills() {
+    skill.open = true; skill.at = 0;
+    skillMenu.hidden = false; skillBtn.setAttribute("aria-expanded", "true");
+    skillFind.value = "";
+    if (!skill.items && !skill.loading) {
+      skill.loading = true; skill.failed = "";
+      SERVE.post("/api/skill", {step: "menu"}).then((data) => { skill.items = data.result.skills || []; skill.loading = false; if (skill.open) paintSkills(); },
+        (error) => { skill.loading = false; skill.failed = String((error && error.message) || error); if (skill.open) paintSkills(); });
+    }
+    paintSkills(); placeSkillMenu();
+    skillFind.focus();
+  }
+  function closeSkills(back) {
+    if (!skill.open) return;
+    skill.open = false; skillMenu.hidden = true; skillBtn.setAttribute("aria-expanded", "false");
+    if (skill.failed) { skill.failed = ""; }
+    if (back) skillBtn.focus();
+  }
+  function pickSkill(item) {
+    const said = "/" + item.name + " ";
+    box.value = said + box.value.replace(/^\/[a-z0-9-]+\s*/, "");
+    box.dispatchEvent(new Event("input", {bubbles: true}));
+    closeSkills(false);
+    box.focus();
+    box.setSelectionRange(box.value.length, box.value.length);
+  }
+  skillBtn.addEventListener("click", () => (skill.open ? closeSkills(true) : openSkills()));
+  skillFind.addEventListener("input", () => { skill.at = 0; paintSkills(); });
+  skillFind.addEventListener("keydown", (event) => {
+    const count = skillList.querySelectorAll(".rp-skill-o").length;
+    if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeSkills(true); }
+    else if (event.key === "ArrowDown" && count) { event.preventDefault(); skill.at = (skill.at + 1) % count; paintSkillOn(); }
+    else if (event.key === "ArrowUp" && count) { event.preventDefault(); skill.at = (skill.at - 1 + count) % count; paintSkillOn(); }
+    else if (event.key === "Enter") { event.preventDefault(); const row = skillList.querySelector('.rp-skill-o[data-at="' + skill.at + '"]'); if (row) pickSkill(row._skill); }
+  });
+  document.addEventListener("mousedown", (event) => { if (skill.open && !skillMenu.contains(event.target) && !skillBtn.contains(event.target)) closeSkills(false); }, true);
+  addEventListener("resize", () => { if (skill.open) placeSkillMenu(); });
+  const fillSkills = () => {};  // 1.6.64's chips: now the menu above, filled when it opens
   const head = h("div", {class: "rp-h", title: t("desk.reply.move")}, h("b", null, t("desk.reply.title")), close);
   const edges = ["n", "s", "e", "w", "ne", "nw", "se", "sw"].map((edge) => h("div", {class: "rp-edge rp-" + edge, "data-edge": edge, "aria-hidden": "true"}));
   const panel = h("div", {class: "rp", role: "dialog", "aria-label": t("desk.reply.title"), hidden: ""}, head,
     h("div", {class: "rp-scroll"}, quoteBox, box, files.tray,
-      skillRow, h("div", {class: "rp-lang"}, files.attach, files.picker, h("span", {class: "sub"}, t("desk.send.lang")), h("span", {class: "chips"}, chips)),
+      h("div", {class: "rp-lang"}, files.attach, files.picker, skillBtn, h("span", {class: "sub"}, t("desk.send.lang")), h("span", {class: "chips"}, chips)),
       settingsSlot, draftBox, whole, waiting, said), h("div", {class: "rp-f"}, hint, kbd, save, later, go), edges);
   const bar = h("div", {class: "rp-bar"}, pill, halt, back, again);
-  document.body.append(bar, panel);
+  document.body.append(bar, panel, skillMenu);
   // The bar must not cover a button of the page (retest N11: it sat on Approve and Dismiss when a card ended at the bottom of the window). While a button, link or field lies under it, the bar fades and lets the click through;
   // a scroll that frees the place brings it back. The key R still works. A grey button counts too (C12 TB-14: Approve and Open are grey until the code is typed, and the bar lay over them as it did before):
   // the person reads it, and it wakes under the bar.
@@ -197,9 +274,11 @@ const REPLY = (function () {
 
   function sync() {
     const now = mode();
-    const text = now.kind === "steer" ? t("desk.reply.steer") : t("desk.reply.send");
-    const label = mine.busy && mine.by === "go" ? t("board.serve.working") : text;  // "Working…" is on the key that was pressed (Send or Steer, Save draft, Queue), the others only go grey
+    const text = t("desk.reply.send");  // front-end rework (F7): the key always says Send; while the agent works its hover says the words reach it at its next step (a steer, as before)
+    const label = mine.busy && mine.by === "go" ? t("board.serve.working") : text;  // "Working…" is on the key that was pressed (Send, Save draft, Queue), the others only go grey
     if (go.textContent !== label) go.textContent = label;
+    const goTip = (now.kind === "steer" ? t("desk.reply.steer.hint") : now.hint) + " (" + (MAC ? "\u2318" : "Ctrl") + " \u21b5)";
+    if (go.title !== goTip) go.title = goTip;
     const saved = mine.busy && mine.by === "save" ? t("board.serve.working") : t("desk.reply.draft"), queued = mine.busy && mine.by === "later" ? t("board.serve.working") : t("desk.reply.queue");
     if (save.textContent !== saved) save.textContent = saved;
     if (later.textContent !== queued) later.textContent = queued;
@@ -346,6 +425,7 @@ const REPLY = (function () {
   }
   function shut(focus) {
     if (!mine.open) return;
+    closeSkills(false);
     mine.open = false;
     panel.hidden = true;
     pill.setAttribute("aria-expanded", "false");

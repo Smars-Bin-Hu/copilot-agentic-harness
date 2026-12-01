@@ -290,8 +290,13 @@ def on_user_prompt(event: HookEvent, ctx: Context) -> Optional[Decision]:
             rewind.take(ctx.root, data["task"], event.session_id)
         except Exception:  # noqa: BLE001
             pass
+    context = prompt_text(ctx, asked)
+    if data is not None:
+        news = watched_news(ctx, data, "prompt")  # 1.9: a watched job ended and the person writes first: the result comes with the message
+        if news:
+            context = (context + "\n\n" if context else "") + say("job.prompt.note", text=news)
     # `task`: the log says whose prompt this was, so a report can add up the task's time
-    return Decision(context=prompt_text(ctx, asked), facts={"kind": "task", "task": data["task"]} if data is not None else {})
+    return Decision(context=context, facts={"kind": "task", "task": data["task"]} if data is not None else {})
 
 
 # --- subagents -------------------------------------------------------------------------------------
@@ -555,6 +560,32 @@ def wait_stop(ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
     return Decision(block=True, reason=say("task.wait.reminder", count=len(open_calls), call=one_line(first.get("command"), 200), code=first["code"]), facts={"kind": "held_call_not_waited"})
 
 
+def watched_news(ctx: Context, data: Dict[str, Any], how: str) -> str:
+    """1.9, the long job watch (LJ-16): the watched jobs of this task that ended and that the agent has not been told of, marked told (`how`: `stop` or `prompt`), as the text that tells it.
+    Empty when there are none, or when another route (the warm wait, the board) took them first."""
+    try:
+        from core import notify, watches
+
+        found = watches.untold(ctx.root, data["task"])
+        if not found:
+            return ""
+        mine = watches.claim(ctx.root, data["task"], [item["id"] for item in found], how)
+        if not mine:
+            return ""
+        notify.changed(ctx.root, str(data["task"]).replace("\\", "/").rsplit("/", 1)[-1], "wait")
+        return watches.wake_text(ctx.root, data["task"], mine, lambda key, **values: say(key, **values))
+    except Exception:  # noqa: BLE001 - a helper: the board tells it later
+        return ""
+
+
+def watch_stop(ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
+    """A watched job ended while the agent worked on something else (Q6): at the end of its turn it is told, and goes on in a new turn while the cache is warm."""
+    text = watched_news(ctx, data, "stop")
+    if not text:
+        return None
+    return Decision(block=True, reason=say("job.stop.note", text=text), facts={"kind": "watched_job_ended"})
+
+
 def kb_offer_stop(ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
     """The knowledge base is not built yet (M28): once per session, at a stop of a task that is not itself about the
     knowledge base, the agent offers the next step in one line. Only where the code repositories and a knowledge base
@@ -758,7 +789,7 @@ def on_stop(event: HookEvent, ctx: Context) -> Optional[Decision]:
     if event.stop_hook_active:
         mark_waiting(ctx, data, True)  # the second Stop of a block: this time the agent does stop
         return None
-    blocks: List[Decision] = [item for item in (wait_stop(ctx, data), review_stop(ctx, data), task_file_stop(ctx, data), write_back_stop(ctx, data), redeliver_stop(ctx, data)) if item is not None]
+    blocks: List[Decision] = [item for item in (wait_stop(ctx, data), review_stop(ctx, data), task_file_stop(ctx, data), write_back_stop(ctx, data), redeliver_stop(ctx, data), watch_stop(ctx, data)) if item is not None]
     if not blocks:  # an offer waits until nothing else is asked of the agent
         blocks = [item for item in (kb_offer_stop(ctx, data),) if item is not None]
     if not blocks:

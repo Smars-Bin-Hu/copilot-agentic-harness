@@ -63,11 +63,12 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 from urllib.request import Request, urlopen
 
 from core import ahp, approvals, company, config, messages, outbox, reach, registry, state, targets, tasks, toolpacks, user
-from core import agenthost, copilotacct, filecache, ghauth, launchenv, meter, pace
+from core import agenthost, copilotacct, filecache, ghauth, launchenv, meter, notify, pace, watches
 from core import connections as conn_core
 from core.logs import session_log_path
 from core.state import state_path as session_state_path
 from core.paths import board_serve_file, board_serve_port, utc_now
+from core.procrun import pid_alive  # noqa: F401 - moved to core (1.9, the long job watch reads it without the board); kept here for its callers
 
 from core import company, programs as core_programs, reinstall, setup as core_setup, shortcmd, skillboard, wizard as core_wizard
 
@@ -1347,6 +1348,120 @@ class Board:
     def start_sweeper(self) -> None:
         threading.Thread(target=self.sweep_loop, daemon=True, name="board-sweep").start()
 
+    # --- watched jobs (1.9, the long job watch: core/watches.py) ------------------------------------------------------
+
+    WATCH_IDLE_S = 60.0  # the longest the watcher sleeps: a job handed over meanwhile is noticed at once (`watch` notice) or by then
+    WATCH_JUMP_S = 120.0  # the clock moved this much more than the sleep: the computer slept; every job is looked at at once (LJ-8)
+
+    def watch_heard(self, task: str, part: str) -> None:
+        """A notice (core.notify): `watch` means a job was handed over: the watcher looks now (LJ-2). Only sets a flag."""
+        nudge = getattr(self, "watch_nudge", None)
+        if part == "watch" and nudge is not None:
+            nudge.set()
+
+    def watch_wait(self, seconds: float) -> bool:
+        """Sleep until the next look is due, a job is handed over, or the board stops (True)."""
+        self.watch_nudge.wait(seconds)
+        self.watch_nudge.clear()
+        return self.sweeping.is_set()
+
+    def watch_loop(self, wait: Optional[Callable[[float], bool]] = None, clock: Callable[[], float] = time.time) -> None:
+        """`bg.watch`: look at the watched jobs whose look is due, one after another, and wake the chats whose jobs ended. A start of the board (and a wake from sleep) looks at every
+        watched job at once (LJ-8). One thread for all tasks; the reads run outside every lock."""
+        wait = wait or self.watch_wait
+        try:
+            watches.look_all_now(self.root)
+            watches.calling_to_unsure(self.root)  # a board that stopped while it was sending: whether it went is not known; never sent again by the board
+        except Exception:  # noqa: BLE001
+            pass
+        while True:
+            with meter.timed("bg.watch"):
+                try:
+                    delay = self.watch_once()
+                except Exception:  # noqa: BLE001 - a look must not end the thread
+                    delay = self.WATCH_IDLE_S
+            before = clock()
+            if wait(delay):
+                return
+            if clock() - before > delay + self.WATCH_JUMP_S:
+                try:
+                    watches.look_all_now(self.root)
+                except Exception:  # noqa: BLE001
+                    pass
+
+    def watch_once(self, now: Optional[float] = None) -> float:
+        """One round: the looks that are due, then the wakes. Returns how long to sleep."""
+        fixed = now
+        now = time.time() if now is None else now
+        skip = getattr(self, "watch_skip", None)
+        if skip is None:
+            skip = self.watch_skip = {}  # (task, id) -> until when: a job whose look and whose error mark both failed (a lock) is not tried again every second
+        for name, watch_id in watches.due(self.root, now):
+            if skip.get((name, watch_id), 0) > now:
+                continue
+            found = tasks.read(self.root, f"{tasks.TASKS_DIR}/{name}") or {}
+            if found.get("status") != "open":  # closed, archived or gone: no more looks (its record stays in the task folder)
+                watches.set_state(self.root, name, watch_id, watches.STOPPED, why="job.task_closed")
+            else:
+                try:
+                    watches.look(self.root, name, watch_id, now=time.time() if fixed is None else fixed)  # each look's own time: the reads before it may have taken minutes
+                except Exception:  # noqa: BLE001 - one job's look must not stop the others: it counts as an error and waits its interval, or it would run again at once
+                    try:
+                        watches.look_failed(self.root, name, watch_id, now)
+                    except Exception:  # noqa: BLE001
+                        skip[(name, watch_id)] = now + self.WATCH_IDLE_S
+                    continue
+            notify.changed(self.root, name, "wait")
+        for name in set(watches.all_tasks(self.root)):
+            try:
+                self.watch_wake(name)
+            except Exception:  # noqa: BLE001
+                continue
+        nxt = watches.next_due(self.root)
+        if skip:
+            skip = {key: until for key, until in skip.items() if until > time.time()}
+            self.watch_skip = skip
+        return self.WATCH_IDLE_S if nxt is None else max(5.0 if skip else 1.0, min(self.WATCH_IDLE_S, nxt - time.time()))
+
+    def watch_wake(self, name: str) -> str:
+        """LJ-13 to LJ-17: wake the task's chat once for its ended jobs. A chat at work is left alone: the Stop hook tells it at the end of its turn (Q6). The jobs are marked
+        `calling` before the send; a send with no clear answer is marked `unsure` and never sent again by the board (the page offers it to the person). Returns what happened."""
+        ready = watches.ready_to_wake(self.root, name)
+        if not ready:
+            return ""
+        task = f"{tasks.TASKS_DIR}/{name}"
+        if (tasks.read(self.root, task) or {}).get("status") != "open":
+            return ""
+        if not self.link.check(task, "steer"):  # at work: the Stop hook tells it
+            return "busy"
+        text = watches.wake_text(self.root, name, ready, lambda key, **values: say(key, **values))  # before any mark: a text that cannot be made leaves the jobs as they were
+        ids = [item["id"] for item in ready if watches.told(self.root, name, item["id"], "calling")]
+        if len(ids) != len(ready):  # another route (the Stop hook, the person's message, the wait) took some meanwhile: tell only what is still ours
+            ready = [item for item in ready if item["id"] in ids]
+            if not ready:
+                return ""
+            text = watches.wake_text(self.root, name, ready, lambda key, **values: say(key, **values))
+        why, _words = self.wake_reason(task, text)
+        mark = "message" if not why else ("unsure" if why in ("timeout", "unsure", "error") else "")
+        for watch_id in ids:
+            self.watch_mark(name, watch_id, mark)
+        notify.changed(self.root, name, "wait")
+        return mark or why
+
+    def watch_mark(self, name: str, watch_id: str, how: str) -> None:
+        """Set the `told` of a job the board was calling for: `message` (it went), `unsure`, or "" (refused for a plain reason: tried again at the next round)."""
+        def change(items: List[Dict[str, Any]]) -> None:
+            for item in items:
+                if item.get("id") == watch_id and item.get("told") == "calling":
+                    item.update(told=how, told_at=time.time())
+
+        watches.update(self.root, name, change)
+
+    def start_watcher(self) -> None:
+        self.watch_nudge = threading.Event()
+        notify.listen(self.watch_heard)
+        threading.Thread(target=self.watch_loop, daemon=True, name="board-watch").start()
+
     def close_promoted(self) -> List[str]:
         """The promote is the acceptance of a development task: when it is done, the agent has stopped and nothing else waits, the board closes the task (1.7.38, C12 Q14). At most once in a few seconds."""
         now = time.monotonic()
@@ -2246,6 +2361,10 @@ class Board:
 
     def wake_why(self, task: str, text: str) -> str:
         """`wake`, saying why it could not, in the person's words ("" when it went; 1.8.55: the card shows the reason)."""
+        return self.wake_reason(task, text)[1]
+
+    def wake_reason(self, task: str, text: str) -> Tuple[str, str]:
+        """`wake_why`, with the refusal's code first (`vslink.Refused.why`; `error` for any other failure; ("", "") when it went)."""
         try:
             found = tasks.read(self.root, task) or {}
             made = chatsend.prepare(self.root, task, "answer", "", "", text, "", with_drafts=False)
@@ -2254,15 +2373,15 @@ class Board:
             done = self.link.dispatch("send", task, made["text"], model, [])
             self.begin(task, "wake", pre)
         except vslink.Refused as error:
-            return self.tell_refusal(error.why)
+            return error.why or "error", self.tell_refusal(error.why)
         except Exception as error:  # noqa: BLE001 - see above
-            return ahp_scrub(error) or say("send.refused.timeout")
+            return "error", ahp_scrub(error) or say("send.refused.timeout")
         try:
             tasklife.set_waiting(self.root, task, None)  # it works again; the card of the wait is gone with the answer
         except Exception:  # noqa: BLE001
             pass
         self.sent(task, found, "answer", made["text"], done, {"why": "", "lang": made["lang"], "model": model or {}, "drafts": 0, "files": [], "by": "board"})
-        return ""
+        return "", ""
 
     # --- talking to the chat (B72) ---------------------------------------------------------------------------------
 
@@ -4009,41 +4128,6 @@ def serve_pid(root: Path) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
 
 
-def pid_alive(pid: int) -> bool:
-    """Does the process run? No process is started (Windows: OpenProcess and its exit code; elsewhere a signal 0). A process that cannot be asked counts as running."""
-    if pid <= 0:
-        return False
-    if os.name == "nt":
-        try:
-            import ctypes
-            from ctypes import wintypes
-
-            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-            kernel32.OpenProcess.restype = wintypes.HANDLE
-            kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-            kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
-            kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-            handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
-            if not handle:
-                return ctypes.get_last_error() == 5  # ERROR_ACCESS_DENIED: it runs, as another user
-            try:
-                code = wintypes.DWORD()
-                if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
-                    return True
-                return code.value == 259  # STILL_ACTIVE
-            finally:
-                kernel32.CloseHandle(handle)
-        except Exception:  # noqa: BLE001 - cannot be asked: counts as running
-            return True
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except OSError:
-        return True  # it runs, as another user
-    return True
-
-
 def running_board(root: Path) -> int:
     """The port of the board of this same copy that runs and answers, or 0 (1.7.38: one board for a copy, whatever its port). The file `board-serve.json` names the port; the answer names the folder it serves,
     so another copy that took the port after a crash is not taken for this one. A board of an older release says no folder: the file is trusted then."""
@@ -4204,6 +4288,7 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
     link.start()  # the thread only; the board does not wait for VS Code
     board.space.start()
     board.start_sweeper()  # a promoted task closes by itself, with no page open (1.7.38)
+    board.start_watcher()  # 1.9: the watched jobs of the tasks (`harness job watch`) are looked at and their chats woken, with no page open
     hooks = hookserve.HookService(root) if found["hook_service"] else None  # 1.8.58: the judging service for hook calls; started below, with the board listening, and stopped with it
     path = board_serve_file(root)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -4275,6 +4360,9 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
             hooks.stop()  # first: a hook process then finds no service and judges itself
         server.shutdown()
         board.sweeping.set()  # the streams end with this
+        if getattr(board, "watch_nudge", None) is not None:
+            board.watch_nudge.set()  # the watcher sees the stop at once
+            notify.unlisten(board.watch_heard)
         board.brain.stop(0)  # the super chat's thread: no wait for a press it is in
         board.stop_hub()
         board.runner.stop_all()

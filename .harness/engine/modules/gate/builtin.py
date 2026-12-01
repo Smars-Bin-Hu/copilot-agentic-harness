@@ -218,6 +218,9 @@ _JSON = r'''
   "lap_seconds": 240,
   "laps": 4
  },
+ "watch": {
+  "warm_minutes": 15
+ },
  "circuit_breaker": {
   "repeat_limit": 3
  }

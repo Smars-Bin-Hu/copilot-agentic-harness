@@ -78,7 +78,13 @@ def _own_words(args: List[str]) -> List[str]:
 
 def calls(command: str) -> Tuple[List[str], str]:
     """`(the harness calls of the line as `harness <words>`, the first segment whose call cannot be read or "")`."""
-    found: List[str] = []
+    found, unreadable = call_words(command)
+    return ["harness " + " ".join(item for item in args if item != JSON_FLAG) for args in found], unreadable
+
+
+def call_words(command: str) -> Tuple[List[List[str]], str]:
+    """`calls`, each call as its words (after `harness`), so a value with a space stays one word."""
+    found: List[List[str]] = []
     for text in _texts(command):
         variables: dict = {}
         for tokens in split_segments(join_lines(text)):
@@ -102,8 +108,42 @@ def calls(command: str) -> Tuple[List[str], str]:
             own = _own_words(args)
             if any("$" in item or "`" in item for item in own):
                 return found, " ".join(tokens)[:200]
-            found.append("harness " + " ".join(item for item in args if item != JSON_FLAG))
+            found.append(list(args))
     return found, ""
+
+
+_JOB_TASK = ("--ta", "--tas", "--task")  # `--t` alone is also `--then`: argparse refuses it
+
+
+def job_task_refusal(command: str, bound: str, root: Any = None) -> Optional[str]:
+    """1.9 (LJ-3): `harness job ... --task X` may name only the task this chat is bound to, and `harness job wait|stop <id>` only a job of that task (with `root`). The name of the
+    other task, when there is one; None otherwise. A chat bound to no task is not checked here (the command then needs an open task of that name)."""
+    if not bound:
+        return None
+    mine = str(bound).replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+    words, _unreadable = call_words(command)
+    for args in words:
+        plain = [item for item in args if item != JSON_FLAG]
+        positional = [item for item in plain if not item.startswith("-")]
+        if not positional or positional[0].lower() != "job":
+            continue
+        if root is not None and len(positional) >= 3 and positional[1].lower() in ("wait", "stop"):
+            from core import watches
+
+            owner = watches.task_of(root, positional[2])
+            if owner and owner != mine:
+                return owner
+        for index, word in enumerate(plain):
+            value = None
+            if word in _JOB_TASK and index + 1 < len(plain):
+                value = plain[index + 1]
+            else:
+                value = next((word[len(option) + 1:] for option in _JOB_TASK if word.startswith(option + "=")), None)
+            if value is not None:
+                name = value.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+                if name != mine:
+                    return name
+    return None
 
 
 def check(command: str, compiled: Any) -> Optional[str]:

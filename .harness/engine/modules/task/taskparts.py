@@ -95,7 +95,17 @@ def core(root: Path, name: str, served: Any = ()) -> Dict[str, Any]:
         "warn": health.check(root, row, data) if is_open else [],
         "report": "/" + report.relative_to(root / common.REPORTS_DIR).as_posix() if report.is_file() else "",
         "docs_core": docs_core(root, task), "hints": hints(root, row, task, data), "parts": {},
+        "watches": watched(root, task),
     }
+
+
+def watched(root: Path, task: str) -> Dict[str, Any]:
+    """1.9, the long job watch: the task's watched jobs as the page will show them (`core.watches.summary`; no page draws it yet). One stat when the task has none."""
+    from core import watches
+
+    if not (tasks.task_dir(root, task) / watches.FILE).is_file():
+        return {"watches": [], "watching": 0, "worst": "", "late": False}
+    return watches.summary(root, task)
 
 
 def docs_core(root: Path, task: str) -> List[Dict[str, Any]]:

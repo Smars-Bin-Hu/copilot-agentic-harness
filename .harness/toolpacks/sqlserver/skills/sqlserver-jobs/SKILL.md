@@ -31,20 +31,22 @@ A sample skill of the `sqlserver` tool pack (made-up names). In your copy of the
    ```
 
    Held: do as the hold says (wait for the answer, and run it again when it is approved).
-3. **Wait in one call**, not by asking again and again:
+3. **Hand the wait to the harness.** `usp_job_start` (or `msdb.dbo.sp_start_job`) returns at once; the job runs on the server. Note the time you started it, then:
 
    ```
-   harness wait --run "sqlcmd -S sql-dev.example.local,1433 -h -1 -W -Q \"SET NOCOUNT ON; SELECT TOP 1 status FROM dbo.job_log WHERE job_name = N'<job name>' ORDER BY started_at DESC\"" --until "SUCCEEDED|FAILED" --every 30 --timeout 540 --out RUNS/DEV/wait-<job name>.txt
+   harness job watch --label "DEV <job name>" --probe "sqlcmd -S sql-dev.example.local,1433 -h -1 -W -Q \"SET NOCOUNT ON; SELECT TOP 1 status FROM dbo.job_log WHERE job_name = N'<job name>' AND started_at >= '<start time>' ORDER BY started_at DESC\"" --done "SUCCEEDED" --fail "FAILED" --expect 60m --then "check the row counts"
    ```
 
-   It returns when the status is final or after 9 minutes (`matched: false`): then call it again, as long as the job is known to run (a nightly load takes an hour: about seven calls, each a model call; a look every 30 seconds would be a hundred and twenty). A read only may be the probe. VS Code hands a terminal call back after 10 minutes, so one call never asks for more.
+   The query must name **this** run: the `started_at >= '<start time>'` (or the run id `usp_job_start` returned), never just the newest row, which is the last run's until this one writes its own. A SQL Agent job started with `sp_start_job` is read from `msdb.dbo.sysjobactivity` (`start_execution_date` not before your start, then `stop_execution_date`) and `msdb.dbo.sysjobhistory` (`run_status`: 1 succeeded, 0 failed, 3 cancelled); that needs read rights on `msdb`. Then do what the answer says: a job expected to take more than 15 minutes is left to the board (write where the work stands into TASK.md and end your turn; the board wakes you once, with the result, when it ends); a shorter one is waited for with `harness job wait <id>`, at most 15 minutes in all. A job that takes a minute or two can still be waited for with one `harness wait --run "<the same read>" --until "SUCCEEDED|FAILED" --every 30 --out RUNS/DEV/wait-<job name>.txt`.
 4. **Check the result** with the team's checks (row counts, the error column of `dbo.job_log`), each as a read saved whole, and record them: `harness task run record --env DEV --run-by agent ...` (the skill `generic-evidence-run`). Cite the numbers as `[E<n>]`.
 5. A job that FAILED: save the error rows as evidence, do not start it again; tell the user.
 
 ## Gotchas
 
 - **Check the way in first** (`harness tools reach`: the connection must be reachable). The identity is on the board's agent host: when `sqlcmd` asks for a password and fails (`liner: function not supported in this terminal`), the host does not hold that Windows account. Use the call `harness connections find <name>` prints (with `harness as <name> --` when it says so), or stop and tell the person to check the sign-in in Connections & sign-ins.
-- `usp_job_start` returns at once; the job runs on the server. "Started" is not "done": only `harness wait` on the log table says done.
+- `usp_job_start` returns at once; the job runs on the server. "Started" is not "done": only the watch (or `harness wait`) on the log table says done.
+- `harness job watch` says the job ended at its first look: the query found the last run's row. Add the start time or the run id, and watch again.
+- A procedure that does its own hour of work in the session (no job behind it) keeps `sqlcmd` from returning: there is nothing to watch. Ask the user to run it as a SQL Agent job.
 - Waiting costs no model calls; asking the agent to "check again in a minute" costs one each time.
 - The query is in the command, in the quotes after `-Q`: a query in a shell variable or a file has no verb the gate can see, and counts as a write.
 - Nothing in this skill writes to prod: the gate refuses it, and so does this skill.
@@ -54,5 +56,6 @@ A sample skill of the `sqlserver` tool pack (made-up names). In your copy of the
 | Issue | Solution |
 |-------|----------|
 | `harness wait` says the command is not a read | The probe query has a verb the pack counts as a write (`INTO`, `EXEC`); use a plain `SELECT` |
-| `matched: false` after the timeout | The job may still run; show the user the last status from `--out` and ask whether to wait again |
+| `matched: false` after the timeout | The job may still run; hand it to the board with `harness job watch` |
+| `harness job watch` says the board cannot see the job | Read the reason; fix `--probe` (a plain `SELECT`, this run only) and watch again |
 | The gate holds the start procedure | Expected: the user approves the exact command once, or opens the DEV connection for this task |

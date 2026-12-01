@@ -328,6 +328,7 @@ html.embed pre{overflow-x:auto}
 .tk-head{gap:12px}
 .tk-name{font-size:22px;letter-spacing:-.02em;max-width:none}
 .tk-head .tk-sp{flex:1 1 0}
+.tk-right{flex:none;display:flex;align-items:center;gap:12px;min-width:0}
 .tk-st{flex:none;display:inline-flex;align-items:center;gap:7px;height:28px;padding:0 4px;font-size:13.5px;font-weight:500;color:var(--ink);white-space:nowrap;cursor:default;border-radius:8px}
 .tk-st:focus-visible{outline:2px solid var(--line2);outline-offset:2px}
 .tk-st-d{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--soft)}
@@ -363,7 +364,7 @@ html[data-theme="dark"] .tk-brain{background:rgba(240,138,230,.14);color:#f4a0ec
 .tk-num{display:inline-flex;align-items:center;gap:5px;color:var(--ink);font-size:13px;white-space:nowrap;cursor:default}.tk-num b{font-weight:600;font-variant-numeric:tabular-nums}.tk-num svg{width:13px;height:13px;color:var(--soft)}
 .tk-line2 .tk-pill .vs-pill.on:not(.alone){display:none}  /* all well: a line of the This task card; a problem shows here */
 @media (max-width:900px){.tk-head{flex-wrap:nowrap;padding-right:20px}.tk-name{flex:0 1 auto;font-size:18px}.tk-head .tk-sp{display:block}}
-@media (max-width:640px){.tk-head{flex-wrap:wrap;row-gap:6px}.tk-namebox{flex:1 1 100%;order:0}.tk-head .tk-back{order:-1}.tk-head .tk-sp{display:none}.tk-segs i{width:14px}.tk-todo-t{width:40px}.tk-line2,.tk-line2 .tk-info-l{gap:6px 12px}}
+@media (max-width:640px){.tk-head{flex-wrap:wrap;row-gap:6px;padding-right:20px}.tk-head>.tk-namebox{flex:1 1 0;min-width:0;margin-right:var(--pill-room,0px)}.tk-head>.tk-sp{display:none}.tk-right{flex:1 0 100%}.tk-right .tk-tools{margin-left:auto}.tk-segs i{width:14px}.tk-todo-t{width:40px}.tk-line2,.tk-line2 .tk-info-l{gap:6px 12px}}
 html.embed .tk-head .tk-reportbtn{display:inline-grid}
 
 /* This task: the window */

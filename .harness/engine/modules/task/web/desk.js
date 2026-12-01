@@ -712,7 +712,7 @@
     Status.card(ui.setBtn, settingsCard, t("desk.rw.set.title"));
     ui.setDot = h("i", {class: "tk-setdot", hidden: ""});
     ui.setBtn.append(ui.setDot);
-    ui.head = h("header", {class: "tk-head"}, ui.back, ui.nameBox, h("span", {class: "tk-sp"}), ui.state.node, ui.brain.node, ui.ctx.node, h("span", {class: "tk-tools"}, ui.report.node, ui.setBtn, ui.more));
+    ui.head = h("header", {class: "tk-head"}, ui.back, ui.nameBox, h("span", {class: "tk-sp"}), h("span", {class: "tk-right"}, ui.state.node, ui.brain.node, ui.ctx.node, h("span", {class: "tk-tools"}, ui.report.node, ui.setBtn, ui.more)));
     ui.infoL = slot("div", "tk-info-l");
     ui.rounds = slot("span", "tk-rounds");
     ui.pill = slot("span", "tk-pill");

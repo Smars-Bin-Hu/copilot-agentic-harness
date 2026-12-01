@@ -73,7 +73,8 @@ class ViewTests(unittest.TestCase):
         tail = text[text.index("  function refresh(strict)"):text.rindex("})();")]
         code = (
             "let rows = [row('x', 1)], making = [], hidden = 0, asOf = 'then', archiveTo = '', vscode = null, shown = '';\n"
-            "let openMenu = null, later = null;\n"
+            "let openMenu = null, later = null, partial = false;\n"
+            "const systemsPainted = []; const paintSystems = () => systemsPainted.push(1);\n"
             "const DATA = {serve: {refresh: 3, kb_found: null, space: null}};\n"
             "const drawn = [], applied = [], posts = [], polls = [], onChange = [];\n"
             "const draw = () => drawn.push(rows.map((r) => r.name).join(','));\n"
@@ -83,7 +84,7 @@ class ViewTests(unittest.TestCase):
             "const SERVE = {start() {}, post(path) { posts.push(path); return new Promise(() => {}); }, onChange(f) { onChange.push(f); }, busy: () => false};\n"
             "const pollEvery = (s, tick) => polls.push({s, tick});\n"
             "const setTimeout = setTimeout_, clearTimeout = clearTimeout_, t = tt;\n"
-            + block + tail + "\nreturn {linkMark, onStore, follow, refresh, getRows: () => rows, drawn, posts, polls, onChange, STORE_: STORE, closes, open: () => { openMenu = {}; }, menuOpen: () => openMenu !== null};\n"
+            + block + tail + "\nreturn {linkShown: () => linkShown, systemsPainted, onStore, follow, refresh, getRows: () => rows, drawn, posts, polls, onChange, STORE_: STORE, closes, open: () => { openMenu = {}; }, menuOpen: () => openMenu !== null};\n"
         )
         prefix = "const STORE = fakeStore(" + ("true" if on else "false") + ", [row('a', 1), row('b', 1)], {hidden: 2});\n"
         # the store is a free variable of the page script: give it to the function by name
@@ -126,28 +127,28 @@ assert.deepStrictEqual(page.drawn, ["n"]);
 """)
 
     def test_link_mark_after_ten_seconds_amber_then_red_and_gone_with_the_stream(self) -> None:
+        # (front-end rework) the live updates are a line of the systems plug: it is painted again when the state shows or goes (board.js paintSystems reads STORE.link())
         self.board(True, r"""
-const mark = page.linkMark;
 STORE._link = "poll"; STORE.ping();
-await advance(9000); assert.strictEqual(mark.hidden, true);     // not yet
-await advance(1500); assert.strictEqual(mark.hidden, false);
-assert.strictEqual(mark.children[1].textContent, "board.link.poll"); assert.strictEqual(mark.title, "board.link.poll.tip");
-assert.ok(!mark.classes.has("down"));
+await advance(9000); assert.strictEqual(page.linkShown(), false);     // not yet
+const before = page.systemsPainted.length;
+await advance(1500); assert.strictEqual(page.linkShown(), true);
+assert.ok(page.systemsPainted.length > before);                         // the plug takes the colour
 STORE._link = "down"; STORE.ping();
-assert.ok(mark.classes.has("down")); assert.strictEqual(mark.children[1].textContent, "board.link.down");
+assert.strictEqual(page.linkShown(), true);
 STORE._link = "stream"; STORE.ping();
-assert.strictEqual(mark.hidden, true);
+assert.strictEqual(page.linkShown(), false);
 // a short break (under 10 s) shows nothing
 STORE._link = "down"; STORE.ping(); await advance(4000); STORE._link = "stream"; STORE.ping(); await advance(20000);
-assert.strictEqual(mark.hidden, true);
+assert.strictEqual(page.linkShown(), false);
 """)
 
     def test_the_mark_sits_in_the_status_row_and_has_its_texts(self) -> None:
         text = source("board.js")
-        self.assertIn("kbMark, stored() ? linkMark : null", text)
+        self.assertIn('list.push({n: t("br.sys.live")', text)  # a line of the systems plug's card (F6)
         for lang in ("en", "zh"):
             table = json.loads((WEB.parents[2] / "core" / f"messages.{lang}.json").read_text(encoding="utf-8"))
-            for key in ("board.link.poll", "board.link.poll.tip", "board.link.down", "board.link.down.tip"):
+            for key in ("board.link.poll", "board.link.poll.tip", "board.link.down", "board.link.down.tip", "br.sys.live"):
                 self.assertTrue(table.get(key), (lang, key))
 
     # ---- super.js ----

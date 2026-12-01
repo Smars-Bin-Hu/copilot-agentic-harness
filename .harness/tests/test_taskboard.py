@@ -1229,7 +1229,7 @@ class PageTests(BoardCase):
     def test_the_buttons_of_a_row_scroll_sideways_and_only_what_it_waits_for_is_marked(self) -> None:
         css = (taskhtml.WEB / "page.css").read_text(encoding="utf-8")
         self.assertRegex(css, r"\.act-strip\{[^}]*flex-wrap:nowrap[^}]*overflow-x:auto")
-        self.assertIn('class: "act-strip"', (taskhtml.WEB / "board.js").read_text(encoding="utf-8"))
+        self.assertIn('h("span", {class: "slot"}, got.main)', (taskhtml.WEB / "board.js").read_text(encoding="utf-8"))  # (front-end rework) one main button per row, the rest behind ⋯
         self.assertIn('!CONTROLS.includes(item.action)', (taskhtml.WEB / "common.js").read_text(encoding="utf-8"))
 
     def test_a_click_asks_the_server_again_in_place_and_does_not_reload_the_board(self) -> None:
@@ -1377,7 +1377,7 @@ class CheckDotsTests(BoardCase):
 
     def test_the_board_page_has_the_list_structure(self) -> None:
         board = (Path(__file__).resolve().parents[1] / "engine" / "modules" / "task" / "web" / "board.js").read_text(encoding="utf-8")
-        for text in ("kindIcon(", "checkDots(", "act-menu", "statusLine(", "board.menu.copy"):
+        for text in ("Lobby.robot(", "rightMarks(", "act-menu", "Status.stages(", "br.copyname"):  # (front-end rework) the robot is the face of a row (its kind in the card), the checks are a mark of the details line
             self.assertIn(text, board)
         for gone in ('header("kind")', 'header("updated")', 't("task.tier.'):
             self.assertNotIn(gone, board)

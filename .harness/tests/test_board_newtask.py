@@ -85,22 +85,21 @@ class DialogTests(unittest.TestCase):
 
 class EmptyBoardTests(unittest.TestCase):
     def test_no_task_gets_the_big_button_in_the_list_and_the_lobby_and_a_file_on_disk_gets_the_way_to_serve(self) -> None:
-        board, lobby = source("board.js"), source("lobby.js")
-        first = board.split("function bigNewTask()")[1].split("// The pill that says")[0]
-        self.assertIn('SERVE.runs("create")', first)
-        self.assertIn("class: \"act hot live first-go new-task\"", first)  # the button shows even when VS Code is not linked: the dialog says why
-        self.assertNotIn("vscode.ready", first)
-        self.assertIn('t("board.empty.disk", {command: cli + " task board"})', first)  # a file on disk: no button
+        # (front-end rework) one list: the empty board is one robot, one sentence and the one New task button
+        board = source("board.js")
+        button = board.split("function newTaskButton(big)")[1].split("// --- the filter line")[0]
+        self.assertIn('SERVE.runs("create")', button)
+        self.assertIn('"act hot live new-task" + (big ? " big first-go" : " lt-new")', button)  # the button shows even when the agent host is not linked: the dialog says why
+        self.assertNotIn("vscode.ready", button)
+        first = board.split("function firstTask()")[1].split("// --- the page")[0]
+        self.assertIn('t("board.empty.disk", {command: cli + " task board"})', first)  # a file on disk: no button, the way to serve in the hover
         self.assertIn(": firstTask())", board)  # (while the closed tasks load, a line says so instead)
-        self.assertIn("first: firstTask", board)
-        self.assertIn("rows.length ? newTask() : null", board)  # with tasks the header button stays; with none only the big one
-        self.assertIn('typeof options.first === "function"', lobby)
-        self.assertIn("!rows.length", lobby)
+        self.assertIn("newTaskButton(false)", board)  # the filter line's button
 
     def test_the_empty_block_has_the_one_new_task_button_and_no_sample_or_lesson(self) -> None:  # 1.8.32
         board = source("board.js")
-        block = board.split("function firstTask()")[1].split("// The pill that says")[0]
-        self.assertIn("bigNewTask()", block)
+        block = board.split("function firstTask()")[1].split("// --- the page")[0]
+        self.assertIn("newTaskButton(true)", block)
         self.assertNotIn("board.empty.sample", board)
         self.assertNotIn("board.empty.lesson", board)
         self.assertNotIn("board.empty.own", board)
@@ -108,7 +107,7 @@ class EmptyBoardTests(unittest.TestCase):
         self.assertNotIn("first-link", block)
         self.assertNotIn("first-row", block)
         self.assertNotIn("CHAT.create(true)", block)
-        self.assertIn('t("board.new")', board.split("function bigNewTask()")[1].split("function firstTask()")[0])  # the header's label
+        self.assertIn('t("board.new")', board.split("function newTaskButton(big)")[1].split("// --- the filter line")[0])  # the filter line's label
         for lang in ("en", "zh"):
             keys = json.loads((WEB.parents[2] / "core" / f"messages.{lang}.json").read_text(encoding="utf-8"))
             for gone in ("board.empty.sample", "board.empty.lesson", "board.empty.own"):
@@ -117,7 +116,7 @@ class EmptyBoardTests(unittest.TestCase):
     def test_the_lobby_with_only_closed_tasks_keeps_its_quiet_sentence(self) -> None:
         lobby = source("lobby.js")
         self.assertIn('t(go ? "board.lobby.quiet" : "board.lobby.quiet.disk")', lobby)  # with the big button; a page on disk has none
-        self.assertIn("go: bigNewTask", source("board.js"))
+        self.assertIn('empty("closed", t("br.allclosed"), newTaskButton(true))', source("board.js"))  # (front-end rework) one list: the quiet sentence with the big button
         self.assertIn('data-kind', lobby)
 
     def test_the_block_wraps_long_text(self) -> None:

@@ -625,8 +625,8 @@ class PageTests(unittest.TestCase):
     def test_a_row_draws_steer_once(self) -> None:
         """1.6.104: a task that waited for something with no button of its own while its agent worked had Steer as its first button and again among the words to the agent."""
         board = source("board.js")
-        self.assertIn("const first = items.find((item) => isHot(row, item) && !TALK.includes(item.action));", board)
-        self.assertIn("const talk = items.filter((item) => TALK.includes(item.action));", board)
+        self.assertIn("const hot = items.find((item) => isHot(row, item) && !TALK.includes(item.action));", board)  # (front-end rework) steer and stop are in the row's menu, once
+        self.assertEqual(board.count("TALK.includes"), 1)
 
     def test_the_panel_is_moved_by_its_header_and_sized_by_its_edges_and_the_place_is_kept(self) -> None:
         """1.6.103: the panel covered the messages it answers, so it had to be shut and opened again and again."""
@@ -699,7 +699,9 @@ class PageTests(unittest.TestCase):
 
     def test_the_header_says_the_link_and_the_pairing_and_the_line_only_what_needs_the_person(self) -> None:
         board, serve, desk = source("board.js"), source("serve.js"), source("desk.js")
-        self.assertIn("statusBox.replaceChildren(...[SHELL.vsPill(vscode)", board)
+        self.assertIn('list.push({n: t("br.sys.host")', board)  # (front-end rework) the link and the pairing are lines of the systems plug's card
+        self.assertIn('list.push({n: t("br.sys.pair")', board)
+        self.assertIn("SERVE.banner(true)", board)
         self.assertIn("SERVE.pairMark(true)", desk)
         self.assertIn("kpis.after(banner(true));", serve)
         self.assertIn("(paired && node.dataset.quiet)", serve)  # paired, nothing wrong: the line is empty

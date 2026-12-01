@@ -101,7 +101,7 @@ class IntentTests(unittest.TestCase):
         if not NODE:
             self.skipTest("node is not installed")
         board = source("board.js")
-        pieces = {"list": between(board, "  // The list is drawn row by row", "  window.addEventListener(\"resize\", () => hintOverflow());") + "  window.addEventListener(\"resize\", () => hintOverflow());\n"}
+        pieces = {"list": between(board, "  // --- the list, drawn row by row", "  function rowTops()")}
         with tempfile.TemporaryDirectory() as folder:
             data = Path(folder) / "parts.json"
             data.write_text(json.dumps(pieces), encoding="utf-8")
@@ -173,8 +173,8 @@ s.feed({t: "ev", seq: 8, topic: "rows", put: {z: row("z", 1, {status: "closed"})
 assert.strictEqual(STORE.read().partial, false);
 """)
         board, lobby = source("board.js"), source("lobby.js")
-        self.assertIn('partial ? t("board.closed.loading") : hidden', board)  # the note instead of the count of the closed ones
-        self.assertIn('partial && (name === "closed" || name === "all") ? ""', board)  # and no count on their chips
+        self.assertIn('partial ? [t("br.closed", {n: ""})', board)  # (front-end rework) the Closed chip turns instead of a count of the closed ones
+        self.assertIn('partial && name === "closed" ? ""', board)  # and the filter menu has no count for them
         self.assertIn('partialNow ? t("board.closed.loading") : closed.length', lobby)
 
     def test_a_message_that_did_not_apply_is_kept_with_its_words_and_a_command_only_refusal_says_something(self) -> None:
@@ -206,7 +206,7 @@ node.remove(); api.doc.root = h("div"); tickLiveClocks(); assert.strictEqual(hol
 Date.now = realNow;
 """)
         board = source("board.js")
-        self.assertIn("liveClock(row.waited_s)", board)
+        self.assertIn("liveClock(row.waited_s, true)", board)  # (front-end rework) the short form of the row
         self.assertIn("liveClock(row.unheld_s)", common)
 
     def test_words_that_did_not_apply_stay_in_the_closed_layout_with_a_copy(self) -> None:
@@ -227,7 +227,7 @@ assert.ok(notes[0].all((e) => e.tag === "button").map((e) => e.textContent).join
 
     def test_while_the_closed_tasks_load_no_task_yet_is_not_no_task(self) -> None:
         board, lobby = source("board.js"), source("lobby.js")
-        self.assertIn('partial ? h("div", {class: "empty"}, t("board.closed.loading")) : firstTask()', board)
+        self.assertIn('(partial ? empty("idle", t("board.closed.loading")) : firstTask())', board)
         self.assertIn("&& !partialNow", lobby)
         self.assertIn('loading ? "loading"', lobby)
         self.assertIn("if (error && error.notApplied) return;", source("serve.js"))  # no second code window for a refusal that retrying will not change
@@ -439,17 +439,19 @@ end(1); await settle(); await settle(); assert.strictEqual(host.children.length,
 """)
 
     # ---- the List ----
+    # (front-end rework) one list: group heads and rows in one box (board.js drawList). The fakes put every shown row in the Working group, so the box holds its head and then the rows.
     LIST = r"""
-let rows = [], making = [], hidden = 0, partial = false, mode = "list", archiveTo = "", current = false, touched = new Set(), seen = new Map(), counts = {line: 0, making: 0, slide: 0, tops: 0};
+let rows = [], making = [], hidden = 0, partial = false, mode = "list", archiveTo = "", current = false, counts = {line: 0, making: 0, slide: 0, tops: 0};
 const selected = new Set(), canArchive = false, DATA = {serve: {}};
-const tableBox = h("div", {class: "card"}), more = h("p");
-let view = {filter: "all"};
+const listBox = h("div", {class: "br-list"});
+let view = {f: "all", sf: "", kind: "", query: "", closedOpen: false, select: false};
 let shown = [], makers = [];
-const paintStamp = () => {}, firstTask = () => h("div", {class: "first-task"}), listed = () => shown, makingRows = () => makers, figures = () => null;
-const headerTick = () => null, header = (key) => h("th", null, key);
-const legend = () => h("div", {class: "legend"});
-const line = (row) => { counts.line++; return h("tr", {class: "r-" + row.name, "data-name": row.name}, row.name + ":" + row.v); };
-const makingLine = (item) => { counts.making++; return h("tr", {class: "making"}, item.name); };
+const paintStamp = () => {}, firstTask = () => h("div", {class: "first-task"}), makingRows = () => makers, figures = () => null;
+const grouped = () => ({needs: [], work: shown, rest: [], closed: []}), narrowed = () => false, waitsNow = () => false, makingInfo = (item) => ({stage: item.stage || "asking"});
+const empty = () => h("div", {class: "br-empty"}), newTaskButton = () => null, clearAll = () => {}, drawControls = () => {};
+const groupHead = (key, n) => h("div", {class: "gh"}, key), closedHead = (n) => h("div", {class: "gh closed-h"});
+const line = (row) => { counts.line++; return h("div", {class: "r-" + row.name, "data-name": row.name}, row.name + ":" + row.v); };
+const makingLine = (item) => { counts.making++; return h("div", {class: "making"}, item.name); };
 const rowTops = () => { counts.tops++; return new Map([["x", 1]]); };
 const slide = () => { counts.slide++; };
 const stored = () => true; const INTENT_SIGS = {}; const INTENT = {sigOf: (name) => INTENT_SIGS[name] || ""};
@@ -461,8 +463,8 @@ const still = true;
         if not NODE:
             self.skipTest("node is not installed")
         board = source("board.js")
-        piece = between(board, "  // The list is drawn row by row", "  window.addEventListener(\"resize\", () => hintOverflow());") + "  window.addEventListener(\"resize\", () => hintOverflow());\n"
-        code = self.LIST + piece + "\nreturn {drawTable, tableBox, counts, set(next) { if ('rows' in next) rows = next.rows; if ('shown' in next) shown = next.shown; if ('makers' in next) makers = next.makers; if ('making' in next) making = next.making; }, sigs: INTENT_SIGS, getKept: () => kept};\n"
+        piece = between(board, "  // --- the list, drawn row by row", "  function rowTops()")
+        code = self.LIST + piece + "\nreturn {drawTable: drawList, tableBox: listBox, counts, set(next) { if ('rows' in next) rows = next.rows; if ('shown' in next) shown = next.shown; if ('makers' in next) makers = next.makers; if ('making' in next) making = next.making; }, sigs: INTENT_SIGS, getKept: () => kept};\n"
         with tempfile.TemporaryDirectory() as folder:
             file = Path(folder) / "check.js"
             file.write_text(PRELUDE.split("// the real store.js")[0] + "\nconst listPage = new Function('h', 't', " + json.dumps(code) + ");\n(async () => {\nconst page = listPage(h, t);\n" + body + "\n})().then(() => console.log('ok'), (e) => { console.error(e); process.exit(1); });\n", encoding="utf-8")
@@ -475,8 +477,8 @@ const still = true;
     def test_the_list_makes_a_row_again_only_when_it_changed(self) -> None:
         self.run_js_list(r"""
 const R = (n, v) => row(n, v);
-const names = () => page.tableBox.firstChild.firstChild.children.slice(1).map((n) => n.attrs["data-name"] || n.textContent);
-const nodes = () => page.tableBox.firstChild.firstChild.children.slice(1);
+const names = () => page.tableBox.children.slice(1).map((n) => n.attrs["data-name"] || n.textContent);
+const nodes = () => page.tableBox.children.slice(1);
 const all = [R("a", 1), R("b", 1), R("c", 1)];
 page.set({rows: all, shown: all}); page.drawTable();
 assert.deepStrictEqual(names(), ["a", "b", "c"]); assert.strictEqual(page.counts.line, 3);
@@ -512,7 +514,7 @@ const moved = all.slice(); moved.unshift(moved.pop());                       // 
 let at = process.hrtime.bigint(); page.set({shown: moved}); page.drawTable(); const reorder = Number(process.hrtime.bigint() - at) / 1e6;
 const fewer = moved.slice(5); at = process.hrtime.bigint(); page.set({shown: fewer}); page.drawTable(); const removal = Number(process.hrtime.bigint() - at) / 1e6;
 assert.strictEqual(page.counts.tops, tops); assert.strictEqual(page.counts.slide, slides);   // no measuring of 200 rows
-assert.strictEqual(page.tableBox.firstChild.firstChild.children.length, 196); assert.strictEqual(page.counts.line, 200);
+assert.strictEqual(page.tableBox.children.length, 196); assert.strictEqual(page.counts.line, 200);
 assert.ok(reorder < 100 && removal < 100, reorder + " " + removal);
 """)
 
@@ -528,8 +530,8 @@ page.drawTable(); assert.strictEqual(page.counts.line, 3);                      
     def test_the_list_moves_rows_only_when_the_order_changed_and_drops_a_row_that_left(self) -> None:
         self.run_js_list(r"""
 const R = (n, v) => row(n, v);
-const order = () => page.tableBox.firstChild.firstChild.children.slice(1).map((n) => n.attrs["data-name"] || n.textContent).join(",");
-const nodes = () => page.tableBox.firstChild.firstChild.children.slice(1);
+const order = () => page.tableBox.children.slice(1).map((n) => n.attrs["data-name"] || n.textContent).join(",");
+const nodes = () => page.tableBox.children.slice(1);
 const a = R("a", 1), b = R("b", 1), c = R("c", 1), d = R("d", 1);
 page.set({rows: [a, b, c, d], shown: [a, b, c, d]}); page.drawTable();
 const was = {}; for (const n of nodes()) was[n.attrs["data-name"]] = n;
@@ -546,7 +548,7 @@ assert.strictEqual(order(), "new-one"); assert.strictEqual(page.counts.making, 1
 page.set({shown: [a], makers: [{name: "new-one", stage: "asking"}]}); page.drawTable();   // the entry first, then the row
 assert.strictEqual(order(), "new-one,a"); assert.strictEqual(page.counts.making, 1);
 page.set({rows: [], shown: [], makers: [], making: []}); page.drawTable();               // no task at all: the first-task block, no table
-assert.ok(page.tableBox.firstChild.classList.contains("first-task")); assert.strictEqual(page.getKept().size, 0);
+assert.ok(page.tableBox.firstChild.classList.contains("first-task")); assert.deepStrictEqual([...page.getKept().keys()], ["empty:first"]);   // no row kept: only the empty state
 page.set({rows: [a], shown: [a]}); page.drawTable(); assert.strictEqual(order(), "a");     // and a table again
 """)
 
@@ -566,12 +568,13 @@ page.set({rows: [a], shown: [a]}); page.drawTable(); assert.strictEqual(order(),
             self.assertIn("INTENT.", source(name), name)
 
     def test_only_the_view_that_is_shown_is_drawn(self) -> None:
+        # (front-end rework) one list: it is drawn only while it is shown (not under the Super view); a change meanwhile marks it old and it is drawn when the person comes back
         board = source("board.js")
-        draw = between(board, "  // Only the view that is shown is drawn", "  search.addEventListener")
-        self.assertIn('if (mode !== name || !old[name]) return;', draw)
-        self.assertIn("drawView(\"list\"); drawView(\"lobby\");", board)
-        self.assertEqual(board.count("lobby.update("), 1)  # one place, inside `drawView`
-        self.assertNotRegex(re.sub(r"//[^\n]*", "", between(board, "  function draw() {", "  function drawView")), r"drawTable|lobby\.update")
+        view = between(board, "  function drawView() {", "  function drawMode()")
+        self.assertIn('if (mode !== "list" || !listOld) return;', view)
+        self.assertIn("drawView();", between(board, "  function drawMode()", "  const top = "))
+        self.assertNotIn("lobby.update(", board)
+        self.assertNotRegex(re.sub(r"//[^\n]*", "", between(board, "  function draw() {", "  function drawView")), r"drawList|drawTable")
 
 
 if __name__ == "__main__":

@@ -56,7 +56,8 @@ class PiecesTests(unittest.TestCase):
         self.assertIn("function homeMark()", code)
         self.assertIn('if (!DATA.serve || typeof DOCK === "undefined") return mark;', code)
         self.assertIn("DOCK.enterScreen()", code)
-        self.assertIn("homeMark(),", code)
+        self.assertIn("const home = homeMark();", code)
+        self.assertIn('h("div", {class: "lb-top br-top"}, home,', code)
 
     def test_the_menu_is_hidden_where_the_other_fixed_controls_are(self) -> None:
         self.assertRegex(source("workbench.css"), r"html\.wb-lock :is\([^)]*\.hd-menu,\.hm-coach")

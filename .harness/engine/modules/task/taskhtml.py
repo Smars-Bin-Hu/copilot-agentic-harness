@@ -69,7 +69,7 @@ from core.paths import cli_command
 
 WEB = Path(__file__).resolve().parent / "web"
 MARKS = re.compile("|".join(re.escape(mark) for mark in ("<!--REFRESH-->", "<!--ICON-->", "<!--TITLE-->", "<!--NOSCRIPT-->", "/*THEME*/", "/*CSS*/", "<!--DATA-->", "/*JS*/")))
-TEXT_PREFIXES = ("settings.", "report.", "board.", "insight.", "unit.", "task.kind.", "task.tier.", "task.waiting.", "desk.", "stage.", "setup.", "wizard.", "acct.", "menu.", "dock.", "term.", "connections.", "machine.", "tools.", "super.", "waits.", "send.refused.", "acts.", "serve.refused.request")  # waits. (1.8.5): starting, error, being created, display name, on every page
+TEXT_PREFIXES = ("settings.", "report.", "board.", "insight.", "unit.", "task.kind.", "task.tier.", "task.waiting.", "desk.", "stage.", "setup.", "wizard.", "acct.", "menu.", "dock.", "term.", "connections.", "machine.", "tools.", "super.", "waits.", "send.refused.", "acts.", "serve.refused.request", "ui.", "br.")  # ui., br. (front-end rework 2026-12): the shared parts and the board list; waits. (1.8.5): starting, error, being created, display name, on every page
 
 
 def say(key: str, /, **values: Any) -> str:

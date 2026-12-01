@@ -82,8 +82,7 @@ class ReopenPageText(unittest.TestCase):
         self.assertIn("ui.rounds.node, ui.reopen.node, ui.review.node,", desk)
         self.assertIn('full.status === "closed" && !desk.past && !handedOff(desk) && Boolean(desk.reopen)', desk)  # a closed task, never an earlier round's view, not while a reopen starts (1.8.50)
         self.assertIn("REOPEN.pill(desk.name, desk.reopen)", desk)
-        self.assertIn("actionStrip(row, true)", board)  # the list row has the icon ...
-        self.assertIn("actions: actionStrip,", board)  # ... the lobby card does not
+        self.assertIn("main = REOPEN.rowButton(row)", board)  # (front-end rework) the main button of a closed row
         self.assertIn('row.status === "closed" && !handedOff(row) && row.reopen', board)
         css = source("reopen.css")
         self.assertIn(".ro-mode.new{background:var(--hot-bg)", css)  # amber, green, red from the tokens: light and dark

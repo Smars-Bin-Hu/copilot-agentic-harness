@@ -33,7 +33,7 @@ body.has-dialog .term-toggle{visibility:hidden}
 /* 1.8.17: the top right, one row (stop.js): the search pill, then a pill with the greeting, the Terminal toggle and the stop button; the stop card; the stopped page */
 html.has-hd .sh-pill,html.has-hd.en-open .sh-pill{right:var(--hd-right,16px)}
 html.hd-named .en-hi{display:none}
-.hd-acct{position:fixed;top:14px;right:16px;z-index:1200;display:inline-flex;align-items:center;height:34px;padding:0 3px;border:1px solid var(--line2);border-radius:999px;background:var(--card);box-shadow:var(--shadow);color:var(--soft);font:13px var(--sans);max-width:calc(100vw - 32px)}
+.hd-acct{position:fixed;top:14px;right:16px;z-index:1200;display:inline-flex;align-items:center;height:34px;padding:0 3px;border:0;border-radius:999px;background:transparent;box-shadow:none;color:var(--soft);font:13px var(--sans);max-width:calc(100vw - 32px)}
 .hd-acct[hidden]{display:none}
 .hd-acct.named{padding-left:13px}
 .hd-hi{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:24ch;min-width:0}

@@ -1906,7 +1906,20 @@ class AdoProgramConnection(HarnessTestCase):
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self) -> None:  # noqa: N802 - the name the server calls
                 seen.append((self.path, self.headers.get("Authorization", "")))
-                body = json.dumps({"authenticatedUser": {"providerDisplayName": "Test Person", "properties": {"Account": {"$value": "test.person@acme.example"}}}}).encode("utf-8")
+                if "/comments" in self.path:
+                    self.answer({"comments": [
+                        {"createdDate": "2026-12-01T09:00:00Z", "createdBy": {"displayName": "Old Writer"}, "format": "html", "text": "<div>first<br>a &amp; b</div>"},
+                        {"createdDate": "2026-12-01T10:00:00Z", "createdBy": {"displayName": "Test Person"}, "format": "markdown", "text": "## Result\n- run `x < 3` & y"}]})
+                    return
+                self.answer({"authenticatedUser": {"providerDisplayName": "Test Person", "properties": {"Account": {"$value": "test.person@acme.example"}}}})
+
+            def do_POST(self) -> None:  # noqa: N802 - the name the server calls
+                sent = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                seen.append((self.path, sent))
+                self.answer({"id": 77})
+
+            def answer(self, found: dict) -> None:
+                body = json.dumps(found).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
@@ -1958,6 +1971,25 @@ class AdoProgramConnection(HarnessTestCase):
         self.assertEqual((done.returncode, done.stdout.strip()), (0, "test.person@acme.example"), done.stderr)
         self.assertEqual(self.seen, [("/acme/_apis/connectionData", "Basic " + base64.b64encode(b":saved-token").decode("ascii"))])
         self.assertNotEqual(self.ado("--conn", "nope", "me", "--short", env=self.decoys).returncode, 0, "a name that is not saved is not made up from the environment")
+
+    def test_a_comment_is_sent_as_markdown_and_a_markdown_comment_is_read_as_written(self) -> None:
+        """ado 0.4.15: a comment went as HTML (each line escaped, joined by <br>), so the Markdown the skill writes showed its # and * on the item. It goes with format=markdown now, the text as written."""
+        mine = {"HARNESS_CONNECTION_T1_ORG": "acme", "HARNESS_CONNECTION_T1_PROJECT": "demo", "HARNESS_CONNECTION_T1_URL": self.url, "HARNESS_CONNECTION_T1_TOKEN": "typed-token", "HARNESS_CONNECTION_T1_AUTH": "token"}
+        note = self.root / "note.md"
+        note.write_text("## Result\r\n\n- ran `x < 3` & passed\n- **E1** <done>\n", encoding="utf-8")
+        done = self.ado("--conn", "t1", "comment", "42", "--file", str(note), env=mine)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("comment 77 added to #42", done.stdout)
+        path, sent = self.seen[-1]
+        self.assertTrue(path.startswith("/acme/demo/_apis/wit/workItems/42/comments?"), path)
+        self.assertIn("format=markdown", path)
+        self.assertEqual(sent, {"text": "## Result\n\n- ran `x < 3` & passed\n- **E1** <done>\n"}, "as written: no <br>, nothing escaped")
+        done = self.ado("--conn", "t1", "comment", "42", "--text", "line one\\nline two", env=mine)
+        self.assertEqual((done.returncode, self.seen[-1][1]), (0, {"text": "line one\nline two"}), done.stderr)
+        listed = self.ado("--conn", "t1", "comments", "42", env=mine)
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        self.assertIn("first\na & b", listed.stdout, "an HTML comment is still turned to text")
+        self.assertIn("## Result\n- run `x < 3` & y", listed.stdout, "a Markdown comment is shown as written, its < kept")
 
     def test_a_bearer_token_in_the_environment_is_not_a_sign_in(self) -> None:
         """ADO_TOKEN let a call skip `az`; now a connection that signs in with `az` needs `az`."""

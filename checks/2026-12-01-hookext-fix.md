@@ -53,13 +53,15 @@ python .\2026-11-30-session-ids.py 1
 ## 4. 扩展中途死掉，看板仍会停（保护没丢）
 
 1. 新建任务，Copilot Fusion："In your task folder create twenty files notes/n1.md to notes/n20.md, one at a time, each with one line. After each file, read it back. Then say done."
+   - agent 可能先写 REQ.md，等你按 **Confirm requirement** 才动手。按钮旁边如果写 "Requirement not finished: REQ.md still has template text in Done when"，先对它说："Fill in Done when in REQ.md: twenty files notes/n1.md to notes/n20.md exist, each with one line."，它改完再按 Confirm requirement。
+   - 确认后如果出现黄条 "Not sent: the harness cannot judge calls in this chat … (canvases)"：这是已知的误报（看板那一下没读到 host 的设置，扩展其实开着），super 在修。按 **Turn on and send**，它会发出去。
 2. 建了几个文件后，在 PowerShell 列出看板认得的扩展进程（12-01 改：按命令行找进程在公司电脑上什么也找不到）：
 
 ```powershell
-(Get-Content .harness\runtime\presence.json | ConvertFrom-Json).sessions.PSObject.Properties | ForEach-Object { "{0}  {1}  pid {2}  since {3}" -f $_.Name.Substring(0,8), $_.Value.state, $_.Value.pid, ([DateTimeOffset]::FromUnixTimeSeconds([int64]$_.Value.since).LocalDateTime) }
+(Get-Content .harness\runtime\presence.json -Raw | ConvertFrom-Json).sessions.PSObject.Properties | ForEach-Object { "{0}  {1}  pid {2}  since {3}" -f $_.Name.Substring(0,8), $_.Value.state, $_.Value.pid, ([DateTimeOffset]::FromUnixTimeSeconds([int64]$_.Value.since).LocalDateTime) }
 ```
 
-   挑 `since` 最新、`connected` 的那个，`taskkill /PID <它的 pid> /F`。
+   挑 `since` 最新、`connected` 的那个，`taskkill /PID <它的 pid> /F`。要在它还在建文件时做；如果 20 个已经建完，对它说："Do it again with notes/m1.md to notes/m20.md, one at a time, read back each."，建到一半再做。
 3. **应该**：10 秒内红条 "The board stopped this turn"，之后不再建新文件。
 
 **照片 4**：任务页和红条。

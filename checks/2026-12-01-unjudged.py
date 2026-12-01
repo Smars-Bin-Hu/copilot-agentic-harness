@@ -7,6 +7,8 @@ own records; it changes nothing and sends nothing.
 
   python 2026-12-01-unjudged.py            the newest 8 Copilot sessions of this folder, one line each
   python 2026-12-01-unjudged.py <id>       every tool call of one session (the first 8 characters of its id are enough)
+  python 2026-12-01-unjudged.py events <id>  every event of one session in order (hooks and tool calls with their results, no prompt text),
+                                             and the harness files that name it
 """
 import json
 import os
@@ -221,8 +223,65 @@ def detail(prefix):
             break
 
 
+def short(value, size=110):
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    return " ".join(text.split())[:size]
+
+
+def events(prefix):
+    """Every event of one session in order (no prompt or answer text): sessions, hooks with their result, tool calls with theirs, permissions. Then where the harness's own files name the session."""
+    found = [item for item in sessions(datetime.now(timezone.utc) - timedelta(days=DAYS)) if item[0].startswith(prefix)]
+    if not found:
+        print("no session of this folder whose id starts with", prefix)
+        return
+    sid, start, path = found[0]
+    print("session", sid)
+    print()
+    names = {}
+    for row in rows(path):
+        kind, data, at = str(row.get("type") or "?"), row.get("data") or {}, local(stamp(row.get("timestamp")))
+        if kind.startswith("session."):
+            print("  %s  %s" % (at, kind))
+        elif kind == "hook.start":
+            names[data.get("hookInvocationId")] = data.get("hookType")
+            print("  %s  hook.start  %s" % (at, data.get("hookType")))
+        elif kind == "hook.end":
+            output = data.get("output") if isinstance(data.get("output"), dict) else {}
+            said = output.get("permissionDecision") or ("context" if output.get("additionalContext") else "") or ("-" if not output else short(sorted(output)))
+            error = data.get("error")
+            print("  %s  hook.end    %s  success=%s  %s%s" % (at, data.get("hookType") or names.get(data.get("hookInvocationId")), data.get("success"), said,
+                                                      ("  error: " + short(error)) if error else ""))
+        elif kind == "tool.execution_start":
+            print("  %s  tool.start  %s" % (at, data.get("toolName")))
+        elif kind == "tool.execution_complete":
+            result = data.get("result") if isinstance(data.get("result"), dict) else {}
+            error = data.get("error") or (result.get("content") if data.get("success") is False else "")
+            print("  %s  tool.end    success=%s%s" % (at, data.get("success"), ("  " + short(error)) if error else ""))
+        elif kind.startswith("permission."):
+            request = data.get("permissionRequest") or {}
+            result = data.get("result") or {}
+            print("  %s  %s  %s" % (at, kind, request.get("kind") or result.get("kind") or ""))
+        elif kind in ("user.message", "assistant.turn_start", "assistant.turn_end", "abort"):
+            print("  %s  %s" % (at, kind))
+    print()
+    print("files under .harness/runtime that name this session:")
+    hits = 0
+    base = ROOT / ".harness" / "runtime"
+    for item in base.rglob("*") if base.is_dir() else []:
+        try:
+            if item.is_file() and item.stat().st_size < 50 * 1024 * 1024 and sid[:8] in item.read_text(encoding="utf-8", errors="replace"):
+                print("  ", item.relative_to(ROOT), "(%s)" % local(datetime.fromtimestamp(item.stat().st_mtime, timezone.utc)))
+                hits += 1
+        except OSError:
+            continue
+    if not hits:
+        print("   none")
+
+
 if __name__ == "__main__":
-    if len(sys.argv) > 1:
+    if len(sys.argv) > 2 and sys.argv[1] == "events":
+        events(sys.argv[2])
+    elif len(sys.argv) > 1:
         detail(sys.argv[1])
     else:
         table()

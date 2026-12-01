@@ -806,7 +806,8 @@
     if (!brief || typeof brief.active_s !== "number") return null;
     const card = () => ({sig: JSON.stringify(brief), build: () => h("div", {class: "tk-facts"}, h("div", {class: "st-head"}, t("desk.rw.time.title")), roundsLine(brief, (one) => one.active_s, clock),
       typeof brief.waiting_s === "number" ? fact(t("desk.rw.time.waited"), clock(brief.waiting_s)) : null, h("p", {class: "set-tip"}, t("desk.rw.time.tip")))});
-    return Status.card(h("span", {class: "tk-num"}, icon(CLOCK, 13), h("b", null, clock(brief.active_s))), card, t("desk.rw.time.title"));
+    const known = brief.source !== "none";  // no record of the chat: the time is not known, not zero
+    return Status.card(h("span", {class: "tk-num"}, icon(CLOCK, 13), h("b", null, known ? clock(brief.active_s) : "-")), card, t("desk.rw.time.title"));
   }
   function creditsMark(brief, chat, room) {
     const known = brief && typeof brief.aiu === "number";
@@ -927,47 +928,10 @@
   }
 
   const LINK_FORM = /^[a-z][a-z0-9]{0,15}:[A-Za-z0-9._#/-]{1,64}$/;
-  const linking = {open: false, error: "", busy: false};
-  function linkCall(ref, on) {
-    linking.busy = true; linking.error = "";
-    return ACTIONS.call("/api/act", {action: "task link", task: desk.name, env: ref, runner: on ? "on" : "off", step: "act"}, {act: "task link"}).then(() => { linking.busy = false; if (on) linking.open = false; SERVE.done(); },
-      (error) => { linking.busy = false; linking.error = error && error.message ? error.message : String(error); SERVE.done(); });
-  }
-  function linkChip(item, can) {
-    const tip = [item.label ? item.label + " " + item.id : item.ref, item.url || t("desk.link.nourl")].join("\n");
-    const body = item.url ? h("a", {class: "tk-link-a", href: item.url, target: "_blank", rel: "noopener noreferrer", title: tip}, "\u2197 " + item.ref) : h("span", {class: "tk-link-a", title: tip}, item.ref);
-    if (!can) return h("span", {class: "chip tk-link"}, body);
-    const off = h("button", {type: "button", class: "tk-link-x", "aria-label": t("desk.links.remove") + " " + item.ref, title: t("desk.links.remove")}, "\u00d7");
-    off.addEventListener("click", () => { off.disabled = true; linkCall(item.ref, false); });
-    return h("span", {class: "chip tk-link"}, body, off);
-  }
   // A light or medium task has no wait card for the requirement, so the button is here, on the tab where it is read (1.7.20).
   function reqOffer() {
     const item = desk.tier === "full" ? null : desk.actions.find((one) => one.action === "confirm-req");
     return item && canAct() ? h("div", {class: "tk-act"}, actionButton(actionRow(), item), h("p", {class: "hint"}, hintOf(item))) : null;
-  }
-  // "+ ticket": a small form under the chips. The types are those the installed tool packs give; any `<type>:<id>` is accepted (the CLI keeps an unknown type as text).
-  function linkAdd() {
-    const types = desk.link_types || [];
-    if (!linking.open) {
-      const open = h("button", {type: "button", class: "chip tk-link-add", title: t("desk.links.add.tip")}, "+ " + t("desk.links.add"));
-      open.addEventListener("click", () => { linking.open = true; linking.error = ""; draw(false); });
-      return open;
-    }
-    const input = h("input", {type: "text", class: "tk-link-in", maxlength: 80, autocomplete: "off", spellcheck: "false", placeholder: types.length ? types[0].type + ":300100" : t("desk.links.ph"), "aria-label": t("desk.links.add")});
-    const go = h("button", {type: "button", class: "act"}, t("desk.links.go"));
-    const say = h("span", {class: "bad tk-link-bad"}, linking.error);
-    const submit = () => {
-      const ref = input.value.trim(), kind = ref.split(":")[0];
-      if (!LINK_FORM.test(ref)) { say.textContent = /^[a-z][a-z0-9]{0,15}:[A-Za-z0-9._#/-]+$/.test(ref) ? t("desk.links.long") : t("desk.links.bad"); return; }
-      if (types.length && !types.some((one) => one.type === kind)) { say.textContent = t("desk.links.type", {type: kind, types: types.map((one) => one.type).join(", ")}); return; }  // the server says the same (1.7.22)
-      go.disabled = true; linkCall(ref, true);
-    };
-    go.addEventListener("click", submit);
-    input.addEventListener("keydown", (event) => { if (event.key === "Enter") submit(); if (event.key === "Escape") { linking.open = false; draw(false); } });
-    const kinds = types.map((one) => { const chip = h("button", {type: "button", class: "chip", title: (one.label || one.type) + " \u00b7 " + one.toolpack}, one.type + ":"); chip.addEventListener("click", () => { input.value = one.type + ":"; input.focus(); }); return chip; });
-    setTimeout(() => input.focus(), 0);
-    return h("span", {class: "tk-link-form"}, input, go, kinds, say, kinds.length ? null : h("span", {class: "sub", title: t("desk.links.none")}, "?"));
   }
 
   const defectSync = () => { const go = h("button", {type: "button", class: "act kb-mini"}, t("desk.test.defects.sync")); go.addEventListener("click", () => TERM.run("harness task defects sync --task " + desk.name)); return go; };
@@ -1030,91 +994,9 @@
       h("p", {class: "sub set-note", title: t("desk.set.note")}, t("desk.set.note")));
   }
 
-  // "Open to the agent" (1.7.6; by connection since 1.7.38; 1.8.51: pick from every connection): a setting of the task at the head of its page, beside Independent review. The pop lists every
-  // connection with a box; Apply opens exactly the ticked ones for this task (`task allow`, runner `set`, no code), and every call on them then passes. QAT and PROD tick only when the connection
-  // is declared `access: read-only`. A held card can still open its connection with the code. The linked items keep their own button. Not drawn when there is nothing to list.
+  // "Open to the agent" (1.7.6; by connection since 1.7.38; 1.8.51: pick from every connection): since the front-end rework a section of the This task window (openTaskSettings): a switch for each
+  // connection; Apply opens exactly the ones switched on (`task allow`, runner `set`, no code). QAT and PROD switch on only when declared read-only. The linked items keep their own switch.
   const DOOR = ["M3 14V3.5A1.5 1.5 0 0 1 4.5 2h5A1.5 1.5 0 0 1 11 3.5V14", "M11 6h2.5v8H11", "M3 14h10.5", "M8 8.5h.01"];
-  let closeEnvs = null;
-  const keepEnvs = (on) => { try { if (on) sessionStorage.setItem("tk-envs-open", "1"); else sessionStorage.removeItem("tk-envs-open"); } catch (error) { /* no storage: the pop closes, as before */ } };  // a click reloads the page: the pop stays open, so the next click is one more click
-  const keptEnvs = () => { try { return sessionStorage.getItem("tk-envs-open") === "1"; } catch (error) { return false; } };
-  document.addEventListener("click", (event) => { if (closeEnvs && !event.target.closest(".tk-env")) closeEnvs(); });
-  document.addEventListener("keydown", (event) => { if (closeEnvs && event.key === "Escape") closeEnvs(); });
-  function envButton() {
-    const found = desk.allow;
-    closeEnvs = null;
-    const every = found && Array.isArray(found.all) ? found.all : [];
-    if (!found || (!every.length && !(found.open || []).length && !found.links)) return null;
-    const rows = found.open || [];
-    const links = found.links;
-    const can = served() && full.status === "open" && SERVE.runs("task allow");
-    const buttons = [];
-    // 1.8.51: every connection, a box each, grouped by the system it reaches; Apply opens exactly the ticked ones (no code). QAT and PROD tick only when declared read-only.
-    const before = new Set(every.filter((item) => item.open).map((item) => item.name));
-    const boxes = new Map();
-    const count = h("span", {class: "sub open-count"});
-    const apply = h("button", {type: "button", class: "act hot", disabled: "disabled"}, t("desk.set.open.apply"));
-    const cancel = h("button", {type: "button", class: "act"}, t("desk.set.open.cancel"));
-    buttons.push(apply);
-    const wanted = () => [...boxes].filter(([, box]) => box.checked).map(([name]) => name);
-    const recount = () => {
-      const now = wanted();
-      const changes = now.filter((name) => !before.has(name)).length + [...before].filter((name) => !now.includes(name)).length;
-      count.textContent = t("desk.set.open.count", {n: now.length, changes});
-      apply.disabled = !can || !changes;
-      boxes.forEach((box) => box.closest(".open-row").classList.toggle("on", box.checked));
-    };
-    const pickRow = (item) => {
-      const box = h("input", {type: "checkbox", disabled: can && (!item.why || item.open) ? null : "disabled", "aria-label": item.name});  // an open one that may no longer open can still be closed
-      box.checked = item.open;
-      if (!item.why || item.open) boxes.set(item.name, box);
-      box.addEventListener("change", recount);
-      const why = item.why ? t("desk.set.open.why." + item.why, {name: item.name}) : "";
-      const env = item.env ? tag(item.env.toUpperCase(), item.env === "prod" ? "hot" : "") : null;
-      const note = item.why ? h("span", {class: "sub"}, t("desk.set.open.why.short." + item.why)) : item.access ? h("span", {class: "sub"}, t("desk.set.open.readonly")) : null;
-      return h("label", {class: "open-row pick" + (item.open ? " on" : "") + (item.why && !item.open ? " off" : ""), "data-conn": item.name, title: why || item.name}, box, h("span", {class: "open-nm"}, item.name), env, note);
-    };
-    const groups = [];
-    let last = null;
-    for (const item of every) {
-      if (item.group !== last) { groups.push(h("div", {class: "open-grp"}, item.group)); last = item.group; }
-      groups.push(pickRow(item));
-    }
-    const envs = [...new Set(every.filter((item) => !item.why && item.env && !item.env.includes(",")).map((item) => item.env))];
-    const byEnv = envs.length > 1 || every.length > 3 ? h("div", {class: "open-envs"}, h("span", {class: "sub"}, t("desk.set.open.all")), envs.map((env) => {
-      const link = h("button", {type: "button", class: "linkish", disabled: can ? null : "disabled"}, env.toUpperCase());
-      link.addEventListener("click", () => { const mine = every.filter((item) => item.env === env && boxes.has(item.name) && !item.why); const on = !mine.every((item) => boxes.get(item.name).checked); mine.forEach((item) => { boxes.get(item.name).checked = on; }); recount(); });
-      return link;
-    })) : null;
-    apply.addEventListener("click", () => {
-      buttons.forEach((one) => { one.disabled = true; });
-      ACTIONS.call("/api/act", {action: "task allow", task: desk.name, env: wanted().join(","), runner: "set", step: "act"}, {act: "allow"}).then(() => { keepEnvs(true); SERVE.done(); }, (error) => { recount(); SERVE.failed(error); });
-    });
-    cancel.addEventListener("click", () => { boxes.forEach((box, name) => { box.checked = before.has(name); }); recount(); show(false); });
-    const linksRow = () => {
-      const systems = links.systems.join(", ");
-      const refs = links.refs.join(", ");
-      const toggle = h("button", {type: "button", class: "act" + (links.open ? "" : " hot"), title: links.open ? t("desk.set.open.links.on.tip", {systems}) : t("desk.set.open.links.off.tip", {systems}), disabled: can ? null : "disabled"}, links.open ? t("desk.set.open.conn.close") : t("desk.outbox.open", {name: t("desk.set.open.links")}));
-      buttons.push(toggle);
-      toggle.addEventListener("click", () => {
-        buttons.forEach((one) => { one.disabled = true; });
-        ACTIONS.call("/api/act", {action: "task allow", task: desk.name, env: "links", runner: links.open ? "off" : "on", step: "act"}, {act: "allow"}).then(() => { keepEnvs(true); SERVE.done(); }, (error) => { buttons.forEach((one) => { one.disabled = false; }); recount(); SERVE.failed(error); });
-      });
-      return h("div", {class: "open-row" + (links.open ? "" : " pick"), "data-conn": "links"}, h("b", null, t("desk.set.open.links")), h("span", {class: "sub"}, links.open ? t("desk.set.open.links.row", {refs}) : t("desk.set.open.links.off.row", {refs})), toggle);
-    };
-    const pop = h("div", {class: "rv-pop open-pop", hidden: true}, h("b", null, t("desk.set.open")), h("p", {class: "sub"}, t("desk.set.open.tip.pick")), byEnv,
-      h("div", {class: "open-list"}, every.length ? groups : h("p", {class: "sub"}, t("desk.set.open.none.listed")), links ? [h("div", {class: "open-grp"}, t("desk.set.open.links")), linksRow()] : null),
-      h("p", {class: "set-warn"}, t("desk.set.open.account")),
-      h("div", {class: "open-foot"}, count, cancel, apply),
-      can ? null : h("p", {class: "set-warn"}, t("desk.set.open.cannot")));
-    recount();
-    const names = [...rows.map((item) => item.name), ...(links && links.open ? [t("desk.set.open.links")] : [])];
-    const button = h("button", {type: "button", class: "rv-btn" + (names.length ? " on" : ""), "aria-haspopup": "dialog", "aria-expanded": "false", title: names.length ? names.join("\n") : t("desk.set.open.tip.pick")},
-      icon(DOOR, 14), h("span", {class: "rv-name"}, t("desk.set.open")), h("b", null, names.length ? (names.length > 2 ? String(names.length) : names.join(", ")) : t("desk.set.open.off")));
-    const show = (on) => { if (on && closeReview) closeReview(); pop.hidden = !on; button.setAttribute("aria-expanded", String(on)); closeEnvs = on ? () => show(false) : null; if (on) inView(pop); };
-    button.addEventListener("click", () => { keepEnvs(false); show(pop.hidden); });
-    if (keptEnvs()) { keepEnvs(false); setTimeout(() => show(true), 0); }
-    return [button, pop];
-  }
 
   // --- This task (F8): one window for what was the row of pills at the head: Environments (a switch each), Checks (a stepper), Brain & tickets. Nothing changes until Apply;
   // Apply runs each change as the old pills did (task allow, review set, task link, /api/think), one after the other, and the window closes when all went through.
@@ -1160,7 +1042,8 @@
     const value = h("b", {class: "tk-step-v", "aria-live": "polite"}, checks ? String(checks) : t("desk.rv.off"));
     const less = h("button", {type: "button", class: "tk-step-b", "aria-label": t("desk.rw.set.less")}, "−");
     const more = h("button", {type: "button", class: "tk-step-b", "aria-label": t("desk.rw.set.more")}, "+");
-    const stepTo = (n) => { checks = Math.max(0, Math.min(info ? info.max_n : 0, n)); value.textContent = checks ? String(checks) : t("desk.rv.off"); less.disabled = !canReview || checks <= 0; more.disabled = !canReview || !info || checks >= info.max_n; };
+    const costLine = h("p", {class: "set-warn tk-cost"}, t("desk.rv.cost"));  // the cost is said where it is chosen: under the stepper, once a check is asked for
+    const stepTo = (n) => { checks = Math.max(0, Math.min(info ? info.max_n : 0, n)); value.textContent = checks ? String(checks) : t("desk.rv.off"); less.disabled = !canReview || checks <= 0; more.disabled = !canReview || !info || checks >= info.max_n; costLine.hidden = !checks; };
     less.addEventListener("click", () => stepTo(checks - 1));
     more.addEventListener("click", () => stepTo(checks + 1));
     stepTo(checks);
@@ -1168,8 +1051,31 @@
     let level = think ? think.level : 0;
     const levelName = h("span", {class: "tk-brain-name"});
     const range = think ? h("input", {type: "range", class: "tk-brain-slide", min: "0", max: String(think.max_level || 3), step: "1", value: String(level), "aria-label": t("desk.rw.set.brain"), disabled: open ? null : "disabled"}) : null;
-    const paintLevel = () => { levelName.textContent = brainName(level) + (level && think.multiplier && level === think.level ? " " + times(think.multiplier) : ""); levelName.className = "tk-brain-name l" + level; if (range) range.style.setProperty("--at", (100 * level / Math.max(1, Number(range.max))) + "%"); };
-    if (range) { range.addEventListener("input", () => { level = Number(range.value); paintLevel(); }); paintLevel(); }
+    let levels = null;  // /api/think read (brain-route API 2): what each level would use now; asked once when the window opens, nothing shown without it
+    const levelTip = () => {
+      const item = levels && levels.find((one) => one && one.level === level);
+      if (!item) return t("desk.rw.set.brain.tip");
+      const name = (one) => (one && (one.name || one.id)) || "";
+      const lines = [brainName(level) + (typeof item.multiplier === "number" ? " " + times(item.multiplier) : "")];
+      if (item.model) lines.push(t("desk.set.model") + ": " + name(item.model));
+      const later = item.later && item.later.effort ? name(item.later.effort) : "";
+      // API 6 (B19): with a warm cache and a long history, model and effort change only at the next pause: "now X, after the pause Y"; an effort not known now is not named
+      if (later && item.reason === "cache_warm_wait") lines.push(item.effort ? t("desk.rw.brain.later", {now: name(item.effort), later}) : t("desk.rw.brain.later.only", {later}));
+      else if (item.effort) lines.push(t("desk.set.thinking") + ": " + name(item.effort));
+      return lines.join("\n");
+    };
+    const paintLevel = () => {
+      const item = levels && levels.find((one) => one && one.level === level);
+      const factor = item && typeof item.multiplier === "number" ? item.multiplier : level === think.level ? think.multiplier : null;
+      levelName.textContent = brainName(level) + (level && factor ? " " + times(factor) : "");
+      levelName.className = "tk-brain-name l" + level;
+      if (range) { range.style.setProperty("--at", (100 * level / Math.max(1, Number(range.max))) + "%"); range.title = levelTip(); levelName.title = range.title; }
+    };
+    if (range) {
+      range.addEventListener("input", () => { level = Number(range.value); paintLevel(); });
+      paintLevel();
+      if (open) SERVE.post("/api/think", {task: desk.name, step: "read"}).then((data) => { levels = data && data.result && Array.isArray(data.result.levels) ? data.result.levels : null; paintLevel(); }, () => {});
+    }
     // Tickets: chips with x, a box and Link; added and taken away on Apply
     const now = (desk.links || []).map((item) => item.ref);
     const keep = new Set(now), added = [];
@@ -1208,7 +1114,7 @@
         section(DOOR, t("desk.rw.set.envs"), [t("desk.set.open.tip.pick"), t("desk.set.open.account"), canAllow ? "" : t("desk.set.open.cannot")].filter(Boolean).join("\n\n"),
           envRows.length ? envRows : h("p", {class: "sub"}, t("desk.set.open.none.listed"))),
         info ? section(SHIELD, t("desk.rw.set.checks.h"), [t(closed ? "desk.rv.after.hint" : "desk.rv.hint"), t("desk.rv.cost"), desk.past ? t("desk.rv.current", {round: full.round}) : ""].filter(Boolean).join("\n\n"),
-          h("div", {class: "tk-row"}, h("span", {class: "tk-row-n"}, h("b", null, t(closed ? "desk.rv.after" : "desk.rw.set.checks.row"))), h("span", {class: "tk-step"}, less, value, more))) : null,
+          [h("div", {class: "tk-row"}, h("span", {class: "tk-row-n"}, h("b", null, t(closed ? "desk.rv.after" : "desk.rw.set.checks.row"))), h("span", {class: "tk-step"}, less, value, more)), costLine]) : null,
         section(think ? BRAIN : LINK, think ? t("desk.rw.set.brain.h") : t("desk.rw.set.tickets"), t("desk.rw.set.brain.tip"),
           [range ? h("div", {class: "tk-row"}, h("span", {class: "tk-row-n"}, h("b", null, t("desk.rw.set.brain"))), h("span", {class: "tk-brain-ctl"}, range, levelName)) : null,
             h("div", {class: "tk-row tk-row-col"}, think ? h("b", null, t("desk.rw.set.tickets")) : null, chips, h("div", {class: "tk-ticket-add"}, ticketIn, linkGo), ticketSay)])),
@@ -1253,45 +1159,9 @@
     first.focus();
   }
 
-  // "Independent review" (1.6.33): a setting of the task, at the head of its page, not of a message. A click runs `task review set`, as at a terminal; `[review]=n` in a prompt still does the same, and is not shown.
-  // It is the task's, like the VS Code pill: it stays at the head of an earlier round too (1.6.109), says there that it sets the current round. On a closed task (1.8.18) it sets the checks after the close.
+  // "Independent review" (1.6.33): the number of checks in a row, a stepper of the This task window; Apply runs `task review set`. On a closed task (1.8.18) it sets the checks after the close.
   const SHIELD = ["M8 1.8l4.8 1.9v3.7c0 3-2 5.5-4.8 6.8-2.8-1.3-4.8-3.8-4.8-6.8V3.7L8 1.8z", "M5.8 8l1.6 1.6 2.9-3"];
-  let closeReview = null;
-  document.addEventListener("click", (event) => { if (closeReview && !event.target.closest(".tk-rv")) closeReview(); });
-  document.addEventListener("keydown", (event) => { if (closeReview && event.key === "Escape") closeReview(); });
 
-  // A pop under a button of the head stays in the window: with the round tabs before it the button can sit in the middle of a narrow window, and the pop would run off the edge.
-  function inView(pop) {
-    pop.style.transform = "";
-    const box = pop.getBoundingClientRect(), edge = 16, width = document.documentElement.clientWidth;
-    const shift = box.right > width - edge ? width - edge - box.right : box.left < edge ? edge - box.left : 0;
-    if (shift) pop.style.transform = "translateX(" + Math.round(shift) + "px)";
-  }
-  function reviewButton() {
-    const info = full.settings;
-    closeReview = null;
-    const closed = full.status === "closed";
-    if (!served() || !info || (full.status !== "open" && !closed) || (closed && desk.past)) return null;
-    const can = SERVE.runs("review set");
-    const now = closed ? info.after_n || 0 : info.n;
-    const choices = [];
-    for (let n = 0; n <= info.max_n; n++) {
-      const choice = h("button", {type: "button", class: "chip" + (n === now ? " on" : ""), "aria-pressed": n === now ? "true" : "false", disabled: can ? null : "disabled"}, n ? String(n) : t("desk.rv.off"));
-      choice.addEventListener("click", () => {
-        if (n === now) return;
-        choices.forEach((item) => { item.disabled = true; });
-        ACTIONS.call("/api/act", {action: "review set", task: desk.name, n, step: "act"}, {act: "review set"}).then(() => SERVE.done(), (error) => { SERVE.failed(error); SERVE.done(); });
-      });
-      choices.push(choice);
-    }
-    const label = t(closed ? "desk.rv.after" : "desk.rv.button"), hint = t(closed ? "desk.rv.after.hint" : "desk.rv.hint");
-    const pop = h("div", {class: "rv-pop", hidden: true}, h("b", null, label), desk.past ? h("p", {class: "set-tip"}, t("desk.rv.current", {round: full.round})) : null, h("p", {class: "sub"}, hint), h("p", {class: "set-warn"}, t("desk.rv.cost")), h("div", {class: "chips"}, choices));
-    const button = h("button", {type: "button", class: "rv-btn" + (now ? " on" : ""), "aria-haspopup": "dialog", "aria-expanded": "false", title: hint},
-      icon(SHIELD, 14), h("span", {class: "rv-name"}, label), h("b", null, now ? String(now) : t("desk.rv.off")));
-    const show = (on) => { if (on && closeEnvs) closeEnvs(); pop.hidden = !on; button.setAttribute("aria-expanded", String(on)); closeReview = on ? () => show(false) : null; if (on) inView(pop); };
-    button.addEventListener("click", () => show(pop.hidden));
-    return [button, pop];
-  }
 
   // "Drafts" (1.6, B77): the person's notes for the next message the board sends. Ticked notes go at the end of it (the send panel shows them); a note is cleared only after a send went.
   // The notes are read and written through the paired POST /api/draft only: they are not in the page data, a saved copy or a digest. One node is kept between redraws, so a half-typed note stays.

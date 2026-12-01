@@ -325,7 +325,7 @@ class ChecklistLayoutTests(unittest.TestCase):
         css = (ENGINE_WEB / "page.css").read_text(encoding="utf-8")
         self.assertIn("ul.checks li>.txt{flex:1 1 0;min-width:0", css)  # in a wrapping flex line, a text as wide as its own length goes to the next line
         self.assertIn("ul.checks li>:not(.box):not(.txt){flex:1 1 100%", css)  # what is under the step (a nested list, a paragraph) has a line of its own
-        self.assertIn('h("span", {class: "txt"}, inline(item.spans))', (ENGINE_WEB / "desk.js").read_text(encoding="utf-8"))
+        self.assertIn('h("span", {class: "txt"}, inline(item.spans), item.now ?', (ENGINE_WEB / "desk.js").read_text(encoding="utf-8"))  # the step's text, and the Now mark of the step in progress (G8)
 
 
 class PageScrollTests(unittest.TestCase):
@@ -386,6 +386,27 @@ class MarkdownTests(unittest.TestCase):
         links = [span for span in tree["blocks"][1]["spans"] if span["t"] == "a"]
         self.assertEqual([link["href"] for link in links], ["https://ok.example/a_(b)", "PLAN.md", "C:\\x\\y.sql"])
         self.assertNotIn("javascript", json.dumps(tree).replace('"v": "a"', ""))
+
+    def test_the_gaps_of_the_markdown_tree(self) -> None:
+        """Front-end rework, markdown gaps G1-G9 (proto/markdown.md)."""
+        spans = mdtree.spans
+        self.assertEqual(spans("Status: <not yet>"), [{"t": "text", "v": "Status: "}, {"t": "ph", "c": [{"t": "text", "v": "not yet"}]}])  # G1
+        self.assertEqual(spans("a < b and c > d, x <= y, <- now")[0]["t"], "text")
+        self.assertEqual(len(spans("a < b and c > d, x <= y, <- now")), 1)  # no placeholder in plain comparisons
+        self.assertEqual(spans("RUNS/<ENV>/")[1], {"t": "ph", "c": [{"t": "text", "v": "ENV"}]})  # a gap in a path of the template
+        self.assertEqual(spans("List<String>"), [{"t": "text", "v": "List<String>"}])  # inside a word: generic code, not a gap
+        self.assertEqual(spans("<script>x</script>")[0], {"t": "text", "v": "<script>x</script>"})  # a tag of HTML stays text
+        self.assertEqual(spans("[T1] done [E7]"), [{"t": "tag", "v": "T1"}, {"t": "text", "v": " done "}, {"t": "cite", "v": "E7"}])  # G2
+        self.assertEqual(spans("see https://x.example/a_(b)).")[1], {"t": "a", "href": "https://x.example/a_(b)", "c": [{"t": "text", "v": "https://x.example/a_(b)"}]})  # G3
+        self.assertEqual(spans("<https://x.example>")[0]["t"], "a")
+        self.assertEqual(spans("about _8 minutes_ and snake_case_name"), [{"t": "text", "v": "about "}, {"t": "i", "c": [{"t": "text", "v": "8 minutes"}]}, {"t": "text", "v": " and snake_case_name"}])  # G4
+        tree = mdtree.parse("# REQ: x\n\n- **Kind**: dev\n- **Status**: open\n\n## Risks\n\n## Risks\n\n## 2026-11-16 10:08 | Step 4\n\n- [ ] run it <- now\n- 2026-11-10: decided\n\n| a | b |\n|:-:|-:|\n| 1 | 2 |\n")["blocks"]
+        self.assertEqual([block.get("id") for block in tree if block["t"] == "h"], ["req-x", "risks", "risks-2", "step-4"])  # G5
+        self.assertEqual((tree[4]["date"], tree[4]["time"], tree[4]["spans"]), ("2026-11-16", "10:08", [{"t": "text", "v": "Step 4"}]))  # G6
+        self.assertEqual((tree[1]["kind"], tree[1]["items"][0]["key"], tree[1]["items"][0]["value"]), ("props", "Kind", [{"t": "text", "v": "dev"}]))  # G7
+        self.assertEqual((tree[5]["items"][0]["now"], tree[5]["items"][0]["spans"]), (True, [{"t": "text", "v": "run it"}]))  # G8
+        self.assertEqual(tree[5]["items"][1]["date"], "2026-11-10")
+        self.assertEqual((tree[6]["t"], tree[6]["align"]), ("table", ["center", "right"]))  # G9
 
     def test_names_with_underscores_stay_names(self) -> None:
         self.assertEqual(mdtree.spans("usp__load__orders and snake_case_name"), [{"t": "text", "v": "usp__load__orders and snake_case_name"}])

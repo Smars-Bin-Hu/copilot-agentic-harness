@@ -3776,6 +3776,8 @@
   "desk.checks.done": "Independent checks done: {passes} passed in a row, {n} wanted",
   "desk.checks.open": "Open the Review tab",
   "desk.menu.more": "More",
+  "desk.rw.brain.later": "Thinking: now {now}, after the pause {later}",
+  "desk.rw.brain.later.only": "Thinking after the pause: {later}",
   "desk.rw.md.ph": "Not filled yet: the agent replaces it when it writes this part.",
   "desk.rw.md.tag.T": "T: shown by the task files.",
   "desk.rw.md.tag.R": "R: shown by a run you do before the promote.",

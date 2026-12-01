@@ -79,7 +79,7 @@ class ReopenPageText(unittest.TestCase):
 
     def test_the_pill_is_left_of_the_checks_and_the_icon_is_next_to_archive(self) -> None:
         desk, board = source("desk.js"), source("board.js")
-        self.assertIn("ui.rounds.node, ui.reopen.node, ui.review.node,", desk)
+        self.assertIn("ui.rounds.node, ui.reopen.node, ui.pill.node", desk)  # front-end rework: the checks moved into the This task window
         self.assertIn('full.status === "closed" && !desk.past && !handedOff(desk) && Boolean(desk.reopen)', desk)  # a closed task, never an earlier round's view, not while a reopen starts (1.8.50)
         self.assertIn("REOPEN.pill(desk.name, desk.reopen)", desk)
         self.assertIn("actionStrip(row, true)", board)  # the list row has the icon ...

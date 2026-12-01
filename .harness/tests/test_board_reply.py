@@ -672,7 +672,7 @@ class PageTests(unittest.TestCase):
     def test_stop_withdraw_and_try_again_are_beside_the_pill_on_every_tab(self) -> None:
         reply = source("reply.js")
         self.assertIn('const bar = h("div", {class: "rp-bar"}, pill, halt, back, again);', reply)
-        self.assertIn("document.body.append(bar, panel);", reply)
+        self.assertIn("document.body.append(bar, panel, skillMenu);", reply)
         self.assertIn('halt.hidden = state !== "busy"', reply)
         self.assertIn('back.hidden = !info.show || !live || !["busy", "idle", "input", "error"].includes(state)', reply)  # a message sent by mistake is taken back while the agent works too
         self.assertIn("again.hidden = !info.show || !live || !live.retry;", reply)
@@ -709,13 +709,14 @@ class PageTests(unittest.TestCase):
     def test_the_line_under_the_name_is_short_and_a_card_says_the_rest(self) -> None:
         desk = source("desk.js")
         self.assertNotIn("desk.subtitle", desk)
-        self.assertIn('h("span", {class: "tk-when"}, icon(CLOCK, 13), changed)), factsCard, t("desk.fact.label"))', desk)
-        self.assertIn('changed, desk.domains, desk.autorun', desk)  # how long ago moves on by itself, so it is part of what is compared
-        self.assertIn(".tk-when svg{flex:none;width:13px", source("desk.css"))  # an icon with no size in the style fills its box
+        # front-end rework (F2): the line is the stages, the TODO, the time and the credits; the kind, tier, round and last change are the card of the name
+        self.assertIn('Status.card(h("span", {class: "tk-num"}, icon(CLOCK, 13), h("b", null, known ? clock(brief.active_s) : "-")), card, t("desk.rw.time.title"))', desk)
+        self.assertIn('known("changed", when(desk.updated_at, 0, 16) + " \\u00b7 " + agoText(desk.updated_at))', desk)
+        self.assertIn(".tk-num svg{width:13px;height:13px", source("desk.css"))  # an icon with no size in the style fills its box
 
     def test_the_costs_are_said_where_they_are_chosen(self) -> None:
         desk = source("desk.js")
-        self.assertIn('h("p", {class: "set-warn"}, t("desk.rv.cost"))', desk)
+        self.assertIn('h("p", {class: "set-warn tk-cost"}, t("desk.rv.cost"))', desk)  # under the stepper of This task, once a check is asked for
         self.assertIn("switching.hidden = !(from && to && from !== to);", desk)  # only a model other than the one the chat runs on
         self.assertIn('save(pick.value, "", 0); warnSwitch();', desk)
         self.assertIn('h("p", {class: "set-tip"}, t("desk.set.thinking.hint"))', desk)
@@ -745,20 +746,18 @@ class PageTests(unittest.TestCase):
     def test_independent_review_is_set_on_the_task_page_and_not_with_a_message(self) -> None:
         desk = source("desk.js")
         self.assertNotIn("set-checks", desk)  # the reply panel has no 0 to 5
-        self.assertIn("ui.review.set(", desk)
-        self.assertIn('{action: "review set", task: desk.name, n, step: "act"}', desk)  # the command of a terminal, not text in a prompt
+        self.assertIn("openTaskSettings()", desk)  # front-end rework (F8): the Checks section of the This task window
+        self.assertIn('{action: "review set", task: desk.name, n: checks, step: "act"}', desk)  # the command of a terminal, not text in a prompt
         self.assertNotIn("[review]", messages.text("desk.rv.hint"))
 
     def test_independent_review_stays_at_the_head_of_an_earlier_round(self) -> None:
         desk = source("desk.js")
-        start = desk.index("function reviewButton()")
+        start = desk.index("function openTaskSettings()")
         button = desk[start:desk.index("\n  }\n", start)]
-        self.assertIn('if (!served() || !info || (full.status !== "open" && !closed) || (closed && desk.past)) return null;', button)  # the task's setting: an earlier round is no reason to hide it (1.8.18: a closed task shows its checks after the close, not in an earlier round)
-        self.assertNotIn("desk.past ||", button)
-        self.assertIn("const info = full.settings;", button)  # an earlier round is drawn as closed; the task is not
-        self.assertIn('desk.past ? h("p", {class: "set-tip"}, t("desk.rv.current", {round: full.round})) : null', button)
-        self.assertIn("if (on) inView(pop);", button)  # behind the round tabs the button can sit mid-row in a narrow window
-        self.assertIn("ui.review.set(JSON.stringify([full.settings && [full.settings.n, full.settings.max_n], full.status, desk.past && full.round]), () => reviewButton());", desk)
+        self.assertIn('canReview = live && Boolean(info) && SERVE.runs("review set") && (full.status === "open" || (full.status === "closed" && !desk.past))', button)  # the task's setting: an earlier round is no reason to hide it (1.8.18: a closed task sets its checks after the close, not in an earlier round)
+        self.assertIn("const info = full.settings", button)  # an earlier round is drawn as closed; the task is not
+        self.assertIn('desk.past ? t("desk.rv.current", {round: full.round}) : ""', button)  # the section's hover says it sets the current round
+        self.assertIn('class: "tk-icon tk-setbtn"', desk)  # the window opens from the head, on an earlier round too
         self.assertIn("{round: number, review: found.marks || null, steps:", desk)  # the pill beside the ribbon: the checks of that round, as it ended
         self.assertIn('review.stamp ? t("desk.checks.done", {passes, n: review.n})', source("status.js"))  # passed often enough: the hover says done
         for language in ("en", "zh"):

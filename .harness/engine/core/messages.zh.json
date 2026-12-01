@@ -3776,6 +3776,8 @@
   "desk.checks.done": "独立检查已完成：连续通过 {passes} 次（要求 {n} 次）",
   "desk.checks.open": "打开 Review 标签页",
   "desk.menu.more": "更多",
+  "desk.rw.brain.later": "思考强度：现在 {now}，停顿后 {later}",
+  "desk.rw.brain.later.only": "停顿后的思考强度：{later}",
   "desk.rw.md.ph": "还没填：agent 写到这里时会替换。",
   "desk.rw.md.tag.T": "T：由任务文件证明。",
   "desk.rw.md.tag.R": "R：由你在 promote 前跑一次证明。",

@@ -601,7 +601,7 @@ class WalkThroughTests(unittest.TestCase):
     def test_the_review_tab_has_its_own_line_and_the_review_button_its_own(self) -> None:
         desk = (WEB / "desk.js").read_text(encoding="utf-8")
         self.assertIn('const parts = [h("p", {class: "hint top"}, t("desk.review.hint"))];', desk[desk.index("function review()"):][:200])  # 1.6.35 renamed the button's words and took this line with them
-        self.assertIn('hint = t(closed ? "desk.rv.after.hint" : "desk.rv.hint")', desk)  # one hint for the popover and the title of the button (1.8.18: the closed task's own)
+        self.assertIn('t(closed ? "desk.rv.after.hint" : "desk.rv.hint")', desk)  # the hint of the Checks section of This task (1.8.18: the closed task's own)
 
     def test_a_new_task_has_no_choice_of_permissions(self) -> None:
         chat = (WEB / "chat.js").read_text(encoding="utf-8")
@@ -631,10 +631,11 @@ class WalkThroughTests(unittest.TestCase):
     def test_the_line_under_the_name_is_two_short_marks_and_the_cards_say_the_rest(self) -> None:
         self.assertIn("chat.model_name || shortModel(chat.model)", (WEB / "status.js").read_text(encoding="utf-8"))
         desk = (WEB / "desk.js").read_text(encoding="utf-8")
-        self.assertIn("if (bound && chat.model) nodes.push(modelChip(chat, room));", desk)  # model, thinking and window: one chip
-        self.assertIn('h("span", {class: "tk-think", "aria-hidden": "true"}, levels.map((item, index) => h("i", {class: index <= at ? "on" : null})))', desk)  # the level as a gauge
-        self.assertIn('fact(t("desk.set.model"), full), level ? fact(t("desk.set.thinking"), level) : null, room ? fact(t("desk.fact.window")', desk)  # the card has the words
-        self.assertIn('h("span", {class: "tk-meta"}, h("span", {class: "tk-when"}, icon(CLOCK, 13), changed)), factsCard', desk)  # the tier and the round are in the card only
+        # front-end rework (F2): the line under the name is the stages, the TODO, the time and the credits; the model, thinking and window are the credits' card, the kind, tier, round and last change the name's card
+        self.assertIn("return [found ? stageBar(found) : null, desk.todo && desk.todo.total ? todoBar(desk.todo) : null, timeMark(brief), creditsMark(brief, chat, room),", desk)
+        self.assertIn('fact(t("desk.set.model"), modelWords(model, model.model_name || model.model)), level ? fact(t("desk.set.thinking"), level) : null,', desk)  # the card has the words
+        self.assertIn('known("changed", when(desk.updated_at, 0, 16) + " \\u00b7 " + agoText(desk.updated_at))', desk)  # the last change, in the card of the name
+        self.assertIn("Status.card(ui.name, factsCard", desk)
         self.assertNotIn("infoItem(", desk)
         for key in ("desk.fact.tier.short", "desk.fact.round.short", "desk.info.window.tip", "desk.info.model"):
             self.assertNotIn(key, messages.table("en"), key)
@@ -643,12 +644,12 @@ class WalkThroughTests(unittest.TestCase):
     def test_the_task_settings_bar_lists_what_is_open_and_the_card_opens_a_connection_with_the_code(self) -> None:
         """1.7.38: the pop lists the connections opened in this task, each with a Close that posts `task allow` with no code; the card of a held call opens one with the code; the row marks it."""
         desk = (WEB / "desk.js").read_text(encoding="utf-8")
-        self.assertIn('ACTIONS.call("/api/act", {action: "task allow", task: desk.name, env: wanted().join(","), runner: "set", step: "act"}, {act: "allow"})', desk)  # 1.8.51: Apply, the ticked set, no code
+        self.assertIn('ACTIONS.call("/api/act", {action: "task allow", task: desk.name, env: wanted.join(","), runner: "set", step: "act"}, {act: "allow"})', desk)  # 1.8.51: Apply, the switched-on set, no code (This task window since the front-end rework)
         self.assertIn('ACTIONS.call("/api/act", {action: "task allow", task: desk.name, step: "act", env: open.dataset.conn, runner: "on", code: input.value.trim()}, {act: "approve", key: item.code})', desk)  # open: the code of the call
         self.assertIn("opens.forEach((open) => { open.disabled = !ready_();", desk)  # armed by the same View + code as Approve
         self.assertNotIn('class: "chip env', desk)  # the environment chips are gone
-        self.assertIn('ui.envs = slot("span", "tk-rv tk-env");', desk)  # a pill of the head, beside Independent review, not a field of the message bar
-        self.assertIn('ui.envs.set(JSON.stringify([desk.allow, full.status]), () => envButton());', desk)
+        self.assertIn('section(DOOR, t("desk.rw.set.envs")', desk)  # front-end rework (F8): a section of the This task window, opened from the settings icon of the head
+        self.assertIn('ui.setBtn.addEventListener("click", () => openTaskSettings());', desk)
         status = (WEB / "status.js").read_text(encoding="utf-8")
         self.assertIn('open: (data, key, focus) => openMark(data.open_conns, key, focus)', status)
         self.assertIn(".st-s-open{flex:0 1 88px;width:88px", (WEB / "status.css").read_text(encoding="utf-8"))  # 1.8.51: the slot may shrink with the cell

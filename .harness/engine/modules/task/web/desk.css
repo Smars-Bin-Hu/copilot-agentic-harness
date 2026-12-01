@@ -367,7 +367,7 @@ html[data-theme="dark"] .tk-brain{background:rgba(240,138,230,.14);color:#f4a0ec
 html.embed .tk-head .tk-reportbtn{display:inline-grid}
 
 /* This task: the window */
-.tk-dlg-scrim{position:fixed;inset:0;z-index:300;display:grid;place-items:center;padding:16px;background:var(--scrim)}
+.tk-dlg-scrim{position:fixed;inset:0;z-index:1300;display:grid;place-items:center;padding:16px;background:var(--scrim)}
 .tk-dlg{display:flex;flex-direction:column;width:min(540px,100%);max-height:calc(100vh - 32px);border:1px solid var(--line2);border-radius:14px;background:var(--pop);box-shadow:var(--glass-shadow);color:var(--ink)}
 .tk-dlg-top{display:flex;align-items:flex-start;gap:12px;padding:20px 22px 6px}.tk-dlg-top>div{flex:1 1 auto;min-width:0}
 .tk-dlg-top h2{margin:0;font-size:20px;letter-spacing:-.015em}.tk-dlg-top .sub{margin:2px 0 0}

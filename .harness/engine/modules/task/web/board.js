@@ -2,20 +2,24 @@
 // `brief` (a few numbers of the task, or null) and `report` (the path of its page from the board's folder, or "").
 // `actions`: what the person can do about the task, each with the command to paste in a terminal.
 // DATA.hidden: how many older closed tasks are not in the rows.
-// The person filters by state and kind, searches by name, and sorts by a column; the choice is kept in this browser.
 // DATA.refresh: the seconds between two boards while `task board --refresh` runs, or 0.
-// DATA.serve: set when `task board` serves the page, with serve.js (SERVE) before this script. The page then asks the server
-// for the rows every few seconds and draws them again, keeping what the person typed.
+// DATA.serve: set when `task board` serves the page, with serve.js (SERVE) before this script.
+//
+// Front-end rework (2026-12, board B): Lobby and List are one list. Every row has the robot as its face (its pose is the state), the name over a line of details, one state
+// (a dot and a word), the time the task has waited for you (only while it waits), one main button and ⋯. The groups: Needs you (the longest wait on top), Working, Resting, and the
+// closed ones behind a chip. The filter line: + New task, Needs you · All, search, ⋯ (the rarer filters, sort, rounds, Details: Always / On hover, select closed tasks), the
+// numbers mark (the board's totals in its hover card; information only). The top bar holds what is system-wide only: the logo, the systems plug, Super, Off work, and the
+// fixed search, Terminal and account pill. Every fact the old views had is still on this page: on the surface, in a hover card, or behind a menu (proto/board.md, the tables).
 "use strict";
 
-// (1.8.39) The robot and the name at the top left: on a served board they go back to the Enter screen (the house of the dock before). A saved page keeps a plain title.
+// (1.8.39) The robot and the name at the top left: on a served board they go back to the Enter screen. A saved page keeps a plain title.
 function homeMark() {
-  const mark = h("h1", null, t("board.brand"));
+  const mark = h("h1", null, h("span", {class: "br-bn"}, t("board.brand")));
   if (!DATA.serve || typeof DOCK === "undefined") return mark;
   mark.classList.add("lb-home");
   mark.setAttribute("role", "link");
   mark.setAttribute("tabindex", "0");
-  mark.setAttribute("title", t("dock.home"));
+  mark.setAttribute("aria-label", t("board.brand") + ": " + t("dock.home"));
   mark.addEventListener("click", () => DOCK.enterScreen());
   mark.addEventListener("keydown", (event) => { if (isEnter(event) || event.key === " ") { event.preventDefault(); DOCK.enterScreen(); } });
   return mark;
@@ -27,15 +31,18 @@ function homeMark() {
   let hidden = DATA.hidden || 0;
   let partial = false;  // the hub's first picture holds the open tasks only: the closed ones are still loading (STORE.read().partial)
   let archiveTo = DATA.serve ? DATA.serve.archive_to || "" : "";
-  let vscode = DATA.serve ? DATA.serve.vscode || null : null;  // {ready, bound, unbound, why}: the link to VS Code (the server's thread keeps it)
+  let vscode = DATA.serve ? DATA.serve.vscode || null : null;  // {ready, bound, unbound, why}: the link to the agent host (the server's thread keeps it)
   let asOf = DATA.as_of;
   const canArchive = typeof SERVE !== "undefined" && SERVE.runs("archive");
   const selected = new Set();  // closed tasks the person ticked, to archive together
   let shown = JSON.stringify([hidden, vscode, making]);
-  let hovering = false;  // the pointer is over the list: a refresh updates the cells but keeps the row order, so no row jumps under a click
+  let hovering = false;  // the pointer is over the list: a refresh updates the rows but keeps their order, so no row jumps under a click
   let held = null;  // the order of the rows (their names) at the last drawing
   const app = document.getElementById("app");
   const sum = (values) => values.reduce((total, value) => total + value, 0);
+  const live = Boolean(DATA.serve || DATA.refresh);
+  const still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const cli = DATA.cli || "harness";
 
   // What the person chose stays in this browser; where that is not allowed, it stays until the page closes.
   const memory = {};
@@ -43,491 +50,462 @@ function homeMark() {
     get(name, fallback) { try { const value = localStorage.getItem("harness.board." + name); return value === null ? fallback : value; } catch (error) { return name in memory ? memory[name] : fallback; } },
     set(name, value) { memory[name] = value; try { localStorage.setItem("harness.board." + name, value); } catch (error) { /* kept in memory only */ } },
   };
-  const FILTERS = ["all", "waiting", "working", "quiet", "unheld", "paused", "closed"];
-  const view = {filter: keep.get("filter", "all"), kind: keep.get("kind", ""), query: keep.get("query", ""), key: keep.get("sort", ""), dir: Number(keep.get("dir", "1")) || 1};
-  if (!FILTERS.includes(view.filter)) view.filter = "all";
+  // The rarer filters (the ⋯ menu): one state at a time. The two-way switch Needs you · All is the first choice: Needs you when something waits for you, else All (RULES 7).
+  const STATES = ["working", "quiet", "unheld", "paused", "closed"];
+  const SORTS = ["state", "name", "waited", "time", "credits"];
+  const waitsNow = () => rows.some((row) => needs(row));
+  const view = {f: "", sf: keep.get("sf", ""), kind: keep.get("kind", ""), query: keep.get("query", ""), sort: keep.get("sort2", "state"), select: false, closedOpen: keep.get("closedOpen", "") === "1"};
+  if (!STATES.includes(view.sf)) view.sf = "";
+  if (!SORTS.includes(view.sort)) view.sort = "state";
   // Time, Credits, prompts and checks of a task that went through several rounds: all of them, or only the current one (brief.current).
   let current = keep.get("rounds", "all") === "current";
   const figures = (row) => (row.brief && current && row.brief.current ? row.brief.current : row.brief);
+  const kindText = (row) => (row.status === "new" ? t("task.kind.none") : t("task.kind." + (row.kind || "none")));
 
-  const matches = Object.fromEntries(FILTERS.map((name) => [name, name === "all" ? () => true : (row) => stateOf(row, live) === name]));
-  const ORDER = ["broken", "waiting", "working", "quiet", "unheld", "paused", "closed", "new"];
-  const rank = (row) => ORDER.indexOf(stateOf(row, live));
-  const kindText = (row) => (row.status === "new" ? "-" : t("task.kind." + (row.kind || "none")));
-  // The columns that sort: the value of a row, and whether a bigger number comes first on the first click.
-  const COLUMNS = {
-    task: {label: () => t("board.col.task"), value: (row) => row.name.toLowerCase()},
-    waiting: {label: () => t("board.col.waiting"), value: rank},
-    waited: {label: () => t("board.col.waited"), value: (row) => (row.waiting ? row.waited_s : null), numeric: true},
-    time: {label: () => t("board.col.time"), value: (row) => (figures(row) ? figures(row).active_s + figures(row).waiting_s : null), numeric: true},
-    aiu: {label: () => t("board.col.credits"), value: (row) => (figures(row) ? figures(row).aiu : null), numeric: true},
-    prompts: {label: () => t("board.col.prompts"), value: (row) => (figures(row) ? figures(row).prompts : null), numeric: true},
-    reviews: {label: () => t("board.col.reviews"), value: (row) => (row.checks && row.checks.n ? row.checks.n : null), numeric: true},
+  // --- where a row belongs ------------------------------------------------------------------------------------------------
+  const errored = (row) => stateOf(row, live) === "error" || Boolean(row.chat && row.chat.guard && ["off", "nostart", "lost", "unjudged"].includes(row.chat.guard.state) && row.status === "open" && live);
+  function needs(row) { const state = stateOf(row, live); return row.status !== "closed" && (state === "waiting" || errored(row)); }
+  function zoneOf(row) {
+    if (row.status === "closed") return "closed";
+    if (needs(row)) return "needs";
+    const state = stateOf(row, live);
+    if (state === "working" || (row.starting && !row.starting.late && live)) return "work";
+    return "rest";
+  }
+  // The pose of the robot (lobby.js): it says the state, the word beside it says it too (for a person who cannot tell poses apart).
+  function poseOf(row) {
+    const state = stateOf(row, live);
+    if (row.status === "closed") return "closed";
+    if (state === "paused") return "pause";
+    if (errored(row)) return "err";
+    if (state === "waiting") return row.waiting_why === "tests" ? "tests" : "you";
+    if (state === "unheld") return "lost";
+    return state === "working" || (row.starting && !row.starting.late && live) ? "work" : "idle";
+  }
+  // The one dot and one word of a row (RULES 3). The long sentence is the hover card of the word.
+  function wordOf(row) {
+    const state = stateOf(row, live);
+    if (row.starting && !row.starting.late && live && row.status !== "closed") return ["running", t("br.word.starting"), startingTip(row.starting)];
+    const guard = live && row.status === "open" && row.chat && row.chat.guard;
+    if (guard && ["off", "nostart"].includes(guard.state)) return ["waits", t("waits.notsent"), guard.reason || ""];
+    if (guard && ["lost", "unjudged"].includes(guard.state)) return ["failed", t("br.word.error"), guard.reason || ""];
+    if (state === "error") return ["failed", t("br.word.error"), errorWords(row)];
+    if (state === "waiting") return ["waits", t("br.word.waits"), [waitText(row), waitTip(row)].filter(Boolean).join("\n")];
+    if (row.status === "closed") return ["done", t("br.word.closed"), t("board.state.closed")];
+    if (state === "working") return ["working", t("br.word.working"), t("board.state.working")];
+    if (state === "paused") return ["paused", t("br.word.paused"), t("board.state.paused") + (row.paused_since ? " · " + when(row.paused_since, 0, 16) : "")];
+    if (state === "unheld") return ["quiet", t("br.word.unheld"), t("board.state.unheld") + (row.unheld_s !== null && row.unheld_s !== undefined ? " · " + clock(row.unheld_s) : "") + (row.chat && row.chat.why ? "\n" + t("board.vs.why." + row.chat.why) : "")];
+    if (state === "broken") return ["failed", t("br.word.broken"), t("board.state.broken")];
+    if (state === "new") return ["quiet", t("br.word.new"), t("board.state.new")];
+    return ["quiet", t("br.word.quiet"), t("board.state.quiet")];
+  }
+
+  // --- the list: what is shown, in which order ----------------------------------------------------------------------------
+  const matchesQuery = (row) => { const query = view.query.trim().toLowerCase(); return !query || (row.name + " " + (row.title || "") + " " + kindText(row)).toLowerCase().includes(query); };
+  const narrowed = () => Boolean(view.sf || view.kind || view.query.trim());
+  function filtered() {
+    return rows.filter((row) => (!view.sf || (view.sf === "closed" ? row.status === "closed" : row.status !== "closed" && stateOf(row, live) === view.sf)) && (!view.kind || row.kind === view.kind) && matchesQuery(row));
+  }
+  const SORTERS = {
+    name: (a, b) => shownName(a).localeCompare(shownName(b)),
+    waited: (a, b) => (b.waiting ? b.waited_s || 0 : -1) - (a.waiting ? a.waited_s || 0 : -1),
+    time: (a, b) => ((figures(b) || {}).active_s || 0) - ((figures(a) || {}).active_s || 0),
+    credits: (a, b) => ((figures(b) || {}).aiu || 0) - ((figures(a) || {}).aiu || 0),
   };
-
-  function listed() {
-    const query = view.query.trim().toLowerCase();
-    let found = rows.filter((row) => matches[view.filter](row) && (!view.kind || row.kind === view.kind)
-      && (!query || (row.name + " " + (row.title || "") + " " + kindText(row)).toLowerCase().includes(query)));  // the display name too (1.8.5)
-    const column = COLUMNS[view.key];
-    if (column) {
-      found = found.map((row, index) => ({row, index, value: column.value(row)}));
-      found.sort((a, b) => {
-        if (a.value === null || a.value === undefined) return b.value === null || b.value === undefined ? a.index - b.index : 1;  // no value: last, either way
-        if (b.value === null || b.value === undefined) return -1;
-        const order = a.value < b.value ? -1 : a.value > b.value ? 1 : 0;
-        return order * view.dir || a.index - b.index;
-      });
-      found = found.map((item) => item.row);
-    }
+  function grouped() {
+    const out = {needs: [], work: [], rest: [], closed: []};
+    for (const row of filtered()) out[zoneOf(row)].push(row);
+    out.needs.sort((a, b) => (b.waited_s || 0) - (a.waited_s || 0));  // the longest wait on top
+    if (SORTERS[view.sort]) for (const key of Object.keys(out)) out[key].sort(SORTERS[view.sort]);
     if (hovering && held) {  // rows seen before keep their place; a new one goes last
       const place = (row) => { const at = held.indexOf(row.name); return at < 0 ? held.length : at; };
-      found = found.map((row, index) => ({row, index})).sort((a, b) => place(a.row) - place(b.row) || a.index - b.index).map((item) => item.row);
+      for (const key of Object.keys(out)) out[key] = out[key].map((row, index) => ({row, index})).sort((a, b) => place(a.row) - place(b.row) || a.index - b.index).map((item) => item.row);
     }
-    held = found.map((row) => row.name);
-    return found;
-  }
-
-  function sortBy(key) {
-    const column = COLUMNS[key];
-    if (view.key !== key) { view.key = key; view.dir = column.numeric ? -1 : 1; }  // numbers: the biggest first
-    else if (view.dir === (column.numeric ? -1 : 1)) view.dir = -view.dir;
-    else view.key = "";  // a third click goes back to the order the server gave
-    keep.set("sort", view.key);
-    keep.set("dir", String(view.dir));
-    held = null;  // a click on a head sorts at once, pointer over the list or not
-    drawTable();
-  }
-
-  function header(key, numeric) {
-    const column = COLUMNS[key];
-    const on = view.key === key;
-    const mark = on ? (view.dir === 1 ? " \u25b2" : " \u25bc") : "";
-    const cell = h("th", {class: "sortable col-" + key + (numeric ? " num" : "") + (on ? " on" : ""), title: t("board.sort.hint"), "aria-sort": on ? (view.dir === 1 ? "ascending" : "descending") : "none"}, column.label() + mark);
-    cell.addEventListener("click", () => sortBy(key));
-    return cell;
-  }
-
-  // The box in the head ticks every closed task that is listed now, or none.
-  function headerTick(shownRows) {
-    const closed = shownRows.filter((row) => row.status === "closed").map((row) => row.name);
-    if (!closed.length) return h("th", {class: "tick"});
-    const box = h("input", {type: "checkbox", "aria-label": t("board.select.all")});
-    box.checked = closed.every((name) => selected.has(name));
-    box.addEventListener("change", () => { for (const name of closed) { box.checked ? selected.add(name) : selected.delete(name); } drawSelection(); drawTable(); });
-    return h("th", {class: "tick"}, box);
-  }
-
-  // The actions of a row, in three classes (the first two are in the row, the last in the menu behind the three dots):
-  // 1. what the task waits for now (orange: confirm, approve, recover...), 2. speaking to the agent at work (room is kept: a later block fills `.act-talk`),
-  // 3. the rest (pause or resume, autorun, close, the checks, copy a command). A closed task has only "archive": shown at once.
-  let openMenu = null, menuButton = null, placeCopy = null;
-  // A refresh that comes while a menu is open waits (`later`): drawing the rows again would close the menu under the person's hand. It is drawn when the menu closes.
-  let later = null;
-  const closeMenu = (flush) => { if (openMenu) { openMenu.remove(); openMenu = null; menuButton = null; placeCopy = null; } if (flush !== false && later) { const data = later; later = null; apply(data); } };
-  document.addEventListener("click", (event) => { if (openMenu && !openMenu.contains(event.target) && !event.target.closest(".act-more")) closeMenu(); });
-  document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeMenu(); });
-  // The list scrolls sideways inside its own box, and that box cuts off whatever leaves it: the menu of a row hangs from the page, beside its button. The lobby card has no such box, and its
-  // menu stays in the card, because the pointer must not leave the card to reach it.
-  function hangMenu() {
-    if (openMenu && openMenu.classList.contains("hung")) {
-      const at = menuButton.getBoundingClientRect(), width = openMenu.offsetWidth, height = openMenu.offsetHeight, gap = 4, edge = 8;
-      openMenu.style.left = Math.max(edge, Math.min(at.right - width, window.innerWidth - width - edge)) + "px";
-      openMenu.style.top = Math.max(edge, at.bottom + gap + height <= window.innerHeight - edge ? at.bottom + gap : at.top - gap - height) + "px";
-    }
-    if (placeCopy) placeCopy();
-  }
-  // "Copy command" opens beside the menu, on the side that has room. It stays a child of the menu, so a click in it is a click in the menu and the pointer stays in the lobby card;
-  // `fixed` takes it out of a menu that scrolls. A card can be the frame of a fixed box, so 0,0 is measured first.
-  function hangCopy(menu, toggle, copy) {
-    copy.style.left = copy.style.top = "0px";
-    const zero = copy.getBoundingClientRect(), box = menu.getBoundingClientRect(), item = toggle.getBoundingClientRect(), gap = 4, edge = 8;
-    const left = box.right + gap + zero.width <= window.innerWidth - edge ? box.right + gap : Math.max(edge, box.left - gap - zero.width);
-    const top = Math.max(edge, Math.min(item.top - 7, window.innerHeight - edge - zero.height));  // 7: its padding and border, so the first line is level with the item
-    copy.style.left = left - zero.left + "px";
-    copy.style.top = top - zero.top + "px";
-  }
-  document.addEventListener("scroll", hangMenu, {capture: true, passive: true});  // capture: the sideways scroll of the list's box does not bubble
-  window.addEventListener("resize", hangMenu);
-
-  function menuFor(row, items, more) {
-    const menu = h("div", {class: "act-menu", role: "menu"});
-    const groups = [["board.menu.task", items.filter((item) => CONTROLS.includes(item.action))], ["board.menu.checks", items.filter((item) => !CONTROLS.includes(item.action))]];
-    for (const [title, list] of groups) {
-      if (!list.length) continue;
-      menu.append(h("div", {class: "menu-title"}, t(title)), ...list.map((item) => actionButton(row, item, "item")));
-    }
-    const copy = h("div", {class: "act-menu menu-copy", role: "menu", hidden: true});
-    for (const item of items) {
-      const label = t("board.action." + item.action.replace(" ", "-"));
-      const line = h("button", {type: "button", class: "act item", title: item.command, "data-label": label}, label + " \u2192 " + item.command);
-      line.dataset.label = label + " \u2192 " + item.command;
-      line.addEventListener("click", () => copyCommand(line, item.command));
-      copy.append(line);
-    }
-    const toggle = h("button", {type: "button", class: "act item menu-more", "aria-haspopup": "menu", "aria-expanded": "false"}, t("board.menu.copy"), h("span", {class: "menu-arrow", "aria-hidden": "true"}, "\u203a"));
-    const show = (on) => {
-      copy.hidden = !on;
-      toggle.classList.toggle("open", on);
-      toggle.setAttribute("aria-expanded", String(on));
-      placeCopy = on ? () => hangCopy(menu, toggle, copy) : null;
-      if (on) placeCopy();
-    };
-    toggle.addEventListener("mouseenter", () => show(true));
-    toggle.addEventListener("click", (event) => { show(true); if (!event.detail) copy.querySelector("button").focus(); });  // detail 0: the keyboard
-    menu.addEventListener("mouseover", (event) => { const item = event.target.closest(".act"); if (item && item !== toggle && !copy.contains(item)) show(false); });
-    menu.append(h("div", {class: "menu-title"}), toggle, copy);
-    // A press on an action of the menu closes it at once (step 51): the list is not drawn while a menu is open, so the row would show "Pausing…" only after the person closed the menu. The button's own click has run by now
-    // (it is the target, the menu is above it), so the intent is already in the store and the row shows it in the next frame. The copy panel and its toggle keep the menu open.
-    menu.addEventListener("click", (event) => { const hit = event.target.closest ? event.target.closest(".act.item") : null; if (hit && hit !== toggle && !copy.contains(hit)) closeMenu(); });
-    return menu;
-  }
-
-  // The buttons of a row as one strip (also the lobby card's): what the task waits for, what is said to the agent, and the menu behind the three dots. Null: no action.
-  function actionStrip(row, withReopen) {
-    const items = row.actions || [];
-    const again = withReopen && row.status === "closed" && !handedOff(row) && row.reopen && typeof SERVE !== "undefined" && typeof REOPEN !== "undefined" && DATA.serve && SERVE.runs("reopen") ? REOPEN.rowButton(row) : null;  // 1.8.21: a closed row of the list: the icon next to Archive (the lobby card has none)
-    if (!items.length && !again) return null;
-    const first = items.find((item) => isHot(row, item) && !TALK.includes(item.action));  // the others go behind the three dots; steer and stop have their own place below (1.6.104: one was drawn twice)
-    const direct = items.filter((item) => item.action === "archive" || item === first);
-    const talk = items.filter((item) => TALK.includes(item.action));
-    const rest = items.filter((item) => !direct.includes(item) && !talk.includes(item));
-    const nodes = direct.map((item) => actionButton(row, item));
-    if (again) nodes.push(again);
-    if (items.some((item) => ["send", "answer"].includes(item.action)) && chatNew(row)) nodes.push(goOnButton(row.name));
-    nodes.push(h("span", {class: "act-talk"}, talk.map((item) => actionButton(row, item))));
-    if (rest.length) {
-      const more = h("button", {type: "button", class: "act act-more", title: t("board.menu.more"), "aria-haspopup": "menu", "aria-label": t("board.menu.more")}, "\u22ef");
-      more.addEventListener("click", () => {
-        const again = menuButton === more;
-        closeMenu(again);
-        if (again) return;
-        openMenu = menuFor(row, rest, more);
-        menuButton = more;
-        if (more.closest(".scroll")) { openMenu.classList.add("hung"); document.body.append(openMenu); hangMenu(); }
-        else more.after(openMenu);
-      });
-      nodes.push(more);
-    }
-    const strip = h("div", {class: "act-strip"}, nodes);
-    return strip.querySelector("button, a") ? strip : null;  // nothing to press (only the room kept for steer and stop): the cell says "-" like any row with no action (1.7.28)
-  }
-  function actionCell(row) {
-    const strip = actionStrip(row, true);
-    return strip ? h("td", {class: "acts"}, strip) : h("td", {class: "acts"}, "-");
-  }
-
-  function state(row) {
-    const node = stateTag(row, live), tagNode = node.classList && node.classList.contains("intent-state") ? node.firstChild.firstChild : node;  // with an intent beside it the tag is inside the wrapper (intent.js)
-    if (/\b(run|hot)\b/.test(tagNode.className)) inPhase(tagNode);  // a tag that moves starts where the clock says it is
-    return node;
-  }
-  const live = Boolean(DATA.serve || DATA.refresh);
-
-  // The motion of the state tags (page.css) has one period. A tag that is drawn again starts where the clock says it is,
-  // not from the beginning, so a redraw does not make every tag flinch.
-  const PERIOD_MS = 2400;
-  const still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  function inPhase(node) { node.style.setProperty("--t", (Date.now() % PERIOD_MS) + "ms"); return node; }
-
-  function tickCell(row) {
-    if (row.status !== "closed") return h("td", {class: "tick"});
-    const box = h("input", {type: "checkbox", "aria-label": row.name});
-    box.checked = selected.has(row.name);
-    box.addEventListener("change", () => { box.checked ? selected.add(row.name) : selected.delete(row.name); drawSelection(); });
-    return h("td", {class: "tick"}, box);
-  }
-
-  // The line under a task name (1.6.14): small status marks (status.js): model, context, run time of the latest turn, stage, TODO. A mark with no data is left empty; the line is as high
-  // for every row. `row.sub` (the last tool or reply) is still in the data, for the task page; the list no longer draws it.
-  function statusLine(row) {
-    return Status.row(row, {live});
-  }
-
-  // The warning tag after the state (B74): only when a health rule fired; the mouse over it says which and why.
-  function warnTag(row) {
-    if (!row.warn || !row.warn.length) return null;
-    return h("span", {class: "tag warn", title: row.warn.map((item) => t("board.warn." + item.rule, {n: item.n})).join("\n"), "aria-label": t("board.warn.label")}, "\u26a0");
-  }
-
-  // 1.8.5: sent a while ago and the agent has not been seen to start: a small yellow mark after the state, the words on hover (the state itself is the real one).
-  function lateTag(row) {
-    if (!row.starting || !row.starting.late || stateOf(row, live) === "error") return null;
-    return h("span", {class: "tag warn late", title: startingTip(row.starting), "aria-label": t("waits.late")}, " !");
-  }
-
-  const cell = (key, text) => h("td", {class: "num col-" + key}, text);
-  // What a narrow list takes out of its columns is written under the name instead, so nothing is cut without a trace (board.css shows each part where its column is hidden).
-  function meta(row) {
-    const brief = figures(row);
-    const parts = [["waited", row.waiting && row.waited_s !== null ? liveClock(row.waited_s) : ""], ["reviews", row.checks && row.checks.n ? row.checks.n : ""],
-      ["time", brief ? clock(brief.active_s) : ""], ["aiu", brief ? amount(brief.aiu) : ""], ["prompts", brief ? brief.prompts : ""]].filter(([, value]) => value !== "");
-    return h("div", {class: "row-meta"}, parts.map(([key, value]) => h("span", {class: "m-" + key}, t("board.col." + (key === "aiu" ? "credits" : key)) + " ", h("b", null, typeof value === "object" ? value : String(value)))));
-  }
-
-  // 1.8.5: a task being created has no page yet: a row with its name, a turning circle and the words, no link, no buttons. It goes when the task appears.
-  function makingLine(item) {
-    const info = makingInfo(item);
-    return h("tr", {class: "making" + (info.tone ? " mk-" + info.tone : ""), "data-making": item.name, title: makingTip(item)},
-      canArchive ? h("td", {class: "tick"}) : null,
-      h("td", {class: "name"}, h("div", {class: "name-line"}, h("span", {class: "mk-name"}, item.name))),
-      h("td", {class: "state", colspan: "8"}, makingMarks(item, false)));
+    held = [...out.needs, ...out.work, ...out.rest, ...out.closed].map((row) => row.name);
+    return out;
   }
   function makingRows() {
+    if (view.sf || view.kind) return [];
     const query = view.query.trim().toLowerCase();
-    if (view.filter !== "all" || view.kind) return [];
     return making.filter((item) => !query || item.name.toLowerCase().includes(query));
   }
 
-  function line(row, longest) {
+  // --- the ⋯ menus (a row's actions; the filter line's filters) -----------------------------------------------------------------
+  // A refresh that comes while a menu is open waits (`later`): drawing the rows again would close the menu under the person's hand. It is drawn when the menu closes.
+  let openMenu = null, menuButton = null, later = null;
+  const closeMenu = (flush) => {
+    if (openMenu) { openMenu.remove(); openMenu = null; if (menuButton) menuButton.setAttribute("aria-expanded", "false"); menuButton = null; }
+    if (flush !== false && later) { const data = later; later = null; apply(data); }
+  };
+  document.addEventListener("click", (event) => { if (openMenu && !openMenu.contains(event.target) && !(menuButton && menuButton.contains(event.target))) closeMenu(); });
+  document.addEventListener("keydown", (event) => {
+    if (!openMenu) return;
+    if (event.key === "Escape") { const back = menuButton; closeMenu(); if (back) HOVER.quietly(() => back.focus()); return; }
+    if (!/^(ArrowUp|ArrowDown|Home|End)$/.test(event.key) || !openMenu.contains(document.activeElement)) return;
+    const items = Array.from(openMenu.querySelectorAll("button:not(:disabled)"));
+    const at = items.indexOf(document.activeElement);
+    const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : event.key === "ArrowDown" ? (at + 1) % items.length : (at - 1 + items.length) % items.length;
+    event.preventDefault();
+    if (items[next]) items[next].focus();
+  });
+  function hangMenu() {
+    if (!openMenu || !menuButton) return;
+    const at = menuButton.getBoundingClientRect(), width = openMenu.offsetWidth, height = openMenu.offsetHeight, gap = 4, edge = 8;
+    openMenu.style.left = Math.max(edge, Math.min(at.right - width, window.innerWidth - width - edge)) + "px";
+    openMenu.style.top = Math.max(edge, at.bottom + gap + height <= window.innerHeight - edge ? at.bottom + gap : at.top - gap - height) + "px";
+  }
+  document.addEventListener("scroll", hangMenu, {capture: true, passive: true});
+  window.addEventListener("resize", hangMenu);
+  // `items`: nodes (buttons, a rule). The menu hangs from the page, beside its button; its first item is focused when the keyboard opened it.
+  function showMenu(button, items, byKey) {
+    const again = menuButton === button;
+    closeMenu(again);
+    if (again) return;
+    openMenu = h("div", {class: "act-menu hung br-menu", role: "menu", "data-fresh": ""}, items.filter(Boolean));
+    menuButton = button;
+    button.setAttribute("aria-expanded", "true");
+    document.body.append(openMenu);
+    hangMenu();
+    // A press on an action of the menu closes it at once (step 51): the button's own click has run by now, so the intent is in the store and the row shows it in the next frame.
+    openMenu.addEventListener("click", (event) => { const hit = event.target.closest ? event.target.closest("button") : null; if (hit && !hit.hasAttribute("data-keep")) closeMenu(); });
+    if (byKey) { const first = openMenu.querySelector("button:not(:disabled)"); if (first) HOVER.quietly(() => first.focus()); }
+  }
+  const rule = () => h("div", {class: "br-hr", role: "separator"});
+  function menuItem(label, run, extra) {
+    const node = h("button", {type: "button", class: "act item" + (extra && extra.cls ? " " + extra.cls : ""), role: "menuitem", title: extra && extra.tip ? extra.tip : null}, extra && extra.on ? uiIcon("check", 14, "br-on") : h("span", {class: "br-sp"}), label);
+    node.addEventListener("click", run);
+    return node;
+  }
+  function copyText(text, node) {
+    const done = () => { if (node) { const was = node.lastChild.textContent; node.lastChild.textContent = t("ui.copied"); setTimeout(() => { node.lastChild.textContent = was; }, 1200); } };
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, () => window.prompt(t("board.copy.manual"), text));
+    else window.prompt(t("board.copy.manual"), text);
+  }
+
+  // --- the main button of a row and the rest behind ⋯ -------------------------------------------------------------------------
+  // One main button (RULES 2): what the task waits for (Confirm, Approve plan, Answer, Accept...), else Go on (no chat), Resume (paused), Reopen (closed). The rest is in ⋯, in the
+  // order of RULES 14: the common ones, the rare ones, a rule, the dangerous ones in red (Close, Archive).
+  const DANGER = ["close", "archive"];
+  function parts(row) {
+    const items = row.actions || [];
+    const hot = items.find((item) => isHot(row, item) && !TALK.includes(item.action));
+    let main = null, used = new Set();
+    const goOn = items.some((item) => ["send", "answer"].includes(item.action)) && chatNew(row);
+    if (hot) { main = actionButton(row, hot, "br-main"); used.add(hot); }
+    else if (goOn) main = goOnButton(row.name, "br-main");
+    else if (row.status === "closed" && !handedOff(row) && row.reopen && typeof SERVE !== "undefined" && typeof REOPEN !== "undefined" && DATA.serve && SERVE.runs("reopen")) main = REOPEN.rowButton(row);
+    else {
+      const resume = items.find((item) => item.action === "resume");
+      if (resume) { main = actionButton(row, resume, "br-main"); used.add(resume); }
+      else if (row.status === "closed") { const arch = items.find((item) => item.action === "archive"); if (arch) { main = actionButton(row, arch, "br-main"); used.add(arch); } }
+    }
+    if (main && main.classList.contains("act") && !main.classList.contains("ro-ic")) main.classList.add("br-main");
+    const rest = items.filter((item) => !used.has(item));
+    const common = rest.filter((item) => !DANGER.includes(item.action) && CONTROLS.includes(item.action) === false);
+    const controls = rest.filter((item) => CONTROLS.includes(item.action) && !DANGER.includes(item.action));
+    const danger = rest.filter((item) => DANGER.includes(item.action));
+    return {main, common, controls, danger, goOn: hot && goOn};
+  }
+  function rowMenu(row, got, button, byKey) {
+    const nodes = [];
+    if (DATA.serve && row.status !== "new") nodes.push(menuItem(t("desk.open"), () => openTask(row)));
+    nodes.push(...got.common.map((item) => actionButton(row, item, "item")));
+    if (got.goOn) nodes.push(goOnButton(row.name, "item"));
+    nodes.push(...got.controls.map((item) => actionButton(row, item, "item")));
+    nodes.push(menuItem(t("br.copyname"), (event) => { event.stopPropagation(); copyText(row.name, event.currentTarget); }, {cls: "br-copy"}));
+    if (got.danger.length) nodes.push(rule(), ...got.danger.map((item) => { const node = actionButton(row, item, "item danger"); return node; }));
+    for (const node of nodes) if (node.classList && node.classList.contains("act")) node.setAttribute("role", "menuitem");
+    showMenu(button, nodes, byKey);
+  }
+  function openTask(row) {
+    if (inWindow(row)) { win.open(row.name); return; }
+    const href = hrefOf(row);
+    if (href) location.assign(href);
+  }
+  const hrefOf = (row) => (DATA.serve && row.status !== "new" ? "/task/" + encodeURIComponent(row.name) : row.report ? row.report.split("/").map(encodeURIComponent).join("/") : "");
+
+  // --- the hover cards of a row (built from the row: a hover never asks the server, RULES 8) ---------------------------------------------
+  const tipped = (node, build) => { node._tip = build; node.setAttribute("data-tip", "br"); return node; };
+  const cardHead = (text) => h("div", null, h("b", null, text));
+  const mute = (text) => h("div", {class: "mute"}, text);
+  function tableOf(pairs) { return h("table", null, pairs.filter((pair) => pair && pair[1] !== null && pair[1] !== undefined && pair[1] !== "").map(([key, value]) => h("tr", null, h("td", null, key), h("td", null, value)))); }
+  function taskCard(row) {
+    const found = Status.stages(row, live), brief = figures(row), word = wordOf(row);
+    const chat = row.chat || {};
+    const ctx = chat.context && typeof chat.context.percent === "number" ? t("board.status.context", {percent: Math.round(chat.context.percent * 10) / 10, used: amount(chat.context.used), window: amount(chat.context.window)}) : "";
+    return h("div", null,
+      h("div", null, h("b", {"data-copy": row.name}, shownName(row))),
+      row.title ? mute(row.name) : null,
+      mute(t("br.card.kind", {kind: kindText(row), round: (row.stages && row.stages.round) || 1})),
+      tableOf([
+        [t("br.card.state"), word[1] + (word[2] ? ": " + word[2].split("\n")[0] : "")],
+        [t("br.card.model"), chat.model ? modelWords(chat, chat.model_name || Status.shortModel(chat.model)) : ""],
+        [t("br.card.context"), ctx],
+        [t("br.card.stages"), found ? found.steps.map((step) => step.label + " " + step.text).join(", ") : ""],
+        [t("br.card.checks"), row.checks && row.checks.n ? t("board.checks.tip", {n: row.checks.n, passes: row.checks.passes, total: row.checks.total, fails: row.checks.fails}) : ""],
+        [t("br.card.open"), (row.open_conns || []).join(", ")],
+        [t("br.card.tickets"), (row.links || []).map((item) => item.ref).join(", ")],
+        [t("br.card.time"), brief ? clock(brief.active_s) + " · " + t("report.waiting") + " " + clock(brief.waiting_s) : ""],
+        [t("br.card.credits"), brief && brief.aiu !== null && brief.aiu !== undefined ? amount(brief.aiu) : ""],
+        [t("br.card.prompts"), brief ? String(brief.prompts || 0) : ""],
+      ]),
+      hrefOf(row) ? mute(t("br.card.foot")) : null);
+  }
+  function warnCard(row) {
+    const lines = (row.warn || []).map((item) => h("div", null, t("board.warn." + item.rule, {n: item.n})));
+    if (row.starting && row.starting.late && stateOf(row, live) !== "error") lines.push(h("div", null, startingTip(row.starting)));
+    return h("div", null, cardHead(t("br.heads")), lines);
+  }
+  function timeCard(row) {
+    const brief = figures(row) || {active_s: 0, waiting_s: 0};
+    const whole = (brief.active_s || 0) + (brief.waiting_s || 0) || 1;
+    return h("div", null, cardHead(t("br.card.time")), ...t("br.time.tip", {work: clock(brief.active_s), wait: clock(brief.waiting_s)}).split("\n").map((line) => h("div", null, line)),
+      h("div", {class: "br-bar2"}, h("i", {class: "w", style: "width:" + Math.round(100 * (brief.active_s || 0) / whole) + "%"}), h("i", {class: "y", style: "width:" + Math.round(100 * (brief.waiting_s || 0) / whole) + "%"})),
+      h("div", {class: "br-lg"}, h("span", null, h("i", {class: "w"}), t("report.active")), h("span", null, h("i", {class: "y"}), t("report.waiting"))),
+      mute((row.brief && row.brief.current ? t(current ? "br.rounds.note.current" : "br.rounds.note.all") + " " : "") + t("br.time.local")));
+  }
+  function creditsCard(row) {
+    const brief = figures(row) || {};
+    const text = brief.aiu === null || brief.aiu === undefined ? t("br.credits.none", {prompts: brief.prompts || 0}) : t("br.credits.tip", {credits: amount(brief.aiu), prompts: brief.prompts || 0});
+    return h("div", null, ...text.split("\n").map((line, at) => (at ? h("div", null, line) : cardHead(line))), row.brief && row.brief.current ? mute(t(current ? "br.rounds.note.current" : "br.rounds.note.all")) : null);
+  }
+  function brainOf(row) { const think = row.think; return think && think.mode === "harness" && Number(think.level) > 0 ? think : null; }
+  function brainCard(think) {
+    const x = think.multiplier;
+    return h("div", null, cardHead(t(x ? "br.brain.tip" : "br.brain.tip.nox", {level: think.level, max: think.max_level, x: x ? Math.round(x * 10) / 10 : ""})),
+      think.max_reason === "no_stronger" ? mute(t("br.brain.nostronger")) : think.max_reason === "no_models" ? mute(t("br.brain.nomodels")) : null);
+  }
+
+  // --- one row ------------------------------------------------------------------------------------------------------------------
+  // Robot | name over the details line | state | waited | the main button | ⋯ (a grid with fixed columns, list.css). The details line (F4): LEFT what every task has in fixed slots
+  // (stages, TODO, clock, credits), RIGHT what is turned on later, packed in one order (brain, ticket, independent check, autorun): an off one leaves no hole.
+  function avatar(row, big) {
+    const pose = poseOf(row);
+    const bot = Lobby.robot(pose, row.kind || "", ((shownName(row).length * 0.37) % 3).toFixed(2));
+    const word = wordOf(row);
+    const node = h("span", {class: "br-av" + (big ? " big" : ""), tabindex: "0", role: "img", "aria-label": shownName(row) + ": " + word[1]}, bot);
+    tipped(node, () => taskCard(row));
+    if (typeof INTENT !== "undefined" && row.name) INTENT.badge(node, row.name);
+    return node;
+  }
+  function stageCell(row) {
+    const found = Status.stages(row, live);
+    if (!found) return h("span", {class: "c-stage"});
+    const bar = h("span", {class: "sbar"}, found.steps.map((step) => h("i", {class: "k-" + step.kind})));
+    const cell = h("span", {class: "c-stage", tabindex: "0", role: "img", "aria-label": t("board.status.stage.title") + ": " + found.steps.map((step) => step.label + " " + step.text).join(", ")}, bar);
+    return tipped(cell, () => Status.stageList(found));
+  }
+  function todoCell(row) {
+    const info = row.todo;
+    if (!info || !(info.total > 0)) return h("span", {class: "c-todo"});
+    const done = Math.max(0, Math.min(info.total, info.done || 0)), text = t("board.status.todo", {done, total: info.total});
+    return h("span", {class: "c-todo", title: text, tabindex: "0", role: "img", "aria-label": text}, h("span", {class: "tbar"}, h("i", {style: "width:" + Math.round(100 * done / info.total) + "%"})), h("span", {class: "fact"}, h("b", null, done + "/" + info.total)));
+  }
+  function clockCell(row) {
     const brief = figures(row);
-    return h("tr", {class: [row.status === "closed" ? "closed" : "", touched.has(row.name) ? "touched" : "", stateOf(row, live) === "error" ? "is-error" : ""].join(" ").trim() || null, "data-name": row.name},
-      canArchive ? tickCell(row) : null,
-      h("td", {class: "name"},
-        h("div", {class: "name-line"}, kindIcon(row.kind || "other", row.status === "new" ? t("task.kind.none") : t("task.kind." + (row.kind || "none"))),
-          DATA.serve ? h("a", {href: "/task/" + encodeURIComponent(row.name), title: nameTip(row) || row.name}, shownName(row))
-            : row.report ? h("a", {href: row.report.split("/").map(encodeURIComponent).join("/"), title: nameTip(row) || row.name}, shownName(row)) : h("span", {title: nameTip(row) || row.name}, shownName(row)),
-          Status.links(row.links)),  // a small link icon when the task is linked to tickets (1.7.38)
-        statusLine(row), meta(row)),
-      h("td", {class: "state"}, state(row), lateTag(row), warnTag(row) ? [" ", warnTag(row)] : null),
-      h("td", {class: "checks col-reviews"}, row.status === "new" ? "-" : checkDots(row)),
-      cell("waited", row.waiting && row.waited_s !== null ? liveClock(row.waited_s) : "-"),
-      actionCell(row),
-      brief
-        ? [h("td", {class: "col-bar", style: "width:6%"}, bar([
-            ["work", brief.active_s, t("report.active") + " " + clock(brief.active_s)],
-            ["wait", brief.waiting_s, t("report.waiting") + " " + clock(brief.waiting_s)]], longest, true)),
-          cell("time", clock(brief.active_s)), cell("aiu", amount(brief.aiu)), cell("prompts", brief.prompts)]
-        : [h("td", {class: "col-bar"}), cell("time", "-"), cell("aiu", "-"), cell("prompts", "-")]);
+    const node = h("span", {class: "c-clock fact", tabindex: "0", "aria-label": t("board.col.time") + " " + (brief ? clock(brief.active_s) : "-")}, uiIcon("clock", 14), h("b", null, brief ? clock(brief.active_s) : "–"));
+    return tipped(node, () => timeCard(row));
+  }
+  function creditsCell(row) {
+    const brief = figures(row);
+    const value = brief && brief.aiu !== null && brief.aiu !== undefined ? amount(brief.aiu) : "–";
+    const node = h("span", {class: "c-cred fact", tabindex: "0", "aria-label": t("board.col.credits") + " " + value}, uiIcon("credits", 14), h("b", null, value));
+    return tipped(node, () => creditsCard(row));
+  }
+  function rightMarks(row) {
+    const out = [];
+    const think = brainOf(row);
+    if (think) out.push(tipped(h("span", {class: "badge brain", tabindex: "0", role: "img", "aria-label": t("br.brain.tip.nox", {level: think.level, max: think.max_level})}, uiIcon("brain", 12), think.multiplier ? "×" + Math.round(think.multiplier * 10) / 10 : String(think.level)), () => brainCard(think)));
+    const links = Status.links(row.links);
+    if (links) { links.classList.add("fact", "br-tk"); out.push(links); }
+    const checks = row.checks;
+    if (checks && checks.n) {
+      const kind = checks.fails && checks.last && checks.last !== "PASS" ? "bad" : checks.passes >= checks.n ? "ok" : "";
+      const text = t("br.check.tip", {n: checks.n, passes: checks.passes, fails: checks.fails});
+      out.push(h("span", {class: "fact ck " + kind, title: text + (checks.old ? "\n" + t("board.checks.old", {round: checks.old_round}) : ""), tabindex: "0", role: "img", "aria-label": text}, uiIcon("check-box", 13), h("b", null, checks.passes + "/" + checks.n)));
+    }
+    if (row.autorun) out.push(h("span", {class: "fact ar", title: t("br.autorun.tip"), tabindex: "0", role: "img", "aria-label": t("br.autorun.tip")}, uiIcon("bolt", 14)));
+    return out;
+  }
+  function stateCell(row, inNeeds) {
+    const word = wordOf(row);
+    const node = h("span", {class: "sdw " + word[0], tabindex: "0", title: word[2] || word[1]}, word[0] === "done" ? uiIcon("check", 13) : null, inNeeds && word[0] === "waits" ? h("span", {class: "sr-only"}, word[1]) : word[1]);
+    return typeof INTENT !== "undefined" && row.name ? INTENT.wrap(node, row.name) : node;
+  }
+  function waitCell(row) {
+    if (!(row.waiting && row.waited_s !== null && row.waited_s !== undefined) || row.status === "closed") return h("span", {class: "wt"});
+    const since = row.waiting_from || row.waiting_since || "";
+    const node = h("span", {class: "fact wt", tabindex: "0", "aria-label": t("board.col.waited") + " " + clock(row.waited_s)}, uiIcon("hourglass", 14), h("b", null, liveClock(row.waited_s)));
+    return h("span", {class: "wt"}, tipped(node, () => h("div", null, cardHead(t("br.wait.tip", {time: clock(row.waited_s + 0), at: since ? when(since, 11, 16) : "-"})), waitText(row) ? mute(waitText(row)) : null)));
+  }
+  function nameCell(row) {
+    const href = hrefOf(row), name = shownName(row);
+    const tip = (nameTip(row) || row.name);
+    const link = href ? h("a", {class: "nm", href, title: tip, "data-copy": row.name}, name) : h("span", {class: "nm", title: tip, "data-copy": row.name}, name);
+    const late = row.starting && row.starting.late && stateOf(row, live) !== "error";
+    const bell = (row.warn && row.warn.length) || late ? tipped(h("span", {class: "badge hot", tabindex: "0", role: "img", "aria-label": t("board.warn.label")}, uiIcon("bell", 12)), () => warnCard(row)) : null;
+    const tick = view.select && row.status === "closed" && canArchive ? h("input", {type: "checkbox", class: "tick", "aria-label": row.name}) : null;
+    if (tick) { tick.checked = selected.has(row.name); tick.addEventListener("change", () => { tick.checked ? selected.add(row.name) : selected.delete(row.name); drawSelection(); }); }
+    return h("div", {class: "nmw"}, tick, link, bell);
+  }
+  function line(row) {
+    const zone = zoneOf(row), hot = zone === "needs";
+    const got = parts(row);
+    const more = h("button", {type: "button", class: "ibtn more", "aria-haspopup": "menu", "aria-expanded": "false", "aria-label": t("board.menu.more") + ": " + shownName(row), title: t("board.menu.more")}, uiIcon("dots", 16));
+    more.addEventListener("click", (event) => rowMenu(row, got, more, event.detail === 0));
+    return h("div", {class: "br-row" + (hot ? " hot" : "") + (row.status === "closed" ? " closed" : "") + (touched.has(row.name) ? " touched" : "") + (errored(row) ? " is-error" : ""), "data-name": row.name},
+      h("span", {class: "avb"}, avatar(row, hot)),
+      h("div", {class: "main"}, nameCell(row),
+        h("div", {class: "br-sub"}, h("span", {class: "lft"}, stageCell(row), todoCell(row), clockCell(row), creditsCell(row)), h("span", {class: "rgt"}, rightMarks(row)))),
+      h("span", {class: "st"}, stateCell(row, hot)),
+      waitCell(row),
+      h("span", {class: "slot"}, got.main),
+      more);
+  }
+  // 1.8.5: a task being created has no page yet: a row with the robot at work, its name, the step and its clock, Retry when it was refused and x to take it away. It goes when the task appears.
+  function makingLine(item) {
+    const info = makingInfo(item);
+    const refused = info.stage === "refused" || info.stage === "lost";
+    const bot = Lobby.robot(refused ? "err" : "work", item.kind || "", "0");
+    const marks = makingMarks(item, true);
+    const slot = item.guard ? makingGuard(item) : refused && item.pending ? makingRetry(item) : null;
+    if (slot) slot.classList.add("br-main");
+    const x = refused || item.pending ? makingDismiss(item) : null;
+    return h("div", {class: "br-row making" + (refused ? " hot" : ""), "data-making": item.name},
+      h("span", {class: "avb"}, h("span", {class: "br-av", title: makingTip(item)}, bot)),
+      h("div", {class: "main"}, h("div", {class: "nmw"}, h("span", {class: "nm", title: item.name}, item.name)), h("div", {class: "br-sub on"}, h("span", {class: "lft"}, marks))),
+      h("span", {class: "st"}, h("span", {class: "sdw " + (refused ? "failed" : "running"), title: makingTip(item)}, refused ? t("br.word.refused") : t("br.word.starting"))),
+      h("span", {class: "wt"}),
+      h("span", {class: "slot"}, slot),
+      x ? h("span", {class: "more"}, x) : h("span"));
+  }
+
+  // --- groups and the empty states ------------------------------------------------------------------------------------------
+  const GROUP_WORD = {needs: ["waits", "br.group.needs"], work: ["working", "br.group.work"], rest: ["quiet", "br.group.rest"]};
+  function groupHead(key, n) {
+    return h("div", {class: "gh", tabindex: "0", title: t("br.group." + key + ".tip", {n})}, h("span", {class: "sdw " + GROUP_WORD[key][0]}, t(GROUP_WORD[key][1])));
+  }
+  function closedHead(n) {
+    const open = view.closedOpen || view.sf === "closed" || view.select;
+    const chip = h("button", {type: "button", class: "chip", "aria-expanded": String(open), title: t("br.closed.tip", {n}) + (hidden ? "\n" + t("board.closed.more", {count: hidden}) : "")}, uiIcon("chevron-down", 12, open ? "" : "br-rot"), partial ? [t("br.closed", {n: ""}).replace(/\s*\d*$/, ""), " ", spinner()] : t("br.closed", {n}));
+    chip.addEventListener("click", () => { view.closedOpen = !open; keep.set("closedOpen", view.closedOpen ? "1" : ""); drawList(); });
+    return h("div", {class: "gh closed-h"}, chip);
+  }
+  function empty(robotPose, words, button, tip) {
+    return h("div", {class: "br-empty"}, h("span", {class: "br-av big"}, Lobby.robot(robotPose, "", "0")), h("p", {title: tip || null, tabindex: tip ? "0" : null}, words), button);
+  }
+  function firstTask() {
+    const go = newTaskButton(true);
+    if (!go) return empty("idle", t("board.empty.title.disk"), null, t("board.empty.disk", {command: cli + " task board"}));
+    return empty("idle", t("board.empty.title"), go, t("board.empty.text"));
   }
 
   // --- the page: drawn once, then its parts are drawn again when the rows change ----------------------------------
-  const kpis = h("div", {class: "kpis"});
-  const chips = h("div", {class: "chips"});
-  const kinds = h("select", {class: "kinds", title: t("board.filter.kind")});
-  const search = h("input", {type: "search", class: "search", placeholder: t("board.search"), autocomplete: "off", spellcheck: "false", value: view.query});
-  const pick = h("div", {class: "pick"});
-  const roundBox = h("div", {class: "chips", role: "group", title: t("board.rounds.hint")});
-  const tableBox = h("div", {class: "card board-list"});
-  tableBox.addEventListener("mouseenter", () => { hovering = true; });
-  tableBox.addEventListener("mouseleave", () => { hovering = false; });
-  const more = h("p", {class: "sub", hidden: ""});  // the closed tasks not listed; not drawn when there are none (an empty line is an empty bar over a wallpaper)
-  const stamp = h("span");
-  const boardName = h("b", null, t("board.title"));
-  const newSlot = h("span", {class: "new-slot"});  // the main act of the board: the far end of the header, filled
-  // Calls that wait for the person and belong to no open task (1.7.38, C13 FR 25): a chat that holds no task, or a call that came after its task was closed. No task page shows them, and they count toward the limit of waiting calls,
-  // so the board lists them here, with a way to void them. Hidden when there are none.
-  const elsewhereBox = h("div", {class: "lb-elsewhere", hidden: ""});
+  const listBox = h("div", {class: "br-list"});
+  listBox.addEventListener("mouseenter", () => { hovering = true; });
+  listBox.addEventListener("mouseleave", () => { hovering = false; });
+  const pick = h("div", {class: "br-pick", hidden: ""});
+  const boardName = h("span");  // the stamp and the subtitle, in the logo's hover card
+  const subtitle = () => (DATA.serve ? t("board.subtitle.served", {as_of: when(asOf, 0, 19), seconds: DATA.serve.refresh})
+    : t(DATA.refresh ? "board.subtitle.fresh" : "board.subtitle", {as_of: when(asOf, 0, 19), seconds: DATA.refresh}));
+  const home = homeMark();
+  const paintStamp = () => { home.title = t("br.home.tip", {stamp: t("board.stamp", {as_of: when(asOf, 0, 19)}), sub: plainWords(subtitle())}) + "\n" + t("board.copyright"); };
+
+  // Calls that wait for the person and belong to no open task (1.7.38, C13 FR 25): listed here, with a way to void them. Hidden when there are none.
+  const elsewhereBox = h("div", {class: "lb-elsewhere br-note", hidden: ""});
   function paintElsewhere(list) {
     elsewhereBox.hidden = !list.length;
     if (!list.length) { elsewhereBox.replaceChildren(); return; }
-    const open = h("button", {type: "button", class: "act", title: t("board.held.tip")}, t("board.held.review"));
+    const open = h("button", {type: "button", class: "act hot live", title: t("board.held.tip")}, t("board.held.review"));
     open.addEventListener("click", () => {
       const said = h("div", {class: "bad"});
-      let left = list.slice();  // the calls still listed: a call that was voided leaves the window, which stays open for the others (1.7.38, C13 FR2 10)
+      let left = list.slice();
       const title = h("h2", null);
       const all = h("button", {type: "button", class: "act hot"});
       const rowOf = new Map();
       const count = () => { title.textContent = t(left.length === 1 ? "board.held.title.one" : "board.held.title", {n: left.length}); all.textContent = t(left.length === 1 ? "board.held.void.one" : "board.held.void_all", {n: left.length}); };
       const voidThem = (codes, button) => {
         const label = button.textContent;
-        button.disabled = true; button.textContent = t("board.serve.working");  // 1.9.x: worked out behind (actions.js)
+        button.disabled = true; button.textContent = t("board.serve.working");
         ACTIONS.call("/api/void", {codes}, {act: "void"}).then(() => {
           codes.forEach((code) => { const row = rowOf.get(code); if (row) row.remove(); });
           left = left.filter((item) => !codes.includes(item.code));
-          if (!left.length) { view.close(); } else { count(); button.disabled = false; }
+          if (!left.length) { dialog.close(); } else { count(); button.disabled = false; }
           SERVE.done();
         }, (error) => { said.replaceChildren(...SERVE.reasons(error.message)); button.disabled = false; button.textContent = label; });
       };
       all.addEventListener("click", () => voidThem(left.map((item) => item.code), all));
       const close = h("button", {type: "button", class: "act"}, t("connections.close"));
       const verbWords = (verb) => { const key = "desk.outbox.verb." + verb; return Object.prototype.hasOwnProperty.call(TEXT, key) ? t(key) : (verb || "-"); };
-      const clipped = (text) => (text.length <= 140 ? text : text.slice(0, 139) + "\u2026");
+      const clipped = (text) => (text.length <= 140 ? text : text.slice(0, 139) + "…");
       const rowsOf = list.map((item) => {
         const one = h("button", {type: "button", class: "act"}, t("board.held.void"));
         one.addEventListener("click", () => voidThem([item.code], one));
         const row = h("li", {class: "el-row", title: item.command},
           h("b", null, item.system || "-"), item.env && item.env !== "none" ? [" ", h("span", {class: "tag hot"}, item.env)] : null, " ", h("span", {class: "tag"}, verbWords(item.verb)), " ",
-          h("span", {class: "sub"}, item.task ? t("board.held.of", {task: item.task}) : t("board.held.notask"), " \u00b7 ", item.at ? item.at.slice(0, 16).replace("T", " ") : ""), " ", one,
-          item.command ? h("div", null, h("code", {class: "el-cmd"}, clipped(item.command))) : null);  // what the call is: two calls that look alike are told apart by it
+          h("span", {class: "sub"}, item.task ? t("board.held.of", {task: item.task}) : t("board.held.notask"), " · ", item.at ? item.at.slice(0, 16).replace("T", " ") : ""), " ", one,
+          item.command ? h("div", null, h("code", {class: "el-cmd"}, clipped(item.command))) : null);
         rowOf.set(item.code, row);
         return row;
       });
       count();
-      const view = SERVE.dialog([title, h("p", {class: "sub"}, t("board.held.lead")), h("ul", {class: "el-list"}, ...rowsOf), said, h("div", {class: "row win-foot"}, all, close)]);
-      close.addEventListener("click", view.close);
+      const dialog = SERVE.dialog([title, h("p", {class: "sub"}, t("board.held.lead")), h("ul", {class: "el-list"}, ...rowsOf), said, h("div", {class: "row win-foot"}, all, close)]);
+      close.addEventListener("click", dialog.close);
     });
-    elsewhereBox.replaceChildren(h("span", {class: "tag hot"}, t(list.length === 1 ? "board.held.title.one" : "board.held.title", {n: list.length})), " ", open);
-  }
-  const statusBox = h("span", {class: "lb-status"});  // a served board: VS Code and the pairing. The time of the numbers is a tip on the name: the page keeps itself fresh
-  const stampNote = h("span");  // a page on disk says in the footer how to get fresher numbers; the header has room for the time only
-  document.querySelector("main").classList.add("wide");
-
-  const paintStamp = () => { stamp.textContent = t("board.stamp", {as_of: when(asOf, 0, 19)}); stamp.title = subtitle(); stampNote.textContent = subtitle(); if (DATA.serve) boardName.title = t("board.stamp", {as_of: when(asOf, 0, 19)}) + ". " + subtitle(); };
-  const subtitle = () => (DATA.serve ? t("board.subtitle.served", {as_of: when(asOf, 0, 19), seconds: DATA.serve.refresh})
-    : t(DATA.refresh ? "board.subtitle.fresh" : "board.subtitle", {as_of: when(asOf, 0, 19), seconds: DATA.refresh}));
-
-  function drawNumbers() {
-    const waiting = rows.filter((row) => stateOf(row, live) === "waiting");  // what the chip "Waiting for you" counts too
-    const briefs = rows.filter((row) => row.brief).map(figures);
-    const usage = briefs.filter((brief) => brief.aiu !== null).map((brief) => brief.aiu);
-    kpis.replaceChildren(
-      kpi(rows.filter((row) => row.status === "open").length, t("board.kpi.open")),
-      kpi(waiting.length, t("board.kpi.waiting")),
-      kpi(waiting.length ? clock(Math.max(...waiting.map((row) => row.waited_s || 0))) : "-", t("board.kpi.longest")),
-      kpi(clock(sum(briefs.map((brief) => brief.active_s))), t("board.kpi.active")),
-      kpi(usage.length ? amount(sum(usage)) : "-", t("board.kpi.aiu")));
+    elsewhereBox.replaceChildren(h("span", {class: "sdw waits", title: t("board.held.tip")}, t(list.length === 1 ? "board.held.title.one" : "board.held.title", {n: list.length})), open);
   }
 
-  function drawControls() {
-    chips.replaceChildren(...FILTERS.map((name) => {
-      const count = rows.filter(matches[name]).length;
-      const chip = h("button", {type: "button", class: "chip" + (view.filter === name ? " on" : "")}, t("board.filter." + name) + (partial && (name === "closed" || name === "all") ? "" : " " + count));
-      chip.addEventListener("click", () => { view.filter = name; keep.set("filter", name); drawControls(); drawTable(); });
-      return chip;
-    }));
-    const several = rows.some((row) => row.brief && row.brief.current);  // the toggle is there only when some task has more than one round
-    roundBox.hidden = !several;
-    roundBox.replaceChildren(...(several ? [false, true] : []).map((only) => {
-      const chip = h("button", {type: "button", class: "chip" + (current === only ? " on" : "")}, t(only ? "board.rounds.current" : "board.rounds.all"));
-      chip.addEventListener("click", () => { current = only; keep.set("rounds", only ? "current" : "all"); drawNumbers(); drawControls(); drawTable(); });
-      return chip;
-    }));
-    const found = [...new Set(rows.filter((row) => row.status !== "new" && row.kind).map((row) => row.kind))].sort();
-    if (view.kind && !found.includes(view.kind)) view.kind = "";
-    const options = ["", ...found];
-    if (Array.from(kinds.options).map((option) => option.value).join("|") !== options.join("|")) {  // not while the person has it open
-      kinds.replaceChildren(...options.map((kind) => h("option", {value: kind}, kind ? t("task.kind." + kind) : t("board.filter.kind"))));
-    }
-    kinds.value = view.kind;
+  // --- the systems mark (F6): one plug, no words. All fine: quiet grey. One that needs a look: the plug takes its colour and a dot that shows without a hover.
+  // Its card lists every system with its state and why: the agent host, the pairing, Company Context (what the knowledge base has), the live updates.
+  const pairNode = typeof SERVE !== "undefined" ? SERVE.pairMark() : null;  // serve.js keeps the pairing state on this node (asked once: asking paints it again)
+  const sysMark = h("span", {class: "sysi", tabindex: "0", role: "status"}, uiIcon("plug", 18), h("i", {class: "sdot", hidden: ""}));
+  function systems() {
+    const list = [];
+    if (DATA.serve && vscode) list.push({n: t("br.sys.host"), c: vscode.ready ? "good" : "bad", w: t(vscode.ready ? "board.vscode.ready" : "board.vscode.off"), tip: vscode.ready ? t("board.vscode.tip.ready", {bound: vscode.bound, unbound: vscode.unbound}) : t("board.vs.why." + (vscode.why || "starting"))});
+    if (pairNode && !pairNode.hidden) { const on = pairNode.classList.contains("on"); list.push({n: t("br.sys.pair"), c: on ? "good" : "hot", w: t(on ? "board.serve.mark.paired" : "board.serve.mark.unpaired"), tip: t(on ? "board.serve.paired" : "board.serve.unpaired")}); }
+    const kb = (DATA.serve && DATA.serve.kb_found) || [];
+    if (kb.length) list.push({n: t("br.sys.kb"), c: "good", w: "", tip: t("board.kb.found"), list: kb.map((text) => text.replace(/[.。]$/, ""))});
+    const link = stored() ? STORE.link() : "stream";
+    if (stored() && link !== "stream" && linkShown) list.push({n: t("br.sys.live"), c: link === "down" ? "bad" : "hot", w: t(link === "down" ? "board.link.down" : "board.link.poll"), tip: t(link === "down" ? "board.link.down.tip" : "board.link.poll.tip")});
+    return list;
+  }
+  function paintSystems() {
+    if (!DATA.serve) { sysMark.hidden = true; return; }
+    const list = systems().sort((a, b) => (a.c === "good") - (b.c === "good"));
+    const bad = list.filter((item) => item.c !== "good"), worst = bad.some((item) => item.c === "bad") ? "bad" : bad.length ? "hot" : "";
+    sysMark.className = "sysi" + (worst ? " " + worst : "");
+    sysMark.lastChild.hidden = !worst;
+    sysMark.setAttribute("aria-label", bad.length ? t("br.systems.bad", {n: bad.length}) : t("br.systems.ok"));
+    tipped(sysMark, () => h("div", null, cardHead(t("br.systems")), h("table", null, list.map((item) => [
+      h("tr", null, h("td", null, h("i", {class: "sysd " + item.c}), " ", item.n), h("td", null, item.w)),
+      h("tr", null, h("td"), h("td", {class: "mute"}, item.tip, item.list ? item.list.map((text) => [h("br"), text]) : null))]))));
+  }
+  // The live updates (1.9): after 10 s without the stream the plug says so (amber: asks every 20 s, red: no answer). It goes at once when the stream is back.
+  let linkShown = false, linkTimer = 0;
+  function paintLink() {
+    const state = stored() ? STORE.link() : "stream";
+    if (state === "stream") { clearTimeout(linkTimer); linkTimer = 0; if (linkShown) { linkShown = false; paintSystems(); } return; }
+    if (!linkShown && !linkTimer) linkTimer = setTimeout(() => { linkTimer = 0; if (stored() && STORE.link() !== "stream") { linkShown = true; paintSystems(); } }, 10000);
+    if (linkShown) paintSystems();
   }
 
-  // The list is drawn row by row (1.9.x, step 51): one node for each task is kept under its name and replaced only when its row (`v`, or the whole row when it has none), its intents or what else the row shows
-  // changed; nodes are moved only when the order changed, and removed when a task left the list or the filter. The table, its header row and its scroll box are made once.
-  const SLIDE_MAX = 60;  // a list with more rows than this does not slide its rows to their new places
-  const kept = new Map();  // "row:<name>" or "making:<name>" -> {node, sig}
-  const keyOf = new WeakMap();  // a node of the table -> its key in `kept`
-  let tableNode = null, headNode = null, scrollBox = null, legendNode = null;
-  let listAsleep = false;  // the list was not shown for a while: the first drawing after that lights no row as just written
-  // A row is told apart by its object, not by `v`: the hub sends a change of the time fields only (`waited_s`, `waiting_s`, `unheld_s`, `as_of`) with the same `v`, and the store keeps the same object for a row that did not change. A page with no
-  // store (rows made new at every poll) compares the row's text.
-  const ids = new WeakMap();
-  let nextId = 0;
-  const identity = (row) => { let id = ids.get(row); if (!id) { id = ++nextId; ids.set(row, id); } return id; };
-  const rowSig = (row, longest) => [stored() ? identity(row) : JSON.stringify(row), INTENT.sigOf(row.name), touched.has(row.name) ? 1 : 0, selected.has(row.name) ? 1 : 0, longest, canArchive ? 1 : 0, archiveTo, current ? 1 : 0].join("|");
-  function ensureTable() {
-    if (tableNode && scrollBox && scrollBox.isConnected && tableBox.contains(scrollBox)) return;
-    tableNode = h("table", null);
-    scrollBox = h("div", {class: "scroll"}, tableNode);
-    scrollBox.addEventListener("scroll", () => hintOverflow(), {passive: true});
-    legendNode = legend([["work", t("report.active"), ""], ["wait", t("report.waiting"), ""]]);
-    headNode = null;
-    kept.clear();
-    tableBox.replaceChildren(scrollBox, legendNode);
-  }
-  function forgetTable() { tableNode = scrollBox = headNode = legendNode = null; kept.clear(); }
-
-  function drawTable() {
-    if (canArchive) DATA.serve.archive_to = archiveTo;  // the single-row button reads it
-    paintStamp();
-    more.textContent = partial ? t("board.closed.loading") : hidden ? t("board.closed.more", {count: hidden}) : "";  // while the closed ones load no count of them is drawn
-    more.hidden = mode !== "list" || !(hidden || partial);
-    if (!rows.length && !making.length) { forgetTable(); tableBox.replaceChildren(partial ? h("div", {class: "empty"}, t("board.closed.loading")) : firstTask()); return; }  // while the closed tasks load, no task yet is not "no task"
-    const shownRows = listed();
-    const makers = makingRows();
-    if (!listAsleep) touched = new Set(rows.filter((row) => row.status === "open" && seen.has(row.name) && seen.get(row.name) !== row.updated_at).map((row) => row.name)); else touched = new Set();
-    listAsleep = false;
-    seen = new Map(rows.map((row) => [row.name, row.updated_at]));
-    const briefs = rows.filter((row) => row.brief).map(figures);
-    const longest = Math.max(0, ...briefs.map((brief) => brief.active_s + brief.waiting_s)) || 1;
-    if (!shownRows.length && !makers.length) { forgetTable(); tableBox.replaceChildren(h("div", {class: "empty"}, t("board.filter.none"))); return; }
-    ensureTable();
-    const head = h("tr", null, [canArchive ? headerTick(shownRows) : null, header("task"), header("waiting"), header("reviews"), header("waited", true), h("th", {class: "col-acts"}, t("board.col.actions")), header("time"), h("th", {class: "num col-bar"}),  header("aiu", true), header("prompts", true)]);
-    if (headNode) headNode.replaceWith(head); else tableNode.prepend(head);
-    headNode = head;
-    // what the list should be now: [key, sig, how to make its node]
-    const want = [...makers.map((item) => ["making:" + item.name, JSON.stringify(item), () => makingLine(item)]), ...shownRows.map((row) => ["row:" + row.name, rowSig(row, longest), () => line(row, longest)])];
-    const wanted = new Set(want.map((one) => one[0]));
-    const order = (list) => list.join("\u0001");
-    const had = Array.from(tableNode.children).slice(1).map((node) => keyOf.get(node)).filter(Boolean);
-    const structural = order(had) !== order(want.map((one) => one[0])) || had.length !== want.length;
-    const before = structural && want.length <= SLIDE_MAX ? rowTops() : null;  // the rows are measured only when one comes, goes or moves (a change inside a row costs no measuring), and only in a list short enough to slide: with hundreds of rows the two measurings (a forced layout of the whole table each) were the slowest event, and most rows that would slide are off screen
-    for (const [key, entry] of kept) if (!wanted.has(key)) { entry.node.remove(); kept.delete(key); }
-    const nodes = [];
-    for (const [key, sig, make] of want) {
-      const entry = kept.get(key);
-      if (entry && entry.sig === sig) { nodes.push(entry.node); continue; }
-      const node = make();
-      keyOf.set(node, key);
-      if (entry && entry.node.parentNode) entry.node.replaceWith(node);  // the same place: a row that changed in place does not move
-      kept.set(key, {node, sig});
-      nodes.push(node);
-    }
-    let cursor = head.nextSibling;  // put the nodes in order, moving only the ones out of place
-    for (const node of nodes) {
-      if (node === cursor) cursor = cursor.nextSibling;
-      else tableNode.insertBefore(node, cursor);
-    }
-    if (before) slide(before);
-    hintOverflow();
-  }
-
-  // A list wider than its box still scrolls sideways (the tiers in board.css keep that rare); the right edge fades while there is more to see.
-  function hintOverflow() {
-    const box = scrollBox || tableBox.querySelector(".scroll");
-    if (!box) return;
-    box.classList.toggle("over", box.scrollWidth > box.clientWidth + 1);
-    box.classList.toggle("end", box.scrollLeft + box.clientWidth >= box.scrollWidth - 2);
-  }
-  window.addEventListener("resize", () => hintOverflow());
-
-  // A task whose file was just written lights up once, and a row that moves slides to its new place instead of jumping.
-  // `seen`: the updated_at of each task at the last draw (the first draw lights nothing).
-  let seen = new Map(), touched = new Set();
-  function rowTops() {
-    const tops = new Map();
-    for (const node of tableBox.querySelectorAll("tr[data-name]")) tops.set(node.getAttribute("data-name"), node.getBoundingClientRect().top);
-    return tops;
-  }
-  function slide(before) {
-    if (still || !before.size) return;
-    for (const node of tableBox.querySelectorAll("tr[data-name]")) {
-      const was = before.get(node.getAttribute("data-name"));
-      const moved = was === undefined ? 0 : was - node.getBoundingClientRect().top;
-      if (Math.abs(moved) > 1 && node.animate) node.animate([{transform: "translateY(" + moved + "px)"}, {transform: "none"}], {duration: 450, easing: "cubic-bezier(.2,.8,.2,1)"});
-    }
-  }
-
-  // "N ticked": archive them together, or let go of them.
-  function drawSelection() {
-    for (const name of Array.from(selected)) { if (!rows.some((row) => row.name === name && row.status === "closed")) selected.delete(name); }
-    if (!selected.size) { pick.replaceChildren(); return; }
-    const go = h("button", {type: "button", class: "act hot"}, t("board.select.archive", {count: selected.size}));
-    go.addEventListener("click", () => SERVE.archive(Array.from(selected), archiveTo));
-    const none = h("button", {type: "button", class: "act"}, t("board.select.clear"));
-    none.addEventListener("click", () => { selected.clear(); drawSelection(); drawTable(); });
-    const space = DATA.serve && DATA.serve.space;
-    const frees = space ? sum(space.closed.filter((item) => selected.has(item.name)).map((item) => item.bytes)) : 0;  // what the ticked tasks free, when the folders were measured (1.6.109)
-    pick.replaceChildren(h("span", {class: "sub"}, t("board.select.count", {count: selected.size}) + (frees ? " \u00b7 " + t("board.select.frees", {size: fileSize(frees)}) : "") + " "), go, none);
-  }
-
-  // Off work and back to work (M38-2, 1.8.25: one small pill, the words in the hover): every open task that waits for the person, or is not at work, is paused at once, and later only those are taken back.
-  // A task under autorun, and one really at work (the board shows it as working and it waits for nothing), is left. Served, the buttons act (no pairing, as for pause); a page on disk copies the command instead.
-  const shift = h("div", {class: "shift"});
+  // --- Off work and back to work (M38-2): one icon button that flips. Every open task that waits for the person, or is not at work, is paused at once, and later only those are taken back.
+  // A task under autorun, and one really at work, is left. Served, the button acts; a page on disk copies the command. Both show when both have something to do.
+  const shift = h("span", {class: "shift"});
   const said = h("div", {class: "sub shift-said"});
   const canShift = typeof SERVE !== "undefined" && SERVE.runs("pause");
   const realWait = (row) => !!row.waiting_why && !String(row.waiting_why).startsWith("go-") && !(row.starting && !row.starting.late);  // the rule of Python's `tasklife.waits_for_person`
   function drawShift() {
     const off = rows.filter((row) => row.status === "open" && !row.paused_since && !row.autorun && (stateOf(row, live) !== "working" || realWait(row))).length;
     const on = rows.filter((row) => row.status === "open" && row.paused_by === "offwork").length;
-    const button = (action, count, icon, label, hint) => {
+    const button = (action, count, iconName, label, hint) => {
       const words = t(label, {count});
-      const node = h("button", {type: "button", class: "shift-btn" + (count ? "" : " zero"), title: words + "\n" + t(hint), "aria-label": words, "data-label": icon + " " + count}, h("span", {class: "ic", "aria-hidden": "true"}, icon), String(count));
-      if (!count || (typeof STORE !== "undefined" && STORE.on() && STORE.marks("", action).some((item) => STORE.live(item) && item.state !== "done"))) node.disabled = true;  // 1.9.x: the call is on its way (the store's mark), also in a pill drawn again meanwhile; a call that names no task has no row to end its mark, so the pill is free again at `done`
+      const node = h("button", {type: "button", class: "ibtn shift-btn" + (count ? "" : " zero"), title: words + "\n" + t(hint), "aria-label": words}, uiIcon(iconName, 17), count ? h("span", {class: "cnt"}, String(count)) : null);
+      if (!count || (typeof STORE !== "undefined" && STORE.on() && STORE.marks("", action).some((item) => STORE.live(item) && item.state !== "done"))) node.disabled = true;
       node.addEventListener("click", () => {
         if (!canShift) { copyCommand(node, cli + " task " + action); return; }
         node.disabled = true;
-        ACTIONS.call("/api/act", {action, task: "", step: "act"}, {act: action}).then((data) => {  // 1.9.x: worked out behind (actions.js); a result over the event's cap is left out, then the line says nothing and the rows show it
+        ACTIONS.call("/api/act", {action, task: "", step: "act"}, {act: action}).then((data) => {
           const board = (data && data.result && data.result.board) || {};
           said.textContent = board.text || (data && data.result && data.result.next) || ""; said.title = board.tip || "";
           return refresh();
@@ -535,71 +513,19 @@ function homeMark() {
       });
       return node;
     };
-    // replaceChildren writes a null as the word "null": on a page on disk, with no server, "New task" and the VS Code pill are not there (N4, 1.6.11).
-    shift.replaceChildren(...[button("offwork", off, "\u263e", "board.offwork", "board.offwork.hint"), button("onwork", on, "\u2600", "board.onwork", "board.onwork.hint")]);
-    newSlot.replaceChildren(...[rows.length ? newTask() : null].filter(Boolean));
-    paintFound(DATA.serve && DATA.serve.kb_found);
+    shift.replaceChildren(...[on ? null : button("offwork", off, "moon", "board.offwork", "board.offwork.hint"), on ? button("onwork", on, "sun", "board.onwork", "board.onwork.hint") : null, on && off ? button("offwork", off, "moon", "board.offwork", "board.offwork.hint") : null].filter(Boolean));
+    newSlot.replaceChildren(...[newTaskButton(false)].filter(Boolean));
     paintSpace(DATA.serve && DATA.serve.space);
-    statusBox.replaceChildren(...[SHELL.vsPill(vscode), typeof SERVE !== "undefined" ? SERVE.pairMark() : null, kbMark, stored() ? linkMark : null].filter(Boolean));
+    paintSystems();
   }
-  const kbTip = h("span", {class: "kb-tip"});
-  const kbMark = h("span", {class: "kb-mark", tabindex: "0", hidden: ""}, h("i"), t("board.kb.mark"), kbTip);
-  function placeTip() {  // fixed: the header cuts off what leaves it. Over a wallpaper the header's blur makes the header, not the window, what `fixed` counts from: that offset is measured and taken off
-    const at = kbMark.getBoundingClientRect();
-    kbTip.style.top = "0px"; kbTip.style.left = "0px";
-    const origin = kbTip.getBoundingClientRect();
-    kbTip.style.top = at.bottom + 8 - origin.top + "px";
-    kbTip.style.left = Math.max(16, Math.min(at.left, innerWidth - kbTip.offsetWidth - 16)) - origin.left + "px";
-  }
-  kbMark.addEventListener("mouseenter", placeTip);
-  kbMark.addEventListener("focus", placeTip);
-  function paintFound(list) {  // the mark beside Paired: what the knowledge base in place has, listed on hover; the warning below says what is still missing
-    const items = list || [];
-    kbMark.hidden = !items.length;
-    const sig = items.join();
-    if (kbMark.dataset.sig === sig) return;
-    kbMark.dataset.sig = sig;
-    kbTip.replaceChildren(h("b", null, t("board.kb.found")), h("ul", null, items.map((text) => h("li", null, text.replace(/[.\u3002]$/, "")))));
-  }
-  // 1.9.x views: begin
-  // The rows come from STORE in the frame they change, and nothing asks /api/board. A page with no store (a saved copy) draws what it was saved with.
-  const stored = () => typeof STORE !== "undefined" && STORE.on();
-  // What the board's answer holds, made from the store: the other keys keep what the page has until the stream brings them (meta.extra).
-  // A pending item is not a row (STORE.read, step 51): the confirmed rows come as they are, and what the person's own New task made that the server has not listed yet is added to the "Being created" entries by
-  // the store itself, the same list every view reads. It goes in the frame the server's `making` entry with its cid, or the row with its cid, comes.
-  function storeData() {
-    const meta = STORE.meta(), seen_ = STORE.read();
-    return Object.assign({as_of: asOf, archive_to: archiveTo, vscode, kb_found: DATA.serve && DATA.serve.kb_found, space: DATA.serve && DATA.serve.space}, meta.extra,
-      {rows: seen_.rows, hidden: meta.hidden === undefined ? hidden : meta.hidden, making: seen_.making(), intents: seen_.ver, partial: seen_.partial});
-  }
-  function follow() {
-    const data = storeData();
-    if (openMenu) { later = data; return; }  // as a poll answer does: drawn when the menu closes
-    later = null;
-    apply(data);
-  }
-  // The link mark: after 10 s without the stream, one mark beside the others (amber: asks every 20 s, red: no answer). It goes at once when the stream is back.
-  const linkMark = h("span", {class: "kb-mark link-mark", tabindex: "0", hidden: ""}, h("i"), h("span"));
-  let linkTimer = 0;
-  function paintLink() {
-    const state = stored() ? STORE.link() : "stream";
-    if (state === "stream") { clearTimeout(linkTimer); linkTimer = 0; linkMark.hidden = true; return; }
-    if (linkMark.hidden && !linkTimer) linkTimer = setTimeout(() => { linkTimer = 0; if (stored() && STORE.link() !== "stream") { linkMark.hidden = false; paintLink(); } }, 10000);
-    linkMark.classList.toggle("down", state === "down");
-    linkMark.lastChild.textContent = t(state === "down" ? "board.link.down" : "board.link.poll");
-    linkMark.title = t(state === "down" ? "board.link.down.tip" : "board.link.poll.tip");
-  }
-  function onStore() { follow(); paintLink(); }
-  // 1.9.x views: end
-  // The task folders over `board.archive_over_mb` (1.6.109, tasksize.py, measured once an hour): how much, the largest closed tasks, and a button that ticks
-  // the largest closed ones until the rest is under the limit, in the list, where the person unticks any and archives the rest. "Later" hides it in this
-  // browser until the folders grow by another tenth.
-  const spaceBar = h("div", {class: "space-bar", hidden: ""});
+
+  // The task folders over `board.archive_over_mb` (1.6.109, tasksize.py, measured once an hour): how much, the largest closed tasks, and a button that ticks the largest closed ones
+  // until the rest is under the limit, in the list, where the person unticks any and archives the rest. "Later" hides it in this browser until the folders grow by another tenth.
+  const spaceBar = h("div", {class: "space-bar br-note", hidden: ""});
   const SPACE_SHOWN = 3;
   function paintSpace(space) {
-    if (!spaceBar.isConnected) { const top = typeof READYBAR !== "undefined" ? READYBAR.node() : document.querySelector(".lb-top"); if (top) top.after(spaceBar); }
-    const later = Number(keep.get("spaceLater", "0")) || 0;
-    const show = Boolean(space && space.over) && !(later && space.total < later * 1.1);
+    const later_ = Number(keep.get("spaceLater", "0")) || 0;
+    const show = Boolean(space && space.over) && !(later_ && space.total < later_ * 1.1);
     spaceBar.hidden = !show;
     if (!show) return;
     const sig = JSON.stringify(space) + rows.filter((row) => row.status === "closed").length;
@@ -608,85 +534,217 @@ function homeMark() {
     const listed = new Set(rows.filter((row) => row.status === "closed").map((row) => row.name));
     const closed = space.closed.filter((item) => listed.has(item.name));
     const freed = sum(closed.map((item) => item.bytes));
-    const words = [h("b", null, t("board.space.over", {total: fileSize(space.total), limit: fileSize(space.limit)})), " ",
-      closed.length ? t("board.space.closed", {closed: fileSize(freed)}) : t("board.space.none")];
-    const biggest = closed.slice(0, SPACE_SHOWN).map((item) => h("span", {class: "space-task"}, h("code", null, item.name), " ", h("span", {class: "space-mb"}, fileSize(item.bytes))));
-    const go = canArchive && closed.length ? h("button", {type: "button", class: "act hot"}, t("board.space.pick")) : null;
+    const tip = [t("board.space.over", {total: fileSize(space.total), limit: fileSize(space.limit)}), closed.length ? t("board.space.closed", {closed: fileSize(freed)}) : t("board.space.none"),
+      closed.length ? t("board.space.largest") + " " + closed.slice(0, SPACE_SHOWN).map((item) => item.name + " " + fileSize(item.bytes)).join(" · ") : "", t("board.space.measured", {at: when(space.at, 0, 16)})].filter(Boolean).join("\n");
+    const go = canArchive && closed.length ? h("button", {type: "button", class: "act hot live"}, t("board.space.pick")) : null;
     if (go) go.addEventListener("click", () => pickToArchive(space, closed));
-    const snooze = h("button", {type: "button", class: "act"}, t("board.space.later"));
+    const snooze = h("button", {type: "button", class: "ibtn", title: t("board.space.later"), "aria-label": t("board.space.later")}, uiIcon("x", 14));
     snooze.addEventListener("click", () => { keep.set("spaceLater", String(space.total)); spaceBar.hidden = true; });
-    spaceBar.title = t("board.space.measured", {at: when(space.at, 0, 16)});
-    spaceBar.replaceChildren(h("i"), h("div", {class: "space-words"}, h("span", null, words), biggest.length ? h("span", {class: "space-list"}, t("board.space.largest"), " ", biggest) : null), h("div", {class: "space-acts"}, go, snooze));
+    spaceBar.replaceChildren(h("span", {class: "sdw waits", tabindex: "0", title: tip}, t("board.space.over", {total: fileSize(space.total), limit: fileSize(space.limit)})), go, snooze);
   }
   function pickToArchive(space, closed) {
     selected.clear();
     let left = space.total;
-    for (const item of closed) {
-      if (left <= space.limit) break;
-      selected.add(item.name);
-      left -= item.bytes;
-    }
-    view.filter = "closed"; view.kind = ""; view.query = ""; search.value = "";
-    keep.set("filter", "closed"); keep.set("kind", ""); keep.set("query", "");
+    for (const item of closed) { if (left <= space.limit) break; selected.add(item.name); left -= item.bytes; }
+    Object.assign(view, {f: "all", sf: "closed", kind: "", query: "", select: true});
+    keep.set("sf", "closed"); keep.set("kind", ""); keep.set("query", "");
     setMode("list");
-    drawControls(); drawTable(); drawSelection();
-    pick.scrollIntoView({block: "center", behavior: "smooth"});
+    drawControls(); drawList(); drawSelection();
+    pick.scrollIntoView({block: "center", behavior: still ? "auto" : "smooth"});
   }
-  // "New task" (1.6, B73): a served board only (it makes a chat in VS Code). The dialog is in chat.js.
-  function newTask() {
+  // "N ticked": archive them together, or let go of them. Shown only in the select mode.
+  function drawSelection() {
+    for (const name of Array.from(selected)) { if (!rows.some((row) => row.name === name && row.status === "closed")) selected.delete(name); }
+    pick.hidden = !view.select;
+    if (!view.select) { pick.replaceChildren(); return; }
+    const go = h("button", {type: "button", class: "act hot live" + (selected.size ? "" : " locked"), title: selected.size ? null : t("board.select.all")}, t("board.select.archive", {count: selected.size || ""}));
+    if (!selected.size) go.disabled = true;
+    go.addEventListener("click", () => SERVE.archive(Array.from(selected), archiveTo));
+    const none = h("button", {type: "button", class: "act"}, t("board.select.clear"));
+    none.addEventListener("click", () => { selected.clear(); drawSelection(); drawList(); });
+    const done = h("button", {type: "button", class: "act"}, t("br.select.done"));
+    done.addEventListener("click", () => { view.select = false; selected.clear(); drawSelection(); drawList(); });
+    const space = DATA.serve && DATA.serve.space;
+    const frees = space ? sum(space.closed.filter((item) => selected.has(item.name)).map((item) => item.bytes)) : 0;
+    pick.replaceChildren(h("span", {class: "sub"}, t("board.select.count", {count: selected.size}) + (frees ? " · " + t("board.select.frees", {size: fileSize(frees)}) : "")), go, none, done);
+  }
+
+  // "New task" (1.6, B73): a served board only (it makes a chat in the agent host). The dialog is in chat.js. The first, filled button of the filter line; under 560 px only its +.
+  const newSlot = h("span", {class: "new-slot"});
+  function newTaskButton(big) {
     if (typeof SERVE === "undefined" || !SERVE.runs("create")) return null;
-    const node = h("button", {type: "button", class: "act hot big new-task", title: t("board.new.hint")}, h("span", {class: "new-plus", "aria-hidden": "true"}, "+"), t("board.new"));
+    const node = h("button", {type: "button", class: "act hot live new-task" + (big ? " big first-go" : " lt-new"), title: t("board.new.hint"), "aria-label": t("board.new")}, uiIcon("plus", 14), h("span", {class: "nw"}, t("board.new")));
     node.addEventListener("click", () => CHAT.create());
     return node;
   }
-  // No task at all (1.6.18): in the list and in the lobby a block with a large New task button (served), in place of a sentence. The dialog tells the reason when VS Code is not linked, so the button
-  // stays. A page on disk cannot start a task: no button, and how to run the served board. With tasks, the small button of the header is the one; with none, only this one.
-  function bigNewTask() {
-    if (typeof SERVE === "undefined" || !SERVE.runs("create")) return null;
-    const go = h("button", {type: "button", class: "act hot live first-go new-task", title: t("board.new.hint")}, t("board.new"));
-    go.addEventListener("click", () => CHAT.create());
-    return go;
-  }
-  // The empty block (1.8.32): the title, the line, and the one New task button (the same label as the header's); no sample button, no lesson link.
-  function firstTask() {
-    const go = bigNewTask(), served = Boolean(go);
-    return h("div", {class: "first-task"}, h("h2", null, t(served ? "board.empty.title" : "board.empty.title.disk")),
-      h("p", null, served ? t("board.empty.text") : t("board.empty.disk", {command: cli + " task board"})), go);
-  }
-  // The pill that says whether VS Code is linked is SHELL.vsPill (shell.js): the same state as the banner and the dimmed buttons.
-  const cli = DATA.cli || "harness";
 
-  // Only the view that is shown is drawn (step 51): the other one is marked old and drawn when the person switches to it. The header's parts (the shift pill, the badge) are always drawn.
-  const old = {list: true, lobby: true};
-  function draw() { old.list = old.lobby = true; drawView("list"); drawShift(); drawView("lobby"); drawBadge(); }
-  function drawView(name) {
-    if (mode !== name || !old[name]) return;
-    old[name] = false;
-    if (name === "list") { drawNumbers(); drawControls(); drawTable(); drawSelection(); } else lobby.update(rows, live, making, partial);
+  // --- the filter line --------------------------------------------------------------------------------------------------
+  const seg = h("div", {class: "lb-seg br-seg", role: "group"});
+  const searchBox = h("span", {class: "br-srch", hidden: ""}, uiIcon("search", 14), h("input", {type: "search", class: "search", placeholder: t("br.search"), "aria-label": t("br.search"), autocomplete: "off", spellcheck: "false", value: view.query}));
+  const search = searchBox.querySelector("input");
+  const searchBtn = h("button", {type: "button", class: "ibtn line", "aria-label": t("br.search"), title: t("br.search.tip")}, uiIcon("search", 16));
+  const filterBtn = h("button", {type: "button", class: "ibtn line", "aria-haspopup": "menu", "aria-expanded": "false", "aria-label": t("br.filters"), title: t("br.filters.tip")}, uiIcon("dots", 16));
+  const numbersMark = h("span", {class: "lt-stat", tabindex: "0", role: "img", "aria-label": t("br.numbers")}, uiIcon("chart", 16));
+  const chips = h("span", {class: "br-chips"});
+  const filterLine = h("div", {class: "lt"}, newSlot, seg, searchBtn, searchBox, filterBtn, numbersMark, chips);
+  searchBtn.addEventListener("click", () => { searchBox.hidden = false; searchBtn.hidden = true; HOVER.close(); search.focus(); });
+  search.addEventListener("input", () => { view.query = search.value; keep.set("query", search.value); drawList(); drawChips(); });
+  search.addEventListener("keydown", (event) => { if (event.key === "Escape") { event.stopPropagation(); if (search.value) { search.value = ""; view.query = ""; keep.set("query", ""); drawList(); } searchBox.hidden = true; searchBtn.hidden = false; HOVER.quietly(() => searchBtn.focus()); } });
+  search.addEventListener("blur", () => { if (!search.value) { searchBox.hidden = true; searchBtn.hidden = false; } });
+  if (view.query) { searchBox.hidden = false; searchBtn.hidden = true; }
+  filterBtn.addEventListener("click", (event) => showMenu(filterBtn, filterItems(), event.detail === 0));
+
+  function totals() {
+    const open = rows.filter((row) => row.status === "open");
+    const waiting = rows.filter((row) => stateOf(row, live) === "waiting");
+    const briefs = rows.filter((row) => row.brief).map(figures);
+    const usage = briefs.filter((brief) => brief.aiu !== null && brief.aiu !== undefined).map((brief) => brief.aiu);
+    return {open: open.length, need: waiting.length, longest: waiting.length ? Math.max(...waiting.map((row) => row.waited_s || 0)) : 0, work: sum(briefs.map((brief) => brief.active_s || 0)), credits: usage.length ? sum(usage) : null};
+  }
+  function numbersCard() {
+    const sumUp = totals();
+    const one = (iconName, word, value, hot) => h("div", {class: "mn" + (hot ? " hot" : "")}, uiIcon(iconName, 14), h("span", null, word), h("b", null, value));
+    return h("div", {class: "minicard"}, cardHead(t("br.numbers")), one("list", t("br.numbers.open"), String(sumUp.open)), one("bell", t("br.numbers.need"), String(sumUp.need), sumUp.need > 0),
+      one("history", t("br.numbers.longest"), sumUp.longest ? clock(sumUp.longest) : "–", sumUp.longest > 0), one("clock", t("br.numbers.work"), sumUp.work ? clock(sumUp.work) : "–"),
+      one("credits", t("br.numbers.credits"), sumUp.credits === null ? "–" : amount(sumUp.credits)), mute(t(current ? "br.numbers.rounds.current" : "br.numbers.rounds.all")));
+  }
+  tipped(numbersMark, numbersCard);
+  // The board in numbers as a small window: from Cmd+K (the numbers mark is information only, not a button).
+  function numbersWindow() {
+    if (typeof SERVE === "undefined") return;
+    const close = h("button", {type: "button", class: "act"}, t("connections.close"));
+    const box = SERVE.dialog([h("h2", null, t("br.numbers")), numbersCard(), h("div", {class: "row win-foot"}, close)]);
+    close.addEventListener("click", box.close);
   }
 
-  search.addEventListener("input", () => { view.query = search.value; keep.set("query", search.value); drawTable(); });
-  kinds.addEventListener("change", () => { view.kind = kinds.value; keep.set("kind", view.kind); drawTable(); });
-  const clear = h("button", {type: "button", class: "chip"}, t("board.filter.clear"));
-  clear.addEventListener("click", () => {
-    Object.assign(view, {filter: "all", kind: "", query: "", key: "", dir: 1});
-    for (const name of ["filter", "kind", "query", "sort", "dir"]) keep.set(name, "");
-    search.value = "";
-    drawControls();
-    drawTable();
-  });
+  function filterItems() {
+    const count = (name) => rows.filter((row) => (name === "closed" ? row.status === "closed" : row.status !== "closed" && stateOf(row, live) === name)).length;
+    const setSf = (name) => () => { view.sf = view.sf === name ? "" : name; if (view.sf) view.f = "all"; keep.set("sf", view.sf); drawControls(); drawList(); };
+    const items = STATES.map((name) => menuItem(t("board.filter." + name) + (partial && name === "closed" ? "" : " · " + count(name)), setSf(name), {on: view.sf === name}));
+    const kinds = [...new Set(rows.filter((row) => row.status !== "new" && row.kind).map((row) => row.kind))].sort();
+    if (kinds.length > 1) items.push(rule(), ...kinds.map((kind) => menuItem(t("br.kind", {kind: t("task.kind." + kind)}), () => { view.kind = view.kind === kind ? "" : kind; keep.set("kind", view.kind); if (view.kind) view.f = "all"; drawControls(); drawList(); }, {on: view.kind === kind})));
+    items.push(rule(), ...SORTS.map((key) => menuItem(t("br.sort", {by: t("br.sort." + key)}), () => { view.sort = key; keep.set("sort2", key); held = null; drawControls(); drawList(); }, {on: view.sort === key})));
+    if (rows.some((row) => row.brief && row.brief.current)) items.push(rule(), menuItem(t("br.rounds.all"), () => setRounds(false), {on: !current, tip: t("board.rounds.hint")}), menuItem(t("br.rounds.current"), () => setRounds(true), {on: current, tip: t("board.rounds.hint")}));
+    items.push(rule(), menuItem(t("ui.details.always"), () => DETAILS.set("always"), {on: DETAILS.get() === "always", tip: t("ui.details.always.tip")}), menuItem(t("ui.details.hover"), () => DETAILS.set("hover"), {on: DETAILS.get() === "hover", tip: t("ui.details.hover.tip")}));
+    if (canArchive && rows.some((row) => row.status === "closed")) items.push(rule(), menuItem(t("br.select"), () => { view.select = true; view.f = "all"; view.closedOpen = true; drawSelection(); drawList(); }, {on: view.select}));
+    if (narrowed() || view.sort !== "state") items.push(rule(), menuItem(t("br.filter.clearall"), clearAll));
+    return items;
+  }
+  function setRounds(only) { current = only; keep.set("rounds", only ? "current" : "all"); draw(); }
+  function clearAll() {
+    Object.assign(view, {sf: "", kind: "", query: "", sort: "state"});
+    for (const name of ["sf", "kind", "query"]) keep.set(name, "");
+    keep.set("sort2", "state");
+    search.value = ""; searchBox.hidden = true; searchBtn.hidden = false;
+    drawControls(); drawList();
+  }
+  function drawChips() {
+    const chip = (text, clear) => { const node = h("button", {type: "button", class: "chip on", title: t("br.filter.clear")}, text, uiIcon("x", 12)); node.addEventListener("click", clear); return node; };
+    chips.replaceChildren(...[
+      view.sf ? chip(t("board.filter." + view.sf), () => { view.sf = ""; keep.set("sf", ""); drawControls(); drawList(); }) : null,
+      view.kind ? chip(t("task.kind." + view.kind), () => { view.kind = ""; keep.set("kind", ""); drawControls(); drawList(); }) : null,
+      view.sort !== "state" ? chip(t("br.sorted", {by: t("br.sort." + view.sort)}), () => { view.sort = "state"; keep.set("sort2", "state"); drawControls(); drawList(); }) : null,
+    ].filter(Boolean));
+  }
+  function drawControls() {
+    if (!view.f) view.f = waitsNow() ? "needs" : "all";
+    const button = (key) => {
+      const node = h("button", {type: "button", class: view.f === key ? "on" : "", title: t("br." + key + ".tip"), "aria-pressed": String(view.f === key)}, t("br." + key));
+      node.addEventListener("click", () => { view.f = key; if (key === "needs") { view.sf = ""; keep.set("sf", ""); } drawControls(); drawList(); });
+      return node;
+    };
+    seg.replaceChildren(button("needs"), button("all"));
+    drawChips();
+  }
 
-  // Two ways to look at the same rows: the lobby (the first screen) and the list. The choice stays in this browser.
-  // The card of a robot (lobby.js) is the row of the list again: the same marks (status.js), the same numbers (`figures`), the same buttons (`actionStrip`).
-  // The task window (1.8.36, taskwin.js): on a served board a task of Lobby or List opens over the board, in a tab; a rest of the pointer loads it ahead.
+  // --- the list, drawn row by row (1.9.x, step 51): one node for each task is kept under its key and replaced only when what it shows changed; nodes are moved only when the order
+  // changed. A list with more rows than SLIDE_MAX does not slide its rows to their new places.
+  const SLIDE_MAX = 60;
+  const kept = new Map();  // key -> {node, sig}
+  const ids = new WeakMap();
+  let nextId = 0, listAsleep = false, seen = new Map(), touched = new Set();
+  const stored = () => typeof STORE !== "undefined" && STORE.on();
+  const identity = (row) => { let id = ids.get(row); if (!id) { id = ++nextId; ids.set(row, id); } return id; };
+  const rowSig = (row, zone) => [stored() ? identity(row) : JSON.stringify(row), typeof INTENT !== "undefined" ? INTENT.sigOf(row.name) : "", touched.has(row.name) ? 1 : 0, selected.has(row.name) ? 1 : 0, view.select ? 1 : 0, zone, canArchive ? 1 : 0, archiveTo, current ? 1 : 0].join("|");
+  function drawList() {
+    if (canArchive) DATA.serve.archive_to = archiveTo;
+    paintStamp();
+    if (!view.f) view.f = waitsNow() ? "needs" : "all";
+    if (!listAsleep) touched = new Set(rows.filter((row) => row.status === "open" && seen.has(row.name) && seen.get(row.name) !== row.updated_at).map((row) => row.name)); else touched = new Set();
+    listAsleep = false;
+    seen = new Map(rows.map((row) => [row.name, row.updated_at]));
+    const want = [];  // [key, sig, make]
+    if (!rows.length && !making.length) {
+      want.push(["empty:first", partial ? "loading" : "first", () => (partial ? empty("idle", t("board.closed.loading")) : firstTask())]);
+    } else {
+      const groups = grouped(), makers = makingRows();
+      const needsOnly = view.f === "needs" && !narrowed();
+      const keys = needsOnly ? ["needs"] : ["needs", "work", "rest"];
+      const workMakers = needsOnly ? makers.filter((item) => ["refused", "lost"].includes(makingInfo(item).stage)) : makers;
+      const any = keys.some((key) => groups[key].length) || workMakers.length;
+      const closedShown = !needsOnly && (groups.closed.length || (partial && !view.sf));
+      if (!any && !closedShown) {
+        if (needsOnly && !narrowed()) {
+          const all = h("button", {type: "button", class: "act"}, t("br.calm.all"));
+          all.addEventListener("click", () => { view.f = "all"; drawControls(); drawList(); });
+          want.push(["empty:calm", "calm", () => empty("idle", t("br.calm"), all)]);
+        } else {
+          const clear = h("button", {type: "button", class: "act"}, t("br.nomatch.clear"));
+          clear.addEventListener("click", clearAll);
+          want.push(["empty:match", "match", () => empty("idle", t("br.nomatch"), clear)]);
+        }
+      } else if (!any && !rows.some((row) => row.status === "open") && !narrowed()) {
+        want.push(["empty:closed", "closed", () => empty("closed", t("br.allclosed"), newTaskButton(true))]);
+      }
+      for (const key of keys) {
+        const list = groups[key], extra = key === "work" ? workMakers.filter((item) => !["refused", "lost"].includes(makingInfo(item).stage)) : key === "needs" ? workMakers.filter((item) => ["refused", "lost"].includes(makingInfo(item).stage)) : [];
+        if (!list.length && !extra.length) continue;
+        const n = list.length + extra.length;
+        want.push(["gh:" + key, key + n, () => groupHead(key, n)]);
+        for (const item of extra) want.push(["making:" + item.name, JSON.stringify(item), () => makingLine(item)]);
+        for (const row of list) want.push(["row:" + row.name, rowSig(row, key), () => line(row)]);
+      }
+      if (closedShown) {
+        want.push(["gh:closed", "closed" + groups.closed.length + "|" + view.closedOpen + view.sf + view.select + partial + hidden, () => closedHead(groups.closed.length)]);
+        if (view.closedOpen || view.sf === "closed" || view.select) for (const row of groups.closed) want.push(["row:" + row.name, rowSig(row, "closed"), () => line(row)]);
+      }
+    }
+    const wanted = new Set(want.map((one) => one[0]));
+    const had = Array.from(listBox.children).map((node) => node.dataset.key);
+    const structural = had.join("\u0001") !== want.map((one) => one[0]).join("\u0001");
+    const before = structural && want.length <= SLIDE_MAX ? rowTops() : null;
+    for (const [key, entry] of kept) if (!wanted.has(key)) { entry.node.remove(); kept.delete(key); }
+    const nodes = [];
+    for (const [key, sig, make] of want) {
+      const entry = kept.get(key);
+      if (entry && entry.sig === sig) { nodes.push(entry.node); continue; }
+      const node = make();
+      node.dataset.key = key;
+      if (entry && entry.node.parentNode) entry.node.replaceWith(node);
+      kept.set(key, {node, sig});
+      nodes.push(node);
+    }
+    let cursor = listBox.firstChild;
+    for (const node of nodes) { if (node === cursor) cursor = cursor.nextSibling; else listBox.insertBefore(node, cursor); }
+    if (before) slide(before);
+  }
+  function rowTops() { const tops = new Map(); for (const node of listBox.querySelectorAll(".br-row[data-name]")) tops.set(node.getAttribute("data-name"), node.getBoundingClientRect().top); return tops; }
+  function slide(before) {
+    if (still || !before.size) return;
+    for (const node of listBox.querySelectorAll(".br-row[data-name]")) {
+      const was = before.get(node.getAttribute("data-name"));
+      const moved = was === undefined ? 0 : was - node.getBoundingClientRect().top;
+      if (Math.abs(moved) > 1 && node.animate) node.animate([{transform: "translateY(" + moved + "px)"}, {transform: "none"}], {duration: 450, easing: "cubic-bezier(.2,.8,.2,1)"});
+    }
+  }
+  DETAILS.watch(() => { /* CSS reads html[data-details]; nothing to draw */ });
+
+  // --- views: the list, and the super agent view over it -------------------------------------------------------------------------
+  // The task window (1.8.36, taskwin.js): on a served board a task opens over the board, in a tab; a rest of the pointer loads it ahead.
   const win = DATA.serve && typeof TASKWIN !== "undefined" ? TASKWIN : null;
   const inWindow = (row) => Boolean(win && row && row.status !== "new");
-  const lobby = Lobby.create({href: (row) => (DATA.serve && row.status !== "new" ? "/task/" + encodeURIComponent(row.name)
-    : row.report ? row.report.split("/").map(encodeURIComponent).join("/") : ""), figures, actions: actionStrip, live, first: firstTask, go: bigNewTask,
-    open: (row) => { if (!inWindow(row)) return false; win.open(row.name); return true; },
-    warm: (row) => { if (inWindow(row)) win.warm(row.name); }});
   if (win) {
-    const taskLink = (event) => {  // a plain link to a task page in the board's own content (List), not in the workbench or the super view
+    const taskLink = (event) => {
       const link = event.target && event.target.closest ? event.target.closest("a[href]") : null;
       if (!link || link.target || link.closest(".wb-root,.sa,.tw,.tw-strip,.shade")) return "";
       return typeof WORKBENCH !== "undefined" ? WORKBENCH.taskOf(link.getAttribute("href")) : "";
@@ -704,81 +762,105 @@ function homeMark() {
       clearTimeout(warmTimer);
       if (name) warmTimer = setTimeout(() => win.warm(name), 150);
     });
-    window.EMBED_HOST = win.host;  // desk.js inside a frame of the window: another task opens as a tab, the board minimizes it
+    window.EMBED_HOST = win.host;
     win.restore();
   }
-  let mode = keep.get("mode", "lobby") === "list" ? "list" : "lobby";  // "super" is never kept: the board opens as before
-  const controls = h("div", {class: "controls"}, chips, roundBox, kinds, search, clear);
-  const modeButtons = {};
-  // The super agent view (1.8.1, super.js): a served board only. It is one more way to look at the board, picked in the bar; the pick is not kept.
+  // A click on the robot or anywhere on the row that is not a control opens the task, as the name does.
+  listBox.addEventListener("click", (event) => {
+    if (event.defaultPrevented || event.button !== 0) return;
+    const rowNode = event.target.closest(".br-row[data-name]");
+    if (!rowNode || event.target.closest("a,button,input,select,textarea,label,.hover-card")) return;
+    const row = rows.find((one) => one.name === rowNode.getAttribute("data-name"));
+    if (row) openTask(row);
+  });
+  let mode = "list";  // "super" is never kept: the board opens on the list
   const superView = typeof SUPER !== "undefined" && DATA.serve ? SUPER.create({rows: () => rows, front: (task) => { setMode("super"); if (task && workbench) workbench.openTask(task); }, makePet: typeof WORKBENCH !== "undefined" ? WORKBENCH.stillPet : undefined}) : null;
-  const workbench = superView && typeof WORKBENCH !== "undefined" ? WORKBENCH.create({superView, rows: () => rows, more: () => hidden, back: () => setMode(keep.get("mode", "lobby") === "list" ? "list" : "lobby"), open: () => setMode("super")}) : null;  // the full-screen layer that holds the super agent view
-  const badge = h("span", {class: "sa-badge", hidden: ""});
-  const modeNames = superView ? ["lobby", "list", "super"] : ["lobby", "list"];
-  const seg = h("div", {class: "lb-seg", role: "group"}, modeNames.map((name) => {
-    const button = h("button", {type: "button", title: name === "super" ? t("board.mode.super.tip") : null}, t(name === "lobby" ? "board.mode.lobby" : name === "list" ? "board.mode.list" : "board.mode.super"), name === "super" ? badge : null);
-    button.addEventListener("click", () => setMode(name));
-    modeButtons[name] = button;
-    return button;
-  }));
-  function setMode(name) { mode = name; if (name !== "super") keep.set("mode", name); drawMode(); }
+  const workbench = superView && typeof WORKBENCH !== "undefined" ? WORKBENCH.create({superView, rows: () => rows, more: () => hidden, back: () => setMode("list"), open: () => setMode("super")}) : null;  // the full-screen layer that holds the super agent view
+  const badge = h("span", {class: "cnt sa-badge", hidden: ""});
+  const superBtn = superView ? h("button", {type: "button", class: "act br-super", title: t("board.mode.super.tip"), "aria-label": t("board.mode.super")}, uiIcon("agent", 15), h("span", {class: "sw"}, t("br.super")), badge) : null;
+  if (superBtn) superBtn.addEventListener("click", () => setMode("super"));
+  function setMode(name) { mode = name; drawMode(); }
   function drawBadge() {
     if (!superView) return;
     const count = SUPER.waiting(rows);
     badge.hidden = !count;
     badge.textContent = count;
-    badge.title = t("board.mode.super.badge", {n: count});
+    superBtn.title = t("board.mode.super.tip") + (count ? "\n" + t("board.mode.super.badge", {n: count}) : "");
+    superBtn.setAttribute("aria-label", t("board.mode.super") + (count ? ": " + t("board.mode.super.badge", {n: count}) : ""));
     if (workbench) workbench.update();
   }
+  let listOld = true;
+  function draw() { listOld = true; drawView(); drawShift(); drawBadge(); }
+  function drawView() {
+    if (mode !== "list" || !listOld) return;
+    listOld = false;
+    drawControls(); drawList(); drawSelection();
+  }
   function drawMode() {
-    for (const name of Object.keys(modeButtons)) modeButtons[name].classList.toggle("on", name === mode);
-    const asList = mode === "list";
-    for (const part of [kpis, controls, pick, tableBox]) part.hidden = !asList;
-    more.hidden = !asList || !(hidden || partial);
-    lobby.node.hidden = mode !== "lobby";
-    if (mode !== "lobby") lobby.hide();
-    if (!asList) listAsleep = true;
-    drawView("list"); drawView("lobby");  // a view that changed while it was not shown is drawn now
-    if (superView) { const view = workbench || superView; if (mode === "super") view.show(); else view.hide(); }
+    if (mode !== "list") listAsleep = true;
+    drawView();
+    if (superView) { const box = workbench || superView; if (mode === "super") box.show(); else box.hide(); }
   }
 
-  app.replaceChildren(
-    h("div", {class: "lb-top"}, h("div", null, homeMark(), h("div", {class: DATA.serve ? "sub has-status" : "sub"}, boardName, DATA.serve ? [" \u00b7 ", statusBox] : [" \u00b7 ", stamp])), h("div", {class: "lb-right"}, shift, seg, newSlot)), ...(typeof READYBAR !== "undefined" ? [READYBAR.node()] : []), SHELL.banner(), said,
-    elsewhereBox, kpis, controls, lobby.node, ...(superView ? [superView.node] : []),
-    pick, tableBox, more,
-    h("footer", null, t("board.footer"), " ", t(DATA.serve ? "board.copy.hint.served" : "board.copy.hint"), DATA.serve ? null : " ", DATA.serve ? null : stampNote), copyright());
+  const top = h("div", {class: "lb-top br-top"}, home, sysMark, h("span", {class: "grow"}), superBtn, shift);
+  const pairing = typeof SERVE !== "undefined" ? SERVE.banner(true) : null;  // "Not paired" and its button (serve.js), under the notices
+  if (typeof SERVE !== "undefined") new MutationObserver(paintSystems).observe(pairNode, {attributes: true, attributeFilter: ["class", "hidden"]});  // the plug follows the pairing
+  app.replaceChildren(top, ...(typeof READYBAR !== "undefined" ? [READYBAR.node()] : []), SHELL.banner(), ...[pairing].filter(Boolean), said, elsewhereBox, spaceBar,
+    filterLine, pick, listBox, ...(superView ? [superView.node] : []),
+    h("footer", {class: "br-foot"}, copyright()));
+  app.classList.add("br-main");
+  document.querySelector("main").classList.add("wide", "br-main");
+  document.documentElement.classList.add("br-board");
   draw();
   drawMode();
   SHELL.vs(vscode);
   if (superView) (workbench || superView).setVscode(vscode);
-  // What Cmd+K can open on the board: its tasks, the two views and the filters (it only changes what is shown; it never acts on a task).
+  // What Cmd+K can open on the board: its tasks, the views, the filters, the board in numbers (it only changes what is shown; it never acts on a task).
   SHELL.provide(() => ({tasks: rows,
-    views: [{id: "list", label: t("board.shell.view.list"), kw: "list table", run: () => setMode("list")}, {id: "lobby", label: t("board.shell.view.lobby"), kw: "lobby robots floor", run: () => setMode("lobby")},
+    views: [{id: "board", label: t("br.all"), kw: "list board all tasks lobby robots", run: () => { setMode("list"); view.f = "all"; drawControls(); drawList(); }},
+      {id: "needs", label: t("br.needs"), kw: "needs you waiting", run: () => { setMode("list"); view.f = "needs"; drawControls(); drawList(); }},
+      {id: "numbers", label: t("br.numbers.open.cmd"), kw: "numbers report summary totals kpi open longest wait credits", run: numbersWindow},
       ...(superView ? [{id: "super", label: t("board.shell.view.super"), kw: "super agent messages inbox chat", run: () => setMode("super")}] : [])],
-    filters: FILTERS.map((name) => ({id: name, label: t("board.filter." + name), run: () => { view.filter = name; keep.set("filter", name); setMode("list"); drawControls(); drawTable(); }}))}));
+    filters: ["all", "waiting", ...STATES].map((name) => ({id: name, label: t("board.filter." + name), run: () => {
+      setMode("list");
+      if (name === "all") { view.f = "all"; view.sf = ""; } else if (name === "waiting") { view.f = "needs"; view.sf = ""; } else { view.f = "all"; view.sf = name; }
+      keep.set("sf", view.sf); drawControls(); drawList();
+    }}))}));
 
-  function refresh(strict) {  // the stream brings the rows (STORE); a click's refresh only closes the menu, so the rows held while it was open are drawn. Nothing asks the server: there is no state poll of its own (1.9)
+  function refresh(strict) {  // the stream brings the rows (STORE); a click's refresh only closes the menu, so the rows held while it was open are drawn
     if (typeof SERVE === "undefined") return Promise.resolve();
     if (strict !== true) closeMenu();
     return Promise.resolve();
   }
+  // What the board's answer holds, made from the store: the other keys keep what the page has until the stream brings them (meta.extra).
+  function storeData() {
+    const meta = STORE.meta(), seen_ = STORE.read();
+    return Object.assign({as_of: asOf, archive_to: archiveTo, vscode, kb_found: DATA.serve && DATA.serve.kb_found, space: DATA.serve && DATA.serve.space}, meta.extra,
+      {rows: seen_.rows, hidden: meta.hidden === undefined ? hidden : meta.hidden, making: seen_.making(), intents: seen_.ver, partial: seen_.partial});
+  }
+  function follow() {
+    const data = storeData();
+    if (openMenu) { later = data; return; }
+    later = null;
+    apply(data);
+  }
+  function onStore() { follow(); paintLink(); }
   function apply(data) {
     if (data.as_of !== undefined) asOf = data.as_of;
-    if (typeof CHAT !== "undefined") CHAT.seen(data.rows);  // the New task notice may be waiting for its task
+    if (typeof CHAT !== "undefined") CHAT.seen(data.rows);
     archiveTo = data.archive_to || "";
     paintElsewhere(DATA.serve ? data.held_elsewhere || [] : []);
     SHELL.vs(data.vscode);
     if (superView) (workbench || superView).setVscode(data.vscode);
-    if (DATA.serve) { DATA.serve.kb_found = data.kb_found; DATA.serve.space = data.space; paintFound(data.kb_found); }
-    // The rows of the store are the same objects while nothing about them changed, so a change is found by looking at the objects (no whole-list text); a page with no store (a saved copy) compares the text.
-    const text = JSON.stringify([data.hidden, data.vscode || null, data.making || [], Boolean(data.partial)]) + "|" + (data.intents || "");
+    if (DATA.serve) { DATA.serve.kb_found = data.kb_found; DATA.serve.space = data.space; }
+    const text = JSON.stringify([data.hidden, data.vscode || null, data.making || [], Boolean(data.partial), data.kb_found || null]) + "|" + (data.intents || "");
     const sameRows = data.rows === rows || (data.rows.length === rows.length && (stored() ? data.rows.every((row, at) => row === rows[at]) : JSON.stringify(data.rows) === JSON.stringify(rows)));
-    if (text !== shown || !sameRows) { partial = Boolean(data.partial); rows = data.rows; making = data.making || []; hidden = data.hidden; vscode = data.vscode || null; shown = text; draw(); } else { paintStamp(); paintSpace(data.space); }
+    if (text !== shown || !sameRows) { partial = Boolean(data.partial); rows = data.rows; making = data.making || []; hidden = data.hidden; vscode = data.vscode || null; shown = text; draw(); } else { paintStamp(); paintSpace(data.space); paintSystems(); }
   }
   if (typeof SERVE !== "undefined") {
     SERVE.start(app);
     STORE.start(DATA);  // 1.9: does nothing unless the server sent `core: "hub"` (a saved copy has none)
     if (stored()) STORE.watch(onStore);
-    SERVE.onChange(refresh);  // after a click the board is asked again in place, and the robots slide (a reload draws them from nothing)
+    SERVE.onChange(refresh);
   }
 })();

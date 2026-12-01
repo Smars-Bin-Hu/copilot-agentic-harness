@@ -280,3 +280,4 @@ svg.ic{flex:none;display:inline-block;vertical-align:-.15em}
 .badge.hot{background:var(--hot-bg);color:var(--hot)}.badge.brain{background:rgba(165,25,160,.11);color:#9a118f}
 html[data-theme="dark"] .badge.brain{background:rgba(240,138,230,.14);color:#f4a0ec}
 @media (prefers-reduced-motion:reduce){.act,.chip,.lb-seg button{transition:none}}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}

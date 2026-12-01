@@ -330,7 +330,7 @@ function copyright() {
 // --- shared small parts of the new look (front-end rework 2026-12, RULES §3, §4) ------------------------------------------------------------------------------------
 // The board's own line icons as SVG nodes (never markup): uiIcon("clock", 14). One 16 px grid, a 1.5 round stroke, the colour of the text. The paths are the board's
 // (live.js, rounds.js, chat.js, desk.js, shell.js, topmenu.js, dock.js); the ones the board had no drawing for are new: plug, hourglass, chart, copy, check, plus, moon,
-// brain, chevron-down, info. An unknown name draws three dots.
+// brain, chevron-down, info. An unknown name draws three dots. The size is set inline: page.css gives every <svg> the width of a chart.
 const UI_ICONS = {
   clock: [16, ["M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2z", "M8 4.8V8l2.2 1.4"]],
   credits: [16, ["M3 4.6v6.8c0 1.1 2.2 2 5 2s5-.9 5-2V4.6M3 8c0 1.1 2.2 2 5 2s5-.9 5-2", "M13 4.6c0 1.1-2.2 2-5 2s-5-.9-5-2 2.2-2 5-2 5 .9 5 2z"]],
@@ -364,7 +364,7 @@ const UI_ICONS = {
 function uiIcon(name, size, extra) {
   const ns = "http://www.w3.org/2000/svg", def = UI_ICONS[name] || UI_ICONS.dots, px = String(size || 16);
   const svg = document.createElementNS(ns, "svg");
-  for (const [key, value] of Object.entries({viewBox: "0 0 " + def[0] + " " + def[0], width: px, height: px, fill: "none", stroke: "currentColor", "stroke-width": def[0] === 24 ? "1.6" : "1.5", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true", focusable: "false", class: "ic" + (extra ? " " + extra : "")})) svg.setAttribute(key, value);
+  for (const [key, value] of Object.entries({viewBox: "0 0 " + def[0] + " " + def[0], width: px, height: px, style: "width:" + px + "px;height:" + px + "px", fill: "none", stroke: "currentColor", "stroke-width": def[0] === 24 ? "1.6" : "1.5", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true", focusable: "false", class: "ic" + (extra ? " " + extra : "")})) svg.setAttribute(key, value);
   for (const d of def[1]) { const path = document.createElementNS(ns, "path"); path.setAttribute("d", d); svg.append(path); }
   return svg;
 }

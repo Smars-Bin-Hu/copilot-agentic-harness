@@ -240,7 +240,7 @@ def decide(level: Any, facts: Dict[str, Any], rules: Dict[str, Any]) -> Dict[str
             reason = "cache_cold"
         elif level == MAX:
             reason, once = "switch_now", rewrite
-        elif history is not None and history <= rules.get("switch_tokens", 0):
+        elif history is not None and history - (number(rules.get("fresh_tokens")) or 0) <= rules.get("switch_tokens", 0):  # H, the history beyond the fixed start, as layer 2 counts it
             reason, once = "history_short", rewrite
         elif facts.get("autorun") and down_pays(current_id, goal, goal_effort, history, facts, rules):
             reason, once = "autorun_down", rewrite

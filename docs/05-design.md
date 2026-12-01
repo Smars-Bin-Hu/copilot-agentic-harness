@@ -298,12 +298,12 @@ The router was designed around one question: keep the chat or open a new one. Tw
 
 **3. Model, thinking effort and window.** Two sentences hold this layer:
 
-- The model is set by the stage of the task and changed where one stage ends and the next begins, not back and forth inside a stage.
-- Code decides when to change and in which chat; the person decides how strong a model and how deep the thinking; the harness gives a default and the price.
+- A change of model waits for a moment when it costs nothing more: a new chat or a cold cache, usually where one stage ends and the next begins. Only level max changes at once.
+- The person sets one thing, how hard the agent should think: a level from 0 to 3 on the brain slider (off, deep, smart, max), kept on the task until they change it. Code decides the model, the effort, the window, when to change and in which chat; the harness shows the price. With the Preference `models: me` the person picks the model, the effort and the window instead, as before.
 
-The defaults: medium effort; Claude Sonnet for development, knowledge base, design and root cause analysis (log reading goes to a subagent on Claude Haiku); Claude Haiku for questions and answers; no Claude Opus unless the person switches the enhanced mode on, which uses it for the requirement and the plan of a development task. The person can change any of these, and what they set is not changed by code.
+The defaults: medium effort; Claude Sonnet for development, knowledge base, design and root cause analysis (log reading goes to a subagent on Claude Haiku); Claude Haiku for questions and answers; no Claude Opus below level smart. Deep raises the effort on the same model. Smart takes the stronger model at the next moment a change costs nothing more (a new chat, a cold cache, or a chat of 60,000 tokens or less); until then the effort follows the level. Max takes the stronger model with high effort at once and says what the rewrite costs. Going down waits the same way, except under autorun: its cache never goes cold, so a lower level goes back to the cheaper model at once when 30 calls pay for the rewrite. Built (1.9): `thinklevel.py`, `thinkfacts.py`, rules in `think` of `task.json`.
 
-The window is 200,000 tokens by default, 100,000 for questions and answers. The price follows the tokens, not the window; the window sets how far a chat can grow, and Copilot's own compaction near a full window is the only brake inside a turn. A chat will be opened with 1,000,000 tokens when the fixed start and R together are over about 100,000, or after Copilot had to compact twice in one stage.
+The window is 200,000 tokens by default. The price follows the tokens, not the window; the window sets how far a chat can grow, and Copilot's own compaction near a full window is the only brake inside a turn. A new chat, or one that changes model, is opened with 1,000,000 tokens when the fixed start and R together are over 100,000, or after Copilot had to compact the task's chats twice in one stage. A chat that goes on on its model keeps its window.
 
 Why not change the model at any time: each model has its own cache, so a change inside a warm chat writes the whole context again. Two moments cost nothing more: when a chat is opened, and when the cache has run out anyway. The end of a stage is usually such a moment.
 
@@ -312,7 +312,7 @@ Why not change the model at any time: each model has its own cache, so a change 
 | Decision | What the harness knows | Can it be called the best? |
 | --- | --- | --- |
 | Arithmetic: keep, compact or replace the chat; when a change of model costs nothing; one more round of waiting | the size of the context, when the cache runs out, the prices: numbers it can read | close to it, with one part it cannot compute: what is lost when a chat is replaced or compacted |
-| Judgment: how strong a model, how deep the thinking | only the kind and the stage of the task, not how hard this requirement is | no: the defaults are a rule of thumb |
+| Judgment: how hard to think | only the kind and the stage of the task, not how hard this requirement is | no: the person sets the level; the defaults are a rule of thumb |
 
 **4. Inside a turn.** The router acts between two messages only. Inside a turn the agent's own rules apply:
 

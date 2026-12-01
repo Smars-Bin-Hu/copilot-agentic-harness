@@ -234,11 +234,11 @@ class FactsTests(ThinkCase):
     def test_the_facts_of_a_chat_that_ran_decide_smart_by_the_cache(self) -> None:
         held = thinkfacts.rules(self.root)
         models = self.vs.model_list()
-        view = {"bound": True, "state": "idle", "model": SONNET, "context": {"used": 80000}}
+        view = {"bound": True, "state": "idle", "model": SONNET, "context": {"used": 200000}}
         seen = {"at": 1000.0, "expires": 1300.0, "model": SONNET, "prices": {}}
         warm = thinkfacts.collect(self.root, {"kind": "dev"}, view, models, 1100.0, False, None, held, seen)
         cold = thinkfacts.collect(self.root, {"kind": "dev"}, view, models, 1400.0, False, None, held, seen)
-        self.assertEqual((warm["cache"], warm["history"], warm["current"], warm["fresh"]), ("warm", 80000, SONNET, False))
+        self.assertEqual((warm["cache"], warm["history"], warm["current"], warm["fresh"]), ("warm", 200000, SONNET, False))
         self.assertEqual((thinklevel.decide(2, warm, held)["reason"], thinklevel.decide(2, warm, held)["model"]["id"]), ("cache_warm_wait", SONNET))
         self.assertEqual((thinklevel.decide(2, cold, held)["reason"], thinklevel.decide(2, cold, held)["model"]["id"]), ("cache_cold", OPUS))
         unbound = thinkfacts.collect(self.root, {"kind": "dev"}, {"bound": False}, models, 1100.0, False, None, held, seen)

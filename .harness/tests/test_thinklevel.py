@@ -22,7 +22,7 @@ RULES = copy.deepcopy(brain.DEFAULTS)
 
 
 def facts(**over: Any) -> Dict[str, Any]:
-    return {"base": SONNET, "strong": OPUS, "models": LISTED, "current": SONNET["id"], "cache": "warm", "history": 80000, "fresh": False, "prices": {}, **over}
+    return {"base": SONNET, "strong": OPUS, "models": LISTED, "current": SONNET["id"], "cache": "warm", "history": 200000, "fresh": False, "prices": {}, **over}
 
 
 class DecideCase(unittest.TestCase):
@@ -62,8 +62,8 @@ class DecideCase(unittest.TestCase):
         found = self.ran(2, history=20000)
         self.assertEqual((self.on(found), found["reason"]), ("claude-opus-5.5 medium", "history_short"))
         self.assertEqual(found["switch_credits"], 10.0)  # 20k tokens written at 500 a million
-        self.assertEqual(self.ran(2, history=60000)["reason"], "history_short")  # the line itself is still short
-        self.assertEqual(self.ran(2, history=60001)["reason"], "cache_warm_wait")
+        self.assertEqual(self.ran(2, history=115000)["reason"], "history_short")  # 55k fixed start + 60k of history: the line itself is still short
+        self.assertEqual(self.ran(2, history=115001)["reason"], "cache_warm_wait")
 
     def test_a_cache_that_is_not_known_is_taken_as_warm(self) -> None:
         self.assertEqual(self.ran(2, cache=None)["reason"], "cache_warm_wait")
@@ -71,7 +71,7 @@ class DecideCase(unittest.TestCase):
 
     def test_max_switches_now_and_says_what_it_costs(self) -> None:
         found = self.ran(3)
-        self.assertEqual((self.on(found), found["reason"], found["switch_credits"], found["later"]), ("claude-opus-5.5 high", "switch_now", 40.0, None))  # 80k at 500 a million
+        self.assertEqual((self.on(found), found["reason"], found["switch_credits"], found["later"]), ("claude-opus-5.5 high", "switch_now", 100.0, None))  # 200k at 500 a million
         self.assertIsNone(self.ran(3, history=None)["switch_credits"])  # the size is not known: the cost is not made up
         self.assertEqual((self.ran(3, cache="cold")["reason"], self.ran(3, cache="cold")["switch_credits"]), ("cache_cold", 0.0))
 
@@ -79,7 +79,7 @@ class DecideCase(unittest.TestCase):
         on_opus = {"current": OPUS["id"], "autorun": True}
         found = self.ran(0, **on_opus)
         self.assertEqual((self.on(found), found["reason"], found["later"]), ("claude-sonnet-5.5 medium", "autorun_down", None))  # no pause comes under autorun: waiting would keep 2x
-        self.assertEqual(found["switch_credits"], 20.0)  # 80k written once at 250 a million
+        self.assertEqual(found["switch_credits"], 50.0)  # 200k written once at 250 a million
         self.assertEqual(self.ran(1, **on_opus)["reason"], "autorun_down")
         self.assertEqual(self.ran(0, current=OPUS["id"])["reason"], "cache_warm_wait")  # a person's chat waits for the pause, as before
         self.assertEqual(brain.decide(0, facts(**on_opus), dict(RULES, down_payback_calls=0))["reason"], "cache_warm_wait")  # 0 turns it off

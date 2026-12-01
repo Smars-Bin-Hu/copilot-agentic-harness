@@ -19,7 +19,7 @@ One thing first: the harness's own log records no token counts, only the numbers
 - **Tasks have three tiers.** Q&A has just a `TASK.md`, or no task at all; an RCA or a design has a few more files; only a task that changes a target repository has `DEV/`, a plan approval and a write-back. A small task does not go through the heavy flow.
 - **Independent checks are off by default.** They run only when you write `[review]=n`, and you decide how many. Without the mark you pay nothing for checks.
 - **There are three subagents only, all switched on by you.** The worker belongs to autorun, which you start with a spend limit. The reviewer needs your `[review]=n`; the mapper needs you to type `/generic-mapreduce`, tells you first how much more it costs, sends mappers only after you agree, and sends 4 at most in one run (`mapreduce.max_agents` in `task.json`). The agent cannot switch them on. In B13 the orchestration of several agents was measured at about 4.5 times the usage (see section 9), so 1.1 dropped it.
-- **You pick the model.** The advice: a strong model for thinking, plans and approaches; a medium model for doing. The reviewer uses Sonnet by default, as written in `.github/agents/reviewer.agent.md`; a company can change it.
+- **You say how hard to think; the harness picks the model.** You set a level with [the brain slider](02-features.md#how-hard-the-agent-thinks-the-brain-slider): Off, Deep, Smart or Max. The harness picks the model, the thinking effort and the window from it, the cheapest way. The advice: Smart or Max for a hard requirement or plan, Off for doing. To pick models yourself, set **Models** to **Me**. The reviewer uses Sonnet by default, as written in `.github/agents/reviewer.agent.md`; a company can change it.
 
 ## 3. Read less: let the model read only what it needs
 
@@ -159,16 +159,16 @@ In order of size, the ways to spend less are: pick the tier by the stage of the 
 
 - For a task with many pauses of yours, expect each message after a pause to cost a cold call. Answer several open points in one message, not one message for each.
 - Do not open a new chat to "clean up" a small one. Open one when the task page shows a large context and you have been away.
-- Pick the model for the stage: a strong one for the requirement and the plan, a lighter one for mechanical steps.
+- Set the level for the stage: Smart or Max for a hard requirement or plan, Off for mechanical steps. The harness changes the model at a moment when the change costs nothing more.
 - See the numbers of a task on its analysis page (`harness task report`): the calls whose cache had run out are listed with what the wait cost.
 
-### What is planned
+### What the board does
 
-A router in the harness that makes these choices for every message the board sends, and writes down each choice with its reason and its cost. See [05](05-design.md#the-task-is-the-memory-the-chat-is-rented-the-model-is-a-tier).
+For every message the board sends to a task's chat, the harness picks the model, the thinking effort and the window from the task's level, and decides whether the chat is kept, compacted first or replaced by a new one. Each choice is written to `.task/sent.jsonl` with its reason and the numbers it was made from. See [05](05-design.md#the-task-is-the-memory-the-chat-is-rented-the-model-is-a-tier).
 
 ## 11. A long task: where the money goes, and the plan
 
-A long task here is one task worked on for days: a person comes back to it twenty times or more, approves commands and answers questions on the way, and most of those times more than five minutes have passed. Section 10 gives the prices. This section explains where the credits of such a task go, what works best, and what the harness plans to do for you. **Of the plan, three small parts are built: the agent file of layer 1, which the board does not use yet; the shorter wait of layer 2 (one round of 240 seconds, at most 4); and the three questions of layer 4 in the evidence skill.** The rest is planned, and so is the router of section 10, whose rules this plan replaces.
+A long task here is one task worked on for days: a person comes back to it twenty times or more, approves commands and answers questions on the way, and most of those times more than five minutes have passed. Section 10 gives the prices. This section explains where the credits of such a task go, what works best, and what the harness plans to do for you. **Of the plan, these parts are built: the agent file of layer 1, which the board does not use yet; the shorter wait of layer 2 (one round of 240 seconds, at most 4); where each message of the board goes in layer 2 (keep, compact first, or a new chat); layer 3 as the thinking level (the brain slider) with its window rule; and the three questions of layer 4 in the evidence skill.** The rest is planned.
 
 ### What people run into
 
@@ -241,8 +241,8 @@ The harness decides these things itself and logs what it did. It does not ask yo
 | Layer | What the harness will do | Worth, on the one real task (estimated) |
 | --- | --- | --- |
 | 1. A smaller fixed start | Open the chat of a task with an agent file that lists only the tools a task uses: 16, not 54 | 6% there; about 20% on small chats |
-| 2. Waiting, and coming back | While it waits for you, the agent looks again every 4 minutes, not every 9, at most 4 times; then it stops, and what you approve later is run by the board, with the results kept and given to the agent in one message. When you come back to a cold chat whose history is over the re-open line: a new chat. When the chat is warm and its history is over the compaction line: compact before the next message | a new chat on a cold return: 54% to 62%; the shorter wait alone: 17% |
-| 3. Model, thinking effort and window | A default by the kind of task (below), medium effort, no Opus unless you switch the enhanced mode on; a change of model happens where one stage ends and the next begins | not measured |
+| 2. Waiting, and coming back | While it waits for you, the agent looks again every 4 minutes, not every 9, at most 4 times; then it stops, and what you approve later is run by the board, with the results kept and given to the agent in one message. Built: when the board sends to a cold chat whose history is over the re-open line, the message goes to a new chat; when the chat is warm and its history is over the compaction line, the board compacts before the message | a new chat on a cold return: 54% to 62%; the shorter wait alone: 17% |
+| 3. Model, thinking effort and window | Built: you set a level ([the brain slider](02-features.md#how-hard-the-agent-thinks-the-brain-slider)); the harness picks the model, the effort and the window. A default by the kind of task (below), medium effort, no Opus below Smart. A stronger model is taken when a change costs nothing more: a new chat or a cold cache, usually where one stage ends and the next begins | not measured |
 | 4. Inside a turn | Rules for the agent: large output to a file, one command for a batch of queries, a subagent for a lookup that explores | one such lookup: about 3 credits in a subagent, several times that in a large main chat |
 
 The shares cannot be added. Together they come to about 71% on that task (56% to 74% when the two guesses of the estimate move). **All of this assumes that nothing is lost when a chat is replaced, which is not measured.** The design is in [05](05-design.md#the-cost-of-a-long-task-four-layers-planned).
@@ -254,7 +254,7 @@ The shares cannot be added. Together they come to about 71% on that task (56% to
 | Re-open (cold chat) | the larger of 2 × R and 60,000 | 60,000 |
 | Compaction (warm chat) | 2.5 × R + 55,000 | 100,000 |
 
-R cannot be known in advance. The harness will take the sizes of the files `TASK.md` names for the next step as a lower bound, use what the last new chat of the same task really read when there is one, and fall back to 18,000. After every new chat it will record what was really read. The lines are set high so that a wrong R does not turn the decision on a small chat, where little can be saved anyway. A new chat also needs a good handover: `TASK.md` written after the last file the turn changed. That mark says the state was written, not that it is complete.
+R cannot be known in advance. The harness takes what the newest chat of the task held at its first call, less the fixed start; with no chat yet, 18,000; never less than the size of the task's own files. The lines are set high so that a wrong R does not turn the decision on a small chat, where little can be saved anyway. A new chat also needs a good handover: `TASK.md` written since the last turn began. Without it the cold chat is kept. That mark says the state was written, not that it is complete. The board never moves a chat while autorun runs or while the agent works, and messages you type in the VS Code editor do not go through it.
 
 **Defaults by the kind of task**
 
@@ -262,10 +262,11 @@ R cannot be known in advance. The harness will take the sizes of the files `TASK
 | --- | --- | --- |
 | Development, knowledge base, design | Claude Sonnet | 200,000 |
 | Root cause analysis | Claude Sonnet; reading logs goes to a subagent on Claude Haiku | 200,000 |
-| Questions and answers | Claude Haiku | 100,000 |
-| Enhanced mode, when you switch it on | Claude Opus for the requirement and the plan of a development task, then back to the default | 200,000 |
+| Questions and answers | Claude Haiku | 200,000 |
 
-**The window.** The price follows the tokens, not the window. The window sets how far a chat can grow and when Copilot compacts by itself; inside a turn that is the only brake there is. So the default is the smaller window. A chat will be opened with the window of 1,000,000 tokens when the fixed start and R together are over about 100,000, or after Copilot had to compact twice in one stage because the window was full. A new chat does not carry the old history, so the size of the old chat does not matter for this.
+This is the level **Off**. **Deep** keeps the model and raises the effort to high. **Smart** takes Claude Opus at the next cheap moment. **Max** takes Claude Opus with high effort at once. The level stays until you change it.
+
+**The window.** The price follows the tokens, not the window. The window sets how far a chat can grow and when Copilot compacts by itself; inside a turn that is the only brake there is. So the default is the smaller window. A new chat, or a chat that changes model, gets the window of 1,000,000 tokens when what it holds once it can work (the fixed start and R, as the task's newest chat measured it) is over 100,000, or after Copilot had to compact the task's chats twice in one stage because the window was full; the count starts again after the next approval. A chat that goes on on its model keeps its window. A new chat does not carry the old history, so the size of the old chat does not matter for this. When a model has no 1,000,000 window, it gets its largest.
 
 ### A batch of queries: a file, yourself, or a subagent
 
@@ -285,7 +286,7 @@ A subagent is cheap to start because it carries few tools and none of the main c
 
 - The same numbers on a work computer, measured and not read from a report: how long people stay away, how large a chat is, how long an approval takes.
 - How much is lost when a chat is replaced or compacted: what was said in the conversation and written in no file, and the rework that follows.
-- What a new chat must read again on a long task. It was measured once, at 18,000 tokens. The harness will estimate it from the files `TASK.md` names and correct it with what each new chat really read.
+- What a new chat must read again on a long task. It was measured once, at 18,000 tokens. The harness takes what each task's newest chat really held at its first call.
 - Whether a stronger model or deeper thinking at the requirement and the plan pays for itself in less rework.
 - Whether a plan is billed by credits or by requests. The numbers here are in AI credits.
 
@@ -294,7 +295,7 @@ A subagent is cheap to start because it carries few tools and none of the main c
 - Start a new chat when a stage ends, and after a long break on a large chat.
 - Answer several open points in one message.
 - Approve a held command soon after it appears, or expect the turn after it to cost a cold return.
-- Pick the model and the thinking effort yourself when you know the task is easy or hard. The defaults by kind of task above are a starting point, not a measured optimum.
+- Raise the level when you know the task is hard; leave it Off when it is easy. The defaults by kind of task above are a starting point, not a measured optimum.
 - Do not change the model in the middle of a working chat.
 - Keep `TASK.md` naming the next step and the files it needs. A new chat then reads those, not the whole folder.
 

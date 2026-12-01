@@ -151,6 +151,11 @@ def launches(since):
         try:
             with path.open(encoding="utf-8", errors="replace") as handle:
                 head = handle.read(3000)
+            size = path.stat().st_size
+            with path.open("rb") as handle:
+                handle.seek(max(0, size - 4000))
+                tail = handle.read().decode("utf-8", errors="replace")
+            ended = path.stat().st_mtime - at.timestamp()
         except OSError:
             continue
         if not head.startswith("=== launch"):
@@ -158,8 +163,10 @@ def launches(since):
         sid = re.search(r"SESSION_ID=([0-9a-f-]{36})", head)
         module = re.search(r"module=(\S+)", head)
         sdk = re.search(r"COPILOT_SDK_PATH=([^,\n]+)", head)
+        marks = re.findall(r"^=== (startup-timeout|exit [^=]*?) ===", tail, re.M)
+        end = ("%s after %.1f s" % (" / ".join(marks), ended)) if marks else "still running or no end line (%.0f s)" % ended
         found.setdefault(sid.group(1) if sid else "?", []).append(
-            (at, parts[2] if len(parts) > 2 else "?", Path(module.group(1)).parent.name if module else "?", sdk.group(1).strip() if sdk else ""))
+            (at, parts[2] if len(parts) > 2 else "?", Path(module.group(1)).parent.name if module else "?", sdk.group(1).strip() if sdk else "", end))
     return found
 
 
@@ -175,6 +182,7 @@ def part2(since):
     rows_out = 0
     print("columns: seconds after the session started or resumed. launch = Copilot started the extension's process;"
           " asked = the load question; answer; hook = first hook (sessionStart). '-' = none.")
+    print("ext: the process's end line. startup-timeout = Copilot stopped it because it had not joined within its limit (30 s on the Mac).")
     for path in files[-25:]:
         sid = path.parent.name
         rows = events_of(path)
@@ -201,14 +209,21 @@ def part2(since):
                         answer = (when(later), later.get("type").split(".")[1] + " first")
                     break
             near = [l for l in started.get(sid, []) if anchor[0] - timedelta(seconds=5) <= l[0] <= asked + timedelta(seconds=1)]
+            for extra in near[:-1]:  # an earlier process of the same question: did Copilot give up on it?
+                print("%s  %s          launch %6.1f  (an earlier extension process, pid %s: %s)" % (
+                    sid[:8], " " * 14, (extra[0] - anchor[0]).total_seconds(), extra[1], extra[4]))
             rel = lambda t: "%6.1f" % (t - anchor[0]).total_seconds() if t else "     -"
             print("%s  %s %-6s  launch %s  asked %s  answer %s (%s)  hook %s  ext %s" % (
                 sid[:8], anchor[0].astimezone().strftime("%m-%d %H:%M:%S"), anchor[1], rel(near[-1][0]) if near else "     -",
                 rel(asked), rel(answer[0]) if answer else "     -", answer[1] if answer else "none", rel(hook),
-                ("%s pid %s" % (near[-1][2], near[-1][1])) if near else "-"))
+                ("%s pid %s, %s" % (near[-1][2], near[-1][1], near[-1][4])) if near else "-"))
             rows_out += 1
     if not rows_out:
         print("no load question in Copilot's records since", since.astimezone().strftime("%m-%d %H:%M"))
+    for sid, items in sorted(started.items(), key=lambda kv: kv[1][0][0]):
+        for at, pid, folder, _, end in items:
+            if "startup-timeout" in end:
+                print("%s  %s  extension pid %s (%s) never joined, so no question: %s" % (sid[:8], at.astimezone().strftime("%m-%d %H:%M:%S"), pid, folder, end))
     return started
 
 
@@ -260,6 +275,8 @@ def timed(command, env=None):
 def part4(started):
     print("\n== Part 4: how long node takes to start ==")
     sdks = sorted(((l[0], l[3]) for items in started.values() for l in items if l[3]), reverse=True)
+    timeouts = [l for items in started.values() for l in items if "startup-timeout" in l[4]]
+    print("extension processes Copilot stopped with startup-timeout in the window: %d" % len(timeouts))
     sdk = Path(sdks[0][1]) if sdks else None
     if not sdk or not sdk.is_dir():
         servers = sorted((HOME / ".vscode" / "cli" / "servers").glob("Stable-*/server"), key=lambda p: p.stat().st_mtime)

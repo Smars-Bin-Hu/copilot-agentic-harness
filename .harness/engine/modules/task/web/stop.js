@@ -142,12 +142,12 @@ const STOP = (function () {
       const pills = [document.querySelector(".sh-pill"), pill].filter((node) => node && !node.hidden && node.offsetWidth).map((node) => node.getBoundingClientRect());
       for (const head of document.querySelectorAll(".lb-top,.tk-head")) {
         head.style.paddingRight = "";
-        head.style.removeProperty("--pill-room");
+        head.style.setProperty("--pill-room", "");
         const own = parseFloat(getComputedStyle(head).paddingRight) || 0, box = head.getBoundingClientRect();
         const near = pills.filter((rect) => rect.bottom > box.top);
         const need = near.length ? Math.ceil(box.right - Math.min(...near.map((rect) => rect.left)) + 10) : 0;
         // front-end rework: a task page head that wraps (a narrow window) keeps the room on its first line only (desk.css reads --pill-room), so the state and the icons below have the whole width
-        if (need > own && head.classList.contains("tk-head") && window.matchMedia("(max-width: 640px)").matches) head.style.setProperty("--pill-room", (need - own) + "px");
+        if (need > own && head.classList && head.classList.contains("tk-head") && typeof window.matchMedia === "function" && window.matchMedia("(max-width: 640px)").matches) head.style.setProperty("--pill-room", (need - own) + "px");
         else if (need > own) head.style.paddingRight = need + "px";
       }
     };

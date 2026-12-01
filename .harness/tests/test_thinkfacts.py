@@ -37,6 +37,8 @@ class ThinkCase(SendCase):
     def make_link(self) -> Any:
         link = super().make_link()
         self.state = chat_state(SESSION, model=SONNET)  # the chat last ran on the default model; nothing says whether its cache is warm
+        for turn in self.state.get("turns") or []:  # a short chat (its fixed start and a little more): a new thinking level is cheap on it
+            turn["usage"].update(inputTokens=60000, outputTokens=100)
         self.host.answers["subscribe"] = lambda params: {"snapshot": {"state": MODELS if params["channel"] == "ahp-root:/" else self.state}}
         return link
 
@@ -185,7 +187,7 @@ class ApprovalTests(ThinkCase):
         status, data, _ = self.post("/api/act", {"action": "approve-plan", "step": "act", "code": code, "words": "keep the old rounding behind a flag", "think": 1})
         self.assertEqual(status, 200, data)
         self.assertEqual(data["result"]["agent"], "sending")
-        self.assertTrue(until(lambda: chatsend.sent_file(self.root, TASK).exists()), "the go-on was not sent")
+        self.assertTrue(until(lambda: chatsend.sent_file(self.root, TASK).exists() and bool(self.sent_rows())), "the go-on was not sent")  # the file is made before its line is written
         row = self.sent_rows()[-1]
         self.assertIn("keep the old rounding behind a flag", row["text"])
         self.assertTrue(row["text"].startswith("Plan approved"))

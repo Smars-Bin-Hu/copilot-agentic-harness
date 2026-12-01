@@ -46,7 +46,7 @@ REASONS = (
     "fresh_chat",       # a new chat: no switch to pay
     "cache_cold",       # the chat is read again anyway: the switch costs nothing extra
     "history_short",    # warm, but the chat is short: the switch is cheap
-    "cache_warm_wait",  # warm and long: the model changes at the next pause; thinking follows the level now
+    "cache_warm_wait",  # warm and long: the model and the thinking change at the next pause (a new thinking level rewrites the chat too, measured 2026-12-01)
     "switch_now",       # max: switched at once, the chat is written again
     "autorun_down",     # autorun keeps the cache warm, so there is no pause: a lower level goes back to the cheaper model at once when the calls ahead pay for the rewrite
     "no_models",        # the host's model list is not known: the chat keeps its model
@@ -233,6 +233,8 @@ def decide(level: Any, facts: Dict[str, Any], rules: Dict[str, Any]) -> Dict[str
     fresh = bool(facts.get("fresh")) or not current_id
     history = facts.get("history") if isinstance(facts.get("history"), (int, float)) and not isinstance(facts.get("history"), bool) else None
     model, effort, reason, later, once = goal, goal_effort, "default" if level == OFF else "same_model", None, 0.0
+    short = history is not None and history - (number(rules.get("fresh_tokens")) or 0) <= rules.get("switch_tokens", 0)  # H, the history beyond the fixed start, as layer 2 counts it
+    effort_now = str(facts.get("effort_now") or "")  # the level the chat's newest message named; "": not known
     if fresh:
         reason = "default" if level == OFF else "fresh_chat"
     elif current_id != goal.get("id"):
@@ -242,16 +244,17 @@ def decide(level: Any, facts: Dict[str, Any], rules: Dict[str, Any]) -> Dict[str
             reason = "cache_cold"
         elif level == MAX:
             reason, once = "switch_now", rewrite
-        elif history is not None and history - (number(rules.get("fresh_tokens")) or 0) <= rules.get("switch_tokens", 0):  # H, the history beyond the fixed start, as layer 2 counts it
+        elif short:
             reason, once = "history_short", rewrite
         elif facts.get("autorun") and down_pays(current_id, goal, goal_effort, history, facts, rules):
             reason, once = "autorun_down", rewrite
-        else:  # warm (or not known) and long: the chat stays on its model until the next pause
-            held = (facts.get("models") or {}).get(current_id)
-            now_up = level != OFF
-            model = held  # None: the host does not list it, so the message names no model and the chat keeps its own
-            effort = effort_for(held, deep if now_up else plain, now_up)
+        else:  # warm (or not known) and long: the chat stays on its model and its thinking until the next pause
+            model = (facts.get("models") or {}).get(current_id)  # None: the host does not list it, so the message names no model and the chat keeps its own
+            effort = effort_now  # "": not known, none is named and the chat keeps its own
             reason, later = "cache_warm_wait", {"model": goal, "effort": goal_effort}
+    elif facts.get("cache") != "cold" and wanted != MAX and not short and (effort_now or effort_for(goal, plain, False)) != goal_effort:
+        # the same model, another thinking level: a new level makes the host write the chat again (U6, measured 2026-12-01), so it waits for the pause as a model would
+        effort, reason, later = effort_now, "cache_warm_wait", {"model": goal, "effort": goal_effort}
     usual = call_cost(base, effort_for(base, plain, False), facts, rules)
 
     def times(one: Optional[Dict[str, Any]], with_effort: str) -> Optional[float]:

@@ -46,15 +46,27 @@ class DecideCase(unittest.TestCase):
         self.assertEqual(found["effort"]["name"], "MEDIUM")  # the host's own label goes with the id
 
     def test_deep_keeps_the_model_and_thinks_longer(self) -> None:
-        for cache in ("warm", "cold", None):
-            found = self.ran(1, cache=cache)
-            self.assertEqual((self.on(found), found["reason"], found["switch_credits"]), ("claude-sonnet-5.5 high", "same_model", 0.0))
-        self.assertGreater(self.ran(1)["multiplier"], 1.0)
-        self.assertLess(self.ran(1)["multiplier"], self.ran(3)["multiplier"])
+        for over in ({"cache": "cold"}, {"history": 100000}, {"fresh": True}):
+            found = self.ran(1, **over)
+            self.assertEqual((self.on(found), found["switch_credits"]), ("claude-sonnet-5.5 high", 0.0), over)
+        self.assertEqual(self.ran(1, cache="cold")["reason"], "same_model")
+        self.assertGreater(self.ran(1, cache="cold")["multiplier"], 1.0)
+        self.assertLess(self.ran(1, cache="cold")["multiplier"], self.ran(3)["multiplier"])
+
+    def test_a_new_thinking_level_waits_like_a_model_on_a_warm_long_chat(self) -> None:
+        # U6, measured 2026-12-01: a message with another thinking level made the host write the chat again
+        for cache in ("warm", None):
+            found = self.ran(1, cache=cache, effort_now="medium")
+            self.assertEqual((self.on(found), found["reason"], found["later"]["model"]["id"], found["later"]["effort"]["id"]), ("claude-sonnet-5.5 medium", "cache_warm_wait", "claude-sonnet-5.5", "high"))
+        found = self.ran(1)  # the chat's level is not known: none is named, the chat keeps its own
+        self.assertEqual((self.on(found), found["reason"], found["later"]["effort"]["id"]), ("claude-sonnet-5.5 -", "cache_warm_wait", "high"))
+        self.assertEqual((self.on(self.ran(1, effort_now="high")), self.ran(1, effort_now="high")["reason"], self.ran(1, effort_now="high")["later"]), ("claude-sonnet-5.5 high", "same_model", None))  # already there
+        self.assertEqual((self.on(self.ran(0, effort_now="high")), self.ran(0, effort_now="high")["reason"]), ("claude-sonnet-5.5 high", "cache_warm_wait"))  # back down waits too
+        self.assertEqual(self.ran(0)["reason"], "default")  # not known, level 0: the default is taken as what runs
 
     def test_smart_waits_while_the_cache_is_warm_and_the_chat_is_long(self) -> None:
         found = self.ran(2)
-        self.assertEqual((self.on(found), found["reason"], found["switch_credits"]), ("claude-sonnet-5.5 high", "cache_warm_wait", 0.0))  # thinking is raised now, the model is not changed
+        self.assertEqual((self.on(found), found["reason"], found["switch_credits"]), ("claude-sonnet-5.5 -", "cache_warm_wait", 0.0))  # neither the model nor the thinking changes on a warm long chat
         self.assertEqual((found["later"]["model"]["id"], found["later"]["effort"]["id"]), ("claude-opus-5.5", "medium"))
         self.assertGreater(found["later"]["multiplier"], found["multiplier"])
 
@@ -105,8 +117,8 @@ class DecideCase(unittest.TestCase):
 
     def test_going_down_waits_for_a_cheap_moment_too(self) -> None:
         found = self.ran(0, current=OPUS["id"])
-        self.assertEqual((self.on(found), found["reason"], found["later"]["model"]["id"]), ("claude-opus-5.5 medium", "cache_warm_wait", "claude-sonnet-5.5"))
-        self.assertEqual(self.on(self.ran(1, current=OPUS["id"])), "claude-opus-5.5 high")  # deep while it waits: thinking follows the level
+        self.assertEqual((self.on(found), found["reason"], found["later"]["model"]["id"]), ("claude-opus-5.5 -", "cache_warm_wait", "claude-sonnet-5.5"))
+        self.assertEqual(self.on(self.ran(1, current=OPUS["id"], effort_now="medium")), "claude-opus-5.5 medium")  # deep while it waits: the thinking waits too
         self.assertEqual(self.on(self.ran(0, current=OPUS["id"], cache="cold")), "claude-sonnet-5.5 medium")
 
     def test_a_chat_on_a_model_the_host_does_not_list_names_no_model_while_it_waits(self) -> None:

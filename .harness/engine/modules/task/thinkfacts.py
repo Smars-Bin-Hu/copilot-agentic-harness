@@ -270,6 +270,7 @@ def collect(root: Path, data: Optional[Dict[str, Any]], view: Optional[Dict[str,
         out["current"] = str(view.get("model") or (seen or {}).get("model") or "")
         out["history"] = int(used) if isinstance(used, (int, float)) and not isinstance(used, bool) else None
         out["context_now"] = context_now
+        out["effort_now"] = str(view.get("effort") or "")  # what the chat's newest message named (`chatctx.effort`); "": not known
         out["prices"] = dict((seen or {}).get("prices") or {})
         out["cache"] = cache_of(view, seen, now, held, out["current"])
     except Exception:  # noqa: BLE001 - the facts are a help: what cannot be read stays None

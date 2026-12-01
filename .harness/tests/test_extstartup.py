@@ -65,6 +65,7 @@ class RejoinTests(GuardLinkTests):
         gone = self.channels("unsubscribe")
         self.assertIn(self.chat, gone)
         self.assertIn(self.resource, gone)
+        self.assertGreaterEqual(gone.count(self.resource), 2)  # the host counts subscriptions and the board's re-reads add some: said until the host's count is surely 0
         subscribed = self.channels("subscribe")
         last_out = max(index for index, channel in enumerate(subscribed) if channel == self.chat)
         self.assertGreater(last_out, 0)  # subscribed again after it was let go

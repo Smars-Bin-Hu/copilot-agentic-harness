@@ -76,6 +76,8 @@ REJOIN_REST = 2.0  # ext-startup: seconds a chat stays let go in `rejoin` (the h
 EXT_SLOTS = 3  # ext-startup: at most this many new chats start their harness extension at once (policy task.json board.extension_slots; 0: no limit). Copilot gives an extension 30 s to start
 EXT_START_MAX = 35.0  # ext-startup: seconds a new chat counts as starting its extension, unless it connects sooner (Copilot gives up on it after 30 s)
 EXT_QUEUE_MAX = 90.0  # ext-startup: at most this long a new chat waits for a slot; then it goes anyway
+REJOIN_UNSUBSCRIBE = 40  # ext-startup: the host counts the subscriptions of a channel per connection, and the board's re-reads subscribe again without letting go (measured 2026-12-01);
+# an unsubscribe past the count is answered without an error, so `rejoin` says it this many times to be sure the host drops the session
 REJOIN_HOLD = 30.0  # ext-startup: at most this long a let-go chat is kept from being subscribed again, should `retake` never come
 SUPER_KEY = "(super)"  # the key of the super agent chat in `guards` (it has no task)
 KEEP_SHOWN = 120.0  # 1.7.45: seconds the rows keep the chat they showed after the connection went away, while it comes back and the chats are found again, so a task does not flash idle
@@ -2761,22 +2763,17 @@ class VsLink:
             for chat in chats:
                 self.hold_off[chat] = until
             channel = (self.sess.get(binding["session"]) or {}).get("channel") or ""
-        for chat in chats:
-            try:
-                link.unsubscribe(chat)
-            except ahp.ConnectionClosed:
-                raise
-            except ahp.AhpError:
-                pass
+        tail = "ahp-session:/" + str(binding["session"]).rsplit("/", 1)[-1]
+        for target in chats + list(dict.fromkeys(item for item in (channel, binding["session"], tail) if item)):  # the session under each address the host may know it by
+            for _ in range(REJOIN_UNSUBSCRIBE):
+                try:
+                    link.unsubscribe(target)
+                except ahp.ConnectionClosed:
+                    raise
+                except ahp.AhpError:
+                    break
             with self.lock:
-                self.chats.pop(chat, None)
-        if channel:
-            try:
-                link.unsubscribe(channel)
-            except ahp.ConnectionClosed:
-                raise
-            except ahp.AhpError:
-                pass
+                self.chats.pop(target, None)
         with self.lock:
             self.sess.pop(binding["session"], None)
             self.dirty = True

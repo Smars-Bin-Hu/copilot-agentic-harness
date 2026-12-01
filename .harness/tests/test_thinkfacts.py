@@ -291,6 +291,21 @@ class WindowFactsTests(ThinkCase):
             data.setdefault("sessions", []).append({"session_id": "s-big", "surface": "vscode", "at": "2026-11-30T09:00:00+00:00"})
         return mock.patch.object(copilot_events, "home", lambda: self.root / "copilot-home")
 
+    def test_the_cache_is_read_from_the_chat_the_board_is_bound_to(self) -> None:
+        """Real host, 2026-12-01: the board moved a task to a new chat; the task still named the old chat, whose cache had run out, so the warm new chat was taken as cold."""
+        import datetime
+        from unittest import mock
+
+        def stamp(seconds: float) -> str:
+            return (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+        self.record_file("s-new", [usage(SONNET, stamp(-20), stamp(280))])
+        with self.with_records([usage(SONNET, stamp(-900), stamp(-600))]), mock.patch.object(self.vs, "sdk_ids", lambda task: ["s-gone", "s-new"]):
+            self.assertEqual(self.post("/api/think", {"step": "read"})[1]["result"]["cache"], "warm")
+            self.assertEqual(thinkfacts.session_path(self.data(), ["s-gone", "s-new"]).parent.name, "s-new")
+        with self.with_records([usage(SONNET, stamp(-900), stamp(-600))]):
+            self.assertEqual(self.post("/api/think", {"step": "read"})[1]["result"]["cache"], "cold")  # without the link's ids: the task's own newest session, as before
+
     def test_the_first_call_of_the_newest_chat_is_what_a_new_chat_reads_back(self) -> None:
         first = json.dumps({"type": "session.usage_record", "timestamp": "2026-11-30T10:00:00.000Z", "data": {"usage": {"model": SONNET, "interactionType": "conversation-agent", "inputTokens": 140000}}})
         with self.with_records(["bad line", first]):

@@ -204,6 +204,7 @@
   "autorun.deny.pit": "End this turn now. The run goes on after a short stop.",
   "autorun.deny.model": "The model {model} is not allowed for the worker. Allowed: {allowed}.",
   "autorun.deny.model_default": "Pass the model \"{default}\" (or another allowed one) when you call the worker.",
+  "autorun.deny.busy": "A worker call is still running. Call one worker at a time: wait for its reply, then call the worker for this step again. The step is not refused: do not park it.",
   "autorun.deny.stalled": "Nothing moved in the last worker calls. Mark this step `[?]` in {task}/TODO.md, write the question in QUESTIONS.md, and go on with the next step.",
   "autorun.relay.text": "Autorun is on. Go on with {task}/TODO.md.",
   "autorun.deny.ask": "Autorun is on and {task}/TODO.md still has open steps, so do not ask the user now. Write the question as a line in {task}/QUESTIONS.md: `- [ ] Q<n> (step <N>) <question> | took: <what you did instead, or none>`. If the answer is needed to go on, mark the step `[?]`. Then go on with the next step. The questions are asked together at the end.",

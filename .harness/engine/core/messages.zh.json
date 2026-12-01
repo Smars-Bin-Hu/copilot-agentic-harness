@@ -204,6 +204,7 @@
   "autorun.deny.pit": "现在结束这个回合。稍停之后运行会接上。",
   "autorun.deny.model": "worker 不能用模型 {model}。可以用：{allowed}。",
   "autorun.deny.model_default": "调 worker 时要传模型 \"{default}\"（或另一个允许的模型）。",
+  "autorun.deny.busy": "还有一个 worker 调用在跑。一次只叫一个 worker：等它回复后，再为这一步叫 worker。这一步没有被拒绝，不要把它标成 `[?]`。",
   "autorun.deny.stalled": "最近几次 worker 调用都没有进展。把 {task}/TODO.md 里这一步标成 `[?]`，把问题写进 QUESTIONS.md，做下一步。",
   "autorun.relay.text": "autorun 开着。接着做 {task}/TODO.md。",
   "autorun.deny.ask": "autorun 开着，{task}/TODO.md 里还有没做的步骤，现在不要问用户。把问题写成 {task}/QUESTIONS.md 里的一行：`- [ ] Q<n> (step <N>) <问题> | took: <你改做了什么，或 none>`。不答就做不下去的，把这一步标成 `[?]`。然后做下一步。问题到最后一起问。",

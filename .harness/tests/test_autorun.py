@@ -456,7 +456,26 @@ class WorkerCallTests(AutorunCase):
     OPTIONS = {"worker": {"default": "m-mid", "allowed": ["m-mid", "m-big"]}, "budget": None}
 
     def call(self, **tool_input: Any) -> Optional[str]:
+        """A worker call after the one before has ended (one worker at a time: `test_one_worker_at_a_time`)."""
+        autorun.worker_done(self.root, TASK)
         return autorun.on_subagent_call(self.root, TASK, tool_input)
+
+    def test_one_worker_at_a_time(self) -> None:
+        """2026-12-01, a real run: the scheduler called two workers at once, and the run ledger gave the second one's files and Credits to the wrong call. A second call while
+        one runs is refused (not counted, the step is not parked); the end of the call, or the scheduler's Stop, lets the next one through."""
+        self.prepare()
+        self.on(options=self.OPTIONS)
+        self.assertIsNone(autorun.on_subagent_call(self.root, TASK, {"model": "m-mid"}))
+        busy = autorun.on_subagent_call(self.root, TASK, {"model": "m-mid"})
+        self.assertEqual(busy, autorun.say("autorun.deny.busy"))
+        run = self.run_state()
+        self.assertEqual((run["worker_calls"], run["calls_since_tick"], run["worker_open"]["call"], run["state"]), (1, 1, 1, "on"))
+        autorun.worker_done(self.root, TASK)
+        self.assertNotIn("worker_open", self.run_state())
+        self.assertIsNone(autorun.on_subagent_call(self.root, TASK, {"model": "m-mid"}))
+        self.assertIn("worker_open", self.run_state())
+        self.stop()  # the scheduler's turn ends: no worker of it runs any more
+        self.assertNotIn("worker_open", self.run_state())
 
     def test_1_not_on(self) -> None:
         self.prepare()

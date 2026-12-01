@@ -99,6 +99,7 @@
         "UserPromptSubmit",
         "PreToolUse",
         "PostToolUse",
+        "PostToolUseFailure",
         "SubagentStart",
         "SubagentStop",
         "Stop"

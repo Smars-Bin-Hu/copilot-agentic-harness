@@ -314,6 +314,9 @@ def open_transport(endpoint: Endpoint) -> Any:
 
 # --- the connection --------------------------------------------------------------------------------------------
 
+ARRIVED = "_arrived"  # (1.9.x) the key of the arrival number in a message the connection read; never sent
+
+
 class Connection:
     """JSON-RPC over the frames. `notices` are the notifications that came while a call waited; `next_notice` hands them out, oldest first.
 
@@ -337,6 +340,8 @@ class Connection:
         self.default_timeout: Optional[float] = call_timeout()  # what a call waits when it names no time (the board's link sets more)
         self.pid: Any = None  # the process of the agent host, from the endpoint the board made
         self.instance = ""
+        self.arrived = 0  # (1.9.x) every message read gets the next number (`ARRIVED` in it): the order the host sent them in
+        self.snapped: Dict[str, int] = {}  # (1.9.x) channel -> the arrival number of the answer that gave its last snapshot: an action numbered higher is not in that snapshot
 
     def upgrade(self) -> None:
         key = base64.b64encode(os.urandom(16)).decode()
@@ -426,6 +431,8 @@ class Connection:
                 except ValueError:
                     continue
                 if isinstance(message, dict):
+                    self.arrived += 1  # one reader at a time (the reader thread, or the caller with no reader)
+                    message[ARRIVED] = self.arrived
                     out.append(message)
         return out
 
@@ -475,6 +482,10 @@ class Connection:
 
     def call(self, method: str, params: Optional[Dict[str, Any]] = None, timeout: Optional[float] = -1.0) -> Any:
         """Ask the host and wait for its answer, at most `timeout` seconds (None: until it answers or the connection closes; left out: `default_timeout`)."""
+        return self._ask(method, params, timeout).get("result")
+
+    def _ask(self, method: str, params: Optional[Dict[str, Any]] = None, timeout: Optional[float] = -1.0) -> Dict[str, Any]:
+        """`call`, with the whole answer (its arrival number with it)."""
         if timeout is not None and timeout < 0:
             timeout = self.default_timeout
         if self._reader is not None:
@@ -496,10 +507,10 @@ class Connection:
                     if "error" in message:
                         error = message["error"] if isinstance(message["error"], dict) else {}
                         raise AhpError(scrub(f"{method} failed: {error.get('message') or message['error']}", self._token))
-                    return message.get("result")
+                    return message
                 self.sort(message)
 
-    def _call_read(self, method: str, params: Optional[Dict[str, Any]], timeout: Optional[float]) -> Any:
+    def _call_read(self, method: str, params: Optional[Dict[str, Any]], timeout: Optional[float]) -> Dict[str, Any]:
         entry: Dict[str, Any] = {"event": threading.Event(), "message": None, "error": None, "method": method}
         with self._state:
             if self.closed:
@@ -526,15 +537,20 @@ class Connection:
         if "error" in message:
             error = message["error"] if isinstance(message["error"], dict) else {}
             raise AhpError(scrub(f"{method} failed: {error.get('message') or message['error']}", self._token))
-        return message.get("result")
+        return message
 
     def hello(self) -> Dict[str, Any]:
         """`initialize`, without `clientInfo` (the host then records the client as `vscode`)."""
         return self.call("initialize", {"protocolVersions": [PROTOCOL], "clientId": str(uuid.uuid4())}) or {}
 
     def subscribe(self, channel: str, timeout: Optional[float] = -1.0) -> Dict[str, Any]:
-        """The state of a channel as it is now, and a stream of its actions after it. Returns the snapshot's `state`."""
-        return ((self.call("subscribe", {"channel": channel}, timeout) or {}).get("snapshot") or {}).get("state") or {}
+        """The state of a channel as it is now, and a stream of its actions after it. Returns the snapshot's `state`. `snapped[channel]` is the arrival number of the answer:
+        the host sends the actions it made after the snapshot after this answer, so an action of the channel numbered higher is not in it (1.9.x: another thread may take
+        those actions before the caller keeps the snapshot)."""
+        message = self._ask("subscribe", {"channel": channel}, timeout)
+        with self._state:
+            self.snapped[channel] = int(message.get(ARRIVED) or 0)
+        return ((message.get("result") or {}).get("snapshot") or {}).get("state") or {}
 
     def unsubscribe(self, channel: str, timeout: Optional[float] = -1.0) -> None:
         self.call("unsubscribe", {"channel": channel}, timeout)

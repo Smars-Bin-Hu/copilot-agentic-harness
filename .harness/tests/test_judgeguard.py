@@ -13,7 +13,8 @@ import support  # noqa: F401 - HARNESS_VSCODE_CLI=off
 from taskcase import SESSION, TASK
 from test_vslink import LinkCase, chat_state, until
 
-from core import ahp, messages
+from core import ahp, messages, tasks
+from core.state import atomic_write
 from modules.task import judgeguard, vslink
 
 NOW = 1_800_000_000.0
@@ -297,6 +298,56 @@ class GuardLinkTests(LinkCase):
             self.link.guard_on(TASK, False)  # Check again while the host still cannot be read: refused, and said so
         self.assertEqual(self.link.chat_of(TASK)["guard"]["why"], "unread")
 
+    def test_the_guard_answers_while_the_board_waits_for_a_slow_read_of_an_old_chat(self) -> None:
+        """1.9.x, work PC 2026-12-01: after a board start each read of an old chat made the host resume that session (11-15 s); the guard ran in the same thread and the load question
+        of a bound chat waited 6 minutes. The quick lane answers it while the slow lane still waits."""
+        from test_vslink import summary
+        self.states[ahp.ROOT_CHANNEL]["config"]["values"]["canvasesEnabled"] = True
+        self.items[0]["modifiedAt"] = "2026-11-30T10:00:00.000Z"
+        self.items += [summary("ahp-session:/old%d" % n, "ahp-chat:/old%d" % n, self.folder) | {"modifiedAt": "2026-10-0%dT10:00:00.000Z" % (n + 1)} for n in range(3)]
+        reading = []
+        plain = self.subscribe
+
+        def slow(params: Dict[str, Any]) -> Dict[str, Any]:
+            if str(params["channel"]).startswith("ahp-chat:/old"):
+                reading.append(time.monotonic())
+                time.sleep(4)
+            return plain(params)
+
+        self.host.answers["subscribe"] = slow
+        sent: List[Any] = []
+        real = ahp.Connection.dispatch
+
+        def dispatch(conn: ahp.Connection, channel: str, action: Dict[str, Any]) -> None:
+            sent.append((time.monotonic(), action))
+            real(conn, channel, action)
+
+        patch = mock.patch.object(ahp.Connection, "dispatch", dispatch)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.new(name="job2")  # a task whose Copilot session no chat holds: the board reads the old chats to find it
+        other = next(task for task in tasks.folders(self.root) if task != TASK)
+        data = tasks.read(self.root, other)
+        data["session_id"] = "sess-lost"
+        atomic_write(tasks.state_file(self.root, other), data)
+        self.bound()
+        self.assertTrue(until(lambda: reading, 30))
+        time.sleep(0.5)
+        stamp = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        pushed = time.monotonic()
+        self.push_to(self.chat, {"type": "chat/turnStarted", "turnId": "t9", "startedAt": stamp, "message": {"text": "go on"}})
+        self.push_to(self.chat, {"type": "chat/toolCallStart", "turnId": "t9", "toolCallId": "q1", "toolName": judgeguard.CONSENT_TOOL, "displayName": "Extensions"})
+        self.push_to(self.chat, {"type": "chat/toolCallReady", "turnId": "t9", "toolCallId": "q1", "confirmationTitle": "Allow Extension harness?",
+                                 "invocationMessage": "Extension 'harness' (project:harness) wants to load with these permissions: register hooks.",
+                                 "options": [{"id": "allow-once", "kind": "approve"}, {"id": "allow-extension-always", "kind": "approve"}]})
+        answered = until(lambda: [(at, action) for at, action in list(sent) if action.get("toolCallId") == "q1"], 10)
+        self.assertTrue(answered, sent)
+        self.assertEqual(answered[0][1]["selectedOptionId"], "allow-extension-always")
+        self.assertLess(answered[0][0] - pushed, 3.0)  # sent within the read of the old chat that was going on (4 s), not after it (the fake host reads it only when that read ends)
+
+    def push_to(self, chat: str, action: Dict[str, Any]) -> None:
+        self.host.push({"jsonrpc": "2.0", "method": "action", "params": {"channel": chat, "action": action}})
+
     def test_no_guard_without_the_hook_service_the_link_sends_as_before(self) -> None:
         self.link.presence_of = None
         self.bound()
@@ -449,3 +500,28 @@ class MakingRowTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CatchUpTests(unittest.TestCase):
+    """1.9.x: the quick lane applies the host's actions while the slow lane waits for a snapshot; the snapshot is then caught up with what came after its answer, and only that."""
+
+    def test_only_the_actions_after_the_answer_of_the_snapshot_are_applied_to_it(self) -> None:
+        import tempfile
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as folder:
+            link = vslink.VsLink(Path(folder), opener=lambda: None, persist=False)
+            chat = "ahp-chat:/c"
+
+            def note(arrived: int, call: str) -> Dict[str, Any]:
+                return {"method": "action", "params": {"channel": chat, "action": {"type": "chat/toolCallStart", "turnId": "t1", "toolCallId": call, "toolName": "bash"}}, ahp.ARRIVED: arrived}
+
+            link._notice(note(4, "c0"))  # came before the snapshot's answer (number 5): the snapshot has it
+            link._notice(note(6, "c1"))  # came after it: the snapshot lacks it
+            snapshot = {"turns": [], "activeTurn": {"id": "t1", "responseParts": [{"kind": "toolCall", "toolCall": {"toolCallId": "c0", "toolName": "bash", "status": "streaming"}}]}}
+            with link.lock:
+                link.chats[chat] = {"state": snapshot, "tool_at": ""}
+                link._caught_up(SimpleNamespace(snapped={chat: 5}), chat, snapshot)
+            self.assertEqual([part["toolCall"]["toolCallId"] for part in snapshot["activeTurn"]["responseParts"]], ["c0", "c1"])
+            plain = {"turns": [], "activeTurn": {"id": "t1", "responseParts": []}}
+            link._caught_up(SimpleNamespace(), chat, plain)  # a connection that numbers nothing: as before, nothing applied
+            self.assertEqual(plain["activeTurn"]["responseParts"], [])

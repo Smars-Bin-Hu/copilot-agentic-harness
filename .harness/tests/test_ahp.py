@@ -211,6 +211,26 @@ class ConnectionTests(unittest.TestCase):
         self.assertIsNone(self.link.next_notice(0.05))
         self.assertEqual(self.link.subscribe("ahp-chat:/x"), {"title": "t"})
 
+    def test_messages_are_numbered_as_they_arrive_and_a_subscribe_keeps_the_number_of_its_answer(self) -> None:
+        """1.9.x: the quick lane takes the notices while the slow lane waits for a snapshot; the numbers tell which actions came after the snapshot's answer (not in it)."""
+        self.link.upgrade()
+        self.link.start_reader()
+
+        def answer_between(message: Dict[str, Any]) -> None:
+            before = {"jsonrpc": "2.0", "method": "action", "params": {"channel": "ahp-chat:/x", "action": {"type": "a1"}}}
+            reply = {"jsonrpc": "2.0", "id": message["id"], "result": {"snapshot": {"state": {"title": "t"}}}}
+            after = {"jsonrpc": "2.0", "method": "action", "params": {"channel": "ahp-chat:/x", "action": {"type": "a2"}}}
+            self.host.raw(b"".join(server_frame(json.dumps(item).encode()) for item in (before, reply, after)))
+
+        self.host.answer = answer_between  # type: ignore[method-assign]
+        self.assertEqual(self.link.subscribe("ahp-chat:/x"), {"title": "t"})
+        first, second = self.link.next_notice(2), self.link.next_notice(2)
+        mark = self.link.snapped["ahp-chat:/x"]
+        self.assertEqual((first["params"]["action"]["type"], second["params"]["action"]["type"]), ("a1", "a2"))
+        self.assertLess(first[ahp.ARRIVED], mark)
+        self.assertGreater(second[ahp.ARRIVED], mark)
+        self.link.close()
+
     def test_a_notice_that_comes_in_the_same_read_after_the_answer_is_not_lost(self) -> None:
         self.link.upgrade()
 

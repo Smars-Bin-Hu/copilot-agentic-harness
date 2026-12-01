@@ -21,6 +21,7 @@
 
 from __future__ import annotations
 
+import collections
 import copy
 import datetime
 import hashlib
@@ -72,6 +73,11 @@ MODELS_QUICK = 2.0  # 1.8.x: seconds between two reads of the models for a while
 QUICK_FOR = 45.0
 GUARD_EVERY = 1.0  # (hook extension) seconds between two looks of `_guard` at the chats of the board; a change of the extension's presence asks for one at once
 GUARD_KEEP = 500  # calls and turns the guard remembers it dealt with
+FAST_WAIT = 0.2  # (1.9.x) seconds the quick lane waits for a notice before it looks at the chats again (`_quick`)
+RECENT_KEEP = 3000  # (1.9.x) actions kept per channel, with their arrival numbers, so a snapshot taken meanwhile is caught up (`_caught_up`)
+CHAT_IDS = "chat-ids.json"  # (1.9.x) in the runtime folder: what the reads of old chats found (`_scan`), kept for the next board start
+GUARD_ACTIONS = ("chat/turnStarted", "chat/toolCallReady", "chat/turnCancelled", "chat/turnComplete")  # (1.9.x) an action of these kinds makes the guard look at once, not at its next second
+RECENT_FOR = 120.0  # (1.9.x) seconds a channel with no new action keeps its recent actions
 SUPER_KEY = "(super)"  # the key of the super agent chat in `guards` (it has no task)
 KEEP_SHOWN = 120.0  # 1.7.45: seconds the rows keep the chat they showed after the connection went away, while it comes back and the chats are found again, so a task does not flash idle
 
@@ -276,6 +282,9 @@ class VsLink:
         self.guards: Dict[str, Dict[str, Any]] = {}  # (hook extension) task (or SUPER_KEY) -> {state: off|nostart|lost|unjudged, why, at, call}: why the board refused or stopped; cleared by the next send that goes out; memory only
         self.guard_at = 0.0
         self.guard_poke = False  # the presence changed: look at once
+        self.recent: Dict[str, Any] = {}  # (1.9.x) channel -> deque of (arrival number, action): what the quick lane applied lately, for `_caught_up`
+        self.recent_at: Dict[str, float] = {}  # channel -> monotonic time of its newest action
+        self.slow_kick = threading.Event()  # (1.9.x) set by the quick lane when a notice made the cache dirty: the slow lane looks at once
         self.refused_send: Dict[str, Dict[str, Any]] = {}  # (hook extension) task -> the message of a send the guard refused (kind, text, model, attachments), kept for "Turn on and send" and "Check again"; memory only, never given to the page
         self.refused_files: Dict[str, List[Dict[str, Any]]] = {}  # (hook extension) task name -> the files of a new task whose chat the guard refused (the bytes are in `created` never: only here, until it is made again or taken away)
         self.guard_done: Dict[str, float] = {}  # call or turn ids the guard dealt with (answered, denied, stopped), so a slow host is not told twice
@@ -1296,21 +1305,48 @@ class VsLink:
             self.dirty = True
 
     def _serve(self, link: ahp.Connection) -> None:
+        self._load_scanned()
         self._list(link)
         self._models(link)
         self._set(True, "ok")
         lanes = getattr(link, "reading", lambda: False)()
         ended = threading.Event()
         person = threading.Thread(target=self._person, args=(link, ended), name="board-person", daemon=True) if lanes else None
+        quick = threading.Thread(target=self._quick, args=(link, ended), name="board-quick", daemon=True) if lanes else None
+        if quick is not None:
+            quick.start()
         if person is not None:
             person.start()
             self._resume_made(link)
         try:
-            self._background(link, lanes)
+            self._background(link, lanes, ended)
         finally:
             ended.set()
-            if person is not None:
-                person.join(5)
+            for thread in (quick, person):
+                if thread is not None:
+                    thread.join(5)
+
+    def _quick(self, link: ahp.Connection, ended: threading.Event) -> None:
+        """1.9.x, the quick lane: the host's notices go into the cache, and the guard looks at the chats (answers the extension's load question, refuses a call nobody judged, stops a turn that
+        is not judged). Nothing here waits for an answer of the host: a dispatch is sent and not waited for. On the work PC the one background thread did this between its reads of the host,
+        and a read of an old chat made the host resume that session (11-15 s each, about 20 after a board start): the load question waited 6 minutes, a call nobody judged 20-30 s.
+        A failure here ends the connection (`ended`), as a failure of the background thread did: the link opens a new one."""
+        forgot = time.monotonic()
+        try:
+            while not ended.is_set() and not self.stop_flag.is_set():
+                note = link.next_notice(FAST_WAIT)
+                while note is not None:
+                    self._notice(note)
+                    note = link.next_notice(0.0)
+                self._guard(link)
+                if time.monotonic() - forgot > RECENT_FOR / 4:
+                    forgot = time.monotonic()
+                    self._forget_recent()
+        except Exception:  # noqa: BLE001 - the connection closed, or a fault: the link is made again
+            pass
+        finally:
+            ended.set()
+            self.slow_kick.set()
 
     @staticmethod
     def lane_of(task: str) -> int:
@@ -1393,14 +1429,22 @@ class VsLink:
             job = Job("create", "", made["text"], made["model"], plan)
             threading.Thread(target=self._do_alone, args=(link, job), name="board-create", daemon=True).start()
 
-    def _background(self, link: ahp.Connection, lanes: bool) -> None:
+    def _background(self, link: ahp.Connection, lanes: bool, ended: Optional[threading.Event] = None) -> None:
+        """The slow lane: what waits for the host (the list, the models, reading and subscribing chats, autorun, the relays). With a reader (`lanes`) the notices and the guard are the
+        quick lane's (`_quick`); without one (some tests) this thread does all, as before 1.9.x."""
         last = 0.0
         read_models = time.monotonic()
         while not self.stop_flag.is_set():
-            note = link.next_notice(self.turn)
-            while note is not None:
-                self._notice(note)
-                note = link.next_notice(0.0)
+            if lanes:
+                if (ended is not None and ended.is_set()) or getattr(link, "closed", False):
+                    raise ahp.ConnectionClosed("the quick lane ended")
+                self.slow_kick.wait(self.turn)
+                self.slow_kick.clear()
+            else:
+                note = link.next_notice(self.turn)
+                while note is not None:
+                    self._notice(note)
+                    note = link.next_notice(0.0)
             if not lanes:
                 self._jobs(link)  # a connection with no reader (some tests): one thread does it all, as before
             now = time.monotonic()
@@ -1420,7 +1464,8 @@ class VsLink:
                 self._autorun(link)
             self._starts(link)  # its own pace (RELAY_EVERY): a Start order does not wait for the next look at the tasks
             self._follow(link)
-            self._guard(link)
+            if not lanes:
+                self._guard(link)
 
     def start_order(self, task: str, model: Dict[str, Any]) -> None:
         """1.8, step 9: the board switched autorun on. The thread does the Start order (`/compact` when the chat has history, `/harness-autorun` with `model`) on the bound chat as it is, and nothing else
@@ -1883,6 +1928,15 @@ class VsLink:
                 channel = str(params.get("channel") or "")
                 cached = self.chats.get(channel)
                 action = params.get("action")
+                arrived = note.get(ahp.ARRIVED)
+                if isinstance(arrived, int) and isinstance(action, dict) and channel:
+                    kept = self.recent.get(channel)
+                    if kept is None:
+                        kept = self.recent[channel] = collections.deque(maxlen=RECENT_KEEP)
+                    kept.append((arrived, action))
+                    self.recent_at[channel] = time.monotonic()
+                if isinstance(action, dict) and action.get("type") in GUARD_ACTIONS:
+                    self.guard_poke = True
                 if isinstance(action, dict) and action.get("type") in ("chat/turnComplete", "chat/turnCancelled", "chat/error"):
                     self.just_sent.pop(channel, None)
                 if cached is not None and isinstance(action, dict):
@@ -1903,8 +1957,33 @@ class VsLink:
                     ahp.reduce_session(held["state"], action)
                     self._stamp(held)
                     self.dirty = True
+        if self.dirty:
+            self.slow_kick.set()
         if stream is not None and stream[1]:
             self.stream_lost += chatstream.append(self.root, stream[0], stream[1])
+
+    def _caught_up(self, link: Any, channel: str, state: Dict[str, Any], session: bool = False) -> None:
+        """(1.9.x, under the lock) A snapshot of `channel` was just kept: apply the actions of the channel that came after its answer (`ahp.Connection.snapped`). The quick lane reads the
+        notices while the slow lane waits for a snapshot, so those actions were either dropped (no state held yet) or applied to the state the snapshot replaces. One that came before the
+        answer is in the snapshot already and is not applied twice. A connection that does not number its messages (some tests): nothing, as before."""
+        mark = (getattr(link, "snapped", None) or {}).get(channel)
+        if not mark:
+            return
+        for arrived, action in list(self.recent.get(channel) or ()):
+            if arrived > mark:
+                if session:
+                    ahp.reduce_session(state, action)
+                else:
+                    ahp.reduce_chat(state, action)
+
+    def _forget_recent(self) -> None:
+        """Drop the recent actions of channels that had none for RECENT_FOR seconds."""
+        now = time.monotonic()
+        with self.lock:
+            for channel, at in list(self.recent_at.items()):
+                if now - at > RECENT_FOR:
+                    self.recent_at.pop(channel, None)
+                    self.recent.pop(channel, None)
 
     def _stream_task(self, chat: str) -> Optional[Tuple[str, Optional[Dict[str, str]]]]:
         """The task a chat belongs to and, for the chat of a subagent, where it was started (`{parent, call}`): the task whose binding names the chat, or whose session lists it among its
@@ -2010,6 +2089,7 @@ class VsLink:
                             if made is not None:
                                 made["chat"] = chat
                             self.chats[chat] = {"state": known, "tool_at": ""}
+                            self._caught_up(link, chat, known)
                         if made is not None:
                             self._stage(made, "sent")
                         job.result = {"session": resource, "chat": chat, "initiator": "", "turn": ""}
@@ -2055,6 +2135,8 @@ class VsLink:
             self.expect[resource] = {"stub": stub, "until": time.monotonic() + pace.scaled(EXPECT_FOR)}  # the host lists it only once the first turn runs: until then the cache holds the stub
             self.chats[chat] = held
             self.sess[resource] = {"channel": resource, "state": ahp.trimmed_session(state), "seen": {}}
+            self._caught_up(link, chat, held["state"])
+            self._caught_up(link, resource, self.sess[resource]["state"], session=True)
         try:
             link.dispatch(chat, action)
         except (ahp.ConnectionClosed, OSError, ValueError):
@@ -2109,6 +2191,8 @@ class VsLink:
                 self.expect[resource] = {"stub": stub, "until": time.monotonic() + pace.scaled(EXPECT_FOR)}  # the host lists it only once the first turn runs
                 self.chats[chat] = held
                 self.sess[resource] = {"channel": resource, "state": ahp.trimmed_session(state), "seen": {}}
+                self._caught_up(link, chat, held["state"])
+                self._caught_up(link, resource, self.sess[resource]["state"], session=True)
         else:
             with self.lock:
                 held = self.chats.get(chat)
@@ -2117,6 +2201,7 @@ class VsLink:
                 held = {"state": ahp.trimmed(link.subscribe(chat)), "tool_at": ""}
                 with self.lock:
                     self.chats[chat] = held
+                    self._caught_up(link, chat, held["state"])
             with self.lock:
                 busy = bool(held["state"].get("activeTurn")) or ahp.status_name((known or {}).get("status")) in ("busy", "input")
             if busy:
@@ -2185,6 +2270,7 @@ class VsLink:
                 held = {"state": ahp.trimmed(link.subscribe(chat)), "tool_at": ""}
                 with self.lock:
                     self.chats[chat] = held
+                    self._caught_up(link, chat, held["state"])
             if job.kind == "bgstop":  # B16: a shell the chat runs in the background, stopped by the host's own request (only a shell can be)
                 known = {str(item.get("id")) for item in held["state"].get("backgroundWork") or [] if isinstance(item, dict)}
                 if job.text not in known:
@@ -2374,6 +2460,7 @@ class VsLink:
         fresh = ahp.trimmed_session(link.subscribe(channel))
         with self.lock:
             held["state"] = fresh
+            self._caught_up(link, channel, fresh, session=True)
             self._stamp(held)
         item = chatask.find(fresh["inputNeeded"], str(plan.get("id") or ""))
         if item is None or item.get("chat") not in ({binding["chat"]} | subs):
@@ -2416,6 +2503,7 @@ class VsLink:
         fresh = ahp.trimmed_session(link.subscribe(channel))
         with self.lock:
             held["state"] = fresh
+            self._caught_up(link, channel, fresh, session=True)
             self._stamp(held)
         mine = [item for item in fresh.get("inputNeeded") or [] if isinstance(item, dict) and item.get("chat") == binding["chat"]]
         if any(item.get("kind") == chatask.CONFIRM for item in mine):
@@ -2593,6 +2681,38 @@ class VsLink:
         with self.lock:
             self.created = [item for item in self.created if item is not made]
 
+    def _ids_file(self) -> Path:
+        from core.paths import runtime_dir
+        return runtime_dir(self.root) / CHAT_IDS
+
+    def _load_scanned(self) -> None:
+        """(1.9.x) What earlier reads of old chats found: the Copilot session ids of each chat, as of its `modifiedAt`. A chat that has not changed since is not read again after a board
+        start: on the work PC each read made the host resume the session (11-15 s), and a start read about 15 of them while the guard waited. A file that cannot be read: read them again."""
+        if not self.persist:
+            return
+        try:
+            import json
+            data = json.loads(self._ids_file().read_text(encoding="utf-8"))
+            chats = data.get("chats") if isinstance(data, dict) else None
+        except (OSError, ValueError):
+            return
+        with self.lock:
+            for resource, item in (chats or {}).items():
+                if isinstance(item, dict) and isinstance(item.get("at"), str) and isinstance(item.get("ids"), list) and resource not in self.scanned:
+                    self.scanned[resource] = item["at"]
+                    self.sdk[resource] = {str(one) for one in item["ids"] if isinstance(one, str) and one}
+
+    def _save_scanned(self, sessions: Dict[str, Dict[str, Any]]) -> None:
+        if not self.persist:
+            return
+        with self.lock:
+            chats = {resource: {"at": at, "ids": sorted(self.sdk.get(resource) or ())} for resource, at in self.scanned.items() if resource in sessions}
+        try:
+            from core.state import atomic_write
+            atomic_write(self._ids_file(), {"chats": chats}, compact=True)
+        except OSError:
+            pass  # a help for the next start, not the link's trouble
+
     def _scan(self, link: ahp.Connection, sessions: Dict[str, Dict[str, Any]]) -> None:
         """Read chats for their Copilot ids, when a task needs one (`chatlink.wants_scan`). A chat with no id is read again when it changed, or every `RESCAN_BUSY` while it is at work:
         a chat read before its first model call has no id yet, and the host may change its `modifiedAt` only when the turn ends (1.6.111)."""
@@ -2623,6 +2743,8 @@ class VsLink:
                 self.sdk[resource] = ids
                 self.scanned[resource] = str(item.get("modifiedAt") or "")
             self.dirty = True
+        if todo:
+            self._save_scanned(sessions)
 
     def _respond_sub(self, link: ahp.Connection, job: Job, binding: Dict[str, Any]) -> None:
         """Allow or deny a tool call that waits in the chat of a running subagent (1.8). The chat is read again from the host; the call must still be pending there, the call of the subagent must still run
@@ -2646,6 +2768,7 @@ class VsLink:
             if cached is None:
                 cached = self.chats[chat] = {"state": fresh, "tool_at": ""}
             cached["state"] = fresh
+            self._caught_up(link, chat, fresh)
             cached["rev"] = cached.get("rev", 0) + 1
         item = chatask.sub_item(chat, target["agent"], fresh)
         if item is None or item["id"] != plan.get("id"):
@@ -2695,6 +2818,7 @@ class VsLink:
                 continue
             with self.lock:
                 self.chats[chat] = {"state": state, "tool_at": ""}
+                self._caught_up(link, chat, state)
                 owner = self._stream_task(chat) if self.persist else None
             if owner is not None:  # 1.8.x: the finished turns of this chat that the task's stream does not hold yet (the file work is done outside the lock)
                 try:
@@ -2722,6 +2846,7 @@ class VsLink:
                 held = self.sess.get(resource)
                 if held is not None and state.get("inputNeeded"):
                     held["state"] = state
+                    self._caught_up(link, channel, state, session=True)
                     self._stamp(held)
 
     def _subscribe_sessions(self, link: ahp.Connection, wanted: Set[str]) -> None:
@@ -2753,4 +2878,6 @@ class VsLink:
                     continue
             with self.lock:
                 self.sess[resource] = held
+                if held["channel"]:
+                    self._caught_up(link, held["channel"], held["state"], session=True)
                 self._stamp(held)

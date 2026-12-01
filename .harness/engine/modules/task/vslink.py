@@ -72,13 +72,9 @@ MODELS_QUICK = 2.0  # 1.8.x: seconds between two reads of the models for a while
 QUICK_FOR = 45.0
 GUARD_EVERY = 1.0  # (hook extension) seconds between two looks of `_guard` at the chats of the board; a change of the extension's presence asks for one at once
 GUARD_KEEP = 500  # calls and turns the guard remembers it dealt with
-REJOIN_REST = 2.0  # ext-startup: seconds a chat stays let go in `rejoin` (the host dropped the idle session 0.3 s after the last unsubscribe, Mac 2026-12-01)
 EXT_SLOTS = 3  # ext-startup: at most this many new chats start their harness extension at once (policy task.json board.extension_slots; 0: no limit). Copilot gives an extension 30 s to start
 EXT_START_MAX = 35.0  # ext-startup: seconds a new chat counts as starting its extension, unless it connects sooner (Copilot gives up on it after 30 s)
 EXT_QUEUE_MAX = 90.0  # ext-startup: at most this long a new chat waits for a slot; then it goes anyway
-REJOIN_UNSUBSCRIBE = 40  # ext-startup: the host counts the subscriptions of a channel per connection, and the board's re-reads subscribe again without letting go (measured 2026-12-01);
-# an unsubscribe past the count is answered without an error, so `rejoin` says it this many times to be sure the host drops the session
-REJOIN_HOLD = 30.0  # ext-startup: at most this long a let-go chat is kept from being subscribed again, should `retake` never come
 SUPER_KEY = "(super)"  # the key of the super agent chat in `guards` (it has no task)
 KEEP_SHOWN = 120.0  # 1.7.45: seconds the rows keep the chat they showed after the connection went away, while it comes back and the chats are found again, so a task does not flash idle
 
@@ -211,7 +207,7 @@ class Job:
 
 
 # "": any state: a setting of the chat holds from its next turn; a Withdraw stops a running turn first (1.6.99); Try again and taking back a queued message are checked by the thread
-NEEDS = {"send": "idle", "steer": "busy", "queue": "busy", "stop": "busy", "confirm": "input", "answer": "input", "say": "input", "config": "", "undo": "", "resume": "", "unqueue": "", "rewind": "idle", "relay": "", "super": "", "bgstop": "", "guard-on": "", "letgo": "", "retake": ""}  # bgstop (B16): stop a shell that runs in the background; relay (1.8, autorun): the board wakes the agent or sends `/compact`; the chat must be idle or in error, which `_do` checks
+NEEDS = {"send": "idle", "steer": "busy", "queue": "busy", "stop": "busy", "confirm": "input", "answer": "input", "say": "input", "config": "", "undo": "", "resume": "", "unqueue": "", "rewind": "idle", "relay": "", "super": "", "bgstop": "", "guard-on": ""}  # bgstop (B16): stop a shell that runs in the background; relay (1.8, autorun): the board wakes the agent or sends `/compact`; the chat must be idle or in error, which `_do` checks
 
 
 class VsLink:
@@ -281,7 +277,6 @@ class VsLink:
         self.asked_of: Optional[Callable[[str], bool]] = None  # (hook extension) the board gives `hookserve.was_asked`: a call the gate answered with ask waits for the person, it is not unjudged
         self.presence_of: Optional[Callable[[str], Dict[str, Any]]] = None  # (hook extension) the board gives `hookserve.present` when its judging service runs; None: no guard (no preflight, `_guard` does nothing)
         self.ext_starting: Dict[str, Tuple[float, str]] = {}  # ext-startup: session of a new chat -> (monotonic start, chat): its extension may still be starting (`_ext_slot`)
-        self.hold_off: Dict[str, float] = {}  # ext-startup: chat -> monotonic deadline: let go so the host drops its Copilot session (`rejoin`); not subscribed again before `retake` or the deadline
         self.guards: Dict[str, Dict[str, Any]] = {}  # (hook extension) task (or SUPER_KEY) -> {state: off|nostart|lost|unjudged, why, at, call}: why the board refused or stopped; cleared by the next send that goes out; memory only
         self.guard_at = 0.0
         self.guard_poke = False  # the presence changed: look at once
@@ -2174,8 +2169,6 @@ class VsLink:
                 return self._super(link, job)
             if job.kind == "guard-on":
                 return self._guard_turn_on(link, job)
-            if job.kind in ("letgo", "retake"):
-                return self._letgo(link, job) if job.kind == "letgo" else self._retake(link, job)
             if job.cancelled:
                 raise Refused("timeout")
             if job.kind in ("send", "relay", "say") and self._unguarded(link, job.task):  # (hook extension) a chat nobody judges gets nothing, whoever sends: the person, the relay, the Start order
@@ -2686,36 +2679,6 @@ class VsLink:
             title = str((known or {}).get("title") or binding.get("title") or "")
         job.result = {"chat": chat, "title": title, "view": view, "line": ""}
 
-    def rejoin(self, task: str) -> Dict[str, Any]:
-        """ext-startup: "Try again" after a stop because the harness extension was not there. Copilot gives an extension 30 s to start; after that the live session runs without it and never starts it
-        again (measured on the Mac, 2026-12-01). So the board lets the chat go (its chat, its subagents' chats, its session: the host drops the idle session within a second), waits REJOIN_REST, and takes it
-        again: the host resumes the session and Copilot starts the extension. The caller sends after this. Raises Refused (`timeout`, `unbound`)."""
-        for kind in ("letgo", "retake"):
-            job = Job(kind, task)
-            self.jobs.put(job)
-            self.wake.set()
-            if not job.done.wait(pace.scaled(JOB_WAIT)):
-                job.cancelled = True
-                raise Refused("timeout")
-            if job.error is not None:
-                raise _reraise(job.error)
-            self._rejoin_trace(kind, task, job.result)
-            if kind == "letgo":
-                time.sleep(pace.scaled(REJOIN_REST))
-        self._guard_note(task, "chat-rejoin", messages.text("guard.rejoined"))
-        return {"rejoined": task}
-
-    def _rejoin_trace(self, kind: str, task: str, result: Dict[str, Any]) -> None:  # TEMP ext-startup lab trace: removed before delivery
-        try:
-            with open(self.root / ".harness" / "runtime" / "rejoin-trace.jsonl", "a", encoding="utf-8") as handle:
-                handle.write(__import__("json").dumps({"at": time.time(), "kind": kind, "task": task, "result": result}) + "\n")
-        except OSError:
-            pass
-
-    def _chats_of(self, binding: Dict[str, Any]) -> List[str]:
-        """The chat of a binding and the chats of its subagents (under the lock)."""
-        return list(dict.fromkeys([binding["chat"]] + [sub["chat"] for sub in self._subs_of(binding)] + [target["chat"] for target in self._sub_targets(binding)]))
-
     def ext_slots(self) -> int:
         try:
             value = (config.policy_or_empty(self.root, "task").get("board") or {}).get("extension_slots", EXT_SLOTS)
@@ -2753,54 +2716,14 @@ class VsLink:
                     self.dirty = True
             time.sleep(pace.scaled(0.5))
 
-    def _letgo(self, link: ahp.Connection, job: Job) -> None:
-        with self.lock:
-            binding = dict(self.bound.get(job.task) or {})
-            if not binding.get("chat"):
-                raise Refused("unbound")
-            chats = self._chats_of(binding)
-            until = time.monotonic() + pace.scaled(REJOIN_HOLD)
-            for chat in chats:
-                self.hold_off[chat] = until
-            channel = (self.sess.get(binding["session"]) or {}).get("channel") or ""
-        tail = "ahp-session:/" + str(binding["session"]).rsplit("/", 1)[-1]
-        for target in chats + list(dict.fromkeys(item for item in (channel, binding["session"], tail) if item)):  # the session under each address the host may know it by
-            for _ in range(REJOIN_UNSUBSCRIBE):
-                try:
-                    link.unsubscribe(target)
-                except ahp.ConnectionClosed:
-                    raise
-                except ahp.AhpError:
-                    break
-            with self.lock:
-                self.chats.pop(target, None)
-        with self.lock:
-            self.sess.pop(binding["session"], None)
-            self.dirty = True
-        job.result = {"let_go": chats, "session": binding["session"], "channel": channel}
-
-    def _retake(self, link: ahp.Connection, job: Job) -> None:
-        with self.lock:
-            binding = dict(self.bound.get(job.task) or {})
-            for chat in self._chats_of(binding) if binding.get("chat") else []:
-                self.hold_off.pop(chat, None)
-        self._subscribe(link)
-        with self.lock:
-            job.result = {"taken": bool(binding.get("chat")) and binding.get("chat") in self.chats, "session_channel": (self.sess.get(binding.get("session") or "") or {}).get("channel")}
-
     def _subscribe(self, link: ahp.Connection) -> None:
         with self.lock:
-            now = time.monotonic()
-            self.hold_off = {chat: until for chat, until in self.hold_off.items() if until > now}
             wanted = {binding["chat"]: binding["session"] for binding in self.bound.values() if binding.get("chat")}
             wanted.update({item["chat"]: item["session"] for item in self.created if item.get("chat")})  # a chat the board just made stays subscribed until its task is bound
             if self.super_chat:
                 wanted[self.super_chat["chat"]] = self.super_chat["session"]  # 1.8.1: the super agent chat, so its replies are read from the cache
             wanted.update({sub["chat"]: binding["session"] for binding in self.bound.values() if binding.get("chat") for sub in self._subs_of(binding)})  # what its subagents do (1.6.105)
             wanted.update({target["chat"]: binding["session"] for binding in self.bound.values() if binding.get("chat") for target in self._sub_targets(binding)})  # 1.8: the chat of a subagent whose call runs: for its confirmations
-            if self.hold_off:  # ext-startup: a chat let go by `rejoin`, and its session, stay let go until `retake`
-                dropped = {wanted[chat] for chat in self.hold_off if chat in wanted}
-                wanted = {chat: session for chat, session in wanted.items() if chat not in self.hold_off and session not in dropped}
             have = set(self.chats)
         for chat in have - set(wanted):
             try:

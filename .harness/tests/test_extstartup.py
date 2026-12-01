@@ -1,10 +1,11 @@
 """ext-startup: Copilot gives an extension 30 s to start; after that the chat's live session runs without the harness and never starts it again (Mac, 2026-12-01).
-The board names that cause, Try again lets the chat go and takes it again (the host drops the idle session, a resume starts the extension), a new task's row gets
-the same button (a new session), doctor warns instead of closing the board, and new chats start their extension a few at a time."""
+The board names that cause; a bound task's card offers Go on in a new chat (a new session starts its own extension), a new task's row offers Try again (made again in a new
+session), doctor warns instead of closing the board, and new chats start their extension a few at a time."""
 
 from __future__ import annotations
 
 import json
+from pathlib import Path
 import threading
 import time
 import unittest
@@ -58,41 +59,11 @@ class RejoinTests(GuardLinkTests):
         self.assertEqual((guard["state"], guard["why"]), ("nostart", "absent"))
         self.assertIn("Copilot", guard["reason"])
 
-    def test_rejoin_lets_the_chat_and_its_session_go_then_takes_them_again(self) -> None:
-        self.bound()
-        with mock.patch.object(vslink, "REJOIN_REST", 0.3):
-            self.assertEqual(self.link.rejoin(TASK), {"rejoined": TASK})
-        gone = self.channels("unsubscribe")
-        self.assertIn(self.chat, gone)
-        self.assertIn(self.resource, gone)
-        self.assertGreaterEqual(gone.count(self.resource), 2)  # the host counts subscriptions and the board's re-reads add some: said until the host's count is surely 0
-        subscribed = self.channels("subscribe")
-        last_out = max(index for index, channel in enumerate(subscribed) if channel == self.chat)
-        self.assertGreater(last_out, 0)  # subscribed again after it was let go
-        self.assertIn(self.chat, self.link.chats)
-        self.assertEqual(self.link.hold_off, {})
-
-    def test_a_let_go_chat_is_not_taken_again_by_the_link_before_retake(self) -> None:
-        self.bound()
-        before = len(self.channels("subscribe"))
-        job = vslink.Job("letgo", TASK)
-        self.link.jobs.put(job)
-        self.link.wake.set()
-        self.assertTrue(job.done.wait(5))
-        self.assertIsNone(job.error)
-        self.link.dirty = True
-        time.sleep(0.5)  # several turns of the link: `_subscribe` leaves it alone
-        self.assertNotIn(self.chat, self.link.chats)
-        self.assertEqual([channel for channel in self.channels("subscribe")[before:] if channel == self.chat], [])
-        with self.link.lock:
-            self.link.hold_off = {chat: time.monotonic() - 1 for chat in self.link.hold_off}  # past REJOIN_HOLD: taken again anyway
-        self.assertTrue(until(lambda: self.chat in self.link.chats))
-
-    def test_rejoin_of_a_task_with_no_chat_is_refused(self) -> None:
-        self.bound()
-        with self.assertRaises(vslink.Refused) as caught:
-            self.link.rejoin("no-such-task")
-        self.assertEqual(caught.exception.why, "unbound")
+    def test_the_card_of_a_bound_chat_goes_on_in_a_new_chat(self) -> None:
+        desk = (Path(__file__).resolve().parents[1] / "engine" / "modules" / "task" / "web" / "desk.js").read_text(encoding="utf-8")
+        self.assertIn('if (code === "nostart" && desk.chat && desk.chat.bound && SERVE.runs("send"))', desk)
+        self.assertIn('button.addEventListener("click", () => chatGoOn(desk.name));', desk)
+        self.assertIn("new chat", messages.text("guard.reason.nostart", seconds=30))
 
 
 class NewTaskStoppedTests(GuardLinkTests):

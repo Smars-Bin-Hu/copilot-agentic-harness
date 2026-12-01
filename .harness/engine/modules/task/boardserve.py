@@ -2762,7 +2762,6 @@ class Board:
         task = resolved if exists else name
         if exists:
             task_ops.require_open(tasks.read(self.root, task) or {})
-        guard = self.link.guard_of(task)  # read before `guard_on`, which clears it
         try:
             self.link.guard_on(task, data.get("check") is not True)
         except vslink.Refused as error:
@@ -2771,16 +2770,9 @@ class Board:
             raise CommandError(ahp_scrub(error)) from None
         if not exists:
             return {"guard": "on", "made": self.link.remake(name)}
-        if data.get("again") is True and guard.get("state") in ("nostart", "lost", "unjudged"):  # ext-startup: the same live session never gets its extension back (Copilot gives up on it after 30 s): let the chat go and take it again first
-            try:
-                self.link.rejoin(task)
-            except vslink.Refused as error:
-                raise CommandError(self.refusal(error.why)) from None
-            except Exception as error:  # noqa: BLE001
-                raise CommandError(ahp_scrub(error)) from None
         kept = self.link.take_refused(task)
         found = tasks.read(self.root, task) or {}
-        if not kept and data.get("again") is True:  # a turn the board stopped: a short "go on" in the chat taken again starts the extension again
+        if not kept and data.get("again") is True:  # a turn the board stopped: a short "go on" in the same chat starts the extension again
             text, _problem = chatsend.steer_text(GO_ON, chatsend.reply_of(self.root, task))
             kept = {"text": text, "model": chatsend.model_of(found), "attachments": []}
         if not kept:

@@ -281,3 +281,7 @@ svg.ic{flex:none;display:inline-block;vertical-align:-.15em}
 html[data-theme="dark"] .badge.brain{background:rgba(240,138,230,.14);color:#f4a0ec}
 @media (prefers-reduced-motion:reduce){.act,.chip,.lb-seg button{transition:none}}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+/* (front-end rework F22) a number tile never runs into the next one: the value wraps in its own column (the report, the performance review) */
+.kpi{min-width:0}
+.kpi b,.kpi b.long,.pf-kpis .kpi b{white-space:normal;overflow-wrap:anywhere}
+@media (max-width:560px){.kpi b,.kpi b.long,.pf-kpis .kpi b{font-size:22px;line-height:1.25}}

@@ -175,7 +175,7 @@ function homeMark() {
   }
   const rule = () => h("div", {class: "br-hr", role: "separator"});
   function menuItem(label, run, extra) {
-    const node = h("button", {type: "button", class: "act item" + (extra && extra.cls ? " " + extra.cls : ""), role: "menuitem", title: extra && extra.tip ? extra.tip : null}, extra && extra.on ? uiIcon("check", 14, "br-on") : extra && "on" in extra ? h("span", {class: "br-sp"}) : null, label);
+    const node = h("button", {type: "button", class: "act item" + (extra && extra.cls ? " " + extra.cls : ""), role: "menuitem", title: extra && extra.tip ? extra.tip : null}, extra && extra.on ? uiIcon("check", 14, "br-on") : extra && "on" in extra ? h("span", {class: "br-sp"}) : null, extra && extra.icon ? uiIcon(extra.icon, 15, "br-mi") : null, label);
     node.addEventListener("click", run);
     return node;
   }
@@ -364,7 +364,7 @@ function homeMark() {
     return h("div", {class: "br-row" + (hot ? " hot" : "") + (row.status === "closed" ? " closed" : "") + (touched.has(row.name) ? " touched" : "") + (errored(row) ? " is-error" : ""), "data-name": row.name},
       h("span", {class: "avb"}, avatar(row, hot)),
       h("div", {class: "main"}, nameCell(row),
-        h("div", {class: "br-sub"}, h("span", {class: "lft"}, stageCell(row), todoCell(row), clockCell(row), creditsCell(row)), h("span", {class: "rgt"}, rightMarks(row)))),
+        h("div", {class: "br-sub"}, h("span", {class: "lft"}, h("span", {class: "c-kind"}, kindIcon(row.kind || "other", kindText(row))), stageCell(row), todoCell(row), clockCell(row), creditsCell(row)), h("span", {class: "rgt"}, rightMarks(row)))),
       h("span", {class: "st"}, stateCell(row, hot)),
       waitCell(row),
       h("span", {class: "slot"}, got.main),
@@ -507,7 +507,7 @@ function homeMark() {
     if (!DATA.serve) { sysMark.hidden = true; return; }
     const list = systems().sort((a, b) => (a.c === "good") - (b.c === "good"));
     const bad = list.filter((item) => item.c !== "good"), worst = bad.some((item) => item.c === "bad") ? "bad" : bad.length ? "hot" : "";
-    sysMark.className = "sysi" + (worst ? " " + worst : "");
+    sysMark.className = "sysi" + (worst ? " " + worst : list.length ? " ok" : "");  // all fine: green, it reassures (F25)
     sysMark.lastChild.hidden = !worst;
     sysMark.setAttribute("aria-label", bad.length ? t("br.systems.bad", {n: bad.length}) : t("br.systems.ok"));
     tipped(sysMark, () => h("div", null, cardHead(t("br.systems")), h("table", null, list.map((item) => [
@@ -645,10 +645,10 @@ function homeMark() {
   function filterItems() {
     const count = (name) => rows.filter((row) => (name === "closed" ? row.status === "closed" : row.status !== "closed" && stateOf(row, live) === name)).length;
     const setSf = (name) => () => { view.sf = view.sf === name ? "" : name; if (view.sf) view.f = "all"; keep.set("sf", view.sf); drawControls(); drawList(); };
-    const items = STATES.map((name) => menuItem(t("board.filter." + name) + (partial && name === "closed" ? "" : " · " + count(name)), setSf(name), {on: view.sf === name}));
+    const items = STATES.map((name) => menuItem(t("board.filter." + name) + (partial && name === "closed" ? "" : " · " + count(name)), setSf(name), {on: view.sf === name, icon: "filter"}));
     const kinds = [...new Set(rows.filter((row) => row.status !== "new" && row.kind).map((row) => row.kind))].sort();
-    if (kinds.length > 1) items.push(rule(), ...kinds.map((kind) => menuItem(t("br.kind", {kind: t("task.kind." + kind)}), () => { view.kind = view.kind === kind ? "" : kind; keep.set("kind", view.kind); if (view.kind) view.f = "all"; drawControls(); drawList(); }, {on: view.kind === kind})));
-    items.push(rule(), ...SORTS.map((key) => menuItem(t("br.sort", {by: t("br.sort." + key)}), () => { view.sort = key; keep.set("sort2", key); held = null; drawControls(); drawList(); }, {on: view.sort === key})));
+    if (kinds.length > 1) items.push(rule(), ...kinds.map((kind) => menuItem(t("br.kind", {kind: t("task.kind." + kind)}), () => { view.kind = view.kind === kind ? "" : kind; keep.set("kind", view.kind); if (view.kind) view.f = "all"; drawControls(); drawList(); }, {on: view.kind === kind, icon: "filter"})));
+    items.push(rule(), ...SORTS.map((key) => menuItem(t("br.sort", {by: t("br.sort." + key)}), () => { view.sort = key; keep.set("sort2", key); held = null; drawControls(); drawList(); }, {on: view.sort === key, icon: "sort"})));
     if (rows.some((row) => row.brief && row.brief.current)) items.push(rule(), menuItem(t("br.rounds.all"), () => setRounds(false), {on: !current, tip: t("board.rounds.hint")}), menuItem(t("br.rounds.current"), () => setRounds(true), {on: current, tip: t("board.rounds.hint")}));
     items.push(rule(), menuItem(t("ui.details.always"), () => DETAILS.set("always"), {on: DETAILS.get() === "always", tip: t("ui.details.always.tip")}), menuItem(t("ui.details.hover"), () => DETAILS.set("hover"), {on: DETAILS.get() === "hover", tip: t("ui.details.hover.tip")}));
     if (canArchive && rows.some((row) => row.status === "closed")) items.push(rule(), menuItem(t("br.select"), () => { view.select = true; view.f = "all"; view.closedOpen = true; drawSelection(); drawList(); }, {on: view.select}));

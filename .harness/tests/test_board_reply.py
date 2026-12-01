@@ -420,7 +420,7 @@ class ServeTests(SendCase):
         self.assertIn("align-items:center;justify-content:center;z-index:170}", source("page.css"))  # dialogs sit over the dock (160) and the reply pill
         self.assertIn(".tk-foot{padding-bottom:120px}", source("live.css"))  # room for the pill and the dock under the last line
         self.assertIn('.replace(/\\s*(\\.{3}|\\u2026)$/, "")', source("common.js"))  # a dialog title drops the dots of the button label
-        self.assertIn('actionTitle(action) + " \u00b7 " + row.name'.replace("\u00b7", "·"), source("chat.js"))
+        self.assertIn('head(actionTitle(action), {tip: t("desk.send.hint"), sub: shownName(row)', source("chat.js"))  # (forms) the task's name is the line under the title
         for key in ("desk.rewind.off", "desk.rewind.input", "desk.rewind.wait", "desk.rewind.away", "desk.rewind.plan", "desk.rewind.req", "desk.rewind.outside", "desk.rewind.why.harness"):
             self.assertTrue(messages.text(key), key)
 
@@ -643,11 +643,11 @@ class PageTests(unittest.TestCase):
     def test_every_dialog_that_sends_to_an_agent_offers_the_model(self) -> None:
         """1.6.101: a task's chat (go on, New task, Learn) has no Copilot Fusion by default, and the results, Ask agent, an approval and the close message can change the model too."""
         chat = source("chat.js")
-        self.assertIn("function modelPick(task)", chat)
+        self.assertIn("function modelPick(task, opts)", chat)
         self.assertIn('const pick = (task ? (state.current.id ? state.current : remembered()) : found.small) || {};', chat)  # a task: its own model, else the last one picked; a one-off: the server's default
         self.assertIn('return ask("/api/setting", {task, id: model.value, thinking: level.value, context}, {act: "setting"})', chat)  # a pick for a task is kept on the task
         self.assertIn("const last = remembered();", chat)  # New task starts on the model last picked for a task
-        for name, used in (("chat.js", "const pick = modelPick(row.name);"), ("dock.js", 'CHAT.modelPick(task || "")'), ("run.js", "CHAT.modelPick(task)"), ("serve.js", "CHAT.modelPick(row.name)"), ("desk.js", "CHAT.modelPick(desk.name)")):
+        for name, used in (("chat.js", "const pick = modelPick(row.name, {button: true});"), ("dock.js", 'CHAT.modelPick(task || "")'), ("run.js", "CHAT.modelPick(task)"), ("serve.js", "CHAT.modelPick(row.name, {button: true})"), ("desk.js", "CHAT.modelPick(desk.name)")):
             text = source(name)
             self.assertIn(used, text, name)
             self.assertIn("pick.apply()", text, name)  # the pick is kept before the message goes
@@ -660,7 +660,7 @@ class PageTests(unittest.TestCase):
         self.assertIn("if (!task) return {model: model.value, thinking: level.value, ...(context ? {context} : {})};", chat)
         self.assertIn("sizes.same(of(model.value), state.current.context)) return {};", chat)  # a task is written to only when the pick changed
         self.assertIn("model: model.value, thinking: thinking.value, context: sizes.chosen(), lang: state.lang", chat)  # New task
-        self.assertIn('field(t("board.new.context"), room, "new-context")', chat)
+        self.assertIn('field(t("board.new.context"), room, errs.context', chat)  # (forms) the three fields stay in their row: one size is a dimmed field, not a hidden one
         self.assertIn(".new-field[hidden],.model-pick select[hidden]{display:none}", source("page.css"))
 
     def test_the_persons_words_have_one_place(self) -> None:
@@ -721,7 +721,7 @@ class PageTests(unittest.TestCase):
         self.assertIn('h("p", {class: "set-warn tk-cost"}, t("desk.rv.cost"))', desk)  # under the stepper of This task, once a check is asked for
         self.assertIn("switching.hidden = !(from && to && from !== to);", desk)  # only a model other than the one the chat runs on
         self.assertIn('save(pick.value, "", 0); warnSwitch();', desk)
-        self.assertIn('h("p", {class: "set-tip"}, t("desk.set.thinking.hint"))', desk)
+        self.assertIn('title: t("desk.set.thinking.hint")', desk)  # (forms F34) the hint is the hover card of Thinking and of the model button
         self.assertIn('level === "medium" ? t("desk.set.thinking.recommended", {level}) : level', source("common.js"))
         for page in (desk, source("chat.js")):
             self.assertIn("thinkingLabel(", page)

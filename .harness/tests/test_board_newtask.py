@@ -23,7 +23,7 @@ def source(name: str) -> str:
 class DialogTests(unittest.TestCase):
     def test_a_notice_does_not_stop_the_page_under_it(self) -> None:
         serve = source("serve.js")
-        self.assertIn("function dialog(children, informs)", serve)
+        self.assertIn("function dialog(children, informs, opts)", serve)
         self.assertIn("busy = stack.some((item) => !quiet.has(item))", serve)
         self.assertIn("inform: () =>", serve)
         self.assertIn('h("div", {class: "row"}, close)], true);', source("dock.js"))  # Started in VS Code only tells
@@ -54,7 +54,7 @@ class DialogTests(unittest.TestCase):
 
     def test_the_preview_is_the_servers_text_and_is_not_a_field(self) -> None:
         create = source("chat.js").split("function create(preset)")[1].split("// \"Allow . deny\"")[0]
-        self.assertIn('const preview = h("pre", {class: "send-preview"}', create)  # a <pre>: read only
+        self.assertIn('const preview = h("pre", {class: "send-preview fm-pre"}', create)  # a <pre>: read only
         self.assertIn("preview.textContent = found.text + (found.then ? ", create)  # the second message a skill gets (1.8.2) is the server's too
         self.assertIn("state.ready = !found.blocked && !found.problem;", create)
         self.assertNotRegex(create, r"preview\.(contentEditable|setAttribute\(\"contenteditable)")
@@ -63,11 +63,11 @@ class DialogTests(unittest.TestCase):
 
     def test_the_buttons_stay_in_view_and_the_chips_are_cut(self) -> None:
         css = source("page.css")
-        self.assertRegex(css, r"\.dialog \.new-actions\{position:sticky;bottom:-18px")
+        self.assertRegex(source("forms.css"), r"\.dialog\.fm \.fm-foot\{position:sticky;bottom:-26px")  # (forms) the foot of every window stays in view
         self.assertIn(".new-kb .kb-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}", css)
         self.assertIn("max-height:98px;overflow:auto", css)  # many domains scroll inside their box
         create = source("chat.js").split("function create(preset)")[1]
-        self.assertLess(create.index("h(\"div\", {class: \"new-actions\"}, problem, said, h(\"div\", {class: \"row send-actions\"}"), create.index("const body = (step)"))
+        self.assertLess(create.index("SERVE.foot(said, [problem, back, go], eye)"), create.index("const body = (step)"))
 
     def test_every_literal_key_of_the_new_pieces_is_in_both_languages(self) -> None:
         en, zh = messages.table("en"), messages.table("zh")
@@ -198,7 +198,7 @@ class FormStateTests(unittest.TestCase):
         self.assertIsNotNone(found)
         self.assertEqual(re.findall(r'"([a-z]+)"', found.group(1)), list(tasks.KINDS))  # same ids, same order
         create = self.create()
-        self.assertIn("...KINDS.map(", create.split("const source = ")[0])
+        self.assertIn("KINDS.map((item) =>", create.split("const source = ")[0])  # (forms) the kind is a row of chips, built from the engine's list
         self.assertNotIn("kind.replaceChildren", create)
         self.assertNotIn("found.kinds", create)
 

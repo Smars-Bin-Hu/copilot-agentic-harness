@@ -991,11 +991,27 @@
       });
       return field;
     };
-    return h("section", {class: "card chatbar settings", title: t("desk.set.note")}, h("span", {class: "chat-k"}, t("desk.set.label")),
-      h("label", {class: "set-field"}, h("span", {class: "sub"}, t("desk.set.model")), pick), h("label", {class: "set-field"}, h("span", {class: "sub"}, t("desk.set.thinking")), think),
-      h("label", {class: "set-field"}, h("span", {class: "sub"}, t("desk.set.context")), room), switching, h("p", {class: "set-tip"}, t("desk.set.thinking.hint")), otherMode(),
-      h("p", {class: "sub set-note", title: t("desk.set.note")}, t("desk.set.note")));
+    // (front-end rework F34, forms B12) One button that names the choice ("Sonnet 5.5 · default · 200K"); it opens Model / Thinking effort / Context window in place. A change is kept for the
+    // task at once (`/api/setting`), so the next Send goes with it. The sentences that were lines here are the hover cards of the button and the labels.
+    // BRAIN-ROUTE: with "Harness cost optimization" on, the brain slider stands here instead and the three fields are not offered (API.md §11).
+    const words = () => {
+      const found = models.find((item) => item.id === pick.value);
+      const roomText = room.selectedOptions && room.selectedOptions[0] && !room.disabled ? room.selectedOptions[0].textContent : "";
+      return found ? [found.name, think.value && !think.disabled ? thinkingLabel(think.value, found) : t("desk.set.thinking.default"), roomText].filter(Boolean).join(" \u00b7 ") : t("desk.set.model.chat");
+    };
+    const sum = h("span", {class: "fm-own-t"}, words());
+    const open = h("button", {type: "button", class: "act fm-own-btn", "aria-expanded": "false", title: [t("desk.set.note"), t("desk.set.thinking.hint")].join("\n")}, uiIcon("brain", 15), sum, h("span", {class: "fm-chev", "aria-hidden": "true"}, "\u203a"));
+    const grid = h("div", {class: "fm-own-grid", hidden: ""},
+      h("label", {class: "fm-field"}, h("span", {class: "fm-label", title: info.ready ? null : t("desk.set.model.off")}, t("desk.set.model")), pick),
+      h("label", {class: "fm-field"}, h("span", {class: "fm-label", title: t("desk.set.thinking.hint")}, t("desk.set.thinking")), think),
+      h("label", {class: "fm-field"}, h("span", {class: "fm-label", title: t("desk.set.context.tip")}, t("desk.set.context")), room));
+    open.addEventListener("click", () => { grid.hidden = !grid.hidden; open.setAttribute("aria-expanded", String(!grid.hidden)); });
+    for (const control of [pick, think, room]) control.addEventListener("change", () => { sum.textContent = words(); });
+    if (settingsOpenGrid) { grid.hidden = false; open.setAttribute("aria-expanded", "true"); }  // drawn again after a change: the fields stay open
+    open.addEventListener("click", () => { settingsOpenGrid = !grid.hidden; });
+    return h("section", {class: "chatbar settings fm-own", "aria-label": t("desk.set.label")}, open, grid, switching, otherMode());
   }
+  let settingsOpenGrid = false;
 
   // "Open to the agent" (1.7.6; by connection since 1.7.38; 1.8.51: pick from every connection): since the front-end rework a section of the This task window (openTaskSettings): a switch for each
   // connection; Apply opens exactly the ones switched on (`task allow`, runner `set`, no code). QAT and PROD switch on only when declared read-only. The linked items keep their own switch.

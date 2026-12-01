@@ -31,11 +31,14 @@ Invoke-WebRequest https://github.com/Smars-Bin-Hu/copilot-agentic-harness/raw/pc
 
 **照片 1**：任务页（Live）。
 
-## 2. 旧聊天接着做
+## 2. 看板重启后，旧聊天接着做
 
-1. 打开一个从旧文件夹带过来、本来就在等你的任务，发一句："Go on. Only read files; change nothing."
-2. 如果出 **Turn on and send**：按它。
-3. 等 2 分钟。**应该**：这一轮跑起来，有工具调用，没有红条。
+（12-01 改：reinstall 带不过来旧聊天，聊天属于文件夹，看板只会提议"在新聊天里接着做"。所以用第 1 步的聊天。）
+
+1. 新文件夹里 `harness task board --stop`，再双击 `Start Harness.cmd` 重新起看板。
+2. 打开第 1 步的任务，发一句："Go on. Read one more file and say what it is about. Change nothing."
+3. 如果出 **Turn on and send**：按它。
+4. 等 2 分钟。**应该**：这一轮跑起来，有工具调用，没有红条（Copilot 会再问一次加载扩展，看板替你答）。
 
 **照片 2**：任务页。
 
@@ -50,7 +53,13 @@ python .\2026-11-30-session-ids.py 1
 ## 4. 扩展中途死掉，看板仍会停（保护没丢）
 
 1. 新建任务，Copilot Fusion："In your task folder create twenty files notes/n1.md to notes/n20.md, one at a time, each with one line. After each file, read it back. Then say done."
-2. 建了几个文件后，在 PowerShell：`Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*extensions*harness*' } | Select-Object ProcessId, CommandLine | Format-List`，挑最新的一个，`taskkill /PID <它的 ProcessId> /F`。
+2. 建了几个文件后，在 PowerShell 列出看板认得的扩展进程（12-01 改：按命令行找进程在公司电脑上什么也找不到）：
+
+```powershell
+(Get-Content .harness\runtime\presence.json | ConvertFrom-Json).sessions.PSObject.Properties | ForEach-Object { "{0}  {1}  pid {2}  since {3}" -f $_.Name.Substring(0,8), $_.Value.state, $_.Value.pid, ([DateTimeOffset]::FromUnixTimeSeconds([int64]$_.Value.since).LocalDateTime) }
+```
+
+   挑 `since` 最新、`connected` 的那个，`taskkill /PID <它的 pid> /F`。
 3. **应该**：10 秒内红条 "The board stopped this turn"，之后不再建新文件。
 
 **照片 4**：任务页和红条。

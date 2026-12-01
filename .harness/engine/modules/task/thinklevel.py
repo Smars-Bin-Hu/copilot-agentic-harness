@@ -142,12 +142,14 @@ def effort_for(model: Optional[Dict[str, Any]], wanted: str, up: bool) -> str:
 
 
 def context_for(model: Optional[Dict[str, Any]], wanted: Any) -> Any:
-    """The context size to ask `model` for: the smallest it offers that holds `wanted` tokens, as the host spells it; 0 (none asked) when it offers no sizes or none is a number."""
+    """The context size to ask `model` for: the largest it offers that is not over `wanted` tokens (the window decides when a chat is summed up, and a larger one costs more per
+    call as the chat grows), else its smallest; as the host spells it. 0 (none asked) when it offers no sizes or none is a number. Measured on a real host: a light model offering
+    100000 and 936000 got 936000 under "the smallest that holds 200000"."""
     sizes = [item.get("id") for item in ((model or {}).get("context") or {}).get("sizes") or [] if isinstance(item, dict)]
     numbers = sorted(item for item in sizes if isinstance(item, int) and not isinstance(item, bool))
     if not numbers or not isinstance(wanted, (int, float)) or isinstance(wanted, bool):
         return 0
-    return next((item for item in numbers if item >= wanted), numbers[-1])
+    return max((item for item in numbers if item <= wanted), default=numbers[0])
 
 
 def price_of(model: str, facts: Dict[str, Any], rules: Dict[str, Any]) -> Optional[Dict[str, float]]:

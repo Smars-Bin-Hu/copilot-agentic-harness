@@ -37,7 +37,11 @@ class DecideCase(unittest.TestCase):
         self.assertEqual((self.on(found), found["reason"], found["multiplier"], found["switch_credits"], found["later"]), ("claude-sonnet-5.5 medium", "default", 1.0, 0.0, None))
         self.assertEqual(found["context"], 0)  # the chat goes on with the model it has: no size is named, so its window stays
         self.assertEqual(self.ran(0, context_now=1000000)["context"], 1000000)  # the size its newest message asked for is repeated
-        self.assertEqual(self.ran(0, fresh=True, context_now=1000000)["context"], 200000)  # a new chat: the smallest size that holds the rule's 200k
+        self.assertEqual(self.ran(0, fresh=True, context_now=1000000)["context"], 200000)  # a new chat: the largest size not over the rule's 200k
+        light = model("claude-haiku-5.5", sizes=(100000, 936000))
+        self.assertEqual(brain.context_for(light, 200000), 100000)  # measured on a real host: not 936000
+        self.assertEqual(brain.context_for(light, 1000000), 936000)
+        self.assertEqual(brain.context_for(light, 50000), 100000)  # none fits under: the smallest
         self.assertEqual(self.ran(2, cache="cold", context_now=1000000)["context"], 200000)  # another model: its own size
         self.assertEqual(found["effort"]["name"], "MEDIUM")  # the host's own label goes with the id
 
@@ -198,8 +202,8 @@ class PartsCase(unittest.TestCase):
 
     def test_context_for(self) -> None:
         self.assertEqual(brain.context_for(SONNET, 200000), 200000)
-        self.assertEqual(brain.context_for(model("m", sizes=(100000, 400000)), 200000), 400000)
-        self.assertEqual(brain.context_for(model("m", sizes=(100000,)), 200000), 100000)  # none holds it: the largest
+        self.assertEqual(brain.context_for(model("m", sizes=(100000, 400000)), 200000), 100000)  # the largest not over it, not the larger window
+        self.assertEqual(brain.context_for(model("m", sizes=(100000,)), 200000), 100000)  # the only one
         self.assertEqual(brain.context_for(model("m", sizes=()), 200000), 0)
         self.assertEqual(brain.context_for({"id": "m", "context": {"sizes": [{"id": "long", "label": "Long"}]}}, 200000), 0)  # not a number: none asked
 

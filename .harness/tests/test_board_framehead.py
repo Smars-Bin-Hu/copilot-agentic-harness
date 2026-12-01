@@ -134,7 +134,7 @@ class FrameHeadTests(unittest.TestCase):
         const n = f.wait.querySelector(".tw-wait-n");
         assert.ok(n && n.text.length === 120);
         """)
-        for css, prefix in (("taskwin.css", "tw"), ("workbench.css", "wb")):
+        for css, prefix in (("taskwin.css", "tw"),):  # 1.9: the frames live only in the task window
             text = (WEB / css).read_text(encoding="utf-8")
             rule = next(line for line in text.splitlines() if line.startswith(f".{prefix}-wait-n{{"))
             for part in ("max-width:100%", "overflow:hidden", "text-overflow:ellipsis", "white-space:nowrap"):
@@ -147,7 +147,7 @@ class FrameHeadTests(unittest.TestCase):
         self.assertIn("stateTag(row, true)", text)
         self.assertIn("shownName(row)", text)
         self.assertIn("function stateTag(", (WEB / "common.js").read_text(encoding="utf-8"))
-        self.assertIn(".wb-wait-h", (WEB / "workbench.css").read_text(encoding="utf-8"))
+        self.assertIn(".tw-wait-h", (WEB / "taskwin.css").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

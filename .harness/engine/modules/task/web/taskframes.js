@@ -3,6 +3,7 @@
 // At most MAX frames stay loaded: past it, the one seen longest ago is unloaded and its tab stays, faded (`cold`); a click loads it again. `warm(name)` loads one page ahead (a hover), kept WARM_MS unless it is opened.
 // 1.9: a closed tab does not destroy its loaded frame: it is parked (hidden, with the time) and opening the task again takes that frame back, no reload, and tells its page with `harness:reshown`. At most PARKED_MAX parked, counted inside MAX with the frames of open tabs; the one parked longest ago goes first, and a frame of an open tab never goes for a parked one.
 // The caller gives the two nodes (the tab strip, the box of the frames) and the class prefix of its look (`wb` or `tw`: `<p>-tab`, `<p>-tab-n`, `<p>-tab-x`, `<p>-frame`).
+// 1.9 front-end rework: `decorate(tab)` lets the caller draw a tab its own way (the task window's rail draws a robot avatar); `deselect()` leaves no task tab on (the pinned Super pane is shown).
 // Needs common.js (h, t, spinner, shownName, stateTag), and store.js when the board runs the 1.9 core.
 "use strict";
 
@@ -115,18 +116,29 @@ const TASKFRAMES = (function () {
       const label = h("button", {type: "button", class: p + "-tab-n", role: "tab", title: name}, name);
       const x = h("button", {type: "button", class: p + "-tab-x", title: t("super.wb.task.tab.close"), "aria-label": t("super.wb.task.tab.close")}, "✕");
       const node = h("div", {class: p + "-tab cold"}, label, x);
-      const tab = {name, frame: null, node, label, seen: 0};
+      const tab = {name, frame: null, node, label, x, seen: 0};
       label.addEventListener("click", () => select(name));
       x.addEventListener("click", () => close(name));
       node.addEventListener("auxclick", (event) => { if (event.button === 1) { event.preventDefault(); close(name); } });  // the middle button closes, as in a browser
       tabs.push(tab);
       options.tabs.append(node);
+      if (options.decorate) options.decorate(tab);
       return tab;
     }
-    function open(name) { if (!find(name)) add(name); active = name; sync(); }
+    // `hash` (1.9 front-end rework, S10): the tab of the task page to show ("req", "plan"): a loaded page follows its hash, a page that loads starts there.
+    function open(name, hash) {
+      if (!find(name)) add(name);
+      active = name;
+      sync();
+      const tab = find(name);
+      if (!hash || !tab || !tab.frame) return;
+      if (tab.frame.loaded) { try { tab.frame.contentWindow.location.hash = hash; } catch (error) { /* not reachable: the page stays where it is */ } }
+      else tab.frame.src = url(name) + "?embed=1#" + encodeURIComponent(hash);
+    }
     function select(name) { if (find(name)) { active = name; sync(); } }
     return {
       open, select, close,
+      deselect() { active = ""; sync(); },
       closeAll() { for (const tab of tabs.slice().sort((a, b) => a.seen - b.seen)) { if (tab.frame) park(tab.frame); tab.node.remove(); } tabs = []; active = ""; changed(); },  // the last seen are parked last: they stay when more than PARKED_MAX
       restore(names, at) { for (const name of names) if (name && !find(name)) add(name); if (find(at)) active = at; else if (tabs.length && !find(active)) active = tabs[tabs.length - 1].name; for (const tab of tabs) tab.node.classList.toggle("on", tab.name === active); },  // tabs only: nothing loads until one shows
       warm(name) {  // load a page ahead of a click; one at a time

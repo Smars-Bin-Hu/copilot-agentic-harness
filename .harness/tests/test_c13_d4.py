@@ -586,7 +586,7 @@ class TestWithNoAnswerKeepsTheSignInTests(ConnectionsCase):
         found = self.board.servers({"step": "test", "alias": "db-dev", "account": "alice", "password": "wrong", "keep": True})
         self.assertFalse(found["kept"])
         text = (REPO / ".harness" / "engine" / "modules" / "task" / "web" / "servers.js").read_text(encoding="utf-8")
-        for key in ("connections.state.untested.noanswer", "connections.state.untested.noanswer.alone", "connections.untested.noanswer.tip"):
+        for key in ("connections.state.untested.noanswer", "connections.untested.noanswer.tip", "connections.st.untested"):  # (front-end rework) the row says one word, Not tested; "no answer" and the reason are in its card
             self.assertIn(key, text)
 
 

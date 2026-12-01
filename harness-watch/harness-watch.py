@@ -334,24 +334,26 @@ class Tail:
 
 # --- the open tasks ----------------------------------------------------------------------------------------------------------------------------------------
 class OpenTasks:
-    """How many tasks are open: `status` of each `.task/task.json` under the tasks folder. The board's hub counts every row, closed tasks too (2026-12-01: 49 rows,
-    the screen said "49 open"). The folder is listed every OPEN_EVERY_S; a task.json is read again only when its time or size changed. None: no tasks folder."""
+    """How many tasks the board watches: open (`status`) and not paused (`paused.since`), as the board's own `open_tasks` picks them; the paused ones are counted apart.
+    The board's hub counts every row, closed and paused tasks too (2026-12-01: 49 rows, the screen said "49 open"). The folder is listed every OPEN_EVERY_S; a task.json is
+    read again only when its time or size changed. `poll` gives the watched ones; `paused` the open ones put aside. None: no tasks folder."""
 
     def __init__(self, root: Path, cost: Cost) -> None:
         self.base = root.joinpath(*TASKS_DIR)
         self.cost = cost
-        self.seen: Dict[str, Tuple[Tuple[int, int], bool]] = {}
+        self.seen: Dict[str, Tuple[Tuple[int, int], str]] = {}  # path -> (time and size, "watched" / "paused" / "")
         self.next = 0.0
         self.value: Optional[int] = None
+        self.paused: Optional[int] = None
 
     def poll(self, now: float) -> Optional[int]:
         if now < self.next:
             return self.value
         self.next = now + OPEN_EVERY_S
         if not self.base.is_dir():
-            self.value, self.seen = None, {}
+            self.value, self.paused, self.seen = None, None, {}
             return None
-        kept: Dict[str, Tuple[Tuple[int, int], bool]] = {}
+        kept: Dict[str, Tuple[Tuple[int, int], str]] = {}
         try:
             files = list(self.base.glob("*/.task/task.json"))
         except OSError:
@@ -372,9 +374,14 @@ class OpenTasks:
                 self.cost.bytes += info.st_size
             except (OSError, ValueError):
                 continue
-            kept[key] = (mark, isinstance(data, dict) and data.get("status") == "open")
+            kind = ""
+            if isinstance(data, dict) and data.get("status") == "open":
+                mark_p = data.get("paused")
+                kind = "paused" if isinstance(mark_p, dict) and mark_p.get("since") else "watched"  # tasklife.paused_since
+            kept[key] = (mark, kind)
         self.seen = kept
-        self.value = sum(1 for _mark, is_open in kept.values() if is_open)
+        self.value = sum(1 for _mark, kind in kept.values() if kind == "watched")
+        self.paused = sum(1 for _mark, kind in kept.values() if kind == "paused")
         return self.value
 
 
@@ -1023,7 +1030,8 @@ class Snap:
         self.cop_vals: Dict[str, List[float]] = {}
         self.c3: Optional[float] = None
         self.sessions_hour = 0
-        self.open_tasks: Optional[int] = None
+        self.open_tasks: Optional[int] = None  # open and not paused: the tasks the board watches
+        self.paused_tasks: Optional[int] = None
         self.worst: Dict[str, float] = {}
 
 
@@ -1149,7 +1157,8 @@ def compute(s: Snap) -> Tuple[Dict[str, Optional[float]], Dict[str, str], Dict[s
             un["B7"] = "ver"
         rows_all = float(hub["rows"]) if hub and isinstance(hub.get("rows"), int) else None
         v["tasks_all"] = rows_all  # every row of the board, closed tasks too
-        tasks = float(s.open_tasks) if s.open_tasks is not None else rows_all  # the open ones, from the task folders; the rows when there is no tasks folder
+        tasks = float(s.open_tasks) if s.open_tasks is not None else rows_all  # open and not paused, from the task folders; the rows when there is no tasks folder
+        v["tasks_paused"] = float(s.paused_tasks) if s.paused_tasks is not None else None
         v["tasks"] = tasks
         # B5, B6
         v["B5"] = (mv.n1(ROWS["missed"]) or 0.0) if (hub or mv.has("hub.touch")) else None
@@ -1308,7 +1317,7 @@ def r4_cause(v: Dict[str, Any], c: Dict[str, Any]) -> str:
 
 def r5(v: Dict[str, Any], c: Dict[str, Any]) -> Optional[Tuple[str, str, str]]:
     if _gt(v.get("B2"), v["b2_limit"]) and not v.get("B2_start"):  # the first read after a start is told on the normal line, not as a fault
-        return ("!!" if v["B2"] > 2 * v["b2_limit"] else "!"), f"文件检查 {fn(v['B2'])}/分（{v['tasks_used']:.0f} 个开着的任务）", f"正常 < {fn(v['b2_limit'])}"
+        return ("!!" if v["B2"] > 2 * v["b2_limit"] else "!"), f"文件检查 {fn(v['B2'])}/分（{v['tasks_used']:.0f} 个开着没暂停的任务）", f"正常 < {fn(v['b2_limit'])}"
     return None
 
 
@@ -1534,8 +1543,9 @@ def header_lines(s: Snap, v: Dict[str, Optional[float]], un: Dict[str, str], fir
     else:
         pages = "页面 这一版没有"
     working = f"，{v['H7']:.0f} 个在干活" if v.get("H7") is not None and "H7" not in un else ""
+    paused = f"、{v['tasks_paused']:.0f} 个暂停" if v.get("tasks_paused") else ""
     of_all = f"（共 {v['tasks_all']:.0f} 个）" if v.get("tasks_all") is not None and v.get("tasks_all") != v.get("tasks") else ""
-    tasks = f"任务 {v['tasks']:.0f} 个开着{of_all}{working}" if v.get("tasks") is not None else f"会话 {s.sessions_hour} 个（1 小时内有动静）{working}"
+    tasks = f"任务 {v['tasks']:.0f} 个开着{paused}{of_all}{working}" if v.get("tasks") is not None else f"会话 {s.sessions_hour} 个（1 小时内有动静）{working}"
     restart = "  看板重启过" if s.board.get("restarted") else ""
     lines = wrap_segments([f"harness 监测 {clock} 每 {every} s", f"看板 {board}", tasks, pages, restart.strip()], cols)
     if fired:
@@ -1701,7 +1711,7 @@ DEFS: Dict[str, Tuple[str, str, str, str, Tuple[str, ...]]] = {
     "M3": ("起一个进程", "起一次 python -S -c pass 的秒数，5 分钟一次，是本脚本唯一起的进程。", "< 1 s（公司电脑约 1.5 s 算已知慢）", "和 H4、C3 对：起得慢，hook 就慢（R2）", ()),
     "M4": ("最忙的进程", "CPU 前三名的名字和占整机的比例；认出看板的 python（按看板文件里的 pid）、VS Code 的 extension host。", "无", "占满的是谁：浏览器 GPU、extension host、看板 python？", ()),
     "B1": ("接口耗时", "看板计量里 http POST /api/... 每行 1 分钟内的平均；最坏取该行历史最大值在这一分钟内变大的那个。长连接（stream、state、live）和本脚本自己的请求不算。", "平均 < 300 ms，最坏 < 3 s", "最慢的几个接口在下面列出；/api/part 看 core 和 scripts", ("http POST",)),
-    "B2": ("文件检查", "计量 fc.stat 1 分钟的次数；命中率 = fc.hit / (hit + miss)。上限随开着的任务数放大（每任务每分钟 300 次）；开着的任务按任务文件夹里 task.json 的 status 数，关闭的不算。看板启动后第一次会读一遍所有任务（含已关闭）：那一分钟占了启动以来几乎全部的次数，标“启动”，不报。", "< 300 x 开着的任务数 / 分钟", "谁在看文件：http 路径、bg.*、hub.watch；任务多文件多", ("fc.", "bg.", "hub.watch")),
+    "B2": ("文件检查", "计量 fc.stat 1 分钟的次数；命中率 = fc.hit / (hit + miss)。上限随开着的任务数放大（每任务每分钟 300 次）；开着的任务按任务文件夹里 task.json 数：status 是 open 且没暂停的，和看板自己盯的一样；关闭的和暂停的不算。看板启动后第一次会读一遍所有任务（含已关闭）：那一分钟占了启动以来几乎全部的次数，标“启动”，不报。", "< 300 x 开着的任务数 / 分钟", "谁在看文件：http 路径、bg.*、hub.watch；任务多文件多", ("fc.", "bg.", "hub.watch")),
     "B3": ("重算", "hub.build.full / part / light 每分钟次数；每次秒数 = 1 分钟内的总时间 / 次数。", "全量 < 1 次/分；每次 < 2 s", "hub.touch / hub.marks.all 谁多：不点名的告知引起全量重算", ("hub.build", "hub.touch", "hub.marks")),
     "B4": ("兜底扫描", "hub 的 scan：档位（15 分钟 / 30 / 1 小时 / 2 小时）、找到的差异数。", "档位往上走，差异 0", "差异不为 0：有进程改了任务没告诉看板（看 B5）", ("hub.scan",)),
     "B5": ("漏的通知", "hub.missed 每分钟：盯着的文件动了，却没人告诉看板。", "< 1 / 分", "和 H5 对：hook 自己判时不通知看板", ("hub.missed", "hub.touch.hook")),
@@ -1887,6 +1897,7 @@ class Watch:
         s.hook_exists = self.hooks.exists
         s.sessions_hour = self.hooks.sessions_hour
         s.open_tasks = self.open.poll(s.now)
+        s.paused_tasks = self.open.paused
         s.cop = self.cop.exists
         for kind in ("model", "first", "tool"):
             s.cop_vals[kind] = self.cop.values(s.now, kind)

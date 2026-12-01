@@ -124,7 +124,12 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const fixSay = h("span", {class: "sg-fixsay"});
     const fixX = h("button", {type: "button", class: "sg-x", title: t("super.grow.fix.cancel"), "aria-label": t("super.grow.fix.cancel")}, "\u2715");
     const fixTag = h("div", {class: "sg-fixtag", hidden: ""}, fixSay, fixX);
-    const box = h("div", {class: "sa-box"}, field, newTask, counter, direct.button, send);
+    // S12 (1.9 front-end rework): the input grows. The expand icon makes it tall (about 60 % of the pane, or the height the person dragged last, kept in localStorage); its top edge drags;
+    // after a send, or Esc, it is one line again.
+    const TALL_KEY = "super.inputh";
+    const tallBtn = h("button", {type: "button", class: "sa-tall", "aria-pressed": "false"});
+    const grip = h("div", {class: "sa-grip", role: "separator", "aria-orientation": "horizontal", title: t("super.input.drag")});
+    const box = h("div", {class: "sa-box"}, grip, field, newTask, counter, direct.button, tallBtn, send);
     const to = h("div", {class: "sa-to", hidden: "", title: t("super.direct.to.tip")});  // "To: <task>": where the words go while a task is targeted
     const complete = h("div", {class: "sa-comp", role: "listbox", hidden: "", "aria-label": t("super.route.pick")});
     // The pop-out (companion.js): a small window that stays on top of every other window. Only where the browser can open one (Document Picture-in-Picture: Chrome, Edge).
@@ -430,7 +435,24 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       event.preventDefault();
       mateMenuOpen(mate);
     });
+    // S14 (1.9 front-end rework): the Super node of the graph shows only the super agent's own words, its answers and its lines (no task rows); again: everything. Picking a task ends it.
+    let superOnly = false;
+    function setSuperOnly(on) {
+      superOnly = Boolean(on);
+      if (superOnly && filter) { setFilter(""); return; }
+      drawOnly();
+      applyFilter();
+    }
+    function drawOnly() {
+      if (filter) return;
+      filterEl.hidden = !superOnly;
+      filterEl.title = superOnly ? t("super.only.tip") : "";
+      filterEl.replaceChildren(...(superOnly ? [t("super.only") + " ", h("button", {type: "button", class: "sa-x", title: t("super.filter.clear"), "aria-label": t("super.filter.clear")}, "×")] : []));
+      const clear = filterEl.querySelector(".sa-x");
+      if (clear) clear.addEventListener("click", () => setSuperOnly(false));
+    }
     function setFilter(task) {
+      if (task) superOnly = false;
       filter = task;
       teamSig = "";
       drawTeam(mates, served);
@@ -438,6 +460,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       filterEl.replaceChildren(...(task ? [t("super.filter.only") + " ", taskLink(task, undefined, undefined, mates.find((mate) => mate.task === task)), " ", h("button", {type: "button", class: "sa-x", title: t("super.filter.clear"), "aria-label": t("super.filter.clear")}, "×")] : []));
       const clear = filterEl.querySelector(".sa-x");
       if (clear) clear.addEventListener("click", () => setFilter(""));
+      drawOnly();
       applyFilter();
       drawInput();
     }
@@ -446,7 +469,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       let chat = 0, open = 0;
       for (const node of stream.children) {
         if (node === empty || node === earlier) continue;
-        node.hidden = Boolean(filter) && node.dataset.task !== filter;
+        node.hidden = (Boolean(filter) && node.dataset.task !== filter) || (superOnly && !filter && Boolean(node.dataset.task));
         if (!node.hidden) chat++;
       }
       for (const node of queueList.children) {
@@ -486,13 +509,18 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const youWords = (text) => (/^\/redo\s+\S/.test(String(text)) ? t("super.grow.fix.said", {say: String(text).replace(/^\/redo\s+/, "")}) : text);  // a correction is shown as "Correction: <words>", never as the command
     function addYou(text, at, task) {
       const body = h("div", {class: "sa-ytext"}, youWords(text)), bub = h("div", {class: "sa-bub", title: at ? when(at, 11, 16) : null}, body);
+      const copy = h("button", {type: "button", class: "sa-copy", title: t("super.copy"), "aria-label": t("super.copy")}, "\u29c9");  // S4: the person's own words can be selected and copied
+      copy.addEventListener("click", () => {
+        const done = () => { copy.textContent = "\u2713"; setTimeout(() => { copy.textContent = "\u29c9"; }, 1200); };
+        try { navigator.clipboard.writeText(body.textContent).then(done, () => undefined); } catch (error) { /* no clipboard: the text can still be selected */ }
+      });
       if (task && routeEstimate(text) > FOLD_LINES) {
         const more = h("button", {type: "button", class: "sa-askmore sa-ymore"}, t("super.more"));
         body.classList.add("sa-clip");
         more.addEventListener("click", () => { body.classList.remove("sa-clip"); more.remove(); });
         bub.append(more);
       }
-      const row = h("div", {class: "sa-row me", "data-task": task || null}, bub);
+      const row = h("div", {class: "sa-row me", "data-task": task || null}, copy, bub);
       chatRows.push(row);
       add(row, true);
       foldChat();
@@ -1157,9 +1185,10 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const rows = parts[1];
       if (result.more) rows.push(h("li", {class: "sa-pvmore"}, t("super.preview.more")));
       let all = null;
-      if (kind === "plan" || kind === "req") {
-        all = h("button", {type: "button", class: "act sa-pvall"}, t("super.preview.all", {n: result.total || 0}));
-        all.addEventListener("click", () => readAll(item, kind, all));
+      if (kind === "plan" || kind === "req") {  // S10, S10b (1.9 front-end rework): the task page opens beside the chat on its Requirement or Plan tab; with no task window, the old window of the whole text
+        const pane = typeof TASKWIN !== "undefined" && typeof TASKWIN.open === "function";
+        all = h("button", {type: "button", class: "act sa-pvall", title: pane ? t("super.preview.read.tip") : null}, pane ? t(kind === "plan" ? "super.preview.read.plan" : "super.preview.read.req") : t("super.preview.all", {n: result.total || 0}));
+        all.addEventListener("click", () => { if (pane) TASKWIN.open(item.task, kind); else readAll(item, kind, all); });
       }
       box.replaceChildren(h("summary", null, parts[0]), h("ul", {class: "sa-pvlist"}, ...rows), ...(all ? [all] : []), taskLink(item.task, t(parts[2]) + " ↗", "sa-pvopen"));
       box.hidden = false;
@@ -1689,6 +1718,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       statEl.replaceChildren(...(failed ? [failed] : mood === "sleep" ? [t("super.line.asleep")] : mood === "tired" ? [t("super.line.tired")] : statMarks(status)));
       statEl.title = statEl.textContent;
       reportBtn.disabled = Boolean(talkOff()) || thinkingNow();  // as the quick asks: not while the agent sleeps, is at its limit or thinks
+      reportBtn.title = talkOff() ? t("super.head.report.off", {why: t(OFF[talkOff()])}) : t("super.head.report.tip");
       drawSwitch();
     }
     function drawSwitch() {
@@ -1712,14 +1742,34 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       SERVE.call("/api/super/settings", {set: {stop_summary: !stopSum}}, 30).then((result) => { if (!readSettings(result)) bad(); }, bad).then(() => { sumBusy = false; sumBtn.disabled = false; });
     });
     reportBtn.addEventListener("click", () => ask({kind: "report"}, t("super.head.report")));
+    // S1 (1.9 front-end rework): the words nobody could judge wait (`talk.guard`, superbrain: {state, why, reason}); one line says why, one button: the setting is off -> Turn on and send,
+    // anything else -> Check again (`/api/guardon` for the super chat, vslink.SUPER_KEY). An older server sends no guard: nothing shows.
+    let guardBusy = false;
+    function guardNode(guard) {
+      const turnOn = guard.why === "off";
+      const label = t(turnOn ? "desk.guard.turnon" : "desk.guard.check");
+      const go = h("button", {type: "button", class: "act" + (turnOn ? " primary" : ""), title: t(turnOn ? "desk.guard.turnon.tip" : "desk.guard.check.tip"), disabled: guardBusy ? "" : null}, guardBusy ? t("board.serve.working") : label);
+      go.addEventListener("click", () => {
+        if (guardBusy) return;
+        guardBusy = true;
+        bannerSig = "";
+        drawBanner();
+        ACTIONS.call("/api/guardon", Object.assign({task: "(super)"}, turnOn ? {} : {check: true}), {act: "guardon"})
+          .then(() => poll(), (error) => addSys(actBad(error), "", true))
+          .then(() => { guardBusy = false; bannerSig = ""; drawBanner(); });
+      });
+      return [h("span", {class: "sa-guardt", title: guard.reason || ""}, guard.reason || t("super.guard.none")), go];
+    }
     function drawBanner() {
-      const mood = moodNow();
-      const kind = mood === "sleep" ? "sleep" : mood === "tired" ? "tired" : !talk && heard ? "none" : "";  // 1.8.x: no talk before the first answer is "not heard yet", not "no agent"
-      const sig = kind + (talk ? "|" + talk.spent + "|" + talk.limit : "");
+      const mood = moodNow(), guard = talk && talk.guard && typeof talk.guard === "object" && talk.guard.why ? talk.guard : null;
+      const kind = guard ? "guard" : mood === "sleep" ? "sleep" : mood === "tired" ? "tired" : !talk && heard ? "none" : "";  // 1.8.x: no talk before the first answer is "not heard yet", not "no agent"
+      const sig = kind + (talk ? "|" + talk.spent + "|" + talk.limit : "") + (guard ? "|" + guard.why + "|" + guard.reason + "|" + guardBusy : "");
       if (sig === bannerSig) return;
       bannerSig = sig;
       banner.hidden = !kind;
+      banner.classList.toggle("sa-guard", kind === "guard");
       if (!kind) { banner.replaceChildren(); return; }
+      if (kind === "guard") { banner.replaceChildren(...guardNode(guard)); return; }
       const text = kind === "sleep" ? t("super.banner.asleep") : kind === "tired" ? t("super.banner.tired", {spent: amount(talk.spent || 0), limit: amount(talk.limit || 0)}) : t("super.banner.none");
       banner.replaceChildren(h("span", null, text));
     }
@@ -1748,15 +1798,10 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       drawHolder(off, routing);
       box.classList.toggle("off", Boolean(off));
       quick.hidden = Boolean(talkOff());
-      if (!quick.children.length) {
-        quick.append(...SUPERFEED.quick(), SUPERLINES.quick);
-        for (const [key, body] of [["super.quick.next", () => ({text: t("super.quick.next")})], ["super.quick.summary", () => ({kind: "summary"})]]) {
-          const button = h("button", {type: "button"}, t(key));
-          button.addEventListener("click", () => ask(body(), t(key)));
-          quick.append(button);
-        }
-      }
-      for (const button of quick.children) button.disabled = button.classList.contains("sf-quick") ? false : quickOff;  // "who waits for me" is answered by the page: it works while the agent thinks
+      if (!quick.children.length) quick.append(reportBtn, sumBtn, SUPERDAY.button, h("i", {class: "sa-qsep", "aria-hidden": "true"}), ...SUPERFEED.quick(), SUPERLINES.quick);
+      quick.hidden = false;  // S3: Today and Who waits for me work while the agent cannot talk; Report says why it is off
+      for (const button of quick.children) if (button.tagName === "BUTTON" && button !== reportBtn && button !== sumBtn && button !== SUPERDAY.button) button.disabled = button.classList.contains("sf-quick") ? false : quickOff;  // "who waits for me" is answered by the page: it works while the agent thinks
+      sv.classList.toggle("sa-off-talk", Boolean(talkOff()));
       routeComplete();
       drawDirect();
     }
@@ -1764,7 +1809,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     function drawDirect() {
       const typed = field.value.trim(), target = routeTarget(typed), on = Boolean(target) && !talkOff() || Boolean(filter);
       direct.button.hidden = !on;
-      if (newTask) newTask.hidden = on;  // the room is for the words and the options
+      if (newTask) newTask.hidden = on || !talkOff();  // S11: the board's own New task, only while the super agent cannot take the words
       counter.hidden = !on;
       to.hidden = !on;
       direct.tray.classList.toggle("sa-off", !on);
@@ -1852,7 +1897,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const redo = !body && !text && fixing ? fixing.change : "";  // the words correct a change of its home
       if (redo && !/^\/redo\b/.test(typed)) typed = "/redo " + typed;  // the server takes `/redo <words>`; the person's bubble says "Correction: <words>"
       if (redo) body = {text: typed, redo};
-      if (!text) field.value = "";
+      if (!text) { field.value = ""; setTall(false); }
       if (filter) setFilter("");
       const mine = (body && asked(body.kind)) || typed;
       const local = !body && thinkingNow() ? "local-" + Date.now().toString(36) : "";  // it answers now: the words will queue, so they show as queued at the keypress (GOAL item 9)
@@ -1964,12 +2009,12 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const options = direct.values();
       const keep = !directSlow(target.task, options);
       if (keep) directPending(true);
-      else { routeBusy = true; field.value = ""; field.style.height = "auto"; }
+      else { routeBusy = true; field.value = ""; setTall(false); }
       routeComplete();
       drawDirect();
       let result;
       try { result = await directSend(target.task, target.text, options); } finally { if (keep) directPending(false); else routeBusy = false; }
-      if (result.ok) { if (keep) { field.value = ""; field.style.height = "auto"; } direct.clear(); routeComplete(); drawInput(); return; }
+      if (result.ok) { if (keep) { field.value = ""; setTall(false); } direct.clear(); routeComplete(); drawInput(); return; }
       if (!field.value) field.value = typed;  // refused: the words come back into the input
       field.dispatchEvent(new Event("input"));
     }
@@ -2123,7 +2168,43 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     field.addEventListener("input", () => { routePick = -1; routeComplete(); drawDirect(); });
     send.addEventListener("click", () => submit(true));
     field.addEventListener("keydown", (event) => { if (isEnter(event) && !event.shiftKey) { event.preventDefault(); submit(); } });
-    field.addEventListener("input", () => { setFold(false, false); field.style.height = "auto"; field.style.height = Math.min(120, field.scrollHeight) + "px"; });
+    field.addEventListener("input", () => { setFold(false, false); if (tallOn) return; field.style.height = "auto"; field.style.height = Math.min(120, field.scrollHeight) + "px"; });
+    let tallOn = false;
+    const tallMax = () => Math.max(120, Math.round(sv.getBoundingClientRect().height * 0.8));
+    function tallHeight() {
+      let kept = 0;
+      try { kept = Number(localStorage.getItem(TALL_KEY)) || 0; } catch (error) { /* the default */ }
+      return clamp(kept || Math.round(sv.getBoundingClientRect().height * 0.6), 80, tallMax());
+    }
+    function setTall(on, height) {
+      tallOn = Boolean(on);
+      box.classList.toggle("tall", tallOn);
+      tallBtn.setAttribute("aria-pressed", tallOn ? "true" : "false");
+      tallBtn.textContent = tallOn ? "\u2921" : "\u2922";
+      tallBtn.title = t(tallOn ? "super.input.short" : "super.input.tall");
+      tallBtn.setAttribute("aria-label", tallBtn.title);
+      field.style.height = tallOn ? (height || tallHeight()) + "px" : "auto";
+      if (!tallOn && field.value) field.style.height = Math.min(120, field.scrollHeight) + "px";
+    }
+    setTall(false);
+    tallBtn.addEventListener("click", () => { setTall(!tallOn); field.focus(); });
+    field.addEventListener("keydown", (event) => { if (event.key === "Escape" && tallOn) { event.preventDefault(); event.stopPropagation(); setTall(false); } });
+    grip.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      const start = event.clientY, from = field.getBoundingClientRect().height;
+      try { grip.setPointerCapture(event.pointerId); } catch (error) { /* the moves still come */ }
+      const move = (ev) => { const next = clamp(Math.round(from + start - ev.clientY), 40, tallMax()); setTall(true, next); };
+      const end = () => {
+        grip.removeEventListener("pointermove", move);
+        grip.removeEventListener("pointerup", end);
+        grip.removeEventListener("pointercancel", end);
+        try { localStorage.setItem(TALL_KEY, String(Math.round(field.getBoundingClientRect().height))); } catch (error) { /* not kept */ }
+      };
+      grip.addEventListener("pointermove", move);
+      grip.addEventListener("pointerup", end);
+      grip.addEventListener("pointercancel", end);
+    });
     if (newTask) newTask.addEventListener("click", () => { const text = field.value.trim(); CHAT.create(text ? {text} : undefined); field.value = ""; });  // the text moved into the new-task dialog
 
     // ---------- asking the server ----------
@@ -2332,7 +2413,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       popUp.setAttribute("aria-label", popUp.title);
       popUp.addEventListener("click", () => COMPANION.open(pop));
     }
-    return {node: sv, centre: setCentre, show, hide, heard: () => heard, note: () => (heard ? "" : failed || t("board.enter.checking")), subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }, setVscode: (status) => { vsDown = Boolean(status) && !status.ready; if (shown) { drawStatus(); drawBanner(); drawInput(); applyMood(); } emit(); }};
+    return {node: sv, centre: setCentre, show, hide, superOnly: (on) => { if (on === undefined) return superOnly; setSuperOnly(on); return superOnly; }, heard: () => heard, note: () => (heard ? "" : failed || t("board.enter.checking")), subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }, setVscode: (status) => { vsDown = Boolean(status) && !status.ready; if (shown) { drawStatus(); drawBanner(); drawInput(); applyMood(); } emit(); }};
   }
 
   return {create, waiting, planNotes, waitLines};

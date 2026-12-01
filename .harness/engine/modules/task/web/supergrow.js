@@ -6,6 +6,61 @@
 // Needs common.js (h, t, clock), serve.js; loaded before superfeed.js.
 "use strict";
 
+// F12 (1.9 front-end rework): a finished card (its home changed, its house rules looked over or edited, a row of what the board did) counts 15 s down, then folds into one faint
+// "✓ summary" line in the chat; a click on the line opens the card again (and counts again). Nothing is deleted. The pointer on the card or a focus inside it holds the count. What can still be
+// undone keeps its Undo / Redo on the folded line (`keep`); the page Today lists every press as before. The state is kept by key, so a card drawn again keeps its count or its fold.
+// `wrap(key, node, summary, keep, at)`: `at` (ms) is when it was done: a card done more than 15 s before it is first seen starts folded (a reload does not count every old card again).
+const SUPERFOLD = (function () {
+  const MS = 15000, STEP = 250;
+  const states = new Map();  // key -> {left, folded}
+  const live = new Set();  // the boxes on the page that count
+  let timer = 0;
+  function tick() {
+    for (const box of [...live]) {
+      if (!box.isConnected) { live.delete(box); continue; }
+      const state = states.get(box.dataset.fold);
+      if (!state || state.folded) { live.delete(box); continue; }
+      const held = box.matches(":hover") || box.matches(":focus-within") || document.hidden;
+      box.classList.toggle("held", held);
+      if (!held) state.left -= STEP;
+      if (state.left <= 0) { state.folded = true; live.delete(box); box.fill(); continue; }
+      box.paint(state.left, held);
+    }
+    if (!live.size) { clearInterval(timer); timer = 0; }
+  }
+  function wrap(key, node, summary, keep, at) {
+    if (!key || !node) return node;
+    let state = states.get(key);
+    if (!state) { state = {left: MS, folded: typeof at === "number" && at > 0 && Date.now() - at > MS}; states.set(key, state); }
+    const bar = h("i", {class: "sfd-bar", "aria-hidden": "true"});
+    const left = h("span", {class: "sfd-n", title: t("super.fold.tip")});
+    const box = h("div", {class: "sfd", "data-fold": key});
+    box.paint = (ms, held) => {
+      bar.style.width = Math.max(0, Math.min(100, ms / MS * 100)).toFixed(1) + "%";
+      left.textContent = held ? t("super.fold.held") : t("super.fold.left", {n: Math.ceil(ms / 1000)});
+    };
+    box.fill = () => {
+      if (state.folded) {
+        const line = h("div", {class: "sfd-line", role: "button", tabindex: "0", "aria-expanded": "false", title: t("super.fold.open")}, h("span", {class: "sfd-ok", "aria-hidden": "true"}, "\u2713"), h("span", {class: "sfd-sum"}, summary));
+        const open = (event) => { if (event.target.closest("button,a") && event.target !== line) return; state.folded = false; state.left = MS; box.fill(); };
+        line.addEventListener("click", open);
+        line.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(event); } });
+        box.classList.add("folded");
+        box.replaceChildren(line, ...(keep || []).filter(Boolean).map((one) => h("span", {class: "sfd-keep"}, one)));
+        return;
+      }
+      box.classList.remove("folded");
+      box.replaceChildren(node, h("div", {class: "sfd-foot"}, h("span", {class: "sfd-track"}, bar), left));
+      box.paint(state.left, false);
+      live.add(box);
+      if (!timer) timer = setInterval(tick, STEP);
+    };
+    box.fill();
+    return box;
+  }
+  return {wrap, MS};
+})();
+
 const SUPERGROW = (function () {
   let ctx = null;  // super.js hands over once: see `bind`
   const str = (value) => (typeof value === "string" ? value : "");
@@ -113,7 +168,9 @@ const SUPERGROW = (function () {
     const bad = change ? sorry.get(change) : null;
     if (bad) out.append(h("div", {class: "sg-skip", role: "status"}, t("super.grow.failed", {why: bad.why})));
     if (open) out.append(h("div", {class: "sg-diff"}, items.map((one) => itemNode(one, undone))));
-    return out;
+    if (busy || bad) return out;  // a call on its way, or one refused: the card stays open
+    const keep = undone ? button("super.grow.redo", "super.grow.redo.tip", true, () => changeCall(change, "redo")) : button("super.grow.undo", "super.grow.undo.tip", false, () => changeCall(change, "undo"));
+    return SUPERFOLD.wrap("home:" + change, out, t(lead) + " " + (say || cnt) + (undone ? " · " + t("super.grow.cnt.undone") : ""), [keep], Date.parse(str(home.at)) || 0);
   }
   // A string that changes when what the line draws changes (superfeed.js adds it to the sign of an answer).
   const sig = (message) => { const home = obj(message && message.home); return JSON.stringify([home.change, home.say, home.state, home.counts, list(home.skipped).length, list(home.items).length, home.redo_of, list(home.fixed_by)]); };

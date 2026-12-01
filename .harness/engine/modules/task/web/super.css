@@ -520,3 +520,28 @@ a.sa-task:hover{text-decoration:underline}
 .sa-pvfoot{align-items:center;gap:8px;flex-wrap:wrap}
 .sa-actfile{font:12px var(--mono);display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
 .sa-mini,.sa-blr{position:relative}.sa-mini>.intent-badge,.sa-blr>.intent-badge{top:auto;bottom:0;right:0;width:12px;height:12px}  /* the in-progress mark while the board presses for the person (markBusy) */
+/* 1.9 front-end rework. S3: Report, Stop summary and Today sit in the row above the input, a thin line, then Who waits for me and the routines. */
+.sa-quick{align-items:center}
+.sa-quick .sa-hsum[hidden],.sa-quick [hidden]{display:none}
+.sa-qsep{display:block;width:1px;height:16px;background:var(--line2);margin:0 2px}
+/* S1: the guard line: the reason and one button */
+.sa-banner.sa-guard{background:var(--hot-row);border-color:var(--hot-line);color:var(--ink)}
+.sa-guardt{flex:1 1 220px;min-width:0}
+.sa-banner.sa-guard .act{margin:0}
+/* S4: the person's own words can be selected and copied */
+.sa-row.me .sa-bub{user-select:text;-webkit-user-select:text;cursor:text}
+.sa-row.me .sa-bub ::selection,.sa-row.me .sa-bub::selection{background:var(--hot-dot);color:var(--ink)}
+.sa-copy{align-self:center;opacity:0;border:0;background:none;color:var(--soft);cursor:pointer;font-size:13px;padding:2px 6px;border-radius:6px;transition:opacity .12s}
+.sa-row.me:hover .sa-copy,.sa-copy:focus-visible{opacity:1}
+.sa-copy:hover{background:var(--hover);color:var(--ink)}
+@media (hover:none){.sa-copy{opacity:.6}}
+/* S12: the input grows: the expand icon, the top edge drags, one line again after a send or Esc */
+.sa-box{position:relative}
+.sa-grip{position:absolute;left:24px;right:24px;top:-4px;height:8px;cursor:row-resize;touch-action:none}
+.sa-grip::after{content:"";position:absolute;left:50%;top:3px;width:32px;height:2px;margin-left:-16px;border-radius:2px;background:transparent;transition:background .12s}
+.sa-box:hover .sa-grip::after,.sa-grip:hover::after{background:var(--line2)}
+.sa-tall{flex:none;align-self:flex-end;width:28px;height:28px;border:0;border-radius:8px;background:none;color:var(--soft);cursor:pointer;font-size:15px;padding:0}
+.sa-tall:hover,.sa-tall:focus-visible{background:var(--hover);color:var(--ink)}
+.sa-box.tall{align-items:stretch}
+.sa-box.tall .sa-field{max-height:none}
+.sa-box.tall .sa-tall,.sa-box.tall .sa-send{align-self:flex-end}

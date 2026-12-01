@@ -346,6 +346,9 @@
       if (span.t === "s") return h("s", null, inline(span.c));
       if (span.t === "a") return link(span.href, inline(span.c));
       if (span.t === "img") return picture(span);
+      if (span.t === "ph") return h("span", {class: "md-ph", title: t("desk.rw.md.ph")}, inline(span.c));  // G1: a gap of the template, filled when the agent writes it
+      if (span.t === "tag") return h("span", {class: "md-tag", title: t("desk.rw.md.tag." + span.v.charAt(0))}, span.v);  // G2: an item of the requirement
+      if (span.t === "cite") return desk.evidence && !notLoaded("runs") ? evChip(span.v) : "[" + span.v + "]";  // G2: a saved run the text cites
       return "";
     });
   }
@@ -370,6 +373,16 @@
       return a;
     }
     if (/^(https?:|mailto:)/i.test(href)) return h("a", {href, target: "_blank", rel: "noopener noreferrer"}, label);
+    if (href.startsWith("#") && href.length > 1) {  // G5: a heading of the same document; the page's own hash is the tab, so the link scrolls, it does not change the address
+      const a = h("a", {href: "#", class: "md-anchor"}, label);
+      a.addEventListener("click", (event) => {
+        event.preventDefault();
+        const root = a.closest("article") || document;
+        const target = [...root.querySelectorAll("[data-md-id]")].find((node) => node.dataset.mdId === decodeURIComponent(href.slice(1)).toLowerCase());
+        if (target) target.scrollIntoView({block: "start", behavior: "smooth"});
+      });
+      return a;
+    }
     if (href.startsWith("#")) return h("span", null, label);
     return h("span", {class: "path", title: t("desk.path.hint", {path: href})}, label);
   }
@@ -392,7 +405,7 @@
 
   function blocks(list) {
     return list.map((block) => {
-      if (block.t === "h") return h("h" + Math.min(block.level + 1, 6), {class: "md-h"}, inline(block.spans));
+      if (block.t === "h") return h("h" + Math.min(block.level + 1, 6), {class: "md-h", "data-md-id": block.id || null}, block.date ? h("span", {class: "md-date"}, block.date + (block.time ? " " + block.time : "")) : null, inline(block.spans));
       if (block.t === "p") return h("p", null, inline(block.spans));
       if (block.t === "hr") return h("hr");
       if (block.t === "code" && block.lang === "command" && block.layout) return stepCommand(block.text, block.layout);  // a step of a run the agent recorded (1.7.9)
@@ -410,12 +423,17 @@
           h("thead", null, h("tr", null, block.head.map((spans, i) => cell("th", spans, block.align[i])))),
           h("tbody", null, block.rows.map((row) => h("tr", null, row.map((spans, i) => cell("td", spans, block.align[i])))))));
       }
+      if ((block.t === "ul" || block.t === "ol") && block.kind === "props") {  // G7: `- **Key**: value` lines, drawn as two columns
+        return h("dl", {class: "md-props"}, block.items.map((item) => [h("dt", null, item.key), h("dd", null, inline(item.value))]));
+      }
       if (block.t === "ul" || block.t === "ol") {
         const checks = block.items.some((item) => item.check !== null);
-        return h(block.t, {class: checks ? "checks" : null, start: block.t === "ol" && block.start !== 1 ? block.start : null},
-          block.items.map((item) => h("li", {class: item.check === null ? null : item.check ? "done" : "open"},
+        const dated = block.items.some((item) => item.date);
+        return h(block.t, {class: [checks ? "checks" : "", dated ? "md-dated" : ""].filter(Boolean).join(" ") || null, start: block.t === "ol" && block.start !== 1 ? block.start : null},
+          block.items.map((item) => h("li", {class: [item.check === null ? "" : item.check ? "done" : "open", item.now ? "now" : ""].filter(Boolean).join(" ") || null},
             item.check === null ? null : h("span", {class: "box"}, item.check ? "✓" : ""),
-            h("span", {class: "txt"}, inline(item.spans)), blocks(item.blocks))));
+            item.date ? h("span", {class: "md-date"}, item.date + (item.time ? " " + item.time : "")) : null,
+            h("span", {class: "txt"}, inline(item.spans), item.now ? h("span", {class: "md-now", title: t("desk.rw.md.now.tip")}, t("desk.rw.md.now")) : null), blocks(item.blocks))));
       }
       return null;
     });
@@ -424,13 +442,30 @@
   if (typeof ROUNDS !== "undefined") ROUNDS.drawing(blocks);
   if (typeof LIVE !== "undefined") LIVE.drawing(blocks);  // the items of the agent in the Live tab are drawn as the documents are
 
+  // F16: LOG.md as a time line, like Live: a rail with a dot for each dated entry (the newest, first in the file, solid), the date and time beside the rail, the entry on the right.
+  // What stands before the first dated heading is drawn as before; an undated heading starts an entry with no time.
+  function logTimeline(list) {
+    const first = list.findIndex((block) => block.t === "h" && block.level <= 3 && block.date);
+    if (first < 0) return blocks(list);
+    const entries = [];
+    for (const block of list.slice(first)) {
+      if (block.t === "h" && block.level <= 3 && (block.date || (entries.length && block.level <= entries[0].head.level))) entries.push({head: block, body: []});
+      else entries[entries.length - 1].body.push(block);
+    }
+    return [blocks(list.slice(0, first)), h("ol", {class: "md-tl"}, entries.map((entry, index) => h("li", {class: "md-tl-i" + (index === 0 ? " newest" : "")},
+      h("span", {class: "md-tl-at"}, entry.head.date ? [h("b", null, entry.head.time || ""), h("span", null, entry.head.date)] : null), h("span", {class: "md-tl-dot", "aria-hidden": "true"}),
+      h("div", {class: "md-tl-b"}, h("div", {class: "md-tl-h", "data-md-id": entry.head.id || null}, inline(entry.head.spans)), blocks(entry.body)))))];
+  }
+
   function markdown(name, empty) {
     const found = doc(name);
     if (!found) return h("div", {class: "empty-state"}, h("b", null, t("desk.missing", {file: name})), h("p", null, empty));
     if (!found.blocks.length) return h("div", {class: "empty-state"}, h("b", null, t("desk.doc.empty")), h("p", null, empty));
-    // The template's own words under the title ("> The handover file. A new session reads this file first...") are for the agent: folded, so the page starts with the task.
-    const note = (name === "TASK.md" || name === "REQ.md") && found.blocks.length > 1 && found.blocks[0].t === "h" && found.blocks[1].t === "quote";
-    const parts = note ? [blocks(found.blocks.slice(0, 1)), h("details", {class: "tpl-note"}, h("summary", null, t("desk.template.note")), blocks(found.blocks.slice(1, 2))), blocks(found.blocks.slice(2))] : blocks(found.blocks);
+    // The template's own words under the title ("> The handover file. A new session reads this file first...") are for the agent: folded, so the page starts with the task. Every file (front-end rework), not only TASK and REQ.
+    const note = found.blocks.length > 1 && found.blocks[0].t === "h" && found.blocks[1].t === "quote";
+    const rest = note ? found.blocks.slice(2) : found.blocks;
+    const body = name === "LOG.md" ? logTimeline(rest) : blocks(rest);
+    const parts = note ? [blocks(found.blocks.slice(0, 1)), h("details", {class: "tpl-note"}, h("summary", null, t("desk.template.note")), blocks(found.blocks.slice(1, 2))), body] : body;
     return h("article", {class: "md"}, parts, found.cut ? h("p", {class: "sub"}, t("desk.cut")) : null);
   }
 

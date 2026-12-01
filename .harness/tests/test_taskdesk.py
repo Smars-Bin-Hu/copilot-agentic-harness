@@ -452,8 +452,10 @@ class DeskTests(ServeCase):
         shown = json.dumps(next(doc for doc in taskdesk.desk(self.root, "job1", ())["docs"] if doc["name"] == "TASK.md")["blocks"])
         for gone in ("yyyy-mm-dd", "in progress / done", "one sentence", "Files to read", "Decided", "new session should read", "has decided"):
             self.assertNotIn(gone, shown, gone)
-        for kept in ("Kind", "Next step", "ship it", "Open questions", "Answer", "Done <today>", "kept in a code block"):
+        for kept in ("Kind", "Next step", "ship it", "Open questions", "Answer", "Done ", "kept in a code block"):
             self.assertIn(kept, shown, kept)
+        self.assertIn('{"t": "ph", "c": [{"t": "text", "v": "today"}]}', shown, "a gap the agent left in its own words is kept, drawn as a placeholder (G1)")
+        self.assertIn("<kept in a code block>", shown)
         self.assertEqual((self.task / "TASK.md").read_text(encoding="utf-8"), text, "the file is as the agent left it")
         self.assertEqual(task_ops.without_placeholders("# T\n\n## A\n\n## B\n\ntext\n"), "# T\n\n## A\n\n## B\n\ntext\n", "a section the author left empty stays")
 
@@ -574,8 +576,9 @@ class DeskTests(ServeCase):
         self.assertNotIn("--task job1", page, "the commands the buttons would copy are left out")
         self.assertNotIn(str(self.root), page, "no path of this computer")
         live = self.whole(self.request("GET", "/task/job1")[1]["text"])  # the page and the files it links
-        self.assertIn("另存为 HTML", live, "the live page offers the copy")
-        self.assertIn("/snapshot/", live)
+        self.assertIn("另存为 HTML", live, "the words of the copy are on the page")
+        report = (Path(__file__).resolve().parents[1] / "engine/modules/task/web/task.js").read_text(encoding="utf-8")
+        self.assertIn('"/snapshot/" + encodeURIComponent(info.name)', report, "F10: the copy of the task page is saved from the top of its report (the report is the icon of the task page's head)")
         self.assertEqual(self.request("GET", "/snapshot/no_such_task")[0], 404)
         self.assertEqual(self.request("GET", "/snapshot/..%2F..%2Fetc")[0], 404)
         self.assertEqual(self.request("GET", "/snapshot/job1", host="evil.example")[0], 403)

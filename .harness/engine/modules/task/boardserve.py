@@ -3125,6 +3125,13 @@ class Board:
     def think(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """The brain slider (1.9). `step` read: what the slider shows (`thinkfacts.view`), for a task, or for the New task form (`kind`, no task: a new chat). `step` set: keep `level` on the task, then the same answer."""
         step = str(data.get("step", "read"))
+        if step == "cap":  # Settings > Preference, Models: Harness: the highest level a task may be set to. `cap` absent: read; 0-3 sets it; null removes it
+            if "cap" in data:
+                wanted = data.get("cap")
+                if wanted is not None and (not isinstance(wanted, int) or isinstance(wanted, bool) or wanted not in thinklevel.LEVELS):
+                    raise CommandError(say("serve.refused.request"))
+                self.keep_override(thinkfacts.CAP_KEY, wanted)
+            return {"cap": thinkfacts.cap(self.root)}
         if not data.get("task"):
             kind = str(data.get("kind") or "dev")
             if step != "read" or kind not in tasks.KINDS:

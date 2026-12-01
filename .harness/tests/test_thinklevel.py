@@ -126,6 +126,18 @@ class DecideCase(unittest.TestCase):
         self.assertEqual((found["model"], found["effort"], found["multiplier"], found["reason"]), (None, None, None, "cache_warm_wait"))
         self.assertEqual(found["later"]["model"]["id"], "claude-opus-5.5")
 
+    def test_the_persons_cap_stops_the_slider_and_every_decision(self) -> None:
+        held = facts(cap=1, fresh=True)
+        self.assertEqual(brain.top(held), (1, "capped"))
+        found = brain.decide(3, held, RULES)
+        self.assertEqual((found["level"], self.on(found)), (1, "claude-sonnet-5.5 high"))  # Max asked, Deep given: no Opus
+        self.assertEqual([item["level"] for item in brain.preview(held, RULES)["levels"]], [0, 1])
+        self.assertEqual(brain.top(facts(cap=0)), (0, "capped"))
+        self.assertEqual(brain.top(facts(cap=3)), (3, ""))  # a cap at the top changes nothing
+        self.assertEqual(brain.top(facts(cap=2, strong=None)), (1, "no_stronger"))  # the lower of the two holds
+        for odd in (None, True, -1, 7, "1"):
+            self.assertEqual(brain.top(facts(cap=odd)), (3, ""))
+
     def test_without_a_stronger_model_the_slider_ends_at_deep(self) -> None:
         for strong in (None, SONNET):
             held = facts(strong=strong)

@@ -26,6 +26,7 @@ from . import autorun_relay, chatctx, chatsend, perfdata, thinklevel, thinkroute
 POLICY, PART = "task", "think"
 USER, MODE_KEY = "user", "models"
 MODES = ("harness", "me")
+CAP_KEY = "think_max"  # (1.9) the highest level the person allows, `user.override.json`: 0-3; missing: no cap
 TAIL_BYTES = 512 * 1024  # how much of the end of the session record is read: the last call of the main agent is in it
 NANO = 1e9
 KEPT = 64  # records held, one per session file
@@ -42,7 +43,14 @@ def rules(root: Path) -> Dict[str, Any]:
             continue
         if isinstance(value, dict) and isinstance(out[key], dict) or isinstance(value, (int, float)) and isinstance(out[key], (int, float)):
             out[key] = value  # a value of another kind (a broken policy) is left out: the default stands, `doctor` reports the file
+    out["cap"] = cap(root)
     return out
+
+
+def cap(root: Path) -> Optional[int]:
+    """The highest level the person allows (`think_max` in `user.override.json`), or None: no cap. Only a whole number 0-3 counts."""
+    found = config.policy_or_empty(root, USER).get(CAP_KEY)
+    return found if isinstance(found, int) and not isinstance(found, bool) and found in thinklevel.LEVELS else None
 
 
 def mode(root: Path) -> str:
@@ -254,7 +262,7 @@ def collect(root: Path, data: Optional[Dict[str, Any]], view: Optional[Dict[str,
     bound = bool(view.get("bound"))
     base, strong = models_for(models, str((data or {}).get("kind") or ""), held)
     out: Dict[str, Any] = {"base": base, "strong": strong, "models": {str(item["id"]): item for item in models if item.get("id")}, "current": "", "cache": None, "history": None,
-                           "fresh": bool(fresh) or not bound, "context_now": None, "prices": {}, "reread": None, "compactions": None}
+                           "fresh": bool(fresh) or not bound, "context_now": None, "prices": {}, "reread": None, "compactions": None, "cap": held.get("cap")}
     if data and seen == "read":  # the window of a new chat: what the task reads back, and how often its chats were full in this stage (not for a row: `seen` None reads nothing)
         try:
             out["reread"] = reread(root, data, held)

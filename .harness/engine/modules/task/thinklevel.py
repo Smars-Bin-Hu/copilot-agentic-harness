@@ -9,7 +9,7 @@ Why the cache decides. Thinking longer costs only output tokens. A stronger mode
 cache is warm writes the whole chat again at the new model's price. So a change of model waits for a moment it costs nothing extra (the cache is cold, the chat is new) or little
 (the chat is short); until then the level raises thinking on the model the chat already runs. Only `max` switches up at once, and says what that costs.
 
-`facts`: `{base, strong, models, current, cache, history, fresh, prices}`.
+`facts`: `{base, strong, models, current, cache, history, fresh, prices, cap}`.
   base, strong   an entry of the host's model list (`ahp.models_of`: `{id, name, thinking, context}`) or None: the default model of this kind of task, and the stronger one.
   models         id -> entry, every model the host lists (to name the model the chat runs now).
   current        the id of the model the chat last ran on; "" when it has not run.
@@ -19,6 +19,7 @@ cache is warm writes the whole chat again at the new model's price. So a change 
   context_now    the context size the chat's newest message asked for (None: it named none). A message on the same model repeats it: the window changes only with the model or a new chat.
   reread         what a new chat of this task holds once it can work again (the fixed start and what it reads back), tokens, or None. Over `big_start_tokens`: a new chat opens on the large window.
   compactions    how often Copilot summed up a chat of this task by itself in the stage the task is in (its window was full). `big_after_compactions` or more: the next new chat opens large.
+  cap            the highest level the person allows (Preference), or None: the slider and every decision stop there.
   prices         model id -> {read, write, output} as the session's record billed them (optional; the rules' prices are the fallback).
 `rules`: the `think` part of the policy `task` over `DEFAULTS` (`thinkfacts.rules`).
 
@@ -51,7 +52,7 @@ REASONS = (
     "autorun_down",     # autorun keeps the cache warm, so there is no pause: a lower level goes back to the cheaper model at once when the calls ahead pay for the rewrite
     "no_models",        # the host's model list is not known: the chat keeps its model
 )
-MAX_REASONS = ("", "no_stronger", "no_models")  # why the slider ends below 3
+MAX_REASONS = ("", "no_stronger", "no_models", "capped")  # why the slider ends below 3; `capped`: the person set a highest level in Preference
 CONTEXT_REASONS = (
     "kept",         # the chat goes on on its model: the size its messages asked for, or none
     "default",      # a new chat or another model: `context_tokens`
@@ -210,10 +211,15 @@ def top(facts: Dict[str, Any]) -> Tuple[int, str]:
     """`(the highest level the slider reaches, why it ends there)`. Without a stronger model the two upper levels would do what `deep` does. With no model list the level is still kept: it counts once the list is here."""
     base, strong = facts.get("base"), facts.get("strong")
     if not base:
-        return MAX, "no_models"
-    if not strong or strong.get("id") == base.get("id"):
-        return DEEP, "no_stronger"
-    return MAX, ""
+        highest, why = MAX, "no_models"
+    elif not strong or strong.get("id") == base.get("id"):
+        highest, why = DEEP, "no_stronger"
+    else:
+        highest, why = MAX, ""
+    limit = facts.get("cap")
+    if isinstance(limit, int) and not isinstance(limit, bool) and OFF <= limit < highest:  # the person's highest level (`think_max`): the lower of the two holds
+        return limit, "capped"
+    return highest, why
 
 
 def decide(level: Any, facts: Dict[str, Any], rules: Dict[str, Any]) -> Dict[str, Any]:

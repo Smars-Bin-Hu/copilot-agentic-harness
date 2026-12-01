@@ -268,6 +268,49 @@ This is the level **Off**. **Deep** keeps the model and raises the effort to hig
 
 **The window.** The price follows the tokens, not the window. The window sets how far a chat can grow and when Copilot compacts by itself; inside a turn that is the only brake there is. So the default is the smaller window. A new chat, or a chat that changes model, gets the window of 1,000,000 tokens when what it holds once it can work (the fixed start and R, as the task's newest chat measured it) is over 100,000, or after Copilot had to compact the task's chats twice in one stage because the window was full; the count starts again after the next approval. A chat that goes on on its model keeps its window. A new chat does not carry the old history, so the size of the old chat does not matter for this. When a model has no 1,000,000 window, it gets its largest.
 
+### Which model and effort each level uses, and why
+
+The levels have to be an order a person can trust: each step up should cost more and do better. A stronger model and a higher effort both raise the cost. So the question is which of the two to raise first, and when a higher effort on the smaller model is worse value than the larger model at a lower effort. Two kinds of evidence answer it: the cost structure (section 10) and the vendor's published benchmark results, read at every effort level and cost per task. The harness's own tasks have not been measured this way.
+
+**The ladder**
+
+| Level | Model | Effort |
+| --- | --- | --- |
+| Off | Claude Sonnet (Claude Haiku for questions and answers) | medium |
+| Deep | the same model | high |
+| Smart | Claude Opus | medium |
+| Max | Claude Opus | high |
+
+Sonnet at xhigh or max is never used, and neither is Opus at xhigh or max.
+
+**The evidence.** Score and cost per task at each effort level, as the vendor published them for its agentic coding and knowledge-work benchmarks ([Claude Sonnet 5.5 launch](https://www.anthropic.com/news/claude-sonnet-5-5), the chart *Accuracy vs. cost*, read 2026-12-01). Cost is US dollars per task at the API's list prices, not Copilot credits.
+
+| Benchmark | Sonnet medium (Off) | Sonnet high (Deep) | Opus medium (Smart) | Opus high (Max) | Sonnet xhigh | Sonnet max | Opus xhigh |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Terminal-Bench 4.0 | 28.8% · $0.83 | 43.0% · $1.94 | 57.6% · $2.94 | 64.2% · $3.88 | 61.5% · $5.30 | 70.6% · $12.54 | 66.4% · $7.35 |
+| FrontierCode 1.1 | 36.5% · $0.24 | 49.4% · $0.42 | 54.6% · $0.80 | 54.0% · $1.09 | 52.1% · $1.59 | 46.2% · $20.78 | 51.4% · $2.25 |
+| CursorBench 4.0 | 39.2% · $0.70 | 47.8% · $1.67 | 52.5% · $2.91 | 56.0% · $3.97 | 53.1% · $3.88 | 55.5% · $9.67 | 56.0% · $6.98 |
+| AA-Briefcase 1.1 (Elo) | 1461 · $1.64 | 1634 · $3.95 | 1642 · $4.40 | 1705 · $6.27 | 1746 · $9.63 | 1811 · $29.19 | 1780 · $12.27 |
+| AutomationBench 1.0.6 ([Zapier](https://zapier.com/benchmarks/claude-sonnet5_5-report)) | 23.3% · $0.29 | 29.4% · $0.34 | 28.6% · $0.60 | 32.0% · $0.65 | 36.8% · $0.45 | 44.7% · $1.08 | 34.4% · $0.80 |
+
+What follows from it:
+
+- **The four levels are in order.** On all five benchmarks the cost goes up level by level. The score goes up too, but three steps are about flat: Opus high is no better than Opus medium on FrontierCode, and Sonnet high is about level with Opus medium on AutomationBench and AA-Briefcase.
+- **Effort first, then the model.** From Off to Deep the score rises 6 to 14 points on the four benchmarks scored in percent, for 1.2 to 2.4 times the cost. Past high, Sonnet's cost grows much faster than its score: on FrontierCode, Sonnet at max scores lower than at high and costs about 50 times as much.
+- **Sonnet at max against Opus at medium.** Sonnet at max scores higher on four of the five benchmarks and lower on FrontierCode, for 1.8 to 26 times the cost. Where the cost is matched, Opus wins the three coding benchmarks: Opus high beats Sonnet xhigh on Terminal-Bench, FrontierCode and CursorBench at about the same cost or less. So a level that wants more than Deep changes the model rather than raising Sonnet's effort. The vendor writes the same: Sonnet 5.5 "complements Opus 5.5 best when running at lower effort settings", and Opus "remains clearly stronger at complex, open-ended work requiring sustained judgment" ([Claude Sonnet 5.5 launch](https://www.anthropic.com/news/claude-sonnet-5-5)).
+- **Max is Opus at high, not xhigh or max.** Against Opus high, Opus xhigh adds 0 to 2.4 points on Terminal-Bench, CursorBench and AutomationBench, loses 2.6 on FrontierCode, and costs 1.2 to 2.1 times as much. The vendor's own headline numbers use max effort ([Claude Opus 5.5 launch](https://www.anthropic.com/news/claude-opus-5-5)), so they are not the setting to copy.
+- **The exception.** On AutomationBench (business workflows across simulated apps, not coding), Sonnet at xhigh beats Opus at high for less money. The tasks of this harness are code and data work, so the coding benchmarks weigh more.
+- **Medium for Off follows the vendor's advice.** For agentic coding and multistep tool use, start with medium for well-specified tasks and move to high for harder or longer ones ([Effort](https://platform.claude.com/docs/en/build-with-claude/effort)). Sonnet's own default is high, and the vendor's default for Opus is medium.
+
+**The limits of this evidence.**
+
+- All the numbers except AutomationBench are the vendor's own.
+- They are short benchmark tasks priced at API rates. Copilot bills credits, and its rates per model may not keep the same ratios.
+- Claude Haiku (questions and answers) is not in these results.
+- The vendor's advice is to run an effort sweep on your own evals. The harness has not done that on its tasks yet; until it does, the ladder rests on the evidence above.
+
+**A highest level.** **Settings**, **You**, **Preference**, **Models: Harness** can set the highest level any task may use (`think_max` in `user.override.json`). The slider and every message stop there. A task keeps the level it was set to, and gets it back when the highest level is raised again.
+
 ### A batch of queries: a file, yourself, or a subagent
 
 One tool call is one model call, and what it returns stays in the context. For a batch of queries (five to ten `sqlcmd` lines, for one), the agent asks itself three questions in this order:

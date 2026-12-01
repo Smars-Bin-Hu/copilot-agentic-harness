@@ -137,6 +137,29 @@ class SendTests(ThinkCase):
         self.assertEqual((row["think"]["level"], row["think"]["reason"]), (2, "no_models"))
 
 
+class CapTests(ThinkCase):
+    """Settings > Preference, Models: Harness: the highest level a task may use."""
+
+    go = SendTests.go
+
+    def test_the_cap_holds_for_the_slider_and_the_message(self) -> None:
+        self.assertEqual(self.post("/api/think", {"step": "cap"})[1]["result"], {"cap": None})
+        self.set_level(3)
+        status, data, _ = self.post("/api/think", {"step": "cap", "cap": 1})
+        self.assertEqual((status, data.get("result")), (200, {"cap": 1}), data)
+        self.assertEqual(config.policy_or_empty(self.root, "user").get("think_max"), 1)
+        seen = self.post("/api/think", {"step": "read"})[1]["result"]
+        self.assertEqual((seen["level"], seen["set_level"], seen["max_level"], seen["max_reason"]), (1, 3, 1, "capped"))  # the task keeps 3: lifting the cap brings it back
+        row = self.go()
+        self.assertEqual((row["model"]["id"], row["think"]["level"]), (SONNET, 1))
+        for bad in (4, -1, "2", True, 1.5):
+            self.assertEqual(self.post("/api/think", {"step": "cap", "cap": bad})[0], 409)
+        self.assertEqual(config.policy_or_empty(self.root, "user").get("think_max"), 1)  # nothing written
+        self.assertEqual(self.post("/api/think", {"step": "cap", "cap": None})[1]["result"], {"cap": None})
+        self.assertNotIn("think_max", config.policy_or_empty(self.root, "user"))
+        self.assertEqual(self.post("/api/think", {"step": "read"})[1]["result"]["max_level"], 3)
+
+
 class RelayTests(ThinkCase):
     """1.9: the message autorun sends after each turn follows the level too, and leaves its decision in `.task/sent.jsonl`."""
 

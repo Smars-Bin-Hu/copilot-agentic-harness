@@ -609,7 +609,7 @@ const WIZARD = (function () {
     said.hidden = true;
     let pick = null, timer = 0;
     const saved = () => { if (!opts.bare) return; opts.next(); note.textContent = "\u2713 " + t("settings.saved"); clearTimeout(timer); timer = setTimeout(() => { note.textContent = ""; }, 4000); };
-    const refuse = (error) => { said.textContent = errorText(error); said.hidden = false; throw error; };
+    const refuse = (error) => { clearTimeout(timer); note.textContent = ""; said.textContent = errorText(error); said.hidden = false; throw error; };
     function paint() {
       const b = pick;
       const on = b.models !== "me";

@@ -38,6 +38,7 @@ const CHAT = (function () {
   const brainName = (level) => t("desk.rw.brain." + (BRAIN_KEYS[level] || "off"));
   const times = (value) => (typeof value === "number" && isFinite(value) ? "×" + (Math.round(value * 10) / 10) : "");
   const named = (one) => (one && (one.name || one.id)) || "";
+  const tokens = (n) => (typeof n !== "number" ? String(n) : n >= 1e6 ? Math.round(n / 1e5) / 10 + "M" : n >= 1e3 ? Math.round(n / 1e3) + "K" : String(n));  // 200K, 1M: as the host writes a window
   const BRAIN_ICON = ["M6 2.8a2 2 0 0 0-2 2 2.2 2.2 0 0 0-1.4 3.4A2.2 2.2 0 0 0 4.4 12a2 2 0 0 0 3.1 1V3.6A2 2 0 0 0 6 2.8z", "M10 2.8a2 2 0 0 1 2 2 2.2 2.2 0 0 1 1.4 3.4 2.2 2.2 0 0 1-1.8 3.8 2 2 0 0 1-3.1 1V3.6A2 2 0 0 1 10 2.8z"];
   function brainIcon() {
     const NS = "http://www.w3.org/2000/svg", node = document.createElementNS(NS, "svg");
@@ -55,7 +56,7 @@ const CHAT = (function () {
       else if (item.model) lines.push(t("desk.set.model") + ": " + named(item.model));
       if (wait && item.later.effort) lines.push(item.effort ? t("desk.rw.brain.later", {now: named(item.effort), later: named(item.later.effort)}) : t("desk.rw.brain.later.only", {later: named(item.later.effort)}));
       else if (item.effort) lines.push(t("desk.set.thinking") + ": " + named(item.effort));
-      if (item.context_reason) lines.push(t("ui.brain.ctx." + item.context_reason, {size: item.context ? (typeof item.context === "number" ? amount(item.context) : String(item.context)) : "", reread: read && read.reread ? amount(read.reread) : "", n: read && read.compactions ? read.compactions : 2}));
+      if (item.context_reason) lines.push(t("ui.brain.ctx." + item.context_reason, {size: item.context ? tokens(item.context) : "", reread: read && read.reread ? tokens(read.reread) : "", n: read && read.compactions ? read.compactions : 2}));
       if (item.reason) lines.push(t("ui.brain.why." + item.reason));
       if (typeof item.switch_credits === "number" && item.switch_credits > 0) lines.push(t("ui.brain.card.switch", {credits: amount(item.switch_credits)}));
       if (wait && typeof item.later.multiplier === "number") lines.push(t("ui.brain.card.later.times", {times: times(item.later.multiplier)}));

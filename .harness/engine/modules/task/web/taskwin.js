@@ -3,7 +3,7 @@
 // 1.9 front-end rework (F11, F19, F20): the tabs are a vertical rail of robot avatars on the window's left edge. The Super pane (workbench.js, `pin`) is pinned on top: a square dark robot head,
 // a bit bigger, a line under it; then one round robot per open task (the ring is its state: amber waits, green working, red failed, grey quiet; an amber dot: it waits for you). The name, the state
 // and "Delete closes it" are in the hover card; a small x on the avatar closes it. A window 640 px wide or more shows avatar + name. Arrow keys walk the rail, Delete closes the task tab in focus.
-// The rail's top button minimizes the window (a narrow screen: a back arrow, the board again); its foot has Open in its own browser tab, Float / Split, Maximize or Restore, Close (every tab).
+// The rail's top holds the window's controls in one group (F29): minimize (a narrow screen: a back arrow, the board again), Float / Split, Maximize or Restore, Open in its own browser tab, Close (every tab).
 // It opens as a split (one side of the screen, the board on the other; see `layout`); float makes it a floating window: the rail drags it, the bottom right corner sizes it; a sheet over the page while dragging keeps the frames from taking the pointer. Narrower than 700 px it always fills the screen.
 // Kept in localStorage: the tabs, the active one (or Super), split or float, the share of the split, the place and size, maximized, shown. After a reload a task window comes back minimized and loads nothing until it is shown;
 // one that showed Super comes back open (Super has no frame to load).
@@ -144,7 +144,8 @@ const TASKWIN = (function () {
     const max = button("tw-max-b", t("board.win.max"), "max");
     const mode = button("tw-mode", t("board.win.float"), "float");
     const close = button("tw-close", t("board.win.close"), "close");
-    const rail = h("nav", {class: "tw-rail", "aria-label": t("board.win.label")}, h("div", {class: "tw-rtop"}, back), list, h("div", {class: "tw-btns"}, out, mode, max, close));
+    // F29 (round 3): the window's controls are in one place, top left above Super: fold, float or split, maximize, the task in its own tab, close. A narrow rail stacks them, a wide one lines them up.
+    const rail = h("nav", {class: "tw-rail", "aria-label": t("board.win.label")}, h("div", {class: "tw-rtop tw-btns", role: "toolbar", "aria-label": t("board.win.label")}, back, mode, max, out, close), list);
     const body = h("div", {class: "tw-body"});
     const grip = h("span", {class: "tw-grip", title: t("board.win.size")});
     const win = h("div", {class: "tw", role: "dialog", "aria-label": t("board.win.label"), hidden: ""}, rail, h("div", {class: "tw-main"}, body), grip);

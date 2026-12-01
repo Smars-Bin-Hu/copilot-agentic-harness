@@ -103,7 +103,11 @@ const WORKBENCH = (function () {
     const right = h("div", {class: "sp-hr"});
     const graph = h("div", {class: "sp-graph", "aria-label": t("super.wb.bridge")});
     if (panels2.bridge) graph.append(panels2.bridge);
-    const head = h("div", {class: "sp-head"}, graph, left, right);
+    // The head (lead review, round 3): one row of marks over the graph (Follow-ups and Learned | Credits, Runtime, ⋯, in this order), never over each other; a wide pane lets the graph's
+    // Super node rise between the two groups (`sp-wide`), a narrow one keeps them in their own row. The "Closed N" chip of the graph is in the ⋯ menu.
+    const bar = h("div", {class: "sp-hbar"}, left, h("span", {class: "sp-hsp"}), right);
+    const head = h("div", {class: "sp-head"}, bar, graph);
+    if (typeof ResizeObserver === "function") new ResizeObserver(() => { const width = head.getBoundingClientRect().width; head.classList.toggle("sp-wide", width >= 460); }).observe(head);
     const pane = h("section", {class: "sp", "aria-label": t("super.name")}, head);
 
     // The battery of the super agent's Credits today; the numbers are read from the one super.js draws (see `readCost`). A click: the bill of the day and a recharge.
@@ -239,6 +243,8 @@ const WORKBENCH = (function () {
       const items = [];
       if (hist) items.push(menuItem(t("super.sp.history"), t("super.hist.open"), () => hist.click()));
       if (popOut) items.push(menuItem(t("super.sp.popout"), popOut.title, () => popOut.click(), popOut.disabled));
+      const shut = sv.querySelector(".sa-team .sa-closed");  // the closed tasks (the graph's "Closed N" chip): a list to open one again
+      if (shut) items.push(menuItem(shut.textContent.trim() || t("super.wb.bridge.closed.tip"), t("super.wb.bridge.closed.tip"), () => { const box = moreBtn.getBoundingClientRect(); bridgeCalls.closed(box.right - 220, box.bottom + 4); }));
       items.push(h("i", {class: "sp-msep", role: "separator"}));
       // Archive this chat (F15): the server keeps today's chat out of the history (superbrain.history_act answers "today"); until it can, the item says why and does nothing.
       items.push(menuItem(t("super.sp.archive"), t("super.sp.archive.off"), () => undefined, true, "bad"));

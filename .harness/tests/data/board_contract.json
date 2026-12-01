@@ -157,6 +157,7 @@
    "/api/autorun/stop": 1,
    "/api/compact": 1,
    "/api/guardon": 1,
+   "/api/live": 1,
    "/api/report/save": 1,
    "/api/resume": 2,
    "/api/send": 1,
@@ -164,6 +165,7 @@
    "/api/stop": 1,
    "/api/super": 1,
    "/api/super/ask": 1,
+   "/api/super/day": 1,
    "/api/super/preview": 3,
    "/api/super/pulse": 1,
    "/api/super/settings": 2,
@@ -791,7 +793,8 @@
    "/api/live": {
     "callers": [
      "desk.js",
-     "live.js"
+     "live.js",
+     "super.js"
     ]
    },
    "/api/look": {
@@ -958,6 +961,7 @@
    },
    "/api/super/day": {
     "callers": [
+     "super.js",
      "superday.js"
     ]
    },

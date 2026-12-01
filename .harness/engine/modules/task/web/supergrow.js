@@ -6,12 +6,14 @@
 // Needs common.js (h, t, clock), serve.js; loaded before superfeed.js.
 "use strict";
 
-// F12 (1.9 front-end rework): a finished card (its home changed, its house rules looked over or edited, a row of what the board did) counts 15 s down, then folds into one faint
+// F12, F27 (1.9 front-end rework): a finished card (its home changed, its house rules looked over or edited, a row of what the board did, a wait the person handled) counts 5 s down
+// (10 s for an action that needed a code: `opts.ms`), then folds into one faint
 // "✓ summary" line in the chat; a click on the line opens the card again (and counts again). Nothing is deleted. The pointer on the card or a focus inside it holds the count. What can still be
 // undone keeps its Undo / Redo on the folded line (`keep`); the page Today lists every press as before. The state is kept by key, so a card drawn again keeps its count or its fold.
-// `wrap(key, node, summary, keep, at)`: `at` (ms) is when it was done: a card done more than 15 s before it is first seen starts folded (a reload does not count every old card again).
+// `wrap(key, node, summary, keep, at, opts)`: `at` (ms) is when it was done: a card done longer ago than its count when first seen starts folded (a reload does not count every old card again).
+// `opts.ms`: the count (5 s by default); `opts.line()`: the node the card folds into (the chat's own dim line of a handled wait), in place of the "✓ summary" line.
 const SUPERFOLD = (function () {
-  const MS = 15000, STEP = 250;
+  const MS = 5000, STEP = 250;
   const states = new Map();  // key -> {left, folded}
   const live = new Set();  // the boxes on the page that count
   let timer = 0;
@@ -28,21 +30,23 @@ const SUPERFOLD = (function () {
     }
     timer = live.size ? setTimeout(tick, STEP) : 0;  // a setTimeout chain, on only while a card counts (superfeed.js owns the page's one interval)
   }
-  function wrap(key, node, summary, keep, at) {
+  function wrap(key, node, summary, keep, at, opts) {
     if (!key || !node) return node;
+    const full = opts && opts.ms > 0 ? opts.ms : MS;
     let state = states.get(key);
-    if (!state) { state = {left: MS, folded: typeof at === "number" && at > 0 && Date.now() - at > MS}; states.set(key, state); }
+    if (!state) { state = {left: full, full, folded: typeof at === "number" && at > 0 && Date.now() - at > full}; states.set(key, state); }
     const bar = h("i", {class: "sfd-bar", "aria-hidden": "true"});
     const left = h("span", {class: "sfd-n", title: t("super.fold.tip")});
     const box = h("div", {class: "sfd", "data-fold": key});
     box.paint = (ms, held) => {
-      bar.style.width = Math.max(0, Math.min(100, ms / MS * 100)).toFixed(1) + "%";
+      bar.style.width = Math.max(0, Math.min(100, ms / state.full * 100)).toFixed(1) + "%";
       left.textContent = held ? t("super.fold.held") : t("super.fold.left", {n: Math.ceil(ms / 1000)});
     };
     box.fill = () => {
+      if (state.folded && opts && typeof opts.line === "function") { box.classList.add("folded"); box.replaceChildren(opts.line()); return; }
       if (state.folded) {
         const line = h("div", {class: "sfd-line", role: "button", tabindex: "0", "aria-expanded": "false", title: t("super.fold.open")}, h("span", {class: "sfd-ok", "aria-hidden": "true"}, "\u2713"), h("span", {class: "sfd-sum"}, summary));
-        const open = (event) => { if (event.target.closest("button,a") && event.target !== line) return; state.folded = false; state.left = MS; box.fill(); };
+        const open = (event) => { if (event.target.closest("button,a") && event.target !== line) return; state.folded = false; state.left = state.full; box.fill(); };
         line.addEventListener("click", open);
         line.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(event); } });
         box.classList.add("folded");

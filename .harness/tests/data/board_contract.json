@@ -133,7 +133,7 @@
   "settings.js": {
    "/api/gh": 1,
    "/api/machine": 1,
-   "/api/setup": 7
+   "/api/setup": 10
   },
   "shell.js": {
    "/api/board": 1,
@@ -373,8 +373,8 @@
   },
   "settings.js": {
    "/api/setup": {
-    "count": 6,
-    "reason": "a read or a preview that changes nothing; the answer is the result and is drawn at once; the person waits for the answer before anything moves (rows: settings.adv.path.add, settings.adv.save, settings.older.apply, settings.older.look and more)"
+    "count": 9,
+    "reason": "a read or a preview that changes nothing; the answer is the result and is drawn at once; the person waits for the answer before anything moves (rows: settings.adv.path.add, settings.adv.save, settings.older.apply, settings.older.look and more). Since the four places (2026-12): the old Advanced section is split into Repositories (paths not to touch) and Network (install command), and This computer > Programs shows the packs' programs, so the setup state is read by three more sections (Programs, Network, and Network again after its save to take the new stamp): reads, the save itself stays ACTIONS.call"
    }
   },
   "shell.js": {
@@ -1203,8 +1203,8 @@
   "servers.js": {},
   "settings.js": {
    "setInterval": {
-    "count": 3,
-    "reason": "the ask() helper itself (POST path with {step, ...}; its callers are the rows) (rows: plumbing, settings.foot.refresh)"
+    "count": 2,
+    "reason": "the ask() helper itself (POST path with {step, ...}; its callers are the rows) (rows: plumbing). The window's watch for its own close, and the second counter of Older copy's look; the foot's 10 s refresh went with the four places (2026-12)"
    }
   },
   "shell.js": {},

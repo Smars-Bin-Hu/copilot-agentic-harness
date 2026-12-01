@@ -616,8 +616,7 @@
   function menuItems() {
     const items = [];
     const chat = view.chat;
-    if (!saved && desk.report) items.push(h("a", {class: "tk-mi act", href: desk.report.split("/").map(encodeURIComponent).join("/")}, t("desk.report")));
-    if (!saved && served()) items.push(h("a", {class: "tk-mi act", href: "/snapshot/" + encodeURIComponent(desk.name), download: "", title: t("desk.save.hint")}, t("desk.save")));
+    // the report is the icon of the head, and Save as HTML is on top of the report page (F10)
     if (chat && chat.bound && chat.title) items.push(copyTitleButton(chat));
     if (canAct()) {
       const row = actionRow();
@@ -659,11 +658,6 @@
     ui.name = h("h1", {class: "tk-name"}, ui.nameText);
     ui.nameBox = h("span", {class: "tk-namebox"}, ui.name, ui.nameEdit);
     ui.state = slot("span", "tk-state");
-    ui.stage = slot("span", "tk-stage");
-    Status.card(ui.stage.node, stageCardNow);
-    ui.stage.node.setAttribute("role", "group");
-    Status.phase(ui.stage.node);
-    ui.checks = slot("span", "tk-checks");
     ui.ctx = slot("span", "tk-ctx");
     Status.card(ui.ctx.node, ctxCard);
     ui.moreBtn = h("button", {type: "button", class: "tk-icon tk-morebtn", "aria-haspopup": "menu", "aria-expanded": "false", title: t("desk.menu.more"), "aria-label": t("desk.menu.more")}, icon(["M3 8h.01M8 8h.01M13 8h.01"], 16));
@@ -673,14 +667,22 @@
     ui.menu.addEventListener("click", (event) => { if (event.target.closest("a,button")) setTimeout(closeMenu, 0); });  // after the click has done its work
     document.addEventListener("click", (event) => { if (menuOpen && !ui.more.contains(event.target)) closeMenu(); });
     document.addEventListener("keydown", (event) => { if (event.key === "Escape" && menuOpen) { closeMenu(); ui.moreBtn.focus(); } });
-    ui.head = h("header", {class: "tk-head"}, ui.back, ui.nameBox, ui.state.node, ui.stage.node, ui.checks.node, h("span", {class: "tk-sp"}), ui.ctx.node, h("span", {class: "tk-tools"}, ui.more));
+    // The head (front-end rework, F2/F10): the name, then one line with the stages, the TODO, the time and the credits of all rounds. Right: the state as a dot and a word, the brain level when the
+    // board has one, the context only when it fills, and three icons: the report, This task (its settings) and the menu. What the old info line said is in the hover cards of these marks.
+    Status.card(ui.name, factsCard, "");
+    ui.brain = slot("span", "tk-brain-slot");
+    ui.report = slot("span", "tk-report-slot");
+    ui.setBtn = h("button", {type: "button", class: "tk-icon tk-setbtn", "aria-haspopup": "dialog", "aria-label": t("desk.rw.set.title")}, icon(SLIDERS, 16));
+    ui.setBtn.addEventListener("click", () => openTaskSettings());
+    Status.card(ui.setBtn, settingsCard, t("desk.rw.set.title"));
+    ui.setDot = h("i", {class: "tk-setdot", hidden: ""});
+    ui.setBtn.append(ui.setDot);
+    ui.head = h("header", {class: "tk-head"}, ui.back, ui.nameBox, h("span", {class: "tk-sp"}), ui.state.node, ui.brain.node, ui.ctx.node, h("span", {class: "tk-tools"}, ui.report.node, ui.setBtn, ui.more));
     ui.infoL = slot("div", "tk-info-l");
     ui.rounds = slot("span", "tk-rounds");
     ui.pill = slot("span", "tk-pill");
     ui.reopen = slot("span", "tk-rv");
-    ui.review = slot("span", "tk-rv");
-    ui.envs = slot("span", "tk-rv tk-env");
-    ui.info = h("div", {class: "tk-info"}, ui.infoL.node, ui.rounds.node, ui.reopen.node, ui.review.node, ui.envs.node, ui.pill.node);
+    ui.info = h("div", {class: "tk-info tk-line2"}, ui.infoL.node, ui.rounds.node, ui.reopen.node, ui.pill.node);
     ui.forks = slot("div", "tk-forks sub");
     ui.wait = h("div", {class: "tk-wait"});
     ui.tabs = h("div", {class: "tk-tabs"});
@@ -705,9 +707,97 @@
   const fact = (label, value) => h("div", {class: "tk-fact"}, h("span", {class: "sub"}, label), h("span", null, value));
   function factsCard() {
     const known = (label, value) => fact(t("desk.fact." + label), value);
-    return {sig: JSON.stringify([desk.kind, desk.tier, desk.round, desk.created_at, desk.updated_at, desk.domains, desk.autorun]), build: () => h("div", {class: "tk-facts"},
-      known("kind", t("task.kind." + (desk.kind || "none"))), known("tier", t("task.tier." + (desk.tier || "none"))), known("round", String(desk.round)), known("opened", when(desk.created_at, 0, 16)), known("changed", when(desk.updated_at, 0, 16)),
-      desk.domains.length ? known("domains", desk.domains.join(", ")) : null, desk.autorun ? known("autorun", t("desk.autorun")) : null)};
+    return {sig: JSON.stringify([desk.name, desk.title, desk.kind, desk.tier, desk.round, desk.created_at, desk.updated_at, desk.domains, desk.autorun, desk.forked_from, desk.forked_to]), build: () => h("div", {class: "tk-facts"},
+      fact(t("desk.rw.name.task"), desk.name), desk.title ? fact(t("desk.rw.name.shown"), desk.title) : null,
+      desk.status === "new" ? null : [known("kind", t("task.kind." + (desk.kind || "none"))), known("tier", t("task.tier." + (desk.tier || "none"))), known("round", String(desk.round)), known("opened", when(desk.created_at, 0, 16)), known("changed", when(desk.updated_at, 0, 16) + " \u00b7 " + agoText(desk.updated_at))],
+      desk.domains.length ? known("domains", desk.domains.join(", ")) : null, desk.autorun ? known("autorun", t("desk.autorun")) : null,
+      desk.forked_from ? fact(t("desk.forked.from"), desk.forked_from) : null, desk.forked_to.length ? fact(t("desk.forked.to"), desk.forked_to.join(", ")) : null)};
+  }
+
+  // --- the marks of the head (front-end rework, F2/F10) ----------------------------------------------------------------------------------
+  const SLIDERS = ["M2.5 4.5h6.5M12 4.5h1.5M2.5 11.5h1.5M7 11.5h6.5", "M10.5 3v3M5.5 10v3"];
+  const REPORT = ["M4 2.5h5.5L12.5 5.5v8h-8.5z", "M9.5 2.5v3h3", "M6.5 11.5V9M8.5 11.5V7.5M10.5 11.5V9.5"];
+  const COINS = ["M3 4.6c0 1.1 2.2 2 5 2s5-.9 5-2-2.2-2-5-2-5 .9-5 2z", "M3 4.6v6.8c0 1.1 2.2 2 5 2s5-.9 5-2V4.6M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"];
+  const BRAIN = ["M6 2.8a2 2 0 0 0-2 2 2.2 2.2 0 0 0-1.4 3.4A2.2 2.2 0 0 0 4.4 12a2 2 0 0 0 3.1 1V3.6A2 2 0 0 0 6 2.8z", "M10 2.8a2 2 0 0 1 2 2 2.2 2.2 0 0 1 1.4 3.4 2.2 2.2 0 0 1-1.8 3.8 2 2 0 0 1-3.1 1V3.6A2 2 0 0 1 10 2.8z"];
+  const CHECK = ["M3.5 8.5l3 3 6-7"];
+  // The state: a dot and one word (RULES 3). The long words of the state and their reason are the hover card; a press on its way still shows beside it (INTENT).
+  const STATE_KINDS = [["starting", "starting"], ["bad", "failed"], ["hot", "waits"], ["run", "working"], ["idle", "quiet"], ["lost", "nosession"]];
+  function stateMark(row, live) {
+    const plain = confirmedTag(row, live);
+    const long = plain.textContent.trim(), why = plain.title && plain.title !== long ? plain.title : "";
+    let kind = row.status === "closed" ? "done" : row.status === "new" ? "new" : row.paused_since ? "paused" : "";
+    if (!kind) { const hit = STATE_KINDS.find(([cls]) => plain.classList.contains(cls)); kind = hit ? hit[1] : "quiet"; }
+    const node = h("span", {class: "tk-st k-" + kind, tabindex: "0", title: [long, why].filter(Boolean).join("\n")},
+      kind === "done" ? icon(CHECK, 13) : kind === "starting" ? spinner() : h("i", {class: "tk-st-d"}), h("span", {class: "tk-st-w"}, t("desk.rw.state." + kind)));
+    return typeof INTENT !== "undefined" && row && row.name ? INTENT.wrap(node, row.name) : node;
+  }
+  // The context, only when it fills: a gauge and the percent; the card is the one of the old bar.
+  function ctxMark(meter) {
+    const level = ctxLevel(meter);
+    return h("span", {class: "tk-ctxm " + level}, icon(["M2.5 11a5.5 5.5 0 1 1 11 0", "M8 11l2.6-3"], 14), h("b", null, Math.round(meter.percent) + "%"));
+  }
+  // The brain level (brain-route API: row `think` {mode, level, max_level, max_reason, multiplier}): a magenta mark only when the board chooses the model and the level is on.
+  const BRAIN_NAMES = ["off", "deep", "smart", "max"];
+  const brainOf = () => { const found = desk.think; return found && found.mode === "harness" && typeof found.level === "number" && !desk.past ? found : null; };
+  const brainName = (level) => t("desk.rw.brain." + (BRAIN_NAMES[level] || "off"));
+  const times = (value) => (typeof value === "number" && isFinite(value) ? "\u00d7" + (Math.round(value * 10) / 10) : "");
+  function brainMark(think) {
+    if (!think.level) return null;
+    const tip = [t("desk.rw.brain.tip", {level: brainName(think.level)}), think.multiplier ? t("desk.rw.brain.tip.times", {times: times(think.multiplier)}) : "", think.max_reason ? t("desk.rw.brain.max." + think.max_reason) : ""].filter(Boolean).join("\n");
+    return h("span", {class: "tk-brain l" + think.level, tabindex: "0", title: tip}, icon(BRAIN, 13), h("span", null, brainName(think.level)), think.multiplier ? h("span", {class: "tk-brain-x"}, times(think.multiplier)) : null);
+  }
+  // The report of the task (time and usage): an icon of the head; Save as HTML is at the top of that page.
+  function reportIcon() {
+    if (saved || !desk.report) return null;
+    return h("a", {class: "tk-icon tk-reportbtn", href: desk.report.split("/").map(encodeURIComponent).join("/"), title: t("desk.rw.report.tip"), "aria-label": t("desk.rw.report")}, icon(REPORT, 16));
+  }
+  // Every stage as a short bar, the one that is now named beside them; the card of the stages on hover (the same card the ribbon had).
+  function stageBar(found) {
+    const now = found.steps.find((step) => !["done", "todo"].includes(step.kind)) || [...found.steps].reverse().find((step) => step.kind === "done") || found.steps[0];
+    const node = h("span", {class: "tk-stagebar", tabindex: "0", role: "group", "aria-label": t("board.status.stage.title") + ": " + found.steps.map((step) => step.label + " " + step.text).join(", ")},
+      h("span", {class: "tk-segs"}, found.steps.map((step) => h("i", {class: "k-" + step.kind}))), h("span", {class: "tk-stage-n"}, now ? now.label : ""),
+      found.review ? h("span", {class: "tk-revmark"}, found.review.states.map((kind) => h("i", {class: "k-" + kind}))) : null);
+    return Status.card(node, stageCardNow);
+  }
+  function todoBar(todo) {
+    const node = h("button", {type: "button", class: "tk-todobar", title: t("desk.rw.todo.tip", {done: todo.done, total: todo.total})},
+      h("span", {class: "tk-todo-t"}, h("i", {style: "width:" + Math.round(100 * todo.done / Math.max(1, todo.total)) + "%"})), h("span", null, todo.done + "/" + todo.total));
+    node.addEventListener("click", () => goTab("todo"));
+    return node;
+  }
+  // Time and credits of all rounds (the board's row: `brief`), the round that is open in the card. None known: no mark.
+  const roundsLine = (brief, pick, show) => [brief.current ? fact(t("desk.rw.round.this"), show(pick(brief.current))) : null, brief.current ? fact(t("desk.rw.round.earlier"), show(Math.max(0, (pick(brief) || 0) - (pick(brief.current) || 0)))) : null, fact(t("desk.rw.round.all"), show(pick(brief)))];
+  function timeMark(brief) {
+    if (!brief || typeof brief.active_s !== "number") return null;
+    const card = () => ({sig: JSON.stringify(brief), build: () => h("div", {class: "tk-facts"}, h("div", {class: "st-head"}, t("desk.rw.time.title")), roundsLine(brief, (one) => one.active_s, clock),
+      typeof brief.waiting_s === "number" ? fact(t("desk.rw.time.waited"), clock(brief.waiting_s)) : null, h("p", {class: "set-tip"}, t("desk.rw.time.tip")))});
+    return Status.card(h("span", {class: "tk-num"}, icon(CLOCK, 13), h("b", null, clock(brief.active_s))), card, t("desk.rw.time.title"));
+  }
+  function creditsMark(brief, chat, room) {
+    const known = brief && typeof brief.aiu === "number";
+    const model = chat && chat.bound && chat.model ? chat : null;
+    if (!known && !model) return null;
+    const card = () => ({sig: JSON.stringify([brief, model && [model.model, model.model_name, model.effort, model.fusion], room]), build: () => {
+      const level = model && model.effort ? model.effort : "";
+      return h("div", {class: "tk-facts"}, h("div", {class: "st-head"}, t("desk.rw.credits.title")), known ? roundsLine(brief, (one) => one.aiu, (value) => (typeof value === "number" ? amount(value) : "-")) : null,
+        known && typeof brief.premium_requests === "number" ? fact(t("report.kpi.premium"), amount(brief.premium_requests)) : null,
+        model ? [h("div", {class: "st-head tk-cx-h"}, t("desk.rw.credits.now")), fact(t("desk.set.model"), modelWords(model, model.model_name || model.model)), level ? fact(t("desk.set.thinking"), level) : null,
+          room ? fact(t("desk.fact.window"), tokensShort(room)) : null, fusionChat(model) ? h("p", {class: "set-tip"}, modelTip(model, "")) : null] : null);
+    }});
+    return Status.card(h("span", {class: "tk-num"}, icon(COINS, 13), h("b", null, known ? amount(brief.aiu) : "-")), card, t("desk.rw.credits.title"));
+  }
+  // The card of This task: what the old pills of the head said (checks, what is open to the agent, the host, the pairing, the tickets, the context); a click opens the window.
+  function settingsCard() {
+    const info = full.settings, allow = desk.allow || {}, links = desk.links || [];
+    const chat = view.chat, meter = chat && chat.bound && chat.context && typeof chat.context.percent === "number" ? chat.context : null;
+    const opened = [...(allow.open || []).map((item) => item.name), ...(allow.links && allow.links.open ? [t("desk.set.open.links")] : [])];
+    return {sig: JSON.stringify([info && [info.n, info.after_n], opened, links.map((item) => item.ref), desk.vscode, chat && chat.bound, meter && meter.percent]), build: () => h("div", {class: "tk-facts"},
+      h("div", {class: "st-head"}, t("desk.rw.set.title")),
+      fact(t("desk.rw.set.envs"), opened.length ? opened.join(", ") : t("desk.set.open.off")),
+      info ? fact(t("desk.rw.set.checks"), String(full.status === "closed" ? info.after_n || 0 : info.n || 0)) : null,
+      fact(t("desk.rw.set.tickets"), links.length ? links.map((item) => item.ref).join(", ") : t("desk.set.open.off")),
+      served() && desk.vscode ? fact(t("desk.rw.set.host"), desk.vscode.ready ? t(chat && !chat.bound ? "board.vscode.nochat" : "board.vscode.ready") : t("board.vs.why." + (desk.vscode.why || "starting"))) : null,
+      meter ? fact(t("desk.ctx.label"), Math.round(meter.percent * 10) / 10 + "%") : null)};
   }
 
   // The chat's model as one chip (1.6.109): a short name and a gauge of the thinking level, one bar for each level the model has. Its card says the full name, the level and the window.
@@ -763,47 +853,36 @@
       ui.nameEdit.hidden = !(served() && !desk.past && !saved);
       document.title = t("desk.title", {name: shown});
     }
-    const state = stateTag(desk, live);
-    if (!state.title) state.title = state.textContent;
+    const state = stateMark(desk, live);
     ui.state.set(state.className + "|" + state.textContent + "|" + state.title, () => state);
 
     const found = desk.stages && desk.status !== "new" ? Status.stages(desk, live) : null;
     if (saved && found) found.steps.forEach((step) => { if (!isNaN(step.since)) { step.s = Math.max(0, (Date.parse(desk.as_of) - step.since) / 1000); step.since = NaN; } });  // a saved copy does not count on: the time is as of the day it was saved
     view.stages = found;
-    ui.stage.set(found ? JSON.stringify(found) : "", () => (found ? Status.ribbon(found, true) : null));
-    if (found) ui.stage.node.setAttribute("aria-label", t("board.status.stage.title") + ": " + found.steps.map((step) => step.label + " " + step.text).join(", "));
-    ui.checks.set(found && found.review ? JSON.stringify([found.review, ownTab("review")]) : "", () => (found && found.review ? Status.checks(found.review, ownTab("review") ? () => goTab("review") : null) : null));
 
     const bound = Boolean(chat && chat.bound);
     const meter = bound && chat.context && typeof chat.context.percent === "number" ? chat.context : null;
-    ui.ctx.set(bound ? JSON.stringify(meter ? [meter.percent, meter.limit, meter.notice] : null) : "", () => (bound ? ctxBar(meter ? meter.percent : null, meter) : null));
-    if (bound) ui.ctx.node.setAttribute("aria-label", meter ? t("board.status.context", {percent: Math.round(meter.percent * 10) / 10, used: amount(meter.used), window: amount(meter.window)}) : t("desk.ctx.unknown"));
+    const ctxShown = Boolean(meter && ctxLevel(meter));  // the context is on the head only when it fills (over its notice); else it is a line of the This task card
+    ui.ctx.set(ctxShown ? JSON.stringify([meter.percent, meter.limit, meter.notice]) : "", () => (ctxShown ? ctxMark(meter) : null));
+    if (ctxShown) ui.ctx.node.setAttribute("aria-label", t("board.status.context", {percent: Math.round(meter.percent * 10) / 10, used: amount(meter.used), window: amount(meter.window)}));
+    ui.ctx.node.hidden = !ctxShown;
     paintMenu(false);
+    const think = brainOf();
+    ui.brain.set(think ? JSON.stringify(think) : "", () => (think ? brainMark(think) : null));
+    ui.report.set(JSON.stringify([desk.report, saved]), () => reportIcon());
+    ui.setDot.hidden = !(live && desk.vscode && !desk.vscode.ready);  // the host is not linked: a red dot on This task (its card says why); the banner of the page says it too
 
-    const kindName = t("task.kind." + (desk.kind || "none"));
     const room = bound && chat.window ? chat.window : meter ? meter.window : 0;
-    const changed = desk.status === "new" ? "" : agoText(desk.updated_at);
-    ui.infoL.set(JSON.stringify([desk.kind, desk.tier, desk.status, desk.round, desk.created_at, desk.updated_at, changed, desk.domains, desk.autorun, bound && [chat.model, chat.model_name, chat.effort, chat.fusion, room], desk.settings && desk.settings.models && desk.settings.models.length]), () => {
-      const nodes = [];
-      if (desk.status !== "new" && desk.kind) nodes.push(Status.card(kindIcon(desk.kind, t("desk.info.kind", {kind: kindName})), factsCard, t("desk.info.kind", {kind: kindName})));
-      if (bound && chat.model) nodes.push(modelChip(chat, room));
-      if (desk.status !== "new") {  // a task not started has no kind, no round, no dates. The tier and the round are in the card; the round is on the tabs of the rounds too
-        nodes.push(Status.card(h("span", {class: "tk-meta"}, h("span", {class: "tk-when"}, icon(CLOCK, 13), changed)), factsCard, t("desk.fact.label")), desk.autorun ? tag(t("desk.autorun"), "good") : null);
-      }
-      return nodes;
+    const brief = desk.brief || null;
+    ui.infoL.set(JSON.stringify([desk.status, found, desk.todo, brief, desk.autorun, bound && [chat.model, chat.model_name, chat.effort, chat.fusion, room]]), () => {
+      if (desk.status === "new") return null;  // a task not started has no stages, no steps, no time
+      return [found ? stageBar(found) : null, desk.todo && desk.todo.total ? todoBar(desk.todo) : null, timeMark(brief), creditsMark(brief, chat, room), desk.autorun ? tag(t("desk.autorun"), "good") : null];
     });
     ui.rounds.set(JSON.stringify([roundNumbers(), desk.past && desk.past.round, routeWait && wantRound]), () => roundSwitch());  // the numbers, not the rounds themselves (hundreds of KB on a long task, on every drawing)
     const canReopen = served() && full.status === "closed" && !desk.past && !handedOff(desk) && Boolean(desk.reopen) && SERVE.runs("reopen") && typeof REOPEN !== "undefined";  // 1.8.21: a closed task, not an earlier round's view
     ui.reopen.set(canReopen ? JSON.stringify(desk.reopen) : "", () => (canReopen ? REOPEN.pill(desk.name, desk.reopen) : null));
-    ui.review.set(JSON.stringify([full.settings && [full.settings.n, full.settings.max_n], full.status, desk.past && full.round]), () => reviewButton());
-    ui.envs.set(JSON.stringify([desk.allow, full.status]), () => envButton());
-    ui.pill.set(live ? JSON.stringify([desk.vscode, chat && chat.bound]) : "", () => (live ? [SHELL.vsPill(desk.vscode, chat), SERVE.pairMark(true)] : null));
-    const links = desk.links || [];  // outside items the task names (1.7.15): a chip each, the address opens in a new tab; on a served open task each can be taken away, and one added (1.7.20)
-    const canLink = served() && full.status === "open" && !desk.past && SERVE.runs("task link");
-    ui.forks.set(JSON.stringify([desk.forked_from, desk.forked_to, links, canLink, canLink && linking.open, canLink && linking.error, desk.link_types]), () => (desk.forked_from || desk.forked_to.length || links.length || canLink ? [
-      links.map((item) => linkChip(item, canLink)), canLink ? linkAdd() : null,
-      desk.forked_from ? [t("desk.forked.from") + " ", taskLink(desk.forked_from)] : null, desk.forked_from && desk.forked_to.length ? " · " : null,
-      desk.forked_to.length ? [t("desk.forked.to") + " ", desk.forked_to.map((name, index) => [index ? ", " : "", taskLink(name)])] : null] : null));
+    ui.pill.set(live ? JSON.stringify([desk.vscode, chat && chat.bound]) : "", () => (live ? [SHELL.vsPill(desk.vscode, chat), SERVE.pairMark(true)] : null));  // shown only when something is wrong (desk.css): all well, they are lines of the This task card
+    ui.forks.set("", () => null);  // 1.9.x rework: the forks are in the card of the name, the linked tickets in This task
     document.documentElement.style.setProperty("--tkh", ui.head.offsetHeight + "px");  // the tab bar sticks under the header
     if (!ui.headWatch && typeof ResizeObserver === "function") {  // and again when the header changes height without a drawing (the window made narrow and wide again)
       ui.headWatch = new ResizeObserver(() => document.documentElement.style.setProperty("--tkh", ui.head.offsetHeight + "px"));
@@ -1000,6 +1079,143 @@
     button.addEventListener("click", () => { keepEnvs(false); show(pop.hidden); });
     if (keptEnvs()) { keepEnvs(false); setTimeout(() => show(true), 0); }
     return [button, pop];
+  }
+
+  // --- This task (F8): one window for what was the row of pills at the head: Environments (a switch each), Checks (a stepper), Brain & tickets. Nothing changes until Apply;
+  // Apply runs each change as the old pills did (task allow, review set, task link, /api/think), one after the other, and the window closes when all went through.
+  const SHIELD_OK = ["M8 1.8l4.8 1.9v3.7c0 3-2 5.5-4.8 6.8-2.8-1.3-4.8-3.8-4.8-6.8V3.7L8 1.8z", "M5.8 8l1.6 1.6 2.9-3"];
+  const SHIELD_PAUSE = ["M8 1.8l4.8 1.9v3.7c0 3-2 5.5-4.8 6.8-2.8-1.3-4.8-3.8-4.8-6.8V3.7L8 1.8z", "M6.8 6v4M9.2 6v4"];
+  const BAN = ["M8 14a6 6 0 1 0 0-12 6 6 0 0 0 0 12z", "M3.8 3.8l8.4 8.4"];
+  const ARROW_OUT = ["M6 3.5h6.5V10", "M12.5 3.5L4 12"];
+  const LINK = ["M6.5 9.5l3-3", "M7.2 4.8l1-1a2.6 2.6 0 0 1 3.7 3.7l-1 1", "M8.8 11.2l-1 1a2.6 2.6 0 0 1-3.7-3.7l1-1"];
+  let settingsOpen = null;
+  function toggle(on, label, disabled) {
+    const box = h("input", {type: "checkbox", role: "switch", class: "tk-switch", "aria-label": label, disabled: disabled ? "disabled" : null});
+    box.checked = Boolean(on);
+    return box;
+  }
+  function openTaskSettings() {
+    if (settingsOpen) return;
+    const opener = document.activeElement;
+    const info = full.settings, allow = desk.allow || {}, every = Array.isArray(allow.all) ? allow.all : [], links = allow.links;
+    const live = served() && !saved;
+    const open = live && full.status === "open";
+    const canAllow = open && SERVE.runs("task allow"), canReview = live && Boolean(info) && SERVE.runs("review set") && (full.status === "open" || (full.status === "closed" && !desk.past)), canLink = open && !desk.past && SERVE.runs("task link");
+    const think = brainOf();
+    const errors = h("p", {class: "bad tk-dlg-err", role: "alert"});
+    // Environments
+    const boxes = new Map();
+    const stateIcon = (item) => {
+      const why = item.why ? t("desk.set.open.why." + item.why, {name: item.name}) : "";
+      const [paths, cls, word] = item.why === "locked" || item.why === "no" ? [BAN, "", t("desk.set.open.why.short." + item.why)] : item.why === "read-only" ? [SHIELD_PAUSE, "warm", t("desk.set.open.why.short.read-only")] : item.access ? [SHIELD_OK, "", t("desk.set.open.readonly")] : [null, "", ""];
+      return paths ? h("span", {class: "tk-envst " + cls, tabindex: "0", title: [word, why].filter(Boolean).join("\n")}, icon(paths, 14)) : h("span", {class: "tk-envst"});
+    };
+    const envRows = every.map((item) => {
+      const box = toggle(item.open, item.name, !canAllow || (item.why && !item.open));
+      boxes.set(item.name, {box, was: Boolean(item.open)});
+      return h("label", {class: "tk-row" + (item.why && !item.open ? " off" : ""), title: item.group || ""}, h("span", {class: "tk-row-n"}, h("b", null, item.name), item.env ? tag(item.env.toUpperCase(), item.env === "prod" ? "hot" : "") : null), stateIcon(item), box);
+    });
+    const linkBox = links ? toggle(links.open, t("desk.set.open.links"), !canAllow) : null;
+    if (links) envRows.push(h("label", {class: "tk-row", title: links.open ? t("desk.set.open.links.on.tip", {systems: links.systems.join(", ")}) : t("desk.set.open.links.off.tip", {systems: links.systems.join(", ")})},
+      h("span", {class: "tk-row-n"}, h("b", null, t("desk.set.open.links")), h("span", {class: "sub"}, links.refs.join(", "))), h("span", {class: "tk-envst"}), linkBox));
+    // Checks
+    const closed = full.status === "closed";
+    const checksWas = info ? (closed ? info.after_n || 0 : info.n || 0) : 0;
+    let checks = checksWas;
+    const value = h("b", {class: "tk-step-v", "aria-live": "polite"}, checks ? String(checks) : t("desk.rv.off"));
+    const less = h("button", {type: "button", class: "tk-step-b", "aria-label": t("desk.rw.set.less")}, "−");
+    const more = h("button", {type: "button", class: "tk-step-b", "aria-label": t("desk.rw.set.more")}, "+");
+    const stepTo = (n) => { checks = Math.max(0, Math.min(info ? info.max_n : 0, n)); value.textContent = checks ? String(checks) : t("desk.rv.off"); less.disabled = !canReview || checks <= 0; more.disabled = !canReview || !info || checks >= info.max_n; };
+    less.addEventListener("click", () => stepTo(checks - 1));
+    more.addEventListener("click", () => stepTo(checks + 1));
+    stepTo(checks);
+    // Brain: the four-level slider, only when the board has the data (brain-route)
+    let level = think ? think.level : 0;
+    const levelName = h("span", {class: "tk-brain-name"});
+    const range = think ? h("input", {type: "range", class: "tk-brain-slide", min: "0", max: String(think.max_level || 3), step: "1", value: String(level), "aria-label": t("desk.rw.set.brain"), disabled: open ? null : "disabled"}) : null;
+    const paintLevel = () => { levelName.textContent = brainName(level) + (level && think.multiplier && level === think.level ? " " + times(think.multiplier) : ""); levelName.className = "tk-brain-name l" + level; if (range) range.style.setProperty("--at", (100 * level / Math.max(1, Number(range.max))) + "%"); };
+    if (range) { range.addEventListener("input", () => { level = Number(range.value); paintLevel(); }); paintLevel(); }
+    // Tickets: chips with x, a box and Link; added and taken away on Apply
+    const now = (desk.links || []).map((item) => item.ref);
+    const keep = new Set(now), added = [];
+    const chips = h("div", {class: "tk-chips"});
+    const paintChips = () => fill(chips, [...now.filter((ref) => keep.has(ref)), ...added].map((ref) => {
+      const item = (desk.links || []).find((one) => one.ref === ref);
+      const off = h("button", {type: "button", class: "tk-chip-x", "aria-label": t("desk.links.remove") + " " + ref, title: t("desk.links.remove"), disabled: canLink ? null : "disabled"}, "×");
+      off.addEventListener("click", () => { if (keep.has(ref)) keep.delete(ref); else added.splice(added.indexOf(ref), 1); paintChips(); });
+      const body = item && item.url ? h("a", {href: item.url, target: "_blank", rel: "noopener noreferrer", title: [item.label ? item.label + " " + item.id : ref, item.url].join("\n")}, icon(ARROW_OUT, 11), ref) : h("span", {title: item ? t("desk.link.nourl") : t("desk.rw.set.tickets.new")}, ref);
+      return h("span", {class: "tk-chip" + (item ? "" : " new")}, body, off);
+    }));
+    paintChips();
+    const types = desk.link_types || [];
+    const ticketIn = h("input", {type: "text", class: "tk-ticket-in", maxlength: 80, autocomplete: "off", spellcheck: "false", placeholder: types.length ? types[0].type + ":300100" : t("desk.links.ph"), "aria-label": t("desk.links.add"), disabled: canLink ? null : "disabled"});
+    const ticketSay = h("p", {class: "bad tk-field-err"});
+    const linkGo = h("button", {type: "button", class: "act big", disabled: canLink ? null : "disabled"}, t("desk.links.go"));
+    const addTicket = () => {
+      const ref = ticketIn.value.trim(), kind = ref.split(":")[0];
+      ticketSay.textContent = "";
+      if (!ref) return;
+      if (!LINK_FORM.test(ref)) { ticketSay.textContent = /^[a-z][a-z0-9]{0,15}:[A-Za-z0-9._#/-]+$/.test(ref) ? t("desk.links.long") : t("desk.links.bad"); return; }
+      if (types.length && !types.some((one) => one.type === kind)) { ticketSay.textContent = t("desk.links.type", {type: kind, types: types.map((one) => one.type).join(", ")}); return; }
+      if (now.includes(ref)) keep.add(ref); else if (!added.includes(ref)) added.push(ref);
+      ticketIn.value = ""; paintChips();
+    };
+    linkGo.addEventListener("click", addTicket);
+    ticketIn.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); addTicket(); } });
+    // the window
+    const section = (paths, title, tip, rows) => h("section", {class: "tk-dlg-sec"}, h("h3", {class: "tk-dlg-h", tabindex: "0", title: tip}, icon(paths, 15), title), rows);
+    const cancel = h("button", {type: "button", class: "act big"}, t("desk.set.open.cancel"));
+    const apply = h("button", {type: "button", class: "act hot live big"}, t("desk.set.open.apply"));
+    const x = h("button", {type: "button", class: "tk-icon tk-dlg-x", "aria-label": t("board.serve.cancel")}, icon(["M4 4l8 8M12 4l-8 8"], 14));
+    const dialog = h("div", {class: "tk-dlg", role: "dialog", "aria-modal": "true", "aria-label": t("desk.rw.set.title")},
+      h("div", {class: "tk-dlg-top"}, h("div", null, h("h2", null, t("desk.rw.set.title")), h("p", {class: "sub"}, t("desk.rw.set.sub"))), x),
+      h("div", {class: "tk-dlg-body"},
+        section(DOOR, t("desk.rw.set.envs"), [t("desk.set.open.tip.pick"), t("desk.set.open.account"), canAllow ? "" : t("desk.set.open.cannot")].filter(Boolean).join("\n\n"),
+          envRows.length ? envRows : h("p", {class: "sub"}, t("desk.set.open.none.listed"))),
+        info ? section(SHIELD, t("desk.rw.set.checks.h"), [t(closed ? "desk.rv.after.hint" : "desk.rv.hint"), t("desk.rv.cost"), desk.past ? t("desk.rv.current", {round: full.round}) : ""].filter(Boolean).join("\n\n"),
+          h("div", {class: "tk-row"}, h("span", {class: "tk-row-n"}, h("b", null, t(closed ? "desk.rv.after" : "desk.rw.set.checks.row"))), h("span", {class: "tk-step"}, less, value, more))) : null,
+        section(think ? BRAIN : LINK, think ? t("desk.rw.set.brain.h") : t("desk.rw.set.tickets"), t("desk.rw.set.brain.tip"),
+          [range ? h("div", {class: "tk-row"}, h("span", {class: "tk-row-n"}, h("b", null, t("desk.rw.set.brain"))), h("span", {class: "tk-brain-ctl"}, range, levelName)) : null,
+            h("div", {class: "tk-row tk-row-col"}, think ? h("b", null, t("desk.rw.set.tickets")) : null, chips, h("div", {class: "tk-ticket-add"}, ticketIn, linkGo), ticketSay)])),
+      errors, h("div", {class: "tk-dlg-foot"}, cancel, apply));
+    const scrim = h("div", {class: "tk-dlg-scrim"}, dialog);
+    const close = () => { scrim.remove(); settingsOpen = null; document.removeEventListener("keydown", onKey, true); if (opener && opener.focus) opener.focus(); };
+    const onKey = (event) => {
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); return; }
+      if (event.key !== "Tab") return;
+      const all = [...dialog.querySelectorAll("button:not([disabled]),a[href],input:not([disabled]),[tabindex='0']")].filter((node) => node.offsetParent !== null);
+      if (!all.length) return;
+      const first = all[0], last = all[all.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); } else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    };
+    document.addEventListener("keydown", onKey, true);
+    scrim.addEventListener("mousedown", (event) => { if (event.target === scrim) close(); });
+    x.addEventListener("click", close);
+    cancel.addEventListener("click", close);
+    const changes = () => {
+      const steps = [];
+      const wanted = [...boxes].filter(([, one]) => one.box.checked).map(([name]) => name);
+      if ([...boxes].some(([, one]) => one.box.checked !== one.was)) steps.push(() => ACTIONS.call("/api/act", {action: "task allow", task: desk.name, env: wanted.join(","), runner: "set", step: "act"}, {act: "allow"}));
+      if (linkBox && linkBox.checked !== Boolean(links.open)) steps.push(() => ACTIONS.call("/api/act", {action: "task allow", task: desk.name, env: "links", runner: linkBox.checked ? "on" : "off", step: "act"}, {act: "allow"}));
+      if (info && checks !== checksWas) steps.push(() => ACTIONS.call("/api/act", {action: "review set", task: desk.name, n: checks, step: "act"}, {act: "review set"}));
+      if (think && range && level !== think.level) steps.push(() => SERVE.post("/api/think", {task: desk.name, step: "set", level}));
+      for (const ref of now.filter((one) => !keep.has(one))) steps.push(() => ACTIONS.call("/api/act", {action: "task link", task: desk.name, env: ref, runner: "off", step: "act"}, {act: "task link"}));
+      for (const ref of added) steps.push(() => ACTIONS.call("/api/act", {action: "task link", task: desk.name, env: ref, runner: "on", step: "act"}, {act: "task link"}));
+      return steps;
+    };
+    apply.addEventListener("click", () => {
+      if (ticketIn.value.trim()) { addTicket(); if (ticketSay.textContent) return; }
+      const steps = changes();
+      if (!steps.length) { close(); return; }
+      apply.disabled = true; cancel.disabled = true; errors.textContent = "";
+      apply.replaceChildren(spinner(), " " + t("desk.rw.set.applying"));
+      steps.reduce((chain, step) => chain.then(step), Promise.resolve()).then(() => { close(); SERVE.done(); },
+        (error) => { apply.disabled = false; cancel.disabled = false; apply.textContent = t("desk.set.open.apply"); errors.textContent = String((error && error.message) || error); SERVE.done(); });
+    });
+    document.body.append(scrim);
+    settingsOpen = close;
+    const first = dialog.querySelector("input:not([disabled]),button.tk-step-b:not([disabled])") || apply;
+    first.focus();
   }
 
   // "Independent review" (1.6.33): a setting of the task, at the head of its page, not of a message. A click runs `task review set`, as at a terminal; `[review]=n` in a prompt still does the same, and is not shown.
@@ -1243,13 +1459,28 @@
 
   const CARD_WORDS = {"confirm-req": "task.waiting.req", "approve-plan": "task.waiting.plan", "approve-promote": "task.waiting.promote"};  // two cards can stand together: each says what it is about
 
+  // A card of a decision (front-end rework, RULES 5): one sentence (with the link to what is read first), Details, and one primary button. What the card said before is under Details.
+  const shownDetails = new Set();  // the cards whose Details are open, kept when the card is drawn again
+  function detailsToggle(key, body) {
+    const open = shownDetails.has(key);
+    const button = h("button", {type: "button", class: "act tk-det-b", "aria-expanded": String(open)}, t("desk.rw.details"));
+    const box = h("div", {class: "tk-det", hidden: open ? null : ""}, body);
+    button.addEventListener("click", () => { const now = box.hidden; box.hidden = !now; button.setAttribute("aria-expanded", String(now)); if (now) shownDetails.add(key); else shownDetails.delete(key); });
+    return [button, box];
+  }
+  function readLink(tab, label) {
+    if (!tab || !visible(tab) || tab === current) return null;
+    const link = h("button", {type: "button", class: "linkish tk-read"}, label);
+    link.addEventListener("click", () => goTab(tab));
+    return link;
+  }
   function strongCard(item, notes) {
     const row = actionRow();
     const tab = JUMPS[item.action];
-    return h("section", {class: "tk-need strong", "data-action": item.action},
-      h("div", {class: "tk-need-h"}, tag(CARD_WORDS[item.action] ? t(CARD_WORDS[item.action]) : desk.waiting ? waitText(desk) : t("desk.actions.title"), "hot"), waitedLine()),
-      h("p", {class: "tk-need-p"}, hintOf(item)), notes,
-      h("div", {class: "tk-need-go"}, talkButtons(row, item), jumpButton(tab, t("desk.jump." + tab))));
+    const [details, box] = detailsToggle(item.action, [h("div", {class: "tk-need-h"}, tag(CARD_WORDS[item.action] ? t(CARD_WORDS[item.action]) : desk.waiting ? waitText(desk) : t("desk.actions.title"), "hot"), waitedLine()),
+      h("p", {class: "tk-need-p"}, hintOf(item)), notes, offersChat(item) ? h("div", {class: "tk-need-go"}, goOnButton(row.name)) : null]);
+    return h("section", {class: "tk-need strong tk-one", "data-action": item.action},
+      h("div", {class: "tk-one-row"}, h("p", {class: "tk-one-s"}, t("desk.rw.need." + item.action), " ", readLink(tab, t("desk.jump." + tab))), h("div", {class: "tk-one-go"}, details, actionButton(row, item, "big"))), box);
   }
 
   // The next step of a card that names it is a button on that card, not only in the menu: resume a task put aside, close one that was committed.
@@ -1434,13 +1665,13 @@
     // While Accept and close runs, "Not yet" is off too (a person who says "not yet" while the task closes would race it); it is on again when the call ends without closing (a refusal, a window that was cancelled).
     const guard = () => { const busy = SERVE.running(desk.name, "accept"); not.disabled = !notOpen() || busy; if (busy && not.isConnected) setTimeout(guard, 200); };
     if (yes) yes.addEventListener("click", () => setTimeout(guard, 0));
-    return h("section", {class: "tk-need strong tk-accept", "data-action": "accept"},
-      h("div", {class: "tk-need-h"}, tag(t("task.waiting.accept"), "hot"), waitedLine()),
+    const [details, box] = detailsToggle("accept", [h("div", {class: "tk-need-h"}, tag(t("task.waiting.accept"), "hot"), waitedLine()),
       h("p", {class: "hint"}, t("desk.accept.hint")),
-      h("div", {class: "tk-accept-sum"}, h("b", null, t("desk.accept.summary")), h("div", {class: "tk-accept-text", tabindex: "0"}, found.summary)),
       found.skipped.length ? h("div", {class: "tk-accept-skip"}, h("b", null, t("desk.accept.skipped")), h("ul", null, found.skipped.map((line) => h("li", null, line)))) : null,
-      found.todo_open ? h("p", {class: "sub"}, t("desk.accept.open", {why: found.todo_open})) : null,
-      h("div", {class: "tk-need-go"}, yes, not));
+      found.todo_open ? h("p", {class: "sub"}, t("desk.accept.open", {why: found.todo_open})) : null]);
+    return h("section", {class: "tk-need strong tk-accept tk-one", "data-action": "accept"},
+      h("div", {class: "tk-one-row"}, h("p", {class: "tk-one-s"}, t("desk.rw.need.accept"), " ", readLink("changes", t("desk.rw.read.changes"))), h("div", {class: "tk-one-go"}, details, not, yes)),
+      h("div", {class: "tk-accept-sum"}, h("b", null, t("desk.accept.summary")), h("div", {class: "tk-accept-text", tabindex: "0"}, found.summary)), box);
   }
 
   // --- a call to an outside system held in the outbox (1.7.7) -------------------------------------------------------------------------------------------------
@@ -3161,8 +3392,7 @@
     if (desk.past || !ui.state) return;
     const over = {};
     for (const key of STATE_KEYS) if (key in row) over[key] = row[key];
-    const state = stateTag(Object.assign({}, desk, over), served());
-    if (!state.title) state.title = state.textContent;
+    const state = stateMark(Object.assign({}, desk, over), served());
     ui.state.set(state.className + "|" + state.textContent + "|" + state.title, () => state);
   }
   // 1.9.x views: end

@@ -44,7 +44,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
-from core import meter, pace, state, treewatch
+from core import agenthost, meter, pace, state, treewatch
 from core.paths import runtime_dir, utc_now
 
 FILE = "hookserve.json"
@@ -220,6 +220,7 @@ class HookService:
         self.busy = 0  # connections being served: a test waits for it to be 0 before it counts the records
         self.hook: Any = None
         self.board_session: Callable[[str], bool] = lambda session_id: False  # (extension) whether a session was opened from the board; the board sets it (default: no session is)
+        self.board_host = agenthost.board_mark(self.root)  # (extension) the mark the board's own host gives the extension processes it starts (`agenthost.BOARD_VAR`)
         self.presence: Dict[str, Dict[str, Any]] = {}  # (extension) session -> the record of its newest "present" connection, read and written under `present_lock` only
         self.present_lock = threading.Lock()
         self.present_filing = threading.Lock()  # the presence file is written by one thread at a time (taken after `present_lock` is released, never inside it)
@@ -571,7 +572,7 @@ class HookService:
                 meter.add("hookserve.judge", time.monotonic() - judging)
             if not isinstance(output, dict):
                 return
-            board = self.is_board(raw)
+            board = self.is_board(raw, env)
             if output.get("permissionDecision") == "ask":
                 self.note_asked(raw)
             self.say(sock, {"ok": True, "output": output, "mac": sign(self.key, nonce, canonical(output)), "board": board, "bmac": sign(self.key, nonce, "board:1" if board else "board:0")})
@@ -588,9 +589,12 @@ class HookService:
             if window is not None:
                 self.give_window(key)
 
-    def is_board(self, raw: str) -> bool:
-        """(extension) Whether the call belongs to a session opened from the board: `board_session` of the payload's `session_id`, or, for a subagent call, of its `parent_agent_id`. Anything but a plain True, and any error, is False."""
+    def is_board(self, raw: str, env: Any = None) -> bool:
+        """(extension) Whether the call belongs to a session opened from the board: the asking extension process carries the mark of the board's own host (`env`, the environment it sent), or
+        `board_session` knows the payload's `session_id` (or, for a subagent call, its `parent_agent_id`). Anything but a plain True, and any error, is False."""
         try:
+            if isinstance(env, dict) and self.board_host and any(isinstance(key, str) and key.upper() == agenthost.BOARD_VAR and value == self.board_host for key, value in env.items()):
+                return True
             data = json.loads(raw)
             if not isinstance(data, dict):
                 return False

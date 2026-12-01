@@ -13,7 +13,8 @@ import support  # noqa: F401 - HARNESS_VSCODE_CLI=off
 from taskcase import SESSION, TASK
 from test_vslink import LinkCase, chat_state, until
 
-from core import ahp, messages
+from core import ahp, messages, tasks
+from core.state import atomic_write
 from modules.task import judgeguard, vslink
 
 NOW = 1_800_000_000.0
@@ -29,6 +30,7 @@ def load_question(ident: str, extension: str = "harness", scope: str = "project"
     """The host's load question for an extension, as the lab copy showed it (test/consent-shape.md of the goal)."""
     part = call(ident, judgeguard.CONSENT_TOOL)
     part["toolCall"]["invocationMessage"] = "Extension '%s' (%s:%s) wants to load with these permissions: register hooks." % (extension, scope, extension)
+    part["toolCall"]["options"] = [{"id": "allow-once", "kind": "approve"}, {"id": "allow-extension-always", "kind": "approve"}, {"id": "not-now", "kind": "deny"}, {"id": "deny-extension-always", "kind": "deny"}]
     return part
 
 
@@ -49,10 +51,16 @@ def kinds(acts: List[Dict[str, Any]]) -> List[str]:
 
 
 class LookTests(unittest.TestCase):
-    def test_the_load_question_of_the_extension_is_answered_allow_once_and_nothing_longer(self) -> None:
+    def test_the_load_question_of_the_extension_is_answered_allow_always(self) -> None:
         acts = judgeguard.look(chat([load_question("c1")]), CONNECTED, NOW)
         self.assertEqual(kinds(acts), ["consent"])
-        self.assertEqual(acts[0]["action"], {"type": "chat/toolCallConfirmed", "turnId": "t9", "toolCallId": "c1", "approved": True, "selectedOptionId": "allow-once"})
+        self.assertEqual(acts[0]["action"], {"type": "chat/toolCallConfirmed", "turnId": "t9", "toolCallId": "c1", "approved": True, "selectedOptionId": "allow-extension-always"})
+
+    def test_a_load_question_with_no_always_choice_is_answered_allow_once(self) -> None:
+        question = load_question("c1")
+        question["toolCall"]["options"] = [{"id": "allow-once", "kind": "approve"}, {"id": "not-now", "kind": "deny"}]
+        acts = judgeguard.look(chat([question]), CONNECTED, NOW)
+        self.assertEqual(acts[0]["action"]["selectedOptionId"], "allow-once")
 
     def test_a_call_that_waits_for_copilot_is_denied_and_the_turn_is_stopped_as_unjudged(self) -> None:
         acts = judgeguard.look(chat([call("c1", command="rm -rf build")]), CONNECTED, NOW)
@@ -91,15 +99,40 @@ class LookTests(unittest.TestCase):
 
     def test_an_extension_that_went_before_the_turn_is_given_ARM_S_to_come_back(self) -> None:
         old = {"state": "gone", "since": NOW - 1000, "why": "end"}
-        self.assertEqual(judgeguard.look(chat([]), old, NOW), [])  # 5 s into the turn
-        late = chat([], datetime.fromtimestamp(NOW - judgeguard.ARM_S - 1, timezone.utc).isoformat())
-        self.assertEqual([(act["do"], act["why"]) for act in judgeguard.look(late, old, NOW)], [("cancel", "nostart")])
+        running = [call("c1", status="running")]
+        self.assertEqual(judgeguard.look(chat(running), old, NOW), [])  # 5 s into the turn
+        late = datetime.fromtimestamp(NOW - judgeguard.ARM_S - 1, timezone.utc).isoformat()
+        self.assertEqual([(act["do"], act["why"]) for act in judgeguard.look(chat(running, late), old, NOW)], [("cancel", "nostart")])
 
-    def test_an_extension_that_never_connected_stops_the_turn_only_after_ARM_S(self) -> None:
-        self.assertEqual(judgeguard.look(chat([]), NEVER, NOW), [])
-        self.assertEqual(judgeguard.look(chat([]), NEVER, NOW, turn_started=NOW - judgeguard.ARM_S + 1), [])
-        acts = judgeguard.look(chat([]), NEVER, NOW, turn_started=NOW - judgeguard.ARM_S - 1)
+    def test_an_extension_that_never_connected_stops_the_turn_only_after_ARM_S_and_only_once_a_tool_call_came(self) -> None:
+        running = [call("c1", status="running")]
+        self.assertEqual(judgeguard.look(chat(running), NEVER, NOW), [])
+        self.assertEqual(judgeguard.look(chat(running), NEVER, NOW, turn_started=NOW - judgeguard.ARM_S + 1), [])
+        acts = judgeguard.look(chat(running), NEVER, NOW, turn_started=NOW - judgeguard.ARM_S - 1)
         self.assertEqual([(act["do"], act["why"], act["reason"]) for act in acts], [("cancel", "nostart", "never")])
+        self.assertEqual(judgeguard.look(chat([]), NEVER, NOW, turn_started=NOW - judgeguard.ARM_S - 600), [])  # a turn that only writes text ran nothing unjudged
+
+    def test_no_turn_is_stopped_while_the_extension_s_load_question_waits_or_the_extension_loads(self) -> None:
+        late = NOW - judgeguard.ARM_S - 60  # the work PC, 2026-12-01: the question came 41 s after the message, and the board stopped the turn as it answered it
+        waiting = chat([load_question("c1")])
+        acts = judgeguard.look(waiting, NEVER, NOW, turn_started=late)
+        self.assertEqual(kinds(acts), ["consent"])
+        loading = chat([load_question("c1")])
+        loading["activeTurn"]["responseParts"][0]["toolCall"]["status"] = "running"
+        self.assertEqual(judgeguard.look(loading, NEVER, NOW, turn_started=late), [])
+        loaded = chat([load_question("c1"), call("c2", status="running")])
+        loaded["activeTurn"]["responseParts"][0]["toolCall"]["status"] = "completed"
+        self.assertEqual([(act["do"], act["why"]) for act in judgeguard.look(loaded, NEVER, NOW, turn_started=late)], [("cancel", "nostart")])
+        self.assertEqual(judgeguard.look(loaded, NEVER, NOW, turn_started=NOW - 5), [])  # the board answered 5 s ago: ARM_S counts from then
+
+    def test_while_the_chat_s_copilot_session_id_is_unknown_the_turn_is_stopped_only_once_a_tool_call_came(self) -> None:
+        unknown = {"state": "unknown"}
+        late = NOW - judgeguard.ARM_S - 60
+        self.assertEqual(judgeguard.look(chat([]), unknown, NOW, turn_started=late), [])  # a long first model call: nothing could run, nothing to stop
+        acts = judgeguard.look(chat([call("c1", status="running")]), unknown, NOW, turn_started=late)
+        self.assertEqual([(act["do"], act["why"], act["reason"]) for act in acts], [("cancel", "nostart", "unknown")])
+        self.assertEqual(kinds(judgeguard.look(chat([load_question("c1")]), unknown, NOW, turn_started=late)), ["consent"])  # the load question is not a tool call of the agent
+        self.assertEqual(judgeguard.look(chat([call("c1", status="running")]), unknown, NOW, turn_started=NOW - 5), [])  # within ARM_S
 
     def test_a_connected_extension_and_no_waiting_call_means_nothing_to_do_and_an_idle_chat_nothing_either(self) -> None:
         self.assertEqual(judgeguard.look(chat([call("c1", status="running")]), CONNECTED, NOW), [])
@@ -163,13 +196,22 @@ class GuardLinkTests(LinkCase):
         self.present: Dict[str, Any] = dict(CONNECTED, since=time.time() - 100)
         self.states[ahp.ROOT_CHANNEL] = {"config": {"values": {"canvasesEnabled": False}}}
         self.accepts = True
-        self.link.presence_of = lambda _session: dict(self.present)
+        self.root_fails = 0  # the next reads of the root state that the host answers with an error
+        self.asked_ids: List[str] = []
+        self.link.presence_of = self.presence  # as the service keys it: by the Copilot session id (`SESSION`, from the chat's turns), never by the chat's address (`ahp-session:/abc`)
         patch = mock.patch.object(judgeguard, "extension_problem", return_value="")
         patch.start()
         self.addCleanup(patch.stop)
 
+    def presence(self, session_id: str) -> Dict[str, Any]:
+        self.asked_ids.append(session_id)
+        return dict(self.present) if session_id in (SESSION, "sess-new") else {"state": "never"}
+
     def subscribe(self, params: Dict[str, Any]) -> Dict[str, Any]:
         """The host takes `canvasesEnabled` from a root/configChanged it was told (an action has no id, so the table of answers never sees it)."""
+        if params["channel"] == ahp.ROOT_CHANNEL and self.root_fails > 0:
+            self.root_fails -= 1
+            raise ahp.AhpError("subscribe: no answer in 20 s")
         if params["channel"] == ahp.ROOT_CHANNEL and self.accepts:
             for action in self.told():
                 if action["type"] == "root/configChanged":
@@ -230,6 +272,82 @@ class GuardLinkTests(LinkCase):
         self.assertEqual(caught.exception.why, "unguarded")
         self.assertEqual(self.link.chat_of(TASK)["guard"]["why"], "policy")
 
+    def test_a_root_state_that_cannot_be_read_is_not_switched_off(self) -> None:
+        self.bound()  # work PC 2026-11-30: a send was refused as "switched off" while the extension of the chat was loaded and judging
+        self.root_fails = 99
+        self.present = NEVER
+        with self.assertRaises(vslink.Refused) as caught:
+            self.link.dispatch("send", TASK, "no extension is connected for this chat")
+        self.assertEqual(caught.exception.why, "unguarded")
+        guard = self.link.chat_of(TASK)["guard"]
+        self.assertEqual((guard["state"], guard["why"], guard["reason"]), ("off", "unread", messages.text("guard.why.unread")))
+        self.assertEqual([action for action in self.told() if action["type"] == "chat/turnStarted"], [])
+        self.present = dict(CONNECTED, since=time.time() - 100)
+        self.link.dispatch("send", TASK, "the extension of this chat is connected")
+        self.assertTrue(until(lambda: [action for action in self.told() if action["type"] == "chat/turnStarted"]), self.told())
+
+    def test_one_failed_read_of_the_root_state_is_read_again(self) -> None:
+        self.states[ahp.ROOT_CHANNEL]["config"]["values"]["canvasesEnabled"] = True
+        self.present = NEVER
+        self.bound()
+        self.root_fails = 1
+        self.link.dispatch("send", TASK, "hello")
+        self.assertTrue(until(lambda: [action for action in self.told() if action["type"] == "chat/turnStarted"]), self.told())
+        self.root_fails = 99
+        with self.assertRaises(vslink.Refused):
+            self.link.guard_on(TASK, False)  # Check again while the host still cannot be read: refused, and said so
+        self.assertEqual(self.link.chat_of(TASK)["guard"]["why"], "unread")
+
+    def test_the_guard_answers_while_the_board_waits_for_a_slow_read_of_an_old_chat(self) -> None:
+        """1.9.x, work PC 2026-12-01: after a board start each read of an old chat made the host resume that session (11-15 s); the guard ran in the same thread and the load question
+        of a bound chat waited 6 minutes. The quick lane answers it while the slow lane still waits."""
+        from test_vslink import summary
+        self.states[ahp.ROOT_CHANNEL]["config"]["values"]["canvasesEnabled"] = True
+        self.items[0]["modifiedAt"] = "2026-11-30T10:00:00.000Z"
+        self.items += [summary("ahp-session:/old%d" % n, "ahp-chat:/old%d" % n, self.folder) | {"modifiedAt": "2026-10-0%dT10:00:00.000Z" % (n + 1)} for n in range(3)]
+        reading = []
+        plain = self.subscribe
+
+        def slow(params: Dict[str, Any]) -> Dict[str, Any]:
+            if str(params["channel"]).startswith("ahp-chat:/old"):
+                reading.append(time.monotonic())
+                time.sleep(4)
+            return plain(params)
+
+        self.host.answers["subscribe"] = slow
+        sent: List[Any] = []
+        real = ahp.Connection.dispatch
+
+        def dispatch(conn: ahp.Connection, channel: str, action: Dict[str, Any]) -> None:
+            sent.append((time.monotonic(), action))
+            real(conn, channel, action)
+
+        patch = mock.patch.object(ahp.Connection, "dispatch", dispatch)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.new(name="job2")  # a task whose Copilot session no chat holds: the board reads the old chats to find it
+        other = next(task for task in tasks.folders(self.root) if task != TASK)
+        data = tasks.read(self.root, other)
+        data["session_id"] = "sess-lost"
+        atomic_write(tasks.state_file(self.root, other), data)
+        self.bound()
+        self.assertTrue(until(lambda: reading, 30))
+        time.sleep(0.5)
+        stamp = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        pushed = time.monotonic()
+        self.push_to(self.chat, {"type": "chat/turnStarted", "turnId": "t9", "startedAt": stamp, "message": {"text": "go on"}})
+        self.push_to(self.chat, {"type": "chat/toolCallStart", "turnId": "t9", "toolCallId": "q1", "toolName": judgeguard.CONSENT_TOOL, "displayName": "Extensions"})
+        self.push_to(self.chat, {"type": "chat/toolCallReady", "turnId": "t9", "toolCallId": "q1", "confirmationTitle": "Allow Extension harness?",
+                                 "invocationMessage": "Extension 'harness' (project:harness) wants to load with these permissions: register hooks.",
+                                 "options": [{"id": "allow-once", "kind": "approve"}, {"id": "allow-extension-always", "kind": "approve"}]})
+        answered = until(lambda: [(at, action) for at, action in list(sent) if action.get("toolCallId") == "q1"], 10)
+        self.assertTrue(answered, sent)
+        self.assertEqual(answered[0][1]["selectedOptionId"], "allow-extension-always")
+        self.assertLess(answered[0][0] - pushed, 3.0)  # sent within the read of the old chat that was going on (4 s), not after it (the fake host reads it only when that read ends)
+
+    def push_to(self, chat: str, action: Dict[str, Any]) -> None:
+        self.host.push({"jsonrpc": "2.0", "method": "action", "params": {"channel": chat, "action": action}})
+
     def test_no_guard_without_the_hook_service_the_link_sends_as_before(self) -> None:
         self.link.presence_of = None
         self.bound()
@@ -253,30 +371,54 @@ class GuardLinkTests(LinkCase):
         time.sleep(1.3)
         self.assertEqual(len([action for action in self.told() if action["type"] == "chat/turnCancelled"]), 1)  # told once, not at every look
 
-    def test_the_load_question_is_answered_and_a_turn_without_an_extension_stops_after_the_wait(self) -> None:
+    def test_the_load_question_is_answered_and_the_wait_for_the_extension_counts_from_the_answer(self) -> None:
         self.states[ahp.ROOT_CHANNEL]["config"]["values"]["canvasesEnabled"] = True
         self.present = NEVER
-        started = datetime.fromtimestamp(time.time() - judgeguard.ARM_S - 2, timezone.utc).isoformat().replace("+00:00", "Z")
+        started = datetime.fromtimestamp(time.time() - judgeguard.ARM_S - 60, timezone.utc).isoformat().replace("+00:00", "Z")  # the work PC: the question came 41 s after the message
         self.states[self.chat] = chat([load_question("c1")], started=started)
-        self.bound()
-        self.assertTrue(until(lambda: [action for action in self.told() if action["type"] == "chat/turnCancelled"]), self.told())
-        consent = [action for action in self.told() if action["type"] == "chat/toolCallConfirmed"]
-        self.assertEqual([(action["approved"], action["selectedOptionId"]) for action in consent], [(True, "allow-once")])
+        with mock.patch.object(judgeguard, "ARM_S", 2.0):
+            self.bound()
+            self.assertTrue(until(lambda: [action for action in self.told() if action["type"] == "chat/toolCallConfirmed"]), self.told())
+            consent = [action for action in self.told() if action["type"] == "chat/toolCallConfirmed"]
+            self.assertEqual([(action["approved"], action["selectedOptionId"]) for action in consent], [(True, "allow-extension-always")])
+            with self.link.lock:  # the extension loaded, and a tool call came; the extension never said it is here
+                parts = self.link.chats[self.chat]["state"]["activeTurn"]["responseParts"]
+                parts[0]["toolCall"]["status"] = "completed"
+                parts.append(call("c2", status="running"))
+            self.link.guard_poke = True
+            time.sleep(0.6)
+            self.assertEqual([action for action in self.told() if action["type"] == "chat/turnCancelled"], [])  # not yet: ARM_S from the answer, not from the start of the turn
+            self.assertTrue(until(lambda: [action for action in self.told() if action["type"] == "chat/turnCancelled"], 6), self.told())
         self.assertEqual(self.link.chat_of(TASK)["guard"]["state"], "nostart")
 
+    def test_a_long_turn_whose_extension_is_connected_under_the_chat_s_copilot_session_id_runs_on(self) -> None:
+        self.states[ahp.ROOT_CHANNEL]["config"]["values"]["canvasesEnabled"] = True
+        started = datetime.fromtimestamp(time.time() - judgeguard.ARM_S - 5, timezone.utc).isoformat().replace("+00:00", "Z")
+        self.states[self.chat] = chat([call("c1", status="running")], started=started)  # 2026-12-01 work PC: "did not connect within 30 s" while every extension was connected
+        self.bound()
+        self.link.guard_poke = True
+        time.sleep(1.5)
+        self.assertEqual([action for action in self.told() if action["type"] in ("chat/turnCancelled", "chat/toolCallConfirmed")], [])
+        self.assertIn(SESSION, self.asked_ids)
+        self.assertNotIn("guard", self.link.chat_of(TASK))
+
     def test_a_chat_being_made_is_at_the_judge_step_until_its_extension_connects(self) -> None:
-        resource = "ahp-session:/zzz"
-        self.link.created.append({"name": "new", "kind": "task", "session": resource, "stage": "sent", "made_at": "2026-11-29T10:00:00Z", "stage_at": "2026-11-29T10:00:01Z"})
+        resource, chat_id = "ahp-session:/zzz", "ahp-chat:/zzz"
+        self.link.created.append({"name": "new", "kind": "task", "session": resource, "chat": chat_id, "stage": "sent", "made_at": "2026-11-29T10:00:00Z", "stage_at": "2026-11-29T10:00:01Z"})
         self.link.sessions[resource] = {"resource": resource, "status": ahp.IDLE}  # listed by the host: the next step would be `opening`
         self.present = NEVER
+        self.link.chats[chat_id] = {"state": {"turns": [], "activeTurn": {"id": "t1", "startedAt": ahp.utc_stamp(), "responseParts": []}}, "tool_at": ""}
+        self.assertEqual(self.link.making()[0]["stage"], "opening")  # no model call yet: its Copilot session id, and so its extension, cannot be known
+        self.link.chats[chat_id]["state"]["activeTurn"]["usage"] = {"_meta": {"vscode.modelCall": {"sdkSessionId": "sess-new"}}}  # the first model call names it
         self.assertEqual((self.link.making()[0]["stage"], self.link.made_stage("new")), ("judge", "judge"))
+        self.assertIn("sess-new", self.asked_ids)
         self.present = dict(CONNECTED)
         self.assertEqual((self.link.making()[0]["stage"], self.link.made_stage("new")), ("opening", "opening"))
         self.link.presence_of = None  # no guard: the step is never shown
         self.present = NEVER
         self.assertEqual(self.link.making()[0]["stage"], "opening")
         self.link.created[0]["stage"] = "asking"
-        self.link.presence_of = lambda _session: dict(self.present)
+        self.link.presence_of = self.presence
         self.assertEqual(self.link.making()[0]["stage"], "asking")  # only a chat that was sent is waiting for its judge
 
     def test_a_refused_send_is_kept_in_memory_and_goes_after_turn_on_and_never_to_the_page(self) -> None:
@@ -333,7 +475,8 @@ class GuardLinkTests(LinkCase):
                 self.link.chats[self.chat]["state"]["config"] = {"values": {"autoApprove": "autoApprove"}}  # the host tells the board of a second switch
             self.link.guard_poke = True
             self.assertTrue(until(lambda: len([action for action in self.told() if action["type"] == "chat/configChanged"]) >= 2, 5), self.told())
-        self.assertTrue(self.link.knows_session("abc"))  # ahp-session:/abc
+        self.assertTrue(self.link.knows_session("abc"))  # ahp-session:/abc: a host that does not tell the two ids apart
+        self.assertTrue(self.link.knows_session(SESSION))  # the Copilot session id the chat's turns name: what a hook sends (2026-12-01, the work PC: every real host has two ids)
         self.assertFalse(self.link.knows_session("elsewhere"))
         self.assertFalse(self.link.knows_session(""))
 
@@ -357,3 +500,28 @@ class MakingRowTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CatchUpTests(unittest.TestCase):
+    """1.9.x: the quick lane applies the host's actions while the slow lane waits for a snapshot; the snapshot is then caught up with what came after its answer, and only that."""
+
+    def test_only_the_actions_after_the_answer_of_the_snapshot_are_applied_to_it(self) -> None:
+        import tempfile
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as folder:
+            link = vslink.VsLink(Path(folder), opener=lambda: None, persist=False)
+            chat = "ahp-chat:/c"
+
+            def note(arrived: int, call: str) -> Dict[str, Any]:
+                return {"method": "action", "params": {"channel": chat, "action": {"type": "chat/toolCallStart", "turnId": "t1", "toolCallId": call, "toolName": "bash"}}, ahp.ARRIVED: arrived}
+
+            link._notice(note(4, "c0"))  # came before the snapshot's answer (number 5): the snapshot has it
+            link._notice(note(6, "c1"))  # came after it: the snapshot lacks it
+            snapshot = {"turns": [], "activeTurn": {"id": "t1", "responseParts": [{"kind": "toolCall", "toolCall": {"toolCallId": "c0", "toolName": "bash", "status": "streaming"}}]}}
+            with link.lock:
+                link.chats[chat] = {"state": snapshot, "tool_at": ""}
+                link._caught_up(SimpleNamespace(snapped={chat: 5}), chat, snapshot)
+            self.assertEqual([part["toolCall"]["toolCallId"] for part in snapshot["activeTurn"]["responseParts"]], ["c0", "c1"])
+            plain = {"turns": [], "activeTurn": {"id": "t1", "responseParts": []}}
+            link._caught_up(SimpleNamespace(), chat, plain)  # a connection that numbers nothing: as before, nothing applied
+            self.assertEqual(plain["activeTurn"]["responseParts"], [])

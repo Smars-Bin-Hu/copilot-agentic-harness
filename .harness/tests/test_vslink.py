@@ -238,6 +238,17 @@ class LinkCase(TaskCase):
         self.opened = 0
         self.link = vslink.VsLink(self.root, opener=self.open_host, turn=0.05, backoff=ahp.Backoff(0.05, 0.2))
         self.addCleanup(self.link.stop)
+        plain = self.host.push
+
+        def push(message: Dict[str, Any]) -> None:
+            """As the real host: the actions of a channel come only once the link subscribed it (1.9.x: the quick lane takes them at once, and an action older than the
+            snapshot of its channel is taken as being in it)."""
+            channel = str((message.get("params") or {}).get("channel") or "") if message.get("method") == "action" else ""
+            if channel:
+                until(lambda: channel in self.link.chats or any(held.get("channel") == channel for held in list(self.link.sess.values())), 5)
+            plain(message)
+
+        self.host.push = push  # type: ignore[method-assign]
 
     def subscribe(self, params: Dict[str, Any]) -> Dict[str, Any]:
         return {"snapshot": {"state": self.states.get(params["channel"], {})}}
@@ -275,6 +286,37 @@ class LinkTests(LinkCase):
         until(lambda: want <= {message["params"]["channel"] for message in list(self.host.seen) if message.get("method") == "subscribe"})  # the session is subscribed a moment after the chat: under load the test was faster
         subscribed = [message["params"]["channel"] for message in self.host.seen if message.get("method") == "subscribe"]
         self.assertEqual(set(subscribed), want)  # only the chat of this folder and its session (for what waits for a person, B75), no other chat; the root once, for the model list (B72), and let go of at once
+
+    def test_old_chats_read_once_are_not_read_again_after_a_board_start(self) -> None:
+        """1.9.x, work PC 2026-12-01: a board start read about 15 old chats again, and each read made the host resume that session (11-15 s). What the reads found is kept in the
+        runtime folder; a chat that has not changed since is not read again."""
+        self.items += [summary("ahp-session:/old%d" % n, "ahp-chat:/old%d" % n, self.folder) for n in range(3)]
+        self.new(name="job2")  # a task whose Copilot session no chat holds: the board reads every chat of the folder to find it
+        other = next(task for task in tasks.folders(self.root) if task != TASK)
+        data = tasks.read(self.root, other)
+        data["session_id"] = "sess-lost"
+        from core.state import atomic_write
+        atomic_write(tasks.state_file(self.root, other), data)
+        reads = lambda host: [m["params"]["channel"] for m in list(host.seen) if m.get("method") == "subscribe" and "old" in str(m["params"]["channel"])]  # noqa: E731
+        self.link.start()
+        self.assertTrue(until(lambda: len(reads(self.host)) == 3 and self.link.status()["bound"] == 1), (reads(self.host), self.link.status()))
+        self.link.stop()
+        self.assertTrue((self.root / ".harness" / "runtime" / vslink.CHAT_IDS).is_file())
+        again = FakeHost({"initialize": {"protocolVersion": "1.1.0"}, "listSessions": lambda _p: {"items": self.items}, "subscribe": self.subscribe, "unsubscribe": None})
+        self.addCleanup(again.close)
+
+        def open_again() -> ahp.Connection:
+            link = ahp.Connection(again.transport(), TOKEN)
+            link.upgrade()
+            link.hello()
+            return link
+
+        second = vslink.VsLink(self.root, opener=open_again, turn=0.05, backoff=ahp.Backoff(0.05, 0.2))
+        self.addCleanup(second.stop)
+        second.start()
+        self.assertTrue(until(lambda: second.status()["bound"] == 1), second.status())  # bound from what the first board found, with no read
+        time.sleep(1.0)
+        self.assertEqual(reads(again), [])
 
     def test_the_scan_for_an_unbound_task_leaves_a_chat_held_here_subscribed(self) -> None:
         """It read each chat of the folder and let go of it, a held one too: the Live tab of a chat the board had just made stopped at the person's message, with no word (found on a real chat, 1.6.37)."""
@@ -827,7 +869,7 @@ class ModelsPaceTests(LinkCase):
                 mock.patch.object(link, "_list"), mock.patch.object(link, "_look"), mock.patch.object(link, "_autorun"), \
                 mock.patch.object(link, "_starts"), mock.patch.object(link, "_follow"), mock.patch.object(link, "_login_done"):
             link.stop_flag.clear()
-            link._background(Fake(), True)
+            link._background(Fake(), False)  # 1.9.x: with a reader the loop waits on the quick lane, not on `next_notice`; the clock of this test is driven by `next_notice`
         return reads
 
     def test_with_no_reader_there_is_no_read_for_a_minute_after_the_first(self) -> None:
@@ -900,7 +942,7 @@ class ModelsPaceTests(LinkCase):
                 mock.patch.object(link, "_list"), mock.patch.object(link, "_look"), mock.patch.object(link, "_autorun"), \
                 mock.patch.object(link, "_starts"), mock.patch.object(link, "_follow"), mock.patch.object(link, "_login_done"):
             link.stop_flag.clear()
-            link._background(Fake(), True)
+            link._background(Fake(), False)  # 1.9.x: with a reader the loop waits on the quick lane, not on `next_notice`; the clock of this test is driven by `next_notice`
         self.assertEqual(tries[0], 15.0)  # due after the wanted pace
         self.assertEqual(tries[1:3], [16.0, 17.0])  # not read: the next turn asks again
         self.assertEqual(tries[-1], 30.0)  # a page looks again: read at once (and not again before the next 15 s)

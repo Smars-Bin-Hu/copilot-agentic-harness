@@ -167,7 +167,7 @@ Copilot no longer runs command hooks for the harness: `.github/hooks/harness.jso
 - **The path of a call.** A Copilot extension in [.github/extensions/harness/](../.github/extensions/harness/) gets every hook event of a chat, in one long-lived process. It turns the event into the payload the engine knows and sends it to the board's judging service ([hookserve.py](../.harness/engine/modules/task/hookserve.py)). When the service is not there or gives no signed answer, it starts `launch.py` once and that judges the call. When nothing can judge, a `PreToolUse` call is denied. Only a pass the board signed as the board's own chat becomes `allow`; an unsigned or odd answer is never a pass.
 - **Board chats are not on Allow all.** Copilot's own permission lock is the backstop: a call that nobody judged is not run silently. The Permissions choice is gone from the chat settings, `/api/chatconfig` refuses `autoApprove`, and the gate refuses an agent's command or write that holds `autoApprove` or `chat/configChanged`. Reading such a word (`grep`) is allowed.
 - **What the board checks before it sends.** Before a first message, a reply or an autorun Start, the board checks that extensions can load: the agent host setting `canvasesEnabled` is on, the extension files are as you accepted them, and the board's judging service runs (without it nothing could allow a call). When not, it sends nothing, writes the reason in the task and offers one button (**Turn on and send** for the setting, **Check again** for the others). A company policy that turns extensions off cannot be changed by the board.
-- **What the board does while a turn runs.** It answers the host's question "may this extension load?" with allow once for the harness extension of this repository (`project:harness`) and with "not now" for any other, and writes no standing setting. It stops the turn when the extension has not connected in 30 seconds, when it goes away, or when a call waits for Copilot's own confirmation that the gate did not ask for (nobody judged it; that call is refused first). A confirmation the gate asked for (its `ask`, such as a risky command) is yours, as before: it shows on the task page. The task page shows these in the starting card, the yellow card and the red bar, apart from "waiting for your approval". A chat set to Allow all elsewhere is put back to the default and a line is noted.
+- **What the board does while a turn runs.** It answers the host's question "may this extension load?" with "allow always" for the harness extension of this repository (`project:harness`), so its agent host does not ask again, and with "not now" for any other. The extension files are still checked before every send. It stops the turn when the extension has not connected in 30 seconds, when it goes away, or when a call waits for Copilot's own confirmation that the gate did not ask for (nobody judged it; that call is refused first). A confirmation the gate asked for (its `ask`, such as a risky command) is yours, as before: it shows on the task page. The task page shows these in the starting card, the yellow card and the red bar, apart from "waiting for your approval". A chat set to Allow all elsewhere is put back to the default and a line is noted.
 - **What doctor says.** `harness doctor` checks that the extension files are there and as accepted (`extension`), that the extension answers every event the harness needs (`hook_config`), and warns about a left-over command-hook file. From `.harness/runtime/presence.json`, which the judging service writes, it says how many board chats are connected and which one lost its extension, when and why (`extension_chats`).
 - **Known risk, accepted.** With no extension, reads and read-only commands still run: Copilot does not ask for them, so nobody judges them. The board stops the turn as soon as it sees the judgment is gone. Chats you open in the VS Code editor are not run by the harness and are not covered.
 
@@ -212,7 +212,38 @@ The board can send a message to the chat of a task, steer or stop it, allow a co
 - **Nothing is guessed.** A message goes out only when the chat is bound to the task for sure (by a chat the board made, or by the Copilot session id found in it) and is in the state the action needs. Else the board says why and gives the text to copy: a wrong chat costs more than a paste. The host is read again just before the action.
 - **The messages are fixed text.** The approval code and the options you pick are all that change. No control mark (`[review]`, `/compact`) goes out unless you pressed the button for it.
 - **The gate is the judge, Copilot's lock is the backstop.** A chat made from the board is not on Allow all. The extension allows what the gate passes, so a call does not wait in VS Code, a call the gate asks about waits for you, and a call nobody judged is held by Copilot's own lock and stops the turn. The gate review (judge each block, export the wrong ones as eval samples) and the health warning exist to show what the gate did.
-- **The link is read-mostly and fails soft.** One thread holds the connection and a cache; a page reads the cache. The token stays in memory. A page never fails or waits over it. The Enter screen is the gate: with no VS Code, or a Copilot that is not connected, a person does not go in (1.7.38: every line of Harness & Local is required; the company's content is optional and never a gate).
+- **The link is read-mostly and fails soft.** The link holds the connection and a cache; a page reads the cache. What the host pushes and the checks of the extension have a lane of their own that never waits for the host (next section). The token stays in memory. A page never fails or waits over it. The Enter screen is the gate: with no VS Code, or a Copilot that is not connected, a person does not go in (1.7.38: every line of Harness & Local is required; the company's content is optional and never a gate).
+
+### The board's link: the checks never wait behind a slow read
+
+The board keeps one connection to its agent host. Some things on it wait for the host (list the chats, read a chat, read the models). Others must not wait: what the host pushes (a chat that asks "may this extension load?", a call that waits for a confirmation) and the guard that answers it. In 1.9 they run in two lanes.
+
+**What was seen.** On a slow Windows work computer (2026-12-01), in the first minutes after the board started:
+
+- the extension's load question of a task waited 6 minutes, so the page showed "Starting…" all along; then the turn was stopped while the question was still open, the host took that as a refusal, and the chat had no extension until the host restarted;
+- a call that nobody had judged was refused 20 to 33 seconds late: the person had pressed **Allow** on Copilot's own confirmation first, and the call ran without the gate.
+
+**Why.** One background thread did everything in turn: it read the host's notices into the cache, listed the chats, read old chats to find the chat of a task, subscribed the bound chats, and looked at the chats for the guard. Reading an old chat is a subscribe, and on that computer it made the host resume that chat's session: 11 to 15 seconds each. After a start the board read about 15 old chats (2 of the 7 open tasks had no chat it knew), so the notices and the guard waited minutes. The guard itself is cheap: it reads the cache and answers.
+
+**What was done.**
+
+1. **A quick lane.** One thread takes the host's notices into the cache and runs the guard. It never waits for an answer of the host: an answer to a question, a refusal or a stop is sent and not waited for. A notice that starts a turn or a call wakes the guard at once. The slow lane does the rest, and still looks again at once when a notice changed the cache.
+2. **No notice lost or applied twice.** The connection numbers every message as it arrives. A subscribe keeps the number of its answer; the host sends the actions it made after the snapshot after that answer. When the slow lane keeps a snapshot, it applies the actions of that channel numbered higher, which the quick lane took meanwhile, and only those.
+3. **Old chats are read once.** What the reads found (the Copilot session ids of each chat, as of its last change) is kept in `.harness/runtime/chat-ids.json`. After a board start, a chat that has not changed since is not read again.
+4. **The extension is allowed always.** The guard answers the load question with "allow always" when the host offers it, so the host does not ask again for the harness extension. The extension files are still checked before every send.
+
+**Before and after.** A fake host on a Mac, with a bound task, a task whose chat is unknown and 10 old chats; the guard is measured where the board sends its answer.
+
+| Each read of an old chat takes | Load question answered | Unjudged call refused |
+| --- | --- | --- |
+| 3 s, before | 16.7 s | 6.0 s |
+| 3 s, after | 0.0 s | 0.0 s |
+| 12 s (as on the work computer), before | 66.5 s | 24.0 s |
+| 12 s, after | 0.0 s | 0.0 s |
+
+After a board start, old chats that did not change are read again: all of them before, none after.
+
+**Still open.** The host restarts a chat's session on the first message after it resumed it with other MCP settings (`disabledRootMcpServersChanged`); that costs about 15 seconds on the work computer and starts the extension again. The board does not avoid it yet.
 
 ### Admin mode: rights follow the session, not the agent
 

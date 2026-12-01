@@ -19,10 +19,11 @@ from . import chatask
 ARM_S = 30.0  # seconds after a turn began in which the extension may still connect (it starts with the first turn of a chat); after that, no connection stops the turn
 CONSENT_TOOL = "extension_permission_consent"  # the host's own question: may this extension load? Answered once, for this one load
 ALLOW_ONCE = "allow-once"
+ALLOW_ALWAYS = "allow-extension-always"  # the host keeps this answer in its own settings (the board's agent host, under .harness/runtime): it does not ask again for this extension. The person chose it on 2026-12-01: a question the board answered late, or a turn stopped while it was open, left the chat without its extension
 NOT_NOW = "not-now"  # the host's "not this time" for an extension: no setting that stays
 HARNESS_EXT = "(project:harness)"  # how the host names the extension of `.github/extensions/harness/` in its load question ("Extension 'harness' (project:harness) wants to load ..."; test/consent-shape.md of the goal)
 DEFAULT = "default"  # the host's value of `autoApprove` that asks for what no one allowed (`ahp.PERMISSIONS`)
-REASONS = ("off", "policy", "missing", "changed", "noservice")  # why the board does not send (`preflight`, and `noservice`: the board's judging service is not running)
+REASONS = ("off", "policy", "missing", "changed", "noservice", "unread")  # why the board does not send (`preflight`; `noservice`: the board's judging service is not running; `unread`: the host's settings could not be read and the chat's extension is not connected)
 STOPS = ("nostart", "lost", "unjudged")  # why a turn is stopped
 
 
@@ -73,6 +74,23 @@ def started_at(state: Any) -> Optional[float]:
         return None
 
 
+def _calls(state: Any) -> List[Dict[str, Any]]:
+    active = state.get("activeTurn") if isinstance(state, dict) else None
+    return [part["toolCall"] for part in (active.get("responseParts") if isinstance(active, dict) else None) or [] if isinstance(part, dict) and isinstance(part.get("toolCall"), dict)]
+
+
+def called(state: Any) -> bool:
+    """The running turn has a tool call (the extension's load question is not one). Before one, nothing ran unjudged: a turn that only writes text needs no judge, and a chat's Copilot
+    session id (and so its extension's presence) is known only from its first model call."""
+    return any(call.get("toolName") != CONSENT_TOOL for call in _calls(state))
+
+
+def loading(state: Any) -> bool:
+    """The extension's load question of the running turn waits for its answer, or the extension is loading after it (`running`). Nothing of the turn runs meanwhile; on the work PC the
+    question came 41 s after the message (2026-12-01), so ARM_S cannot count from the start of the turn."""
+    return any(call.get("toolName") == CONSENT_TOOL and call.get("status") in (chatask.PENDING, "running") for call in _calls(state))
+
+
 def waiting_calls(state: Any) -> List[Dict[str, Any]]:
     """The tool calls of the running turn that wait for Copilot's own confirmation, in order."""
     active = state.get("activeTurn") if isinstance(state, dict) else None
@@ -95,8 +113,11 @@ def refuse_action(turn: str, call: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def consent_action(turn: str, call: Dict[str, Any]) -> Dict[str, Any]:
-    """Allow this one load of the extension: `allow-once`, never a setting that stays."""
-    return {"type": "chat/toolCallConfirmed", "turnId": turn, "toolCallId": call["toolCallId"], "approved": True, "selectedOptionId": ALLOW_ONCE}
+    """Allow the harness extension: `allow-extension-always` when the host offers it (it then loads the extension without asking from now on), else `allow-once`.
+    The files are still checked before every send (`preflight`): a changed or missing extension is never sent to."""
+    offered = {str(option.get("id")) for option in call.get("options") or [] if isinstance(option, dict)}
+    choice = ALLOW_ALWAYS if ALLOW_ALWAYS in offered else ALLOW_ONCE
+    return {"type": "chat/toolCallConfirmed", "turnId": turn, "toolCallId": call["toolCallId"], "approved": True, "selectedOptionId": choice}
 
 
 def _asked(asked: Callable[[str], bool], ident: str) -> bool:
@@ -107,12 +128,14 @@ def _asked(asked: Callable[[str], bool], ident: str) -> bool:
 
 
 def look(state: Any, presence: Dict[str, Any], now: float, turn_started: Optional[float] = None, approve: Any = None, main: bool = True, asked: Optional[Callable[[str], bool]] = None) -> List[Dict[str, Any]]:
-    """What to do about one chat, from its cached state and the extension's presence (`hookserve.present`: `{state: connected|gone|never, since, why}`) at `now` (epoch seconds), in this order:
-      {"do": "consent", "call", "action"}   the extension's own load question: allow once
+    """What to do about one chat, from its cached state and the extension's presence (`hookserve.present`: `{state: connected|gone|never, since, why}`, or `unknown` while the board knows no Copilot
+    session id of the chat) at `now` (epoch seconds), in this order:
+      {"do": "consent", "call", "action"}   the extension's own load question: allow always when offered
       {"do": "deny", "call", "command", "action"}   a call that waits for Copilot's confirmation: nobody judged it, so it does not run
       {"do": "cancel", "why": nostart|lost|unjudged, "turn", "started", ...}   stop the running turn (it ends as cancelled)
       {"do": "reset", "value": "default"}   the chat is on a permission that asks for nothing (not the default): put it back
-    `turn_started`: when the running turn began (default: read from the state). `approve`: the `autoApprove` value of the chat, or None when not known. `main`: false for the chat of a subagent: its presence is the
+    `turn_started`: when the running turn began (default: read from the state); the board gives the time it answered the extension's load question when that is later. A turn is stopped as
+    `nostart` only once it has a tool call, ARM_S after that time, while no load question is open. `approve`: the `autoApprove` value of the chat, or None when not known. `main`: false for the chat of a subagent: its presence is the
     one of its parent, so only the calls are looked at (a deny there is for the caller to turn into a stop of the parent's turn). `asked`: whether the gate answered a call id with `ask` (`hookserve.was_asked`):
     Copilot's confirmation of such a call is the gate's question for the person, so it is left to the person (the task page shows it as before)."""
     acts: List[Dict[str, Any]] = []
@@ -134,8 +157,10 @@ def look(state: Any, presence: Dict[str, Any], now: float, turn_started: Optiona
         stop: Dict[str, Any] = {}
         if gone and began is not None and since >= began:
             stop = {"why": "lost", "reason": str(presence.get("why") or ""), "gone": since}  # it was there for this turn, and went
-        elif presence.get("state") != "connected" and began is not None and now - began > ARM_S:
-            stop = {"why": "nostart", "reason": str(presence.get("why") or "never")}
+        elif presence.get("state") != "connected" and began is not None and now - began > ARM_S and called(state) and not loading(state):
+            stop = {"why": "nostart", "reason": str(presence.get("why") or presence.get("state") or "never")}  # a tool call came and no extension judges it (`unknown`: no Copilot session id of the chat is known)
+        elif any(act["do"] == "deny" for act in acts) and presence.get("state") in ("never", "gone") and not loading(state):
+            stop = {"why": "nostart", "reason": "absent", "command": next(act["command"] for act in acts if act["do"] == "deny")}  # ext-startup: no extension in this chat at all (Copilot gave up on it, 30 s): the cause is that, not the call
         elif any(act["do"] == "deny" for act in acts):
             stop = {"why": "unjudged", "command": next(act["command"] for act in acts if act["do"] == "deny")}
         if stop:

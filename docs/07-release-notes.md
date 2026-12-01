@@ -18,6 +18,10 @@ To see which version you have: `harness --version`.
 - **Doctor reports the extension**: its files, the events it answers, and which board chats are connected (from `.harness/runtime/presence.json`).
 - **The brain slider**: you set how hard the agent thinks (Off, Deep, Smart, Max) and the harness picks the model, the effort and the window, changes the model at a cheap moment, opens a large window only when the task needs it, and may compact or move the task to a new chat before a message; **Models: Me** in Settings gives the manual choices back. See [02 Features](02-features.md#how-hard-the-agent-thinks-the-brain-slider).
 
+### Fixed
+
+- **The board answers the extension at once, also right after it starts** (2026-12-01): what the host pushes and the guard have a lane of their own, so a slow read of an old chat no longer holds them up (a load question waited 6 minutes on a work computer). Old chats read once are not read again after a board start (`.harness/runtime/chat-ids.json`). The extension is allowed always. How and the numbers: [05 Design](05-design.md#the-boards-link-the-checks-never-wait-behind-a-slow-read).
+
 ### Retired
 
 - **Command hooks**: `.github/hooks/harness.json` is gone. The first board start after the upgrade removes the harness's own copy; a copy you changed stays and `harness doctor` warns. The doctor checks for the hook file and the `PostToolUse` matcher are dropped.

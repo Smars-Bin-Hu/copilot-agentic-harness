@@ -187,7 +187,7 @@ const SUPERFEED = (function () {
       node = h("div", {class: "sf-item"}, line, ...extra, full);
     }
     // F12: a row that is done (or undone) and needs nothing of the person counts down and folds into one faint line; its Undo / Redo stays on that line
-    if ((status !== "done" && status !== "undone") || !cid || sorry) return node;
+    if ((status !== "done" && status !== "undone") || !cid || sorry || typeof SUPERFOLD === "undefined") return node;
     const keep = status === "done" && can === "undo" ? undoButton(cid, "undo", t("super.feed.undo"), t("super.feed.undo.tip", {via: str(undo.via)}), false)
       : status === "undone" && can === "redo" ? undoButton(cid, "redo", t("super.feed.redo"), t("super.feed.redo.tip"), false) : null;
     return SUPERFOLD.wrap("did:" + cid + ":" + status, node, what + " · " + (out ? out.textContent : ""), [keep], Date.parse(str(did.at)) || 0);

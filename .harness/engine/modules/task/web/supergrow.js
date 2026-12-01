@@ -26,7 +26,7 @@ const SUPERFOLD = (function () {
       if (state.left <= 0) { state.folded = true; live.delete(box); box.fill(); continue; }
       box.paint(state.left, held);
     }
-    if (!live.size) { clearInterval(timer); timer = 0; }
+    timer = live.size ? setTimeout(tick, STEP) : 0;  // a setTimeout chain, on only while a card counts (superfeed.js owns the page's one interval)
   }
   function wrap(key, node, summary, keep, at) {
     if (!key || !node) return node;
@@ -53,7 +53,7 @@ const SUPERFOLD = (function () {
       box.replaceChildren(node, h("div", {class: "sfd-foot"}, h("span", {class: "sfd-track"}, bar), left));
       box.paint(state.left, false);
       live.add(box);
-      if (!timer) timer = setInterval(tick, STEP);
+      if (!timer) timer = setTimeout(tick, STEP);
     };
     box.fill();
     return box;
@@ -170,7 +170,7 @@ const SUPERGROW = (function () {
     if (open) out.append(h("div", {class: "sg-diff"}, items.map((one) => itemNode(one, undone))));
     if (busy || bad) return out;  // a call on its way, or one refused: the card stays open
     const keep = undone ? button("super.grow.redo", "super.grow.redo.tip", true, () => changeCall(change, "redo")) : button("super.grow.undo", "super.grow.undo.tip", false, () => changeCall(change, "undo"));
-    return SUPERFOLD.wrap("home:" + change, out, t(lead) + " " + (say || cnt) + (undone ? " · " + t("super.grow.cnt.undone") : ""), [keep], Date.parse(str(home.at)) || 0);
+    return typeof SUPERFOLD === "undefined" ? out : SUPERFOLD.wrap("home:" + change, out, t(lead) + " " + (say || cnt) + (undone ? " · " + t("super.grow.cnt.undone") : ""), [keep], Date.parse(str(home.at)) || 0);
   }
   // A string that changes when what the line draws changes (superfeed.js adds it to the sign of an answer).
   const sig = (message) => { const home = obj(message && message.home); return JSON.stringify([home.change, home.say, home.state, home.counts, list(home.skipped).length, list(home.items).length, home.redo_of, list(home.fixed_by)]); };

@@ -1230,12 +1230,7 @@
     "reason": "the countdown of a held did row and of the held mark on an avatar: one 1 s clock, on only while a held press is on the page"
    }
   },
-  "supergrow.js": {
-   "setInterval": {
-    "count": 1,
-    "reason": "the 15 s countdown of finished cards (SUPERFOLD, F12): one 250 ms clock, on only while a card counts down"
-   }
-  },
+  "supergrow.js": {},
   "superhist.js": {},
   "superlines.js": {},
   "superloop.js": {},

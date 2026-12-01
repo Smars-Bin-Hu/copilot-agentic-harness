@@ -66,6 +66,22 @@ class WorkerCallTests(HookCase):
         self.assertEqual(start["text"], "改 a.sql")
         self.assertEqual(self.run_state()["worker_calls"], 1)
 
+    def test_a_second_worker_while_one_runs_is_refused_until_the_first_ends(self) -> None:
+        """One worker at a time (2026-12-01): the second call is a deny that says to wait; the end of the first (SubagentStop, or the end or failure of its tool call) lets the next through."""
+        self.prepare()
+        self.on()
+        self.assertEqual(self.call(model="m"), {})
+        out = self.call(model="m")
+        self.assertEqual(self.decision(out), "deny")
+        self.assertEqual(self.reason(out), autorun.say("autorun.deny.busy"))
+        self.assertEqual([row["event"] for row in self.ledger()], ["start"])  # the refused call opens no line
+        self.end()
+        self.assertEqual(self.call(model="m"), {})
+        self.hook(payload("PostToolUseFailure", SESSION, tool_name="Agent", tool_input=dict(WORKER, model="m"), error="failed to start"))  # the call failed with no SubagentStop
+        self.assertEqual(self.call(model="m"), {})
+        self.hook(post_tool(SESSION, "Agent", dict(WORKER, model="m")))  # the end of the tool call
+        self.assertNotIn("worker_open", self.run_state())  # (a fourth call would meet the stall rule: three calls with no tick)
+
     def test_a_step_not_in_the_prompt_is_null(self) -> None:
         self.prepare()
         self.on()

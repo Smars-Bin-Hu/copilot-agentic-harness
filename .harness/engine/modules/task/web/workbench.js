@@ -114,7 +114,7 @@ const WORKBENCH = (function () {
     const cellBar = h("i");
     const cell = h("span", {class: "wb-cell", "aria-hidden": "true"}, cellBar);
     const pct = h("b", {class: "wb-pct"});
-    const batt = h("button", {type: "button", class: "sp-hm wb-batt", hidden: "", "aria-haspopup": "dialog", "aria-expanded": "false"}, h("span", {class: "sp-g"}, cell, pct), h("span", {class: "sp-l"}, t("super.sp.credits")));
+    const batt = h("button", {type: "button", class: "sp-hm wb-batt", hidden: "", "aria-haspopup": "dialog", "aria-expanded": "false"}, h("span", {class: "sp-g"}, cell, pct));  // the word "Credits" is in the hover card and the aria-label (lead, round 3)
     // Runtime (F13): the chart icon; its hover card says the five numbers, a click opens the window.
     const rtDot = h("i", {class: "sp-rtdot", hidden: ""});
     const runtimeBtn = h("button", {type: "button", class: "sp-ib sp-rtb", "aria-haspopup": "dialog", "aria-label": t("super.rt.title")}, icon("chart"), rtDot);
@@ -137,8 +137,8 @@ const WORKBENCH = (function () {
       cell.className = "wb-cell" + (now.full ? " full" : now.left < .2 ? " low" : now.left < .5 ? " mid" : "");
       cellBar.style.width = Math.round(now.left * 100) + "%";
       pct.textContent = Math.round(now.left * 100) + "%";
-      batt.title = [now.tip || now.label || "", t("super.sp.credits.tip")].filter(Boolean).join("\n");
-      batt.setAttribute("aria-label", now.label || now.tip || "");
+      batt.title = [t("super.sp.credits") + ": " + t("super.sp.credits.pct", {n: Math.round(now.left * 100)}), now.tip || now.label || "", t("super.sp.credits.tip")].filter(Boolean).join("\n");
+      batt.setAttribute("aria-label", t("super.sp.credits") + ": " + t("super.sp.credits.pct", {n: Math.round(now.left * 100)}) + (now.label ? ". " + now.label : ""));
     }
     function costChanged() { cost = readCost(); fresh = null; drawBatt(); if (!pop.hidden) drawPop(); }
     let talk = null;  // the last talk answer (spent, limit, base, extra)

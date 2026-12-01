@@ -46,6 +46,15 @@ const SUPER = (function () {
     return t("super.short.h", {h: Math.floor(total / 3600), m: Math.floor((total % 3600) / 60)});
   }
 
+  // F27 (lead rule: an unknown never passes): the Undo of a handled card is the one press of today's record (`/api/super/day` rows) that matches the card's task AND action, made by the
+  // person since the card was pressed (`since`, ms), and that the record allows to undo. Zero or more than one such press, or no known action: no Undo, and `why` says which.
+  function undoPick(rows, task, act, since) {
+    if (!task || !act) return {why: "unknown"};
+    const found = (Array.isArray(rows) ? rows : []).filter((one) => one && one.by === "you" && one.task === task && one.act === act && one.cid
+      && (!since || Date.parse(one.at || "") >= since) && one.undo && (one.undo.can === "undo" || one.undo.can === "cancel"));
+    return found.length === 1 ? {cid: String(found[0].cid)} : {why: found.length ? "many" : "none"};
+  }
+
   // The tasks that wait for the person, as the bar's badge counts them (the rows of the board; the same rule as superview.py).
   function waiting(rows) {
     return (rows || []).filter((row) => row.status === "open" && row.waiting_why && !String(row.waiting_why).startsWith("go-") && !row.paused_since).length;
@@ -935,7 +944,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         yes.disabled = true; yes.textContent = t("board.serve.working"); said.replaceChildren();
         ACTIONS.call("/api/act", {action: "approve-action", task: item.task, step: "act", code: input.value.trim(), seen: {code, files: VIEWED.get(code) || {}}}, {act: "approve", key: code}).then(() => {  // 1.9.x: the same mark as the task page's Approve (its card shows "working" too)
           const entry = known.get(item.id);
-          if (entry) { entry.clicked = receiptFor("approve-action"); entry.clickedAct = "approve-action"; }
+          if (entry) { entry.clicked = receiptFor("approve-action"); entry.clickedAct = "approve-action"; entry.clickedAt = Date.now(); }
           TYPED.delete(code); VIEWED.delete(code);
           SERVE.done(); poll(); emit();
         }, (error) => {
@@ -1088,7 +1097,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         const button = actionButton(row, one);
         button.dataset.act = one.action;
         button.dataset.settle = String(SETTLE_MS);
-        button.addEventListener("click", () => { const entry = known.get(item.id); if (entry) { entry.clicked = receiptFor(one.action); entry.clickedAct = one.action; } holdAfterMark(button, item.task); });  // what the receipt says if this settles it (a window the person closes settles nothing: the next poll says so)
+        button.addEventListener("click", () => { const entry = known.get(item.id); if (entry) { entry.clicked = receiptFor(one.action); entry.clickedAct = one.action; entry.clickedAt = Date.now(); } holdAfterMark(button, item.task); });  // what the receipt says if this settles it (a window the person closes settles nothing: the next poll says so)
         nodes.push(button);
       }
       return nodes;
@@ -1342,14 +1351,14 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     document.addEventListener("keydown", (event) => { if (oneTask && event.key === "Escape" && !event.defaultPrevented && sv.isConnected && !sv.hidden && !document.querySelector(".shade")) { event.preventDefault(); closeOne(); } });
     // F27: a wait the person handled shows a green word and counts down (5 s; 10 s after an action that needed a code), with Undo while the board's record allows one, then it folds into its dim line.
     const CODE_ACTS = new Set(["approve-action", "approve-plan", "approve-promote", "confirm-req", "recover", "review extend", "review waive", "review dismiss"]);
-    function undoFor(task, slot) {  // the person's last press on this task in today's record (`/api/super/day`, the rows of Today): its Undo, if the record allows one
-      const none = () => slot.replaceChildren(h("span", {class: "sa-noundo", title: t("super.handled.noundo")}, t("super.handled.final")));
+    const NOUNDO = {none: "super.handled.noundo", many: "super.handled.noundo.many", unknown: "super.handled.noundo.unknown"};
+    function undoFor(entry, slot) {  // the one matching press of today's record (undoPick): its Undo; else Done, and the hover says why
+      const none = (why) => slot.replaceChildren(h("span", {class: "sa-noundo", title: t(NOUNDO[why] || NOUNDO.unknown)}, t("super.handled.final")));
       SERVE.call("/api/super/day", {}, 20).then((answer) => {
-        const rows = ((answer && answer.rows) || []).filter((one) => one && one.by === "you" && one.task === task && one.cid && Date.now() - Date.parse(one.at || "") < 180000);
-        const last = rows[rows.length - 1], can = last && last.undo ? last.undo.can : "";
-        if (last && (can === "undo" || can === "cancel")) slot.replaceChildren(SUPERFEED.undoButton(String(last.cid), "undo", t("super.feed.undo"), t("super.handled.undo.tip"), false));
-        else none();
-      }, none);
+        const pick = undoPick(answer && answer.rows, entry.item.task, entry.clickedAct || "", entry.clickedAt ? entry.clickedAt - 5000 : 0);
+        if (pick.cid) slot.replaceChildren(SUPERFEED.undoButton(pick.cid, "undo", t("super.feed.undo"), t("super.handled.undo.tip"), false));
+        else none(pick.why);
+      }, () => none("unknown"));
     }
     function handledNode(one) {
       const entry = one.entry, node = entry.node, code = CODE_ACTS.has(entry.clickedAct || "");
@@ -1361,7 +1370,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       for (const part of node.querySelectorAll(".sa-pv, .sa-xtra, .sa-more, .sa-reply")) part.hidden = true;
       const slot = h("span", {class: "sa-hundo"});
       if (code) slot.append(h("span", {class: "sa-noundo", title: t("super.handled.noundo.code")}, t("super.handled.final")));
-      else undoFor(entry.item.task, slot);
+      else undoFor(entry, slot);
       entry.acts.replaceChildren(slot);
       entry.acts.hidden = false;
       const box = SUPERFOLD.wrap("handled:" + one.key, node, word, [], 0, {ms: code ? 10000 : 5000, line: () => { const dim = dimRow(one); const at = noteRows.get(one.key); if (at) at.node = box; return dim; }});
@@ -2507,5 +2516,5 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     return {node: sv, centre: setCentre, show, hide, superOnly: (on) => { if (on === undefined) return superOnly; setSuperOnly(on); return superOnly; }, heard: () => heard, note: () => (heard ? "" : failed || t("board.enter.checking")), subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }, setVscode: (status) => { vsDown = Boolean(status) && !status.ready; if (shown) { drawStatus(); drawBanner(); drawInput(); applyMood(); } emit(); }};
   }
 
-  return {create, waiting, planNotes, waitLines};
+  return {create, waiting, planNotes, waitLines, undoPick};
 })();

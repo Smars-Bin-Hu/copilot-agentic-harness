@@ -305,6 +305,12 @@ def collect_live(root: Path, link: Any, task: str, data: Optional[Dict[str, Any]
         pass
     found = collect(root, dict(data or {}, task=task) if task else data, view, models, time.time(), fresh, size, held)
     found["turn_started"], found["state"], found["bound"] = started, view.get("state"), bool(view.get("bound"))
+    try:
+        from . import autorun  # it imports much of the task module: loaded when a message goes
+
+        found["autorun"] = bool(data) and autorun.is_on(data)
+    except Exception:  # noqa: BLE001 - not known: the chat waits for a pause, as any chat
+        found["autorun"] = False
     return found
 
 

@@ -11,7 +11,7 @@ from taskcase import SESSION, TASK
 from test_chatsend import SendCase
 from test_vslink import chat_state, until
 
-from core import config
+from core import config, tasks
 from modules.task import chatsend, taskboard, thinkfacts, thinklevel
 
 
@@ -133,6 +133,46 @@ class SendTests(ThinkCase):
         row = self.go()
         self.assertEqual(row["model"], {"id": "claude-haiku-5.5", "config": {"thinkingLevel": "low"}})  # the harness cannot say which model is the default here
         self.assertEqual((row["think"]["level"], row["think"]["reason"]), (2, "no_models"))
+
+
+class RelayTests(ThinkCase):
+    """1.9: the message autorun sends after each turn follows the level too, and leaves its decision in `.task/sent.jsonl`."""
+
+    def relay(self, chat_model: Any = None) -> Any:
+        data = tasks.read(self.root, TASK)
+        return self.vs._relay_model(TASK, data, chat_model if chat_model is not None else {"id": SONNET})
+
+    def test_the_relay_names_the_model_of_the_level(self) -> None:
+        self.set_level(3)
+        model, think = self.relay()
+        self.assertEqual((model["id"], model["config"]["thinkingLevel"], think["level"], think["model"]), (OPUS, "high", 3, OPUS))
+        self.set_level(0)
+        model, think = self.relay()
+        self.assertEqual((model["id"], think["level"]), (SONNET, 0))
+
+    def test_the_person_picks_models_then_the_relay_keeps_the_chat_model(self) -> None:
+        self.set_level(3)
+        self.assertEqual(self.request("POST", "/api/language", {"models": "me"}, cookie=self.cookie)[0], 200)
+        self.assertEqual(self.relay({"id": "chat-own"}), ({"id": "chat-own"}, None))
+
+    def test_a_failure_keeps_the_chat_model(self) -> None:
+        original = thinkfacts.pick
+        thinkfacts.pick = lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("x"))  # type: ignore[assignment]
+        self.addCleanup(setattr, thinkfacts, "pick", original)
+        self.assertEqual(self.relay({"id": "chat-own"}), ({"id": "chat-own"}, None))
+
+    def test_a_relay_that_went_is_in_the_trace(self) -> None:
+        self.set_level(1)
+        model, think = self.relay()
+        self.vs._relay_sent(TASK, "go on", model, think)
+        row = self.sent_rows()[-1]
+        self.assertEqual((row["kind"], row["by"], row["text"], row["think"]["level"]), ("relay", "autorun", "go on", 1))
+        self.assertEqual(thinkfacts.sent_thinks(self.root, TASK)[-1][1]["level"], 1)
+
+    def test_the_facts_say_whether_autorun_runs(self) -> None:
+        data = tasks.read(self.root, TASK)
+        self.assertFalse(thinkfacts.collect_live(self.root, self.vs, TASK, data)["autorun"])
+        self.assertTrue(thinkfacts.collect_live(self.root, self.vs, TASK, dict(data, autorun={"state": "on"}))["autorun"])
 
 
 class ApprovalTests(ThinkCase):

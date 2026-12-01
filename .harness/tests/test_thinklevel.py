@@ -75,6 +75,20 @@ class DecideCase(unittest.TestCase):
         self.assertIsNone(self.ran(3, history=None)["switch_credits"])  # the size is not known: the cost is not made up
         self.assertEqual((self.ran(3, cache="cold")["reason"], self.ran(3, cache="cold")["switch_credits"]), ("cache_cold", 0.0))
 
+    def test_autorun_goes_down_at_once_when_the_calls_ahead_pay_for_it(self) -> None:
+        on_opus = {"current": OPUS["id"], "autorun": True}
+        found = self.ran(0, **on_opus)
+        self.assertEqual((self.on(found), found["reason"], found["later"]), ("claude-sonnet-5.5 medium", "autorun_down", None))  # no pause comes under autorun: waiting would keep 2x
+        self.assertEqual(found["switch_credits"], 20.0)  # 80k written once at 250 a million
+        self.assertEqual(self.ran(1, **on_opus)["reason"], "autorun_down")
+        self.assertEqual(self.ran(0, current=OPUS["id"])["reason"], "cache_warm_wait")  # a person's chat waits for the pause, as before
+        self.assertEqual(brain.decide(0, facts(**on_opus), dict(RULES, down_payback_calls=0))["reason"], "cache_warm_wait")  # 0 turns it off
+        self.assertEqual(brain.decide(0, facts(**on_opus), dict(RULES, down_payback_calls=20))["reason"], "cache_warm_wait")  # 20 calls do not pay for the rewrite (about 21 are needed)
+        self.assertEqual(self.ran(0, history=None, **on_opus)["reason"], "cache_warm_wait")  # no size: nothing is paid on a guess
+        self.assertEqual(self.ran(2, current=HAIKU["id"], autorun=True)["reason"], "cache_warm_wait")  # going up is not a saving: it waits for the next cheap moment (the pit stop's compaction)
+        self.assertEqual(self.ran(0, current=HAIKU["id"], autorun=True)["reason"], "cache_warm_wait")
+        self.assertIn("autorun_down", brain.REASONS)
+
     def test_a_new_chat_pays_no_switch(self) -> None:
         for over in ({"fresh": True}, {"current": ""}):
             found = self.ran(2, **over)

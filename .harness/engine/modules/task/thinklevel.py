@@ -48,6 +48,7 @@ REASONS = (
     "history_short",    # warm, but the chat is short: the switch is cheap
     "cache_warm_wait",  # warm and long: the model changes at the next pause; thinking follows the level now
     "switch_now",       # max: switched at once, the chat is written again
+    "autorun_down",     # autorun keeps the cache warm, so there is no pause: a lower level goes back to the cheaper model at once when the calls ahead pay for the rewrite
     "no_models",        # the host's model list is not known: the chat keeps its model
 )
 MAX_REASONS = ("", "no_stronger", "no_models")  # why the slider ends below 3
@@ -75,6 +76,7 @@ DEFAULTS: Dict[str, Any] = {
     "big_start_tokens": 100000,
     "big_after_compactions": 2,
     "switch_tokens": 60000,
+    "down_payback_calls": 30,
     "fresh_tokens": 55000,
     "cache_seconds": {"claude-*": 300, "gpt-*": 1800, "*": 300},
     "cache_margin_seconds": 30,
@@ -177,6 +179,20 @@ def call_cost(model: Optional[Dict[str, Any]], effort: str, facts: Dict[str, Any
     return float(size) * price["read"] + float(written or 0) * price["output"]
 
 
+def down_pays(current: str, goal: Dict[str, Any], goal_effort: str, history: Optional[float], facts: Dict[str, Any], rules: Dict[str, Any]) -> bool:
+    """Under autorun the cache never goes cold, so "wait for the pause" would keep a lowered level on the costlier model for the whole run. Going down at once costs one rewrite of
+    the chat on the cheaper model; each later call then saves the difference of the two. True when `down_payback_calls` calls pay for the rewrite. Unknown prices or size: False (wait)."""
+    calls = number(rules.get("down_payback_calls"))
+    held = (facts.get("models") or {}).get(current)
+    price = price_of(str(goal.get("id") or ""), facts, rules)
+    if not calls or calls <= 0 or not held or price is None or history is None:
+        return False
+    now_cost, goal_cost = call_cost(held, goal_effort, facts, rules), call_cost(goal, goal_effort, facts, rules)
+    if now_cost is None or goal_cost is None or goal_cost >= now_cost:
+        return False
+    return history * price["write"] <= (now_cost - goal_cost) * calls
+
+
 def _named(model: Optional[Dict[str, Any]]) -> Optional[Dict[str, str]]:
     return {"id": str(model["id"]), "name": str(model.get("name") or model["id"])} if model else None
 
@@ -226,6 +242,8 @@ def decide(level: Any, facts: Dict[str, Any], rules: Dict[str, Any]) -> Dict[str
             reason, once = "switch_now", rewrite
         elif history is not None and history <= rules.get("switch_tokens", 0):
             reason, once = "history_short", rewrite
+        elif facts.get("autorun") and down_pays(current_id, goal, goal_effort, history, facts, rules):
+            reason, once = "autorun_down", rewrite
         else:  # warm (or not known) and long: the chat stays on its model until the next pause
             held = (facts.get("models") or {}).get(current_id)
             now_up = level != OFF

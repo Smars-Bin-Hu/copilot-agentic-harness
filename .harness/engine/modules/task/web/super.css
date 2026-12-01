@@ -562,3 +562,24 @@ a.sa-task:hover{text-decoration:underline}
 .sa-bub.fwd .sa-fw{flex-wrap:nowrap}
 .sa-bub.fwd .sa-fw>.sa-task{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto}
 .sa-bub.fwd .sa-fw>.sa-why,.sa-bub.fwd .sa-fw>.sa-when,.sa-openic{flex:none;white-space:nowrap}
+/* F26: the 1:1 view of one task inside the Super tab: its name and a back arrow, the agent's latest words, the question highlighted; the input sends to it */
+.sa-one{flex:1 1 0;min-height:0;display:flex;flex-direction:column}
+.sa-one[hidden]{display:none}
+.sa-one-on .sa-body,.sa-one-on .sa-filter,.sa-one-on .sa-to{display:none!important}
+.sa-onehead{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line);flex:none;min-width:0}
+.sa-oneback{width:30px;height:30px;border:0;border-radius:8px;background:none;color:var(--soft);cursor:pointer;font-size:16px;flex:none}
+.sa-oneback:hover,.sa-oneback:focus-visible{background:var(--hover);color:var(--ink)}
+.sa-onename{border:0;background:none;padding:2px 6px;border-radius:6px;font:600 14px var(--mono);color:var(--ink);cursor:pointer;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sa-onename:hover,.sa-onename:focus-visible{background:var(--hover);text-decoration:underline}
+.sa-onebody{flex:1 1 0;min-height:0;overflow:auto;padding:12px 0 6px;display:flex;flex-direction:column;gap:10px;overscroll-behavior:contain}
+.sa-onebody .sa-bub{user-select:text}
+.sa-oneq{border:1px solid var(--hot-line);background:var(--hot-row);box-shadow:inset 3px 0 0 var(--hot-dot);border-radius:10px;padding:10px 12px}
+.sa-oneqh{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--hot);margin-bottom:4px}
+.sa-oneqh .sa-when{font-weight:400;color:var(--soft)}
+.sa-onenone,.sa-onewait{color:var(--soft);font-size:12.5px}
+/* F27: a handled wait: a green word, the countdown, Undo while the record allows one */
+.sa-bub.fwd .sa-why.ok{color:var(--good)}
+.sa-bub.fwd .sa-why.ok .sa-wdot{background:var(--good-dot)}
+.sa-row.handled .sa-bub{border-color:var(--good-line)}
+.sa-row.handled .sa-what,.sa-row.handled .sa-nwords{opacity:.75}
+.sa-noundo{font-size:12px;color:var(--soft);cursor:help}

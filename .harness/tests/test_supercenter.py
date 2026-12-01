@@ -111,6 +111,20 @@ const M = make(stub, doc, (k) => k, (s) => s + "s", (v) => String(v), () => null
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
         return done.stdout
 
+    def test_a_handled_card_offers_undo_only_for_exactly_one_matching_press(self) -> None:  # F27, lead rule: an unknown never passes
+        self.run_js("super.js", "SUPER", r"""
+const press = (cid, task, act, at, can) => ({by: "you", task, act, cid, at, undo: {can}});
+const since = Date.parse("2026-12-01T10:00:00Z");
+const rows = [press("c1", "t1", "pause", "2026-12-01T10:00:02Z", "undo"), press("c2", "t2", "pause", "2026-12-01T10:00:03Z", "undo"),
+  press("c3", "t1", "resume", "2026-12-01T10:00:04Z", "undo"), press("c0", "t1", "pause", "2026-12-01T09:00:00Z", "undo"), press("c4", "t1", "accept", "2026-12-01T10:00:05Z", "none")];
+assert.deepStrictEqual(M.undoPick(rows, "t1", "pause", since), {cid: "c1"});  // one: the task, the action and the time match; the older press is before the card was pressed
+assert.deepStrictEqual(M.undoPick(rows, "t1", "stop", since), {why: "none"});  // zero: no press of that action
+assert.deepStrictEqual(M.undoPick(rows, "t1", "accept", since), {why: "none"});  // the record allows no undo of it
+assert.deepStrictEqual(M.undoPick(rows.concat([press("c5", "t1", "pause", "2026-12-01T10:00:06Z", "undo")]), "t1", "pause", since), {why: "many"});  // two: the board cannot tell which
+assert.deepStrictEqual(M.undoPick(rows, "t1", "", since), {why: "unknown"});  // the card's action is not known
+assert.deepStrictEqual(M.undoPick(null, "t1", "pause", since), {why: "none"});
+""")
+
     def test_a_card_takes_the_open_note_of_its_task_and_kind_and_a_handled_note_is_one_line(self) -> None:
         out = self.run_js("super.js", "SUPER", r"""
 const note = (id, task, kind, at, handled) => ({id, task, kind, at, handled: Boolean(handled), said: "", summary: ""});

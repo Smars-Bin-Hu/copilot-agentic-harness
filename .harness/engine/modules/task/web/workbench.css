@@ -3,14 +3,19 @@
 .sp{position:absolute;inset:0;display:flex;flex-direction:column;min-height:0;min-width:0;background:var(--bg);box-sizing:border-box}
 .sp[hidden]{display:none}
 .sp *{box-sizing:border-box}
-.sp-head{position:relative;flex:none;min-height:150px;border-bottom:1px solid var(--line);padding:6px 10px 0}
+.sp-head{position:relative;flex:none;border-bottom:1px solid var(--line);padding:4px 8px 0}
+.sp-hbar{position:relative;z-index:2;display:flex;align-items:center;gap:6px;min-width:0;height:40px}
+.sp-hsp{flex:1 1 auto;min-width:8px}
 .sp-graph{height:150px;min-width:0}
+.sp-head.sp-wide .sp-graph{margin-top:-40px}  /* wide: the Super node rises between the two groups of marks */
+.sp-head.sp-wide .sp-hsp{min-width:90px}
 .sp-graph .wbp-bridge{width:100%;height:100%}
-.sp-hl,.sp-hr{position:absolute;top:6px;display:flex;align-items:center;gap:4px;z-index:2}
-.sp-hl{left:8px}
-.sp-hr{right:8px}
+.sp-graph .wbp-closed{display:none}  /* the closed tasks are in the ⋯ menu */
+.sp-hl,.sp-hr{display:flex;align-items:center;gap:2px;min-width:0;flex:0 1 auto}
+.sp-hr{flex:none}
+.sp-hl{overflow:hidden}
 /* a mark beside the Super node: an icon and a number, its word under it */
-.sp-hm{display:flex;flex-direction:column;align-items:center;gap:1px;border:0;background:none;padding:3px 6px;border-radius:8px;color:var(--soft);cursor:pointer;font:inherit;min-width:0}
+.sp-hm{flex:none;display:flex;flex-direction:column;align-items:center;gap:1px;border:0;background:none;padding:3px 6px;border-radius:8px;color:var(--soft);cursor:pointer;font:inherit;min-width:0}
 .sp-hm:hover,.sp-hm:focus-visible{background:var(--hover);color:var(--ink)}
 .sp-hm[hidden]{display:none}
 .sp-g{display:flex;align-items:center;gap:4px;font-weight:650;color:var(--ink);font-size:12.5px}
@@ -83,4 +88,4 @@
 .sp-rtab.on{color:var(--ink);font-weight:600;border-bottom-color:var(--ink)}
 .sp-rtbody{flex:0 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain}
 .sp-rtfoot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px}
-@media (max-width:600px){.sp-hl .sg-learned{max-width:84px}.sp-l{display:none}.sp-head{min-height:140px}.sp-graph{height:140px}}
+@media (max-width:600px){.sp-hl .sg-learned{max-width:84px}.sp-l{display:none}.sp-graph{height:140px}}

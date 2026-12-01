@@ -46,6 +46,15 @@ const SUPER = (function () {
     return t("super.short.h", {h: Math.floor(total / 3600), m: Math.floor((total % 3600) / 60)});
   }
 
+  // F27 (lead rule: an unknown never passes): the Undo of a handled card is the one press of today's record (`/api/super/day` rows) that matches the card's task AND action, made by the
+  // person since the card was pressed (`since`, ms), and that the record allows to undo. Zero or more than one such press, or no known action: no Undo, and `why` says which.
+  function undoPick(rows, task, act, since) {
+    if (!task || !act) return {why: "unknown"};
+    const found = (Array.isArray(rows) ? rows : []).filter((one) => one && one.by === "you" && one.task === task && one.act === act && one.cid
+      && (!since || Date.parse(one.at || "") >= since) && one.undo && (one.undo.can === "undo" || one.undo.can === "cancel"));
+    return found.length === 1 ? {cid: String(found[0].cid)} : {why: found.length ? "many" : "none"};
+  }
+
   // The tasks that wait for the person, as the bar's badge counts them (the rows of the board; the same rule as superview.py).
   function waiting(rows) {
     return (rows || []).filter((row) => row.status === "open" && row.waiting_why && !String(row.waiting_why).startsWith("go-") && !row.paused_since).length;
@@ -133,7 +142,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const fixTag = h("div", {class: "sg-fixtag", hidden: ""}, fixSay, fixX);
     // S12 (1.9 front-end rework): the input grows. The expand icon makes it tall (about 60 % of the pane, or the height the person dragged last, kept in localStorage); its top edge drags;
     // after a send, or Esc, it is one line again.
-    const TALL_KEY = "super.inputh";
+    const TALL_KEY = "harness.super-input-height";
     const tallBtn = h("button", {type: "button", class: "sa-tall", "aria-pressed": "false"});
     const grip = h("div", {class: "sa-grip", role: "separator", "aria-orientation": "horizontal", title: t("super.input.drag")});
     const box = h("div", {class: "sa-box"}, grip, field, newTask, counter, direct.button, tallBtn, send);
@@ -173,11 +182,17 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     backlog.append(blEmpty);
     queue.append(backlog);
     queue.insertBefore(backlog, doneBox);
+    // F26 (1.9 front-end rework): a card that wants the person's reply has a Reply button; it turns the Super tab into the 1:1 view of that task: its name (a click opens its page beside),
+    // a back arrow, the task agent's latest words (the Live items `/api/live` gives the task page) and the card's question, highlighted. The input under it sends to that task only (the path of @task).
+    const oneBack = h("button", {type: "button", class: "sa-oneback"});
+    const oneName = h("button", {type: "button", class: "sa-onename"});
+    const oneBody = h("div", {class: "sa-onebody", role: "log"});
+    const onePane = h("section", {class: "sa-one", hidden: "", "aria-label": t("super.one.label")}, h("div", {class: "sa-onehead"}, oneBack, oneName), oneBody);
     const hist = typeof SUPERHIST !== "undefined" ? SUPERHIST.create(streamWrap, (text) => rich(text)) : null;  // the earlier days (superhist.js)
     const robot = typeof ROBOT !== "undefined" ? ROBOT.svg({glow: true}) : null;  // the robot's own drawing (robot.js); the tray and its letters are drawn by superloop.js in CSS
     const stage = h("div", {class: "sg-stage"}, h("div", {class: "sg-bot"}, h("span", {class: "sg-robot"}, robot), SUPERLOOP.tray), SUPERGROW.button, SUPERLOOP.pop);
     sv.append(h("div", {class: "sa-head"}, h("div", {class: "sa-who"}, h("div", {class: "sa-name"}, t("super.name")), lineEl), hbar, costEl, hist ? hist.button : null, popUp), stage, team, filterEl, banner,
-      h("div", {class: "sa-body"}, queue, streamWrap), SUPERDAY.node, quick, h("div", {class: "sa-input"}, complete, direct.tray, to, fixTag, box));
+      onePane, h("div", {class: "sa-body"}, queue, streamWrap), SUPERDAY.node, quick, h("div", {class: "sa-input"}, complete, direct.tray, to, fixTag, box));
 
     foldBtn.addEventListener("click", () => setFold(!chatFolded, true));
     foldLine.addEventListener("click", () => setFold(false, true));
@@ -929,7 +944,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         yes.disabled = true; yes.textContent = t("board.serve.working"); said.replaceChildren();
         ACTIONS.call("/api/act", {action: "approve-action", task: item.task, step: "act", code: input.value.trim(), seen: {code, files: VIEWED.get(code) || {}}}, {act: "approve", key: code}).then(() => {  // 1.9.x: the same mark as the task page's Approve (its card shows "working" too)
           const entry = known.get(item.id);
-          if (entry) entry.clicked = receiptFor("approve-action");
+          if (entry) { entry.clicked = receiptFor("approve-action"); entry.clickedAct = "approve-action"; entry.clickedAt = Date.now(); }
           TYPED.delete(code); VIEWED.delete(code);
           SERVE.done(); poll(); emit();
         }, (error) => {
@@ -1082,7 +1097,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         const button = actionButton(row, one);
         button.dataset.act = one.action;
         button.dataset.settle = String(SETTLE_MS);
-        button.addEventListener("click", () => { const entry = known.get(item.id); if (entry) entry.clicked = receiptFor(one.action); holdAfterMark(button, item.task); });  // what the receipt says if this settles it (a window the person closes settles nothing: the next poll says so)
+        button.addEventListener("click", () => { const entry = known.get(item.id); if (entry) { entry.clicked = receiptFor(one.action); entry.clickedAct = one.action; entry.clickedAt = Date.now(); } holdAfterMark(button, item.task); });  // what the receipt says if this settles it (a window the person closes settles nothing: the next poll says so)
         nodes.push(button);
       }
       return nodes;
@@ -1095,7 +1110,9 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       void open;  // 1.9: Open task is the icon in the card's head
       const toChat = hasSay(entry.item) && !REPLIES(entry.item) ? h("button", {type: "button", class: "act" + (entry.item.why === "stopped" ? " hot" : ""), title: t("super.say.tip")}, t(entry.item.why === "stopped" ? "super.say.reply" : "super.say.show")) : null;
       if (toChat) toChat.addEventListener("click", () => showSay(entry.item));
-      entry.acts.replaceChildren(...(toChat ? [toChat] : []), ...buttons);
+      const reply = SAYS(entry.item) || REPLIES(entry.item) ? h("button", {type: "button", class: "act primary hot sa-replybtn", title: t("super.one.reply.tip")}, t("super.one.reply")) : null;
+      if (reply) reply.addEventListener("click", () => openOne(entry));
+      entry.acts.replaceChildren(...(reply ? [reply] : []), ...(toChat && !reply ? [toChat] : []), ...buttons);
       entry.acts.hidden = !entry.acts.children.length;
       entry.sig = sigOf(entry);
     }
@@ -1262,7 +1279,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const sameAs = (text) => String(text || "").trim().toLowerCase();
       if (!said(item) && [sameAs(whyText(item)), sameAs(item.title), sameAs(t("super.wb.st.wait"))].includes(sameAs(what.textContent))) what.hidden = true;
       const entry = {item, node, acts, waited, what, why, xtra, xsig: "", sig: "", clicked: ""};
-      if (SAYS(item) || REPLIES(item)) node.querySelector(".sa-bub").insertBefore(replyBox(entry), acts);
+      // F26: no bare reply box on the card: the Reply button (drawActs) opens the 1:1 view
       const preview = previewBox(item);
       if (preview) node.querySelector(".sa-bub").insertBefore(preview, acts);
       drawExtra(entry);
@@ -1293,6 +1310,73 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       if (entry.item.why === "confirm" && (found.kind === "allow" || found.kind === "deny")) return t(found.kind === "allow" ? "super.done.allowed" : "super.done.denied");
       if (["question", "asking"].includes(entry.item.why) && found.kind === "answer") return found.text ? t("super.done.answered", {text: found.text}) : t("super.done.answered.none");
       return "";
+    }
+    let oneTask = "", oneScroll = 0, oneToken = 0;
+    function openOne(entry) {
+      const item = entry.item, task = item.task, row = rowFor(task), mine = ++oneToken;
+      oneScroll = stream.scrollTop;
+      oneTask = task;
+      oneBack.textContent = "\u2190";
+      oneBack.title = t("super.one.back");
+      oneBack.setAttribute("aria-label", oneBack.title);
+      oneName.textContent = shownName(row) || task;
+      oneName.title = t("super.one.name.tip", {task});
+      const question = h("div", {class: "sa-oneq"}, h("div", {class: "sa-oneqh"}, h("i", {class: "sa-wdot", "aria-hidden": "true"}), whyText(item), item.waited_s ? h("span", {class: "sa-when", title: t("super.waited", {time: clock(item.waited_s)})}, shortWait(item.waited_s)) : null), h("div", {class: "sa-text"}, rich(String(fullOf(item) || mainOf(item) || ""))));
+      oneBody.replaceChildren(h("div", {class: "sa-onewait"}, spinner()), question);
+      onePane.hidden = false;
+      sv.classList.add("sa-one-on");
+      setFilter(task);  // the input sends to this task, as @task does
+      field.focus();
+      SERVE.post("/api/live", {task: row.task || task}).then((answer) => {
+        if (mine !== oneToken) return;
+        const items = ((answer && answer.live && answer.live.items) || []).filter((one) => one && one.kind === "text" && String(one.text || "").trim()).slice(-ONE_TEXTS);
+        const words = items.length ? items.map((one) => h("div", {class: "sa-row"}, h("span", {class: "sa-mini"}, PET.face("calm", "", 0)), h("div", {class: "sa-bub agent"}, h("div", {class: "sa-fw"}, h("b", null, shownName(row) || task)), h("div", {class: "sa-text"}, rich(String(one.text))))))
+          : [h("div", {class: "sa-onenone"}, t("super.one.none"))];
+        oneBody.replaceChildren(...words, question);
+        oneBody.scrollTop = oneBody.scrollHeight;
+      }, () => { if (mine === oneToken) oneBody.replaceChildren(h("div", {class: "sa-onenone"}, t("super.one.none")), question); });
+    }
+    function closeOne() {
+      if (!oneTask) return;
+      oneTask = "";
+      oneToken++;
+      onePane.hidden = true;
+      sv.classList.remove("sa-one-on");
+      setFilter("");
+      stream.scrollTop = oneScroll;
+    }
+    const ONE_TEXTS = 4;  // the agent's latest words and a few before them
+    oneBack.addEventListener("click", closeOne);
+    oneName.addEventListener("click", () => { if (typeof TASKWIN !== "undefined" && TASKWIN.open) TASKWIN.open(oneTask); else if (options.front) options.front(oneTask); });
+    document.addEventListener("keydown", (event) => { if (oneTask && event.key === "Escape" && !event.defaultPrevented && sv.isConnected && !sv.hidden && !document.querySelector(".shade")) { event.preventDefault(); closeOne(); } });
+    // F27: a wait the person handled shows a green word and counts down (5 s; 10 s after an action that needed a code), with Undo while the board's record allows one, then it folds into its dim line.
+    const CODE_ACTS = new Set(["approve-action", "approve-plan", "approve-promote", "confirm-req", "recover", "review extend", "review waive", "review dismiss"]);
+    const NOUNDO = {none: "super.handled.noundo", many: "super.handled.noundo.many", unknown: "super.handled.noundo.unknown"};
+    function undoFor(entry, slot) {  // the one matching press of today's record (undoPick): its Undo; else Done, and the hover says why
+      const none = (why) => slot.replaceChildren(h("span", {class: "sa-noundo", title: t(NOUNDO[why] || NOUNDO.unknown)}, t("super.handled.final")));
+      SERVE.call("/api/super/day", {}, 20).then((answer) => {
+        const pick = undoPick(answer && answer.rows, entry.item.task, entry.clickedAct || "", entry.clickedAt ? entry.clickedAt - 5000 : 0);
+        if (pick.cid) slot.replaceChildren(SUPERFEED.undoButton(pick.cid, "undo", t("super.feed.undo"), t("super.handled.undo.tip"), false));
+        else none(pick.why);
+      }, () => none("unknown"));
+    }
+    function handledNode(one) {
+      const entry = one.entry, node = entry.node, code = CODE_ACTS.has(entry.clickedAct || "");
+      const word = String(entry.receipt || "").replace(/^[\u2713\u2192]\s*/, "").replace(/\s\u00b7\s\d\d:\d\d$/, "") || t("super.center.handled");
+      node.classList.add("handled");
+      entry.why.className = "sa-why ok";
+      entry.why.replaceChildren(h("i", {class: "sa-wdot", "aria-hidden": "true"}), word);
+      entry.waited.textContent = "";
+      for (const part of node.querySelectorAll(".sa-pv, .sa-xtra, .sa-more, .sa-reply")) part.hidden = true;
+      const slot = h("span", {class: "sa-hundo"});
+      if (code) slot.append(h("span", {class: "sa-noundo", title: t("super.handled.noundo.code")}, t("super.handled.final")));
+      else undoFor(entry, slot);
+      entry.acts.replaceChildren(slot);
+      entry.acts.hidden = false;
+      const box = SUPERFOLD.wrap("handled:" + one.key, node, word, [], 0, {ms: code ? 10000 : 5000, line: () => { const dim = dimRow(one); const at = noteRows.get(one.key); if (at) at.node = box; return dim; }});
+      box.dataset.task = one.task;
+      box.dataset.nid = one.key;
+      return box;
     }
     function fold(entry, next) {
       const counting = COUNT.get(entry.item.id);
@@ -1416,8 +1500,11 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       } else {
         const sig = JSON.stringify([one.kind, one.task, one.note && one.note.said, one.summary, one.note && one.note.handled, one.entry && one.entry.receipt, Math.floor(Date.now() / 60000)]);
         if (row.live || !row.node || row.sig !== sig) {
-          const next = dimRow(one);
-          if (row.node) row.node.replaceWith(next);
+          const just = row.live && one.entry && one.entry.node && typeof SUPERFOLD !== "undefined";
+          const spot = just && row.node && row.node.isConnected ? h("i", {hidden: ""}) : null;  // the card moves into its countdown box: keep its place
+          if (spot) row.node.replaceWith(spot);
+          const next = just ? handledNode(one) : dimRow(one);
+          if (spot) spot.replaceWith(next); else if (row.node && row.node.isConnected) row.node.replaceWith(next);
           row.node = next;
           row.sig = sig;
           row.at = 0;
@@ -2429,5 +2516,5 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     return {node: sv, centre: setCentre, show, hide, superOnly: (on) => { if (on === undefined) return superOnly; setSuperOnly(on); return superOnly; }, heard: () => heard, note: () => (heard ? "" : failed || t("board.enter.checking")), subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }, setVscode: (status) => { vsDown = Boolean(status) && !status.ready; if (shown) { drawStatus(); drawBanner(); drawInput(); applyMood(); } emit(); }};
   }
 
-  return {create, waiting, planNotes, waitLines};
+  return {create, waiting, planNotes, waitLines, undoPick};
 })();

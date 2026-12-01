@@ -5,7 +5,10 @@
 /* 1.9 front-end rework (F11, F20): the rail of avatars on the window's left edge. Top: minimize (a narrow screen: back); then Super pinned, a line, one robot per task; foot: the window's buttons. */
 .tw-rail{flex:none;display:flex;flex-direction:column;align-items:stretch;width:52px;background:var(--card);border-right:1px solid var(--line);cursor:grab;user-select:none;touch-action:none;min-height:0}
 .tw.max .tw-rail,.tw.split .tw-rail{cursor:default}
-.tw-rtop{display:flex;justify-content:center;padding:6px 0 2px}
+.tw-rtop{display:flex;flex-direction:column;align-items:center;gap:1px;padding:6px 0 4px;border-bottom:1px solid var(--line);flex:none}
+.tw-wide .tw-rtop{flex-direction:row;justify-content:flex-start;padding:6px 8px 4px;gap:2px}
+.tw-rtop .tw-b{width:26px;height:24px}
+.tw-rtop .tw-b svg{width:14px;height:14px}
 .tw-rlist{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:none;display:flex;flex-direction:column;align-items:stretch;gap:2px;padding:4px 0}
 .tw-rlist::-webkit-scrollbar{display:none}
 .tw-supslot{display:flex;flex-direction:column}
@@ -51,8 +54,6 @@
 .tw-tab:hover .tw-tab-x,.tw-tab:focus-within .tw-tab-x{display:grid}
 .tw-tab-x:hover{color:var(--ink);border-color:var(--ink)}
 .tw-wide .tw-tab-x{left:auto;right:8px;top:50%;margin-top:-8px}
-.tw-btns{display:flex;flex-direction:column;align-items:center;gap:2px;flex:none;padding:6px 0;border-top:1px solid var(--line)}  /* apart from the tabs: the window's x closes every tab */
-.tw-wide .tw-btns{flex-direction:row;justify-content:center}
 .tw-b{width:28px;height:28px;border:0;border-radius:7px;background:none;color:var(--soft);cursor:pointer;display:grid;place-items:center;text-decoration:none;font-size:14px;padding:0}
 .tw-b svg{width:15px;height:15px}
 .tw-b:hover,.tw-b:focus-visible{background:var(--hover);color:var(--ink)}

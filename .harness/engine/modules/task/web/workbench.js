@@ -103,14 +103,18 @@ const WORKBENCH = (function () {
     const right = h("div", {class: "sp-hr"});
     const graph = h("div", {class: "sp-graph", "aria-label": t("super.wb.bridge")});
     if (panels2.bridge) graph.append(panels2.bridge);
-    const head = h("div", {class: "sp-head"}, graph, left, right);
+    // The head (lead review, round 3): one row of marks over the graph (Follow-ups and Learned | Credits, Runtime, ⋯, in this order), never over each other; a wide pane lets the graph's
+    // Super node rise between the two groups (`sp-wide`), a narrow one keeps them in their own row. The "Closed N" chip of the graph is in the ⋯ menu.
+    const bar = h("div", {class: "sp-hbar"}, left, h("span", {class: "sp-hsp"}), right);
+    const head = h("div", {class: "sp-head"}, bar, graph);
+    if (typeof ResizeObserver === "function") new ResizeObserver(() => { const width = head.getBoundingClientRect().width; head.classList.toggle("sp-wide", width >= 460); }).observe(head);
     const pane = h("section", {class: "sp", "aria-label": t("super.name")}, head);
 
     // The battery of the super agent's Credits today; the numbers are read from the one super.js draws (see `readCost`). A click: the bill of the day and a recharge.
     const cellBar = h("i");
     const cell = h("span", {class: "wb-cell", "aria-hidden": "true"}, cellBar);
     const pct = h("b", {class: "wb-pct"});
-    const batt = h("button", {type: "button", class: "sp-hm wb-batt", hidden: "", "aria-haspopup": "dialog", "aria-expanded": "false"}, h("span", {class: "sp-g"}, cell, pct), h("span", {class: "sp-l"}, t("super.sp.credits")));
+    const batt = h("button", {type: "button", class: "sp-hm wb-batt", hidden: "", "aria-haspopup": "dialog", "aria-expanded": "false"}, h("span", {class: "sp-g"}, cell, pct));  // the word "Credits" is in the hover card and the aria-label (lead, round 3)
     // Runtime (F13): the chart icon; its hover card says the five numbers, a click opens the window.
     const rtDot = h("i", {class: "sp-rtdot", hidden: ""});
     const runtimeBtn = h("button", {type: "button", class: "sp-ib sp-rtb", "aria-haspopup": "dialog", "aria-label": t("super.rt.title")}, icon("chart"), rtDot);
@@ -133,8 +137,8 @@ const WORKBENCH = (function () {
       cell.className = "wb-cell" + (now.full ? " full" : now.left < .2 ? " low" : now.left < .5 ? " mid" : "");
       cellBar.style.width = Math.round(now.left * 100) + "%";
       pct.textContent = Math.round(now.left * 100) + "%";
-      batt.title = [now.tip || now.label || "", t("super.sp.credits.tip")].filter(Boolean).join("\n");
-      batt.setAttribute("aria-label", now.label || now.tip || "");
+      batt.title = [t("super.sp.credits") + ": " + t("super.sp.credits.pct", {n: Math.round(now.left * 100)}), now.tip || now.label || "", t("super.sp.credits.tip")].filter(Boolean).join("\n");
+      batt.setAttribute("aria-label", t("super.sp.credits") + ": " + t("super.sp.credits.pct", {n: Math.round(now.left * 100)}) + (now.label ? ". " + now.label : ""));
     }
     function costChanged() { cost = readCost(); fresh = null; drawBatt(); if (!pop.hidden) drawPop(); }
     let talk = null;  // the last talk answer (spent, limit, base, extra)
@@ -239,6 +243,8 @@ const WORKBENCH = (function () {
       const items = [];
       if (hist) items.push(menuItem(t("super.sp.history"), t("super.hist.open"), () => hist.click()));
       if (popOut) items.push(menuItem(t("super.sp.popout"), popOut.title, () => popOut.click(), popOut.disabled));
+      const shut = sv.querySelector(".sa-team .sa-closed");  // the closed tasks (the graph's "Closed N" chip): a list to open one again
+      if (shut) items.push(menuItem(shut.textContent.trim() || t("super.wb.bridge.closed.tip"), t("super.wb.bridge.closed.tip"), () => { const box = moreBtn.getBoundingClientRect(); bridgeCalls.closed(box.right - 220, box.bottom + 4); }));
       items.push(h("i", {class: "sp-msep", role: "separator"}));
       // Archive this chat (F15): the server keeps today's chat out of the history (superbrain.history_act answers "today"); until it can, the item says why and does nothing.
       items.push(menuItem(t("super.sp.archive"), t("super.sp.archive.off"), () => undefined, true, "bad"));

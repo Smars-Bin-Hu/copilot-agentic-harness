@@ -241,7 +241,7 @@ const WBPANELS = (function () {
         const cell = cells[at];
         if (!cell.node.isConnected) { cells.splice(at, 1); continue; }
         const seconds = cell.kind === "since" ? (finite(cell.at) ? (Date.now() - cell.at) / 1000 : null) : waitedNow(cell.name);
-        const text = seconds === null ? NONE : cell.kind === "waitshort" ? shortOf(seconds) : clockOf(seconds);  // the graph and Runtime read at a glance; the exact time is in the hover
+        const text = seconds === null ? NONE : cell.kind === "waitshort" ? shortOf(seconds) : cell.kind === "waitgraph" ? durOf(seconds) : clockOf(seconds);  // the graph has the least room: "45 min", "1 h 45"  // the graph and Runtime read at a glance; the exact time is in the hover
         if (cell.node.textContent !== text) cell.node.textContent = text;
       }
     }
@@ -524,7 +524,7 @@ const WBPANELS = (function () {
           const fs = big ? 11 : dense ? 8.5 : 9.5;
           if (!dense || info.kind === "wait") {  // the word of the state, or the time a task has waited
             const label = el("text", {x: x.toFixed(1), y: (y + tr + (big ? 16 : 12)).toFixed(1), "text-anchor": "middle", class: "wbp-lb " + col, "font-size": fs});
-            if (info.kind === "wait") { const cell = el("tspan", null); label.append(cell); runCell(cell, "waitshort", info.name); } else label.append(wordOf(info));
+            if (info.kind === "wait") { const cell = el("tspan", null); label.append(cell); runCell(cell, "waitgraph", info.name); } else label.append(wordOf(info));
             front.push(label);
           }
           if (!dense) front.push(el("text", {x: x.toFixed(1), y: (y + tr + (big ? 30 : 23)).toFixed(1), "text-anchor": "middle", class: "wbp-nmlb", "font-size": big ? 10.5 : 9}, shortName(info.shown, Math.floor((itemW - 2) / (big ? 6.4 : 5.6)))));

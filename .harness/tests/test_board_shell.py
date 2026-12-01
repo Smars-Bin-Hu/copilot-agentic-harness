@@ -112,11 +112,10 @@ class PageTests(unittest.TestCase):
             self.assertEqual(table["board.shell.look"], word)
             self.assertNotIn("board.shell.lang", table)
         settings = source("settings.js")
-        advanced = settings.split("function advancedSection")[1].split("const foot = footOf")[0]
-        self.assertNotIn("restart", advanced.lower())  # 1.8.34: Restart board is at the bottom left of the window, not in Advanced
-        self.assertIn("function footOf", settings)
+        self.assertNotIn("function advancedSection", settings)  # (front-end rework) Advanced is gone: its parts are in This computer and Knowledge & packs
+        self.assertIn("function footOf", settings)  # Restart board is in the ⋯ at the bottom left of the window (1.8.34; behind one ⋯ since the rework)
         self.assertIn("SHELL.restartBoard(", settings)
-        self.assertIn('t("board.shell.restart")', settings)
+        self.assertIn('t("settings.restart.item")', settings)
 
     def test_every_text_the_shell_shows_is_in_both_languages(self) -> None:
         keys = set(re.findall(r'"(board\.shell\.[a-z.]+)"', source("shell.js"))) | set(re.findall(r'"(board\.shell\.[a-z.]+)"', source("board.js")))
@@ -226,7 +225,7 @@ class MotionRulesTests(unittest.TestCase):
         self.assertNotIn('"st-wait"', code)
         self.assertIn('t("settings.loading")', code)  # the bars are announced as the same status
         self.assertIn('h("p", {class: "bad"}, errorText(error))', code)  # the error text, as it was
-        for section in ("you", "programs", "copilot", "kb", "packs", "repos", "connections", "network", "adv"):
+        for section in ("you", "programs", "copilot", "kb", "packs", "repos", "connections", "network", "adv", "computer", "older"):
             self.assertRegex(code, r"\b" + section + r": \[")
         css = source("settings.css")
         self.assertIn("html.lite .st-win .st-sk{animation:none}", css)

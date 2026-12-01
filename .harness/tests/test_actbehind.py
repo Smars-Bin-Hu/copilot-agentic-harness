@@ -241,8 +241,8 @@ assert.strictEqual(windows().length, 1); assert.ok(windows()[0].textContent.incl
     def test_the_save_of_a_settings_page_answers_at_once(self) -> None:
         # the newcomer walk of 3b: Settings > You > Save stayed "Save" and clickable while a slow save ran (the page's own call, not one worked out behind)
         text = (WEB / "settings.js").read_text(encoding="utf-8")
-        start = text.index("function wizardSection(")
-        part = text[start:text.index("function packsSection(", start)]
+        start = text.index("function wizardMount(")  # (front-end rework) the page's Save is made in wizardMount: You and Copilot share one place
+        part = text[start:text.index("function wizardSection(", start)]
         self.assertIn('saving = true; button.disabled = true; button.textContent = t("waits.intent.saving");', part)
         self.assertIn("Promise.resolve(main.go()).then(back, back);", part)
         self.assertIn('disabled: saving ? "disabled" : null}, t(saving ? "waits.intent.saving" : "settings.save")', part)  # a footer drawn again while it saves (a keystroke) stays "Working…" (round 2 of the breaker)

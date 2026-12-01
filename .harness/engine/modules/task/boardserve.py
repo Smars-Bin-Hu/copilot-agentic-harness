@@ -141,6 +141,7 @@ ALL_AT_ONCE = ("offwork", "onwork")  # every task at once (`task offwork`, `task
 BUILTIN = ("send", "answer", "steer", "stop", "create", "confirm", "question")  # the buttons that talk to the chat (1.6) and the "new task" button (B73): always offered by a served board, not a setting; each is a POST of a paired browser
 DESK_REFRESH = 3  # seconds between two reads of a task page (10 until 1.7.26: a state that came from a hook, such as "waits for your answer", showed up about 7 seconds late)
 REFRESH = 3  # seconds between two boards in the browser when `board.refresh_seconds` of the task policy says nothing
+UNDO_SECONDS = 15  # (front-end rework 2026-12) how long a change of the Connections page can be undone: the page shows Undo for 10 s; the board keeps the old values a little longer
 # The pages may run their own inline script and talk to this server only: an agent's text drawn on a page cannot load
 # or send anything elsewhere, even if it ever got past the drawing (which uses textContent only).
 # 'self' framing: the board page shows a task page (`/task/<name>?embed=1`) inside itself. No other site can frame any page of this server (frame-ancestors 'self' is the same origin only).
@@ -435,6 +436,7 @@ class Board:
         self.bundle_job = bundlejob.Auto(root, after=lambda: self.apply_local())  # (1.8.34) the bundle the recipe asks for is made here, not by a press
         self.setup_job.on_done = lambda: self.bundle_job.kick(True)
         self.tested: Dict[str, Any] = {}  # alias -> (the values that passed a test, when): Servers saves only those (1.7.10)
+        self.conn_undo: Dict[str, Tuple[float, Dict[str, Optional[str]]]] = {}  # (front-end rework 2026-12) code -> (when, the .env keys a change of the Connections page wrote, as they were): Undo, memory only
         self.short_kept: Optional[Dict[str, Any]] = None
         self.short_at = 0.0
         self.kb_view = kbview.View(root)
@@ -2340,7 +2342,11 @@ class Board:
         if step == "list":
             return servers_view(self.root, self.link.status().get("ready", False))
         if step == "test":
-            found = conn_core.test(self.root, alias, given, server=dict(own, own=True) if own else None, saved=bool(data.get("saved")))
+            saved = bool(data.get("saved"))
+            if own and saved:  # (front-end rework 2026-12) Edit tests with the sign-in kept, unless the way in changed: the kept one does not fit another way
+                was = conn_core.listed(self.root).get(alias) or {}
+                saved = bool(was.get("own")) and str(was.get("auth") or "") == str(own.get("auth") or "")
+            found = conn_core.test(self.root, alias, given, server=dict(own, own=True) if own else None, saved=saved)
             if found["state"] in ("ok", "mcp"):  # an MCP connection has nothing to test here: what is kept is the connection itself
                 self.tested[alias] = (stamp, time.time(), found.get("who", ""))
             if data.get("saved") and not own and found["state"] != "mcp":  # a test of what is kept here says how that connection is now (1.7.38)
@@ -2350,20 +2356,45 @@ class Board:
                 if found["kept"] and found.get("timeout"):
                     found["kept_why"] = "no-answer"  # 1.7.38 (C13 D3-1): saved, not tested yet: no answer
             return found
-        if step == "save":
+        if step in ("save", "edit"):  # edit (front-end rework 2026-12): a connection of one's own changes, with the same checks as one added (the fields above, a test passed in the last 15 minutes)
             passed = self.tested.get(alias)
             if not passed or passed[0] != stamp or time.time() - passed[1] > 900:
                 raise ValueError(say("connections.save.untested"))
-            conn_core.save(self.root, alias, given, own, who=passed[2] if len(passed) > 2 else "")
+            if step == "edit" and own is None:
+                raise ValueError(say("serve.refused.request"))
+            before = conn_core.snapshot(self.root)
+            if step == "edit":
+                conn_core.edit(self.root, alias, own or {}, given, who=passed[2] if len(passed) > 2 else "")
+            else:
+                if own is not None and alias in conn_core.listed(self.root):  # Add never writes over a connection that is there: that is Edit
+                    raise ValueError(say("connections.alias.taken", alias=alias))
+                conn_core.save(self.root, alias, given, own, who=passed[2] if len(passed) > 2 else "")
             self.tested.pop(alias, None)
             self.note_reach(alias, {"state": "ok", "why": "", "who": passed[2] if len(passed) > 2 else ""}, own)  # it passed the test just before: the old failure is gone
-            return {"saved": alias}
+            return {"saved": alias, "undo": self.keep_undo(before)}
         if step == "forget":
+            before = conn_core.snapshot(self.root)
             conn_core.forget(self.root, alias)
-            return {"forgot": alias}
+            return {"forgot": alias, "undo": self.keep_undo(before)}
+        if step == "forget-signin":  # Forget my sign-in (front-end rework 2026-12): the account and password only; the connection stays
+            before = conn_core.snapshot(self.root)
+            conn_core.forget_signin(self.root, alias)
+            return {"forgot": alias, "undo": self.keep_undo(before)}
+        if step == "delete":  # Delete connection (front-end rework 2026-12): one of the person's own only, never one the company or a tool pack lists; the page asked first
+            before = conn_core.snapshot(self.root)
+            conn_core.delete(self.root, alias)
+            self.tested.pop(alias, None)
+            return {"deleted": alias, "undo": self.keep_undo(before)}
+        if step == "undo":  # the last change of this page, back as it was, for UNDO_SECONDS; the values never left the board
+            kept = self.conn_undo.pop(str(data.get("undo") or ""), None)
+            if not kept or time.time() - kept[0] > UNDO_SECONDS:
+                raise ValueError(say("connections.undo.late"))
+            conn_core.restore(self.root, kept[1])
+            return {"undone": True}
         if step == "forget-tool":  # the sign-in of a program shared by the connections of a type (1.7.37)
+            before = conn_core.snapshot(self.root)
             conn_core.forget_tool(self.root, str(data.get("program") or ""))
-            return {"forgot": str(data.get("program") or "")}
+            return {"forgot": str(data.get("program") or ""), "undo": self.keep_undo(before)}
         if step == "export":  # one's own connections in the form of connections.json (Tools, Connections, Export): no identity
             return conn_core.export(self.root)
         if step == "share":  # into the company pack: the server only, never the identity (knowledge base, Pack for colleagues)
@@ -2385,6 +2416,18 @@ class Board:
                 out["why"] = say("machine.host.waiting", names=", ".join(host.get("busy") or []))
             return out
         raise ValueError(say("serve.refused.request"))
+
+    def keep_undo(self, before: Dict[str, str]) -> str:
+        """(front-end rework 2026-12) What a change of the Connections page wrote, with the values from before it, kept in memory for UNDO_SECONDS under a code the page gets. "" when nothing changed."""
+        back = conn_core.changed_since(before, self.root)
+        now = time.time()
+        for code in [code for code, (at, _) in self.conn_undo.items() if now - at > UNDO_SECONDS]:
+            self.conn_undo.pop(code, None)
+        if not back:
+            return ""
+        code = secrets.token_hex(8)
+        self.conn_undo[code] = (now, back)
+        return code
 
     def note_reach(self, alias: str, found: Dict[str, Any], own: Optional[Dict[str, Any]] = None) -> None:
         """Keep what a test of a connection found out beside the probes' answers (`core.reach.record`). A connection with no environment of the list is not recorded."""
@@ -3487,7 +3530,7 @@ def handler_for(board: Board) -> type:
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
                 try:
                     result = board.servers(data)
-                    if str(data.get("step", "")) in ("save", "forget", "forget-tool", "open"):
+                    if str(data.get("step", "")) in ("save", "edit", "delete", "undo", "forget", "forget-signin", "forget-tool", "open"):
                         print(say("serve.did", action="servers " + str(data.get("step")), task=str(data.get("alias") or "-")), flush=True)  # never a value
                     return self.answer(200, {"result": result})
                 except Exception as error:  # noqa: BLE001 - a refusal is shown on the page

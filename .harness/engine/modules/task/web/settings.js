@@ -1,20 +1,35 @@
-// Settings (O4): the window the gear opens. A column of sections on the left (a row of chips on a narrow window), the section on the right. Most sections are the pages of the setup wizard drawn
-// again without its steps (`WIZARD.mount`, wizard.js): You, Programs, Copilot, Knowledge base, Code repositories. Tool packs, Connections and Network are what machine.js and servers.js draw
-// (`MACHINE.packsPanel`, `SERVERS.connectionsPanel`, `MACHINE.localPanel`); Advanced uses the old form's steps (`/api/setup` act, refuse, older; `/api/machine` mcp).
-// Every old way in leads here: `SETTINGS.open(section, {done, part, focus})`; readyui.js, dock.js, tools.js and servers.js call it. A small yellow dot on a section: something of it is not set up (the notes of `/api/ready`).
-// Needs common.js (h, t), serve.js (SERVE), readyui.js (READY), wizard.js (WIZARD), machine.js (MACHINE), servers.js (SERVERS), dock.js (DOCK, the folder picker).
+// Settings (O4; four places since the front-end rework, 2026-12): the window the avatar opens. A column of places on the left (a row of chips on a narrow window), the place on the right, and inside a place
+// with more than one part a row of second tabs. The eight sections of 1.8.34 became four places, by the question the person asks; nothing they showed is gone:
+//   You               the name and language (the wizard's You page) and Copilot (the wizard's Copilot page: sign-in, Sign out, models, policy, quota)
+//   This computer     Programs (the wizard's page, and the programs the tool packs need) · Repositories (the wizard's page, and the paths not to touch) · Network (proxy, certificate bundle, the
+//                     Python install command) · Older copy (bring the settings of an older copy over)
+//   Knowledge & packs Knowledge base (the wizard's page) · Tool packs (machine.js, with the MCP switch on top)
+//   Connections       servers.js: every connection with its sign-in; a connection of one's own can be edited and deleted
+// Every old way in still leads here: `SETTINGS.open(section, {done, part, focus})` takes the old section names too (programs, copilot, kb, repos, network, adv, ...); readyui.js, dock.js, tools.js and
+// servers.js call it. A small yellow dot on a place: something of it is not set up (the notes of `/api/ready`); its card says which.
+// Needs common.js (h, t, uiIcon), serve.js (SERVE), readyui.js (READY), wizard.js (WIZARD), machine.js (MACHINE), servers.js (SERVERS), dock.js (DOCK, the folder picker).
 "use strict";
 
 const SETTINGS = (function () {
-  const SECTIONS = ["you", "programs", "copilot", "kb", "packs", "repos", "connections", "adv"];  // Network is a part of Advanced since 1.8.34 (`network` and `local` still open it)
-  const GROUPS = [["settings.g.harness", ["you", "programs", "copilot"]], ["settings.g.company", ["kb", "packs", "repos", "connections"]]];  // two groups under small headings, then Advanced alone (1.8.34)
-  const LABELS = {you: "wizard.s.you", programs: "wizard.s.prog", copilot: "wizard.s.cop", kb: "wizard.s.kb", packs: "tools.packs.title", repos: "settings.s.repos", connections: "settings.s.connections", adv: "settings.s.adv"};
-  const ALIASES = {company: "kb", computer: "programs", setup: "you", local: "adv", network: "adv", tools: "packs", advanced: "adv", repositories: "repos", prog: "programs", cop: "copilot", repo: "repos"};
-  const NOTE_SECTION = {kb: "kb", instructions: "kb", skills: "kb", standards: "kb", sync: "kb", packs: "packs", connections: "connections", connlist: "connections", identity: "connections", signin: "connections", down: "connections", held: "connections", cert: "adv", repos: "repos"};
+  const SECTIONS = ["you", "computer", "packs", "connections"];  // four places (RULES 14: at most five tabs of the first level)
+  const SUBS = {computer: ["programs", "repos", "network", "older"], packs: ["kb", "packs"]};  // the second tabs, only where a place has more than one part
+  const LABELS = {you: "settings.p.you", computer: "settings.p.computer", packs: "settings.p.packs", connections: "settings.p.connections",
+    programs: "wizard.s.prog", repos: "settings.s.repos", network: "settings.p.network", older: "settings.p.older", kb: "wizard.s.kb"};
+  const SUB_LABELS = {packs: "tools.packs.title"};  // a second tab whose name is a place's too (Knowledge & packs › Tool packs)
+  const TIPS = {you: "settings.p.you.tip", computer: "settings.p.computer.tip", packs: "settings.p.packs.tip", connections: "settings.p.connections.tip"};
+  const ICONS = {you: [["M8 2.5a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 0 0 0-5.2zM3 13.5c.6-2.4 2.6-3.6 5-3.6s4.4 1.2 5 3.6"]], computer: [["M2 3h12v8H2zM6 14h4M8 11v3"]],
+    packs: [["M3 2.5h8a2 2 0 0 1 2 2v9H5a2 2 0 0 1-2-2zM3 11.5a2 2 0 0 1 2-2h8"]], connections: [["M6.6 9.4a3 3 0 0 0 4.2 0l2.2-2.2a3 3 0 0 0-4.2-4.2l-.9.9M9.4 6.6a3 3 0 0 0-4.2 0L3 8.8a3 3 0 0 0 4.2 4.2l.9-.9"]]};
+  // the names before 2026-12 (and before 1.8.34): [place, second tab]
+  const ALIASES = {you: ["you"], setup: ["you"], copilot: ["you", "copilot"], cop: ["you", "copilot"], programs: ["computer", "programs"], prog: ["computer", "programs"], computer: ["computer", "programs"],
+    repos: ["computer", "repos"], repo: ["computer", "repos"], repositories: ["computer", "repos"], network: ["computer", "network"], local: ["computer", "network"], adv: ["computer", "network"], advanced: ["computer", "network"],
+    cert: ["computer", "network"], older: ["computer", "older"], kb: ["packs", "kb"], company: ["packs", "kb"], packs: ["packs", "packs"], tools: ["packs", "packs"], mcp: ["packs", "packs"], connections: ["connections"]};
+  const NOTE_SECTION = {kb: "packs", instructions: "packs", skills: "packs", standards: "packs", sync: "packs", packs: "packs", connections: "connections", connlist: "connections", identity: "connections", signin: "connections", down: "connections", held: "connections",
+    cert: "computer", repos: "computer", programs: "computer", name: "you", copilot: "you"};
   const ask = (path, step, body) => SERVE.post(path, {step, ...(body || {})}).then((data) => data.result);
   const put = (node, ...children) => node.replaceChildren(...children.flat(Infinity).filter((child) => child !== null && child !== undefined && child !== false));
   const errorText = (error) => String((error && error.message) || error || "");
-  const sectionOf = (name) => { const key = ALIASES[name] || name; return SECTIONS.includes(key) ? key : "you"; };
+  const sectionOf = (name) => (ALIASES[name] || ["you"]);  // [place, second tab or undefined]
+  const placeIcon = (id) => { const svg = uiIcon("dots", 16); svg.replaceChildren(...ICONS[id][0].map((d) => { const path = document.createElementNS("http://www.w3.org/2000/svg", "path"); path.setAttribute("d", d); return path; })); return svg; };
 
   let win = null;  // the window that is open: {view, show}
   let footNow = null;  // the foot of the left list that is open: Sign out from the Copilot page asks it to read the account again (1.8.35)
@@ -57,20 +72,21 @@ const SETTINGS = (function () {
   const BAR = {sub: [70, 16], field: [100, 40], label: [24, 14], row: [100, 52], short: [60, 40]};
   const SHAPES = {
     you: ["sub", "label", "short", "label", "field"], programs: ["sub", "row", "row", "row", "row"], copilot: ["sub", "row", "row"], kb: ["sub", "label", "field", "row", "row", "row"],
-    packs: ["sub", "row", "row", "row", "row"], repos: ["sub", "row", "row", "row"], connections: ["sub", "row", "row", "row"], network: ["sub", "label", "field", "label", "field"], adv: ["label", "field", "label", "field", "label", "short"],
+    packs: ["sub", "row", "row", "row", "row"], computer: ["sub", "row", "row", "row", "row"], older: ["label", "field", "short"], repos: ["sub", "row", "row", "row"], connections: ["sub", "row", "row", "row"], network: ["sub", "label", "field", "label", "field"], adv: ["label", "field", "label", "field", "label", "short"],
   };
   const skeleton = (id) => h("div", {class: "st-skel", role: "status", "aria-label": t("settings.loading")}, (SHAPES[id] || SHAPES.you).map((kind) => h("div", {class: "st-sk " + kind, style: "width:" + BAR[kind][0] + "%;height:" + BAR[kind][1] + "px"})));
 
-  // ------------------------------------------------------------------------------------------------ the dots: what is not set up, by section
+  // ------------------------------------------------------------------------------------------------ the dots: what is not set up, by place (and the notes, for the card of the place)
   function dotsOf(list, hold) {
-    const out = new Set();
-    (list || []).forEach((note) => { if (NOTE_SECTION[note.key]) out.add(NOTE_SECTION[note.key]); });
+    const out = new Map();
+    const add = (id, words) => { if (!out.has(id)) out.set(id, []); if (words) out.get(id).push(words); };
+    (list || []).forEach((note) => { if (NOTE_SECTION[note.key]) add(NOTE_SECTION[note.key], note.title || note.text || ""); });
     if (hold) {  // what the wizard's pages know: the name, the programs, Copilot
       const M = WIZARD.M;
-      if (M.st && !String(M.st.name || "").trim()) out.add("you");
-      if (M.progs && !M.progs.all_found) out.add("programs");
+      if (M.st && !String(M.st.name || "").trim()) add("you", t("settings.dot.name"));
+      if (M.progs && !M.progs.all_found) add("computer", t("settings.dot.programs"));
       const line = ((M.ready && M.ready.checks) || []).find((one) => one.id === "copilot");
-      if (line && line.state !== "ok" && !["host-starting", "host-preparing", "connecting", "models"].includes(line.why)) out.add("copilot");
+      if (line && line.state !== "ok" && !["host-starting", "host-preparing", "connecting", "models"].includes(line.why)) add("you", t("settings.dot.copilot"));
     }
     return out;
   }
@@ -78,14 +94,16 @@ const SETTINGS = (function () {
   // ------------------------------------------------------------------------------------------------ the window
   function open(name, opts) {
     const given = opts || {};
-    const first = sectionOf(name || "you");
-    if (win) { win.show(first, given.part, given.focus); return; }
-    let stop = null, changed = false, token = 0, hold = false, dots = new Set();
+    const [first, firstSub] = sectionOf(name || "you");
+    const firstPart = given.part || (first === "you" ? firstSub : undefined);
+    if (win) { win.show(first, firstSub && first !== "you" ? firstSub : undefined, firstPart, given.focus); return; }
+    let stop = null, changed = false, token = 0, hold = false, dots = new Map();
     const nav = h("nav", {class: "st-nav", "aria-label": t("dock.setup")});
     const heading = h("h3", {class: "st-title"});
-    const x = h("button", {type: "button", class: "st-x", "aria-label": t("board.new.close"), title: t("board.new.close")}, "✕");
+    const x = h("button", {type: "button", class: "st-x", "aria-label": t("board.new.close"), title: t("board.new.close")}, uiIcon("x", 15));
+    const subBar = h("div", {class: "st-subs", role: "tablist", hidden: ""});
     const body = h("div", {class: "st-body wz"});
-    const pane = h("div", {class: "st-pane"}, h("div", {class: "st-head"}, heading, x), body);
+    const pane = h("div", {class: "st-pane"}, h("div", {class: "st-head"}, h("div", {class: "st-headrow"}, heading, x), subBar), body);
     const side = h("div", {class: "st-side"}, h("h2", {class: "st-h"}, t("dock.setup")), nav);
     const view = SERVE.dialog([side, pane]);
     view.box.classList.add("st-win");
@@ -95,24 +113,28 @@ const SETTINGS = (function () {
     const closer = new MutationObserver(() => { if (shade.isConnected || closing) return; closing = true; closer.disconnect(); vanish(); });  // any way of closing removes the shade: one place to move it out
     closer.observe(document.body, {childList: true});
     let queued = null;
-    win = {view, show: (...asked) => { queued = asked; }};  // asked for before the rest is built: it goes to the section asked last
+    win = {view, show: (...asked) => { queued = asked; }};  // asked for before the rest is built: it goes to the place asked last
     const build = () => {  // the rest of the window is built in a task of its own: one task would be over 100 ms at 4x CPU (GOAL 12) (1.8.34)
       if (closing) { if (win && win.view === view) win = null; if (given.done) given.done(); return; }
       const items = SECTIONS.map((id) => {
         const mark = h("i", {class: "st-dot", hidden: ""});
-        const node = h("button", {type: "button", class: "st-i", "data-sec": id}, h("span", {class: "st-n"}, t(LABELS[id])), mark);
+        const node = h("button", {type: "button", class: "st-i", "data-sec": id, title: t(TIPS[id])}, h("span", {class: "st-ic", "aria-hidden": "true"}, placeIcon(id)), h("span", {class: "st-n"}, t(LABELS[id])), mark);
         node.addEventListener("click", () => show(id));
         return {id, node, mark};
       });
       const sel = h("i", {class: "st-sel", "aria-hidden": "true"});  // the selected item's background: one block that glides to the item chosen (S2); in the narrow window the chips draw their own
       const place = (item) => { if (!item) return; Object.assign(sel.style, {left: item.node.offsetLeft + "px", top: item.node.offsetTop + "px", width: item.node.offsetWidth + "px", height: item.node.offsetHeight + "px"}); };
-      put(nav, sel, GROUPS.map(([key, ids]) => h("div", {class: "st-grp", role: "group", "aria-label": t(key)}, h("div", {class: "st-gh"}, t(key)), ids.map((id) => items.find((item) => item.id === id).node))), h("div", {class: "st-grp st-alone"}, items.find((item) => item.id === "adv").node));
-      let current = null;
+      put(nav, sel, h("div", {class: "st-grp", role: "group"}, items.map((item) => item.node)));  // no small headings any more: the name of a place says what it is (front-end rework)
+      let current = null, currentSub = {computer: "programs", packs: "kb"};
       const relayout = () => { if (closing) window.removeEventListener("resize", relayout); else if (current) place(items.find((item) => item.id === current)); };
       window.addEventListener("resize", relayout);
       const refreshDots = () => {
         dots = dotsOf(typeof READY !== "undefined" ? READY.current() : [], hold);
-        items.forEach((item) => { const on = dots.has(item.id); item.mark.hidden = !on; item.node.classList.toggle("hot", on); });
+        items.forEach((item) => {
+          const on = dots.has(item.id);
+          item.mark.hidden = !on; item.node.classList.toggle("hot", on);
+          item.node.title = [t(TIPS[item.id]), ...(on ? [t("settings.dot.head"), ...dots.get(item.id).filter(Boolean).map((line) => "• " + line)] : [])].join("\n");  // what is not set up, one line each (it was only in the account menu)
+        });
       };
       if (typeof READY !== "undefined") READY.onNotes(() => { if (win && win.view === view) refreshDots(); });
       const stopPart = () => { if (stop) { try { stop(); } catch (error) { /* a part that is gone */ } stop = null; } };
@@ -121,7 +143,7 @@ const SETTINGS = (function () {
       x.addEventListener("click", () => { view.close(); leave(); });
       watch = setInterval(() => { if (!view.box.isConnected || closing) leave(); }, 300);  // the dialog closes itself on Escape
 
-      // what to scroll to once the section has drawn (a part or a row): asked again as it fills in, for a few seconds
+      // what to scroll to once the place has drawn (a part or a row): asked again as it fills in, for a few seconds
       let want = null, until = 0;
       const reveal = () => {
         if (!want || Date.now() > until) { want = null; return; }
@@ -131,14 +153,17 @@ const SETTINGS = (function () {
         pane.scrollTop = Math.max(0, node.getBoundingClientRect().top - body.getBoundingClientRect().top - 4);
         if (row) { row.classList.remove("tl-flash"); void row.offsetWidth; row.classList.add("tl-flash"); want = null; }
       };
-      // what machine.js and servers.js ask of their window: go to another section at a part
+      // what machine.js and servers.js ask of their window: go to another place at a part
       const ctx = {
-        go: (sec, part, focus) => { const target = sec === "local" ? (part === "network" || part === "mcp" ? "adv" : "packs") : sec; show(sectionOf(target), part, focus); },
+        go: (sec, part, focus) => {
+          if (sec === "local") { const where = part === "mcp" ? ["packs", "packs"] : part === "network" || part === "cert" ? ["computer", "network"] : ["computer", "programs"]; show(where[0], where[1], part, focus); return; }
+          const [to, sub] = sectionOf(sec); show(to, sub, part, focus);
+        },
         close: () => { view.close(); leave(); }, arrived: () => reveal(),
       };
       const saved = () => { changed = true; };
 
-      // The section area (S2, S3): the old section fades out (120 ms), the new one rises 8 px and fades in (200 ms); while it loads, grey bars stand in. One section is on screen at a time: a burst of
+      // The place's area (S2, S3): the old one fades out (100 ms), the new one rises 8 px and fades in (160 ms); while it loads, grey bars stand in. One place is on screen at a time: a burst of
       // clicks shares the one fade out and only the last click lands.
       let fading = null;
       const fadeOut = () => {
@@ -151,15 +176,32 @@ const SETTINGS = (function () {
         fading = run;
         return run;
       };
-      const leaveBars = () => {  // the grey bars go (120 ms) before the section comes in: the title stays
+      const leaveBars = () => {  // the grey bars go (100 ms) before the place comes in: the title stays
         const from = Number(getComputedStyle(body).opacity);
         cut(body);
         return MOTION.play(body, [{opacity: Number.isFinite(from) ? from : 1}, {opacity: 0}], {ms: LEAVE, ease: MOTION.OUT, fill: "forwards"});
       };
       const rise = () => { if (!moves()) return; cut(body); cut(heading); MOTION.appear(body, {y: 8, ms: ARRIVE}); MOTION.appear(heading, {ms: ARRIVE}); };
 
-      function show(id, part, focus) {
+      // the second tabs of a place: a row that scrolls sideways on a narrow window, the one shown scrolled into view (RULES 14)
+      function drawSubs(id, sub) {
+        const list = SUBS[id];
+        subBar.hidden = !list;
+        if (!list) { subBar.replaceChildren(); return; }
+        subBar.replaceChildren(...list.map((name) => {
+          const tab = h("button", {type: "button", class: "st-sub" + (name === sub ? " on" : ""), role: "tab", "aria-selected": String(name === sub), "data-sub": name}, t(SUB_LABELS[name] || LABELS[name]));
+          tab.addEventListener("click", () => { if (name !== currentSub[id]) show(id, name); });
+          return tab;
+        }));
+        const on = subBar.querySelector(".st-sub.on");
+        if (on && on.scrollIntoView) on.scrollIntoView({block: "nearest", inline: "nearest"});
+      }
+
+      function show(id, sub, part, focus) {
         stopPart();
+        if (!SECTIONS.includes(id)) id = "you";
+        if (SUBS[id]) currentSub[id] = SUBS[id].includes(sub) ? sub : currentSub[id];
+        const subNow = SUBS[id] ? currentSub[id] : "";
         const mine = ++token;
         want = part || focus ? {part, focus} : null; until = Date.now() + 4000;
         const target = items.find((item) => item.id === id);
@@ -167,97 +209,113 @@ const SETTINGS = (function () {
           items.forEach((item) => { item.node.classList.toggle("on", item.id === id); item.node.setAttribute("aria-current", item.id === id ? "page" : "false"); });
           place(target);
         };
-        if (current && moves()) MOTION.glide(sel, select, ARRIVE); else select();
+        if (current && current !== id && moves()) MOTION.glide(sel, select, ARRIVE); else select();
         current = id;
+        drawSubs(id, subNow);
         const first = !body.firstChild;
         let ready = null, parted = false, onSkeleton = false, skeletonAt = 0;
-        const arrive = (nodes) => {  // the section has drawn (or failed): in once the old one has left; over the grey bars with a fade of their own
+        const arrive = (nodes) => {  // the place has drawn (or failed): in once the old one has left; over the grey bars with a fade of their own
           if (!parted) { ready = {nodes}; return; }
           if (!onSkeleton) { put(body, nodes); reveal(); return; }
           const land = () => { if (mine !== token) return; onSkeleton = false; cut(body); put(body, nodes); if (moves()) MOTION.appear(body, {y: 8, ms: ARRIVE}); reveal(); };
           if (first || performance.now() - skeletonAt < 120 || !moves()) land();  // the window's own opening covers the first one
-          else leaveBars().then(land);  // (1.8.41) this was inside the comment above since 1.8.33: a section switched to that took longer than 120 ms stayed grey
+          else leaveBars().then(land);  // (1.8.41) a place switched to that took longer than 120 ms stayed grey
         };
         fadeOut().then(() => {
           if (mine !== token) return;
           parted = true;
           heading.textContent = t(LABELS[id]);
-          body.className = "st-body wz st-sec-" + id;
+          heading.title = t(TIPS[id]);
+          body.className = "st-body wz st-sec-" + id + (subNow ? " st-sec-" + subNow : "");
           pane.scrollTop = 0;
           cut(body); cut(heading);
-          if (ready) put(body, ready.nodes); else { put(body, skeleton(id)); onSkeleton = true; skeletonAt = performance.now(); }
+          if (ready) put(body, ready.nodes); else { put(body, skeleton(subNow || id)); onSkeleton = true; skeletonAt = performance.now(); }
           if (!first) rise();
           if (ready) reveal();
         });
         const live = () => mine === token && win && win.view === view;
         const env = {
-          live, saved, refresh: () => { if (live()) refreshDots(); }, jump: (sec) => show(sec),
+          live, saved, refresh: () => { if (live()) refreshDots(); }, jump: (sec) => { const [to, s2] = sectionOf(sec); show(to, s2); },
           inside: (nodes, stopper) => { if (!live()) { if (stopper) stopper(); return; } stop = stopper || null; arrive(nodes); },
         };
-        const draw = {you: wizardSection, programs: wizardSection, copilot: wizardSection, kb: wizardSection, repos: wizardSection, packs: packsSection, connections: connectionsSection, adv: advancedSection}[id];
-        const again = () => { const button = h("button", {type: "button", class: "wz-btn sm"}, t("wizard.p.again")); button.addEventListener("click", () => show(id, part, focus)); return button; };
-        Promise.resolve(draw(id, env)).catch((error) => { if (live()) arrive([h("p", {class: "bad"}, errorText(error)), again()]); });  // a read that failed or was late (1.8.41): the reason and Try again, never grey bars for ever
+        const draw = {you: youSection, connections: connectionsSection, programs: (key, e) => wizardSection("programs", e, packPrograms), repos: (key, e) => wizardSection("repos", e, pathsBlock),
+          network: networkSection, older: olderSection, kb: (key, e) => wizardSection("kb", e), packs: packsSection}[subNow || id];
+        const again = () => { const button = h("button", {type: "button", class: "wz-btn sm"}, t("wizard.p.again")); button.addEventListener("click", () => show(id, subNow, part, focus)); return button; };
+        Promise.resolve(draw(subNow || id, env)).catch((error) => { if (live()) arrive([h("p", {class: "bad"}, errorText(error)), again()]); });  // a read that failed or was late (1.8.41): the reason and Try again, never grey bars for ever
       }
 
-      // the sections that are pages of the wizard: prepared (read again), drawn bare, with a Save of their own where the page saves
-      function wizardSection(id, env) {
+      // A page of the wizard: prepared (read again), drawn bare, with a Save of its own where the page saves. `extra(state)`: what the place shows under it (a promise of nodes), or none.
+      function wizardMount(id, env, onStop) {
+        const holder = h("div"), foot = h("div", {class: "st-foot"}), said = h("span", {class: "st-saved", role: "status"});
+        let ctl = null, timer = 0, saving = false;  // saving: a save is on its way; a footer drawn again meanwhile (a keystroke, a ticked row) is drawn "Working…" too
+        const savedNote = () => { said.textContent = "✓ " + t("settings.saved"); saved(); clearTimeout(timer); timer = setTimeout(() => { said.textContent = ""; }, 4000); env.refresh(); };
+        const footer = () => {
+          if (!ctl || !["you", "repos"].includes(id)) return;
+          const main = ctl.foot().main, off = id === "you" && main.off;
+          const button = h("button", {type: "button", class: "wz-btn primary" + (off ? " off" : ""), disabled: saving ? "disabled" : null}, t(saving ? "waits.intent.saving" : "settings.save"));
+          button.addEventListener("click", () => {  // the repositories may be saved with none: the page's own button wants one
+            if (off || saving) return;
+            saving = true; button.disabled = true; button.textContent = t("waits.intent.saving");  // 1.9.x: the click answers at once; the save may take seconds on a busy board
+            const back = () => { saving = false; footer(); };  // drawn again with what the page holds now
+            Promise.resolve(main.go()).then(back, back);  // a refusal is said by the page itself, as before
+          });
+          put(foot, button, said);
+        };
+        const draw = () => {
+          if (ctl && ctl.stop) ctl.stop();
+          ctl = WIZARD.mount(id, holder, {changed: footer, rerender: () => { if (env.live()) draw(); }, saved: savedNote, jump: (n) => env.jump(n === 2 ? "programs" : n === 3 ? "copilot" : "you")});
+          footer();
+        };
+        draw();
+        onStop.push(() => { if (ctl && ctl.stop) ctl.stop(); clearTimeout(timer); });
+        return [holder, foot];
+      }
+      function wizardSection(id, env, extra) {
         return WIZARD.prepare(id).then(() => {
           hold = true;
-          if (!env.live()) return;
-          const holder = h("div"), foot = h("div", {class: "st-foot"}), said = h("span", {class: "st-saved", role: "status"});
-          let ctl = null, timer = 0, saving = false;  // saving: a save is on its way; a footer drawn again meanwhile (a keystroke, a ticked row) is drawn "Working…" too
-          const savedNote = () => { said.textContent = "✓ " + t("settings.saved"); saved(); clearTimeout(timer); timer = setTimeout(() => { said.textContent = ""; }, 4000); env.refresh(); };
-          const footer = () => {
-            if (!ctl || !["you", "repos"].includes(id)) return;
-            const main = ctl.foot().main, off = id === "you" && main.off;
-            const button = h("button", {type: "button", class: "wz-btn primary" + (off ? " off" : ""), disabled: saving ? "disabled" : null}, t(saving ? "waits.intent.saving" : "settings.save"));
-            button.addEventListener("click", () => {  // the repositories may be saved with none: the page's own button wants one
-              if (off || saving) return;
-              saving = true; button.disabled = true; button.textContent = t("waits.intent.saving");  // 1.9.x: the click answers at once; the save may take seconds on a busy board
-              const back = () => { saving = false; footer(); };  // drawn again with what the page holds now
-              Promise.resolve(main.go()).then(back, back);  // a refusal is said by the page itself, as before
-            });
-            put(foot, button, said);
-          };
-          const draw = () => {
-            if (ctl && ctl.stop) ctl.stop();
-            ctl = WIZARD.mount(id, holder, {changed: footer, rerender: () => { if (env.live()) draw(); }, saved: savedNote, jump: (n) => env.jump(n === 2 ? "programs" : n === 3 ? "copilot" : "you")});
-            footer();
-          };
-          draw();
-          env.inside([id === "repos" ? h("p", {class: "st-sub"}, t("settings.repos.sub")) : null, holder, foot], () => { if (ctl && ctl.stop) ctl.stop(); clearTimeout(timer); });
-          env.refresh();
-        });
-      }
-
-      // Tool packs: with a knowledge base, the window of machine.js (and the programs the packs need); without one the factory packs are listed grey, and say who turns them on
-      function packsSection(id, env) {
-        return ask("/api/setup", "state").then((state) => {
-          if (state.kb && state.kb.here) {
-            const packs = MACHINE.packsPanel(ctx), local = MACHINE.localPanel(ctx);
-            env.inside([h("p", {class: "st-sub"}, packs.sub), ...packs.body, ...local.body.filter((node) => node.dataset && node.dataset.part === "programs")]);
-            return null;
-          }
-          return ask("/api/machine", "toolpacks").then((found) => {
-            const rows = (found.toolpacks || []).filter((row) => row.from === "harness" && !row.sample);  // a sample pack (demotracker) is not a tool a newcomer has: not listed until a knowledge base turns it on (1.8.32)
-            const list = h("div", {class: "st-packlist"}, rows.map((row) => h("div", {class: "st-pack"}, h("span", {class: "st-pdot"}), h("b", null, row.name), h("span", {class: "tl-ver"}, row.version || ""), h("span", {class: "st-pdesc", title: row.description || ""}, row.description || ""))));
-            env.inside([h("p", {class: "st-sub"}, t("tools.packs.lead")), h("p", {class: "st-note"}, t("settings.packs.nokb")), list]);
+          if (!env.live()) return null;
+          const stops = [];
+          const nodes = [id === "repos" ? h("p", {class: "st-sub"}, t("settings.repos.sub")) : null, ...wizardMount(id, env, stops)];
+          return Promise.resolve(extra ? extra(env) : []).then((more) => {
+            env.inside([...nodes, ...(more || [])], () => stops.forEach((fn) => fn()));
+            env.refresh();
           });
         });
       }
 
-      function connectionsSection(id, env) {
-        const made = SERVERS.connectionsPanel(ctx);
-        env.inside([h("p", {class: "st-sub"}, made.sub), ...made.body, h("div", {class: "st-foot"}, ...made.foot)]);
+      // You: the name and the language, then Copilot (two pages of the wizard, one under the other)
+      // BRAIN-ROUTE: "Preference" goes here, under the language: the switch "Harness cost optimization" (On | Off, its card lists what the harness does on its own) and, when On, the table
+      // level -> model (Complex / reasoning, General, Simple / fast, each a model of the host's list). Its backend (/api/think, the routing settings) is on branch brain-route, not here yet.
+      function youSection(id, env) {
+        return WIZARD.prepare("you").then(() => WIZARD.prepare("copilot")).then(() => {
+          hold = true;
+          if (!env.live()) return;
+          const stops = [];
+          const you = wizardMount("you", env, stops), copilot = wizardMount("copilot", env, stops);
+          env.inside([...you, h("div", {class: "st-rule"}), h("section", {"data-part": "copilot"}, h("h4", {class: "st-h4", title: t("settings.copilot.tip")}, t("wizard.s.cop")), ...copilot)], () => stops.forEach((fn) => fn()));
+          env.refresh();
+        });
       }
 
-      // Advanced: the Python install command, the paths not to touch, the older copy go through `save` (part advanced), `refuse` and `older`; MCP is machine.js's switch
-      function advancedSection(id, env) {
+      // This computer › Programs: under the harness's five, the programs the tool packs need (with a knowledge base only)
+      function packPrograms() {
+        return ask("/api/setup", "state").then((state) => {
+          if (!(state.kb && state.kb.here)) return [];
+          const local = MACHINE.localPanel(ctx);
+          return [h("div", {class: "st-rule"}), ...local.body.filter((node) => node.dataset && node.dataset.part === "programs")];
+        }, () => []);
+      }
+
+      // The Advanced save of 1.8.34 (`/api/setup` save, part advanced) holds three fields: the Python install command (now in Network) and the paths not to touch (now in Repositories) go together, so
+      // each sends the other as the board holds it.
+      const advancedSave = (state, values) => ACTIONS.call("/api/setup", {step: "save", part: "advanced", skill_prefix: state.skill_prefix || "", /* the field is gone: the server writes the prefix on every Advanced save, so the one it holds goes back unchanged */
+        install_command: values.install !== undefined ? values.install : state.install_command || "", refused: values.refused || [], rules: values.rules || state.rules, stamp: state.stamp}, {act: "setup"});
+      const fieldOf = (caption, node, hint) => h("div", {class: "wz-field"}, h("span", {class: "cap", title: hint || null}, caption), node);
+
+      // This computer › Repositories: the paths not to touch, under the list (they were in Advanced)
+      function pathsBlock() {
         return ask("/api/setup", "state").then((state) => {
           const rules = state.rules.slice(), refused = [];
-          const field = (caption, node, hint) => h("div", {class: "wz-field"}, h("span", {class: "cap"}, caption), node, hint ? h("div", {class: "hint"}, hint) : null);
-          const literal = (text) => text.split("{package}").flatMap((part, i) => (i ? [h("code", null, "{package}"), part] : [part]));  // `{package}` is a placeholder the person types: it always shows as it is, in the code font
-          const install = h("input", {type: "text", class: "wz-in mono", maxlength: 500, autocomplete: "off", spellcheck: "false", placeholder: t("setup.install.ph"), value: state.install_command || "", "aria-label": t("setup.install")});
           const path = h("input", {type: "text", class: "wz-in mono", maxlength: 1024, autocomplete: "off", spellcheck: "false", placeholder: state.example, "aria-label": t("setup.refused")});
           const add = h("button", {type: "button", class: "wz-btn sm", disabled: ""}, t("setup.refused.add"));
           const list = h("div", {class: "st-chips"}), said = h("p", {class: "wz-err"}), done = h("span", {class: "st-saved", role: "status"});
@@ -274,34 +332,71 @@ const SETTINGS = (function () {
           path.addEventListener("keydown", (event) => { if (isEnter(event)) addPath(); });
           add.addEventListener("click", addPath);
           paintRules();
-          const save = h("button", {type: "button", class: "wz-btn primary"}, t("settings.save"));
+          const save = h("button", {type: "button", class: "wz-btn"}, t("settings.save"));
           save.addEventListener("click", () => {
             said.hidden = true; done.textContent = ""; save.disabled = true; save.textContent = t("waits.intent.saving");  // 1.9.x: the save is worked out behind (actions.js)
-            const values = {part: "advanced", skill_prefix: state.skill_prefix || "",  /* the field is gone: the server writes the prefix on every Advanced save, so the one it holds goes back unchanged */ install_command: install.value, refused, rules, stamp: state.stamp};  // three fields: no knowledge base sync and no doctor
-            ACTIONS.call("/api/setup", {step: "save", ...values}, {act: "setup"}).then(() => {
+            advancedSave(state, {refused, rules}).then(() => {
               saved(); done.textContent = "✓ " + t("settings.saved");
-              return ask("/api/setup", "state").then((now) => { state.stamp = now.stamp; refused.splice(0); rules.splice(0, rules.length, ...now.rules); paintRules(); });
+              return ask("/api/setup", "state").then((now) => { state.stamp = now.stamp; state.install_command = now.install_command; refused.splice(0); rules.splice(0, rules.length, ...now.rules); paintRules(); });
             }).catch((error) => { said.textContent = errorText(error); said.hidden = false; }).then(() => { save.disabled = false; save.textContent = t("settings.save"); });
           });
-          const older = h("button", {type: "button", class: "wz-btn sm"}, t("settings.adv.older.go"));
-          older.addEventListener("click", () => olderDialog(saved));
-          const made = MACHINE.localPanel(ctx, {stacked: true, title: t("settings.adv.net")});  // the Network part opens Advanced (1.8.34)
-          env.inside([
-            made.body.find((node) => node.dataset && node.dataset.part === "network"), h("div", {class: "st-rule"}),
-            field(t("setup.install"), install, literal(t("setup.install.example"))),
-            field(t("setup.refused"), h("div", {class: "st-add"}, path, add), t("setup.refused.hint")), h("div", {class: "st-under"}, list), said,
-            h("div", {class: "st-line"}, save, done),
-            h("div", {class: "st-rule"}), made.body.find((node) => node.dataset && node.dataset.part === "mcp"),
-            h("div", {class: "st-rule"}), field(t("setup.older.title"), h("div", null, older), t("setup.older.hint")),
-          ]);
+          return [h("div", {class: "st-rule"}), h("section", {"data-part": "refused"}, fieldOf(t("setup.refused"), h("div", {class: "st-add"}, path, add), t("setup.refused.hint")), h("div", {class: "st-under"}, list), said, h("div", {class: "st-line"}, save, done))];
         });
       }
 
-      const foot = footOf(show); footNow = foot;  // the account and Restart board, at the bottom of the left list
-      side.append(foot.node); foot.refresh();
-      const footTimer = setInterval(() => { if (!view.box.isConnected || closing) clearInterval(footTimer); else if (!document.hidden) foot.refresh(); }, 10000);
+      // This computer › Network: the proxy and the certificate bundle (machine.js), then the Python install command (it was in Advanced)
+      function networkSection(id, env) {
+        return ask("/api/setup", "state").then((state) => {
+          const literal = (text) => text.split("{package}").flatMap((part, i) => (i ? [h("code", null, "{package}"), part] : [part]));  // `{package}` is a placeholder the person types: it always shows as it is, in the code font
+          const install = h("input", {type: "text", class: "wz-in mono", maxlength: 500, autocomplete: "off", spellcheck: "false", placeholder: t("setup.install.ph"), value: state.install_command || "", "aria-label": t("setup.install")});
+          const said = h("p", {class: "wz-err"}), done = h("span", {class: "st-saved", role: "status"});
+          said.hidden = true;
+          const save = h("button", {type: "button", class: "wz-btn"}, t("settings.save"));
+          save.addEventListener("click", () => {
+            said.hidden = true; done.textContent = ""; save.disabled = true; save.textContent = t("waits.intent.saving");
+            advancedSave(state, {install: install.value}).then(() => { saved(); done.textContent = "✓ " + t("settings.saved"); return ask("/api/setup", "state").then((now) => { state.stamp = now.stamp; state.rules = now.rules; }); })
+              .catch((error) => { said.textContent = errorText(error); said.hidden = false; }).then(() => { save.disabled = false; save.textContent = t("settings.save"); });
+          });
+          const made = MACHINE.localPanel(ctx, {stacked: true, title: t("settings.adv.net")});  // the Network part (1.8.34: of Advanced; now its own tab)
+          env.inside([made.body.find((node) => node.dataset && node.dataset.part === "network"), h("div", {class: "st-rule"}),
+            h("section", {"data-part": "python"}, fieldOf(t("setup.install"), install, t("setup.install.example").replace(/`/g, "")), h("div", {class: "hint st-hint"}, literal(t("setup.install.example"))), said, h("div", {class: "st-line"}, save, done))]);
+        });
+      }
+
+      // This computer › Older copy: bring the settings of an older copy over (the window of the old form's `older` step)
+      function olderSection(id, env) {
+        const older = h("button", {type: "button", class: "wz-btn"}, t("settings.adv.older.go"));
+        older.addEventListener("click", () => olderDialog(saved));
+        env.inside([h("p", {class: "st-sub", title: t("setup.older.hint")}, t("setup.older.title")), h("div", {class: "st-line"}, older)]);
+      }
+
+      // Knowledge & packs › Tool packs: the MCP switch on top (it was in Advanced); with a knowledge base, the window of machine.js; without one the factory packs are listed grey, and say who turns them on
+      function packsSection(id, env) {
+        return ask("/api/setup", "state").then((state) => {
+          const mcp = MACHINE.localPanel(ctx).body.find((node) => node.dataset && node.dataset.part === "mcp");
+          if (state.kb && state.kb.here) {
+            const packs = MACHINE.packsPanel(ctx);
+            env.inside([h("p", {class: "st-sub", title: packs.tip || null}, packs.sub), mcp, h("div", {class: "st-rule"}), ...packs.body]);
+            return null;
+          }
+          return ask("/api/machine", "toolpacks").then((found) => {
+            const rows = (found.toolpacks || []).filter((row) => row.from === "harness" && !row.sample);  // a sample pack (demotracker) is not a tool a newcomer has: not listed until a knowledge base turns it on (1.8.32)
+            const list = h("div", {class: "st-packlist"}, rows.map((row) => h("div", {class: "st-pack"}, h("span", {class: "st-pdot"}), h("b", null, row.name), h("span", {class: "tl-ver"}, row.version || ""), h("span", {class: "st-pdesc", title: row.description || ""}, row.description || ""))));
+            env.inside([h("p", {class: "st-sub"}, t("tools.packs.lead")), mcp, h("div", {class: "st-rule"}), h("p", {class: "st-note"}, t("settings.packs.nokb")), list]);
+          });
+        });
+      }
+
+      function connectionsSection(id, env) {
+        const made = SERVERS.connectionsPanel(ctx);
+        env.inside([h("p", {class: "st-sub st-lead", tabindex: "0", title: made.tip}, made.sub), ...made.body]);
+      }
+
+      const foot = footOf(); footNow = foot;  // Walk the setup guide again and Restart board, behind one ⋯ at the bottom of the left list
+      side.append(foot.node);
       win = {view, show};
-      show(...(queued || [first, given.part, given.focus]));
+      const asked = queued || [first, firstSub && first !== "you" ? firstSub : undefined, firstPart, given.focus];
+      show(...asked);
       refreshDots();
       // the notes may not be known yet (a page that has no block of the board asks slowly): ask once now
       READY.fetch(false, 8).then((data) => { if (Array.isArray(data.checks)) READY.notes(data.notes); }, () => {});
@@ -329,27 +424,26 @@ const SETTINGS = (function () {
       SERVE.post("/api/gh", {do: "logout"}).then(() => { dialog.close(); done(); }, (error) => { fail(errorText(error)); go.disabled = false; });
     });
   }
-  function footOf(show) {
-    const login = h("b", {class: "st-login"}), line = h("span", {class: "st-wline"}), out = h("button", {type: "button", class: "st-link"}, t("settings.who.signout"));
-    const signin = h("button", {type: "button", class: "st-link"}, t("settings.who.signin"));
-    const mark = typeof PROGRAM_ICONS !== "undefined" ? PROGRAM_ICONS.svg("gh") : null;
-    const who = h("div", {class: "st-who"}, h("span", {class: "st-wmark"}, mark), h("div", {class: "st-wtext"}, login, h("div", {class: "st-wsub"}, line, " ", out, signin)));
-    const restart = h("button", {type: "button", class: "wz-btn sm st-restart"}, t("board.shell.restart"));
-    restart.addEventListener("click", restartAsk);
-    const paint = (check) => {
-      const on = typeof WIZARD !== "undefined" && WIZARD.signedIn ? WIZARD.signedIn(check) : Boolean(check && check.login);  // the Copilot page's rule, so the two never disagree (1.8.36)
-      login.textContent = on ? check.login || "" : "";
-      line.textContent = t(on ? "settings.who.line" : "settings.who.none");
-      login.hidden = !on || !check.login; out.hidden = !on; signin.hidden = on;  // signed in with no account name read: no name, never a made-up one
-    };
-    const refresh = () => READY.fetch(true, 8).then((data) => paint(((data && data.checks) || []).find((one) => one.id === "copilot")), () => {});
-    out.addEventListener("click", () => signOutAsk(() => { paint(null); refresh(); }));
-    signin.addEventListener("click", () => show("copilot"));
-    paint(null);
+  // (front-end rework) The foot of the left list is one ⋯: Walk the setup guide again, then a rule and Restart board (red, it asks first). The GitHub account and Sign out are in You › Copilot
+  // (the same thing is said in one place); the Copilot page draws them with the rule of `WIZARD.signedIn(check)`.
+  function footOf() {
+    const more = h("button", {type: "button", class: "st-fmore", "aria-label": t("settings.more"), title: t("settings.more"), "aria-haspopup": "menu", "aria-expanded": "false"}, uiIcon("dots", 16));
     // (1.8.33) the whole setup guide again, step by step: /setup draws it for a copy that is set up too, and a copy that is set up stays so (wizard.mark), so leaving it halfway changes nothing
-    const walk = h("button", {type: "button", class: "st-walk"}, h("span", {class: "st-walk-i", "aria-hidden": "true"}, "\u21bb"), h("span", null, t("settings.walk")));
+    const walk = h("button", {type: "button", class: "st-walk act item", role: "menuitem"}, h("span", {class: "st-walk-i", "aria-hidden": "true"}, "\u21bb"), h("span", null, t("settings.walk")));
     walk.addEventListener("click", () => location.assign("/setup"));  // no reload first: what Settings saved is on disk, the wizard reads it
-    return {node: h("div", {class: "st-foot2 wz"}, who, walk, restart), refresh};  // the account, the guide again, Restart board (1.8.34)
+    const restart = h("button", {type: "button", class: "st-restart act item", role: "menuitem"}, h("span", null, t("settings.restart.item")));
+    restart.addEventListener("click", () => { shut(); restartAsk(); });
+    const list = h("div", {class: "act-menu st-fmenu", role: "menu", hidden: ""}, walk, h("div", {class: "sv-hr", role: "separator"}), restart);
+    const shut = () => { list.hidden = true; more.setAttribute("aria-expanded", "false"); document.removeEventListener("pointerdown", away, true); };
+    const away = (event) => { if (!list.contains(event.target) && !more.contains(event.target)) shut(); };
+    more.addEventListener("click", () => {
+      if (!list.hidden) { shut(); return; }
+      list.hidden = false; more.setAttribute("aria-expanded", "true");
+      document.addEventListener("pointerdown", away, true);
+      HOVER.quietly(() => walk.focus());
+    });
+    list.addEventListener("keydown", (event) => { if (event.key === "Escape") { event.stopPropagation(); shut(); HOVER.quietly(() => more.focus()); } });
+    return {node: h("div", {class: "st-foot2 wz"}, list, more), refresh: () => {}};  // refresh: the Copilot page reads the account itself now
   }
 
   // Coming from an older copy: look at what would come over, then bring it (the step `older` of the old form)

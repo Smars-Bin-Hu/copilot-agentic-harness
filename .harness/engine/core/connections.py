@@ -307,10 +307,12 @@ def company_connections(policy: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
 def own_connections(env: Dict[str, str], known: Dict[str, Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
     """The person's own servers, from the `.env`: each has an `..._ALIAS` line, and its fields beside it."""
     out: Dict[str, Dict[str, Any]] = {}
+    stems = [key[: -len("ALIAS")] for key, value in env.items() if key.startswith(PREFIX) and key.endswith("_ALIAS") and ALIAS.match(value)]
     for key, value in env.items():
         if key.startswith(PREFIX) and key.endswith("_ALIAS") and ALIAS.match(value):
             stem = key[: -len("ALIAS")]
-            out[value] = {field[len(stem):].lower(): item for field, item in env.items() if field.startswith(stem) and field != key and not field.endswith(("_ACCOUNT", "_PASSWORD", "_KEYFILE", "_TOKEN"))}
+            longer = [other for other in stems if other != stem and other.startswith(stem)]  # `orders` beside `orders-dev`: the fields of the longer name are not this one's
+            out[value] = {field[len(stem):].lower(): item for field, item in env.items() if field.startswith(stem) and field != key and not any(field.startswith(other) for other in longer) and not field.endswith(("_ACCOUNT", "_PASSWORD", "_KEYFILE", "_TOKEN"))}
             out[value]["own"] = True
     return {alias: item for alias, item in out.items() if alias not in known}
 
@@ -1172,10 +1174,87 @@ def export(root: Path, names: Optional[List[str]] = None) -> Dict[str, Any]:
     return {"connections": picked}
 
 
+def _keys_of(root: Path, env: Dict[str, str], alias: str) -> List[str]:
+    """The `.env` keys of one connection, and no other's. A stem is a prefix of a longer one (`orders` of `orders-dev`: HARNESS_CONNECTION_ORDERS_ and HARNESS_CONNECTION_ORDERS_DEV_), so
+    a key under the stem of another connection whose stem is longer is not this one's (front-end rework 2026-12: before, forgetting `orders` took `orders-dev` with it)."""
+    stem = env_key(alias, "")
+    names = set(listed(root)) | {value for key, value in env.items() if key.startswith(PREFIX) and key.endswith("_ALIAS")}
+    longer = [env_key(name, "") for name in names if name != alias and env_key(name, "").startswith(stem) and len(env_key(name, "")) > len(stem)]
+    return [key for key in env if key.startswith(stem) and not any(key.startswith(other) for other in longer)]
+
+
 def forget(root: Path, alias: str) -> None:
     """Take a server's identity (and, for one of the person's own, the server) out of the `.env`."""
-    stem = env_key(alias, "")
-    write_env(root, {key: None for key in read_env(root) if key.startswith(stem)})
+    env = read_env(root)
+    write_env(root, {key: None for key in _keys_of(root, env, alias)})
+
+
+def forget_signin(root: Path, alias: str) -> None:
+    """(front-end rework 2026-12) Forget my sign-in: only the account, password, key file or token kept for this connection; a connection of one's own stays listed, and asks for a sign-in again.
+    A program that keeps its own sign-in (`az`) is `forget_tool`'s: the sign-in is the program's, shared by other connections."""
+    env = read_env(root)
+    wanted = tuple("_" + field.upper() for field in IDENTITY_FIELDS)
+    write_env(root, {key: None for key in _keys_of(root, env, alias) if key.endswith(wanted)})
+
+
+def own_or_refuse(root: Path, alias: str) -> Dict[str, Any]:
+    """The connection of one's own called `alias`, or a refusal in words: a connection the company or a tool pack lists is never changed or deleted here (front-end rework 2026-12)."""
+    server = listed(root).get(alias)
+    if not server:
+        raise ValueError(say("connections.unknown", alias=alias))
+    if not server.get("own"):
+        raise ValueError(say("connections.delete.notown", alias=alias))
+    return server
+
+
+def delete(root: Path, alias: str) -> None:
+    """(front-end rework 2026-12) Delete a connection of one's own: its line, its fields and the sign-in kept for it. The sign-in of a program that keeps its own (`az`) stays: other connections
+    use it, and Forget the az sign-in is its own action. A connection the company or a tool pack lists is refused."""
+    own_or_refuse(root, alias)
+    forget(root, alias)
+
+
+def edit(root: Path, alias: str, own: Dict[str, Any], given: Dict[str, str], who: str = "") -> None:
+    """(front-end rework 2026-12) Change a connection of one's own: its environment, way in, fields and what it is for, and the sign-in when one is typed. Its name and kind do not change: the name is
+    how tasks, the gate and the agent call it, and the fields and the sign-in belong to the kind (to change them, add a new one and delete this one). A sign-in that is not typed again stays, unless
+    the way in changed to one that keeps another kind of sign-in (then it is dropped: it does not fit). A field emptied is taken away. A connection the company or a tool pack lists is refused."""
+    before = own_or_refuse(root, alias)
+    if str(own.get("type") or "") != str(before.get("type") or ""):
+        raise ValueError(say("connections.edit.kind"))
+    kind = types(root).get(str(before.get("type"))) or {}
+    env = read_env(root)
+    old_way, new_way = delivery(kind, before)["identity"] if kind else "", delivery(kind, own)["identity"] if kind else ""
+    keep_identity = old_way == new_way and not given_identity(kind, own, given)
+    changes: Dict[str, Optional[str]] = {}
+    for key in _keys_of(root, env, alias):
+        field = key[len(env_key(alias, "")):].lower()
+        if field == "alias":
+            continue
+        if field in IDENTITY_FIELDS and keep_identity:
+            continue
+        changes[key] = None  # written again below when it is still there
+    write_env(root, changes)
+    if keep_identity:
+        write_env(root, {env_key(alias, "alias"): alias, **{env_key(alias, key): str(value) for key, value in own.items() if key != "own" and value not in (None, "")}})
+        return
+    save(root, alias, given, own, who=who)
+
+
+def snapshot(root: Path) -> Dict[str, str]:
+    """The `.env` as it is now: what Undo of a change on the Connections page puts back (`restore`). It stays in the board's memory, never goes to the page."""
+    return dict(read_env(root))
+
+
+def changed_since(before: Dict[str, str], root: Path) -> Dict[str, Optional[str]]:
+    """The keys a change wrote, with the values they had before it (None: the key was not there). Undo writes these back, and only these."""
+    after = read_env(root)
+    return {key: before.get(key) for key in set(before) | set(after) if before.get(key) != after.get(key)}
+
+
+def restore(root: Path, back: Dict[str, Optional[str]]) -> None:
+    """Undo: the keys a change wrote get their values from before it again."""
+    if back:
+        write_env(root, back)
 
 
 # --- one window, several identities -----------------------------------------------------------------------------------------------------------------------

@@ -151,3 +151,39 @@
 /* the foot stays in view while a tall window scrolls: the reason a button is dim and the button itself are never below the fold */
 .dialog.fm .fm-foot{position:sticky;bottom:-26px;z-index:2;background:var(--card);margin:0 -28px -26px;padding:12px 28px 22px;border-radius:0 0 22px 22px}
 @media (max-width:560px){.dialog.fm .fm-foot{bottom:-18px;margin:0 -16px -18px;padding:12px 16px 16px}.dialog.fm.big .fm-foot{border-radius:0}}
+
+/* ---------- the brain slider (round 3, ideas B2, B3, B9, B10, B13): Off / Deep / Smart / Max while "Harness cost optimization" is on. Magenta is the one hue no state uses (the board's own brain
+   colour, #9a118f / #f4a0ec, as the head's mark); Deep only colours, Smart breathes, Max flows with a halo. Still under Lite and reduced motion. chat.js CHAT.brain draws it. */
+:root,html[data-theme="light"]{--brain:#9a118f;--brain-rgb:154,17,143;--brain-a:#b0127a;--brain-b:#7a2be0;--brain-b-rgb:122,43,224;--brain-c:#d0338f;--brain-ink:#ffffff}
+html[data-theme="dark"]{--brain:#f4a0ec;--brain-rgb:244,160,236;--brain-a:#d0338f;--brain-c:#f06ac6}
+.fm-pickhold{min-width:0}
+.brain{display:flex;align-items:center;gap:10px;min-width:0;flex-wrap:wrap}
+.brain-slide{position:relative;width:132px;height:28px;flex:none;cursor:pointer;touch-action:none;outline:none;--lv:0}
+.brain-slide .track{position:absolute;left:13px;right:13px;top:11px;height:6px;border-radius:3px;background:var(--track)}
+.brain-slide .fill{position:absolute;left:0;top:0;bottom:0;width:calc(var(--lv)/3*100%);border-radius:3px;background:var(--brain);transition:width .12s}
+.brain-slide .stop{position:absolute;top:50%;width:4px;height:4px;border-radius:50%;background:var(--soft);opacity:.55;transform:translate(-50%,-50%)}
+.brain-slide .stop.off{opacity:.15}
+.brain-slide .thumb{position:absolute;top:1px;left:calc(var(--lv)/3*(100% - 26px));width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:var(--raise,var(--card));border:1px solid var(--line2);color:var(--soft);transition:left .12s;isolation:isolate;box-sizing:border-box}
+.brain-slide.drag .thumb,.brain-slide.drag .fill{transition:none}
+.brain-slide .thumb svg{width:16px;height:16px}
+.brain-slide:focus-visible .thumb{outline:2px solid var(--ink);outline-offset:2px}
+.brain[data-level="1"] .thumb{color:var(--brain);border-color:rgba(var(--brain-rgb),.7)}
+.brain[data-level="2"] .thumb{color:var(--brain);border-color:var(--brain);animation:brain-pulse 2.4s ease-in-out infinite}
+.brain[data-level="3"] .thumb{color:var(--brain-ink);border-color:transparent;background:linear-gradient(100deg,var(--brain-a),var(--brain-b),var(--brain-c),var(--brain-a));background-size:300% 100%;animation:brain-flow 3s linear infinite,brain-pulse3 1.6s ease-in-out infinite}
+.brain[data-level="3"] .thumb::before{content:"";position:absolute;inset:-3px;border-radius:50%;z-index:-1;background:conic-gradient(from var(--brain-ang,0deg),rgba(var(--brain-rgb),0),rgba(var(--brain-rgb),.9),rgba(var(--brain-b-rgb),.9),rgba(var(--brain-rgb),0) 70%);animation:brain-spin 2.2s linear infinite;filter:blur(3px)}
+.brain[data-level="3"] .fill{background:linear-gradient(90deg,var(--brain-a),var(--brain-b),var(--brain-c),var(--brain-a));background-size:300% 100%;animation:brain-flow 3s linear infinite}
+@property --brain-ang{syntax:"<angle>";inherits:false;initial-value:0deg}
+@keyframes brain-pulse{0%,100%{box-shadow:0 0 0 0 rgba(var(--brain-rgb),0)}50%{box-shadow:0 0 0 4px rgba(var(--brain-rgb),.22),0 0 14px rgba(var(--brain-rgb),.35)}}
+@keyframes brain-pulse3{0%,100%{box-shadow:0 0 10px rgba(var(--brain-rgb),.45)}50%{box-shadow:0 0 22px rgba(var(--brain-rgb),.8)}}
+@keyframes brain-flow{to{background-position:300% 0}}
+@keyframes brain-spin{to{--brain-ang:360deg}}
+@media (prefers-reduced-motion:reduce){.brain .thumb,.brain .thumb::before,.brain .fill{animation:none!important}}
+html.lite .brain .thumb,html.lite .brain .thumb::before,html.lite .brain .fill{animation:none!important}
+.brain-txt{display:inline-flex;align-items:baseline;gap:6px;white-space:nowrap;outline:none}
+.brain-name{font-size:12.5px;font-weight:600;color:var(--brain)}
+.brain[data-level="0"] .brain-name{color:var(--soft);font-weight:500}
+.brain-cost{font-size:12px;font-variant-numeric:tabular-nums;color:var(--brain)}
+.brain-err{flex-basis:100%;font-size:12px;color:var(--bad,#c0392b)}
+.brain.is-off{opacity:.4}.brain.is-off .brain-slide{cursor:default}
+.fm-brainrow{display:grid;gap:6px}
+@media (max-width:420px){.brain-slide{width:112px}}

@@ -647,7 +647,7 @@ class PageTests(unittest.TestCase):
         self.assertIn('const pick = (task ? (state.current.id ? state.current : remembered()) : found.small) || {};', chat)  # a task: its own model, else the last one picked; a one-off: the server's default
         self.assertIn('return ask("/api/setting", {task, id: model.value, thinking: level.value, context}, {act: "setting"})', chat)  # a pick for a task is kept on the task
         self.assertIn("const last = remembered();", chat)  # New task starts on the model last picked for a task
-        for name, used in (("chat.js", "const pick = modelPick(row.name, {button: true});"), ("dock.js", 'CHAT.modelPick(task || "")'), ("run.js", "CHAT.modelPick(task)"), ("serve.js", "CHAT.modelPick(row.name, {button: true})"), ("desk.js", "CHAT.modelPick(desk.name)")):
+        for name, used in (("chat.js", "const pick = modelPick(row.name, {button: true, think: row.think});"), ("dock.js", 'CHAT.modelPick(task || "")'), ("run.js", "CHAT.modelPick(task)"), ("serve.js", "CHAT.modelPick(row.name, {button: true"), ("desk.js", "CHAT.modelPick(desk.name)")):  # round 3: the row's `think` says whether the brain slider stands there instead (test_brain_front)
             text = source(name)
             self.assertIn(used, text, name)
             self.assertIn("pick.apply()", text, name)  # the pick is kept before the message goes

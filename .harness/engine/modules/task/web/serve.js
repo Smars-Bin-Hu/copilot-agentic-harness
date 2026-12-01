@@ -306,7 +306,7 @@ const SERVE = (function () {
     const canTalk = Boolean(row.chat && row.chat.bound) || chatNew(row);
     const tell = row.todo_left ? h("button", {class: "act primary", type: "button", disabled: "disabled", title: canTalk ? t("ui.form.close.tell.tip") : t("board.close.notalk")}, t("board.close.tell")) : null;
     if (tell) go.classList.remove("primary");
-    const pick = tell && row.chat && row.chat.bound && typeof CHAT !== "undefined" ? CHAT.modelPick(row.name, {button: true}) : null;  // the model of the message to the agent (1.6.101), one button that names the choice (F34); a chat still to make has its own dialog
+    const pick = tell && row.chat && row.chat.bound && typeof CHAT !== "undefined" ? CHAT.modelPick(row.name, {button: true, think: row.think}) : null;  // the model of the message to the agent (1.6.101), one button that names the choice (F34); a chat still to make has its own dialog
     const held = h("div", {class: "held-block", hidden: ""});  // the calls of the task that still wait, listed in this window when the board has said so (1.7.38, F3 M2): the one yes closes the task and voids them
     const stepsBody = h("div", {class: "fm-more"}, steps);
     const top = head(t("ui.form.close.title"), {tip: t("board.close.warn"), sub: nameOf(row), subTip: row.name, x: false});
@@ -503,7 +503,7 @@ const SERVE = (function () {
     const quiet = item.action === "approve-plan" ? h("input", {type: "checkbox"}) : null;  // 1.8: approve, but do not wake the agent: autorun comes next
     if (quiet && nowake) quiet.checked = true;
     const quietRow = quiet ? h("label", {class: "fm-check", title: t("board.plan.nowake") + "\n" + t("board.plan.nowake.tip")}, quiet, h("span", null, t("ui.form.code.nowake"))) : null;
-    const pick = WAKES.includes(item.action) && row.chat && row.chat.bound && typeof CHAT !== "undefined" ? CHAT.modelPick(row.name, {button: true}) : null;  // BRAIN-ROUTE: with Harness cost optimization on, the brain slider stands here instead of this button
+    const pick = WAKES.includes(item.action) && row.chat && row.chat.bound && typeof CHAT !== "undefined" ? CHAT.modelPick(row.name, {button: true, act: true, think: row.think}) : null;  // with Harness cost optimization on, the brain slider stands here instead of this button; its level goes with the approval (API §3)
     const screen = (data.result.screen || []).filter((line) => line.trim());
     const read = READ[item.action];
     let view = null;
@@ -533,9 +533,9 @@ const SERVE = (function () {
       const back = waiting(yes, t(item.action === "confirm-req" ? "ui.form.code.confirming" : "ui.form.code.approving"));
       no.disabled = true;  // the request is out: Cancel would not take it back
       const code = input.value.trim(), asleep = Boolean(quiet && quiet.checked);
-      // The model is kept for the task first (only when it changed); then the approval. The server may be slow (git): the window stays 700 ms, then the action goes on behind the page.
+      // The model is kept for the task first (only when it changed; a brain level instead goes with the approval itself, API §3); then the approval. The server may be slow (git): the window stays 700 ms, then the action goes on behind the page.
       const first = pick && !asleep ? pick.apply() : Promise.resolve();
-      const request = first.then(() => ACTIONS.call("/api/act", {...body, step: "act", code, ...(asleep ? {no_wake: true} : {})}, {act: item.action}));  // 1.9.x: worked out behind (actions.js); the window still shows a refusal in itself
+      const request = first.then((extra) => ACTIONS.call("/api/act", {...body, step: "act", code, ...(asleep ? {no_wake: true} : {}), ...(extra && typeof extra.think === "number" ? {think: extra.think} : {})}, {act: item.action}));  // 1.9.x: worked out behind (actions.js); the window still shows a refusal in itself
       settle(view, request, row.name, item.action, button, {
         stay: (error) => { said.replaceChildren(...reasons(error.message)); back(); no.disabled = false; sync(); },
         again: (error) => codeWindow(button, row, item, body, data, code, asleep, error.message)});

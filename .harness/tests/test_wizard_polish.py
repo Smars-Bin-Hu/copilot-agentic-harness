@@ -95,7 +95,7 @@ class WizardPolishTests(unittest.TestCase):
         welcome = SCRIPT.split("parts.welcome")[1].split("parts.you")[0]
         self.assertIn("c: minutes()", welcome)
         self.assertNotIn("need > 1 ? 4 : 1", SCRIPT)
-        self.assertIn("[1, 2, 3, 4, 5].filter((page) => !fine(page)).length + 1", SCRIPT)
+        self.assertIn("[1, 2, 3, 4, 5, 6].filter((page) => !fine(page)).length + 1", SCRIPT)  # round 3: the Cost page is the sixth part before the review
 
     def test_the_knowledge_base_step_has_no_n_of_m_counter_and_a_grey_continue_says_why(self) -> None:  # w2 #6 #26
         self.assertNotIn("wizard.k.eyebrow", SCRIPT)
@@ -105,7 +105,7 @@ class WizardPolishTests(unittest.TestCase):
                 self.assertTrue(TEXTS[code].get(key), (code, key))
                 self.assertIn(key, SCRIPT)
         self.assertIn('eyebrowText = t("wizard.s.kb")', SCRIPT)
-        self.assertIn('t("wizard.step", {n: M.page, m: 6})', SCRIPT)  # the step counter stays
+        self.assertIn('t("wizard.step", {n: M.page, m: REVIEW})', SCRIPT)  # the step counter stays (seven steps since the Cost page, round 3)
 
     def test_the_review_gear_is_the_docks_gear_with_the_dot(self) -> None:  # w2 #20
         menu = (WEB / "topmenu.js").read_text(encoding="utf-8")  # the Settings gear left the dock for the account menu in 1.8.39
@@ -271,18 +271,17 @@ class SettingsGroupsTest(unittest.TestCase):
     """1.8.34: Settings' left list sits under three headings; every section keeps its id; the Skill prefix field is gone from Advanced."""
 
     def test_groups_cover_every_section_once_and_prefix_field_is_gone(self):
+        # since the four places (front-end rework, 2026-12) the old groups are places with second tabs: every section is in exactly one place, and every old name still leads somewhere
         code = (WEB / "settings.js").read_text(encoding="utf-8")
-        groups = re.search(r"const GROUPS = (\[.*\]);", code).group(1)
-        ids = re.findall(r'"([a-z]+)"', re.sub(r'"settings\.g\.[a-z]+"', "", groups))
-        sections = re.search(r"const SECTIONS = \[(.*?)\]", code).group(1)
-        self.assertEqual(sorted(ids + ["adv"]), sorted(re.findall(r'"([a-z]+)"', sections)))  # Advanced stands alone, under no heading
-        self.assertNotIn('"network"', sections)  # Network is the first part of Advanced; `network` and `local` are aliases of it
-        self.assertIn('local: "adv", network: "adv"', code)
-        self.assertEqual(len(ids), len(set(ids)))
+        places = re.findall(r'"([a-z]+)"', re.search(r"const SECTIONS = \[(.*?)\]", code).group(1))
+        self.assertEqual(places, ["you", "computer", "packs", "connections"])
+        subs = re.findall(r'"([a-z]+)"', re.search(r"const SUBS = \{(.*?)\};", code).group(1))
+        parts = [name for name in subs if name not in ("computer", "packs")]
+        self.assertEqual(len(parts), len(set(parts)))
+        for old in ("programs", "copilot", "repos", "network", "adv", "local", "kb", "packs", "connections", "setup"):
+            self.assertRegex(code, r"\b" + old + r': \["(you|computer|packs|connections)"', old)
         for lang in ("en", "zh"):
             texts = json.loads((Path(taskhtml.__file__).resolve().parents[2] / "core" / f"messages.{lang}.json").read_text(encoding="utf-8"))
-            for key in ("harness", "company"):
-                self.assertTrue(texts["settings.g." + key])
             self.assertNotIn("setup.prefix", texts)
         self.assertNotIn("setup.prefix", code)
 

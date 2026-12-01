@@ -452,9 +452,12 @@
       if (block.t === "h" && block.level <= 3 && (block.date || (entries.length && block.level <= entries[0].head.level))) entries.push({head: block, body: []});
       else entries[entries.length - 1].body.push(block);
     }
-    return [blocks(list.slice(0, first)), h("ol", {class: "md-tl"}, entries.map((entry, index) => h("li", {class: "md-tl-i" + (index === 0 ? " newest" : "")},
-      h("span", {class: "md-tl-at"}, entry.head.date ? [h("b", null, entry.head.time || ""), h("span", null, entry.head.date)] : null), h("span", {class: "md-tl-dot", "aria-hidden": "true"}),
-      h("div", {class: "md-tl-b"}, h("div", {class: "md-tl-h", "data-md-id": entry.head.id || null}, inline(entry.head.spans)), blocks(entry.body)))))];
+    // an undated heading at the level of the entries is a section label on the rail (no dot, no time), not an entry (lead review 2026-12-01)
+    return [blocks(list.slice(0, first)), h("ol", {class: "md-tl"}, entries.map((entry, index) => entry.head.date ? h("li", {class: "md-tl-i" + (index === 0 ? " newest" : "")},
+      h("span", {class: "md-tl-at"}, [h("b", null, entry.head.time || ""), h("span", null, entry.head.date)]), h("span", {class: "md-tl-dot", "aria-hidden": "true"}),
+      h("div", {class: "md-tl-b"}, h("div", {class: "md-tl-h", "data-md-id": entry.head.id || null}, inline(entry.head.spans)), blocks(entry.body)))
+      : h("li", {class: "md-tl-i md-tl-sec"}, h("span", {class: "md-tl-at"}), h("span", {class: "md-tl-gap", "aria-hidden": "true"}),
+        h("div", {class: "md-tl-b"}, h("div", {class: "md-tl-label", "data-md-id": entry.head.id || null}, inline(entry.head.spans)), blocks(entry.body)))))];
   }
 
   function markdown(name, empty) {
@@ -999,7 +1002,7 @@
   const DOOR = ["M3 14V3.5A1.5 1.5 0 0 1 4.5 2h5A1.5 1.5 0 0 1 11 3.5V14", "M11 6h2.5v8H11", "M3 14h10.5", "M8 8.5h.01"];
 
   // --- This task (F8): one window for what was the row of pills at the head: Environments (a switch each), Checks (a stepper), Brain & tickets. Nothing changes until Apply;
-  // Apply runs each change as the old pills did (task allow, review set, task link, /api/think), one after the other, and the window closes when all went through.
+  // Apply runs each change as the old pills did (task allow, review set, task link), one after the other, and the window closes when all went through.
   const SHIELD_OK = ["M8 1.8l4.8 1.9v3.7c0 3-2 5.5-4.8 6.8-2.8-1.3-4.8-3.8-4.8-6.8V3.7L8 1.8z", "M5.8 8l1.6 1.6 2.9-3"];
   const SHIELD_PAUSE = ["M8 1.8l4.8 1.9v3.7c0 3-2 5.5-4.8 6.8-2.8-1.3-4.8-3.8-4.8-6.8V3.7L8 1.8z", "M6.8 6v4M9.2 6v4"];
   const BAN = ["M8 14a6 6 0 1 0 0-12 6 6 0 0 0 0 12z", "M3.8 3.8l8.4 8.4"];
@@ -1050,8 +1053,8 @@
     // Brain: the four-level slider, only when the board has the data (brain-route)
     let level = think ? think.level : 0;
     const levelName = h("span", {class: "tk-brain-name"});
-    const range = think ? h("input", {type: "range", class: "tk-brain-slide", min: "0", max: String(think.max_level || 3), step: "1", value: String(level), "aria-label": t("desk.rw.set.brain"), disabled: open ? null : "disabled"}) : null;
-    let levels = null;  // /api/think read (brain-route API 2): what each level would use now; asked once when the window opens, nothing shown without it
+    const range = think ? h("input", {type: "range", class: "tk-brain-slide", min: "0", max: String(think.max_level || 3), step: "1", value: String(level), "aria-label": t("desk.rw.set.brain"), disabled: "disabled"}) : null;
+    let levels = null;  // the levels as the brain read gives them (brain-route API 2): what each level would use now; asked once when the window opens, nothing shown without it
     const levelTip = () => {
       const item = levels && levels.find((one) => one && one.level === level);
       if (!item) return t("desk.rw.set.brain.tip");
@@ -1074,7 +1077,7 @@
     if (range) {
       range.addEventListener("input", () => { level = Number(range.value); paintLevel(); });
       paintLevel();
-      if (open) SERVE.post("/api/think", {task: desk.name, step: "read"}).then((data) => { levels = data && data.result && Array.isArray(data.result.levels) ? data.result.levels : null; paintLevel(); }, () => {});
+      // BRAIN-ROUTE: once the brain-route branch is merged, read the levels here (POST {task, step: "read"}, API 2) into `levels` and call paintLevel(); see RESULT.md of the task worker
     }
     // Tickets: chips with x, a box and Link; added and taken away on Apply
     const now = (desk.links || []).map((item) => item.ref);
@@ -1139,7 +1142,7 @@
       if ([...boxes].some(([, one]) => one.box.checked !== one.was)) steps.push(() => ACTIONS.call("/api/act", {action: "task allow", task: desk.name, env: wanted.join(","), runner: "set", step: "act"}, {act: "allow"}));
       if (linkBox && linkBox.checked !== Boolean(links.open)) steps.push(() => ACTIONS.call("/api/act", {action: "task allow", task: desk.name, env: "links", runner: linkBox.checked ? "on" : "off", step: "act"}, {act: "allow"}));
       if (info && checks !== checksWas) steps.push(() => ACTIONS.call("/api/act", {action: "review set", task: desk.name, n: checks, step: "act"}, {act: "review set"}));
-      if (think && range && level !== think.level) steps.push(() => SERVE.post("/api/think", {task: desk.name, step: "set", level}));
+      // BRAIN-ROUTE: once merged, a changed level is one more step here (POST {task, step: "set", level}, API 2); until then the slider only shows the level
       for (const ref of now.filter((one) => !keep.has(one))) steps.push(() => ACTIONS.call("/api/act", {action: "task link", task: desk.name, env: ref, runner: "off", step: "act"}, {act: "task link"}));
       for (const ref of added) steps.push(() => ACTIONS.call("/api/act", {action: "task link", task: desk.name, env: ref, runner: "on", step: "act"}, {act: "task link"}));
       return steps;

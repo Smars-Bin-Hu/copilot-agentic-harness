@@ -347,3 +347,7 @@ article.md a{color:var(--ink);text-decoration:underline;text-decoration-color:va
 article.md a[target="_blank"]::after{content:"\2197";margin-left:2px;font-size:.85em;color:var(--soft)}
 article.md a.md-img-link::after{content:none}
 ul.checks li.done>span:not(.box){text-decoration:none}  /* a step done is grey, not struck through: its code chips stay readable (markdown prototype) */
+.md-tl-sec{padding-top:14px}.md-tl-label{display:inline-block;padding:0 8px;margin-left:-8px;background:var(--card);font-size:11.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--soft)}
+@media (max-width:560px){.md-tl-gap{grid-column:1;grid-row:1 / span 2}}
+ol.md-tl::before{content:none}.md-tl-i::before{content:"";position:absolute;top:0;bottom:0;left:calc(7.5em + 19px);width:2px;background:var(--line)}  /* the rail drawn by each entry, in the entry's own em: it stays under the dots */
+@media (max-width:560px){.md-tl-i::before{left:7px}}

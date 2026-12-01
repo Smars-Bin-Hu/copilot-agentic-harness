@@ -53,7 +53,6 @@
    "/api/send": 1,
    "/api/setting": 1,
    "/api/tell": 1,
-   "/api/think": 2,
    "/api/title": 1
   },
   "diffview.js": {},

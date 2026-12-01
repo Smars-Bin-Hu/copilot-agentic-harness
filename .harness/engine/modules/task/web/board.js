@@ -92,7 +92,10 @@ function homeMark() {
     if (state === "error") return ["failed", t("br.word.error"), errorWords(row)];
     if (state === "waiting") return ["waits", t("br.word.waits"), [waitText(row), waitTip(row)].filter(Boolean).join("\n")];
     if (row.status === "closed") return ["done", t("br.word.closed"), t("board.state.closed")];
-    if (state === "working") return ["working", t("br.word.working"), t("board.state.working")];
+    if (state === "working") {  // the run clock of the latest turn (status.js runMark) is in this card
+      const since = row.chat && row.chat.state === "busy" && row.chat.started_at ? Date.parse(row.chat.started_at) : NaN;
+      return ["working", t("br.word.working"), t("board.state.working") + (isNaN(since) ? "" : "\n" + t("board.status.run", {time: clock(Math.max(0, (Date.now() - since) / 1000))}))];
+    }
     if (state === "paused") return ["paused", t("br.word.paused"), t("board.state.paused") + (row.paused_since ? " · " + when(row.paused_since, 0, 16) : "")];
     if (state === "unheld") return ["quiet", t("br.word.unheld"), t("board.state.unheld") + (row.unheld_s !== null && row.unheld_s !== undefined ? " · " + clock(row.unheld_s) : "") + (row.chat && row.chat.why ? "\n" + t("board.vs.why." + row.chat.why) : "")];
     if (state === "broken") return ["failed", t("br.word.broken"), t("board.state.broken")];

@@ -304,15 +304,12 @@ body.st-open .sh-pill,body.st-open .hd-menu,body.st-open .dock-btn{opacity:0;poi
 .st-win .st-foot2{position:relative;flex-direction:row;align-items:center}
 .st-win .st-fmore{width:32px;height:32px;display:grid;place-items:center;border:0;border-radius:8px;background:transparent;color:var(--soft);cursor:pointer}
 .st-win .st-fmore:hover,.st-win .st-fmore[aria-expanded=true]{background:var(--hover);color:var(--ink)}
-.st-win .st-fmenu{position:absolute;left:0;bottom:40px;z-index:5;min-width:220px;display:flex;flex-direction:column}
-.st-win .st-fmenu[hidden]{display:none}
-.st-win .st-fmenu .act{gap:8px;height:30px;padding:0 10px;font-size:13px;color:var(--ink)}
-.st-win .st-fmenu .act:hover{background:var(--hover)}
-.st-win .st-fmenu .st-restart{color:var(--bad);width:100%}
+.act-menu.hung.st-fmenu{z-index:420;min-width:220px;display:flex;flex-direction:column}
+.st-fmenu .act.item{gap:8px;height:30px;padding:0 10px;font-size:13px;color:var(--ink);font-family:var(--ui)}
+.st-fmenu .act.item:hover{background:var(--hover)}
 .sv-hr{height:1px;margin:5px 2px;background:var(--line)}
 @media (max-width:900px){
   .st-win .st-foot2{position:absolute;top:12px;right:62px;margin:0;padding:0;border:0}
-  .st-win .st-fmenu{bottom:auto;top:36px;left:auto;right:0}
   .st-win .st-ic{display:none}
 }
 @media (max-width:560px){
@@ -368,7 +365,7 @@ body.st-open .sh-pill,body.st-open .hd-menu,body.st-open .dock-btn{opacity:0;poi
 .sv-empty .sv-bot svg{width:84px;height:auto}
 .sv-empty-t{margin:4px 0 0;font-size:15px;font-weight:650}
 .sv-empty .act{margin-top:6px}
-.sv-menu{min-width:220px}
+.act-menu.hung.sv-menu{min-width:220px;z-index:420}  /* over the Settings window (shade 165-170) */
 .sv-menu .act{gap:8px}
 .sv-menu .act.is-off{opacity:.45;cursor:default}
 .sv-menu .act.sv-danger{color:var(--bad)}
@@ -421,4 +418,7 @@ body.st-open .sh-pill,body.st-open .hd-menu,body.st-open .dock-btn{opacity:0;poi
   .sv-filter{max-width:none;flex:1 1 100%;order:9}
   .dialog.sv-formwin{width:100%;max-height:100%;height:100%;border-radius:0}
 }
-.st-win .st-fmenu .act.st-restart{color:var(--bad)}
+.st-fmenu .act.item.st-restart{color:var(--bad)}
+.st-win .st-i,.st-win .st-sub{font-family:var(--ui)}
+.st-win .st-foot2{border-top:0}
+.dialog.sv-formwin .su-in:not(.su-mono),.dialog.sv-formwin .sv-cap,.dialog.sv-formwin .sv-diff,.dialog.sv-formwin .sv-outcome,.dialog.sv-formwin summary,.dialog.sv-formwin .sub,.dialog.sv-confirm .sv-box,.dialog.sv-confirm .sub,.sv-undo{font-family:var(--ui)}

@@ -6064,7 +6064,7 @@
   "connections.delete.tool": "The {program} sign-in stays: it is one for the whole computer, and other connections use it ({names}).",
   "connections.delete.go": "Delete connection",
   "connections.deleting": "Deleting…",
-  "connections.deleted": "Deleted {name} and its sign-in.",
+  "connections.deleted": "Deleted {name}.",
   "connections.edited": "Saved {name}.",
   "connections.added": "Added {name}.",
   "connections.keeping": "Keeping…",

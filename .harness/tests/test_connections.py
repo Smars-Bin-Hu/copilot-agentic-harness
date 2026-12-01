@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+import unittest
 from unittest import mock
 import os
 import stat
@@ -674,8 +676,8 @@ class EditAndDeleteTests(ConnectionsCase):
         changed = dict(self.mine, env="ist", host="db2", about="")
         with self.assertRaises(ValueError):  # the same rule as Add: only what passed a test
             self.ask("edit", alias="mine", own=changed)
-        self.assertEqual(self.ask("test", alias="mine", own=changed, saved=True)["state"], "ok", "the test uses the password kept")
-        done = self.ask("edit", alias="mine", own=changed, saved=True)
+        self.assertEqual(self.ask("test", alias="mine", account="alice", password="", own=changed, saved=True)["state"], "ok", "the account box comes filled in, the password box empty: the test uses the password kept")
+        done = self.ask("edit", alias="mine", account="alice", password="", own=changed, saved=True)
         row = self.row("mine")
         self.assertEqual((row["env"], row["fields"]["host"], row["about"], row["account"]), ("ist", "db2", "", "alice"))
         self.assertEqual(connections.read_env(self.root)["HARNESS_CONNECTION_MINE_PASSWORD"], "right")
@@ -707,3 +709,27 @@ class EditAndDeleteTests(ConnectionsCase):
         self.assertEqual(self.row("orders")["fields"]["host"], "db1", "the longer name's fields are not the shorter one's")
         self.ask("delete", alias="orders")
         self.assertEqual((self.row("orders"), self.row("orders-dev")["fields"]["host"], self.row("orders-dev")["account"]), ({}, "db7", "alice"))
+
+
+class SettingsPlacesPageTests(unittest.TestCase):
+    """Front-end rework (2026-12): Settings has four places; the Connections page edits and deletes only a connection of one's own; the words exist in both languages."""
+
+    WEB = Path(__file__).resolve().parents[1] / "engine" / "modules" / "task" / "web"
+
+    def test_four_places_the_old_names_still_lead_there_and_the_brain_route_mark_waits(self) -> None:
+        code = (self.WEB / "settings.js").read_text(encoding="utf-8")
+        self.assertIn('const SECTIONS = ["you", "computer", "packs", "connections"];', code)
+        for old in ("programs", "copilot", "kb", "repos", "network", "adv", "mcp", "tools", "local", "older"):
+            self.assertRegex(code, r"\b" + old + r": \[\"", old)
+        self.assertIn("BRAIN-ROUTE", code)
+
+    def test_the_page_offers_edit_and_delete_only_on_a_connection_of_ones_own(self) -> None:
+        code = (self.WEB / "servers.js").read_text(encoding="utf-8")
+        self.assertIn('row.own ? {label: t("connections.menu.edit"), icon: "pencil", run: () => connForm(found, env, row)} : {label: t("connections.menu.edit"), icon: "pencil", off: true, tip: t("connections.edit.company"', code)
+        self.assertIn('row.own ? {label: t("connections.menu.delete"), icon: "trash", danger: true, run: () => deleteAsk(row, names, env)} : {label: t("connections.menu.delete"), icon: "trash", danger: true, off: true, tip: t("connections.delete.company"', code)
+        self.assertNotIn('ask("forget-tool", {program: row.tool}) : ask("forget", {alias: key})', code, "the × of 1.7.38 forgot a program's sign-in and left the row listed")
+        self.assertNotIn("window.confirm(", code)
+        keys = set(re.findall(r't\("((?:connections|settings)\.[a-z.]+)"', code + (self.WEB / "settings.js").read_text(encoding="utf-8")))
+        for language in ("en", "zh"):
+            table = messages.table(language)
+            self.assertEqual(sorted(key for key in keys if not key.endswith(".") and not table.get(key)), [], language)  # a key ending in "." is built in the code (group, state)

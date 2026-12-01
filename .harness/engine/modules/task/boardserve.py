@@ -2342,11 +2342,10 @@ class Board:
         if step == "list":
             return servers_view(self.root, self.link.status().get("ready", False))
         if step == "test":
-            saved = bool(data.get("saved"))
-            if own and saved:  # (front-end rework 2026-12) Edit tests with the sign-in kept, unless the way in changed: the kept one does not fit another way
-                was = conn_core.listed(self.root).get(alias) or {}
-                saved = bool(was.get("own")) and str(was.get("auth") or "") == str(own.get("auth") or "")
-            found = conn_core.test(self.root, alias, given, server=dict(own, own=True) if own else None, saved=saved)
+            saved, trying = bool(data.get("saved")), given
+            if own and saved:  # (front-end rework 2026-12) Edit tests with the sign-in kept and what was typed again over it; a way in that changed keeps nothing of the old one
+                trying, saved = conn_core.edit_identity(self.root, alias, own, given), False
+            found = conn_core.test(self.root, alias, trying, server=dict(own, own=True) if own else None, saved=saved)
             if found["state"] in ("ok", "mcp"):  # an MCP connection has nothing to test here: what is kept is the connection itself
                 self.tested[alias] = (stamp, time.time(), found.get("who", ""))
             if data.get("saved") and not own and found["state"] != "mcp":  # a test of what is kept here says how that connection is now (1.7.38)

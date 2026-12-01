@@ -511,10 +511,10 @@ const SERVERS = (function () {
       const rows = data.connections.slice().sort(sortRows);
       const mine = rows.filter((row) => row.own), theirs = rows.filter((row) => !row.own), orphans = data.signins.orphans || [];
       filter.hidden = rows.length + orphans.length <= MANY;
-      if (data.list_fault) {  // a list that cannot be read: the fault first, and no sign-in is offered to forget (1.7.38, C13 FR 3)
+      if (found.list_fault) {  // a list that cannot be read: the fault first, and no sign-in is offered to forget (1.7.38, C13 FR 3)
         const retry = h("button", {type: "button", class: "act"}, t("wizard.p.again"));
         retry.addEventListener("click", () => redraw());
-        list.replaceChildren(h("div", {class: "sv-banner bad", "data-fault": "connections"}, h("span", null, data.list_fault.text), retry), ...rows.length ? [group("company", "shield", t("connections.group.company.tip"), theirs.map((row) => connRow(row, data, env))), group("yours", "person", t("connections.group.yours.tip"), mine.map((row) => connRow(row, data, env)))] : []);
+        list.replaceChildren(h("div", {class: "sv-banner bad", "data-fault": "connections"}, h("span", null, found.list_fault.text), retry), ...rows.length ? [group("company", "shield", t("connections.group.company.tip"), theirs.map((row) => connRow(row, data, env))), group("yours", "person", t("connections.group.yours.tip"), mine.map((row) => connRow(row, data, env)))] : []);
       } else if (!rows.length && !orphans.length) {  // the empty place: the robot, one sentence, one button (RULES 9)
         const first = h("button", {type: "button", class: "act hot live sv-add"}, icon("plus", 14), t("connections.own.add.go"));
         first.addEventListener("click", () => connForm(found, env, null));

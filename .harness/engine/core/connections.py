@@ -1223,8 +1223,10 @@ def edit(root: Path, alias: str, own: Dict[str, Any], given: Dict[str, str], who
         raise ValueError(say("connections.edit.kind"))
     kind = types(root).get(str(before.get("type"))) or {}
     env = read_env(root)
-    old_way, new_way = delivery(kind, before)["identity"] if kind else "", delivery(kind, own)["identity"] if kind else ""
-    keep_identity = old_way == new_way and not given_identity(kind, own, given)
+    kept = edit_identity(root, alias, own, {})
+    merged = edit_identity(root, alias, own, given)
+    keep_identity = bool(kept) and merged == kept  # the same way in, and nothing new typed
+    given = merged
     changes: Dict[str, Optional[str]] = {}
     for key in _keys_of(root, env, alias):
         field = key[len(env_key(alias, "")):].lower()
@@ -1238,6 +1240,17 @@ def edit(root: Path, alias: str, own: Dict[str, Any], given: Dict[str, str], who
         write_env(root, {env_key(alias, "alias"): alias, **{env_key(alias, key): str(value) for key, value in own.items() if key != "own" and value not in (None, "")}})
         return
     save(root, alias, given, own, who=who)
+
+
+def edit_identity(root: Path, alias: str, own: Dict[str, Any], given: Dict[str, str]) -> Dict[str, str]:
+    """(front-end rework 2026-12) The sign-in an edit of a connection of one's own tests and keeps: the one kept for it, with what was typed again over it (the account box comes filled in, the
+    password box empty: a password not typed again stays). A way in that changed keeps nothing of the old one: only what was typed."""
+    before = listed(root).get(alias) or {}
+    kind = types(root).get(str(before.get("type"))) or {}
+    typed = given_identity(kind, own, given) if kind else {}
+    if not before.get("own") or not kind or delivery(kind, before)["identity"] != delivery(kind, own)["identity"] or str(before.get("auth") or "") != str(own.get("auth") or ""):
+        return typed
+    return {**identity_of(read_env(root), alias, kind, before), **typed}
 
 
 def snapshot(root: Path) -> Dict[str, str]:

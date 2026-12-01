@@ -6064,7 +6064,7 @@
   "connections.delete.tool": "{program} 的登录留着：它是整台电脑共用的，其他连接也在用（{names}）。",
   "connections.delete.go": "删除连接",
   "connections.deleting": "删除中…",
-  "connections.deleted": "已删除 {name} 和它的登录。",
+  "connections.deleted": "已删除 {name}。",
   "connections.edited": "已保存 {name}。",
   "connections.added": "已添加 {name}。",
   "connections.keeping": "保存中…",

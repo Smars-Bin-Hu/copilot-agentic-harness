@@ -208,6 +208,8 @@ const SETTINGS = (function () {
         const select = () => {
           items.forEach((item) => { item.node.classList.toggle("on", item.id === id); item.node.setAttribute("aria-current", item.id === id ? "page" : "false"); });
           place(target);
+          const row = target.node.parentNode;  // a narrow window: the places are a row of chips that scrolls sideways; the one shown is scrolled into view (RULES 14)
+          if (row && row.scrollWidth > row.clientWidth + 1) row.scrollLeft = Math.max(0, target.node.offsetLeft - row.offsetLeft - (row.clientWidth - target.node.offsetWidth) / 2);
         };
         if (current && current !== id && moves()) MOTION.glide(sel, select, ARRIVE); else select();
         current = id;
@@ -225,7 +227,8 @@ const SETTINGS = (function () {
           if (mine !== token) return;
           parted = true;
           heading.textContent = t(LABELS[id]);
-          heading.title = t(TIPS[id]);
+          heading.title = t(TIPS[id]) + (id === "connections" ? "\n" + t("tools.conn.lead") : "");  // the lead sentence of a place is in its title's card (RULES 5)
+          heading.tabIndex = 0;
           body.className = "st-body wz st-sec-" + id + (subNow ? " st-sec-" + subNow : "");
           pane.scrollTop = 0;
           cut(body); cut(heading);
@@ -347,7 +350,6 @@ const SETTINGS = (function () {
       // This computer › Network: the proxy and the certificate bundle (machine.js), then the Python install command (it was in Advanced)
       function networkSection(id, env) {
         return ask("/api/setup", "state").then((state) => {
-          const literal = (text) => text.split("{package}").flatMap((part, i) => (i ? [h("code", null, "{package}"), part] : [part]));  // `{package}` is a placeholder the person types: it always shows as it is, in the code font
           const install = h("input", {type: "text", class: "wz-in mono", maxlength: 500, autocomplete: "off", spellcheck: "false", placeholder: t("setup.install.ph"), value: state.install_command || "", "aria-label": t("setup.install")});
           const said = h("p", {class: "wz-err"}), done = h("span", {class: "st-saved", role: "status"});
           said.hidden = true;
@@ -359,7 +361,7 @@ const SETTINGS = (function () {
           });
           const made = MACHINE.localPanel(ctx, {stacked: true, title: t("settings.adv.net")});  // the Network part (1.8.34: of Advanced; now its own tab)
           env.inside([made.body.find((node) => node.dataset && node.dataset.part === "network"), h("div", {class: "st-rule"}),
-            h("section", {"data-part": "python"}, fieldOf(t("setup.install"), install, t("setup.install.example").replace(/`/g, "")), h("div", {class: "hint st-hint"}, literal(t("setup.install.example"))), said, h("div", {class: "st-line"}, save, done))]);
+            h("section", {"data-part": "python"}, fieldOf(t("setup.install"), install, t("setup.install.example").replace(/`/g, "")), said, h("div", {class: "st-line"}, save, done))]);
         });
       }
 
@@ -389,7 +391,7 @@ const SETTINGS = (function () {
 
       function connectionsSection(id, env) {
         const made = SERVERS.connectionsPanel(ctx);
-        env.inside([h("p", {class: "st-sub st-lead", tabindex: "0", title: made.tip}, made.sub), ...made.body]);
+        env.inside(made.body);  // its lead sentence is in the card of the title (RULES 5)
       }
 
       const foot = footOf(); footNow = foot;  // Walk the setup guide again and Restart board, behind one ⋯ at the bottom of the left list
@@ -433,17 +435,22 @@ const SETTINGS = (function () {
     walk.addEventListener("click", () => location.assign("/setup"));  // no reload first: what Settings saved is on disk, the wizard reads it
     const restart = h("button", {type: "button", class: "st-restart act item", role: "menuitem"}, h("span", null, t("settings.restart.item")));
     restart.addEventListener("click", () => { shut(); restartAsk(); });
-    const list = h("div", {class: "act-menu st-fmenu", role: "menu", hidden: ""}, walk, h("div", {class: "sv-hr", role: "separator"}), restart);
-    const shut = () => { list.hidden = true; more.setAttribute("aria-expanded", "false"); document.removeEventListener("pointerdown", away, true); };
+    const list = h("div", {class: "act-menu hung st-fmenu", role: "menu"}, walk, h("div", {class: "sv-hr", role: "separator"}), restart);  // hangs from the page, over the window, beside its button
+    const shut = () => { list.remove(); more.setAttribute("aria-expanded", "false"); document.removeEventListener("pointerdown", away, true); document.removeEventListener("keydown", onKey, true); };
     const away = (event) => { if (!list.contains(event.target) && !more.contains(event.target)) shut(); };
+    const onKey = (event) => { if (event.key === "Escape") { event.stopPropagation(); shut(); HOVER.quietly(() => more.focus()); } };
     more.addEventListener("click", () => {
-      if (!list.hidden) { shut(); return; }
-      list.hidden = false; more.setAttribute("aria-expanded", "true");
+      if (list.isConnected) { shut(); return; }
+      document.body.append(list);
+      const at = more.getBoundingClientRect(), height = list.offsetHeight, width = list.offsetWidth;
+      list.style.left = Math.max(8, Math.min(at.left, window.innerWidth - width - 8)) + "px";
+      list.style.top = Math.max(8, at.top - 4 - height >= 8 ? at.top - 4 - height : at.bottom + 4) + "px";
+      more.setAttribute("aria-expanded", "true");
       document.addEventListener("pointerdown", away, true);
+      document.addEventListener("keydown", onKey, true);
       HOVER.quietly(() => walk.focus());
     });
-    list.addEventListener("keydown", (event) => { if (event.key === "Escape") { event.stopPropagation(); shut(); HOVER.quietly(() => more.focus()); } });
-    return {node: h("div", {class: "st-foot2 wz"}, list, more), refresh: () => {}};  // refresh: the Copilot page reads the account itself now
+    return {node: h("div", {class: "st-foot2"}, more), refresh: () => {}};  // refresh: the Copilot page reads the account itself now
   }
 
   // Coming from an older copy: look at what would come over, then bring it (the step `older` of the old form)

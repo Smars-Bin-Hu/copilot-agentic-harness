@@ -131,7 +131,7 @@ send.no("the code is not right"); await flush();
 assert.strictEqual(windows().length, 1); assert.strictEqual(refreshed, 0);
 assert.strictEqual(field().value, "WRONG");                                            // the typed code is still there
 assert.ok(windows()[0].textContent.includes("the code is not right"));              // the reason
-assert.ok(windows()[0].textContent.includes("the plan") && windows()[0].textContent.includes("type ABC"));   // the same text
+assert.ok(windows()[0].all((n) => String((n.attrs || {}).title || "").includes("the plan")).length && windows()[0].textContent.includes("type ABC"));   // the same text: the plan's lines are the hover card of "Read the plan" (F31)
 assert.strictEqual(windows()[0].all((n) => n.tag === "input" && n.type === "checkbox")[0].checked, true);   // the tick as it was
 assert.strictEqual(b.disabled, false); assert.strictEqual(b.textContent, "Approve plan");
 assert.strictEqual(press("board.serve.confirm").disabled, false);
@@ -204,7 +204,7 @@ SERVE.act(b, row, {action: "accept"}); await flush();
 const p = acts.shift(); assert.strictEqual(p.body.step, "preview");
 p.ok({result: {held: [{system: "ado", env: "dev", title: "a call", code: "C1", detail: ""}]}}); await flush();
 assert.strictEqual(windows().length, 1); assert.strictEqual(b.disabled, false);
-windows()[0].all((n) => n.tag === "button" && n.set.has("hot"))[0].fire("click"); await flush();
+windows()[0].all((n) => n.tag === "button" && n.set.has("primary"))[0].fire("click"); await flush();
 const send = acts.shift(); assert.strictEqual(send.body.void, true); assert.deepStrictEqual(send.body.voids, ["C1"]);
 advance(800); assert.strictEqual(windows().length, 0); assert.strictEqual(SERVE.busy(), false); assert.strictEqual(b.disabled, true);
 send.no("a call changed"); await flush();

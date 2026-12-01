@@ -319,7 +319,7 @@ const CHAT = (function () {
     const state = {skill: "", lang: "en", busy: false, ready: false, pending: false, seq: 0, closed: false, touched: {model: false, thinking: false}, tries: 0, retry: null, timer: null, models: [], options: null, domainList: null, domains: new Set(), linkTypes: [], named: false, problem: "", blocked: ""};
     const errLine = () => h("p", {class: "fm-ferr", hidden: ""});
     const field = (label, control, err, extra) => h("label", {class: "fm-field" + (extra ? " " + extra.cls : "")}, h("span", {class: "fm-label", title: extra && extra.tip ? extra.tip : null}, label), control, err || null);
-    const name = h("input", {type: "text", class: "send-body fm-in", maxlength: 80, autocomplete: "off", spellcheck: "false", placeholder: t("board.new.name"), "aria-label": t("board.new.name"), title: t("ui.form.new.name.tip")});
+    const name = h("input", {type: "text", class: "send-body fm-in", maxlength: 80, autocomplete: "off", spellcheck: "false", placeholder: t("board.new.name"), "aria-label": t("board.new.name"), title: t("ui.form.new.name.tip") + "\n" + t("board.new.name.ph")});
     const nameErr = errLine();
     const kind = {value: "dev"};
     const kindChips = KINDS.map((item) => {
@@ -358,7 +358,7 @@ const CHAT = (function () {
     const problem = h("p", {class: "fm-quiet"});  // what the server finds not right yet: shown quietly, beside the dim Create; the same words are in Create's hover card
     const blocked = h("div", {class: "fm-bar bad", hidden: "", role: "alert"});
     const kbBox = h("div", {class: "new-kb"});  // the knowledge base domains a task may be about: ticks, and "None" (a choice of its own). Drawn when the options come.
-    const go = h("button", {type: "button", class: "act primary", disabled: "disabled"}, t("ui.form.new.go"));
+    const go = h("button", {type: "button", class: "act primary", disabled: "disabled"}, t("board.new.go"));
     const pickLang = (lang) => { state.lang = lang; langChips.forEach((item, at) => { const on = ["en", "zh"][at] === lang; item.classList.toggle("on", on); item.setAttribute("aria-pressed", on ? "true" : "false"); }); paintMore(); };
     const langChips = ["en", "zh"].map((lang) => {
       const chip = h("button", {type: "button", class: "chip" + (lang === "en" ? " on" : ""), "aria-pressed": lang === "en" ? "true" : "false"}, t("desk.send.lang." + lang));
@@ -417,11 +417,8 @@ const CHAT = (function () {
     // Create waits only for what the fields say now (F3): a name, a kind, words (or a skill). The server's preview adds its own reason (a name that exists, a host not linked) once its answer for these fields is in; the server checks everything again on Create.
     const local = () => Boolean(name.value.trim() && kind.value && (text.value.trim() || state.skill));
     const missing = () => [!name.value.trim() ? t("ui.form.new.miss.name") : "", !(text.value.trim() || state.skill) ? t("ui.form.new.miss.text") : ""].filter(Boolean);
-    const sync = () => {
-      go.disabled = state.busy || files.reading() || !state.options || !local() || (!state.pending && !state.ready);
-      const lack = missing();
-      go.title = go.disabled && !state.busy ? [lack.length ? t("ui.form.new.missing", {what: lack.join(", ")}) : "", state.blocked, state.problem].filter(Boolean).join("\n") : "";
-    };
+    const sync = () => { go.disabled = state.busy || files.reading() || !state.options || !local() || (!state.pending && !state.ready); whyDim(); };
+    const whyDim = () => { const lack = missing(); go.title = go.disabled && !state.busy ? [lack.length ? t("ui.form.new.missing", {what: lack.join(", ")}) : "", state.blocked, state.problem].filter(Boolean).join("\n") : ""; };  // the dim Create says in its hover card what is missing
     const showErr = (key, message) => { const node = errs[key]; if (!node) return false; node.textContent = message; node.hidden = !message; node.closest(".fm-field") && node.closest(".fm-field").classList.toggle("bad", Boolean(message)); if (message && key === "links") openMore(true); return true; };
     const clearErrs = () => { for (const key of Object.keys(errs)) showErr(key, ""); };
     name.addEventListener("blur", () => showErr("name", name.value.trim() ? "" : t("ui.form.new.need.name")));
@@ -488,12 +485,13 @@ const CHAT = (function () {
     // A refusal: under the field it is about (the host refused the model, the thinking or the window; the name is taken), else beside Create; the button comes back.
     const refused = (message, sent) => {
       const key = fieldOf(message, sent);
-      said.replaceChildren(h("p", null, key ? t("ui.form.new.notmade") : message));
-      if (key) showErr(key, message);
+      if (!key) return;  // not about one field: the reason stays beside Create
+      said.replaceChildren(h("p", null, t("ui.form.new.notmade")));
+      showErr(key, message);
     };
     go.addEventListener("click", () => {
-      clearErrs();
       if (typeof STORE !== "undefined" && STORE.on() && typeof ACTIONS !== "undefined") { place(); return; }
+      clearErrs();
       state.busy = true; const backWords = SERVE.waiting(go, t("board.new.working")); sync(); said.replaceChildren();
       const sent = body("act");
       ask("/api/create", {...sent, attachments: files.list()}).then((found) => {
@@ -509,7 +507,7 @@ const CHAT = (function () {
         view.inform();  // only a notice now: the board behind it keeps refreshing and brings the task in
         waiting = {name: found.name, line, row: buttons};
         view.focus(done);
-      }, (error) => { state.busy = false; backWords(); sync(); refused(shown(error), sent); });
+      }, (error) => { state.busy = false; backWords(); sync(); said.replaceChildren(...SERVE.reasons(shown(error))); refused(shown(error), sent); });
     });
     // 1.9.x, with the store on: the form closes at the press and the task is a pending row ("Being created") in the List and the Lobby at once. What was typed rides on the row (`form`), so Retry opens
     // the form again with it. An answer that fails turns the row red with the server's reason (ACTIONS.run); one that is ok changes nothing here: the server's `making` entry or the row takes the place.

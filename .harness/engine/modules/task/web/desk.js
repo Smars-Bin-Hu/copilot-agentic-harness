@@ -1009,7 +1009,7 @@
     for (const control of [pick, think, room]) control.addEventListener("change", () => { sum.textContent = words(); });
     if (settingsOpenGrid) { grid.hidden = false; open.setAttribute("aria-expanded", "true"); }  // drawn again after a change: the fields stay open
     open.addEventListener("click", () => { settingsOpenGrid = !grid.hidden; });
-    return h("section", {class: "chatbar settings fm-own"}, open, grid, switching, otherMode());
+    return h("section", {class: "chatbar settings fm-own", "aria-label": t("desk.set.label")}, open, grid, switching, otherMode());
   }
   let settingsOpenGrid = false;
 

@@ -125,7 +125,7 @@ const SERVE = (function () {
 
   // `informs`: the window has no field and no decision, so it does not stop the refresh of the page under it (and a refresh never redraws it).
   // `opts` (front-end rework, forms): `cls` more classes of the window ("fm small|mid|big"), `focus` the node that gets the focus (a destructive window: Cancel).
-  // The focus (RULES 14): the node marked `data-autofocus`, else the first field, else the window itself; never the main button by itself (Enter must not act by surprise).
+  // The focus (RULES 14): `opts.focus`, else the first field, else the window itself; never the main button by itself (Enter must not act by surprise).
   // Every focus the window moves goes through HOVER.quietly: a window opened from the keyboard pops no hover card over its first field.
   function dialog(children, informs, opts) {
     opts = opts || {};
@@ -170,18 +170,22 @@ const SERVE = (function () {
       const typed = view.holds ? view.holds() : [...box.querySelectorAll("textarea, input:not([type=file]):not([type=checkbox]):not([type=radio])")].some((node) => node.value.trim());
       if (!typed) close();
     });
-    const first = opts.focus || box.querySelector("[data-autofocus]") || box.querySelector("input:not([type=checkbox]):not([type=radio]):not([type=file]):not([disabled]), textarea:not([disabled])") || box;
+    const first = opts.focus || box.querySelector("input:not([type=checkbox]):not([type=radio]):not([type=file]):not([disabled]), textarea:not([disabled])") || box;
     quietly(() => first.focus({preventScroll: true}));
     const view = {box, close, holds: null, inform: () => { quiet.add(box); settle(); }, focus: (node) => quietly(() => node.focus({preventScroll: true}))};  // inform: a form that turned into a plain notice (New task, once sent)
     return view;
   }
 
   // --- the parts of a window (front-end rework, forms): one look for every window this file and chat.js draw ---------------------------------------------
+  // common.js gives the icons and a task's shown name; a page (or a test) without them still gets every word and button.
+  const icon = (name, size) => (typeof uiIcon === "function" ? uiIcon(name, size) : null);
+  const nameOf = (row) => (typeof shownName === "function" ? shownName(row) : String((row && row.name) || ""));
+  const shield = () => (typeof lineSvg === "function" ? lineSvg([["path", {d: "M8 1.8l4.8 1.9v3.7c0 3-2 5.5-4.8 6.8-2.8-1.3-4.8-3.8-4.8-6.8V3.7L8 1.8z"}]]) : null);
   // head: the title (its hover card holds what was a paragraph under it), an optional line under it (a task's name, cut, the whole name on hover), the ✕ (= Cancel, = Esc).
   // `x` false: no ✕ (the window has a Cancel button of its own and nothing else to close). Returns {node, x}; the caller hooks `x` to its close.
   function head(title, opts) {
     opts = opts || {};
-    const x = opts.x === false ? null : h("button", {type: "button", class: "ibtn fm-x", "aria-label": t("board.serve.cancel"), title: t("ui.form.close")}, uiIcon("x", 16));
+    const x = opts.x === false ? null : h("button", {type: "button", class: "ibtn fm-x", "aria-label": t("board.serve.cancel"), title: t("ui.form.close")}, icon("x", 16));
     const sub = opts.sub ? h("p", {class: "fm-sub", title: opts.subTip || (typeof opts.sub === "string" ? opts.sub : null)}, opts.sub) : null;
     return {x, node: h("div", {class: "fm-head"}, h("div", {class: "fm-ttl"}, h("div", {class: "fm-tl"}, h("h2", {title: opts.tip || null, tabindex: opts.tip ? "0" : null}, title), opts.mark || null), sub), x)};
   }
@@ -243,11 +247,11 @@ const SERVE = (function () {
   // "Not done" (forms d101): a small window, the reasons in a red bar (one a line), Copy chat title and Close.
   function failed(error, title) {
     if (error && error.quiet) return;  // the person already answered a window about it
-    const close = h("button", {type: "button", class: "act", "data-autofocus": ""}, t("board.new.close"));
+    const close = h("button", {type: "button", class: "act"}, t("board.new.close"));
     const copy = title ? h("button", {type: "button", class: "act", "data-label": t("desk.chat.copy")}, t("desk.chat.copy")) : null;
     if (copy) copy.addEventListener("click", () => copyCommand(copy, title));
     const top = head(t("ui.form.notdone"), {x: false});
-    const view = dialog([top.node, h("div", {class: "fm-bar bad", role: "alert"}, reasons(error.message || error)), title ? h("p", {class: "fm-note"}, t("desk.chat.copy.hint")) : null, foot(h("div"), [copy, close])], false, {cls: "fm small"});
+    const view = dialog([top.node, h("div", {class: "fm-bar bad", role: "alert"}, reasons(error.message || error)), title ? h("p", {class: "fm-note"}, t("desk.chat.copy.hint")) : null, foot(h("div"), [copy, close])], false, {cls: "fm small", focus: close});
     close.addEventListener("click", view.close);
   }
 
@@ -305,10 +309,10 @@ const SERVE = (function () {
     const pick = tell && row.chat && row.chat.bound && typeof CHAT !== "undefined" ? CHAT.modelPick(row.name, {button: true}) : null;  // the model of the message to the agent (1.6.101), one button that names the choice (F34); a chat still to make has its own dialog
     const held = h("div", {class: "held-block", hidden: ""});  // the calls of the task that still wait, listed in this window when the board has said so (1.7.38, F3 M2): the one yes closes the task and voids them
     const stepsBody = h("div", {class: "fm-more"}, steps);
-    const top = head(t("ui.form.close.title"), {tip: t("board.close.warn"), sub: shownName(row), subTip: row.name, x: false});
+    const top = head(t("ui.form.close.title"), {tip: t("board.close.warn"), sub: nameOf(row), subTip: row.name, x: false});
     const view = dialog([top.node, row.state === "quiet" ? h("div", {class: "fm-bar hot"}, t("board.close.quiet")) : null, row.result_missing ? h("div", {class: "fm-bar hot"}, t("board.close.result", {file: row.result_missing})) : null,
       held, row.todo_left ? [disclose(t("ui.form.close.steps", {count: row.todo_left}), stepsBody), stepsBody, h("label", {class: "fm-field"}, h("span", {class: "fm-label", title: t("board.close.todo", {count: row.todo_left})}, t("board.close.reason")), words), pick ? pick.node : null] : null,
-      foot(said, [no, go, tell])], false, {cls: "fm small", focus: words || no});
+      foot(said, [no, go, tell])], false, {cls: row.todo_left ? "fm mid" : "fm small", focus: words || no});
     let listed = [];  // the codes the person was shown
     go.disabled = true;  // until the board has said whether calls wait: the yes is for the list the person sees
     post("/api/close", {task: row.name, step: "preview"}).then((data) => {
@@ -316,7 +320,7 @@ const SERVE = (function () {
       listed = ((data.result && data.result.held) || []).map((call) => call.code);
       if (!listed.length) return;
       const found = heldBlock(data.result.held);
-      held.replaceChildren(h("p", {class: "fm-callline"}, lineSvg([["path", {d: "M8 1.8l4.8 1.9v3.7c0 3-2 5.5-4.8 6.8-2.8-1.3-4.8-3.8-4.8-6.8V3.7L8 1.8z"}]]), h("span", {title: found.nodes[0].textContent}, found.title)), ...found.nodes.slice(1));
+      held.replaceChildren(h("p", {class: "fm-callline"}, shield(), h("span", {title: found.nodes[0].textContent}, found.title)), ...found.nodes.slice(1));
       held.hidden = false;
       if (!row.todo_left) { go.textContent = t(listed.length === 1 ? "board.accept.held.go.one" : "board.accept.held.go"); go.classList.add("fm-danger"); }  // one call: "Void it and close" (1.7.38, C13 FR 12)
       requestAnimationFrame(found.mark);
@@ -423,7 +427,7 @@ const SERVE = (function () {
     const no = h("button", {class: "act", type: "button"}, t("board.serve.cancel"));
     const said = h("div", {class: "bad"}, ...(why ? reasons(why) : []));
     const top = head(t("ui.form.accept.title"), {sub: ctx.task, x: false});
-    const view = dialog([top.node, h("p", {class: "fm-callline"}, lineSvg([["path", {d: "M8 1.8l4.8 1.9v3.7c0 3-2 5.5-4.8 6.8-2.8-1.3-4.8-3.8-4.8-6.8V3.7L8 1.8z"}]]), h("span", {title: found.nodes[0].textContent}, found.title)), ...found.nodes.slice(1), foot(said, [no, go])], false, {cls: "fm small", focus: no});
+    const view = dialog([top.node, h("p", {class: "fm-callline"}, shield(), h("span", {title: found.nodes[0].textContent}, found.title)), ...found.nodes.slice(1), foot(said, [no, go])], false, {cls: "fm small", focus: no});
     requestAnimationFrame(found.mark);
     no.addEventListener("click", view.close);
     go.addEventListener("click", () => {
@@ -489,8 +493,8 @@ const SERVE = (function () {
     return found ? found[found.length - 1] : "";
   }
   function codeWindow(button, row, item, body, data, typed, nowake, why) {
-    const code = codeOf(data.result.ask);
-    const input = h("input", {type: "text", class: "code fm-code", autocomplete: "off", spellcheck: "false", maxlength: 20, value: typed, "aria-label": code ? t("ui.form.code.type", {code}) : t("board.serve.code"), title: data.result.ask || null});
+    const asked = codeOf(data.result.ask);  // the code the server asks for
+    const input = h("input", {type: "text", class: "code fm-code", autocomplete: "off", spellcheck: "false", maxlength: 20, value: typed, "aria-label": asked ? t("ui.form.code.type", {code: asked}) : t("board.serve.code"), title: data.result.ask || null});
     const label = button.dataset.label || button.textContent || "";
     const yes = h("button", {class: "act primary", type: "button"}, item.action === "confirm-req" ? t("ui.form.code.confirm") : t("board.serve.confirm"));
     const no = h("button", {class: "act", type: "button"}, t("board.serve.cancel"));
@@ -498,19 +502,19 @@ const SERVE = (function () {
     const wrong = h("p", {class: "fm-ferr", hidden: ""}, t("ui.form.code.wrong"));
     const quiet = item.action === "approve-plan" ? h("input", {type: "checkbox"}) : null;  // 1.8: approve, but do not wake the agent: autorun comes next
     if (quiet && nowake) quiet.checked = true;
-    const quietRow = quiet ? h("label", {class: "fm-check", title: t("board.plan.nowake.tip")}, quiet, h("span", null, t("ui.form.code.nowake"))) : null;
+    const quietRow = quiet ? h("label", {class: "fm-check", title: t("board.plan.nowake") + "\n" + t("board.plan.nowake.tip")}, quiet, h("span", null, t("ui.form.code.nowake"))) : null;
     const pick = WAKES.includes(item.action) && row.chat && row.chat.bound && typeof CHAT !== "undefined" ? CHAT.modelPick(row.name, {button: true}) : null;  // BRAIN-ROUTE: with Harness cost optimization on, the brain slider stands here instead of this button
     const screen = (data.result.screen || []).filter((line) => line.trim());
     const read = READ[item.action];
     let view = null;
     // What the terminal would show can be long (a promote lists every file): it scrolls in its own box, behind "What will happen".
     const list = read ? null : h("div", {class: "screen fm-screen"}, screen.map((line) => h("p", {class: "sub"}, line)));
-    const top = head(CODE_TITLES[item.action] ? t(CODE_TITLES[item.action]) : label, {sub: shownName(row), subTip: row.name, x: false});
+    const top = head(CODE_TITLES[item.action] ? t(CODE_TITLES[item.action]) : label, {sub: nameOf(row), subTip: row.name, x: false});
     view = dialog([top.node,
       read ? h("p", {class: "fm-readline"}, readLink(t(read[1]), row.name, read[0], screen.join("\n"), () => view)) : screen.length ? [disclose(t("ui.form.code.what"), list), list] : null,
-      h("label", {class: "fm-field"}, h("span", {class: "fm-label"}, code ? t("ui.form.code.type", {code}) : data.result.ask || t("board.serve.code")), input, wrong),
+      h("label", {class: "fm-field"}, h("span", {class: "fm-label"}, asked ? t("ui.form.code.type", {code: asked}) : data.result.ask || t("board.serve.code")), input, wrong),
       pick ? pick.node : null, quietRow, foot(said, [no, yes])], false, {cls: "fm mid", focus: input});
-    const right = () => !code || input.value.trim().toUpperCase() === code.toUpperCase();
+    const right = () => !asked || input.value.trim().toUpperCase() === asked.toUpperCase();
     const sync = () => {
       const ok = Boolean(input.value.trim()) && right();
       yes.disabled = !ok || yes.classList.contains("fm-wait");
@@ -524,16 +528,17 @@ const SERVE = (function () {
     sync();
     no.addEventListener("click", view.close);
     const send = () => {
+      sync();  // the field may have been filled without an input event (a paste by a tool, autofill)
       if (yes.disabled) return;
       const back = waiting(yes, t(item.action === "confirm-req" ? "ui.form.code.confirming" : "ui.form.code.approving"));
       no.disabled = true;  // the request is out: Cancel would not take it back
-      const typedNow = input.value.trim(), asleep = Boolean(quiet && quiet.checked);
+      const code = input.value.trim(), asleep = Boolean(quiet && quiet.checked);
       // The model is kept for the task first (only when it changed); then the approval. The server may be slow (git): the window stays 700 ms, then the action goes on behind the page.
       const first = pick && !asleep ? pick.apply() : Promise.resolve();
-      const request = first.then(() => ACTIONS.call("/api/act", {...body, step: "act", code: typedNow, ...(asleep ? {no_wake: true} : {})}, {act: item.action}));  // 1.9.x: worked out behind (actions.js); the window still shows a refusal in itself
+      const request = first.then(() => ACTIONS.call("/api/act", {...body, step: "act", code, ...(asleep ? {no_wake: true} : {})}, {act: item.action}));  // 1.9.x: worked out behind (actions.js); the window still shows a refusal in itself
       settle(view, request, row.name, item.action, button, {
         stay: (error) => { said.replaceChildren(...reasons(error.message)); back(); no.disabled = false; sync(); },
-        again: (error) => codeWindow(button, row, item, body, data, typedNow, asleep, error.message)});
+        again: (error) => codeWindow(button, row, item, body, data, code, asleep, error.message)});
     };
     yes.addEventListener("click", send);
     input.addEventListener("keydown", (event) => { if (isEnter(event)) send(); });

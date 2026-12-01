@@ -912,7 +912,8 @@ class MessageTests(unittest.TestCase):
             "waits.intent.",  # 1.9.x step 51: intent.js builds the key from the in-progress word of the action table (actions.js `TABLE`: pausing, resuming ...)
             "desk.set.open.why.",  # 1.8.51: desk.js builds the key from `systems.may_open`'s word (read-only, locked, no)
             "desk.outbox.told.", "desk.outbox.tell.why.",  # 1.8.55: desk.js builds the key from how the agent heard an approval (wait, steer, message); boardserve.tell_refusal from why the board could not tell it
-            "br.group.", "br.sort.", "br.needs.", "br.all.",  # front-end rework: board.js builds the group tip, the sort word and the Needs you / All tips from a key
+            "br.group.", "br.sort.", "br.needs.", "br.all.",
+            "ui.form.kind.",  # front-end rework (forms): chat.js builds the short word of a kind chip from the kind  # front-end rework: board.js builds the group tip, the sort word and the Needs you / All tips from a key
             "report.perf.owner.","report.perf.confidence.", "report.perf.metric.", "report.perf.origin.", "report.perf.why.", "report.perf.chain.", "report.perf.priority.", "report.perf.outcome.", "report.perf.fact.",  # 1.7.41: the review page builds the key from an owner, an origin, a fact and so on (perfpage.js)
         )
         source = source.replace('messages.text(\n            "', 'messages.text("')

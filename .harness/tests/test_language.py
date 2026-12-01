@@ -89,7 +89,7 @@ class TableTests(unittest.TestCase):
             json.loads((Path(messages.__file__).parent / f"messages.{language}.json").read_text(encoding="utf-8"), object_pairs_hook=pairs)
 
     def test_every_message_has_a_chinese_text_that_is_chinese(self) -> None:
-        plain = ("task.kind.rca", "report.kpi.premium", "log.count.item", "list.", "mdreport.fetched.more", "board.brand", "board.copyright", "board.action.archive", "board.action.close", "desk.chat.label", "report.kpi.aiu", "board.col.credits", "br.numbers.credits", "br.card.credits", "br.sort.credits", "br.sys.host", "br.sys.kb", "br.super", "br.card.tickets", "br.card.prompts", "desk.send.lang.", "board.new.perm.")  # a product word or a pattern: the same in both
+        plain = ("task.kind.rca", "report.kpi.premium", "log.count.item", "list.", "mdreport.fetched.more", "board.brand", "board.copyright", "board.action.archive", "board.action.close", "desk.chat.label", "report.kpi.aiu", "board.col.credits", "br.numbers.credits", "br.card.credits", "br.sort.credits", "br.sys.host", "br.sys.kb", "br.super", "br.card.tickets", "br.card.prompts", "desk.send.lang.", "board.new.perm.", "ui.form.kind.")  # a product word or a pattern: the same in both
         chinese = messages.table("zh")
         self.assertEqual([name for name, text in chinese.items() if not HAN.search(text) and not WIDE_PUNCTUATION.search(text) and not name.startswith(plain) and name not in SAME_IN_CHINESE], [])
 

@@ -804,7 +804,7 @@ function homeMark() {
   const workbench = superView && typeof WORKBENCH !== "undefined" ? WORKBENCH.create({superView, rows: () => rows, more: () => hidden, back: () => setMode("list"), open: () => setMode("super")}) : null;  // the full-screen layer that holds the super agent view
   const badge = h("span", {class: "cnt sa-badge", hidden: ""});
   const superBtn = superView ? h("button", {type: "button", class: "act br-super", title: t("board.mode.super.tip"), "aria-label": t("board.mode.super")}, uiIcon("agent", 15), h("span", {class: "sw"}, t("br.super")), badge) : null;
-  if (superBtn) superBtn.addEventListener("click", () => setMode("super"));
+  if (superBtn) superBtn.addEventListener("click", () => { if (typeof TASKWIN !== "undefined" && TASKWIN.toggleSuper) TASKWIN.toggleSuper(); else setMode("super"); });  // the Super button opens the pinned Super tab of the task window, and folds it when it shows (front-end rework F19)
   function setMode(name) { mode = name; drawMode(); }
   function drawBadge() {
     if (!superView) return;
@@ -846,7 +846,7 @@ function homeMark() {
     views: [{id: "board", label: t("br.all"), kw: "list board all tasks lobby robots", run: () => { setMode("list"); view.f = "all"; drawControls(); drawList(); }},
       {id: "needs", label: t("br.needs"), kw: "needs you waiting", run: () => { setMode("list"); view.f = "needs"; drawControls(); drawList(); }},
       {id: "numbers", label: t("br.numbers.open.cmd"), kw: "numbers report summary totals kpi open longest wait credits", run: numbersWindow},
-      ...(superView ? [{id: "super", label: t("board.shell.view.super"), kw: "super agent messages inbox chat", run: () => setMode("super")}] : [])],
+      ...(superView ? [{id: "super", label: t("board.shell.view.super"), kw: "super agent messages inbox chat", run: () => { if (typeof TASKWIN !== "undefined" && TASKWIN.showSuper) TASKWIN.showSuper(); else setMode("super"); }}] : [])],
     filters: ["all", "waiting", ...STATES].map((name) => ({id: name, label: t("board.filter." + name), run: () => {
       setMode("list");
       if (name === "all") { view.f = "all"; view.sf = ""; } else if (name === "waiting") { view.f = "needs"; view.sf = ""; } else { view.f = "all"; view.sf = name; }

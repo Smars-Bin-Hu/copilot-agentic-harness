@@ -181,3 +181,10 @@ html.lite.has-wall .br-list,html.lite.has-wall .lt{-webkit-backdrop-filter:none;
 html[data-theme="dark"] .br-av{--robot-body:#e4e5e8;--robot-head:#f5f6f7;--robot-line:#16171a;--robot-visor:#16171a;--robot-feet:#c4c6cb}
 /* room at the foot: the floating book and ? never cover the last row's button (RULES 11) */
 html.br-board main.br-main{padding-bottom:132px}
+/* round 3 (F23-F25): the kind of the task is the first cell of the details line; the whole line is one row on one baseline */
+.br-sub .c-kind{width:18px;color:var(--soft)}.br-sub .c-kind .kind-icon{display:inline-grid;place-items:center;width:16px;height:16px}.br-sub .c-kind svg{width:15px;height:15px}
+.br-sub{flex-wrap:nowrap;align-items:center}.br-sub .lft{flex-wrap:nowrap;align-items:center}.br-sub .lft>*{height:22px;line-height:22px}
+.br-sub .rgt{min-width:0;flex-wrap:wrap;row-gap:2px}
+@container brl (max-width:560px){.br-sub{flex-wrap:wrap}}
+.br-menu .br-mi{color:var(--soft)}
+.sysi.ok{color:var(--good)}

@@ -38,6 +38,13 @@ const SUPER = (function () {
   const stamp = () => { const now = new Date(); return two(now.getHours()) + ":" + two(now.getMinutes()); };
   const taskUrl = (task) => "/task/" + encodeURIComponent(task);
   const plain = (text) => String(text || "").replace(/\s*(\.{3}|…)$/, "");
+  // A wait as a person reads it at a glance: "45 min", "1 h 6 min", "30 s" (the exact time is in the hover).
+  function shortWait(seconds) {
+    const total = Math.max(0, Math.round(Number(seconds) || 0));
+    if (total < 60) return t("super.wb.dur.s", {s: total});
+    if (total < 3600) return t("super.wb.dur.min", {m: Math.floor(total / 60)});
+    return t("super.short.h", {h: Math.floor(total / 3600), m: Math.floor((total % 3600) / 60)});
+  }
 
   // The tasks that wait for the person, as the bar's badge counts them (the rows of the board; the same rule as superview.py).
   function waiting(rows) {
@@ -1085,16 +1092,17 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const open = taskLink(entry.item.task, t("super.open") + " ↗", "act sa-open");
       const goes = buttons.filter((node) => node.classList && node.classList.contains("sa-call")).map((node) => node.querySelector(".sa-callgo")).filter(Boolean);
       entry.acts.classList.toggle("sa-calls", goes.length > 0);
-      if (goes.length) goes[goes.length - 1].append(open);  // a held call: "Open task" sits in the row of its buttons, not on a line of its own
+      void open;  // 1.9: Open task is the icon in the card's head
       const toChat = hasSay(entry.item) && !REPLIES(entry.item) ? h("button", {type: "button", class: "act" + (entry.item.why === "stopped" ? " hot" : ""), title: t("super.say.tip")}, t(entry.item.why === "stopped" ? "super.say.reply" : "super.say.show")) : null;
       if (toChat) toChat.addEventListener("click", () => showSay(entry.item));
-      entry.acts.replaceChildren(...(toChat ? [toChat] : []), ...buttons, ...(goes.length ? [] : [open]));
+      entry.acts.replaceChildren(...(toChat ? [toChat] : []), ...buttons);
+      entry.acts.hidden = !entry.acts.children.length;
       entry.sig = sigOf(entry);
     }
     function drawWaited(entry) {
       const seconds = entry.item.waited_s;
-      entry.waited.textContent = seconds === null || seconds === undefined ? "" : t("super.waited", {time: clock(seconds)});
-      entry.waited.title = entry.item.since ? when(entry.item.since, 0, 19) : "";
+      entry.waited.textContent = seconds === null || seconds === undefined ? "" : shortWait(seconds);
+      entry.waited.title = seconds === null || seconds === undefined ? "" : t("super.waited", {time: clock(seconds)}) + (entry.item.since ? " \u00b7 " + when(entry.item.since, 0, 19) : "");
     }
     // The reply box of a "stopped" item (the agent ended its turn with a question in text): the answer goes to the task's chat through /api/send, the item folds as answered.
     // On a refusal (409 and the like) the reasons show under the box and the words stay.
@@ -1220,8 +1228,12 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       entry.xtra.hidden = !entry.xtra.children.length;
     }
     function build(item) {
-      const why = h("span", {class: "sa-why " + (item.why === "error" ? "err" : item.why === "stuck" ? "stuck" : "")}, whyText(item));
+      // 1.9 front-end rework (lead review): the head is the task's name, one dot and one word, the wait as a short time (the exact one in the hover) and Open task as an icon.
+      const why = h("span", {class: "sa-why " + (item.why === "error" ? "err" : item.why === "stuck" ? "stuck" : "")}, h("i", {class: "sa-wdot", "aria-hidden": "true"}), whyText(item));
       const waited = h("span", {class: "sa-when"});
+      const openIcon = taskLink(item.task, "\u2197", "sa-openic");
+      openIcon.title = t("super.open.tip");
+      openIcon.setAttribute("aria-label", t("super.open"));
       const what = h("div", {class: "sa-what"}, mainOf(item));
       what.title = fullOf(item) || (item.why === "accept" && item.deliver && item.deliver.at ? t("super.accept.at", {at: when(item.deliver.at, 0, 16)}) : "");
       if (callsOf(item).length) what.hidden = true;  // the held calls under it show the command, with its code
@@ -1245,7 +1257,10 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const more = !asksPerson(item) && !["error", "stuck", "accept"].includes(item.why) && item.detail && item.detail !== item.title ? h("details", {class: "sa-more"}, h("summary", null, t("super.details")), h("pre", null, item.detail)) : null;
       const node = h("div", {class: "sa-row item" + (item.why === "error" ? " err" : ""), "data-task": item.task, "data-id": item.id},
         h("span", {class: "sa-mini hot"}, PET.face("you", (mates.find((mate) => mate.task === item.task) || {}).kind, 0)),
-        h("div", {class: "sa-bub fwd"}, h("div", {class: "sa-fw"}, taskLink(item.task, undefined, undefined, item), why, waited), what, xtra, more, acts));
+        h("div", {class: "sa-bub fwd"}, h("div", {class: "sa-fw"}, taskLink(item.task, undefined, undefined, mates.find((mate) => mate.task === item.task) || {task: item.task}), why, waited, openIcon), what, xtra, more, acts));
+      // the same words are not said twice on a card: a sentence that only repeats the word of the head (or the card's title, "waits for you") is left out
+      const sameAs = (text) => String(text || "").trim().toLowerCase();
+      if (!said(item) && [sameAs(whyText(item)), sameAs(item.title), sameAs(t("super.wb.st.wait"))].includes(sameAs(what.textContent))) what.hidden = true;
       const entry = {item, node, acts, waited, what, why, xtra, xsig: "", sig: "", clicked: ""};
       if (SAYS(item) || REPLIES(item)) node.querySelector(".sa-bub").insertBefore(replyBox(entry), acts);
       const preview = previewBox(item);
@@ -1416,9 +1431,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     // The words of the task and the stop summary under a live card; the card's own line is not said twice.
     function noteWords(entry, one) {
       const bub = entry.node.querySelector(".sa-bub");
-      if (!bub) return;
-      const fw = bub.querySelector(".sa-fw");
-      if (fw && !entry.nname) { entry.nname = taskLink(entry.item.task, undefined, undefined, mates.find((mate) => mate.task === entry.item.task) || {task: entry.item.task}); entry.nname.classList.add("sa-ntask"); fw.insertBefore(entry.nname, fw.firstChild); }  // the task's own name first: the card's first link says what it asks
+      if (!bub) return;  // 1.9: the card's head already names the task (one name, not two)
       // In the centre a task's last words have no row of their own (`.sayrow` is hidden there): the card carries them, two lines, a click opens all of it.
       const say = SAYS_SHOWN.get(entry.item.id), full = say ? String(say.say.text || "") : String((one.note && one.note.said) || "");
       const said_ = firstLine(full), shownNow = String(entry.what.textContent || "");

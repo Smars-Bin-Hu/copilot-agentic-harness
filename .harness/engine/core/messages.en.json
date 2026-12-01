@@ -1817,6 +1817,7 @@
   "super.wb.batt.today": "For today only. Tomorrow the usual limit is back.",
   "super.wb.task.tab.close": "Close this tab",
   "super.wb.task.frame": "Task {name}",
+  "super.short.h": "{h} h {m} min",
   "super.preview.read.req": "Read requirement",
   "super.preview.read.plan": "Read plan",
   "super.preview.read.tip": "Opens the task beside the chat, on this tab.",

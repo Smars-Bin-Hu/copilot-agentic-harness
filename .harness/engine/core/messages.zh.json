@@ -1817,6 +1817,7 @@
   "super.wb.batt.today": "只对今天有效，明天回到平时的上限。",
   "super.wb.task.tab.close": "关闭这个标签",
   "super.wb.task.frame": "任务 {name}",
+  "super.short.h": "{h} 小时 {m} 分",
   "super.preview.read.req": "读需求",
   "super.preview.read.plan": "读计划",
   "super.preview.read.tip": "在聊天旁边打开任务，停在这个 tab。",

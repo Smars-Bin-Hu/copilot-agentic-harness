@@ -105,7 +105,7 @@ class WorkbenchPaneTests(unittest.TestCase):
 
     def test_the_rail_has_super_on_top_then_a_robot_per_task(self) -> None:
         win, style = source("taskwin.js"), source("taskwin.css")
-        for needle in ('class: "tw-rail"', 'class: "tw-sup"', 'class: "tw-rsep"', "function decorate(tab)", "ROBOT.svg({head: true})", '"ArrowDown"', '"Delete"', "WIDE_RAIL = 720"):
+        for needle in ('class: "tw-rail"', 'class: "tw-sup"', 'class: "tw-rsep"', "function decorate(tab)", "ROBOT.svg({head: true})", '"ArrowDown"', '"Delete"', "WIDE_RAIL = 640"):
             self.assertIn(needle, win)
         for needle in (".tw-wide .tw-tab-t{display:block}", ".tw-sav{", ".tw-tab[data-k=\"wait\"] .tw-wd", ".tw-tab:hover .tw-tab-x"):
             self.assertIn(needle, style)

@@ -545,3 +545,20 @@ a.sa-task:hover{text-decoration:underline}
 .sa-box.tall{align-items:stretch}
 .sa-box.tall .sa-field{max-height:none}
 .sa-box.tall .sa-tall,.sa-box.tall .sa-send{align-self:flex-end}
+/* the card's head (lead review): one name, one dot + one word, a short wait, Open task as an icon */
+.sa-bub.fwd .sa-why{border:0;background:none;padding:0;display:inline-flex;align-items:center;gap:5px;color:var(--hot);font-weight:600}
+.sa-wdot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--hot-dot)}
+.sa-bub.fwd .sa-why.err{color:var(--bad)}.sa-bub.fwd .sa-why.err .sa-wdot{background:var(--bad)}
+.sa-openic{margin-left:auto;color:var(--soft);text-decoration:none;border-radius:6px;padding:0 6px;font-size:13px}
+.sa-openic:hover,.sa-openic:focus-visible{background:var(--hover);color:var(--ink)}
+.sa-acts[hidden]{display:none}
+/* the card's head (lead review): one name, one dot + one word, a short wait, Open task as an icon */
+.sa-bub.fwd .sa-why{border:0;background:none;padding:0;display:inline-flex;align-items:center;gap:5px;color:var(--hot);font-weight:600}
+.sa-wdot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--hot-dot)}
+.sa-bub.fwd .sa-why.err{color:var(--bad)}.sa-bub.fwd .sa-why.err .sa-wdot{background:var(--bad)}
+.sa-openic{margin-left:auto;color:var(--soft);text-decoration:none;border-radius:6px;padding:0 6px;font-size:13px}
+.sa-openic:hover,.sa-openic:focus-visible{background:var(--hover);color:var(--ink)}
+.sa-acts[hidden]{display:none}
+.sa-bub.fwd .sa-fw{flex-wrap:nowrap}
+.sa-bub.fwd .sa-fw>.sa-task{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto}
+.sa-bub.fwd .sa-fw>.sa-why,.sa-bub.fwd .sa-fw>.sa-when,.sa-openic{flex:none;white-space:nowrap}

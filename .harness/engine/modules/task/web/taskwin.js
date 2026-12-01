@@ -2,7 +2,7 @@
 // One window, a tab per task (taskframes.js: a hidden tab keeps its page and asks nothing; past six loaded pages the one seen longest ago unloads).
 // 1.9 front-end rework (F11, F19, F20): the tabs are a vertical rail of robot avatars on the window's left edge. The Super pane (workbench.js, `pin`) is pinned on top: a square dark robot head,
 // a bit bigger, a line under it; then one round robot per open task (the ring is its state: amber waits, green working, red failed, grey quiet; an amber dot: it waits for you). The name, the state
-// and "Delete closes it" are in the hover card; a small x on the avatar closes it. A window 720 px wide or more shows avatar + name. Arrow keys walk the rail, Delete closes the task tab in focus.
+// and "Delete closes it" are in the hover card; a small x on the avatar closes it. A window 640 px wide or more shows avatar + name. Arrow keys walk the rail, Delete closes the task tab in focus.
 // The rail's top button minimizes the window (a narrow screen: a back arrow, the board again); its foot has Open in its own browser tab, Float / Split, Maximize or Restore, Close (every tab).
 // It opens as a split (one side of the screen, the board on the other; see `layout`); float makes it a floating window: the rail drags it, the bottom right corner sizes it; a sheet over the page while dragging keeps the frames from taking the pointer. Narrower than 700 px it always fills the screen.
 // Kept in localStorage: the tabs, the active one (or Super), split or float, the share of the split, the place and size, maximized, shown. After a reload a task window comes back minimized and loads nothing until it is shown;
@@ -15,7 +15,7 @@
 const TASKWIN = (function () {
   const KEY = "harness.board.taskwin";
   const MIN_W = 420, MIN_H = 260;
-  const WIDE_RAIL = 720;  // the window this wide or wider: the rail shows avatar + name
+  const WIDE_RAIL = 640;  // the window this wide or wider (a 50 % split of a 1400 px screen shows names): the rail shows avatar + name
   let ui = null, frames = null, pinned = null;
   const state = {tabs: [], at: "", rect: null, max: false, min: false, sup: false, shown: false};
   const load = () => { try { Object.assign(state, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch (error) { /* start empty */ } };
@@ -363,6 +363,8 @@ const TASKWIN = (function () {
     board(frame) { if (!owns(frame)) return false; minimize(); return true; },
   };
 
+  // The Super button of the board (lead review): pressed while the window shows Super it folds the window away (the strip); otherwise it shows Super.
+  function toggleSuper() { if (ui && !ui.win.hidden && superOn()) minimize(); else selectSuper(); }
   return {open, warm: (name) => { if (name) { build(); frames.warm(name); } }, restore, minimize, host, isOpen: () => Boolean(ui && !ui.win.hidden),
-    pin, showSuper: selectSuper, superShown: () => supShown, paint: paintRail, rows: (fn) => { rowsOf = fn; }, close: closeAll};
+    pin, showSuper: selectSuper, toggleSuper, superShown: () => supShown, paint: paintRail, rows: (fn) => { rowsOf = fn; }, close: closeAll};
 })();

@@ -43,6 +43,11 @@ const WBPANELS = (function () {
     if (total >= 3600) return t("super.wb.dur.h", {h: Math.floor(total / 3600), m: two(Math.floor((total % 3600) / 60))});
     return total >= 60 ? t("super.wb.dur.min", {m: Math.round(total / 60)}) : t("super.wb.dur.s", {s: total});
   }
+  function shortOf(seconds) {  // a wait read at a glance: 45 s, 50 min, 1 h 8 min (the exact time is in the hover)
+    const total = Math.max(0, Math.round(seconds));
+    if (total < 60) return t("super.wb.dur.s", {s: total});
+    return total < 3600 ? t("super.wb.dur.min", {m: Math.floor(total / 60)}) : t("super.short.h", {h: Math.floor(total / 3600), m: Math.floor((total % 3600) / 60)});
+  }
   function el(name, attrs, ...kids) {
     const node = document.createElementNS(NS, name);
     for (const key in attrs || {}) if (attrs[key] !== null && attrs[key] !== undefined && attrs[key] !== false) node.setAttribute(key, String(attrs[key]));
@@ -236,7 +241,7 @@ const WBPANELS = (function () {
         const cell = cells[at];
         if (!cell.node.isConnected) { cells.splice(at, 1); continue; }
         const seconds = cell.kind === "since" ? (finite(cell.at) ? (Date.now() - cell.at) / 1000 : null) : waitedNow(cell.name);
-        const text = seconds === null ? NONE : clockOf(seconds);
+        const text = seconds === null ? NONE : cell.kind === "waitshort" ? shortOf(seconds) : clockOf(seconds);  // the graph and Runtime read at a glance; the exact time is in the hover
         if (cell.node.textContent !== text) cell.node.textContent = text;
       }
     }
@@ -406,7 +411,7 @@ const WBPANELS = (function () {
     }
     function runtimeRow(info) {
       const row = info.row, marks = marksOf(info), worked = workedOf(row), pct = info.ctx ? Math.round(info.ctx.percent) : null;
-      const waited = info.kind === "wait" ? h("span", {class: "wbp-rw hot", title: t("super.rt.col.waited")}, "⧗ ", runCell(h("span"), "wait", info.name)) : h("span", {class: "wbp-rw"});
+      const waited = info.kind === "wait" ? h("span", {class: "wbp-rw hot", title: t("super.rt.col.waited") + ": " + clock(info.waited)}, "⧗ ", runCell(h("span"), "waitshort", info.name)) : h("span", {class: "wbp-rw"});
       const ctx = pct === null ? h("span", {class: "wbp-rc wbp-soft"}, NONE) : h("span", {class: "wbp-rc" + (pct >= RT_CTX ? " hot" : ""), title: t("super.rt.col.ctx") + ": " + pct + "%"}, h("span", {class: "wbp-rcb"}, h("b", {style: "width:" + clamp(pct, 0, 100) + "%"})), h("span", null, pct + "%"));
       const icons = h("span", {class: "wbp-rm"}, marks.map((one) => h("span", {class: "wbp-mk wbp-mk-" + one.key, title: one.text, role: "img", "aria-label": one.text, tabindex: "0"}, lineSvg(MARK_ICON[one.key]))));
       let act = null;
@@ -519,7 +524,7 @@ const WBPANELS = (function () {
           const fs = big ? 11 : dense ? 8.5 : 9.5;
           if (!dense || info.kind === "wait") {  // the word of the state, or the time a task has waited
             const label = el("text", {x: x.toFixed(1), y: (y + tr + (big ? 16 : 12)).toFixed(1), "text-anchor": "middle", class: "wbp-lb " + col, "font-size": fs});
-            if (info.kind === "wait") { const cell = el("tspan", null); label.append(cell); runCell(cell, "wait", info.name); } else label.append(wordOf(info));
+            if (info.kind === "wait") { const cell = el("tspan", null); label.append(cell); runCell(cell, "waitshort", info.name); } else label.append(wordOf(info));
             front.push(label);
           }
           if (!dense) front.push(el("text", {x: x.toFixed(1), y: (y + tr + (big ? 30 : 23)).toFixed(1), "text-anchor": "middle", class: "wbp-nmlb", "font-size": big ? 10.5 : 9}, shortName(info.shown, Math.floor((itemW - 2) / (big ? 6.4 : 5.6)))));

@@ -1310,9 +1310,9 @@
   const STARTING_PULL = 1500;  // 1.8.50: ms between looks while the card of the start shows
   const startingNow = () => Boolean(served() && !desk.past && handed() && desk.starting && !desk.starting.late);
   // (hook extension) `desk.chat.guard` {state, why, reason, at, call}: why the board did not send, or stopped the turn, because the harness extension could not judge the calls of the chat. `state` is `off` for a send that was not made
-  // (`why`: off, policy, missing, changed); else nostart (the extension did not connect: yellow card), lost or unjudged (a turn stopped in the middle: the red bar).
+  // (`why`: off, policy, missing, changed, unread); else nostart (the extension did not connect: yellow card), lost or unjudged (a turn stopped in the middle: the red bar).
   const guardCode = () => { const guard = served() && !desk.past && !saved && desk.status === "open" && desk.chat && desk.chat.guard; return guard ? (guard.state === "off" ? guard.why : guard.state) : ""; };
-  const guardLate = () => ["off", "policy", "missing", "changed", "nostart"].includes(guardCode());
+  const guardLate = () => ["off", "policy", "missing", "changed", "unread", "nostart"].includes(guardCode());
   const guardStop = () => ["lost", "unjudged"].includes(guardCode());
   const lateNow = () => Boolean(served() && !desk.past && handed() && desk.starting && desk.starting.late) || guardLate();
   const errorNow = () => Boolean(served() && !desk.past && !saved && desk.status === "open" && desk.state === "error") || guardStop();

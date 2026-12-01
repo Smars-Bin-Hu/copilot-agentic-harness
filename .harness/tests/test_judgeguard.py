@@ -188,6 +188,7 @@ class GuardLinkTests(LinkCase):
         self.present: Dict[str, Any] = dict(CONNECTED, since=time.time() - 100)
         self.states[ahp.ROOT_CHANNEL] = {"config": {"values": {"canvasesEnabled": False}}}
         self.accepts = True
+        self.root_fails = 0  # the next reads of the root state that the host answers with an error
         self.asked_ids: List[str] = []
         self.link.presence_of = self.presence  # as the service keys it: by the Copilot session id (`SESSION`, from the chat's turns), never by the chat's address (`ahp-session:/abc`)
         patch = mock.patch.object(judgeguard, "extension_problem", return_value="")
@@ -200,6 +201,9 @@ class GuardLinkTests(LinkCase):
 
     def subscribe(self, params: Dict[str, Any]) -> Dict[str, Any]:
         """The host takes `canvasesEnabled` from a root/configChanged it was told (an action has no id, so the table of answers never sees it)."""
+        if params["channel"] == ahp.ROOT_CHANNEL and self.root_fails > 0:
+            self.root_fails -= 1
+            raise ahp.AhpError("subscribe: no answer in 20 s")
         if params["channel"] == ahp.ROOT_CHANNEL and self.accepts:
             for action in self.told():
                 if action["type"] == "root/configChanged":
@@ -259,6 +263,32 @@ class GuardLinkTests(LinkCase):
                 self.link.guard_on(TASK)
         self.assertEqual(caught.exception.why, "unguarded")
         self.assertEqual(self.link.chat_of(TASK)["guard"]["why"], "policy")
+
+    def test_a_root_state_that_cannot_be_read_is_not_switched_off(self) -> None:
+        self.bound()  # work PC 2026-11-30: a send was refused as "switched off" while the extension of the chat was loaded and judging
+        self.root_fails = 99
+        self.present = NEVER
+        with self.assertRaises(vslink.Refused) as caught:
+            self.link.dispatch("send", TASK, "no extension is connected for this chat")
+        self.assertEqual(caught.exception.why, "unguarded")
+        guard = self.link.chat_of(TASK)["guard"]
+        self.assertEqual((guard["state"], guard["why"], guard["reason"]), ("off", "unread", messages.text("guard.why.unread")))
+        self.assertEqual([action for action in self.told() if action["type"] == "chat/turnStarted"], [])
+        self.present = dict(CONNECTED, since=time.time() - 100)
+        self.link.dispatch("send", TASK, "the extension of this chat is connected")
+        self.assertTrue(until(lambda: [action for action in self.told() if action["type"] == "chat/turnStarted"]), self.told())
+
+    def test_one_failed_read_of_the_root_state_is_read_again(self) -> None:
+        self.states[ahp.ROOT_CHANNEL]["config"]["values"]["canvasesEnabled"] = True
+        self.present = NEVER
+        self.bound()
+        self.root_fails = 1
+        self.link.dispatch("send", TASK, "hello")
+        self.assertTrue(until(lambda: [action for action in self.told() if action["type"] == "chat/turnStarted"]), self.told())
+        self.root_fails = 99
+        with self.assertRaises(vslink.Refused):
+            self.link.guard_on(TASK, False)  # Check again while the host still cannot be read: refused, and said so
+        self.assertEqual(self.link.chat_of(TASK)["guard"]["why"], "unread")
 
     def test_no_guard_without_the_hook_service_the_link_sends_as_before(self) -> None:
         self.link.presence_of = None

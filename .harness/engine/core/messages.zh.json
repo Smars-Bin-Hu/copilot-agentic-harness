@@ -4169,6 +4169,7 @@
   "guard.why.missing": "harness 扩展（.github/extensions/harness）缺文件。运行 `harness doctor`，然后重新检查。",
   "guard.why.changed": "harness 扩展（.github/extensions/harness）的文件和接受时不一样。运行 `harness doctor`，然后重新检查。",
   "guard.why.noservice": "看板的判断服务没有在运行，这个 chat 的调用没人能判断。运行 `harness doctor`，重启看板，然后重新检查。",
+  "guard.why.unread": "看板刚才读不到 agent host 的设置，没法确定 harness 扩展是不是开着，所以什么都没发。稍等一下再重新检查。",
   "guard.stopped.nostart": "看板停了这一轮：harness 扩展在 {seconds} 秒内没有连上，工具调用没有被判断。请看 `harness doctor`。",
   "guard.stopped.lost": "看板停了这一轮：harness 扩展断开了（{why}），之后的工具调用不再被判断。",
   "guard.stopped.unjudged": "看板停了这一轮：有个工具调用在等 Copilot 自己的确认，说明没人判断它。它已被拒绝：{command}",

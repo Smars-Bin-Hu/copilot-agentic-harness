@@ -143,7 +143,7 @@ def guard_view(guard: Dict[str, Any]) -> Dict[str, Any]:
     changed) and the stop (nostart, lost, unjudged) otherwise."""
     state, why = str(guard.get("state") or ""), str(guard.get("why") or "")
     if state == "off":
-        key = {"off": "guard.why.off", "policy": "guard.why.policy", "missing": "guard.why.missing", "changed": "guard.why.changed", "noservice": "guard.why.noservice"}.get(why, "send.refused.unguarded")
+        key = {"off": "guard.why.off", "policy": "guard.why.policy", "missing": "guard.why.missing", "changed": "guard.why.changed", "noservice": "guard.why.noservice", "unread": "guard.why.unread"}.get(why, "send.refused.unguarded")
         reason = messages.text(key)
     elif state == "unjudged":  # the page's words follow the card's title, which already says the board stopped the turn (the `guard.stopped.*` sentences are for the task's timeline)
         reason = messages.text("guard.reason.unjudged", command=str(guard.get("call") or "-"))
@@ -1516,18 +1516,43 @@ class VsLink:
                 return None
             self._guard_record(key, "off", "noservice")  # the board serves, and its judging service does not run: nothing could allow a call, and nothing would see a call nobody judged
             return "noservice"
-        state: Any = None
-        try:
-            state = link.subscribe(ahp.ROOT_CHANNEL)
-            link.unsubscribe(ahp.ROOT_CHANNEL)
-        except ahp.ConnectionClosed:
-            raise
-        except ahp.AhpError:
-            state = None
+        state = self._root_state(link)
+        if state is None:  # the host's settings could not be read: not the same as "switched off" (work PC 2026-11-30: a send was refused as off while the extension was loaded)
+            why = judgeguard.extension_problem(self.root) or ("" if self._judged_here(key) else "unread")
+            if why:
+                self._guard_record(key, "off", why)
+            return why or None
         why = judgeguard.preflight(state, self.root)
         if why:
             self._guard_record(key, "off", why)
         return why
+
+    def _root_state(self, link: Any, tries: int = 2) -> Optional[Dict[str, Any]]:
+        """The host's root state, or None when it could not be read (`tries` reads, half a second apart). A closed connection is not a failed read: it is raised."""
+        for attempt in range(tries):
+            try:
+                state = link.subscribe(ahp.ROOT_CHANNEL)
+                link.unsubscribe(ahp.ROOT_CHANNEL)
+                if isinstance(state, dict):
+                    return state
+            except ahp.ConnectionClosed:
+                raise
+            except ahp.AhpError:
+                pass
+            if attempt + 1 < tries:
+                time.sleep(pace.scaled(0.5))
+        return None
+
+    def _judged_here(self, key: str) -> bool:
+        """The harness extension of the chat of `key` (a bound task, or the super agent) is connected now: its calls are judged whatever the host's settings say."""
+        with self.lock:
+            binding = dict(self.super_chat) if key == SUPER_KEY and self.super_chat else dict(self.bound.get(key) or {})
+        if not binding.get("session"):
+            return False
+        try:
+            return self._presence(str(binding["session"]), binding.get("chat")).get("state") == "connected"
+        except Exception:  # noqa: BLE001 - not known: not judged
+            return False
 
     def guard_on(self, task: str, turn_on: bool = True) -> Dict[str, Any]:
         """The button "Turn on and send" (`turn_on`) or "Check again" (not): ask the host to load extensions (`canvasesEnabled`; not for "Check again"), then check again. Done on the thread. Raises Refused (`unguarded` when it is
@@ -1556,8 +1581,10 @@ class VsLink:
         for _ in range(4 if turn_on else 1):  # the host takes the setting a moment after it is told
             if job.cancelled:
                 raise Refused("timeout")
-            state = link.subscribe(ahp.ROOT_CHANNEL)
-            link.unsubscribe(ahp.ROOT_CHANNEL)
+            state = self._root_state(link)
+            if state is None:
+                why = judgeguard.extension_problem(self.root) or ("" if self._judged_here(job.task) else "unread")
+                break
             why = judgeguard.preflight(state, self.root)
             if why != "off":
                 break

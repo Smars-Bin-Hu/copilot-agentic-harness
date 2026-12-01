@@ -22,7 +22,7 @@ ALLOW_ONCE = "allow-once"
 NOT_NOW = "not-now"  # the host's "not this time" for an extension: no setting that stays
 HARNESS_EXT = "(project:harness)"  # how the host names the extension of `.github/extensions/harness/` in its load question ("Extension 'harness' (project:harness) wants to load ..."; test/consent-shape.md of the goal)
 DEFAULT = "default"  # the host's value of `autoApprove` that asks for what no one allowed (`ahp.PERMISSIONS`)
-REASONS = ("off", "policy", "missing", "changed", "noservice")  # why the board does not send (`preflight`, and `noservice`: the board's judging service is not running)
+REASONS = ("off", "policy", "missing", "changed", "noservice", "unread")  # why the board does not send (`preflight`; `noservice`: the board's judging service is not running; `unread`: the host's settings could not be read and the chat's extension is not connected)
 STOPS = ("nostart", "lost", "unjudged")  # why a turn is stopped
 
 

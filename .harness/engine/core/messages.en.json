@@ -4176,6 +4176,7 @@
   "guard.stopped.nostart": "The board stopped the turn: the harness extension did not start in this chat (Copilot gives an extension 30 s to start, then goes on without it), so tool calls were not judged. Try again on the task page reconnects the chat, so the extension starts again.",
   "guard.stopped.lost": "The board stopped the turn: the harness extension went away ({why}), so tool calls were no longer judged.",
   "guard.stopped.unjudged": "The board stopped the turn: a tool call waited for Copilot's own confirmation, which means nobody judged it. It was denied: {command}",
+  "guard.rejoined": "The board let the chat go and took it again, so Copilot starts the harness extension again (Try again after a stop).",
   "guard.reason.nostart": "The harness extension did not start in this chat: Copilot gives an extension 30 s to start, then goes on without it, and a chat that lost it does not get it back by itself. The board stopped the turn. Try again reconnects the chat, so Copilot starts the extension again, and goes on.",
   "guard.reason.lost": "The harness extension of this chat stopped at {time} ({why}). Nothing ran after it.",
   "guard.reason.unjudged": "A call waited for Copilot's own confirmation, so nobody judged it. It was refused, and nothing ran after it. The call: {command}",

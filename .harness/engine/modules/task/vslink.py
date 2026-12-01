@@ -2697,9 +2697,18 @@ class VsLink:
                 raise Refused("timeout")
             if job.error is not None:
                 raise _reraise(job.error)
+            self._rejoin_trace(kind, task, job.result)
             if kind == "letgo":
                 time.sleep(pace.scaled(REJOIN_REST))
+        self._guard_note(task, "chat-rejoin", messages.text("guard.rejoined"))
         return {"rejoined": task}
+
+    def _rejoin_trace(self, kind: str, task: str, result: Dict[str, Any]) -> None:  # TEMP ext-startup lab trace: removed before delivery
+        try:
+            with open(self.root / ".harness" / "runtime" / "rejoin-trace.jsonl", "a", encoding="utf-8") as handle:
+                handle.write(__import__("json").dumps({"at": time.time(), "kind": kind, "task": task, "result": result}) + "\n")
+        except OSError:
+            pass
 
     def _chats_of(self, binding: Dict[str, Any]) -> List[str]:
         """The chat of a binding and the chats of its subagents (under the lock)."""
@@ -2771,7 +2780,7 @@ class VsLink:
         with self.lock:
             self.sess.pop(binding["session"], None)
             self.dirty = True
-        job.result = {"let_go": len(chats)}
+        job.result = {"let_go": chats, "session": binding["session"], "channel": channel}
 
     def _retake(self, link: ahp.Connection, job: Job) -> None:
         with self.lock:
@@ -2780,7 +2789,7 @@ class VsLink:
                 self.hold_off.pop(chat, None)
         self._subscribe(link)
         with self.lock:
-            job.result = {"taken": bool(binding.get("chat")) and binding.get("chat") in self.chats}
+            job.result = {"taken": bool(binding.get("chat")) and binding.get("chat") in self.chats, "session_channel": (self.sess.get(binding.get("session") or "") or {}).get("channel")}
 
     def _subscribe(self, link: ahp.Connection) -> None:
         with self.lock:

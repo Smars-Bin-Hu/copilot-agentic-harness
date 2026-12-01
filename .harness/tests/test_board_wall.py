@@ -382,9 +382,9 @@ class PageTests(unittest.TestCase):
 
     def test_an_empty_line_under_the_list_is_no_bar_over_the_picture(self) -> None:
         board = source("board.js")
-        self.assertIn('const more = h("p", {class: "sub", hidden: ""});', board)  # the closed tasks not listed: drawn only when there are some, in the list
-        self.assertIn('more.hidden = mode !== "list" || !(hidden || partial);', board)
-        self.assertIn("more.hidden = !asList || !(hidden || partial);", board)
+        # (front-end rework) the closed tasks not listed are told in the hover card of the Closed chip: no line under the list at all
+        self.assertIn('(hidden ? "\\n" + t("board.closed.more", {count: hidden}) : "")', board)
+        self.assertNotIn('h("p", {class: "sub", hidden: ""})', board)
         self.assertIn("html.has-wall main>.sub:not([hidden]):not(:empty){", source("wall.css"))  # and an empty line gets no tint, wherever it is
 
     def test_every_text_of_the_background_is_in_both_languages(self) -> None:

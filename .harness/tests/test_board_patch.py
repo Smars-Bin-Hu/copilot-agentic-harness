@@ -250,25 +250,24 @@ setImmediate(() => {
 
     def test_the_menu_of_a_row_is_not_cut_off_by_the_box_of_the_list(self) -> None:
         source = (WEB / "board.js").read_text(encoding="utf-8")
-        self.assertIn('if (more.closest(".scroll")) { openMenu.classList.add("hung"); document.body.append(openMenu); hangMenu(); }', source)
-        self.assertIn("else more.after(openMenu);", source)  # the lobby card keeps its menu, or the pointer would leave the card
+        # (front-end rework) every menu of the board hangs from the page, beside its button: no box of the list can cut it off
+        self.assertIn('openMenu = h("div", {class: "act-menu hung br-menu", role: "menu", "data-fresh": ""}', source)
+        self.assertIn("document.body.append(openMenu);\n    hangMenu();", source)
         self.assertIn(".act-menu.hung{position:fixed", (WEB / "ui.css").read_text(encoding="utf-8"))
 
     def test_copy_command_opens_beside_the_menu(self) -> None:
+        # (front-end rework, RULES 10) the board shows no command text: the row menu has Copy task name instead of the Copy command submenu
         source = (WEB / "board.js").read_text(encoding="utf-8")
-        css = (WEB / "ui.css").read_text(encoding="utf-8")
-        self.assertIn('h("div", {class: "act-menu menu-copy", role: "menu", hidden: true})', source)
-        self.assertIn('toggle.addEventListener("mouseenter", () => show(true));', source)
-        self.assertIn("if (placeCopy) placeCopy();", source)  # it follows its menu when the page scrolls
-        self.assertIn(".act-menu.menu-copy{position:fixed", css)  # a menu that hangs scrolls, and would cut off a box placed by `absolute`
-        self.assertIn("text-overflow:ellipsis", css.split(".menu-copy .act{", 1)[1].split("}", 1)[0])  # a long task name stays on one line
+        self.assertIn('menuItem(t("br.copyname")', source)
+        self.assertNotIn("board.menu.copy", source)
+        self.assertNotIn("menu-copy", source)
 
     def test_a_menu_that_is_open_holds_the_poll_and_not_a_click(self) -> None:
         source = (WEB / "board.js").read_text(encoding="utf-8")
         refresh = between(source, "  function refresh(strict)", "  if (typeof SERVE !== \"undefined\") {\n    SERVE.start")
         self.assertIn("if (strict !== true) closeMenu();", refresh)  # a click's own refresh closes the menu; the timer's refresh does not (and there is no timer any more)
         self.assertNotIn("/api/board", refresh)
-        close = re.search(r"const closeMenu = \(flush\) => \{.*\};", source)
+        close = re.search(r"const closeMenu = \(flush\) => \{.*?\n  \};", source, re.S)
         self.assertIsNotNone(close)
         self.assertIn("apply(data)", close.group(0))  # what waited is drawn when the menu closes
 
@@ -324,7 +323,7 @@ class BoardOnDiskTests(HarnessTestCase):
             file = Path(folder) / "board.html"
             file.write_text(page, encoding="utf-8")
             done = subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--virtual-time-budget=1500", "--dump-dom", file.as_uri()], capture_output=True, text=True, check=False, timeout=60)
-        shift = re.search(r'<div class="shift">(.*?)</div>\s*<div class="lb-seg"', done.stdout, re.S)
+        shift = re.search(r'<span class="shift">(.*?)</span>', done.stdout, re.S)  # (front-end rework) the Off work icon in the top bar
         self.assertIsNotNone(shift, done.stdout[:300])
         self.assertNotIn("null", re.sub(r"<[^>]*>", "", shift.group(1)))
         self.assertNotIn("nullnull", done.stdout)
@@ -582,9 +581,9 @@ class WalkThroughTests(unittest.TestCase):
         self.assertEqual((shell["say"], shell["word"], shell["target"]), ("Sleep", "sleep", "5"))  # 1.8.x: the program is the word of the line, the target is what follows it
 
     def test_a_row_has_one_button_of_its_own_and_the_rest_are_in_the_menu(self) -> None:
-        strip = between((WEB / "board.js").read_text(encoding="utf-8"), "function actionStrip(row, withReopen)", "function actionCell(row)")
-        self.assertIn("const first = items.find((item) => isHot(row, item) && !TALK.includes(item.action));", strip)  # steer and stop are drawn once, with the words to the agent (1.6.104)
-        self.assertIn('item.action === "archive" || item === first', strip)
+        strip = between((WEB / "board.js").read_text(encoding="utf-8"), "  function parts(row) {", "  function rowMenu(")
+        self.assertIn("const hot = items.find((item) => isHot(row, item) && !TALK.includes(item.action));", strip)  # steer and stop are drawn once, in the menu (1.6.104)
+        self.assertIn("const rest = items.filter((item) => !used.has(item));", strip)  # one main button (RULES 2), the rest behind the dots
 
     def test_the_words_of_a_stop_and_of_a_dim_button_are_where_they_are_read(self) -> None:
         en = messages.table("en")
@@ -685,7 +684,7 @@ class WalkThroughTests(unittest.TestCase):
         common = (WEB / "common.js").read_text(encoding="utf-8")
         self.assertIn('DOCK.start("harness-my-task", t("board.go.words", {task: name}), null, name);', common)
         self.assertIn('chatGone(row) && ["", "no-chat", "no-session"].includes(row.chat.why || "")', common)
-        self.assertIn('nodes.push(goOnButton(row.name))', (WEB / "board.js").read_text(encoding="utf-8"))
+        self.assertIn('else if (goOn) main = goOnButton(row.name, "br-main");', (WEB / "board.js").read_text(encoding="utf-8"))
         self.assertIn('CHAT_ACTIONS.includes(item.action) && item.action !== "send"', common)
         self.assertIn("chat: desk.chat, ask: desk.ask", (WEB / "desk.js").read_text(encoding="utf-8"))
 

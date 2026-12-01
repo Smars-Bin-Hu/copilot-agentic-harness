@@ -107,7 +107,7 @@ class EmptyBoardTests(unittest.TestCase):
         self.assertNotIn("first-link", block)
         self.assertNotIn("first-row", block)
         self.assertNotIn("CHAT.create(true)", block)
-        self.assertIn('t("board.new")', board.split("function bigNewTask()")[1].split("function firstTask()")[0])  # the header's label
+        self.assertIn('t("board.new")', board.split("function newTaskButton(big)")[1].split("// --- the filter line")[0])  # the filter line's label
         for lang in ("en", "zh"):
             keys = json.loads((WEB.parents[2] / "core" / f"messages.{lang}.json").read_text(encoding="utf-8"))
             for gone in ("board.empty.sample", "board.empty.lesson", "board.empty.own"):
@@ -116,7 +116,7 @@ class EmptyBoardTests(unittest.TestCase):
     def test_the_lobby_with_only_closed_tasks_keeps_its_quiet_sentence(self) -> None:
         lobby = source("lobby.js")
         self.assertIn('t(go ? "board.lobby.quiet" : "board.lobby.quiet.disk")', lobby)  # with the big button; a page on disk has none
-        self.assertIn("go: bigNewTask", source("board.js"))
+        self.assertIn('empty("closed", t("br.allclosed"), newTaskButton(true))', source("board.js"))  # (front-end rework) one list: the quiet sentence with the big button
         self.assertIn('data-kind', lobby)
 
     def test_the_block_wraps_long_text(self) -> None:

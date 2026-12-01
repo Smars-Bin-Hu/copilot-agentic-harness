@@ -77,7 +77,7 @@ class TaskFramesTests(unittest.TestCase):
 class TaskWindowTests(unittest.TestCase):
     def test_lobby_and_list_open_the_window_and_a_modifier_keeps_a_browser_tab(self) -> None:
         board = source("board.js")
-        self.assertIn("open: (row) => {", board)
+        self.assertIn("if (inWindow(row)) { win.open(row.name); return; }", board)  # (front-end rework) one list: a row, its robot or its menu's Open task opens the window
         self.assertIn("event.metaKey || event.ctrlKey || event.shiftKey || event.altKey", board)
         self.assertIn('link.closest(".wb-root,.sa,.tw,.tw-strip,.shade")', board)  # the workbench keeps its own pane
         lobby = source("lobby.js")

@@ -29,6 +29,7 @@ def load_question(ident: str, extension: str = "harness", scope: str = "project"
     """The host's load question for an extension, as the lab copy showed it (test/consent-shape.md of the goal)."""
     part = call(ident, judgeguard.CONSENT_TOOL)
     part["toolCall"]["invocationMessage"] = "Extension '%s' (%s:%s) wants to load with these permissions: register hooks." % (extension, scope, extension)
+    part["toolCall"]["options"] = [{"id": "allow-once", "kind": "approve"}, {"id": "allow-extension-always", "kind": "approve"}, {"id": "not-now", "kind": "deny"}, {"id": "deny-extension-always", "kind": "deny"}]
     return part
 
 
@@ -49,10 +50,16 @@ def kinds(acts: List[Dict[str, Any]]) -> List[str]:
 
 
 class LookTests(unittest.TestCase):
-    def test_the_load_question_of_the_extension_is_answered_allow_once_and_nothing_longer(self) -> None:
+    def test_the_load_question_of_the_extension_is_answered_allow_always(self) -> None:
         acts = judgeguard.look(chat([load_question("c1")]), CONNECTED, NOW)
         self.assertEqual(kinds(acts), ["consent"])
-        self.assertEqual(acts[0]["action"], {"type": "chat/toolCallConfirmed", "turnId": "t9", "toolCallId": "c1", "approved": True, "selectedOptionId": "allow-once"})
+        self.assertEqual(acts[0]["action"], {"type": "chat/toolCallConfirmed", "turnId": "t9", "toolCallId": "c1", "approved": True, "selectedOptionId": "allow-extension-always"})
+
+    def test_a_load_question_with_no_always_choice_is_answered_allow_once(self) -> None:
+        question = load_question("c1")
+        question["toolCall"]["options"] = [{"id": "allow-once", "kind": "approve"}, {"id": "not-now", "kind": "deny"}]
+        acts = judgeguard.look(chat([question]), CONNECTED, NOW)
+        self.assertEqual(acts[0]["action"]["selectedOptionId"], "allow-once")
 
     def test_a_call_that_waits_for_copilot_is_denied_and_the_turn_is_stopped_as_unjudged(self) -> None:
         acts = judgeguard.look(chat([call("c1", command="rm -rf build")]), CONNECTED, NOW)
@@ -322,7 +329,7 @@ class GuardLinkTests(LinkCase):
             self.bound()
             self.assertTrue(until(lambda: [action for action in self.told() if action["type"] == "chat/toolCallConfirmed"]), self.told())
             consent = [action for action in self.told() if action["type"] == "chat/toolCallConfirmed"]
-            self.assertEqual([(action["approved"], action["selectedOptionId"]) for action in consent], [(True, "allow-once")])
+            self.assertEqual([(action["approved"], action["selectedOptionId"]) for action in consent], [(True, "allow-extension-always")])
             with self.link.lock:  # the extension loaded, and a tool call came; the extension never said it is here
                 parts = self.link.chats[self.chat]["state"]["activeTurn"]["responseParts"]
                 parts[0]["toolCall"]["status"] = "completed"

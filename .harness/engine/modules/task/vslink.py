@@ -1628,7 +1628,7 @@ class VsLink:
 
     def _guard(self, link: ahp.Connection) -> None:
         """(hook extension) Look at the chats the board follows (bound tasks, chats being made, their subagents' chats, the super agent's) at most every GUARD_EVERY seconds, or at once when the extension's presence
-        changed: answer the extension's load question (allow once), deny a call nobody judged, stop a turn that is not judged (`judgeguard.look` decides), put a chat that is on Allow all back to the default.
+        changed: answer the extension's load question (allow always when offered), deny a call nobody judged, stop a turn that is not judged (`judgeguard.look` decides), put a chat that is on Allow all back to the default.
         Does nothing until the board gives `presence_of`. A failure here never stops the link."""
         if self.presence_of is None:
             return

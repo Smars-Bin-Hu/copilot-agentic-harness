@@ -19,6 +19,7 @@ from . import chatask
 ARM_S = 30.0  # seconds after a turn began in which the extension may still connect (it starts with the first turn of a chat); after that, no connection stops the turn
 CONSENT_TOOL = "extension_permission_consent"  # the host's own question: may this extension load? Answered once, for this one load
 ALLOW_ONCE = "allow-once"
+ALLOW_ALWAYS = "allow-extension-always"  # the host keeps this answer in its own settings (the board's agent host, under .harness/runtime): it does not ask again for this extension. The person chose it on 2026-12-01: a question the board answered late, or a turn stopped while it was open, left the chat without its extension
 NOT_NOW = "not-now"  # the host's "not this time" for an extension: no setting that stays
 HARNESS_EXT = "(project:harness)"  # how the host names the extension of `.github/extensions/harness/` in its load question ("Extension 'harness' (project:harness) wants to load ..."; test/consent-shape.md of the goal)
 DEFAULT = "default"  # the host's value of `autoApprove` that asks for what no one allowed (`ahp.PERMISSIONS`)
@@ -112,8 +113,11 @@ def refuse_action(turn: str, call: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def consent_action(turn: str, call: Dict[str, Any]) -> Dict[str, Any]:
-    """Allow this one load of the extension: `allow-once`, never a setting that stays."""
-    return {"type": "chat/toolCallConfirmed", "turnId": turn, "toolCallId": call["toolCallId"], "approved": True, "selectedOptionId": ALLOW_ONCE}
+    """Allow the harness extension: `allow-extension-always` when the host offers it (it then loads the extension without asking from now on), else `allow-once`.
+    The files are still checked before every send (`preflight`): a changed or missing extension is never sent to."""
+    offered = {str(option.get("id")) for option in call.get("options") or [] if isinstance(option, dict)}
+    choice = ALLOW_ALWAYS if ALLOW_ALWAYS in offered else ALLOW_ONCE
+    return {"type": "chat/toolCallConfirmed", "turnId": turn, "toolCallId": call["toolCallId"], "approved": True, "selectedOptionId": choice}
 
 
 def _asked(asked: Callable[[str], bool], ident: str) -> bool:
@@ -126,7 +130,7 @@ def _asked(asked: Callable[[str], bool], ident: str) -> bool:
 def look(state: Any, presence: Dict[str, Any], now: float, turn_started: Optional[float] = None, approve: Any = None, main: bool = True, asked: Optional[Callable[[str], bool]] = None) -> List[Dict[str, Any]]:
     """What to do about one chat, from its cached state and the extension's presence (`hookserve.present`: `{state: connected|gone|never, since, why}`, or `unknown` while the board knows no Copilot
     session id of the chat) at `now` (epoch seconds), in this order:
-      {"do": "consent", "call", "action"}   the extension's own load question: allow once
+      {"do": "consent", "call", "action"}   the extension's own load question: allow always when offered
       {"do": "deny", "call", "command", "action"}   a call that waits for Copilot's confirmation: nobody judged it, so it does not run
       {"do": "cancel", "why": nostart|lost|unjudged, "turn", "started", ...}   stop the running turn (it ends as cancelled)
       {"do": "reset", "value": "default"}   the chat is on a permission that asks for nothing (not the default): put it back

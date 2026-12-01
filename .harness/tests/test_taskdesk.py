@@ -597,7 +597,7 @@ class DeskTests(ServeCase):
         self.assertNotIn("--task job1", page, "the commands the buttons would copy are left out")
         self.assertNotIn(str(self.root), page, "no path of this computer")
         live = self.whole(self.request("GET", "/task/job1")[1]["text"])  # the page and the files it links
-        self.assertIn("另存为 HTML", live, "the words of the copy are on the page")
+        self.assertIn("把任务页另存为 HTML", live, "the words of the copy are in the page's texts (the link is on the report page, F10)")
         report = (Path(__file__).resolve().parents[1] / "engine/modules/task/web/task.js").read_text(encoding="utf-8")
         self.assertIn('"/snapshot/" + encodeURIComponent(info.name)', report, "F10: the copy of the task page is saved from the top of its report (the report is the icon of the task page's head)")
         self.assertEqual(self.request("GET", "/snapshot/no_such_task")[0], 404)

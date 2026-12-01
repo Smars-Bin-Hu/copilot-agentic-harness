@@ -227,7 +227,7 @@ const SETTINGS = (function () {
           if (mine !== token) return;
           parted = true;
           heading.textContent = t(LABELS[id]);
-          heading.title = t(TIPS[id]) + (id === "connections" ? "\n" + t("tools.conn.lead") : "");  // the lead sentence of a place is in its title's card (RULES 5)
+          heading.title = t(TIPS[id]) + (id === "connections" ? "\n" + t("tools.conn.lead") : id === "packs" ? "\n" + t("tools.packs.lead") : "");  // the lead sentence of a place is in its title's card (RULES 5)
           heading.tabIndex = 0;
           body.className = "st-body wz st-sec-" + id + (subNow ? " st-sec-" + subNow : "");
           pane.scrollTop = 0;
@@ -378,13 +378,13 @@ const SETTINGS = (function () {
           const mcp = MACHINE.localPanel(ctx).body.find((node) => node.dataset && node.dataset.part === "mcp");
           if (state.kb && state.kb.here) {
             const packs = MACHINE.packsPanel(ctx);
-            env.inside([h("p", {class: "st-sub", title: packs.tip || null}, packs.sub), mcp, h("div", {class: "st-rule"}), ...packs.body]);
+            env.inside([mcp, h("div", {class: "st-rule"}), ...packs.body]);  // the lead sentence is in the card of the title (RULES 5)
             return null;
           }
           return ask("/api/machine", "toolpacks").then((found) => {
             const rows = (found.toolpacks || []).filter((row) => row.from === "harness" && !row.sample);  // a sample pack (demotracker) is not a tool a newcomer has: not listed until a knowledge base turns it on (1.8.32)
             const list = h("div", {class: "st-packlist"}, rows.map((row) => h("div", {class: "st-pack"}, h("span", {class: "st-pdot"}), h("b", null, row.name), h("span", {class: "tl-ver"}, row.version || ""), h("span", {class: "st-pdesc", title: row.description || ""}, row.description || ""))));
-            env.inside([h("p", {class: "st-sub"}, t("tools.packs.lead")), mcp, h("div", {class: "st-rule"}), h("p", {class: "st-note"}, t("settings.packs.nokb")), list]);
+            env.inside([mcp, h("div", {class: "st-rule"}), h("p", {class: "st-note"}, t("settings.packs.nokb")), list]);
           });
         });
       }

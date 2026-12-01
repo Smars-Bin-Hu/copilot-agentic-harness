@@ -421,4 +421,4 @@ body.st-open .sh-pill,body.st-open .hd-menu,body.st-open .dock-btn{opacity:0;poi
 .st-fmenu .act.item.st-restart{color:var(--bad)}
 .st-win .st-i,.st-win .st-sub{font-family:var(--ui)}
 .st-win .st-foot2{border-top:0}
-.dialog.sv-formwin .su-in:not(.su-mono),.dialog.sv-formwin .sv-cap,.dialog.sv-formwin .sv-diff,.dialog.sv-formwin .sv-outcome,.dialog.sv-formwin summary,.dialog.sv-formwin .sub,.dialog.sv-confirm .sv-box,.dialog.sv-confirm .sub,.sv-undo{font-family:var(--ui)}
+.dialog.sv-formwin .sv-err,.dialog.sv-formwin .sv-prod,.dialog.sv-formwin .sv-say,.dialog.sv-formwin .sv-steps,.dialog.sv-formwin .su-in:not(.su-mono),.dialog.sv-formwin .sv-cap,.dialog.sv-formwin .sv-diff,.dialog.sv-formwin .sv-outcome,.dialog.sv-formwin summary,.dialog.sv-formwin .sub,.dialog.sv-confirm .sv-box,.dialog.sv-confirm .sub,.sv-undo{font-family:var(--ui)}

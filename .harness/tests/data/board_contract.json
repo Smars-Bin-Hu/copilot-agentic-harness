@@ -1045,6 +1045,9 @@
      "term.js"
     ]
    },
+   "/api/think": {
+    "no_caller": "the brain slider (1.9): the thinking level of a task and what each level would run on. The back end is built first (branch brain-route); the page that calls it comes with the front-end rework, which then replaces this reason by its callers"
+   },
    "/api/title": {
     "callers": [
      "desk.js",

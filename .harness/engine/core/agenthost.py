@@ -45,6 +45,13 @@ READY = re.compile(r"ws://([A-Za-z0-9.\-]+|\[[0-9A-Fa-f:]+\]):(\d+)")
 DOWNLOADING = re.compile(r"Downloading server ([0-9a-f]{7,40})")
 VERSION = re.compile(r"Agent Host\s+v(\d+\.\d+\.\d+)")
 TOKEN_IN = re.compile(r"(tkn=)[^\s&\"']+")
+BOARD_VAR = "HARNESS_BOARD_HOST"  # (hook extension) in the environment of the board's own host: every extension process it starts has it and sends it with each call it asks the judging service about
+
+
+def board_mark(root: Path) -> str:
+    """The value of BOARD_VAR for this copy of the harness. A call whose extension process carries it comes from a chat of the board's own host, whatever its Copilot session id is
+    (that id is not the chat's address, and the board learns it only after the chat's first model call). A chat a person opens in VS Code runs in VS Code's host, without it."""
+    return hashlib.sha256(("board-host|" + os.path.normcase(str(Path(root).resolve()))).encode("utf-8")).hexdigest()[:16]
 
 
 def env_mark(extra: Dict[str, str]) -> str:

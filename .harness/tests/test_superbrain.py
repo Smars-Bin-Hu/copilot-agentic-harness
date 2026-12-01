@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional
 from unittest import mock
 
 import support  # noqa: F401 - puts the engine on the path
-from core import ahp, copilot_events, schema
+from core import ahp, copilot_events, messages, schema
 from modules.gate import superagent
 from modules.task import policy, superact, superbrain, superroute, superview, vslink
 from test_ahp import FakeHost, TOKEN
@@ -40,11 +40,15 @@ class FakeLink:
         self.busy_status = "idle"
         self.sent: List[Dict[str, Any]] = []
         self.refuse: Optional[BaseException] = None
+        self.guard: Dict[str, Any] = {}  # what the guard says of the super chat (`guard_of(SUPER_KEY)`)
         self.lost: List[str] = []  # chat ids the host does not know any more
         self.made = 0
 
     def status(self) -> Dict[str, Any]:
         return {"ready": self.ready}
+
+    def guard_of(self, key: str) -> Dict[str, Any]:
+        return dict(self.guard) if key == vslink.SUPER_KEY else {}
 
     def model_list(self) -> List[Dict[str, Any]]:
         return [{"id": superbrain.MODEL_ID, "thinking": None}]
@@ -261,6 +265,25 @@ class RefusalTests(BrainCase):
         self.assertEqual(self.brain.ask("hi"), {"ok": False, "why": "error"})
         self.link.refuse = None
         self.assertEqual(self.brain.ask("hi"), {"ok": True})  # nothing was left half done
+
+    def test_words_nobody_could_judge_wait_with_the_reason_and_go_out_once_the_extension_is_on(self) -> None:
+        self.link.refuse = vslink.Refused(superbrain.GUARDED)  # play feedback 1 (2026-12-01): the page said "not available", the words were gone, and there was no button
+        self.link.guard = {"state": "off", "why": "off", "at": "t", "call": ""}
+        got = self.brain.ask("accept this fx-rate-backfill")
+        self.assertEqual((got["ok"], got["queued"], got["why"], got["guard"]["why"], got["guard"]["reason"]), (True, True, "unguarded", "off", messages.text("guard.why.off")))
+        self.assertEqual(self.link.sent, [])
+        talk = self.brain.talk()
+        self.assertEqual([(item["text"], item.get("why")) for item in talk["messages"] if item.get("queued")], [("accept this fx-rate-backfill", "unguarded")])
+        self.assertEqual(talk["guard"]["why"], "off")
+        self.link.refuse, self.link.guard = None, {}  # the person pressed Turn on and send: the link's guard is clear
+        self.brain.tick()
+        self.assertEqual(self.link.sent, [])  # not before RETRY_AFTER on its own
+        self.assertTrue(self.brain.retry_now())
+        self.brain.tick()
+        self.assertEqual(len(self.link.sent), 1)
+        self.assertTrue(self.link.sent[0]["text"].endswith("Person asks: accept this fx-rate-backfill"))
+        self.assertNotIn("guard", self.brain.talk())
+        self.assertFalse(self.brain.retry_now())
 
     def test_busy_while_a_turn_runs_and_free_when_it_ends(self) -> None:
         self.assertTrue(self.brain.ask("one")["ok"])
@@ -997,6 +1020,20 @@ class RouteTests(ServeCase):
             self.assertEqual(self.request("POST", "/api/super/ask", {"text": "hi"})[0], 403)  # no cookie: not asked
         self.assertEqual(spy.call_count, 1)
         self.assertEqual(spy.call_args[0], ("hi", cookie.split("=", 1)[1], pick, None))
+
+    def test_guardon_for_the_super_chat_turns_the_extension_on_and_sends_the_words_that_wait(self) -> None:
+        cookie = self.pair()
+        with mock.patch.object(vslink.VsLink, "guard_on", return_value={"guard": "on"}) as turned, mock.patch.object(superbrain.Brain, "retry_now", return_value=True) as sent:
+            self.assertEqual(self.request("POST", "/api/guardon", {"task": vslink.SUPER_KEY})[0], 403)  # no cookie: an agent's request does nothing
+            status, data, _ = self.request("POST", "/api/guardon", {"task": vslink.SUPER_KEY}, cookie=cookie)
+            self.assertEqual((status, data["result"]), (200, {"guard": "on", "sent": True}))
+            self.assertEqual(turned.call_args[0], (vslink.SUPER_KEY, True))
+            self.request("POST", "/api/guardon", {"task": vslink.SUPER_KEY, "check": True}, cookie=cookie)
+            self.assertEqual(turned.call_args[0], (vslink.SUPER_KEY, False))  # Check again: nothing is set in the host
+        self.assertEqual(sent.call_count, 2)
+        with mock.patch.object(vslink.VsLink, "guard_on", side_effect=vslink.Refused("unguarded")):
+            status, data, _ = self.request("POST", "/api/guardon", {"task": vslink.SUPER_KEY}, cookie=cookie)
+        self.assertEqual(status, 409)
 
     def test_the_recharge_needs_a_paired_browser_and_takes_25_or_50(self) -> None:
         path = "/api/super/recharge"

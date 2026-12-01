@@ -2741,8 +2741,16 @@ class Board:
 
     def guardon(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """(hook extension) "Turn on and send" (`check` false: the board sets the host's extension setting) or "Check again" (`check` true): the guard looks again, and when it says yes the message it refused goes
-        the way the person sent it (a send of a task: its text, model and files; a new task: its chat is made again). `task`: a task, or the name of a new task whose chat was refused. Nothing kept: the guard is only cleared."""
+        the way the person sent it (a send of a task: its text, model and files; a new task: its chat is made again). `task`: a task, the name of a new task whose chat was refused, or `vslink.SUPER_KEY` (the super agent's chat: its waiting words go out, `sent` says whether there were any). Nothing kept: the guard is only cleared."""
         name = str(data.get("task", ""))
+        if name == vslink.SUPER_KEY:  # the super agent's chat (play feedback 1, 2026-12-01: its page had no way to turn the extension on): the setting, then the words that wait go out
+            try:
+                self.link.guard_on(vslink.SUPER_KEY, data.get("check") is not True)
+            except vslink.Refused as error:
+                raise CommandError(self.refusal(error.why)) from None
+            except Exception as error:  # noqa: BLE001
+                raise CommandError(ahp_scrub(error)) from None
+            return {"guard": "on", "sent": self.brain.retry_now()}
         try:
             resolved = task_ops.resolve(self.root, name)
             exists = tasks.read(self.root, resolved) is not None

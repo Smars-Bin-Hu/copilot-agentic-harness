@@ -379,7 +379,7 @@ class PageScriptsTests(unittest.TestCase):
     def test_settings_has_a_way_back_to_the_whole_setup_guide(self) -> None:  # (1.8.33)
         from modules.task import taskhtml
         page = taskhtml.board_page([], "now", 3, serve={"actions": [], "refresh": 3})
-        for needle in ('class: "st-walk act item"', 't("settings.walk")', 'location.assign("/setup")', ".st-win .st-walk{", ".st-win .st-fmenu{"):
+        for needle in ('class: "st-walk act item"', 't("settings.walk")', 'location.assign("/setup")', ".st-win .st-walk{", ".act-menu.hung.st-fmenu{"):
             self.assertIn(needle, page, needle)
         core = Path(__file__).resolve().parents[1] / "engine" / "core"
         for lang in ("en", "zh"):

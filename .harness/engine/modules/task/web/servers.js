@@ -294,7 +294,7 @@ const SERVERS = (function () {
     const kind = h("select", {class: "su-in", disabled: edit ? "" : null}, h("option", {value: ""}, t("connections.own.env.pick")), names.map((name) => h("option", {value: name}, kinds[name].label)));  // no kind chosen for you (1.7.38)
     const alias = h("input", {class: "su-in su-mono", autocomplete: "off", spellcheck: "false", maxlength: "41", placeholder: t("connections.own.alias"), disabled: edit ? "" : null});
     const aliasErr = h("span", {class: "sv-err"});
-    const envSel = h("select", {class: "su-in"}, h("option", {value: ""}, t("connections.own.env.pick")), ENV_ORDER.map((name) => h("option", {value: name}, name.toUpperCase())), h("option", {value: "none"}, t("connections.envSel.none")));
+    const envSel = h("select", {class: "su-in"}, h("option", {value: ""}, t("connections.own.env.pick")), ENV_ORDER.map((name) => h("option", {value: name}, name.toUpperCase())), h("option", {value: "none"}, t("connections.env.none")));
     const prodNote = h("p", {class: "sv-prod", hidden: ""}, t("connections.own.env.prod.short"));
     const envField = field(t("connections.own.env"), envSel, t("connections.own.env.prod"));
     const auth = h("select", {class: "su-in"});
@@ -504,7 +504,8 @@ const SERVERS = (function () {
         {label: t("connections.menu.main"), icon: "person", off: !host, tip: host ? t("connections.open.lead") : t("connections.main.nohost"), run: () => choose()}], event.detail === 0);
     });
     const sortRows = (a, b) => String(a.type_label).localeCompare(String(b.type_label)) || ENV_ORDER.indexOf(a.env) - ENV_ORDER.indexOf(b.env) || a.alias.localeCompare(b.alias);
-    const group = (key, iconName, tip, rows) => (rows.length ? h("section", {class: "sv-group", "data-group": key}, h("div", {class: "sv-gh"}, icon(iconName, 14), h("span", {tabindex: "0", title: tip}, t("connections.group." + key) + " · " + rows.length)), h("div", {class: "sv-list"}, rows)) : null);
+    const NAMES = {yours: t("connections.group.yours"), company: t("connections.group.company"), gone: t("connections.group.gone")};
+    const group = (key, iconName, tip, rows) => (rows.length ? h("section", {class: "sv-group", "data-group": key}, h("div", {class: "sv-gh"}, icon(iconName, 14), h("span", {tabindex: "0", title: tip}, NAMES[key] + " · " + rows.length)), h("div", {class: "sv-list"}, rows)) : null);
     const redraw = () => ask("list").then((data) => {
       found = data;
       if (typeof HOVER !== "undefined") HOVER.close();

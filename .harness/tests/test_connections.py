@@ -729,7 +729,7 @@ class SettingsPlacesPageTests(unittest.TestCase):
         self.assertIn('row.own ? {label: t("connections.menu.delete"), icon: "trash", danger: true, run: () => deleteAsk(row, names, env)} : {label: t("connections.menu.delete"), icon: "trash", danger: true, off: true, tip: t("connections.delete.company"', code)
         self.assertNotIn('ask("forget-tool", {program: row.tool}) : ask("forget", {alias: key})', code, "the × of 1.7.38 forgot a program's sign-in and left the row listed")
         self.assertNotIn("window.confirm(", code)
-        keys = set(re.findall(r't\("((?:connections|settings)\.[a-z.]+)"', code + (self.WEB / "settings.js").read_text(encoding="utf-8")))
+        keys = set(re.findall(r't\("((?:connections|settings)\.[A-Za-z.]+)"', code + (self.WEB / "settings.js").read_text(encoding="utf-8")))
         for language in ("en", "zh"):
             table = messages.table(language)
             self.assertEqual(sorted(key for key in keys if not key.endswith(".") and not table.get(key)), [], language)  # a key ending in "." is built in the code (group, state)

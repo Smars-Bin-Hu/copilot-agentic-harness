@@ -203,6 +203,10 @@ function homeMark() {
       else if (row.status === "closed") { const arch = items.find((item) => item.action === "archive"); if (arch) { main = actionButton(row, arch, "br-main"); used.add(arch); } }
     }
     if (main && main.classList.contains("act") && !main.classList.contains("ro-ic")) main.classList.add("br-main");
+    if (!main && needs(row) && row.status === "open") {  // it waits for the person and the board has no button for it: the main slot still says what to do (RULES 3)
+      if (row.waiting_why === "asking") { main = h("button", {type: "button", class: "act hot br-main is-off", "aria-disabled": "true", title: [waitTip(row), t("desk.wait.asking")].filter(Boolean).filter((line, at, all) => all.indexOf(line) === at).join("\n")}, t("board.action.answer")); }
+      else if (DATA.serve && row.status !== "new") { main = h("button", {type: "button", class: "act hot live br-main", title: [waitText(row), waitTip(row)].filter(Boolean).join("\n")}, t("br.open")); main.addEventListener("click", () => openTask(row)); }
+    }
     if (main && hot && !main.getAttribute("title") && !main.disabled) main.title = [waitText(row), waitTip(row)].filter(Boolean).join("\n");  // what the button answers, on hover and on a long press
     const rest = items.filter((item) => !used.has(item));
     const common = rest.filter((item) => !DANGER.includes(item.action) && CONTROLS.includes(item.action) === false);

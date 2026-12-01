@@ -167,9 +167,17 @@ tr.making td.name{padding-left:8px}
 @container (max-width:600px){.board-list tr.making td.state{grid-area:auto;grid-column:2 / 4;max-width:none}.board-list tr.making td.name{padding-left:8px}}
 tr.making.mk-bad td.name{box-shadow:inset 2px 0 0 var(--bad)}
 /* over a wallpaper (wall.css): the top bar floats as glass in the column, and the list and the filter line are glass panels, so the words stay readable on any picture */
-html.has-wall .br-top{width:auto;margin:12px 0 0;padding:10px max(18px,calc(var(--hd-right,16px) + 46px - (100vw - 100%) / 2)) 10px 14px}
+html.has-wall .br-top{width:calc(100vw - 24px);margin:4px 0 0 calc(50% - 50vw + 12px);padding:8px calc(var(--hd-right,16px) + 34px) 8px max(14px,calc(50vw - 590px));border-radius:18px}  /* the glass bar runs the width of the window, so the fixed search, Terminal and account sit inside it */
 html.has-wall .br-list,html.has-wall .lt{background:var(--glass);border:1px solid var(--glass-line);border-radius:18px;box-shadow:var(--glass-hi);-webkit-backdrop-filter:blur(26px) saturate(1.35);backdrop-filter:blur(26px) saturate(1.35)}
 html.has-wall .lt{padding:8px 10px;margin-top:12px}
 html.has-wall .br-list{padding:4px 10px 10px;margin-top:10px}
 html.lite.has-wall .br-list,html.lite.has-wall .lt{-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--flat)}
 .br-menu .act,.br-menu .act.live{font-weight:400}
+/* the one main button of a row is filled (RULES 2), on a served board and on a page on disk alike */
+.br-row .act.br-main.hot,.br-row .act.br-main.hot:not(.live){background:var(--btn);border-color:var(--btn);color:var(--btn-ink);font-weight:600}
+.br-row .act.br-main.hot:not(:disabled):hover{background:var(--btn-hover);border-color:var(--btn-hover)}
+.br-row .act.br-main.hot:disabled,.br-row .act.br-main.hot.is-off,.br-row .act.br-main.hot.is-off:hover{background:transparent;border-color:var(--line2);color:var(--soft);font-weight:500;opacity:.8}
+/* dark: the robots keep the light bodies of the old lobby, so a face reads on a dark row */
+html[data-theme="dark"] .br-av{--robot-body:#e4e5e8;--robot-head:#f5f6f7;--robot-line:#16171a;--robot-visor:#16171a;--robot-feet:#c4c6cb}
+/* room at the foot: the floating book and ? never cover the last row's button (RULES 11) */
+html.br-board main.br-main{padding-bottom:132px}

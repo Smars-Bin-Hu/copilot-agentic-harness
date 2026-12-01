@@ -4,7 +4,7 @@
 - 第 7 条：看板拿聊天地址去找扩展，不是 Copilot 的会话号，所以以为扩展没来；判过能放行的调用也交回 Copilot 去确认，再被看板拒掉。
 - 第 8 条：Copilot 第 41 秒才问"加载扩展吗"，看板的 30 秒已经到了，答"允许"的同时把这一轮停了。
 
-代码：分支 `hookext-fix`（`super-rework` 4eebf5df = 1.9.0-beta + 这两处修正），没发版，版本号还是 1.9.0-beta。
+代码：分支 `hookext-fix`，没发版，版本号还是 1.9.0-beta。4eebf5df = 1.9.0-beta + 这两处修正；**731539ee**（12-01 推）再加第三处：看板读不到 host 的设置时不再误报"扩展开关关着"。已经按 4eebf5df 装好的不用重装，下面第 4 步里有那个误报的绕法。
 
 - 第 2、3、4 步跑真的 Copilot 任务（选 Copilot Fusion），花一点 credits。
 - 测试用一个**新文件夹**，你正在用的 1.8.61 文件夹不动；测完回到它。
@@ -54,7 +54,7 @@ python .\2026-11-30-session-ids.py 1
 
 1. 新建任务，Copilot Fusion："In your task folder create twenty files notes/n1.md to notes/n20.md, one at a time, each with one line. After each file, read it back. Then say done."
    - agent 可能先写 REQ.md，等你按 **Confirm requirement** 才动手。按钮旁边如果写 "Requirement not finished: REQ.md still has template text in Done when"，先对它说："Fill in Done when in REQ.md: twenty files notes/n1.md to notes/n20.md exist, each with one line."，它改完再按 Confirm requirement。
-   - 确认后如果出现黄条 "Not sent: the harness cannot judge calls in this chat … (canvases)"：这是已知的误报（看板那一下没读到 host 的设置，扩展其实开着），super 在修。按 **Turn on and send**，它会发出去。
+   - 确认后如果出现黄条 "Not sent: the harness cannot judge calls in this chat … (canvases)"：这是 4eebf5df 的已知误报（看板那一下没读到 host 的设置，扩展其实开着），731539ee 已修。按 **Turn on and send**，它会发出去。
 2. 建了几个文件后，在 PowerShell 列出看板认得的扩展进程（12-01 改：按命令行找进程在公司电脑上什么也找不到）：
 
 ```powershell

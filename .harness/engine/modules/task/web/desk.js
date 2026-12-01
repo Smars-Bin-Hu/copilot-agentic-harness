@@ -943,6 +943,14 @@
   function settingsRow() {
     const info = desk.settings;
     if (!served() || desk.past || !info || desk.status !== "open") return null;
+    // "Harness cost optimization" on (the row's `think.mode`, API §1): the brain slider instead of Model / Thinking effort / Context window. A move is kept for the task at once
+    // (`/api/think` set), so the next Send goes with it; the slider is made once and read again when the level the board holds changed (the This task window, another page).
+    if (desk.think && desk.think.mode === "harness" && typeof CHAT !== "undefined" && CHAT.brain) {
+      const sign = JSON.stringify([desk.think.level, desk.think.max_level, desk.think.max_reason]);
+      if (!sayBrain || sayBrain.task !== desk.name) sayBrain = {task: desk.name, sign, slider: CHAT.brain({task: desk.name, think: desk.think, save: true})};
+      else if (sayBrain.sign !== sign) { sayBrain.sign = sign; sayBrain.slider.read().catch(() => {}); }
+      return h("section", {class: "chatbar settings fm-own fm-brainrow", "aria-label": t("desk.set.label")}, h("span", {class: "fm-label", title: t("ui.brain.tip")}, t("ui.brain.label")), sayBrain.slider.node);
+    }
     const models = info.models || [];
     const running = fusionChat(desk.chat) ? "auto" : desk.chat && desk.chat.model;  // Copilot Fusion stays the choice, whatever one request was routed to
     const now = info.model || running || "";  // the model the chat uses: the board's choice, or what it ran on last
@@ -993,7 +1001,7 @@
     };
     // (front-end rework F34, forms B12) One button that names the choice ("Sonnet 5.5 · default · 200K"); it opens Model / Thinking effort / Context window in place. A change is kept for the
     // task at once (`/api/setting`), so the next Send goes with it. The sentences that were lines here are the hover cards of the button and the labels.
-    // BRAIN-ROUTE: with "Harness cost optimization" on, the brain slider stands here instead and the three fields are not offered (API.md §11).
+    // "Harness cost optimization" off (`think.mode` me, or a board without the brain back end): these three fields; on, the slider above takes their place (API.md §11).
     const words = () => {
       const found = models.find((item) => item.id === pick.value);
       const roomText = room.selectedOptions && room.selectedOptions[0] && !room.disabled ? room.selectedOptions[0].textContent : "";
@@ -1012,6 +1020,7 @@
     return h("section", {class: "chatbar settings fm-own", "aria-label": t("desk.set.label")}, open, grid, switching, otherMode());
   }
   let settingsOpenGrid = false;
+  let sayBrain = null;  // the brain slider of Say something: {task, sign, slider}
 
   // "Open to the agent" (1.7.6; by connection since 1.7.38; 1.8.51: pick from every connection): since the front-end rework a section of the This task window (openTaskSettings): a switch for each
   // connection; Apply opens exactly the ones switched on (`task allow`, runner `set`, no code). QAT and PROD switch on only when declared read-only. The linked items keep their own switch.
@@ -1066,35 +1075,11 @@
     less.addEventListener("click", () => stepTo(checks - 1));
     more.addEventListener("click", () => stepTo(checks + 1));
     stepTo(checks);
-    // Brain: the four-level slider, only when the board has the data (brain-route)
-    let level = think ? think.level : 0;
-    const levelName = h("span", {class: "tk-brain-name"});
-    const range = think ? h("input", {type: "range", class: "tk-brain-slide", min: "0", max: String(think.max_level || 3), step: "1", value: String(level), "aria-label": t("desk.rw.set.brain"), disabled: "disabled"}) : null;
-    let levels = null;  // the levels as the brain read gives them (brain-route API 2): what each level would use now; asked once when the window opens, nothing shown without it
-    const levelTip = () => {
-      const item = levels && levels.find((one) => one && one.level === level);
-      if (!item) return t("desk.rw.set.brain.tip");
-      const name = (one) => (one && (one.name || one.id)) || "";
-      const lines = [brainName(level) + (typeof item.multiplier === "number" ? " " + times(item.multiplier) : "")];
-      if (item.model) lines.push(t("desk.set.model") + ": " + name(item.model));
-      const later = item.later && item.later.effort ? name(item.later.effort) : "";
-      // API 6 (B19): with a warm cache and a long history, model and effort change only at the next pause: "now X, after the pause Y"; an effort not known now is not named
-      if (later && item.reason === "cache_warm_wait") lines.push(item.effort ? t("desk.rw.brain.later", {now: name(item.effort), later}) : t("desk.rw.brain.later.only", {later}));
-      else if (item.effort) lines.push(t("desk.set.thinking") + ": " + name(item.effort));
-      return lines.join("\n");
-    };
-    const paintLevel = () => {
-      const item = levels && levels.find((one) => one && one.level === level);
-      const factor = item && typeof item.multiplier === "number" ? item.multiplier : level === think.level ? think.multiplier : null;
-      levelName.textContent = brainName(level) + (level && factor ? " " + times(factor) : "");
-      levelName.className = "tk-brain-name l" + level;
-      if (range) { range.style.setProperty("--at", (100 * level / Math.max(1, Number(range.max))) + "%"); range.title = levelTip(); levelName.title = range.title; }
-    };
-    if (range) {
-      range.addEventListener("input", () => { level = Number(range.value); paintLevel(); });
-      paintLevel();
-      // BRAIN-ROUTE: once the brain-route branch is merged, read the levels here (POST {task, step: "read"}, API 2) into `levels` and call paintLevel(); see RESULT.md of the task worker
-    }
+    // Brain: the four-level slider (chat.js CHAT.brain, the same as in every window), only when the board picks the model (`think.mode` harness). It reads what each level does when the window
+    // opens (API §2) and is its hover card; a capped task stops at the person's highest level and says so. Apply keeps a changed level (`/api/think` set) with the other changes.
+    const slider = think && typeof CHAT !== "undefined" && CHAT.brain ? CHAT.brain({task: desk.name, think, save: false, read: open}) : null;
+    if (slider && !open) slider.enable(false);
+    const range = slider ? slider.node : null;
     // Tickets: chips with x, a box and Link; added and taken away on Apply
     const now = (desk.links || []).map((item) => item.ref);
     const keep = new Set(now), added = [];
@@ -1135,7 +1120,7 @@
         info ? section(SHIELD, t("desk.rw.set.checks.h"), [t(closed ? "desk.rv.after.hint" : "desk.rv.hint"), t("desk.rv.cost"), desk.past ? t("desk.rv.current", {round: full.round}) : ""].filter(Boolean).join("\n\n"),
           [h("div", {class: "tk-row"}, h("span", {class: "tk-row-n"}, h("b", null, t(closed ? "desk.rv.after" : "desk.rw.set.checks.row"))), h("span", {class: "tk-step"}, less, value, more)), costLine]) : null,
         section(think ? BRAIN : LINK, think ? t("desk.rw.set.brain.h") : t("desk.rw.set.tickets"), t("desk.rw.set.brain.tip"),
-          [range ? h("div", {class: "tk-row"}, h("span", {class: "tk-row-n"}, h("b", null, t("desk.rw.set.brain"))), h("span", {class: "tk-brain-ctl"}, range, levelName)) : null,
+          [range ? h("div", {class: "tk-row"}, h("span", {class: "tk-row-n"}, h("b", null, t("desk.rw.set.brain"))), h("span", {class: "tk-brain-ctl"}, range)) : null,
             h("div", {class: "tk-row tk-row-col"}, think ? h("b", null, t("desk.rw.set.tickets")) : null, chips, h("div", {class: "tk-ticket-add"}, ticketIn, linkGo), ticketSay)])),
       errors, h("div", {class: "tk-dlg-foot"}, cancel, apply));
     const scrim = h("div", {class: "tk-dlg-scrim"}, dialog);
@@ -1158,7 +1143,7 @@
       if ([...boxes].some(([, one]) => one.box.checked !== one.was)) steps.push(() => ACTIONS.call("/api/act", {action: "task allow", task: desk.name, env: wanted.join(","), runner: "set", step: "act"}, {act: "allow"}));
       if (linkBox && linkBox.checked !== Boolean(links.open)) steps.push(() => ACTIONS.call("/api/act", {action: "task allow", task: desk.name, env: "links", runner: linkBox.checked ? "on" : "off", step: "act"}, {act: "allow"}));
       if (info && checks !== checksWas) steps.push(() => ACTIONS.call("/api/act", {action: "review set", task: desk.name, n: checks, step: "act"}, {act: "review set"}));
-      // BRAIN-ROUTE: once merged, a changed level is one more step here (POST {task, step: "set", level}, API 2); until then the slider only shows the level
+      if (slider && slider.changed()) steps.push(() => ACTIONS.call("/api/think", {task: desk.name, step: "set", level: slider.level()}, {act: "setting"}));  // API §2: kept on the task; the next message goes with it
       for (const ref of now.filter((one) => !keep.has(one))) steps.push(() => ACTIONS.call("/api/act", {action: "task link", task: desk.name, env: ref, runner: "off", step: "act"}, {act: "task link"}));
       for (const ref of added) steps.push(() => ACTIONS.call("/api/act", {action: "task link", task: desk.name, env: ref, runner: "on", step: "act"}, {act: "task link"}));
       return steps;

@@ -217,7 +217,14 @@ function homeMark() {
   function rowMenu(row, got, button, byKey) {
     const nodes = [];
     if (DATA.serve && row.status !== "new") nodes.push(menuItem(t("br.open"), () => openTask(row)));
-    nodes.push(...got.common.map((item) => actionButton(row, item, "item")));
+    // Steer and Answer (the person's own words) open the same window (serve.js `speak`): one item, "Tell the agent…" (forms.md §2.3), first of the common ones
+    const talk = got.common.filter((item) => ["steer", "answer"].includes(item.action));
+    if (talk.length) {
+      const node = actionButton(row, talk.find((item) => item.action === "steer") || talk[0], "item");
+      node.textContent = t("br.tell"); node.dataset.label = t("br.tell");
+      nodes.push(node);
+    }
+    nodes.push(...got.common.filter((item) => !talk.includes(item)).map((item) => actionButton(row, item, "item")));
     if (got.goOn) nodes.push(goOnButton(row.name, "item"));
     nodes.push(...got.controls.map((item) => actionButton(row, item, "item")));
     nodes.push(menuItem(t("br.copyname"), (event) => { event.stopPropagation(); copyText(row.name, event.currentTarget); }, {cls: "br-copy"}));

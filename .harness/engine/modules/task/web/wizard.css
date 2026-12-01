@@ -262,3 +262,10 @@ html.lite .wz-cert .mini.ind i{animation:none}@media (prefers-reduced-motion:red
 .acct-models td{padding:4px 10px 4px 0;border-bottom:1px solid var(--line);color:var(--ink);overflow-wrap:anywhere}.acct-models td+td{color:var(--soft);white-space:nowrap}
 .acct-models .acct-offh{margin:12px 0 4px;color:var(--faint,var(--soft));font-size:11.5px;font-weight:600}.acct-models tr.off td{color:var(--faint,var(--soft))}
 @media (max-width:560px){.acct-q,.acct-models{margin-left:0}}
+/* (round 3) Harness cost optimization and the highest level: a row of two to five buttons, one pressed (the wizard's Cost page and Settings › You › Preference) */
+.wz-seg{display:inline-flex;flex-wrap:wrap;gap:2px;padding:3px;border-radius:12px;background:var(--track);max-width:100%}
+.wz-seg button{border:0;border-radius:9px;background:transparent;color:var(--soft);padding:0 14px;height:30px;font:inherit;font-size:13px;font-weight:500;cursor:pointer;white-space:nowrap;transition:background-color var(--m-micro,.15s) ease,color var(--m-micro,.15s) ease}
+.wz-seg button.on{background:var(--raise);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.18),0 0 0 1px var(--line)}
+.wz-seg button:hover:not(.on){color:var(--ink)}
+.wz-seg button:focus-visible{outline:2px solid var(--ink);outline-offset:1px}
+.wz-field .cap[title]{cursor:help}

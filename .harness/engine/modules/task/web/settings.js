@@ -286,16 +286,19 @@ const SETTINGS = (function () {
         });
       }
 
-      // You: the name and the language, then Copilot (two pages of the wizard, one under the other)
-      // BRAIN-ROUTE: "Preference" goes here, under the language: the switch "Harness cost optimization" (On | Off, its card lists what the harness does on its own) and, when On, the table
-      // level -> model (Complex / reasoning, General, Simple / fast, each a model of the host's list). Its backend (/api/think, the routing settings) is on branch brain-route, not here yet.
+      // You: the name and the language, then Preference (round 3: "Harness cost optimization" On | Off, its card lists what the harness does on its own, and when On the highest level a task
+      // may reach; the wizard's Cost page drawn bare: each pick is kept at once), then Copilot (pages of the wizard, one under the other)
       function youSection(id, env) {
         return WIZARD.prepare("you").then(() => WIZARD.prepare("copilot")).then(() => {
           hold = true;
           if (!env.live()) return;
           const stops = [];
           const you = wizardMount("you", env, stops), copilot = wizardMount("copilot", env, stops);
-          env.inside([...you, h("div", {class: "st-rule"}), h("section", {"data-part": "copilot"}, h("h4", {class: "st-h4", title: t("settings.copilot.tip")}, t("wizard.s.cop")), ...copilot)], () => stops.forEach((fn) => fn()));
+          const prefBox = h("div");
+          const pref = WIZARD.mount("brain", prefBox, {changed: () => {}, saved: () => saved()});
+          stops.push(() => { if (pref && pref.stop) pref.stop(); });
+          env.inside([...you, h("div", {class: "st-rule"}), h("section", {"data-part": "preference"}, h("h4", {class: "st-h4", title: t("ui.brain.pref.tip")}, t("ui.brain.pref.h")), prefBox),
+            h("div", {class: "st-rule"}), h("section", {"data-part": "copilot"}, h("h4", {class: "st-h4", title: t("settings.copilot.tip")}, t("wizard.s.cop")), ...copilot)], () => stops.forEach((fn) => fn()));
           env.refresh();
         });
       }

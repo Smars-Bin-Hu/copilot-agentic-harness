@@ -29,10 +29,165 @@ const CHAT = (function () {
     };
   }
 
+  // The brain slider (1.9, front-end rework round 3; ideas B2-B4, B9, B10, B13, B15, B19, B24): four levels, Off / Deep / Smart / Max, while "Harness cost optimization" is on (`models: harness`).
+  // The board picks the model, the thinking and the window from the level (brain-route API §2); the person only drags. What a level does now is read once when the slider is made
+  // (`POST /api/think` read, for a task or, before a task exists, for a kind) and is its hover card: the model and the thinking ("now X, after the pause Y" while the cache is warm and the history
+  // long: never "caught up"), the context window and why, the cost of a switch, and why the slider stops lower (no stronger model, or the person's highest level: `max_reason` "capped"; the task's
+  // own level is kept and comes back when the cap is raised). `opts`: {task | kind, think (the row's light `think`, drawn at once), save (keep a change on the task at once), changed(level)}.
+  const BRAIN_KEYS = ["off", "deep", "smart", "max"];
+  const brainName = (level) => t("desk.rw.brain." + (BRAIN_KEYS[level] || "off"));
+  const times = (value) => (typeof value === "number" && isFinite(value) ? "×" + (Math.round(value * 10) / 10) : "");
+  const named = (one) => (one && (one.name || one.id)) || "";
+  const BRAIN_ICON = ["M6 2.8a2 2 0 0 0-2 2 2.2 2.2 0 0 0-1.4 3.4A2.2 2.2 0 0 0 4.4 12a2 2 0 0 0 3.1 1V3.6A2 2 0 0 0 6 2.8z", "M10 2.8a2 2 0 0 1 2 2 2.2 2.2 0 0 1 1.4 3.4 2.2 2.2 0 0 1-1.8 3.8 2 2 0 0 1-3.1 1V3.6A2 2 0 0 1 10 2.8z"];
+  function brainIcon() {
+    const NS = "http://www.w3.org/2000/svg", node = document.createElementNS(NS, "svg");
+    for (const [key, value] of Object.entries({viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", "stroke-width": "1.4", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true"})) node.setAttribute(key, value);
+    for (const d of BRAIN_ICON) { const part = document.createElementNS(NS, "path"); part.setAttribute("d", d); node.append(part); }
+    return node;
+  }
+  // The words of a level's card, from one item of `levels` and the read around it. Only what the board will really do (API §13); nothing is said that the read did not give.
+  function brainCard(item, level, read, off) {
+    if (off) return [brainName(level), t("ui.brain.card.off")].join("\n");
+    const lines = [brainName(level) + (item && typeof item.multiplier === "number" && level ? " · " + t("ui.brain.card.times", {times: times(item.multiplier)}) : ""), t("ui.brain.line." + (BRAIN_KEYS[level] || "off"))];
+    if (item) {
+      const wait = item.reason === "cache_warm_wait" && item.later;
+      if (wait && item.later.model && named(item.later.model) !== named(item.model)) lines.push(item.model ? t("ui.brain.card.model.later", {now: named(item.model), later: named(item.later.model)}) : t("ui.brain.card.model.later.only", {later: named(item.later.model)}));
+      else if (item.model) lines.push(t("desk.set.model") + ": " + named(item.model));
+      if (wait && item.later.effort) lines.push(item.effort ? t("desk.rw.brain.later", {now: named(item.effort), later: named(item.later.effort)}) : t("desk.rw.brain.later.only", {later: named(item.later.effort)}));
+      else if (item.effort) lines.push(t("desk.set.thinking") + ": " + named(item.effort));
+      if (item.context_reason) lines.push(t("ui.brain.ctx." + item.context_reason, {size: item.context ? (typeof item.context === "number" ? amount(item.context) : String(item.context)) : "", reread: read && read.reread ? amount(read.reread) : "", n: read && read.compactions ? read.compactions : 2}));
+      if (item.reason) lines.push(t("ui.brain.why." + item.reason));
+      if (typeof item.switch_credits === "number" && item.switch_credits > 0) lines.push(t("ui.brain.card.switch", {credits: amount(item.switch_credits)}));
+      if (wait && typeof item.later.multiplier === "number") lines.push(t("ui.brain.card.later.times", {times: times(item.later.multiplier)}));
+    }
+    if (read && read.max_reason) lines.push(t("ui.brain.max." + read.max_reason, {level: brainName(read.max_level), own: brainName(read.set_level)}));
+    if (read && read.max_reason === "capped" && typeof read.set_level === "number" && read.set_level > read.max_level) lines.push(t("ui.brain.max.kept", {own: brainName(read.set_level)}));
+    lines.push(t("ui.brain.card.read"));
+    return lines.filter(Boolean).join("\n");
+  }
+  function brain(opts) {
+    opts = opts || {};
+    const seed = opts.think || {};
+    const s = {level: Number(seed.level) || 0, set: Number(seed.level) || 0, max: typeof seed.max_level === "number" ? seed.max_level : 3, read: null, levels: null, touched: false, off: false, timer: 0, kind: opts.kind || "dev", seq: 0, error: ""};
+    if (seed.max_reason) s.read = {max_reason: seed.max_reason, max_level: s.max, set_level: s.set};
+    const fill = h("div", {class: "fill"});
+    const stops = [0, 1, 2, 3].map((n) => h("i", {class: "stop", style: "left:" + (n / 3 * 100) + "%"}));
+    const thumb = h("div", {class: "thumb"}, brainIcon());
+    const slide = h("div", {class: "brain-slide", role: "slider", tabindex: "0", "aria-label": t("ui.brain.label"), "aria-valuemin": "0"}, h("div", {class: "track"}, fill, ...stops), thumb);
+    const name = h("span", {class: "brain-name"}), cost = h("span", {class: "brain-cost"});
+    const words = h("span", {class: "brain-txt", tabindex: "0"}, name, cost);
+    const said = h("span", {class: "brain-err", role: "alert", hidden: ""});
+    const node = h("div", {class: "brain", "data-level": "0"}, slide, words, said);
+    const itemOf = (level) => (s.levels || []).find((one) => one && one.level === level) || null;
+    function paint() {
+      const lv = Math.min(s.level, s.max), item = itemOf(lv);
+      node.dataset.level = String(lv);
+      node.classList.toggle("is-off", s.off);
+      slide.style.setProperty("--lv", String(lv));
+      slide.setAttribute("aria-valuemax", String(s.max));
+      slide.setAttribute("aria-valuenow", String(lv));
+      slide.setAttribute("aria-valuetext", brainName(lv));
+      slide.setAttribute("aria-disabled", String(s.off));
+      stops.forEach((stop, n) => stop.classList.toggle("off", n > s.max));
+      name.textContent = brainName(lv);
+      const factor = item && typeof item.multiplier === "number" ? item.multiplier : lv === s.set && typeof seed.multiplier === "number" ? seed.multiplier : null;
+      const later = item && item.reason === "cache_warm_wait" && item.later && typeof item.later.multiplier === "number" ? item.later.multiplier : null;
+      cost.textContent = lv && factor ? "≈" + times(factor) + (later && later !== factor ? " → " + times(later) : "") : "";
+      const card = brainCard(item, lv, s.read, s.off) + (s.error ? "\n" + s.error : "");
+      slide.title = card; words.title = card;
+    }
+    function take(result) {
+      if (!result || typeof result !== "object") return result;
+      s.read = result;
+      s.levels = Array.isArray(result.levels) ? result.levels : null;
+      if (typeof result.max_level === "number") s.max = result.max_level;
+      s.set = typeof result.set_level === "number" ? result.set_level : typeof result.level === "number" ? result.level : s.set;
+      if (!s.touched) s.level = typeof result.level === "number" ? result.level : s.level;
+      paint();
+      return result;
+    }
+    const body = () => (opts.task ? {task: opts.task, step: "read"} : {kind: s.kind, step: "read", ...(s.touched ? {level: s.level} : {})});
+    function read() {
+      const mine = ++s.seq;
+      return SERVE.post("/api/think", body()).then((data) => (mine === s.seq ? take(data && data.result) : null));
+    }
+    let keepRun = Promise.resolve();
+    function keep() {  // `save`: the level is kept on the task a moment after the last move (one request for a drag across three stops)
+      clearTimeout(s.timer);
+      s.timer = setTimeout(() => {
+        const level = s.level;
+        keepRun = ACTIONS.call("/api/think", {task: opts.task, step: "set", level}, {act: "setting"}).then((data) => { s.error = ""; s.touched = false; take(data && data.result); }, (error) => {
+          s.error = shown(error); s.touched = false; s.level = s.set; said.textContent = s.error; said.hidden = false; paint();  // refused: the slider goes back to the level the task keeps, with the reason
+        });
+      }, 400);
+    }
+    function set(n) {
+      if (s.off) return;
+      const next = Math.max(0, Math.min(s.max, n));
+      if (next === Math.min(s.level, s.max)) return;
+      s.level = next; s.touched = true; s.error = ""; said.hidden = true;
+      paint();
+      if (opts.changed) opts.changed(next);
+      if (opts.save && opts.task) keep();
+    }
+    const at = (event) => { const rect = slide.getBoundingClientRect(); return Math.round((event.clientX - rect.left - 13) / Math.max(1, rect.width - 26) * 3); };
+    slide.addEventListener("pointerdown", (event) => { if (s.off) return; slide.setPointerCapture(event.pointerId); slide.classList.add("drag"); set(at(event)); });
+    slide.addEventListener("pointermove", (event) => { if (slide.hasPointerCapture(event.pointerId)) set(at(event)); });
+    const drop = () => slide.classList.remove("drag");
+    slide.addEventListener("pointerup", drop);
+    slide.addEventListener("pointercancel", drop);
+    slide.addEventListener("keydown", (event) => {
+      const now = Math.min(s.level, s.max), to = {ArrowRight: now + 1, ArrowUp: now + 1, ArrowLeft: now - 1, ArrowDown: now - 1, Home: 0, End: 3}[event.key];
+      if (to !== undefined) { event.preventDefault(); set(to); }
+    });
+    paint();
+    const loaded = opts.read === false ? Promise.resolve(null) : read().catch(() => null);
+    return {
+      node, loaded, read,
+      level: () => Math.min(s.level, s.max),
+      changed: () => s.touched && Math.min(s.level, s.max) !== s.set,
+      mode: () => (s.read && s.read.mode) || "",
+      kind(kind) { if (kind === s.kind) return; s.kind = kind; read().catch(() => null); },  // New task: the levels of another kind (Q&A starts lighter)
+      enable(on) { s.off = !on; slide.tabIndex = on ? 0 : -1; paint(); },  // Don't wake the agent: nothing is sent, the slider is grey and says so (B13)
+      settled: () => keepRun,
+    };
+  }
+  // Is the slider the way to pick for this task? `mode` from the row (`think.mode`) when the page has it; else a read says it (and a board without the brain-route back end: no).
+  const harnessMode = (think) => Boolean(think && think.mode === "harness");
+
   // `opts.button` (front-end rework F34, forms B12): one button that names the choice now ("Sonnet 5.5 · default · 200K") and opens the three fields in place (no pop-over a window could cut):
   // Model, Thinking effort, Context window. `enable(on)` dims it (Don't wake the agent). Without it: the row of three selects as before (the results form of the task page).
-  // BRAIN-ROUTE: with "Harness cost optimization" on, the brain slider stands where this button is and the three fields are not offered (API.md §11, the brain-route branch).
+  // With "Harness cost optimization" on (the task's `think.mode` is harness, or the read says so) the brain slider stands here instead and the three fields are not offered (API.md §11, §12).
+  // `opts.act`: the pick goes with an approval (`/api/act` takes `think`, checked before anything is approved): `apply()` gives {think} instead of keeping the level first.
   function modelPick(task, opts) {
+    opts = opts || {};
+    if (!task) return ownPick(task, opts);  // a one-off chat is not a task: it has no level, the person picks as before
+    const holder = h("div", {class: "fm-pickhold"});
+    let inner = null, off = false;
+    const useOwn = () => { inner = ownPick(task, opts); holder.replaceChildren(inner.node); if (off) inner.enable(false); return inner; };
+    const useBrain = (slider) => { inner = {kind: "brain", slider, node: slider.node}; holder.replaceChildren(slider.node); if (off) slider.enable(false); return inner; };
+    let ready;
+    if (opts.think && opts.think.mode === "me") ready = Promise.resolve(useOwn());
+    else {
+      const slider = brain({task, think: opts.think, save: false});
+      if (harnessMode(opts.think)) { useBrain(slider); ready = slider.loaded.then(() => inner); }
+      else ready = slider.loaded.then((found) => (found && found.mode === "harness" ? useBrain(slider) : useOwn()));  // no `think` on the row: the read says the mode; no answer (an older board): the three fields
+    }
+    return {
+      node: holder,
+      enable(on) { off = !on; if (inner) (inner.slider ? inner.slider.enable(on) : inner.enable(on)); },
+      apply() {
+        return ready.then((now) => {
+          if (!now.slider) return now.apply();
+          if (!now.slider.changed()) return {};
+          if (opts.act) return {think: now.slider.level()};  // checked with the approval: a refusal approves nothing and keeps nothing
+          return ACTIONS.call("/api/think", {task, step: "set", level: now.slider.level()}, {act: "setting"}).then(() => ({}));
+        });
+      },
+    };
+  }
+
+  function ownPick(task, opts) {
     opts = opts || {};
     const state = {models: [], current: {}, ready: false};
     const model = h("select", {class: "send-body", "aria-label": t("board.new.model")});
@@ -193,7 +348,7 @@ const CHAT = (function () {
     });
     const paintChips = (lang) => chips.forEach((item, at) => { const on = ["en", "zh"][at] === lang; item.classList.toggle("on", on); item.setAttribute("aria-pressed", on ? "true" : "false"); });
     const send = h("button", {type: "button", class: "act primary", title: t("ui.form.send.tip")}, t("desk.send.go"));
-    const pick = modelPick(row.name, {button: true});
+    const pick = modelPick(row.name, {button: true, think: row.think});
     const save = h("button", {type: "button", class: "act", title: t("desk.send.draft.tip")}, t("desk.send.draft"));
     const copy = h("button", {type: "button", class: "ibtn fm-copy", title: t("desk.go.copy"), "aria-label": t("desk.go.copy")}, uiIcon("copy", 15));
     copy.addEventListener("click", () => copyCommand(copy, state.text));
@@ -313,7 +468,7 @@ const CHAT = (function () {
     return "";
   }
   // "New task" (forms d1-d22, F34): one column. The name (from the first words until typed), the big box, a paperclip and the kind as chips; the Model / Thinking effort / Context window
-  // fields (BRAIN-ROUTE: hidden while "Harness cost optimization" is on: the brain slider is there instead); More holds Fork, Knowledge base, Tickets, Reply language and Ask me first,
+  // fields (hidden while "Harness cost optimization" is on: the brain slider is there instead, round 3); More holds Fork, Knowledge base, Tickets, Reply language and Ask me first,
   // with a count of what is set; the first message is behind the eye. Every sentence of help is a hover card. Create is the one button; Cancel is the ✕ and Esc.
   function create(preset) {  // preset: `true` for the sample of the lesson, or {name, kind, domains, text, skill, note, thinking, back} for a skill; `back` opens the place the person came from; `text` is then only the words for the skill
     const state = {skill: "", lang: "en", busy: false, ready: false, pending: false, seq: 0, closed: false, touched: {model: false, thinking: false}, tries: 0, retry: null, timer: null, models: [], options: null, domainList: null, domains: new Set(), linkTypes: [], named: false, problem: "", blocked: ""};
@@ -324,7 +479,7 @@ const CHAT = (function () {
     const kind = {value: "dev"};
     const kindChips = KINDS.map((item) => {
       const chip = h("button", {type: "button", class: "chip fm-kind", "data-kind": item, "aria-pressed": "false", title: t("task.kind." + item)}, t("ui.form.kind." + item));
-      chip.addEventListener("click", () => { kind.value = item; paintKinds(); refresh(); });
+      chip.addEventListener("click", () => { kind.value = item; paintKinds(); slider.kind(item); refresh(); });
       return chip;
     });
     const paintKinds = () => kindChips.forEach((chip) => { const on = chip.dataset.kind === kind.value; chip.classList.toggle("on", on); chip.setAttribute("aria-pressed", on ? "true" : "false"); });
@@ -386,8 +541,14 @@ const CHAT = (function () {
     eye.addEventListener("click", () => { const on = side.hidden; side.hidden = !on; eye.setAttribute("aria-pressed", String(on)); view.box.classList.toggle("fm-prev-on", on); });
     const filledMark = h("span", {class: "fm-mark", hidden: "", tabindex: "0", role: "img"}, uiIcon("agent", 15));
     const top = head(t("board.new.title"), {tip: t("board.new.fixed"), mark: filledMark});
-    const modelRow = h("div", {class: "fm-grid3"},  // BRAIN-ROUTE: not drawn while "Harness cost optimization" is on (the brain slider takes its place); Off: the three fields as here
+    const modelRow = h("div", {class: "fm-grid3", hidden: ""},  // shown once the read says "Harness cost optimization" is off (or the board has no brain back end); on: the brain slider takes its place
       field(t("board.new.model"), model, errs.model, {cls: "new-model", tip: t("ui.form.model.tip")}), field(t("ui.form.thinking"), thinking, errs.thinking, {tip: t("ui.form.thinking.tip")}), field(t("board.new.context"), room, errs.context, {tip: t("desk.set.context.tip")}));
+    // The brain slider (Harness cost optimization on): read for the kind, before the task exists (API §2); its level goes with Create as `think` (API §4) and the three fields are not sent.
+    const slider = brain({kind: kind.value, think: preset && preset !== true && typeof preset.think === "number" ? {level: preset.think} : null});
+    const brainRow = h("div", {class: "fm-field fm-brainrow", hidden: ""}, h("span", {class: "fm-label", title: t("ui.brain.tip")}, t("ui.brain.label")), slider.node);
+    if (preset && preset !== true && typeof preset.think === "number") slider.read();  // Retry: the level the person had set, read again with it
+    const harness = () => slider.mode() === "harness";
+    slider.loaded.then(() => { brainRow.hidden = !harness(); modelRow.hidden = harness(); });
     const back = preset && preset.back ? h("button", {type: "button", class: "act"}, t("dock.back")) : null;
     const view = SERVE.dialog([top.node, blocked,
       h("div", {class: "fm-nt"},
@@ -395,11 +556,12 @@ const CHAT = (function () {
           h("div", {class: "fm-field"}, name, nameErr),
           h("div", {class: "fm-field"}, text, textErr),
           h("div", {class: "fm-line"}, files.attach, files.picker, files.tray, h("span", {class: "fm-grow"}), h("div", {class: "chips fm-kinds", role: "group", "aria-label": t("board.new.kind")}, kindChips)),
-          modelRow, moreBtn, more),
+          modelRow, brainRow, moreBtn, more),
         side),
       SERVE.foot(said, [problem, back, go], eye)], false, {cls: "fm big new-wide", focus: preset && preset !== true && preset.text ? name : text});
     files.zone(view.box);
-    const body = (step) => ({step, name: name.value.trim(), kind: kind.value, source: source.value, text: grill.checked ? text.value.trimEnd() + "\n\nFirst use the skill generic-grill-me: ask me what is unclear." : text.value, model: model.value, thinking: thinking.value, context: sizes.chosen(), lang: state.lang, domains: Array.from(state.domains), links: links.value, skill: state.skill});
+    const body = (step) => ({step, name: name.value.trim(), kind: kind.value, source: source.value, text: grill.checked ? text.value.trimEnd() + "\n\nFirst use the skill generic-grill-me: ask me what is unclear." : text.value,
+      ...(harness() ? {think: slider.level()} : {model: model.value, thinking: thinking.value, context: sizes.chosen()}), lang: state.lang, domains: Array.from(state.domains), links: links.value, skill: state.skill});
     // The knowledge base: the domains this repository's knowledge bases have. None ticked is a valid choice. When there are no domains the box says so and the dialog goes on.
     function drawKb() {
       const list = state.domainList;
@@ -513,7 +675,7 @@ const CHAT = (function () {
     // the form again with it. An answer that fails turns the row red with the server's reason (ACTIONS.run); one that is ok changes nothing here: the server's `making` entry or the row takes the place.
     function place() {
       const sent = {...body("act"), attachments: files.list()};
-      const form = {name: name.value.trim(), kind: kind.value, domains: Array.from(state.domains), text: text.value, skill: state.skill, thinking: thinking.value, source: source.value, links: links.value, lang: state.lang, grill: grill.checked, model: model.value, context: sizes.chosen()};
+      const form = {name: name.value.trim(), kind: kind.value, domains: Array.from(state.domains), text: text.value, skill: state.skill, thinking: thinking.value, source: source.value, links: links.value, lang: state.lang, grill: grill.checked, model: model.value, context: sizes.chosen(), ...(harness() ? {think: slider.level()} : {})};
       const at = new Date().toISOString();
       close();
       ACTIONS.run({path: "/api/create", body: sent, pending: {name: form.name, kind: form.kind, act: "create", since: at, form}}).then(() => SERVE.done(), () => { /* the row says it */ });
@@ -547,7 +709,7 @@ const CHAT = (function () {
         const filled = preset === true ? (found.sample && found.sample.name ? {...found.sample, note: t("board.new.sample")} : null) : preset;
         if (filled) {
           if (filled.name) { name.value = filled.name; state.named = true; }
-          if (filled.kind && KINDS.includes(filled.kind)) { kind.value = filled.kind; paintKinds(); }
+          if (filled.kind && KINDS.includes(filled.kind)) { kind.value = filled.kind; paintKinds(); slider.kind(filled.kind); }
           for (const domain of filled.domains || []) {  // a domain that has no folder yet is offered here too: a `kb` task may learn it
             const same = state.domainList.find((item) => item.toLowerCase() === domain.toLowerCase());
             if (!same) state.domainList.push(domain);
@@ -798,5 +960,5 @@ const CHAT = (function () {
     return card;
   }
 
-  return {panel, stop, withdraw, create, seen, confirm, question, card, fileTray, modelPick, decided: () => decided};
+  return {panel, stop, withdraw, create, seen, confirm, question, card, fileTray, modelPick, brain, brainName, decided: () => decided};
 })();

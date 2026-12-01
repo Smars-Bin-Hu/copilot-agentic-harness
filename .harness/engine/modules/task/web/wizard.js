@@ -11,9 +11,10 @@ const WIZARD = (function () {
   const q = (key, fallback) => (Q.has(key) ? Q.get(key) : fallback);
   const FAKE = q("fake", "") === "1";
   const ONLY = ["programs", "copilot"].includes(q("only", "")) ? q("only", "") : "";
-  const PAGES = ["welcome", "you", "programs", "copilot", "kb", "repos", "review"];  // the bar has the six after welcome
-  const SEGMENTS = ["wizard.s.you", "wizard.s.prog", "wizard.s.cop", "wizard.s.kb", "wizard.s.repo", "wizard.s.rev"];
-  const KEEP = "harness.wizard";  // the page to come back to after the language made the page load again
+  const PAGES = ["welcome", "you", "programs", "copilot", "brain", "kb", "repos", "review"];  // the bar has the seven after welcome; "brain" (round 3, F39/F41): Harness cost optimization and the highest level
+  const SEGMENTS = ["wizard.s.you", "wizard.s.prog", "wizard.s.cop", "wizard.s.brain", "wizard.s.kb", "wizard.s.repo", "wizard.s.rev"];
+  const KEEP = "harness.wizard";
+  const REVIEW = PAGES.length - 1, KB = PAGES.indexOf("kb"), REPOS = PAGES.indexOf("repos");  // the page numbers the flow names  // the page to come back to after the language made the page load again
 
   // ------------------------------------------------------------------------------------------------ small pieces
   const el = (tag, cls, ...children) => h(tag, {class: cls}, ...children);
@@ -44,7 +45,8 @@ const WIZARD = (function () {
   // ------------------------------------------------------------------------------------------------ the model: what the page knows
   const M = {
     page: 0, kbsub: 0, st: null, progs: null, ready: null, scan: null, extras: null,
-    name: "", lang: "en", picks: null, filter: "", saved: {you: false, repos: false}, fromReview: false, shortTried: false,
+    name: "", lang: "en", picks: null, filter: "", saved: {you: false, repos: false, brain: false}, fromReview: false, shortTried: false,
+    brain: null,  // {models: "harness" | "me", cap: 0-3 | null}: Harness cost optimization and the highest level, as the board keeps them (read when the page or the review needs them)
     kb: {step: "empty", a: 0, b: 0, err: "", file: ""},
   };
   let api = null, ctl = null, shell = null, readyTimer = 0;
@@ -79,6 +81,9 @@ const WIZARD = (function () {
       account: (fresh) => call("/api/copilot-account", fresh ? {fresh: true} : {}, 8),  // (1.8.38) Settings > Copilot: credits, seat, switches, models
       ready: () => (typeof READY !== "undefined" && READY.fetch ? READY.fetch(true, 8) : call("/api/ready", {live: true}, 8)),  // 1.9.x: from the stream's `ready:live` topic when the board has one
       language: (language) => SERVE.post("/api/language", {language}, true),
+      models: (who) => send("/api/language", {models: who}),  // (round 3) the same endpoint as the language, which waits for its answer (a picker): no ACTIONS. Harness cost optimization: `harness` (on) or `me` (off), API §7
+      cap: (body) => (body && "cap" in body ? ACTIONS.call("/api/think", {step: "cap", cap: body.cap}, {act: "setup"}).then((data) => data.result)  // 0-3 sets, null clears (API §12); not 0-3: 409, nothing written
+        : send("/api/think", {step: "cap"})),  // a read
     };
   }
 
@@ -91,8 +96,9 @@ const WIZARD = (function () {
       name: q("longname", "0") === "1" ? "Maximiliano Alessandro Fern\u00e1ndez-Castellanos de la Vega" : "Alex Rivera",
       lang: q("lang", "en"), ghFound: !missing,
       cop: q("cop", page > 3 ? "done" : "idle"),
-      kb: q("kb", page > 4 || kbsub > 0 ? "done" : "empty"), copyAt: 0, copyStatic: q("kb", "") === "copy",
+      kb: q("kb", page > 5 || kbsub > 0 ? "done" : "empty"), copyAt: 0, copyStatic: q("kb", "") === "copy",
       sqlcmd: false, signed: false, repos: Array.from({length: 0}), savedRepos: [], codeAt: 0, copAt: 0, ranHarness: false,
+      models: q("models", "harness"), cap: q("cap", "") === "" ? null : Number(q("cap", "")),  // ?models=me ?cap=0..3 (?cap=9: the next set is refused, as a 409)
     };
     const NAMES = ["orders-service", "billing-pipeline", "data-platform-ingestion-nightly-batch-jobs-for-the-warehouse-and-the-reporting-layer", "kb-tools", "web-frontend", "customer-events-stream", "finance-reports", "dbt-models", "airflow-dags", "ml-feature-store", "infra-terraform", "notebooks", "api-gateway", "sandbox"];
     const count = Number(q("repos", String(NAMES.length)));
@@ -200,6 +206,11 @@ const WIZARD = (function () {
       ready: () => done(ready(), 20),
       account: () => done(fakeAccount(q("acct", "ok")), 20),  // ?acct=ok | unlimited | over | out | low | policy | org | none | reading
       language: (language) => { F.lang = language; return done({language}); },
+      models: (who) => { F.models = who; return done({language: F.lang, models: who}); },
+      cap: (body) => {
+        if (body && "cap" in body) { if (F.cap === 9 || !(body.cap === null || [0, 1, 2, 3].includes(body.cap))) return fail("The request is not valid."); F.cap = body.cap; }
+        return done({cap: F.cap === 9 ? null : F.cap});
+      },
       fake: F,
     };
   }
@@ -209,8 +220,9 @@ const WIZARD = (function () {
     // is the part of the bar (0..5) already fine by what the computer says?
     1: () => Boolean(M.progs && M.progs.all_found),
     2: () => Boolean(copilotSignedIn(copilotLine())),
-    3: () => Boolean(M.st && M.st.kb && M.st.kb.here && M.extras && !kbRest()),
-    4: () => Boolean(M.saved.repos || (M.scan && M.scan.rows.some((row) => row.picked))),
+    3: () => Boolean(M.saved.brain),  // asked once in each walk: the switch has a default, the page says it
+    4: () => Boolean(M.st && M.st.kb && M.st.kb.here && M.extras && !kbRest()),
+    5: () => Boolean(M.saved.repos || (M.scan && M.scan.rows.some((row) => row.picked))),
   };
   const fine = (page) => (known[page - 1] ? known[page - 1]() : false);
   // (1.8.32) What the person chose, as saved: the rows the scan marks as chosen, plus what was saved in this visit; the Welcome page counts this, never the number found
@@ -219,11 +231,11 @@ const WIZARD = (function () {
     return rows.filter((row) => row.picked || row.in_root || (M.saved.repos && M.picks && M.picks.has(row.path))).length;
   }
   // (1.8.32) "about N min" for Welcome: one minute for each page that will really show (the pages already fine are skipped), and the review
-  const minutes = () => Math.max(1, [1, 2, 3, 4, 5].filter((page) => !fine(page)).length + 1);
+  const minutes = () => Math.max(1, [1, 2, 3, 4, 5, 6].filter((page) => !fine(page)).length + 1);
   function nextFrom(page, step) {  // the next page that is not already fine; the review and the welcome are never skipped
     let at = page + step;
-    while (at > 1 && at < 6 && fine(at)) at += step;
-    return Math.max(0, Math.min(6, at));
+    while (at > 1 && at < REVIEW && fine(at)) at += step;
+    return Math.max(0, Math.min(REVIEW, at));
   }
   function go(page, sub) {
     M.page = page;
@@ -231,7 +243,7 @@ const WIZARD = (function () {
     try { sessionStorage.setItem(KEEP, JSON.stringify({page})); } catch (error) { /* a reload then starts at the welcome */ }
     render();
   }
-  const forward = () => { if (M.fromReview) { M.fromReview = false; go(6); } else go(nextFrom(M.page, 1)); };
+  const forward = () => { if (M.fromReview) { M.fromReview = false; go(REVIEW); } else go(nextFrom(M.page, 1)); };
   const backward = () => { M.fromReview = false; go(nextFrom(M.page, -1)); };
   const leave = () => location.assign("/");
 
@@ -563,6 +575,73 @@ const WIZARD = (function () {
     }};
   };
 
+  // (round 3, F35, F39, F41; brain-route API §7, §12, §13) Harness cost optimization: On (`models: harness`, the default: the brain slider in every window) or Off (`me`: Model, Thinking
+  // effort and Context window come back), and when On the highest level a task may reach (Off / Deep / Smart / Max / No limit, default No limit). The switch's card says what On really does
+  // (API §13, items 1-3) and what both do (4-5); never "by stage", never a spending limit. The wizard saves both with Continue, Skip keeps the defaults; Settings (`opts.bare`) saves each pick at once,
+  // and a refusal (409) says so in one line and puts the pick back.
+  const CAPS = [0, 1, 2, 3, null];
+  const capName = (cap) => (cap === null || cap === undefined ? t("ui.brain.cap.none") : t("desk.rw.brain." + ["off", "deep", "smart", "max"][cap]));
+  const brainNow = () => (M.brain ? Promise.resolve(M.brain) : api.cap().then((found) => found, () => ({cap: null})).then((found) => {
+    M.brain = {models: (M.st && M.st.models) || "harness", cap: found && Number.isInteger(found.cap) ? found.cap : null};
+    return M.brain;
+  }));
+  const optCard = () => [t("ui.brain.opt.h"), t("ui.brain.opt.on"), "\u2022 " + t("ui.brain.opt.1"), "\u2022 " + t("ui.brain.opt.2"), "\u2022 " + t("ui.brain.opt.3"), t("ui.brain.opt.off"), t("ui.brain.opt.both"), "\u2022 " + t("ui.brain.opt.4"), "\u2022 " + t("ui.brain.opt.5")].join("\n");
+  function seg(label, values, now, nameOf, pick) {  // a row of two to five buttons, one pressed; `pick(value)` returns a promise in Settings (a refusal puts the pressed one back)
+    const row = el("div", "wz-seg");
+    row.setAttribute("role", "radiogroup"); row.setAttribute("aria-label", label);
+    const paint = (value) => { for (const b of row.children) { const on = b._value === value; b.classList.toggle("on", on); b.setAttribute("aria-checked", String(on)); } };
+    for (const value of values) {
+      const b = h("button", {type: "button", role: "radio", "aria-checked": "false"}, nameOf(value));
+      b._value = value;
+      b.addEventListener("click", () => {
+        const was = row.querySelector(".on") ? row.querySelector(".on")._value : undefined;
+        if (was === value) return;
+        paint(value);
+        Promise.resolve(pick(value)).catch(() => paint(was));
+      });
+      row.append(b);
+    }
+    paint(now);
+    return row;
+  }
+  parts.brain = function (box, opts) {
+    const holder = el("div"), said = el("p", "wz-err"), note = el("p", "wz-saved", "");
+    said.hidden = true;
+    let pick = null, timer = 0;
+    const saved = () => { if (!opts.bare) return; opts.next(); note.textContent = "\u2713 " + t("settings.saved"); clearTimeout(timer); timer = setTimeout(() => { note.textContent = ""; }, 4000); };
+    const refuse = (error) => { said.textContent = errorText(error); said.hidden = false; throw error; };
+    function paint() {
+      const b = pick;
+      const on = b.models !== "me";
+      const optSeg = seg(t("ui.brain.opt.h"), ["harness", "me"], b.models, (v) => t(v === "me" ? "ui.brain.opt.offword" : "ui.brain.opt.onword"), (value) => {
+        said.hidden = true;
+        b.models = value;
+        if (!opts.bare) { paint(); opts.changed(); return null; }
+        return api.models(value).then(() => { M.brain = {...b}; if (M.st) M.st.models = value; saved(); paint(); }, (error) => { b.models = value === "me" ? "harness" : "me"; refuse(error); });
+      });
+      const capSeg = seg(t("ui.brain.cap.h"), CAPS, b.cap, capName, (value) => {
+        said.hidden = true;
+        const was = b.cap;
+        b.cap = value;
+        if (!opts.bare) { opts.changed(); return null; }
+        return api.cap({cap: value}).then((found) => { b.cap = found && Number.isInteger(found.cap) ? found.cap : null; M.brain = {...b}; saved(); }, (error) => { b.cap = was; refuse(error); });
+      });
+      put(holder,
+        el("div", "wz-field", h("span", {class: "cap", tabindex: "0", title: optCard()}, t("ui.brain.opt.h")), optSeg, el("div", "hint", t(on ? "ui.brain.opt.hint.on" : "ui.brain.opt.hint.off"))),
+        on ? el("div", "wz-field", h("span", {class: "cap", tabindex: "0", title: t("ui.brain.cap.tip")}, t("ui.brain.cap.h")), capSeg, el("div", "hint", t("ui.brain.cap.hint"))) : null);
+    }
+    put(box, ...head(opts, "wizard.s.brain", t("wizard.b.title"), t("wizard.b.sub")), holder, said, note);
+    brainNow().then((found) => { pick = {...found}; paint(); opts.changed(); });
+    const commit = () => {  // the wizard: both answers with Continue (the highest level only while On)
+      if (!pick) return null;
+      said.hidden = true;
+      return api.models(pick.models).then(() => (pick.models === "me" ? null : api.cap({cap: pick.cap}))).then(() => {
+        M.brain = {...pick}; if (M.st) M.st.models = pick.models; M.saved.brain = true; opts.next();
+      }, (error) => { said.textContent = errorText(error); said.hidden = false; });
+    };
+    return {stop() { clearTimeout(timer); }, foot: () => ({back: true, later: {note: t("wizard.b.skipnote")}, why: "", main: {label: t("wizard.cont"), off: !pick, go: commit}})};
+  };
+
   parts.kb = function (box, opts) {
     const sub = M.kbsub;
     const list = subs();
@@ -841,7 +920,7 @@ const WIZARD = (function () {
   parts.review = function (box, opts) {
     const holder = el("div");
     let summary = null, finishing = false;
-    const where = {you: [1], programs: [2], copilot: [3], kb: [4, 0], packs: [4, 1], connections: [4, 2], repos: [5]};
+    const where = {you: [1], programs: [2], copilot: [3], brain: [4], kb: [KB, 0], packs: [KB, 1], connections: [KB, 2], repos: [REPOS]};
     const said = el("p", "wz-err"); said.hidden = true;
     function again(button) {
       if (typeof SETTINGS !== "undefined") { toSettings("network"); return; }
@@ -856,7 +935,12 @@ const WIZARD = (function () {
     }
     function paint() {
       if (!summary) { put(holder, ); return; }
-      const ok = summary.rows.filter((row) => row.done), no = summary.rows.filter((row) => !row.done);
+      const rows = summary.rows.slice();
+      if (M.brain && !rows.some((row) => row.id === "brain")) {  // (round 3) cost optimization, from what the board keeps: never a thing to fix, so a done row after Copilot
+        const at = rows.findIndex((row) => row.id === "copilot");
+        rows.splice(at < 0 ? rows.length : at + 1, 0, {id: "brain", done: true, label: t("wizard.v.brain"), detail: M.brain.models === "me" ? t("ui.brain.opt.offword") : t("ui.brain.opt.onword") + " \u00b7 " + t("ui.brain.cap.h") + ": " + capName(M.brain.cap)});
+      }
+      const ok = rows.filter((row) => row.done), no = rows.filter((row) => !row.done);
       if (title) title.textContent = t(no.length ? "wizard.v.title.check" : "wizard.v.title");
       const parts = [];
       if (ok.length) parts.push(el("div", "wz-grp", h("h4", null, t("wizard.v.done")), el("div", "wz-donegrid", ok.map((row) => el("div", "wz-d", dot("ok"), h("b", null, row.label), h("span", {class: "s", title: valueText(row)}, valueText(row)))))));
@@ -870,7 +954,7 @@ const WIZARD = (function () {
     }
     put(box, ...head(opts, "wizard.s.rev", t("wizard.v.title.check"), t("wizard.v.sub")), holder, said);
     const title = box.querySelector("h1");  // "Ready to go" only when nothing is left to set up (1.8.32)
-    api.setup("summary").then((found) => { summary = found; paint(); }, (error) => { said.textContent = errorText(error); said.hidden = false; });
+    api.setup("summary").then((found) => { summary = found; return brainNow().catch(() => null).then(() => paint()); }, (error) => { said.textContent = errorText(error); said.hidden = false; });
     const confirm = () => { finishing = true; opts.changed(); said.hidden = true; return api.setup("finish").then(() => { try { sessionStorage.removeItem(KEEP); } catch (error) { /* nothing kept */ } return toEnter(); }, (error) => { finishing = false; said.textContent = errorText(error); said.hidden = false; opts.changed(); }); };
     const lacking = () => (summary ? summary.rows.filter((row) => row.required && !row.done).map((row) => row.label) : []);  // what Confirm needs: the server refuses too (409)
     return {stop() {}, foot: () => { const need = lacking(); return {back: true, later: null, why: need.length ? t("wizard.v.need", {what: need.join(", ")}) : "", main: {label: t("wizard.v.go"), off: !summary || finishing || need.length > 0, go: confirm}}; }};
@@ -979,7 +1063,7 @@ const WIZARD = (function () {
       old.replaceWith(content);
       shell.content = content;
       root.classList.toggle("wz-hello", name === "welcome");
-      shell.count.textContent = M.page && !ONLY ? t("wizard.step", {n: M.page, m: 6}) : "";
+      shell.count.textContent = M.page && !ONLY ? t("wizard.step", {n: M.page, m: REVIEW}) : "";
       ctl = parts[name](content, {changed: drawFoot, rerender: render, next: forward, back: backward, jump: (page) => go(page)});
       drawn = {page: M.page, sub: M.kbsub};
       drawFoot();
@@ -1141,12 +1225,12 @@ const WIZARD = (function () {
       if (ONLY) page = ONLY === "programs" ? 2 : 3;
       else if (!Number.isFinite(page) || !q("page", "")) {
         page = 0;
-        try { const kept = JSON.parse(sessionStorage.getItem(KEEP) || "null"); if (kept && Number.isInteger(kept.page)) page = Math.max(0, Math.min(6, kept.page)); sessionStorage.removeItem(KEEP); } catch (error) { page = 0; }
+        try { const kept = JSON.parse(sessionStorage.getItem(KEEP) || "null"); if (kept && Number.isInteger(kept.page)) page = Math.max(0, Math.min(REVIEW, kept.page)); sessionStorage.removeItem(KEEP); } catch (error) { page = 0; }
       }
-      M.page = Math.max(0, Math.min(6, page));
+      M.page = Math.max(0, Math.min(REVIEW, page));
       M.kbsub = Number(q("kbsub", "0")) || 0;
-      if (FAKE && M.page === 5 && !M.picks) M.picks = new Set([0, 1, 3].map((n) => M.scan.rows[n]).filter(Boolean).map((row) => row.path));
-      const needs = M.page === 4 && M.kb.step === "done" ? loadExtras() : Promise.resolve();
+      if (FAKE && M.page === REPOS && !M.picks) M.picks = new Set([0, 1, 3].map((n) => M.scan.rows[n]).filter(Boolean).map((row) => row.path));
+      const needs = M.page === KB && M.kb.step === "done" ? loadExtras() : Promise.resolve();
       return needs.then(() => pollReady()).then(() => {
         render();
         readyTimer = setInterval(() => { if (!document.hidden && !(ctl && M.page === 3)) pollReady(); }, 5000);
@@ -1158,10 +1242,10 @@ const WIZARD = (function () {
   // `prepare()` reads what the pages know (again each time). `mount(name, box, hooks)` draws one page bare: no title, no bar, no Back or Later. The page's own button is made by the caller from `foot()`:
   // {main: {label, off, go}}; `hooks.changed()` says when it may have changed, `hooks.saved()` when the page saved and wanted to go on. The kb page stays on its first small page (the import).
   // (1.8.41) a section reads only what it shows (NEEDS). Programs and Copilot read again on their own every few seconds: once read in this window they draw at once and the read runs behind.
-  const NEEDS = {you: ["st"], programs: ["progs"], copilot: ["ready"], kb: ["st"], repos: ["st", "scan"]};
+  const NEEDS = {you: ["st"], brain: ["st"], programs: ["progs"], copilot: ["ready"], kb: ["st"], repos: ["st", "scan"]};
   function prepare(id) {
     if (!api) api = FAKE ? fakeApi() : realApi();
-    M.picks = null; M.extras = null; M.kbsub = 0; M.fromReview = false; M.kb.send = null; M.kb.sent = false;
+    M.picks = null; M.extras = null; M.kbsub = 0; M.fromReview = false; M.kb.send = null; M.kb.sent = false; M.brain = null;
     const needs = NEEDS[id] || ["st", "progs", "ready", "scan"];
     const run = load(needs).then(() => {
       if (!needs.includes("scan")) return;

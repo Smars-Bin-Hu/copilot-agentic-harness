@@ -156,6 +156,7 @@
    "/api/act": 10,
    "/api/autorun/stop": 1,
    "/api/compact": 1,
+   "/api/guardon": 1,
    "/api/report/save": 1,
    "/api/resume": 2,
    "/api/send": 1,
@@ -746,7 +747,8 @@
    "/api/guardon": {
     "callers": [
      "desk.js",
-     "lobby.js"
+     "lobby.js",
+     "super.js"
     ]
    },
    "/api/hook-ack": {

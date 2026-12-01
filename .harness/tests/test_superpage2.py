@@ -197,7 +197,7 @@ assert.strictEqual(env.refreshes, 1);
 node = G.line(home("applied"));  // a talk that is a moment behind: the page keeps what the board said
 text = node.textContent;
 assert.ok(text.includes("Undone") && text.includes("Redo") && !text.includes("Correct"), text);
-assert.ok(node.className.includes("undone"));
+assert.ok((node.className.includes("sfd") ? node.children[0] : node).className.includes("undone"));  // F12: a finished change is wrapped in its countdown box
 posts.length = 0;
 node.byClass("sg-btn").find((b) => b.textContent === "Redo").click();
 assert.deepStrictEqual(posts.map((p) => p.body), [{op: "redo", change: "H4"}]);

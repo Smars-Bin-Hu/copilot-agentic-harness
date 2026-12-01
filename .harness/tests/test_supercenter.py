@@ -68,11 +68,9 @@ class CenterPageTests(unittest.TestCase):
         self.assertEqual(script.count("setInterval("), 2)  # the accept countdown and the wait for a reopen: this step adds none
         self.assertNotIn("setTimeout(drawNotes", script)
 
-    def test_the_workbench_turns_the_centre_on_only_in_the_deck(self) -> None:
+    def test_the_super_pane_turns_the_centre_on(self) -> None:
         script = source("workbench.js")
-        self.assertIn('superView.centre(mode === "wb")', script)
-        self.assertIn("superView.centre(false)", script)
-        self.assertIn('queueNode.querySelectorAll(".sa-bl")', script)
+        self.assertIn("if (superView.centre) superView.centre(true);", script)  # 1.9: the wait cards are rows of the chat; the board's list is the queue
 
     def test_the_header_is_the_top_bar_and_report_goes_through_ask(self) -> None:
         script, bench = source("super.js"), source("workbench.js")
@@ -80,7 +78,8 @@ class CenterPageTests(unittest.TestCase):
         self.assertIn("reportBtn.disabled = Boolean(talkOff()) || thinkingNow()", script)
         self.assertIn('SERVE.call("/api/super/settings", {}, 30)', script)
         self.assertIn('{set: {stop_summary: !stopSum}}', script)
-        self.assertIn('top.insertBefore(hbarNode, batt)', bench)
+        self.assertIn("quick.append(reportBtn, sumBtn, SUPERDAY.button", script)  # S3: Report, Stop summary and Today sit in the row above the input
+        self.assertNotIn("hbarNode", bench)
 
 
 @unittest.skipUnless(NODE, "node is not installed")

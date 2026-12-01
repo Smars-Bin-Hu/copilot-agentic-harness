@@ -56,7 +56,7 @@ class CompanionTests(unittest.TestCase):
         self.assertIn("window.focus()", self.js)
         self.assertIn('pop.front(task || "")', self.js)
         self.assertIn('front: (task) => { setMode("super"); if (task && workbench) workbench.openTask(task); }', source("board.js"))
-        self.assertIn("openTask: (name) =>", source("workbench.js"))
+        self.assertIn("function openTask(name) { if (name && win) win.open(name); }", source("workbench.js"))
         self.assertIn('options.front(task || "")', source("super.js"))
 
     def test_the_window_asks_nothing_from_the_server(self) -> None:

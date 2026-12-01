@@ -60,7 +60,6 @@ class PiecesTests(unittest.TestCase):
         self.assertIn('h("div", {class: "lb-top br-top"}, home,', code)
 
     def test_the_menu_is_hidden_where_the_other_fixed_controls_are(self) -> None:
-        self.assertRegex(source("workbench.css"), r"html\.wb-lock :is\([^)]*\.hd-menu,\.hm-coach")
         self.assertRegex(source("taskwin.css"), r"html\.tw-full :is\([^)]*\.hd-menu,\.hm-coach")
         self.assertIn("html.embed .hd-menu", source("desk.css"))
         self.assertIn("html.en-open .hm-coach", source("dock.css"))

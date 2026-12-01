@@ -82,7 +82,7 @@ html[data-theme="dark"]{--wbp-id0:#7cc4ff;--wbp-id1:#f59ad0;--wbp-id2:#b8f27c;--
 .wbp-look.wbp-k-err .wbp-why{color:var(--bad)}.wbp-look.wbp-k-wait .wbp-why{color:var(--hot)}
 
 /* the card of a task, on a hover */
-.wbp-hover{position:fixed;z-index:200;width:300px;max-width:calc(100vw - 16px);background:var(--pop);border:1px solid var(--line2);border-radius:12px;padding:12px 14px;box-shadow:var(--glass-shadow);font-size:12.5px;pointer-events:none}
+.wbp-hover{position:fixed;z-index:200;width:300px;max-width:calc(100vw - 16px);background:var(--pop);border:1px solid var(--line2);border-radius:12px;padding:12px 14px;box-shadow:var(--glass-shadow);font-size:12.5px;pointer-events:auto;user-select:text;-webkit-user-select:text}  /* S13: the card stays while the pointer is on it, its text can be selected */
 .wbp-hover h4{margin:0 0 2px;font:600 13px var(--mono);overflow-wrap:anywhere}
 .wbp-hs{color:var(--tx);font-size:12px;margin-bottom:8px}
 .wbp-hover dl{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;margin:0}
@@ -195,3 +195,38 @@ html.lite .wbp-intro,html.lite .wbp-in .wb-main{animation:none}
 .wbp-rkav{position:absolute;left:4px;top:2px;display:flex;gap:2px;align-items:center}
 .wbp-rkn{font:600 12.5px var(--mono);color:var(--hot-dot,#e8a93c);text-align:right}
 .wbp-btn{color:var(--hot-dot,#e8a93c);font-weight:600;margin-left:4px}
+
+/* Runtime (F13, wbpanels.js runtimeNode): five totals, then one row per agent with fixed columns: name, waited, worked, Credits, context, marks, one action */
+.wbp-rtot{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-bottom:12px}
+.wbp-rt1{border:1px solid var(--line2);border-radius:10px;padding:8px 10px;min-width:0}
+.wbp-rt1 b{display:block;font-size:17px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wbp-rt1 span{display:block;font-size:11.5px;color:var(--soft);overflow-wrap:anywhere}
+.wbp-rt1.hot b{color:var(--hot)}
+.wbp-rtab{display:flex;flex-direction:column}
+.wbp-rrow{display:grid;grid-template-columns:minmax(0,1fr) 86px 76px 64px 96px 82px 132px;align-items:center;gap:8px;padding:6px 8px;border-bottom:1px solid var(--line);font-size:12.5px;min-width:0}
+.wbp-rrow.look{background:var(--hot-row);box-shadow:inset 3px 0 0 var(--hot-dot);border-radius:6px}
+.wbp-rhead{font-size:11px;color:var(--soft);border-bottom:1px solid var(--line2)}
+.wbp-rn{display:flex;align-items:center;gap:8px;min-width:0}
+.wbp-rn .wbp-nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink);text-decoration:none;font-family:var(--mono)}
+.wbp-rn .wbp-nm:hover{text-decoration:underline}
+.wbp-rw{white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--soft)}
+.wbp-rw.hot{color:var(--hot);font-weight:600}
+.wbp-rc{display:flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums;color:var(--soft)}
+.wbp-rcb{flex:1 1 auto;height:5px;border-radius:3px;background:var(--track);overflow:hidden;min-width:24px}
+.wbp-rcb b{display:block;height:100%;background:var(--soft)}
+.wbp-rc.hot{color:var(--hot)}
+.wbp-rc.hot .wbp-rcb b{background:var(--hot-dot)}
+.wbp-rm{display:flex;gap:4px;flex-wrap:nowrap}
+.wbp-mk{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;border:1px solid var(--line2);color:var(--hot);background:var(--card)}
+.wbp-mk svg{width:13px;height:13px}
+.wbp-mk-error{color:var(--bad);border-color:var(--bad-line)}
+.wbp-ra{display:flex;justify-content:flex-end}
+.wbp-ra .act{white-space:nowrap}
+.wbp-runtime .wbp-ok{padding:10px 2px}
+.wbp-bossring{fill:none;stroke:var(--ink);stroke-width:2}
+@media (max-width:640px){
+  .wbp-rtot{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .wbp-rrow{grid-template-columns:repeat(4,minmax(0,auto));grid-template-areas:"n n m a" "w k r c";row-gap:4px;justify-content:space-between}
+  .wbp-rrow>:nth-child(1){grid-area:n}.wbp-rrow>:nth-child(2){grid-area:w}.wbp-rrow>:nth-child(3){grid-area:k}.wbp-rrow>:nth-child(4){grid-area:r}.wbp-rrow>:nth-child(5){grid-area:c}.wbp-rrow>:nth-child(6){grid-area:m}.wbp-rrow>:nth-child(7){grid-area:a}
+  .wbp-rhead{display:none}
+}

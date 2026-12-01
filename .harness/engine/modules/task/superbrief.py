@@ -111,23 +111,44 @@ def todo_lines(text: Optional[str]) -> List[str]:
     return [f"todo: {done}/{total} steps done"] + ([first] if first else [])
 
 
+NEW_CHAT_BRIEF_CHARS = 1500  # the head start of a new chat that takes a task over (`handover`)
+HANDOVER_HEAD = "Where the task stands now (a head start from its files; read TASK.md and the other files as usual, they win):"
+
+
+def file_lines(folder: Path) -> List[str]:
+    """The lines read from TASK.md, LOG.md and QUESTIONS.md of a task folder, 64 KB each at most. A file that cannot be read gives an `unreadable` line, a file that is not there none."""
+    lines: List[str] = []
+    for name, make in (("TASK.md", task_lines), ("LOG.md", log_line), ("QUESTIONS.md", question_line)):
+        try:
+            text = read(folder / name)
+        except (OSError, ValueError):
+            lines.append("status: unreadable" if name == "TASK.md" else "last log: unreadable" if name == "LOG.md" else "open question: unreadable")
+            continue
+        if name == "TASK.md":
+            lines += task_lines(text)
+        else:
+            line = make(text)
+            if line:
+                lines.append(line)
+    return lines
+
+
+def handover(root: Path, task: str, limit: int = NEW_CHAT_BRIEF_CHARS) -> str:
+    """The head start for a new chat that takes the task over (1.9, from the session router of 1.8.60): a fixed line, then status, doing now, next, the newest LOG entry and the first open question,
+    at most `limit` characters (cut with `…`). It never raises and never says the files can be skipped: the task files win. `task` is the repository-relative path of the task folder."""
+    try:
+        lines = [line for line in file_lines(tasks.task_dir(Path(root), task)) if not line.startswith("updated:")]
+        text = "\n".join([HANDOVER_HEAD] + lines)
+    except Exception:  # noqa: BLE001 - a brief must never stop a message
+        text = HANDOVER_HEAD + "\nstatus: unreadable"
+    return text if len(text) <= limit else text[:max(limit, 1) - 1].rstrip() + "…"
+
+
 def brief(root: Path, row: Dict[str, Any]) -> str:
     """The brief of the task of `row`, at most BRIEF_CHARS (cut with `…`). Reads TASK.md, LOG.md and QUESTIONS.md of the task folder, 64 KB each at most."""
     try:
         folder = tasks.task_dir(Path(root), str(row.get("task") or ""))
-        lines: List[str] = []
-        for name, make in (("TASK.md", task_lines), ("LOG.md", log_line), ("QUESTIONS.md", question_line)):
-            try:
-                text = read(folder / name)
-            except (OSError, ValueError):
-                lines.append("status: unreadable" if name == "TASK.md" else "last log: unreadable" if name == "LOG.md" else "open question: unreadable")
-                continue
-            if name == "TASK.md":
-                lines += task_lines(text)
-            else:
-                line = make(text)
-                if line:
-                    lines.append(line)
+        lines = file_lines(folder)
         if row.get("paused_since"):
             lines.append(f"paused: since {row.get('paused_since')}" + (f" by {row['paused_by']}" if row.get("paused_by") else ""))
         found = chat_line(row)

@@ -21,7 +21,7 @@ from typing import Any, Dict
 
 from core import messages, tasks
 
-from . import chatnew, chatsend, skillsend, task as task_ops, taskreopen, taskreview, tasklife, vslink
+from . import chatnew, chatsend, skillsend, task as task_ops, taskreopen, taskreview, tasklife, thinkfacts, vslink
 from .common import CommandError
 
 MAX_TEXT = 10000  # characters of what the person types
@@ -38,13 +38,19 @@ def model_why(error: CommandError) -> str:
     return next((why for why in ("thinking", "context", "model") if str(error) == messages.text(f"create.refused.{why}")), "model")
 
 
-def first_message(root: Any, name: str, lang: str, text: str, reopen: bool = False, after: bool = False) -> str:
+def first_message(root: Any, name: str, lang: str, text: str, reopen: bool = False, after: bool = False, *, brief: bool = False) -> str:
     """The first message of a new chat: the skill, the fixed "go on with the task" words (in the language chosen; `[ZH]` after them so the slash stays first), then the person's text as typed.
-    `reopen` (a closed task): the words tell the agent to open the task again first (`board.reopen.words`)."""
+    `reopen` (a closed task): the words tell the agent to open the task again first (`board.reopen.words`). `brief` (1.9: the board moves the task to a new chat by itself): after the text, a short
+    head start of the task's files (`superbrief.handover`); the agent still reads the files."""
     key = "board.after.words" if after else "board.reopen.words" if reopen else "board.go.words"
     words = messages.table(lang).get(key) or messages.table("en")[key]
     head = f"/{SKILL} " + words.format(task=name) + (" " + chatsend.ZH_MARK if lang == "zh" else "")
-    return head + "\n\n" + text if text else head  # 1.8.21: a closed task may be reopened (or checked) with no words of the person
+    head = head + "\n\n" + text if text else head  # 1.8.21: a closed task may be reopened (or checked) with no words of the person
+    if brief:
+        from . import superbrief  # it reads the task files; loaded when a brief is asked for
+
+        head = head + "\n\n" + superbrief.handover(root, name if "/" in name else f"{tasks.TASKS_DIR}/{name}")
+    return head
 
 
 def confirm_waits(link: Any, task: str) -> bool:
@@ -97,7 +103,7 @@ def send(board: Any, data: Dict[str, Any]) -> Dict[str, Any]:
         if "model" in data:
             model = chatnew.model_of(data, link.model_list())
         else:
-            model = chatsend.model_of(found)
+            model = thinkfacts.pick(root, link, task, found)[0]  # (1.9) the thinking level of the task, or its own model when the person picks
     except CommandError as error:
         return refusal(model_why(error))
     try:

@@ -74,6 +74,7 @@ from core import company, programs as core_programs, reinstall, setup as core_se
 from . import chatrounds, testrecord
 from . import boardlook, boardstream, boardtopics, hookserve, judgeguard, taskparts
 from . import kbview
+from . import thinkfacts, thinklevel
 from . import bundlejob, setupjob
 from . import taskfileedit
 from . import skillsend
@@ -97,7 +98,7 @@ KNOWN_POST = frozenset((
     "/api/intake", "/api/integrity", "/api/kb", "/api/language", "/api/live", "/api/machine", "/api/making", "/api/meter", "/api/pair", "/api/queue",
     "/api/reach", "/api/ready", "/api/reboard", "/api/reopen", "/api/report/save", "/api/resume", "/api/rewind", "/api/rounds", "/api/run", "/api/send", "/api/setting",
     "/api/setup", "/api/shutdown", "/api/skill", "/api/status", "/api/steer", "/api/stop", "/api/super", "/api/super/ask", "/api/super/history",
-    "/api/super/history/act", "/api/super/learned", "/api/super/loops", "/api/super/preview", "/api/super/pulse", "/api/super/recharge", "/api/super/route", "/api/super/seen", "/api/super/send",
+    "/api/super/history/act", "/api/think", "/api/super/learned", "/api/super/loops", "/api/super/preview", "/api/super/pulse", "/api/super/recharge", "/api/super/route", "/api/super/seen", "/api/super/send",
     "/api/super/settings", "/api/super/day", "/api/super/talk", "/api/super/undo", "/api/super/unqueue", "/api/tell", "/api/term", "/api/title", "/api/undo", "/api/unqueue", "/api/verdict", "/api/void", "/api/wall",
     "/api/wallfolder", "/api/wallpick", "/api/stream", "/api/state", "/api/notice", "/api/part", "/api/look",
 ))  # 1.9.x: the POST paths the handler answers; the meter names any other path `http POST other` (test_meter checks this list against the handler)
@@ -1011,6 +1012,20 @@ class Board:
         if row.get("status") == "open" and (row.get("chat") or {}).get("state") == "busy" and "steer" in self.served:  # the agent is at work in the chat: say something to it, or stop it
             row["actions"] = [item for item in row["actions"] if item["action"] not in ("steer", "stop")] + [{"action": "steer", "command": ""}, {"action": "stop", "command": ""}]
 
+    def _think_rows(self, rows: List[Dict[str, Any]]) -> None:
+        """(1.9) `think` on every open row: the thinking level and what the mark shows (`thinkfacts.light`). From what the rows and the link already hold: no file, no clock."""
+        try:
+            held, who, models = thinkfacts.rules(self.root), thinkfacts.mode(self.root), self.link.model_list()
+        except Exception:  # noqa: BLE001 - a mark is a help: the rows go without it
+            return
+        for row in rows:
+            if row.get("status") != "open":
+                continue
+            try:
+                row["think"] = thinkfacts.light(self.root, row, models, held, who)
+            except Exception:  # noqa: BLE001
+                pass
+
     def _cid_row(self, row: Dict[str, Any]) -> None:
         cid = self.link.cid_of(str(row.get("name") or ""))  # 1.9.x: the row of a task the page made carries the cid of that call, so the page's pending row goes in the frame the real one comes
         if cid:
@@ -1024,6 +1039,7 @@ class Board:
         (by `id`), what a partial build needs to find the order again: the key of the list before the first step (`k0`), after the chat's word (`k1`) and after the asks (`k2`), and whether the
         step changed the row's state (`moved`) or the row waits for an ask (`asked`). `sort`: sort the list between the steps as the full build does."""
         self.link.overlay(rows)
+        self._think_rows(rows)
         info: Dict[int, Dict[str, Any]] = {}
         for row in rows:
             self._cid_row(row)
@@ -1621,6 +1637,13 @@ class Board:
     def set_language(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """The `language` setting of the harness (`en` or `zh`), written to `user.override.json` next to what the person already keeps there, as `task archive --remember` does. A paired browser only.
         The board reads it again at once (`sync_language`), so the answer already carries the new language and an open page loads its texts again."""
+        if "models" in data:  # (1.9) who picks the model: `harness` (the default; the person has the brain slider) or `me`. Kept in the same file as the language; alone, or with a language
+            who = str(data.get("models") or "").strip().lower()
+            if who not in thinkfacts.MODES:
+                raise CommandError(say("serve.refused.request"))
+            self.keep_override(thinkfacts.MODE_KEY, who)
+            if "language" not in data:
+                return {"language": messages.language(), "models": thinkfacts.mode(self.root)}
         wanted = str(data.get("language", "")).strip().lower()
         if wanted not in messages.LANGUAGES:
             raise CommandError(say("serve.language.bad"))
@@ -1629,7 +1652,7 @@ class Board:
             raise CommandError(say("serve.language.env", name=messages.ENVIRONMENT))  # the environment wins over the file: writing the file would change nothing
         self.keep_override("language", wanted)
         self.language_stamp = []  # the file is new: read it at once
-        return {"language": self.sync_language()}
+        return {"language": self.sync_language(), "models": thinkfacts.mode(self.root)}
 
     def set_wall_folder(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """The folder the wallpaper is read from (a paired browser only). Empty: no wallpaper folder. A path that is not a folder on this computer is refused and nothing is written.
@@ -1850,9 +1873,17 @@ class Board:
             result["agent"] = self.after_decision(task, stood, messages.text("desk.outbox.tell.body", codes=", ".join(code for code, _place in stood)))
         return result
 
-    def act(self, action: str, task: str, step: str, code: str = "", n: Any = None, env_name: str = "", who: str = "", reason: str = "", note: str = "", seen: Any = None, void: bool = False, voids: Any = None, no_wake: bool = False) -> Dict[str, Any]:
-        """Run one action. `no_wake` (approve-plan only, 1.8): the person will switch autorun on next, so the board sends the agent nothing. `step`: `preview` or `act` for an approval; pause and resume act at once. `env_name` and `who` (agent or person) are for `test runner` only; `reason` and `note` for `dismiss action`;
+    def act(self, action: str, task: str, step: str, code: str = "", n: Any = None, env_name: str = "", who: str = "", reason: str = "", note: str = "", seen: Any = None, void: bool = False, voids: Any = None, no_wake: bool = False, words: str = "", think: Any = None) -> Dict[str, Any]:
+        """Run one action. `no_wake` (approve-plan only, 1.8): the person will switch autorun on next, so the board sends the agent nothing. `words` and `think` (1.9, an approval that wakes the agent): what the person
+        adds for the agent, sent with the go-on message, and the thinking level to keep on the task from now. Both are checked before the approval is made, and neither is used with `no_wake`. `step`: `preview` or `act` for an approval; pause and resume act at once. `env_name` and `who` (agent or person) are for `test runner` only; `reason` and `note` for `dismiss action`;
         `seen` for `approve-action` only: what the person saw when they pressed View (`outbox.approve_action`)."""
+        if step == "act" and not no_wake and (words or think is not None):
+            if len(words) > chatsend.MAX_NOTE:
+                raise CommandError(self.refusal("text.long"))
+            if think is not None and (isinstance(think, bool) or not isinstance(think, int) or think not in thinklevel.LEVELS):
+                raise CommandError(say("serve.refused.request"))
+        if no_wake:
+            words, think = "", None
         if action in ALL_AT_ONCE:
             if "pause" not in self.actions:
                 raise CommandError(say("serve.action.off", action=action))
@@ -1968,7 +1999,9 @@ class Board:
                 pass
             result["agent"] = "none"
         elif step == "act" and action in WAKING:  # 1.7.38, C13 RB-2: a decision that moves the task on wakes the agent by itself, as an approved call does: no second click on "tell the agent"
-            self.wake_soon(str(result.get("task") or task))  # 1.7.43: in the background; the decision is answered at once, not after VS Code took the message (up to JOB_WAIT on a
+            if think is not None:
+                self.think_keep(str(result.get("task") or task), think)
+            self.wake_soon(str(result.get("task") or task), words)  # 1.7.43: in the background; the decision is answered at once, not after VS Code took the message (up to JOB_WAIT on a
             result["agent"] = "sending"  # work computer). A message that does not go leaves the "go on" card, as before
         if stood and stood.get("task"):
             place = self.place_of(stood)
@@ -2074,7 +2107,7 @@ class Board:
             task_ops.note(again, "title", title or "-")
         return {"title": title}
 
-    def wake_soon(self, task: str) -> None:
+    def wake_soon(self, task: str, words: str = "") -> None:
         """Send the go-on of `wake_go` in the background, and say "starting" from now (1.8.5): on a work computer VS Code can take its time to take the message, and the page must not show the
         go-on card meanwhile. When the message does not go, the mark goes and the card comes back."""
         pre = self.before(task)
@@ -2083,7 +2116,7 @@ class Board:
             mark = self.started.get(task)
 
         def run() -> None:
-            if self.wake_go(task) != "message":
+            if self.wake_go(task, words) != "message":
                 with self.started_lock:
                     if self.started.get(task) is mark:
                         del self.started[task]
@@ -2091,7 +2124,7 @@ class Board:
         self.woken = threading.Thread(target=run, name="board-wake", daemon=True)
         self.woken.start()
 
-    def wake_go(self, task: str) -> str:
+    def wake_go(self, task: str, words: str = "") -> str:
         """The person confirmed the requirement, approved the plan or approved the promote (1.7.38, C13 RB-2): the task now waits with a `go-*` mark, "tell the agent to go on". The board sends that message itself,
         the one the button would send (`kind` go: the fixed text, the notes of the person, the model of the task). `message` when it went; "" when it could not (no chat, VS Code closed, the chat is busy, nothing to send):
         the mark stays and the card still offers the button, so nothing is lost. Never raises."""
@@ -2099,7 +2132,7 @@ class Board:
             found = tasks.read(self.root, task) or {}
             if tasklife.waiting(self.root, task, found)["why"] not in chatsend.GO:
                 return ""
-            self.send({"task": task, "kind": "go", "lang": ""})
+            self.send({"task": task, "kind": "go", "lang": "", "note": words})  # (1.9) `words`: what the person typed in the approval window, as a note of the message
             return "message"
         except Exception:  # noqa: BLE001 - the decision is made; the button is the way back
             return ""
@@ -2182,7 +2215,7 @@ class Board:
         try:
             found = tasks.read(self.root, task) or {}
             made = chatsend.prepare(self.root, task, "answer", "", "", text, "", with_drafts=False)
-            model = chatsend.model_of(found)
+            model, _think = thinkfacts.pick(self.root, self.link, task, found)
             done = self.link.dispatch("steer", task, made["text"], model, [])
         except vslink.Refused as error:
             if error.why == "not-busy" and self.wake(task, text):  # its turn ended a moment ago
@@ -2249,10 +2282,10 @@ class Board:
         try:
             found = tasks.read(self.root, task) or {}
             made = chatsend.prepare(self.root, task, "answer", "", "", text, "", with_drafts=False)
-            model = chatsend.model_of(found)
             pre = self.before(task)
-            done = self.link.dispatch("send", task, made["text"], model, [])
-            self.begin(task, "wake", pre)
+            went = self.placed(task, found, made, [], "send")  # (1.9) a cold, long chat goes on in a new one; a warm, full one is compacted first
+            done, model, think = went["done"], went["model"], went["think"]
+            self.begin(task, "newchat" if went["kind"] else "wake", pre)
         except vslink.Refused as error:
             return self.tell_refusal(error.why)
         except Exception as error:  # noqa: BLE001 - see above
@@ -2261,7 +2294,7 @@ class Board:
             tasklife.set_waiting(self.root, task, None)  # it works again; the card of the wait is gone with the answer
         except Exception:  # noqa: BLE001
             pass
-        self.sent(task, found, "answer", made["text"], done, {"why": "", "lang": made["lang"], "model": model or {}, "drafts": 0, "files": [], "by": "board"})
+        self.sent(task, found, went["kind"] or "answer", went["text"], done, {"why": "", "lang": made["lang"], "model": model or {}, "drafts": 0, "files": [], "by": "board", **({"think": think} if think else {}), **({"place": went["place"]} if went["place"] else {})})
         return ""
 
     # --- talking to the chat (B72) ---------------------------------------------------------------------------------
@@ -2598,9 +2631,9 @@ class Board:
         Copilot Fusion unless `board.one_click_fusion` in the policy `task` is false."""
         if "model" in data:
             return chatnew.model_of(data, self.link.model_list())
-        chosen = chatsend.model_of(tasks.read(self.root, task_ops.resolve(self.root, str(data["task"]))) or {}) if data.get("task") else None
-        if chosen or data.get("task"):
-            return chosen
+        if data.get("task"):
+            task = task_ops.resolve(self.root, str(data["task"]))
+            return thinkfacts.pick(self.root, self.link, task, tasks.read(self.root, task) or {}, fresh=True)[0]  # (1.9) the thinking level of the task decides, or the task's own model when the person picks
         wanted = (config.policy_or_empty(self.root, "task").get("board") or {}).get("one_click_fusion", True)
         return chatnew.one_click_model(self.link.model_list()) if wanted is not False else None
 
@@ -2634,15 +2667,74 @@ class Board:
         why = self.link.check(task, "send")
         return {"text": made["text"], "kind": made["kind"], "lang": made["lang"], "reply": made["reply"], "notes": len(made["notes"]), "drafts": len(made["draft_ids"]), "blocked": self.refusal(why) if why else "", "model": chatsend.model_of(found) or {}}
 
+    # --- where a message of the board goes (1.9, layer 2 of the long-task cost plan) -------------------------------------------
+
+    def chat_in_making(self, task: str) -> bool:
+        """A chat the board makes for this task (a new chat of layer 2, Go on in a new chat) is asked for or sent and is not yet the task's chat. Never raises; False when the link cannot say."""
+        try:
+            found = tasks.read(self.root, task) or {}
+            stage = getattr(self.link, "made_stage", lambda name: "")(str(found.get("name") or task_ops.name_of(task)))
+            return stage in ("asking", "sent", "opening", "lost")
+        except Exception:  # noqa: BLE001
+            return False
+
+    def placed(self, task: str, found: Dict[str, Any], made: Dict[str, Any], files: List[Dict[str, Any]], job: str) -> Dict[str, Any]:
+        """Send a message of the board to the chat the task should use now (`thinkroute.place`): the chat it has; that chat after `/compact` (the message queued behind it: the host runs it when the
+        compaction ends; when it ended first, a plain send); or a new chat made for the task, whose first message is the go-on words, the message and a head start of the task's files.
+        Returns `{done, kind, text, model, think, place}`: `kind` `new-chat` and `text` the first message for a new chat. Only a plain send of an idle chat is placed; a question's answer (`say`), and any
+        failure of the placing itself, go to the chat the task has, as before 1.9. A host that refuses raises as it always did."""
+        place: Optional[Dict[str, Any]] = None
+        try:
+            if job == "send":
+                held = thinkfacts.rules(self.root)
+                facts = thinkfacts.collect_live(self.root, self.link, task, found, False, held)
+                place = thinkfacts.place_of(self.root, task, found, facts, held, self.chat_in_making(task))
+        except Exception:  # noqa: BLE001 - a helper fails open: the chat the task has
+            place = None
+        chat = (place or {}).get("chat", "keep")
+        if chat == "new":
+            with self.__dict__.setdefault("place_lock", threading.Lock()):  # two messages at once must not both make a chat
+                if self.chat_in_making(task):
+                    raise vslink.Refused("not-idle")  # the chat made for an earlier message is not there yet: neither a second one nor the old chat gets this one
+                name = str(found.get("name") or task_ops.name_of(task))
+                first = superdirect.first_message(self.root, task_ops.name_of(task), made["lang"] if made.get("lang") in chatsend.LANGS else "en", made["text"], brief=True)
+                model, think = thinkfacts.pick(self.root, self.link, task, found, fresh=True)
+                done = self.link.create(dict(skillsend.plan(made["lang"] if made.get("lang") in chatsend.LANGS else "en", name), model=model), first, files)
+                skillsend.record(self.root, superdirect.SKILL, "chat", done)
+            self.place_note(task, place)
+            return {"done": done, "kind": "new-chat", "text": first, "model": model, "think": think, "place": place}
+        model, think = thinkfacts.pick(self.root, self.link, task, found)
+        if chat == "compact":
+            gone = self.link.dispatch("send", task, chatsend.COMPACT_TEXT)  # no model: the chat keeps its own
+            self.sent(task, found, "compact", chatsend.COMPACT_TEXT, gone, {"by": "board", "place": place})
+            self.place_note(task, place)
+            try:
+                done = self.link.dispatch("queue", task, made["text"], model, files)
+            except vslink.Refused as error:
+                if error.why != "not-busy":
+                    raise
+                done = self.link.dispatch("send", task, made["text"], model, files)  # the compaction of a small chat ended before the queue went out: the chat is idle again
+        else:
+            done = self.link.dispatch(job, task, made["text"], model, files)
+        return {"done": done, "kind": "", "text": made["text"], "model": model, "think": think, "place": place}
+
+    def place_note(self, task: str, place: Dict[str, Any]) -> None:
+        """One line of the task's history for a compaction or a new chat the board made by itself, with the numbers it decided on. Never raises."""
+        try:
+            with task_ops.locked(self.root, task) as again:
+                task_ops.note(again, "board-" + place["chat"], f"{place['reason']}: history {int(place['history'] or 0)}, reread {int(place['reread'])}, lines {int(place['compact_line'])}/{int(place['new_line'])}")
+        except Exception:  # noqa: BLE001
+            pass
+
     def send(self, data: Dict[str, Any]) -> Dict[str, Any]:
         task, found = self.target(data)
         made = self.message(task, found, data)
-        model = chatsend.model_of(found)
         files = self.files_of(data)
         job = self.say_or(task, "send")
         pre = self.before(task)
         try:
-            done = self.link.dispatch(job, task, made["text"], model, files)
+            went = self.placed(task, found, made, files, job)
+            done, model, think = went["done"], went["model"], went["think"]
         except vslink.Refused as error:
             raise Fallback(self.refusal(error.why), made["text"]) from None
         except Exception as error:  # noqa: BLE001 - the host said no: the person copies the text
@@ -2652,9 +2744,12 @@ class Board:
             tasklife.set_waiting(self.root, task, None)  # the person answered: the card goes now, not when the hook of the new turn has run
         except Exception:  # noqa: BLE001 - the message went; that hook takes the mark away too
             pass
-        extra = {"why": made["why"], "lang": made["lang"], "model": model or {}, "drafts": len(made["draft_ids"]), "files": chatsend.listed(files)}
+        extra = {"why": made["why"], "lang": made["lang"], "model": model or {}, "drafts": len(made["draft_ids"]), "files": chatsend.listed(files), **({"think": think} if think else {}), **({"place": went["place"]} if went["place"] else {})}
         if job == "say":
             extra["skipped"] = done.get("skipped") or []
+        if went["kind"] == "new-chat":
+            self.begin(task, "newchat", pre)
+            return self.sent(task, found, "new-chat", went["text"], done, extra)
         self.begin(task, "say" if job == "say" else made["kind"], pre)
         return self.sent(task, found, "say" if job == "say" else made["kind"], made["text"], done, extra)
 
@@ -2680,7 +2775,7 @@ class Board:
         if problem:
             raise CommandError(self.refusal("text." + problem))
         text = chatsend.with_english(self.root, task, str(data.get("lang", "")), text)
-        model = chatsend.model_of(found)
+        model, think = thinkfacts.pick(self.root, self.link, task, found)
         files = self.files_of(data)
         job = self.say_or(task, kind) if kind == "queue" else kind
         pre = self.before(task)
@@ -2697,7 +2792,7 @@ class Board:
             took = {**took, **{str(name): value for name, value in done["parts"].items()}}  # lane, gate, look, dispatch: where the call spent its time
             took.pop("wait", None)
         log_slow("steer.slow", time.monotonic() - began, took, kind=job)
-        extra = {"model": model or {}, "files": chatsend.listed(files)}
+        extra = {"model": model or {}, "files": chatsend.listed(files), **({"think": think} if think else {})}
         if job == "say":
             extra["skipped"] = done.get("skipped") or []
             try:
@@ -2765,7 +2860,7 @@ class Board:
         found = tasks.read(self.root, task) or {}
         if not kept and data.get("again") is True:  # a turn the board stopped: a short "go on" in the same chat starts the extension again
             text, _problem = chatsend.steer_text(GO_ON, chatsend.reply_of(self.root, task))
-            kept = {"text": text, "model": chatsend.model_of(found), "attachments": []}
+            kept = {"text": text, "model": thinkfacts.pick(self.root, self.link, task, found)[0], "attachments": []}
         if not kept:
             return {"guard": "on", "sent": False}
         pre = self.before(task)
@@ -2979,6 +3074,7 @@ class Board:
         if why:
             raise CommandError(say(f"create.refused.{why}"))
         plan = chatnew.validate(self.root, data, self.link.model_list(), self.link.waiting_names())
+        thinkfacts.plan_new(self.root, self.link, plan, data.get("think"))  # (1.9) the harness picks the model of the first message from the level, unless the person picks models
         text = chatnew.first_message(plan)
         files = self.files_of(data)
         try:
@@ -3014,6 +3110,32 @@ class Board:
         items = chatsend.drafts(self.root, task)
         out.update({"items": items, "count": len(items), "max": chatsend.MAX_DRAFTS})
         return out
+
+    def think_keep(self, task: str, level: Any) -> Dict[str, Any]:
+        """Keep the thinking level on the task (`think.level`, 0 to 3) until the person changes it; one line of history when it changed. Returns the task as it is now."""
+        if isinstance(level, bool) or not isinstance(level, int) or level not in thinklevel.LEVELS:
+            raise CommandError(say("serve.refused.request"))
+        with task_ops.locked(self.root, task) as again:
+            was = thinkfacts.level(again)
+            if was != level:
+                again["think"] = {"level": level, "at": utc_now()}
+                task_ops.note(again, "think-level", f"{thinklevel.NAMES[was]} -> {thinklevel.NAMES[level]}")
+            return dict(again)
+
+    def think(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """The brain slider (1.9). `step` read: what the slider shows (`thinkfacts.view`), for a task, or for the New task form (`kind`, no task: a new chat). `step` set: keep `level` on the task, then the same answer."""
+        step = str(data.get("step", "read"))
+        if not data.get("task"):
+            kind = str(data.get("kind") or "dev")
+            if step != "read" or kind not in tasks.KINDS:
+                raise CommandError(say("serve.refused.request"))
+            return thinkfacts.view(self.root, self.link, "", {"kind": kind, "think": {"level": thinklevel.level_of(data.get("level"))}}, True)
+        task, found = self.target(data)
+        if step == "set":
+            found = self.think_keep(task, data.get("level"))
+        elif step != "read":
+            raise CommandError(say("serve.refused.request"))
+        return thinkfacts.view(self.root, self.link, task, found)
 
     def setting(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """The model and thinking level of the messages the board sends (`chat.model`). Only a model the host lists, only a level that model has. `id` empty: the chat keeps its own."""
@@ -3422,7 +3544,7 @@ def handler_for(board: Board) -> type:
                     return self.answer(200, {"ok": True, **result})
                 except Exception as error:  # noqa: BLE001 - a refusal is shown on the page, as the terminal shows it
                     return self.answer(409, {"ok": False, "error": str(error)})
-            if path in ("/api/send", "/api/steer", "/api/queue", "/api/unqueue", "/api/stop", "/api/resume", "/api/compact", "/api/draft", "/api/setting", "/api/chatconfig", "/api/undo", "/api/rewind", "/api/verdict", "/api/export", "/api/confirm", "/api/answer", "/api/title", "/api/bgstop", "/api/guardon"):  # talk to the chat, its settings, the Gate verdicts: the paired browser, nothing else
+            if path in ("/api/send", "/api/steer", "/api/queue", "/api/unqueue", "/api/stop", "/api/resume", "/api/compact", "/api/draft", "/api/setting", "/api/think", "/api/chatconfig", "/api/undo", "/api/rewind", "/api/verdict", "/api/export", "/api/confirm", "/api/answer", "/api/title", "/api/bgstop", "/api/guardon"):  # talk to the chat, its settings, the Gate verdicts: the paired browser, nothing else
                 if not board.paired(self.token()):
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
                 try:
@@ -3922,7 +4044,7 @@ def handler_for(board: Board) -> type:
             if action not in FREE and not board.paired(self.token()):
                 return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
             try:
-                result = board.act(action, task, step, str(data.get("code", "")), data.get("n"), str(data.get("env", "")), str(data.get("runner", "")), str(data.get("reason", "")), str(data.get("note", "")), data.get("seen"), bool(data.get("void")), data.get("voids"), bool(data.get("no_wake")))
+                result = board.act(action, task, step, str(data.get("code", "")), data.get("n"), str(data.get("env", "")), str(data.get("runner", "")), str(data.get("reason", "")), str(data.get("note", "")), data.get("seen"), bool(data.get("void")), data.get("voids"), bool(data.get("no_wake")), str(data.get("words") or ""), data.get("think"))
             except Exception as error:  # noqa: BLE001 - a refusal is shown on the page, as the terminal shows it
                 return self.answer(409, {"error": str(error), **({"changed": error.changed} if getattr(error, "changed", None) else {})})
             print(say("serve.did", action=action, task=task_ops.name_of(task) if task else "-"), flush=True)

@@ -832,7 +832,7 @@ class VsLink:
         resource = "ahp-session:/" + str(uuid.uuid4())
         made = {"name": plan["name"], "kind": plan["kind"], "source": plan["source"], "lang": plan["lang"], "permission": plan["permission"], "model": plan["model"], "text": text,
                 "files": chatsend.listed(attachments or []), "session": resource, "chat": "", "title": "", "made_at": utc_now(), "clock": time.monotonic(),
-                "keep_model": plan.get("keep_model", True), "then": plan.get("then") or "", "stage": "asking", "stage_at": utc_now(), "stage_clock": time.monotonic(), "error": "",
+                "keep_model": plan.get("keep_model", True), "think": plan.get("think") or 0, "then": plan.get("then") or "", "stage": "asking", "stage_at": utc_now(), "stage_clock": time.monotonic(), "error": "",
                 "approve": plan["approve"], "initiator": "", "cid": clean_cid(cid)}
         job = Job("create", "", text, plan["model"], dict(plan, session=resource, made=made), attachments)
         if made["name"]:
@@ -1975,7 +1975,7 @@ class VsLink:
             if made is None and str(plan.get("name") or ""):  # made without `create` (a caller of the old shape): kept now
                 made = {"name": plan["name"], "kind": plan["kind"], "source": plan["source"], "lang": plan["lang"], "permission": plan["permission"], "model": job.model, "text": job.text,
                         "files": chatsend.listed(job.attachments or []), "session": resource, "chat": chat, "title": "", "made_at": utc_now(), "clock": time.monotonic(),
-                        "keep_model": plan.get("keep_model", True), "then": plan.get("then") or "", "stage": "asking", "stage_at": utc_now(), "stage_clock": time.monotonic(), "error": ""}
+                        "keep_model": plan.get("keep_model", True), "think": plan.get("think") or 0, "then": plan.get("then") or "", "stage": "asking", "stage_at": utc_now(), "stage_clock": time.monotonic(), "error": ""}
                 self.created.append(made)
             if made is not None:
                 made["chat"] = chat

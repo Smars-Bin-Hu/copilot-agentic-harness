@@ -357,7 +357,7 @@ def status(root: Path, short: Optional[Dict[str, Any]] = None) -> Dict[str, Any]
     forced = forced_language()
     saved_name = str(user.get("name") or "")
     from_git = "" if saved_name else git_name()  # once: it starts a program
-    return {"problem": problem, "name": saved_name or from_git, "name_git": not saved_name and bool(from_git), "language": forced or str(user.get("language") or messages.language()), "language_forced": bool(forced), "repos_root": str(target.get("repos_root") or ""), "root": repositories(target.get("repos_root")), "singles": singles, "broken": [path for path in singles if not has_git(Path(path))], "skill_prefix": str(user.get("skill_prefix") or ""),
+    return {"problem": problem, "name": saved_name or from_git, "name_git": not saved_name and bool(from_git), "language": forced or str(user.get("language") or messages.language()), "language_forced": bool(forced), "models": "me" if user.get("models") == "me" else "harness", "repos_root": str(target.get("repos_root") or ""), "root": repositories(target.get("repos_root")), "singles": singles, "broken": [path for path in singles if not has_git(Path(path))], "skill_prefix": str(user.get("skill_prefix") or ""),
             "install_command": str((tools.get("python") or {}).get("install_command") or ""), "rules": rules_of(target), "kb": kb_state(root), "company": company_facts(root), "stamp": stamp(root),
             "short": short_state(root) if short is None else short, "example": r"C:\Users\me\repos\orders\deploy" if os.name == "nt" else "/Users/me/repos/orders/deploy"}
 

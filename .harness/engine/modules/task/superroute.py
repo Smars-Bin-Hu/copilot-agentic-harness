@@ -17,7 +17,7 @@ from core import tasks
 from core.askmark import MARKER  # the gate makes the turn that starts with it read only
 from core.paths import utc_now
 
-from . import chatsend, superaccounts, superjournal, task as task_ops, tasklife, vslink
+from . import chatsend, superaccounts, superjournal, task as task_ops, tasklife, thinkfacts, vslink
 from .common import CommandError
 
 MAX_ASK = 1000  # characters of what the person types
@@ -98,7 +98,7 @@ def ask(brain: Any, data: Dict[str, Any]) -> Dict[str, Any]:
             why, kind = brain.link.check(task, "queue"), "queue"
         if why:
             raise vslink.Refused(why)
-        done = brain.link.dispatch(kind, task, text, chatsend.model_of(found))
+        done = brain.link.dispatch(kind, task, text, thinkfacts.pick(brain.root, brain.link, task, found)[0])
     except vslink.Refused as error:
         return refusal(reason(error.why))
     except Exception:  # noqa: BLE001 - the host's words are not for the page

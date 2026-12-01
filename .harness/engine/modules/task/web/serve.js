@@ -119,11 +119,22 @@ const SERVE = (function () {
     location.href = "/task/" + encodeURIComponent(row.name);
   }
 
+  // Whether a hover card was up when Esc was pressed: read before common.js closes it (the window is before the document in the capture path).
+  let cardUp = false;
+  window.addEventListener("keydown", (event) => { if (event.key === "Escape") cardUp = typeof HOVER !== "undefined" && HOVER.isOpen ? HOVER.isOpen() : false; }, true);
+
   // `informs`: the window has no field and no decision, so it does not stop the refresh of the page under it (and a refresh never redraws it).
-  function dialog(children, informs) {
-    const box = h("div", {class: "dialog card", tabindex: "-1"}, children);
-    const shade = h("div", {class: "shade"}, box);
+  // `opts` (front-end rework, forms): `cls` more classes of the window ("fm small|mid|big"), `focus` the node that gets the focus (a destructive window: Cancel).
+  // The focus (RULES 14): the node marked `data-autofocus`, else the first field, else the window itself; never the main button by itself (Enter must not act by surprise).
+  // Every focus the window moves goes through HOVER.quietly: a window opened from the keyboard pops no hover card over its first field.
+  function dialog(children, informs, opts) {
+    opts = opts || {};
+    const box = h("div", {class: "dialog card" + (opts.cls ? " " + opts.cls : ""), tabindex: "-1", role: "dialog", "aria-modal": "true"}, children);
+    const shade = h("div", {class: "shade" + (opts.cls && /\bbig\b/.test(opts.cls) ? " fm-shade-big" : "")}, box);
+    const named = box.querySelector("h2");
+    if (named && named.textContent) box.setAttribute("aria-label", named.textContent);
     const before = document.activeElement;
+    const quietly = (fn) => (typeof HOVER !== "undefined" && HOVER.quietly ? HOVER.quietly(fn) : fn());
     document.body.append(shade);
     document.body.classList.add("has-dialog");  // the fixed buttons of the page (the terminal toggle) step back while a window is open
     stack.push(box);
@@ -138,7 +149,7 @@ const SERVE = (function () {
       quiet.delete(box);
       settle();
       if (!stack.length) document.body.classList.remove("has-dialog");
-      if (before && before.isConnected) before.focus({preventScroll: true});
+      if (before && before.isConnected) quietly(() => before.focus({preventScroll: true}));
     };
     const onKey = (event) => {
       if (stack[stack.length - 1] !== box) return;  // a window over a window: the top one answers
@@ -149,6 +160,7 @@ const SERVE = (function () {
         return;
       }
       if (event.key !== "Escape") return;  // Esc is Cancel, as long as it would not throw away what the person typed here. A form that starts filled says so itself (`holds`)
+      if (cardUp) return;  // the first Esc closes the hover card (common.js), the next one the window
       const typed = view.holds ? view.holds() : [...box.querySelectorAll("textarea, input:not([type=file]):not([type=checkbox]):not([type=radio])")].some((node) => node.value.trim());
       if (!typed) close();
     };
@@ -158,9 +170,55 @@ const SERVE = (function () {
       const typed = view.holds ? view.holds() : [...box.querySelectorAll("textarea, input:not([type=file]):not([type=checkbox]):not([type=radio])")].some((node) => node.value.trim());
       if (!typed) close();
     });
-    (box.querySelector("input:not([type=checkbox]):not([type=radio]):not([type=file]), textarea") || box).focus({preventScroll: true});  // never a button: Enter must not act by surprise
-    const view = {box, close, holds: null, inform: () => { quiet.add(box); settle(); }};  // inform: a form that turned into a plain notice (New task, once sent)
+    const first = opts.focus || box.querySelector("[data-autofocus]") || box.querySelector("input:not([type=checkbox]):not([type=radio]):not([type=file]):not([disabled]), textarea:not([disabled])") || box;
+    quietly(() => first.focus({preventScroll: true}));
+    const view = {box, close, holds: null, inform: () => { quiet.add(box); settle(); }, focus: (node) => quietly(() => node.focus({preventScroll: true}))};  // inform: a form that turned into a plain notice (New task, once sent)
     return view;
+  }
+
+  // --- the parts of a window (front-end rework, forms): one look for every window this file and chat.js draw ---------------------------------------------
+  // head: the title (its hover card holds what was a paragraph under it), an optional line under it (a task's name, cut, the whole name on hover), the ✕ (= Cancel, = Esc).
+  // `x` false: no ✕ (the window has a Cancel button of its own and nothing else to close). Returns {node, x}; the caller hooks `x` to its close.
+  function head(title, opts) {
+    opts = opts || {};
+    const x = opts.x === false ? null : h("button", {type: "button", class: "ibtn fm-x", "aria-label": t("board.serve.cancel"), title: t("ui.form.close")}, uiIcon("x", 16));
+    const sub = opts.sub ? h("p", {class: "fm-sub", title: opts.subTip || (typeof opts.sub === "string" ? opts.sub : null)}, opts.sub) : null;
+    return {x, node: h("div", {class: "fm-head"}, h("div", {class: "fm-ttl"}, h("div", {class: "fm-tl"}, h("h2", {title: opts.tip || null, tabindex: opts.tip ? "0" : null}, title), opts.mark || null), sub), x)};
+  }
+  // foot: the error line over the buttons (one red line, RULES 14), then the buttons, the main one last. `lead`: what stands at the left end (an icon button).
+  function foot(said, buttons, lead) {
+    said.classList.add("fm-err");
+    return h("div", {class: "fm-foot"}, said, lead || null, h("span", {class: "fm-grow"}), ...buttons.filter(Boolean));
+  }
+  // A button that waits for the server: a turning mark and one word (Creating…, Approving…), cannot be pressed again; `back()` gives the words back.
+  function waiting(button, word) {
+    const was = button.dataset.word || button.textContent;
+    button.dataset.word = was;
+    button.disabled = true;
+    button.classList.add("fm-wait");
+    button.textContent = word;
+    return () => { button.classList.remove("fm-wait"); button.textContent = was; button.disabled = false; };
+  }
+  // The open-a-tab link of a window (F30/F31): "Read the requirement →". `tab`: the task page's tab (req, plan). On the task page itself the tab opens under the window, which closes;
+  // on the board the task opens in its window (taskwin.js) at that tab, or the task page loads at it.
+  function readLink(label, task, tab, tip, view) {
+    const link = h("a", {class: "fm-read", href: "/task/" + encodeURIComponent(task) + "#" + tab, title: tip || null}, h("span", null, label), h("span", {class: "fm-arrow", "aria-hidden": "true"}, "→"));
+    link.addEventListener("click", (event) => {
+      event.preventDefault();
+      if (view && view()) view().close();
+      const here = typeof DATA !== "undefined" && DATA.desk && DATA.desk.name === task;
+      if (here) { location.hash = tab; return; }
+      if (typeof TASKWIN !== "undefined" && typeof TASKWIN.open === "function") { TASKWIN.open(task, tab); return; }
+      location.href = link.getAttribute("href");
+    });
+    return link;
+  }
+  // A "What will happen" disclosure: a button that shows or hides `body` (the promote's list of files, RULES 1: one click down, never gone).
+  function disclose(label, body) {
+    body.hidden = true;
+    const button = h("button", {type: "button", class: "fm-disc", "aria-expanded": "false"}, h("span", {class: "fm-chev", "aria-hidden": "true"}, "›"), label);
+    button.addEventListener("click", () => { body.hidden = !body.hidden; button.setAttribute("aria-expanded", String(!body.hidden)); });
+    return button;
   }
 
   // A refusal may list reasons, one "- reason" a line: the lines are drawn as lines, not run together.
@@ -182,32 +240,36 @@ const SERVE = (function () {
   }
 
   // `title`: the chat's title, given where the person has to find a chat by hand (the VS button): a button copies it.
+  // "Not done" (forms d101): a small window, the reasons in a red bar (one a line), Copy chat title and Close.
   function failed(error, title) {
     if (error && error.quiet) return;  // the person already answered a window about it
-    const close = h("button", {class: "act", type: "button"}, t("board.serve.cancel"));
-    const copy = title ? h("button", {class: "act", type: "button", "data-label": t("desk.chat.copy")}, t("desk.chat.copy")) : null;
+    const close = h("button", {type: "button", class: "act", "data-autofocus": ""}, t("board.new.close"));
+    const copy = title ? h("button", {type: "button", class: "act", "data-label": t("desk.chat.copy")}, t("desk.chat.copy")) : null;
     if (copy) copy.addEventListener("click", () => copyCommand(copy, title));
-    const view = dialog([h("div", {class: "bad"}, reasons(error.message || error)), title ? h("p", {class: "sub"}, t("desk.chat.copy.hint")) : null, h("div", {class: "row"}, copy, close)]);
+    const top = head(t("ui.form.notdone"), {x: false});
+    const view = dialog([top.node, h("div", {class: "fm-bar bad", role: "alert"}, reasons(error.message || error)), title ? h("p", {class: "fm-note"}, t("desk.chat.copy.hint")) : null, foot(h("div"), [copy, close])], false, {cls: "fm small"});
     close.addEventListener("click", view.close);
   }
 
-  // Archive closed tasks: the folder (the one kept, or a path to type), what would move, then the move. One way: the dialog says so.
+  // Archive closed tasks: the folder (the one kept, or a path to type), what would move, then the move. One way: the window says so in a red bar, and its focus is on Cancel.
   function archive(names, keptFolder) {
-    const to = h("input", {class: "code", autocomplete: "off", spellcheck: "false", placeholder: t("board.archive.to"), value: keptFolder || ""});
+    const to = h("input", {type: "text", class: "code fm-in", autocomplete: "off", spellcheck: "false", placeholder: t("board.archive.to"), value: keptFolder || "", "aria-label": t("board.archive.to"), title: t("board.archive.need")});
     const remember = h("input", {type: "checkbox"});
     remember.checked = !keptFolder;
     const said = h("div", {class: "bad"});
-    const plan = h("div", {class: "plan"});
+    const plan = h("div", {class: "plan fm-plan", hidden: ""});
     const check = h("button", {class: "act", type: "button"}, t("board.archive.check"));
-    const go = h("button", {class: "act hot", type: "button", disabled: "disabled"}, t("board.archive.go", {count: names.length}));
+    const go = h("button", {class: "act primary fm-danger", type: "button", disabled: "disabled", title: t("ui.form.archive.first")}, t("board.archive.go", {count: names.length}));
     const no = h("button", {class: "act", type: "button"}, t("board.serve.cancel"));
-    const view = dialog([h("h2", null, t("board.archive.title", {count: names.length})), h("p", null, t("board.archive.warn")),
-      h("p", {class: "sub"}, names.join(", ")), to, h("label", {class: "sub remember"}, remember, " " + t("board.archive.remember")), plan,
-      h("div", {class: "row"}, check, go, no), said]);
+    const top = head(t("board.archive.title", {count: names.length}), {sub: names.join(", "), x: false});
+    const view = dialog([top.node, h("div", {class: "fm-bar bad", title: t("board.archive.warn")}, t("ui.form.archive.oneway")),
+      h("label", {class: "fm-field"}, h("span", {class: "fm-label", title: t("board.archive.need")}, t("ui.form.archive.folder")), to), h("label", {class: "fm-check"}, remember, h("span", null, t("board.archive.remember"))), plan,
+      foot(said, [check, no, go])], false, {cls: "fm small", focus: keptFolder ? no : to});
     const body = (step) => ({tasks: names, to: to.value.trim(), remember: remember.checked, step});
     const sync = () => { check.disabled = !to.value.trim(); };  // nothing to look at before a folder is typed
     sync();
-    to.addEventListener("input", () => { sync(); go.disabled = true; plan.replaceChildren(); said.replaceChildren(); });  // a new folder needs a new look
+    to.addEventListener("input", () => { sync(); go.disabled = true; plan.hidden = true; plan.replaceChildren(); said.replaceChildren(); });  // a new folder needs a new look
+    to.addEventListener("blur", () => { if (!to.value.trim()) said.replaceChildren(h("p", null, t("board.archive.need"))); });
     no.addEventListener("click", view.close);
     check.addEventListener("click", () => {
       said.replaceChildren();
@@ -216,34 +278,37 @@ const SERVE = (function () {
         const found = data.result;
         plan.replaceChildren(h("p", null, t("board.archive.folder", {to: found.to}) + (found.folder_exists ? "" : " " + t("board.archive.new"))),
           h("ul", {class: "reasons"}, found.would_move.map((item) => h("li", null, item.name + " \u2192 " + item.to))));
+        plan.hidden = false;
         go.disabled = false;
-      }, (error) => { plan.replaceChildren(); go.disabled = true; said.replaceChildren(...reasons(error.message)); });
+        go.title = "";
+      }, (error) => { plan.hidden = true; plan.replaceChildren(); go.disabled = true; said.replaceChildren(...reasons(error.message)); });
     });
     go.addEventListener("click", () => {
-      go.disabled = true;
-      go.textContent = t("board.serve.working");
+      const back = waiting(go, t("board.serve.working"));
       ACTIONS.call("/api/archive", body("act"), {act: "archive", tasks: names, task: names[0]}).then(() => { view.close(); done(); },  // 1.9.x: worked out behind: the window says "Working…" until the server says done; the rows of these tasks show it too
-        (error) => { said.replaceChildren(...reasons(error.message)); go.disabled = false; go.textContent = t("board.archive.go", {count: names.length}); });
+        (error) => { said.replaceChildren(...reasons(error.message)); back(); });
     });
-    to.focus();
-    if (!to.value.trim()) said.replaceChildren(h("p", {class: "sub"}, t("board.archive.need")));
   }
 
   // Close a task. All steps ticked: one confirm. Steps left: what the person says goes to the agent, which ticks and notes them and closes the task; or the board closes it now and keeps the words in TODO.md.
+  // (forms d41-d46) The long sentence is the title's hover card; a quiet agent and a missing result file are amber bars; the calls that still wait are one line with a shield and their list under it;
+  // the open TODO steps are a button that lists them. The focus is on Cancel: closing is not undone here.
   function close(row) {
     const said = h("div", {class: "bad"});
-    const steps = h("ul", {class: "sub"});
-    const go = h("button", {class: "act hot", type: "button"}, t(row.todo_left ? "board.close.direct" : "board.close.go"));
+    const steps = h("ul", {class: "fm-steps"});
+    const go = h("button", {class: "act primary", type: "button", title: row.todo_left ? t("ui.form.close.now.tip") : null}, t(row.todo_left ? "board.close.direct" : "board.close.go"));
     const no = h("button", {class: "act", type: "button"}, t("board.serve.cancel"));
-    const words = row.todo_left ? h("textarea", {rows: 3, class: "send-body", maxlength: 500, placeholder: t("board.close.reason.ph")}) : null;
+    const words = row.todo_left ? h("textarea", {rows: 3, class: "send-body fm-in", maxlength: 500, placeholder: t("board.close.reason.ph"), "aria-label": t("board.close.reason")}) : null;
     const canTalk = Boolean(row.chat && row.chat.bound) || chatNew(row);
-    const tell = row.todo_left ? h("button", {class: "act hot", type: "button", disabled: "disabled", title: canTalk ? "" : t("board.close.notalk")}, t("board.close.tell")) : null;
-    if (tell) go.classList.remove("hot");
-    const pick = tell && row.chat && row.chat.bound && typeof CHAT !== "undefined" ? CHAT.modelPick(row.name) : null;  // the model of the message to the agent (1.6.101); a chat still to make has its own dialog
+    const tell = row.todo_left ? h("button", {class: "act primary", type: "button", disabled: "disabled", title: canTalk ? t("ui.form.close.tell.tip") : t("board.close.notalk")}, t("board.close.tell")) : null;
+    if (tell) go.classList.remove("primary");
+    const pick = tell && row.chat && row.chat.bound && typeof CHAT !== "undefined" ? CHAT.modelPick(row.name, {button: true}) : null;  // the model of the message to the agent (1.6.101), one button that names the choice (F34); a chat still to make has its own dialog
     const held = h("div", {class: "held-block", hidden: ""});  // the calls of the task that still wait, listed in this window when the board has said so (1.7.38, F3 M2): the one yes closes the task and voids them
-    const view = dialog([h("h2", null, t("board.close.title", {name: row.name})), h("p", null, t("board.close.warn")), row.state === "quiet" ? h("p", {class: "bad"}, t("board.close.quiet")) : null, row.result_missing ? h("p", {class: "bad"}, t("board.close.result", {file: row.result_missing})) : null,
-      held, row.todo_left ? [h("p", {class: "bad"}, t("board.close.todo", {count: row.todo_left})), steps, h("label", {class: "sub"}, t("board.close.reason")), words, pick ? pick.node : null] : null,
-      h("div", {class: "row"}, tell, go, no), said]);
+    const stepsBody = h("div", {class: "fm-more"}, steps);
+    const top = head(t("ui.form.close.title"), {tip: t("board.close.warn"), sub: shownName(row), subTip: row.name, x: false});
+    const view = dialog([top.node, row.state === "quiet" ? h("div", {class: "fm-bar hot"}, t("board.close.quiet")) : null, row.result_missing ? h("div", {class: "fm-bar hot"}, t("board.close.result", {file: row.result_missing})) : null,
+      held, row.todo_left ? [disclose(t("ui.form.close.steps", {count: row.todo_left}), stepsBody), stepsBody, h("label", {class: "fm-field"}, h("span", {class: "fm-label", title: t("board.close.todo", {count: row.todo_left})}, t("board.close.reason")), words), pick ? pick.node : null] : null,
+      foot(said, [no, go, tell])], false, {cls: "fm small", focus: words || no});
     let listed = [];  // the codes the person was shown
     go.disabled = true;  // until the board has said whether calls wait: the yes is for the list the person sees
     post("/api/close", {task: row.name, step: "preview"}).then((data) => {
@@ -251,9 +316,9 @@ const SERVE = (function () {
       listed = ((data.result && data.result.held) || []).map((call) => call.code);
       if (!listed.length) return;
       const found = heldBlock(data.result.held);
-      held.replaceChildren(h("p", {class: "bad"}, found.title), ...found.nodes);
+      held.replaceChildren(h("p", {class: "fm-callline"}, lineSvg([["path", {d: "M8 1.8l4.8 1.9v3.7c0 3-2 5.5-4.8 6.8-2.8-1.3-4.8-3.8-4.8-6.8V3.7L8 1.8z"}]]), h("span", {title: found.nodes[0].textContent}, found.title)), ...found.nodes.slice(1));
       held.hidden = false;
-      if (!row.todo_left) go.textContent = t(listed.length === 1 ? "board.accept.held.go.one" : "board.accept.held.go");  // one call: "Void it and close" (1.7.38, C13 FR 12)
+      if (!row.todo_left) { go.textContent = t(listed.length === 1 ? "board.accept.held.go.one" : "board.accept.held.go"); go.classList.add("fm-danger"); }  // one call: "Void it and close" (1.7.38, C13 FR 12)
       requestAnimationFrame(found.mark);
     }, () => { go.disabled = false; });  // when the list cannot be had, the server still refuses to close while a call waits, and the button says so
     no.addEventListener("click", view.close);
@@ -263,18 +328,15 @@ const SERVE = (function () {
       tell.addEventListener("click", () => {
         const text = t("board.close.words", {task: row.name, words: words.value.trim().replace(/\s+/g, " ")});
         if (!row.chat.bound) { view.close(); return DOCK.start("harness-my-task", text, null, row.name); }
-        const label = tell.textContent;
-        tell.disabled = true; tell.textContent = t("board.serve.working");
+        const back = waiting(tell, t("ui.form.sending"));
         (pick ? pick.apply() : Promise.resolve()).then(() => ACTIONS.call("/api/send", {task: row.name, kind: "answer", lang: "", note: "", body: "/harness-my-task " + text, step: "act"}, {act: "closetell"})).then(() => { view.close(); done(); },  // 1.9.x: worked out behind (actions.js)
-          (error) => { said.replaceChildren(...reasons(error.message)); tell.disabled = false; tell.textContent = label; });
+          (error) => { said.replaceChildren(...reasons(error.message)); back(); tell.disabled = !words.value.trim(); });
       });
     }
     go.addEventListener("click", () => {
-      go.disabled = true;
-      const shown = go.textContent;
-      go.textContent = t("board.serve.working");
+      const back = waiting(go, t("board.serve.working"));
       ACTIONS.call("/api/close", {task: row.name, reason: words ? words.value.trim() : "", ...(listed.length ? {void: true, voids: listed} : {})}, {act: "close"}).then(() => { view.close(); done(); },  // 1.9.x: worked out behind (actions.js)
-        (error) => { said.replaceChildren(...reasons(error.message)); go.disabled = false; go.textContent = shown; });
+        (error) => { said.replaceChildren(...reasons(error.message)); back(); });
     });
   }
 
@@ -357,10 +419,11 @@ const SERVE = (function () {
   // `run(true, codes)` closes with the person's yes and the codes it was shown (the server asks for both); it gives a promise.
   function askVoid(calls, run, ctx, why) {
     const found = heldBlock(calls);
-    const go = h("button", {class: "act hot", type: "button"}, t(calls.length === 1 ? "board.accept.held.go.one" : "board.accept.held.go"));
+    const go = h("button", {class: "act primary fm-danger", type: "button"}, t(calls.length === 1 ? "board.accept.held.go.one" : "board.accept.held.go"));
     const no = h("button", {class: "act", type: "button"}, t("board.serve.cancel"));
     const said = h("div", {class: "bad"}, ...(why ? reasons(why) : []));
-    const view = dialog([h("h2", null, found.title), ...found.nodes, h("div", {class: "row"}, go, no), said]);
+    const top = head(t("ui.form.accept.title"), {sub: ctx.task, x: false});
+    const view = dialog([top.node, h("p", {class: "fm-callline"}, lineSvg([["path", {d: "M8 1.8l4.8 1.9v3.7c0 3-2 5.5-4.8 6.8-2.8-1.3-4.8-3.8-4.8-6.8V3.7L8 1.8z"}]]), h("span", {title: found.nodes[0].textContent}, found.title)), ...found.nodes.slice(1), foot(said, [no, go])], false, {cls: "fm small", focus: no});
     requestAnimationFrame(found.mark);
     no.addEventListener("click", view.close);
     go.addEventListener("click", () => {
@@ -413,34 +476,67 @@ const SERVE = (function () {
     }).catch((error) => { release(row.name, item.action); failed(error); });  // an error while drawing the dialog is told too, not lost
   }
 
-  // The window with what the terminal would show and the code field. `typed`, `nowake` and `why` are what a window that comes back after a late refusal starts with.
+  // The window of an approval with a code (forms d47-d51, F30/F31, F34). Title: what is approved; under it the task's name. Requirement and plan: a link "Read the requirement →" / "Read the plan →"
+  // opens the task page at that tab (the sentences the terminal would show are the link's hover card); any other approval (the promote) keeps them as a list behind "What will happen".
+  // The code field says the code in its label; a typed code that is not it says so under the box when the field is left, and Approve stays dim. The model the agent wakes with: one button
+  // that names the choice and opens Model / Thinking effort / Context window (CHAT.modelPick), saved for the task before the approval goes (`/api/setting`).
+  // `typed`, `nowake` and `why` are what a window that comes back after a late refusal starts with.
+  const CODE_TITLES = {"approve-plan": "ui.form.code.plan", "confirm-req": "ui.form.code.req", "approve-promote": "ui.form.code.promote"};
+  const READ = {"approve-plan": ["plan", "ui.form.code.read.plan"], "confirm-req": ["req", "ui.form.code.read.req"]};
+  const WAKES = ["approve-plan", "confirm-req", "approve-promote"];  // the approvals after which the board wakes the agent with a message
+  function codeOf(ask) {  // the code the server asks for, read from its question ("…, type K7QD (anything else cancels): "): the last word of capitals and digits
+    const found = String(ask || "").match(/\b[A-Z0-9]{4,10}\b/g);
+    return found ? found[found.length - 1] : "";
+  }
   function codeWindow(button, row, item, body, data, typed, nowake, why) {
-    const input = h("input", {class: "code", autocomplete: "off", spellcheck: "false", placeholder: t("board.serve.code"), value: typed});
-    const yes = h("button", {class: "act hot", type: "button"}, t("board.serve.confirm"));
+    const code = codeOf(data.result.ask);
+    const input = h("input", {type: "text", class: "code fm-code", autocomplete: "off", spellcheck: "false", maxlength: 20, value: typed, "aria-label": code ? t("ui.form.code.type", {code}) : t("board.serve.code"), title: data.result.ask || null});
+    const label = button.dataset.label || button.textContent || "";
+    const yes = h("button", {class: "act primary", type: "button"}, item.action === "confirm-req" ? t("ui.form.code.confirm") : t("board.serve.confirm"));
     const no = h("button", {class: "act", type: "button"}, t("board.serve.cancel"));
     const said = h("div", {class: "bad"}, ...(why ? reasons(why) : []));
+    const wrong = h("p", {class: "fm-ferr", hidden: ""}, t("ui.form.code.wrong"));
     const quiet = item.action === "approve-plan" ? h("input", {type: "checkbox"}) : null;  // 1.8: approve, but do not wake the agent: autorun comes next
     if (quiet && nowake) quiet.checked = true;
-    const quietRow = quiet ? h("label", {class: "sub", title: t("board.plan.nowake.tip")}, quiet, " " + t("board.plan.nowake")) : null;
-    // What the terminal would show can be long (a promote lists every file): it scrolls in its own box, so the code and the buttons stay in view.
-    const view = dialog([h("h2", null, button.dataset.label + " · " + row.name),
-      h("div", {class: "screen"}, data.result.screen.map((line) => h("p", {class: "sub"}, line))),
-      h("p", null, data.result.ask), input, quietRow, h("div", {class: "row"}, yes, no), said]);
+    const quietRow = quiet ? h("label", {class: "fm-check", title: t("board.plan.nowake.tip")}, quiet, h("span", null, t("ui.form.code.nowake"))) : null;
+    const pick = WAKES.includes(item.action) && row.chat && row.chat.bound && typeof CHAT !== "undefined" ? CHAT.modelPick(row.name, {button: true}) : null;  // BRAIN-ROUTE: with Harness cost optimization on, the brain slider stands here instead of this button
+    const screen = (data.result.screen || []).filter((line) => line.trim());
+    const read = READ[item.action];
+    let view = null;
+    // What the terminal would show can be long (a promote lists every file): it scrolls in its own box, behind "What will happen".
+    const list = read ? null : h("div", {class: "screen fm-screen"}, screen.map((line) => h("p", {class: "sub"}, line)));
+    const top = head(CODE_TITLES[item.action] ? t(CODE_TITLES[item.action]) : label, {sub: shownName(row), subTip: row.name, x: false});
+    view = dialog([top.node,
+      read ? h("p", {class: "fm-readline"}, readLink(t(read[1]), row.name, read[0], screen.join("\n"), () => view)) : screen.length ? [disclose(t("ui.form.code.what"), list), list] : null,
+      h("label", {class: "fm-field"}, h("span", {class: "fm-label"}, code ? t("ui.form.code.type", {code}) : data.result.ask || t("board.serve.code")), input, wrong),
+      pick ? pick.node : null, quietRow, foot(said, [no, yes])], false, {cls: "fm mid", focus: input});
+    const right = () => !code || input.value.trim().toUpperCase() === code.toUpperCase();
+    const sync = () => {
+      const ok = Boolean(input.value.trim()) && right();
+      yes.disabled = !ok || yes.classList.contains("fm-wait");
+      yes.title = ok ? "" : t(input.value.trim() ? "ui.form.code.wrong" : "ui.form.code.missing");
+      if (right()) wrong.hidden = true;
+      if (pick) pick.enable(!(quiet && quiet.checked));
+    };
+    input.addEventListener("input", sync);
+    input.addEventListener("blur", () => { wrong.hidden = !input.value.trim() || right(); });
+    if (quiet) quiet.addEventListener("change", sync);
+    sync();
     no.addEventListener("click", view.close);
     const send = () => {
       if (yes.disabled) return;
-      yes.disabled = true;
+      const back = waiting(yes, t(item.action === "confirm-req" ? "ui.form.code.confirming" : "ui.form.code.approving"));
       no.disabled = true;  // the request is out: Cancel would not take it back
-      yes.textContent = t("board.serve.working");
-      const code = input.value.trim(), asleep = Boolean(quiet && quiet.checked);
-      // The server may be slow (git): the window stays 700 ms, then the action goes on behind the page. The code goes with the act step as ever.
-      settle(view, ACTIONS.call("/api/act", {...body, step: "act", code, ...(asleep ? {no_wake: true} : {})}, {act: item.action}), row.name, item.action, button, {  // 1.9.x: worked out behind (actions.js); the window still shows a refusal in itself
-        stay: (error) => { said.replaceChildren(...reasons(error.message)); yes.disabled = false; no.disabled = false; yes.textContent = t("board.serve.confirm"); },
-        again: (error) => codeWindow(button, row, item, body, data, code, asleep, error.message)});
+      const typedNow = input.value.trim(), asleep = Boolean(quiet && quiet.checked);
+      // The model is kept for the task first (only when it changed); then the approval. The server may be slow (git): the window stays 700 ms, then the action goes on behind the page.
+      const first = pick && !asleep ? pick.apply() : Promise.resolve();
+      const request = first.then(() => ACTIONS.call("/api/act", {...body, step: "act", code: typedNow, ...(asleep ? {no_wake: true} : {})}, {act: item.action}));  // 1.9.x: worked out behind (actions.js); the window still shows a refusal in itself
+      settle(view, request, row.name, item.action, button, {
+        stay: (error) => { said.replaceChildren(...reasons(error.message)); back(); no.disabled = false; sync(); },
+        again: (error) => codeWindow(button, row, item, body, data, typedNow, asleep, error.message)});
     };
     yes.addEventListener("click", send);
     input.addEventListener("keydown", (event) => { if (isEnter(event)) send(); });
-    input.focus();
   }
 
   // Once per page: trade the pairing code of the address for a cookie, and ask whether this browser is paired.
@@ -515,5 +611,5 @@ const SERVE = (function () {
     if (kpis) kpis.after(banner(true));
   }
 
-  return {call, wire, read, file, stay, pairMark, pairControl, runs: (action) => serve.actions.includes(action), running, act, archive, start, banner, post, ready, dialog, reasons, failed, done, busy: () => busy, open: () => stack.length > 0, onChange: (call) => { after = call; }};
+  return {call, wire, read, file, stay, pairMark, pairControl, runs: (action) => serve.actions.includes(action), running, act, archive, start, banner, post, ready, dialog, head, foot, waiting, readLink, disclose, reasons, failed, done, busy: () => busy, open: () => stack.length > 0, onChange: (call) => { after = call; }};
 })();

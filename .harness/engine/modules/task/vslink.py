@@ -81,8 +81,27 @@ RECENT_FOR = 120.0  # (1.9.x) seconds a channel with no new action keeps its rec
 EXT_SLOTS = 3  # ext-startup: at most this many new chats start their harness extension at once (policy task.json board.extension_slots; 0: no limit). Copilot gives an extension 30 s to start
 EXT_START_MAX = 35.0  # ext-startup: seconds a new chat counts as starting its extension, unless it connects sooner (Copilot gives up on it after 30 s)
 EXT_QUEUE_MAX = 90.0  # ext-startup: at most this long a new chat waits for a slot; then it goes anyway
+SEEN_KICK = 10.0  # chat-reclaim: a task page that asks again within this many seconds does not make the link look again (a chat waiting for a slot is taken at the next look anyway)
+SEEN_KEEP = 500  # chat-reclaim: task pages remembered
+CHAT_IDLE_MINUTES = 30  # chat-reclaim: a bound chat not used for this long is let go (policy task.json board.chat_idle_minutes; 0: never). The host then evicts its session and its extension process ends
 SUPER_KEY = "(super)"  # the key of the super agent chat in `guards` (it has no task)
 KEEP_SHOWN = 120.0  # 1.7.45: seconds the rows keep the chat they showed after the connection went away, while it comes back and the chats are found again, so a task does not flash idle
+
+
+def _let_go(link: Any, channel: str) -> None:
+    """chat-reclaim: unsubscribe a channel as often as it was subscribed (`ahp.Connection.let_go`); a link without it (a test's) unsubscribes once."""
+    (getattr(link, "let_go", None) or link.unsubscribe)(channel)
+
+
+def _wall_of(stamp: Any) -> Optional[float]:
+    """chat-reclaim: the epoch seconds of a host time stamp (`2026-12-01T10:00:00.000Z`), None when it is not one."""
+    try:
+        text = str(stamp or "").strip()
+        if not text:
+            return None
+        return datetime.datetime.fromisoformat(text[:-1] + "+00:00" if text.endswith("Z") else text).timestamp()
+    except (TypeError, ValueError):
+        return None
 
 
 def enabled_by_policy(root: Path) -> bool:
@@ -282,6 +301,9 @@ class VsLink:
         self.guarding = False  # (hook extension) the board serves this link: with no judging service (`presence_of` None) it then sends nothing (`noservice`); tests and a link without a board leave it off
         self.asked_of: Optional[Callable[[str], bool]] = None  # (hook extension) the board gives `hookserve.was_asked`: a call the gate answered with ask waits for the person, it is not unjudged
         self.presence_of: Optional[Callable[[str], Dict[str, Any]]] = None  # (hook extension) the board gives `hookserve.present` when its judging service runs; None: no guard (no preflight, `_guard` does nothing)
+        self.used_at: Dict[str, float] = {}  # chat-reclaim: task -> monotonic time its chat was last seen in use (a turn, a wait for the person, a send of the board)
+        self.rested: Dict[str, Dict[str, Any]] = {}  # chat-reclaim: chat -> its cache as it was when it was let go: what a row shows of an idle chat (`chat_of` only)
+        self.viewed_at: Dict[str, float] = {}  # chat-reclaim: task -> monotonic time its task page last asked for it (`seen`)
         self.ext_starting: Dict[str, Tuple[float, str]] = {}  # ext-startup: session of a new chat -> (monotonic start, chat): its extension may still be starting (`_ext_slot`)
         self.guards: Dict[str, Dict[str, Any]] = {}  # (hook extension) task (or SUPER_KEY) -> {state: off|nostart|lost|unjudged, why, at, call}: why the board refused or stopped; cleared by the next send that goes out; memory only
         self.guard_at = 0.0
@@ -337,7 +359,7 @@ class VsLink:
                     gone["guard"] = guard_view(self.guards[task])
                 return gone
             summary = self.sessions.get(binding["session"]) or {}
-            cached = self.chats.get(binding["chat"]) or {}
+            cached = self.chats.get(binding["chat"]) or self.rested.get(binding["chat"]) or {}
             out: Dict[str, Any] = {"bound": True, "how": binding.get("how", ""), "title": str(summary.get("title") or binding.get("title") or ""), "state": chat_state(summary, cached)}
             if task in self.guards:
                 out["guard"] = guard_view(self.guards[task])  # (hook extension) why the board refused to send or stopped the turn, until the next send goes out
@@ -2314,6 +2336,7 @@ class VsLink:
             chat, resource = binding["chat"], binding["session"]
             with self.lock:
                 held = self.chats.get(chat)
+                self.used_at[job.task] = time.monotonic()  # chat-reclaim: before the subscribe below, so the slow lane does not let it go again meanwhile
             if held is None:
                 held = {"state": ahp.trimmed(link.subscribe(chat)), "tool_at": ""}
                 with self.lock:
@@ -2874,26 +2897,76 @@ class VsLink:
                     self.dirty = True
             time.sleep(pace.scaled(0.5))
 
+    def seen(self, task: str) -> None:
+        """chat-reclaim: the task page asked for this task (its desk, a part, the Live tab): its chat counts as in use until CHAT_IDLE_MINUTES after the last ask. Never raises."""
+        try:
+            with self.lock:
+                now = time.monotonic()
+                last = self.viewed_at.get(str(task))
+                fresh = last is None or now - last > SEEN_KICK and str(task) in self.bound and self.bound[str(task)].get("chat") not in self.chats
+                self.viewed_at[str(task)] = now
+                if len(self.viewed_at) > SEEN_KEEP:  # a name the page sent that is no task stays out of the way
+                    self.viewed_at = dict(sorted(self.viewed_at.items(), key=lambda item: item[1])[-SEEN_KEEP:])
+                if fresh:
+                    self.dirty = True  # a chat that was let go is taken back at the next look, not after the next list
+            if fresh:
+                self.slow_kick.set()
+        except Exception:  # noqa: BLE001 - a note from a page: never in the way of the page
+            pass
+
+    def idle_after(self) -> float:
+        """chat-reclaim: seconds after which a bound chat nobody uses is let go; 0: never."""
+        try:
+            value = (config.policy_or_empty(self.root, "task").get("board") or {}).get("chat_idle_minutes", CHAT_IDLE_MINUTES)
+            return max(0.0, float(value)) * 60.0
+        except Exception:  # noqa: BLE001 - a setting that cannot be read is the default
+            return CHAT_IDLE_MINUTES * 60.0
+
+    def _in_use(self, task: str, binding: Dict[str, Any], now: float, wall: float, idle: float) -> bool:
+        """(under the lock) chat-reclaim: whether the bound chat of `task` is in use: its session runs a turn or waits for the person (the host says so in the list, with no
+        subscription), the board just sent to it, its task page asked within `idle`, or its last turn (the session's `modifiedAt`, which the host sets when a turn ends) or the board's
+        last sight of it in use is younger than `idle`. After a board start nothing but the host's own record counts, so only the chats used lately come back."""
+        if not idle:
+            return True
+        summary = self.sessions.get(binding.get("session", "")) or {}
+        if ahp.status_name(summary.get("status")) in ("busy", "input") or binding.get("chat") in self.just_sent:
+            self.used_at[task] = now
+            return True
+        if now - self.used_at.get(task, -1e18) < idle or now - self.viewed_at.get(task, -1e18) < idle:
+            return True
+        changed = _wall_of(summary.get("modifiedAt"))
+        return changed is None or wall - changed < idle  # a session the host gives no time for is kept: its age is not known
+
     def _subscribe(self, link: ahp.Connection) -> None:
         with self.lock:
-            wanted = {binding["chat"]: binding["session"] for binding in self.bound.values() if binding.get("chat")}
+            now, wall, idle = time.monotonic(), time.time(), self.idle_after()
+            live = {task: binding for task, binding in self.bound.items() if binding.get("chat") and self._in_use(task, binding, now, wall, idle)}
+            wanted = {binding["chat"]: binding["session"] for binding in live.values()}
             wanted.update({item["chat"]: item["session"] for item in self.created if item.get("chat")})  # a chat the board just made stays subscribed until its task is bound
             if self.super_chat:
                 wanted[self.super_chat["chat"]] = self.super_chat["session"]  # 1.8.1: the super agent chat, so its replies are read from the cache
-            wanted.update({sub["chat"]: binding["session"] for binding in self.bound.values() if binding.get("chat") for sub in self._subs_of(binding)})  # what its subagents do (1.6.105)
-            wanted.update({target["chat"]: binding["session"] for binding in self.bound.values() if binding.get("chat") for target in self._sub_targets(binding)})  # 1.8: the chat of a subagent whose call runs: for its confirmations
+            wanted.update({sub["chat"]: binding["session"] for binding in live.values() for sub in self._subs_of(binding)})  # what its subagents do (1.6.105)
+            wanted.update({target["chat"]: binding["session"] for binding in live.values() for target in self._sub_targets(binding)})  # 1.8: the chat of a subagent whose call runs: for its confirmations
+            resting = {binding["chat"] for binding in self.bound.values() if binding.get("chat")} - set(wanted)  # bound but idle: let go, the rows still show what it was
             have = set(self.chats)
+            resumed = {binding["chat"]: binding["session"] for binding in live.values()} if idle else {}  # bound chats taken back; a chat the board just made, the super chat and subagents go at once
+            resumed = {chat: session for chat, session in resumed.items() if chat not in have and chat not in {item.get("chat") for item in self.created}}
         for chat in have - set(wanted):
             try:
-                link.unsubscribe(chat)
+                _let_go(link, chat)
             except ahp.ConnectionClosed:
                 raise
             except ahp.AhpError:
                 pass
             with self.lock:
-                self.chats.pop(chat, None)
+                kept = self.chats.pop(chat, None)
+                if chat in resting and kept is not None:
+                    self.rested[chat] = kept
                 self.sub_seen = {key: when for key, when in self.sub_seen.items() if key.split("|")[1:2] != [chat]}
+        room = self._resume_room(set(resumed.values()))
         for chat in set(wanted) - have:
+            if chat in resumed and resumed[chat] not in room:
+                continue  # its session waits for a slot: a later look takes it
             try:
                 full = link.subscribe(chat)
                 state = ahp.trimmed(full)
@@ -2903,6 +2976,7 @@ class VsLink:
                 continue
             with self.lock:
                 self.chats[chat] = {"state": state, "tool_at": ""}
+                self.rested.pop(chat, None)
                 self._caught_up(link, chat, state)
                 owner = self._stream_task(chat) if self.persist else None
             if owner is not None:  # 1.8.x: the finished turns of this chat that the task's stream does not hold yet (the file work is done outside the lock)
@@ -2910,8 +2984,33 @@ class VsLink:
                     self.stream_lost += chatstream.append(self.root, owner[0], chatstream.backfill(full, chat, chatstream.known(self.root, owner[0]).get(chat, set()), owner[1]))
                 except Exception:  # as in `_notice`: never in the way of the chat
                     self.stream_lost += 1
-        self._subscribe_sessions(link, set(wanted.values()))
-        self._reread_waiting(link, set(wanted.values()))
+        with self.lock:
+            held = set(self.chats)
+            self.rested = {chat: kept for chat, kept in self.rested.items() if chat in resting}  # a chat no task is bound to any more is not shown: forgotten
+        sessions = {session for chat, session in wanted.items() if chat in held}
+        self._subscribe_sessions(link, sessions)
+        self._reread_waiting(link, sessions)
+
+    def _resume_room(self, sessions: Set[str]) -> Set[str]:
+        """chat-reclaim: of the sessions about to be subscribed again (a board start, an idle chat that is used again), those that may go now. Subscribing an evicted session makes the
+        host resume it, and its extension starts: they share the slots of new chats (`ext_slots`), so a board start does not start dozens at once. A chat whose session already runs
+        a turn goes at once (VS Code resumed it, the extension is up or starting); the others wait for the next look (TASKS_EVERY). No guard, or no limit: all of them."""
+        slots = self.ext_slots() if self.presence_of is not None else 0
+        if not slots or not sessions:
+            return set(sessions)
+        with self.lock:
+            now = time.monotonic()
+            for session, (since, chat) in list(self.ext_starting.items()):
+                if now - since > pace.scaled(EXT_START_MAX) or self._presence_locked(session, chat).get("state") == "connected":
+                    self.ext_starting.pop(session, None)
+            room: Set[str] = set()
+            for session in sorted(sessions, key=lambda one: str((self.sessions.get(one) or {}).get("modifiedAt") or ""), reverse=True):
+                if ahp.status_name((self.sessions.get(session) or {}).get("status")) in ("busy", "input"):
+                    room.add(session)
+                elif len(self.ext_starting) < slots:
+                    self.ext_starting[session] = (now, "")
+                    room.add(session)
+        return room
 
     def _reread_waiting(self, link: ahp.Connection, wanted: Set[str]) -> None:
         """A session whose status says it waits for a person, while we hold no item for it, is read again at once: an action may have come before the session was subscribed. This runs with every look
@@ -2942,7 +3041,7 @@ class VsLink:
         for resource in set(have) - wanted:
             if have[resource]["channel"]:
                 try:
-                    link.unsubscribe(have[resource]["channel"])
+                    _let_go(link, have[resource]["channel"])
                 except ahp.ConnectionClosed:
                     raise
                 except ahp.AhpError:

@@ -195,6 +195,13 @@ def listen_notices(fn: Callable[..., None]) -> None:
     notify.listen(fn)
 
 
+
+def seen_by_page(link: Any, task: str) -> None:
+    """chat-reclaim: a task page asked for `task`, so the link keeps its chat in use (`VsLink.seen`). A link without it (a test's fake) is left alone."""
+    note = getattr(link, "seen", None)
+    if callable(note):
+        note(task)
+
 class Fallback(CommandError):
     """A send that was not done: the reason, and the text the person may copy to VS Code by hand."""
 
@@ -1623,6 +1630,7 @@ class Board:
 
     def decorated(self, found: Dict[str, Any]) -> Dict[str, Any]:
         """What the board adds to the task's keys: its chat, the sub-agent line, the host's state, the wait and the ask, the steer and stop buttons, the settings. Shared by `_desk` and the `core` part."""
+        seen_by_page(self.link, found["task"])  # chat-reclaim: an open task page keeps its chat in use
         chat = self.link.chat_of(found["task"], found["name"])
         recent = chat.pop("recent", "")
         sub = chat.pop("sub", None) or tasksub.from_hooklog(self.root, tasks.read(self.root, found["task"]) or {})  # the chat's own line; else the hook log's
@@ -1701,6 +1709,7 @@ class Board:
     def part_link_view(self, task: str, name: str) -> Dict[str, Any]:
         """1.9.x: what `decorated` shows of the chat link and of the board's own "starting" mark, for the signature of `core`. All memory (the link's own lock, no file, no call to the host)."""
         link = self.link
+        seen_by_page(link, task)  # chat-reclaim: an open task page keeps its chat in use
         with self.started_lock:
             began = self.started.get(task)
             starting = [began["what"], began["since"]] if began else None
@@ -3676,6 +3685,7 @@ def handler_for(board: Board) -> type:
                     return self.answer(500, {"error": f"{type(error).__name__}: {error}"[:300]})
             if path == "/api/live":  # the Live tab of an open task: the latest items of its chat, from the memory of the link (no file, no call to the host); `rev` makes an unchanged poll tiny
                 task_name = str(data.get("task", ""))[:200]
+                seen_by_page(board.link, task_name)  # chat-reclaim: the Live tab keeps its chat in use
                 asked = data.get("before")
                 if isinstance(asked, dict):  # the "earlier steps" control: the parts of a turn that fell out of the link's memory, from the task's stream file
                     where = asked.get("i")

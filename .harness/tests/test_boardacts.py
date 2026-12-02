@@ -603,12 +603,12 @@ class BoundsTests(unittest.TestCase):
         board.hub = object()
         acts = boardacts.Acts(board)
         for path, body in (("/api/compact", {}), ("/api/resume", {}), ("/api/title", {}), ("/api/bgstop", {}), ("/api/setting", {}), ("/api/chatconfig", {}), ("/api/tell", {}), ("/api/void", {}), ("/api/hook-ack", {}),
-                           ("/api/autorun/stop", {}), ("/api/autorun/on", {"step": "act"}), ("/api/autorun/on", {}), ("/api/skill", {"step": "act"}), ("/api/setup", {"step": "save"}), ("/api/integrity", {"step": "accept"}),
+                           ("/api/autorun/stop", {}), ("/api/skill", {"step": "act"}), ("/api/setup", {"step": "save"}), ("/api/integrity", {"step": "accept"}),
                            ("/api/fileop", {"op": "write"}), ("/api/fileop", {"op": "rename"}), ("/api/run", {"op": "stop"}), ("/api/making", {"op": "dismiss"}),
                            ("/api/draft", {"op": "edit"}), ("/api/draft", {"op": "delete"}), ("/api/draft", {"op": "use"}),
                            ("/api/act", {"action": "test runner", "step": "act"}), ("/api/act", {"action": "offwork", "step": "act"}), ("/api/act", {"action": "onwork", "step": "act"})):
             self.assertEqual(acts.cid_for(path, dict(body, cid=CID)), CID, (path, body))
-        for path, body in (("/api/autorun/on", {"step": "preview"}), ("/api/skill", {"step": "preview"}), ("/api/skill", {"step": "list"}), ("/api/skill", {}), ("/api/setup", {"step": "state"}), ("/api/setup", {"step": "probe"}),
+        for path, body in (("/api/autorun/on", {"step": "preview"}), ("/api/autorun/on", {"step": "act"}), ("/api/autorun/on", {}), ("/api/skill", {"step": "preview"}), ("/api/skill", {"step": "list"}), ("/api/skill", {}), ("/api/setup", {"step": "state"}), ("/api/setup", {"step": "probe"}),
                            ("/api/setup", {}), ("/api/integrity", {"step": "preview"}), ("/api/integrity", {}), ("/api/fileop", {"op": "raw"}), ("/api/fileop", {}), ("/api/run", {"op": "start"}), ("/api/run", {"op": "read"}),
                            ("/api/making", {"op": "other"}), ("/api/draft", {"op": "list"}),
                            ("/api/unqueue", {}), ("/api/undo", {}), ("/api/rewind", {"step": "act"}), ("/api/verdict", {}), ("/api/export", {}), ("/api/inbox", {}), ("/api/intake", {"action": "upload"}),

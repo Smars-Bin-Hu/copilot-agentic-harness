@@ -1170,7 +1170,7 @@
     return SUBAGENTS.open({task: desk.name, title: shownName(desk), row: desk, closed, past: Boolean(desk.past) || !live,
       review: {n: info ? (closed ? info.after_n || 0 : info.n || 0) : 0, max: info ? info.max_n : 5, can: live && Boolean(info) && SERVE.runs("review set") && (full.status === "open" || (closed && !desk.past))},
       autorun: Boolean(desk.autorun), used: typeof brief.aiu === "number" ? brief.aiu : null, harness: Boolean(desk.think && desk.think.mode === "harness"),
-      chatModel: chat ? modelWords(chat, chat.model_name || chat.model) : "", first: desk.todo && desk.todo.total ? Math.min(desk.todo.total, (desk.todo.done || 0) + 1) : 1}, preset);
+      chatModel: chat ? modelWords(chat, chat.model_name || chat.model) : "", models: (desk.settings && desk.settings.models) || [], first: desk.todo && desk.todo.total ? Math.min(desk.todo.total, (desk.todo.done || 0) + 1) : 1}, preset);
   }
   if (typeof SUBAGENTS !== "undefined") SUBAGENTS.opener((row, preset) => (row && row.name === desk.name ? openSubagents(preset) : null));  // the autorun control of this page opens the window with what the page knows
 

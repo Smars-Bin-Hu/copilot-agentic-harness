@@ -73,7 +73,7 @@ flowchart LR
 
 A task of another kind has fewer steps: a root cause analysis or a design ends in a document (`RCA.md`, `DESIGN.md`), with no plan and no write-back. A test task has a guide and a step for each environment: you run it, bring the results back, and the agent judges them. These tasks end when the agent hands in a short summary and the task shows **to accept**: you press **Accept and close**, or **Not yet** and say what is missing. The agent never asks "close the task?": closing is your acceptance. A question or a chore on a ticket ends the same way.
 
-You can put any task aside (pause), take it up again (resume), or let the agent work down `TODO.md` without stopping to ask (autorun, beta: a scheduler and a worker for each step, the task's Credits limit, questions asked at the end). A closed task can be opened again, or archived out of the repository.
+You can put any task aside (pause), take it up again (resume), or let the agent work down `TODO.md` without stopping to ask (autorun, beta: a scheduler and a worker for each step, checkpoints, one spend limit, questions asked once at the end). A closed task can be opened again, or archived out of the repository.
 
 ## 4. Follow and steer it in the browser
 
@@ -163,7 +163,7 @@ The harness is plain files and Python with no required dependency (two optional 
 ## 7. The ideas behind it
 
 - **Rules are enforced by code, not asked for in a prompt.** A model can ignore a sentence. It cannot get past a hook that refuses the call. Only the rules that must hold are code; the rest stays in instructions.
-- **A person approves what cannot be taken back.** The plan, the write-back, git writes, switching autorun on: each needs a code typed in your terminal or on the board page. The agent cannot approve for you.
+- **A person approves what cannot be taken back.** The plan, the write-back and git writes each need a code typed in your terminal or on the board page; switching autorun on needs you, in your terminal or the board, but no code. The agent cannot approve for you.
 - **The checker is not the author.** Independent checks run in a separate reviewer that sees the work and the requirement, not the author's reasoning.
 - **Scripts do what has one right answer.** Fetching files, diffs, write-backs, the repository map of the knowledge base, checking its form: code, not the model. That is faster, repeatable, and costs no tokens. See [Cost](06-cost-optimization.md).
 - **Reading the knowledge base must cost less than reading the code.** Hence a fixed form for it, one line per object with the version of the source it was learned from, and scripts that find what went stale.

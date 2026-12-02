@@ -5623,6 +5623,7 @@
   "autorun.board.number": "{what}必须是 {low} 到 {high} 的整数。",
   "autorun.board.what.percent": "压缩阈值（百分比）",
   "autorun.board.started": "autorun 已开启。chat 有历史就先压缩；然后用你选的模型发 /harness-autorun。",
+  "autorun.board.moved": "autorun 现在在 Subagents 窗口里开启（POST /api/subagents，autorun: true），不在这里。",
   "desk.autorun.start.problems": "现在还不能开 autorun：",
   "desk.autorun.start.noclaude": "host 没有列出 Claude 模型，所以不能开 autorun。",
   "desk.autorun.n.done.tip": "TODO.md 里已勾的步骤",
@@ -6408,5 +6409,7 @@
   "review.self.no_plan": "{task}/TODO.md 里没有步骤，计划没有可查的检查点。",
   "review.self.done": "第 {after} 步后的检查点已经通过：不用再查。",
   "autorun.next.checkpoint": "到第 {after} 步后的检查点为止，每一步都做完或停靠了。先查这个检查点，再做它后面的步骤。{next}",
-  "autorun.deny.checkpoint": "已拒绝：第 {step} 步在第 {after} 步后的检查点之后，而那个检查点还没有通过。先查它。{next}"
+  "autorun.deny.checkpoint": "已拒绝：第 {step} 步在第 {after} 步后的检查点之后，而那个检查点还没有通过。先查它。{next}",
+  "autorun.next.model": " 调这一步的 worker 时要传模型 \"{model}\"。",
+  "autorun.next.reviewer_model": " 调审查者时要用模型 \"{model}\" 或更强的模型。"
 }

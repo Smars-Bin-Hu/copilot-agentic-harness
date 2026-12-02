@@ -25,7 +25,7 @@ from test_autorun_spend import Home
 from core import copilot_events
 from core.autorunfiles import state_dir
 from core.paths import cli_command
-from modules.task import autorun, boardserve, commands, subagents
+from modules.task import autorun, boardserve, commands, subagents, taskagents
 from modules.task.common import CommandError
 
 READER = {"agent_type": "reviewer", "prompt": "check the result"}
@@ -339,13 +339,21 @@ class AutorunTests(SubCase):
         self.prepare()
         found = self.status()
         self.assertEqual((found["autorun"], found["picks"]["main_model"], found["picks"]["cost_optimization"]), ("off", None, True))
+        self.assertIsNone(found["picked"], "never ran: not known")
         self.on(options={"manager_model": {"id": "m-big"}, "worker": {"default": "m-mid"}, "compact_percent": 50})
         found = self.status()
         self.assertEqual((found["autorun"], found["picks"]), ("on", {"main_model": "m-big", "worker_model": "m-mid", "compact_percent": 50, "cost_optimization": True}))
-        from modules.task import taskagents
-
         row = taskagents.of(self.root, TASK, self.data())["subagents"]  # the row of the board has the same two fields, read from the run state
         self.assertEqual((row["autorun"], row["picks"]["worker_model"]), ("on", "m-mid"))
+        self.assertIsNone(found["picked"], "the person picked the models: the routing chose nothing")
+        self.assertIsNone(row["picked"])
+        picked = {"level": 2, "main": {"model": "m-big", "reason": "flow"}, "worker": {"model": "m-mid", "reason": "level"}, "compact_percent": 60}
+        config = autorun.config_of(self.root, TASK)
+        (state_dir(self.root, TASK) / autorun.CONFIG_FILE).write_text(json.dumps(dict(config, picked=dict(picked, main_message={"id": "m-big"}))), encoding="utf-8")
+        self.assertEqual(self.status()["picked"], picked, "what the routing chose, beside `picks` (`main_message` is the Start order's, not the page's)")
+        self.assertEqual(taskagents.of(self.root, TASK, self.data())["subagents"]["picked"], picked)
+        self.assertEqual(subagents.view(self.root, TASK)["status"]["picked"], picked)
+        self.assertIsNone(subagents.status_of(self.data())["picked"], "no root and task: not known")
 
     def test_the_run_stops_with_budget_at_the_task_limit(self) -> None:
         self.prepare()

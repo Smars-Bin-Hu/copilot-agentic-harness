@@ -21,7 +21,7 @@ import test_chatsend
 from test_vslink import until
 
 from core import autorunfiles, logs
-from modules.task import autorun, autorun_board, autorun_start, task as task_ops, taskreview, tasktrace, vslink
+from modules.task import autorun, autorun_board, autorun_start, task as task_ops, taskagents, taskreview, tasktrace, vslink
 
 TODO = "# TODO\n\n- [ ] edit a.sql (model: claude-sonnet-5.5)\n- [ ] write the test note\n"
 GPT = {"id": "gpt-6-luna", "name": "GPT 6 Luna", "policyState": "enabled", "configSchema": {"properties": {"thinkingLevel": {"enum": ["low", "medium"], "default": "low"}}}}
@@ -43,8 +43,12 @@ class BoardCase(SendCase):
         self.agent_stopped()
 
     def body(self, **fields: Any) -> Dict[str, Any]:
-        """A Start request: the three picks (AUTORUN-API section 2), no code."""
-        return {"step": "act", "main_model": "claude-haiku-5.5", "worker_model": "claude-sonnet-5.5", "compact_percent": 70, **fields}
+        """The three picks (AUTORUN-API section 2), no code."""
+        return {"main_model": "claude-haiku-5.5", "worker_model": "claude-sonnet-5.5", "compact_percent": 70, **fields}
+
+    def start(self, **fields: Any) -> Any:
+        """Switch autorun on the one way left: `POST /api/subagents` with `autorun: true` and the three picks (`fields` change or drop them). The answer is `{result: {...}}` or `{error}`."""
+        return self.post("/api/subagents", {"autorun": True, **self.body(**fields)})
 
     def models_me(self) -> None:
         """Harness cost optimization off: the person picks, by the setting the page writes."""
@@ -77,43 +81,53 @@ class StartTests(BoardCase):
         self.assertFalse(self.data().get("autorun"))  # a preview switches nothing on
 
     def test_a_gpt_scheduler_model_is_refused_and_nothing_is_switched_on(self) -> None:
-        status, data, _headers = self.post("/api/autorun/on", self.body(main_model="gpt-6-luna"))
-        self.assertEqual((status, data["ok"]), (409, False))
-        self.assertIn("Claude", data["error"])
-        status, data, _headers = self.post("/api/autorun/on", self.body(main_model="nothing-like-it"))
+        status, data, _headers = self.start(main_model="gpt-6-luna")
         self.assertEqual(status, 409)
-        status, data, _headers = self.post("/api/autorun/on", self.body(worker_model="not-listed"))
+        self.assertIn("Claude", data["error"])
+        status, data, _headers = self.start(main_model="nothing-like-it")
+        self.assertEqual(status, 409)
+        status, data, _headers = self.start(worker_model="not-listed")
         self.assertEqual(status, 409)
         for bad in ({"compact_percent": 120}, {"compact_percent": 0}, {"compact_percent": "70"}):
-            self.assertEqual(self.post("/api/autorun/on", self.body(**bad))[0], 409, bad)
+            self.assertEqual(self.start(**bad)[0], 409, bad)
         self.assertFalse(self.data().get("autorun"))
         self.assertEqual((self.sends(), self.config_actions()), ([], []))
 
     def test_an_unpaired_browser_is_refused_and_a_code_is_not_looked_at(self) -> None:
-        self.assertEqual(self.request("POST", "/api/autorun/on", {"task": TASK, **self.body()})[0], 403)
+        self.assertEqual(self.request("POST", "/api/autorun/on", {"task": TASK, "step": "preview"})[0], 403)
+        self.assertEqual(self.request("POST", "/api/subagents", {"task": TASK, "autorun": True, **self.body()})[0], 403)
         self.assertEqual(self.request("POST", "/api/autorun/stop", {"task": TASK})[0], 403)
         self.assertEqual(self.request("GET", "/api/autorun?task=" + TASK)[0], 403)
         self.assertEqual(self.config_actions(), [])
-        status, data, _headers = self.post("/api/autorun/on", self.body(code="nope"))  # a page that still sends one: it changes nothing
-        self.assertEqual((status, data["ok"], data["autorun"]), (200, True, "on"))
+        status, data, _headers = self.start(code="nope")  # a page that still sends one: it changes nothing
+        self.assertEqual((status, data["result"]["subagents"]["autorun"]), (200, "on"))
+
+    def test_the_old_act_is_gone_it_answers_409_with_the_message_that_names_the_subagents_window_and_changes_nothing(self) -> None:
+        for body in ({"step": "act", **self.body()}, {"step": "act"}, self.body(), {}):
+            status, data, _headers = self.post("/api/autorun/on", body)
+            self.assertEqual((status, data["ok"], data["error"]), (409, False, autorun.say("autorun.board.moved")), body)
+        self.assertIn("/api/subagents", autorun.say("autorun.board.moved"))
+        self.assertFalse(self.data().get("autorun"))
+        self.assertEqual((self.sends(), self.config_actions()), ([], []))
+        self.assertEqual(self.post("/api/autorun/on", {"step": "preview"})[0], 200, "the preview stays")
 
     def test_in_mode_me_a_missing_pick_is_refused_by_name_and_nothing_starts(self) -> None:
         self.models_me()
         for left_out, missing in (("main_model", "main_model"), ("worker_model", "worker_model"), ("compact_percent", "compact_percent")):
             body = self.body()
             body.pop(left_out)
-            status, data, _headers = self.post("/api/autorun/on", body)
-            self.assertEqual((status, data["ok"]), (409, False), left_out)
+            status, data, _headers = self.post("/api/subagents", {"autorun": True, **body})
+            self.assertEqual(status, 409, left_out)
             self.assertEqual(data["error"], autorun.say("subagents.deny.picks", missing=missing), left_out)
-        status, data, _headers = self.post("/api/autorun/on", {"step": "act"})
+        status, data, _headers = self.post("/api/subagents", {"autorun": True})
         self.assertEqual(data["error"], autorun.say("subagents.deny.picks", missing="main_model, worker_model, compact_percent"))
         self.assertFalse(self.data().get("autorun"))
         self.assertEqual((self.sends(), self.config_actions()), ([], []))
-        self.assertEqual(self.post("/api/autorun/on", self.body())[0], 200)  # all three: on
+        self.assertEqual(self.start()[0], 200)  # all three: on
 
     def test_with_cost_optimization_on_no_pick_is_needed_and_the_start_order_names_the_routings_model(self) -> None:
-        status, data, _headers = self.post("/api/autorun/on", {"step": "act"})
-        self.assertEqual((status, data["autorun"], data["picks"]), (200, "on", {"main_model": "auto", "worker_model": "auto", "compact_percent": "auto", "cost_optimization": True}))
+        status, data, _headers = self.post("/api/subagents", {"autorun": True})
+        self.assertEqual((status, data["result"]["subagents"]["autorun"], data["result"]["autorun"]["picks"]), (200, "on", {"main_model": "auto", "worker_model": "auto", "compact_percent": "auto", "cost_optimization": True}))
         self.assertEqual(autorun.config_of(self.root, TASK)["manager_model"], {"id": "auto"})
         self.assertTrue(until(lambda: [item for item in self.sends() if item["message"]["text"] == "/compact"]))
         self.idle()
@@ -122,9 +136,15 @@ class StartTests(BoardCase):
         self.assertEqual(self.sends()[1]["message"]["model"]["id"], "claude-sonnet-5.5", "`auto`: the routing picks; review is on, so the flow model hands out the steps")
 
     def test_the_routing_picks_are_stored_and_the_start_order_names_the_flow_model(self) -> None:
-        status, data, _headers = self.post("/api/autorun/on", {"step": "act"})
+        status, data, _headers = self.post("/api/subagents", {"autorun": True})
         self.assertEqual(status, 200)
-        found = autorun.config_of(self.root, TASK)["picked"]  # made from the host's list and the chat, as the board saw them
+        found = autorun.config_of(self.root, TASK)["picked"]
+        shown = data["result"]["subagents"]["picked"]  # the status of the answer says what the routing chose, beside `picks`
+        self.assertEqual(shown, {key: value for key, value in found.items() if key != "main_message"})
+        self.assertEqual(shown, autorun.status(self.root, TASK)["picked"])
+        status, again, _headers = self.request("GET", "/api/subagents?task=" + TASK, cookie=self.cookie)
+        self.assertEqual((status, again["status"]["picked"]), (200, shown), "GET /api/subagents: the same")
+        self.assertEqual(taskagents.of(self.root, TASK, self.data())["subagents"]["picked"], shown, "the task row: the same")  # made from the host's list and the chat, as the board saw them
         self.assertEqual({name: found[name]["model"] for name in ("worker", "reader", "reviewer")}, {"worker": "claude-sonnet-5.5", "reader": "claude-haiku-5.5", "reviewer": "claude-sonnet-5.5"})
         self.assertEqual(autorun.status(self.root, TASK)["picked"]["worker"]["reason"], "level")
         self.assertTrue(until(lambda: [item for item in self.sends() if item["message"]["text"] == "/compact"]))
@@ -139,13 +159,13 @@ class StartTests(BoardCase):
         self.assertEqual((found["chat"], sent["model"]["id"]), ("gpt-6-luna", "claude-sonnet-5.5"))  # the chat ran a model of no tier: the run goes to the flow model
 
     def test_the_old_field_names_are_still_read(self) -> None:
-        body = {"step": "act", "manager_model": "claude-haiku-5.5", "worker": {"default": "claude-sonnet-5.5"}, "compact_percent": 70}
-        self.assertEqual(self.post("/api/autorun/on", body)[0], 200)
+        body = {"autorun": True, "manager_model": "claude-haiku-5.5", "worker": {"default": "claude-sonnet-5.5"}, "compact_percent": 70}
+        self.assertEqual(self.post("/api/subagents", body)[0], 200)
         self.assertEqual((autorun.config_of(self.root, TASK)["manager_model"]["id"], autorun.config_of(self.root, TASK)["worker"]["default"]), ("claude-haiku-5.5", "claude-sonnet-5.5"))
 
     def test_haiku_is_accepted_the_options_are_kept_and_the_start_order_runs_on_the_chat_as_it_is(self) -> None:
-        status, data, _headers = self.post("/api/autorun/on", self.body())
-        self.assertEqual((status, data["ok"], data["autorun"]), (200, True, "on"))
+        status, data, _headers = self.start()
+        self.assertEqual((status, data["result"]["subagents"]["autorun"]), (200, "on"))
         made = autorun.config_of(self.root, TASK)
         self.assertEqual(made["manager_model"]["id"], "claude-haiku-5.5")
         self.assertEqual(made["manager_model"]["config"]["thinkingLevel"], "low")
@@ -170,7 +190,7 @@ class StartTests(BoardCase):
 
 class StopTests(BoardCase):
     def test_stop_turns_autorun_off_as_the_person_and_stops_the_turn_of_the_chat(self) -> None:
-        self.assertEqual(self.post("/api/autorun/on", self.body())[0], 200)
+        self.assertEqual(self.start()[0], 200)
         self.assertTrue(until(lambda: [item for item in self.sends() if item["message"]["text"] == "/compact"]), self.vs.status())  # a turn runs now
         self.busy()  # and the host says so
         status, data, _headers = self.post("/api/autorun/stop", {})
@@ -196,7 +216,7 @@ class CardTests(BoardCase):
             autorunfiles.ledger_append(self.root, TASK, row)
 
     def test_the_card_is_the_status_and_the_ledger_paired_by_call(self) -> None:
-        self.assertEqual(self.post("/api/autorun/on", self.body())[0], 200)
+        self.assertEqual(self.start()[0], 200)
         now = datetime.now(timezone.utc)
         at = lambda seconds: (now + timedelta(seconds=seconds)).isoformat()  # noqa: E731
         self.put({"event": "start", "call": 1, "at": at(1), "step": 1, "text": "edit a.sql", "model": "claude-sonnet-5.5"},
@@ -221,7 +241,7 @@ class CardTests(BoardCase):
 
     def test_the_card_carries_the_checkpoint_that_is_checked_now_with_review_and_used(self) -> None:
         (self.root / TASK / "TODO.md").write_text("# TODO\n\n- [x] edit a.sql [check]\n- [ ] write the test note\n", encoding="utf-8")
-        self.assertEqual(self.post("/api/autorun/on", self.body())[0], 200)
+        self.assertEqual(self.start()[0], 200)
         card = self.request("GET", "/api/autorun?task=" + TASK, cookie=self.cookie)[1]["card"]
         self.assertEqual(card["checkpoint"], {"after": 1, "kind": "review", "n": 1, "used": 0, "checks_max": 3, "passes": 0, "verdict": "open", "review": 1})
         taskreview.set_by_person(self.root, TASK, 0, interactive=True)
@@ -235,7 +255,7 @@ class CardTests(BoardCase):
         card = self.request("GET", "/api/autorun?task=" + TASK, cookie=self.cookie)[1]["card"]
         self.assertEqual((card["show"], card["has_run"], card["rows"]), (False, False, []))
         self.put({"event": "start", "call": 1, "at": "2020-01-01T00:00:00+00:00", "step": 1, "text": "old", "model": "m"}, {"event": "end", "call": 1, "at": "2020-01-01T00:01:00+00:00", "result": "done"})
-        self.assertEqual(self.post("/api/autorun/on", self.body())[0], 200)
+        self.assertEqual(self.start()[0], 200)
         self.assertEqual(self.request("GET", "/api/autorun?task=" + TASK, cookie=self.cookie)[1]["card"]["rows"], [])
 
     def test_a_hundred_steps_and_a_long_text_are_cut_to_what_a_card_lists(self) -> None:
@@ -272,7 +292,7 @@ class OrderTests(unittest.TestCase):
 
 class OrderFlowTests(BoardCase):
     def test_a_first_turn_on_another_model_adds_the_warning_and_the_run_goes_on(self) -> None:
-        self.assertEqual(self.post("/api/autorun/on", self.body())[0], 200)
+        self.assertEqual(self.start()[0], 200)
         order = {"stage": "verify", "model": {"id": "claude-haiku-5.5"}, "stage_at": datetime.now(timezone.utc).isoformat(), "before": ["t0"], "sent": "", "allow": "", "busy": False}
         state = {"turns": [{"id": "t0", "message": {"text": "/harness-autorun"}, "usage": {"model": "old"}}, {"id": "t1", "message": {"text": "/harness-autorun"}, "usage": {"model": "gpt-6-luna"}}]}
         self.vs.cancel_start(TASK)
@@ -284,7 +304,7 @@ class OrderFlowTests(BoardCase):
         self.assertEqual(card["warnings"], ["model-not-switched"])
 
     def test_a_chat_with_no_history_is_not_compacted_and_a_compact_that_never_ends_ends_the_run(self) -> None:
-        self.assertEqual(self.post("/api/autorun/on", self.body())[0], 200)
+        self.assertEqual(self.start()[0], 200)
         self.vs.cancel_start(TASK)
         sent: List[Any] = []
         now = datetime.now(timezone.utc)

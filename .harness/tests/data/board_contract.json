@@ -496,7 +496,6 @@
    "/api/answer",
    "/api/archive",
    "/api/autorun/answers",
-   "/api/autorun/on",
    "/api/autorun/stop",
    "/api/batch",
    "/api/bgstop",

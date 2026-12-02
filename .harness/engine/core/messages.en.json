@@ -5623,6 +5623,7 @@
   "autorun.board.number": "{what} must be a whole number from {low} to {high}.",
   "autorun.board.what.percent": "Compact at (percent)",
   "autorun.board.started": "Autorun is on. The board compacts the chat if it has history, and sends /harness-autorun with the model you chose.",
+  "autorun.board.moved": "Autorun is switched on in the Subagents window now (POST /api/subagents with autorun: true), not here.",
   "desk.autorun.start.problems": "Autorun cannot start yet:",
   "desk.autorun.start.noclaude": "The host lists no Claude model, so autorun cannot start.",
   "desk.autorun.n.done.tip": "Steps ticked in TODO.md",
@@ -6408,5 +6409,7 @@
   "review.self.no_plan": "{task}/TODO.md has no steps, so the plan has no checkpoint to check.",
   "review.self.done": "The checkpoint after step {after} has passed already: nothing to check.",
   "autorun.next.checkpoint": "Every step up to the checkpoint after step {after} is done or parked. Check it before any step after it. {next}",
-  "autorun.deny.checkpoint": "Refused: step {step} comes after the checkpoint after step {after}, and that checkpoint has not passed. Check it first. {next}"
+  "autorun.deny.checkpoint": "Refused: step {step} comes after the checkpoint after step {after}, and that checkpoint has not passed. Check it first. {next}",
+  "autorun.next.model": " Pass the model \"{model}\" when you call the worker for this step.",
+  "autorun.next.reviewer_model": " Call the reviewer with the model \"{model}\" or a stronger one."
 }

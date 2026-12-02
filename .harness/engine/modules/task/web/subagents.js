@@ -120,8 +120,10 @@ const SUBAGENTS = (function () {
     const optAr = h("div", {class: "sa-opt sa-need"}, pick("main", selMain), pick("work", selWork), pick("comp", selComp), needNote);
     const coMain = h("b", {tabindex: "0"});
     const coComp = h("b", {tabindex: "0", title: t("desk.sa.co.comp.tip")});
+    const coWork = h("b", {tabindex: "0", title: t("desk.sa.co.work.tip")}, t("desk.sa.co.work"));
+    const modelName = (id) => { const all = [...((view.preview && view.preview.models) || []), ...((view.preview && view.preview.manager_models) || []), ...(ctx.models || [])]; const one = all.find((item) => item.id === id); return one && one.name ? one.name : String(id); };
     const optCo = h("div", {class: "sa-opt sa-co"}, h("span", {class: "sa-cobadge", title: t("desk.sa.co.tip"), tabindex: "0"}, t("desk.sa.co")),
-      h("span", {class: "sub"}, t("desk.sa.ar.main"), " ", coMain), h("span", {class: "sub"}, t("desk.sa.ar.work"), " ", h("b", {tabindex: "0", title: t("desk.sa.co.work.tip")}, t("desk.sa.co.work"))),
+      h("span", {class: "sub"}, t("desk.sa.ar.main"), " ", coMain), h("span", {class: "sub"}, t("desk.sa.ar.work"), " ", coWork),
       h("span", {class: "sub"}, t("desk.sa.ar.comp"), " ", coComp));
     const cRv = card("rv", t("desk.sa.rv"), t(ctx.closed ? "desk.sa.rv.words.closed" : "desk.sa.rv.words"), swRv, optRv);
     const cWk = card("wk", t("desk.sa.wk"), t("desk.sa.wk.words"), swWk, optWk);
@@ -169,9 +171,14 @@ const SUBAGENTS = (function () {
       cRv.fig.replaceChildren(figRv(S)); cWk.fig.replaceChildren(figWk(S)); cAr.fig.replaceChildren(figAr(S));
       laneBox.replaceChildren(lane(S, ctx.first || 1)); sayLine.textContent = say(S);
       optAr.hidden = !S.ar || ctx.harness || was.ar; optCo.hidden = !S.ar || !ctx.harness;  // a run that is on keeps the picks it started with
-      coMain.textContent = S.rv ? (view.team && view.team.flow_model_name) ||  /* brain-route API §14 will name where these two come from; not defined yet */ t("desk.sa.co.flow") : t("desk.sa.co.asnow", {model: ctx.chatModel || t("desk.sa.co.chat")});
+      // status.picked (AUTORUN-API, from the model routing): what the harness chose for the "auto" picks of the last run, each role {model, effort, reason}; null when not known.
+      // Named when known; else the plain words (a flow model / this chat's model / by the harness). Nothing is guessed.
+      const picked = (view.team && view.team.picked) || null, role = (key) => (picked && picked[key] && picked[key].model ? picked[key] : null);
+      const named = (one) => modelName(one.model) + (one.effort ? " · " + one.effort : "");
+      coMain.textContent = role("main") ? named(role("main")) : S.rv ? t("desk.sa.co.flow") : t("desk.sa.co.asnow", {model: ctx.chatModel || t("desk.sa.co.chat")});
       coMain.title = S.rv ? t("desk.sa.co.flow.tip") : t("desk.sa.co.asnow.tip");
-      const comp = view.team && view.team.harness_compact_percent;
+      coWork.textContent = role("worker") ? named(role("worker")) : t("desk.sa.co.work");
+      const comp = picked && nonEmpty(picked.compact_percent) ? picked.compact_percent : null;
       coComp.textContent = nonEmpty(comp) ? comp + "%" : t("desk.sa.co.byharness");
       for (const [select, key] of [[selMain, "main"], [selWork, "work"], [selComp, "comp"]]) select.classList.toggle("miss", !S[key]);
       // the limit

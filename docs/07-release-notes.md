@@ -36,6 +36,7 @@ To see which version you have: `harness --version`.
 - **The approval windows link to what you approve**: Confirm the requirement and Approve the plan open the Requirement and Plan pages instead of a folded summary.
 - **The super agent's memory follows the archive**: a fact that names a task you archived is taken away, and you are told, with a way to take it back.
 - **Autorun runs one worker at a time**: a second worker call while one runs is refused and the step stays open.
+- **Autorun finishes in one go** (after 1.9.0): you switch it on in the Subagents window with three picks (main model, worker model, compact %; the harness picks them while Harness cost optimization is on), no code. The plan marks checkpoints with `[check]`; each has n + 2 checks, or a self-check when independent review is off. A blocked step is parked with a question and the run goes on; a step done while the one it leans on is parked shows *not verified · needs step N*. When nothing can move, all questions are asked at once; answer them on the board or with `harness task autorun answer`, and the parked steps go on.
 
 ### Fixed
 
@@ -53,6 +54,7 @@ To see which version you have: `harness --version`.
 - **Command hooks**: `.github/hooks/harness.json` is gone. The first board start after the upgrade removes the harness's own copy; a copy you changed stays and `harness doctor` warns. The doctor checks for the hook file and the `PostToolUse` matcher are dropped.
 - **Allow all in board chats**: the Permissions choice is gone from the chat settings, autorun Start no longer sets it, and the gate refuses an agent's command or write that would switch a chat to it. A chat you set to Allow all in the VS Code editor is not run by the harness.
 - **Where things moved on the board** (1.9.0): the terminal is in the top bar beside search, no longer in the account menu; filter and sort are in the menu behind the three dots; the board's totals are in the numbers mark; the board report opens from search (Cmd K or Ctrl K). **Models: Harness / Me** is now the switch **Harness cost optimization** (on = Harness, off = Me); your saved choice is kept.
+- **Autorun's typed code, time limit and step limit** (after 1.9.0): a run stops only at the task's Credits limit, the integrity guard, or when you or the agent switch it off. Set a Credits limit in the Subagents window. `autorun.minutes` and `autorun.steps_per_todo` are gone from `task.json`; the board's Start form is replaced by the Subagents window (`POST /api/subagents`). In autorun nobody writes `PLAN.md`: a change becomes a question.
 - **Known risk**: with no extension, reads and read-only commands still run until the board stops the turn. Chats opened in the VS Code editor are not covered. All of it, and what to do instead: [14 What is not supported](14-not-supported.md).
 
 ## 1.8.61 (1.8.0 – 1.8.61, 2026-11-17 – 2026-11-27)

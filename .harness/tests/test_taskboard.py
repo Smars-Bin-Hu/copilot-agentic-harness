@@ -148,8 +148,11 @@ class EventsFileTests(unittest.TestCase):
         self.write(first[:-1] + compacted(self.start, 61) + first[-1:] + one_prompt(self.start + timedelta(seconds=200), 2, 1, 30000))
         before, after = copilot_events.read(self.path)["prompts"]
         self.assertEqual([{key: value for key, value in item.items() if key != "at"} for item in before["compactions"]],
-                         [{"trigger": "threshold", "ok": True, "before": 80222, "after": 28273, "limit": 100000, "messages_removed": 88}])
+                         [{"trigger": "threshold", "ok": True, "before": 80222, "after": 28273, "limit": 100000, "messages_removed": 88, "aiu": None}])  # the record gave no cost of the summing up: none is made up
         self.assertEqual(after["compactions"], [])
+        done = {"success": True, "compactionTokensUsed": {"copilotUsage": {"totalNanoAiu": 181701500}}}
+        self.assertEqual(copilot_events.compaction({}, done, 1.0)["aiu"], 0.1817015)  # as Copilot counted it (a real record, 2026-12-01)
+        self.assertIsNone(copilot_events.compaction({}, {"compactionTokensUsed": "x"}, 1.0)["aiu"])
         self.assertNotIn(SECRET, json.dumps(copilot_events.read(self.path)))  # the summary is never taken
 
     def test_an_older_compaction_has_no_trigger_and_a_subagents_is_not_the_sessions(self) -> None:

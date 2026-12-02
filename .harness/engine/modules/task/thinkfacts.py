@@ -289,6 +289,8 @@ def collect(root: Path, data: Optional[Dict[str, Any]], view: Optional[Dict[str,
         used = (view.get("context") or {}).get("used") if isinstance(view.get("context"), dict) else None
         out["current"] = str(view.get("model") or (seen or {}).get("model") or "")
         out["history"] = int(used) if isinstance(used, (int, float)) and not isinstance(used, bool) else None
+        size = (view.get("context") or {}).get("window") if isinstance(view.get("context"), dict) else None
+        out["window"] = int(size) if isinstance(size, (int, float)) and not isinstance(size, bool) and size > 0 else None
         out["context_now"] = context_now
         out["effort_now"] = str(view.get("effort") or "")  # what the chat's newest message named (`chatctx.effort`); "": not known
         out["prices"] = dict((seen or {}).get("prices") or {})
@@ -376,6 +378,7 @@ def entry_of(found: Dict[str, Any], facts: Dict[str, Any]) -> Dict[str, Any]:
         "context": found.get("context") or 0, "context_reason": found.get("context_reason") or "",
         "multiplier": found.get("multiplier"), "switch_credits": found.get("switch_credits"), "later": (later.get("model") or {}).get("id", ""),
         "cache": facts.get("cache"), "history": facts.get("history"),
+        "window": facts.get("window"), "avoided_credits": found.get("avoided_credits"),  # (routing record) how large the chat's window was, and the rewrite a wait put off
     }
 
 
@@ -472,7 +475,90 @@ def think_near(thinks: List[Tuple[float, Dict[str, Any]]], at: Any) -> Optional[
     if not near:
         return None
     found = min(near, key=lambda item: item[0])[1]
-    return {key: found.get(key) for key in ("level", "reason", "model", "effort", "multiplier", "cache", "history", "switch_credits", "later", "place")}
+    return {key: found.get(key) for key in ("level", "reason", "model", "effort", "multiplier", "cache", "history", "window", "switch_credits", "avoided_credits", "later", "place")}
+
+
+def billed_prices(prompts: List[Dict[str, Any]]) -> Dict[str, Dict[str, float]]:
+    """model -> `{read, write, output}` as Copilot's records of the task's sessions billed them (the end of each record; `record`). Empty where no record says: the rules' prices then hold."""
+    out: Dict[str, Dict[str, float]] = {}
+    for session in sorted({str(prompt.get("session_id") or "") for prompt in prompts} - {""}):
+        try:
+            seen = record(copilot_events.events_path(session))
+        except Exception:  # noqa: BLE001
+            seen = None
+        for model, found in ((seen or {}).get("prices") or {}).items():
+            out.setdefault(model, found)
+    return out
+
+
+NEAR_COMPACTION = 180.0  # a compaction the board asked for ends this long, at most, before the message it queued behind it starts
+
+
+def _calls_after(prompts: List[Dict[str, Any]], start: int, session: str, after: float) -> Tuple[int, str, Optional[Dict[str, Any]]]:
+    """`(how many model calls of the main agent the chat made after `after`, the model of the first, the first)`, from prompt `start` on, until the chat is summed up again or the task leaves it."""
+    count, model, stop, first = 0, "", float("inf"), None
+    for prompt in prompts[start:]:
+        if prompt.get("session_id") != session:
+            break
+        stop = min([stop] + [item["at"] for item in prompt.get("compactions") or [] if isinstance(item.get("at"), (int, float)) and item["at"] > after])
+        for call in prompt.get("cache_calls") or []:
+            if after < call["at"] < stop:
+                count += 1
+                first = first or call
+                model = model or str(call.get("model") or "")
+        if stop != float("inf"):
+            break
+    return count, model, first
+
+
+def saved_of(think: Optional[Dict[str, Any]], prompts: List[Dict[str, Any]], index: int, price: Any, every: Optional[List[Dict[str, Any]]] = None) -> Tuple[Optional[float], Optional[Dict[str, Any]]]:
+    """What one decision of the board saved, in credits, and how it was worked out: `(saved, {kind, before, after, calls, cost})`. An estimate: what was spent is in Copilot's record, what
+    would have been spent without the decision is worked out from the same record's sizes, call counts and prices. Negative: the decision cost that much (a switch at once).
+    `prompts`: the task's prompts as the record gave them (`cache_calls`, `compactions`, `session_id`, `at`), `index` the prompt of this decision; `price(model)`: `{read, write}` per million
+    tokens, or None; `every`: every prompt of the task's sessions, the ones before the task was picked up too (a summing up the board asked for is a prompt of its own, and may be one of them). `(None, None)` when a number is missing: nothing is guessed.
+
+      compact   (before - after) x read x the calls that followed, less `cost`: what the summing up cost (Copilot's own figure in the record) and the shorter chat written into the cache once
+      new_chat  the cold chat would have been written again whole; the new chat wrote its first call. The difference at the write price, and the same difference read by each later call
+      wait      the rewrite a change of model would have cost now (`avoided_credits`, worked out when the message went)
+      switch    less than nothing: the rewrite that was paid (`switch_credits`)"""
+    if not isinstance(think, dict) or not (0 <= index < len(prompts)):
+        return None, None
+    prompt = prompts[index]
+    session, place = prompt.get("session_id"), (think.get("place") or {}).get("chat")
+    try:
+        if place == "compact":
+            near = [item for other in (every if every is not None else prompts) if other.get("session_id") == session for item in other.get("compactions") or []
+                    if item.get("ok") and isinstance(item.get("at"), (int, float)) and -NEAR_COMPACTION <= item["at"] - prompt["at"] <= 0]  # the board waits for the summing up, then sends: one that ends after the message started is Copilot's own
+            if not near:
+                return None, None
+            done = max(near, key=lambda item: item["at"])
+            before, after = done.get("before"), done.get("after")
+            calls, model, first = _calls_after(prompts, index, session, done["at"])
+            cost = price(model) if model else None
+            if not before or after is None or before <= 0 or not cost:
+                return None, None
+            own = done.get("aiu") if isinstance(done.get("aiu"), (int, float)) else before * cost["read"] / 1e6  # Copilot's own figure; a record without it: the chat read once
+            again = (first["write"] if first else after) * max(0.0, cost["write"] - cost["read"]) / 1e6  # the call after it wrote the shorter chat into the cache, where it would have read it
+            saved = (before - after) * cost["read"] * calls / 1e6 - own - again
+            return round(saved, 2), {"kind": "compact", "before": int(before), "after": int(after), "calls": calls, "cost": round(own + again, 2)}
+        if place == "new":
+            first = next(iter(prompt.get("cache_calls") or []), None)
+            before = think.get("history")
+            calls, model, _first = _calls_after(prompts, index, session, prompt["at"] - 1.0)
+            cost = price(model) if model else None
+            if not first or not before or not cost:
+                return None, None
+            after = int(first["input"])
+            saved = (before - after) * (cost["write"] + cost["read"] * max(0, calls - 1)) / 1e6
+            return round(saved, 2), {"kind": "new_chat", "before": int(before), "after": after, "calls": calls, "cost": None}
+    except Exception:  # noqa: BLE001 - a record of another shape: no figure
+        return None, None
+    put_off, paid = think.get("avoided_credits"), think.get("switch_credits")
+    if think.get("reason") == "cache_warm_wait" and isinstance(put_off, (int, float)) and not isinstance(put_off, bool) and put_off > 0:
+        return round(float(put_off), 2), {"kind": "wait", "before": think.get("history"), "after": None, "calls": None, "cost": None}
+    if think.get("reason") in ("switch_now", "autorun_down") and isinstance(paid, (int, float)) and not isinstance(paid, bool) and paid > 0:
+        return -round(float(paid), 2), {"kind": "switch", "before": think.get("history"), "after": None, "calls": None, "cost": round(float(paid), 2)}
+    return None, None
 
 
 def ran_check(think: Optional[Dict[str, Any]], runs: Any) -> Optional[str]:
@@ -509,6 +595,9 @@ def routing_summary(thinks: List[Tuple[float, Dict[str, Any]]], prompts: List[Di
         out["new_chats"] += chat == "new"
         out["switches"] += reason in ("switch_now", "autorun_down")
     out["differs"] = sum(1 for prompt in prompts if isinstance(prompt.get("think"), dict) and prompt["think"].get("check") == "differs")
+    figures = [prompt["think"]["saved"] for prompt in prompts if isinstance(prompt.get("think"), dict) and isinstance(prompt["think"].get("saved"), (int, float))]
+    out["saved"] = round(sum(item for item in figures if item > 0), 2) if figures else None  # estimates, of the prompts the record shows; None: no decision had a figure
+    out["paid"] = round(-sum(item for item in figures if item < 0), 2) if figures else None
     return out
 
 

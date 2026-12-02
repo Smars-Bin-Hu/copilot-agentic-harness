@@ -598,9 +598,15 @@ def build(root: Path, task: str, data: Dict[str, Any], use_events: bool = True, 
         stage_now = lambda moment: stage_at(marked, moment, kind, envs)  # noqa: E731
         cuts = [at for at, _what, _detail in marked]
     items: List[Dict[str, Any]] = []
-    from . import thinkfacts  # loaded here: it reads the board's record of what it sent
+    from . import thinkfacts, thinklevel  # loaded here: they read the board's record of what it sent
 
     thinks = thinkfacts.sent_thinks(root, task)
+    held, billed = thinkfacts.rules(root), thinkfacts.billed_prices(mine)
+    every = [prompt for found in sessions for prompt in found["prompts"]]
+
+    def price(model: str) -> Any:
+        return thinklevel.price_of(model, {"prices": billed}, held)
+
     for number, prompt in enumerate(mine, 1):
         parts = split(prompt)
         until = prompt["next_at"] if prompt["next_at"] is not None else float("inf")
@@ -624,6 +630,7 @@ def build(root: Path, task: str, data: Dict[str, Any], use_events: bool = True, 
             "compact": bool(prompt.get("compact")),  # a /compact the person asked for, not a message (1.6.113)
         }
         if entry["think"]:
+            entry["think"]["saved"], entry["think"]["saved_how"] = thinkfacts.saved_of(entry["think"], mine, number - 1, price, every)  # (routing record) an estimate of what the decision saved
             entry["think"]["check"] = thinkfacts.ran_check(entry["think"], (entry["model_calls"] or {}).get("runs"))  # (1.9) what the board asked against what Copilot's record says ran
         if steps:
             entry["until"] = utc_text(prompt["next_at"]) if prompt["next_at"] is not None else ""

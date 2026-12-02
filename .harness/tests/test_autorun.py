@@ -950,6 +950,64 @@ class WorkerCallTests(AutorunCase):
         self.assertIsNone(self.call(model="m-anything"), "the model routing picks it: nothing is checked here")
         self.assertIsNone(self.call(), "and no default has to be passed")
 
+    def picked_run(self, level: int = 0, review: int = 1) -> Dict[str, Any]:
+        """A run started with every pick `auto`, and the picks the routing made (`subpick.picks`, as the board stores them at the start)."""
+        from modules.task import subpick
+        from test_thinklevel import facts
+
+        self.prepare(todo="# TODO\n\n- [ ] 改 a.sql (files: DEV/a.sql)\n- [ ] 读日志\n- [ ] 难的一步 (model: claude-opus-5.5) (files: DEV/b.sql)\n")
+        self.cost_optimization(True)
+        found = subpick.picks(level, facts(), thinkfacts.rules(self.root), review, 200000, None)
+        self.on(options={"picked": found})
+        self.assertEqual(autorun.config_of(self.root, TASK)["picked"], found)
+        self.assertEqual(autorun.status(self.root, TASK)["picked"], found)  # the Subagents window shows what was picked and why
+        return found
+
+    def test_with_picks_made_a_worker_runs_on_the_pick_for_its_step(self) -> None:
+        self.picked_run()
+        self.assertEqual(self.call(prompt="改 a.sql"), autorun.say("autorun.deny.model_default", default="claude-sonnet-5.5"))  # the refusal names the model: the agent calls again with it
+        self.assertEqual(self.call(prompt="改 a.sql", model="claude-opus-5.5"), autorun.say("autorun.deny.model", model="claude-opus-5.5", allowed="claude-sonnet-5.5"))
+        self.assertIsNone(self.call(prompt="改 a.sql", model="Claude Sonnet 5.5 (copilot)"))
+        self.assertEqual(self.call(prompt="读日志", model="claude-sonnet-5.5"), autorun.say("autorun.deny.model", model="claude-sonnet-5.5", allowed="claude-haiku-5.5"))  # a step with no files only reads
+        self.assertIsNone(self.call(prompt="读日志", model="claude-haiku-5.5"))
+        self.assertIsNone(self.call(prompt="难的一步", model="claude-opus-5.5"))  # the plan marked it hard, within the highest level
+
+    def test_a_reviewer_of_a_picked_run_is_never_below_its_workers(self) -> None:
+        self.picked_run()
+        data = task_ops.read(self.root, TASK)
+        self.assertEqual(autorun.reviewer_refusal(self.root, TASK, data, {}), autorun.say("autorun.deny.model_default", default="claude-sonnet-5.5"))
+        self.assertIsNone(autorun.reviewer_refusal(self.root, TASK, data, {"model": "claude-sonnet-5.5"}))
+        self.assertIsNone(self.call(prompt="难的一步", model="claude-opus-5.5"))
+        autorun.ledger_start(self.root, TASK, {"prompt": "难的一步", "model": "claude-opus-5.5"})  # what the hook writes when it lets the call through
+        data = task_ops.read(self.root, TASK)
+        self.assertEqual(autorun.reviewer_refusal(self.root, TASK, data, {"model": "claude-sonnet-5.5"}), autorun.say("autorun.deny.reviewer_model", model="claude-sonnet-5.5", wanted="claude-opus-5.5"))
+        self.assertIsNone(autorun.reviewer_refusal(self.root, TASK, data, {"model": "claude-opus-5.5"}))
+        autorun.turn_off(self.root, NAME, "", interactive=True)
+        self.assertIsNone(autorun.reviewer_refusal(self.root, TASK, task_ops.read(self.root, TASK), {"model": "claude-haiku-5.5"}))  # no run: nothing to hold it to
+
+    def test_a_run_whose_models_the_person_picked_is_not_held_to_a_pick(self) -> None:
+        self.prepare()
+        self.on(options=self.OPTIONS)
+        self.assertIsNone(autorun.reviewer_refusal(self.root, TASK, task_ops.read(self.root, TASK), {"model": "m-small"}))
+        self.assertNotIn("picked", autorun.config_of(self.root, TASK))
+        self.assertIsNone(autorun.status(self.root, TASK)["picked"])
+
+    def test_the_run_compacts_at_the_picked_percent(self) -> None:
+        from modules.task import autorun_relay
+
+        found = self.picked_run()
+        self.assertEqual(autorun_relay.percent_of_run(self.root, TASK), found["compact_percent"])
+        made = autorun.config_of(self.root, TASK)
+        made["picked"]["compact_percent"] = None  # the window was not known at the start
+        (self.task / ".task" / "autorun.json").write_text(json.dumps(made), encoding="utf-8")
+        self.assertEqual(autorun_relay.percent_of_run(self.root, TASK), autorun.settings(self.root)["compact_percent"])  # the policy's percent, not 0 (never)
+        made.pop("picked")
+        (self.task / ".task" / "autorun.json").write_text(json.dumps(made), encoding="utf-8")
+        self.assertEqual(autorun_relay.percent_of_run(self.root, TASK), autorun.settings(self.root)["compact_percent"])
+        made["compact_percent"] = 40
+        (self.task / ".task" / "autorun.json").write_text(json.dumps(made), encoding="utf-8")
+        self.assertEqual(autorun_relay.percent_of_run(self.root, TASK), 40)
+
     def test_no_config_means_no_model_check(self) -> None:
         self.prepare()
         self.on()

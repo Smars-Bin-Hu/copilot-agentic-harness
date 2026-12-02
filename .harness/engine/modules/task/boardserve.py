@@ -3130,9 +3130,17 @@ class Board:
         why = self.link.check(task, "config")  # the chat must be there to be set up and woken
         if why:
             raise CommandError(self.refusal(why))
+        if thinkfacts.mode(self.root) == "harness":  # a pick left out is `auto` (`autorun.picks_of`): the routing picks it now, with the host's list and the chat as they are
+            picked = thinkfacts.subagent_picks(self.root, self.link, task, task_ops.read(self.root, task) or {})  # the routing's picks (`subpick`): None when the host's list is not known
+            if picked is not None:
+                options = dict(options, picked=picked)
         result = autorun.turn_on(self.root, task, interactive=True, force=still, options=options)
         noted(self.root, task, "autorun on")
-        self.link.start_order(task, options.get("manager_model") or {})
+        made = autorun.config_of(self.root, task)
+        main = made.get("manager_model") if isinstance(made.get("manager_model"), dict) else {}
+        if main.get("id") == autorun.AUTO:
+            main = (options.get("picked") or {}).get("main_message") or {}  # the flow model when review is on; else none named: the chat keeps its own
+        self.link.start_order(task, main)
         return result
 
     def autorun_form(self, task: str, models: List[Dict[str, Any]], still: bool) -> Dict[str, Any]:

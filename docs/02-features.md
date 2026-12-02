@@ -170,7 +170,7 @@ Today there are three separate ways to use subagents: the independent check, rea
 - A later step that leans on a parked one is still done, by reasoning, and marked *not verified · needs step N*.
 - At the end all questions are asked at once.
 
-Which models run it: [06 Saving time and money](06-cost-optimization.md#subagents-which-model-runs-what-design-not-built-in-190).
+Which models run it: [06 Saving time and money](06-cost-optimization.md#subagents-which-model-runs-what).
 
 ## autorun: working down the list (beta; only you can switch it on)
 

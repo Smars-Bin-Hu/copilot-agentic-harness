@@ -207,6 +207,7 @@
   "autorun.deny.pit": "现在结束这个回合。稍停之后运行会接上。",
   "autorun.deny.model": "worker 不能用模型 {model}。可以用：{allowed}。",
   "autorun.deny.model_default": "调 worker 时要传模型 \"{default}\"（或另一个允许的模型）。",
+  "autorun.deny.reviewer_model": "这次 autorun 的工作是在 {wanted} 上做的，审查要用这个模型或更强的模型（这次用的是 {model}）。",
   "autorun.deny.busy": "还有一个 worker 调用在跑，一次只能跑一个。不要马上再叫：先读已经回来的结果或做别的事，再叫一次。被拒的是这次调用，不是这一步：不要把它 park。",
   "autorun.deny.busy_parallel": "已有 {open} 个 worker 调用在跑；同时最多 {max} 个。不要马上再叫：先读已经回来的结果或做别的事，再叫一次。被拒的是这次调用，不是这一步：不要把它 park。",
   "autorun.deny.claimed": "已拒绝：{shown} 正被第 {step} 步的 worker 写（调用 {call}）；一个文件归第一个写它的 worker，直到那个 worker 结束。不要写它。只写你自己的文件，并在输出里加一行 `REFUSED: {shown} | held by step {step}`，写明你需要它做什么。",

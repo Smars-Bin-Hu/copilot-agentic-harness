@@ -325,23 +325,26 @@ When no answer is yes: run it yourself.
 
 A subagent is cheap to start because it carries few tools and none of the main chat's history. It is not free: it pays its own start and its own calls, and several subagents pay several starts. Its summary cannot be checked from the main chat. A subagent on a stronger model than the main chat costs more than the main chat: in one measured task the main agent on Claude Haiku 5.5 spent 4.6 credits and the reviewer subagent on Claude Sonnet 5.5 spent 14.8.
 
-### Subagents: which model runs what (design, not built in 1.9.0)
+### Subagents: which model runs what
 
-The design of the three subagent switches is in [02 Features](02-features.md#what-comes-next-three-switches-design-not-built-in-190). This part is about the models.
+The design of the three subagent switches is in [02 Features](02-features.md#what-comes-next-three-switches-design-not-built-in-190). This part is about the models of an autorun run.
 
 **Harness cost optimization off**: before autorun can be switched on you pick three things yourself: the main agent's model, the workers' model, and how full the main chat may get before it is compacted.
 
-**Harness cost optimization on**: the harness picks them, and the Subagents window shows what it picked and why.
+**Harness cost optimization on**: a pick you leave out is *auto*, and the board picks it when it starts the run, from the models VS Code lists, the chat and your brain level. `harness task autorun status` and the Subagents window show what it picked and why (`picked`). A run started from the terminal has no list of models to pick from: nothing is picked, and the agent chooses as before.
 
-| Case | The main agent runs on | Why |
+| Who | Runs on | Why |
 | --- | --- | --- |
-| Autorun off | the model of the chat, as now | It does the work itself, or puts the workers' results together |
-| Autorun on, Independent review on | a model for running the flow (the General model) | It only hands out steps, reads summaries and counts passes. The reviewers guard the quality |
-| Autorun on, Independent review off | the model of the chat, as now | It is the only one that checks the work |
+| The main agent, independent review on | the flow model (the `normal` tier: Sonnet), named in the run's first message. A chat that already runs below it stays on its own | It only hands out steps, reads summaries and counts passes. The reviewers guard the quality |
+| The main agent, independent review off | the model of the chat, as now | It is the only one that checks the work |
+| A worker | what your brain level gives a new chat of this kind of task: off Sonnet, deep Sonnet thinking longer, smart Opus, max Opus thinking longer; never above your highest level | A worker starts with no chat, so there is no cache to wait for |
+| A worker on a step with no files | the light tier (Haiku) at off and deep; above that, as any worker | Such a step only reads |
+| A worker on a step the plan marked `(model: x)` | that model, when it is not above the strongest model your highest level allows | The plan marked the step hard |
+| A reviewer | the flow model, raised to the strongest model a worker of this run ran on | Never weaker than the work it checks |
 
-- **Workers**: by your brain level and the kind of step, up to your highest level.
-- **Reviewers**: never a weaker model than the worker whose step they check.
-- **When the model changes**: when autorun starts. The chat is handed over at that moment anyway, so the change costs no extra cold read. When the run has ended and its questions are answered, the chat goes back to the model it had.
+- **How it is held.** The agent names a model when it calls a worker or a reviewer. A call that names none, or another one, is refused with the model to use, and the agent calls again. Only the model is checked: a worker's thinking level is not something the call can set.
+- **When the main chat is compacted**: at the point where the board would compact a warm chat before a message (the fixed start, plus 2.5 times what a new chat of the task reads back, plus 55,000 tokens), as a percent of the chat's window, 1 to 95. On a 200,000-token window with the defaults that is 78%; on 1,000,000 it is 16%. With the window not known, the policy's `compact_percent` holds.
+- **When the model changes**: at the start of the run. The chat is handed over at that moment anyway, so the change costs no extra cold read. While the run goes on, every relay keeps the chat's model. When it has ended, the board's own routing takes the chat to the model of its level at the next cheap moment, as for any message.
 
 Not known yet: whether the questions a lighter main agent collects for the end are as good as those of the stronger model.
 

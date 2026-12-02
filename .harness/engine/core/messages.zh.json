@@ -5623,6 +5623,7 @@
   "super.line.review": "还要吗：'{text}'？",
   "super.line.learn": "整理了 {tidied} 条，学到 {learned} 个做法。",
   "super.line.counted": "你给 {kind} 任务发话时常加“{text}”。我记成了一条家规。",
+  "super.line.gone": "我把\"{text}\"从记忆里去掉了：它说的任务 {task} 已经归档。按撤回可以找回来。",
   "super.line.routine.card": "{name}，任务 {task}：{steps}",
   "super.line.routine.ran": "{name}，任务 {task}：这几步已交给看板。",
   "super.learn.why.routine": "没有这个做法",

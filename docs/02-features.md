@@ -117,7 +117,7 @@ There are three, all switched on by you; the agent cannot switch them on.
 - Every other subagent is refused. The board's `super` chat is not a subagent: see [the super agent view](#the-super-agent-view). A session in admin mode cannot call a subagent.
 - The platform's own semantic search is a tool and is not under this limit.
 
-The switches of a task are set in one place: `harness task subagents set` (terminal only, no code). `harness task subagents status` shows them: the independent checks, the workers, the Credits limit, the Credits spent, and whether the limit is reached. The board's Subagents window for the same switches is not built yet; until then use the commands.
+The switches of a task are set in one place: `harness task subagents set` (terminal only, no code). `harness task subagents status` shows them: the independent checks, the workers, the Credits limit, the Credits spent, and whether the limit is reached. On a served board the same switches are in the **Subagents** window of the task page (This task › Subagents): Independent review, Parallel workers, Autorun and the Credits limit, each with a small figure of what it does.
 
 ### Reading in parallel chunks: `/generic-mapreduce`
 
@@ -154,7 +154,7 @@ A task has three switches that mix freely, and one Credits limit for the whole t
 
 **The plan does not know the switches.** A plan always holds the steps, the files of each step, and the checkpoints: the steps after which the work is checked, marked `[check]` by the agent that writes the plan, by the size of the work. There is always a checkpoint after the last step; an older plan with none has only that one. The switches are read when work is handed out, so a switch you change in the middle counts from the next step.
 
-**Not built yet** (the design of the next versions): the Subagents window on the board for all three switches and the Credits limit (until then: `harness task subagents set` and `harness task autorun on`); one plan step split among several workers; the self-check at a checkpoint when autorun is off (today the self-check belongs to autorun).
+**Not built yet** (the design of the next versions): one plan step split among several workers; the self-check at a checkpoint when autorun is off (today the self-check belongs to autorun).
 
 Which models run it: [06 Saving time and money](06-cost-optimization.md#subagents-which-model-runs-what).
 

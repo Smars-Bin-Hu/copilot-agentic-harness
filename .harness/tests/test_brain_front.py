@@ -265,5 +265,100 @@ class MenuTest(unittest.TestCase):
         self.assertTrue(TEXTS["zh"]["br.tell"])
 
 
+ROUTE_FAKE = r"""
+"use strict";
+const keep = (kids) => kids.flat(Infinity).filter((kid) => kid !== null && kid !== undefined && kid !== false);
+const h = (tag, props, ...kids) => { const node = {tag, props: props || {}, kids: keep(kids)}; node.append = (...more) => { node.kids.push(...keep(more)); }; return node; };
+h.text = (node) => (typeof node === "string" || typeof node === "number" ? String(node) : node && node.kids ? node.kids.map(h.text).join("") : "");
+const t = (key, values) => key + (values ? JSON.stringify(values) : "");
+const amount = (value) => (value === null || value === undefined ? "-" : String(value));
+const percent = (value) => Math.round(value * 100) + "%";
+const bar = (parts) => h("bar", {parts});
+const th = (text) => h("th", null, text || ""), num = (text) => h("td", {class: "num"}, text);
+const table = (head, rows) => h("table", null, h("tr", null, head), rows);
+const when = (stamp) => String(stamp), uiIcon = (name) => h("svg", {name});
+const find = (node, test, out = []) => { if (node && node.kids) { if (test(node)) out.push(node); for (const kid of node.kids) find(kid, test, out); } return out; };
+const cls = (name) => (node) => String(node.props.class || "").split(" ").includes(name);
+"""
+
+
+class RoutingRecordTests(unittest.TestCase):
+    """The routing record of the task report (task.js routingCard; brain-button API sections 14 and 15)."""
+
+    TASK = (WEB / "task.js").read_text(encoding="utf-8")
+
+    def card(self, body: str) -> None:
+        if not NODE:
+            self.skipTest("node is not installed")
+        cut = self.TASK[self.TASK.index("  const LEVEL_KEYS = "):self.TASK.index("  function stagesCard() {")]
+        script = ROUTE_FAKE + "let info, hasUsage = true;\n" + cut + "\nconst assert = require('assert');\n" + body
+        done = subprocess.run([NODE, "-e", script], capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+
+    def test_the_page_reads_only_what_the_record_writes(self) -> None:
+        import sys
+        sys.path.insert(0, str(CORE.parent))
+        from modules.task import thinkfacts
+        written = set(thinkfacts.entry_of({"level": 1, "reason": "default"}, {})) | {"place", "saved", "saved_how", "check"}  # entry_of writes the line; sent_thinks adds place; the report adds the last three
+        cut = self.TASK[self.TASK.index("  const LEVEL_KEYS = "):self.TASK.index("  function stagesCard() {")]
+        read = set(re.findall(r"\bthink\.(\w+)", cut))
+        self.assertTrue(read)
+        self.assertEqual(read - written, set())
+        for key in ("window", "history", "cache", "saved", "saved_how", "check", "place", "level", "model", "effort", "reason"):
+            self.assertIn(key, read)
+        self.assertIn("promptsCard(), routingCard(), stagesCard()", self.TASK)  # in the report, after the prompts
+
+    def test_no_decision_means_no_card_and_a_missing_number_leaves_its_place_empty(self) -> None:
+        self.card(r"""
+const prompt = (n, think) => ({n, at: "t" + n, text: "say " + n, aiu: 1, think});
+info = {routing: null, prompts: [prompt(1, null)]};
+assert.strictEqual(routingCard(), null);
+info = {routing: {differs: 0, failed: 0, compactions: 0, new_chats: 0, switches: 0, saved: null, paid: null}, prompts: [prompt(1, null)]};
+assert.strictEqual(routingCard(), null);  // decisions the record shows no prompt for
+const old = {level: 1, reason: "same_model", model: "m-a", effort: "high", cache: null, history: null, window: null, place: null, saved: null, saved_how: null, check: null};
+info = {routing: {differs: 0, failed: 0, compactions: 0, new_chats: 0, switches: 0, saved: null, paid: null}, prompts: [prompt(1, old), prompt(2, null)]};
+const card = routingCard();
+assert.strictEqual(find(card, cls("rt-sum")).length, 0);       // no figure: no sum
+assert.strictEqual(find(card, cls("rt-ctx")).length, 0);       // no window: no bar, not 0%
+assert.strictEqual(find(card, cls("rt-saved")).length + find(card, cls("rt-lost")).length, 0);  // null is blank, never 0
+assert.strictEqual(find(card, cls("typed")).length, 2);        // the prompt typed in the editor: a hollow cell and its key
+assert.ok(h.text(card).includes("report.route.sent"));         // nothing could be compared: it does not say "as asked"
+""")
+
+    def test_figures_marks_and_the_two_sums(self) -> None:
+        self.card(r"""
+const prompt = (n, think) => ({n, at: "t" + n, text: "say " + n, aiu: 1, think});
+const base = {level: 0, reason: "default", model: "m-a", effort: "medium", cache: "warm", history: 50000, window: 200000, place: null, saved: null, saved_how: null, check: "same"};
+info = {routing: {differs: 1, failed: 1, compactions: 1, new_chats: 1, switches: 1, saved: 5.3, paid: 3.7}, prompts: [
+  prompt(1, {...base, place: {chat: "compact", reason: "x"}, saved: 3.4, saved_how: {kind: "compact", before: 158000, after: 61000, calls: 14, cost: 0.6}}),
+  prompt(2, {...base, level: 2, reason: "cache_warm_wait", saved: 1.9, saved_how: {kind: "wait", before: 96000, after: null, calls: 6, cost: null}}),
+  prompt(3, {...base, level: 2, reason: "cache_warm_wait"}),  // the same wait: only the first has the figure
+  prompt(4, {...base, model: "m-b", cache: "cold", place: {chat: "new", reason: "x"}, saved_how: null, check: "differs"}),
+  prompt(5, {...base, model: "m-b", level: 3, reason: "switch_now", saved: -3.2, saved_how: {kind: "switch", before: 88000, after: null, calls: null, cost: 3.2}}),
+  prompt(6, {...base, model: "m-b", place: {chat: "compact", reason: "x"}, saved: -0.46, saved_how: {kind: "compact", before: 59781, after: 59118, calls: 2, cost: 0.18}}),
+  prompt(7, {...base, model: "", effort: "", reason: "failed", check: null})]};
+const card = routingCard(), words = h.text(card);
+assert.ok(words.includes('report.route.differs{"k":1,"n":7}') && words.includes('report.route.failed{"n":1}'));
+const sum = find(card, cls("rt-sum"))[0];
+assert.ok(h.text(sum).includes("≈ 5.3"));                                    // the sum is what was saved ...
+assert.ok(sum.props.title.includes('report.route.paid.tip{"n":"3.7"}'));          // ... what was paid is beside it, in the hover
+assert.ok(!words.includes("1.6"));                                                // never one set against the other
+const saved = find(card, cls("rt-saved")), lost = find(card, cls("rt-lost"));
+assert.deepStrictEqual(saved.map(h.text), ["≈3.4", "≈1.9"]);
+assert.deepStrictEqual(lost.map(h.text), ["≈−3.2", "≈−0.46"]);
+assert.ok(saved[0].props.title.includes("report.route.how.compact") && saved[1].props.title.includes("report.route.how.wait"));
+assert.ok(lost[0].props.title.includes("report.route.how.switch") && lost[1].props.title.includes("report.route.how.compact"));  // a loss says what it was, by its kind
+assert.ok(lost.every((node) => node.props.title.includes("report.route.lost")));
+const rows = find(card, (node) => node.tag === "tr").slice(1);
+assert.strictEqual(rows.length, 7);
+assert.strictEqual(find(rows[2], cls("rt-saved")).length + find(rows[2], cls("rt-lost")).length, 0);  // the second message of the wait: blank
+assert.strictEqual(find(card, (node) => node.tag === "svg" && node.props.name === "snow").length, 3);  // strip, key, row
+assert.strictEqual(find(rows[3], cls("bad")).length, 1);                           // ran on something else: one red dot
+assert.strictEqual(find(rows[6], cls("off")).length, 1);                           // the decision failed: one grey dot, and no empty model tag
+assert.strictEqual(find(rows[6], cls("model")).length, 0);
+assert.ok(find(rows[0], cls("rt-ctx"))[0].props.title.includes('"pct":"25%"'));
+""")
+
+
 if __name__ == "__main__":
     unittest.main()

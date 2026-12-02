@@ -37,6 +37,7 @@ To see which version you have: `harness --version`.
 - **The approval windows link to what you approve**: Confirm the requirement and Approve the plan open the Requirement and Plan pages instead of a folded summary.
 - **The super agent's memory follows the archive**: a fact that names a task you archived is taken away, and you are told, with a way to take it back.
 - **Autorun runs one worker at a time**: a second worker call while one runs is refused and the step stays open.
+- **The routing record in the task report** (after 1.9.0): the part **Routing** shows, for each message the board sent, what it ran on, how full the context was, whether the cache was cold, and an estimate of what the decision saved.
 
 ### Fixed
 

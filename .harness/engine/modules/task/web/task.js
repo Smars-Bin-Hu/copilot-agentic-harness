@@ -155,6 +155,88 @@
     return card(t("report.prompts"), table(head, rows), hasSplit ? legend(PARTS.map((name) => [name, partLabel(name), ""])) : null);
   }
 
+  // (routing record, 1.9.x) What the board decided for each message it sent: what it ran on, how full the context was, whether the cache was cold, and an estimate of what the decision saved.
+  // All of it rides on the report data (`think` of a prompt, `routing` of the task); a prompt typed in the editor has no `think` and is a hollow cell. A missing number leaves its place empty.
+  const LEVEL_KEYS = ["", "desk.rw.brain.deep", "desk.rw.brain.smart", "desk.rw.brain.max"];
+  function savedHow(how) {
+    if (!how) return "";
+    const values = {before: amount(how.before), after: amount(how.after), calls: amount(how.calls), cost: amount(how.cost)};
+    if (how.kind === "compact") return t("report.route.how.compact", values);
+    if (how.kind === "new_chat") return t("report.route.how.new_chat", values);
+    if (how.kind === "wait") return t("report.route.how.wait", values);
+    if (how.kind === "switch") return t("report.route.how.switch", values);
+    return "";
+  }
+  function routingCard() {
+    const routing = info.routing, sent = info.prompts.filter((entry) => entry.think);
+    if (!routing || !sent.length) return null;
+    const typed = info.prompts.length - sent.length;
+    const models = [];
+    for (const entry of sent) if (entry.think.model && !models.includes(entry.think.model)) models.push(entry.think.model);
+    const shade = (model) => "m" + Math.min(3, Math.max(0, models.indexOf(model)));
+    const full = (think) => (think.history !== null && think.history !== undefined && think.window ? Math.min(1, think.history / think.window) : null);
+    const fullTip = (think) => t("report.route.ctx.tip", {used: amount(think.history), window: amount(think.window), pct: percent(full(think))});
+    const levelOf = (think) => (LEVEL_KEYS[think.level] ? t(LEVEL_KEYS[think.level]) : "");
+    const placeOf = (think) => (think.place && think.place.chat) || "";
+    const has = {raised: false, compact: false, fresh: false, cold: false, full: false};
+
+    // the headline: one sentence, the counts that are not 0, and the estimate on the right
+    const off = (routing.differs || 0) + (routing.failed || 0);
+    const allSame = sent.every((entry) => entry.think.check === "same");
+    const say = routing.differs ? t("report.route.differs", {k: routing.differs, n: sent.length}) : allSame ? t("report.route.ok", {n: sent.length}) : t("report.route.sent", {n: sent.length});
+    const facts = [routing.failed ? t("report.route.failed", {n: routing.failed}) : "", routing.compactions ? t("report.route.compacted", {n: routing.compactions}) : "",
+      routing.new_chats ? t("report.route.newchat", {n: routing.new_chats}) : "", routing.switches ? t("report.route.switched", {n: routing.switches}) : ""].filter(Boolean);
+    const paidTip = routing.paid ? "\n" + t("report.route.paid.tip", {n: amount(routing.paid)}) : "";
+    const sum = routing.saved ? h("span", {class: "rt-sum good", title: t("report.route.saved.tip") + paidTip, tabindex: "0"}, h("b", null, "≈ " + amount(routing.saved)), " " + t("report.route.saved"))
+      : routing.paid ? h("span", {class: "rt-sum", title: t("report.route.saved.tip"), tabindex: "0"}, h("b", null, "≈ " + amount(routing.paid)), " " + t("report.route.paid")) : null;
+    const head = h("div", {class: "rt-head"}, h("i", {class: "rt-dot" + (off ? " hot" : "")}), h("b", null, say), facts.length ? h("span", {class: "sub"}, facts.join(" · ")) : null, h("span", {class: "rt-grow"}), sum);
+
+    // the strip: one cell a prompt; its height is how full the context was
+    const strip = h("div", {class: "rt-strip", role: "img", "aria-label": t("report.route")});
+    for (const entry of info.prompts) {
+      const think = entry.think;
+      if (!think) { strip.append(h("span", {class: "rt-col"}, h("span", {class: "rt-box"}, h("i", {class: "rt-cell typed", title: t("report.route.cell", {n: entry.n}) + " · " + t("report.route.lg.typed")})), h("span", {class: "rt-under"}))); continue; }
+      const part = full(think), place = placeOf(think), cold = think.cache === "cold";
+      has.raised = has.raised || think.level > 0; has.compact = has.compact || place === "compact"; has.fresh = has.fresh || place === "new"; has.cold = has.cold || cold; has.full = has.full || part !== null;
+      const tip = [t("report.route.cell", {n: entry.n}), think.model + (think.effort ? " · " + think.effort : ""), levelOf(think), part !== null ? fullTip(think) : "", cold ? t("report.route.cold") : ""].filter(Boolean).join(" · ");
+      if (place === "new") strip.append(h("i", {class: "rt-new", title: t("report.route.place.new")}));
+      if (place === "compact") strip.append(h("span", {class: "rt-sq", title: t("report.route.place.compact")}, uiIcon("squeeze", 11)));
+      strip.append(h("span", {class: "rt-col"},
+        h("span", {class: "rt-box"}, h("i", {class: "rt-cell " + shade(think.model) + (think.level > 0 ? " up" : ""), style: "height:" + Math.max(12, Math.round((part === null ? 0.5 : part) * 100)) + "%", title: tip})),
+        h("span", {class: "rt-under"}, cold ? uiIcon("snow", 10) : null)));
+    }
+    const key = (node, label) => h("span", null, node, " " + label);
+    const keys = h("div", {class: "legend rt-keys"},
+      models.map((model) => key(h("i", {class: "rt-cell " + shade(model)}), model)),
+      has.raised ? key(h("i", {class: "rt-line"}), t("report.route.lg.raised")) : null,
+      has.compact ? key(uiIcon("squeeze", 11), t("report.route.lg.compact")) : null,
+      has.fresh ? key(h("i", {class: "rt-new"}), t("report.route.lg.new")) : null,
+      has.full ? key(h("i", {class: "rt-steps"}), t("report.route.lg.full")) : null,
+      has.cold ? key(h("span", {class: "rt-cold"}, uiIcon("snow", 11)), t("report.route.lg.cold")) : null,
+      typed ? key(h("i", {class: "rt-cell typed"}), t("report.route.lg.typed") + " (" + typed + ")") : null);
+
+    // the table: one row a message the board sent
+    const columns = [th("#"), th(t("report.col.at")), th(t("report.route.col.prompt")), th(t("report.route.col.ran")), th(t("report.route.col.context")), th(t("report.route.col.saved"), true), hasUsage ? th("Credits", true) : null];
+    const rows = sent.map((entry) => {
+      const think = entry.think, part = full(think), place = placeOf(think);
+      const why = think.reason && think.reason !== "failed" ? t("ui.brain.why." + think.reason) : "";
+      const ran = [think.model ? h("span", {class: "tag model", title: why || null}, think.model + (think.effort ? " \u00b7 " + think.effort : "")) : null,
+        think.check === "differs" ? h("i", {class: "rt-dot bad", title: t("report.route.asked", {model: think.model}), tabindex: "0"}) : null,
+        think.reason === "failed" || (think.place && think.place.reason === "failed") ? h("i", {class: "rt-dot off", title: t("report.route.failed.one"), tabindex: "0"}) : null,
+        levelOf(think) ? h("span", {class: "badge brain"}, levelOf(think)) : null,
+        place === "compact" ? h("span", {class: "rt-sq", title: t("report.route.place.compact")}, uiIcon("squeeze", 12)) : null,
+        place === "new" ? h("span", {class: "rt-sq", title: t("report.route.place.new")}, uiIcon("plus", 12)) : null];
+      const context = part === null ? null : [h("span", {class: "rt-ctx", title: fullTip(think)}, bar([["usage", part, ""]], 1, true)), h("span", {class: "rt-pct", title: fullTip(think)}, percent(part)),
+        think.cache === "cold" ? h("span", {class: "rt-cold", title: t("report.route.cold")}, uiIcon("snow", 12)) : null];
+      const figure = typeof think.saved === "number" ? think.saved : null;
+      const saved = figure === null ? "" : h("span", {class: figure > 0 ? "rt-saved" : "rt-lost", tabindex: "0",
+        title: [savedHow(think.saved_how), figure < 0 ? t("report.route.lost") : "", t("report.route.saved.tip")].filter(Boolean).join("\n")}, "≈" + (figure < 0 ? "−" : "") + amount(Math.abs(figure)));
+      return h("tr", null, h("td", {title: entry.text || null}, entry.n), h("td", {class: "when"}, when(entry.at, 11, 16)), h("td", {class: "rt-said", title: entry.text || null}, entry.text || ""),  // the number carries the words too: a narrow window drops the column
+        h("td", {class: "rt-ran"}, ran), h("td", {class: "rt-context"}, context), num(saved), hasUsage ? num(amount(entry.aiu)) : null);
+    });
+    return h("div", {class: "card rt"}, h("h2", null, t("report.route")), head, strip, keys, table(columns, rows));
+  }
+
   function stagesCard() {
     if (!(info.stages.length > 1 || (info.stages.length && info.stages[0].stage !== "doing"))) return null;
     const has = (key) => info.stages.some((stage) => stage[key] !== null && stage[key] !== undefined);
@@ -359,7 +441,7 @@
       app.append(...[h("div", {class: "card empty"}, t("report.empty")), gateCard(), typeof PERF !== "undefined" ? PERF.section(whole.perf, served()) : null, footer(false)].filter(Boolean));
       return;
     }
-    for (const node of [findings(), typeof PERF !== "undefined" ? PERF.section(whole.perf, served()) : null, timeCard(), gateCard(), promptsCard(), stagesCard(), contextCard(), cacheCard(), toolsCard(), reviewsCard(), footer(true)]) {
+    for (const node of [findings(), typeof PERF !== "undefined" ? PERF.section(whole.perf, served()) : null, timeCard(), gateCard(), promptsCard(), routingCard(), stagesCard(), contextCard(), cacheCard(), toolsCard(), reviewsCard(), footer(true)]) {
       if (node) app.append(node);
     }
   }

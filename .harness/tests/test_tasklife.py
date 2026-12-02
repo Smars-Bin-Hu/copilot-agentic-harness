@@ -902,7 +902,7 @@ class MessageTests(unittest.TestCase):
             "ready.p.broken.short", "ready.p.unreadable.short", "ready.p.identity.", "gate.external.outbox.what", "gate.external.autorun.what",  # 1.7.38 (F1): the key is built from a base and a suffix (`.short`, `.one`, `.what`, `.unknown`)
             "desk.stmt.zone.",  # 1.7.38 (F3): the zone of a statement is the end of the key (read, write, ask, refuse; and `.tip`)
             "gate.external.unpinned.why.", "gate.external.hidden.", "gate.external.invalid", "gate.policy.unreadable.note",  # 1.7.38 (F2): the end of the key is the state of the call (`rules.py`, `external.py`, `failclosed.py`), or the key is written between single quotes inside an f-string (`fallback.py`)
-            "desk.autorun.field.", "desk.autorun.warn.", "desk.autorun.result.",  # 1.8.0: autorun.js builds the key from a field name, a warning code or a step result
+            "desk.autorun.warn.", "desk.autorun.result.",  # 1.8.0: autorun.js builds the key from a warning code or a step result (the Start form and its fields are gone: F47)
             "desk.sa.ar.", "desk.sa.leg.", "desk.sa.run.seg.", "desk.sa.run.state.",  # Subagents (front-end rework, F42): subagents.js and autorun.js build the key from a pick's name, a legend's, a step's state
             "guard.why.",  # hook extension: the task page builds the key from `chat.guard.why` (off, policy, missing, changed) that the link gives
             "ready.act.", "ready.r.copilot.",  # 1.8.x: the button and the problems of the board's own agent host are built from the line's `why` (ready.py)

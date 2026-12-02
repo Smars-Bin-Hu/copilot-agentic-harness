@@ -354,4 +354,7 @@ class AutorunPresetTests(unittest.TestCase):
         web = Path(__file__).resolve().parents[1] / "engine" / "modules" / "task" / "web"
         self.assertIn("AUTORUN.start(row, item.preset)", (web / "serve.js").read_text(encoding="utf-8"))
         self.assertIn("function start(row, preset)", (web / "autorun.js").read_text(encoding="utf-8"))
-        self.assertIn('desk.autorun.prefilled', (web / "autorun.js").read_text(encoding="utf-8"))
+        sub = (web / "subagents.js").read_text(encoding="utf-8")  # F47: the Start form is the Subagents window, Autorun switched on; no code
+        self.assertIn("SUBAGENTS.openRow(row", (web / "autorun.js").read_text(encoding="utf-8"))
+        self.assertIn("if (preset.model) S.work = String(preset.model)", sub, "the model the person named is picked for the workers")
+        self.assertIn('t("desk.sa.prefilled")', sub, "and the window says it was filled in from their words")

@@ -216,7 +216,7 @@ assert.strictEqual(windows().length, 1); assert.ok(windows()[0].textContent.incl
             return (WEB / name).read_text(encoding="utf-8")
 
         moved = {"desk.js": ["/api/compact", "/api/title", "/api/setting", "/api/chatconfig", "/api/resume", "/api/tell", "/api/fileop"], "super.js": ["/api/compact", "/api/resume", "/api/title", "/api/autorun/stop"],
-                 "autorun.js": ["/api/autorun/on", "/api/autorun/stop"], "live.js": ["/api/bgstop"], "run.js": ["/api/run", "/api/send"], "reply.js": ["/api/resume"], "lobby.js": ["/api/making"], "readyui.js": ["/api/hook-ack", "/api/integrity"],
+                 "autorun.js": ["/api/autorun/stop", "/api/autorun/answers"], "subagents.js": ["/api/subagents"],  # F47: autorun is switched on in the Subagents window, through /api/subagents "live.js": ["/api/bgstop"], "run.js": ["/api/run", "/api/send"], "reply.js": ["/api/resume"], "lobby.js": ["/api/making"], "readyui.js": ["/api/hook-ack", "/api/integrity"],
                  "board.js": ["/api/void", "/api/act"], "dock.js": ["/api/skill"], "settings.js": ["/api/setup"], "serve.js": ["/api/send"]}
         for name, paths in moved.items():
             text = page(name)
@@ -225,8 +225,8 @@ assert.strictEqual(windows().length, 1); assert.ok(windows()[0].textContent.incl
         for name, path in (("desk.js", "/api/compact"), ("desk.js", "/api/title"), ("desk.js", "/api/resume"), ("desk.js", "/api/tell"), ("live.js", "/api/bgstop"), ("autorun.js", "/api/autorun/stop"), ("board.js", "/api/void"), ("lobby.js", "/api/making")):
             self.assertNotIn('SERVE.post("' + path + '"', page(name), (name, path))
         self.assertIn('ask("/api/setting", {task, id: model.value, thinking: level.value, context}, {act: "setting"})', page("chat.js"))  # `ask` takes the mark: actions.js
-        self.assertIn('ACTIONS.raw("/api/autorun/on"', page("autorun.js"))  # these answer {ok, ...}: raw
-        self.assertIn('SERVE.post("/api/autorun/on", {task: row.name, step: "preview"})', page("autorun.js"))  # the preview is a read
+        self.assertNotIn('"/api/autorun/on"', page("autorun.js"))  # F47: autorun is switched on through /api/subagents (subagents.js); no Start form, no code
+        self.assertIn('SERVE.post("/api/autorun/on", {task: ctx.task, step: "preview"})', page("subagents.js"))  # the preview (the model lists of the three picks) is a read
         self.assertIn('op === "raw" ? SERVE.post("/api/fileop"', page("desk.js"))  # reading a file is a read
         self.assertIn('body.op !== "list" ? ACTIONS.call("/api/draft"', page("desk.js"))
         for text in ("desk.js", "super.js", "dock.js", "run.js", "settings.js", "board.js"):  # the existing word, and no new message key

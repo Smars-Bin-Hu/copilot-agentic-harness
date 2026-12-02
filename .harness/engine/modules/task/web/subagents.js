@@ -1,9 +1,9 @@
 // Subagents (front-end rework, F42–F66): one window for how a task runs. Three switches that mix freely (Independent review, Parallel workers, Autorun) and one credits limit for the
 // whole task. The main agent runs the flow; workers and reviewers are its subagents. The figures are drawn from the state (circles are agents). Only in a served page.
 // Data: `GET /api/subagents?task=` (`status`: review, workers, autorun, credits, spent, spent_known, reached) and `POST /api/subagents` {task, review, workers, credits}
-// (SUBAGENTS-API draft 1, parallel-subagents back end). Autorun is not in it yet: on goes through autorun's own Start window (it still asks for its code), off through
-// `/api/autorun/stop`. A closed task's checks after the close stay `review set`. A board without the route answers 404: review then goes through `review set`, and the
-// window says plainly that workers and the credits limit are not available yet. Nothing is faked.
+// (SUBAGENTS-API draft 1) and, with AUTORUN-API draft 1, `autorun` true/false with `main_model`, `worker_model`, `compact_percent` (left out while Harness cost optimization is on: the
+// server keeps "auto" and the model routing picks). No code is typed (F47). A closed task's checks after the close stay `review set` (the route refuses a closed task). A board without
+// the route answers 404: review then goes through `review set`, and the window says plainly that the rest is not available yet. Nothing is faked.
 "use strict";
 
 const SUBAGENTS = (function () {
@@ -154,6 +154,7 @@ const SUBAGENTS = (function () {
       const out = [];
       if (S.wk !== was.wk) out.push(t("desk.sa.wk"));
       if (S.limit !== was.limit) out.push(t("desk.sa.limit.short"));
+      if (S.ar !== was.ar) out.push(t("desk.sa.ar"));
       return out;
     };
     const missingPicks = () => (S.ar && !was.ar && !ctx.harness ? ["main", "work", "comp"].filter((key) => !S[key]) : []);
@@ -193,8 +194,8 @@ const SUBAGENTS = (function () {
       needNote.hidden = !missing.length; needNote.textContent = missing.length ? t("desk.sa.need.short") : "";
       const lines = [];
       if (off.length) lines.push(t("desk.sa.notyet", {what: off.join(", ")}));
-      if (S.ar && !was.ar && view.team !== undefined) lines.push(t("desk.sa.ar.legacy"));  // SUBAGENTS-API draft 1: autorun keeps its own switch for now
       if (view.team && view.team.reached) lines.push(t("desk.sa.reached"));
+      if (preset && preset.model && S.ar && !was.ar) lines.push(t("desk.sa.prefilled"));  // Super's words picked the workers' model: said, so the person checks it
       if (view.team === undefined) lines.push(t("desk.sa.reading"));
       note.hidden = !lines.length; note.textContent = lines.join(" ");
       if (!off.length) note.classList.remove("hot");
@@ -227,6 +228,7 @@ const SUBAGENTS = (function () {
       view.picks = "reading";
       SERVE.post("/api/autorun/on", {task: ctx.task, step: "preview"}).then((data) => {
         view.picks = "ok"; view.preview = data;
+        if (typeof data.cost_optimization === "boolean" && data.cost_optimization !== ctx.harness) ctx.harness = data.cost_optimization;  // AUTORUN-API: the server says how it is now
         fillPicks(data.models, data.manager_models, data.compact_percent);
         if ((data.problems || []).length) said.replaceChildren(h("b", null, t("desk.autorun.start.problems")), " ", ...SERVE.reasons(data.problems.join("\n")));
         draw();
@@ -261,22 +263,21 @@ const SUBAGENTS = (function () {
       const off = unavailable();
       if (off.length) { said.textContent = ""; note.classList.remove("hot"); void note.offsetWidth; note.classList.add("hot"); return; }  // the line under the cards says it already: the press marks it, not a second copy
       const steps = [];
-      let legacy = false;
       if (canTeam()) {  // only the fields that changed: one left out is unchanged; never autorun's (the route refuses them for now)
         const body = {task: ctx.task};
         if (S.rv !== was.rv) body.review = S.rv;
         if (S.wk !== was.wk) body.workers = S.wk;
         if (S.limit !== was.limit) body.credits = S.limit === "" ? null : Number(S.limit);
+        if (S.ar !== was.ar) body.autorun = S.ar;  // on: the run starts with the picks below; off: the Stop of the run card
+        if (S.ar && !was.ar && !ctx.harness) Object.assign(body, {main_model: S.main, worker_model: S.work, compact_percent: Number(S.comp)});  // cost optimization on: left out, the server keeps "auto"
         if (Object.keys(body).length > 1) steps.push(() => ACTIONS.call("/api/subagents", body, {act: "subagents"}));  // class 2, as boardacts.PATHS lists it
       } else if (S.rv !== was.rv) steps.push(() => ACTIONS.call("/api/act", {action: "review set", task: ctx.task, n: S.rv, step: "act"}, {act: "review set"}));
-      if (was.ar && !S.ar) steps.push(() => ACTIONS.raw("/api/autorun/stop", {task: ctx.task}, {act: "autorun"}).then((answer) => (answer && answer.ok === false ? Promise.reject(new Error(answer.why || answer.error || "")) : answer)));
-      legacy = S.ar && !was.ar;  // autorun's own Start window (it still asks for the code) opens with the three picks filled in
-      if (!steps.length && !legacy) { win.close(); return; }
+      if (!steps.length) { win.close(); return; }
       apply.disabled = true; cancel.disabled = true; said.textContent = "";
       apply.replaceChildren(spinner(), " " + t("desk.rw.set.applying"));
       steps.reduce((chain, step) => chain.then(step), Promise.resolve()).then(() => {
         win.close(); SERVE.done();
-        if (legacy && typeof AUTORUN !== "undefined") AUTORUN.start(ctx.row, {model: S.work, manager: S.main, compact: S.comp === "" ? null : Number(S.comp), legacy: true});
+        if (S.ar !== was.ar && typeof AUTORUN !== "undefined") AUTORUN.refresh();  // the run card shows the run at once
         if (ctx.onDone) ctx.onDone();
       }, (error) => {
         apply.disabled = false; cancel.disabled = false; apply.textContent = t("desk.sa.apply");

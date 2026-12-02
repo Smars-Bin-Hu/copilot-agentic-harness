@@ -1,5 +1,6 @@
-// Autorun on the board (1.8, step 9): the Start dialog (models, spend limit, the typed code) and the run card of the task page (done, parked, left, spend, time, relays, Stop, the steps of the run ledger).
-// Only in a served page. The server computes everything (`autorun_board.py`); this file draws it with DOM nodes and textContent, and talks to `/api/autorun`, `/api/autorun/on` and `/api/autorun/stop`.
+// Autorun on the board: the run card on Live (front-end rework, F50-F55; AUTORUN-API draft 1): steps, credits, the questions kept for the end, the running workers, the next checkpoint, Stop, and at
+// the end the questions with one Send answers. Switching autorun on is the Subagents window's (subagents.js): no code is typed (F47). Only in a served page. The server computes everything
+// (`autorun_board.py`, `subagents.py`); this file draws it with DOM nodes and textContent, and talks to `/api/autorun`, `/api/subagents` (a read), `/api/autorun/stop` and `/api/autorun/answers`.
 "use strict";
 
 const AUTORUN = (function () {
@@ -9,79 +10,11 @@ const AUTORUN = (function () {
   const CLOCK = ["M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2z", "M8 5v3.2l2 1.3"];
   const icon = (paths, size) => { const node = typeof lineSvg === "function" ? lineSvg(paths.map((d) => ["path", {d}])) : null; if (node) { node.setAttribute("width", size); node.setAttribute("height", size); node.style.cssText = "width:" + size + "px;height:" + size + "px;flex:none"; } return node; };
 
-  const info = (text) => h("span", {class: "ar-info", title: text, tabindex: "0", role: "img", "aria-label": text}, "i");
   const secondsOf = (from, to) => { const a = Date.parse(from), b = Date.parse(to); return isNaN(a) || isNaN(b) ? null : Math.max(0, (b - a) / 1000); };
 
-  // --- the Start dialog -------------------------------------------------------------------------------------------
-
-  function option(value, label, title, selected) {
-    return h("option", {value, title: title || value, selected: selected ? "" : null}, label);
-  }
-
-  function form(row, data, preset) {
-    const want = preset && typeof preset === "object" ? preset : {};  // what the super agent filled in from the person's words (`budget`, `model`): shown chosen, the person reads it and types the code
-    const problems = data.problems || [];
-    if (problems.length) {
-      const close = h("button", {class: "act", type: "button"}, t("board.serve.cancel"));
-      const view = SERVE.dialog([h("h2", null, t("desk.autorun.start.title", {name: row.name})), h("p", null, t("desk.autorun.start.problems")), h("div", {class: "bad"}, SERVE.reasons(problems.join("\n"))), h("div", {class: "row"}, close)]);
-      close.addEventListener("click", view.close);
-      return;
-    }
-    const noClaude = !(data.manager_models || []).length;
-    const managerPick = want.manager && (data.manager_models || []).some((model) => model.id === want.manager) ? want.manager : data.manager_default;  // picked in the Subagents window
-    const manager = h("select", {"aria-label": t("desk.autorun.field.manager")}, (data.manager_models || []).map((model) => option(model.id, model.name, model.id, model.id === managerPick)));
-    const workerPick = want.model && (data.models || []).some((model) => model.id === want.model) ? want.model : data.worker_default;
-    const worker = h("select", {"aria-label": t("desk.autorun.field.worker")}, (data.models || []).map((model) => option(model.id, model.name, model.id, model.id === workerPick)));
-    const percent = h("input", {type: "number", min: 0, max: 95, step: 1, value: typeof want.compact === "number" ? want.compact : data.compact_percent, "aria-label": t("desk.autorun.field.percent")});
-    const minutes = h("input", {type: "number", min: 1, step: 1, value: data.minutes, "aria-label": t("desk.autorun.field.minutes")});
-    const field = (key, input) => h("label", {title: t("desk.autorun.field." + key + ".tip")}, h("span", null, t("desk.autorun.field." + key)), input);
-    const choices = ((data.budget && data.budget.choices) || [null]).slice();
-    if (typeof want.budget === "number" && want.budget > 0 && !choices.includes(want.budget)) choices.unshift(want.budget);  // the amount the person said, first
-    const radios = choices.map((add, index) => {
-      const recommended = typeof want.budget === "number" ? add === want.budget : add !== null && add === data.budget.recommended;
-      const input = h("input", {type: "radio", name: "ar-budget", value: add === null ? "none" : String(add), checked: recommended ? "" : null});
-      return h("label", {class: "ar-opt", title: add === null ? t("desk.autorun.budget.none.tip") : t("desk.autorun.budget.tip")}, input,
-        h("span", null, add === null ? t("desk.autorun.budget.none") : t("desk.autorun.budget.add", {n: amount(add)})), recommended ? tag(t("desk.autorun.budget.rec"), "good") : null,
-        add === null ? tag(t("desk.autorun.budget.none.mark"), "warn") : null);
-    });
-    const code = h("input", {class: "code", autocomplete: "off", spellcheck: "false", placeholder: t("board.serve.code")});
-    const yes = h("button", {class: "act hot", type: "button", disabled: noClaude ? "" : null}, t("desk.autorun.start.go"));
-    const no = h("button", {class: "act", type: "button"}, t("board.serve.cancel"));
-    const said = h("div", {class: "bad"});
-    const steps = data.steps || [];
-    const list = h("ul", {class: "ar-list", "data-keep": "ar-list"}, steps.map((step) => h("li", null, h("span", {class: "n"}, step.n), h("span", {class: "t", title: step.text}, step.text), step.model ? tag(step.model, "model") : null)));
-    const view = SERVE.dialog([
-      h("h2", null, t("desk.autorun.start.title", {name: row.name})),
-      want.legacy ? h("p", {class: "sub ar-prefilled"}, t("desk.sa.ar.legacy")) : want.budget || want.model ? h("p", {class: "sub ar-prefilled"}, t("desk.autorun.prefilled")) : null,
-      h("p", {class: "sub"}, t("desk.autorun.start.steps", {open: steps.length, total: data.total}), (data.screen || []).length ? info(t("desk.autorun.start.screen") + "\n" + data.screen.join("\n")) : null),
-      list, noClaude ? h("p", {class: "bad"}, t("desk.autorun.start.noclaude")) : null,
-      h("div", {class: "ar-grid"}, field("manager", manager), field("worker", worker), field("percent", percent), field("minutes", minutes)),
-      h("fieldset", {class: "ar-budget"}, h("legend", {title: t("desk.autorun.budget.tip")}, t("desk.autorun.budget")), radios),
-      data.blocked ? h("p", {class: "bad"}, data.blocked) : null,
-      h("p", null, data.ask || ""), code, h("div", {class: "row"}, yes, no), said]);
-    view.box.classList.add("ar-dlg");
-    no.addEventListener("click", view.close);
-    const number = (input) => (input.value.trim() === "" ? null : Number(input.value));
-    const send = () => {
-      if (yes.disabled) return;
-      const chosen = (view.box.querySelector("input[name=ar-budget]:checked") || {}).value;
-      yes.disabled = true;
-      yes.textContent = t("board.serve.working");
-      ACTIONS.raw("/api/autorun/on", {
-        task: row.name, step: "act", code: code.value.trim(), manager_model: manager.value, worker: {default: worker.value},
-        compact_percent: number(percent), minutes: number(minutes), budget: chosen === "none" || chosen === undefined ? null : {add_credits: Number(chosen)},
-      }, {act: "autorun"}).then(() => { view.close(); refresh(); SERVE.done(); }, (error) => { said.replaceChildren(...SERVE.reasons(error.message)); yes.disabled = noClaude; yes.textContent = t("desk.autorun.start.go"); });
-    };
-    yes.addEventListener("click", send);
-    code.addEventListener("keydown", (event) => { if (isEnter(event)) send(); });
-    code.focus();
-  }
-
-  // The Start button of the task page and of the board (F47): the Subagents window with Autorun switched on (subagents.js). Its Apply comes back here with `legacy` while the
-  // back end keeps autorun on its own switch (SUBAGENTS-API draft 1): then the old form is made from what the server says now, with the three picks filled in (it still asks for the code; the autorun goal takes it away).
+  // The Start button of the task page, the board and Super (F47): the Subagents window with Autorun switched on (subagents.js); no code.
   function start(row, preset) {
-    if (!(preset && preset.legacy) && typeof SUBAGENTS !== "undefined") return Promise.resolve(SUBAGENTS.openRow(row, Object.assign({}, preset || {}, {autorun: true})));
-    return SERVE.post("/api/autorun/on", {task: row.name, step: "preview"}).then((data) => form(row, data, preset), (error) => SERVE.failed(error));
+    return Promise.resolve(typeof SUBAGENTS !== "undefined" ? SUBAGENTS.openRow(row, Object.assign({}, preset || {}, {autorun: true})) : null);
   }
 
   // --- the run card -----------------------------------------------------------------------------------------------
@@ -142,7 +75,12 @@ const AUTORUN = (function () {
     if (status && out.used === undefined && typeof status.spent === "number") out.used = status.spent;
     const now = Date.parse(out.as_of) || Date.now();
     const since = (one) => (typeof one.seconds === "number" ? one.seconds : one.since && !isNaN(Date.parse(one.since)) ? Math.max(0, (now - Date.parse(one.since)) / 1000) : undefined);
-    if (!Array.isArray(out.workers) && Array.isArray(out.running)) out.workers = out.running.map((one, index, all) => Object.assign({}, one, {seconds: since(one), worker: index + 1, of: all.length > 1 ? all.length : 0}));
+    const stepOf = (n) => (Array.isArray(out.steps) ? out.steps : steps || []).find((item) => item.n === n) || {};
+    const startOf = (call) => { const row = (out.rows || []).find((item) => item.call === call); return row ? row.start : ""; };
+    if (!Array.isArray(out.workers) && Array.isArray(out.running)) out.workers = out.running.map((one, index, all) => {  // AUTORUN-API: {n, text, model, call}; the files from its step, the time from its ledger row
+      const n = one.step !== undefined ? one.step : one.n, step = stepOf(n);
+      return Object.assign({}, one, {step: n, text: one.text || step.text || "", files: one.files || step.files || [], needs: one.needs || step.needs || [], seconds: since(one.since ? one : {since: startOf(one.call)}), worker: index + 1, of: all.length > 1 ? all.length : 0});
+    });
     if (!Array.isArray(out.workers) && team && Array.isArray(team.calls)) {
       const open = team.calls.filter((one) => one.result === "running");
       if (open.length) out.workers = open.map((one, index) => { const step = (steps || []).find((item) => item.n === one.step) || {}; return {step: one.step, text: step.text || "", files: step.files || one.files || [], seconds: since({since: one.start}), worker: index + 1, of: open.length > 1 ? open.length : 0}; });
@@ -238,7 +176,7 @@ const AUTORUN = (function () {
       send.disabled = true; said.textContent = "";
       send.replaceChildren(spinner(), " " + t("desk.sa.run.sending"));
       const body = {task: card.task, answers: list.map((item) => Object.assign({id: item.id}, answers[item.id]))};
-      ACTIONS.call("/api/autorun/answers", body, {act: "answer"}).then(() => { watching.answers = {}; refresh(); SERVE.done(); },
+      ACTIONS.call("/api/autorun/answers", body, {act: "autorun answers"}).then(() => { watching.answers = {}; refresh(); SERVE.done(); },
         (error) => { send.disabled = false; send.textContent = t("desk.sa.run.send"); said.textContent = error && error.status === 404 ? t("desk.sa.run.send.notyet") : (error && error.message) || String(error); });
     });
     refreshSend();
@@ -250,9 +188,10 @@ const AUTORUN = (function () {
 
   function cardNodes(card) {
     const on = card.autorun === "on";
-    const timeTip = [t("desk.autorun.relay.tip") + ": " + t("desk.autorun.relay", {n: card.relay}), t("desk.autorun.pushed.tip", {n: card.pushed, max: card.max_steps === null || card.max_steps === undefined ? "-" : card.max_steps}), t("desk.autorun.pits.tip") + ": " + t("desk.autorun.pits", {n: card.pits})].join("\n");
-    const left = on && card.left_s !== null && card.left_s !== undefined ? h("span", {class: "fact", tabindex: "0", title: timeTip}, icon(CLOCK, 13), t("desk.autorun.left", {time: clock(card.left_s)})) : h("span", {class: "fact ar-more", tabindex: "0", title: timeTip}, icon(CLOCK, 13), t("desk.autorun.relay", {n: card.relay}));
-    const head = h("div", {class: "ar-head"}, h("b", {class: "ar-name"}, on ? t("desk.sa.ar") : card.stopped ? t("desk.sa.run.stopped") : t("desk.sa.run.ended")), stepBar(card), creditsFact(card), left, questionsMark(card, on),
+    const timeTip = [t("desk.autorun.relay.tip") + ": " + t("desk.autorun.relay", {n: card.relay || 0}), t("desk.autorun.pushed.tip.n", {n: card.pushed || 0}), t("desk.autorun.pits.tip") + ": " + t("desk.autorun.pits", {n: card.pits || 0})].join("\n");
+    const left = h("span", {class: "fact ar-more", tabindex: "0", title: timeTip}, icon(CLOCK, 13), t("desk.autorun.relay", {n: card.relay || 0}));  // AUTORUN-API: no time or step cap any more
+    const name = on ? t("desk.sa.ar") : card.autorun === "questions" ? t("desk.sa.run.waiting") : card.stopped ? t("desk.sa.run.stopped") : t("desk.sa.run.ended");
+    const head = h("div", {class: "ar-head"}, h("b", {class: "ar-name"}, name), stepBar(card), creditsFact(card), left, questionsMark(card, on),
       h("span", {class: "ar-sp"}), on ? stopButton(card) : null);
     const out = [head];
     const rows = [...workerRows(card), checkRow(card)].filter(Boolean);
@@ -272,7 +211,7 @@ const AUTORUN = (function () {
 
   function paint(card) {
     watching.card = card;
-    const sig = JSON.stringify(Object.assign({}, card, {as_of: "", left_s: card.left_s === null ? null : Math.round(card.left_s / 10)}));
+    const sig = JSON.stringify(Object.assign({}, card, {as_of: ""}));
     node.hidden = !card.show;
     if (sig === watching.shown) return;
     watching.shown = sig;

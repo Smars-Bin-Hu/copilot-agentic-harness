@@ -104,6 +104,25 @@ class WithTaskTests(RuleCase):
         self.assertNotIn("没关闭的任务", text)
 
 
+class LiveRunWriteTests(RuleCase):
+    """Row 4: a run that waits for the person's answers (`questions`) binds the default agent's writes as a run that is `on` does: the four files only."""
+
+    def test_the_default_agent_writes_the_four_files_only_in_a_run_that_is_on_or_waits_for_answers(self) -> None:
+        from modules.task import task as task_ops
+
+        self.new_task("job", "dev")
+        base = f"{tasks.TASKS_DIR}/job"
+        for state, limited in (("on", True), ("questions", True), ("off", False)):
+            with task_ops.locked(self.root, base) as data:
+                data["autorun"] = {"state": state}
+            edit = lambda name: self.hook(dict(pre_tool(SESSION, "Write", {"path": f"{base}/{name}", "file_text": "x"}), cwd=str(self.root)))  # noqa: E731
+            self.assertEqual(edit("TODO.md"), {}, state)
+            out = edit("notes.md")
+            self.assertEqual(out.get("permissionDecision", "") == "deny", limited, (state, out))
+            if limited:
+                self.assertIn("TODO.md", out["permissionDecisionReason"])
+
+
 class AdminTests(RuleCase):
     def setUp(self) -> None:
         super().setUp()

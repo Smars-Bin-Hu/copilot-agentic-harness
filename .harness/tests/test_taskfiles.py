@@ -10,6 +10,7 @@ from test_intake import xlsx
 
 from core import messages, tasks
 from modules.task import common, intake, taskdesk, taskfileedit, taskfiles, tasklife
+from modules.task import task as task_ops
 from modules.task.common import CommandError
 from taskcase import TASK
 
@@ -195,6 +196,18 @@ class EditTests(FilesCase):
             self.refusal("busy", op="file", path="notes.md")
             self.assertEqual(self.op(op="raw", path="REF/old.sql")["text"], "select 1;\n")
         self.assertFalse((self.task / "notes.md").exists())
+
+    def test_nothing_changes_under_a_run_that_waits_for_answers_either_and_a_stopped_run_is_free(self) -> None:
+        """Row 4: `questions` is a live run (`autorun.is_live`): the person's edit of a file is refused as it is while the run is on."""
+        for state in ("on", "questions"):
+            with task_ops.locked(self.root, TASK) as data:
+                data["autorun"] = {"state": state}
+            self.refusal("busy", op="file", path="notes.md")
+            self.assertEqual(self.op(op="raw", path="REF/old.sql")["text"], "select 1;\n")
+        with task_ops.locked(self.root, TASK) as data:
+            data["autorun"] = {"state": "off"}
+        self.op(op="file", path="notes.md")
+        self.assertTrue((self.task / "notes.md").exists())
 
     def test_a_binary_or_foreign_file_is_not_edited(self) -> None:
         (self.task / "REF" / "fake.txt").write_bytes(b"\x00\x00binary")

@@ -494,6 +494,26 @@ class ListTests(LifeCase):
         tasklife.pause(self.root, "job", interactive=True)  # the agent stopped: no force needed
         self.assertTrue(self.data()["paused"])
 
+    def test_a_run_that_waits_for_answers_is_a_live_run_on_the_row_and_off_work_leaves_it(self) -> None:
+        """Row 4: the row says `autorun` for `on` and for `questions` (the super agent's `autorun off` reads it); `off` and none are false. Off work leaves a live run alone and names it."""
+        self.new("job", "qa")
+        self.stopped()
+        for state, live in (("on", True), ("questions", True), ("off", False)):
+            with task_ops.locked(self.root, f"{BASE}/job") as data:
+                data["autorun"] = {"state": state}
+            row = tasklife.task_row(self.root, f"{BASE}/job", self.data(), everything=False)
+            self.assertIs(row["autorun"], live, state)
+        with task_ops.locked(self.root, f"{BASE}/job") as data:
+            data.pop("autorun")
+        self.assertIs(tasklife.task_row(self.root, f"{BASE}/job", self.data(), everything=False)["autorun"], False)
+        for state, left in (("questions", ["job"]), ("on", ["job"]), ("off", [])):
+            with task_ops.locked(self.root, f"{BASE}/job") as data:
+                data["autorun"] = {"state": state}
+                data.pop("paused", None)
+            done = tasklife.offwork(self.root, interactive=True)
+            self.assertEqual(done["left_autorun"], left, state)
+            self.assertEqual(bool(self.data().get("paused")), not left, state)
+
     def test_an_approval_typed_in_a_terminal_waits_while_the_agent_is_at_work(self) -> None:
         from unittest import mock
 

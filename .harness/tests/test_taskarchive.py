@@ -33,6 +33,13 @@ class ArchiveTests(TaskCase):
         self.assertEqual(sorted(row["name"] for row in result["can_archive"]), ["done1", "done2"])
         self.assertIn("busy", [row["name"] for row in result["cannot"]])
 
+    def test_a_task_whose_run_is_on_or_waits_for_answers_is_not_archived(self) -> None:
+        """Row 4: `questions` is a live run, like `on`; an `off` run (or none) lets the task go."""
+        for state, can in (("on", False), ("questions", False), ("off", True)):
+            with task_ops.locked(self.root, f"{tasks.TASKS_DIR}/done1") as data:
+                data["autorun"] = {"state": state}
+            row = [item for item in taskarchive.candidates(self.root) if item["name"] == "done1"][0]
+            self.assertEqual(row["why_not"] == "", can, state)
     def test_a_dry_run_moves_nothing(self) -> None:
         result = taskarchive.archive(self.root, ["done1"], to=str(self.shelf))
         self.assertEqual([row["name"] for row in result["would_move"]], ["done1"])

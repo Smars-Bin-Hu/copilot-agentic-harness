@@ -71,7 +71,7 @@ def check_task_write(event: HookEvent, ctx: Context) -> Optional[Decision]:
         return None  # a task that is gone or closed binds nobody
     approved = tasks.plan_approved(ctx.root, task, data)
     dev = f"{task}/{tasks.DEV_NAME}"
-    autorun_on = isinstance(data.get("autorun"), dict) and data["autorun"].get("state") == "on"  # a task in autorun: who writes what is fixed (the default agent: four files; the worker: not those)
+    autorun_on = tasks.autorun_live(data)  # a task in autorun (a run waiting for answers too): who writes what is fixed (the default agent: four files; the worker: not those)
     worker = bool(ctx.state.get("parent_session_id"))
     # workers without autorun (the task's workers switch): a worker session still never writes the four files. A subagent the parent named as another kind (a reviewer, a mapper) is not one.
     subs = data.get("subagents") if isinstance(data.get("subagents"), dict) else {}
@@ -440,7 +440,7 @@ def check_external(event: HookEvent, ctx: Context, judged: Optional[Dict[str, An
     facts = {"kind": "external", **external_facts(judged)}
     if judged.get("subagent"):  # no code, no draft: the person is not asked for a subagent's write
         return Decision(permission="deny", reason=rules.external_subagent(action, command, event.agent_type.strip()), facts=dict(facts, kind="external-subagent"))
-    if decision in (external.OUTBOX, external.HUMAN) and data and (data.get("autorun") or {}).get("state") == "on":
+    if decision in (external.OUTBOX, external.HUMAN) and data and tasks.autorun_live(data):
         return Decision(permission="deny", reason=rules.external_autorun(action, command), facts=facts)  # nobody is there to approve
     if decision == external.OUTBOX:
         minutes = approvals.minutes(policy)
@@ -835,7 +835,7 @@ def park_worker_call(event: HookEvent, ctx: Context, decided: Decision) -> None:
         kind = str(decided.facts.get("kind") or "")
         call = autorunfiles.worker_call_of(data, event.session_id)  # the worker call of this subagent: with several at once, the refusal is counted in its own tally (None: the call that is open, as before)
         held = decided.permission == "ask" or kind == "git-approval" or (isinstance(decided.facts.get("external"), dict) and decided.facts["external"].get("decision") in ("outbox", "human"))
-        if not (isinstance(data.get("autorun"), dict) and data["autorun"].get("state") == "on"):
+        if not tasks.autorun_live(data):
             if call is not None:  # workers without autorun: the refusal or hold counts in the tally of its call; nothing is written for the person (QUESTIONS.md is a run's)
                 autorunfiles.tally_add(ctx.root, task, "held" if held and kind not in NOT_PARKED else "denied", call=call)
             return

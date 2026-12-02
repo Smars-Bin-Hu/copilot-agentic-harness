@@ -394,6 +394,18 @@ class PromoteIsTheAcceptanceTests(AcceptCase):
             data["autorun"] = {"state": "on"}
         self.assertEqual(self.swept(), [])
 
+    def test_a_run_that_waits_for_answers_stays_open_too(self) -> None:
+        """Row 4: `questions` is a live run: a promoted task is not closed under it (the person's answers are still to come)."""
+        self.promoted()
+        self.stop()
+        with task_ops.locked(self.root, TASK) as data:
+            data["autorun"] = {"state": "questions"}
+        self.assertEqual(self.swept(), [])
+        self.assertEqual(self.data()["status"], "open")
+        with task_ops.locked(self.root, TASK) as data:
+            data["autorun"] = {"state": "off"}
+        self.assertEqual(self.swept(), [NAME])
+
     def test_the_served_board_looks_every_few_seconds(self) -> None:
         self.promoted()
         self.stop()

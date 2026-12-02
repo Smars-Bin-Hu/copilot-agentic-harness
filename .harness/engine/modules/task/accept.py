@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional
 from core import messages, outbox, tasks
 from core.paths import cli_command, utc_now
 
-from . import task as task_ops, tasklife
+from . import autorun, task as task_ops, tasklife
 from .common import CommandError, StateRefused
 
 DELIVER_KINDS = ("qa", "rca", "design", "test", "other", "dev", "kb")  # every kind (C13: a look is delivered too)
@@ -191,7 +191,7 @@ def promoted_and_quiet(root: Path, task: str, data: Dict[str, Any]) -> bool:
     under autorun or put aside. The files to commit are not a wait here: the commit message and the commands stay on the Changes tab of the closed task."""
     if data.get("status") != "open" or data.get("kind") not in ("dev", "kb") or (data.get("promote") or {}).get("state") != "done":
         return False
-    if (data.get("autorun") or {}).get("state") == "on" or tasklife.paused_since(data) or data.get("handoff"):
+    if autorun.is_live(data) or tasklife.paused_since(data) or data.get("handoff"):
         return False
     mark = data.get("waiting") if isinstance(data.get("waiting"), dict) else {}
     if mark.get("why") != "stopped" or tasklife.at_work(root, data):

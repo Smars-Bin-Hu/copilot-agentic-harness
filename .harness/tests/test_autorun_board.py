@@ -93,6 +93,31 @@ class StartTests(BoardCase):
         self.assertFalse(self.data().get("autorun"))
         self.assertEqual((self.sends(), self.config_actions()), ([], []))
 
+    def test_a_start_that_is_refused_stores_no_review_workers_or_credits_and_a_stop_that_cannot_be_done_neither(self) -> None:
+        """Row 7: `POST /api/subagents` looks at what the start needs (open task, a chat to set up, an open step, an approved plan) before it stores the three switches; the answer is still `{error}` with 409."""
+        before = (self.data().get("review"), self.data().get("subagents"))
+        switches = {"review": 2, "workers": 3, "credits": 50}
+        (self.root / TASK / "TODO.md").write_text("# TODO\n\n- [x] edit a.sql\n- [x] write the test note\n", encoding="utf-8")  # no open step
+        status, data, _headers = self.post("/api/subagents", {"autorun": True, **self.body(), **switches})
+        self.assertEqual((status, data["error"].splitlines()[0]), (409, autorun.say("autorun.cannot")), data)
+        self.assertIn(autorun.say("autorun.need.todo", task=TASK), data["error"])
+        self.assertEqual((self.data().get("review"), self.data().get("subagents")), before, "nothing was stored")
+        (self.root / TASK / "TODO.md").write_text(TODO, encoding="utf-8")
+        status, data, _headers = self.post("/api/subagents", {"autorun": False, **switches})  # no run to stop
+        self.assertEqual((status, data["error"]), (409, autorun.say("autorun.off.not_on", name=task_ops.name_of(TASK))))
+        self.assertEqual((self.data().get("review"), self.data().get("subagents")), before, "nothing was stored")
+        self.assertFalse(self.data().get("autorun"))
+        status, data, _headers = self.post("/api/subagents", {"autorun": True, **self.body(), **switches})  # what is looked at holds: it starts and the switches are stored
+        self.assertEqual(status, 200, data)
+        self.assertEqual((self.data()["review"]["n"], self.data()["subagents"]["workers"], self.data()["subagents"]["credits"]), (2, 3, 50))
+        again = {"review": 0, "workers": 1, "credits": 5}  # a run that is on (or waits for answers) is not started again, and its switches stay
+        for state in ("on", "questions"):
+            with task_ops.locked(self.root, TASK) as data:
+                data["autorun"]["state"] = state
+            status, data, _headers = self.post("/api/subagents", {"autorun": True, **self.body(), **again})
+            self.assertEqual((status, data["error"]), (409, autorun.say("autorun.on.live", name=task_ops.name_of(TASK))), state)
+            self.assertEqual((self.data()["review"]["n"], self.data()["subagents"]["workers"], self.data()["subagents"]["credits"]), (2, 3, 50), state)
+
     def test_an_unpaired_browser_is_refused_and_a_code_is_not_looked_at(self) -> None:
         self.assertEqual(self.request("POST", "/api/autorun/on", {"task": TASK, "step": "preview"})[0], 403)
         self.assertEqual(self.request("POST", "/api/subagents", {"task": TASK, "autorun": True, **self.body()})[0], 403)

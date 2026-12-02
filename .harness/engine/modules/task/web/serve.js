@@ -69,7 +69,7 @@ const SERVE = (function () {
           return data;
         }
         if (data.unpaired) unpairedNote();  // the server says it: a button that does nothing would be worse
-        return Promise.reject(Object.assign(new Error(data.error || response.status), {data}));  // `data.fallback`: the text to copy when a send was refused
+        return Promise.reject(Object.assign(new Error(data.error || response.status), {data, status: response.status}));  // `data.fallback`: the text to copy when a send was refused; `status` 404: the route is not in this board (subagents.js says "not available yet")
       }),
         () => Promise.reject(Object.assign(new Error(t("board.serve.stopped")), {offline: true})));  // offline: no answer at all (not a refusal); pollEvery counts these
   }
@@ -78,7 +78,7 @@ const SERVE = (function () {
   const read = (path) => ready.then(() => fetch(path, {credentials: "same-origin"}).then((response) => response.json().then((data) => {
     if (response.ok) return data;
     if (data.unpaired) unpairedNote();
-    return Promise.reject(Object.assign(new Error(data.error || response.status), {data}));
+    return Promise.reject(Object.assign(new Error(data.error || response.status), {data, status: response.status}));
   }), () => Promise.reject(Object.assign(new Error(t("board.serve.stopped")), {offline: true}))));
 
   // A POST whose answer is not read here (1.9.x): the Response itself, once the pairing is done, for a body read as a stream (store.js) or a long wait. `signal` ends it. No answer at all is `offline`.

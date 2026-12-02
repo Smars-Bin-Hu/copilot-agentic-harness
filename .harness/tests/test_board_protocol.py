@@ -296,9 +296,10 @@ def problems(texts: Dict[str, str], contract: Dict[str, Any], back: Dict[str, An
     found_calls = {name: dict(scan.calls[name]) for name in files}
     out += compare_counts(found_calls, contract.get("calls", {}), "calls", "calls", "A new call to the server from a view: go through the store or ACTIONS, or list it.", files)
     answered = set(back["post"]) | set(back["get"])
+    pending = {(entry.get("file", ""), entry.get("thing", "")) for entry in contract.get("known", []) if str(entry.get("reason", "")).strip()}  # a route another branch's back end will answer: listed in `known` with its reason
     for name in sorted(files):
         for path in sorted(scan.calls[name]):
-            if path not in answered:
+            if path not in answered and (name, path) not in pending:
                 out.append("%s: calls `%s`, and boardserve.py answers no such route (POST: KNOWN_POST, GET: do_GET). Fix the path or add the route." % (name, path))
 
     # (b) routes: the callers of each, or a reason why it has none; stale entries

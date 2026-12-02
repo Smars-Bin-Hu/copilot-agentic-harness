@@ -46,3 +46,48 @@
 .ar-trace-note{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:0 0 10px}
 .tr-hit{background:var(--run-bg);box-shadow:inset 3px 0 0 var(--run)}
 @media (max-width:520px){.ar-rows .opt{display:none}.ar-grid{grid-template-columns:minmax(0,1fr)}.ar-card{padding:10px 10px}}
+/* the card on Live (F55, proto/team-run.html; autorun.js cardNodes): step bar, credits, questions kept for the end, one row per running worker, the next checkpoint; at the end the questions */
+.ar-card{border-radius:16px;padding:12px 16px;display:flex;flex-direction:column;gap:8px}
+.ar-card.on{border-left:1px solid var(--good-line)}
+.ar-head{gap:8px 14px;font-size:14px}
+.ar-name{font-weight:620}
+.ar-segs{display:inline-flex;gap:3px;flex-wrap:nowrap;min-width:0;max-width:100%}
+.ar-segs i{display:block;width:22px;height:7px;border-radius:99px;background:var(--track);box-sizing:border-box;flex:0 1 22px;min-width:4px}
+.ar-segs.many{flex:1 1 160px;gap:1px}.ar-segs.many i{border-radius:0;flex:1 1 0}
+.ar-segs i.ok{background:var(--good-dot)}
+.ar-segs i.go{background:var(--run)}
+.ar-segs i.park{background:transparent;border:2px solid var(--hot-dot)}
+.ar-segs i.nv{background:repeating-linear-gradient(135deg,var(--good-dot) 0 3px,transparent 3px 6px);border:1px solid var(--good-line)}
+@keyframes arpulse{50%{opacity:.45}}
+@media (prefers-reduced-motion:no-preference){.ar-segs i.go,.ar-row .dot.go{animation:arpulse 1.6s ease-in-out infinite}}
+.ar-card .fact{display:inline-flex;align-items:center;gap:5px;font-size:13px;color:var(--soft);white-space:nowrap;cursor:default}
+.ar-card .fact b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+.ar-card .fact.hot b{color:var(--hot)}
+.ar-qm{display:inline-flex;align-items:center;gap:6px;color:var(--hot);font-size:13.5px;font-weight:550;white-space:nowrap;cursor:default}
+.ar-qm .qd{width:8px;height:8px;border-radius:50%;background:var(--hot-dot)}
+.ar-stop{border:1px solid var(--line2);background:transparent;color:var(--soft);width:30px;height:30px;border-radius:10px;display:inline-grid;place-items:center;cursor:pointer;padding:0}
+.ar-stop:hover{color:var(--bad);border-color:var(--bad)}.ar-stop:disabled{opacity:.6;cursor:default}
+.ar-sq{display:block;width:9px;height:9px;border-radius:2px;background:currentColor}
+.ar-rows2{display:grid;gap:2px;padding-top:8px;border-top:1px solid var(--line)}
+.ar-row{display:flex;align-items:center;gap:10px;min-width:0;font-size:13.5px;padding:4px 2px;border-radius:8px}
+.ar-row:hover,.ar-row:focus-visible{background:var(--hover)}
+.ar-row .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ar-row .tm{color:var(--soft);font-variant-numeric:tabular-nums;flex:none;min-width:44px;text-align:right}
+.ar-row .dot{width:8px;height:8px;border-radius:50%;flex:none}.ar-row .dot.go{background:var(--run)}
+.ar-row .dia{width:8px;height:8px;border-radius:2px;transform:rotate(45deg);background:var(--hot-dot);flex:none}
+.ar-row .sub{flex:none}
+.ar-h{margin:6px 0 0;font-size:16px;font-weight:620;padding-top:10px;border-top:1px solid var(--line)}
+.ar-qs{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.ar-qi{display:grid;gap:8px;min-width:0}
+.ar-ql{display:flex;gap:10px;align-items:baseline;min-width:0}
+.ar-ql .q{font-size:14px;line-height:1.45;overflow-wrap:anywhere;min-width:0}
+.ar-ql .tag{flex:none}
+.ar-qi .chips{display:flex;flex-wrap:wrap;gap:6px}
+.ar-other{font:inherit;font-size:13.5px;height:34px;padding:0 10px;border:1px solid var(--line2);border-radius:10px;background:transparent;color:var(--ink);max-width:520px;width:100%;box-sizing:border-box}
+.ar-other[hidden]{display:none}
+.ar-foot{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-top:4px}
+.ar-foot .ar-sp{flex:1}
+.ar-nv{border-bottom:1px dotted var(--soft);cursor:help}
+.ar-said{font-size:13px}
+.ar-send.is-off{opacity:.45;cursor:default}
+@media (max-width:560px){.ar-head{gap:6px 10px}.ar-segs:not(.many) i{width:14px}.ar-foot .ar-send{flex:1}}

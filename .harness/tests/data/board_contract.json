@@ -7,6 +7,7 @@
   "actions.js": {},
   "autorun.js": {
    "/api/autorun": 1,
+   "/api/autorun/answers": 1,
    "/api/autorun/on": 2,
    "/api/autorun/stop": 1
   },
@@ -39,7 +40,7 @@
   "companion.js": {},
   "companytab.js": {},
   "desk.js": {
-   "/api/act": 9,
+   "/api/act": 8,
    "/api/chatconfig": 1,
    "/api/compact": 1,
    "/api/desk": 1,
@@ -153,6 +154,12 @@
    "/api/look": 1,
    "/api/state": 1,
    "/api/stream": 1
+  },
+  "subagents.js": {
+   "/api/act": 1,
+   "/api/autorun/on": 1,
+   "/api/autorun/stop": 1,
+   "/api/team": 2
   },
   "super.js": {
    "/api/act": 10,
@@ -390,6 +397,12 @@
     "reason": "the person waits for the answer before anything moves (rows: shell.restart.reboard)"
    }
   },
+  "subagents.js": {
+   "/api/autorun/on": {
+    "count": 1,
+    "reason": "a preview that changes nothing (`step: preview`): the model lists of autorun's three picks while the board has no /api/team; the answer is drawn at once"
+   }
+  },
   "super.js": {
    "/api/act": {
     "count": 1,
@@ -469,6 +482,16 @@
  },
  "known": [
   {
+   "file": "autorun.js",
+   "reason": "pending back end: the autorun goal (open questions answered all at once). Until then a 404 says \"not available yet\" and points at the questions file. Remove this entry when boardserve answers the route",
+   "thing": "/api/autorun/answers"
+  },
+  {
+   "file": "subagents.js",
+   "reason": "pending back end: TEAM-API of the parallel-subagents branch (GET read, POST set). Until it is merged the board answers 404 and the Subagents window says \"not available yet\" for workers and the limit, and does the rest with today's routes. Remove this entry when boardserve answers the route",
+   "thing": "/api/team"
+  },
+  {
    "file": "wizard.js",
    "reason": "known, see report: a literal no code path calls (dead); the route has no real caller",
    "thing": "/api/language"
@@ -510,7 +533,9 @@
    "/api/void"
   ],
   "actions_unmarked": {
+   "/api/autorun/answers": "(autorun back end, not in this board yet) the answers to the open questions of a finished run, all at once; a 404 says \"not available yet\" and points at the questions file",
    "/api/create": "the server answers with a `making` entry of its own and the new row, not an acts event; the pending item only shows the form while it waits (chat.js)",
+   "/api/team": "(Subagents, TEAM-API of the parallel-subagents back end, not in this board yet) the three switches and the task's credits limit, one small set of values written at once; the page treats a 404 as \"not available yet\" and does what `review set` and autorun's Start window do",
    "/api/think": "(round 3) a brain level kept on a task (`step: set`) and the highest level (`step: cap`): one small value, written at once and answered the old way (no acts event); the slider and Preference draw the answer and go back on a refusal (chat.js, desk.js, wizard.js)"
   },
   "parts": [
@@ -633,6 +658,7 @@
      "desk.js",
      "reopen.js",
      "serve.js",
+     "subagents.js",
      "super.js"
     ]
    },
@@ -648,12 +674,14 @@
    },
    "/api/autorun/on": {
     "callers": [
-     "autorun.js"
+     "autorun.js",
+     "subagents.js"
     ]
    },
    "/api/autorun/stop": {
     "callers": [
      "autorun.js",
+     "subagents.js",
      "super.js"
     ]
    },
@@ -1239,6 +1267,7 @@
     "reason": "only with the meter on, only in front and with numbers to send (rows: store.meter.report)"
    }
   },
+  "subagents.js": {},
   "super.js": {
    "setInterval": {
     "count": 2,

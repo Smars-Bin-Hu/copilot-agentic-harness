@@ -1,0 +1,308 @@
+// Subagents (front-end rework, F42–F66): one window for how a task runs. Three switches that mix freely (Independent review, Parallel workers, Autorun) and one credits limit for the
+// whole task. The main agent runs the flow; workers and reviewers are its subagents. The figures are drawn from the state (circles are agents). Only in a served page.
+// Data: `GET /api/team?task=` and `POST /api/team` (TEAM-API, parallel-subagents back end). A board without them answers 404: the window then does what today's routes can
+// (`review set`; autorun's own Start window, which still asks for its code; `/api/autorun/stop`) and says plainly which part is not available yet. Nothing is faked.
+"use strict";
+
+const SUBAGENTS = (function () {
+  const NS = "http://www.w3.org/2000/svg";
+  const COMPACT = [50, 70, 85];  // the quick picks of "Compact at"; the policy value is added when it is another one
+  const QUICK = [500, 1000, 2000];
+  const absent = (error) => Boolean(error && error.status === 404);
+  const nonEmpty = (value) => value !== null && value !== undefined && value !== "";
+
+  // --- the figures: SVG built from nodes (no markup strings) -------------------------------------------------------------
+  function sv(name, attrs, ...kids) {
+    const node = document.createElementNS(NS, name);
+    for (const [key, value] of Object.entries(attrs || {})) if (value !== null && value !== undefined) node.setAttribute(key, String(value));
+    for (const kid of kids.flat(Infinity)) if (kid) node.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+    return node;
+  }
+  const svgBox = (w, h0, kids, off, label) => sv("svg", {viewBox: "0 0 " + w + " " + h0, class: off ? "off" : null, role: "img", "aria-label": label || null, focusable: "false"}, kids);
+  const spread = (n, mid, gap) => Array.from({length: n}, (_, i) => mid + (i - (n - 1) / 2) * gap);
+  const line = (d, cls) => sv("path", {class: "fg-l" + (cls ? " " + cls : ""), d});
+  const ring = (x, y, r) => sv("circle", {class: "fg-m", cx: x, cy: y, r});
+  const dot = (x, y, r, cls) => sv("circle", {class: cls || "fg-a", cx: x, cy: y, r});
+  const text = (x, y, words, anchor) => sv("text", {class: "fg-t", x, y, "text-anchor": anchor || null}, words);
+  const tick = (x, y, s) => sv("path", {class: "fg-rk", d: "M" + (x - s) + " " + y + "l" + s * 0.7 + " " + s * 0.7 + "l" + s * 1.2 + " " + -s * 1.4});
+  const rev = (x, y, r) => [sv("circle", {class: "fg-r", cx: x, cy: y, r}), tick(x - 1, y + 1, r * 0.42)];
+  const dia = (x, y) => sv("rect", {class: "fg-p", x: x - 5, y: y - 5, width: 10, height: 10, rx: 2, transform: "rotate(45 " + x + " " + y + ")"});
+
+  // 1. review: one fresh reviewer after the other; n = passes in a row (serial, F57)
+  function figRv(S) {
+    const n = S.rv || 1, xs = n === 1 ? [170] : n === 2 ? [140, 190] : [124, 162, 200], rr = n > 2 ? 11 : 12;
+    return svgBox(240, 104, [line("M72 46 H" + xs[n - 1], S.rv ? "fg-go" : "fg-d"),
+      S.rv ? [line("M" + xs[0] + " 60 C" + xs[0] + " 82 56 82 56 64", "fg-d"), line("M51 70 l5 -6 l5 6")] : null,
+      dot(56, 46, 16), xs.map((x) => rev(x, 46, rr)),
+      text(S.rv ? 118 : 56, 98, S.rv ? t("desk.sa.fig.rv.fail") : t("desk.sa.fig.rv.does"), "middle"),
+      text((xs[0] + xs[n - 1]) / 2, S.rv ? 22 : 98, S.rv ? (S.rv > 1 ? t("desk.sa.fig.rv.n", {n: S.rv}) : t("desk.sa.fig.rv.one")) : t("desk.sa.fig.rv.self"), "middle")], !S.rv);
+  }
+  // 2. workers: the main agent hands out files and gets summaries back
+  function figWk(S) {
+    const k = S.wk, ys = spread(k, 46, 30), on = k > 1;
+    return svgBox(240, 104, [ys.map((y) => [line("M50 46 C80 46 84 " + y + " 108 " + y, on ? "fg-go" : ""), line("M132 " + y + " C160 " + y + " 164 46 190 46", on ? "fg-go" : "")]),
+      ring(36, 46, 14), ring(204, 46, 14), ys.map((y) => dot(120, y, 12)),
+      text(36, 98, t("desk.sa.fig.wk.out"), "middle"), text(204, 98, t("desk.sa.fig.wk.back"), "middle")], !on);
+  }
+  // 3. autorun: off = one chat carries every step; on = the main agent gives every step to a fresh worker
+  function figAr(S) {
+    const xs = [70, 120, 170];
+    if (!S.ar) return svgBox(240, 104, [line("M40 46 H200"), dot(40, 46, 14), xs.concat(210).map((x) => dot(x, 46, 6, "fg-s")), text(120, 98, t("desk.sa.fig.ar.off"), "middle")], true);
+    return svgBox(240, 104, [xs.map((x) => line("M36 24 C" + (x - 30) + " 24 " + x + " 30 " + x + " 46", "fg-go")), line("M70 60 H200 m-7 -6 l7 6 l-7 6"),
+      ring(36, 24, 13), xs.map((x) => dot(x, 60, 11)), text(120, 98, t("desk.sa.fig.ar.on"), "middle")], false);
+  }
+  // The example: the main agent (ring) runs the flow on the top line, with the plan's checkpoints; workers and reviewers hang below it (F60).
+  function lane(S, first) {
+    const k = S.wk, n = S.rv, sub = S.ar || k > 1, my = 16, sy = sub || n ? 62 : 16, out = [];
+    let x = 58;
+    const drop = (x1, y2) => line("M" + x1 + " " + (my + 5) + " V" + y2, "fg-go");
+    const work = (label, cnt, note, wide) => {
+      if (!sub) { out.push(ring(x, my, 10), text(x, my + 26, label, "middle")); x += wide || 64; return; }
+      const ys = spread(cnt, sy, 21), r = cnt > 2 ? 9 : 10;
+      out.push(dot(x, my, 3, "fg-j"), drop(x, ys[0] - r), ys.map((y) => dot(x, y, r)), text(x + 16, sy + 4, label + (note ? " · " + note : "")));
+      x += wide || 96;
+    };
+    const check = () => {
+      out.push(dia(x, my), text(x + 10, my - 5, n ? (n > 1 ? t("desk.sa.fig.rv.n", {n}) : t("desk.sa.lane.review")) : t("desk.sa.lane.self")));
+      if (n) { out.push(drop(x, sy - 9)); for (let i = 0; i < n; i++) { if (i) out.push(line("M" + (x + 26 * i - 17) + " " + sy + " h8", "fg-go")); out.push(rev(x + 26 * i, sy, 9)); } }
+      x += Math.max(n ? 26 * n + 40 : 0, 130);
+    };
+    const a = first, b = first + 1, c = first + 2;
+    if (k > 1) { work(t("desk.sa.lane.step", {n: a}), k, t("desk.sa.lane.split"), 170); check(); work(t("desk.sa.lane.steps", {a: b, b: c}), 2, t("desk.sa.lane.side"), 170); check(); }
+    else { work(t("desk.sa.lane.step", {n: a}), 1); work(t("desk.sa.lane.step", {n: b}), 1); if (sub) x += 10; check(); work(t("desk.sa.lane.step", {n: c}), 1); check(); }
+    const end = x - 10, vw = Math.max(end + 70, 330), h0 = sub || n ? (k > 2 ? 96 : 86) : 50;
+    const svg = svgBox(vw, h0, [line("M30 " + my + " H" + end), line("M" + (end - 7) + " " + (my - 6) + "l7 6l-7 6"), text(end + 8, my + 4, t("desk.sa.lane.done")), ring(18, my, 12), out], false,
+      t("desk.sa.lane.label", {a, c}));
+    svg.setAttribute("width", String(Math.round(vw * 1.25)));
+    svg.setAttribute("preserveAspectRatio", "xMinYMid meet");
+    return svg;
+  }
+  function say(S) {
+    const a = [S.wk > 1 ? t("desk.sa.say.wk", {n: S.wk}) : S.ar ? t("desk.sa.say.ar1") : t("desk.sa.say.self"),
+      S.rv ? (S.rv > 1 ? t("desk.sa.say.rvn", {n: S.rv}) : t("desk.sa.say.rv1")) : t("desk.sa.say.rv0"), S.ar ? t("desk.sa.say.end") : ""];
+    return a.filter(Boolean).join(" · ") + ".";
+  }
+
+  // --- the window ---------------------------------------------------------------------------------------------------
+  // `ctx` (desk.js): task, row (for autorun's Start window), closed, past, review {n, max, can}, autorun (on now), used (credits of this task, or null), harness (cost optimization on),
+  // chatModel (the name of the chat's model), first (the first step of the example), stopRun (a running autorun can be stopped).
+  function open(ctx, preset) {
+    const view = {team: undefined, picks: null};  // team: undefined = not read yet, null = the board has no /api/team (404), an object = its answer
+    const S = {rv: ctx.review.n || 0, wk: 1, ar: Boolean(ctx.autorun), limit: "", main: "", work: "", comp: ""};
+    const was = Object.assign({}, S);
+    if (preset && preset.autorun) S.ar = true;
+    const prefill = () => { if (!preset) return; if (preset.model) S.work = String(preset.model); if (nonEmpty(preset.limit)) S.limit = String(preset.limit); };
+    prefill();
+    const top = SERVE.head(t("desk.sa.title"), {tip: t("desk.sa.title.tip") + "\n\n" + (ctx.title || ctx.task)});  // F53: no line under the title; the task's name is in its hover card
+    const said = h("div", {role: "alert"});
+    const apply = h("button", {type: "button", class: "act primary"}, t("desk.sa.apply"));
+    const cancel = h("button", {type: "button", class: "act"}, t("board.serve.cancel"));
+    const switchOf = (label) => { const box = h("input", {type: "checkbox", role: "switch", class: "tk-switch", "aria-label": label}); return box; };
+    const chipsOf = (values, label, fmt) => h("span", {class: "chips", role: "radiogroup", "aria-label": label}, values.map((v) => h("button", {type: "button", class: "chip", role: "radio", "data-v": String(v)}, fmt ? fmt(v) : String(v))));
+    // cards
+    const card = (id, title, words, sw, opt) => {
+      const fig = h("div", {class: "sa-fig"});
+      const node = h("article", {class: "sa-card", "data-k": id}, fig, h("div", {class: "sa-row"}, h("h3", null, title), sw), h("p", {class: "sa-words"}, words), opt);
+      return {node, fig};
+    };
+    const swRv = switchOf(t("desk.sa.rv")), swWk = switchOf(t("desk.sa.wk")), swAr = switchOf(t("desk.sa.ar"));
+    const nRv = chipsOf([1, 2, 3], t("desk.sa.rv.n")), nWk = chipsOf([2, 3], t("desk.sa.wk.n"));
+    const optRv = h("div", {class: "sa-opt"}, h("span", {class: "sub", title: t("desk.sa.rv.n.tip"), tabindex: "0"}, t("desk.sa.rv.n")), nRv);
+    const optWk = h("div", {class: "sa-opt"}, h("span", {class: "sub", title: t("desk.sa.wk.n.tip"), tabindex: "0"}, t("desk.sa.wk.n")), nWk);
+    const sel = (key) => h("select", {required: "", "aria-label": t("desk.sa.ar." + key), title: t("desk.sa.ar." + key + ".tip")}, h("option", {value: ""}, t("desk.sa.ar.choose")));
+    const selMain = sel("main"), selWork = sel("work"), selComp = sel("comp");
+    const pick = (key, select) => h("label", {class: "sa-sel"}, h("span", {class: "sub"}, t("desk.sa.ar." + key)), select);
+    const needNote = h("p", {class: "sub sa-picknote", hidden: ""});
+    const optAr = h("div", {class: "sa-opt sa-need"}, pick("main", selMain), pick("work", selWork), pick("comp", selComp), needNote);
+    const coMain = h("b", {tabindex: "0"});
+    const coComp = h("b", {tabindex: "0", title: t("desk.sa.co.comp.tip")});
+    const optCo = h("div", {class: "sa-opt sa-co"}, h("span", {class: "sa-cobadge", title: t("desk.sa.co.tip"), tabindex: "0"}, t("desk.sa.co")),
+      h("span", {class: "sub"}, t("desk.sa.ar.main"), " ", coMain), h("span", {class: "sub"}, t("desk.sa.ar.work"), " ", h("b", {tabindex: "0", title: t("desk.sa.co.work.tip")}, t("desk.sa.co.work"))),
+      h("span", {class: "sub"}, t("desk.sa.ar.comp"), " ", coComp));
+    const cRv = card("rv", t("desk.sa.rv"), t(ctx.closed ? "desk.sa.rv.words.closed" : "desk.sa.rv.words"), swRv, optRv);
+    const cWk = card("wk", t("desk.sa.wk"), t("desk.sa.wk.words"), swWk, optWk);
+    const cAr = card("ar", t("desk.sa.ar"), t("desk.sa.ar.words"), swAr, h("div", null, optAr, optCo));
+    // the example
+    const sayLine = h("span", {class: "sub"});
+    const laneBox = h("div", {class: "sa-lane"});
+    const legend = h("div", {class: "sa-leg sub"}, [["m", "main"], ["a", "worker"], ["r", "reviewer"], ["p", "check"]].map(([cls, key]) => h("span", null, h("i", {class: "lg " + cls}), t("desk.sa.leg." + key))));
+    const example = h("section", {class: "sa-now", "aria-live": "polite"}, h("div", {class: "sa-nowh"}, h("b", null, t("desk.sa.example")), sayLine), laneBox, legend);
+    // the credits limit
+    const num = h("input", {type: "text", inputmode: "numeric", class: "sa-num", "aria-label": t("desk.sa.limit"), title: t("desk.sa.limit.num.tip"), placeholder: t("desk.sa.limit.none"), maxlength: 9});
+    const quick = h("span", {class: "chips", role: "group", "aria-label": t("desk.sa.limit.quick")}, QUICK.map((v) => h("button", {type: "button", class: "chip", "data-v": String(v)}, amount(v))),
+      h("button", {type: "button", class: "chip", "data-v": "", title: t("desk.sa.limit.none.tip")}, t("desk.sa.limit.none")));
+    const usedBar = h("span", {class: "sa-used"}, h("i"));
+    const usedWords = h("span", {class: "sub"});
+    const limitBox = h("div", {class: "sa-lim"}, h("span", {class: "sub", title: t("desk.sa.limit.tip"), tabindex: "0"}, t("desk.sa.limit")), num, quick, usedBar, usedWords);
+    const note = h("p", {class: "sub sa-avail", hidden: ""});
+    const body = h("div", {class: "sa-body"}, h("div", {class: "sa-cards"}, cRv.node, cWk.node, cAr.node), example, note);
+    const foot = SERVE.foot(said, [cancel, apply], limitBox);
+    const win = SERVE.dialog([top.node, body, foot], false, {cls: "fm big sa-dlg", focus: swRv});
+    win.holds = () => false;  // nothing typed is lost by Esc: every value is read again when the window opens
+    if (top.x) top.x.addEventListener("click", win.close);
+    cancel.addEventListener("click", win.close);
+
+    // what may be changed here and now
+    const live = !ctx.past;
+    const canTeam = () => view.team && typeof view.team === "object";
+    const unavailable = () => {  // the parts the person changed that this board cannot do: their names, for one plain line
+      if (canTeam()) return [];
+      const out = [];
+      if (S.wk !== was.wk) out.push(t("desk.sa.wk"));
+      if (S.limit !== was.limit) out.push(t("desk.sa.limit.short"));
+      return out;
+    };
+    const missingPicks = () => (S.ar && !was.ar && !ctx.harness ? ["main", "work", "comp"].filter((key) => !S[key]) : []);
+    function draw() {
+      swRv.checked = S.rv > 0; swWk.checked = S.wk > 1; swAr.checked = S.ar;
+      swRv.disabled = !live || !ctx.review.can; swWk.disabled = !live || ctx.closed; swAr.disabled = !live || ctx.closed;
+      for (const [sw, key] of [[swRv, "rv"], [swWk, "wk"], [swAr, "ar"]]) sw.title = sw.disabled ? t(ctx.closed && key !== "rv" ? "desk.sa.closed" : ctx.past ? "desk.sa.past" : "desk.sa.cannot") : "";
+      cRv.node.classList.toggle("on", S.rv > 0); cWk.node.classList.toggle("on", S.wk > 1); cAr.node.classList.toggle("on", S.ar);
+      optRv.hidden = !S.rv; optWk.hidden = S.wk < 2;
+      for (const b of nRv.children) { const on = Number(b.dataset.v) === S.rv; b.classList.toggle("on", on); b.setAttribute("aria-checked", String(on)); b.disabled = swRv.disabled || Number(b.dataset.v) > (ctx.review.max || 3); }
+      for (const b of nWk.children) { const on = Number(b.dataset.v) === S.wk; b.classList.toggle("on", on); b.setAttribute("aria-checked", String(on)); b.disabled = swWk.disabled; }
+      cRv.fig.replaceChildren(figRv(S)); cWk.fig.replaceChildren(figWk(S)); cAr.fig.replaceChildren(figAr(S));
+      laneBox.replaceChildren(lane(S, ctx.first || 1)); sayLine.textContent = say(S);
+      optAr.hidden = !S.ar || ctx.harness || (was.ar && !canTeam()); optCo.hidden = !S.ar || !ctx.harness;
+      coMain.textContent = S.rv ? (view.team && view.team.flow_model_name) || t("desk.sa.co.flow") : t("desk.sa.co.asnow", {model: ctx.chatModel || t("desk.sa.co.chat")});
+      coMain.title = S.rv ? t("desk.sa.co.flow.tip") : t("desk.sa.co.asnow.tip");
+      const comp = view.team && view.team.harness_compact_percent;
+      coComp.textContent = nonEmpty(comp) ? comp + "%" : t("desk.sa.co.byharness");
+      for (const [select, key] of [[selMain, "main"], [selWork, "work"], [selComp, "comp"]]) select.classList.toggle("miss", !S[key]);
+      // the limit
+      const v = S.limit;
+      num.value = v;
+      for (const c of quick.children) c.classList.toggle("on", c.dataset.v === v);
+      const used = ctx.used;
+      usedBar.hidden = !v || used === null || used === undefined;
+      if (!usedBar.hidden) usedBar.firstElementChild.style.width = Math.min(100, (used / Math.max(1, Number(v))) * 100).toFixed(1) + "%";
+      usedWords.textContent = used === null || used === undefined ? t("desk.sa.used.unknown") : t("desk.sa.used", {n: amount(used)});
+      usedWords.title = used === null || used === undefined ? t("desk.sa.used.unknown.tip") : t("desk.sa.used.tip", {n: amount(used)});
+      num.disabled = quick.disabled = !live || ctx.closed;
+      for (const c of quick.children) c.disabled = num.disabled;
+      // Apply: grey with the reason while a pick is missing (RULES 14); a part this board cannot do is said under the cards before the press
+      const missing = missingPicks(), off = unavailable();
+      apply.classList.toggle("is-off", missing.length > 0);
+      apply.setAttribute("aria-disabled", String(missing.length > 0));
+      apply.title = missing.length ? t("desk.sa.need", {what: missing.map((key) => t("desk.sa.ar." + key)).join(", ")}) : t("desk.sa.apply.tip");
+      needNote.hidden = !missing.length; needNote.textContent = missing.length ? t("desk.sa.need.short") : "";
+      const lines = [];
+      if (off.length) lines.push(t("desk.sa.notyet", {what: off.join(", ")}));
+      if (S.ar && !was.ar && view.team === null) lines.push(t("desk.sa.ar.legacy"));
+      if (view.team === undefined) lines.push(t("desk.sa.reading"));
+      note.hidden = !lines.length; note.textContent = lines.join(" ");
+    }
+    // the inputs
+    swRv.addEventListener("change", () => { S.rv = swRv.checked ? Math.max(1, was.rv || 1) : 0; said.textContent = ""; draw(); });
+    swWk.addEventListener("change", () => { S.wk = swWk.checked ? 2 : 1; said.textContent = ""; draw(); });
+    swAr.addEventListener("change", () => { S.ar = swAr.checked; said.textContent = ""; if (S.ar) readPicks(); draw(); });
+    nRv.addEventListener("click", (event) => { const b = event.target.closest(".chip"); if (b && !b.disabled) { S.rv = Number(b.dataset.v); draw(); } });
+    nWk.addEventListener("click", (event) => { const b = event.target.closest(".chip"); if (b && !b.disabled) { S.wk = Number(b.dataset.v); draw(); } });
+    quick.addEventListener("click", (event) => { const b = event.target.closest(".chip"); if (b && !b.disabled) { S.limit = b.dataset.v; draw(); } });
+    num.addEventListener("input", () => { const clean = num.value.replace(/[^0-9]/g, "").replace(/^0+/, ""); S.limit = clean; draw(); });
+    for (const [select, key] of [[selMain, "main"], [selWork, "work"], [selComp, "comp"]]) select.addEventListener("change", () => { S[key] = select.value; draw(); });
+
+    // The model lists of the three picks: /api/team when the board has it, else what autorun's Start form offers today (`/api/autorun/on` preview).
+    function fillPicks(models, mains, percent) {
+      const opt = (value, label) => h("option", {value: String(value)}, label);
+      const short = (m) => String(m.name || m.id).replace(/^claude\s+/i, "");  // three picks side by side: the short name, the whole one on hover
+      const modelOpt = (m) => { const node = opt(m.id, short(m)); node.title = m.name || m.id; return node; };
+      selMain.replaceChildren(opt("", t("desk.sa.ar.choose")), ...(mains || []).map(modelOpt));
+      selWork.replaceChildren(opt("", t("desk.sa.ar.choose")), ...(models || []).map(modelOpt));
+      const steps = COMPACT.slice();
+      if (typeof percent === "number" && percent > 0 && !steps.includes(percent)) steps.push(percent);
+      selComp.replaceChildren(opt("", t("desk.sa.ar.choose")), ...steps.sort((a, b) => a - b).map((p) => opt(p, p + "%")));
+      for (const [select, key] of [[selMain, "main"], [selWork, "work"], [selComp, "comp"]]) select.value = S[key] && [...select.options].some((o) => o.value === S[key]) ? S[key] : (S[key] = "");
+      if (!(mains || []).length) { selMain.disabled = true; selMain.title = t("desk.autorun.start.noclaude"); }
+    }
+    function readPicks() {
+      if (view.picks || ctx.harness) return;
+      view.picks = "reading";
+      if (canTeam() && Array.isArray(view.team.models)) { fillPicks(view.team.models, view.team.main_models || view.team.models, view.team.compact_percent); view.picks = "ok"; draw(); return; }
+      SERVE.post("/api/autorun/on", {task: ctx.task, step: "preview"}).then((data) => {
+        view.picks = "ok"; view.preview = data;
+        fillPicks(data.models, data.manager_models, data.compact_percent);
+        if ((data.problems || []).length) said.replaceChildren(h("b", null, t("desk.autorun.start.problems")), " ", ...SERVE.reasons(data.problems.join("\n")));
+        draw();
+      }, (error) => { view.picks = null; said.replaceChildren(...SERVE.reasons(t("desk.sa.picks.fail", {why: (error && error.message) || String(error)}))); });
+    }
+
+    // What the window shows when it opens: /api/team, or today's facts (absent: 404)
+    SERVE.read("/api/team?task=" + encodeURIComponent(ctx.task)).then((data) => {
+      const team = (data && data.team) || data || {};
+      view.team = team;
+      if (typeof team.review === "number") S.rv = was.rv = team.review;
+      if (typeof team.workers === "number") S.wk = was.wk = Math.max(1, team.workers);
+      if (typeof team.autorun === "boolean") S.ar = was.ar = team.autorun;
+      S.limit = was.limit = nonEmpty(team.limit) ? String(team.limit) : "";
+      if (typeof team.used === "number") ctx.used = team.used;
+      for (const key of ["main", "work", "comp"]) { const value = team.picks && team.picks[{main: "main_model", work: "worker_model", comp: "compact_percent"}[key]]; if (nonEmpty(value)) S[key] = was[key] = String(value); }
+      if (preset && preset.autorun) S.ar = true;
+      prefill();
+      if (S.ar) readPicks();
+      draw();
+    }, (error) => {
+      view.team = absent(error) ? null : view.team === undefined ? null : view.team;
+      if (!absent(error)) said.replaceChildren(...SERVE.reasons(t("desk.sa.read.fail", {why: (error && error.message) || String(error)})));
+      if (S.ar && !was.ar) readPicks();
+      draw();
+    });
+    draw();
+
+    // Apply. With /api/team: one call. Without: what today's routes do, one after the other; a part they cannot do is refused before anything runs.
+    function run() {
+      if (apply.getAttribute("aria-disabled") === "true" || apply.disabled) { said.textContent = apply.title; return; }
+      const off = unavailable();
+      if (off.length) { said.textContent = t("desk.sa.notyet", {what: off.join(", ")}); return; }
+      const steps = [];
+      let legacy = false;
+      if (canTeam()) {
+        if (JSON.stringify(S) !== JSON.stringify(was)) steps.push(() => ACTIONS.call("/api/team", {task: ctx.task, review: S.rv, workers: S.wk, autorun: S.ar, limit: S.limit === "" ? null : Number(S.limit),
+          main_model: S.main || null, worker_model: S.work || null, compact_percent: S.comp === "" ? null : Number(S.comp)}, {act: "setting"}));  // TEAM-API: the act class may change when the back end names its own
+      } else {
+        if (S.rv !== was.rv) steps.push(() => ACTIONS.call("/api/act", {action: "review set", task: ctx.task, n: S.rv, step: "act"}, {act: "review set"}));
+        if (was.ar && !S.ar) steps.push(() => ACTIONS.raw("/api/autorun/stop", {task: ctx.task}, {act: "autorun"}).then((answer) => (answer && answer.ok === false ? Promise.reject(new Error(answer.why || answer.error || "")) : answer)));
+        legacy = S.ar && !was.ar;  // autorun's own Start window (it still asks for the code) opens with the three picks filled in
+      }
+      if (!steps.length && !legacy) { win.close(); return; }
+      apply.disabled = true; cancel.disabled = true; said.textContent = "";
+      apply.replaceChildren(spinner(), " " + t("desk.rw.set.applying"));
+      steps.reduce((chain, step) => chain.then(step), Promise.resolve()).then(() => {
+        win.close(); SERVE.done();
+        if (legacy && typeof AUTORUN !== "undefined") AUTORUN.start(ctx.row, {model: S.work, manager: S.main, compact: S.comp === "" ? null : Number(S.comp), legacy: true});
+        if (ctx.onDone) ctx.onDone();
+      }, (error) => {
+        apply.disabled = false; cancel.disabled = false; apply.textContent = t("desk.sa.apply");
+        said.replaceChildren(...SERVE.reasons(absent(error) ? t("desk.sa.notyet", {what: t("desk.sa.title")}) : (error && error.message) || String(error)));
+      });
+    }
+    apply.addEventListener("click", run);
+    return win;
+  }
+
+  // One line for the This task window and its hover card: what is switched on.
+  function summary(state) {
+    const parts = [];
+    if (state.review) parts.push(t("desk.sa.sum.rv", {n: state.review}));
+    if (state.workers > 1) parts.push(t("desk.sa.sum.wk", {n: state.workers}));
+    if (state.autorun) parts.push(t("desk.sa.ar"));
+    return parts.length ? parts.join(" · ") : t("desk.sa.sum.none");
+  }
+
+  // From a row of the board or of Super (the autorun control): the task page gives its own facts (`opener`); elsewhere they come from the row.
+  let pageOpener = null;
+  function openRow(row, preset) {
+    const closed = row.status === "closed", brief = row.brief || {}, chat = row.chat || null;
+    const want = Object.assign({}, preset || {});
+    if (typeof want.budget === "number" && want.budget > 0) want.limit = Math.round((typeof brief.aiu === "number" ? brief.aiu : 0) + want.budget);  // Super's "spend n more": the task's limit is what it used plus that
+    const mine = pageOpener ? pageOpener(row, want) : null;
+    if (mine) return mine;
+    return open({task: row.name, title: typeof shownName === "function" ? shownName(row) : row.name, row, closed, past: false,
+      review: {n: row.checks && row.checks.n ? row.checks.n : 0, max: 3, can: SERVE.runs("review set") && row.status === "open"}, autorun: Boolean(row.autorun),
+      used: typeof brief.aiu === "number" ? brief.aiu : null, harness: Boolean(row.think && row.think.mode === "harness"),
+      chatModel: chat && (chat.model_name || chat.model) ? (typeof modelWords === "function" ? modelWords(chat, chat.model_name || chat.model) : chat.model_name || chat.model) : "",
+      first: row.todo && row.todo.total ? Math.min(row.todo.total, (row.todo.done || 0) + 1) : 1}, want);
+  }
+
+  return {open, openRow, opener: (fn) => { pageOpener = fn; }, summary, figures: {figRv, figWk, figAr, lane}};
+})();

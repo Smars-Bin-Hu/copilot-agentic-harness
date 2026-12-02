@@ -1045,7 +1045,7 @@
     const info = full.settings, allow = desk.allow || {}, every = Array.isArray(allow.all) ? allow.all : [], links = allow.links;
     const live = served() && !saved;
     const open = live && full.status === "open";
-    const canAllow = open && SERVE.runs("task allow"), canReview = live && Boolean(info) && SERVE.runs("review set") && (full.status === "open" || (full.status === "closed" && !desk.past)), canLink = open && !desk.past && SERVE.runs("task link");
+    const canAllow = open && SERVE.runs("task allow"), canLink = open && !desk.past && SERVE.runs("task link");
     const think = brainOf();
     const errors = h("p", {class: "bad tk-dlg-err", role: "alert"});
     // Environments
@@ -1063,18 +1063,11 @@
     const linkBox = links ? toggle(links.open, t("desk.set.open.links"), !canAllow) : null;
     if (links) envRows.push(h("label", {class: "tk-row", title: links.open ? t("desk.set.open.links.on.tip", {systems: links.systems.join(", ")}) : t("desk.set.open.links.off.tip", {systems: links.systems.join(", ")})},
       h("span", {class: "tk-row-n"}, h("b", null, t("desk.set.open.links")), h("span", {class: "sub"}, links.refs.join(", "))), h("span", {class: "tk-envst"}), linkBox));
-    // Checks
+    // Subagents (F42): the checks, the workers and autorun are set in their own window (subagents.js); here one line says what is on, and its button opens that window
     const closed = full.status === "closed";
-    const checksWas = info ? (closed ? info.after_n || 0 : info.n || 0) : 0;
-    let checks = checksWas;
-    const value = h("b", {class: "tk-step-v", "aria-live": "polite"}, checks ? String(checks) : t("desk.rv.off"));
-    const less = h("button", {type: "button", class: "tk-step-b", "aria-label": t("desk.rw.set.less")}, "−");
-    const more = h("button", {type: "button", class: "tk-step-b", "aria-label": t("desk.rw.set.more")}, "+");
-    const costLine = h("p", {class: "set-warn tk-cost"}, t("desk.rv.cost"));  // the cost is said where it is chosen: under the stepper, once a check is asked for
-    const stepTo = (n) => { checks = Math.max(0, Math.min(info ? info.max_n : 0, n)); value.textContent = checks ? String(checks) : t("desk.rv.off"); less.disabled = !canReview || checks <= 0; more.disabled = !canReview || !info || checks >= info.max_n; costLine.hidden = !checks; };
-    less.addEventListener("click", () => stepTo(checks - 1));
-    more.addEventListener("click", () => stepTo(checks + 1));
-    stepTo(checks);
+    const checksNow = info ? (closed ? info.after_n || 0 : info.n || 0) : 0;
+    const teamLine = h("span", {class: "sub tk-sa-sum"}, typeof SUBAGENTS !== "undefined" ? SUBAGENTS.summary({review: checksNow, autorun: Boolean(desk.autorun)}) : String(checksNow));
+    const teamGo = h("button", {type: "button", class: "act tk-sa-go", disabled: live && typeof SUBAGENTS !== "undefined" ? null : "disabled", title: t("desk.sa.open.tip")}, t("desk.sa.open"));
     // Brain: the four-level slider (chat.js CHAT.brain, the same as in every window), only when the board picks the model (`think.mode` harness). It reads what each level does when the window
     // opens (API §2) and is its hover card; a capped task stops at the person's highest level and says so. Apply keeps a changed level (`/api/think` set) with the other changes.
     const slider = think && typeof CHAT !== "undefined" && CHAT.brain ? CHAT.brain({task: desk.name, think, save: false, read: open}) : null;
@@ -1117,8 +1110,8 @@
       h("div", {class: "tk-dlg-body"},
         section(DOOR, t("desk.rw.set.envs"), [t("desk.set.open.tip.pick"), t("desk.set.open.account"), canAllow ? "" : t("desk.set.open.cannot")].filter(Boolean).join("\n\n"),
           envRows.length ? envRows : h("p", {class: "sub"}, t("desk.set.open.none.listed"))),
-        info ? section(SHIELD, t("desk.rw.set.checks.h"), [t(closed ? "desk.rv.after.hint" : "desk.rv.hint"), t("desk.rv.cost"), desk.past ? t("desk.rv.current", {round: full.round}) : ""].filter(Boolean).join("\n\n"),
-          [h("div", {class: "tk-row"}, h("span", {class: "tk-row-n"}, h("b", null, t(closed ? "desk.rv.after" : "desk.rw.set.checks.row"))), h("span", {class: "tk-step"}, less, value, more)), costLine]) : null,
+        section(AGENT_ICON, t("desk.sa.title"), [t("desk.sa.title.tip"), t(closed ? "desk.rv.after.hint" : "desk.rv.hint"), t("desk.rv.cost"), desk.past ? t("desk.rv.current", {round: full.round}) : ""].filter(Boolean).join("\n\n"),
+          h("div", {class: "tk-row"}, h("span", {class: "tk-row-n"}, closed ? h("b", null, t("desk.rv.after")) : null, teamLine), teamGo)),
         section(think ? BRAIN : LINK, think ? t("desk.rw.set.brain.h") : t("desk.rw.set.tickets"), t("desk.rw.set.brain.tip"),
           [range ? h("div", {class: "tk-row"}, h("span", {class: "tk-row-n"}, h("b", null, t("desk.rw.set.brain"))), h("span", {class: "tk-brain-ctl"}, range)) : null,
             h("div", {class: "tk-row tk-row-col"}, think ? h("b", null, t("desk.rw.set.tickets")) : null, chips, h("div", {class: "tk-ticket-add"}, ticketIn, linkGo), ticketSay)])),
@@ -1142,7 +1135,6 @@
       const wanted = [...boxes].filter(([, one]) => one.box.checked).map(([name]) => name);
       if ([...boxes].some(([, one]) => one.box.checked !== one.was)) steps.push(() => ACTIONS.call("/api/act", {action: "task allow", task: desk.name, env: wanted.join(","), runner: "set", step: "act"}, {act: "allow"}));
       if (linkBox && linkBox.checked !== Boolean(links.open)) steps.push(() => ACTIONS.call("/api/act", {action: "task allow", task: desk.name, env: "links", runner: linkBox.checked ? "on" : "off", step: "act"}, {act: "allow"}));
-      if (info && checks !== checksWas) steps.push(() => ACTIONS.call("/api/act", {action: "review set", task: desk.name, n: checks, step: "act"}, {act: "review set"}));
       if (slider && slider.changed()) steps.push(() => ACTIONS.call("/api/think", {task: desk.name, step: "set", level: slider.level()}, {act: "setting"}));  // API §2: kept on the task; the next message goes with it
       for (const ref of now.filter((one) => !keep.has(one))) steps.push(() => ACTIONS.call("/api/act", {action: "task link", task: desk.name, env: ref, runner: "off", step: "act"}, {act: "task link"}));
       for (const ref of added) steps.push(() => ACTIONS.call("/api/act", {action: "task link", task: desk.name, env: ref, runner: "on", step: "act"}, {act: "task link"}));
@@ -1157,14 +1149,30 @@
       steps.reduce((chain, step) => chain.then(step), Promise.resolve()).then(() => { close(); SERVE.done(); },
         (error) => { apply.disabled = false; cancel.disabled = false; apply.textContent = t("desk.set.open.apply"); errors.textContent = String((error && error.message) || error); SERVE.done(); });
     });
+    teamGo.addEventListener("click", () => {  // one window at a time: changes made here are applied or cancelled first
+      if (changes().length) { errors.textContent = t("desk.sa.first"); return; }
+      close(); openSubagents();
+    });
     document.body.append(scrim);
     settingsOpen = close;
-    const first = dialog.querySelector("input:not([disabled]),button.tk-step-b:not([disabled])") || apply;
+    const first = dialog.querySelector("input:not([disabled]),button.tk-sa-go:not([disabled])") || apply;
     first.focus();
   }
 
-  // "Independent review" (1.6.33): the number of checks in a row, a stepper of the This task window; Apply runs `task review set`. On a closed task (1.8.18) it sets the checks after the close.
-  const SHIELD = ["M8 1.8l4.8 1.9v3.7c0 3-2 5.5-4.8 6.8-2.8-1.3-4.8-3.8-4.8-6.8V3.7L8 1.8z", "M5.8 8l1.6 1.6 2.9-3"];
+  // Subagents (F42–F66): the window of subagents.js, opened from the This task window and from the autorun control. It gets what this page knows; the rest it reads itself.
+  // "Independent review" (1.6.33; 1.8.18 after the close) is its first card: the same `task review set` when the board has no /api/team.
+  const AGENT_ICON = ["M2 2h5v5H2z", "M9 9h5v5H9z", "M4.5 7v3.5A1.5 1.5 0 0 0 6 12h3"];
+  function openSubagents(preset) {
+    if (typeof SUBAGENTS === "undefined") return null;
+    const info = full.settings, closed = full.status === "closed", chat = served() && !desk.past && desk.chat ? desk.chat : null;
+    const live = served() && !saved;
+    const brief = desk.brief || {};
+    return SUBAGENTS.open({task: desk.name, title: shownName(desk), row: desk, closed, past: Boolean(desk.past) || !live,
+      review: {n: info ? (closed ? info.after_n || 0 : info.n || 0) : 0, max: info ? info.max_n : 3, can: live && Boolean(info) && SERVE.runs("review set") && (full.status === "open" || (closed && !desk.past))},
+      autorun: Boolean(desk.autorun), used: typeof brief.aiu === "number" ? brief.aiu : null, harness: Boolean(desk.think && desk.think.mode === "harness"),
+      chatModel: chat ? modelWords(chat, chat.model_name || chat.model) : "", first: desk.todo && desk.todo.total ? Math.min(desk.todo.total, (desk.todo.done || 0) + 1) : 1}, preset);
+  }
+  if (typeof SUBAGENTS !== "undefined") SUBAGENTS.opener((row, preset) => (row && row.name === desk.name ? openSubagents(preset) : null));  // the autorun control of this page opens the window with what the page knows
 
 
   // "Drafts" (1.6, B77): the person's notes for the next message the board sends. Ticked notes go at the end of it (the send panel shows them); a note is cleared only after a send went.

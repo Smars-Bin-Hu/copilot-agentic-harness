@@ -8,7 +8,7 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
-## 1.9.0-beta (a build to try out, 2026-11-30; the full notes of 1.9 come with 1.9.0)
+## 1.9.0 (2026-11-30 – 2026-12-02; 1.9.0-beta was the build to try out)
 
 ### Added
 
@@ -17,6 +17,14 @@ To see which version you have: `harness --version`.
 - **The board stops a turn nobody judges**: the extension did not connect in 30 seconds, went away, or a call waits for Copilot's own confirmation. The task page shows it in the starting card, the yellow card and the red bar.
 - **Doctor reports the extension**: its files, the events it answers, and which board chats are connected (from `.harness/runtime/presence.json`).
 - **The brain slider**: you set how hard the agent thinks (Off, Deep, Smart, Max) and the harness picks the model, the effort and the window, changes the model at a cheap moment, opens a large window only when the task needs it, and may compact or move the task to a new chat before a message; **Models: Me** in Settings gives the manual choices back. See [02 Features](02-features.md#how-hard-the-agent-thinks-the-brain-slider).
+- **A new look for the board** (1.9.0): one list with tidy columns, New task in the filter line, the board's totals in a small numbers mark beside the menu (point at it), and a card that opens when you point at a row, a mark or a number. Nothing was taken away: what left the surface is in the hover card or one click deeper. The top bar holds only what belongs to the whole board: the super agent, off work, search, the terminal and your account.
+- **The task page**: the head shows the stage bar with the kind of task; skills are a grouped menu; **This task** is one window for the task's own settings; the Log is a timeline; the report opens from an icon on the page.
+- **The super agent beside the board**: it opens as a pane with a rail of the tasks' avatars, a Runtime view, and a link from a card to the task's own conversation. A card you handled turns green and folds away after a few seconds, with **Undo**.
+- **Settings in four places** (You, Board, Connections, Advanced). A connection of your own can be edited and deleted, and a remembered sign-in forgotten, each with Undo.
+- **Harness cost optimization** (Settings, You, Preference; asked once in Setup): on, the harness picks the model, the thinking effort and the context window and you have the brain slider, with a **Highest level** it never passes; off, you pick the three yourself in New task and when you say something. Point at the switch to read what the harness does for you.
+- **The approval windows link to what you approve**: Confirm the requirement and Approve the plan open the Requirement and Plan pages instead of a folded summary.
+- **The super agent's memory follows the archive**: a fact that names a task you archived is taken away, and you are told, with a way to take it back.
+- **Autorun runs one worker at a time**: a second worker call while one runs is refused and the step stays open.
 
 ### Fixed
 
@@ -27,6 +35,8 @@ To see which version you have: `harness --version`.
 
 - **Command hooks**: `.github/hooks/harness.json` is gone. The first board start after the upgrade removes the harness's own copy; a copy you changed stays and `harness doctor` warns. The doctor checks for the hook file and the `PostToolUse` matcher are dropped.
 - **Allow all in board chats**: the Permissions choice is gone from the chat settings, autorun Start no longer sets it, and the gate refuses an agent's command or write that would switch a chat to it. A chat you set to Allow all in the VS Code editor is not run by the harness.
+- **Where things moved on the board** (1.9.0): the terminal is in the top bar beside search, no longer in the account menu; filter and sort are in the menu behind the three dots; the board's totals are in the numbers mark; the board report opens from search (Cmd K or Ctrl K). **Models: Harness / Me** is now the switch **Harness cost optimization** (on = Harness, off = Me); your saved choice is kept.
+- **Known in 1.9.0**: right after the board moves a task to a new chat, the brain slider may read the cache as cold and change the model a message early. A fix is tested and comes with the next version.
 - **Known risk**: with no extension, reads and read-only commands still run until the board stops the turn. Chats opened in the VS Code editor are not covered. All of it, and what to do instead: [14 What is not supported](14-not-supported.md).
 
 ## 1.8.61 (1.8.0 – 1.8.61, 2026-11-17 – 2026-11-27)

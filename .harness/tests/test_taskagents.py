@@ -38,7 +38,7 @@ class AgentsCase(TaskCase):
 
     def test_nothing_runs(self) -> None:
         found = self.agents()
-        self.assertEqual(found.pop("subagents"), {"review": 0, "workers": 1, "autorun": "off", "picks": {"main_model": None, "worker_model": None, "compact_percent": None, "cost_optimization": True}, "credits": None, "spent": 0.0, "spent_known": True, "reached": False}, "from task.json: a broken session state does not touch it")
+        self.assertEqual(found.pop("subagents"), {"review": 0, "workers": 1, "autorun": "off", "picks": {"main_model": None, "worker_model": None, "compact_percent": None, "cost_optimization": True}, "picked": None, "credits": None, "spent": 0.0, "spent_known": True, "reached": False}, "from task.json: a broken session state does not touch it")
         self.assertEqual(found, {"subs": [], "autorun": None, "workers": [], "review": None, "mapper": None, "gate": {"n": 0, "minutes": 10}})
 
     def hooklog(self, *rows: Dict[str, Any], raw: str = "") -> None:
@@ -148,7 +148,7 @@ class AgentsCase(TaskCase):
     def test_a_broken_state_file_gives_empty_values(self) -> None:
         self.state_file(SESSION).write_text("{not json", encoding="utf-8")
         found = self.agents()
-        self.assertEqual(found.pop("subagents"), {"review": 0, "workers": 1, "autorun": "off", "picks": {"main_model": None, "worker_model": None, "compact_percent": None, "cost_optimization": True}, "credits": None, "spent": 0.0, "spent_known": True, "reached": False}, "from task.json: a broken session state does not touch it")
+        self.assertEqual(found.pop("subagents"), {"review": 0, "workers": 1, "autorun": "off", "picks": {"main_model": None, "worker_model": None, "compact_percent": None, "cost_optimization": True}, "picked": None, "credits": None, "spent": 0.0, "spent_known": True, "reached": False}, "from task.json: a broken session state does not touch it")
         self.assertEqual(found, {"subs": [], "autorun": None, "workers": [], "review": None, "mapper": None, "gate": {"n": 0, "minutes": 10}})
         self.state_file(SESSION).write_text(json.dumps({"subagents": {"active": [{"at": "x"}, 5, {"agent_type": "worker", "at": time.time()}]}, "modules": 3}), encoding="utf-8")
         self.assertEqual(self.subs(), {"worker": 1})

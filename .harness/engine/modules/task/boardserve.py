@@ -2100,7 +2100,7 @@ class Board:
             result = taskreopen.reopen(self.root, task, seen)
             noted(self.root, result["task"], action)
             return result
-        if action == "autorun on":  # 1.8, step 9: autorun starts from its own form (`/api/autorun/on`: the models, the spend limit, the Start order), not from the code window of an approval
+        if action == "autorun on":  # 1.8, step 9: autorun starts from the Subagents window (`/api/subagents`: the models, the compact point, the Start order), not from the code window of an approval
             raise CommandError(say("serve.autorun.form"))
         call = runner(self.root, action, task)
         if action == "approve-action" and isinstance(seen, dict):
@@ -3110,17 +3110,15 @@ class Board:
     # --- autorun (1.8, step 9): the Start form, the run card, Stop ------------------------------------------------------
 
     def autorun_on(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        """`step` preview: what the Start form draws (`autorun_board.form`, with `cost_optimization`). Else (act): switch autorun on with the three picks (`autorun_start_run`; no code), then give the Start order
-        to the link thread. A person's click only (a paired browser)."""
+        """`step` preview: what the Start form draws (`autorun_board.form`, with `cost_optimization`). Switching on is not done here any more: it is `POST /api/subagents` with `autorun: true` (any other `step`,
+        a missing one too, is refused with `autorun.board.moved`). A person's click only (a paired browser)."""
+        if str(data.get("step", "act")) != "preview":
+            raise CommandError(say("autorun.board.moved"))
         if "autorun on" not in self.actions:
             raise CommandError(say("serve.action.off", action="autorun on"))
         task = task_ops.resolve(self.root, str(data.get("task", "")))
         still = self.idle("autorun on", task)  # the hook log alone cannot say the agent has stopped: VS Code's word wins (1.6.105)
-        models = self.link.model_list()
-        if str(data.get("step", "act")) == "preview":
-            return self.autorun_form(task, models, still)
-        result = self.autorun_start_run(task, data, models, still)
-        return {"autorun": result["autorun"], "next": say("autorun.board.started"), "open_steps": result["open_steps"], "credits": result["credits"], "picks": result["picks"]}
+        return self.autorun_form(task, self.link.model_list(), still)
 
     def autorun_start_run(self, task: str, picks: Dict[str, Any], models: List[Dict[str, Any]], still: bool) -> Dict[str, Any]:
         """Check the picks of `picks` (`main_model`, `worker_model`, `compact_percent`; the old `manager_model` and `worker` are read too) against the host's list, switch autorun on (`autorun.turn_on`: a pick left out is
@@ -3204,7 +3202,7 @@ class Board:
             result["next"], result["chat_stopped"] = stopped["next"], stopped["chat_stopped"]
         if want is not None:  # the switches were read before the run started or stopped: the status is read again
             now = task_ops.read(self.root, task)
-            result["subagents"] = subagents_state.status_of(now, running=autorun.open_workers(now), root=self.root)
+            result["subagents"] = subagents_state.status_of(now, running=autorun.open_workers(now), root=self.root, task=task)
         return result
 
     def subagents_view(self, task: str) -> Dict[str, Any]:
@@ -3792,12 +3790,12 @@ def handler_for(board: Board) -> type:
                     return self.answer(200, {"result": result})
                 except Exception as error:  # noqa: BLE001 - a refusal is shown in the dialog
                     return self.answer(409, {"error": str(error)})
-            if path in ("/api/autorun/on", "/api/autorun/stop"):  # 1.8 step 9: switch autorun on (with the form) or stop it from the run card: the paired browser, nothing else
+            if path in ("/api/autorun/on", "/api/autorun/stop"):  # 1.8 step 9: the Start form's preview, or stop from the run card (switching on is `/api/subagents`): the paired browser, nothing else
                 if not board.paired(self.token()):
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
                 try:
                     result = board.autorun_on(data) if path.endswith("/on") else board.autorun_stop(data)
-                    if path.endswith("/stop") or str(data.get("step", "act")) == "act":
+                    if path.endswith("/stop"):
                         print(say("serve.did", action=path[len("/api/"):], task=task_ops.name_of(task_ops.resolve(board.root, str(data.get("task", ""))))), flush=True)
                     return self.answer(200, {"ok": True, **result})
                 except Exception as error:  # noqa: BLE001 - a refusal is shown on the page, as the terminal shows it

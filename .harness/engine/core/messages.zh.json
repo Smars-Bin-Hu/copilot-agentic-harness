@@ -5628,6 +5628,7 @@
   "autorun.board.number": "{what}必须是 {low} 到 {high} 的整数。",
   "autorun.board.what.percent": "压缩阈值（百分比）",
   "autorun.board.started": "autorun 已开启。chat 有历史就先压缩；然后用你选的模型发 /harness-autorun。",
+  "autorun.board.moved": "autorun 现在在 Subagents 窗口里开启（POST /api/subagents，autorun: true），不在这里。",
   "desk.autorun.prefilled": "已按你对 super 说的填好。看一下，再输确认码。",
   "desk.autorun.start.title": "开启 autorun · {name}",
   "desk.autorun.start.steps": "{total} 步里有 {open} 步还没做",

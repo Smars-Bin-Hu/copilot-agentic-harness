@@ -480,7 +480,6 @@
    "/api/answer",
    "/api/archive",
    "/api/autorun/answers",
-   "/api/autorun/on",
    "/api/autorun/stop",
    "/api/batch",
    "/api/bgstop",
@@ -512,6 +511,7 @@
    "/api/void"
   ],
   "actions_unmarked": {
+   "/api/autorun/on": "the server marks nothing here any more: `step: act` is gone (409, autorun is switched on by `POST /api/subagents`) and `step: preview` is a read; the old Start window in autorun.js still sends the act until the front-end rework moves it to the Subagents window (autorun-one-go goal, step 8)",
    "/api/create": "the server answers with a `making` entry of its own and the new row, not an acts event; the pending item only shows the form while it waits (chat.js)",
    "/api/think": "(round 3) a brain level kept on a task (`step: set`) and the highest level (`step: cap`): one small value, written at once and answered the old way (no acts event); the slider and Preference draw the answer and go back on a refusal (chat.js, desk.js, wizard.js)"
   },

@@ -150,9 +150,10 @@ def limit_text(root: Path, task: str) -> str:
 # --- status ---------------------------------------------------------------------------------------
 
 
-def status_of(data: Dict[str, Any], read: bool = True, running: Optional[List[Dict[str, Any]]] = None, root: Optional[Path] = None) -> Dict[str, Any]:
+def status_of(data: Dict[str, Any], read: bool = True, running: Optional[List[Dict[str, Any]]] = None, root: Optional[Path] = None, task: str = "") -> Dict[str, Any]:
     """The status of SUBAGENTS-API section 2 (and `running`, the open worker calls, for the commands). Nothing is saved. `read=False`: the stored spend only (the board's row asks often and reads no file).
-    `autorun` is "off" or "on" (AUTORUN-API section 2); `picks` are the three picks of the run, kept in the run state; `root` only tells `picks.cost_optimization` of a task that never ran."""
+    `autorun` is "off" or "on" (AUTORUN-API section 2); `picks` are the three picks of the run, kept in the run state; `root` only tells `picks.cost_optimization` of a task that never ran.
+    `picked` is what the routing chose for the `auto` picks (`autorun.picked_of`: one small file, read only for a task that has picks); None when it is not known, or without `root` and `task`."""
     from . import autorun
 
     state = state_of(data)
@@ -164,7 +165,7 @@ def status_of(data: Dict[str, Any], read: bool = True, running: Optional[List[Di
     limit = state["credits"]
     reached = bool(limit is not None and spent is not None and spent >= limit)
     result: Dict[str, Any] = {
-        "review": whole_number((data.get("review") or {}).get("n")) or 0, "workers": state["workers"], "autorun": autorun.run_word(data), "picks": autorun.picks_shown(data, root), "credits": limit,
+        "review": whole_number((data.get("review") or {}).get("n")) or 0, "workers": state["workers"], "autorun": autorun.run_word(data), "picks": autorun.picks_shown(data, root), "picked": autorun.picked_of(root, task, data) if root is not None and task else None, "credits": limit,
         "spent": spent, "spent_known": spent is not None, "reached": reached,
     }
     if running is not None:
@@ -177,14 +178,14 @@ def status(root: Path, raw_task: str = "") -> Dict[str, Any]:
     data = task_ops.read(root, task)
     from . import autorun
 
-    found = status_of(data, running=autorun.open_workers(data), root=root)
+    found = status_of(data, running=autorun.open_workers(data), root=root, task=task)
     notes = [] if found["spent_known"] else [say("subagents.status.unknown")]
     return {"task": task, "subagents": found, "notes": notes}
 
 
-def row_of(data: Dict[str, Any], root: Optional[Path] = None) -> Dict[str, Any]:
-    """`agents.subagents` of a row of the board (no `running`; the stored spend, no file read). `root`: see `status_of`."""
-    return status_of(data, read=False, root=root)
+def row_of(data: Dict[str, Any], root: Optional[Path] = None, task: str = "") -> Dict[str, Any]:
+    """`agents.subagents` of a row of the board (no `running`; the stored spend, no session file read). `root` and `task`: see `status_of`."""
+    return status_of(data, read=False, root=root, task=task)
 
 
 # --- the person sets the switches ---------------------------------------------------------------
@@ -245,7 +246,7 @@ def set_by_person(root: Path, raw_task: str = "", review: Any = None, workers: A
     data = task_ops.read(root, task)
     from . import autorun
 
-    return {"task": task, "subagents": status_of(data, running=autorun.open_workers(data), root=root), "next": say("subagents.set.next", command=cli_command())}
+    return {"task": task, "subagents": status_of(data, running=autorun.open_workers(data), root=root, task=task), "next": say("subagents.set.next", command=cli_command())}
 
 
 def view(root: Path, task: str) -> Dict[str, Any]:
@@ -262,4 +263,4 @@ def view(root: Path, task: str) -> Dict[str, Any]:
         call.setdefault("files_hook_only", False)
     running = {row.get("step"): row.get("call") for row in calls if row.get("result") == "running"}
     steps = [step_row(step, running.get(step["n"])) for step in steps_of(root, task)]
-    return {"steps": steps, "checkpoints": taskreview.checkpoints(root, task, data), "questions": [question_row(item) for item in questions_of(root, task)], "calls": calls, "status": status_of(data, running=autorun.open_workers(data), root=root)}
+    return {"steps": steps, "checkpoints": taskreview.checkpoints(root, task, data), "questions": [question_row(item) for item in questions_of(root, task)], "calls": calls, "status": status_of(data, running=autorun.open_workers(data), root=root, task=task)}

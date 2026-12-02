@@ -39,7 +39,7 @@ All are needed before switching on. `cannot_turn_on` of `harness task autorun st
 
 ## Step-by-Step Workflows
 
-**First run `harness task autorun status`.** When it says autorun is `on`, the board sent you here: go straight to B and do not ask the person anything. Otherwise start at A.
+**First run `harness task autorun status`.** When it says autorun is `on` or `questions`, the board sent you here: go straight to B and do not ask the person anything. In `questions` no step can move: if B finds nothing to do, stop. Otherwise start at A.
 
 **The chat that schedules must use a Claude model.** The worker is a Claude agent and needs the chat's `create` and `edit` file tools; a chat on another model family (Copilot Fusion may pick one) has other file tools, and the worker then cannot write a file. A chat that exists does not read a changed `worker.agent.md` again: open a new chat after any change to it.
 
@@ -61,7 +61,7 @@ You only schedule and keep the record. Take the first open step (not `[x]`, not 
 
 **Checkpoints.** A step line with `[check]` has a checkpoint after it; the last step always has one (a plan with no `[check]` has only that one). When every step up to a checkpoint is done or parked, check it before you start any step after it: a step after an unpassed checkpoint is refused.
 
-- Checks on: `harness task review start --checkpoint N` (N is the step number), then call `reviewer`. `n` is the number the person set (`[review]=n`): it needs `n` passes in a row, each by a new reviewer, and at most `n` + 2 checks. On a FAIL, call the worker for the step the findings are about: its `TODO.md` line copied unchanged (a ticked line is found too), then the findings. Then check again.
+- Checks on: `harness task review start --checkpoint N` (N is the step number: the Nth `- [` line of `TODO.md`; ticked and parked lines count), then call `reviewer`. `n` is the number the person set (`[review]=n`): it needs `n` passes in a row, each by a new reviewer, and at most `n` + 2 checks. On a FAIL, call the worker for the step the findings are about: its `TODO.md` line copied unchanged (a ticked line is found too), then the findings. Then check again.
 - Checks off: read the result of the steps up to N against `REQ.md` and the plan, then `harness task review self --verdict PASS|FAIL --note "<one line: what you checked and found>"`. One pass settles it; at most 3 self-checks. On FAIL, call the worker as above, with what the note says, then check again.
 - Each checkpoint has its own count. When it is used up, the harness parks the checkpoint and writes the question `(check N)` itself: you write nothing. Go on, and do not check it again. When the person answers that question, the checkpoint gets more checks and the run checks it again.
 
@@ -78,8 +78,8 @@ Also:
 
 - Do not ask the user, do not wait, do not promote (`promote --dry-run` only makes the plan and is allowed at the end). Do not change the confirmation line of `REQ.md`.
 - **A refused call: do what the refusal says.** Park the step (`[?]`) only when the refusal says so, or when the same refusal comes again with nothing else running (not for busy, overlap, claimed or unbound). Do not go round a refusal. The table in [Parallel workers](#parallel-workers) lists the refusals and what to do. The exception: a refusal that says workers and autorun are off. Stop at once, do not park the remaining steps, and tell the user.
-- **When no step can move and questions are open**: do not ask in the chat. Make sure each question is a line in `QUESTIONS.md`, then stop. The run goes to the state `questions`; the person answers all of them at once (on the board, or `harness task autorun answer Q3 "<answer>"`). The harness writes the answers into `QUESTIONS.md`, changes `[?]` back to `[ ]` for each step whose questions are all answered, and wakes you. Do not edit `[?]` for these yourself. Read each answer, and do those steps. A `[?]` that has no open question is not opened by the harness: the push says what to do with it.
-- **When every step is ticked and no question is open**: the last checkpoint is the final check. When it has passed, run `harness task promote --dry-run`, give the user the link to `PROMOTE-PLAN.diff`, and stop. When `DEV/` holds only `DEV/_server/`, there is no promote: run the scripts on DEV where a tool pack's skill says so and record what they printed (`RUNS/DEV/`); where only the user may run them, `harness task handoff run` parks that step with a question; then go on.
+- **When no step can move and questions are open**: do not ask in the chat. Make sure each question is a line in `QUESTIONS.md`, then stop. The run goes to the state `questions`; the person answers all of them at once (on the board, or `harness task autorun answer Q3 "<answer>"`). The harness writes the answers into `QUESTIONS.md`, changes `[?]` back to `[ ]` for each step whose questions are all answered, and wakes you. Do not edit those `[?]` yourself. Read each answer, and do those steps. A `[?]` that has no open question is not opened by the harness: you change it back to `[ ]` if the step can go on, or write its question into `QUESTIONS.md` if not (the push says so too).
+- **When every step is ticked and no question is open** (a question with `took:` other than `none` is open until answered, and holds the promote: do not run `promote --dry-run` then, just stop and the run goes to `questions`): the last checkpoint is the final check. When it has passed, run `harness task promote --dry-run`, give the user the link to `PROMOTE-PLAN.diff`, and stop. When `DEV/` holds only `DEV/_server/`, there is no promote: run the scripts on DEV where a tool pack's skill says so and record what they printed (`RUNS/DEV/`); where only the user may run them, `harness task handoff run` parks that step with a question; then go on.
 
 ### Parallel workers
 
@@ -98,7 +98,11 @@ Only when the task's workers switch is 2 or more (the person sets it: `harness t
 | overlap (another step holds a file this step lists) | Call another step whose files are free; call this one again after that worker replies |
 | claimed, or a reply has `REFUSED:` for a file a running worker holds | Not a failed call. Do not go round it and do not re-split the step. After that worker ends, call a worker for this step again |
 | unbound (a write refused: the step of the session is not known) | Not a failed call. Call the step again after the other workers end; do not park it for this |
-| stalled (nothing moved in the last calls) | Park the step with its question, go on with the next |
+| stalled (nothing moved in the last calls) | Do not park the step and do not write its question. End the turn: after a few rounds with nothing moved the harness parks the step and writes the question itself |
+| checkpoint (a step after a checkpoint that has not passed) | Check that checkpoint first (as in Checkpoints), then call again |
+| write (a file other than `TODO.md`, `TASK.md`, `LOG.md`, `QUESTIONS.md`) | Do not write it: call the worker for the step |
+| ask (you asked the user while open steps remain) | Write the question as a line in `QUESTIONS.md`, park the step only if it needs the answer, and go on |
+| plan (a write to `PLAN.md`) | Write the change as a question in `QUESTIONS.md` and mark each step it touches `[?]` |
 | pit (end this turn) | End the turn; the run goes on after a short stop |
 | model (not allowed) | Call again with the model the refusal names, as the `model` of the call |
 | reviewer model (the work was done on a stronger one) | Call the reviewer again with the model the refusal names, or a stronger one |
@@ -107,7 +111,7 @@ Only when the task's workers switch is 2 or more (the person sets it: `harness t
 
 ### C. Park, do not stop
 
-You park a step; you do not stop the run. To park: mark the step `[?]` and write one line in `QUESTIONS.md`:
+You park a step; you do not stop the run. To park: mark the step `[?]` and write one line in `QUESTIONS.md`. If the file does not exist, create it first with the heading `# Open questions` and a blank line:
 
 ```text
 - [ ] Q3 (step 5) Which calendar marks a late order: business days or all days? | options: Business days / All days | why: the cut-off date of step 5 depends on it | took: none

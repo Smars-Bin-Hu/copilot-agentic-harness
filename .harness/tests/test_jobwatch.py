@@ -520,7 +520,7 @@ class JobWatchBoardTests(ServeCase):
         self.assertEqual((found["state"], found["looked_by"]), ("watching", "board"))
         self.assertIn("job wait", found["next"])
         self.state.write_text("SUCCEEDED", encoding="utf-8")
-        ended = self.until(lambda: (watches.find(self.root, name, found["id"]) or {}).get("state") == "done" and watches.find(self.root, name, found["id"]))
+        ended = self.until(lambda: (watches.find(self.root, name, found["id"]) or {}).get("state") == "done" and watches.find(self.root, name, found["id"]).get("told") != "calling" and watches.find(self.root, name, found["id"]))  # the board may be in the middle of its (refused) wake
         self.assertGreaterEqual(ended["looks"], 2)
         self.assertEqual(ended["told"], "")  # no VS Code: the board could not wake a chat, and keeps it for the next round
         ctx = types.SimpleNamespace(root=self.root)

@@ -373,7 +373,7 @@ class TraceTests(ThinkCase):
     def test_the_routing_over_a_task_is_counted_with_the_failures(self) -> None:
         place = lambda chat, reason="x": {"chat": chat, "reason": reason}  # noqa: E731
         thinks = [(1.0, {"reason": "default", "place": None}), (2.0, {"reason": "cache_warm_wait", "place": place("compact")}), (3.0, {"reason": "fresh_chat", "place": place("new")}),
-                  (4.0, {"reason": "switch_now", "place": place("keep")}), (5.0, {"reason": "failed", "place": None}), (6.0, {"reason": "default", "place": place("keep", "failed")})]
+                  (4.0, {"reason": "switch_now", "switch_credits": 0.6, "place": place("keep")}), (5.0, {"reason": "failed", "place": None}), (6.0, {"reason": "default", "place": place("keep", "failed")})]
         prompts = [{"think": {"check": "differs"}}, {"think": {"check": "same"}}, {"think": None}]
         self.assertEqual(thinkfacts.routing_summary(thinks, prompts),
                          {"decisions": 6, "by_reason": {"default": 2, "cache_warm_wait": 1, "fresh_chat": 1, "switch_now": 1, "failed": 1}, "compactions": 1, "new_chats": 1, "switches": 1, "failed": 2, "differs": 1, "saved": None, "paid": None})
@@ -383,41 +383,58 @@ class TraceTests(ThinkCase):
         self.assertEqual((found["saved"], found["paid"]), (5.25, 1.25))  # what was saved and what was paid stay apart: one does not hide the other
 
     def test_what_a_decision_saved_is_worked_out_from_the_record_and_nothing_is_guessed(self) -> None:
-        price = lambda model: {"read": 0.3, "write": 3.75, "output": 15.0} if model == SONNET else None  # noqa: E731
+        prices = {SONNET: {"read": 0.3, "write": 3.75, "output": 15.0}, OPUS: {"read": 0.5, "write": 6.25, "output": 25.0}}
+        price = prices.get
         call = lambda at, size, model=SONNET, write=0: {"at": at, "model": model, "input": size, "read": size - write, "write": write}  # noqa: E731
         done = lambda at, before, after, ok=True, aiu=0.4: {"at": at, "ok": ok, "before": before, "after": after, "aiu": aiu}  # noqa: E731
         ask = lambda chat, **more: dict({"reason": "default", "history": 200000, "place": {"chat": chat, "reason": "x"}}, **more)  # noqa: E731
-        # summed up first: 200k became 20k, then 10 calls read the smaller chat
+        # summed up first: 200k became 20k, then 10 calls read the smaller chat; the first wrote 8k, 1k of it the new message (written in both worlds)
         prompts = [{"session_id": "a", "at": 80.0, "compact": True, "compactions": [done(95.0, 200000, 20000)], "cache_calls": []},
                    {"session_id": "a", "at": 100.0, "compactions": [], "cache_calls": [call(101.0 + n, 21000, write=8000 if n == 0 else 0) for n in range(6)]},
                    {"session_id": "a", "at": 300.0, "compactions": [], "cache_calls": [call(301.0 + n, 30000) for n in range(4)]}]
         saved, how = thinkfacts.saved_of(ask("compact"), prompts, 1, price)
-        cost = 0.4 + 8000 * (3.75 - 0.3) / 1e6  # Copilot's own figure for the summing up, and the 8k the next call wrote where it would have read
+        cost = 0.4 + 7000 * (3.75 - 0.3) / 1e6  # Copilot's own figure for the summing up, and the 7k of the old chat the next call wrote where it would have read
         self.assertEqual(how, {"kind": "compact", "before": 200000, "after": 20000, "calls": 10, "cost": round(cost, 2)})
         self.assertEqual(saved, round(180000 * 0.3 * 10 / 1e6 - cost, 2))
-        prompts[0]["compactions"][0]["aiu"] = None  # an older record without the figure: the chat read once
-        self.assertEqual(thinkfacts.saved_of(ask("compact"), prompts, 1, price)[0], round(180000 * 0.3 * 10 / 1e6 - 200000 * 0.3 / 1e6 - 8000 * 3.45 / 1e6, 2))
-        tiny = [dict(prompts[0], compactions=[done(95.0, 60000, 59000, aiu=0.2)]), dict(prompts[1], cache_calls=[call(101.0, 60000, write=28000)])]
-        self.assertLess(thinkfacts.saved_of(ask("compact"), tiny, 1, price)[0], 0)  # a summing up that hardly made the chat shorter cost more than it saved, and the figure says so
         prompts[2]["compactions"] = [done(302.5, 90000, 9000)]  # Copilot summed the chat up again: the calls after it are not counted for the first
         self.assertEqual(thinkfacts.saved_of(ask("compact"), prompts, 1, price)[1]["calls"], 8)
         self.assertEqual(thinkfacts.saved_of(ask("compact"), prompts, 2, price), (None, None))  # no summing up just before this message, and one that came inside it is not the board's
+        prompts[0]["compactions"][0]["aiu"] = None  # an older record without the figure: the chat read once
+        self.assertEqual(thinkfacts.saved_of(ask("compact"), prompts, 1, price)[0], round(180000 * 0.3 * 8 / 1e6 - 200000 * 0.3 / 1e6 - 7000 * 3.45 / 1e6, 2))
         prompts[0]["compactions"][0]["ok"] = False
         self.assertEqual(thinkfacts.saved_of(ask("compact"), prompts, 1, price), (None, None))  # it failed: nothing was saved
-        # a new chat on a cold cache: the old 200k would have been written again; the new chat wrote 12k
+        tiny = [{"session_id": "a", "at": 80.0, "compactions": [done(95.0, 60000, 59000, aiu=0.2)], "cache_calls": []},
+                {"session_id": "a", "at": 100.0, "compactions": [], "cache_calls": [call(101.0, 62000, write=28000)]}]
+        self.assertLess(thinkfacts.saved_of(ask("compact"), tiny, 1, price)[0], 0)  # a summing up that hardly made the chat shorter cost more than it saved, and the figure says so
+        # a new chat on a cold cache: the old 200k on Sonnet would have been written again; the new chat on Opus wrote 12k and read itself up to 20k in its first prompt
         fresh = [{"session_id": "a", "at": 10.0, "compactions": [], "cache_calls": [call(11.0, 200000)]},
-                 {"session_id": "b", "at": 900.0, "compactions": [], "cache_calls": [call(901.0, 12000), call(905.0, 14000), call(909.0, 15000)]}]
+                 {"session_id": "b", "at": 900.0, "compactions": [], "cache_calls": [call(901.0, 12000, OPUS), call(905.0, 20000, OPUS)]},
+                 {"session_id": "b", "at": 990.0, "compactions": [], "cache_calls": [call(991.0, 25000, OPUS)]}]
         saved, how = thinkfacts.saved_of(ask("new"), fresh, 1, price)
-        self.assertEqual(how, {"kind": "new_chat", "before": 200000, "after": 12000, "calls": 3, "cost": None})
-        self.assertEqual(saved, round(188000 * (3.75 + 0.3 * 2) / 1e6, 2))
+        self.assertEqual(how, {"kind": "new_chat", "before": 200000, "after": 20000, "calls": 3, "cost": None})
+        later = sum((180000 * 0.3 + size * (0.3 - 0.5)) for size in (20000, 25000))  # each later call: the old chat on top, less what the new chat read in to start; and its own size at the other price
+        self.assertEqual(saved, round((200000 * 3.75 - 12000 * 6.25 + later) / 1e6, 2))
         self.assertEqual(thinkfacts.saved_of(ask("new", history=None), fresh, 1, price), (None, None))  # the size of the old chat is not known
         self.assertEqual(thinkfacts.saved_of(ask("new"), fresh, 1, lambda model: None), (None, None))  # no price
-        fresh[1]["cache_calls"] = []
-        self.assertEqual(thinkfacts.saved_of(ask("new"), fresh, 1, price), (None, None))  # the record has no call of the new chat
-        # the change of model that waited, and the one that was paid
-        self.assertEqual(thinkfacts.saved_of(ask("keep", reason="cache_warm_wait", avoided_credits=0.75), fresh, 0, price), (0.75, {"kind": "wait", "before": 200000, "after": None, "calls": None, "cost": None}))
-        self.assertEqual(thinkfacts.saved_of(ask("keep", reason="cache_warm_wait", avoided_credits=None), fresh, 0, price), (None, None))  # an effort that waits rewrites nothing
-        self.assertEqual(thinkfacts.saved_of(ask("keep", reason="switch_now", switch_credits=0.6), fresh, 0, price), (-0.6, {"kind": "switch", "before": 200000, "after": None, "calls": None, "cost": 0.6}))
+        self.assertEqual(thinkfacts.saved_of(ask("new"), [fresh[0], dict(fresh[1], cache_calls=[])], 1, price), (None, None))  # the record has no call of the new chat
+        # a change to Opus that waited over two messages, then ran on Opus at the pause: claimed once, by the first message, call by call
+        wait = lambda: ask("keep", reason="cache_warm_wait", later=OPUS, avoided_credits=1.25)  # noqa: E731
+        run = [{"session_id": "a", "at": 100.0, "compactions": [], "cache_calls": [call(101.0, 200000, write=1000), call(102.0, 202000, write=2000)]},
+               {"session_id": "a", "at": 200.0, "compactions": [], "cache_calls": [call(201.0, 204000, write=2000)]},
+               {"session_id": "a", "at": 900.0, "compactions": [], "cache_calls": [call(901.0, 205000, OPUS, write=205000)]}]
+        asked = [wait(), wait(), ask("keep", reason="cache_cold")]
+        saved, how = thinkfacts.saved_of(asked[0], run, 0, price, asked=asked)
+        first = 200000 * 6.25 - (199000 * 0.3 + 1000 * 3.75)  # Opus would have written the whole chat; Sonnet read it
+        others = sum(read * (0.5 - 0.3) + 2000 * (6.25 - 3.75) for read in (200000, 202000))  # then each call at Opus's prices against Sonnet's
+        self.assertEqual((saved, how), (round((first + others) / 1e6, 2), {"kind": "wait", "before": 200000, "after": None, "calls": 3, "cost": None}))
+        self.assertEqual(thinkfacts.saved_of(asked[1], run, 1, price, asked=asked), (None, None))  # the same rewrite, put off again: not claimed twice
+        down = [{"session_id": "a", "at": 100.0, "compactions": [], "cache_calls": [call(101.0 + n, 200000, OPUS, write=1000) for n in range(40)]}]
+        self.assertLess(thinkfacts.saved_of(dict(wait(), later=SONNET), down, 0, price, asked=[dict(wait(), later=SONNET)])[0], 0)  # a long wait on the dearer model costs more than the rewrite it put off
+        self.assertEqual(thinkfacts.saved_of(dict(wait(), avoided_credits=None), run, 0, price, asked=asked), (None, None))  # a thinking level that waits rewrites no model: no figure
+        self.assertEqual(thinkfacts.saved_of(wait(), run, 0, lambda model: None, asked=asked), (None, None))
+        # what was paid at once
+        for reason in ("switch_now", "history_short", "autorun_down"):
+            self.assertEqual(thinkfacts.saved_of(ask("keep", reason=reason, switch_credits=0.6), fresh, 0, price), (-0.6, {"kind": "switch", "before": 200000, "after": None, "calls": None, "cost": 0.6}))
         self.assertEqual(thinkfacts.saved_of(ask("keep"), fresh, 0, price), (None, None))
         for broken in (None, "x", {}):
             self.assertEqual(thinkfacts.saved_of(broken, fresh, 0, price), (None, None))

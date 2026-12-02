@@ -391,7 +391,7 @@ class ModelAndEffortTests(BoardCase):
         info = taskinsight.of_task(self.root, f"{BASE}/job")
         think = next(item["think"] for item in info["prompts"] if item["think"])
         cost = thinklevel.price_of("claude-sonnet-5.5", {}, thinkfacts.rules(self.root))
-        paid = 0.25 + 500 * (cost["write"] - cost["read"]) / 1e6  # the summing up as Copilot counted it, and what the first call after it wrote
+        paid = 0.25  # the summing up as Copilot counted it; the first call after it wrote only its new 500 tokens, as it would have anyway
         self.assertEqual(think["saved_how"], {"kind": "compact", "before": 150000, "after": 15000, "calls": 5, "cost": round(paid, 2)})
         self.assertEqual(think["saved"], round(135000 * cost["read"] * 5 / 1e6 - paid, 2))
         self.assertEqual(think["window"], 200000)

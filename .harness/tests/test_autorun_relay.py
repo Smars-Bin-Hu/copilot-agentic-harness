@@ -41,7 +41,7 @@ class RelayCase(AutorunCase):
     def setUp(self) -> None:
         super().setUp()
         self.prepare()
-        self.on()
+        self.on(options={"compact_percent": 70})  # a pick of the person (a pick left out is `auto`: the board does not compact on a percent of its own then)
         self.t0 = datetime.now(timezone.utc)
         self.sent: List[Any] = []
         self.answer: Optional[BaseException] = None

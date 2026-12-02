@@ -1,7 +1,8 @@
 """autorun on the board (1.8, step 9): what the Start form offers, the checks of a Start request, and the run card. Python computes; the page (`web/autorun.js`) only draws.
 
   form(...)      the open steps, the models the host lists (the scheduler list is Claude models only), the four spend choices, the defaults of the policy
-  options_of()   the body of `POST /api/autorun/on` checked again, in the shape `autorun.turn_on(options=...)` takes
+  options_of()   the picks of a body (`POST /api/autorun/on` act, `POST /api/subagents` with `autorun: true`) checked again, in the shape `autorun.turn_on(options=...)` takes; a pick left out stays out
+                 (`autorun.picks_of` makes it `auto` with Harness cost optimization on, and refuses it with the option off)
   card(...)      `autorun.status` plus the run ledger paired by `call`, for `GET /api/autorun?task=`
 
 The scheduler model is checked here, on the server: with a GPT model (Copilot Fusion may pick one) the worker cannot write files, and a page can send anything.
@@ -76,7 +77,7 @@ def form(root: Path, task: str, models: List[Dict[str, Any]]) -> Dict[str, Any]:
         "steps": [{"n": step["n"], "text": step["text"][:TEXT_SHOWN], "model": step["model"]} for step in open_steps],
         "models": [slim(model) for model in models], "manager_models": [slim(model) for model in claude],
         "manager_default": pick_first(claude, MANAGER_FIRST), "worker_default": worker_suggestion(models, steps),
-        "compact_percent": limits["compact_percent"], "minutes": limits["minutes"],
+        "compact_percent": limits["compact_percent"], "minutes": limits["minutes"], "cost_optimization": autorun.cost_optimization_on(root),
     }
 
 
@@ -95,26 +96,32 @@ def manager_choice(found: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def options_of(root: Path, body: Dict[str, Any], models: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """The `options` of `autorun.turn_on`, from the body of a Start request. Raises CommandError (the page shows it): a scheduler model that is not a Claude model the host lists, a worker model it does not list,
-    numbers out of range. (The spend limit is the task's: `subagents.py`.)"""
-    asked = body.get("manager_model")
+    """The `options` of `autorun.turn_on`, from the picks of a body: `main_model` (or the old `manager_model`), `worker_model` (or the old `worker`), `compact_percent` (1 to 95), `minutes`. A pick that is given is
+    checked: a main model that is not a Claude model the host lists, a worker model it does not list, a percent out of range raise CommandError (the page shows it). A pick that is left out, or is `auto`, stays out
+    of the result: `turn_on` makes it `auto` (Harness cost optimization on) or refuses it by name (off). (The spend limit is the task's: `subagents.py`.)"""
+    options: Dict[str, Any] = {}
+    asked = body.get("main_model") if body.get("main_model") not in (None, "") else body.get("manager_model")
     wanted = str(asked.get("id") if isinstance(asked, dict) else asked or "").strip()
-    found = next((model for model in models if model["id"] == wanted), None)
-    if found is None:
-        raise CommandError(say("autorun.board.model_unknown", model=wanted or "-"))
-    if not is_claude(found):
-        raise CommandError(say("autorun.board.model_claude", model=wanted))
-    asked = body.get("worker")
+    if wanted and wanted != autorun.AUTO:
+        found = next((model for model in models if model["id"] == wanted), None)
+        if found is None:
+            raise CommandError(say("autorun.board.model_unknown", model=wanted))
+        if not is_claude(found):
+            raise CommandError(say("autorun.board.model_claude", model=wanted))
+        options["manager_model"] = manager_choice(found)
+    asked = body.get("worker_model") if body.get("worker_model") not in (None, "") else body.get("worker")
     default = str(asked.get("default") if isinstance(asked, dict) else asked or "").strip()
-    if not default:
-        raise CommandError(say("autorun.board.worker"))
-    known = [str(model["id"]) for model in models]
-    if default not in known:
-        raise CommandError(say("autorun.board.worker_unknown", model=default))
-    limits = autorun.settings(root)
-    percent = limits["compact_percent"] if body.get("compact_percent") is None else whole_between(body.get("compact_percent"), 0, 95, say("autorun.board.what.percent"))
-    minutes = limits["minutes"] if body.get("minutes") is None else whole_between(body.get("minutes"), 1, MAX_MINUTES, say("autorun.board.what.minutes"))
-    return {"manager_model": manager_choice(found), "worker": {"default": default}, "compact_percent": percent, "minutes": minutes}
+    if default and default != autorun.AUTO:
+        if default not in [str(model["id"]) for model in models]:
+            raise CommandError(say("autorun.board.worker_unknown", model=default))
+        options["worker"] = {"default": default}
+    percent = body.get("compact_percent")
+    if percent is not None and percent != autorun.AUTO:
+        options["compact_percent"] = whole_between(percent, autorun.COMPACT_LOW, autorun.COMPACT_HIGH, say("autorun.board.what.percent"))
+    minutes = body.get("minutes")
+    if minutes is not None:
+        options["minutes"] = whole_between(minutes, 1, MAX_MINUTES, say("autorun.board.what.minutes"))
+    return options
 
 
 # --- the run card ---------------------------------------------------------------------------------------------------

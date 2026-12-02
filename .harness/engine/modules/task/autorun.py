@@ -1,7 +1,8 @@
 """autorun (beta): the default agent only schedules; a worker does one TODO step at a time, and a fact says when the run stops.
 
 It is a mode of a task, not an agent. A person turns it on (`task autorun on`, or the board): the plan is approved, TODO.md has
-open steps, independent checks are on, and the person has the task's Credits limit set (or none). From then on the default agent calls the worker for each
+open steps, and the person made three picks: the main model, the worker model and the compact percent (with Harness cost optimization on, a pick left out is "auto": the
+model routing decides). No code is typed. Independent checks may be off (the checkpoints are then self-checks). The task's Credits limit is its own (or none). From then on the default agent calls the worker for each
 open step. The Stop hook is the second layer: when the agent stops early it is pushed on (or lets the board relay it).
 
 Everything is told from facts, by code; nothing here asks a model, and nothing uses the runtime's "ask":
@@ -38,7 +39,7 @@ from core.autorunfiles import (  # noqa: F401 - the file-level helpers live in c
 from core.paths import cli_command, utc_now
 from core.state import atomic_write
 
-from . import autorun_spend, common, subagents, subcalls, task as task_ops, taskreview, tasksnap
+from . import autorun_spend, subagents, subcalls, task as task_ops, taskreview, tasksnap
 from .common import CommandError
 
 RELAY_DEFAULTS = {"grace_seconds": 15, "backoff": [60, 300, 900], "max_errors": 3}
@@ -46,6 +47,9 @@ DEFAULTS: Dict[str, Any] = {"minutes": 480, "max_stalls": 3, "steps_per_todo": 3
 REASONS = ("done", "plan", "review", "handoff", "stalled", "time", "steps", "budget", "error", "person", "agent")
 MIN_STEPS = 20
 CONFIG_FILE = "autorun.json"
+AUTO = "auto"  # a pick left to the model routing: stored when Harness cost optimization is on and the person gave none
+PICKS = ("main_model", "worker_model", "compact_percent")  # the field names of AUTORUN-API section 2
+COMPACT_LOW, COMPACT_HIGH = 1, 95
 ASK_AT_ONCE = 20  # chatask.MAX_QUESTIONS: more questions than this are asked in batches
 LISTED_QUESTIONS = 20
 
@@ -128,24 +132,60 @@ def requirements(root: Path, task: str, data: Dict[str, Any]) -> List[str]:
     steps = steps_of(root, task)
     if not open_steps_of(steps):
         problems.append(say("autorun.need.todo", task=task))
-    if taskreview.state_of(data)["n"] < 1:
-        problems.append(say("autorun.need.review"))
     if (data.get("promote") or {}).get("state") in ("done", "partial"):
         problems.append(say("autorun.need.round"))
     return problems
 
 
-def code_source(root: Path, task: str, data: Dict[str, Any]) -> str:
-    """What the typed code stands for: this task, this plan, these steps."""
-    return common.sha256_text("\n".join([task, str(data.get("round")), tasks.plan_digest(root, task), *[step["text"] for step in steps_of(root, task)]]))
+def pick_id(found: Any) -> str:
+    """The model id of a pick: a string, or the dict of a `message.model` choice (`{"id": ...}`). "" when there is none."""
+    return str(found.get("id") if isinstance(found, dict) else found or "").strip()
+
+
+def picks_of(root: Path, options: Dict[str, Any]) -> Dict[str, Any]:
+    """The `options` of `turn_on` with the three picks complete (AUTORUN-API section 2). Harness cost optimization on (`thinkfacts.mode` is `harness`): a pick left out is `auto`. Off (`me`):
+    every pick left out is refused, with the names of all that are missing (`subagents.deny.picks`). `auto` given by hand counts as left out in mode `me`. The percent is 1 to 95."""
+    cost_optimization = cost_optimization_on(root)
+    made = dict(options)
+    if isinstance(options.get("manager_model"), str) and options["manager_model"].strip():
+        made["manager_model"] = {"id": options["manager_model"].strip()}  # the terminal gives an id; the board gives the `message.model` choice
+    if isinstance(options.get("worker"), str) and options["worker"].strip():
+        made["worker"] = {"default": options["worker"].strip()}
+    options = made
+    worker = options.get("worker") if isinstance(options.get("worker"), dict) else {}
+    given = {"main_model": pick_id(options.get("manager_model")), "worker_model": pick_id(worker.get("default")), "compact_percent": options.get("compact_percent")}
+    percent = given["compact_percent"]
+    if percent is not None and percent != AUTO and (isinstance(percent, bool) or not isinstance(percent, int) or not COMPACT_LOW <= percent <= COMPACT_HIGH):
+        raise CommandError(say("autorun.board.number", what=say("autorun.board.what.percent"), low=COMPACT_LOW, high=COMPACT_HIGH))
+    if not cost_optimization:  # `auto` by hand is no pick when the person chooses
+        given = {name: None if value == AUTO else value for name, value in given.items()}
+    missing = [name for name in PICKS if given[name] in ("", None)]
+    if missing and not cost_optimization:
+        raise CommandError(say("subagents.deny.picks", missing=", ".join(missing)))
+    if given["main_model"] in ("", None, AUTO):
+        made["manager_model"] = {"id": AUTO}
+    if given["worker_model"] in ("", None, AUTO):
+        made["worker"] = {"default": AUTO}
+    if given["compact_percent"] in ("", None, AUTO):
+        made["compact_percent"] = AUTO
+    return made
+
+
+def picks_stored(made: Dict[str, Any], cost_optimization: bool) -> Dict[str, Any]:
+    """The picks as the status shows them (AUTORUN-API section 2): `{main_model, worker_model, compact_percent, cost_optimization}` from what `.task/autorun.json` holds."""
+    manager = made.get("manager_model") if isinstance(made.get("manager_model"), dict) else {}
+    worker = made.get("worker") if isinstance(made.get("worker"), dict) else {}
+    percent = made.get("compact_percent")
+    return {"main_model": pick_id(manager) or None, "worker_model": str(worker.get("default") or "") or None, "compact_percent": percent if percent is not None else None, "cost_optimization": cost_optimization}
 
 
 def config_for(options: Dict[str, Any], steps: List[Dict[str, Any]], limits: Dict[str, Any], budget: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    """What `.task/autorun.json` holds. The allowed workers are the default and every `(model: x)` of the steps, so the typed code is the approval."""
+    """What `.task/autorun.json` holds. The allowed workers are the default and every `(model: x)` of the steps, so the person's picks are the approval. A worker pick of `auto` allows any model
+    (the routing picks it), and a compact percent of `auto` is kept as it is."""
     worker = options.get("worker") if isinstance(options.get("worker"), dict) else {}
     default = str(worker.get("default") or "")
     allowed: List[str] = []
-    for model in [default, *[str(item) for item in (worker.get("allowed") or [])], *[step["model"] for step in steps]]:
+    for model in [] if default == AUTO else [default, *[str(item) for item in (worker.get("allowed") or [])], *[step["model"] for step in steps]]:
         if model and model not in allowed:
             allowed.append(model)
     manager = options.get("manager_model") if isinstance(options.get("manager_model"), dict) else {}
@@ -153,22 +193,23 @@ def config_for(options: Dict[str, Any], steps: List[Dict[str, Any]], limits: Dic
     percent = options.get("compact_percent")
     return {
         "schema_version": 1, "manager_model": manager, "worker": {"default": default, "allowed": allowed},
-        "compact_percent": config.whole(percent, limits["compact_percent"]) if percent is not None else limits["compact_percent"],
+        "compact_percent": AUTO if percent == AUTO else config.whole(percent, limits["compact_percent"]) if percent is not None else limits["compact_percent"],
         "minutes": minutes if isinstance(minutes, int) and not isinstance(minutes, bool) and minutes > 0 else limits["minutes"],
         "budget": budget,
     }
 
 
 def turn_on(
-    root: Path, raw_task: str = "", reader: Optional[Callable[[str], str]] = None, interactive: Optional[bool] = None, out: Any = None, force: bool = False,
-    options: Optional[Dict[str, Any]] = None,
+    root: Path, raw_task: str = "", interactive: Optional[bool] = None, force: bool = False, options: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """`options` (the board): manager_model, worker, compact_percent, minutes. The spend limit is the task's (`subagents.py`): nothing is asked here. How many workers run at once is the task's
-    switch too (`task subagents set --workers N`): this run reads it at every worker call."""
-    task_ops.person("task autorun on", interactive)
+    """A person switches it on: three picks, no code (AUTORUN-API section 2). `options` (the board and the terminal): `manager_model` (a model id, or the `message.model` choice dict), `worker` (`{default}`),
+    `compact_percent`, `minutes`. A pick left out is `auto` with Harness cost optimization on, a refusal naming it with the option off (`picks_of`). The spend limit is the task's (`subagents.py`): nothing is
+    asked here. How many workers run at once is the task's switch too (`task subagents set --workers N`): this run reads it at every worker call. Independent review may be 0."""
+    task_ops.person("task autorun on", interactive, typed=False)
     task = task_ops.resolve(root, raw_task)
     data = task_ops.read(root, task)
     task_ops.require_open(data)
+    options = picks_of(root, options if isinstance(options, dict) else {})
     from . import tasklife  # it needs this module
 
     tasklife.require_idle(root, data, "task autorun on", force)
@@ -178,33 +219,14 @@ def turn_on(
     limits = settings(root)
     steps = steps_of(root, task)
     open_steps = open_steps_of(steps)
-    options = options if isinstance(options, dict) else {}
     workers = subagents.workers_of(data)
-    review = taskreview.summary(root, task, data)
-    source = code_source(root, task, data)
     made = config_for(options, steps, limits, None)
     max_steps = max_steps_for(limits, len(steps))
-    approval.say(
-        out,
-        say("autorun.screen.head", task=task, round=data["round"]),
-        say("autorun.screen.steps", open=len(open_steps), total=len(steps)),
-        *[f"    [ ] {step['text'][:STEP_SHOWN]}" + (f" (model: {step['model']})" if step["model"] else "") for step in open_steps[:10]],
-        *([say("autorun.screen.more", count=len(open_steps) - 10)] if len(open_steps) > 10 else []),
-        *([say("autorun.screen.worker", default=made["worker"]["default"] or "-", allowed=", ".join(made["worker"]["allowed"]))] if made["worker"]["allowed"] else []),
-        *([say("autorun.screen.manager", model=made["manager_model"].get("id"))] if made["manager_model"].get("id") else []),
-        say("autorun.screen.model"),
-        *([say("autorun.screen.parallel", n=workers)] if workers > 1 else []),
-        *([say("autorun.screen.compact", percent=made["compact_percent"])] if made["compact_percent"] else []),
-        say("autorun.screen.limits", steps=max_steps, minutes=made["minutes"], n=review["n"], checks=review["checks_limit"]),
-        say("autorun.screen.scope", task=task),
-        say("autorun.screen.end"),
-    )
     limit = subagents.credits_of(data)  # the spend limit is the task's (`harness task subagents set --credits N`): autorun asks none of its own
-    approval.say(out, say("autorun.screen.limit", limit=say("autorun.limit.add", credits=limit) if limit is not None else say("subagents.limit.none")))
-    task_ops.typed(say("autorun.screen.question"), source, say("autorun.screen.refused"), reader)
+    picks = picks_stored(made, cost_optimization_on(root))
     with task_ops.locked(root, task) as again:
         task_ops.require_open(again)
-        if code_source(root, task, again) != source or requirements(root, task, again):
+        if requirements(root, task, again):
             raise CommandError(say("autorun.changed"))
         now = datetime.now(timezone.utc)
         atomic_write(state_dir(root, task) / CONFIG_FILE, made)
@@ -218,10 +240,14 @@ def turn_on(
             "stalls": 0, "progress": None, "stopped": None, "calls": kept_calls, "claims": kept_claims,
             "in_row": 0, "relay_wanted": "", "pit": None, "worker_calls": kept_number, "calls_since_tick": 0, "tick_progress": None, "errors": 0,
             "relay": {"count": 0, "next_at": "", "last": ""}, "cost": autorun_spend.fresh_cost(again), "pits": 0, "warnings": [],
+            "picks": picks,
         }
         tasklife.resume_in(again)
         task_ops.note(again, "autorun-on", say("autorun.note.on", steps=len(open_steps), max_steps=max_steps, minutes=made["minutes"]))
-    return {"task": task, "autorun": "on", "open_steps": len(open_steps), "max_steps": max_steps, "minutes": made["minutes"], "credits": limit, "workers": workers, "next": say("autorun.on.next")}
+    return {
+        "task": task, "autorun": "on", "open_steps": len(open_steps), "max_steps": max_steps, "minutes": made["minutes"], "credits": limit, "workers": workers,
+        "picks": picks, "next": say("autorun.on.next"),
+    }
 
 
 def stop_in(data: Dict[str, Any], why: str, detail: str = "") -> None:
@@ -259,6 +285,26 @@ def turn_off(root: Path, raw_task: str = "", reason: str = "", interactive: Opti
     return {"task": task, "autorun": "off", "next": say("autorun.off.next.person" if by_person else "autorun.off.next.agent")}
 
 
+def run_word(data: Dict[str, Any]) -> str:
+    """`autorun` of the status (AUTORUN-API section 2): "off" or "on". "questions" (the run did all it could and waits for the answers) is a third value that comes in step 6: this is the one place to return it."""
+    return "on" if is_on(data) else "off"
+
+
+def picks_shown(data: Dict[str, Any], root: Optional[Path] = None) -> Dict[str, Any]:
+    """`picks` of the status (AUTORUN-API section 2): the three picks the last run was switched on with (`auto` stays `auto`), and whether Harness cost optimization was on then. A task that never ran has no picks (None),
+    and `cost_optimization` is how it is now when `root` is given (else None). Read from the run state, so a reader that has only `data` (the board's row) can show it."""
+    found = state_of(data).get("picks")
+    if isinstance(found, dict):
+        return {key: found.get(key) for key in (*PICKS, "cost_optimization")}
+    return {"main_model": None, "worker_model": None, "compact_percent": None, "cost_optimization": cost_optimization_on(root) if root is not None else None}
+
+
+def cost_optimization_on(root: Path) -> bool:
+    from . import thinkfacts  # it needs this module
+
+    return thinkfacts.mode(root) == "harness"
+
+
 def status(root: Path, raw_task: str = "") -> Dict[str, Any]:
     task = task_ops.resolve(root, raw_task)
     data = task_ops.read(root, task)
@@ -273,7 +319,7 @@ def status(root: Path, raw_task: str = "") -> Dict[str, Any]:
     if is_on(data) and budget and spent is None:
         notes.append(say("autorun.budget.unreadable"))
     result: Dict[str, Any] = {
-        "task": task, "autorun": run.get("state", "off"), "steps_done": len([step for step in steps if step["done"]]), "steps_total": len(steps),
+        "task": task, "autorun": run_word(data), "picks": picks_shown(data, root), "steps_done": len([step for step in steps if step["done"]]), "steps_total": len(steps),
         "parked": len([step for step in steps if step["parked"]]), "questions_open": len([item for item in questions_of(root, task) if item["open"]]),
         "pushed": run.get("steps", 0), "max_steps": run.get("max_steps"), "until": run.get("until", ""), "stopped": run.get("stopped"),
         "spent_credits": spent, "budget": budget, "task_credits": subagents.credits_of(data), "pits": run.get("pits", 0), "relay": run.get("relay"), "warnings": run.get("warnings") or [],
@@ -493,10 +539,11 @@ def admit(root: Path, task: str, tool_input: Dict[str, Any], tool_use_id: str, p
             allowed = [str(item) for item in (worker.get("allowed") or [])]
             default = str(worker.get("default") or "")
             model = str((tool_input or {}).get("model") or "")
-            if model and allowed and model not in allowed:
-                return say("autorun.deny.model", model=model, allowed=", ".join(allowed))
-            if default and not model:
-                return say("autorun.deny.model_default", default=default)
+            if default != AUTO:  # `auto`: the model routing picks the worker model, nothing is checked here
+                if model and allowed and model not in allowed:
+                    return say("autorun.deny.model", model=model, allowed=", ".join(allowed))
+                if default and not model:
+                    return say("autorun.deny.model_default", default=default)
         running = subcalls.open_calls(calls, WORKER, limits["stale_minutes"])
         if len(running) >= cap:  # the workers that run now, counted from the calls that are open; only the end of a worker lets the next one in (the main chat's Stop and the return of a background call do not)
             return say("autorun.deny.busy") if cap == 1 else say("autorun.deny.busy_parallel", open=len(running), max=cap)

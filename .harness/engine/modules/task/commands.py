@@ -166,6 +166,18 @@ def cmd_report(args: argparse.Namespace) -> Dict[str, Any]:
     return result
 
 
+def autorun_picks(args: argparse.Namespace) -> Dict[str, Any]:
+    """The `options` of `autorun.turn_on` from `task autorun on`: only the picks that were given (a pick left out is `auto` or refused there)."""
+    options: Dict[str, Any] = {}
+    if args.main_model:
+        options["manager_model"] = {"id": args.main_model}
+    if args.worker_model:
+        options["worker"] = {"default": args.worker_model}
+    if args.compact is not None:
+        options["compact_percent"] = args.compact
+    return options
+
+
 def register_task(subparsers: Any) -> None:
     parser = subparsers.add_parser("task", help="tasks: a folder per task, a plan and a promote the person approves, independent checks")
     commands = parser.add_subparsers(dest="task_command", required=True)
@@ -392,9 +404,12 @@ def register_task(subparsers: Any) -> None:
         item.set_defaults(handler=handler)
         return item
 
-    auto_on = add_auto("on", "the person turns autorun on for the task (terminal only, a typed code; refused while the agent is at work)", lambda a: autorun.turn_on(repo_root(), a.task, force=a.force))
+    auto_on = add_auto("on", "the person turns autorun on for the task (terminal only, no code, three picks; refused while the agent is at work)", lambda a: autorun.turn_on(repo_root(), a.task, force=a.force, options=autorun_picks(a)))
     auto_on.set_defaults(person_only=True)
     auto_on.add_argument("--force", action="store_true", help="even while the agent is in the middle of a turn")
+    auto_on.add_argument("--main-model", default=None, help="the model of the default agent, which only schedules (a model id, or auto). Left out: auto with Harness cost optimization on, a refusal with it off")
+    auto_on.add_argument("--worker-model", default=None, help="the model of the worker (a model id, or auto). Same rule as --main-model")
+    auto_on.add_argument("--compact", type=int, default=None, help="the percent of the chat window at which the board ends the turn and compacts the chat, 1 to 95. Same rule as --main-model")
     off = add_auto("off", "turn autorun off: the person at a terminal, or the agent with --reason when it cannot go on", lambda a: autorun.turn_off(repo_root(), a.task, a.reason))
     off.add_argument("--reason", default="")
     add_auto("status", "on or off, the steps done, how often it was pushed on, why it stopped", lambda a: autorun.status(repo_root(), a.task))

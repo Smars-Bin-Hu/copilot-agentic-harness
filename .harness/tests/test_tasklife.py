@@ -486,7 +486,7 @@ class ListTests(LifeCase):
         self.assertIn("task pause", str(caught.exception))
         self.assertFalse(self.data().get("paused"))
         with self.assertRaises(CommandError):
-            autorun.turn_on(self.root, "job", reader=lambda _p: "x", interactive=True, out=io.StringIO())
+            autorun.turn_on(self.root, "job", interactive=True)
         tasklife.pause(self.root, "job", interactive=True, force=True)
         self.assertTrue(self.data()["paused"])
         tasklife.resume(self.root, "job", interactive=True)

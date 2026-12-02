@@ -732,8 +732,8 @@ class WalkThroughTests(unittest.TestCase):
 
     def test_the_review_prompt_is_not_what_a_person_is_told_to_write(self) -> None:
         en = messages.table("en")
-        self.assertIn("Independent review on the task page", en["autorun.need.review"])
-        for key in ("autorun.need.review", "autorun.screen.limits", "mdreport.review.on"):
+        self.assertNotIn("autorun.need.review", en, "autorun no longer needs independent review: the message is gone")
+        for key in ("subagents.deny.picks", "mdreport.review.on"):  # what a person is told now: the three picks, no typed code
             self.assertNotIn("[review]", en[key], key)
         self.assertIn('{name: st.task.split("/").pop()}', (WEB / "live.js").read_text(encoding="utf-8"))
 

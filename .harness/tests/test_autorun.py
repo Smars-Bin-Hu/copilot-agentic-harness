@@ -6,13 +6,14 @@ import argparse
 import contextlib
 import io
 import json
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 import support  # noqa: F401  (puts the engine on sys.path)
-from core import tasks
-from modules.task import autorun, subagents, task as task_ops, tasklife
+from core import setup, tasks
+from modules.task import autorun, subagents, task as task_ops, tasklife, thinkfacts
 from modules.task.common import CommandError
 from support import payload, pre_tool
 from taskcase import NAME, SESSION, TASK, TaskCase
@@ -28,10 +29,15 @@ class AutorunCase(TaskCase):
         if review:
             self.prompt("[review]=1 开始做")
 
-    def on(self, code: Optional[str] = None, out: Any = None, options: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        typed = code if code is not None else autorun.code_source(self.root, TASK, self.data())[:6]
-        found = {} if options is None else options  # the board's form: nothing but the code is asked
-        return autorun.turn_on(self.root, NAME, reader=lambda _prompt: typed, interactive=True, out=out or io.StringIO(), force=True, options=found)  # these tests are about autorun; whether the agent has stopped is tested in test_tasklife
+    def on(self, options: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """No code is typed: the picks are in `options` (none: `auto`, since Harness cost optimization is on unless a test sets the policy `user` models to `me`)."""
+        found = {} if options is None else options
+        return autorun.turn_on(self.root, NAME, interactive=True, force=True, options=found)  # these tests are about autorun; whether the agent has stopped is tested in test_tasklife
+
+    def cost_optimization(self, on: bool) -> None:
+        """The person's setting `models` (`harness` is cost optimization on, the default; `me`: the person picks), written by the code that writes `user.override.json`."""
+        setup.write(self.root, "user", {thinkfacts.MODE_KEY: "harness" if on else "me"})
+        self.assertEqual(thinkfacts.mode(self.root), "harness" if on else "me")
 
     def own_budget(self, add: float) -> None:
         """A run that has a spend limit of its own in `.task/autorun.json`, as one switched on before the task had one limit: written by the code that writes the config, read again at every check."""
@@ -75,29 +81,88 @@ class TurnOnTests(AutorunCase):
     def test_what_must_be_there_first(self) -> None:
         self.new()
         with self.assertRaises(CommandError) as caught:
-            self.on(code="x")
+            self.on()
         text = str(caught.exception)
-        for needle in ("还没有计划", "TODO.md 里没有没勾的步骤", "Independent review"):
+        for needle in ("还没有计划", "TODO.md 里没有没勾的步骤"):
             self.assertIn(needle, text)  # the template's own line is not a step
+        self.assertNotIn("Independent review", text, "independent review may be 0 now")
         self.prepare(review=False)
-        with self.assertRaises(CommandError) as caught:
-            self.on(code="x")
-        self.assertNotIn("TODO.md", str(caught.exception))
-        self.assertIn("Independent review", str(caught.exception))
+        self.assertEqual(self.data().get("review", {}).get("n", 0), 0)
+        self.assertEqual(self.on()["autorun"], "on", "review 0 is allowed: the checkpoints are self-checks then")
 
-    def test_the_screen_shows_the_steps_and_the_limits_and_a_wrong_code_opens_nothing(self) -> None:
+    def test_nothing_is_asked_and_no_code_is_typed(self) -> None:
         self.prepare()
-        out = io.StringIO()
-        with self.assertRaises(CommandError):
-            self.on(code="nope", out=out)
-        for needle in ("改 a.sql", "写测试说明", "20 次", "480 分钟", "approve-promote"):
-            self.assertIn(needle, out.getvalue())
-        self.assertFalse(self.data().get("autorun"))
-        result = self.on()
+        with mock.patch("builtins.input", side_effect=AssertionError("a code was asked")), mock.patch("core.approval.ask", side_effect=AssertionError("a code was asked")):
+            result = self.on()
         self.assertEqual((result["autorun"], result["open_steps"]), ("on", 2))
         run = self.run_state()
         self.assertEqual((run["state"], run["steps"], run["max_steps"]), ("on", 0, 20))
         self.assertEqual(self.data()["events"][-1]["what"], "autorun-on")
+        self.assertFalse(hasattr(autorun, "code_source"), "the code source is gone")
+
+    def test_in_mode_me_every_missing_pick_is_refused_by_name(self) -> None:
+        self.prepare()
+        self.cost_optimization(False)
+        for given, missing in (
+            ({}, "main_model, worker_model, compact_percent"),
+            ({"manager_model": {"id": "m-big"}}, "worker_model, compact_percent"),
+            ({"worker": {"default": "m-mid"}, "compact_percent": 50}, "main_model"),
+            ({"manager_model": {"id": "m-big"}, "compact_percent": 50}, "worker_model"),
+            ({"manager_model": {"id": "m-big"}, "worker": {"default": "m-mid"}}, "compact_percent"),
+            ({"manager_model": {"id": "auto"}, "worker": {"default": "auto"}, "compact_percent": "auto"}, "main_model, worker_model, compact_percent"),  # `auto` is for cost optimization
+        ):
+            with self.assertRaises(CommandError, msg=given) as caught:
+                self.on(options=given)
+            self.assertEqual(str(caught.exception), autorun.say("subagents.deny.picks", missing=missing), given)
+            self.assertFalse(self.data().get("autorun"), "a refused call switches nothing on")
+        self.assertFalse(autorun.config_of(self.root, TASK))
+
+    def test_in_mode_me_all_three_picks_switch_it_on_and_are_stored(self) -> None:
+        self.prepare()
+        self.cost_optimization(False)
+        result = self.on(options={"manager_model": {"id": "m-big"}, "worker": {"default": "m-mid"}, "compact_percent": 55})
+        self.assertEqual(result["picks"], {"main_model": "m-big", "worker_model": "m-mid", "compact_percent": 55, "cost_optimization": False})
+        made = autorun.config_of(self.root, TASK)
+        self.assertEqual((made["manager_model"], made["worker"]["default"], made["compact_percent"]), ({"id": "m-big"}, "m-mid", 55))
+        self.assertEqual(self.run_state()["picks"], result["picks"])
+        self.assertEqual(autorun.status(self.root, NAME)["picks"], result["picks"])
+
+    def test_with_cost_optimization_on_a_missing_pick_is_stored_as_auto(self) -> None:
+        self.prepare()
+        self.cost_optimization(True)
+        result = self.on()
+        auto = {"main_model": "auto", "worker_model": "auto", "compact_percent": "auto", "cost_optimization": True}
+        self.assertEqual(result["picks"], auto)
+        made = autorun.config_of(self.root, TASK)
+        self.assertEqual((made["manager_model"], made["worker"]["default"], made["compact_percent"]), ({"id": "auto"}, "auto", "auto"))
+        self.assertEqual(autorun.status(self.root, NAME)["picks"], auto)
+        self.assertEqual(subagents.status(self.root, NAME)["subagents"]["picks"], auto)
+
+    def test_with_cost_optimization_on_a_pick_that_is_given_is_kept_and_the_rest_is_auto(self) -> None:
+        self.prepare()
+        self.cost_optimization(True)
+        result = self.on(options={"worker": {"default": "m-mid"}})
+        self.assertEqual(result["picks"], {"main_model": "auto", "worker_model": "m-mid", "compact_percent": "auto", "cost_optimization": True})
+
+    def test_the_percent_is_1_to_95_and_a_bad_value_is_refused_whatever_the_mode(self) -> None:
+        self.prepare()
+        for on in (True, False):
+            self.cost_optimization(on)
+            for bad in (0, 96, -1, True, 1.5, "70"):
+                with self.assertRaises(CommandError, msg=(on, bad)):
+                    self.on(options={"manager_model": {"id": "m-big"}, "worker": {"default": "m-mid"}, "compact_percent": bad})
+        self.assertFalse(self.data().get("autorun"))
+        self.cost_optimization(False)
+        for good in (1, 95):
+            self.assertEqual(self.on(options={"manager_model": {"id": "m-big"}, "worker": {"default": "m-mid"}, "compact_percent": good})["picks"]["compact_percent"], good)
+            autorun.turn_off(self.root, NAME, interactive=True)
+
+    def test_a_model_given_as_a_text_is_the_id(self) -> None:
+        self.prepare()
+        self.cost_optimization(False)
+        result = self.on(options={"manager_model": "m-big", "worker": "m-mid", "compact_percent": 40})
+        self.assertEqual((result["picks"]["main_model"], result["picks"]["worker_model"]), ("m-big", "m-mid"))
+        self.assertEqual(autorun.config_of(self.root, TASK)["manager_model"], {"id": "m-big"})
 
     def test_turning_it_on_ends_a_pause_in_the_events_too(self) -> None:
         """A pause with no end in the events counted all the time after it as aside: every later wait read 0."""
@@ -110,12 +175,14 @@ class TurnOnTests(AutorunCase):
         self.assertEqual([item["what"] for item in data["events"]][-3:], ["pause", "unpause", "autorun-on"])
         self.assertGreater(tasklife.waited_since(data, (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()), 3500)
 
-    def test_a_plan_changed_after_the_screen_is_not_what_was_agreed(self) -> None:
+    def test_the_status_word_is_off_or_on(self) -> None:
         self.prepare()
-        code = autorun.code_source(self.root, TASK, self.data())[:6]
-        (self.task / "TODO.md").write_text(TODO + "- [ ] 顺手重构\n", encoding="utf-8")
-        with self.assertRaises(CommandError):
-            self.on(code=code)
+        self.assertEqual(autorun.status(self.root, NAME)["autorun"], "off")
+        self.assertEqual(autorun.status(self.root, NAME)["picks"]["main_model"], None)
+        self.on()
+        self.assertEqual(autorun.status(self.root, NAME)["autorun"], "on")
+        autorun.turn_off(self.root, NAME, interactive=True)
+        self.assertEqual(autorun.status(self.root, NAME)["autorun"], "off")
 
 
 class PushTests(AutorunCase):
@@ -310,18 +377,40 @@ class QuestionsAndConfigTests(AutorunCase):
             self.assertEqual(run[key], value, key)
         self.assertNotIn("max_denies", run)
 
-    def test_the_terminal_asks_for_the_code_and_nothing_about_a_spend_limit(self) -> None:
+    def terminal(self, *words: str) -> Dict[str, Any]:
+        """`harness task autorun on ...` as a person types it at a terminal (the parser of the commands, a person behind the keyboard)."""
+        from modules.task import commands
+
+        parser = argparse.ArgumentParser()
+        commands.register_task(parser.add_subparsers(dest="top"))
+        with mock.patch.object(commands, "repo_root", return_value=self.root), mock.patch("core.approval.terminal_person", return_value=True), \
+                mock.patch("builtins.input", side_effect=AssertionError("a code was asked")):
+            args = parser.parse_args(["task", "autorun", "on", "--task", NAME, "--force", *words])
+            return args.handler(args)
+
+    def test_the_terminal_takes_the_three_picks_as_options_and_asks_for_no_code(self) -> None:
         self.prepare()
-        code = autorun.code_source(self.root, TASK, self.data())[:6]
-        asked: List[str] = []
+        self.cost_optimization(False)
+        for words in ((), ("--main-model", "m-big"), ("--main-model", "m-big", "--worker-model", "m-mid")):
+            with self.assertRaises(CommandError, msg=words) as caught:
+                self.terminal(*words)
+            self.assertIn("compact_percent", str(caught.exception))
+        self.assertFalse(self.data().get("autorun"))
+        result = self.terminal("--main-model", "m-big", "--worker-model", "m-mid", "--compact", "60")
+        self.assertEqual((result["autorun"], result["picks"]), ("on", {"main_model": "m-big", "worker_model": "m-mid", "compact_percent": 60, "cost_optimization": False}))
+        self.assertIsNone(autorun.config_of(self.root, TASK)["budget"], "the spend limit is the task's, nothing is asked about it")
 
-        def reader(prompt: str) -> str:
-            asked.append(prompt)
-            return code
+    def test_the_terminal_with_cost_optimization_on_needs_no_option(self) -> None:
+        self.prepare()
+        self.cost_optimization(True)
+        self.assertEqual(self.terminal()["picks"], {"main_model": "auto", "worker_model": "auto", "compact_percent": "auto", "cost_optimization": True})
 
-        autorun.turn_on(self.root, NAME, reader=reader, interactive=True, out=io.StringIO(), force=True)
-        self.assertEqual(len(asked), 1)
-        self.assertIsNone(autorun.config_of(self.root, TASK)["budget"])
+    def test_the_terminal_refuses_a_compact_percent_out_of_range(self) -> None:
+        self.prepare()
+        with self.assertRaises(CommandError):
+            self.terminal("--compact", "0")
+        with self.assertRaises(CommandError):
+            self.terminal("--compact", "96")
 
     def test_max_steps_comes_from_the_number_of_steps(self) -> None:
         self.prepare(todo="# TODO\n\n" + "".join(f"- [ ] step {n}\n" for n in range(1, 11)))
@@ -476,8 +565,8 @@ class StepScopeTests(AutorunCase):
 
     def test_the_models_of_the_steps_are_still_the_allowed_workers(self) -> None:
         self.prepare(todo="# TODO\n\n- [ ] a (files: DEV/a.sql) (model: m-x)\n")
-        self.on()
-        self.assertEqual(autorun.config_of(self.root, TASK)["worker"]["allowed"], ["m-x"])
+        self.on(options={"worker": {"default": "m-mid"}})
+        self.assertEqual(autorun.config_of(self.root, TASK)["worker"]["allowed"], ["m-mid", "m-x"])
 
 
 class WorkerCallTests(AutorunCase):
@@ -605,6 +694,14 @@ class WorkerCallTests(AutorunCase):
         self.assertIn("m-mid", self.call())
         self.assertIsNone(self.call(model="m-big"))
         self.assertEqual(self.run_state()["worker_calls"], 1)
+
+    def test_a_worker_pick_of_auto_lets_any_worker_model_through(self) -> None:
+        self.prepare(todo="# TODO\n\n- [ ] a (model: m-big)\n- [ ] b\n")
+        self.cost_optimization(True)
+        self.on()
+        self.assertEqual(autorun.config_of(self.root, TASK)["worker"], {"default": "auto", "allowed": []})
+        self.assertIsNone(self.call(model="m-anything"), "the model routing picks it: nothing is checked here")
+        self.assertIsNone(self.call(), "and no default has to be passed")
 
     def test_no_config_means_no_model_check(self) -> None:
         self.prepare()

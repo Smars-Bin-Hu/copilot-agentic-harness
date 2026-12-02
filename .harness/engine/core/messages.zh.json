@@ -6303,5 +6303,7 @@
   "review.self.no_plan": "{task}/TODO.md 里没有步骤，计划没有可查的检查点。",
   "review.self.done": "第 {after} 步后的检查点已经通过：不用再查。",
   "autorun.next.checkpoint": "到第 {after} 步后的检查点为止，每一步都做完或停靠了。先查这个检查点，再做它后面的步骤。{next}",
-  "autorun.deny.checkpoint": "已拒绝：第 {step} 步在第 {after} 步后的检查点之后，而那个检查点还没有通过。先查它。{next}"
+  "autorun.deny.checkpoint": "已拒绝：第 {step} 步在第 {after} 步后的检查点之后，而那个检查点还没有通过。先查它。{next}",
+  "autorun.next.model": " 调这一步的 worker 时要传模型 \"{model}\"。",
+  "autorun.next.reviewer_model": " 调审查者时要用模型 \"{model}\" 或更强的模型。"
 }

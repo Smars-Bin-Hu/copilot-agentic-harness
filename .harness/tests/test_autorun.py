@@ -950,12 +950,14 @@ class WorkerCallTests(AutorunCase):
         self.assertIsNone(self.call(model="m-anything"), "the model routing picks it: nothing is checked here")
         self.assertIsNone(self.call(), "and no default has to be passed")
 
-    def picked_run(self, level: int = 0, review: int = 1) -> Dict[str, Any]:
+    PICKED_TODO = "# TODO\n\n- [ ] 改 a.sql (files: DEV/a.sql)\n- [ ] 读日志\n- [ ] 难的一步 (model: claude-opus-5.5) (files: DEV/b.sql)\n"
+
+    def picked_run(self, level: int = 0, review: int = 1, todo: str = PICKED_TODO) -> Dict[str, Any]:
         """A run started with every pick `auto`, and the picks the routing made (`subpick.picks`, as the board stores them at the start)."""
         from modules.task import subpick
         from test_thinklevel import facts
 
-        self.prepare(todo="# TODO\n\n- [ ] 改 a.sql (files: DEV/a.sql)\n- [ ] 读日志\n- [ ] 难的一步 (model: claude-opus-5.5) (files: DEV/b.sql)\n")
+        self.prepare(todo=todo)
         self.cost_optimization(True)
         found = subpick.picks(level, facts(), thinkfacts.rules(self.root), review, 200000, None)
         self.on(options={"picked": found})
@@ -984,6 +986,59 @@ class WorkerCallTests(AutorunCase):
         self.assertIsNone(autorun.reviewer_refusal(self.root, TASK, data, {"model": "claude-opus-5.5"}))
         autorun.turn_off(self.root, NAME, "", interactive=True)
         self.assertIsNone(autorun.reviewer_refusal(self.root, TASK, task_ops.read(self.root, TASK), {"model": "claude-haiku-5.5"}))  # no run: nothing to hold it to
+
+    def push_text(self) -> str:
+        data = self.data()
+        return autorun.next_text(self.root, TASK, data, autorun.taskreview.summary(self.root, TASK, data))
+
+    def test_the_push_names_the_model_of_the_step_so_the_first_call_is_not_refused(self) -> None:
+        from modules.task import subpick
+
+        found = self.picked_run()
+        held = autorun.subpick_rules(self.root)
+        steps = autorun.steps_of(self.root, TASK)
+        wanted = subpick.for_step(found, steps[0], held)["model"]
+        self.assertEqual(wanted, "claude-sonnet-5.5")
+        self.assertTrue(self.push_text().endswith(autorun.say("autorun.next.model", model=wanted)))
+        self.assertIsNone(self.call(prompt="改 a.sql", model=wanted), "the model the push named is the one the call passes")
+        (self.task / "TODO.md").write_text(self.PICKED_TODO.replace("- [ ] 改", "- [x] 改"), encoding="utf-8")
+        reads = subpick.for_step(found, autorun.steps_of(self.root, TASK)[1], held)["model"]  # a step with no files only reads
+        self.assertEqual(reads, "claude-haiku-5.5")
+        self.assertIn(autorun.say("autorun.next.model", model=reads), self.push_text())
+        self.assertIsNone(self.call(prompt="读日志", model=reads))
+
+    def test_the_push_at_a_checkpoint_names_the_model_the_reviewer_needs(self) -> None:
+        from modules.task import subpick
+
+        todo = "# TODO\n\n- [ ] 难的一步 (model: claude-opus-5.5) (files: DEV/b.sql) [check]\n- [ ] 读日志\n"
+        found = self.picked_run(todo=todo)
+        self.dev("notes.md", "v1\n")
+        self.assertIsNone(self.call(prompt="难的一步", model="claude-opus-5.5"))
+        autorun.ledger_start(self.root, TASK, {"prompt": "难的一步", "model": "claude-opus-5.5"})
+        (self.task / "TODO.md").write_text(todo.replace("- [ ] 难", "- [x] 难"), encoding="utf-8")
+        data = self.data()
+        wanted = subpick.reviewer(found, autorun.workers_ran(self.root, TASK, data), autorun.subpick_rules(self.root))["model"]
+        self.assertEqual(wanted, "claude-opus-5.5", "raised to the strongest worker of this run")
+        text = self.push_text()
+        self.assertIn("review start --checkpoint 1", text)
+        self.assertTrue(text.endswith(autorun.say("autorun.next.reviewer_model", model=wanted)))
+        self.assertNotIn(autorun.say("autorun.next.model", model=wanted), text, "a checkpoint names the reviewer, not a worker")
+        self.assertIsNone(autorun.reviewer_refusal(self.root, TASK, data, {"model": wanted}), "the model the push named passes")
+
+    def test_the_push_says_the_persons_own_worker_default_and_nothing_when_no_model_is_known(self) -> None:
+        self.prepare(todo="# TODO\n\n- [ ] a step\n")
+        self.on(options=self.OPTIONS)
+        self.assertTrue(self.push_text().endswith(autorun.say("autorun.next.model", model="m-mid")))
+        self.prepare(todo="# TODO\n\n- [ ] a hard step (model: m-big)\n- [ ] a step\n")
+        self.on(options=self.OPTIONS)
+        self.assertTrue(self.push_text().endswith(autorun.say("autorun.next.model", model="m-big")), "the step's own model wins over the worker default")
+        self.assertIsNone(self.call(prompt="a hard step", model="m-big"))
+        (self.task / "TODO.md").write_text("# TODO\n\n- [x] a hard step (model: m-big)\n- [ ] a step\n", encoding="utf-8")
+        self.assertTrue(self.push_text().endswith(autorun.say("autorun.next.model", model="m-mid")), "a step with no model of its own: the default")
+        self.prepare(todo="# TODO\n\n- [ ] a step\n")
+        self.cost_optimization(True)
+        self.on()  # `auto` and no picks (a run started from the terminal)
+        self.assertTrue(self.push_text().endswith(autorun.say("autorun.next.step", step="a step", left=1, task=TASK)))
 
     def test_a_run_whose_models_the_person_picked_is_not_held_to_a_pick(self) -> None:
         self.prepare()

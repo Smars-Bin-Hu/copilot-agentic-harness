@@ -181,6 +181,39 @@ def subpick_rules(root: Path) -> Dict[str, Any]:
     return thinkfacts.rules(root)
 
 
+def workers_ran(root: Path, task: str, data: Dict[str, Any]) -> List[Any]:
+    """The models of every worker of this run, ended ones too (the floor of a reviewer, `subpick.reviewer`)."""
+    run = data.get("autorun") if isinstance(data.get("autorun"), dict) else {}
+    since = str(run.get("started_at") or "")
+    return [row.get("model") for row in ledger_read(root, task) if row.get("event") == "start" and row.get("model") and str(row.get("at") or "") >= since]
+
+
+def model_for_step(root: Path, task: str, step: Optional[Dict[str, Any]]) -> str:
+    """The model a worker call for this step has to name, or "": with `auto` the routing's pick for it (`subpick.for_step`), else the step's own `(model: x)`, else the person's own worker default. "" when no model is known."""
+    made = config_of(root, task)
+    worker = made.get("worker") if isinstance(made.get("worker"), dict) else {}
+    default = str(worker.get("default") or "")
+    picked = made.get("picked")
+    if default == AUTO:
+        return subpick.for_step(picked, step, subpick_rules(root))["model"] if isinstance(picked, dict) else ""
+    named = str((step or {}).get("model") or "")  # the person's own picks: the step's own model wins over the worker default (`admit` allows it: the steps' models are in `allowed`)
+    allowed = [str(item) for item in (worker.get("allowed") or [])]
+    return named if named and (not allowed or named in allowed) else default
+
+
+def model_for_reviewer(root: Path, task: str, data: Dict[str, Any]) -> str:
+    """The model a reviewer call has to run on at least while the routing's picks hold (`subpick.reviewer`), or "" (the person picked the models, or nothing was picked)."""
+    made = config_of(root, task)
+    picked = made.get("picked")
+    if not isinstance(picked, dict) or str((made.get("worker") or {}).get("default") or "") != AUTO:
+        return ""
+    return subpick.reviewer(picked, workers_ran(root, task, data), subpick_rules(root))["model"]
+
+
+def with_model(text: str, model: str, key: str) -> str:
+    return text + say(key, model=model) if model else text
+
+
 def reviewer_refusal(root: Path, task: str, data: Dict[str, Any], given: Dict[str, Any]) -> Optional[str]:
     """A reviewer called while a run whose picks the routing made is on: it names a model at least as strong as the pick and as every worker of the run (`subpick.reviewer`). None: let it through
     (autorun off, the person picked the models, or nothing was picked)."""
@@ -191,10 +224,7 @@ def reviewer_refusal(root: Path, task: str, data: Dict[str, Any], given: Dict[st
     if not isinstance(picked, dict) or str((made.get("worker") or {}).get("default") or "") != AUTO:
         return None
     held = subpick_rules(root)
-    run = data.get("autorun") if isinstance(data.get("autorun"), dict) else {}
-    since = str(run.get("started_at") or "")
-    ran = [row.get("model") for row in ledger_read(root, task) if row.get("event") == "start" and row.get("model") and str(row.get("at") or "") >= since]  # every worker of this run, ended ones too
-    wanted = subpick.reviewer(picked, ran, held)
+    wanted = subpick.reviewer(picked, workers_ran(root, task, data), held)
     model = str((given or {}).get("model") or "")
     if wanted["model"] and not model:
         return say("autorun.deny.model_default", default=wanted["model"])
@@ -627,11 +657,14 @@ def next_text(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any])
     cps = taskreview.checkpoints(root, task, data, info.get("digest") or None, walk=bool(info.get("digest")))
     here = taskreview.current(cps)
     if here is not None and here is not cps[-1] and (not open_steps or open_steps[0]["n"] > here["after"]):
-        return say("autorun.next.checkpoint", after=here["after"], task=task, next=taskreview.checkpoint_next(root, task, data, here))  # a checkpoint is a barrier: before any step after it
+        text = say("autorun.next.checkpoint", after=here["after"], task=task, next=taskreview.checkpoint_next(root, task, data, here))  # a checkpoint is a barrier: before any step after it
+        return with_model(text, model_for_reviewer(root, task, data) if here["kind"] == "review" else "", "autorun.next.reviewer_model")
     if open_steps:
-        return say("autorun.next.step", step=open_steps[0]["text"][:STEP_SHOWN], left=len(open_steps), task=task)
+        text = say("autorun.next.step", step=open_steps[0]["text"][:STEP_SHOWN], left=len(open_steps), task=task)
+        return with_model(text, model_for_step(root, task, open_steps[0]), "autorun.next.model")
     if here is not None:  # the last checkpoint: today's final check (the reviewer), or a self-check when the checks are off. A question never holds the check back
-        return say("autorun.next.review", next=taskreview.next_text(root, task, data) if here["kind"] == "review" else taskreview.checkpoint_next(root, task, data, here))
+        text = say("autorun.next.review", next=taskreview.next_text(root, task, data) if here["kind"] == "review" else taskreview.checkpoint_next(root, task, data, here))
+        return with_model(text, model_for_reviewer(root, task, data) if here["kind"] == "review" else "", "autorun.next.reviewer_model")
     parked = [step for step in steps if step["parked"]]
     if parked:
         return say("autorun.next.parked", task=task, steps=", ".join(str(step["n"]) for step in parked))

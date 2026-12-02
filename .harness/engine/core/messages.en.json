@@ -6303,5 +6303,7 @@
   "review.self.no_plan": "{task}/TODO.md has no steps, so the plan has no checkpoint to check.",
   "review.self.done": "The checkpoint after step {after} has passed already: nothing to check.",
   "autorun.next.checkpoint": "Every step up to the checkpoint after step {after} is done or parked. Check it before any step after it. {next}",
-  "autorun.deny.checkpoint": "Refused: step {step} comes after the checkpoint after step {after}, and that checkpoint has not passed. Check it first. {next}"
+  "autorun.deny.checkpoint": "Refused: step {step} comes after the checkpoint after step {after}, and that checkpoint has not passed. Check it first. {next}",
+  "autorun.next.model": " Pass the model \"{model}\" when you call the worker for this step.",
+  "autorun.next.reviewer_model": " Call the reviewer with the model \"{model}\" or a stronger one."
 }

@@ -235,9 +235,7 @@ The defaults are in `.harness/policies/<file>`; overrides go in the `.override.j
 | task.json | `transcript.keep_days` | How many days after the archive a task's saved chat is kept (0: always) |
 | task.json | `snapshots.keep_days` | How many days the snapshots at the gates are kept |
 | task.json | `snapshots.max_file_mb` | For a file above this size, a snapshot records only the sha256 and does not copy it |
-| task.json | `autorun.minutes` | Not read any more: autorun has no time limit. The key stays because the file is a guardrail file |
 | task.json | `autorun.max_stalls` | After how many worker calls in a row with no progress the step the run is on is parked with a question, and the run goes on |
-| task.json | `autorun.steps_per_todo` | Not read any more: autorun has no step limit. The key stays because the file is a guardrail file |
 | task.json | `autorun.stop_cap` | After how many Stop blocks in a row the hook lets the agent stop and the board relays (Copilot drops the ninth) |
 | task.json | `autorun.compact_percent` | At which share of the context the board has the turn end and compacts. `0` switches it off |
 | task.json | `autorun.relay.grace_seconds` | How long an idle chat waits before the board sends the next message |

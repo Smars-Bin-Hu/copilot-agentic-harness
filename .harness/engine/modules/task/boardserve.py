@@ -3141,6 +3141,23 @@ class Board:
         self.link.start_order(task, main)
         return result
 
+    def autorun_can_start(self, task: str) -> bool:
+        """What `autorun_start_run` would refuse, looked at before `POST /api/subagents` stores review, workers or credits: the task is open and has no live run, the chat can be set up, the agent is not in the middle of a turn (VS Code's word
+        wins), the plan is approved and a step is open. Raises as the start would; returns whether the agent counts as still (the `force` of the start)."""
+        found = task_ops.read(self.root, task)
+        task_ops.require_open(found)
+        if autorun.is_live(found):
+            raise CommandError(autorun.say("autorun.on.live", name=task_ops.name_of(task)))  # a run that goes on is not started again (`turn_on` says the same)
+        why = self.link.check(task, "config")
+        if why:
+            raise CommandError(self.refusal(why))
+        still = self.idle("autorun on", task)
+        tasklife.require_idle(self.root, found, "task autorun on", still)
+        problems = autorun.requirements(self.root, task, found)
+        if problems:
+            raise CommandError(say("autorun.cannot") + "\n" + "\n".join(f"- {text}" for text in problems))
+        return still
+
     def autorun_form(self, task: str, models: List[Dict[str, Any]], still: bool) -> Dict[str, Any]:
         found = autorun_board.form(self.root, task, models)
         found["screen"], found["ask"] = [], ""  # the code screen is gone: there is nothing to read before the picks
@@ -3187,14 +3204,18 @@ class Board:
         if want is True and "autorun on" not in self.actions:
             raise CommandError(say("serve.action.off", action="autorun on"))
         models = self.link.model_list() if want is True else []
+        still = False
         if want is True:
             autorun.picks_of(self.root, autorun_board.options_of(self.root, data, models))  # the picks are looked at before anything is changed
+            still = self.autorun_can_start(task)
+        elif want is False and not autorun.is_live(task_ops.read(self.root, task) or {}):
+            raise CommandError(say("autorun.off.not_on", name=task_ops.name_of(task)))  # a stop that cannot be done stores no switch either
         result = subagents_state.set_by_person(
             self.root, task, data.get("review"), data.get("workers"), data["credits"] if "credits" in data else subagents_state.KEEP, by="board", interactive=True,
         )
         noted(self.root, task, "subagents set")
         if want is True:
-            started = self.autorun_start_run(task, data, models, self.idle("autorun on", task))
+            started = self.autorun_start_run(task, data, models, still)
             result["next"] = say("autorun.board.started")
             result["autorun"] = {"open_steps": started["open_steps"], "picks": started["picks"]}
         elif want is False:

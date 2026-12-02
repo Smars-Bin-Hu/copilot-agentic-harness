@@ -25,7 +25,7 @@ from core import config, copilot_events, messages, render, state, tasks
 from core.paths import long_path, utc_now
 from core.registry import harness_version
 
-from . import chatrounds, chatstream, common, streamindex, task as task_ops
+from . import autorun, chatrounds, chatstream, common, streamindex, task as task_ops
 from .common import CommandError
 
 INDEX_MD = "ARCHIVE.md"
@@ -69,7 +69,7 @@ def why_not(data: Optional[Dict[str, Any]]) -> str:
         return say("archive.why.open")
     if (data.get("promote") or {}).get("state") == "partial":
         return say("archive.why.partial")
-    if isinstance(data.get("autorun"), dict) and data["autorun"].get("state") == "on":
+    if autorun.is_live(data):
         return say("archive.why.autorun")
     return ""
 

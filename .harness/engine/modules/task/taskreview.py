@@ -212,10 +212,27 @@ def parked_of(data: Dict[str, Any]) -> List[int]:
     return [item for item in found if isinstance(item, int) and not isinstance(item, bool)] if isinstance(found, list) else []
 
 
+def unpark(root: Path, data: Dict[str, Any], after: int) -> bool:
+    """The person answered the `(check N)` question of a parked checkpoint: it leaves `review.parked_at` and gets `review.extra_checks` more checks (the store `review extend` writes: `review.extras`), so
+    the run checks it again. True when it was parked. Inside the task lock."""
+    review = state_of(data)
+    if after not in parked_of(data):
+        return False
+    review["parked_at"] = [item for item in parked_of(data) if item != after]
+    if not isinstance(review.get("extras"), dict):
+        review["extras"] = {}
+    extras = review["extras"]
+    extras[str(after)] = int(extras.get(str(after)) or 0) + settings(root)["extra_checks"]
+    task_ops.note(data, "review-extend", f"+{settings(root)['extra_checks']} @{after} (answered)")
+    return True
+
+
 def checkpoints(root: Path, task: str, data: Dict[str, Any], digest: Optional[str] = None, walk: bool = True) -> List[Dict[str, Any]]:
     """The checkpoints of the plan (AUTORUN-API section 4): `{after, kind, n, used, checks_max, passes, verdict}` for each, in plan order. [] when the plan has no steps.
     `kind` is `review` (n >= 1: n passes in a row, a new reviewer each) or `self` (the checks are off: the agent checks, n 1). `checks_max` is n + `review.extra_checks` + what the person allowed there.
     `verdict`: `pass`; `parked` (`review.parked_at` names it and it has not passed); `open` (the first one that is neither: it is being checked, or its steps are all done or parked); `todo` (the rest).
+    A checkpoint is due only when every step up to it is done or parked and at least one step of its own segment (the steps after the previous checkpoint, up to it) is done. One whose segment is all parked, with no check yet, is
+    `waiting`: its verdict is `todo`, it carries `waiting` True (the key is there only then), `current` skips it, and it is no barrier for the steps after it. It is due again in the normal way once a step of its segment is done.
     The last review checkpoint counts its passes on the result as it is now (`digest`, walked when left out; `walk` False: from the records alone); an earlier one from its records, and it stays `pass` once reached.
     A reader: nothing is saved."""
     marks = marks_of(root, task)
@@ -227,10 +244,15 @@ def checkpoints(root: Path, task: str, data: Dict[str, Any], digest: Optional[st
     wanted = n if kind == "review" else 1
     parked = parked_of(data)
     waived = bool(review["waived"]) and review["waived"].get("task_round") == data.get("round")
-    open_steps = [step for step in steps_of(root, task) if not step["done"] and not step["parked"]]
+    all_steps = steps_of(root, task)
+    open_steps = [step for step in all_steps if not step["done"] and not step["parked"]]
     found: List[Dict[str, Any]] = []
     unresolved = None
+    before = 0
     for at in marks:
+        segment = [step for step in all_steps if before < step["n"] <= at]
+        before = at
+        idle = bool(segment) and not [step for step in open_steps if step["n"] <= at] and not [step for step in segment if step["done"] and not step["parked"]]  # all parked: nothing of its own to check
         scope = (at, tuple(marks))
         if kind == SELF:
             rows = self_done(data, scope)
@@ -248,22 +270,26 @@ def checkpoints(root: Path, task: str, data: Dict[str, Any], digest: Optional[st
             else:
                 count = streak(data, scope=scope)
         reached = count >= wanted or (kind == "review" and is_last(scope) and waived and not is_settled(data))
+        waiting = False
         if reached:
             verdict = "pass"
         elif at in parked:
             verdict = "parked"
+        elif idle and not rows and pending(data) is None:
+            verdict = "todo"
+            waiting = True
         elif unresolved is None:
             unresolved = at
             verdict = "open" if (rows or pending(data) is not None or not [step for step in open_steps if step["n"] <= at]) else "todo"
         else:
             verdict = "todo"
-        found.append({"after": at, "kind": kind, "n": wanted, "used": len(rows), "checks_max": wanted + settings(root)["extra_checks"] + extra_of(data, scope), "passes": count, "verdict": verdict})
+        found.append({"after": at, "kind": kind, "n": wanted, "used": len(rows), "checks_max": wanted + settings(root)["extra_checks"] + extra_of(data, scope), "passes": count, "verdict": verdict, **({"waiting": True} if waiting else {})})
     return found
 
 
 def current(cps: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    """The checkpoint that is checked now: the first whose verdict is not `pass` or `parked`. None: every one has passed or is parked (or the plan has none)."""
-    return next((item for item in cps if item["verdict"] not in ("pass", "parked")), None)
+    """The checkpoint that is checked now: the first whose verdict is not `pass` or `parked` and that is not `waiting`. None: every one has passed, is parked or waits (or the plan has none)."""
+    return next((item for item in cps if item["verdict"] not in ("pass", "parked") and not item.get("waiting")), None)
 
 
 FINDING_SHOWN = 200

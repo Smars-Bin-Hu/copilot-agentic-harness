@@ -10,10 +10,10 @@ A step you cannot settle is **parked**: mark it `[?]`, write the question into `
 | Information is missing, and a guess may be wrong | The knowledge base has no definition of this metric |
 | A step cannot be done | The file to change does not exist in the target repository |
 | The worker reports `took: none` | Park the step |
-| The gate refuses a call | Park the step. A call the gate only held (`[held: ...]`, `took: held`) does not park it: if the worker finished the step another way, tick it |
+| The gate refuses or holds a call | It is a question, not a stop. A hook writes `[held: ...]` (`took: held`). The worker finished the step another way: tick it. It reports `took: none`: park the step. Go on either way |
 | A worker call is refused because autorun is off | Do not park: stop at once and tell the user |
 | A worker call fails twice | Mark `[?]` with the error as the question |
-| The checks of a checkpoint are used up | Write what is wrong as a question of that step; go on. Do not check it again |
+| The checks of a checkpoint are used up | The harness parks it and writes the question `(check N)`. Go on; do not check it again. The person's answer gives it more checks |
 | You want to change `PLAN.md` | It is refused in autorun. Write the change as a question; mark the steps it touches `[?]` |
 | A step needs a run outside the harness | `harness task handoff run` parks it with a question; go on |
 | A step leans on a parked one | Do it, and end its line with `(needs: <n>)`. It is not parked |
@@ -38,7 +38,7 @@ Then tell the user in a sentence or two, and stop.
 
 | Case | What to do |
 | --- | --- |
-| A small implementation choice | The worker decides it and says so; add a line to `LOG.md` |
+| A small implementation choice | The worker decides it and says so; the step's `LOG.md` line carries the decision and its reason |
 | One tool call fails | The worker tries once more another way |
 | The reviewer did not pass it, and the problem is clear | Send the findings to the worker. Do not fix them yourself |
 

@@ -235,6 +235,15 @@ def plan_req_changed(root: Path, task: str, data: Optional[Dict[str, Any]] = Non
     return bool(kept) and kept != req_digest(root, task)
 
 
+AUTORUN_LIVE = ("on", "questions")  # the run states of a run that has not ended (the same as `autorun.LIVE` of the task module; the gate reads core only)
+
+
+def autorun_live(data: Optional[Dict[str, Any]]) -> bool:
+    """A run that has not ended: on, or waiting for the person's answers."""
+    run = data.get("autorun") if isinstance(data, dict) else None
+    return isinstance(run, dict) and run.get("state") in AUTORUN_LIVE
+
+
 def plan_approved(root: Path, task: str, data: Optional[Dict[str, Any]] = None) -> bool:
     """The person approved PLAN.md as it is now, for the requirement as it is now. A plan changed after the approval is
     not approved, and neither is a plan whose requirement changed (approvals from before this was kept do not have it)."""

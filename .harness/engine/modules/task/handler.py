@@ -71,9 +71,10 @@ def is_subagent_session(ctx: Context) -> bool:
 
 
 def autorun_running(data: Dict[str, Any]) -> bool:
-    """Is autorun on for this task? (`autorun` also holds the worker calls of a task that never ran autorun: its being there says nothing.)"""
-    run = data.get("autorun")
-    return isinstance(run, dict) and run.get("state") == "on"
+    """Is a run live for this task: on, or waiting for answers? (`autorun` also holds the worker calls of a task that never ran autorun: its being there says nothing.) No offer is made to a live run."""
+    from . import autorun
+
+    return autorun.is_live(data)
 
 
 def relay(ctx: Context) -> Dict[str, Any]:
@@ -815,10 +816,10 @@ def on_ask_call(event: HookEvent, ctx: Context) -> Optional[Decision]:
     if ctx.admin:
         return None
     data = open_task(ctx)
-    if data is None or not (isinstance(data.get("autorun"), dict) and data["autorun"].get("state") == "on"):
-        return None
     from . import autorun
 
+    if data is None or not autorun.is_live(data):
+        return None
     if is_subagent_session(ctx):
         return Decision(permission="deny", reason=say("autorun.deny.ask_worker"), facts={"kind": "autorun-ask"})
     if autorun.open_steps_of(autorun.steps_of(ctx.root, data["task"])):

@@ -253,6 +253,8 @@
         ".harness/tests/data/board_contract.json",
         ".harness/tests/data/ahp_turn_1147.jsonl",
         ".harness/tests/data/sync_workers_s1.json",
+        ".harness/tests/data/autorun_questions_r4.md",
+        ".harness/tests/data/autorun_questions_r4b.md",
         ".harness/tests/test_chatnew.py",
         ".harness/tests/test_chatsend.py",
         ".harness/tests/test_chatask.py",

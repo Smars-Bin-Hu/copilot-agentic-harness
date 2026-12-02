@@ -254,6 +254,93 @@ class PitTests(RelayCase):
         self.assertEqual((self.sent, self.run_state()["pit"]), ([], None))
 
 
+class StallTests(RelayCase):
+    """Review A row 3: the relay counts rounds with nothing moved too (the facts of `autorun.progress`, as the Stop hook does), so a run whose hook does not run (Credits at 0, a hook that fails) still ends in the
+    questions. At `max_stalls` it does what the hook does: it parks the step, or goes to the questions when nothing can move."""
+
+    def round(self, number: int, **given: Any) -> str:
+        at = number * 100
+        self.look(chat(turn=f"t{number}", **given), after=at)
+        return self.look(chat(turn=f"t{number}", **given), after=at + 20)
+
+    def todo_text(self) -> str:
+        return (self.task / "TODO.md").read_text(encoding="utf-8")
+
+    def questions(self) -> List[Dict[str, Any]]:
+        from core.autorunfiles import questions_of
+
+        return questions_of(self.root, TASK)
+
+    def test_rounds_with_nothing_moved_park_the_step_and_ask_once_and_the_relay_goes_on(self) -> None:
+        for number in (1, 2, 3):
+            self.assertEqual(self.round(number), "relayed")
+        self.assertEqual(self.run_state()["stalls"], 2, "the first round sets the mark, the next two move nothing")
+        self.assertIn("- [ ] 改 a.sql", self.todo_text())
+        self.assertEqual(self.round(4), "relayed", "the third round with nothing moved parks step 1; step 2 can still move")
+        self.assertIn("- [?] 改 a.sql", self.todo_text())
+        self.assertIn("- [ ] 写测试说明", self.todo_text())
+        found = self.questions()
+        self.assertEqual([(item["step"], item["open"], item["took"]) for item in found], [(1, True, "none")], "one line: the first look at a copy wrote nothing")
+        self.assertEqual(found[0]["text"], autorun.say("autorun.question.stalled", rounds=3, what="改 a.sql"))
+        run = self.run_state()
+        self.assertEqual((run["state"], run["stalls"], len(self.sent)), ("on", 0, 4))
+
+    def test_when_nothing_can_move_after_the_park_the_run_waits_in_the_questions_state_and_nothing_is_sent(self) -> None:
+        self.prepare(todo="# TODO\n\n- [ ] only step\n")
+        autorun.turn_off(self.root, TASK, interactive=True)
+        self.on(options={"compact_percent": 70})
+        for number in (1, 2, 3):
+            self.assertEqual(self.round(number), "relayed")
+        self.assertEqual(self.round(4), "questions")
+        self.assertEqual(self.run_state()["state"], "questions")
+        self.assertIn("- [?] only step", self.todo_text())
+        self.assertEqual([item["open"] for item in self.questions()], [True])
+        self.assertEqual(len(self.sent), 3, "the fourth round is not relayed")
+        self.assertEqual(self.look(chat(turn="t5"), after=2000), "off", "the board does not wake the agent now")
+
+    def test_a_round_that_moved_something_starts_the_count_again(self) -> None:
+        self.assertEqual([self.round(number) for number in (1, 2)], ["relayed", "relayed"])
+        self.assertEqual(self.run_state()["stalls"], 1)
+        self.tick(1)
+        self.round(3)
+        self.assertEqual(self.run_state()["stalls"], 0)
+
+    def test_a_round_the_stop_hook_counted_is_not_counted_again_and_a_turn_only_once(self) -> None:
+        self.assertIsNotNone(autorun.on_stop(self.root, TASK))  # the hook counts: the mark is set, a push goes out
+        self.assertTrue(self.run_state()["stop_counted"])
+        self.round(1)
+        self.assertEqual((self.run_state()["stalls"], self.run_state().get("stop_counted")), (0, None), "the hook counted it; the flag is used up")
+        self.round(2)
+        self.assertEqual(self.run_state()["stalls"], 1, "a round the hook did not see counts")
+        self.answer = vslink.Refused("not-idle")
+        self.look(chat(turn="t3"), after=300)
+        for second in range(3):
+            self.assertEqual(self.look(chat(turn="t3"), after=320 + second), "refused")
+        self.assertEqual(self.run_state()["stalls"], 2, "the same turn looked at again is not a new round")
+
+    def test_the_rounds_before_a_pit_stop_count_and_the_compaction_itself_does_not(self) -> None:
+        self.assertEqual(self.round(1), "relayed")
+        self.look(chat(percent=75, running=True), "busy", after=150)
+        self.assertEqual(self.run_state()["pit"]["why"], "compact")
+        self.assertEqual(self.look(chat(percent=75, turn="t2"), "idle", after=155), "compacting")  # the round before the compaction: nothing moved
+        self.assertEqual(self.run_state()["stalls"], 1)
+        self.look(chat(percent=75, turn="t3"), "idle", after=170)  # the compaction ended: its own turn is no round
+        self.assertEqual((self.run_state()["pits"], self.run_state()["stalls"]), (1, 1))
+        self.assertEqual(self.look(chat(percent=20, turn="t3"), "idle", after=220), "relayed")
+        self.assertEqual(self.run_state()["stalls"], 1)
+
+    def test_a_pit_stop_loop_that_moves_nothing_ends_in_a_park_too(self) -> None:
+        for number in (1, 2, 3, 4):
+            at = number * 100
+            self.look(chat(percent=75, running=True, turn=f"b{number}"), "busy", after=at)
+            self.assertEqual(self.look(chat(percent=75, turn=f"i{number}"), "idle", after=at + 5), "compacting")
+            self.look(chat(percent=75, turn=f"c{number}"), "idle", after=at + 20)
+            self.assertEqual(self.look(chat(percent=75, turn=f"c{number}"), "idle", after=at + 60), "relayed")
+            self.assertEqual("- [?] 改 a.sql" in self.todo_text(), number == 4, number)
+        self.assertEqual((self.run_state()["pits"], len(self.questions())), (4, 1))
+        self.assertEqual(self.run_state()["state"], "on")
+
+
 class LinkRelayTests(RelayCase):
     """The link thread against a fake host: a chat of this folder bound to the task."""
 

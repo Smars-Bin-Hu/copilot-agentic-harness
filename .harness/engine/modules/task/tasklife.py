@@ -27,7 +27,7 @@ from core.logs import session_log_path
 from core.paths import cli_command, repo_root, utc_now
 from core.state import SUBAGENT_ACTIVE_TTL_SECONDS, admin_on, atomic_write, session, state_lock, state_path
 
-from . import commitmsg, reviewcheck, task as task_ops, taskstages
+from . import autorun, commitmsg, reviewcheck, task as task_ops, taskstages
 from .common import CommandError, StateRefused
 
 NAME_LIMIT = 80
@@ -820,7 +820,7 @@ def offwork(root: Path, interactive: Optional[bool] = None, waiting: Optional[An
         with task_ops.locked(root, task) as data:
             if data.get("status") != "open" or paused_since(data):
                 continue
-            if (data.get("autorun") or {}).get("state") == "on":
+            if autorun.is_live(data):  # a run waiting for answers is left alone too
                 auto.append(name)
                 continue
             if task not in known and name not in known and (task in busy_now or name in busy_now or (at_work(root, data) and not waits_for_person(WAITING_WHY(root, task, data)["why"]))):
@@ -1045,7 +1045,7 @@ def task_row(root: Path, task: str, data: Optional[Dict[str, Any]], everything: 
         "waiting": waiting_text(data, found["why"]), "waiting_why": found["why"], "waiting_since": found["since"], "waiting_from": wait_clock(data, found["since"]) if found["why"] else "",
         "waited_s": round(waited) if waited is not None else None, "session_id": data.get("session_id", ""),
         "paused_since": aside, "paused_by": str((data.get("paused") or {}).get("by") or "") if aside else "",
-        "autorun": isinstance(data.get("autorun"), dict) and data["autorun"].get("state") == "on",
+        "autorun": autorun.is_live(data),  # on, or waiting for answers: the super agent's `autorun off` works in both
         "held": is_held, "active": working, "dismiss": dismiss_of(data) if is_open and not aside else "", "checks": checks_of(data, root, task),
         "state": state_of(data.get("status", ""), aside, found["why"], is_held, working),
     }

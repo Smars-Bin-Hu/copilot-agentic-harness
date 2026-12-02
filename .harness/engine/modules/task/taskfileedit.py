@@ -18,7 +18,7 @@ from typing import Any, Dict, Optional
 from core import tasks
 from core.paths import utc_now
 
-from . import common, task as task_ops, taskfiles, tasklife
+from . import autorun, common, task as task_ops, taskfiles, tasklife
 from .common import CommandError, say
 
 MAX_EDIT_BYTES = 1_000_000  # a text file larger than this is read on the page, not edited there
@@ -80,7 +80,7 @@ def guard(root: Path, task: str) -> Dict[str, Any]:
     if data is None:
         raise refused("task")
     task_ops.require_open(data)
-    if tasklife.at_work(root, data) or (data.get("autorun") or {}).get("state") == "on":
+    if tasklife.at_work(root, data) or autorun.is_live(data):
         raise refused("busy")
     return data
 

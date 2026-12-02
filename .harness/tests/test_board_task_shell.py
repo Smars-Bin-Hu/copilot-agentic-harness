@@ -183,16 +183,17 @@ class PageFileTests(unittest.TestCase):
         self.assertIn("if (ui.root) return;", desk)
         self.assertNotIn("app.replaceChildren(...[...header()", desk)
         self.assertIn("Status.refresh();", desk)  # an open card is filled again only if its data changed
-        for name in ("stage", "checks", "ctx", "state"):
+        for name in ("infoL", "brain", "ctx", "state"):  # front-end rework: the stages and the checks are on the line under the name (infoL)
             self.assertIn("ui." + name + ".set(", desk)
 
     def test_the_old_chat_bars_and_ribbon_are_gone_but_every_button_has_a_place(self) -> None:
         desk = source("desk.js")
         for gone in ("function chatBars()", "function lane(", "function ribbon()", "function contextMeter("):
             self.assertNotIn(gone, desk)
-        for kept in ("function settingsRow()", "function draftsBox()", "function resultForm()", "function roundSwitch()", "copyTitleButton(", "askCompact", "SHELL.vsPill(", "/snapshot/", "desk.report",
+        for kept in ("function settingsRow()", "function draftsBox()", "function resultForm()", "function roundSwitch()", "copyTitleButton(", "askCompact", "SHELL.vsPill(", "desk.report",
                      "TALK.includes(item.action)", "desk.actions.filter(isOptional)", "SERVE.banner(true)"):
             self.assertIn(kept, desk)
+        self.assertIn('"/snapshot/" + encodeURIComponent(info.name)', source("task.js"))  # F10: the task page's copy is saved from the top of its report
 
     def test_the_strong_cards_name_a_tab_each_and_the_confirm_card_has_no_word_about_a_code(self) -> None:
         desk = source("desk.js")

@@ -68,11 +68,9 @@ class CenterPageTests(unittest.TestCase):
         self.assertEqual(script.count("setInterval("), 2)  # the accept countdown and the wait for a reopen: this step adds none
         self.assertNotIn("setTimeout(drawNotes", script)
 
-    def test_the_workbench_turns_the_centre_on_only_in_the_deck(self) -> None:
+    def test_the_super_pane_turns_the_centre_on(self) -> None:
         script = source("workbench.js")
-        self.assertIn('superView.centre(mode === "wb")', script)
-        self.assertIn("superView.centre(false)", script)
-        self.assertIn('queueNode.querySelectorAll(".sa-bl")', script)
+        self.assertIn("if (superView.centre) superView.centre(true);", script)  # 1.9: the wait cards are rows of the chat; the board's list is the queue
 
     def test_the_header_is_the_top_bar_and_report_goes_through_ask(self) -> None:
         script, bench = source("super.js"), source("workbench.js")
@@ -80,7 +78,8 @@ class CenterPageTests(unittest.TestCase):
         self.assertIn("reportBtn.disabled = Boolean(talkOff()) || thinkingNow()", script)
         self.assertIn('SERVE.call("/api/super/settings", {}, 30)', script)
         self.assertIn('{set: {stop_summary: !stopSum}}', script)
-        self.assertIn('top.insertBefore(hbarNode, batt)', bench)
+        self.assertIn("quick.append(reportBtn, sumBtn, SUPERDAY.button", script)  # S3: Report, Stop summary and Today sit in the row above the input
+        self.assertNotIn("hbarNode", bench)
 
 
 @unittest.skipUnless(NODE, "node is not installed")
@@ -111,6 +110,20 @@ const M = make(stub, doc, (k) => k, (s) => s + "s", (v) => String(v), () => null
             done = subprocess.run([NODE, str(file), str(WEB / name)], capture_output=True, text=True, check=False)
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
         return done.stdout
+
+    def test_a_handled_card_offers_undo_only_for_exactly_one_matching_press(self) -> None:  # F27, lead rule: an unknown never passes
+        self.run_js("super.js", "SUPER", r"""
+const press = (cid, task, act, at, can) => ({by: "you", task, act, cid, at, undo: {can}});
+const since = Date.parse("2026-12-01T10:00:00Z");
+const rows = [press("c1", "t1", "pause", "2026-12-01T10:00:02Z", "undo"), press("c2", "t2", "pause", "2026-12-01T10:00:03Z", "undo"),
+  press("c3", "t1", "resume", "2026-12-01T10:00:04Z", "undo"), press("c0", "t1", "pause", "2026-12-01T09:00:00Z", "undo"), press("c4", "t1", "accept", "2026-12-01T10:00:05Z", "none")];
+assert.deepStrictEqual(M.undoPick(rows, "t1", "pause", since), {cid: "c1"});  // one: the task, the action and the time match; the older press is before the card was pressed
+assert.deepStrictEqual(M.undoPick(rows, "t1", "stop", since), {why: "none"});  // zero: no press of that action
+assert.deepStrictEqual(M.undoPick(rows, "t1", "accept", since), {why: "none"});  // the record allows no undo of it
+assert.deepStrictEqual(M.undoPick(rows.concat([press("c5", "t1", "pause", "2026-12-01T10:00:06Z", "undo")]), "t1", "pause", since), {why: "many"});  // two: the board cannot tell which
+assert.deepStrictEqual(M.undoPick(rows, "t1", "", since), {why: "unknown"});  // the card's action is not known
+assert.deepStrictEqual(M.undoPick(null, "t1", "pause", since), {why: "none"});
+""")
 
     def test_a_card_takes_the_open_note_of_its_task_and_kind_and_a_handled_note_is_one_line(self) -> None:
         out = self.run_js("super.js", "SUPER", r"""

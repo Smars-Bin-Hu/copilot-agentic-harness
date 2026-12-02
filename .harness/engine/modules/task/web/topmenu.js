@@ -1,5 +1,5 @@
 // (1.8.39) The account menu at the top right of a served page: the avatar in the pill of stop.js (the initials of the name, a ring of the Copilot credits left, a dot for skipped
-// setup items) opens a menu with who is signed in, the credits, Settings, the theme, Appearance, the setup guide, the version, Restart board and Stop board.
+// setup items) opens a menu with who is signed in, the credits, Settings, the theme, Appearance, the setup guide, and Board ›: a page of its own with Restart board, Stop board and the version.
 // It took the place of the Settings gear, the Appearance sliders and the stop button; the house is the logo at the top left (board.js).
 // Needs common.js (h, t), acct.js (ACCT); uses, when the page has them: SETTINGS, SHELL, harnessTheme, READY, STOP. Every key in the menu works: arrows, Home, End, Esc, Tab.
 "use strict";
@@ -40,7 +40,7 @@ const TOPMENU = (function () {
       h("span", {class: "hd-ring", "aria-hidden": "true"}), letters ? h("span", {class: "hd-in"}, letters) : h("span", {class: "hd-in none"}, icon("person")), h("i", {class: "hd-dot", hidden: ""}));
   }
 
-  let button = null, menu = null, coach = null, name = "", paired = false, found = {state: "none"}, notes = [], copilot = null, readTimer = 0, askStop = null;
+  let page = "main", button = null, menu = null, coach = null, name = "", paired = false, found = {state: "none"}, notes = [], copilot = null, readTimer = 0, askStop = null;
 
   function paint() {  // the ring, the dot and the words of the avatar, from what is known now
     if (!button) return;
@@ -100,9 +100,10 @@ const TOPMENU = (function () {
       parts.push(box);
     }
     parts.push(h("div", {class: "hm-hr", role: "separator"}));
-    if (typeof SETTINGS !== "undefined") {
-      parts.push(item(t("dock.setup"), "gear", () => SETTINGS.open(), notes.length ? h("i", {class: "hm-dot", title: t("board.enter.notes.title")}) : null));
-      if (notes.length) parts.push(h("div", {class: "hm-notes"}, notes.map((note) => h("div", {class: "hm-note", title: note.effect || null}, h("i"), h("span", null, note.text)))));  // the names only: what each costs is on hover and in Settings
+    if (typeof SETTINGS !== "undefined") {  // the setup items that were skipped: a dot on the item, their names and what each costs in its hover card (forms m9-m10)
+      const node = item(t("dock.setup"), "gear", () => SETTINGS.open(), notes.length ? h("i", {class: "hm-dot"}) : null);
+      if (notes.length) node.title = [t("board.enter.notes.title"), ...notes.map((note) => note.text + (note.effect ? ": " + note.effect : ""))].join("\n");
+      parts.push(node);
     }
     if (typeof harnessTheme !== "undefined") {
       const now = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
@@ -117,13 +118,23 @@ const TOPMENU = (function () {
     if (typeof SHELL !== "undefined" && SHELL.openSettings) parts.push(item(t("menu.look"), "sliders", () => SHELL.openSettings(button)));
     parts.push(item(t("settings.walk"), "guide", () => location.assign("/setup")));
     const version = typeof DATA !== "undefined" && DATA.serve && DATA.serve.version ? String(DATA.serve.version) : "";
-    if (version) parts.push(h("div", {class: "hm-hr", role: "separator"}), h("div", {class: "hm-ver"}, t("menu.version", {v: version})));
+    // Restart and Stop change the state of the whole board: apart from the theme, on a page of their own (forms m14-m15, RULES 14): Board › Restart board…, a rule, Stop board… in red, the version.
+    const acts = [];
     if (paired) {
-      const acts = [];
       if (typeof SETTINGS !== "undefined" && SETTINGS.restart && typeof SHELL !== "undefined") acts.push(item(t("menu.restart"), "restart", () => SETTINGS.restart()));  // it asks first, as Stop does: both end in an ellipsis
-      if (askStop) acts.push(item(t("menu.stop"), "power", () => askStop(button)));
-      if (acts.length) parts.push(h("div", {class: "hm-hr", role: "separator"}), ...acts);
+      if (askStop) { const stop = item(t("menu.stop"), "power", () => askStop(button)); stop.classList.add("danger"); acts.push(h("div", {class: "hm-hr", role: "separator"}), stop); }
     }
+    if (acts.length) {
+      const board = h("button", {type: "button", class: "hm-i", role: "menuitem", tabindex: "-1", "aria-haspopup": "menu"}, icon("power"), h("span", {class: "hm-t"}, t("menu.board")), h("span", {class: "hm-end", "aria-hidden": "true"}, "\u203a"));
+      board.addEventListener("click", (event) => { event.stopPropagation(); page = "board"; fill(); move("first"); });
+      parts.push(h("div", {class: "hm-hr", role: "separator"}), board);
+      if (page === "board") {
+        const back = h("button", {type: "button", class: "hm-i hm-back", role: "menuitem", tabindex: "-1"}, h("span", {class: "hm-end", "aria-hidden": "true"}, "\u2039"), h("span", {class: "hm-t"}, t("menu.back")));
+        back.addEventListener("click", (event) => { event.stopPropagation(); page = "main"; fill(); move("first"); });
+        menu.replaceChildren(back, h("div", {class: "hm-hr", role: "separator"}), ...acts, ...(version ? [h("div", {class: "hm-hr", role: "separator"}), h("div", {class: "hm-ver"}, t("menu.version", {v: version}))] : []));
+        return;
+      }
+    } else if (version) parts.push(h("div", {class: "hm-hr", role: "separator"}), h("div", {class: "hm-ver"}, t("menu.version", {v: version})));
     menu.replaceChildren(...parts);
   }
 
@@ -150,6 +161,7 @@ const TOPMENU = (function () {
       });
       document.body.append(menu);
     }
+    page = "main";
     fill();
     menu.hidden = false;
     button.setAttribute("aria-expanded", "true");

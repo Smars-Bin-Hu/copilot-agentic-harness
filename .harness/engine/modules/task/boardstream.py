@@ -25,7 +25,7 @@ WRITE_LIMIT = 5.0  # seconds one write to a reader may take: a reader that does 
 STATE_WAIT = 25.0  # the longest `/api/state` holds an answer
 TOPICS = ("rows", "acts")  # the numbered topics: the hub's events
 SIDE = ("super", "ready", "ready:live")  # 1.9.x: topics made for the reader and sent with no number (`boardtopics`); `live:<name>` is the other, one for each open Live tab. Others in a request are left out
-PARTS = ("state", "files", "calls", "approvals", "log")  # what a notice may say changed
+PARTS = ("state", "files", "calls", "approvals", "log", "wait", "watch")  # what a notice may say changed (1.9: `wait` a watched job changed, `watch` one was handed over)
 NAME = re.compile(r'[^\\/:*?"<>|\x00-\x1f]{1,200}')  # a task folder name: no path, no characters a folder cannot have
 NOTICES_PER_SECOND = 50
 LOCAL = ("127.0.0.1", "::1", "::ffff:127.0.0.1")
@@ -289,4 +289,7 @@ def notice(handler: Any, board: Any, data: Dict[str, Any]) -> None:
     if not shaped or not board.notices.take() or not tasks.find(board.root, name):
         return handler.answer(200, {"ok": True})
     hub.touch(name, part)
+    heard = getattr(board, "watch_heard", None)
+    if part == "watch" and callable(heard):
+        heard(name, part)  # 1.9: a job was handed over: the watcher looks now (LJ-2)
     return handler.answer(200, {"ok": True})

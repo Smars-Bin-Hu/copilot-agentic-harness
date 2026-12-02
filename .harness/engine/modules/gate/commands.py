@@ -388,6 +388,9 @@ def register(subparsers: Any) -> None:
     waiting.add_argument("--out", default="", help="a file inside the task folder where the last output is written whole, to record as evidence: RUNS/DEV/wait-job.txt means the task's own RUNS/")
     waiting.add_argument("--task", default="", help="the task the file belongs to (or just its name); left out, the one open task")
     waiting.set_defaults(handler=lambda a: _wait(repo_root(), a))
+    from . import jobwatch  # it imports this module's CommandError
+
+    jobwatch.register(subparsers, repo_root)  # 1.9: `harness job watch | wait | stop`, the long job watch
 
     parser = subparsers.add_parser("approve-command", help="the person approves a git command the gate refused (terminal only)")
     parser.set_defaults(handler=cmd_approve_command, person_only=True)

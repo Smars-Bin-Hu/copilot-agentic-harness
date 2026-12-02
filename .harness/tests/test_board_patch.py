@@ -133,8 +133,8 @@ class OffWorkPillTests(unittest.TestCase):
 
     def test_the_header_has_the_pill_with_the_words_in_the_hover(self) -> None:
         source = between((WEB / "board.js").read_text(encoding="utf-8"), "const realWait = ", "newSlot.replaceChildren")
-        self.assertIn('"\\u263e"', source)
-        self.assertIn('"\\u2600"', source)
+        self.assertIn('"moon"', source)  # (front-end rework) one icon button that flips: the moon, and the sun once Off work paused some
+        self.assertIn('"sun"', source)
         self.assertIn('"aria-label": words', source)
         self.assertIn('title: words + "\\n" + t(hint)', source)
         self.assertIn("node.disabled = true", source)
@@ -250,25 +250,24 @@ setImmediate(() => {
 
     def test_the_menu_of_a_row_is_not_cut_off_by_the_box_of_the_list(self) -> None:
         source = (WEB / "board.js").read_text(encoding="utf-8")
-        self.assertIn('if (more.closest(".scroll")) { openMenu.classList.add("hung"); document.body.append(openMenu); hangMenu(); }', source)
-        self.assertIn("else more.after(openMenu);", source)  # the lobby card keeps its menu, or the pointer would leave the card
+        # (front-end rework) every menu of the board hangs from the page, beside its button: no box of the list can cut it off
+        self.assertIn('openMenu = h("div", {class: "act-menu hung br-menu", role: "menu", "data-fresh": ""}', source)
+        self.assertIn("document.body.append(openMenu);\n    hangMenu();", source)
         self.assertIn(".act-menu.hung{position:fixed", (WEB / "ui.css").read_text(encoding="utf-8"))
 
     def test_copy_command_opens_beside_the_menu(self) -> None:
+        # (front-end rework, RULES 10) the board shows no command text: the row menu has Copy task name instead of the Copy command submenu
         source = (WEB / "board.js").read_text(encoding="utf-8")
-        css = (WEB / "ui.css").read_text(encoding="utf-8")
-        self.assertIn('h("div", {class: "act-menu menu-copy", role: "menu", hidden: true})', source)
-        self.assertIn('toggle.addEventListener("mouseenter", () => show(true));', source)
-        self.assertIn("if (placeCopy) placeCopy();", source)  # it follows its menu when the page scrolls
-        self.assertIn(".act-menu.menu-copy{position:fixed", css)  # a menu that hangs scrolls, and would cut off a box placed by `absolute`
-        self.assertIn("text-overflow:ellipsis", css.split(".menu-copy .act{", 1)[1].split("}", 1)[0])  # a long task name stays on one line
+        self.assertIn('menuItem(t("br.copyname")', source)
+        self.assertNotIn("board.menu.copy", source)
+        self.assertNotIn("menu-copy", source)
 
     def test_a_menu_that_is_open_holds_the_poll_and_not_a_click(self) -> None:
         source = (WEB / "board.js").read_text(encoding="utf-8")
         refresh = between(source, "  function refresh(strict)", "  if (typeof SERVE !== \"undefined\") {\n    SERVE.start")
         self.assertIn("if (strict !== true) closeMenu();", refresh)  # a click's own refresh closes the menu; the timer's refresh does not (and there is no timer any more)
         self.assertNotIn("/api/board", refresh)
-        close = re.search(r"const closeMenu = \(flush\) => \{.*\};", source)
+        close = re.search(r"const closeMenu = \(flush\) => \{.*?\n  \};", source, re.S)
         self.assertIsNotNone(close)
         self.assertIn("apply(data)", close.group(0))  # what waited is drawn when the menu closes
 
@@ -324,7 +323,7 @@ class BoardOnDiskTests(HarnessTestCase):
             file = Path(folder) / "board.html"
             file.write_text(page, encoding="utf-8")
             done = subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--virtual-time-budget=1500", "--dump-dom", file.as_uri()], capture_output=True, text=True, check=False, timeout=60)
-        shift = re.search(r'<div class="shift">(.*?)</div>\s*<div class="lb-seg"', done.stdout, re.S)
+        shift = re.search(r'<span class="shift">(.*?)</span>', done.stdout, re.S)  # (front-end rework) the Off work icon in the top bar
         self.assertIsNotNone(shift, done.stdout[:300])
         self.assertNotIn("null", re.sub(r"<[^>]*>", "", shift.group(1)))
         self.assertNotIn("nullnull", done.stdout)
@@ -582,9 +581,9 @@ class WalkThroughTests(unittest.TestCase):
         self.assertEqual((shell["say"], shell["word"], shell["target"]), ("Sleep", "sleep", "5"))  # 1.8.x: the program is the word of the line, the target is what follows it
 
     def test_a_row_has_one_button_of_its_own_and_the_rest_are_in_the_menu(self) -> None:
-        strip = between((WEB / "board.js").read_text(encoding="utf-8"), "function actionStrip(row, withReopen)", "function actionCell(row)")
-        self.assertIn("const first = items.find((item) => isHot(row, item) && !TALK.includes(item.action));", strip)  # steer and stop are drawn once, with the words to the agent (1.6.104)
-        self.assertIn('item.action === "archive" || item === first', strip)
+        strip = between((WEB / "board.js").read_text(encoding="utf-8"), "  function parts(row) {", "  function rowMenu(")
+        self.assertIn("const hot = items.find((item) => isHot(row, item) && !TALK.includes(item.action));", strip)  # steer and stop are drawn once, in the menu (1.6.104)
+        self.assertIn("const rest = items.filter((item) => !used.has(item));", strip)  # one main button (RULES 2), the rest behind the dots
 
     def test_the_words_of_a_stop_and_of_a_dim_button_are_where_they_are_read(self) -> None:
         en = messages.table("en")
@@ -601,7 +600,7 @@ class WalkThroughTests(unittest.TestCase):
     def test_the_review_tab_has_its_own_line_and_the_review_button_its_own(self) -> None:
         desk = (WEB / "desk.js").read_text(encoding="utf-8")
         self.assertIn('const parts = [h("p", {class: "hint top"}, t("desk.review.hint"))];', desk[desk.index("function review()"):][:200])  # 1.6.35 renamed the button's words and took this line with them
-        self.assertIn('hint = t(closed ? "desk.rv.after.hint" : "desk.rv.hint")', desk)  # one hint for the popover and the title of the button (1.8.18: the closed task's own)
+        self.assertIn('t(closed ? "desk.rv.after.hint" : "desk.rv.hint")', desk)  # the hint of the Checks section of This task (1.8.18: the closed task's own)
 
     def test_a_new_task_has_no_choice_of_permissions(self) -> None:
         chat = (WEB / "chat.js").read_text(encoding="utf-8")
@@ -631,10 +630,11 @@ class WalkThroughTests(unittest.TestCase):
     def test_the_line_under_the_name_is_two_short_marks_and_the_cards_say_the_rest(self) -> None:
         self.assertIn("chat.model_name || shortModel(chat.model)", (WEB / "status.js").read_text(encoding="utf-8"))
         desk = (WEB / "desk.js").read_text(encoding="utf-8")
-        self.assertIn("if (bound && chat.model) nodes.push(modelChip(chat, room));", desk)  # model, thinking and window: one chip
-        self.assertIn('h("span", {class: "tk-think", "aria-hidden": "true"}, levels.map((item, index) => h("i", {class: index <= at ? "on" : null})))', desk)  # the level as a gauge
-        self.assertIn('fact(t("desk.set.model"), full), level ? fact(t("desk.set.thinking"), level) : null, room ? fact(t("desk.fact.window")', desk)  # the card has the words
-        self.assertIn('h("span", {class: "tk-meta"}, h("span", {class: "tk-when"}, icon(CLOCK, 13), changed)), factsCard', desk)  # the tier and the round are in the card only
+        # front-end rework (F2): the line under the name is the stages, the TODO, the time and the credits; the model, thinking and window are the credits' card, the kind, tier, round and last change the name's card
+        self.assertIn("return [found ? stageBar(found) : null, desk.todo && desk.todo.total ? todoBar(desk.todo) : null, timeMark(brief), creditsMark(brief, chat, room),", desk)
+        self.assertIn('fact(t("desk.set.model"), modelWords(model, model.model_name || model.model)), level ? fact(t("desk.set.thinking"), level) : null,', desk)  # the card has the words
+        self.assertIn('known("changed", when(desk.updated_at, 0, 16) + " \\u00b7 " + agoText(desk.updated_at))', desk)  # the last change, in the card of the name
+        self.assertIn("Status.card(ui.name, factsCard", desk)
         self.assertNotIn("infoItem(", desk)
         for key in ("desk.fact.tier.short", "desk.fact.round.short", "desk.info.window.tip", "desk.info.model"):
             self.assertNotIn(key, messages.table("en"), key)
@@ -643,18 +643,18 @@ class WalkThroughTests(unittest.TestCase):
     def test_the_task_settings_bar_lists_what_is_open_and_the_card_opens_a_connection_with_the_code(self) -> None:
         """1.7.38: the pop lists the connections opened in this task, each with a Close that posts `task allow` with no code; the card of a held call opens one with the code; the row marks it."""
         desk = (WEB / "desk.js").read_text(encoding="utf-8")
-        self.assertIn('ACTIONS.call("/api/act", {action: "task allow", task: desk.name, env: wanted().join(","), runner: "set", step: "act"}, {act: "allow"})', desk)  # 1.8.51: Apply, the ticked set, no code
+        self.assertIn('ACTIONS.call("/api/act", {action: "task allow", task: desk.name, env: wanted.join(","), runner: "set", step: "act"}, {act: "allow"})', desk)  # 1.8.51: Apply, the switched-on set, no code (This task window since the front-end rework)
         self.assertIn('ACTIONS.call("/api/act", {action: "task allow", task: desk.name, step: "act", env: open.dataset.conn, runner: "on", code: input.value.trim()}, {act: "approve", key: item.code})', desk)  # open: the code of the call
         self.assertIn("opens.forEach((open) => { open.disabled = !ready_();", desk)  # armed by the same View + code as Approve
         self.assertNotIn('class: "chip env', desk)  # the environment chips are gone
-        self.assertIn('ui.envs = slot("span", "tk-rv tk-env");', desk)  # a pill of the head, beside Independent review, not a field of the message bar
-        self.assertIn('ui.envs.set(JSON.stringify([desk.allow, full.status]), () => envButton());', desk)
+        self.assertIn('section(DOOR, t("desk.rw.set.envs")', desk)  # front-end rework (F8): a section of the This task window, opened from the settings icon of the head
+        self.assertIn('ui.setBtn.addEventListener("click", () => openTaskSettings());', desk)
         status = (WEB / "status.js").read_text(encoding="utf-8")
         self.assertIn('open: (data, key, focus) => openMark(data.open_conns, key, focus)', status)
         self.assertIn(".st-s-open{flex:0 1 88px;width:88px", (WEB / "status.css").read_text(encoding="utf-8"))  # 1.8.51: the slot may shrink with the cell
         self.assertIn('h("span", {class: "st-ow"}, word)', status)  # the word "open" stays when a long name gives way
         en, zh = messages.table("en"), messages.table("zh")
-        for key in ("desk.set.open", "desk.set.open.tip.pick", "desk.set.open.apply", "desk.set.open.account", "desk.set.open.none.listed", "desk.set.open.off", "desk.set.open.cannot", "board.status.open.conns", "board.status.open.word",
+        for key in ("desk.rw.set.envs", "desk.set.open.tip.pick", "desk.set.open.apply", "desk.set.open.account", "desk.set.open.none.listed", "desk.set.open.off", "desk.set.open.cannot", "board.status.open.conns", "board.status.open.word",
                     "desk.outbox.open", "desk.outbox.open.tip.all", "desk.outbox.open.tip.items", "desk.outbox.opened", "desk.outbox.opened.line", "desk.outbox.opened.tell", "desk.outbox.opened.body"):
             self.assertIn(key, en, key)
             self.assertIn(key, zh, key)
@@ -685,7 +685,7 @@ class WalkThroughTests(unittest.TestCase):
         common = (WEB / "common.js").read_text(encoding="utf-8")
         self.assertIn('DOCK.start("harness-my-task", t("board.go.words", {task: name}), null, name);', common)
         self.assertIn('chatGone(row) && ["", "no-chat", "no-session"].includes(row.chat.why || "")', common)
-        self.assertIn('nodes.push(goOnButton(row.name))', (WEB / "board.js").read_text(encoding="utf-8"))
+        self.assertIn('else if (goOn) main = goOnButton(row.name, "br-main");', (WEB / "board.js").read_text(encoding="utf-8"))
         self.assertIn('CHAT_ACTIONS.includes(item.action) && item.action !== "send"', common)
         self.assertIn("chat: desk.chat, ask: desk.ask", (WEB / "desk.js").read_text(encoding="utf-8"))
 

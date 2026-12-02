@@ -155,8 +155,10 @@ def look(state: Any, presence: Dict[str, Any], now: float, turn_started: Optiona
         gone = presence.get("state") == "gone"
         since = presence.get("since") if isinstance(presence.get("since"), (int, float)) else 0.0
         stop: Dict[str, Any] = {}
-        if gone and began is not None and since >= began:
+        if gone and began is not None and since >= began and (called(state) or now - since > ARM_S):
             stop = {"why": "lost", "reason": str(presence.get("why") or ""), "gone": since}  # it was there for this turn, and went
+            # chat-reclaim, measured 2026-12-01: the first message to a chat the host restored (after a board start, or after the board let the chat go) makes the host refresh the
+            # session: it stops that extension and starts a new one, which joins within Copilot's 30 s. Before a tool call came, ARM_S is left for it; a call, or no new one by then, stops the turn
         elif presence.get("state") != "connected" and began is not None and now - began > ARM_S and called(state) and not loading(state):
             stop = {"why": "nostart", "reason": str(presence.get("why") or presence.get("state") or "never")}  # a tool call came and no extension judges it (`unknown`: no Copilot session id of the chat is known)
         elif any(act["do"] == "deny" for act in acts) and presence.get("state") in ("never", "gone") and not loading(state):

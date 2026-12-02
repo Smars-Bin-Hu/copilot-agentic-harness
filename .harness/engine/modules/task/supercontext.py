@@ -6,7 +6,7 @@
               WITHOUT the follow-ups: they change at every send and every reply, and a chat that goes on has them in its own talk; a new chat (a new day) gets the block whole.
               It goes in the first turn of a chat, and again only when its fingerprint is not the one kept in `super.json` (`stable`): the agent changed its home, the person edited a file, an undo, a restore, a name came or went.
               Every turn kind may carry it (a report needs the report rules; a stop summary the rules of answering); only an `ask` and a `redo` turn may change the home, and the heading says so (one heading for all kinds, so the fingerprint does not move with the kind).
-  gone        in the memory index a fact whose text names a task that is not open is marked "(task archived)" or "(task closed)". The tasks seen open are kept in `.harness/runtime/super-tasks.json` (the board has no list of archived tasks).
+  gone        a fact whose text names an ARCHIVED task is taken away and the person is told (`drop_gone`, one line with the undo); one that names a closed task is marked "(task closed)" in the index (`marked`, also the fallback). The tasks seen open are kept in `.harness/runtime/super-tasks.json` (the board has no list of archived tasks).
   lines       centre lines made by code, no model: `hand_lines` (a file of the home was changed outside the board: "you edited ..."; the old text is kept so the page can offer "restore to what it last wrote"),
               `name_line` (a name was noted, with its undo), `review_line` (a rule or a fact is due for a look: Keep / Drop).
   learned     `learned(root, data)` is `/api/super/learned`: the ops of `supermemory.learned` and `restore-written {file}`, `keep {item}`, `unname {ref}`, `trust-names`; `list` also carries `routines` (delivery 3: `superlearn.shown`), `names`, `since` and `used` counts (`listing_extras`). The ops `routine` and `routine-go` need the board and are served by `superlearn.use` and `superlearn.go`.
@@ -106,14 +106,39 @@ def remember_tasks(root: Path, open_tasks: Set[str]) -> Set[str]:
     return set(seen)
 
 
-def marked(text: str, open_tasks: Set[str], closed: Set[str], seen: Set[str]) -> str:
-    """`text` followed by "(task archived)" or "(task closed)" when it names a task that is not open. A name counts as a whole word (names have `-`, `_` and `.`)."""
+def gone_name(text: str, open_tasks: Set[str], closed: Set[str], seen: Set[str]) -> str:
+    """The name of the first task in `text` that is not open (a closed one first; a name counts as a whole word: names have `-`, `_` and `.`), or an empty string."""
     for name in sorted(closed | seen, key=len, reverse=True):
         if name in open_tasks or not name:
             continue
         if re.search(r"(?<![\w.-])" + re.escape(name) + r"(?![\w-])", text):
-            return f"{text} {MARK_CLOSED if name in closed else MARK_ARCHIVED}"
-    return text
+            return name
+    return ""
+
+
+def marked(text: str, open_tasks: Set[str], closed: Set[str], seen: Set[str]) -> str:
+    """`text` followed by "(task archived)" or "(task closed)" when it names a task that is not open."""
+    name = gone_name(text, open_tasks, closed, seen)
+    return f"{text} {MARK_CLOSED if name in closed else MARK_ARCHIVED}" if name else text
+
+
+def drop_gone(root: Path, open_tasks: Set[str], closed: Set[str], seen: Set[str]) -> List[Dict[str, Any]]:
+    """GOAL 7 (the person, 2026-12-01): a fact that names an ARCHIVED task is taken away and the person is told, one centre line with the undo (the fact stays in the archive). A closed task is still on the board: its fact stays, marked.
+    Returns the lines; a fact that cannot be taken away stays and keeps its mark. A helper: whatever fails here leaves the memory as it was."""
+    lines: List[Dict[str, Any]] = []
+    try:
+        work = supermemory.Work(Path(root))
+        for fid in work.ids("fact"):
+            text = supermemory.text_of(work.get(fid), fid)
+            name = gone_name(text, open_tasks, closed, seen)
+            if not name or name in closed:
+                continue
+            done = supermemory.remove(root, fid, via="tidy", why="task archived")
+            if done.get("ok"):
+                lines.append(superlearn.home_line(root, "tidy", done["change"], text=_say("super.line.gone", task=name, text=_plain(text, 120))))
+    except Exception:  # noqa: BLE001 - a helper
+        pass
+    return lines
 
 
 # --- the stable block -------------------------------------------------------------------------------------

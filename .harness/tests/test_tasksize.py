@@ -117,7 +117,7 @@ class BoardTests(HarnessTestCase):
         self.assertIn("paintSpace(DATA.serve && DATA.serve.space);", board)
         self.assertIn("if (left <= space.limit) break;", board)
         self.assertIn('keep.set("spaceLater", String(space.total));', board)
-        self.assertIn("!(later && space.total < later * 1.1)", board)  # Later: until the folders grow by another tenth
+        self.assertIn("!(later_ && space.total < later_ * 1.1)", board)  # Later: until the folders grow by another tenth
         self.assertIn("function fileSize(bytes)", (Path(boardserve.__file__).parent / "web" / "common.js").read_text(encoding="utf-8"))
 
 

@@ -1,38 +1,152 @@
-/* The board's list: the columns give way as the box narrows, and what they held is written under the task name (board.js `meta`), so nothing is cut without a trace.
-   The tiers follow the width of the list's own box (not the window): all columns; then no bar / checks / credits / prompts; then no waited / time; then one block per task. */
-.board-list>.scroll{container-type:inline-size;overflow-x:auto}
-.board-list>.scroll.over:not(.end){-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 36px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 36px),transparent)}
-.board-list table{width:100%}
-.board-list td.name{width:100%;max-width:0;overflow:hidden}
-.board-list td.name .name-line{min-width:0}
-.board-list td.name .name-line>a,.board-list td.name .name-line>span:not([class]){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.row-meta{display:none;margin-top:3px;font-size:12px;color:var(--soft);white-space:normal}.row-meta span{display:none;margin-right:14px}.row-meta b{font-weight:550;color:var(--ink);font-variant-numeric:tabular-nums}
-@container (max-width:980px){
-  .col-bar,.col-reviews,.col-aiu,.col-prompts{display:none}
-  .row-meta{display:block}.row-meta .m-reviews,.row-meta .m-aiu,.row-meta .m-prompts{display:inline}
+/* The board (front-end rework 2026-12, board B): one list of tasks, the robot is the face of each row. board.js draws it; colours are tokens (tokens.css), the look of buttons,
+   chips, states and the hover card is ui.css. A list is not a box: the page (and a wallpaper) shows between the rows. Narrow rules answer to the list's own width (a container),
+   so the list reads the same in the window and in the left part of the Super view. */
+html.br-board main.br-main{max-width:1180px;margin:0 auto;padding:0 28px 56px}
+@media (max-width:560px){html.br-board main.br-main{padding:0 14px 48px}}
+/* ---------- the top bar: system-level only. The search, Terminal and account pill are fixed to the window (shell.js, stop.js): the bar keeps their room on its right */
+.br-top{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:8px;flex-wrap:nowrap;width:100vw;margin:0 0 0 calc(50% - 50vw);padding:14px calc(var(--hd-right,16px) + 46px) 14px max(20px,calc(50vw - 576px));background:var(--bg);border-bottom:0;min-height:62px}
+.br-top>*{flex:none;min-width:0}.br-top .grow{flex:1 1 0}
+.br-top h1{font:600 19px/1 var(--serif);display:flex;align-items:center;gap:12px;white-space:nowrap;margin:0;padding:2px 8px 2px 2px}
+.br-top h1::before{width:34px;height:34px;border-radius:50%;background:var(--logo) center/22px no-repeat,var(--card)}
+.br-top h1.lb-home{margin-left:0}
+.br-top .br-bn{overflow:hidden;text-overflow:ellipsis}
+.sysi{position:relative;display:inline-grid;place-items:center;width:34px;height:34px;border-radius:12px;color:var(--soft);cursor:default;transition:color .25s ease,background .25s ease}
+.sysi:hover,.sysi:focus-visible{color:var(--ink);background:var(--hover)}
+.sysi.hot{color:var(--hot)}.sysi.bad{color:var(--bad)}
+.sysi .sdot{position:absolute;top:3px;right:3px;width:10px;height:10px;border-radius:50%;background:var(--hot-dot);box-shadow:0 0 0 2px var(--bg)}.sysi.bad .sdot{background:var(--bad)}
+.sysd{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--good-dot);vertical-align:0}.sysd.hot{background:var(--hot-dot)}.sysd.bad{background:var(--bad)}
+.br-super{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 12px;border-color:transparent;background:var(--track);margin:0}
+.br-super:hover{background:var(--hover);border-color:var(--line2)}
+.cnt{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--hot-dot);color:#1a1202;font:700 11px/1 var(--ui)}
+.cnt[hidden]{display:none}
+.ibtn{position:relative;display:inline-grid;place-items:center;width:34px;height:34px;padding:0;border:1px solid transparent;border-radius:12px;background:transparent;color:var(--soft);cursor:pointer;flex:none;transition:background .25s ease,color .25s ease}
+.ibtn:hover{background:var(--hover);color:var(--ink)}
+.ibtn.line{border-color:var(--line2);color:var(--ink)}
+.ibtn:disabled{opacity:.45;cursor:default}.ibtn:disabled:hover{background:transparent}
+.ibtn .cnt{position:absolute;top:-4px;right:-4px;min-width:16px;height:16px;font-size:10.5px;background:var(--ink);color:var(--bg)}
+.br-top .shift{display:inline-flex;gap:2px}
+.br-top .shift-btn{width:34px;height:34px;border:0;padding:0}
+/* ---------- notices: one quiet line each */
+.br-note{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:4px 0 8px;padding:7px 8px 7px 12px;border:1px solid var(--hot-line);border-radius:14px;background:var(--hot-bg);font-size:13.5px}
+.br-note>.sdw{flex:1 1 auto;min-width:0;white-space:normal}
+.br-note .act{margin:0}
+/* ---------- the filter line: + New task first, Needs you · All, search, ⋯, the numbers mark (information only: no border, no hand) */
+.lt{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 4px}
+.lt .new-slot:empty{display:none}
+.lt .new-task{display:inline-flex;align-items:center;gap:7px;height:38px;padding:0 18px;border-radius:12px;margin:0;font-size:14px}
+.lt .br-srch{position:relative;display:inline-flex;align-items:center}
+.lt .br-srch svg{position:absolute;left:11px;color:var(--soft);pointer-events:none}
+.lt .br-srch input{width:220px;height:34px;padding-left:32px;font-size:14px}
+.lt-stat{display:inline-grid;place-items:center;width:34px;height:34px;color:var(--soft);cursor:default;border-radius:12px}
+.lt-stat:hover,.lt-stat:focus-visible{color:var(--ink)}
+.br-chips{display:inline-flex;gap:6px;flex-wrap:wrap}.br-chips .chip svg{margin-left:2px}
+.br-pick{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0 0;padding:7px 12px;border:1px solid var(--line2);border-radius:14px;background:var(--card)}
+.br-pick .act{margin:0}
+.minicard{display:grid;gap:6px;min-width:220px}
+.minicard .mn{display:grid;grid-template-columns:16px 1fr auto;align-items:center;gap:8px}
+.minicard .mn b{font-variant-numeric:tabular-nums}
+.minicard .mn.hot b,.minicard .mn.hot svg{color:var(--hot)}
+/* a menu of the board: a tick before the chosen one, a rule between groups, the dangerous ones last in red */
+.br-menu{min-width:220px;max-width:min(340px,calc(100vw - 16px))}
+.br-menu .act.item{gap:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.br-menu .br-sp{display:inline-block;width:14px;flex:none}
+.br-menu .br-on{color:var(--ink)}
+.br-menu .act.item:empty{display:none}
+.br-hr{height:1px;background:var(--line);margin:4px 6px}
+.br-menu .act.danger,.br-menu .act.item.danger{color:var(--bad)}
+.br-menu .act.danger:hover{background:var(--bad-bg)}
+/* ---------- groups: a serif heading with the dot of its state */
+.br-list{container:brl/inline-size;margin-top:4px}
+.gh{display:flex;align-items:center;gap:8px;padding:22px 2px 8px;cursor:default}
+.gh .sdw{font:600 21px/1.2 var(--serif);gap:12px;color:var(--ink)}
+.gh .sdw::before{width:11px;height:11px}
+.gh.closed-h{padding-top:18px}
+.gh .chip{height:30px}
+.gh .chip .br-rot{transform:rotate(-90deg)}
+/* ---------- a row: robot | name over the details line | state | waited | the one button | ⋯ */
+.br-row{position:relative;display:grid;align-items:center;grid-template-columns:64px minmax(0,1fr) 92px 92px 172px 36px;column-gap:10px;padding:12px 8px 12px 4px;border-radius:18px;transition:background .3s ease;cursor:pointer}
+.br-row::before{content:"";position:absolute;left:18px;right:18px;top:0;height:1px;background:var(--line)}
+.gh+.br-row::before,.br-row.hot::before,.br-row.hot+.br-row::before{display:none}
+.br-row:hover{background:var(--hover)}
+.br-row.hot{background:var(--hot-row);margin:4px 0;padding-top:14px;padding-bottom:14px}
+.br-row.hot:hover{background:var(--hot-row-h)}
+.br-row.closed{opacity:.8}
+.br-row.touched{animation:br-touch 1.6s ease-out}
+@keyframes br-touch{0%{background:var(--hot-row-h)}100%{background:transparent}}
+.br-row .avb{display:grid;place-items:center}
+.br-av{display:inline-grid;place-items:center;width:40px;border-radius:12px;position:relative}
+.br-av.big{width:48px}
+.br-av svg.lb-bot{width:100%;height:auto;display:block;overflow:visible}
+.br-av .lb-shadow{display:none}
+.br-av .intent-badge{position:absolute;right:-2px;bottom:2px}
+.br-row .main{min-width:0;display:grid;gap:2px}
+.br-row .nmw{display:flex;align-items:center;gap:8px;min-width:0}
+.br-row .nm{flex:0 1 auto;min-width:0;font:600 18px/1.3 var(--serif);letter-spacing:-.005em;color:var(--ink);text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.br-row a.nm:hover{text-decoration:underline;text-underline-offset:3px}
+.br-row .nmw .badge,.br-row .nmw .tick{flex:none}
+.br-row>.st{justify-self:start;white-space:nowrap;min-width:0}
+.br-row.hot>.st{justify-self:end}
+.br-row>.wt{justify-self:start;white-space:nowrap}
+.fact.wt{color:var(--hot);font-weight:600}.fact.wt b{color:var(--hot)}.fact.wt svg{color:var(--hot-dot)}
+.br-row>.slot{display:flex;justify-content:flex-end;min-width:0}
+.br-row>.slot .act{margin:0}
+.br-row .act.br-main.hot.live,.br-row .act.br-main.live{height:34px;padding:0 16px;border-radius:12px;font-size:14px}
+.br-row .act.br-main:not(.hot){height:34px;padding:0 14px;border-radius:12px;font-size:13.5px}
+.br-row>.more{justify-self:center;opacity:.75}.br-row:hover>.more,.br-row>.more:focus-visible{opacity:1}
+.br-row .intent-state{display:inline-flex;align-items:center;gap:6px}
+/* the details line (F4): LEFT what every task has, in fixed slots so a column lines up from row to row; RIGHT what is turned on later, packed to the right in one order */
+.br-sub{display:flex;flex-wrap:wrap;align-items:center;gap:2px 14px;min-height:24px;color:var(--soft)}
+.br-sub .lft{display:flex;flex-wrap:wrap;align-items:center;gap:2px 14px}
+.br-sub .lft>*{display:flex;align-items:center;gap:6px;flex:none}
+.br-sub .c-stage{width:96px}.br-sub .c-todo{width:84px}.br-sub .c-clock{width:96px}.br-sub .c-cred{width:60px}
+.br-sub .rgt{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin-left:auto;flex:0 1 auto}
+.br-sub .rgt:empty{display:none}
+.sbar{display:inline-flex;gap:3px}
+.sbar i{display:block;width:14px;height:5px;border-radius:3px;background:var(--track);box-shadow:inset 0 0 0 1px var(--line2)}
+.sbar i.k-done{background:var(--good-dot);box-shadow:none}.sbar i.k-run{background:var(--run);box-shadow:none}.sbar i.k-wait{background:var(--hot-dot);box-shadow:none}.sbar i.k-bad{background:var(--bad);box-shadow:none}.sbar i.k-now{background:var(--soft);box-shadow:none}
+.tbar{display:inline-block;width:36px;height:5px;border-radius:3px;background:var(--track);overflow:hidden;box-shadow:inset 0 0 0 1px var(--line)}
+.tbar i{display:block;height:100%;background:var(--good-dot)}
+.fact.ck.bad,.fact.ck.bad b{color:var(--bad)}.fact.ck.ok svg{color:var(--good)}
+.fact.ar svg{color:var(--hot-dot)}
+.br-tk{display:inline-flex;align-items:center;gap:4px;color:var(--soft)}.br-tk .st-lk{width:14px;height:14px}
+.br-bar2{display:flex;height:5px;border-radius:3px;overflow:hidden;background:var(--track);margin:5px 0;min-width:140px}
+.br-bar2 i{display:block;height:100%}.br-bar2 .w,.br-lg .w{background:var(--good-dot)}.br-bar2 .y,.br-lg .y{background:var(--hot-dot)}
+.br-lg{display:flex;gap:12px;font-size:11.5px;color:var(--soft)}.br-lg i{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px}
+/* F5: "Details: On hover" (the default) keeps the line's place and shows it while the row is pointed at or focused; a touch screen always shows it */
+@media (hover:hover) and (pointer:fine){
+ html[data-details="hover"] .br-row .br-sub:not(.on){opacity:0;transition:opacity .35s ease}
+ html[data-details="hover"] .br-row:hover .br-sub,html[data-details="hover"] .br-row:focus-within .br-sub{opacity:1}
 }
-@container (max-width:740px){
-  .col-waited,.col-time{display:none}
-  .row-meta .m-waited,.row-meta .m-time{display:inline}
+/* the empty states: one robot, one sentence, one button */
+.br-empty{display:grid;justify-items:center;gap:12px;padding:56px 16px;text-align:center}
+.br-empty p{margin:0;font:600 21px/1.3 var(--serif);color:var(--ink)}
+.br-empty .br-av.big{width:96px}
+.br-empty .act{margin:0}
+.br-foot{margin-top:24px}
+/* ---------- narrow: the list's own width (the window, or the left part of the Super view) */
+@container brl (max-width:560px){
+ .br-row{grid-template-columns:52px auto minmax(0,1fr) 34px;grid-template-areas:"av main main mo" "av st wt wt" "sl sl sl sl";column-gap:8px;row-gap:4px;padding:12px 4px 12px 2px}
+ .br-row>.avb{grid-area:av;align-self:start;margin-top:2px}.br-row>.main{grid-area:main}.br-row>.st{grid-area:st}.br-row>.wt{grid-area:wt;justify-self:start}
+ .br-row.hot>.st{justify-self:start}.br-row>.slot{grid-area:sl;display:block;margin-top:6px}.br-row>.slot:empty{display:none}.br-row>.more{grid-area:mo;align-self:start}
+ .br-row>.slot .act{width:100%;justify-content:center;height:42px}
+ .br-av,.br-av.big{width:44px}
+ .br-row .nm{font-size:17px}
+ .br-sub,.br-sub .lft{gap:2px 10px}.br-sub .lft{flex-wrap:nowrap;white-space:nowrap}
+ .br-sub .c-stage,.br-sub .c-todo,.br-sub .c-clock,.br-sub .c-cred{width:auto}
+ .br-sub .rgt{flex-basis:100%;margin-left:0;justify-content:flex-start}
+ .tbar{width:26px}
+ .gh .sdw{font-size:19px}
 }
-@container (max-width:600px){
-  .board-list table,.board-list tbody{display:block}
-  .board-list tr{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"tick name name" "tick state acts";align-items:center;column-gap:8px;padding:8px 6px;border-bottom:1px solid var(--line)}
-  .board-list tr:last-child{border-bottom:0}
-  .board-list .st-slot:empty{display:none}.board-list td.name .st-row{height:auto;min-height:0;margin-top:0}
-  .board-list td,.board-list th{display:block;border:0;padding:2px 0}
-  .board-list td.tick,.board-list th.tick{grid-area:tick}.board-list td.tick:empty,.board-list th.tick:empty{display:none}
-  .board-list td.name{grid-area:name;width:auto;max-width:none;padding-left:0}
-  .board-list td.state{grid-area:state;min-width:0}
-  .board-list td.acts{grid-area:acts;justify-self:end}
-  .board-list td.checks,.board-list td.col-bar,.board-list td.col-reviews,.board-list td.col-aiu,.board-list td.col-prompts,.board-list td.col-waited,.board-list td.col-time{display:none}
-  .board-list tr:not(:first-child):hover td{background:none}
-  .board-list tr:not(:first-child):hover{background:var(--hover)}
-  .board-list tr:has(.tag.hot){background:var(--hot-row);box-shadow:inset 2px 0 0 var(--hot-dot)}.board-list tr:has(.tag.hot) td{background:none;box-shadow:none}
-  .board-list tr:has(.tag.hot):hover{background:var(--hot-row-h)}
-  /* the head becomes a row of the sort labels, one line or two */
-  .board-list tr:first-child{display:flex;flex-wrap:wrap;gap:0 14px;padding:8px 6px 6px}
-  .board-list tr:first-child th{padding:2px 0;flex:none}.board-list tr:first-child th.col-acts,.board-list tr:first-child th.col-bar{display:none}.board-list tr:first-child th.num{text-align:left}
+@media (hover:hover){@container brl (max-width:560px){ html[data-details="hover"] .br-row:not(:hover):not(:focus-within) .br-sub:not(.on){display:none} }}
+/* the window is narrow: the top bar stays one line (the name gives way to the logo), New task keeps only its + */
+@media (max-width:560px){
+ .br-top{gap:4px;padding-left:12px}
+ .br-top .br-bn{display:none}
+ .br-top h1{padding:0}
+ .br-super .sw{display:none}.br-super{padding:0 10px}
+ .lt{gap:8px}
+ .lt .new-task{padding:0 12px}.lt .new-task .nw{display:none}
+ .lt .br-srch{flex:1 1 100%;order:9}.lt .br-srch input{width:100%}
 }
 
 /* 1.8.7: the step of a task being created: [circle] words m:ss, a yellow mark when VS Code is slow, red with its words when refused, a x to take a refused one away. Shared by the list, the lobby, the super view and the pop-out. */
@@ -52,3 +166,25 @@ tr.making td.state{max-width:0;overflow:hidden}
 tr.making td.name{padding-left:8px}
 @container (max-width:600px){.board-list tr.making td.state{grid-area:auto;grid-column:2 / 4;max-width:none}.board-list tr.making td.name{padding-left:8px}}
 tr.making.mk-bad td.name{box-shadow:inset 2px 0 0 var(--bad)}
+/* over a wallpaper (wall.css): the top bar floats as glass in the column, and the list and the filter line are glass panels, so the words stay readable on any picture */
+html.has-wall .br-top{width:calc(100vw - 24px);margin:4px 0 0 calc(50% - 50vw + 12px);padding:8px calc(var(--hd-right,16px) + 34px) 8px max(14px,calc(50vw - 590px));border-radius:18px}  /* the glass bar runs the width of the window, so the fixed search, Terminal and account sit inside it */
+html.has-wall .br-list,html.has-wall .lt{background:var(--glass);border:1px solid var(--glass-line);border-radius:18px;box-shadow:var(--glass-hi);-webkit-backdrop-filter:blur(26px) saturate(1.35);backdrop-filter:blur(26px) saturate(1.35)}
+html.has-wall .lt{padding:8px 10px;margin-top:12px}
+html.has-wall .br-list{padding:4px 10px 10px;margin-top:10px}
+html.lite.has-wall .br-list,html.lite.has-wall .lt{-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--flat)}
+.br-menu .act,.br-menu .act.live{font-weight:400}
+/* the one main button of a row is filled (RULES 2), on a served board and on a page on disk alike */
+.br-row .act.br-main.hot,.br-row .act.br-main.hot:not(.live){background:var(--btn);border-color:var(--btn);color:var(--btn-ink);font-weight:600}
+.br-row .act.br-main.hot:not(:disabled):hover{background:var(--btn-hover);border-color:var(--btn-hover)}
+.br-row .act.br-main.hot:disabled,.br-row .act.br-main.hot.is-off,.br-row .act.br-main.hot.is-off:hover{background:transparent;border-color:var(--line2);color:var(--soft);font-weight:500;opacity:.8}
+/* dark: the robots keep the light bodies of the old lobby, so a face reads on a dark row */
+html[data-theme="dark"] .br-av{--robot-body:#e4e5e8;--robot-head:#f5f6f7;--robot-line:#16171a;--robot-visor:#16171a;--robot-feet:#c4c6cb}
+/* room at the foot: the floating book and ? never cover the last row's button (RULES 11) */
+html.br-board main.br-main{padding-bottom:132px}
+/* round 3 (F23-F25): the kind of the task is the first cell of the details line; the whole line is one row on one baseline */
+.br-sub .c-kind{width:18px;color:var(--soft)}.br-sub .c-kind .kind-icon{display:inline-grid;place-items:center;width:16px;height:16px}.br-sub .c-kind svg{width:15px;height:15px}
+.br-sub{flex-wrap:nowrap;align-items:center}.br-sub .lft{flex-wrap:nowrap;align-items:center}.br-sub .lft>*{height:22px;line-height:22px}
+.br-sub .rgt{min-width:0;flex-wrap:wrap;row-gap:2px}
+@container brl (max-width:560px){.br-sub{flex-wrap:wrap}}
+.br-menu .br-mi{color:var(--soft)}
+.sysi.ok{color:var(--good)}

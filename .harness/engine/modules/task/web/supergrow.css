@@ -197,3 +197,25 @@ a.sg-task:hover{text-decoration:underline}
 .sg-trow .sg-rs[title]{cursor:help}
 .sg-diary p[title]{cursor:help}
 .sg-fixing .sa-field::placeholder{color:var(--soft)}
+/* F12 (1.9 front-end rework): a finished card counts 15 s down (a thin line that shortens and a small number), held while the pointer or the focus is on it; then one faint "✓ summary" line */
+.sfd{position:relative;min-width:0}
+.sfd-foot{display:flex;align-items:center;gap:8px;margin:3px 2px 0}
+.sfd-track{flex:1 1 auto;height:2px;border-radius:2px;background:var(--track);overflow:hidden}
+.sfd-bar{display:block;height:100%;background:var(--soft);transition:width .25s linear}
+.sfd.held .sfd-bar{background:var(--hot-dot)}
+.sfd-n{font-size:10.5px;color:var(--soft);white-space:nowrap;font-variant-numeric:tabular-nums}
+.sfd.folded{display:flex;align-items:center;gap:8px;min-width:0}
+.sfd-line{flex:1 1 auto;min-width:0;display:flex;align-items:baseline;gap:6px;padding:3px 6px;border-radius:6px;color:var(--soft);opacity:.75;font-size:12px;cursor:pointer;overflow:hidden}
+.sfd-line:hover,.sfd-line:focus-visible{opacity:1;background:var(--hover)}
+.sfd-ok{color:var(--good-dot)}
+.sfd-sum{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.sfd-keep{flex:none}
+@media (prefers-reduced-motion:reduce){.sfd-bar{transition:none}}
+html.lite .sfd-bar{transition:none}
+/* F21: "While you were away" opens and folds with its title: a plain title and a small chevron, no native control */
+.sg-atog{display:inline-flex;align-items:center;gap:6px;border:0;background:none;padding:2px 6px 2px 0;margin:0;font:inherit;color:var(--ink);cursor:pointer;border-radius:6px}
+.sg-atog:hover,.sg-atog:focus-visible{color:var(--ink);background:var(--hover)}
+.sg-chev{width:7px;height:7px;border-right:1.5px solid var(--soft);border-bottom:1.5px solid var(--soft);transform:rotate(45deg) translateY(-2px);transition:transform .15s}
+.sg-atog[aria-expanded="true"] .sg-chev{transform:rotate(225deg) translate(-1px,-1px)}
+.sg-arows[hidden]{display:none}
+@media (prefers-reduced-motion:reduce){.sg-chev{transition:none}}

@@ -14,11 +14,11 @@ const TOOLS = (function () {
     return [WINDOWS.includes(tab) ? tab : "packs", part];
   }
 
-  // The three windows are sections of Settings now (settings.js): Tool packs, Connections and Network (a part of Local; its programs are in Tool packs, MCP in Advanced).
+  // The three windows are places of Settings now (settings.js, front-end rework): Tool packs and MCP in Knowledge & packs; Connections; Network and the programs of the packs in This computer.
   function open(tab, done, part) {
     const [at, where_] = where(tab, part);
-    const section = at === "local" ? ({network: "network", mcp: "adv"}[where_] || "packs") : at;
-    const focus = at === "local" && section === "packs" ? "programs" : where_;
+    const section = at === "local" ? ({network: "network", mcp: "mcp"}[where_] || "programs") : at;
+    const focus = at === "local" && section === "programs" ? "programs" : where_;
     SETTINGS.open(section, {done, part: focus || undefined});
   }
 

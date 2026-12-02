@@ -460,12 +460,40 @@ class GoneTests(ContextCase):
         self.say("y")
         text = self.sent()
         self.assertIn("beta-task is for the audit. (task closed)", text)
-        self.assertIn("gamma-task is for the demo. (task archived)", text)
+        self.assertNotIn("gamma-task", text)  # GOAL 7 (the person, 2026-12-01): a fact about an archived task is taken away, not marked
         self.assertIn("- [fact-0003] Nothing about tasks.\n", text + "\n")
-        self.assertEqual(text.count("(task"), 2)
-        self.assertNotIn("(task", self.read("MEMORY.md"))  # the file is not changed: the mark is only in what the agent is given
+        self.assertEqual(text.count("(task"), 1)
+        self.assertNotIn("gamma-task", self.read("MEMORY.md"))
+        self.assertIn("beta-task", self.read("MEMORY.md"))  # a closed task is still on the board: its fact stays, marked only in what the agent is given
+        self.assertNotIn("(task", self.read("MEMORY.md"))
+        said = [one for one in self.lines("learn") if "gamma-task" in str(one.get("text"))]
+        self.assertEqual(len(said), 1)  # the person is told, once
+        self.assertEqual((said[0].get("undo") or {}).get("op"), "undo")
         self.say("z")
         self.assertNotIn("Your home", self.sent())  # said once
+        self.assertEqual(len([one for one in self.lines("learn") if "gamma-task" in str(one.get("text"))]), 1)
+
+    def test_a_fact_about_an_archived_task_comes_back_with_the_undo(self) -> None:
+        self.rows = result(row("alpha-task"), row("gamma-task"))
+        self.say("hello")
+        self.say("teach", block({"op": "add", "shelf": "fact", "text": "gamma-task is for the demo."}))
+        self.say("x")
+        del self.rows["rows"][1]
+        self.say("y")
+        self.assertNotIn("gamma-task", self.read("MEMORY.md"))
+        line = [one for one in self.lines("learn") if "gamma-task" in str(one.get("text"))][0]
+        done = supermemory.change_op(self.root, line["change"], "undo")
+        self.assertTrue(done.get("ok"), done)
+        self.assertIn("gamma-task", self.read("MEMORY.md"))
+
+    def test_a_board_with_no_rows_takes_no_fact_away(self) -> None:
+        self.rows = result(row("alpha-task"), row("gamma-task"))
+        self.say("hello")
+        self.say("teach", block({"op": "add", "shelf": "fact", "text": "gamma-task is for the demo."}))
+        self.say("x")
+        self.rows = result()
+        self.say("y")
+        self.assertIn("gamma-task", self.read("MEMORY.md"))
 
     def test_marked_matches_whole_names_only(self) -> None:
         self.assertEqual(supercontext.marked("see fix-login for it", set(), set(), {"fix-login"}), "see fix-login for it (task archived)")

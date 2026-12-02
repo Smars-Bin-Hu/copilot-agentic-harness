@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 from core import paths, skillcheck
 from core.paths import utc_now
@@ -34,6 +34,29 @@ def user_only(root: Path, name: str) -> bool:
     except OSError:
         return True
     return str(fields.get("disable-model-invocation", "")).strip().lower() == "true"
+
+
+MENU_ABOUT = 140
+
+
+def menu(root: Path) -> List[Dict[str, Any]]:
+    """Every skill of this copy for the `/ Skill` menu of a task page's Say something: name, its first sentence, and `person` when only a person starts it (`disable-model-invocation: true`).
+    There is no mark yet for a skill meant only for agents, so the rest are all listed; a skill whose file cannot be read is left out. Sorted by name: the page groups them by the word before the first dash."""
+    out: List[Dict[str, Any]] = []
+    folder = root / skillcheck.SKILLS_DIR
+    for path in sorted(folder.glob("*/SKILL.md")) if folder.is_dir() else []:
+        name = path.parent.name
+        if not NAME.fullmatch(name):
+            continue
+        try:
+            fields, _body = skillcheck.frontmatter(path.read_text(encoding="utf-8", errors="replace"))
+        except (OSError, ValueError):
+            continue
+        about = BREAKS.sub(" ", str(fields.get("description", ""))).strip().split(". ")[0].strip().rstrip(".")
+        if len(about) > MENU_ABOUT:
+            about = about[:MENU_ABOUT].rsplit(" ", 1)[0].rstrip(" ,;:") + "..."
+        out.append({"name": name, "about": about, "person": str(fields.get("disable-model-invocation", "")).strip().lower() == "true", "hint": str(fields.get("argument-hint", ""))[:80]})
+    return out
 
 
 def message(root: Path, data: Dict[str, Any]) -> str:

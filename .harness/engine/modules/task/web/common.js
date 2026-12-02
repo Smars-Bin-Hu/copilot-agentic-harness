@@ -110,17 +110,26 @@ function stateOf(row, live) { return row.state === "working" && !live ? "quiet" 
 const PLAIN_WAITS = ["plan", "promote", "recover", "review", "req", "commit", "stopped", "cancelled", "go-req", "go-plan", "go-promote", "go-recover", "go-review", "outbox", "asking", "accept"];
 // A clock that goes on counting between the board's events (the hub sends the time fields at most every 30 s): the node holds the seconds of the row and the moment it was drawn, and one timer of the page
 // (it stops itself when no such node is on the page) writes seconds + the time since. Used for the "waited" of a row and the unheld time of a robot.
+// (front-end rework) A time on the surface of a row is short: 45 s, 12 min, 1 h 40 min, 2 d 3 h; the exact one is in its hover card (clock()).
+function shortClock(seconds) {
+  if (seconds === null || seconds === undefined) return "\u2013";
+  const total = Math.round(Math.max(0, seconds));
+  if (total < 60) return t("unit.seconds", {s: total});
+  if (total < 3600) return t("br.unit.min", {m: Math.floor(total / 60)});
+  if (total < 86400) return t("unit.hours", {h: Math.floor(total / 3600), m: Math.floor((total % 3600) / 60)});
+  return t("unit.days", {d: Math.floor(total / 86400), h: Math.floor((total % 86400) / 3600)});
+}
 let liveClockTimer = 0;
 function tickLiveClocks() {
   const nodes = document.querySelectorAll(".live-clock");
   for (const node of nodes) {
-    const text = clock(Number(node.getAttribute("data-s")) + Math.floor((Date.now() - Number(node.getAttribute("data-at"))) / 1000));
+    const text = (node.getAttribute("data-short") ? shortClock : clock)(Number(node.getAttribute("data-s")) + Math.floor((Date.now() - Number(node.getAttribute("data-at"))) / 1000));
     if (node.textContent !== text) node.textContent = text;
   }
   if (!nodes.length) { clearInterval(liveClockTimer); liveClockTimer = 0; }
 }
-function liveClock(seconds) {
-  const node = h("span", {class: "live-clock", "data-s": String(seconds), "data-at": String(Date.now())}, clock(seconds));
+function liveClock(seconds, short) {  // short: the row's form (shortClock)
+  const node = h("span", {class: "live-clock", "data-s": String(seconds), "data-at": String(Date.now()), "data-short": short ? "1" : null}, (short ? shortClock : clock)(seconds));
   if (!liveClockTimer && typeof setInterval === "function" && typeof document !== "undefined") liveClockTimer = setInterval(tickLiveClocks, 1000);
   return node;
 }
@@ -327,88 +336,287 @@ function copyright() {
   return h("p", {class: "copyright"}, t("board.copyright"));
 }
 
-// One hover card for every board page (1.7.9): any element with a `title` shows it in a small card of the board's own look, at once, near the element and inside
-// the window, with its line breaks; the browser's own slow, plain tooltip is kept from showing by moving the title aside while the card is up. Mouse and
-// keyboard focus show it; Escape and leaving hide it. A control that had only its title for a name keeps it as aria-label.
-(function hoverCard() {
-  if (typeof document === "undefined" || window.__hoverCard) return;
-  window.__hoverCard = true;
-  const GAP = 8, EDGE = 12, WAIT = 220;
-  let card = null, owner = null, timer = 0, watch = null;
-  const box = () => card || (card = Object.assign(document.createElement("div"), {className: "hover-card", role: "tooltip"}));
-  function hide() {
-    clearTimeout(timer); timer = 0;
-    if (watch) { watch.disconnect(); watch = null; }
-    if (owner && owner.dataset.tipKept !== undefined) { if (!owner.getAttribute("title")) owner.setAttribute("title", owner.dataset.tipKept); delete owner.dataset.tipKept; }
-    owner = null;
-    if (card) card.remove();
-  }
-  function place(target) {
-    const node = box(), at = target.getBoundingClientRect(), width = document.documentElement.clientWidth, height = document.documentElement.clientHeight;
-    node.style.left = "0px"; node.style.top = "0px"; node.style.visibility = "hidden";
-    document.body.append(node);
-    const size = node.getBoundingClientRect();
-    let top = at.bottom + GAP;
-    if (top + size.height > height - EDGE && at.top - GAP - size.height > EDGE) top = at.top - GAP - size.height;  // no room below: above
-    const left = Math.min(Math.max(EDGE, at.left + at.width / 2 - size.width / 2), width - EDGE - size.width);
-    node.style.left = Math.round(Math.max(EDGE, left)) + "px"; node.style.top = Math.round(top) + "px"; node.style.visibility = "";
-  }
-  function show(target) {
-    let text = target.getAttribute("title");
-    if (!text || !text.trim()) return;
-    hide();
-    owner = target;
-    target.dataset.tipKept = text;
-    if (!target.getAttribute("aria-label") && !target.textContent.trim()) target.setAttribute("aria-label", text.split("\n")[0]);
-    target.removeAttribute("title");  // the browser's own tooltip stays away while the card is up
-    fill(target, text);
-    // A page that refreshes sets the title again while the card is up: move it aside too, and show the new words.
-    watch = new MutationObserver(() => {
-      const fresh = target.getAttribute("title");
-      if (fresh === null) return;
-      target.removeAttribute("title");
-      if (!fresh.trim()) { hide(); target.setAttribute("title", fresh); return; }
-      target.dataset.tipKept = fresh;
-      if (fresh !== text) { text = fresh; fill(target, text); }
-    });
-    watch.observe(target, {attributes: true, attributeFilter: ["title"]});
-  }
-  function fill(target, text) {
-    box().replaceChildren(...text.split("\n").filter((line) => line.trim()).map(cardLine));
-    place(target);
-  }
-  // One line of the card: a short label before the first colon is bold ("finance IST: …"); ✓ and ✗ are green and orange.
+// --- shared small parts of the new look (front-end rework 2026-12, RULES §3, §4) ------------------------------------------------------------------------------------
+// The board's own line icons as SVG nodes (never markup): uiIcon("clock", 14). One 16 px grid, a 1.5 round stroke, the colour of the text. The paths are the board's
+// (live.js, rounds.js, chat.js, desk.js, shell.js, topmenu.js, dock.js); the ones the board had no drawing for are new: plug, hourglass, chart, copy, check, plus, moon,
+// brain, chevron-down, info. An unknown name draws three dots. The size is set inline: page.css gives every <svg> the width of a chart.
+const UI_ICONS = {
+  clock: [16, ["M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2z", "M8 4.8V8l2.2 1.4"]],
+  credits: [16, ["M3 4.6v6.8c0 1.1 2.2 2 5 2s5-.9 5-2V4.6M3 8c0 1.1 2.2 2 5 2s5-.9 5-2", "M13 4.6c0 1.1-2.2 2-5 2s-5-.9-5-2 2.2-2 5-2 5 .9 5 2z"]],
+  hourglass: [16, ["M4 2h8M4 14h8", "M5 2c0 3.2 3 4.2 3 6s-3 2.8-3 6M11 2c0 3.2-3 4.2-3 6s3 2.8 3 6"]],
+  plug: [16, ["M5.8 2v3M10.2 2v3M4 5h8v2.4a4 4 0 0 1-8 0z", "M8 11.4V14"]],
+  reader: [16, ["M2.5 3.5h11v9h-11zM9.5 3.5v9"]],
+  chart: [16, ["M2.5 13.5h11", "M4.5 13.5V8.5M8 13.5V3.5M11.5 13.5V6.5"]],
+  copy: [16, ["M5.5 5.5h7v8h-7z", "M3.5 10.5v-8h7"]],
+  check: [16, ["M3.2 8.4l3 3 6.6-6.8"]],
+  "check-box": [16, ["M2.5 3h11v10h-11z", "M5 8l2 2 4-4"]],
+  plus: [16, ["M8 3v10M3 8h10"]],
+  x: [16, ["M4 4l8 8M12 4l-8 8"]],
+  moon: [16, ["M13.2 9.4A5.6 5.6 0 1 1 6.6 2.8a4.4 4.4 0 0 0 6.6 6.6z"]],
+  sun: [16, ["M8 5.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6zM8 1v1.6M8 13.4V15M1 8h1.6M13.4 8H15M3 3l1.1 1.1M11.9 11.9L13 13M13 3l-1.1 1.1M4.1 11.9L3 13"]],
+  brain: [16, ["M6 3.2a2 2 0 0 0-2.6 2 2.2 2.2 0 0 0-.9 3.6 2.2 2.2 0 0 0 1.4 3.4A2 2 0 0 0 6 13.2V3.2z", "M10 3.2a2 2 0 0 1 2.6 2 2.2 2.2 0 0 1 .9 3.6 2.2 2.2 0 0 1-1.4 3.4 2 2 0 0 1-2.1 1V3.2z", "M6 6.5h1.2M10 6.5H8.8M6 9.5h1.2M10 9.5H8.8"]],
+  bell: [16, ["M4 11V7a4 4 0 1 1 8 0v4l1 1.5H3zM6.5 13.5a1.6 1.6 0 0 0 3 0"]],
+  bolt: [16, ["M9 1.5L3.5 9h4l-.5 5.5L12.5 7h-4z"]],
+  paperclip: [16, ["M13 7.5l-5.2 5.2a3 3 0 0 1-4.3-4.3l5.6-5.5a2 2 0 0 1 2.8 2.8L6.4 11.2a1 1 0 0 1-1.4-1.4l4.8-4.7"]],
+  link: [16, ["M6.6 9.4a3 3 0 0 0 4.2 0l2.2-2.2a3 3 0 0 0-4.2-4.2l-.9.9M9.4 6.6a3 3 0 0 0-4.2 0L3 8.8a3 3 0 0 0 4.2 4.2l.9-.9"]],
+  dots: [16, ["M3 8h.01M8 8h.01M13 8h.01"]],
+  search: [16, ["M7 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM10 10l3 3"]],
+  "search-l": [16, ["M7 12.5a5.5 5.5 0 1 0 0-11 5.5 5.5 0 0 0 0 11zM11 11l3.5 3.5"]],
+  agent: [16, ["M2 2h5v5H2zM9 9h5v5H9zM4.5 7v3.5A1.5 1.5 0 0 0 6 12h3"]],
+  run: [16, ["M3 4l4 4-4 4M8 12h5"]],
+  list: [16, ["M2.5 4h11M2.5 8h11M2.5 12h11"]],
+  history: [24, ["M4.5 12a7.5 7.5 0 1 0 2.2-5.3", "M4.5 4.5v3.2h3.2"]],
+  "chevron-down": [16, ["M4 6.2l4 4 4-4"]],
+  info: [16, ["M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2z", "M8 7.2v3.6M8 5.1h.01"]],
+  filter: [16, ["M2 3h12L9.5 8.5V13l-3-1.5V8.5z"]],
+  sort: [16, ["M5 3v10M2.5 10.5L5 13l2.5-2.5", "M11 13V3M8.5 5.5L11 3l2.5 2.5"]],
+  eye: [16, ["M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z", "M8 6.2a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6z"]],
+};
+function uiIcon(name, size, extra) {
+  const ns = "http://www.w3.org/2000/svg", def = UI_ICONS[name] || UI_ICONS.dots, px = String(size || 16);
+  const svg = document.createElementNS(ns, "svg");
+  for (const [key, value] of Object.entries({viewBox: "0 0 " + def[0] + " " + def[0], width: px, height: px, style: "width:" + px + "px;height:" + px + "px", fill: "none", stroke: "currentColor", "stroke-width": def[0] === 24 ? "1.6" : "1.5", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true", focusable: "false", class: "ic" + (extra ? " " + extra : "")})) svg.setAttribute(key, value);
+  for (const d of def[1]) { const path = document.createElementNS(ns, "path"); path.setAttribute("d", d); svg.append(path); }
+  return svg;
+}
+// A state is one dot and one word (RULES §3): kind = waits | working | running | failed | quiet | paused | done. `tip`: the long sentence, in the hover card.
+function stateDot(kind, word, tip) {
+  const node = h("span", {class: "sdw " + kind, title: tip || null, tabindex: tip ? "0" : null}, kind === "done" ? uiIcon("check", 13) : null, word);
+  return node;
+}
+// "Details: Always / On hover" (F5): how much a row of the board shows at rest. Kept in this browser; the page's <html> carries it as data-details, so CSS alone hides
+// or shows the line (a touch screen always shows it). Default: on hover (the minimal look).
+const DETAILS = (function () {
+  const KEY = "harness.board.details";
+  let mode = "hover";
+  try { mode = localStorage.getItem(KEY) === "always" ? "always" : "hover"; } catch (error) { /* kept for this page only */ }
+  const paint = () => { if (typeof document !== "undefined" && document.documentElement) document.documentElement.setAttribute("data-details", mode); };
+  paint();
+  const watchers = [];
+  return {
+    get: () => mode,
+    set(next) { mode = next === "always" ? "always" : "hover"; try { localStorage.setItem(KEY, mode); } catch (error) { /* this page only */ } paint(); for (const fn of watchers) fn(mode); },
+    watch(fn) { watchers.push(fn); },
+  };
+})();
+
+// --- the hover card (1.7.9; upgraded in the front-end rework, RULES §8) ------------------------------------------------------------------------------------------------
+// One card for every page. Sources: any element with a `title` (its text, line by line; a short label before ": " is bold, ✓ and ✗ are green and orange), or with
+// `data-tip` and a function `_tip` that gives a string or a node (status.js marks, rounds.js icons; built from the page's own data: a hover never asks the server).
+//  - Mouse: it shows after 220 ms of the pointer resting on the element; it stays while the pointer is on the card; it hides 0.3 s after the pointer left both.
+//    Its text can be selected. `data-copy` on the element puts a copy icon after the card's last line (the value, or the element's text); a `[data-copy]` node inside a
+//    built card gets its own copy icon.
+//  - Keyboard: Tab focus opens it at once, Esc closes it.
+//  - Touch: an info-only element (a state, a mark, a number) opens and closes on a tap; an action element (button, link, input) acts on a tap, and a long press (0.5 s)
+//    shows its card instead (the click that follows is dropped). A tap elsewhere closes.
+//  - Four things it keeps up with (the bugs found on the prototype kit):
+//      scroll  a scroll that Tab focus causes moves the card with its element; a scroll of something that does not hold the element changes nothing; any other scroll closes it.
+//      redraw  the element was removed or hidden (the page drew itself again, a menu or a dialog closed): the card closes at once.
+//      menus   a menu item's card sits beside the menu, never over the next item; the item a menu focuses on opening ([role=menu][data-fresh]) shows no card until an arrow key.
+//      dialogs a page's own focus() (a dialog's first field, a menu's first item, the opener after a close) goes through HOVER.quietly(fn): no card opens for it.
+// While the card is up the element's `title` is kept aside (the browser's own slow tooltip stays away) and put back when it hides; a page that sets the title meanwhile
+// gets its new words shown.
+const HOVER = (function hoverCard() {
+  if (typeof document === "undefined") return {quietly: (fn) => fn(), close() {}, open() {}, isOpen: () => false};
+  if (window.HOVER) return window.HOVER;
+  const WAIT = 220, LEAVE = 300, PRESS = 500, GAP = 7, EDGE = 8, GRACE = 200;
+  const SEL = "[title],[data-tip],[data-tip-kept]";  // data-tip-kept: the element whose card is up (its title is kept aside meanwhile)
+  const ACTION = "button,a[href],input,select,textarea,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=switch],[role=checkbox]";
+  let cur = null;  // {target, card, text}
+  let showTimer = 0, hideTimer = 0, pressTimer = 0, liveTimer = 0, suppress = null, lastType = "mouse", quiet = 0, focusAt = 0, watch = null, gone = null;
+
+  const sourceOf = (node) => {
+    const target = node && node.closest ? node.closest(SEL) : null;
+    if (!target || target.closest(".hover-card")) return null;
+    if (target.hasAttribute("data-tip") && typeof target._tip === "function") return target;
+    const text = target.getAttribute("title");
+    return text && text.trim() ? target : (target.dataset.tipKept !== undefined ? target : null);
+  };
+  const isInfo = (target) => !target.matches(ACTION) && !target.closest(ACTION);
+
+  // One line of a text card: a short label before the first colon is bold ("finance IST: …"); ✓ and ✗ are green and orange.
   function cardLine(line) {
     const row = document.createElement("div");
     const at = line.indexOf(": ");
-    const head = at > 0 && at <= 28 ? line.slice(0, at + 1) : "";
+    const head = at > 0 && at <= 28 && !/^https?$/.test(line.slice(0, at)) ? line.slice(0, at + 1) : "";
     if (head) row.append(Object.assign(document.createElement("b"), {textContent: head}), " ");
-    for (const part of (head ? line.slice(at + 2) : line).split(/([\u2713\u2717])/)) {
-      if (part === "\u2713" || part === "\u2717") row.append(Object.assign(document.createElement("span"), {className: part === "\u2713" ? "mk ok" : "mk bad", textContent: part}));
+    for (const part of (head ? line.slice(at + 2) : line).split(/([✓✗])/)) {
+      if (part === "✓" || part === "✗") row.append(Object.assign(document.createElement("span"), {className: part === "✓" ? "mk ok" : "mk bad", textContent: part}));
       else if (part) row.append(part);
     }
     return row;
   }
-  const findTip = (node) => node && node.closest ? node.closest("[title]") : null;
-  let pending = null;  // the element the pointer rests on, waiting for its card
+  function copyButton(value) {
+    const button = h("button", {type: "button", class: "hv-copy", tabindex: "-1", "aria-label": t("ui.copy")}, uiIcon("copy", 13));
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const done = () => { button.classList.add("done"); button.replaceChildren(uiIcon("check", 13)); setTimeout(() => { button.classList.remove("done"); button.replaceChildren(uiIcon("copy", 13)); }, 1200); };
+      const fallback = () => { const box = h("textarea", {style: "position:fixed;opacity:0"}); box.value = value; document.body.append(box); box.select(); try { document.execCommand("copy"); } catch (error) { /* nothing more to try */ } box.remove(); done(); };
+      if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(value).then(done, fallback); else fallback();
+    });
+    return button;
+  }
+  function content(target) {
+    if (target.hasAttribute("data-tip") && typeof target._tip === "function") {
+      const made = target._tip();
+      if (made === null || made === undefined || made === "") return null;
+      return typeof made === "string" ? made.split("\n").filter((line) => line.trim()).map(cardLine) : [made];
+    }
+    const text = target.getAttribute("title") || target.dataset.tipKept || "";
+    return text.trim() ? text.split("\n").filter((line) => line.trim()).map(cardLine) : null;
+  }
+  function fill(card, target) {
+    const parts = content(target);
+    if (!parts) return false;
+    card.replaceChildren(...parts);
+    for (const mark of Array.from(card.querySelectorAll("[data-copy]"))) if (!(mark.nextSibling && mark.nextSibling.classList && mark.nextSibling.classList.contains("hv-copy"))) mark.after(copyButton(mark.getAttribute("data-copy") || mark.textContent.trim()));
+    if (target.hasAttribute("data-copy")) (card.lastElementChild || card).append(copyButton(target.getAttribute("data-copy") || target.textContent.trim()));
+    return true;
+  }
+
+  // --- placing: below the element, centred, inside the window; above when there is no room below; a menu item's card beside the menu
+  function place(card, target) {
+    const width = document.documentElement.clientWidth, height = document.documentElement.clientHeight, at = target.getBoundingClientRect();
+    card.style.left = "0px"; card.style.top = "0px"; card.style.visibility = "hidden";
+    if (!card.isConnected) document.body.append(card);
+    const size = card.getBoundingClientRect();
+    const clampX = (x) => Math.max(EDGE, Math.min(x, width - EDGE - size.width)), clampY = (y) => Math.max(EDGE, Math.min(y, height - EDGE - size.height));
+    const menu = target.closest(".menu,[role=menu]"), side = menu ? menu.getBoundingClientRect() : at;
+    const spots = {
+      down: {x: clampX(at.left + at.width / 2 - size.width / 2), y: at.bottom + GAP, ok: at.bottom + GAP + size.height <= height - EDGE},
+      up: {x: clampX(at.left + at.width / 2 - size.width / 2), y: at.top - GAP - size.height, ok: at.top - GAP - size.height >= EDGE},
+      right: {x: side.right + GAP, y: clampY(at.top), ok: side.right + GAP + size.width <= width - EDGE},
+      left: {x: side.left - GAP - size.width, y: clampY(at.top), ok: side.left - GAP - size.width >= EDGE},
+    };
+    const order = menu ? ["right", "left", "down", "up"] : ["down", "up", "right", "left"];
+    const pick = order.find((name) => spots[name].ok) || "down";
+    card.classList.toggle("up", pick === "up");
+    card.style.left = Math.round(clampX(spots[pick].x)) + "px"; card.style.top = Math.round(clampY(spots[pick].y)) + "px"; card.style.visibility = "";
+  }
+
+  // --- show and hide
+  function open(target) {
+    if (cur && cur.target === target) { clearTimeout(hideTimer); return; }
+    close();
+    const card = h("div", {class: "hover-card", role: "tooltip", id: "hover-card"});
+    if (!fill(card, target)) return;
+    const kept = target.getAttribute("title");
+    if (kept !== null) {
+      target.dataset.tipKept = kept;
+      if (!target.getAttribute("aria-label") && !target.textContent.trim()) target.setAttribute("aria-label", kept.split("\n")[0]);
+      target.removeAttribute("title");  // the browser's own tooltip stays away while the card is up
+    }
+    card.addEventListener("pointerenter", () => clearTimeout(hideTimer));
+    card.addEventListener("pointerleave", (event) => { if (event.pointerType !== "touch") leaveSoon(); });
+    place(card, target);
+    target.setAttribute("aria-describedby", "hover-card");
+    cur = {target, card};
+    // a page that refreshes sets the title again while the card is up: moved aside too, and its new words shown
+    watch = new MutationObserver(() => {
+      const fresh = target.getAttribute("title");
+      if (fresh === null) return;
+      target.removeAttribute("title");
+      if (!fresh.trim()) { close(); target.setAttribute("title", fresh); return; }
+      if (fresh !== target.dataset.tipKept) { target.dataset.tipKept = fresh; fill(card, target); place(card, target); }
+    });
+    watch.observe(target, {attributes: true, attributeFilter: ["title"]});
+    // the element is gone or hidden (the page drew itself again, a menu or a dialog closed): its card goes at once
+    gone = new MutationObserver(() => { if (cur && (!cur.target.isConnected || !cur.target.getClientRects().length)) close(); });
+    gone.observe(document.body, {childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "class", "style"]});
+    if (target.hasAttribute("data-tip") && target.querySelector(".st-run,.live-clock")) liveTimer = setInterval(() => { if (cur && cur.target === target && !hasSelection(cur.card)) { fill(cur.card, target); } }, 1000);  // a card with a running time moves with it
+  }
+  const hasSelection = (card) => { const picked = window.getSelection && window.getSelection(); return Boolean(picked && !picked.isCollapsed && card.contains(picked.anchorNode)); };
+  function close() {
+    clearTimeout(showTimer); clearTimeout(hideTimer); clearInterval(liveTimer); liveTimer = 0;
+    if (watch) { watch.disconnect(); watch = null; }
+    if (gone) { gone.disconnect(); gone = null; }
+    if (!cur) return;
+    const target = cur.target;
+    target.removeAttribute("aria-describedby");
+    if (target.dataset.tipKept !== undefined) { if (target.getAttribute("title") === null) target.setAttribute("title", target.dataset.tipKept); delete target.dataset.tipKept; }
+    cur.card.remove();
+    cur = null;
+  }
+  const leaveSoon = () => { clearTimeout(hideTimer); hideTimer = setTimeout(close, LEAVE); };
+  const wantShow = (target) => { clearTimeout(showTimer); showTimer = setTimeout(() => open(target), WAIT); };
+
+  // --- mouse and pen
   document.addEventListener("pointerover", (event) => {
     if (event.pointerType === "touch") return;
-    const target = findTip(event.target);
-    if (!target || target === owner || target === pending) return;
-    clearTimeout(timer);
-    pending = target;
-    timer = setTimeout(() => { pending = null; show(target); }, WAIT);
+    lastType = event.pointerType || "mouse";
+    if (event.target.closest && event.target.closest(".hover-card")) { clearTimeout(hideTimer); return; }
+    const target = sourceOf(event.target);
+    if (!target) return;
+    if (cur && cur.target === target) { clearTimeout(hideTimer); return; }
+    wantShow(target);
   }, true);
   document.addEventListener("pointerout", (event) => {
-    const into = event.relatedTarget;
-    const holder = owner || pending;
-    if (!holder || (into && holder.contains(into))) return;  // still inside the element
-    clearTimeout(timer); pending = null;
-    if (owner) hide();
+    if (event.pointerType === "touch") return;
+    const to = event.relatedTarget;
+    if (cur && to && (cur.card.contains(to) || cur.target.contains(to))) return;  // still on the element or on its card
+    const from = event.target.closest ? event.target.closest(".hover-card, " + SEL) : null;
+    if (!from) return;
+    if (to && from.contains(to)) return;
+    clearTimeout(showTimer);
+    if (cur && (cur.target === from || cur.card === from || cur.target.contains(from))) leaveSoon();
   }, true);
-  document.addEventListener("focusin", (event) => { const target = findTip(event.target); if (target && target.matches(":focus-visible")) show(target); }, true);
-  document.addEventListener("focusout", () => hide(), true);
-  document.addEventListener("keydown", (event) => { if (event.key === "Escape") hide(); }, true);
-  document.addEventListener("scroll", () => hide(), true);
-  document.addEventListener("pointerdown", () => hide(), true);
+  // --- keyboard
+  document.addEventListener("focusin", (event) => {
+    focusAt = performance.now();
+    const target = sourceOf(event.target);
+    if (!target || quiet) return;
+    if (target.closest("[role=menu][data-fresh]")) return;  // the first item of a menu that has just opened: wait for the first arrow key
+    if (target.matches(":focus-visible")) { clearTimeout(showTimer); open(target); }
+  }, true);
+  document.addEventListener("keydown", (event) => {
+    if (/^(Arrow(Up|Down)|Home|End)$/.test(event.key)) { const menu = event.target.closest && event.target.closest("[role=menu][data-fresh]"); if (menu) delete menu.dataset.fresh; }
+    if (event.key === "Escape" && cur) close();
+  }, true);
+  document.addEventListener("focusout", (event) => {
+    if (cur && cur.target === sourceOf(event.target) && !(event.relatedTarget && cur.card.contains(event.relatedTarget))) close();
+  }, true);
+  // --- touch: a tap on an info element, a long press on an action element
+  document.addEventListener("pointerdown", (event) => {
+    lastType = event.pointerType || "mouse";
+    const inCard = event.target.closest && event.target.closest(".hover-card");
+    if (event.pointerType !== "touch") { if (!inCard) close(); return; }
+    clearTimeout(pressTimer);
+    const target = sourceOf(event.target);
+    if (!inCard && (!target || !isInfo(target)) && !(cur && cur.target === target)) close();
+    if (!target || isInfo(target)) return;
+    const x = event.clientX, y = event.clientY;
+    pressTimer = setTimeout(() => { suppress = target; open(target); }, PRESS);
+    const cancel = (up) => {
+      if (up.type === "pointermove" && Math.hypot(up.clientX - x, up.clientY - y) < 10) return;
+      clearTimeout(pressTimer);
+      for (const name of ["pointermove", "pointerup", "pointercancel"]) document.removeEventListener(name, cancel);
+    };
+    for (const name of ["pointermove", "pointerup", "pointercancel"]) document.addEventListener(name, cancel);
+  }, true);
+  document.addEventListener("click", (event) => {
+    if (suppress && suppress.contains(event.target)) { suppress = null; event.preventDefault(); event.stopPropagation(); return; }  // the long press showed the card: the action does not run
+    suppress = null;
+    if (lastType !== "touch") return;
+    if (event.target.closest && event.target.closest(".hover-card")) return;
+    const target = sourceOf(event.target);
+    if (target && isInfo(target)) { if (cur && cur.target === target) close(); else open(target); }
+    else if (!target) close();
+  }, true);
+  document.addEventListener("contextmenu", (event) => { if (lastType === "touch" && sourceOf(event.target)) event.preventDefault(); });
+  // --- scroll: Tab focus that brings the element into view moves the card with it; a scroll that does not hold the element changes nothing; any other scroll closes it
+  document.addEventListener("scroll", (event) => {
+    if (!cur) return;
+    const from = event.target;
+    if (from && from.nodeType === 1 && (from.closest(".hover-card") || !from.contains(cur.target))) return;
+    const held = cur.target.contains(document.activeElement) && document.activeElement !== document.body;
+    if (held && (cur.target.matches(":focus-visible") || performance.now() - focusAt < GRACE)) place(cur.card, cur.target);
+    else close();
+  }, true);
+  window.addEventListener("resize", () => close());
+
+  // run fn (a page's own focus() call) without a card opening for it
+  function quietly(fn) { quiet++; try { return fn(); } finally { quiet--; } }
+  const api = {quietly, close, open, isOpen: () => Boolean(cur), current: () => (cur ? cur.card : null)};
+  window.HOVER = api;
+  return api;
 })();

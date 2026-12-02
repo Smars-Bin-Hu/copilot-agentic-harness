@@ -1184,7 +1184,7 @@ class QuietSpeedTests(TaskCase):
         self.assertEqual(len(counted), 2)
 
     def test_the_pages_that_watch_the_checks_say_so(self) -> None:
-        for name in ("enter.js", "wizard.js", "settings.js"):
+        for name in ("enter.js", "wizard.js"):  # (front-end rework) the account left the foot of Settings: its Copilot place is the wizard's page, which watches the checks
             self.assertRegex((WEB / name).read_text(encoding="utf-8"), r"live: true|READY\.fetch\(true", name)  # 1.9.x: through `READY.fetch(true)`, which asks `/api/ready {live: true}` or reads the `ready:live` topic
         for name in ("readybar.js", "topmenu.js"):
             text = (WEB / name).read_text(encoding="utf-8")

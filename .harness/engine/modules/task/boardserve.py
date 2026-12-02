@@ -63,17 +63,19 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 from urllib.request import Request, urlopen
 
 from core import ahp, approvals, company, config, messages, outbox, reach, registry, state, targets, tasks, toolpacks, user
-from core import agenthost, copilotacct, filecache, ghauth, launchenv, meter, pace
+from core import agenthost, copilotacct, filecache, ghauth, launchenv, meter, notify, pace, watches
 from core import connections as conn_core
 from core.logs import session_log_path
 from core.state import state_path as session_state_path
 from core.paths import board_serve_file, board_serve_port, utc_now
+from core.procrun import pid_alive  # noqa: F401 - moved to core (1.9, the long job watch reads it without the board); kept here for its callers
 
 from core import company, programs as core_programs, reinstall, setup as core_setup, shortcmd, skillboard, wizard as core_wizard
 
 from . import chatrounds, testrecord
 from . import boardlook, boardstream, boardtopics, hookserve, judgeguard, taskparts
 from . import kbview
+from . import thinkfacts, thinklevel
 from . import bundlejob, setupjob
 from . import taskfileedit
 from . import skillsend
@@ -98,7 +100,7 @@ KNOWN_POST = frozenset((
     "/api/intake", "/api/integrity", "/api/kb", "/api/language", "/api/live", "/api/machine", "/api/making", "/api/meter", "/api/pair", "/api/queue",
     "/api/reach", "/api/ready", "/api/reboard", "/api/reopen", "/api/report/save", "/api/resume", "/api/rewind", "/api/rounds", "/api/run", "/api/send", "/api/setting",
     "/api/setup", "/api/shutdown", "/api/skill", "/api/status", "/api/steer", "/api/stop", "/api/subagents", "/api/super", "/api/super/ask", "/api/super/history",
-    "/api/super/history/act", "/api/super/learned", "/api/super/loops", "/api/super/preview", "/api/super/pulse", "/api/super/recharge", "/api/super/route", "/api/super/seen", "/api/super/send",
+    "/api/super/history/act", "/api/think", "/api/super/learned", "/api/super/loops", "/api/super/preview", "/api/super/pulse", "/api/super/recharge", "/api/super/route", "/api/super/seen", "/api/super/send",
     "/api/super/settings", "/api/super/day", "/api/super/talk", "/api/super/undo", "/api/super/unqueue", "/api/tell", "/api/term", "/api/title", "/api/undo", "/api/unqueue", "/api/verdict", "/api/void", "/api/wall",
     "/api/wallfolder", "/api/wallpick", "/api/stream", "/api/state", "/api/notice", "/api/part", "/api/look",
 ))  # 1.9.x: the POST paths the handler answers; the meter names any other path `http POST other` (test_meter checks this list against the handler)
@@ -142,6 +144,7 @@ ALL_AT_ONCE = ("offwork", "onwork")  # every task at once (`task offwork`, `task
 BUILTIN = ("send", "answer", "steer", "stop", "create", "confirm", "question")  # the buttons that talk to the chat (1.6) and the "new task" button (B73): always offered by a served board, not a setting; each is a POST of a paired browser
 DESK_REFRESH = 3  # seconds between two reads of a task page (10 until 1.7.26: a state that came from a hook, such as "waits for your answer", showed up about 7 seconds late)
 REFRESH = 3  # seconds between two boards in the browser when `board.refresh_seconds` of the task policy says nothing
+UNDO_SECONDS = 15  # (front-end rework 2026-12) how long a change of the Connections page can be undone: the page shows Undo for 10 s; the board keeps the old values a little longer
 # The pages may run their own inline script and talk to this server only: an agent's text drawn on a page cannot load
 # or send anything elsewhere, even if it ever got past the drawing (which uses textContent only).
 # 'self' framing: the board page shows a task page (`/task/<name>?embed=1`) inside itself. No other site can frame any page of this server (frame-ancestors 'self' is the same origin only).
@@ -192,6 +195,13 @@ def listen_notices(fn: Callable[..., None]) -> None:
     from core import notify
     notify.listen(fn)
 
+
+
+def seen_by_page(link: Any, task: str) -> None:
+    """chat-reclaim: a task page asked for `task`, so the link keeps its chat in use (`VsLink.seen`). A link without it (a test's fake) is left alone."""
+    note = getattr(link, "seen", None)
+    if callable(note):
+        note(task)
 
 class Fallback(CommandError):
     """A send that was not done: the reason, and the text the person may copy to VS Code by hand."""
@@ -437,6 +447,7 @@ class Board:
         self.bundle_job = bundlejob.Auto(root, after=lambda: self.apply_local())  # (1.8.34) the bundle the recipe asks for is made here, not by a press
         self.setup_job.on_done = lambda: self.bundle_job.kick(True)
         self.tested: Dict[str, Any] = {}  # alias -> (the values that passed a test, when): Servers saves only those (1.7.10)
+        self.conn_undo: Dict[str, Tuple[float, Dict[str, Optional[str]]]] = {}  # (front-end rework 2026-12) code -> (when, the .env keys a change of the Connections page wrote, as they were): Undo, memory only
         self.short_kept: Optional[Dict[str, Any]] = None
         self.short_at = 0.0
         self.kb_view = kbview.View(root)
@@ -1013,6 +1024,20 @@ class Board:
         if row.get("status") == "open" and (row.get("chat") or {}).get("state") == "busy" and "steer" in self.served:  # the agent is at work in the chat: say something to it, or stop it
             row["actions"] = [item for item in row["actions"] if item["action"] not in ("steer", "stop")] + [{"action": "steer", "command": ""}, {"action": "stop", "command": ""}]
 
+    def _think_rows(self, rows: List[Dict[str, Any]]) -> None:
+        """(1.9) `think` on every open row: the thinking level and what the mark shows (`thinkfacts.light`). From what the rows and the link already hold: no file, no clock."""
+        try:
+            held, who, models = thinkfacts.rules(self.root), thinkfacts.mode(self.root), self.link.model_list()
+        except Exception:  # noqa: BLE001 - a mark is a help: the rows go without it
+            return
+        for row in rows:
+            if row.get("status") != "open":
+                continue
+            try:
+                row["think"] = thinkfacts.light(self.root, row, models, held, who)
+            except Exception:  # noqa: BLE001
+                pass
+
     def _cid_row(self, row: Dict[str, Any]) -> None:
         cid = self.link.cid_of(str(row.get("name") or ""))  # 1.9.x: the row of a task the page made carries the cid of that call, so the page's pending row goes in the frame the real one comes
         if cid:
@@ -1026,6 +1051,7 @@ class Board:
         (by `id`), what a partial build needs to find the order again: the key of the list before the first step (`k0`), after the chat's word (`k1`) and after the asks (`k2`), and whether the
         step changed the row's state (`moved`) or the row waits for an ask (`asked`). `sort`: sort the list between the steps as the full build does."""
         self.link.overlay(rows)
+        self._think_rows(rows)
         info: Dict[int, Dict[str, Any]] = {}
         for row in rows:
             self._cid_row(row)
@@ -1349,6 +1375,120 @@ class Board:
     def start_sweeper(self) -> None:
         threading.Thread(target=self.sweep_loop, daemon=True, name="board-sweep").start()
 
+    # --- watched jobs (1.9, the long job watch: core/watches.py) ------------------------------------------------------
+
+    WATCH_IDLE_S = 60.0  # the longest the watcher sleeps: a job handed over meanwhile is noticed at once (`watch` notice) or by then
+    WATCH_JUMP_S = 120.0  # the clock moved this much more than the sleep: the computer slept; every job is looked at at once (LJ-8)
+
+    def watch_heard(self, task: str, part: str) -> None:
+        """A notice of a command (`/api/notice`, boardstream.notice): `watch` means a job was handed over: the watcher looks now (LJ-2). Only sets a flag.
+        Not a listener of core.notify: a listener in this process would keep the process's own notices from going out (notify sends only when nobody listens), and jobs are handed over by commands only."""
+        nudge = getattr(self, "watch_nudge", None)
+        if part == "watch" and nudge is not None:
+            nudge.set()
+
+    def watch_wait(self, seconds: float) -> bool:
+        """Sleep until the next look is due, a job is handed over, or the board stops (True)."""
+        self.watch_nudge.wait(seconds)
+        self.watch_nudge.clear()
+        return self.sweeping.is_set()
+
+    def watch_loop(self, wait: Optional[Callable[[float], bool]] = None, clock: Callable[[], float] = time.time) -> None:
+        """`bg.watch`: look at the watched jobs whose look is due, one after another, and wake the chats whose jobs ended. A start of the board (and a wake from sleep) looks at every
+        watched job at once (LJ-8). One thread for all tasks; the reads run outside every lock."""
+        wait = wait or self.watch_wait
+        try:
+            watches.look_all_now(self.root)
+            watches.calling_to_unsure(self.root)  # a board that stopped while it was sending: whether it went is not known; never sent again by the board
+        except Exception:  # noqa: BLE001
+            pass
+        while True:
+            with meter.timed("bg.watch"):
+                try:
+                    delay = self.watch_once()
+                except Exception:  # noqa: BLE001 - a look must not end the thread
+                    delay = self.WATCH_IDLE_S
+            before = clock()
+            if wait(delay):
+                return
+            if clock() - before > delay + self.WATCH_JUMP_S:
+                try:
+                    watches.look_all_now(self.root)
+                except Exception:  # noqa: BLE001
+                    pass
+
+    def watch_once(self, now: Optional[float] = None) -> float:
+        """One round: the looks that are due, then the wakes. Returns how long to sleep."""
+        fixed = now
+        now = time.time() if now is None else now
+        skip = getattr(self, "watch_skip", None)
+        if skip is None:
+            skip = self.watch_skip = {}  # (task, id) -> until when: a job whose look and whose error mark both failed (a lock) is not tried again every second
+        for name, watch_id in watches.due(self.root, now):
+            if skip.get((name, watch_id), 0) > now:
+                continue
+            found = tasks.read(self.root, f"{tasks.TASKS_DIR}/{name}") or {}
+            if found.get("status") != "open":  # closed, archived or gone: no more looks (its record stays in the task folder)
+                watches.set_state(self.root, name, watch_id, watches.STOPPED, why="job.task_closed")
+            else:
+                try:
+                    watches.look(self.root, name, watch_id, now=time.time() if fixed is None else fixed)  # each look's own time: the reads before it may have taken minutes
+                except Exception:  # noqa: BLE001 - one job's look must not stop the others: it counts as an error and waits its interval, or it would run again at once
+                    try:
+                        watches.look_failed(self.root, name, watch_id, now)
+                    except Exception:  # noqa: BLE001
+                        skip[(name, watch_id)] = now + self.WATCH_IDLE_S
+                    continue
+            notify.changed(self.root, name, "wait")
+        for name in set(watches.all_tasks(self.root)):
+            try:
+                self.watch_wake(name)
+            except Exception:  # noqa: BLE001
+                continue
+        nxt = watches.next_due(self.root)
+        if skip:
+            skip = {key: until for key, until in skip.items() if until > time.time()}
+            self.watch_skip = skip
+        return self.WATCH_IDLE_S if nxt is None else max(5.0 if skip else 1.0, min(self.WATCH_IDLE_S, nxt - time.time()))
+
+    def watch_wake(self, name: str) -> str:
+        """LJ-13 to LJ-17: wake the task's chat once for its ended jobs. A chat at work is left alone: the Stop hook tells it at the end of its turn (Q6). The jobs are marked
+        `calling` before the send; a send with no clear answer is marked `unsure` and never sent again by the board (the page offers it to the person). Returns what happened."""
+        ready = watches.ready_to_wake(self.root, name)
+        if not ready:
+            return ""
+        task = f"{tasks.TASKS_DIR}/{name}"
+        if (tasks.read(self.root, task) or {}).get("status") != "open":
+            return ""
+        if not self.link.check(task, "steer"):  # at work: the Stop hook tells it
+            return "busy"
+        text = watches.wake_text(self.root, name, ready, lambda key, **values: say(key, **values))  # before any mark: a text that cannot be made leaves the jobs as they were
+        ids = [item["id"] for item in ready if watches.told(self.root, name, item["id"], "calling")]
+        if len(ids) != len(ready):  # another route (the Stop hook, the person's message, the wait) took some meanwhile: tell only what is still ours
+            ready = [item for item in ready if item["id"] in ids]
+            if not ready:
+                return ""
+            text = watches.wake_text(self.root, name, ready, lambda key, **values: say(key, **values))
+        why, _words = self.wake_reason(task, text)
+        mark = "message" if not why else ("unsure" if why in ("timeout", "unsure", "error") else "")
+        for watch_id in ids:
+            self.watch_mark(name, watch_id, mark)
+        notify.changed(self.root, name, "wait")
+        return mark or why
+
+    def watch_mark(self, name: str, watch_id: str, how: str) -> None:
+        """Set the `told` of a job the board was calling for: `message` (it went), `unsure`, or "" (refused for a plain reason: tried again at the next round)."""
+        def change(items: List[Dict[str, Any]]) -> None:
+            for item in items:
+                if item.get("id") == watch_id and item.get("told") == "calling":
+                    item.update(told=how, told_at=time.time())
+
+        watches.update(self.root, name, change)
+
+    def start_watcher(self) -> None:
+        self.watch_nudge = threading.Event()  # set by `/api/notice` (`watch`: a command handed a job over) and by the stop
+        threading.Thread(target=self.watch_loop, daemon=True, name="board-watch").start()
+
     def close_promoted(self) -> List[str]:
         """The promote is the acceptance of a development task: when it is done, the agent has stopped and nothing else waits, the board closes the task (1.7.38, C12 Q14). At most once in a few seconds."""
         now = time.monotonic()
@@ -1491,6 +1631,7 @@ class Board:
 
     def decorated(self, found: Dict[str, Any]) -> Dict[str, Any]:
         """What the board adds to the task's keys: its chat, the sub-agent line, the host's state, the wait and the ask, the steer and stop buttons, the settings. Shared by `_desk` and the `core` part."""
+        seen_by_page(self.link, found["task"])  # chat-reclaim: an open task page keeps its chat in use
         chat = self.link.chat_of(found["task"], found["name"])
         recent = chat.pop("recent", "")
         sub = chat.pop("sub", None) or tasksub.from_hooklog(self.root, tasks.read(self.root, found["task"]) or {})  # the chat's own line; else the hook log's
@@ -1505,7 +1646,20 @@ class Board:
             found["actions"] = [item for item in found["actions"] if item["action"] not in ("steer", "stop")] + [{"action": "steer", "command": ""}, {"action": "stop", "command": ""}]
         found["settings"] = self.settings_of(found["task"])
         found["reply_lang"] = chatsend.reply_of(self.root, found["task"])
+        row = self.peek_row(found["name"])  # the head of the task page: time and credits of all rounds, and the brain level when the board has one (memory only, never a build)
+        found["brief"] = (row or {}).get("brief") or found.get("brief")
+        if isinstance((row or {}).get("think"), dict):
+            found["think"] = row["think"]
         return found
+
+    def peek_row(self, name: str) -> Optional[Dict[str, Any]]:
+        """The row of the task in the hub's last snapshot, from memory (`peek` never builds); None without one."""
+        try:
+            snap = self.hub.peek() if self.hub is not None and hasattr(self.hub, "peek") else None
+            found = snap["rows"].get(name) if snap is not None else None
+            return found if isinstance(found, dict) else None
+        except Exception:  # noqa: BLE001 - the head then shows no numbers
+            return None
 
     def part_value(self, name: str, part: str) -> Dict[str, Any]:
         """The keys of one part of the task page (1.9.x, taskparts). `core` is decorated like the desk and tells the hub when the page is behind its row."""
@@ -1556,6 +1710,7 @@ class Board:
     def part_link_view(self, task: str, name: str) -> Dict[str, Any]:
         """1.9.x: what `decorated` shows of the chat link and of the board's own "starting" mark, for the signature of `core`. All memory (the link's own lock, no file, no call to the host)."""
         link = self.link
+        seen_by_page(link, task)  # chat-reclaim: an open task page keeps its chat in use
         with self.started_lock:
             began = self.started.get(task)
             starting = [began["what"], began["since"]] if began else None
@@ -1623,6 +1778,13 @@ class Board:
     def set_language(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """The `language` setting of the harness (`en` or `zh`), written to `user.override.json` next to what the person already keeps there, as `task archive --remember` does. A paired browser only.
         The board reads it again at once (`sync_language`), so the answer already carries the new language and an open page loads its texts again."""
+        if "models" in data:  # (1.9) who picks the model: `harness` (the default; the person has the brain slider) or `me`. Kept in the same file as the language; alone, or with a language
+            who = str(data.get("models") or "").strip().lower()
+            if who not in thinkfacts.MODES:
+                raise CommandError(say("serve.refused.request"))
+            self.keep_override(thinkfacts.MODE_KEY, who)
+            if "language" not in data:
+                return {"language": messages.language(), "models": thinkfacts.mode(self.root)}
         wanted = str(data.get("language", "")).strip().lower()
         if wanted not in messages.LANGUAGES:
             raise CommandError(say("serve.language.bad"))
@@ -1631,7 +1793,7 @@ class Board:
             raise CommandError(say("serve.language.env", name=messages.ENVIRONMENT))  # the environment wins over the file: writing the file would change nothing
         self.keep_override("language", wanted)
         self.language_stamp = []  # the file is new: read it at once
-        return {"language": self.sync_language()}
+        return {"language": self.sync_language(), "models": thinkfacts.mode(self.root)}
 
     def set_wall_folder(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """The folder the wallpaper is read from (a paired browser only). Empty: no wallpaper folder. A path that is not a folder on this computer is refused and nothing is written.
@@ -1852,9 +2014,17 @@ class Board:
             result["agent"] = self.after_decision(task, stood, messages.text("desk.outbox.tell.body", codes=", ".join(code for code, _place in stood)))
         return result
 
-    def act(self, action: str, task: str, step: str, code: str = "", n: Any = None, env_name: str = "", who: str = "", reason: str = "", note: str = "", seen: Any = None, void: bool = False, voids: Any = None, no_wake: bool = False) -> Dict[str, Any]:
-        """Run one action. `no_wake` (approve-plan only, 1.8): the person will switch autorun on next, so the board sends the agent nothing. `step`: `preview` or `act` for an approval; pause and resume act at once. `env_name` and `who` (agent or person) are for `test runner` only; `reason` and `note` for `dismiss action`;
+    def act(self, action: str, task: str, step: str, code: str = "", n: Any = None, env_name: str = "", who: str = "", reason: str = "", note: str = "", seen: Any = None, void: bool = False, voids: Any = None, no_wake: bool = False, words: str = "", think: Any = None) -> Dict[str, Any]:
+        """Run one action. `no_wake` (approve-plan only, 1.8): the person will switch autorun on next, so the board sends the agent nothing. `words` and `think` (1.9, an approval that wakes the agent): what the person
+        adds for the agent, sent with the go-on message, and the thinking level to keep on the task from now. Both are checked before the approval is made, and neither is used with `no_wake`. `step`: `preview` or `act` for an approval; pause and resume act at once. `env_name` and `who` (agent or person) are for `test runner` only; `reason` and `note` for `dismiss action`;
         `seen` for `approve-action` only: what the person saw when they pressed View (`outbox.approve_action`)."""
+        if step == "act" and not no_wake and (words or think is not None):
+            if len(words) > chatsend.MAX_NOTE:
+                raise CommandError(self.refusal("text.long"))
+            if think is not None and (isinstance(think, bool) or not isinstance(think, int) or think not in thinklevel.LEVELS):
+                raise CommandError(say("serve.refused.request"))
+        if no_wake:
+            words, think = "", None
         if action in ALL_AT_ONCE:
             if "pause" not in self.actions:
                 raise CommandError(say("serve.action.off", action=action))
@@ -1970,7 +2140,9 @@ class Board:
                 pass
             result["agent"] = "none"
         elif step == "act" and action in WAKING:  # 1.7.38, C13 RB-2: a decision that moves the task on wakes the agent by itself, as an approved call does: no second click on "tell the agent"
-            self.wake_soon(str(result.get("task") or task))  # 1.7.43: in the background; the decision is answered at once, not after VS Code took the message (up to JOB_WAIT on a
+            if think is not None:
+                self.think_keep(str(result.get("task") or task), think)
+            self.wake_soon(str(result.get("task") or task), words)  # 1.7.43: in the background; the decision is answered at once, not after VS Code took the message (up to JOB_WAIT on a
             result["agent"] = "sending"  # work computer). A message that does not go leaves the "go on" card, as before
         if stood and stood.get("task"):
             place = self.place_of(stood)
@@ -2076,7 +2248,7 @@ class Board:
             task_ops.note(again, "title", title or "-")
         return {"title": title}
 
-    def wake_soon(self, task: str) -> None:
+    def wake_soon(self, task: str, words: str = "") -> None:
         """Send the go-on of `wake_go` in the background, and say "starting" from now (1.8.5): on a work computer VS Code can take its time to take the message, and the page must not show the
         go-on card meanwhile. When the message does not go, the mark goes and the card comes back."""
         pre = self.before(task)
@@ -2085,7 +2257,7 @@ class Board:
             mark = self.started.get(task)
 
         def run() -> None:
-            if self.wake_go(task) != "message":
+            if self.wake_go(task, words) != "message":
                 with self.started_lock:
                     if self.started.get(task) is mark:
                         del self.started[task]
@@ -2093,7 +2265,7 @@ class Board:
         self.woken = threading.Thread(target=run, name="board-wake", daemon=True)
         self.woken.start()
 
-    def wake_go(self, task: str) -> str:
+    def wake_go(self, task: str, words: str = "") -> str:
         """The person confirmed the requirement, approved the plan or approved the promote (1.7.38, C13 RB-2): the task now waits with a `go-*` mark, "tell the agent to go on". The board sends that message itself,
         the one the button would send (`kind` go: the fixed text, the notes of the person, the model of the task). `message` when it went; "" when it could not (no chat, VS Code closed, the chat is busy, nothing to send):
         the mark stays and the card still offers the button, so nothing is lost. Never raises."""
@@ -2101,7 +2273,7 @@ class Board:
             found = tasks.read(self.root, task) or {}
             if tasklife.waiting(self.root, task, found)["why"] not in chatsend.GO:
                 return ""
-            self.send({"task": task, "kind": "go", "lang": ""})
+            self.send({"task": task, "kind": "go", "lang": "", "note": words})  # (1.9) `words`: what the person typed in the approval window, as a note of the message
             return "message"
         except Exception:  # noqa: BLE001 - the decision is made; the button is the way back
             return ""
@@ -2184,7 +2356,7 @@ class Board:
         try:
             found = tasks.read(self.root, task) or {}
             made = chatsend.prepare(self.root, task, "answer", "", "", text, "", with_drafts=False)
-            model = chatsend.model_of(found)
+            model, _think = thinkfacts.pick(self.root, self.link, task, found)
             done = self.link.dispatch("steer", task, made["text"], model, [])
         except vslink.Refused as error:
             if error.why == "not-busy" and self.wake(task, text):  # its turn ended a moment ago
@@ -2248,23 +2420,27 @@ class Board:
 
     def wake_why(self, task: str, text: str) -> str:
         """`wake`, saying why it could not, in the person's words ("" when it went; 1.8.55: the card shows the reason)."""
+        return self.wake_reason(task, text)[1]
+
+    def wake_reason(self, task: str, text: str) -> Tuple[str, str]:
+        """`wake_why`, with the refusal's code first (`vslink.Refused.why`; `error` for any other failure; ("", "") when it went)."""
         try:
             found = tasks.read(self.root, task) or {}
             made = chatsend.prepare(self.root, task, "answer", "", "", text, "", with_drafts=False)
-            model = chatsend.model_of(found)
             pre = self.before(task)
-            done = self.link.dispatch("send", task, made["text"], model, [])
-            self.begin(task, "wake", pre)
+            went = self.placed(task, found, made, [], "send")  # (1.9) a cold, long chat goes on in a new one; a warm, full one is compacted first
+            done, model, think = went["done"], went["model"], went["think"]
+            self.begin(task, "newchat" if went["kind"] else "wake", pre)
         except vslink.Refused as error:
-            return self.tell_refusal(error.why)
+            return error.why or "error", self.tell_refusal(error.why)
         except Exception as error:  # noqa: BLE001 - see above
-            return ahp_scrub(error) or say("send.refused.timeout")
+            return "error", ahp_scrub(error) or say("send.refused.timeout")
         try:
             tasklife.set_waiting(self.root, task, None)  # it works again; the card of the wait is gone with the answer
         except Exception:  # noqa: BLE001
             pass
-        self.sent(task, found, "answer", made["text"], done, {"why": "", "lang": made["lang"], "model": model or {}, "drafts": 0, "files": [], "by": "board"})
-        return ""
+        self.sent(task, found, went["kind"] or "answer", went["text"], done, {"why": "", "lang": made["lang"], "model": model or {}, "drafts": 0, "files": [], "by": "board", **({"think": think} if think else {}), **({"place": went["place"]} if went["place"] else {})})
+        return "", ""
 
     # --- talking to the chat (B72) ---------------------------------------------------------------------------------
 
@@ -2329,7 +2505,10 @@ class Board:
         if step == "list":
             return servers_view(self.root, self.link.status().get("ready", False))
         if step == "test":
-            found = conn_core.test(self.root, alias, given, server=dict(own, own=True) if own else None, saved=bool(data.get("saved")))
+            saved, trying = bool(data.get("saved")), given
+            if own and saved:  # (front-end rework 2026-12) Edit tests with the sign-in kept and what was typed again over it; a way in that changed keeps nothing of the old one
+                trying, saved = conn_core.edit_identity(self.root, alias, own, given), False
+            found = conn_core.test(self.root, alias, trying, server=dict(own, own=True) if own else None, saved=saved)
             if found["state"] in ("ok", "mcp"):  # an MCP connection has nothing to test here: what is kept is the connection itself
                 self.tested[alias] = (stamp, time.time(), found.get("who", ""))
             if data.get("saved") and not own and found["state"] != "mcp":  # a test of what is kept here says how that connection is now (1.7.38)
@@ -2339,20 +2518,45 @@ class Board:
                 if found["kept"] and found.get("timeout"):
                     found["kept_why"] = "no-answer"  # 1.7.38 (C13 D3-1): saved, not tested yet: no answer
             return found
-        if step == "save":
+        if step in ("save", "edit"):  # edit (front-end rework 2026-12): a connection of one's own changes, with the same checks as one added (the fields above, a test passed in the last 15 minutes)
             passed = self.tested.get(alias)
             if not passed or passed[0] != stamp or time.time() - passed[1] > 900:
                 raise ValueError(say("connections.save.untested"))
-            conn_core.save(self.root, alias, given, own, who=passed[2] if len(passed) > 2 else "")
+            if step == "edit" and own is None:
+                raise ValueError(say("serve.refused.request"))
+            before = conn_core.snapshot(self.root)
+            if step == "edit":
+                conn_core.edit(self.root, alias, own or {}, given, who=passed[2] if len(passed) > 2 else "")
+            else:
+                if own is not None and alias in conn_core.listed(self.root):  # Add never writes over a connection that is there: that is Edit
+                    raise ValueError(say("connections.alias.taken", alias=alias))
+                conn_core.save(self.root, alias, given, own, who=passed[2] if len(passed) > 2 else "")
             self.tested.pop(alias, None)
             self.note_reach(alias, {"state": "ok", "why": "", "who": passed[2] if len(passed) > 2 else ""}, own)  # it passed the test just before: the old failure is gone
-            return {"saved": alias}
+            return {"saved": alias, "undo": self.keep_undo(before)}
         if step == "forget":
+            before = conn_core.snapshot(self.root)
             conn_core.forget(self.root, alias)
-            return {"forgot": alias}
+            return {"forgot": alias, "undo": self.keep_undo(before)}
+        if step == "forget-signin":  # Forget my sign-in (front-end rework 2026-12): the account and password only; the connection stays
+            before = conn_core.snapshot(self.root)
+            conn_core.forget_signin(self.root, alias)
+            return {"forgot": alias, "undo": self.keep_undo(before)}
+        if step == "delete":  # Delete connection (front-end rework 2026-12): one of the person's own only, never one the company or a tool pack lists; the page asked first
+            before = conn_core.snapshot(self.root)
+            conn_core.delete(self.root, alias)
+            self.tested.pop(alias, None)
+            return {"deleted": alias, "undo": self.keep_undo(before)}
+        if step == "undo":  # the last change of this page, back as it was, for UNDO_SECONDS; the values never left the board
+            kept = self.conn_undo.pop(str(data.get("undo") or ""), None)
+            if not kept or time.time() - kept[0] > UNDO_SECONDS:
+                raise ValueError(say("connections.undo.late"))
+            conn_core.restore(self.root, kept[1])
+            return {"undone": True}
         if step == "forget-tool":  # the sign-in of a program shared by the connections of a type (1.7.37)
+            before = conn_core.snapshot(self.root)
             conn_core.forget_tool(self.root, str(data.get("program") or ""))
-            return {"forgot": str(data.get("program") or "")}
+            return {"forgot": str(data.get("program") or ""), "undo": self.keep_undo(before)}
         if step == "export":  # one's own connections in the form of connections.json (Tools, Connections, Export): no identity
             return conn_core.export(self.root)
         if step == "share":  # into the company pack: the server only, never the identity (knowledge base, Pack for colleagues)
@@ -2374,6 +2578,18 @@ class Board:
                 out["why"] = say("machine.host.waiting", names=", ".join(host.get("busy") or []))
             return out
         raise ValueError(say("serve.refused.request"))
+
+    def keep_undo(self, before: Dict[str, str]) -> str:
+        """(front-end rework 2026-12) What a change of the Connections page wrote, with the values from before it, kept in memory for UNDO_SECONDS under a code the page gets. "" when nothing changed."""
+        back = conn_core.changed_since(before, self.root)
+        now = time.time()
+        for code in [code for code, (at, _) in self.conn_undo.items() if now - at > UNDO_SECONDS]:
+            self.conn_undo.pop(code, None)
+        if not back:
+            return ""
+        code = secrets.token_hex(8)
+        self.conn_undo[code] = (now, back)
+        return code
 
     def note_reach(self, alias: str, found: Dict[str, Any], own: Optional[Dict[str, Any]] = None) -> None:
         """Keep what a test of a connection found out beside the probes' answers (`core.reach.record`). A connection with no environment of the list is not recorded."""
@@ -2559,6 +2775,8 @@ class Board:
         step = str(data.get("step", ""))
         if step == "list":
             return {"skills": skillboard.skills(self.root)}
+        if step == "menu":  # the `/ Skill` menu of Say something on a task page: every skill, and which only a person starts
+            return {"skills": skillsend.menu(self.root)}
         if step == "options":  # the model picker of a dialog that sends to an agent (1.6.101): the models, the task's own model, and the default of a short one-off chat
             task = task_ops.resolve(self.root, str(data["task"])) if data.get("task") else ""
             own = chatsend.model_of(tasks.read(self.root, task) or {}) if task else None
@@ -2600,9 +2818,9 @@ class Board:
         Copilot Fusion unless `board.one_click_fusion` in the policy `task` is false."""
         if "model" in data:
             return chatnew.model_of(data, self.link.model_list())
-        chosen = chatsend.model_of(tasks.read(self.root, task_ops.resolve(self.root, str(data["task"]))) or {}) if data.get("task") else None
-        if chosen or data.get("task"):
-            return chosen
+        if data.get("task"):
+            task = task_ops.resolve(self.root, str(data["task"]))
+            return thinkfacts.pick(self.root, self.link, task, tasks.read(self.root, task) or {}, fresh=True)[0]  # (1.9) the thinking level of the task decides, or the task's own model when the person picks
         wanted = (config.policy_or_empty(self.root, "task").get("board") or {}).get("one_click_fusion", True)
         return chatnew.one_click_model(self.link.model_list()) if wanted is not False else None
 
@@ -2636,15 +2854,74 @@ class Board:
         why = self.link.check(task, "send")
         return {"text": made["text"], "kind": made["kind"], "lang": made["lang"], "reply": made["reply"], "notes": len(made["notes"]), "drafts": len(made["draft_ids"]), "blocked": self.refusal(why) if why else "", "model": chatsend.model_of(found) or {}}
 
+    # --- where a message of the board goes (1.9, layer 2 of the long-task cost plan) -------------------------------------------
+
+    def chat_in_making(self, task: str) -> bool:
+        """A chat the board makes for this task (a new chat of layer 2, Go on in a new chat) is asked for or sent and is not yet the task's chat. Never raises; False when the link cannot say."""
+        try:
+            found = tasks.read(self.root, task) or {}
+            stage = getattr(self.link, "made_stage", lambda name: "")(str(found.get("name") or task_ops.name_of(task)))
+            return stage in ("asking", "sent", "opening", "lost")
+        except Exception:  # noqa: BLE001
+            return False
+
+    def placed(self, task: str, found: Dict[str, Any], made: Dict[str, Any], files: List[Dict[str, Any]], job: str) -> Dict[str, Any]:
+        """Send a message of the board to the chat the task should use now (`thinkroute.place`): the chat it has; that chat after `/compact` (the message queued behind it: the host runs it when the
+        compaction ends; when it ended first, a plain send); or a new chat made for the task, whose first message is the go-on words, the message and a head start of the task's files.
+        Returns `{done, kind, text, model, think, place}`: `kind` `new-chat` and `text` the first message for a new chat. Only a plain send of an idle chat is placed; a question's answer (`say`), and any
+        failure of the placing itself, go to the chat the task has, as before 1.9. A host that refuses raises as it always did."""
+        place: Optional[Dict[str, Any]] = None
+        try:
+            if job == "send":
+                held = thinkfacts.rules(self.root)
+                facts = thinkfacts.collect_live(self.root, self.link, task, found, False, held)
+                place = thinkfacts.place_of(self.root, task, found, facts, held, self.chat_in_making(task))
+        except Exception:  # noqa: BLE001 - a helper fails open: the chat the task has
+            place = {"chat": "keep", "reason": "failed"} if job == "send" else None  # recorded, so the report can count it; "keep" is what was done
+        chat = (place or {}).get("chat", "keep")
+        if chat == "new":
+            with self.__dict__.setdefault("place_lock", threading.Lock()):  # two messages at once must not both make a chat
+                if self.chat_in_making(task):
+                    raise vslink.Refused("not-idle")  # the chat made for an earlier message is not there yet: neither a second one nor the old chat gets this one
+                name = str(found.get("name") or task_ops.name_of(task))
+                first = superdirect.first_message(self.root, task_ops.name_of(task), made["lang"] if made.get("lang") in chatsend.LANGS else "en", made["text"], brief=True)
+                model, think = thinkfacts.pick(self.root, self.link, task, found, fresh=True)
+                done = self.link.create(dict(skillsend.plan(made["lang"] if made.get("lang") in chatsend.LANGS else "en", name), model=model), first, files)
+                skillsend.record(self.root, superdirect.SKILL, "chat", done)
+            self.place_note(task, place)
+            return {"done": done, "kind": "new-chat", "text": first, "model": model, "think": think, "place": place}
+        model, think = thinkfacts.pick(self.root, self.link, task, found)
+        if chat == "compact":
+            gone = self.link.dispatch("send", task, chatsend.COMPACT_TEXT)  # no model: the chat keeps its own
+            self.sent(task, found, "compact", chatsend.COMPACT_TEXT, gone, {"by": "board", "place": place})
+            self.place_note(task, place)
+            try:
+                done = self.link.dispatch("queue", task, made["text"], model, files)
+            except vslink.Refused as error:
+                if error.why != "not-busy":
+                    raise
+                done = self.link.dispatch("send", task, made["text"], model, files)  # the compaction of a small chat ended before the queue went out: the chat is idle again
+        else:
+            done = self.link.dispatch(job, task, made["text"], model, files)
+        return {"done": done, "kind": "", "text": made["text"], "model": model, "think": think, "place": place}
+
+    def place_note(self, task: str, place: Dict[str, Any]) -> None:
+        """One line of the task's history for a compaction or a new chat the board made by itself, with the numbers it decided on. Never raises."""
+        try:
+            with task_ops.locked(self.root, task) as again:
+                task_ops.note(again, "board-" + place["chat"], f"{place['reason']}: history {int(place['history'] or 0)}, reread {int(place['reread'])}, lines {int(place['compact_line'])}/{int(place['new_line'])}")
+        except Exception:  # noqa: BLE001
+            pass
+
     def send(self, data: Dict[str, Any]) -> Dict[str, Any]:
         task, found = self.target(data)
         made = self.message(task, found, data)
-        model = chatsend.model_of(found)
         files = self.files_of(data)
         job = self.say_or(task, "send")
         pre = self.before(task)
         try:
-            done = self.link.dispatch(job, task, made["text"], model, files)
+            went = self.placed(task, found, made, files, job)
+            done, model, think = went["done"], went["model"], went["think"]
         except vslink.Refused as error:
             raise Fallback(self.refusal(error.why), made["text"]) from None
         except Exception as error:  # noqa: BLE001 - the host said no: the person copies the text
@@ -2654,9 +2931,12 @@ class Board:
             tasklife.set_waiting(self.root, task, None)  # the person answered: the card goes now, not when the hook of the new turn has run
         except Exception:  # noqa: BLE001 - the message went; that hook takes the mark away too
             pass
-        extra = {"why": made["why"], "lang": made["lang"], "model": model or {}, "drafts": len(made["draft_ids"]), "files": chatsend.listed(files)}
+        extra = {"why": made["why"], "lang": made["lang"], "model": model or {}, "drafts": len(made["draft_ids"]), "files": chatsend.listed(files), **({"think": think} if think else {}), **({"place": went["place"]} if went["place"] else {})}
         if job == "say":
             extra["skipped"] = done.get("skipped") or []
+        if went["kind"] == "new-chat":
+            self.begin(task, "newchat", pre)
+            return self.sent(task, found, "new-chat", went["text"], done, extra)
         self.begin(task, "say" if job == "say" else made["kind"], pre)
         return self.sent(task, found, "say" if job == "say" else made["kind"], made["text"], done, extra)
 
@@ -2682,7 +2962,7 @@ class Board:
         if problem:
             raise CommandError(self.refusal("text." + problem))
         text = chatsend.with_english(self.root, task, str(data.get("lang", "")), text)
-        model = chatsend.model_of(found)
+        model, think = thinkfacts.pick(self.root, self.link, task, found)
         files = self.files_of(data)
         job = self.say_or(task, kind) if kind == "queue" else kind
         pre = self.before(task)
@@ -2699,7 +2979,7 @@ class Board:
             took = {**took, **{str(name): value for name, value in done["parts"].items()}}  # lane, gate, look, dispatch: where the call spent its time
             took.pop("wait", None)
         log_slow("steer.slow", time.monotonic() - began, took, kind=job)
-        extra = {"model": model or {}, "files": chatsend.listed(files)}
+        extra = {"model": model or {}, "files": chatsend.listed(files), **({"think": think} if think else {})}
         if job == "say":
             extra["skipped"] = done.get("skipped") or []
             try:
@@ -2775,7 +3055,7 @@ class Board:
         found = tasks.read(self.root, task) or {}
         if not kept and data.get("again") is True:  # a turn the board stopped: a short "go on" in the same chat starts the extension again
             text, _problem = chatsend.steer_text(GO_ON, chatsend.reply_of(self.root, task))
-            kept = {"text": text, "model": chatsend.model_of(found), "attachments": []}
+            kept = {"text": text, "model": thinkfacts.pick(self.root, self.link, task, found)[0], "attachments": []}
         if not kept:
             return {"guard": "on", "sent": False}
         pre = self.before(task)
@@ -3005,6 +3285,7 @@ class Board:
         if why:
             raise CommandError(say(f"create.refused.{why}"))
         plan = chatnew.validate(self.root, data, self.link.model_list(), self.link.waiting_names())
+        thinkfacts.plan_new(self.root, self.link, plan, data.get("think"))  # (1.9) the harness picks the model of the first message from the level, unless the person picks models
         text = chatnew.first_message(plan)
         files = self.files_of(data)
         try:
@@ -3040,6 +3321,39 @@ class Board:
         items = chatsend.drafts(self.root, task)
         out.update({"items": items, "count": len(items), "max": chatsend.MAX_DRAFTS})
         return out
+
+    def think_keep(self, task: str, level: Any) -> Dict[str, Any]:
+        """Keep the thinking level on the task (`think.level`, 0 to 3) until the person changes it; one line of history when it changed. Returns the task as it is now."""
+        if isinstance(level, bool) or not isinstance(level, int) or level not in thinklevel.LEVELS:
+            raise CommandError(say("serve.refused.request"))
+        with task_ops.locked(self.root, task) as again:
+            was = thinkfacts.level(again)
+            if was != level:
+                again["think"] = {"level": level, "at": utc_now()}
+                task_ops.note(again, "think-level", f"{thinklevel.NAMES[was]} -> {thinklevel.NAMES[level]}")
+            return dict(again)
+
+    def think(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """The brain slider (1.9). `step` read: what the slider shows (`thinkfacts.view`), for a task, or for the New task form (`kind`, no task: a new chat). `step` set: keep `level` on the task, then the same answer."""
+        step = str(data.get("step", "read"))
+        if step == "cap":  # Settings > Preference, Models: Harness: the highest level a task may be set to. `cap` absent: read; 0-3 sets it; null removes it
+            if "cap" in data:
+                wanted = data.get("cap")
+                if wanted is not None and (not isinstance(wanted, int) or isinstance(wanted, bool) or wanted not in thinklevel.LEVELS):
+                    raise CommandError(say("serve.refused.request"))
+                self.keep_override(thinkfacts.CAP_KEY, wanted)
+            return {"cap": thinkfacts.cap(self.root)}
+        if not data.get("task"):
+            kind = str(data.get("kind") or "dev")
+            if step != "read" or kind not in tasks.KINDS:
+                raise CommandError(say("serve.refused.request"))
+            return thinkfacts.view(self.root, self.link, "", {"kind": kind, "think": {"level": thinklevel.level_of(data.get("level"))}}, True)
+        task, found = self.target(data)
+        if step == "set":
+            found = self.think_keep(task, data.get("level"))
+        elif step != "read":
+            raise CommandError(say("serve.refused.request"))
+        return thinkfacts.view(self.root, self.link, task, found)
 
     def setting(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """The model and thinking level of the messages the board sends (`chat.model`). Only a model the host lists, only a level that model has. `id` empty: the chat keeps its own."""
@@ -3396,6 +3710,7 @@ def handler_for(board: Board) -> type:
                     return self.answer(500, {"error": f"{type(error).__name__}: {error}"[:300]})
             if path == "/api/live":  # the Live tab of an open task: the latest items of its chat, from the memory of the link (no file, no call to the host); `rev` makes an unchanged poll tiny
                 task_name = str(data.get("task", ""))[:200]
+                seen_by_page(board.link, task_name)  # chat-reclaim: the Live tab keeps its chat in use
                 asked = data.get("before")
                 if isinstance(asked, dict):  # the "earlier steps" control: the parts of a turn that fell out of the link's memory, from the task's stream file
                     where = asked.get("i")
@@ -3456,7 +3771,7 @@ def handler_for(board: Board) -> type:
                     return self.answer(200, {"ok": True, **result})
                 except Exception as error:  # noqa: BLE001 - a refusal is shown on the page, as the terminal shows it
                     return self.answer(409, {"ok": False, "error": str(error)})
-            if path in ("/api/send", "/api/steer", "/api/queue", "/api/unqueue", "/api/stop", "/api/resume", "/api/compact", "/api/draft", "/api/setting", "/api/chatconfig", "/api/undo", "/api/rewind", "/api/verdict", "/api/export", "/api/confirm", "/api/answer", "/api/title", "/api/bgstop", "/api/guardon", "/api/subagents"):  # talk to the chat, its settings, the Gate verdicts, the Subagents switches: the paired browser, nothing else
+            if path in ("/api/send", "/api/steer", "/api/queue", "/api/unqueue", "/api/stop", "/api/resume", "/api/compact", "/api/draft", "/api/setting", "/api/think", "/api/chatconfig", "/api/undo", "/api/rewind", "/api/verdict", "/api/export", "/api/confirm", "/api/answer", "/api/title", "/api/bgstop", "/api/guardon", "/api/subagents"):  # talk to the chat, its settings, the Gate verdicts, the Subagents switches: the paired browser, nothing else
                 if not board.paired(self.token()):
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
                 try:
@@ -3506,7 +3821,7 @@ def handler_for(board: Board) -> type:
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
                 try:
                     result = board.servers(data)
-                    if str(data.get("step", "")) in ("save", "forget", "forget-tool", "open"):
+                    if str(data.get("step", "")) in ("save", "edit", "delete", "undo", "forget", "forget-signin", "forget-tool", "open"):
                         print(say("serve.did", action="servers " + str(data.get("step")), task=str(data.get("alias") or "-")), flush=True)  # never a value
                     return self.answer(200, {"result": result})
                 except Exception as error:  # noqa: BLE001 - a refusal is shown on the page
@@ -3956,7 +4271,7 @@ def handler_for(board: Board) -> type:
             if action not in FREE and not board.paired(self.token()):
                 return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
             try:
-                result = board.act(action, task, step, str(data.get("code", "")), data.get("n"), str(data.get("env", "")), str(data.get("runner", "")), str(data.get("reason", "")), str(data.get("note", "")), data.get("seen"), bool(data.get("void")), data.get("voids"), bool(data.get("no_wake")))
+                result = board.act(action, task, step, str(data.get("code", "")), data.get("n"), str(data.get("env", "")), str(data.get("runner", "")), str(data.get("reason", "")), str(data.get("note", "")), data.get("seen"), bool(data.get("void")), data.get("voids"), bool(data.get("no_wake")), str(data.get("words") or ""), data.get("think"))
             except Exception as error:  # noqa: BLE001 - a refusal is shown on the page, as the terminal shows it
                 return self.answer(409, {"error": str(error), **({"changed": error.changed} if getattr(error, "changed", None) else {})})
             print(say("serve.did", action=action, task=task_ops.name_of(task) if task else "-"), flush=True)
@@ -4041,41 +4356,6 @@ def serve_pid(root: Path) -> int:
     except (OSError, ValueError, AttributeError):
         return 0
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
-
-
-def pid_alive(pid: int) -> bool:
-    """Does the process run? No process is started (Windows: OpenProcess and its exit code; elsewhere a signal 0). A process that cannot be asked counts as running."""
-    if pid <= 0:
-        return False
-    if os.name == "nt":
-        try:
-            import ctypes
-            from ctypes import wintypes
-
-            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-            kernel32.OpenProcess.restype = wintypes.HANDLE
-            kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-            kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
-            kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-            handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
-            if not handle:
-                return ctypes.get_last_error() == 5  # ERROR_ACCESS_DENIED: it runs, as another user
-            try:
-                code = wintypes.DWORD()
-                if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
-                    return True
-                return code.value == 259  # STILL_ACTIVE
-            finally:
-                kernel32.CloseHandle(handle)
-        except Exception:  # noqa: BLE001 - cannot be asked: counts as running
-            return True
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except OSError:
-        return True  # it runs, as another user
-    return True
 
 
 def running_board(root: Path) -> int:
@@ -4238,6 +4518,7 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
     link.start()  # the thread only; the board does not wait for VS Code
     board.space.start()
     board.start_sweeper()  # a promoted task closes by itself, with no page open (1.7.38)
+    board.start_watcher()  # 1.9: the watched jobs of the tasks (`harness job watch`) are looked at and their chats woken, with no page open
     hooks = hookserve.HookService(root) if found["hook_service"] else None  # 1.8.58: the judging service for hook calls; started below, with the board listening, and stopped with it
     path = board_serve_file(root)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -4309,6 +4590,8 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
             hooks.stop()  # first: a hook process then finds no service and judges itself
         server.shutdown()
         board.sweeping.set()  # the streams end with this
+        if getattr(board, "watch_nudge", None) is not None:
+            board.watch_nudge.set()  # the watcher sees the stop at once
         board.brain.stop(0)  # the super chat's thread: no wait for a press it is in
         board.stop_hub()
         board.runner.stop_all()

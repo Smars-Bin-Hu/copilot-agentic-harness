@@ -179,10 +179,18 @@ const SUPERFEED = (function () {
     const sorry = cid ? failedUndo.get(cid) : null;
     const extra = [bar, sorry ? h("div", {class: "sf-err", role: "status"}, t("super.feed.undo.failed", {why: sorry.why})) : null].filter(Boolean);
     const text = (one.kind === "send" || one.kind === "reopen" || one.action === "steer") && status === "done" ? str(one.text).trim() : "";
-    if (!text) return extra.length ? h("div", {class: "sf-item"}, line, ...extra) : line;
-    const full = h("details", {class: "sf-full", "data-at": String(at)}, h("summary", null, t("super.feed.did.sent")), h("pre", null, text.length > MAX_TEXT ? text.slice(0, MAX_TEXT) + "…" : text));
-    if (opened.has(String(at))) full.open = true;
-    return h("div", {class: "sf-item"}, line, ...extra, full);
+    let node;
+    if (!text) node = extra.length ? h("div", {class: "sf-item"}, line, ...extra) : line;
+    else {
+      const full = h("details", {class: "sf-full", "data-at": String(at)}, h("summary", null, t("super.feed.did.sent")), h("pre", null, text.length > MAX_TEXT ? text.slice(0, MAX_TEXT) + "…" : text));
+      if (opened.has(String(at))) full.open = true;
+      node = h("div", {class: "sf-item"}, line, ...extra, full);
+    }
+    // F12: a row that is done (or undone) and needs nothing of the person counts down and folds into one faint line; its Undo / Redo stays on that line
+    if ((status !== "done" && status !== "undone") || !cid || sorry || typeof SUPERFOLD === "undefined") return node;
+    const keep = status === "done" && can === "undo" ? undoButton(cid, "undo", t("super.feed.undo"), t("super.feed.undo.tip", {via: str(undo.via)}), false)
+      : status === "undone" && can === "redo" ? undoButton(cid, "redo", t("super.feed.redo"), t("super.feed.redo.tip"), false) : null;
+    return SUPERFOLD.wrap("did:" + cid + ":" + status, node, what + " · " + (out ? out.textContent : ""), [keep], Date.parse(str(did.at)) || 0);
   }
   const lastWords = (message) => {
     const all = list(talkNow().messages), at = all.findIndex((one) => one && one.id === message.id);

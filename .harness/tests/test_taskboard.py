@@ -992,7 +992,7 @@ class PageTests(BoardCase):
 
     def test_the_board_page_has_the_lobby_and_its_own_style(self) -> None:
         page = taskhtml.board_page([], "2026-10-20T00:00:00+00:00", 5)
-        for mark in ("const Lobby = (function", ".lb-scene{", "board.mode.lobby", ".rb-ribbon{", "function stateTag", "function pulse(entry)", "function leave(entry)", "lb-acts", ".lb-card.on{opacity:1;visibility:visible;transform:none;pointer-events:auto", "board.state.unheld", "board.lobby.zone.left", ".tag.lost{"):
+        for mark in ("const Lobby = (function", ".lb-scene{", ".rb-ribbon{", "function stateTag", "function pulse(entry)", "function leave(entry)", "lb-acts", ".lb-card.on{opacity:1;visibility:visible;transform:none;pointer-events:auto", "board.state.unheld", "board.lobby.zone.left", ".tag.lost{"):
             self.assertIn(mark, page)
 
 
@@ -1229,7 +1229,7 @@ class PageTests(BoardCase):
     def test_the_buttons_of_a_row_scroll_sideways_and_only_what_it_waits_for_is_marked(self) -> None:
         css = (taskhtml.WEB / "page.css").read_text(encoding="utf-8")
         self.assertRegex(css, r"\.act-strip\{[^}]*flex-wrap:nowrap[^}]*overflow-x:auto")
-        self.assertIn('class: "act-strip"', (taskhtml.WEB / "board.js").read_text(encoding="utf-8"))
+        self.assertIn('h("span", {class: "slot"}, got.main)', (taskhtml.WEB / "board.js").read_text(encoding="utf-8"))  # (front-end rework) one main button per row, the rest behind ⋯
         self.assertIn('!CONTROLS.includes(item.action)', (taskhtml.WEB / "common.js").read_text(encoding="utf-8"))
 
     def test_a_click_asks_the_server_again_in_place_and_does_not_reload_the_board(self) -> None:
@@ -1377,12 +1377,12 @@ class CheckDotsTests(BoardCase):
 
     def test_the_board_page_has_the_list_structure(self) -> None:
         board = (Path(__file__).resolve().parents[1] / "engine" / "modules" / "task" / "web" / "board.js").read_text(encoding="utf-8")
-        for text in ("kindIcon(", "checkDots(", "act-menu", "statusLine(", "board.menu.copy"):
+        for text in ("Lobby.robot(", "rightMarks(", "act-menu", "Status.stages(", "br.copyname"):  # (front-end rework) the robot is the face of a row (its kind in the card), the checks are a mark of the details line
             self.assertIn(text, board)
         for gone in ('header("kind")', 'header("updated")', 't("task.tier.'):
             self.assertNotIn(gone, board)
         for language in ("en", "zh"):
             table = messages.table(language)
-            for key in ("board.col.credits", "board.checks.tip", "board.menu.task", "board.menu.checks", "board.menu.copy", "board.menu.more"):
+            for key in ("board.col.credits", "board.checks.tip", "board.menu.more"):
                 self.assertIn(key, table)
             self.assertNotIn("AIU", " ".join(text for name, text in table.items() if name.startswith(("board.", "report."))))

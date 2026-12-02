@@ -23,7 +23,7 @@ const SUPERLOOP = (function () {
   const dropping = new Set();  // follow-up ids with a call in flight
   const lines = new Map();  // note id -> node of a loop line in the chat
   const closed = new Set();  // ids of away blocks the person closed
-  let awayNode = null, awayId = "", seenTimer = 0, shown = false, popOpen = false;
+  let awayNode = null, awayId = "", seenTimer = 0, shown = false, popOpen = false, awayOpen = false;
 
   const front = (task) => { if (ctx && typeof ctx.front === "function") ctx.front(task); };
   const link = (task) => {
@@ -171,8 +171,18 @@ const SUPERLOOP = (function () {
       post({ack: id});
     });
     const more = Number(block.more) > 0 ? h("div", {class: "sg-amore"}, t("super.away.more", {n: Math.floor(Number(block.more))})) : null;
-    return h("div", {class: "sg-away", "data-away": id}, h("div", {class: "sg-ahead"}, h("b", null, t("super.away.head")), h("span", {class: "sg-sub"}, isNaN(gone) || gone <= 0 ? "" : t("super.away.sub", {time: clock(gone / 1000)})), x),
-      parts.length ? h("div", {class: "sg-asum"}, parts.flatMap((part, at) => (at ? [" · ", part] : [part]))) : null, awayRows(block), more);
+    // F21 (1.9 front-end rework): the title is a toggle with a small chevron in the board's own style (no native control); the rows open under it. The counts stay on the surface.
+    const rows = h("div", {class: "sg-arows", hidden: awayOpen ? null : ""}, awayRows(block), more);
+    const toggle = h("button", {type: "button", class: "sg-atog", "aria-expanded": awayOpen ? "true" : "false", title: t(awayOpen ? "super.away.less" : "super.away.open")},
+      h("b", null, t("super.away.head")), h("span", {class: "sg-chev", "aria-hidden": "true"}));
+    toggle.addEventListener("click", () => {
+      awayOpen = !awayOpen;
+      rows.hidden = !awayOpen;
+      toggle.setAttribute("aria-expanded", awayOpen ? "true" : "false");
+      toggle.title = t(awayOpen ? "super.away.less" : "super.away.open");
+    });
+    return h("div", {class: "sg-away", "data-away": id}, h("div", {class: "sg-ahead"}, toggle, h("span", {class: "sg-sub"}, isNaN(gone) || gone <= 0 ? "" : t("super.away.sub", {time: clock(gone / 1000)})), x),
+      parts.length ? h("div", {class: "sg-asum"}, parts.flatMap((part, at) => (at ? [" · ", part] : [part]))) : null, rows);
   }
   // A block that came (from the talk or from the answer of `seen`): drawn once, at the top; one the person closed does not come back.
   function away(block) {

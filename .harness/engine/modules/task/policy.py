@@ -39,6 +39,17 @@ POLICY_SCHEMA = {
         },
         "subagents": {"type": "object", "properties": {"max_workers": {"type": "integer", "minimum": 1}}},
         "super": {"type": "object", "properties": {"daily_credits": {"type": "number", "minimum": 0}}},
+        "think": {
+            "type": "object",
+            "properties": {
+                "tiers": {"type": "object", "properties": {tier: {"type": "array", "items": {"type": "string", "minLength": 1}} for tier in ("light", "normal", "strong")}},
+                "kinds": {"type": "object"}, "effort": {"type": "object", "properties": {"default": {"type": "string"}, "deep": {"type": "string"}}},
+                "context_tokens": {"type": "integer", "minimum": 0}, "big_context_tokens": {"type": "integer", "minimum": 0}, "big_start_tokens": {"type": "integer", "minimum": 0},
+                "big_after_compactions": {"type": "integer", "minimum": 0}, "reread_tokens": {"type": "integer", "minimum": 0}, "compact_times": {"type": "number", "minimum": 0},
+                "compact_plus": {"type": "integer", "minimum": 0}, "new_times": {"type": "number", "minimum": 0}, "new_floor": {"type": "integer", "minimum": 0}, "switch_tokens": {"type": "integer", "minimum": 0}, "down_payback_calls": {"type": "integer", "minimum": 0}, "fresh_tokens": {"type": "integer", "minimum": 0},
+                "cache_seconds": {"type": "object"}, "cache_margin_seconds": {"type": "number", "minimum": 0}, "output_tokens": {"type": "object"}, "prices": {"type": "object"},
+            },
+        },
         "mapreduce": {
             "type": "object",
             "properties": {"max_agents": {"type": "integer", "minimum": 0}, "minutes": {"type": "integer", "minimum": 1}},

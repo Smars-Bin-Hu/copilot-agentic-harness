@@ -28,7 +28,7 @@ KEYS: Dict[str, Tuple[str, ...]] = {  # the desk keys of each part but `core` (w
     "access": ("allow", "links", "link_types"), "docs": ("docs",), "changes": ("changes", "commit"), "files": ("files",), "scripts": ("scripts",), "runs": ("evidence", "calls"),
     "review": ("review",), "trace": ("trace",), "tree": ("tree",), "test": ("test",), "intake": ("intake",), "rounds": ("rounds",),
 }
-NEW_KEYS = ("docs_core", "hints", "parts")  # keys of `core` that the desk has not
+NEW_KEYS = ("docs_core", "hints", "parts", "watches")  # keys of `core` that the desk has not (`watches`: 1.9, the long job watch)
 CORE_DOCS = (tasks.TASK_FILE, tasks.REQ_FILE, tasks.PLAN_NAME, tasks.TODO_FILE)  # the documents that Overview, Requirement, Plan and TODO draw
 WRITES_BACK = ("dev", "kb")  # as in desk.js: the kinds that have a plan, a diff and a commit
 KEPT_TASKS = 60  # the tasks whose versions are kept

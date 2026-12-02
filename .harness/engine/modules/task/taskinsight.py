@@ -598,6 +598,9 @@ def build(root: Path, task: str, data: Dict[str, Any], use_events: bool = True, 
         stage_now = lambda moment: stage_at(marked, moment, kind, envs)  # noqa: E731
         cuts = [at for at, _what, _detail in marked]
     items: List[Dict[str, Any]] = []
+    from . import thinkfacts  # loaded here: it reads the board's record of what it sent
+
+    thinks = thinkfacts.sent_thinks(root, task)
     for number, prompt in enumerate(mine, 1):
         parts = split(prompt)
         until = prompt["next_at"] if prompt["next_at"] is not None else float("inf")
@@ -616,6 +619,7 @@ def build(root: Path, task: str, data: Dict[str, Any], use_events: bool = True, 
             "input_tokens": prompt.get("input_tokens"), "output_tokens": prompt.get("output_tokens"),
             "subagents": len(prompt["subagents"]), "skills": sorted(set(prompt["skills"])), "models": prompt["models"], "model_calls": model_runs(prompt.get("calls") or []), **counted,
             "compactions": [{key: value for key, value in item.items() if key != "at"} for item in prompt["compactions"]],
+            "think": thinkfacts.think_near(thinks, prompt["at"]),  # (1.9) the thinking level the person had set when the board sent this prompt, and what the board asked for; None: not sent by the board
             "text": prompt.get("text", ""),  # for the page only: `for_agent` takes it out
             "compact": bool(prompt.get("compact")),  # a /compact the person asked for, not a message (1.6.113)
         }
@@ -745,6 +749,9 @@ def assemble(task: str, data: Dict[str, Any], items: List[Dict[str, Any]], revie
         "cache": {"calls": cache_calls[-CACHE_CALLS_KEPT:], "calls_total": len(cache_calls)},
     }
     result["totals"]["reviews"] = len([item for item in reviews if item["verdict"]])
+    from . import thinkfacts  # loaded here, as in `build`
+
+    result["totals"]["think_extra_aiu"] = thinkfacts.extra_credits(prompts)  # (1.9) what the raised thinking levels cost over the default: an estimate from each prompt's credits and the multiplier the board worked out; None: no such prompt
     result["totals"]["review_fails"] = len([item for item in reviews if item["verdict"] and item["verdict"] != "PASS"])
     result["findings"] = findings(result)
     return result

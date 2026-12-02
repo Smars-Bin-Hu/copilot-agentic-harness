@@ -1202,7 +1202,7 @@ class SmallFixesTests(unittest.TestCase):
         self.assertIn('"desk.outbox.verb."', js)  # `write` is a word of the table: zh says it in Chinese
         self.assertIn("el-cmd", js)  # the call itself, one line: two calls that look alike are told apart
         self.assertIn("left = left.filter", js)  # one Void takes one row out: the window closes when none is left
-        self.assertIn("if (!left.length) { view.close(); }", js)
+        self.assertIn("if (!left.length) { dialog.close(); }", js)
 
     def test_a_doctor_that_cannot_load_the_engine_says_the_file_and_the_line(self) -> None:
         import os

@@ -2,6 +2,8 @@
 // Everything is drawn from the rows the board already has (`rows()`: status, state, brief, chat.context, chat.model, stages, checks, autorun, open_conns, warn, sub, agents); nothing is asked of the server.
 // A panel is drawn again only when its signature changes; a time that runs (the wait of a task, how long a subagent has run) is a text the one-second timer sets, nothing more. The line "now" of a working task is the `row.sub` the board already has: it changes when the rows change, never by a timer.
 // A value a row does not have shows "-"; nothing is made up (there is no name of a subagent and no count of the mappers that are done: only what `agents` holds; `agents.gate` and `brief.time` may be absent).
+// 1.9 front-end rework (F13, R1-R6): `runtime` is the Runtime view: a line of totals, then one row per agent with fixed columns (waited, worked, Credits, context, the marks of what a person can act on,
+// one action only on an anomaly); `totals()` gives the five numbers to the chart icon's hover card. The hover card of a task stays while the pointer is on it and its text can be selected (S13).
 // workbench.js owns the places (`.wb-tree`, `.wb-data`, `.wb-scene`, the bridge) and tells this file which of them are on screen. Needs common.js (h, t, clock, shownName, stateOf) and super.js (SUPER.waiting).
 "use strict";
 
@@ -40,6 +42,11 @@ const WBPANELS = (function () {
     const total = Math.max(0, Math.round(seconds));
     if (total >= 3600) return t("super.wb.dur.h", {h: Math.floor(total / 3600), m: two(Math.floor((total % 3600) / 60))});
     return total >= 60 ? t("super.wb.dur.min", {m: Math.round(total / 60)}) : t("super.wb.dur.s", {s: total});
+  }
+  function shortOf(seconds) {  // a wait read at a glance: 45 s, 50 min, 1 h 8 min (the exact time is in the hover)
+    const total = Math.max(0, Math.round(seconds));
+    if (total < 60) return t("super.wb.dur.s", {s: total});
+    return total < 3600 ? t("super.wb.dur.min", {m: Math.floor(total / 60)}) : t("super.short.h", {h: Math.floor(total / 3600), m: Math.floor((total % 3600) / 60)});
   }
   function el(name, attrs, ...kids) {
     const node = document.createElementNS(NS, name);
@@ -212,7 +219,8 @@ const WBPANELS = (function () {
     const targetOf = typeof options.target === "function" ? options.target : () => "";  // the task now targeted ("" for none)
     const cells = [];  // the texts the timer sets: {node, kind: "wait" | "since", name, at}
     const waitBase = new Map();  // task -> {s, at}: the wait the board said, and when this page saw it
-    const sigs = {tree: "", data: "", scene: "", bridge: ""};
+    const sigs = {tree: "", data: "", scene: "", bridge: "", runtime: ""};
+    let lastTotals = null;
     const fold = {work: true, err: true, wait: false, idle: false};  // the groups of the tree that are open
     const opened = {look: false, pipe: false, time: false, spend: false};  // the blocks of Data that show their whole list
     let closedMoreN = 0, models = [], byName = new Map(), closedN = 0, closedBy = {}, timer = 0, root = null, current = null, rootNode = null, lastVis = null, pop = null, popSpec = null, frame = 0;
@@ -233,7 +241,7 @@ const WBPANELS = (function () {
         const cell = cells[at];
         if (!cell.node.isConnected) { cells.splice(at, 1); continue; }
         const seconds = cell.kind === "since" ? (finite(cell.at) ? (Date.now() - cell.at) / 1000 : null) : waitedNow(cell.name);
-        const text = seconds === null ? NONE : clockOf(seconds);
+        const text = seconds === null ? NONE : cell.kind === "waitshort" ? shortOf(seconds) : cell.kind === "waitgraph" ? durOf(seconds) : clockOf(seconds);  // the graph has the least room: "45 min", "1 h 45"  // the graph and Runtime read at a glance; the exact time is in the hover
         if (cell.node.textContent !== text) cell.node.textContent = text;
       }
     }
@@ -366,6 +374,76 @@ const WBPANELS = (function () {
       const wide = opened.spend ? h("div", {class: "wbp-list"}, top.map((info) => h("div", {class: "wbp-look " + KC(info.kind), "data-wbp-task": info.name, "data-wbp-hv": ""}, avatar(info, 16), h("span", {class: "wbp-ln1"}, info.shown), h("span", {class: "wbp-r"}, info.aiu.toFixed(1))))) : null;
       return block("spend", t("super.wb.data.spend"), t("super.wb.spend.scope"), [head, wide], top.length > 3 ? toggleBtn("spend", opened.spend ? t("super.wb.data.less") : t("super.wb.spend.all")) : null);
     }
+    // ---- Runtime (F13): the totals, then one row per agent; anomalies first (R2), the marks only for what a person can act on (R3), one action only on an anomaly (R4) ----
+    const RT_CTX = 80;  // the context bar turns amber from this percent
+    const workedOf = (row) => (row.brief && finite(Number(row.brief.active_s)) ? Number(row.brief.active_s) : null);
+    // The marks of a row: [{key, sev, text}], the worst first. Only what a person can do something about; the rest (many turns without a file change) stays in the hover card.
+    function marksOf(info) {
+      const row = info.row, warn = Array.isArray(row.warn) ? row.warn.filter((item) => item && item.rule) : [];
+      const rule = (name) => warn.find((item) => item.rule === name);
+      const out = [];
+      if (info.kind === "err") out.push({key: "error", sev: 0, text: t("super.rt.mark.error") + (row.error && row.error.message ? ": " + clip(String(row.error.message), 160) : "")});
+      const stuck = rule("stuck");
+      if (stuck) out.push({key: "stuck", sev: 1, text: t("super.rt.mark.stuck", {n: stuck.n})});
+      const cost = rule("cost");
+      if (cost) out.push({key: "burn", sev: 2, text: t("super.rt.mark.burn", {n: cost.n})});
+      const repeat = rule("repeat");
+      if (repeat) out.push({key: "repeat", sev: 3, text: t("super.rt.mark.repeat", {n: repeat.n})});
+      if (info.gate && info.gate.n > 0) out.push({key: "gate", sev: 4, text: t("super.rt.mark.gate", {n: info.gate.n, m: info.gate.m})});
+      const warned = rule("context"), percent = Math.max(info.ctx ? info.ctx.percent : 0, warned && finite(Number(warned.n)) ? Number(warned.n) : 0);
+      if (percent >= RT_CTX) out.push({key: "ctx", sev: 5, text: t("super.rt.mark.ctx", {n: Math.round(percent)})});
+      return out.sort((a, b) => a.sev - b.sev);
+    }
+    const MARK_ICON = {
+      error: [["circle", {cx: 8, cy: 8, r: 5.5}], ["path", {d: "M6 6l4 4M10 6l-4 4"}]],
+      stuck: [["circle", {cx: 8, cy: 8, r: 5.5}], ["path", {d: "M6 10V6M10 10V6"}]],
+      burn: [["path", {d: "M8.5 2L4 9h3.5L7 14l5-7H8.5z"}]],
+      repeat: [["path", {d: "M3 6.5A5 5 0 0 1 12.5 5M13 9.5A5 5 0 0 1 3.5 11"}], ["path", {d: "M12.5 2.5V5H10M3.5 13.5V11H6"}]],
+      gate: [["circle", {cx: 8, cy: 8, r: 5.5}], ["path", {d: "M4.2 11.8l7.6-7.6"}]],
+      ctx: [["path", {d: "M3 11.5a5 5 0 0 1 10 0"}], ["path", {d: "M8 11.5l2.5-3.5"}]],
+    };
+    function totalsOf(list) {
+      const waiting = list.filter((info) => info.kind === "wait"), worked = list.map((info) => workedOf(info.row)).filter((value) => value !== null);
+      const spent = list.map((info) => info.aiu).filter((value) => value !== null);
+      return {open: list.length, waiting: waiting.length, longest: waiting.length ? durOf(Math.max(...waiting.map((info) => waitedNow(info.name) || info.waited || 0))) : NONE,
+        worked: worked.length ? durOf(worked.reduce((a, b) => a + b, 0)) : NONE, credits: spent.length ? amount(spent.reduce((a, b) => a + b, 0)) : NONE,
+        working: list.filter((info) => info.kind === "work").length, looks: list.filter((info) => marksOf(info).length).length};
+    }
+    function runtimeRow(info) {
+      const row = info.row, marks = marksOf(info), worked = workedOf(row), pct = info.ctx ? Math.round(info.ctx.percent) : null;
+      const waited = info.kind === "wait" ? h("span", {class: "wbp-rw hot", title: t("super.rt.col.waited") + ": " + clock(info.waited)}, "⧗ ", runCell(h("span"), "waitshort", info.name)) : h("span", {class: "wbp-rw"});
+      const ctx = pct === null ? h("span", {class: "wbp-rc wbp-soft"}, NONE) : h("span", {class: "wbp-rc" + (pct >= RT_CTX ? " hot" : ""), title: t("super.rt.col.ctx") + ": " + pct + "%"}, h("span", {class: "wbp-rcb"}, h("b", {style: "width:" + clamp(pct, 0, 100) + "%"})), h("span", null, pct + "%"));
+      const icons = h("span", {class: "wbp-rm"}, marks.map((one) => h("span", {class: "wbp-mk wbp-mk-" + one.key, title: one.text, role: "img", "aria-label": one.text, tabindex: "0"}, lineSvg(MARK_ICON[one.key]))));
+      let act = null;
+      const top = marks.find((one) => one.key === "stuck" || one.key === "burn");
+      if (top && top.key === "stuck") { act = h("button", {type: "button", class: "act wbp-ract", title: t("super.rt.act.tell.tip")}, t("super.rt.act.tell")); act.addEventListener("click", () => { if (api.onAct) api.onAct(info.name, "tell"); }); }
+      else if (top && top.key === "burn") {
+        const item = Array.isArray(row.actions) ? row.actions.find((one) => one && one.action === "pause") : null;
+        if (item && typeof actionButton === "function") { act = actionButton(row, item); act.classList.add("wbp-ract"); }
+      }
+      return h("div", {class: "wbp-rrow " + KC(info.kind) + (marks.length ? " look" : ""), role: "row", "data-wbp-task": info.name, "data-wbp-hv": ""},
+        h("span", {class: "wbp-rn"}, avatar(info, 20), h("a", {class: "wbp-nm", href: taskUrl(info.name), title: info.name}, info.shown)),
+        waited, h("span", {class: "wbp-rw"}, worked === null ? NONE : "◷ " + durOf(worked)), h("span", {class: "wbp-rw"}, info.aiu === null ? NONE : "◎ " + info.aiu.toFixed(1)), ctx, icons, h("span", {class: "wbp-ra"}, act));
+    }
+    function runtimeNode(list) {
+      const sum = totalsOf(list);
+      const cellOf = (value, key, tip, cls) => h("div", {class: "wbp-rt1" + (cls ? " " + cls : ""), title: tip || null}, h("b", null, String(value)), h("span", null, t(key)));
+      const head = h("div", {class: "wbp-rtot"}, cellOf(sum.open, "super.rt.open"), cellOf(sum.waiting, "super.rt.waits", "", sum.waiting ? "hot" : ""), cellOf(sum.longest, "super.rt.longest"),
+        cellOf(sum.worked, "super.rt.worked", t("super.rt.working.tip", {n: sum.working})), cellOf(sum.credits, "super.rt.credits"));
+      if (!list.length) return [head, h("div", {class: "wbp-ok wbp-soft"}, t("super.rt.none"))];
+      const ranked = list.slice().sort((a, b) => {
+        const ma = marksOf(a), mb = marksOf(b);
+        if (ma.length !== mb.length && (!ma.length || !mb.length)) return ma.length ? -1 : 1;
+        if (ma.length && mb.length && ma[0].sev !== mb[0].sev) return ma[0].sev - mb[0].sev;
+        const wa = a.kind === "wait" ? a.waited : -1, wb = b.kind === "wait" ? b.waited : -1;
+        if (wa !== wb) return wb - wa;
+        return (workedOf(b.row) || 0) - (workedOf(a.row) || 0) || a.name.localeCompare(b.name);
+      });
+      const looks = ranked.filter((info) => marksOf(info).length).length;
+      const cols = h("div", {class: "wbp-rrow wbp-rhead", role: "row"}, h("span", null, looks ? t("super.rt.col.agent.looks", {n: looks}) : t("super.rt.col.agent")), h("span", null, t("super.rt.col.waited")), h("span", null, t("super.rt.col.worked")),
+        h("span", null, t("super.rt.col.credits")), h("span", null, t("super.rt.col.ctx")), h("span"), h("span"));
+      return [head, h("div", {class: "wbp-rtab", role: "table"}, cols, ranked.map(runtimeRow))];
+    }
     function dataNode(list) { return [lookBlock(list), askBlock(list), pipeBlock(list), timeBlock(list), spendBlock(list)].filter(Boolean); }
 
     // ---- the bridge and the picture of Focus: one drawing, two sizes ----
@@ -446,7 +524,7 @@ const WBPANELS = (function () {
           const fs = big ? 11 : dense ? 8.5 : 9.5;
           if (!dense || info.kind === "wait") {  // the word of the state, or the time a task has waited
             const label = el("text", {x: x.toFixed(1), y: (y + tr + (big ? 16 : 12)).toFixed(1), "text-anchor": "middle", class: "wbp-lb " + col, "font-size": fs});
-            if (info.kind === "wait") { const cell = el("tspan", null); label.append(cell); runCell(cell, "wait", info.name); } else label.append(wordOf(info));
+            if (info.kind === "wait") { const cell = el("tspan", null); label.append(cell); runCell(cell, "waitgraph", info.name); } else label.append(wordOf(info));
             front.push(label);
           }
           if (!dense) front.push(el("text", {x: x.toFixed(1), y: (y + tr + (big ? 30 : 23)).toFixed(1), "text-anchor": "middle", class: "wbp-nmlb", "font-size": big ? 10.5 : 9}, shortName(info.shown, Math.floor((itemW - 2) / (big ? 6.4 : 5.6)))));
@@ -476,6 +554,7 @@ const WBPANELS = (function () {
       if (!quiet && !down) out.push(el("circle", {cx: sx, cy: sy, r: sr + 6, class: "wbp-pulse"}, el("animate", {attributeName: "r", values: (sr + 3) + ";" + (sr + (big ? 20 : 10)) + ";" + (sr + 3), dur: "3s", repeatCount: "indefinite"})));
       out.push(el("g", {class: "wbp-bossg", "data-wbp-boss": "", role: "button", tabindex: "0", "aria-label": t("super.wb.bridge.boss.tip")},  // a click on the super agent itself: the target goes back to All (1.8.25)
         el("title", null, t("super.wb.bridge.boss.tip")),
+        target === "\u0000super" ? el("rect", {x: sx - sr - 5, y: sy - sr - 5, width: sr * 2 + 10, height: sr * 2 + 10, rx: (sr * .5).toFixed(1), class: "wbp-ring wbp-bossring"}) : null,
         el("rect", {x: sx - sr, y: sy - sr, width: sr * 2, height: sr * 2, rx: (sr * .34).toFixed(1), class: "wbp-boss"}),
           el("circle", {cx: (sx - sr * .36).toFixed(1), cy: (sy - sr * .08).toFixed(1), r: (sr * .16).toFixed(1), class: "wbp-bosseye"}), el("circle", {cx: (sx + sr * .36).toFixed(1), cy: (sy - sr * .08).toFixed(1), r: (sr * .16).toFixed(1), class: "wbp-bosseye"})));
       if (big) out.push(el("text", {x: sx, y: sy + sr + 18, "text-anchor": "middle", class: "wbp-bossname", "font-size": 12.5}, t("super.name")));
@@ -582,9 +661,11 @@ const WBPANELS = (function () {
       }
       for (const name of [...waitBase.keys()]) if (!byName.has(name)) waitBase.delete(name);
       const sorted = models.slice().sort((a, b) => RANK[a.kind] - RANK[b.kind] || (a.kind === "wait" ? b.waited - a.waited : 0) || a.name.localeCompare(b.name));
-      for (const node of [tree, data, scene, bridge]) node.classList.toggle("wbp-down", vis.down);
+      for (const node of [tree, data, scene, bridge, runtime]) node.classList.toggle("wbp-down", vis.down);
       if (vis.tree) paint("tree", tree, JSON.stringify([vis.down, sorted.length > TREE_FLAT ? TREE_ORDER.map((kind) => fold[kind]) : 0, sorted.map(treeSig)]), () => treeNode(sorted));
       if (vis.data) paint("data", data, JSON.stringify([vis.down, closedBy, opened, sorted.map(dataSig)]), () => dataNode(sorted));
+      lastTotals = totalsOf(sorted);
+      if (vis.runtime) paint("runtime", runtime, JSON.stringify([vis.down, sorted.map((info) => [dataSig(info), info.row.waited_s, workedOf(info.row), marksOf(info).map((one) => one.text).join("|"), Array.isArray(info.row.actions) ? info.row.actions.map((one) => one && one.action).join(",") : ""])]), () => runtimeNode(sorted));
       if (vis.scene) paintBridge(scene, "scene", true, vis);
       if (vis.bridge) paintBridge(bridge, "bridge", false, vis);
       if (popSpec && pop) fillList();
@@ -607,12 +688,16 @@ const WBPANELS = (function () {
       node.replaceChildren(...make());
     }
     // `vis`: {tree, data, scene: which of them are on screen, bridge: draw the bridge, tall: the strip of the picture, down: VS Code is not linked}
-    function update(vis) { refresh({tree: Boolean(vis.tree), data: Boolean(vis.data), scene: Boolean(vis.scene), bridge: Boolean(vis.bridge), tall: Boolean(vis.tall), down: Boolean(vis.down)}); }
+    function update(vis) { refresh({tree: Boolean(vis.tree), data: Boolean(vis.data), scene: Boolean(vis.scene), bridge: Boolean(vis.bridge), runtime: Boolean(vis.runtime), tall: Boolean(vis.tall), down: Boolean(vis.down)}); }
     function again() { frame = 0; if (lastVis) refresh(lastVis); }  // a place got another size
     function resized() { if (!frame) frame = requestAnimationFrame(again); }
 
     // ---- the card of a task, on a hover ----
     const hover = h("div", {class: "wbp-hover", role: "tooltip", hidden: ""});
+    let leaveTimer = 0;  // S13: leaving waits 0.3 s; the pointer on the card keeps it
+    const leaveSoon = () => { clearTimeout(leaveTimer); leaveTimer = setTimeout(hideHover, 300); };
+    hover.addEventListener("mouseenter", () => clearTimeout(leaveTimer));
+    hover.addEventListener("mouseleave", leaveSoon);
     const SEL = "[data-wbp-hv], .sa-mate[data-task]:not([data-task=\"\"])";
     const nameOfEl = (node) => node.getAttribute("data-wbp-task") || node.getAttribute("data-task") || "";
     function hoverCard(info) {
@@ -636,6 +721,7 @@ const WBPANELS = (function () {
       return [h("h4", {title: info.name}, info.shown), h("div", {class: "wbp-hs " + KC(info.kind)}, "● " + state), h("dl", null, rowsOfCard.map((pair) => [h("dt", null, pair[0]), h("dd", null, pair[1])]))];
     }
     function showHover(node) {
+      clearTimeout(leaveTimer);
       const info = byName.get(nameOfEl(node));
       if (!info || !rootNode) { hideHover(); return; }
       current = node;
@@ -649,20 +735,25 @@ const WBPANELS = (function () {
       for (const mate of rootNode.querySelectorAll(".sa-mate[data-task]")) if (nameOfEl(mate) === info.name) mate.classList.add("wbp-hl");
     }
     function hideHover() {
+      clearTimeout(leaveTimer);
       current = null;
       hover.hidden = true;
       if (rootNode) for (const mate of rootNode.querySelectorAll(".sa-mate.wbp-hl")) mate.classList.remove("wbp-hl");
     }
-    function bind(node) {  // the layer: a hover on a task's avatar or a line of the Data panel; the clicks of the pictures, of the groups of the tree and of the blocks of Data
-      rootNode = node;
-      node.append(hover);
+    let keysBound = false;
+    function bind(node) {  // a layer (the Super pane, the Runtime window): a hover on a task's avatar or a row; the clicks of the pictures, of the groups of the tree and of the blocks of Data
+      if (!rootNode) rootNode = node;
+      if (!hover.isConnected) document.body.append(hover);  // one card for every layer, over the dialogs too
       node.addEventListener("mouseover", (event) => {
         const target = event.target && event.target.closest ? event.target.closest(SEL) : null;
-        if (!target) { if (current) hideHover(); return; }
-        if (target !== current) showHover(target);
+        if (!target) { if (current) leaveSoon(); return; }
+        if (target !== current) showHover(target); else clearTimeout(leaveTimer);
       });
-      node.addEventListener("mouseleave", hideHover);
+      node.addEventListener("mouseleave", () => { if (current) leaveSoon(); });
+      node.addEventListener("focusin", (event) => { const target = event.target && event.target.closest ? event.target.closest("[data-wbp-hv]") : null; if (target && target.matches(":focus-visible")) showHover(target); });
       node.addEventListener("scroll", () => { if (current) hideHover(); }, true);
+      if (keysBound) return;
+      keysBound = true;
       document.addEventListener("keydown", (event) => { if (event.key === "Escape") { if (current) hideHover(); if (pop) closeList(); } });
       node.addEventListener("click", (event) => {
         const target = event.target && event.target.closest ? event.target : null;
@@ -721,11 +812,12 @@ const WBPANELS = (function () {
       timer = setTimeout(end, 600);
     }
 
-    const tree = h("div", {class: "wb-tree"}), data = h("div", {class: "wb-data"}), scene = h("div", {class: "wbp-scene"}), bridge = h("div", {class: "wbp-bridge"});
+    const tree = h("div", {class: "wb-tree"}), data = h("div", {class: "wb-data"}), scene = h("div", {class: "wbp-scene"}), bridge = h("div", {class: "wbp-bridge"}), runtime = h("div", {class: "wbp-runtime"});
     wire(bridge);
     wire(scene);
     if (typeof ResizeObserver === "function") { const watch = new ResizeObserver(resized); watch.observe(bridge); watch.observe(scene); }
-    return {tree, data, scene, bridge, update, start, stop, bind, decorate, intro};
+    const api = {tree, data, scene, bridge, runtime, update, start, stop, bind, decorate, intro, totals: () => lastTotals, onAct: null};
+    return api;
   }
   let introPlayed = false;
 

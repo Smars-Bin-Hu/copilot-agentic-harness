@@ -1888,8 +1888,31 @@ const LIVE = (function () {
         paint(rec, done);
         recs.push(rec);
       }
-      list.append(...fold(recs, false, new Map()));
-      return list;
+      // F18 (front-end rework): an opened round has the same filter as this round (All / Failed / Changes / Commands / Waits), over its own steps; hidden steps are counted in a line
+      const counts = {all: 0, fail: 0, change: 0, run: 0, wait: 0};
+      for (const rec of recs) { if (!isStep(rec)) continue; counts.all += 1; for (const name of facetsOf(rec)) counts[name] += 1; }
+      let on = "all";
+      const show = () => {
+        if (on === "all") { for (const rec of recs) if (rec.el) rec.el.hidden = false; list.replaceChildren(...fold(recs, false, new Map())); return; }
+        const out = [];
+        let hidden = 0;
+        const flush = () => { if (hidden) out.push(h("li", {class: "fi lv-hid"}, hidden === 1 ? t("desk.live.filter.hidden.one") : t("desk.live.filter.hidden", {n: hidden}))); hidden = 0; };
+        for (const rec of recs) {
+          if (!rec.el) continue;
+          if (!isStep(rec) || facetsOf(rec).includes(on)) { flush(); rec.el.hidden = false; out.push(rec.el); } else { rec.el.hidden = true; hidden += 1; }
+        }
+        flush();
+        list.replaceChildren(...out);
+      };
+      show();
+      if (counts.all < 2) return list;
+      const chips = FILTERS.map((name) => {
+        const chip = h("button", {type: "button", class: "lv-chip" + (name === on ? " on" : ""), "aria-pressed": String(name === on), "data-filter": name, disabled: name !== "all" && !counts[name] ? "disabled" : null},
+          h("span", null, t(FILTER_WORD[name])), h("b", {class: "lv-chip-n"}, counts[name] ? String(counts[name]) : ""));
+        chip.addEventListener("click", () => { on = name; for (const one of chips) { const mine = one === chip; one.classList.toggle("on", mine); one.setAttribute("aria-pressed", String(mine)); } show(); });
+        return chip;
+      });
+      return h("div", {class: "lv-round"}, h("div", {class: "lv-tools lv-tools-static", role: "toolbar", "aria-label": t("desk.live.filter.label")}, chips), list);
     },
     sent(uid) { sentOk.add(uid); paintSends(false); },  // 1.9.x: the server said ok to a message of the reply box (see paintSends)
     visible(on) { const was = root.hidden; root.hidden = !on; if (on && was) st.arriveDue = true; if (on) kick(); },

@@ -35,7 +35,7 @@ let frames = [], posts = [], listeners = [];
 const settle = () => new Promise((r) => setImmediate(r));
 const frame = async () => { await settle(); frames.splice(0).forEach((f) => f()); };
 const SERVE = {
-  wire: () => new Promise(() => {}), doneCalls: 0, done() { SERVE.doneCalls++; }, reasons: (text) => [String(text)], start() {}, onChange() {}, busy: () => false,
+  wire: () => new Promise(() => {}), waiting: () => () => {}, head: () => ({node: h("div"), x: h("button")}), foot: () => h("div"), doneCalls: 0, done() { SERVE.doneCalls++; }, reasons: (text) => [String(text)], start() {}, onChange() {}, busy: () => false,
   post: (path, body) => new Promise((res, rej) => posts.push({path, body, ok: res, no: (message, data) => rej(Object.assign(new Error(message), {data}))})),
 };
 // a small fake DOM: enough to find a button by its class and press it
@@ -80,6 +80,7 @@ const body = (step) => ({step, name: name.value.trim(), text: text.value});
 const ask = (path, sent) => { asked.push([path, sent]); return Promise.resolve({pending: true}); };
 const sync = () => {}, said = h("div"), view = {box: h("div"), inform() {}}, waiting = null;
 const go = h("button");
+const model = {value: ""}, sizes = {chosen: () => ""}, clearErrs = () => {}, harness = () => false, slider = {level: () => 0};  // (forms) the model and the window ride on the row too, so Retry keeps them
 """
 
 BOARD_FAKES = r"""
@@ -377,7 +378,8 @@ assert.strictEqual(api.feed.children.length, 1);
         self.assertIn('if (typeof STORE !== "undefined" && STORE.on() && typeof ACTIONS !== "undefined") { place(); return; }', chat)
         self.assertIn("item.act === \"create\"", source("store.js"))  # a pending New task is drawn through the `making` list: the store (the one reader, step 51) adds it
         self.assertIn("seen_.making()", board)
-        self.assertIn('if (filled.failed) blocked.after(h("p", {class: "bad", role: "alert"}, t("waits.pending.failed.form", {error: filled.failed})));', chat)  # Retry: the reason on top of the form, as an error
+        self.assertIn('t("waits.pending.failed.form", {error: filled.failed})', chat)  # Retry: the reason, as an error (forms: beside Create, or under the field it is about)
+        self.assertIn("if (filled.failed) { const key = fieldOf(filled.failed, {name: filled.name}); if (key) showErr(key, filled.failed);", chat)
         for name in ("waits.stage.notmade", "waits.pending.retry", "waits.pending.remove", "waits.pending.retry.tip", "waits.pending.remove.tip", "waits.pending.failed.form", "desk.live.pending.sending", "desk.live.pending.failed", "desk.live.pending.retry", "desk.live.pending.remove"):
             for language in ("en", "zh"):
                 table = json.loads((WEB.parents[2] / "core" / f"messages.{language}.json").read_text(encoding="utf-8"))

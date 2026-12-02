@@ -1,0 +1,189 @@
+/* forms.css (front-end rework, forms): the windows of a served page in the new look. serve.js draws their parts (SERVE.head, SERVE.foot), chat.js New task, the code window,
+   Send to the agent, Stop, Close, Archive, Answer, Allow; topmenu.js the account menu's Board page. Layout and type only: every colour is a token of tokens.css, so light, dark, the wallpaper
+   and the scrim stay as they are. Loaded after ui.css on the pages that have serve.js. Narrow rules are on the window (@media), as the board's. */
+
+/* ---------- every window */
+.dialog.fm{width:calc(100% - 32px);max-width:460px;padding:26px 28px;gap:14px;display:flex;flex-direction:column;border-radius:22px;max-height:calc(100vh - 32px);overflow:auto;overscroll-behavior:contain}
+.dialog.fm.mid{max-width:560px}
+.dialog.fm.big{max-width:720px}
+.dialog.fm.big.fm-prev-on{max-width:1040px}
+.dialog.fm>*{margin:0;min-width:0;flex:none}
+.dialog.fm p{margin:0}
+.dialog.fm:focus{outline:none}
+.fm-head{display:flex;align-items:flex-start;gap:12px;min-width:0}
+.fm-ttl{flex:1 1 auto;min-width:0;display:grid;gap:2px}
+.fm-tl{display:flex;align-items:center;gap:8px;min-width:0}
+.fm-head h2{margin:0;font:600 19px/1.3 var(--serif);letter-spacing:-.005em;overflow-wrap:anywhere}
+.fm-head h2[title]{cursor:help}
+.fm-sub{font:13px/1.45 var(--ui);color:var(--soft);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fm-x{flex:none;margin:-4px -8px 0 0}
+.fm-mark{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:8px;color:var(--soft);background:var(--track);flex:none}
+.fm-mark svg{width:15px;height:15px}
+.dialog.fm .ibtn{width:32px;height:32px;padding:0;border:1px solid transparent;border-radius:10px;background:transparent;color:var(--soft);display:inline-grid;place-items:center;cursor:pointer;flex:none;font:inherit;position:relative}
+.dialog.fm .ibtn:hover{background:var(--hover);color:var(--ink)}
+.dialog.fm .ibtn.line{border-color:var(--line2);color:var(--ink)}
+.dialog.fm .ibtn[aria-pressed="true"]{background:var(--track);color:var(--ink)}
+.dialog.fm .ibtn:disabled{opacity:.45;cursor:default}
+/* fields: one column, a label of one or two words over the box (its help in the label's hover card), one red line under it */
+.fm-field{display:grid;gap:6px;min-width:0;margin:0}
+.fm-label{font:550 12.5px/1.3 var(--ui);color:var(--ink);justify-self:start}
+.fm-label[title]{cursor:help;text-decoration:underline dotted var(--line2);text-underline-offset:3px}
+.dialog.fm .send-body,.dialog.fm .fm-in,.dialog.fm select,.dialog.fm input[type=text]{display:block;width:100%;max-width:100%;box-sizing:border-box;margin:0;font:14.5px/1.45 var(--ui);color:var(--ink);background:transparent;border:1px solid var(--line2);border-radius:12px;padding:8px 12px;min-height:38px}
+.dialog.fm select{padding-right:28px}
+.dialog.fm select:disabled,.dialog.fm input:disabled,.dialog.fm textarea:disabled{opacity:.5}
+.dialog.fm textarea{resize:vertical;min-height:72px}
+.dialog.fm textarea.fm-big{min-height:140px}
+.dialog.fm .send-body:focus-visible,.dialog.fm select:focus-visible{outline:2px solid var(--ink);outline-offset:1px}
+.fm-field.bad .send-body,.fm-field.bad select,.fm-field.bad input{border-color:var(--bad)}
+.fm-ferr{color:var(--bad);font:12.5px/1.4 var(--ui);margin:0;overflow-wrap:anywhere}
+.fm-check{display:inline-flex;align-items:center;gap:8px;font:13.5px/1.4 var(--ui);cursor:pointer;justify-self:start;align-self:flex-start}
+.fm-check input{accent-color:var(--ink);width:15px;height:15px;margin:0;flex:none}
+.fm-note{font:14px/1.55 var(--serif);color:var(--ink);overflow-wrap:anywhere}
+.fm-quiet{font:12.5px/1.4 var(--ui);color:var(--soft);overflow-wrap:anywhere}
+.fm-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.fm-grow{flex:1 1 0;min-width:4px}
+/* bars: one line each, inside the window (host not linked, one way, a quiet agent) */
+.fm-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;border:1px solid var(--line);border-radius:12px;font:13px/1.45 var(--ui);overflow-wrap:anywhere}
+.fm-bar p,.fm-bar ul{margin:0}
+.fm-bar.bad{border-color:var(--bad-line);background:var(--bad-bg);color:var(--bad)}
+.fm-bar.hot{border-color:var(--hot-line);background:var(--hot-bg);color:var(--hot)}
+.fm-info{display:inline-grid;place-items:center;cursor:help;opacity:.85}
+.fm-info svg{width:15px;height:15px}
+/* the foot: the error line over the buttons, the main one last, at the right */
+.fm-foot{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;min-width:0}
+.fm-foot .fm-err{order:-1;flex:1 1 100%;color:var(--bad);font:12.5px/1.4 var(--ui);min-width:0}
+.fm-foot .fm-err:empty{display:none}
+.fm-foot .fm-err p{margin:0}
+.fm-foot .fm-quiet{flex:0 1 auto;max-width:60%;text-align:right}
+.fm-foot .fm-quiet:empty{display:none}
+.dialog.fm .act{height:38px;font-size:14px;padding:0 18px;border-radius:12px}
+.dialog.fm .act.primary:disabled{background:var(--btn);border-color:var(--btn);color:var(--btn-ink);opacity:.45;cursor:default}
+.dialog.fm .act.primary.fm-danger:not(:disabled),.dialog.fm .act.primary.fm-danger:disabled{background:var(--bad);border-color:var(--bad);color:#fff}
+.act.fm-wait{display:inline-flex;align-items:center;gap:8px;cursor:progress}
+.act.fm-wait::before{content:"";width:.85em;height:.85em;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .8s linear infinite;flex:none}
+/* links and disclosures: one click down (RULES 1) */
+.fm-link,.fm-disc{justify-self:start;align-self:flex-start;border:0;background:none;padding:2px 0;color:var(--soft);font:13px/1.4 var(--ui);cursor:pointer;display:inline-flex;align-items:center;gap:6px;text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--line2)}
+.fm-link:hover,.fm-disc:hover{color:var(--ink)}
+.fm-link .n{font-size:11.5px;text-decoration:none;color:var(--soft);min-width:0}
+.fm-link .n:not(:empty){display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--track);color:var(--ink)}
+.fm-disc{text-decoration:none}
+.fm-chev{display:inline-block;transition:transform .15s ease;font-size:15px;line-height:1}
+.fm-disc[aria-expanded="true"] .fm-chev{transform:rotate(90deg)}
+.fm-read{display:inline-flex;align-items:center;gap:6px;color:var(--ink);font:14px/1.4 var(--ui);text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--line2)}
+.fm-read:hover{text-decoration-color:var(--ink)}
+.fm-arrow{text-decoration:none;color:var(--soft)}
+.fm-more{display:grid;gap:14px;padding-top:12px;border-top:1px solid var(--line);min-width:0}
+.fm-more[hidden]{display:none}
+.fm-more>*{min-width:0}
+.fm-screen{max-height:220px;overflow:auto;padding:8px 12px;border:1px solid var(--line);border-radius:12px}
+.fm-screen p{margin:2px 0;overflow-wrap:anywhere}
+.fm-pre{margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--code-bg);font:12px/1.55 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto}
+.fm-prev{display:grid;gap:6px;min-width:0}
+.fm-prev-h{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.fm-steps{margin:0;padding-left:20px;max-height:160px;overflow:auto;font:13.5px/1.5 var(--ui)}
+.fm-callline{display:flex;align-items:center;gap:8px;font:600 14px/1.4 var(--ui);margin:0;min-width:0}
+.fm-callline svg{color:var(--hot);width:16px;height:16px;flex:none}
+.fm-callline span[title]{cursor:help}
+.fm-said{margin:0;padding:10px 12px;border-radius:12px;background:var(--track);font:14px/1.55 var(--serif);white-space:pre-wrap;overflow-wrap:anywhere;max-height:38vh;overflow:auto;border:0}
+.fm-q{border:0;margin:0;padding:0;display:grid;gap:8px;min-width:0}
+.fm-q legend{font:600 14px/1.4 var(--ui);padding:0;margin-bottom:6px}
+.fm-q legend[title]{cursor:help}
+/* the code window */
+.dialog.fm input.fm-code{font:600 18px/1 var(--mono);letter-spacing:.2em;text-align:center;height:44px;max-width:220px}
+.fm-readline{margin:0}
+/* the model button (F34): one button that names the choice, the three fields open under it */
+.fm-own{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;min-width:0}
+.fm-own.is-off{opacity:.5}
+.act.fm-own-btn{justify-self:start;max-width:100%;min-width:0;overflow:hidden;height:34px;padding:0 12px;gap:8px;display:inline-flex;align-items:center;font-size:13px;color:var(--ink)}
+.fm-own-btn svg{width:15px;height:15px;color:var(--soft);flex:none}
+.fm-own-t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fm-own-btn[aria-expanded="true"] .fm-chev{transform:rotate(90deg)}
+.fm-own-grid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1.3fr) minmax(0,1fr);gap:10px}
+.fm-own-grid[hidden]{display:none}
+.fm-grid3{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr);gap:10px;align-items:start}
+/* New task */
+.fm-nt{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;min-width:0}
+.fm-prev-on .fm-nt{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.fm-ntf{display:grid;gap:14px;align-content:start;min-width:0}
+.fm-side{display:grid;gap:8px;align-content:start;min-width:0}
+.fm-side[hidden]{display:none}
+.fm-side .fm-pre{max-height:calc(100vh - 260px)}
+.fm-kinds{display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end;min-width:0}
+.dialog.fm .chip.fm-kind{height:26px;padding:0 9px;font-size:12.5px;border-radius:9px}
+.chip.fm-kind.tip-on{box-shadow:inset 0 -2px 0 var(--hot-dot)}
+.fm .rp-attach.fm-clip{width:32px;height:32px;padding:0;border-radius:10px;display:inline-grid;place-items:center;flex:none}
+.fm .rp-attach.fm-clip span{display:none}
+.fm .rp-files{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
+.fm .new-kb .chips,.fm .chips{display:flex;flex-wrap:wrap;gap:6px;margin:0}
+.fm .kb-chip{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.fm .new-link-types{margin-top:2px}
+.fm-drafts{cursor:default}
+.dialog.fm .rp-file{max-width:100%}
+/* the plain windows of other files get the same air (their own rows stay) */
+.dialog.fm .row{display:flex;gap:8px;flex-wrap:wrap}
+.dialog.fm .held-block{display:grid;gap:6px}
+.dialog.fm .held-block .held-list{margin:0}
+.fm-plan{display:grid;gap:4px;max-height:200px;overflow:auto}
+
+/* ---------- the account menu (topmenu.js): the Board page, the Settings item's card */
+.hd-menu .hm-sub{display:grid}
+.hd-menu .hm-i .hm-end{margin-left:auto;color:var(--soft);display:inline-flex}
+.hd-menu .hm-i.danger,.hd-menu .hm-i.danger svg{color:var(--bad)}
+.hd-menu .hm-i.danger:hover,.hd-menu .hm-i.danger:focus-visible{background:var(--bad-bg)}
+.hd-menu .hm-back svg{transform:scaleX(-1)}
+
+/* ---------- narrow (RULES 14): a big window is a full-screen panel under 560 px; buttons share the width */
+@media (max-width:560px){
+  .dialog.fm{padding:18px 16px;width:calc(100% - 16px)}
+  .shade.fm-shade-big{padding:0}
+  .dialog.fm.big{width:100%;max-width:none;height:100%;max-height:none;border-radius:0;border:0}
+  .dialog.fm.big .fm-foot{margin-top:auto}
+  .fm-prev-on .fm-nt,.fm-grid3,.fm-own-grid{grid-template-columns:minmax(0,1fr)}
+  .fm-kinds{justify-content:flex-start}
+  .fm-foot .act{flex:1 1 auto}
+  .fm-foot .fm-quiet{max-width:none;flex:1 1 100%;text-align:left;order:-1}
+}
+@media (prefers-reduced-motion:reduce){.act.fm-wait::before{animation-duration:2.4s}.fm-chev{transition:none}}
+/* the model button in the Say something panel (desk.js settingsRow) */
+.rp-set .chatbar.fm-own,.chatbar.settings.fm-own{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin:4px 0;padding:0;border:0;background:none;box-shadow:none;align-items:start}
+.chatbar.fm-own .fm-own-grid select{width:100%;min-width:0;max-width:100%;box-sizing:border-box}
+.chatbar.fm-own .set-warn{margin:0}
+/* the foot stays in view while a tall window scrolls: the reason a button is dim and the button itself are never below the fold */
+.dialog.fm .fm-foot{position:sticky;bottom:-26px;z-index:2;background:var(--card);margin:0 -28px -26px;padding:12px 28px 22px;border-radius:0 0 22px 22px}
+@media (max-width:560px){.dialog.fm .fm-foot{bottom:-18px;margin:0 -16px -18px;padding:12px 16px 16px}.dialog.fm.big .fm-foot{border-radius:0}}
+
+/* ---------- the brain slider (round 3, ideas B2, B3, B9, B10, B13): Off / Deep / Smart / Max while "Harness cost optimization" is on. Magenta is the one hue no state uses (the board's own brain
+   colour, #9a118f / #f4a0ec, as the head's mark); Deep only colours, Smart breathes, Max flows with a halo. Still under Lite and reduced motion. chat.js CHAT.brain draws it. */
+:root,html[data-theme="light"]{--brain:#9a118f;--brain-rgb:154,17,143;--brain-a:#b0127a;--brain-b:#7a2be0;--brain-b-rgb:122,43,224;--brain-c:#d0338f;--brain-ink:#ffffff}
+html[data-theme="dark"]{--brain:#f4a0ec;--brain-rgb:244,160,236;--brain-a:#d0338f;--brain-c:#f06ac6}
+.fm-pickhold{min-width:0}
+.brain{display:flex;align-items:center;gap:10px;min-width:0;flex-wrap:wrap}
+.brain-slide{position:relative;width:132px;height:28px;flex:none;cursor:pointer;touch-action:none;outline:none;--lv:0}
+.brain-slide .track{position:absolute;left:13px;right:13px;top:11px;height:6px;border-radius:3px;background:var(--track)}
+.brain-slide .fill{position:absolute;left:0;top:0;bottom:0;width:calc(var(--lv)/3*100%);border-radius:3px;background:var(--brain);transition:width .12s}
+.brain-slide .stop{position:absolute;top:50%;width:4px;height:4px;border-radius:50%;background:var(--soft);opacity:.55;transform:translate(-50%,-50%)}
+.brain-slide .stop.off{opacity:.15}
+.brain-slide .thumb{position:absolute;top:1px;left:calc(var(--lv)/3*(100% - 26px));width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:var(--raise,var(--card));border:1px solid var(--line2);color:var(--soft);transition:left .12s;isolation:isolate;box-sizing:border-box}
+.brain-slide.drag .thumb,.brain-slide.drag .fill{transition:none}
+.brain-slide .thumb svg{width:16px;height:16px}
+.brain-slide:focus-visible .thumb{outline:2px solid var(--ink);outline-offset:2px}
+.brain[data-level="1"] .thumb{color:var(--brain);border-color:rgba(var(--brain-rgb),.7)}
+.brain[data-level="2"] .thumb{color:var(--brain);border-color:var(--brain);animation:brain-pulse 2.4s ease-in-out infinite}
+.brain[data-level="3"] .thumb{color:var(--brain-ink);border-color:transparent;background:linear-gradient(100deg,var(--brain-a),var(--brain-b),var(--brain-c),var(--brain-a));background-size:300% 100%;animation:brain-flow 3s linear infinite,brain-pulse3 1.6s ease-in-out infinite}
+.brain[data-level="3"] .thumb::before{content:"";position:absolute;inset:-3px;border-radius:50%;z-index:-1;background:conic-gradient(from var(--brain-ang,0deg),rgba(var(--brain-rgb),0),rgba(var(--brain-rgb),.9),rgba(var(--brain-b-rgb),.9),rgba(var(--brain-rgb),0) 70%);animation:brain-spin 2.2s linear infinite;filter:blur(3px)}
+.brain[data-level="3"] .fill{background:linear-gradient(90deg,var(--brain-a),var(--brain-b),var(--brain-c),var(--brain-a));background-size:300% 100%;animation:brain-flow 3s linear infinite}
+@property --brain-ang{syntax:"<angle>";inherits:false;initial-value:0deg}
+@keyframes brain-pulse{0%,100%{box-shadow:0 0 0 0 rgba(var(--brain-rgb),0)}50%{box-shadow:0 0 0 4px rgba(var(--brain-rgb),.22),0 0 14px rgba(var(--brain-rgb),.35)}}
+@keyframes brain-pulse3{0%,100%{box-shadow:0 0 10px rgba(var(--brain-rgb),.45)}50%{box-shadow:0 0 22px rgba(var(--brain-rgb),.8)}}
+@keyframes brain-flow{to{background-position:300% 0}}
+@keyframes brain-spin{to{--brain-ang:360deg}}
+@media (prefers-reduced-motion:reduce){.brain .thumb,.brain .thumb::before,.brain .fill{animation:none!important}}
+html.lite .brain .thumb,html.lite .brain .thumb::before,html.lite .brain .fill{animation:none!important}
+.brain-txt{display:inline-flex;align-items:baseline;gap:6px;white-space:nowrap;outline:none}
+.brain-name{font-size:12.5px;font-weight:600;color:var(--brain)}
+.brain[data-level="0"] .brain-name{color:var(--soft);font-weight:500}
+.brain-cost{font-size:12px;font-variant-numeric:tabular-nums;color:var(--brain)}
+.brain-err{flex-basis:100%;font-size:12px;color:var(--bad,#c0392b)}
+.brain.is-off{opacity:.4}.brain.is-off .brain-slide{cursor:default}
+.fm-brainrow{display:grid;gap:6px}
+@media (max-width:420px){.brain-slide{width:112px}}

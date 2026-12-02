@@ -315,7 +315,7 @@ A skill is `.github/skills/<name>/SKILL.md`; the rules are in [skills.instructio
 
 The custom agents are in `.github/agents/`: `reviewer`, `mapper` and `worker` (subagents only), `super` (the board's own chat) and `taskmain` (the default agent with a short tool list; nothing uses it yet). You always use the default agent; to extend the harness, switch its session to admin mode (`harness admin on`, skill `harness-admin`).
 
-- Which model the main conversation uses is your pick in the drop-down. The harness cannot change the model.
+- In a chat you open in the VS Code editor, the model is your pick in the drop-down; the harness cannot change it. For the messages the board sends to a task's chat, the harness picks the model, the thinking effort and the window from the task's thinking level ([the brain slider](02-features.md#how-hard-the-agent-thinks-the-brain-slider)). To pick them yourself, set `"models": "me"` in `user.override.json`, or **Models**: **Me** under Settings on the board.
 - The `model` list of every agent file falls back in order. [agents.json](../.harness/policies/agents.json) rules: a fallback stays within one series, except for the agents under `any_series` (the repository test `test_agent_series.py` checks the shipped files).
 - The reviewer is Sonnet by default and falls back to Haiku. When a subagent's model is a class above the main model, the platform may not run it, so do not make it more expensive than the main model you usually use.
 - To change a model name, change `model` in the agent file and keep it inside one series.

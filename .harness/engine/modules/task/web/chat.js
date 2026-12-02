@@ -3,6 +3,7 @@
 "use strict";
 
 const CHAT = (function () {
+  const head = (title, opts) => SERVE.head(title, opts);  // the parts of a window (serve.js): title, ✕, the line with the task's name
   const ask = (path, body, mark) => (mark ? ACTIONS.call(path, body, mark) : SERVE.post(path, body)).then((data) => data.result);  // `mark`: a call of a button that is worked out behind (actions.js): the store holds it while it runs
   const shown = (error) => (error && error.message) || String(error);
 
@@ -28,13 +29,184 @@ const CHAT = (function () {
     };
   }
 
-  function modelPick(task) {
+  // The brain slider (1.9, front-end rework round 3; ideas B2-B4, B9, B10, B13, B15, B19, B24): four levels, Off / Deep / Smart / Max, while "Harness cost optimization" is on (`models: harness`).
+  // The board picks the model, the thinking and the window from the level (brain-route API §2); the person only drags. What a level does now is read once when the slider is made
+  // (`POST /api/think` read, for a task or, before a task exists, for a kind) and is its hover card: the model and the thinking ("now X, after the pause Y" while the cache is warm and the history
+  // long: never "caught up"), the context window and why, the cost of a switch, and why the slider stops lower (no stronger model, or the person's highest level: `max_reason` "capped"; the task's
+  // own level is kept and comes back when the cap is raised). `opts`: {task | kind, think (the row's light `think`, drawn at once), save (keep a change on the task at once), changed(level)}.
+  const BRAIN_KEYS = ["off", "deep", "smart", "max"];
+  const brainName = (level) => t("desk.rw.brain." + (BRAIN_KEYS[level] || "off"));
+  const times = (value) => (typeof value === "number" && isFinite(value) ? "×" + (Math.round(value * 10) / 10) : "");
+  const named = (one) => (one && (one.name || one.id)) || "";
+  const tokens = (n) => (typeof n !== "number" ? String(n) : n >= 1e6 ? Math.round(n / 1e5) / 10 + "M" : n >= 1e3 ? Math.round(n / 1e3) + "K" : String(n));  // 200K, 1M: as the host writes a window
+  const BRAIN_ICON = ["M6 2.8a2 2 0 0 0-2 2 2.2 2.2 0 0 0-1.4 3.4A2.2 2.2 0 0 0 4.4 12a2 2 0 0 0 3.1 1V3.6A2 2 0 0 0 6 2.8z", "M10 2.8a2 2 0 0 1 2 2 2.2 2.2 0 0 1 1.4 3.4 2.2 2.2 0 0 1-1.8 3.8 2 2 0 0 1-3.1 1V3.6A2 2 0 0 1 10 2.8z"];
+  function brainIcon() {
+    const NS = "http://www.w3.org/2000/svg", node = document.createElementNS(NS, "svg");
+    for (const [key, value] of Object.entries({viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", "stroke-width": "1.4", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true"})) node.setAttribute(key, value);
+    for (const d of BRAIN_ICON) { const part = document.createElementNS(NS, "path"); part.setAttribute("d", d); node.append(part); }
+    return node;
+  }
+  // The words of a level's card, from one item of `levels` and the read around it. Only what the board will really do (API §13); nothing is said that the read did not give.
+  function brainCard(item, level, read, off) {
+    if (off) return [brainName(level), t("ui.brain.card.off")].join("\n");
+    const lines = [brainName(level) + (item && typeof item.multiplier === "number" && level ? " · " + t("ui.brain.card.times", {times: times(item.multiplier)}) : ""), t("ui.brain.line." + (BRAIN_KEYS[level] || "off"))];
+    if (item) {
+      const wait = item.reason === "cache_warm_wait" && item.later;
+      if (wait && item.later.model && named(item.later.model) !== named(item.model)) lines.push(item.model ? t("ui.brain.card.model.later", {now: named(item.model), later: named(item.later.model)}) : t("ui.brain.card.model.later.only", {later: named(item.later.model)}));
+      else if (item.model) lines.push(t("desk.set.model") + ": " + named(item.model));
+      if (wait && item.later.effort) lines.push(item.effort ? t("desk.rw.brain.later", {now: named(item.effort), later: named(item.later.effort)}) : t("desk.rw.brain.later.only", {later: named(item.later.effort)}));
+      else if (item.effort) lines.push(t("desk.set.thinking") + ": " + named(item.effort));
+      if (item.context_reason) lines.push(t("ui.brain.ctx." + item.context_reason, {size: item.context ? tokens(item.context) : "", reread: read && read.reread ? tokens(read.reread) : "", n: read && read.compactions ? read.compactions : 2}));
+      if (item.reason) lines.push(t("ui.brain.why." + item.reason));
+      if (typeof item.switch_credits === "number" && item.switch_credits > 0) lines.push(t("ui.brain.card.switch", {credits: amount(item.switch_credits)}));
+      if (wait && typeof item.later.multiplier === "number") lines.push(t("ui.brain.card.later.times", {times: times(item.later.multiplier)}));
+    }
+    if (read && read.max_reason) lines.push(t("ui.brain.max." + read.max_reason, {level: brainName(read.max_level), own: brainName(read.set_level)}));
+    if (read && read.max_reason === "capped" && typeof read.set_level === "number" && read.set_level > read.max_level) lines.push(t("ui.brain.max.kept", {own: brainName(read.set_level)}));
+    lines.push(t("ui.brain.card.read"));
+    return lines.filter(Boolean).join("\n");
+  }
+  function brain(opts) {
+    opts = opts || {};
+    const seed = opts.think || {};
+    const s = {level: Number(seed.level) || 0, set: Number(seed.level) || 0, max: typeof seed.max_level === "number" ? seed.max_level : 3, read: null, levels: null, touched: false, off: false, timer: 0, kind: opts.kind || "dev", seq: 0, error: ""};
+    if (seed.max_reason) s.read = {max_reason: seed.max_reason, max_level: s.max, set_level: s.set};
+    const fill = h("div", {class: "fill"});
+    const stops = [0, 1, 2, 3].map((n) => h("i", {class: "stop", style: "left:" + (n / 3 * 100) + "%"}));
+    const thumb = h("div", {class: "thumb"}, brainIcon());
+    const slide = h("div", {class: "brain-slide", role: "slider", tabindex: "0", "aria-label": t("ui.brain.label"), "aria-valuemin": "0"}, h("div", {class: "track"}, fill, ...stops), thumb);
+    const name = h("span", {class: "brain-name"}), cost = h("span", {class: "brain-cost"});
+    const words = h("span", {class: "brain-txt", tabindex: "0"}, name, cost);
+    const said = h("span", {class: "brain-err", role: "alert", hidden: ""});
+    const node = h("div", {class: "brain", "data-level": "0"}, slide, words, said);
+    const itemOf = (level) => (s.levels || []).find((one) => one && one.level === level) || null;
+    function paint() {
+      const lv = Math.min(s.level, s.max), item = itemOf(lv);
+      node.dataset.level = String(lv);
+      node.classList.toggle("is-off", s.off);
+      slide.style.setProperty("--lv", String(lv));
+      slide.setAttribute("aria-valuemax", String(s.max));
+      slide.setAttribute("aria-valuenow", String(lv));
+      slide.setAttribute("aria-valuetext", brainName(lv));
+      slide.setAttribute("aria-disabled", String(s.off));
+      stops.forEach((stop, n) => stop.classList.toggle("off", n > s.max));
+      name.textContent = brainName(lv);
+      const factor = item && typeof item.multiplier === "number" ? item.multiplier : lv === s.set && typeof seed.multiplier === "number" ? seed.multiplier : null;
+      const later = item && item.reason === "cache_warm_wait" && item.later && typeof item.later.multiplier === "number" ? item.later.multiplier : null;
+      cost.textContent = lv && factor ? "≈" + times(factor) + (later && later !== factor ? " → " + times(later) : "") : "";
+      const card = brainCard(item, lv, s.read, s.off) + (s.error ? "\n" + s.error : "");
+      slide.title = card; words.title = card;
+    }
+    function take(result) {
+      if (!result || typeof result !== "object") return result;
+      s.read = result;
+      s.levels = Array.isArray(result.levels) ? result.levels : null;
+      if (typeof result.max_level === "number") s.max = result.max_level;
+      s.set = typeof result.set_level === "number" ? result.set_level : typeof result.level === "number" ? result.level : s.set;
+      if (!s.touched) s.level = typeof result.level === "number" ? result.level : s.level;
+      paint();
+      return result;
+    }
+    const body = () => (opts.task ? {task: opts.task, step: "read"} : {kind: s.kind, step: "read", ...(s.touched ? {level: s.level} : {})});
+    function read() {
+      const mine = ++s.seq;
+      return SERVE.post("/api/think", body()).then((data) => (mine === s.seq ? take(data && data.result) : null));
+    }
+    let keepRun = Promise.resolve();
+    function keep() {  // `save`: the level is kept on the task a moment after the last move (one request for a drag across three stops)
+      clearTimeout(s.timer);
+      s.timer = setTimeout(() => {
+        const level = s.level;
+        keepRun = ACTIONS.call("/api/think", {task: opts.task, step: "set", level}, {act: "setting"}).then((data) => { s.error = ""; s.touched = false; take(data && data.result); }, (error) => {
+          s.error = shown(error); s.touched = false; s.level = s.set; said.textContent = s.error; said.hidden = false; paint();  // refused: the slider goes back to the level the task keeps, with the reason
+        });
+      }, 400);
+    }
+    function set(n) {
+      if (s.off) return;
+      const next = Math.max(0, Math.min(s.max, n));
+      if (next === Math.min(s.level, s.max)) return;
+      s.level = next; s.touched = true; s.error = ""; said.hidden = true;
+      paint();
+      if (opts.changed) opts.changed(next);
+      if (opts.save && opts.task) keep();
+    }
+    const at = (event) => { const rect = slide.getBoundingClientRect(); return Math.round((event.clientX - rect.left - 13) / Math.max(1, rect.width - 26) * 3); };
+    slide.addEventListener("pointerdown", (event) => { if (s.off) return; slide.setPointerCapture(event.pointerId); slide.classList.add("drag"); set(at(event)); });
+    slide.addEventListener("pointermove", (event) => { if (slide.hasPointerCapture(event.pointerId)) set(at(event)); });
+    const drop = () => slide.classList.remove("drag");
+    slide.addEventListener("pointerup", drop);
+    slide.addEventListener("pointercancel", drop);
+    slide.addEventListener("keydown", (event) => {
+      const now = Math.min(s.level, s.max), to = {ArrowRight: now + 1, ArrowUp: now + 1, ArrowLeft: now - 1, ArrowDown: now - 1, Home: 0, End: 3}[event.key];
+      if (to !== undefined) { event.preventDefault(); set(to); }
+    });
+    paint();
+    const loaded = opts.read === false ? Promise.resolve(null) : read().catch(() => null);
+    return {
+      node, loaded, read,
+      level: () => Math.min(s.level, s.max),
+      changed: () => s.touched && Math.min(s.level, s.max) !== s.set,
+      mode: () => (s.read && s.read.mode) || "",
+      kind(kind) { if (kind === s.kind) return; s.kind = kind; read().catch(() => null); },  // New task: the levels of another kind (Q&A starts lighter)
+      enable(on) { s.off = !on; slide.tabIndex = on ? 0 : -1; paint(); },  // Don't wake the agent: nothing is sent, the slider is grey and says so (B13)
+      settled: () => keepRun,
+    };
+  }
+  // Is the slider the way to pick for this task? `mode` from the row (`think.mode`) when the page has it; else a read says it (and a board without the brain-route back end: no).
+  const harnessMode = (think) => Boolean(think && think.mode === "harness");
+
+  // `opts.button` (front-end rework F34, forms B12): one button that names the choice now ("Sonnet 5.5 · default · 200K") and opens the three fields in place (no pop-over a window could cut):
+  // Model, Thinking effort, Context window. `enable(on)` dims it (Don't wake the agent). Without it: the row of three selects as before (the results form of the task page).
+  // With "Harness cost optimization" on (the task's `think.mode` is harness, or the read says so) the brain slider stands here instead and the three fields are not offered (API.md §11, §12).
+  // `opts.act`: the pick goes with an approval (`/api/act` takes `think`, checked before anything is approved): `apply()` gives {think} instead of keeping the level first.
+  function modelPick(task, opts) {
+    opts = opts || {};
+    if (!task) return ownPick(task, opts);  // a one-off chat is not a task: it has no level, the person picks as before
+    const holder = h("div", {class: "fm-pickhold"});
+    let inner = null, off = false;
+    const useOwn = () => { inner = ownPick(task, opts); holder.replaceChildren(inner.node); if (off) inner.enable(false); return inner; };
+    const useBrain = (slider) => { inner = {kind: "brain", slider, node: slider.node}; holder.replaceChildren(slider.node); if (off) slider.enable(false); return inner; };
+    let ready;
+    if (opts.think && opts.think.mode === "me") ready = Promise.resolve(useOwn());
+    else {
+      const slider = brain({task, think: opts.think, save: false});
+      if (harnessMode(opts.think)) { useBrain(slider); ready = slider.loaded.then(() => inner); }
+      else ready = slider.loaded.then((found) => (found && found.mode === "harness" ? useBrain(slider) : useOwn()));  // no `think` on the row: the read says the mode; no answer (an older board): the three fields
+    }
+    return {
+      node: holder,
+      enable(on) { off = !on; if (inner) (inner.slider ? inner.slider.enable(on) : inner.enable(on)); },
+      apply() {
+        return ready.then((now) => {
+          if (!now.slider) return now.apply();
+          if (!now.slider.changed()) return {};
+          if (opts.act) return {think: now.slider.level()};  // checked with the approval: a refusal approves nothing and keeps nothing
+          return ACTIONS.call("/api/think", {task, step: "set", level: now.slider.level()}, {act: "setting"}).then(() => ({}));
+        });
+      },
+    };
+  }
+
+  function ownPick(task, opts) {
+    opts = opts || {};
     const state = {models: [], current: {}, ready: false};
     const model = h("select", {class: "send-body", "aria-label": t("board.new.model")});
-    const level = h("select", {class: "send-body", "aria-label": t("board.new.thinking")});
+    const level = h("select", {class: "send-body", "aria-label": t("ui.form.thinking")});
     const room = h("select", {class: "send-body", "aria-label": t("board.new.context"), title: t("desk.set.context.tip")});
-    const sizes = sizePick(room, room);
-    const node = h("div", {class: "model-pick"}, h("span", {class: "sub"}, t("desk.model.runs")), model, level, room);
+    const sizes = sizePick(room, opts.button ? h("span") : room);  // in the button's fields the Context box stays (dimmed when the model has one size): three fields, always in the same place
+    let node, sum = null, grid = null;
+    if (opts.button) {
+      sum = h("span", {class: "fm-own-t"}, t("board.serve.working"));
+      const btn = h("button", {type: "button", class: "act fm-own-btn", "aria-expanded": "false", title: t("ui.form.own.tip")}, uiIcon("brain", 15), sum, h("span", {class: "fm-chev", "aria-hidden": "true"}, "\u203a"));
+      const field = (label, control, tip) => h("label", {class: "fm-field"}, h("span", {class: "fm-label", title: tip || null}, label), control);
+      grid = h("div", {class: "fm-own-grid", hidden: ""}, field(t("board.new.model"), model, t("ui.form.model.tip")), field(t("ui.form.thinking"), level, t("ui.form.thinking.tip")), field(t("board.new.context"), room, t("desk.set.context.tip")));
+      btn.addEventListener("click", () => { grid.hidden = !grid.hidden; btn.setAttribute("aria-expanded", String(!grid.hidden)); });
+      node = h("div", {class: "fm-own"}, btn, grid);
+      node._btn = btn;
+    } else {
+      node = h("div", {class: "model-pick"}, h("span", {class: "sub"}, t("desk.model.runs")), model, level, room);
+    }
     const of = (id) => state.models.find((item) => item.id === id);
     const levels = (keep) => {
       const found = of(model.value);
@@ -42,6 +214,18 @@ const CHAT = (function () {
       level.replaceChildren(h("option", {value: ""}, t("board.new.thinking.default")), ...list.map((one) => h("option", {value: one}, thinkingLabel(one, found))));
       level.value = list.includes(keep) ? keep : "";
       level.disabled = !list.length;
+    };
+    const fillRoom = (found, keep) => {
+      sizes.fill(found, keep);
+      if (!opts.button) return;
+      const list = (found && found.context && found.context.sizes) || [];
+      if (list.length < 2) { room.replaceChildren(h("option", {value: ""}, list.length ? list[0].label : t("board.new.thinking.default"))); room.disabled = true; } else room.disabled = false;
+    };
+    const say = () => {  // the words of the button: the model, the thinking, the window, as the person reads them
+      if (!sum) return;
+      const found = of(model.value);
+      const roomText = room.selectedOptions && room.selectedOptions[0] ? room.selectedOptions[0].textContent : "";
+      sum.textContent = found ? [found.name, level.value ? thinkingLabel(level.value, found) : t("board.new.thinking.default"), roomText].filter(Boolean).join(" \u00b7 ") : t("board.new.model.chat");
     };
     const loaded = SERVE.post("/api/skill", {step: "options", ...(task ? {task} : {})}).then((data) => {
       const found = data.result;
@@ -51,20 +235,22 @@ const CHAT = (function () {
       model.replaceChildren(h("option", {value: ""}, t("board.new.model.chat")), ...state.models.map((item) => h("option", {value: item.id}, item.name)));
       model.value = state.models.some((item) => item.id === pick.id) ? pick.id : "";
       levels(pick.thinking || "");
-      sizes.fill(of(model.value), pick.context);
+      fillRoom(of(model.value), pick.context);
       state.ready = true;
+      say();
     }, () => { node.hidden = true; });  // no list (VS Code away): the message goes as it did before
-    const picked = () => { if (task) remember({id: model.value, thinking: level.value, context: sizes.chosen()}); };
-    model.addEventListener("change", () => { levels(""); sizes.fill(of(model.value), ""); picked(); });
+    const picked = () => { say(); if (task) remember({id: model.value, thinking: level.value, context: sizes.chosen()}); };
+    model.addEventListener("change", () => { levels(""); fillRoom(of(model.value), ""); picked(); });  // a new model starts at its own default thinking and window
     level.addEventListener("change", picked);
     room.addEventListener("change", picked);
     return {
       node,
+      enable(on) { for (const control of [node._btn, model, level, room]) if (control) control.disabled = !on || (control === level && !(of(model.value) && of(model.value).thinking)) || (control === room && opts.button && room.options.length < 2); if (grid && !on) { grid.hidden = true; if (node._btn) node._btn.setAttribute("aria-expanded", "false"); } node.classList.toggle("is-off", !on); },
       // Before the message goes: a task keeps the pick when it changed; a one-off chat names it in its own request (the fields to add to it).
       apply() {
         return loaded.then(() => {
           if (!state.ready) return {};
-          const context = sizes.chosen();
+          const context = sizes.chosen() || (opts.button && !room.disabled ? room.value : "");
           if (!task) return {model: model.value, thinking: level.value, ...(context ? {context} : {})};
           if ((state.current.id || "") === model.value && (state.current.thinking || "") === level.value && sizes.same(of(model.value), state.current.context)) return {};
           return ask("/api/setting", {task, id: model.value, thinking: level.value, context}, {act: "setting"}).then(() => { state.current = {id: model.value, thinking: level.value, context}; return {}; });
@@ -148,30 +334,34 @@ const CHAT = (function () {
   }
 
   // The panel: the message in full, the reply language, an optional note, then send / save as draft / copy. `action` is "send" (a template after an approval) or "answer" (the person's own words).
+  // (forms d23-d28) The title's hover card holds the hint; the fixed message is one click down (Preview, with a copy icon); the drafts are a chip; the reply language is under More;
+  // the model is one button that names the choice (F34). Cancel is the ✕ and Esc.
   function panel(row, action) {
     const state = {lang: "", note: "", text: "", blocked: "", busy: false, timer: null};  // lang: empty until the person picks one; the chips show what the chat replies in
-    const preview = h("pre", {class: "send-preview"}, spinner());  // 1.8.5: turns until the server has made the message
-    const blocked = h("div", {class: "bad"});
+    const preview = h("pre", {class: "send-preview fm-pre"}, spinner());  // 1.8.5: turns until the server has made the message
+    const blocked = h("div", {class: "fm-bar bad", hidden: ""});
     const said = h("div", {class: "bad"});
-    const note = h("textarea", {rows: 2, class: "send-body", placeholder: t("desk.send.note.ph"), maxlength: 2000});
+    const note = h("textarea", {rows: 3, class: "send-body fm-in", placeholder: t("desk.send.note.ph"), maxlength: 2000, "aria-label": t("desk.send.note")});
     const chips = ["en", "zh"].map((lang) => {
       const chip = h("button", {type: "button", class: "chip" + (lang === "en" ? " on" : ""), "aria-pressed": lang === "en" ? "true" : "false"}, t("desk.send.lang." + lang));
       chip.addEventListener("click", () => { state.lang = lang; paintChips(lang); refresh(); });
       return chip;
     });
     const paintChips = (lang) => chips.forEach((item, at) => { const on = ["en", "zh"][at] === lang; item.classList.toggle("on", on); item.setAttribute("aria-pressed", on ? "true" : "false"); });
-    const send = h("button", {type: "button", class: "act hot"}, t("desk.send.go"));
-    const pick = modelPick(row.name);
+    const send = h("button", {type: "button", class: "act primary", title: t("ui.form.send.tip")}, t("desk.send.go"));
+    const pick = modelPick(row.name, {button: true, think: row.think});
     const save = h("button", {type: "button", class: "act", title: t("desk.send.draft.tip")}, t("desk.send.draft"));
-    const no = h("button", {type: "button", class: "act"}, t("board.serve.cancel"));
-    const copy = copyButton(() => state.text);
-    const drafts = h("p", {class: "sub"});
-    const view = SERVE.dialog([h("h2", null, actionTitle(action) + " · " + row.name),
-      h("p", {class: "sub"}, t("desk.send.hint")),
-      h("div", {class: "sub label"}, t("desk.send.preview")), preview, drafts,
-      h("div", {class: "send-lang"}, h("span", {class: "sub"}, t("desk.send.lang")), chips), pick.node,
-      h("div", null, h("div", {class: "sub label"}, t("desk.send.note")), note),
-      blocked, h("div", {class: "row send-actions"}, send, save, copy, no), said]);
+    const copy = h("button", {type: "button", class: "ibtn fm-copy", title: t("desk.go.copy"), "aria-label": t("desk.go.copy")}, uiIcon("copy", 15));
+    copy.addEventListener("click", () => copyCommand(copy, state.text));
+    const drafts = h("span", {class: "chip fm-drafts", hidden: ""});
+    const whole = h("div", {class: "fm-prev"}, h("div", {class: "fm-prev-h"}, h("span", {class: "fm-label", title: t("desk.send.preview")}, t("ui.form.message")), copy), preview);
+    const more = h("div", {class: "fm-more"}, h("div", {class: "fm-field"}, h("span", {class: "fm-label"}, t("desk.send.lang")), h("div", {class: "chips"}, chips)));
+    const top = head(actionTitle(action), {tip: t("desk.send.hint"), sub: shownName(row), subTip: row.name});
+    const view = SERVE.dialog([top.node, blocked,
+      h("label", {class: "fm-field"}, h("span", {class: "fm-label", title: t("desk.send.note.ph")}, t("desk.send.note")), note),
+      h("div", {class: "fm-line"}, drafts, pick.node),
+      SERVE.disclose(t("ui.form.preview"), whole), whole, SERVE.disclose(t("ui.form.more"), more), more,
+      SERVE.foot(said, [save, send])], false, {cls: "fm mid", focus: note});
     const sync = () => {
       send.disabled = state.busy || !state.text || Boolean(state.blocked);
       save.disabled = state.busy || !state.note.trim();
@@ -184,8 +374,11 @@ const CHAT = (function () {
           state.blocked = found.blocked || "";
           preview.textContent = found.text;
           if (!state.lang && found.reply) paintChips(found.reply);
-          drafts.textContent = found.drafts ? t("desk.send.drafts", {count: found.drafts}) : "";
-          blocked.replaceChildren(...(state.blocked ? [h("p", null, state.blocked), h("p", {class: "sub"}, t("desk.send.copy.hint"))] : []));
+          drafts.hidden = !found.drafts;
+          drafts.textContent = found.drafts ? t("ui.form.drafts", {count: found.drafts}) : "";
+          drafts.title = found.drafts ? t("desk.send.drafts", {count: found.drafts}) : "";
+          blocked.hidden = !state.blocked;
+          blocked.replaceChildren(...(state.blocked ? [h("span", null, state.blocked + " " + t("desk.send.copy.hint"))] : []));
           said.replaceChildren();
           sync();
         }, (error) => {
@@ -199,49 +392,52 @@ const CHAT = (function () {
     note.addEventListener("input", () => { state.note = note.value; sync(); refresh(); });
     const poll = setInterval(() => { if (!state.busy && !document.hidden) refresh(); }, 5000);  // the chat may become idle (or busy) while the panel is open
     const close = () => { clearInterval(poll); clearTimeout(state.timer); view.close(); };
-    no.addEventListener("click", close);
+    top.x.addEventListener("click", close);
     save.addEventListener("click", () => {
       state.busy = true; sync();
       ask("/api/draft", {task: row.name, text: state.note}, {act: "draft"}).then(() => { note.value = ""; state.note = ""; state.busy = false; refresh(); sync(); },
         (error) => { state.busy = false; said.replaceChildren(...SERVE.reasons(shown(error))); sync(); });
     });
     send.addEventListener("click", () => {
-      state.busy = true; send.textContent = t("board.serve.working"); sync();
+      state.busy = true;
+      const back = SERVE.waiting(send, t("ui.form.sending")); sync();
       pick.apply().then(() => ask("/api/send", {task: row.name, kind: "go", lang: state.lang, note: state.note, body: "", step: "act"}, {act: "go"})).then(() => { close(); SERVE.done(); }, (error) => {
-        state.busy = false; send.textContent = t("desk.send.go"); sync();
+        state.busy = false; back(); sync();
         if (error.data && error.data.fallback) state.text = error.data.fallback;  // the text that was refused stays in the copy button
         said.replaceChildren(...SERVE.reasons(shown(error)), h("p", {class: "sub"}, t("desk.send.copy.hint")));
       });
     });
     sync();
     refresh();
-    send.focus();
   }
 
 
-  // "Stop": cancel the turn that runs. What the agent already wrote stays; the chat is idle at once.
+  // "Stop": cancel the turn that runs. What the agent already wrote stays; the chat is idle at once. A small window (forms d29-d30 asks for no window and an Undo; that Undo can only
+  // tell the agent to go on, a new turn: kept as a window until the person decides, RESULT open question 1). Its focus is on Cancel.
   function stop(row) {
-    const go = h("button", {type: "button", class: "act hot"}, t("desk.stop.go"));
+    const go = h("button", {type: "button", class: "act primary fm-danger"}, t("desk.stop.go"));
     const no = h("button", {type: "button", class: "act"}, t("board.serve.cancel"));
     const said = h("div", {class: "bad"});
-    const view = SERVE.dialog([h("h2", null, t("board.action.stop") + " · " + row.name), h("p", null, t("desk.stop.hint")), h("div", {class: "row"}, go, no), said]);
+    const top = head(t("ui.form.stop.title"), {sub: shownName(row), subTip: row.name, x: false});
+    const view = SERVE.dialog([top.node, h("p", {class: "fm-note"}, t("desk.stop.hint")), SERVE.foot(said, [no, go])], false, {cls: "fm small", focus: no});
     no.addEventListener("click", view.close);
     go.addEventListener("click", () => {
-      go.disabled = true; go.textContent = t("board.serve.working");
-      ask("/api/stop", {task: row.name}, {act: "stop"}).then(() => { view.close(); SERVE.done(); }, (error) => { go.disabled = false; go.textContent = t("desk.stop.go"); said.replaceChildren(...SERVE.reasons(shown(error))); });
+      const back = SERVE.waiting(go, t("ui.form.stopping"));
+      ask("/api/stop", {task: row.name}, {act: "stop"}).then(() => { view.close(); SERVE.done(); }, (error) => { back(); said.replaceChildren(...SERVE.reasons(shown(error))); });
     });
   }
 
-  // "Withdraw": the last message of the person leaves the chat with all that answered it, and its words come back to the reply box. It cannot be undone, so it asks first.
+  // "Withdraw": the last message of the person leaves the chat with all that answered it, and its words come back to the reply box. It cannot be undone, so it asks first (focus on Cancel).
   function withdraw(row, done) {
-    const go = h("button", {type: "button", class: "act hot"}, t("desk.undo.go"));
+    const go = h("button", {type: "button", class: "act primary fm-danger"}, t("desk.undo.go"));
     const no = h("button", {type: "button", class: "act"}, t("board.serve.cancel"));
     const said = h("div", {class: "bad"});
-    const view = SERVE.dialog([h("h2", null, t("desk.undo.title") + " · " + row.name), h("p", null, t("desk.undo.hint")), h("div", {class: "row"}, go, no), said]);
+    const top = head(t("desk.undo.title"), {sub: shownName(row), subTip: row.name, x: false});
+    const view = SERVE.dialog([top.node, h("p", {class: "fm-note"}, t("desk.undo.hint")), SERVE.foot(said, [no, go])], false, {cls: "fm small", focus: no});
     no.addEventListener("click", view.close);
     go.addEventListener("click", () => {
-      go.disabled = true;
-      ask("/api/undo", {task: row.name}).then((found) => { view.close(); done(found); SERVE.done(); }, (error) => { go.disabled = false; said.replaceChildren(...SERVE.reasons(shown(error))); });
+      const back = SERVE.waiting(go, t("board.serve.working"));
+      ask("/api/undo", {task: row.name}).then((found) => { view.close(); done(found); SERVE.done(); }, (error) => { back(); said.replaceChildren(...SERVE.reasons(shown(error))); });
     });
   }
 
@@ -258,55 +454,115 @@ const CHAT = (function () {
     waiting = null;
   }
 
-  const KINDS = ["qa", "rca", "design", "dev", "test", "kb", "other"];  // the kinds of a task, in the engine's order (core/tasks.py KINDS; a test pins both): the Kind select is built from this at once, the options answer never rebuilds it (F4)
+  const KINDS = ["qa", "rca", "design", "dev", "test", "kb", "other"];  // the kinds of a task, in the engine's order (core/tasks.py KINDS; a test pins both): the Kind chips are built from this at once, the options answer never rebuilds them (F4)
+  // The name a task gets from the first words of what to do (forms d2), until the person types one: four words of plain letters and digits, joined by dashes. Words in other scripts give none.
+  function autoName(text) {
+    return String(text || "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).slice(0, 4).join("-").slice(0, 80);
+  }
+  // A refusal of Create that is about one field (the host refused the model, the thinking or the window; the name is taken; the text; a ticket): the field it belongs under (F34, forms d10-d12).
+  function fieldOf(message, sent) {
+    const text = String(message || "").trim();
+    for (const key of ["model", "thinking", "context"]) if (text === t("create.refused." + key)) return key;
+    if (sent && text === t("create.refused.exists", {name: sent.name})) return "name";
+    if (["text.empty", "text.bad"].some((key) => text === t("create.refused." + key)) || text.startsWith(t("create.refused.text.long", {limit: ""}).split(" (")[0])) return "text";
+    if (["links.form", "links.long", "links.many", "links.type"].some((key) => text.startsWith(t("create.refused." + key, {ref: "", limit: "", why: ""}).split(":")[0]))) return "links";
+    return "";
+  }
+  // "New task" (forms d1-d22, F34): one column. The name (from the first words until typed), the big box, a paperclip and the kind as chips; the Model / Thinking effort / Context window
+  // fields (hidden while "Harness cost optimization" is on: the brain slider is there instead, round 3); More holds Fork, Knowledge base, Tickets, Reply language and Ask me first,
+  // with a count of what is set; the first message is behind the eye. Every sentence of help is a hover card. Create is the one button; Cancel is the ✕ and Esc.
   function create(preset) {  // preset: `true` for the sample of the lesson, or {name, kind, domains, text, skill, note, thinking, back} for a skill; `back` opens the place the person came from; `text` is then only the words for the skill
-    const state = {skill: "", lang: "en", busy: false, ready: false, pending: false, seq: 0, closed: false, touched: {model: false, thinking: false}, tries: 0, retry: null, timer: null, models: [], options: null, domainList: null, domains: new Set(), linkTypes: []};
-    const field = (label, control, extra) => h("label", {class: "new-field" + (extra ? " " + extra : "")}, h("span", {class: "sub label"}, label), control);
-    const name = h("input", {type: "text", class: "send-body", maxlength: 80, autocomplete: "off", spellcheck: "false", placeholder: t("board.new.name.ph")});
-    const kind = h("select", {class: "send-body"}, ...KINDS.map((item) => h("option", {value: item, selected: item === "dev" ? "" : null}, t("task.kind." + item))));
+    const state = {skill: "", lang: "en", busy: false, ready: false, pending: false, seq: 0, closed: false, touched: {model: false, thinking: false}, tries: 0, retry: null, timer: null, models: [], options: null, domainList: null, domains: new Set(), linkTypes: [], named: false, problem: "", blocked: ""};
+    const errLine = () => h("p", {class: "fm-ferr", hidden: ""});
+    const field = (label, control, err, extra) => h("label", {class: "fm-field" + (extra ? " " + extra.cls : "")}, h("span", {class: "fm-label", title: extra && extra.tip ? extra.tip : null}, label), control, err || null);
+    const name = h("input", {type: "text", class: "send-body fm-in", maxlength: 80, autocomplete: "off", spellcheck: "false", placeholder: t("board.new.name"), "aria-label": t("board.new.name"), title: t("ui.form.new.name.tip") + "\n" + t("board.new.name.ph")});
+    const nameErr = errLine();
+    const kind = {value: "dev"};
+    const kindChips = KINDS.map((item) => {
+      const chip = h("button", {type: "button", class: "chip fm-kind", "data-kind": item, "aria-pressed": "false", title: t("task.kind." + item)}, t("ui.form.kind." + item));
+      chip.addEventListener("click", () => { kind.value = item; paintKinds(); slider.kind(item); refresh(); });
+      return chip;
+    });
+    const paintKinds = () => kindChips.forEach((chip) => { const on = chip.dataset.kind === kind.value; chip.classList.toggle("on", on); chip.setAttribute("aria-pressed", on ? "true" : "false"); });
+    paintKinds();
     const loading = () => h("option", {value: ""}, t("board.serve.working"));  // until the options answer: one entry, never an empty select
-    const source = h("select", {class: "send-body"}, loading());
-    const links = h("input", {type: "text", class: "send-body new-links", maxlength: 400, autocomplete: "off", spellcheck: "false", placeholder: t("board.new.links.ph")});  // tickets to link (1.7.20): `ado:300100`, several split by space or comma
+    const source = h("select", {class: "send-body", "aria-label": t("board.new.source")}, loading());
+    const links = h("input", {type: "text", class: "send-body fm-in new-links", maxlength: 400, autocomplete: "off", spellcheck: "false", placeholder: t("board.new.links.ph"), "aria-label": t("board.new.links")});  // tickets to link (1.7.20): `ado:300100`, several split by space or comma
+    const linksErr = errLine();
     const linkKinds = h("div", {class: "chips new-link-types"});
-    const smallNote = h("p", {class: "sub new-small", hidden: "", role: "note"}, t("board.new.small"));  // tickets named, a short text, Kind Dev: a small errand is lighter as Q&A (1.7.26). Kind is not changed for the person.
-    const small = () => { const on = kind.value === "dev" && links.value.trim().length > 0 && text.value.trim().length < 140; if (smallNote.hidden === on) smallNote.hidden = !on; };
-    const text = h("textarea", {rows: 5, class: "send-body", placeholder: t("board.new.text.ph"), maxlength: 10000});
+    // Tickets named, a short text, Kind Dev: a small errand is lighter as Q&A (1.7.26): an amber line under the Q&A chip, the sentence in its hover card. Kind is not changed for the person.
+    const qaChip = kindChips[0];
+    const small = () => {
+      const on = kind.value === "dev" && links.value.trim().length > 0 && text.value.trim().length < 140;
+      qaChip.classList.toggle("tip-on", on);
+      qaChip.title = on ? t("task.kind.qa") + "\n" + t("board.new.small") : t("task.kind.qa");
+    };
+    const text = h("textarea", {rows: 6, class: "send-body fm-in fm-big", placeholder: t("ui.form.new.text.ph"), maxlength: 10000, "aria-label": t("board.new.text"), title: t("ui.form.new.text.tip")});
+    const textErr = errLine();
     const said = h("div", {class: "bad"});
     const files = fileTray(text, said, () => sync());
+    files.attach.classList.add("fm-clip");
     const model = h("select", {class: "send-body"}, loading());
     const thinking = h("select", {class: "send-body"});
     const room = h("select", {class: "send-body", title: t("desk.set.context.tip")});
-    const roomField = field(t("board.new.context"), room, "new-context");
-    const sizes = sizePick(room, roomField);
-    const preview = h("pre", {class: "send-preview"}, spinner());  // 1.8.5: turns until the server has made the message
+    const roomHolder = h("span", {hidden: ""});  // sizePick hides this when the model has one size: the field itself stays (dimmed), three fields in a row
+    const sizes = sizePick(room, roomHolder);
+    const errs = {model: errLine(), thinking: errLine(), context: errLine(), name: nameErr, text: textErr, links: linksErr};
+    const preview = h("pre", {class: "send-preview fm-pre"}, spinner());  // 1.8.5: turns until the server has made the message
     const grill = h("input", {type: "checkbox"});  // Ask me first: the opening of the task, not a thing of its own
-    grill.addEventListener("change", () => refresh());
-    const problem = h("div", {class: "sub"});  // what is not right yet: shown quietly while the person types
-    const blocked = h("div", {class: "bad"});
+    grill.addEventListener("change", () => { paintMore(); refresh(); });
+    const problem = h("p", {class: "fm-quiet"});  // what the server finds not right yet: shown quietly, beside the dim Create; the same words are in Create's hover card
+    const blocked = h("div", {class: "fm-bar bad", hidden: "", role: "alert"});
     const kbBox = h("div", {class: "new-kb"});  // the knowledge base domains a task may be about: ticks, and "None" (a choice of its own). Drawn when the options come.
-    const go = h("button", {type: "button", class: "act hot primary", disabled: "disabled"}, t("board.new.go"));
-    const no = h("button", {type: "button", class: "act"}, t("board.serve.cancel"));
-    const pickLang = (lang) => { state.lang = lang; langChips.forEach((item, at) => { const on = ["en", "zh"][at] === lang; item.classList.toggle("on", on); item.setAttribute("aria-pressed", on ? "true" : "false"); }); };
+    const go = h("button", {type: "button", class: "act primary", disabled: "disabled"}, t("board.new.go"));
+    const pickLang = (lang) => { state.lang = lang; langChips.forEach((item, at) => { const on = ["en", "zh"][at] === lang; item.classList.toggle("on", on); item.setAttribute("aria-pressed", on ? "true" : "false"); }); paintMore(); };
     const langChips = ["en", "zh"].map((lang) => {
       const chip = h("button", {type: "button", class: "chip" + (lang === "en" ? " on" : ""), "aria-pressed": lang === "en" ? "true" : "false"}, t("desk.send.lang." + lang));
       chip.addEventListener("click", () => { pickLang(lang); refresh(); });
       return chip;
     });
-    const view = SERVE.dialog([h("h2", null, t("board.new.title")), blocked,
-      h("div", {class: "new-split"},
-        h("div", {class: "new-form"},
-          h("div", {class: "new-grid"}, field(t("board.new.name"), name), field(t("board.new.kind"), kind)),
-          field(t("board.new.source"), source), h("p", {class: "sub"}, t("board.new.source.hint")),
-          h("div", {class: "new-field"}, h("span", {class: "sub label"}, t("board.new.kb")), kbBox),
-          h("div", {class: "new-field"}, h("span", {class: "sub label"}, t("board.new.links")), links, linkKinds, h("p", {class: "sub"}, t("board.new.links.hint")), smallNote),
-          field(t("board.new.text"), text), h("div", {class: "new-files"}, files.attach, files.picker, files.tray),
-          h("div", {class: "new-grid models"}, field(t("board.new.model"), model, "new-model"), field(t("board.new.thinking"), thinking), roomField, field(t("board.new.lang"), h("div", {class: "chips"}, langChips), "new-lang")),
-          h("label", {class: "new-grill"}, grill, h("span", null, t("board.new.grill"))), h("p", {class: "sub"}, t("board.new.fixed"))),
-        h("div", {class: "new-side"}, h("div", {class: "sub label"}, t("board.new.first")), h("p", {class: "sub"}, t("board.new.first.hint")), preview)),  // beside the fields, so a low window need not scroll to read it
-      h("div", {class: "new-actions"}, problem, said, h("div", {class: "row send-actions"}, go, no))]);  // the bar stays in view: the reason the button is dim is read there, not below the long message
-    view.box.classList.add("new-wide");
+    // More: the fields that have a default (RULES 7). The count beside it says how many are set; open, it shows them all.
+    const moreCount = h("span", {class: "n"});
+    const moreBtn = h("button", {type: "button", class: "fm-link", "aria-expanded": "false", title: t("ui.form.new.more.tip")}, t("ui.form.more"), moreCount);
+    const more = h("div", {class: "fm-more", hidden: ""},
+      field(t("ui.form.new.fork"), source, null, {tip: t("board.new.source.hint")}),
+      h("div", {class: "fm-field"}, h("span", {class: "fm-label", title: t("board.new.kb.hint")}, t("board.new.kb")), kbBox),
+      h("div", {class: "fm-field"}, h("span", {class: "fm-label", title: t("board.new.links.hint")}, t("board.new.links")), links, linkKinds, linksErr),
+      h("div", {class: "fm-field"}, h("span", {class: "fm-label"}, t("board.new.lang")), h("div", {class: "chips"}, langChips)),
+      h("label", {class: "fm-check", title: t("board.new.grill")}, grill, h("span", null, t("ui.form.new.grill"))));
+    const openMore = (on) => { more.hidden = !on; moreBtn.setAttribute("aria-expanded", String(on)); };
+    moreBtn.addEventListener("click", () => openMore(more.hidden));
+    function paintMore() {
+      const n = [source.value, state.domains.size, links.value.trim(), state.lang !== "en", grill.checked].filter(Boolean).length;
+      moreCount.textContent = n ? String(n) : "";
+    }
+    // The first message, behind the eye (forms d16): the window grows and shows it beside the fields.
+    const eye = h("button", {type: "button", class: "ibtn line fm-eye", "aria-pressed": "false", "aria-label": t("ui.form.new.preview"), title: t("ui.form.new.preview")}, uiIcon("eye", 16));
+    const side = h("div", {class: "fm-side", hidden: ""}, h("span", {class: "fm-label", title: t("board.new.first.hint")}, t("board.new.first")), preview);
+    eye.addEventListener("click", () => { const on = side.hidden; side.hidden = !on; eye.setAttribute("aria-pressed", String(on)); view.box.classList.toggle("fm-prev-on", on); });
+    const filledMark = h("span", {class: "fm-mark", hidden: "", tabindex: "0", role: "img"}, uiIcon("agent", 15));
+    const top = head(t("board.new.title"), {tip: t("board.new.fixed"), mark: filledMark});
+    const modelRow = h("div", {class: "fm-grid3", hidden: ""},  // shown once the read says "Harness cost optimization" is off (or the board has no brain back end); on: the brain slider takes its place
+      field(t("board.new.model"), model, errs.model, {cls: "new-model", tip: t("ui.form.model.tip")}), field(t("ui.form.thinking"), thinking, errs.thinking, {tip: t("ui.form.thinking.tip")}), field(t("board.new.context"), room, errs.context, {tip: t("desk.set.context.tip")}));
+    // The brain slider (Harness cost optimization on): read for the kind, before the task exists (API §2); its level goes with Create as `think` (API §4) and the three fields are not sent.
+    const slider = brain({kind: kind.value, think: preset && preset !== true && typeof preset.think === "number" ? {level: preset.think} : null});
+    const brainRow = h("div", {class: "fm-field fm-brainrow", hidden: ""}, h("span", {class: "fm-label", title: t("ui.brain.tip")}, t("ui.brain.label")), slider.node);
+    if (preset && preset !== true && typeof preset.think === "number") slider.read();  // Retry: the level the person had set, read again with it
+    const harness = () => slider.mode() === "harness";
+    slider.loaded.then(() => { brainRow.hidden = !harness(); modelRow.hidden = harness(); });
+    const back = preset && preset.back ? h("button", {type: "button", class: "act"}, t("dock.back")) : null;
+    const view = SERVE.dialog([top.node, blocked,
+      h("div", {class: "fm-nt"},
+        h("div", {class: "fm-ntf"},
+          h("div", {class: "fm-field"}, name, nameErr),
+          h("div", {class: "fm-field"}, text, textErr),
+          h("div", {class: "fm-line"}, files.attach, files.picker, files.tray, h("span", {class: "fm-grow"}), h("div", {class: "chips fm-kinds", role: "group", "aria-label": t("board.new.kind")}, kindChips)),
+          modelRow, brainRow, moreBtn, more),
+        side),
+      SERVE.foot(said, [problem, back, go], eye)], false, {cls: "fm big new-wide", focus: preset && preset !== true && preset.text ? name : text});
     files.zone(view.box);
-    const body = (step) => ({step, name: name.value.trim(), kind: kind.value, source: source.value, text: grill.checked ? text.value.trimEnd() + "\n\nFirst use the skill generic-grill-me: ask me what is unclear." : text.value, model: model.value, thinking: thinking.value, context: sizes.chosen(), lang: state.lang, domains: Array.from(state.domains), links: links.value, skill: state.skill});
+    const body = (step) => ({step, name: name.value.trim(), kind: kind.value, source: source.value, text: grill.checked ? text.value.trimEnd() + "\n\nFirst use the skill generic-grill-me: ask me what is unclear." : text.value,
+      ...(harness() ? {think: slider.level()} : {model: model.value, thinking: thinking.value, context: sizes.chosen()}), lang: state.lang, domains: Array.from(state.domains), links: links.value, skill: state.skill});
     // The knowledge base: the domains this repository's knowledge bases have. None ticked is a valid choice. When there are no domains the box says so and the dialog goes on.
     function drawKb() {
       const list = state.domainList;
@@ -317,22 +573,35 @@ const CHAT = (function () {
         node.addEventListener("click", click);
         return node;
       };
-      const none = chip(t("board.new.kb.none"), !state.domains.size, () => { state.domains.clear(); drawKb(); refresh(); });
-      const ticks = list.map((item) => chip(item, state.domains.has(item), () => { state.domains.has(item) ? state.domains.delete(item) : state.domains.add(item); drawKb(); refresh(); }));
-      kbBox.replaceChildren(h("div", {class: "chips kb-list"}, none, ...ticks), h("p", {class: "sub"}, t("board.new.kb.hint")));
+      const none = chip(t("board.new.kb.none"), !state.domains.size, () => { state.domains.clear(); drawKb(); paintMore(); refresh(); });
+      const ticks = list.map((item) => chip(item, state.domains.has(item), () => { state.domains.has(item) ? state.domains.delete(item) : state.domains.add(item); drawKb(); paintMore(); refresh(); }));
+      kbBox.replaceChildren(h("div", {class: "chips kb-list"}, none, ...ticks));
     }
     // Create waits only for what the fields say now (F3): a name, a kind, words (or a skill). The server's preview adds its own reason (a name that exists, a host not linked) once its answer for these fields is in; the server checks everything again on Create.
     const local = () => Boolean(name.value.trim() && kind.value && (text.value.trim() || state.skill));
-    const sync = () => { go.disabled = state.busy || files.reading() || !state.options || !local() || (!state.pending && !state.ready); };
+    const missing = () => [!name.value.trim() ? t("ui.form.new.miss.name") : "", !(text.value.trim() || state.skill) ? t("ui.form.new.miss.text") : ""].filter(Boolean);
+    const sync = () => { go.disabled = state.busy || files.reading() || !state.options || !local() || (!state.pending && !state.ready); whyDim(); };
+    const whyDim = () => { const lack = missing(); go.title = go.disabled && !state.busy ? [lack.length ? t("ui.form.new.missing", {what: lack.join(", ")}) : "", state.blocked, state.problem].filter(Boolean).join("\n") : ""; };  // the dim Create says in its hover card what is missing
+    const showErr = (key, message) => { const node = errs[key]; if (!node) return false; node.textContent = message; node.hidden = !message; node.closest(".fm-field") && node.closest(".fm-field").classList.toggle("bad", Boolean(message)); if (message && key === "links") openMore(true); return true; };
+    const clearErrs = () => { for (const key of Object.keys(errs)) showErr(key, ""); };
+    name.addEventListener("blur", () => showErr("name", name.value.trim() ? "" : t("ui.form.new.need.name")));
+    text.addEventListener("blur", () => showErr("text", text.value.trim() || state.skill ? "" : t("ui.form.new.need.text")));
     function levels() {
       const found = state.models.find((item) => item.id === model.value);
       const list = (found && found.thinking && found.thinking.levels) || [];
       thinking.replaceChildren(h("option", {value: ""}, t("board.new.thinking.default")), ...list.map((level) => h("option", {value: level}, thinkingLabel(level, found))));
       thinking.disabled = !list.length;
     }
+    function rooms(keep) {  // the window sizes of the model; one size or none: the field says so, dimmed
+      const found = state.models.find((item) => item.id === model.value);
+      sizes.fill(found, keep);
+      const list = (found && found.context && found.context.sizes) || [];
+      if (list.length < 2) { room.replaceChildren(h("option", {value: ""}, list.length ? list[0].label : t("board.new.thinking.default"))); room.disabled = true; } else room.disabled = false;
+    }
     const keepPick = () => remember({id: model.value, thinking: thinking.value, context: sizes.chosen()});
     function refresh() {
       small();
+      paintMore();
       clearTimeout(state.timer);
       const mine = ++state.seq;  // an answer of an older preview never overwrites a newer one
       state.pending = true;
@@ -345,54 +614,69 @@ const CHAT = (function () {
           if (mine !== state.seq) return;
           settled();
           preview.textContent = found.text + (found.then ? "\n\n" + t("board.new.then") + "\n" + found.then : "");  // the server's own message, grown from the fields as they are now (a field not right yet is a <placeholder>); read only
-          problem.replaceChildren(...(found.problem ? SERVE.reasons(found.problem) : []));  // quiet: it is what is missing now, not a failure
+          state.problem = found.problem ? plainWords(found.problem) : "";
+          problem.textContent = local() ? state.problem : "";  // quiet: it is what is missing now, not a failure; before the person has written anything the dim button's hover says it
           state.ready = !found.blocked && !found.problem;
-          blocked.replaceChildren(...(found.blocked ? SERVE.reasons(found.blocked) : []));
+          state.blocked = found.blocked || "";
+          if (found.blocked) { blocked.replaceChildren(...SERVE.reasons(found.blocked)); blocked.hidden = false; } else if (!state.offline) { blocked.hidden = true; blocked.replaceChildren(); }
           sync();
         }, (error) => {
           if (mine !== state.seq) return;
           settled();
           state.ready = false;
           preview.textContent = "...";
-          problem.replaceChildren(...SERVE.reasons(shown(error)));  // quiet: it is what is missing now, not a failure
+          state.problem = shown(error);
+          problem.textContent = state.problem;  // quiet: it is what is missing now, not a failure
           sync();
         });
       }, 250);
     }
     const close = () => { clearTimeout(state.timer); clearTimeout(state.retry); state.closed = true; state.seq++; waiting = null; view.close(); };
-    no.addEventListener("click", close);
-    if (preset && preset.back) {
-      const back = h("button", {type: "button", class: "act"}, t("dock.back"));
-      back.addEventListener("click", () => { close(); preset.back(); });
-      no.before(back);
-    }
-    for (const control of [name, text, links]) control.addEventListener("input", refresh);
-    for (const control of [kind, source, thinking]) control.addEventListener("change", refresh);
-    model.addEventListener("change", () => { state.touched.model = true; levels(); sizes.fill(state.models.find((item) => item.id === model.value), ""); keepPick(); refresh(); });
+    top.x.addEventListener("click", close);
+    if (back) back.addEventListener("click", () => { close(); preset.back(); });
+    name.addEventListener("input", () => { state.named = Boolean(name.value.trim()); showErr("name", ""); refresh(); });
+    text.addEventListener("input", () => {
+      if (!state.named) name.value = autoName(text.value);  // the name follows the first words until the person types one
+      showErr("text", "");
+      refresh();
+    });
+    links.addEventListener("input", () => { showErr("links", ""); refresh(); });
+    for (const control of [source, thinking]) control.addEventListener("change", () => { showErr("thinking", ""); refresh(); });
+    model.addEventListener("change", () => { state.touched.model = true; showErr("model", ""); showErr("thinking", ""); showErr("context", ""); levels(); rooms(""); keepPick(); refresh(); });
     thinking.addEventListener("change", () => { state.touched.thinking = true; keepPick(); });
-    room.addEventListener("change", keepPick);
+    room.addEventListener("change", () => { showErr("context", ""); keepPick(); });
+    // A refusal: under the field it is about (the host refused the model, the thinking or the window; the name is taken), else beside Create; the button comes back.
+    const refused = (message, sent) => {
+      const key = fieldOf(message, sent);
+      if (!key) return;  // not about one field: the reason stays beside Create
+      said.replaceChildren(h("p", null, t("ui.form.new.notmade")));
+      showErr(key, message);
+    };
     go.addEventListener("click", () => {
       if (typeof STORE !== "undefined" && STORE.on() && typeof ACTIONS !== "undefined") { place(); return; }
-      state.busy = true; go.textContent = t("board.new.working"); sync(); said.replaceChildren();
-      ask("/api/create", {...body("act"), attachments: files.list()}).then((found) => {
+      clearErrs();
+      state.busy = true; const backWords = SERVE.waiting(go, t("board.new.working")); sync(); said.replaceChildren();
+      const sent = body("act");
+      ask("/api/create", {...sent, attachments: files.list()}).then((found) => {
         clearTimeout(state.timer);
         if (found.pending) { close(); SERVE.done(); return; }  // 1.8.7: VS Code makes the chat in the background; the answer is only "handed over", so nothing here says it is made. The "Being created" row says where it is.
-        const done = h("button", {type: "button", class: "act hot"}, t("board.new.close"));
+        const done = h("button", {type: "button", class: "act primary"}, t("board.new.close"));
         done.addEventListener("click", () => { close(); SERVE.done(); });
         const line = h("p", null, t("board.new.done"));
-        const buttons = h("div", {class: "row send-actions"}, done);
-        view.box.replaceChildren(...[h("h2", null, t("board.new.title") + " \u00b7 " + found.name), line,
+        const buttons = h("div", {class: "fm-foot"}, h("span", {class: "fm-grow"}), done);
+        view.box.replaceChildren(...[SERVE.head(t("board.new.title"), {sub: found.name, x: false}).node, line,
           found.warn ? h("p", {class: "bad"}, found.warn) : found.unchecked ? h("p", {class: "sub"}, t("board.new.done.unchecked")) : null, buttons].filter(Boolean));
+        view.box.classList.remove("big");
         view.inform();  // only a notice now: the board behind it keeps refreshing and brings the task in
         waiting = {name: found.name, line, row: buttons};
-        done.focus();
-      }, (error) => { state.busy = false; go.textContent = t("board.new.go"); sync(); said.replaceChildren(...SERVE.reasons(shown(error))); });
+        view.focus(done);
+      }, (error) => { state.busy = false; backWords(); sync(); said.replaceChildren(...SERVE.reasons(shown(error))); refused(shown(error), sent); });
     });
     // 1.9.x, with the store on: the form closes at the press and the task is a pending row ("Being created") in the List and the Lobby at once. What was typed rides on the row (`form`), so Retry opens
     // the form again with it. An answer that fails turns the row red with the server's reason (ACTIONS.run); one that is ok changes nothing here: the server's `making` entry or the row takes the place.
     function place() {
       const sent = {...body("act"), attachments: files.list()};
-      const form = {name: name.value.trim(), kind: kind.value, domains: Array.from(state.domains), text: text.value, skill: state.skill, thinking: thinking.value, source: source.value, links: links.value, lang: state.lang, grill: grill.checked};
+      const form = {name: name.value.trim(), kind: kind.value, domains: Array.from(state.domains), text: text.value, skill: state.skill, thinking: thinking.value, source: source.value, links: links.value, lang: state.lang, grill: grill.checked, model: model.value, context: sizes.chosen(), ...(harness() ? {think: slider.level()} : {})};
       const at = new Date().toISOString();
       close();
       ACTIONS.run({path: "/api/create", body: sent, pending: {name: form.name, kind: form.kind, act: "create", since: at, form}}).then(() => SERVE.done(), () => { /* the row says it */ });
@@ -402,7 +686,7 @@ const CHAT = (function () {
       const first = !state.options;
       state.options = found; state.models = found.models || [];
       const had = {source: source.value, model: model.value, thinking: thinking.value};
-      source.replaceChildren(h("option", {value: ""}, t("board.new.source.none")), ...found.sources.map((item) => h("option", {value: item.name}, item.name + (item.kind ? " \u00b7 " + t("task.kind." + item.kind) : "") + (item.status === "closed" ? " \u00b7 " + t("board.filter.closed") : ""))));
+      source.replaceChildren(h("option", {value: ""}, t("board.new.source.none")), ...found.sources.map((item) => h("option", {value: item.name}, item.name + (item.kind ? " · " + t("task.kind." + item.kind) : "") + (item.status === "closed" ? " · " + t("board.filter.closed") : ""))));
       if (had.source && [...source.options].some((option) => option.value === had.source)) source.value = had.source;
       model.replaceChildren(h("option", {value: ""}, t("board.new.model.chat")), ...state.models.map((item) => h("option", {value: item.id}, item.name)));
       const last = remembered();  // a task's chat starts on the model last picked for a task, not on Copilot Fusion (1.6.101)
@@ -412,21 +696,21 @@ const CHAT = (function () {
       levels();
       if (state.touched.thinking && mine && [...thinking.options].some((option) => option.value === had.thinking)) thinking.value = had.thinking;
       else if (!state.touched.model && last && model.value === last.id && [...thinking.options].some((option) => option.value === last.thinking)) thinking.value = last.thinking;
-      if (first || !state.touched.model) sizes.fill(state.models.find((item) => item.id === model.value), last && model.value === last.id ? last.context : "");
+      if (first || !state.touched.model) rooms(last && model.value === last.id ? last.context : "");
       if (first) {
         state.domainList = Array.isArray(found.domains) ? found.domains : [];
         state.linkTypes = Array.isArray(found.link_types) ? found.link_types : [];
         if (state.linkTypes.length) links.placeholder = state.linkTypes.slice(0, 2).map((one) => one.type + ":" + (one.example || "id")).join(" ");  // a sample of a type that is really there (F1 L6)
         for (const one of state.linkTypes) {  // a click puts the type in, ready for the number
-          const chip = h("button", {type: "button", class: "chip", title: (one.label || one.type) + " \u00b7 " + one.toolpack}, one.type + ":");
+          const chip = h("button", {type: "button", class: "chip", title: (one.label || one.type) + " · " + one.toolpack}, one.type + ":");
           chip.addEventListener("click", () => { links.value = (links.value.trim() ? links.value.trim() + " " : "") + one.type + ":"; links.focus(); refresh(); });
           linkKinds.append(chip);
         }
         drawKb();
         const filled = preset === true ? (found.sample && found.sample.name ? {...found.sample, note: t("board.new.sample")} : null) : preset;
         if (filled) {
-          if (filled.name) name.value = filled.name;
-          if (filled.kind) kind.value = filled.kind;
+          if (filled.name) { name.value = filled.name; state.named = true; }
+          if (filled.kind && KINDS.includes(filled.kind)) { kind.value = filled.kind; paintKinds(); slider.kind(filled.kind); }
           for (const domain of filled.domains || []) {  // a domain that has no folder yet is offered here too: a `kb` task may learn it
             const same = state.domainList.find((item) => item.toLowerCase() === domain.toLowerCase());
             if (!same) state.domainList.push(domain);
@@ -439,13 +723,17 @@ const CHAT = (function () {
           if (filled.lang) pickLang(filled.lang);
           if (filled.grill) grill.checked = true;
           state.skill = filled.skill || "";  // the server makes "Use the skill", or the /<skill> it sends once the task is open (1.8.2)
+          if (filled.model && [...model.options].some((option) => option.value === filled.model)) { model.value = filled.model; state.touched.model = true; levels(); rooms(filled.context || ""); }  // a form opened again by Retry keeps the person's model
           if (filled.thinking && [...thinking.options].some((option) => option.value === filled.thinking)) thinking.value = filled.thinking;  // a skill that needs it sets the thinking; the model stays the person's
-          if (filled.note) blocked.after(h("p", {class: "sub"}, filled.note));
-          if (filled.failed) blocked.after(h("p", {class: "bad", role: "alert"}, t("waits.pending.failed.form", {error: filled.failed})));  // 1.9.x: Retry of a row that was not created: why, in the words and the colour of an error
+          if (filled.note) { filledMark.hidden = false; filledMark.title = filled.note; filledMark.setAttribute("aria-label", filled.note); }  // super agent, a skill, the sample: a mark beside the title, its words on hover
+          if (filled.failed) { const key = fieldOf(filled.failed, {name: filled.name}); if (key) showErr(key, filled.failed); said.replaceChildren(h("p", {role: "alert"}, key ? t("ui.form.new.notmade") : t("waits.pending.failed.form", {error: filled.failed}))); }  // 1.9.x: Retry of a row that was not created: why, under its field when it is about one
+          if ([filled.source, (filled.domains || []).length, filled.links, filled.lang && filled.lang !== "en", filled.grill].some(Boolean)) openMore(true);
         }
       }
-      if (!found.ready) blocked.replaceChildren(h("p", null, t("board.new.off")), h("p", {class: "sub"}, t("board.vs.why." + (found.why || "starting"))));
-      else if (!first) blocked.replaceChildren();
+      state.offline = !found.ready;
+      if (!found.ready) { blocked.replaceChildren(h("span", null, t("board.new.off")), h("span", {class: "fm-info", tabindex: "0", role: "img", "aria-label": t("board.vs.why." + (found.why || "starting")), title: t("board.vs.why." + (found.why || "starting"))}, uiIcon("info", 15))); blocked.hidden = false; }
+      else if (!first) { blocked.hidden = true; blocked.replaceChildren(); }
+      paintMore();
       refresh();
       // The host has just linked and lists no model yet: ask again every 2 s, 20 times at most, and fill without touching what the person changed.
       if (!state.closed && (!found.ready || !state.models.length) && state.tries < 20) state.retry = setTimeout(again, 2000);
@@ -456,11 +744,11 @@ const CHAT = (function () {
       ask("/api/create", {step: "options"}).then((found) => { if (!state.closed) fill(found); }, () => { if (!state.closed && state.tries < 20) state.retry = setTimeout(again, 2000); });
     }
     ask("/api/create", {step: "options"}).then(fill, (error) => {
-      blocked.replaceChildren(h("p", null, t("board.new.options", {error: shown(error)})));
+      blocked.replaceChildren(h("span", null, t("board.new.off")), h("span", {class: "fm-info", tabindex: "0", role: "img", "aria-label": t("board.new.options", {error: shown(error)}), title: t("board.new.options", {error: shown(error)})}, uiIcon("info", 15)));
+      blocked.hidden = false;
       for (const select of [source, model]) { select.replaceChildren(h("option", {value: ""}, t("board.new.unavailable"))); select.disabled = true; select.title = shown(error); }  // never "Working…" for ever: they say they are unavailable, and why
     });
     levels();
-    name.focus();
   }
 
   // "Allow . deny" (B75): the chat waits for a person to let a tool run. The dialog shows the one call (the command, redacted and cut, and its id) and sends the decision for that call only.
@@ -470,17 +758,18 @@ const CHAT = (function () {
     const found = row.ask;
     if (!found || found.kind !== "confirm") return;
     const result = found.stage === "result";  // B5: the call ran; its result waits for the person before the model reads it
-    const allow = h("button", {type: "button", class: "act hot"}, t(result ? "board.ask.result.send" : "board.ask.allow"));
+    const allow = h("button", {type: "button", class: "act primary"}, t(result ? "board.ask.result.send" : "board.ask.allow"));
     const deny = h("button", {type: "button", class: "act"}, t(result ? "board.ask.result.keep" : "board.ask.deny"));
     const no = h("button", {type: "button", class: "act"}, t("board.serve.cancel"));
     const said = h("div", {class: "bad"});
-    const view = SERVE.dialog([h("h2", null, t(result ? "board.ask.result.title" : "board.action.confirm") + " \u00b7 " + row.name), h("p", null, t(result ? "board.ask.result.hint" : "board.ask.confirm.hint")),
-      result ? h("pre", {class: "send-preview wc-out" + (found.failed ? " is-fail" : "")}, (found.result_cut ? t("board.ask.result.cut") + "\n" : "") + (found.result || t("board.ask.result.none"))) : null,
-      found.agent ? h("p", {class: "sub"}, t("board.ask.agent", {agent: found.agent})) : null,  // a subagent's call (1.8)
-      found.title ? h("p", {class: "sub"}, found.title) : null, found.intention ? h("p", null, found.intention) : null,
-      h("pre", {class: "send-preview"}, found.command || "-"),
-      h("p", {class: "sub"}, t("board.ask.call", {tool: found.tool || "-", id: found.tool_call_id})), found.count > 1 ? h("p", {class: "sub"}, t("board.ask.more", {count: found.count - 1})) : null,
-      h("div", {class: "row send-actions"}, allow, deny, no), said]);
+    const facts = [found.agent ? t("board.ask.agent", {agent: found.agent}) : "", t("board.ask.call", {tool: found.tool || "-", id: found.tool_call_id})].filter(Boolean).join("\n");
+    const top = head(t(result ? "board.ask.result.title" : "board.action.confirm"), {tip: t(result ? "board.ask.result.hint" : "board.ask.confirm.hint"), sub: shownName(row), subTip: row.name, x: false});
+    const view = SERVE.dialog([top.node,
+      found.title || found.intention ? h("p", {class: "fm-note", title: found.title && found.intention ? found.title : null}, found.intention || found.title) : null,
+      result ? h("pre", {class: "send-preview wc-out fm-pre" + (found.failed ? " is-fail" : "")}, (found.result_cut ? t("board.ask.result.cut") + "\n" : "") + (found.result || t("board.ask.result.none"))) : null,
+      h("pre", {class: "send-preview fm-pre", title: facts}, found.command || "-"),
+      h("p", {class: "fm-quiet", title: facts}, found.count > 1 ? t("board.ask.more", {count: found.count - 1}) : t("board.ask.call", {tool: found.tool || "-", id: found.tool_call_id})),
+      SERVE.foot(said, [no, deny, allow])], false, {cls: "fm mid", focus: no});  // Enter does not allow anything by accident
     const labels = [allow.textContent, deny.textContent];
     const decide = (decision) => {
       allow.disabled = deny.disabled = true;
@@ -491,7 +780,6 @@ const CHAT = (function () {
     allow.addEventListener("click", () => decide("allow"));
     deny.addEventListener("click", () => decide("deny"));
     no.addEventListener("click", view.close);
-    no.focus();  // Enter does not allow anything by accident
   }
 
   // The answers as words for a receipt: the option the person chose (its label), or what was typed, "; " between the questions.
@@ -519,10 +807,10 @@ const CHAT = (function () {
     if (!found || found.kind !== "question" || !found.supported) return;
     const values = {};
     const said = h("div", {class: "bad"});
-    const send = h("button", {type: "button", class: "act hot", disabled: "disabled"}, t("board.ask.send"));
+    const send = h("button", {type: "button", class: "act primary", disabled: "disabled"}, t("board.ask.send"));
     const no = h("button", {type: "button", class: "act"}, t("board.serve.cancel"));
     const typed = {};  // what the person wrote under a list of options
-    const ready = () => { send.disabled = found.questions.some((item) => item.required && !(typed[item.id] || "").trim() && (values[item.id] === undefined || values[item.id] === "" || (Array.isArray(values[item.id]) && !values[item.id].length))); };
+    let ready = () => { send.disabled = found.questions.some((item) => item.required && !(typed[item.id] || "").trim() && (values[item.id] === undefined || values[item.id] === "" || (Array.isArray(values[item.id]) && !values[item.id].length))); };
     const freeBox = (item) => {
       if (!item.free) return null;
       const input = h("input", {type: "text", class: "send-body ask-free", maxlength: 2000, placeholder: t("board.ask.free"), "aria-label": t("board.ask.free")});
@@ -556,11 +844,15 @@ const CHAT = (function () {
       input.addEventListener("input", () => { values[item.id] = number ? (input.value === "" ? undefined : Number(input.value)) : input.value; ready(); });
       return input;
     };
-    const fields = found.questions.map((item) => h("div", {class: "ask-field"}, h("div", {class: "sub label"}, item.title + (item.required ? " *" : "")),
+    // (forms d37-d40) each question is a legend over its control; a required one has no star: Send answer stays dim, its hover says which one is missing.
+    const fields = found.questions.map((item) => h("fieldset", {class: "ask-field fm-q"}, h("legend", {title: item.message && item.message !== item.title ? item.message : null}, item.title),
       item.message && item.message !== item.title ? h("div", {class: "sub ask-text"}, item.message) : null, control(item), item.kind === "other" ? otherNote(item) : null));
     const words = found.text || found.message;  // all the agent said, with its line breaks (1.6.102); `message` is the one line of a card
-    const view = SERVE.dialog([h("h2", null, actionTitle("question") + " \u00b7 " + row.name), words ? h("div", {class: "ask-text ask-lead"}, words) : null, ...fields,
-      found.count > 1 ? h("p", {class: "sub"}, t("board.ask.more", {count: found.count - 1})) : null, h("div", {class: "row send-actions"}, send, no), said]);
+    const top = head(t("ui.form.answer.title"), {sub: shownName(row), subTip: row.name, x: false});
+    const view = SERVE.dialog([top.node, words ? h("div", {class: "ask-text ask-lead fm-said"}, words) : null, ...fields,
+      found.count > 1 ? h("p", {class: "fm-quiet"}, t("board.ask.more", {count: found.count - 1})) : null, SERVE.foot(said, [no, send])], false, {cls: "fm mid"});
+    const plainReady = ready;
+    ready = () => { plainReady(); const lack = found.questions.filter((item) => item.required && !(typed[item.id] || "").trim() && (values[item.id] === undefined || values[item.id] === "" || (Array.isArray(values[item.id]) && !values[item.id].length))); send.title = lack.length ? t("ui.form.answer.missing", {what: lack.map((item) => item.title).join(", ")}) : ""; };
     ready();
     send.addEventListener("click", () => {
       send.disabled = true; send.textContent = t("board.serve.working");
@@ -669,5 +961,5 @@ const CHAT = (function () {
     return card;
   }
 
-  return {panel, stop, withdraw, create, seen, confirm, question, card, fileTray, modelPick, decided: () => decided};
+  return {panel, stop, withdraw, create, seen, confirm, question, card, fileTray, modelPick, brain, brainName, decided: () => decided};
 })();

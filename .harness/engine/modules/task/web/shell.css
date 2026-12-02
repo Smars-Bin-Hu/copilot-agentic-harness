@@ -3,11 +3,12 @@
    `html.lite` is the one switch for "no blur, no motion" (theme.js sets it): every rule that blurs or moves is undone here. */
 
 /* ---------- the two fixed controls ---------- */
-.sh-pill{position:fixed;top:14px;right:16px;z-index:160;display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 8px 0 11px;border-radius:999px;border:1px solid var(--line2);background:var(--card);
- font:inherit;font-size:13px;color:var(--soft);cursor:pointer;box-shadow:var(--shadow)}
-.sh-pill:hover,.sh-pill:focus-visible{color:var(--ink);border-color:var(--ink)}
+.sh-pill{position:fixed;top:14px;right:16px;z-index:160;display:inline-grid;place-items:center;width:34px;height:34px;padding:0;border-radius:12px;border:0;background:transparent;
+ font:inherit;font-size:13px;color:var(--soft);cursor:pointer;box-shadow:none;transition:background .25s ease,color .25s ease}
+.sh-pill:hover,.sh-pill:focus-visible{color:var(--ink);background:var(--hover)}
+.sh-pill span,.sh-pill kbd{display:none}  /* (front-end rework) one icon; "Search (⌘ K)" is its hover card */
 .sh-pill svg,.pal-in svg,.pal-i svg{fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round}
-.sh-pill svg{width:15px;height:15px;stroke-width:1.5;flex:none}
+.sh-pill svg{width:17px;height:17px;stroke-width:1.5;flex:none}
 .sh-pill kbd,.pal kbd{font:500 10.5px/1 var(--mono);padding:3px 5px;border-radius:5px;background:var(--kbd);color:var(--soft);border:1px solid var(--line)}
 
 /* The fixed controls live in a right gutter. Where the page would run under them the content moves left (the header, the numbers, the list, the tabs all stay clear). */

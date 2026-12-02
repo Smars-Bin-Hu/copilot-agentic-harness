@@ -75,7 +75,8 @@ class ReplyBoxTests(unittest.TestCase):
     def test_stopped_and_cancelled_cards_have_the_reply_box_and_no_reply_in_chat_button(self) -> None:  # change 1
         script = source("super.js")
         self.assertIn('const REPLIES = (item) => Boolean(item) && (item.why === "stopped" || item.why === "cancelled")', script)
-        self.assertIn("if (SAYS(item) || REPLIES(item)) node.querySelector(\".sa-bub\").insertBefore(replyBox(entry), acts);", script)
+        self.assertIn("const reply = SAYS(entry.item) || REPLIES(entry.item) ?", script)  # F26: a Reply button opens the 1:1 view of the task; the bare box stays only in the pop-out
+        self.assertIn("function openOne(entry)", script)
         self.assertIn("(REPLIES(item) || SAYS(item)) ? known.get(item.id) : null", script)  # the pop-out too
         self.assertIn("const toChat = hasSay(entry.item) && !REPLIES(entry.item) ?", script)
         self.assertIn('"super.reply.go.ph"', script)

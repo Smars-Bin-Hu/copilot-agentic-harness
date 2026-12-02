@@ -32,13 +32,14 @@
    "/api/setting": 1,
    "/api/skill": 1,
    "/api/stop": 1,
+   "/api/think": 3,
    "/api/undo": 1
   },
   "common.js": {},
   "companion.js": {},
   "companytab.js": {},
   "desk.js": {
-   "/api/act": 8,
+   "/api/act": 9,
    "/api/chatconfig": 1,
    "/api/compact": 1,
    "/api/desk": 1,
@@ -53,6 +54,7 @@
    "/api/send": 1,
    "/api/setting": 1,
    "/api/tell": 1,
+   "/api/think": 1,
    "/api/title": 1
   },
   "diffview.js": {},
@@ -133,7 +135,7 @@
   "settings.js": {
    "/api/gh": 1,
    "/api/machine": 1,
-   "/api/setup": 7
+   "/api/setup": 10
   },
   "shell.js": {
    "/api/board": 1,
@@ -156,6 +158,8 @@
    "/api/act": 10,
    "/api/autorun/stop": 1,
    "/api/compact": 1,
+   "/api/guardon": 1,
+   "/api/live": 1,
    "/api/report/save": 1,
    "/api/resume": 2,
    "/api/send": 1,
@@ -163,6 +167,7 @@
    "/api/stop": 1,
    "/api/super": 1,
    "/api/super/ask": 1,
+   "/api/super/day": 1,
    "/api/super/preview": 3,
    "/api/super/pulse": 1,
    "/api/super/settings": 2,
@@ -216,11 +221,12 @@
    "/api/copilot-account": 1,
    "/api/gh": 1,
    "/api/host": 1,
-   "/api/language": 1,
+   "/api/language": 2,
    "/api/machine": 2,
    "/api/ready": 1,
    "/api/setup": 2,
-   "/api/status": 1
+   "/api/status": 1,
+   "/api/think": 2
   },
   "workbench.js": {
    "/api/super/recharge": 1,
@@ -272,6 +278,10 @@
    "/api/stop": {
     "count": 1,
     "reason": "sent at once, the person waits for the outcome (rows: chat.stop.go)"
+   },
+   "/api/think": {
+    "count": 1,
+    "reason": "a read that changes nothing: what each brain level would run on now (API section 2), read once when a slider is made or the kind changes; the answer is drawn at once. Setting a level goes through ACTIONS.call (rows: chat.brain.read)"
    },
    "/api/undo": {
     "count": 1,
@@ -370,8 +380,8 @@
   },
   "settings.js": {
    "/api/setup": {
-    "count": 6,
-    "reason": "a read or a preview that changes nothing; the answer is the result and is drawn at once; the person waits for the answer before anything moves (rows: settings.adv.path.add, settings.adv.save, settings.older.apply, settings.older.look and more)"
+    "count": 9,
+    "reason": "a read or a preview that changes nothing; the answer is the result and is drawn at once; the person waits for the answer before anything moves (rows: settings.adv.path.add, settings.adv.save, settings.older.apply, settings.older.look and more). Since the four places (2026-12): the old Advanced section is split into Repositories (paths not to touch) and Network (install command), and This computer > Programs shows the packs' programs, so the setup state is read by three more sections (Programs, Network, and Network again after its save to take the new stamp): reads, the save itself stays ACTIONS.call"
    }
   },
   "shell.js": {
@@ -438,12 +448,16 @@
     "reason": "the person waits for the answer before anything moves (rows: wizard.copilot.restart.card, wizard.copilot.restart.page)"
    },
    "/api/language": {
-    "count": 1,
-    "reason": "known, see report: api.language is never called (dead helper)"
+    "count": 2,
+    "reason": "a picker whose answer is the point: the language (the page loads again in it) and, since round 3, Harness cost optimization On / Off (`models`, API section 7), drawn from the answer and put back on a refusal (rows: wizard.you.lang, wizard.brain.models)"
    },
    "/api/setup": {
     "count": 2,
     "reason": "a read or a preview that changes nothing; sent at once, the person waits for the outcome; the answer is the result and is drawn at once; the person waits for the answer before anything moves (rows: wizard.kb.follow, wizard.kb.import, wizard.kb.recheck, wiza..."
+   },
+   "/api/think": {
+    "count": 1,
+    "reason": "a read that changes nothing: the highest level the person allows (`step: cap` with no value, API section 12); setting and clearing it go through ACTIONS.call (rows: wizard.brain.cap.read)"
    }
   },
   "workbench.js": {
@@ -496,7 +510,8 @@
    "/api/void"
   ],
   "actions_unmarked": {
-   "/api/create": "the server answers with a `making` entry of its own and the new row, not an acts event; the pending item only shows the form while it waits (chat.js)"
+   "/api/create": "the server answers with a `making` entry of its own and the new row, not an acts event; the pending item only shows the form while it waits (chat.js)",
+   "/api/think": "(round 3) a brain level kept on a task (`step: set`) and the highest level (`step: cap`): one small value, written at once and answered the old way (no acts event); the slider and Preference draw the answer and go back on a refusal (chat.js, desk.js, wizard.js)"
   },
   "parts": [
    "access",
@@ -575,7 +590,7 @@
    },
    "/snapshot/": {
     "callers": [
-     "desk.js"
+     "task.js"
     ]
    },
    "/task/": {
@@ -746,7 +761,8 @@
    "/api/guardon": {
     "callers": [
      "desk.js",
-     "lobby.js"
+     "lobby.js",
+     "super.js"
     ]
    },
    "/api/hook-ack": {
@@ -789,7 +805,8 @@
    "/api/live": {
     "callers": [
      "desk.js",
-     "live.js"
+     "live.js",
+     "super.js"
     ]
    },
    "/api/look": {
@@ -956,6 +973,7 @@
    },
    "/api/super/day": {
     "callers": [
+     "super.js",
      "superday.js"
     ]
    },
@@ -1039,6 +1057,13 @@
      "term.js"
     ]
    },
+   "/api/think": {
+    "callers": [
+     "chat.js",
+     "desk.js",
+     "wizard.js"
+    ]
+   },
    "/api/title": {
     "callers": [
      "desk.js",
@@ -1112,8 +1137,8 @@
     "reason": "pollEvery(seconds, tick): an interval (rows: common.pollEvery.interval)"
    },
    "setInterval": {
-    "count": 2,
-    "reason": "liveClock (common.js:124): one page timer, every second, counts the waited clocks up between the hub's time... (rows: common.pollEvery.interval, plumbing)"
+    "count": 3,
+    "reason": "liveClock (common.js:124): one page timer, every second, counts the waited clocks up between the hub's time... (rows: common.pollEvery.interval, plumbing); the hover card (HOVER, front-end rework) refills a card with a running time once a second while it is open, and asks nothing"
    }
   },
   "companion.js": {},
@@ -1194,8 +1219,8 @@
   "servers.js": {},
   "settings.js": {
    "setInterval": {
-    "count": 3,
-    "reason": "the ask() helper itself (POST path with {step, ...}; its callers are the rows) (rows: plumbing, settings.foot.refresh)"
+    "count": 2,
+    "reason": "the ask() helper itself (POST path with {step, ...}; its callers are the rows) (rows: plumbing). The window's watch for its own close, and the second counter of Older copy's look; the foot's 10 s refresh went with the four places (2026-12)"
    }
   },
   "shell.js": {},

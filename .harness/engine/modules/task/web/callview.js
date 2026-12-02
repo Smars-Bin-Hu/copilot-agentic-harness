@@ -87,14 +87,15 @@ const CALLVIEW = (function () {
     const scripts = scriptsOf(item);
     // The code, as a chip: a click copies it, puts it in the card's box and closes the window, so Approve is the next press.
     const codeChip = h("button", {type: "button", class: "ev code-chip", title: t("desk.outbox.code_tip")}, item.code);
-    const view = SERVE.dialog([h("h2", null, t("desk.outbox.window")), sayLine(item), callFacts(item), h("p", {class: "sub"}, t("desk.outbox.asked", {at: when(item.created_at, 0, 16)}), " ", codeChip),
+    const top = SERVE.head(t("desk.outbox.window"), {sub: t("desk.outbox.asked", {at: when(item.created_at, 0, 16)}), x: false});  // (forms) the window's head and foot in the new look; what it shows is unchanged
+    const view = SERVE.dialog([top.node, sayLine(item), callFacts(item), h("p", {class: "sub"}, codeChip),
       h("div", {class: "win-body"},  // one scrolling body (both ways); the blocks in it scroll sideways only; the buttons stay in view
         manyWrites(item) ? null : bodyBlock(item),
         typeof STMTS !== "undefined" ? STMTS.block(item.stmts) : null,
         item.layout ? h("div", {class: "cmd-scroll flat"}, commandNodes(item.layout)) : null,
         scripts.map((script) => [h("p", null, h("b", null, script.path), " ", h("span", {class: "sub"}, t(script.lines === 1 ? "desk.outbox.script.note.one" : "desk.outbox.script.note", {n: script.lines}))), h("div", {class: "cmd-scroll flat"}, h("pre", {class: "cmd-script"}, sqlNodes(script.text)), script.cut ? h("p", {class: "sub"}, t("desk.cut")) : null)]),
         h("p", {class: "sub"}, t("desk.outbox.as_written")), h("div", {class: "cmd-scroll one"}, h("pre", {class: "cmd-script"}, item.command))),
-      h("div", {class: "row win-foot"}, copy, close)]);
+      SERVE.foot(h("div"), [copy, close])], false, {cls: "fm big", focus: close});
     view.box.classList.add("wide");
     close.addEventListener("click", () => { view.close(); if (onClose) onClose(item); });
     codeChip.addEventListener("click", () => { navigator.clipboard.writeText(item.code).then(() => {}, () => {}); view.close(); if (onCode) onCode(item.code); });

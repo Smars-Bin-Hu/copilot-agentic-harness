@@ -31,20 +31,20 @@ class WorkbenchPageTests(unittest.TestCase):
         self.assertIn("const WORKBENCH = (function", page)
         self.assertLess(page.index("const SUPER = (function"), page.index("const WORKBENCH = (function"))
         self.assertLess(page.index("const WORKBENCH = (function"), page.index("WORKBENCH.create("))
-        self.assertIn(".wb-root{", page)
-        self.assertLess(page.index(".sa{position:relative"), page.index(".wb-root{"))  # the style of the view first, the style of its layer over it
+        self.assertIn(".sp{position:absolute", page)
+        self.assertLess(page.index(".sa{position:relative"), page.index(".sp{position:absolute"))  # the style of the view first, the style of its pane over it
 
     def test_a_linked_board_page_has_it_in_its_assets(self) -> None:
         page = taskhtml.board_page([], "2026-11-20T00:00:00+00:00", 0, SERVE, linked=True)
         names = re.findall(r'(?:href|src)="/asset/([0-9a-f]{20}\.(?:css|js))"', page)
         bodies = [taskhtml.asset_of(name)[0].decode("utf-8") for name in names]
         self.assertTrue(any("const WORKBENCH = (function" in body for body in bodies))
-        self.assertTrue(any(".wb-root{" in body for body in bodies))
+        self.assertTrue(any(".sp{position:absolute" in body for body in bodies))
 
     def test_a_board_that_is_a_file_has_no_workbench(self) -> None:
         page = taskhtml.board_page([], "2026-11-20T00:00:00+00:00", 0, None)
         self.assertNotIn("const WORKBENCH = (function", page)
-        self.assertNotIn(".wb-root{", page)
+        self.assertNotIn(".sp{position:absolute", page)
 
     def test_the_task_page_does_not_carry_it(self) -> None:
         page = taskhtml.desk_page({"name": "a", "task": "t"}, SERVE)
@@ -78,7 +78,7 @@ class WorkbenchWordsTests(unittest.TestCase):
                 self.assertNotIn(word, source(name))
 
     def test_the_task_pane_asks_for_the_embedded_page_and_keeps_its_frames(self) -> None:
-        self.assertIn("TASKFRAMES.create(", source("workbench.js"))  # 1.8.36: the tabs and frames are taskframes.js, shared with the task window
+        self.assertIn("TASKFRAMES.create(", source("taskwin.js"))  # 1.8.36: the tabs and frames are taskframes.js; 1.9: the Super pane lives in the task window
         script = source("taskframes.js")
         self.assertIn('"?embed=1"', script)
         self.assertIn("MAX = 6", script)
@@ -89,68 +89,53 @@ class WorkbenchWordsTests(unittest.TestCase):
         self.assertIn(r"/^\/task\/([^/?#]+)(?:[?#].*)?$/", script)
 
 
-class WorkbenchDeckTests(unittest.TestCase):
-    """The command deck: the shell's own behaviour is read from the page text; the look is checked in the lab with screenshots."""
+class WorkbenchPaneTests(unittest.TestCase):
+    """The Super pane (1.9 front-end rework, F11-F15, F19): pinned on top of the task window's rail; the shell's behaviour is read from the page text, the look is checked with screenshots."""
 
-    def test_the_top_bar_has_only_the_way_out_the_name_the_battery_and_focus(self) -> None:
+    def test_the_pane_is_pinned_in_the_task_window_and_the_board_keeps_its_side(self) -> None:
         script = source("workbench.js")
-        for needle in ('class: "wb-back"', 'class: "wb-batt"', 'class: "wb-focus"', 'class: "wb-tools"'):
-            self.assertIn(needle, script)
-        for gone in ("wb-seg", "wb-tg", "modeBtns", "super.wb.side.left", "super.wb.mode.wb", "waitEl"):
-            self.assertNotIn(gone, script)  # no View switch, no Left/Right panel toggles, no "N wait" text
+        self.assertIn("win.pin({node: pane, look, onShow, onHide})", script)
+        self.assertIn("win.showSuper();", script)
+        self.assertIn("if (options.back) options.back();", script)  # the board goes back to its list: the pane is beside it, not over it (F19)
+        self.assertNotIn("wb-lock", script)  # no full-screen layer any more
+        win = source("taskwin.js")
+        for needle in ("function pin(spec)", "function selectSuper()", "frames.deselect()", "pinned.onShow()", "pinned.onHide()", "if (pinned) selectSuper(); else closeAll();"):
+            self.assertIn(needle, win)
+        self.assertIn("deselect() { active = \"\"; sync(); }", source("taskframes.js"))
 
-    def test_the_board_chrome_is_hidden_under_the_lock_class_not_removed(self) -> None:
-        style = source("workbench.css")
-        rule = re.search(r"html\.wb-lock :is\(([^)]*)\)\{display:none!important\}", style)
-        self.assertIsNotNone(rule)
-        for name in (".sh-pill", ".hd-menu", ".dock-btn", ".hd-acct", ".term-toggle"):
-            self.assertIn(name, rule.group(1))
-        for gone in ("--wb-corner", "margin-right:64px", "right:80px"):
-            self.assertNotIn(gone, style)  # the room kept for the board's buttons is gone
-
-    def test_the_deck_is_always_dark_and_uses_no_blur(self) -> None:
-        self.assertIn('html[data-theme="dark"],:where(.wb-root){', source("tokens.css"))  # the dark set also on the layer (no weight: the board's file pages carry tokens.css too)
-        style = source("workbench.css")
-        self.assertNotIn("backdrop-filter", style)
-        self.assertIn(".wb-root::after{", style)
-        self.assertIn(".wb-root.wb-down::after{", style)  # the lit edge, and its red form when VS Code is not linked
-        self.assertIn("pointer-events:none", style.split(".wb-root::after{", 1)[1].split("}", 1)[0])
-
-    def test_panels_fold_and_a_folded_side_is_a_rail(self) -> None:
-        script, style = source("workbench.js"), source("workbench.css")
-        for needle in ("function foldPanel", "wb-fold-btn", "wb-rail", 'store.set("fold"', 'SIDES = {l: ["q", "t"], r: ["d", "p"]}'):
-            self.assertIn(needle, script)
-        self.assertIn("--wb-lw:44px", style)
-        self.assertIn(".wb-pn.wb-fold .wb-pb", style)
-
-    def test_the_two_bars_resize_the_sides_and_keep_the_widths(self) -> None:
-        script = source("workbench.js")
-        for needle in ("setPointerCapture", '"pointermove"', '"dblclick"', 'store.set("widths"', "--wb-\" + side + \"wu"):
-            self.assertIn(needle, script)
-        self.assertIn("var(--wb-lwu,", source("workbench.css"))
-
-    def test_minimize_leaves_the_mode_and_a_pill_brings_it_back(self) -> None:
-        script = source("workbench.js")
-        for needle in ("minimized = true", 'class: "wb-orb"', "options.open", "orb.hidden = !minimized", "SUPER.waiting(rowsOf())"):
-            self.assertIn(needle, script)
-        board = source("board.js")
-        self.assertIn("open: () => setMode(\"super\")", board)
-        self.assertIn("(workbench || superView).setVscode(", board)  # the layer hears of a VS Code that is down
+    def test_the_rail_has_super_on_top_then_a_robot_per_task(self) -> None:
+        win, style = source("taskwin.js"), source("taskwin.css")
+        for needle in ('class: "tw-rail"', 'class: "tw-sup"', 'class: "tw-rsep"', "function decorate(tab)", "ROBOT.svg({head: true})", '"ArrowDown"', '"Delete"', "WIDE_RAIL = 640"):
+            self.assertIn(needle, win)
+        for needle in (".tw-wide .tw-tab-t{display:block}", ".tw-sav{", ".tw-tab[data-k=\"wait\"] .tw-wd", ".tw-tab:hover .tw-tab-x"):
+            self.assertIn(needle, style)
+        self.assertIn("border-radius:10px;background:#16181c", style)  # F20: Super is a square dark head, bigger than a task's round one
 
     def test_the_battery_reads_super_js_and_the_popover_recharges_by_post(self) -> None:
         script = source("workbench.js")
         for needle in (".sa-cost .sa-cell", "MutationObserver(costChanged)", 'SERVE.post("/api/super/recharge", {amount: amountNow})', 'SERVE.call("/api/super/talk"', "RECHARGE = [25, 50]", "super.wb.batt.added", "super.wb.batt.today"):
             self.assertIn(needle, script)
 
-    def test_the_bridge_gets_its_four_calls_and_its_container(self) -> None:
+    def test_the_graph_gets_its_four_calls_and_its_place(self) -> None:
         script = source("workbench.js")
         self.assertIn("WBPANELS.create(Object.assign({rows: rowsOf, more: options.more}, bridgeCalls))", script)  # 1.8.40: `more`, the closed tasks the board does not list
         for call in ("pick(task)", "menu(task, x, y)", "closed(x, y)", "target()"):
             self.assertIn(call, script)
-        for needle in ('"contextmenu"', ".sa-team .sa-mate[data-task]", ".sa-team .sa-closed", ".sa-team .sa-mate.on[data-task]", "if (panels2.bridge) bridge.append(panels2.bridge)", "bridge: mode === \"wb\""):
+        for needle in ('"contextmenu"', ".sa-team .sa-mate[data-task]", ".sa-team .sa-closed", ".sa-team .sa-mate.on[data-task]", "if (panels2.bridge) graph.append(panels2.bridge)", "superView.superOnly"):
             self.assertIn(needle, script)
         style = source("workbench.css")
-        self.assertIn(".wb-center .sa-team,.wb-center .sa-head,.wb-center .sa-pet{display:none!important}", style)
+        self.assertIn(".sp .sa-team,.sp .sa-head,.sp .sa-pet,.sp .sg-stage,.sp .sa-queue,.sp .sa-hstat{display:none!important}", style)
+
+    def test_the_menu_has_history_pop_out_and_archive_and_archive_says_why_it_is_off(self) -> None:
+        script = source("workbench.js")
+        for needle in ('"super.sp.history"', '"super.sp.popout"', '"super.sp.archive"', '"super.sp.archive.off"', 'role: "menu"', 'class: "sp-msep", role: "separator"'):
+            self.assertIn(needle, script)
+        self.assertIn('menuItem(t("super.sp.archive"), t("super.sp.archive.off"), () => undefined, true, "bad")', script)  # F15: today's chat cannot be archived by the server yet
+
+    def test_runtime_opens_from_the_chart_icon_and_its_hover_says_the_five_numbers(self) -> None:
+        script = source("workbench.js")
+        for needle in ("function openRuntime()", "function drawRuntimeTip()", '"super.rt.open"', '"super.rt.waits"', '"super.rt.longest"', '"super.rt.worked"', '"super.rt.credits"', "SERVE.dialog("):
+            self.assertIn(needle, script)
 
     def test_the_pet_of_super_js_is_replaced_by_a_stand_in_that_does_nothing(self) -> None:
         script = source("workbench.js")
@@ -170,7 +155,7 @@ class WorkbenchPanelsTests(unittest.TestCase):
         self.assertIn("const WBPANELS = (function", page)
         self.assertLess(page.index("const WBPANELS = (function"), page.index("const WORKBENCH = (function"))
         self.assertIn(".wbp-av{", page)
-        self.assertLess(page.index(".wb-root{"), page.index(".wbp-av{"))
+        self.assertLess(page.index(".sp{position:absolute"), page.index(".wbp-av{"))
         self.assertNotIn("const WBPANELS = (function", taskhtml.board_page([], "2026-11-20T00:00:00+00:00", 0, None))
 
     def test_the_panels_are_drawn_from_the_rows_and_ask_for_nothing(self) -> None:
@@ -206,21 +191,20 @@ class WorkbenchPanelsTests(unittest.TestCase):
         self.assertIn('!talk && heard ? "none" : ""', sup)  # the red bar only from a real answer, never from the initial null
         self.assertIn('const talkOff = () => (!talk ? (heard ? "none" : "") :', sup)  # the input stays enabled until then
         self.assertIn('heard ? "" : failed || t("board.enter.checking")', sup)  # a failed request shows as the failure, otherwise "Checking"
-        self.assertIn("superView.note()", bench)
-        self.assertIn("superView.note() || t(\"super.wb.queue.empty\")", bench)
-        self.assertIn("superView.subscribe", bench)  # the list is drawn again when the first answer (or its failure) comes
-        self.assertIn("unsubscribe()", bench)
+        self.assertNotIn("super.wb.queue.empty", bench)  # 1.9: no queue in the pane: the board's list is the queue
         for name in ("en", "zh"):
             self.assertIn('"board.enter.checking"', (CORE / f"messages.{name}.json").read_text(encoding="utf-8"))
 
-    def test_the_send_button_keeps_its_own_colours(self) -> None:
-        self.assertIn(":where(.wb-root) button{font:inherit;color:inherit}", source("workbench.css"))
+    def test_the_pane_follows_the_boards_theme_and_uses_no_blur(self) -> None:
+        style = source("workbench.css")
+        self.assertNotIn("backdrop-filter", style)
+        self.assertNotIn("#181d1f", style)  # 1.9: the deck's fixed dark colours are gone; the pane takes the board's light and dark tokens
 
     def test_the_bridge_takes_its_options_and_flags_and_is_optional(self) -> None:
         script = source("wbpanels.js")
         for needle in ("options.pick", "options.menu", "options.closed", "options.target", "vis.bridge", "vis.down", "ResizeObserver", "contextmenu", "pointerdown", "data-wbp-more", "data-wbp-closed", "const DOTS = 12", "gate.tip"):
             self.assertIn(needle, script)
-        self.assertIn("return {tree, data, scene, bridge, update,", script)
+        self.assertIn("const api = {tree, data, scene, bridge, runtime, update,", script)
         self.assertIn("if (!down) for (const dot of dots)", script)  # no moving dot when VS Code is not linked
         self.assertIn("if (quiet)", script)  # a still dot under reduced motion and lite
 

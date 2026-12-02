@@ -1074,7 +1074,8 @@ class Brain:
             if isinstance(found, dict) and isinstance(found.get("rows"), list):  # a board with no rows says nothing about the tasks
                 supernames.tidy(self.root, open_tasks)
             seen = supercontext.remember_tasks(self.root, open_tasks)
-            lines = supercontext.hand_lines(self.root)
+            lines = supercontext.drop_gone(self.root, open_tasks, closed, seen) if isinstance(found, dict) and isinstance(found.get("rows"), list) and found["rows"] else []  # a board with no rows says nothing about which tasks are gone
+            lines += supercontext.hand_lines(self.root)
             if kind == "ask" and rec.get("review_day") != today and not any(isinstance(item, dict) and item.get("kind") == "review" for item in rec["lines"]):  # one line a day: a review line put in by another path counts
                 one = supercontext.review_line(self.root, today)
                 if one is not None:

@@ -39,7 +39,7 @@ from core.autorunfiles import (  # noqa: F401 - the file-level helpers live in c
 from core.paths import cli_command, utc_now
 from core.state import atomic_write
 
-from . import autorun_spend, subagents, subcalls, task as task_ops, taskreview, tasksnap
+from . import autorun_spend, subagents, subcalls, subpick, task as task_ops, taskreview, tasksnap
 from .common import CommandError
 
 RELAY_DEFAULTS = {"grace_seconds": 15, "backoff": [60, 300, 900], "max_errors": 3}
@@ -171,6 +171,34 @@ def picks_of(root: Path, options: Dict[str, Any]) -> Dict[str, Any]:
     return made
 
 
+def subpick_rules(root: Path) -> Dict[str, Any]:
+    from . import thinkfacts  # it imports the relay, which imports this module
+
+    return thinkfacts.rules(root)
+
+
+def reviewer_refusal(root: Path, task: str, data: Dict[str, Any], given: Dict[str, Any]) -> Optional[str]:
+    """A reviewer called while a run whose picks the routing made is on: it names a model at least as strong as the pick and as every worker of the run (`subpick.reviewer`). None: let it through
+    (autorun off, the person picked the models, or nothing was picked)."""
+    if not is_on(data):
+        return None
+    made = config_of(root, task)
+    picked = made.get("picked")
+    if not isinstance(picked, dict) or str((made.get("worker") or {}).get("default") or "") != AUTO:
+        return None
+    held = subpick_rules(root)
+    run = data.get("autorun") if isinstance(data.get("autorun"), dict) else {}
+    since = str(run.get("started_at") or "")
+    ran = [row.get("model") for row in ledger_read(root, task) if row.get("event") == "start" and row.get("model") and str(row.get("at") or "") >= since]  # every worker of this run, ended ones too
+    wanted = subpick.reviewer(picked, ran, held)
+    model = str((given or {}).get("model") or "")
+    if wanted["model"] and not model:
+        return say("autorun.deny.model_default", default=wanted["model"])
+    if not subpick.fits(model, wanted, held, True):
+        return say("autorun.deny.reviewer_model", model=model, wanted=wanted["model"])
+    return None
+
+
 def picks_stored(made: Dict[str, Any], cost_optimization: bool) -> Dict[str, Any]:
     """The picks as the status shows them (AUTORUN-API section 2): `{main_model, worker_model, compact_percent, cost_optimization}` from what `.task/autorun.json` holds."""
     manager = made.get("manager_model") if isinstance(made.get("manager_model"), dict) else {}
@@ -196,6 +224,7 @@ def config_for(options: Dict[str, Any], steps: List[Dict[str, Any]], limits: Dic
         "compact_percent": AUTO if percent == AUTO else config.whole(percent, limits["compact_percent"]) if percent is not None else limits["compact_percent"],
         "minutes": minutes if isinstance(minutes, int) and not isinstance(minutes, bool) and minutes > 0 else limits["minutes"],
         "budget": budget,
+        **({"picked": options["picked"]} if isinstance(options.get("picked"), dict) else {}),  # what the routing picked for the `auto` picks when the board started the run (`subpick.picks`)
     }
 
 
@@ -299,6 +328,15 @@ def picks_shown(data: Dict[str, Any], root: Optional[Path] = None) -> Dict[str, 
     return {"main_model": None, "worker_model": None, "compact_percent": None, "cost_optimization": cost_optimization_on(root) if root is not None else None}
 
 
+def picked_of(root: Path, task: str, data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """`picked` of the status: what the routing picked for the `auto` picks of the last run, and why (`subpick.picks`: `{level, main, worker, reader, reviewer, top, compact_percent,
+    compact_reason}`). None: the task never ran, the person picked the models, or the host's list was not known when the run started."""
+    if not isinstance(state_of(data).get("picks"), dict):
+        return None
+    found = config_of(root, task).get("picked")
+    return {key: value for key, value in found.items() if key != "main_message"} if isinstance(found, dict) else None
+
+
 def cost_optimization_on(root: Path) -> bool:
     from . import thinkfacts  # it needs this module
 
@@ -319,7 +357,7 @@ def status(root: Path, raw_task: str = "") -> Dict[str, Any]:
     if is_on(data) and budget and spent is None:
         notes.append(say("autorun.budget.unreadable"))
     result: Dict[str, Any] = {
-        "task": task, "autorun": run_word(data), "picks": picks_shown(data, root), "steps_done": len([step for step in steps if step["done"]]), "steps_total": len(steps),
+        "task": task, "autorun": run_word(data), "picks": picks_shown(data, root), "picked": picked_of(root, task, data), "steps_done": len([step for step in steps if step["done"]]), "steps_total": len(steps),
         "parked": len([step for step in steps if step["parked"]]), "questions_open": len([item for item in questions_of(root, task) if item["open"]]),
         "pushed": run.get("steps", 0), "max_steps": run.get("max_steps"), "until": run.get("until", ""), "stopped": run.get("stopped"),
         "spent_credits": spent, "budget": budget, "task_credits": subagents.credits_of(data), "pits": run.get("pits", 0), "relay": run.get("relay"), "warnings": run.get("warnings") or [],
@@ -539,7 +577,14 @@ def admit(root: Path, task: str, tool_input: Dict[str, Any], tool_use_id: str, p
             allowed = [str(item) for item in (worker.get("allowed") or [])]
             default = str(worker.get("default") or "")
             model = str((tool_input or {}).get("model") or "")
-            if default != AUTO:  # `auto`: the model routing picks the worker model, nothing is checked here
+            picked = config_of(root, task).get("picked")
+            if default == AUTO and isinstance(picked, dict):  # `auto`: the model the routing picked for this kind of step (`subpick.for_step`)
+                wanted = subpick.for_step(picked, step_for(root, task, str((tool_input or {}).get("prompt") or "")), subpick_rules(root))
+                if wanted["model"] and not model:
+                    return say("autorun.deny.model_default", default=wanted["model"])
+                if not subpick.fits(model, wanted, subpick_rules(root), False):
+                    return say("autorun.deny.model", model=model, allowed=wanted["model"])
+            if default != AUTO:  # `auto` with nothing picked (a run started from the terminal): nothing is checked here
                 if model and allowed and model not in allowed:
                     return say("autorun.deny.model", model=model, allowed=", ".join(allowed))
                 if default and not model:

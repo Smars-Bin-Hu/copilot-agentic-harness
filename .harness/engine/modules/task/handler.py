@@ -365,6 +365,11 @@ def on_subagent_call(event: HookEvent, ctx: Context) -> Optional[Decision]:
         return Decision(permission="deny", reason=say("review.off"), facts={"kind": "task-subagent"})
     if taskreview.pending(data) is None:
         return Decision(permission="deny", reason=say("review.call.no_round", agent=taskreview.AGENT), facts={"kind": "task-subagent"})
+    from . import autorun
+
+    weaker = autorun.reviewer_refusal(ctx.root, data["task"], data, tool_input_of(event))  # a run whose models the routing picked: never below the workers it checks
+    if weaker:
+        return Decision(permission="deny", reason=weaker, facts={"kind": "autorun-call"})
     return None
 
 

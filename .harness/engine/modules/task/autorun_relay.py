@@ -122,6 +122,16 @@ def count_error(root: Path, task: str, data: Dict[str, Any], now: datetime, text
     return "backoff"
 
 
+def percent_of_run(root: Path, task: str) -> int:
+    """At what percent of the window the run compacts the chat. `auto`: the routing's percent (`subpick.percent_of`, worked out when the run started), else the policy's; a number: as it is."""
+    made = autorun.config_of(root, task)
+    percent = made.get("compact_percent")
+    if percent == autorun.AUTO:
+        picked = (made.get("picked") or {}).get("compact_percent") if isinstance(made.get("picked"), dict) else None
+        return config.whole(picked, 0) if picked else config.whole(autorun.settings(root).get("compact_percent"), 0)
+    return config.whole(percent, 0)
+
+
 def decide(root: Path, task: str, data: Dict[str, Any], state: Dict[str, Any], status: str, windows: Dict[str, Dict[str, int]], now: datetime) -> Dict[str, Any]:
     """Look at the chat and change the run state in `data` (the caller saves it). Returns `{"did": <what happened>}`, plus `send` (`{kind: relay | compact, text, model, turn}`) when the thread is to send a message."""
     run = autorun.state_of(data)
@@ -132,7 +142,7 @@ def decide(root: Path, task: str, data: Dict[str, Any], state: Dict[str, Any], s
     if pit and age(pit.get("at"), now) > PIT_MAX:
         run["pit"] = pit = None
     found = facts_of(state, status, windows, str(relay.get("pit_turn") or ""))
-    percent_limit = config.whole(autorun.config_of(root, task).get("compact_percent"), 0)
+    percent_limit = percent_of_run(root, task)
     if status == "busy":
         if relay.get("next_at"):
             relay["next_at"] = ""  # something is running: a wait for a relay is void

@@ -1,0 +1,134 @@
+"""Which model autorun's agents run on when Harness cost optimization picks them: the picks the person left as `auto` (AUTORUN-API section 2).
+
+The person's words (2026-12-01, the Subagents dialog): the main agent runs on the chat's model, except with autorun and independent review both on, where it only hands out steps,
+reads summaries and counts passes, and a flow model (the `normal` tier) does that. Workers by the brain level and the kind of step, up to the highest level the person allows.
+A reviewer never below the model of the worker whose step it checks. The change happens when autorun starts (the chat is handed over then anyway); when the run has ended, the
+board's own routing (`thinklevel.decide`) takes the chat back to the model of its level at the next cheap moment, as for any message.
+
+  picks       `picks(level, facts, rules, review_n, window, reread)`: everything at once, when the board starts a run. Pure: no file, no clock, no host.
+  for_step    the model of one worker call: a step that names `(model: x)` keeps it when it is not above the strongest model the level allows; a step with no files only reads
+              (`reader`); any other step is a `worker`.
+  reviewer    the model a reviewer call must run on at least: the pick, raised to the strongest model a worker of this run ran on.
+  percent     when the main chat is compacted: the point where layer 2 would compact a warm chat (`thinkroute`: H > compact_times x R + compact_plus, on top of the fixed start),
+              as a percent of the chat's window.
+
+A model is named by its id (`claude-sonnet-5.5`); a name as the host shows it (`Claude Sonnet 5.5 (copilot)`) is read as the same id. Its rank is the tier its id fits
+(`light` 0, `normal` 1, `strong` 2; -1: no tier), so a check compares tiers, not versions.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Dict, List, Optional
+
+from . import thinklevel
+
+TIERS = ("light", "normal", "strong")
+ROLES = ("main", "worker", "reader", "reviewer")
+REASONS = (
+    "flow",        # main: autorun and independent review are on: the flow model hands out steps and counts passes
+    "chat",        # main: the chat's own model (review off, or the chat already runs below the flow model)
+    "level",       # worker: what the brain level gives a new chat of this kind of task
+    "reader",      # a step with no files only reads: the light tier at the two lower levels
+    "step",        # the step names its own model, and it is within the level
+    "floor",       # reviewer: raised to the model of the worker it checks
+    "review",      # reviewer: the flow model, at least
+    "none",        # the host's model list is not known: nothing is picked
+)
+PERCENT_REASONS = ("route", "window_unknown")
+PERCENT_LOW, PERCENT_HIGH = 1, 95  # autorun.COMPACT_LOW / COMPACT_HIGH
+
+
+def norm(model: Any) -> str:
+    """`Claude Sonnet 5.5 (copilot)` -> `claude-sonnet-5.5`; an id stays as it is."""
+    text = re.sub(r"\s*\(copilot\)\s*$", "", str(model or "").strip(), flags=re.I)
+    return re.sub(r"\s+", "-", text).lower()
+
+
+def rank(model: Any, rules: Dict[str, Any]) -> int:
+    tiers = rules.get("tiers") if isinstance(rules.get("tiers"), dict) else {}
+    name = norm(model)
+    for number, tier in reversed(list(enumerate(TIERS))):
+        if name and any(thinklevel.matches(str(pattern).lower(), name) for pattern in tiers.get(tier) or []):
+            return number
+    return -1
+
+
+def _one(model: Optional[Dict[str, Any]], effort: str, reason: str) -> Dict[str, Any]:
+    return {"model": str((model or {}).get("id") or ""), "effort": effort or "", "reason": reason if model else "none"}
+
+
+def picks(level: Any, facts: Dict[str, Any], rules: Dict[str, Any], review_n: Any, window: Any = None, reread: Any = None) -> Dict[str, Any]:
+    """`{level, chat, main, worker, reader, reviewer, top, compact_percent, compact_reason}` (`chat`: the model the chat ran on before the run, "" when not known); each role `{model, effort, reason}` (model "" and reason `none` when the host's list is not known).
+    `facts`: as `thinklevel.decide` takes them (`thinkfacts.collect`); `rules`: `thinkfacts.rules` (the layer 2 lines in it); `window`: the main chat's window, tokens, when known;
+    `reread`: R, what a new chat of the task reads back beyond the fixed start (`thinkfacts.reread_r`), or None for the rules' `reread_tokens`."""
+    listed = list((facts.get("models") or {}).values())
+    tiers = rules.get("tiers") if isinstance(rules.get("tiers"), dict) else {}
+    light, normal = thinklevel.tier_model(listed, tiers.get("light")), thinklevel.tier_model(listed, tiers.get("normal"))
+    efforts = rules.get("effort") if isinstance(rules.get("effort"), dict) else {}
+    plain, deep = str(efforts.get("default") or ""), str(efforts.get("deep") or "")
+    fresh = dict(facts, fresh=True, current="")  # a worker is a new chat: no cache to wait for
+    found = thinklevel.decide(level, fresh, rules)
+    used = found["level"]
+    worker = {"model": (found.get("model") or {}).get("id", ""), "effort": (found.get("effort") or {}).get("id", ""), "reason": "level" if found.get("model") else "none"}
+    reader = dict(worker)
+    if light and used <= thinklevel.DEEP and rank(light["id"], rules) < rank(worker["model"], rules):
+        reader = _one(light, thinklevel.effort_for(light, deep if used == thinklevel.DEEP else plain, used == thinklevel.DEEP), "reader")
+    current = str(facts.get("current") or "")
+    on_review = isinstance(review_n, int) and not isinstance(review_n, bool) and review_n > 0
+    flow = normal or facts.get("base")
+    if on_review and flow and not (current and 0 <= rank(current, rules) < rank(flow["id"], rules)):
+        main = _one(flow, thinklevel.effort_for(flow, plain, False), "flow")
+    elif current:
+        main = {"model": current, "effort": "", "reason": "chat"}  # the chat keeps its model and its thinking: nothing is named
+    else:
+        main = dict(worker, reason="chat" if worker["model"] else "none")
+    review = worker if rank(worker["model"], rules) > rank((flow or {}).get("id"), rules) else _one(flow, worker["effort"] or plain, "review")
+    reviewer = dict(review, reason="floor" if review is worker and worker["model"] else review["reason"])
+    top = (facts.get("strong") if thinklevel.top(facts)[0] >= thinklevel.SMART else facts.get("base")) or {}
+    percent, why = percent_of(window, reread, rules)
+    return {"level": used, "chat": current, "main": main, "worker": worker, "reader": reader, "reviewer": reviewer, "top": str(top.get("id") or ""), "compact_percent": percent, "compact_reason": why}
+
+
+def percent_of(window: Any, reread: Any, rules: Dict[str, Any]) -> Any:
+    """`(percent, reason)`: where layer 2 would compact a warm chat (the fixed start + compact_times x R + compact_plus), as a percent of the chat's window, 1 to 95.
+    `(None, window_unknown)` with no window: the policy's percent holds."""
+    if not isinstance(window, (int, float)) or isinstance(window, bool) or window <= 0:
+        return None, "window_unknown"
+    held = reread if isinstance(reread, (int, float)) and not isinstance(reread, bool) and reread >= 0 else rules.get("reread_tokens", 18000)
+    line = (rules.get("fresh_tokens") or 0) + rules.get("compact_times", 2.5) * held + rules.get("compact_plus", 55000)
+    return max(PERCENT_LOW, min(PERCENT_HIGH, int(round(100.0 * line / window)))), "route"
+
+
+def step_model(step: Optional[Dict[str, Any]]) -> str:
+    return norm((step or {}).get("model"))
+
+
+def for_step(picked: Dict[str, Any], step: Optional[Dict[str, Any]], rules: Dict[str, Any]) -> Dict[str, Any]:
+    """The model a worker call of this step must name: `{model, effort, reason}`. A step of the plan that names a model keeps it when its tier is not above the strongest the level allows."""
+    named = step_model(step)
+    if named and 0 <= rank(named, rules) <= rank(picked.get("top"), rules):
+        return {"model": named, "effort": "", "reason": "step"}
+    role = "reader" if step is not None and not (step.get("files") or []) else "worker"
+    return dict(picked.get(role) or {"model": "", "effort": "", "reason": "none"})
+
+
+def reviewer(picked: Dict[str, Any], ran: List[Any], rules: Dict[str, Any]) -> Dict[str, Any]:
+    """The model a reviewer call must run on at least: the pick, raised to the strongest model a worker of this run ran on (`ran`: their models)."""
+    best = dict(picked.get("reviewer") or {"model": "", "effort": "", "reason": "none"})
+    for model in ran:
+        if rank(model, rules) > rank(best["model"], rules):
+            best = {"model": norm(model), "effort": best.get("effort", ""), "reason": "floor"}
+    return best
+
+
+def fits(given: Any, wanted: Dict[str, Any], rules: Dict[str, Any], at_least: bool) -> bool:
+    """Is the model a call names the one wanted (a worker), or at least as strong (a reviewer)? A wanted model that is not known lets any call through: nothing was picked."""
+    if not wanted.get("model"):
+        return True
+    name = norm(given)
+    if not name:
+        return False
+    if at_least:
+        return rank(name, rules) >= rank(wanted["model"], rules) >= 0 or name == norm(wanted["model"])
+    return name == norm(wanted["model"])

@@ -111,7 +111,7 @@ class StartTests(BoardCase):
         self.assertEqual((self.sends(), self.config_actions()), ([], []))
         self.assertEqual(self.post("/api/autorun/on", self.body())[0], 200)  # all three: on
 
-    def test_with_cost_optimization_on_no_pick_is_needed_and_the_start_order_names_no_model(self) -> None:
+    def test_with_cost_optimization_on_no_pick_is_needed_and_the_start_order_names_the_routings_model(self) -> None:
         status, data, _headers = self.post("/api/autorun/on", {"step": "act"})
         self.assertEqual((status, data["autorun"], data["picks"]), (200, "on", {"main_model": "auto", "worker_model": "auto", "compact_percent": "auto", "cost_optimization": True}))
         self.assertEqual(autorun.config_of(self.root, TASK)["manager_model"], {"id": "auto"})
@@ -119,7 +119,24 @@ class StartTests(BoardCase):
         self.idle()
         self.assertTrue(until(lambda: len(self.sends()) == 2), self.vs.status())
         self.assertEqual(self.sends()[1]["message"]["text"], "/harness-autorun")
-        self.assertNotIn("model", self.sends()[1]["message"], "`auto` is no model the host knows: the routing picks")
+        self.assertEqual(self.sends()[1]["message"]["model"]["id"], "claude-sonnet-5.5", "`auto`: the routing picks; review is on, so the flow model hands out the steps")
+
+    def test_the_routing_picks_are_stored_and_the_start_order_names_the_flow_model(self) -> None:
+        status, data, _headers = self.post("/api/autorun/on", {"step": "act"})
+        self.assertEqual(status, 200)
+        found = autorun.config_of(self.root, TASK)["picked"]  # made from the host's list and the chat, as the board saw them
+        self.assertEqual({name: found[name]["model"] for name in ("worker", "reader", "reviewer")}, {"worker": "claude-sonnet-5.5", "reader": "claude-haiku-5.5", "reviewer": "claude-sonnet-5.5"})
+        self.assertEqual(autorun.status(self.root, TASK)["picked"]["worker"]["reason"], "level")
+        self.assertTrue(until(lambda: [item for item in self.sends() if item["message"]["text"] == "/compact"]))
+        self.idle()
+        self.assertTrue(until(lambda: len(self.sends()) == 2), self.vs.status())
+        sent = self.sends()[1]["message"]
+        self.assertEqual(found["main"]["reason"], "flow")  # review is on ([review]=1)
+        if found["main"]["model"] != found["chat"]:
+            self.assertEqual(sent["model"]["id"], found["main"]["model"])
+        else:
+            self.assertNotIn("model", sent, "the chat already runs the flow model: nothing to change")
+        self.assertEqual((found["chat"], sent["model"]["id"]), ("gpt-6-luna", "claude-sonnet-5.5"))  # the chat ran a model of no tier: the run goes to the flow model
 
     def test_the_old_field_names_are_still_read(self) -> None:
         body = {"step": "act", "manager_model": "claude-haiku-5.5", "worker": {"default": "claude-sonnet-5.5"}, "compact_percent": 70}

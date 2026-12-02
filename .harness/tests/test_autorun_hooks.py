@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -805,20 +804,17 @@ class AskTests(HookCase):
         self.prepare()
         self.assertEqual(self.ask(), {})
 
-    def test_the_time_a_person_takes_is_added_back(self) -> None:
+    def test_a_run_has_no_time_to_move_and_the_ask_leaves_no_mark(self) -> None:
+        """No time limit: the question tool keeps no `ask_since` mark and the answer of a person moves nothing in the run."""
         self.prepare()
         self.on()
         self.tick(2)
         self.assertEqual(self.ask(), {})
-        update_state(self.root, "vscode", SESSION, lambda state: state["modules"]["task"].update(ask_since=time.time() - 100))
-        until = self.run_state()["until"]
-        self.hook(post_tool(SESSION, "ask_user", ASK, "a"))
-        moved = (autorun.datetime.fromisoformat(self.run_state()["until"]) - autorun.datetime.fromisoformat(until)).total_seconds()
-        self.assertTrue(99 <= moved <= 115, moved)
         self.assertNotIn("ask_since", self.module_state(SESSION))
-        again = self.run_state()["until"]
-        self.hook(post_tool(SESSION, "ask_user", ASK, "a"))  # no mark: nothing more is added
-        self.assertEqual(self.run_state()["until"], again)
+        before = self.run_state()
+        self.hook(post_tool(SESSION, "ask_user", ASK, "a"))
+        self.assertEqual(self.run_state(), before)
+        self.assertNotIn("until", self.run_state())
 
     def test_a_return_without_autorun_writes_nothing(self) -> None:
         self.prepare()
@@ -833,10 +829,27 @@ class WriteLimitTests(HookCase):
         self.on()
         for name in ("TODO.md", "TASK.md", "LOG.md", "QUESTIONS.md"):
             self.assertEqual(self.write(name), {}, name)
-        for name in ("DEV/a.sql", "PLAN.md", "notes.md", "work/x.md"):
+        for name in ("DEV/a.sql", "notes.md", "work/x.md"):
             out = self.write(name)
             self.assertEqual(self.decision(out), "deny", name)
             self.assertIn("worker", self.reason(out))
+
+    def test_nobody_writes_plan_md_in_autorun_and_the_text_says_to_ask(self) -> None:
+        self.prepare()
+        self.on()
+        self.child()
+        for session in (SESSION, CHILD):  # the default agent and the worker
+            out = self.write("PLAN.md", session=session)
+            self.assertEqual(self.decision(out), "deny", session)
+            self.assertEqual(self.reason(out), autorun.say("autorun.deny.plan", task=TASK, shown=f"{TASK}/PLAN.md"))
+            self.assertIn("QUESTIONS.md", self.reason(out))
+        self.assertEqual(self.write("QUESTIONS.md"), {}, "the question goes here")
+        self.assertEqual(self.write("TODO.md"), {}, "and the steps it touches are parked here")
+        self.assertEqual(self.run_state()["state"], "on", "a refused plan write stops nothing")
+        self.assertEqual(self.run_state()["calls"], {})
+        from core.autorunfiles import questions_of
+
+        self.assertEqual(questions_of(self.root, TASK), [], "the refusal is not parked as a held call: the agent writes its own question")
 
     def test_the_worker_writes_what_the_gate_allows_except_the_four(self) -> None:
         self.prepare()
@@ -861,6 +874,12 @@ class WriteLimitTests(HookCase):
         self.prepare()
         for name in ("DEV/a.sql", "PLAN.md", "notes.md", "TODO.md"):
             self.assertEqual(self.write(name), {}, name)
+
+    def test_workers_without_autorun_may_still_write_plan_md_as_before(self) -> None:
+        """Only a run refuses the plan: a worker of the workers switch (no autorun) is limited in the four files alone."""
+        self.prepare()
+        self.child()
+        self.assertEqual(self.write("PLAN.md", session=CHILD), {})
 
 
 class HeldCallTests(HookCase):

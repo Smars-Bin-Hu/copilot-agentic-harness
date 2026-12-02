@@ -26,7 +26,6 @@ MANAGER_FIRST = ("haiku-5.5", "haiku")  # the scheduler is cheap: Claude Haiku 5
 WORKER_FIRST = ("sonnet",)
 MANAGER_LEVEL = "low"
 MANAGER_CONTEXT = "100000"  # the context size the design names for the scheduler (§9); only used when the model offers it
-MAX_MINUTES = 7 * 24 * 60
 RECENT_S = 24 * 3600  # a stopped run is shown on the task page for a day
 ROWS_SHOWN = 300  # the newest rows of the ledger the card lists
 TEXT_SHOWN = STEP_SHOWN
@@ -77,7 +76,7 @@ def form(root: Path, task: str, models: List[Dict[str, Any]]) -> Dict[str, Any]:
         "steps": [{"n": step["n"], "text": step["text"][:TEXT_SHOWN], "model": step["model"]} for step in open_steps],
         "models": [slim(model) for model in models], "manager_models": [slim(model) for model in claude],
         "manager_default": pick_first(claude, MANAGER_FIRST), "worker_default": worker_suggestion(models, steps),
-        "compact_percent": limits["compact_percent"], "minutes": limits["minutes"], "cost_optimization": autorun.cost_optimization_on(root),
+        "compact_percent": limits["compact_percent"], "cost_optimization": autorun.cost_optimization_on(root),
     }
 
 
@@ -96,7 +95,7 @@ def manager_choice(found: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def options_of(root: Path, body: Dict[str, Any], models: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """The `options` of `autorun.turn_on`, from the picks of a body: `main_model` (or the old `manager_model`), `worker_model` (or the old `worker`), `compact_percent` (1 to 95), `minutes`. A pick that is given is
+    """The `options` of `autorun.turn_on`, from the picks of a body: `main_model` (or the old `manager_model`), `worker_model` (or the old `worker`), `compact_percent` (1 to 95). A pick that is given is
     checked: a main model that is not a Claude model the host lists, a worker model it does not list, a percent out of range raise CommandError (the page shows it). A pick that is left out, or is `auto`, stays out
     of the result: `turn_on` makes it `auto` (Harness cost optimization on) or refuses it by name (off). (The spend limit is the task's: `subagents.py`.)"""
     options: Dict[str, Any] = {}
@@ -118,9 +117,6 @@ def options_of(root: Path, body: Dict[str, Any], models: List[Dict[str, Any]]) -
     percent = body.get("compact_percent")
     if percent is not None and percent != autorun.AUTO:
         options["compact_percent"] = whole_between(percent, autorun.COMPACT_LOW, autorun.COMPACT_HIGH, say("autorun.board.what.percent"))
-    minutes = body.get("minutes")
-    if minutes is not None:
-        options["minutes"] = whole_between(minutes, 1, MAX_MINUTES, say("autorun.board.what.minutes"))
     return options
 
 
@@ -166,11 +162,6 @@ def pairs(root: Path, task: str, since: str = "") -> List[Dict[str, Any]]:
     return rows
 
 
-def left_seconds(run: Dict[str, Any], now: datetime) -> Optional[int]:
-    until = parse(run.get("until"))
-    return max(0, int((until - now).total_seconds())) if until else None
-
-
 def spent_of(root: Path, task: str, data: Dict[str, Any], run: Dict[str, Any], now_spent: Optional[float]) -> Optional[float]:
     """While the run is on: the Credits read now (`status`). When it has stopped: the count the run kept (the nano AIU it had counted)."""
     if run.get("state") == "on":
@@ -208,7 +199,7 @@ def card(root: Path, task: str) -> Dict[str, Any]:
         "current": {"n": pick["n"], "text": pick["text"][:TEXT_SHOWN], "model": pick["model"]} if pick and on else None,
         "parallel": found["parallel"], "running": [{"n": row["step"], "text": row["text"], "model": row["model"], "call": row["call"]} for row in running] if on else [],
         "spent": spent_of(root, task, data, run, found["spent_credits"]), "budget_add": budget.get("add_credits") if budget else None, "task_credits": found["task_credits"], "cost_readable": found["cost_readable"],
-        "left_s": left_seconds(run, now) if on else None, "pushed": found["pushed"], "max_steps": found["max_steps"], "relay": (found["relay"] or {}).get("count", 0), "pits": found["pits"],
+        "pushed": found["pushed"], "relay": (found["relay"] or {}).get("count", 0), "pits": found["pits"],
         "warnings": [str(item) for item in found["warnings"]], "start": run.get("start") if isinstance(run.get("start"), dict) else None, "notes": found["notes"],
         "checkpoint": checkpoint, "questions_open": found["questions_open"], "questions_total": len(questions), "questions_file": "QUESTIONS.md" if questions else "",
         "stopped": stopped, "rows": rows[-ROWS_SHOWN:], "rows_cut": max(0, len(rows) - ROWS_SHOWN), "as_of": now.isoformat(),

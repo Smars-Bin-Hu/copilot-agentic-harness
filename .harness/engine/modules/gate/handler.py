@@ -87,7 +87,7 @@ def check_task_write(event: HookEvent, ctx: Context) -> Optional[Decision]:
                     return limited
             elif worker_guard:
                 limited = _autorun_write(relative, task, shown, True)
-                if limited and limited.facts.get("kind") == "autorun-write":
+                if limited and limited.facts.get("kind") == "autorun-write":  # not the plan: that refusal is a run's
                     return limited
             if relative.lower() == f"{task}/{tasks.PLAN_NAME}".lower():
                 unclear = tasks.req_unclear(ctx.root, task, data)  # 1.8.49: a plan is written on a settled requirement, never beside an open one
@@ -109,8 +109,10 @@ AUTORUN_FILES = tuple(name.lower() for name in (tasks.TODO_FILE, tasks.TASK_FILE
 
 def _autorun_write(relative: str, task: str, shown: str, worker: bool) -> Optional[Decision]:
     """A task in autorun (design 11, D2). The default agent writes TODO.md, TASK.md, LOG.md and QUESTIONS.md of the task and nothing else: the rest is the worker's. The worker writes
-    anything the rules above allow except those four. Not a stop: the agent parks the step."""
+    anything the rules above allow except those four. Nobody writes PLAN.md in a run (`autorun.deny.plan`). Not a stop: the agent parks the step."""
     below = relative[len(task) :].strip("/")
+    if below.lower() == tasks.PLAN_NAME.lower():  # the plan is the person's: a change the agent wants goes into QUESTIONS.md as a question (a run never stops for it, and never writes the plan)
+        return Decision(permission="deny", reason=messages.text("autorun.deny.plan", task=task, shown=shown), facts={"kind": "autorun-plan"})
     four = "/" not in below and below.lower() in AUTORUN_FILES
     if worker and four:
         return Decision(permission="deny", reason=messages.text("autorun.deny.write_worker", shown=shown), facts={"kind": "autorun-write"})
@@ -820,7 +822,7 @@ def handle(event: HookEvent, ctx: Context) -> Optional[Decision]:
 
 
 # What the worker may not do and the agent that called it must not hand to a person: nothing to decide there.
-NOT_PARKED = ("autorun-write", "task-scope", "write-no-path")
+NOT_PARKED = ("autorun-write", "autorun-plan", "task-scope", "write-no-path")
 
 
 def park_worker_call(event: HookEvent, ctx: Context, decided: Decision) -> None:

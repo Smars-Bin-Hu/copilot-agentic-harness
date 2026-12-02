@@ -266,6 +266,27 @@ def current(cps: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     return next((item for item in cps if item["verdict"] not in ("pass", "parked")), None)
 
 
+FINDING_SHOWN = 200
+_BULLET = re.compile(r"^(?:[-*\u2022]|\d+[.)])\s+")
+
+
+def last_finding(root: Path, task: str, data: Dict[str, Any], cp: Dict[str, Any]) -> str:
+    """The first finding of the last FAIL of checkpoint `cp` (a row of `checkpoints`), on one line: the note of a self-check, or the first line of the reviewer's answer after the verdict line. "" when there is no FAIL."""
+    scope = (int(cp["after"]), tuple(marks_of(root, task)))
+    rows = self_done(data, scope) if cp["kind"] == SELF else done_now(data, scope=scope)
+    fails = [item for item in rows if item.get("verdict") != "PASS"]
+    if not fails:
+        return ""
+    last = fails[-1]
+    if cp["kind"] == SELF:
+        return " ".join(str(last.get("note") or "").split())[:FINDING_SHOWN]
+    for line in str(last.get("answer") or "").splitlines():
+        line = line.strip().strip("*#>`_ ")
+        if line and not _VERDICT.match(line):
+            return " ".join(_BULLET.sub("", line).split())[:FINDING_SHOWN]
+    return ""
+
+
 def checkpoint_next(root: Path, task: str, data: Dict[str, Any], cp: Dict[str, Any]) -> str:
     """What the agent does next for checkpoint `cp` (a row of `checkpoints`): the reviewer, `review start --checkpoint N`, or `review self`; or the words for checks that are used up."""
     name = task_ops.name_of(task)

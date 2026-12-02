@@ -16,7 +16,7 @@ STEP = re.compile(r"^\s*[-*]\s+\[( |x|X|\?)\]\s*(.*)$")
 MODEL = re.compile(r"\s*\(model:\s*([^\s()]+)\)\s*$")
 CHECK = re.compile(r"\s*\[check\]\s*", re.IGNORECASE)  # `[check]` anywhere in a step line: a checkpoint after this step (the last step always has one)
 FILES = re.compile(r"\s*\(files:\s*([^()]*)\)\s*$")  # `(files: a.sql, sub/b.md)`: the scope of the step, paths below the task folder; with `(model: x)`, in either order
-QUESTION = re.compile(r"^\s*[-*]\s+\[( |x|X)\]\s+Q(\d+)\s+\(step\s+(\d+)\)\s*(.*)$")
+QUESTION = re.compile(r"^\s*[-*]\s+\[( |x|X)\]\s+Q(\d+)\s+\((step|check)\s+(\d+)\)\s*(.*)$")  # `(check N)`: a question of the checkpoint after step N (the checks there were used up)
 PLACEHOLDER = re.compile(r"^<[^<>]*>$")  # the line the template comes with: not a step yet
 STEP_SHOWN = 120
 QUESTIONS_FILE = "QUESTIONS.md"
@@ -86,7 +86,7 @@ def open_steps_of(steps: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 
 def questions_of(root: Path, task: str) -> List[Dict[str, Any]]:
-    """QUESTIONS.md: {id, n, step, text, took, answer, open, held}. An unreadable file has none."""
+    """QUESTIONS.md: {id, n, step, checkpoint, text, took, answer, open, held}. `checkpoint` is the step number of the checkpoint for a `(check N)` line, else None (and `step` is N for both). An unreadable file has none."""
     try:
         text = (tasks.task_dir(root, task) / QUESTIONS_FILE).read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -96,13 +96,13 @@ def questions_of(root: Path, task: str) -> List[Dict[str, Any]]:
         match = QUESTION.match(line)
         if not match:
             continue
-        body, _sep, answer = match.group(4).partition(" | answer:")
+        body, _sep, answer = match.group(5).partition(" | answer:")
         asked, sep, took = body.rpartition(" | took:")
         if not sep:
             asked, took = body, ""
         asked = asked.strip()
         found.append({
-            "id": f"Q{match.group(2)}", "n": int(match.group(2)), "step": int(match.group(3)), "text": asked, "took": took.strip(), "answer": answer.strip(),
+            "id": f"Q{match.group(2)}", "n": int(match.group(2)), "step": int(match.group(4)), "checkpoint": int(match.group(4)) if match.group(3) == "check" else None, "text": asked, "took": took.strip(), "answer": answer.strip(),
             "open": match.group(1) == " ", "held": asked.startswith("[held:"),
         })
     return found
@@ -276,3 +276,65 @@ def park_held_call(root: Path, task: str, tool: str, summary: str, denied: bool 
             path.write_bytes(f"{head}- [ ] Q{number} (step {step}) {what} | took: held\n".encode("utf-8"))  # the text as written: Windows must not turn \n into \r\n
     except Exception:  # noqa: BLE001
         pass
+
+
+def park_step(root: Path, task: str, number: int) -> bool:
+    """Mark step `number` of TODO.md parked: `[ ]` becomes `[?]` on its line (the rest of the line is kept as it is). True when it was changed; False when the step is not open, or the file cannot be written. Never raises."""
+    try:
+        path = tasks.task_dir(root, task) / tasks.TODO_FILE
+        with state_lock(path):
+            raw = path.read_bytes().decode("utf-8", errors="replace")
+            lines = raw.splitlines(keepends=True)
+            count = 0
+            for index, line in enumerate(lines):
+                match = STEP.match(line.rstrip("\r\n"))
+                if not match:
+                    continue
+                body = match.group(2).strip()
+                body = CHECK.sub(" ", body).strip()
+                for _note in range(2):
+                    tail = MODEL.search(body) or FILES.search(body)
+                    if not tail:
+                        break
+                    body = body[: tail.start()].strip()
+                if not body or PLACEHOLDER.match(body):
+                    continue
+                count += 1
+                if count != number:
+                    continue
+                if match.group(1) != " ":
+                    return False
+                start = line.index("[")
+                lines[index] = line[:start] + "[?]" + line[start + 3:]
+                path.write_bytes("".join(lines).encode("utf-8"))  # as written: Windows must not turn \n into \r\n
+                return True
+    except Exception:  # noqa: BLE001
+        pass
+    return False
+
+
+def append_question(root: Path, task: str, step: int, text: str, took: str = "none", checkpoint: bool = False) -> Optional[str]:
+    """A question for the person at the end of QUESTIONS.md: `- [ ] Q<next> (step N) <text> | took: <took>`, or `(check N)` for a checkpoint. The same text that is already there and still open is not written twice.
+    Returns the id (`Q3`), or None when nothing was written. Never raises."""
+    try:
+        path = tasks.task_dir(root, task) / QUESTIONS_FILE
+        if not path.parent.is_dir():
+            return None
+        what = one_line(text, 400)
+        with state_lock(path):
+            asked = questions_of(root, task)
+            for item in asked:
+                if item["open"] and item["text"] == what and item["step"] == step:
+                    return item["id"]
+            number = max([item["n"] for item in asked], default=0) + 1
+            try:
+                existing = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                existing = ""
+            head = existing if existing.strip() else "# Open questions\n\n"
+            if not head.endswith("\n"):
+                head += "\n"
+            path.write_bytes(f"{head}- [ ] Q{number} ({'check' if checkpoint else 'step'} {step}) {what} | took: {took}\n".encode("utf-8"))
+            return f"Q{number}"
+    except Exception:  # noqa: BLE001
+        return None

@@ -43,7 +43,7 @@ CORRECTIONS = ("none", "some", "much")
 FRICTIONS = ("none", "requirement", "environment", "agent-wrong", "tool-limit", "other")
 DEFECTS = ("none", "yes", "unknown")
 ANSWER_STATES = ("pending", "answered", "skipped")
-STOP_REASONS = ("handoff", "done", "plan", "review", "denied", "steps", "time", "stalled", "agent", "person", "other")
+STOP_REASONS = ("handoff", "done", "plan", "review", "denied", "steps", "time", "stalled", "budget", "integrity", "agent", "person", "other")
 STAGES = ("requirement", "plan", "developing", "check", "writeback", "done", "env", "other")
 EVENT_TYPES = ("task", "answer", "followup", "feedback", "support")
 

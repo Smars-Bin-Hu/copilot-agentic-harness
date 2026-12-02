@@ -44,7 +44,7 @@ class BoardCase(SendCase):
 
     def body(self, **fields: Any) -> Dict[str, Any]:
         """A Start request: the three picks (AUTORUN-API section 2), no code."""
-        return {"step": "act", "main_model": "claude-haiku-5.5", "worker_model": "claude-sonnet-5.5", "compact_percent": 70, "minutes": 60, **fields}
+        return {"step": "act", "main_model": "claude-haiku-5.5", "worker_model": "claude-sonnet-5.5", "compact_percent": 70, **fields}
 
     def models_me(self) -> None:
         """Harness cost optimization off: the person picks, by the setting the page writes."""
@@ -84,7 +84,7 @@ class StartTests(BoardCase):
         self.assertEqual(status, 409)
         status, data, _headers = self.post("/api/autorun/on", self.body(worker_model="not-listed"))
         self.assertEqual(status, 409)
-        for bad in ({"minutes": 0}, {"compact_percent": 120}, {"compact_percent": 0}, {"compact_percent": "70"}):
+        for bad in ({"compact_percent": 120}, {"compact_percent": 0}, {"compact_percent": "70"}):
             self.assertEqual(self.post("/api/autorun/on", self.body(**bad))[0], 409, bad)
         self.assertFalse(self.data().get("autorun"))
         self.assertEqual((self.sends(), self.config_actions()), ([], []))
@@ -132,8 +132,9 @@ class StartTests(BoardCase):
         made = autorun.config_of(self.root, TASK)
         self.assertEqual(made["manager_model"]["id"], "claude-haiku-5.5")
         self.assertEqual(made["manager_model"]["config"]["thinkingLevel"], "low")
-        self.assertEqual((made["worker"]["default"], made["worker"]["allowed"], made["minutes"], made["compact_percent"], made["budget"]),
-                         ("claude-sonnet-5.5", ["claude-sonnet-5.5"], 60, 70, None))
+        self.assertEqual((made["worker"]["default"], made["worker"]["allowed"], made["compact_percent"], made["budget"]),
+                         ("claude-sonnet-5.5", ["claude-sonnet-5.5"], 70, None))
+        self.assertNotIn("minutes", made)
         self.assertFalse(self.config_actions())  # no Allow all: the chat is not set to anything (hook extension)
         self.assertTrue(until(lambda: [item for item in self.sends() if item["message"]["text"] == "/compact"]))  # the chat has history: compact
         self.assertEqual(self.sends()[0]["message"].get("model"), None)
@@ -166,7 +167,7 @@ class StopTests(BoardCase):
 
     def test_stop_with_no_turn_running_still_turns_autorun_off(self) -> None:
         with task_ops.locked(self.root, TASK) as data:
-            data["autorun"] = {"state": "on", "started_at": datetime.now(timezone.utc).isoformat(), "until": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(), "steps": 0, "max_steps": 20}
+            data["autorun"] = {"state": "on", "started_at": datetime.now(timezone.utc).isoformat(), "steps": 0}
         status, data, _headers = self.post("/api/autorun/stop", {})
         self.assertEqual((status, data["autorun"], data["chat_stopped"]), (200, "off", False))
         self.assertEqual(self.data()["autorun"]["stopped"]["why"], "person")
@@ -191,7 +192,8 @@ class CardTests(BoardCase):
         self.assertEqual((card["budget_add"], card["task_credits"]), (None, None))
         self.assertEqual([(row["call"], row["step"], row["result"], row["held"], row["denied"], row["credits"]) for row in card["rows"]], [(1, 1, "done", 2, 1, 4.5), (2, 2, "running", 0, 0, None)])
         self.assertEqual(card["current"]["n"], 2)  # the step of the call that runs
-        self.assertGreater(card["left_s"], 3000)
+        for gone in ("left_s", "max_steps"):
+            self.assertNotIn(gone, card, "no time or step cap")
         self.assertEqual((card["questions_open"], card["questions_file"]), (0, ""))
         self.assertEqual(card["warnings"], [])
         self.post("/api/autorun/stop", {})

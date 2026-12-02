@@ -93,7 +93,7 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(record["plan_approvals"], 0)  # the events of round 1 are not round 2's
 
     def test_autorun_reason_is_one_of_the_known_words(self) -> None:
-        for why, kept in (("steps", "steps"), (f"{CANARY} free words", "other")):
+        for why, kept in (("steps", "steps"), ("budget", "budget"), ("integrity", "integrity"), (f"{CANARY} free words", "other")):
             state = evalsynth.task_state(autorun={"state": "off", "started_at": "2026-03-02T10:00:00+00:00", "stopped": {"why": why, "detail": f"{CANARY}-DETAIL"}})
             record = build(state=state)
             self.assertEqual(record["autorun"], {"used": True, "stop_reason": kept})

@@ -3120,7 +3120,7 @@ class Board:
         if str(data.get("step", "act")) == "preview":
             return self.autorun_form(task, models, still)
         result = self.autorun_start_run(task, data, models, still)
-        return {"autorun": result["autorun"], "next": say("autorun.board.started"), "open_steps": result["open_steps"], "max_steps": result["max_steps"], "minutes": result["minutes"], "credits": result["credits"], "picks": result["picks"]}
+        return {"autorun": result["autorun"], "next": say("autorun.board.started"), "open_steps": result["open_steps"], "credits": result["credits"], "picks": result["picks"]}
 
     def autorun_start_run(self, task: str, picks: Dict[str, Any], models: List[Dict[str, Any]], still: bool) -> Dict[str, Any]:
         """Check the picks of `picks` (`main_model`, `worker_model`, `compact_percent`; the old `manager_model` and `worker` are read too) against the host's list, switch autorun on (`autorun.turn_on`: a pick left out is
@@ -3182,7 +3182,7 @@ class Board:
         if want is True:
             started = self.autorun_start_run(task, data, models, self.idle("autorun on", task))
             result["next"] = say("autorun.board.started")
-            result["autorun"] = {"open_steps": started["open_steps"], "max_steps": started["max_steps"], "minutes": started["minutes"], "picks": started["picks"]}
+            result["autorun"] = {"open_steps": started["open_steps"], "picks": started["picks"]}
         elif want is False:
             stopped = self.autorun_stop(data)
             result["next"], result["chat_stopped"] = stopped["next"], stopped["chat_stopped"]

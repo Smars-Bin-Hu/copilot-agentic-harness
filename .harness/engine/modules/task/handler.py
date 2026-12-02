@@ -141,7 +141,7 @@ def task_text(ctx: Context, data: Dict[str, Any]) -> str:
         lines.append(hint)
     run = data.get("autorun") if isinstance(data.get("autorun"), dict) else {}
     if run.get("state") == "on":
-        lines.append(say("autorun.inject", step=run.get("steps", 0), limit=run.get("max_steps", 0), task=name))
+        lines.append(say("autorun.inject", step=run.get("steps", 0), task=name))
     from . import subagents
 
     workers = subagents.workers_of(data)
@@ -806,7 +806,7 @@ def autorun_goes_on(ctx: Context, data: Dict[str, Any]) -> bool:
 
 def on_ask_call(event: HookEvent, ctx: Context) -> Optional[Decision]:
     """The question tool in a task in autorun. Refused while TODO.md has an open step, and always for the worker; not a gate refusal and never a reason to stop.
-    Let through (no open step): the moment is kept, and the time until the answer is added back to the run (`note_ask_return`)."""
+    Let through when no step is open (a run has no time limit: the time a person takes moves nothing)."""
     if ctx.admin:
         return None
     data = open_task(ctx)
@@ -818,22 +818,7 @@ def on_ask_call(event: HookEvent, ctx: Context) -> Optional[Decision]:
         return Decision(permission="deny", reason=say("autorun.deny.ask_worker"), facts={"kind": "autorun-ask"})
     if autorun.open_steps_of(autorun.steps_of(ctx.root, data["task"])):
         return Decision(permission="deny", reason=say("autorun.deny.ask", task=data["task"]), facts={"kind": "autorun-ask"})
-    ctx.module_state(NAME)["ask_since"] = time.time()
     return None
-
-
-def note_ask_return(ctx: Context) -> None:
-    """The question tool returned: a person answered. Their time does not count against the run. Without the mark of its start (or in a task that is not in autorun) nothing happens."""
-    mine = (ctx.state.get("modules") or {}).get(NAME) or {}  # not module_state(): a task with no mark has nothing to write
-    since = mine.pop("ask_since", None)
-    if not isinstance(since, (int, float)) or is_subagent_session(ctx) or ctx.admin:
-        return
-    data = open_task(ctx)
-    if data is None or not (isinstance(data.get("autorun"), dict) and data["autorun"].get("state") == "on"):
-        return
-    from . import autorun
-
-    autorun.add_wait(ctx.root, data["task"], time.time() - float(since))
 
 
 def on_subagent_stop(event: HookEvent, ctx: Context) -> Optional[Decision]:
@@ -918,8 +903,6 @@ def handle(event: HookEvent, ctx: Context) -> Optional[Decision]:
     if event.event == "PostToolUse" and event.tool_kind == "subagent" and event.subagent_target.strip().lower() == WORKER and not is_subagent_session(ctx):
         worker_call_return(event, ctx)  # the worker's tool call came back: it ends the call (VS Code) or only names the subagent (Copilot CLI: the subagent runs on)
     if event.event == "PostToolUse":
-        if event.tool_kind == "ask":
-            note_ask_return(ctx)
         on_task_write(event, ctx)
         return on_review_done(event, ctx)
     if event.event == "Stop":

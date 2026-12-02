@@ -96,7 +96,9 @@ class TurnOnTests(AutorunCase):
             result = self.on()
         self.assertEqual((result["autorun"], result["open_steps"]), ("on", 2))
         run = self.run_state()
-        self.assertEqual((run["state"], run["steps"], run["max_steps"]), ("on", 0, 20))
+        self.assertEqual((run["state"], run["steps"]), ("on", 0))
+        for gone in ("until", "max_steps"):
+            self.assertNotIn(gone, run, "a run has no time limit and no step limit")
         self.assertEqual(self.data()["events"][-1]["what"], "autorun-on")
         self.assertFalse(hasattr(autorun, "code_source"), "the code source is gone")
 
@@ -191,7 +193,7 @@ class PushTests(AutorunCase):
         self.on()
         first = self.stop()
         self.assertEqual(first.get("decision"), "block", first)
-        self.assertIn("第 1/20 次", first["reason"])
+        self.assertIn("第 1 次", first["reason"])
         self.assertIn("「改 a.sql」", first["reason"])
         self.tick(1)
         second = self.stop(stop_hook_active=True)  # pushed before: it is pushed again all the same
@@ -260,46 +262,160 @@ class StopTests(AutorunCase):
         data["autorun"].update(fields)
         path.write_text(json.dumps(data), encoding="utf-8")
 
-    def test_the_step_limit(self) -> None:
+    def questions(self) -> list:
+        from core.autorunfiles import questions_of
+
+        return questions_of(self.root, TASK)
+
+    def todo_text(self) -> str:
+        return (self.task / "TODO.md").read_text(encoding="utf-8")
+
+    def test_no_time_and_no_step_limit_stops_a_run(self) -> None:
         self.prepare()
         self.on()
-        self.change(steps=20)
-        self.assertEqual(self.ended(), "steps")
-        self.assertEqual(self.data()["waiting"]["why"], "stopped")
-        row = self.run_cli("task", "list")["tasks"][0]
-        self.assertEqual(row["waiting_why"], "autorun")
-        self.assertIn("推着继续的次数到了上限", row["waiting"])
+        self.change(steps=10 ** 6, until=(datetime.now(timezone.utc) - timedelta(days=3)).isoformat(), max_steps=1, max_stalls=100)  # an old record that still holds both caps
+        output = self.stop()
+        self.assertEqual(output.get("decision"), "block", output)
+        self.assertEqual(self.run_state()["state"], "on")
+        self.assertIsNone(self.run_state()["stopped"])
 
-    def test_the_time_limit(self) -> None:
+    def test_nothing_moved_three_times_in_a_row_parks_the_step_and_asks_and_goes_on(self) -> None:
         self.prepare()
         self.on()
-        self.change(until=(datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat())
-        self.assertEqual(self.ended(), "time")
+        for _ in range(3):  # the first round sets the mark, the next two move nothing
+            self.assertEqual(self.stop().get("decision"), "block")
+        self.assertEqual(self.run_state()["stalls"], 2)
+        fourth = self.stop()  # the third round with nothing moved: step 1 is parked, the run goes on with step 2
+        self.assertEqual(fourth.get("decision"), "block", fourth)
+        self.assertIn("「写测试说明」", fourth["reason"])
+        self.assertIn("- [?] 改 a.sql", self.todo_text())
+        self.assertIn("- [ ] 写测试说明", self.todo_text())
+        found = self.questions()
+        self.assertEqual([(item["id"], item["step"], item["took"], item["open"]) for item in found], [("Q1", 1, "none", True)])
+        self.assertEqual(found[0]["text"], autorun.say("autorun.question.stalled", rounds=3, what="改 a.sql"))
+        self.assertTrue(found[0]["text"].endswith("改 a.sql"))
+        run = self.run_state()
+        self.assertEqual((run["state"], run["stalls"]), ("on", 0), "the count starts again")
 
-    def test_a_plan_that_was_changed(self) -> None:
+    def test_when_the_last_open_step_is_parked_and_nothing_else_can_move_the_run_waits_in_the_questions_state(self) -> None:
+        self.prepare(todo="# TODO\n\n- [ ] only step\n")
+        self.on()
+        for _ in range(3):
+            self.stop()
+        pushed = self.stop()  # the only step is parked, a checkpoint is left: the agent is sent to the check
+        self.assertEqual(pushed.get("decision"), "block", pushed)
+        self.assertIn("独立检查还没通过", pushed["reason"])
+        self.assertEqual(self.run_state()["state"], "on")
+        self.dev("notes.md", "v1\n")
+        self.pass_review()
+        self.assertNotEqual(self.stop().get("decision"), "block")
+        self.assertEqual(self.run_state()["state"], "questions", "no step can move and a question is open")
+        self.assertIsNone(self.run_state()["stopped"])
+        self.assertIsNone(autorun.on_stop(self.root, TASK), "nothing is pushed in that state")
+
+    def test_a_plan_that_was_changed_stops_the_run_as_integrity(self) -> None:
         self.prepare()
         self.on()
         self.write_plan("# 另一份计划\n")
-        self.assertEqual(self.ended(), "plan")
+        output = self.stop()
+        self.assertNotEqual(output.get("decision"), "block", output)
+        run = self.run_state()
+        self.assertEqual((run["state"], run["stopped"]["why"]), ("off", "integrity"))
+        self.assertIn("PLAN.md", run["stopped"]["detail"])
 
-    def test_nothing_moved_three_times_in_a_row(self) -> None:
+    def test_a_changed_guardrail_file_stops_the_run_and_names_it(self) -> None:
+        """The change is made the way the integrity module sees one: it accepts the files, then one of them changes."""
+        import integrity
+
         self.prepare()
         self.on()
-        for _ in range(3):
-            self.assertEqual(self.stop().get("decision"), "block")
-        self.assertEqual(self.ended(), "stalled")
+        guarded = self.root / ".harness" / "engine" / "core" / "zz_integrity_probe.py"
+        guarded.parent.mkdir(parents=True, exist_ok=True)
+        guarded.write_text("VALUE = 1\n", encoding="utf-8")
+        lists = str(self.root / "integrity-lists")
+        self.env = dict(self.env, HARNESS_INTEGRITY_DIR=lists)  # the Stop hook is a process of its own: it reads the same lists
+        with mock.patch.dict("os.environ", {"HARNESS_INTEGRITY_DIR": lists}):
+            integrity.accept(self.root)
+            self.assertEqual(integrity.status(self.root), ("", ""))
+            self.assertEqual(autorun.integrity_problem(self.root), "")
+            self.assertEqual(self.stop().get("decision"), "block", "all as accepted: the run goes on")
+            guarded.write_text("VALUE = 2  # changed\n", encoding="utf-8")
+            self.assertIn("zz_integrity_probe.py", integrity.status(self.root)[0])
+            output = self.stop()
+            self.assertNotEqual(output.get("decision"), "block", output)
+            run = self.run_state()
+            self.assertEqual((run["state"], run["stopped"]["why"]), ("off", "integrity"))
+            self.assertIn("zz_integrity_probe.py", run["stopped"]["detail"])
 
-    def test_the_checks_ran_out(self) -> None:
+    def test_the_integrity_check_that_cannot_run_counts_as_a_problem(self) -> None:
+        self.prepare()
+        self.on()
+        with mock.patch("integrity.status", side_effect=OSError("disk")):
+            self.assertIn("OSError", autorun.integrity_problem(self.root))
+            self.assertIsNone(autorun.on_stop(self.root, TASK))  # in this process: the check is patched
+        self.assertEqual(self.run_state()["stopped"]["why"], "integrity")
+        self.assertIn("OSError", self.run_state()["stopped"]["detail"])
+
+    def test_the_checks_ran_out_parks_the_checkpoint_asks_and_goes_on_past_it(self) -> None:
+        from modules.task import taskreview
+
+        self.prepare(todo="# TODO\n\n- [ ] first [check]\n- [ ] second\n")
+        self.dev("notes.md", "v1\n")
+        self.on()
+        (self.task / "TODO.md").write_text("# TODO\n\n- [x] first [check]\n- [ ] second\n", encoding="utf-8")
+        for _ in range(3):  # n + 2
+            self.run_cli("task", "review", "start")
+            taskreview.record(self.root, TASK, "VERDICT: FAIL\n- DEV/notes.md:1 the rows are wrong | basis: REQ.md\n")
+        output = self.stop()
+        self.assertEqual(output.get("decision"), "block", output)
+        self.assertIn("「second」", output["reason"], "the barrier is gone: the step after the checkpoint is handed out")
+        self.assertEqual(self.data()["review"]["parked_at"], [1])
+        found = self.questions()
+        self.assertEqual([(item["step"], item["checkpoint"], item["took"]) for item in found], [(1, 1, "none")])
+        self.assertEqual(found[0]["text"], autorun.say("autorun.question.checks", after=1, finding="DEV/notes.md:1 the rows are wrong | basis: REQ.md"))
+        self.assertEqual(autorun.taskreview.checkpoints(self.root, TASK, self.data())[0]["verdict"], "parked")
+        self.assertEqual(self.run_state()["state"], "on")
+        self.stop(stop_hook_active=True)
+        self.assertEqual(len(self.questions()), 1, "the same checkpoint is parked once")
+
+    def test_a_self_check_that_ran_out_is_parked_the_same_way(self) -> None:
+        self.prepare(review=False, todo="# TODO\n\n- [x] first [check]\n- [ ] second\n")
+        self.on()
+        for number in range(3):  # 1 + 2
+            self.run_cli("task", "review", "self", "--verdict", "FAIL", "--note", f"the rows are wrong {number}")
+        output = self.stop()
+        self.assertEqual(output.get("decision"), "block", output)
+        self.assertIn("「second」", output["reason"])
+        self.assertEqual(self.questions()[0]["text"], autorun.say("autorun.question.checks", after=1, finding="the rows are wrong 2"))
+
+    def test_the_checks_ran_out_with_autorun_off_still_stops_as_before(self) -> None:
         from modules.task import taskreview
 
         self.prepare()
         self.dev("notes.md", "v1\n")
-        self.on()
         self.tick(2)
         for _ in range(3):  # n + 2
             self.run_cli("task", "review", "start")
             taskreview.record(self.root, TASK, "VERDICT: FAIL\n- DEV/notes.md:1 x | basis: REQ.md\n")
-        self.assertEqual(self.ended(), "review")
+        self.assertEqual(autorun.on_stop(self.root, TASK), None)  # not in autorun: nothing is written
+        self.assertNotIn("parked_at", self.data()["review"])
+        self.assertEqual(self.questions(), [])
+        self.assertTrue(self.refused("task", "review", "start"), "the limit refuses a new check: the person decides (More checks / Waive checks)")
+
+    def test_a_handoff_parks_the_step_it_belongs_to_and_asks_what_to_run(self) -> None:
+        self.prepare()
+        self.on()
+        self.run_cli("task", "handoff", "run", "--env", "DEV", "--what", "run load.sql on DEV and send the row count")
+        output = self.stop()
+        self.assertEqual(output.get("decision"), "block", output)
+        self.assertIn("「写测试说明」", output["reason"], "the run goes on with the next step")
+        self.assertIn("- [?] 改 a.sql", self.todo_text())
+        found = self.questions()
+        self.assertEqual([(item["step"], item["took"]) for item in found], [(1, "none")])
+        self.assertEqual(found[0]["text"], autorun.say("autorun.question.handoff", env="DEV", what="run load.sql on DEV and send the row count"))
+        self.assertEqual(self.run_state()["state"], "on")
+        self.stop(stop_hook_active=True)
+        self.assertEqual(len(self.questions()), 1, "one question for each handoff")
 
     def test_the_agent_says_it_cannot_go_on_and_must_say_why(self) -> None:
         self.prepare()
@@ -327,7 +443,9 @@ class StopTests(AutorunCase):
         self.on()
         self.stop()
         found = self.run_cli("task", "autorun", "status")
-        self.assertEqual((found["autorun"], found["pushed"], found["max_steps"]), ("on", 1, 20))
+        self.assertEqual((found["autorun"], found["pushed"]), ("on", 1))
+        self.assertNotIn("max_steps", found)
+        self.assertNotIn("until", found)
 
 
 class StepFormatTests(AutorunCase):
@@ -383,10 +501,11 @@ class QuestionsAndConfigTests(AutorunCase):
 
     def test_turn_on_with_options_writes_the_config_and_the_run_state(self) -> None:
         self.prepare(todo="# TODO\n\n- [ ] a (model: m-big)\n- [ ] b\n")
-        self.on(options={"worker": {"default": "m-mid", "allowed": ["m-mid"]}, "manager_model": {"id": "m-low"}, "compact_percent": 50, "minutes": 90})
+        self.on(options={"worker": {"default": "m-mid", "allowed": ["m-mid"]}, "manager_model": {"id": "m-low"}, "compact_percent": 50, "minutes": 90})  # `minutes` is read no more
         found = autorun.config_of(self.root, TASK)
         self.assertEqual(found["worker"], {"default": "m-mid", "allowed": ["m-mid", "m-big"]})
-        self.assertEqual((found["schema_version"], found["compact_percent"], found["minutes"], found["manager_model"]), (1, 50, 90, {"id": "m-low"}))
+        self.assertEqual((found["schema_version"], found["compact_percent"], found["manager_model"]), (1, 50, {"id": "m-low"}))
+        self.assertNotIn("minutes", found)
         self.assertIsNone(found["budget"], "the spend limit is the task's now (test_subagents)")
         run = self.run_state()
         for key, value in {"in_row": 0, "relay_wanted": "", "pit": None, "worker_calls": 0, "calls_since_tick": 0, "errors": 0, "pits": 0, "warnings": []}.items():
@@ -428,15 +547,12 @@ class QuestionsAndConfigTests(AutorunCase):
         with self.assertRaises(CommandError):
             self.terminal("--compact", "96")
 
-    def test_max_steps_comes_from_the_number_of_steps(self) -> None:
-        self.prepare(todo="# TODO\n\n" + "".join(f"- [ ] step {n}\n" for n in range(1, 11)))
-        self.on()
-        self.assertEqual(self.run_state()["max_steps"], 30)
-
     def test_the_settings_of_the_policy(self) -> None:
         self.prepare()
         found = autorun.settings(self.root)
-        self.assertEqual((found["minutes"], found["max_stalls"], found["steps_per_todo"], found["stop_cap"], found["compact_percent"]), (480, 3, 3, 8, 70))
+        self.assertEqual((found["max_stalls"], found["stop_cap"], found["compact_percent"]), (3, 8, 70))
+        for gone in ("minutes", "steps_per_todo"):
+            self.assertNotIn(gone, found, "the policy may still hold them: they are not read")
         self.assertEqual(found["relay"], {"grace_seconds": 15, "backoff": [60, 300, 900], "max_errors": 3})
         self.assertNotIn("max_denies", found)
         self.assertNotIn("max_steps", found)
@@ -484,12 +600,14 @@ class BudgetTests(AutorunCase):
     def test_the_stop_reasons_have_texts_and_denied_is_gone(self) -> None:
         from core import messages
 
-        for why in autorun.REASONS:
+        for why in autorun.REASONS:  # the old words are kept to read old records
             for language in ("en", "zh"):
                 self.assertIn(f"autorun.why.{why}", messages.table(language))
         self.assertNotIn("autorun.why.denied", messages.table("en"))
-        with self.assertRaises(ValueError):
-            autorun.stop_in({"autorun": {}, "events": [], "round": 1}, "denied")
+        self.assertEqual(autorun.STOPS, ("done", "budget", "integrity", "person", "agent", "error"))
+        for old in ("denied", *autorun.OLD_REASONS):  # a new stop may use none of them
+            with self.assertRaises(ValueError):
+                autorun.stop_in({"autorun": {}, "events": [], "round": 1}, old)
 
 
 class StopHookLayerTests(AutorunCase):
@@ -547,20 +665,20 @@ class NextTextOrderTests(AutorunCase):
         data = self.data()
         return autorun.next_text(self.root, TASK, data, autorun.taskreview.summary(self.root, TASK, data))
 
-    def test_open_step_then_questions_then_parked_then_review(self) -> None:
+    def test_open_step_then_review_then_questions_then_parked(self) -> None:
         self.prepare(todo="# TODO\n\n- [x] a\n- [?] b\n- [ ] c\n")
         self.dev("notes.md", "v1\n")
         (self.task / "QUESTIONS.md").write_text("# Open questions\n\n- [ ] Q1 (step 2) which? | took: none\n- [ ] Q2 (step 1) sure? | took: yes\n", encoding="utf-8")
         self.assertIn("「c」", self.text())  # an open step comes first
         (self.task / "TODO.md").write_text("# TODO\n\n- [x] a\n- [?] b\n- [x] c\n", encoding="utf-8")
+        self.assertIn("独立检查还没通过", self.text())  # the check comes before the questions: a question never holds it back
+        self.pass_review()
         text = self.text()
         self.assertIn("Q1", text)
         self.assertIn("Q2", text)  # one ask for all of them
         (self.task / "QUESTIONS.md").write_text("# Open questions\n\n- [x] Q1 (step 2) which? | took: none | answer: orders\n", encoding="utf-8")
         self.assertIn("[?]", self.text())  # parked, answered: back to `[ ]`
         (self.task / "TODO.md").write_text("# TODO\n\n- [x] a\n- [x] b\n- [x] c\n", encoding="utf-8")
-        self.assertIn("独立检查还没通过", self.text())
-        self.pass_review()
         self.assertEqual(self.text(), "")
 
 
@@ -638,8 +756,8 @@ class CheckpointBarrierTests(AutorunCase):
         self.pass_review()
         self.assertIsNone(autorun.on_subagent_call(self.root, TASK, {"model": "m-mid", "prompt": "clean the rows: do step 2"}))
 
-    def test_an_earlier_checkpoint_with_its_checks_used_up_ends_the_run_as_a_review_stop(self) -> None:
-        """The stop reason `review` is per checkpoint now (step 5 turns it into a parked checkpoint with a question)."""
+    def test_an_earlier_checkpoint_with_its_checks_used_up_is_no_stop_and_no_barrier(self) -> None:
+        """`review` is not a stop reason any more: `fact_reason` says nothing, the checkpoint is parked (`park_checkpoints`) and the steps after it are handed out."""
         self.prepare(todo=self.TODO)
         self.on()
         self.todo("x", " ", " ")
@@ -650,7 +768,11 @@ class CheckpointBarrierTests(AutorunCase):
         data = self.data()
         info = autorun.taskreview.summary(self.root, TASK, data)
         self.assertEqual(info["checks_used"], 0, "the last checkpoint has used nothing")
-        self.assertEqual(autorun.fact_reason(self.root, TASK, data, info), "review")
+        self.assertEqual(autorun.fact_reason(self.root, TASK, data, info), "")
+        refused = autorun.on_subagent_call(self.root, TASK, {"model": "m-mid", "prompt": "clean the rows: do step 2"})
+        self.assertIsNone(refused, "a worker call parks the used-up checkpoint and the barrier falls")
+        self.assertEqual(self.data()["review"]["parked_at"], [1])
+        self.assertEqual(self.run_state()["state"], "on")
 
 
 class StepScopeTests(AutorunCase):
@@ -801,7 +923,7 @@ class WorkerCallTests(AutorunCase):
         self.write_plan("# 另一份计划\n")
         self.assertIn("运行结束", self.call(model="m-mid"))
         run = self.run_state()
-        self.assertEqual((run["state"], run["stopped"]["why"]), ("off", "plan"))
+        self.assertEqual((run["state"], run["stopped"]["why"]), ("off", "integrity"))
 
     def test_3_a_pit_asks_for_the_end_of_the_turn(self) -> None:
         self.prepare()

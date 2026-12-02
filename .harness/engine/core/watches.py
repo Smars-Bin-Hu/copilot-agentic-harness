@@ -230,6 +230,41 @@ def default_runner(root: Path, folder: Path, env: Optional[Dict[str, str]] = Non
     return run
 
 
+def identity_runner(root: Path, folder: Path, system: str) -> Optional[Callable[[str], Tuple[Optional[int], str]]]:
+    """Run the read with the saved identity of the connection it names, as `harness as` and the connection test do (`connections.run_with`): the variables of an `env`
+    or `token` identity in its environment, a Windows account (netonly) by network credentials. The board is not the agent host: its own environment holds no identity
+    (the host is given them, `connections.host_identities`), so a look without this fails to sign in (sqllab 2026-12-02: `Login failed for user ''`, blind in 30 s).
+    None when the system is no listed connection, nothing is saved for it, or its program keeps its own sign-in (`tool`): the default runner then runs it as before."""
+    from . import connections as conn, launchenv, netonly, procenv
+
+    try:
+        server = conn.listed(root).get(system)
+        kind = conn.types(root).get(str((server or {}).get("type"))) if server else None
+        if not server or not kind:
+            return None
+        identity = conn.identity_of(conn.read_env(root), system, kind, server)
+        how = conn.delivery(kind, server)["identity"]
+        extra = {**conn.connection_env(system, kind, server, identity), **conn.variables(kind, server, identity)}
+    except Exception:  # noqa: BLE001 - a connection that cannot be read: the look runs as before
+        return None
+    if not identity or how == "tool":
+        return None
+    if how == "netonly":
+        if not netonly.available() or not identity.get("account") or not identity.get("password"):
+            return None
+        account, password = str(identity["account"]), str(identity["password"])
+
+        def run_netonly(command: str) -> Tuple[Optional[int], str]:
+            try:
+                launch = launchenv.extra(root)
+            except Exception:  # noqa: BLE001
+                launch = {}
+            return netonly.run(account, password, command, folder, {**launch, **extra}, ROUND_SECONDS)
+
+        return run_netonly
+    return default_runner(root, folder, env={**procenv.environ(), **extra})
+
+
 def tail(text: str, lines: int = TAIL_LINES) -> str:
     kept = [line for line in str(text or "").splitlines()]
     out = "\n".join(kept[-lines:])
@@ -370,7 +405,7 @@ def look(root: Path, task: str, watch_id: str, runner: Optional[Callable[[str], 
     ok, _system, _env, why = (judged or (lambda command: judge(root, command, folder)))(record["probe"])
     if not ok:
         return _settle(root, task, watch_id, now_at, BLIND, why=why, code=None, text="", limits=limits)
-    code, text = (runner or default_runner(root, folder))(record["probe"])
+    code, text = (runner or identity_runner(root, folder, _system) or default_runner(root, folder))(record["probe"])
     text = redact.text(str(text or "")[-OUTPUT_CAP:])
     try:
         target = out_file(root, task, record)

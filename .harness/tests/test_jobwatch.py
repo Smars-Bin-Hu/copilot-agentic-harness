@@ -17,7 +17,7 @@ from taskcase import TASK as BOARD_TASK
 from test_boardserve import ServeCase
 from test_gate_external import SYSTEMS
 
-from core import watches
+from core import connections, watches
 from modules.gate import external, jobwatch
 from modules.gate.commands import CommandError
 from modules.task import boardserve, handler
@@ -534,3 +534,65 @@ if __name__ == "__main__":
     import unittest
 
     unittest.main()
+
+
+from test_connections import ConnectionsCase  # noqa: E402 - the made-up `fakedb` kind: it signs in only with FAKEDB_PASS=right in its environment
+
+
+class JobWatchIdentityTests(ConnectionsCase):
+    """The board's look runs with the saved identity of the connection the read names (sqllab 2026-12-02, F1): the board's own environment holds none, the agent host's does."""
+
+    PROBE = "fakedb --host db1:5000 --who"
+
+    def setUp(self) -> None:
+        super().setUp()
+        if os.name == "nt":
+            self.skipTest("the made-up program is a script with a shebang line")
+        data = pre_tool("w", "run_in_terminal", {"command": "ls", "explanation": "t", "isBackground": False})
+        data["cwd"] = str(self.root)
+        self.hook(data)
+        self.assertEqual(self.cli("task", "new", TASK, "--kind", "rca", "--session-id", "w").returncode, 0)
+        for name in ("FAKEDB_USER", "FAKEDB_PASS"):
+            self.assertNotIn(name, os.environ)  # the board's environment, as on a real board
+
+    def watched(self) -> Dict[str, Any]:
+        record = watches.register(self.root, TASK, "DEV db", self.PROBE, "^me$", "Login failed", 600, system="db-dev", env="dev")
+
+        def seen_once(items: List[Dict[str, Any]]) -> None:  # past the first look (which takes an end as the last run's: LJ-24)
+            for item in items:
+                item["first"] = False
+
+        watches.update(self.root, TASK, seen_once)
+        return record
+
+    def test_the_look_signs_in_with_the_saved_identity(self) -> None:
+        connections.save(self.root, "db-dev", {"account": "me", "password": "right"})
+        record = self.watched()
+        after = watches.look(self.root, TASK, record["id"])
+        self.assertEqual((after["state"], after["errors"]), (watches.DONE, 0), after.get("last_tail"))
+        self.assertIn("me", after["last_tail"])
+        self.assertNotIn("right", (watches.folder_of(self.root, TASK) / watches.out_relative(self.root, TASK, after)).read_text(encoding="utf-8"))
+
+    def test_with_nothing_saved_the_look_runs_as_before(self) -> None:
+        self.assertIsNone(watches.identity_runner(self.root, self.root, "db-dev"))
+        self.assertIsNone(watches.identity_runner(self.root, self.root, "no-such-connection"))
+        after = watches.look(self.root, TASK, self.watched()["id"])
+        self.assertEqual(after["state"], watches.FAILED)  # the read's own "Login failed" is what the agent asked to be told as a failure
+        self.assertIn("Login failed", after["last_tail"])
+
+    def test_a_windows_account_goes_by_network_credentials(self) -> None:
+        self.company({"db-dev": {"type": "fakedb", "env": "dev", "auth": "win", "host": "db1", "port": "5000"}})
+        connections.save(self.root, "db-dev", {"account": "CORP\\me", "password": "right"})
+        with mock.patch("core.netonly.available", return_value=False):
+            self.assertIsNone(watches.identity_runner(self.root, self.root, "db-dev"))  # not on Windows: the look runs as before
+        seen: Dict[str, Any] = {}
+
+        def run(account: str, password: str, command: str, cwd: Path, extra: Dict[str, str], timeout: float) -> Tuple[int, str]:
+            seen.update(account=account, password=password, command=command, timeout=timeout)
+            return 0, "me"
+
+        with mock.patch("core.netonly.available", return_value=True), mock.patch("core.netonly.run", side_effect=run):
+            runner = watches.identity_runner(self.root, self.root, "db-dev")
+            self.assertIsNotNone(runner)
+            self.assertEqual(runner(self.PROBE), (0, "me"))
+        self.assertEqual((seen["account"], seen["password"], seen["command"], seen["timeout"]), ("CORP\\me", "right", self.PROBE, watches.ROUND_SECONDS))

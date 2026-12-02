@@ -51,6 +51,7 @@ REASONS = (
     "switch_now",       # max: switched at once, the chat is written again
     "autorun_down",     # autorun keeps the cache warm, so there is no pause: a lower level goes back to the cheaper model at once when the calls ahead pay for the rewrite
     "no_models",        # the host's model list is not known: the chat keeps its model
+    "failed",           # the decision itself failed (an error, not a missing fact): the message went on the task's own model, as before 1.9; the board counts these
 )
 MAX_REASONS = ("", "no_stronger", "no_models", "capped")  # why the slider ends below 3; `capped`: the person set a highest level in Preference
 CONTEXT_REASONS = (

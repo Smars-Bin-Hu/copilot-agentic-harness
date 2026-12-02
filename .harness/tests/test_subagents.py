@@ -25,7 +25,7 @@ from test_autorun_spend import Home
 from core import copilot_events
 from core.autorunfiles import state_dir
 from core.paths import cli_command
-from modules.task import autorun, boardserve, commands, subagents, taskagents
+from modules.task import autorun, boardserve, commands, common, subagents, taskagents
 from modules.task.common import CommandError
 
 READER = {"agent_type": "reviewer", "prompt": "check the result"}
@@ -189,6 +189,14 @@ class BoardTests(test_boardacts.ActsCase):
 
 class AutorunSwitchTests(test_autorun_board.BoardCase):
     """`POST /api/subagents` with `autorun` (AUTORUN-API section 2): the board with a bound chat, a task ready for autorun and a paired browser."""
+
+    def approve_plan(self) -> str:
+        """The board's own thread (`statehub`) writes the task's report page once, a moment after the board starts. A routed run (`test_hookequiv`) puts the whole root back after each hook call of `setUp`: a page written during that
+        is a "File exists" in the copy. So the page is waited for here, before the first hook call (`prompt` follows this in `BoardCase.setUp`)."""
+        code = super().approve_plan()
+        page = common.task_report_file(self.root, NAME, common.REPORT_HTML)
+        self.assertTrue(until(page.is_file), f"the board did not write {page}")
+        return code
 
     def ask(self, **fields: Any) -> Any:
         return self.post("/api/subagents", {"task": TASK, **fields})

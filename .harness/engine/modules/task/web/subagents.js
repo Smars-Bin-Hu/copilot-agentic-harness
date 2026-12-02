@@ -239,7 +239,7 @@ const SUBAGENTS = (function () {
       view.team = team;
       if (typeof team.review === "number" && !ctx.closed) S.rv = was.rv = team.review;
       if (typeof team.workers === "number") S.wk = was.wk = Math.max(1, team.workers);
-      if (typeof team.autorun === "boolean") S.ar = was.ar = team.autorun;
+      if (typeof team.autorun === "boolean" || typeof team.autorun === "string") S.ar = was.ar = team.autorun === true || team.autorun === "on" || team.autorun === "questions";  // AUTORUN-API draft 1: "off" | "on" | "questions" (a run waiting for its answers is still on)
       S.limit = was.limit = nonEmpty(team.credits) ? String(team.credits) : "";
       if (typeof team.spent === "number") ctx.used = team.spent; else if (team.spent_known === false) ctx.used = null;
       // the three autorun picks and the model lists are not in draft 1 (autorun goal, model routing): read from autorun's preview below

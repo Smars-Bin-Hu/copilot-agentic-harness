@@ -8,21 +8,15 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
-## Not released yet (the next 1.9.x)
+## 1.9.1 (1.9.0 – 1.9.1, 2026-11-30 – 2026-12-02; 1.9.0-beta was the build to try out)
 
 ### Added
 
-- **Workers in parallel, with or without autorun**: `harness task subagents set --workers 2` (or 3) lets the agent hand out the steps of `TODO.md` to that many workers at once. A step names its files at its end, `(files: a, b)`; two steps that share a file never run at the same time, and no two workers write one file. Each worker's files, Credits and summary line are kept. `--workers 1` is off.
-- **One Credits limit for the whole task**: `harness task subagents set --credits N` (or `none`). It counts the main agent and every subagent; at the limit every subagent call is refused, autorun stops, and the agent wraps up. Your own messages still go through. `harness task subagents status` shows the switches, the limit and what was spent.
-
-### Retired
-
-- **Autorun's own spend limit**: `harness task autorun on` and the Start form no longer ask for one. The task's Credits limit applies; set it with `harness task subagents set --credits N`.
-
-## 1.9.0 (2026-11-30 – 2026-12-02; 1.9.0-beta was the build to try out)
-
-### Added
-
+- **The routing record in the task report** (1.9.1): the part **Routing** shows, for each message the board sent, what it ran on, how full the context was, whether the cache was cold, and an estimate of what the decision saved.
+- **The Subagents window** (1.9.1): This task › Subagents holds the three switches of a task, which mix freely (Independent review, Parallel workers, Autorun), and the task's Credits limit, each with a small figure of what it does; on Live, a card follows the run and lists the questions kept for the end, answered all at once.
+- **Autorun finishes in one go** (1.9.1): you switch it on in the Subagents window with three picks (main model, worker model, compact %; the harness picks them while Harness cost optimization is on), no code. The plan marks checkpoints with `[check]`; each has n + 2 checks, or a self-check when independent review is off. A blocked step is parked with a question and the run goes on; a step done while the one it leans on is parked shows *not verified · needs step N*. When nothing can move, all questions are asked at once; answer them on the board or with `harness task autorun answer`, and the parked steps go on.
+- **Workers in parallel, with or without autorun** (1.9.1): `harness task subagents set --workers 2` (or 3) lets the agent hand out the steps of `TODO.md` to that many workers at once. A step names its files at its end, `(files: a, b)`; two steps that share a file never run at the same time, and no two workers write one file. Each worker's files, Credits and summary line are kept. `--workers 1` is off.
+- **One Credits limit for the whole task** (1.9.1): `harness task subagents set --credits N` (or `none`). It counts the main agent and every subagent; at the limit every subagent call is refused, autorun stops, and the agent wraps up. Your own messages still go through. `harness task subagents status` shows the switches, the limit and what was spent.
 - **A new core for the board: every view agrees, and a click shows at once**: the board keeps the state of all tasks in one place and pushes each change to every open page over one stream; pages no longer ask every few seconds. A click shows on the screen before the server answers (a new task's row, your own line in Live), and a send that did not go says **Not applied** with the reason. The board rebuilds only the tasks that changed, and the commands, the judging service and its own buttons tell it what changed. On a test copy slowed down like an office machine, with every page closed, the board's file checks fell from 19,621 to 591 a minute. Numbers and how: [06 Cost optimization](06-cost-optimization.md), section 12.
 - **The task page loads in parts**: the head and the open tab come first and the rest follows, a closed task tab keeps its page, and an earlier round of Live reads only its own part. On the slow copy a task with 712 files opened in 1.3 s instead of 4.6 s.
 - **A safety-net rebuild**: what nobody tells the board (a file changed by hand, for one) is caught by a rebuild of the open tasks every 15 minutes. It runs less often while nothing differs (30 minutes, 1 hour, at most 2 hours) and every 15 minutes again after a difference, only while a board page is open, and once when a page connects or comes back to the front. Paused and closed tasks are left out.
@@ -48,7 +42,6 @@ To see which version you have: `harness --version`.
 - **The approval windows link to what you approve**: Confirm the requirement and Approve the plan open the Requirement and Plan pages instead of a folded summary.
 - **The super agent's memory follows the archive**: a fact that names a task you archived is taken away, and you are told, with a way to take it back.
 - **Autorun runs one worker at a time**: a second worker call while one runs is refused and the step stays open.
-- **The routing record in the task report** (after 1.9.0): the part **Routing** shows, for each message the board sent, what it ran on, how full the context was, whether the cache was cold, and an estimate of what the decision saved.
 
 ### Fixed
 
@@ -61,6 +54,9 @@ To see which version you have: `harness --version`.
 
 ### Retired
 
+- **Autorun's typed code, time limit and step limit** (1.9.1): a run stops only at the task's Credits limit, the integrity guard, or when you or the agent switch it off. Set a Credits limit in the Subagents window. `autorun.minutes` and `autorun.steps_per_todo` are gone from `task.json`; the board's Start form is replaced by the Subagents window (`POST /api/subagents`). In autorun nobody writes `PLAN.md`: a change becomes a question.
+- **Autorun's own spend limit** (1.9.1): `harness task autorun on` and the Start form no longer ask for one. The task's Credits limit applies; set it with `harness task subagents set --credits N`.
+- **The Start autorun window** (1.9.1): autorun is switched on in the Subagents window (or `harness task autorun on`), with no code to type.
 - **The classic board core**: the board always runs the new core. The setting `board.core` is gone from `task.json`; an old value is ignored.
 - **Command hooks**: `.github/hooks/harness.json` is gone. The first board start after the upgrade removes the harness's own copy; a copy you changed stays and `harness doctor` warns. The doctor checks for the hook file and the `PostToolUse` matcher are dropped.
 - **Allow all in board chats**: the Permissions choice is gone from the chat settings, autorun Start no longer sets it, and the gate refuses an agent's command or write that would switch a chat to it. A chat you set to Allow all in the VS Code editor is not run by the harness.

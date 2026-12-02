@@ -29,6 +29,8 @@ LEDGER_FILE = "autorun-run.jsonl"
 TALLY_FILE = "autorun-call.json"  # the tally of the one worker call of a run before several could run at once; still read, and written when no call is known
 TALLY_CALL_FILE = "autorun-call-{call}.json"  # what one worker call did so far: files edited, calls refused, calls held (the `end` line of the ledger reads it)
 HELD_SHOWN = 200
+ANSWERED_KEY = "answered_questions"  # task.json: the ids the person answered, written only by `autorun.answer` (and seeded once by `autorun.turn_on`); a `[x]` in QUESTIONS.md alone answers nothing
+LIVE_STATES = ("on", "questions")  # the run states of a run that has not ended
 
 
 def state_dir(root: Path, task: str) -> Path:
@@ -131,8 +133,31 @@ def option_labels(text: str) -> List[str]:
     return found[:OPTIONS_MAX]
 
 
-def questions_of(root: Path, task: str) -> List[Dict[str, Any]]:
-    """QUESTIONS.md: {id, n, step, checkpoint, text, options, why, leaning, took, answer, answered, open, held} (AUTORUN-API section 5). A line is
+def answered_ids(data: Any) -> Optional[List[str]]:
+    """The ids the person answered, as `autorun.answer` kept them in task.json. None: the task has no such record (it was never answered under this rule)."""
+    found = data.get(ANSWERED_KEY) if isinstance(data, dict) else None
+    return [str(item) for item in found] if isinstance(found, list) else None
+
+
+def run_is_live(data: Any) -> bool:
+    run = data.get("autorun") if isinstance(data, dict) else None
+    return isinstance(run, dict) and run.get("state") in LIVE_STATES
+
+
+def counts_answered(ticked: bool, has_answer: bool, name: str, data: Any) -> bool:
+    """Is a question answered? Only when the person's record in task.json holds its id (and the line is ticked). A line ticked `[x]` without it is open: the agent writes QUESTIONS.md too.
+    A task with no record at all (an old one): a ticked line that carries `| answer:` counts, and only while no run is live; a live run with no record has none counted."""
+    if not ticked:
+        return False
+    record = answered_ids(data)
+    if record is not None:
+        return name in record
+    return has_answer and not run_is_live(data)
+
+
+def questions_of(root: Path, task: str, data: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+    """QUESTIONS.md: {id, n, step, checkpoint, text, options, why, leaning, took, answer, answered, open, held} (AUTORUN-API section 5). `data` is the task.json the caller holds (inside the task lock it
+    may be newer than the file); left out, task.json is read. A question is answered only when `counts_answered` says so (the record of task.json), not by its `[x]`. A line is
     `- [ ] Q3 (step 5) <text> | options: Business days / All days | why: <text> | took: none | answer: ...`: `options` and `why` are optional and stand in any order before `took` and `answer`; an old line has neither.
     `(check N)` instead of `(step N)` marks the question of a checkpoint: `checkpoint` is N (else None) and `step` is N for both. `options` is [{label}], `leaning` the steps whose `needs` hold this step
     (the steps that were done without this answer). `answered` is `not open`. An unreadable file has none."""
@@ -140,12 +165,15 @@ def questions_of(root: Path, task: str) -> List[Dict[str, Any]]:
         text = (tasks.task_dir(root, task) / QUESTIONS_FILE).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return []
+    if data is None:
+        data = tasks.read(root, task) or {}
     found = []
     for line in text.splitlines():
         match = QUESTION.match(line)
         if not match:
             continue
-        body, _sep, answer = match.group(5).partition(" | answer:")
+        body, sep_answer, answer = match.group(5).partition(" | answer:")
+        done = counts_answered(match.group(1) != " ", bool(sep_answer), f"Q{match.group(2)}", data)
         asked, sep, took = body.rpartition(" | took:")
         if not sep:
             asked, took = body, ""
@@ -159,8 +187,8 @@ def questions_of(root: Path, task: str) -> List[Dict[str, Any]]:
                 why = value.strip()
         found.append({
             "id": f"Q{match.group(2)}", "n": int(match.group(2)), "step": int(match.group(4)), "checkpoint": int(match.group(4)) if match.group(3) == "check" else None, "text": asked,
-            "options": [{"label": label} for label in options], "why": why, "leaning": [], "took": took.strip(), "answer": answer.strip(), "answered": match.group(1) != " ",
-            "open": match.group(1) == " ", "held": asked.startswith("[held:"),
+            "options": [{"label": label} for label in options], "why": why, "leaning": [], "took": took.strip(), "answer": answer.strip(), "answered": done,
+            "open": not done, "held": asked.startswith("[held:"),
         })
     if found:
         needs = [(step["n"], step["needs"]) for step in steps_of(root, task) if step["needs"]]
@@ -314,6 +342,11 @@ def one_line(text: str, limit: int = HELD_SHOWN) -> str:
     return " ".join(str(text).split())[:limit]
 
 
+def field_safe(text: str, limit: int = HELD_SHOWN) -> str:
+    """One line for a QUESTIONS.md line the harness writes from words it did not make (model output, a held call): the field mark ` | ` is turned into ` / `, so the text cannot open `| answer:`, `| took:` or `| options:` of its own."""
+    return one_line(text, limit).replace(" | ", " / ")
+
+
 def park_held_call(root: Path, task: str, tool: str, summary: str, denied: bool = False, call: Any = None) -> None:
     """A call of the worker was held (or refused): a line in QUESTIONS.md for the person, `took: held`. The next number, the running step (else the first open one).
     `took: held`, not `none`: a held call is an open question for the end, never the park of a step
@@ -321,7 +354,7 @@ def park_held_call(root: Path, task: str, tool: str, summary: str, denied: bool 
     (the step of that call; when it is not known, the call that is open now). Never raises."""
     try:
         tally_add(root, task, "denied" if denied else "held", call=call)
-        what = f"[held: {one_line(tool, 60)}] {one_line(summary)}"
+        what = f"[held: {field_safe(tool, 60)}] {field_safe(summary)}"
         path = tasks.task_dir(root, task) / QUESTIONS_FILE
         if not path.parent.is_dir():
             return  # no folder of the task: the write could not be made (the lock must not make the folder)
@@ -405,21 +438,23 @@ def drop_needs(root: Path, task: str, number: int) -> bool:
     return edit_step(root, task, number, edit)
 
 
-def set_answers(root: Path, task: str, picked: List[Tuple[str, str]]) -> Dict[str, str]:
+def set_answers(root: Path, task: str, picked: List[Tuple[str, str]], data: Optional[Dict[str, Any]] = None) -> Dict[str, str]:
     """Write answers into QUESTIONS.md: each `(id, text)` turns its line to `- [x] ...` with ` | answer: <text>` at the end (an empty `| answer:` mark is filled). All or none: when an id is not in the file, or its question is
-    answered already, nothing is written. Returns `{id: "ok" | "unknown" | "answered"}`. Under the lock of the file (call it inside the task lock). Never raises: a file that cannot be read or written leaves every id `unknown`."""
+    answered already (`counts_answered` on `data`, the task.json the caller holds; a line ticked by hand is still open), nothing is written. It does not keep the record: `autorun.answer` does, under the task lock. Returns `{id: "ok" | "unknown" | "answered"}`. Under the lock of the file (call it inside the task lock). Never raises: a file that cannot be read or written leaves every id `unknown`."""
     result = {item[0]: "unknown" for item in picked}
     try:
         path = tasks.task_dir(root, task) / QUESTIONS_FILE
         with state_lock(path):
             lines = path.read_bytes().decode("utf-8", errors="replace").splitlines(keepends=True)
+            if data is None:
+                data = tasks.read(root, task) or {}
             rows: Dict[str, int] = {}
             is_open: Dict[str, bool] = {}
             for index, line in enumerate(lines):
                 match = QUESTION.match(line.rstrip("\r\n"))
                 if match:
                     rows[f"Q{match.group(2)}"] = index
-                    is_open[f"Q{match.group(2)}"] = match.group(1) == " "
+                    is_open[f"Q{match.group(2)}"] = not counts_answered(match.group(1) != " ", " | answer:" in line, f"Q{match.group(2)}", data)
             for name, _text in picked:
                 if name in rows:
                     result[name] = "ok" if is_open[name] else "answered"
@@ -444,7 +479,7 @@ def append_question(root: Path, task: str, step: int, text: str, took: str = "no
         path = tasks.task_dir(root, task) / QUESTIONS_FILE
         if not path.parent.is_dir():
             return None
-        what = one_line(text, 400)
+        what = field_safe(text, 400)
         with state_lock(path):
             asked = questions_of(root, task)
             for item in asked:
@@ -459,7 +494,7 @@ def append_question(root: Path, task: str, step: int, text: str, took: str = "no
             if not head.endswith("\n"):
                 head += "\n"
             labels = [one_line(item, 80).replace("|", "/").replace(" / ", " ") for item in (options or []) if str(item).strip()]
-            extra = (f" | options: {' / '.join(labels)}" if labels else "") + (f" | why: {one_line(why, 300)}" if why.strip() else "")
+            extra = (f" | options: {' / '.join(labels)}" if labels else "") + (f" | why: {field_safe(why, 300)}" if why.strip() else "")
             path.write_bytes(f"{head}- [ ] Q{number} ({'check' if checkpoint else 'step'} {step}) {what}{extra} | took: {took}\n".encode("utf-8"))
             return f"Q{number}"
     except Exception:  # noqa: BLE001

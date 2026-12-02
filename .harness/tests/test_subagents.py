@@ -178,6 +178,29 @@ class BoardTests(test_boardacts.ActsCase):
         self.assertEqual([(item["kind"], item["n"], item["checks_max"]) for item in data["checkpoints"]], [("review", 2, 4), ("review", 2, 4)])
         self.assertEqual(set(data["checkpoints"][0]), {"after", "kind", "n", "used", "checks_max", "passes", "verdict"})
 
+    def test_the_read_after_real_rounds_shows_the_checks_used_and_the_pass(self) -> None:
+        """The checkpoints are read from the rounds the task really has (`task review start`, a reviewer's verdict): one failed and one passed round of the first checkpoint are `used` 2 and its verdict `pass`."""
+        from modules.task import taskreview
+
+        (self.task / "TODO.md").write_text("# TODO\n\n- [x] one [check]\n- [x] two\n", encoding="utf-8")
+        self.dev("notes.md", "v1\n")
+        self.post("/api/subagents", {"task": TASK, "review": 1})
+        cookie = self.pair()
+        before = self.request("GET", "/api/subagents?task=" + NAME, cookie=cookie)[1]
+        self.assertEqual([(item["used"], item["verdict"]) for item in before["checkpoints"]], [(0, "open"), (0, "todo")])
+        self.run_cli("task", "review", "start")
+        taskreview.record(self.root, TASK, "VERDICT: FAIL\n- DEV/notes.md:1 the rows are wrong | basis: REQ.md\n")
+        self.run_cli("task", "review", "start")
+        taskreview.record(self.root, TASK, "VERDICT: PASS\n")
+        status, data, _ = self.request("GET", "/api/subagents?task=" + NAME, cookie=cookie)
+        self.assertEqual(status, 200, data)
+        first, last = data["checkpoints"]
+        self.assertEqual((first["after"], first["kind"], first["verdict"], first["passes"]), (1, "review", "pass", 1))
+        self.assertGreater(first["used"], 0)
+        self.assertEqual(first["used"], 2, "both rounds were used")
+        self.assertEqual((last["used"], last["verdict"]), (0, "open"), "the checkpoint after step 2 is next")
+        self.assertEqual(subagents.view(self.root, TASK)["checkpoints"], data["checkpoints"], "the page and the function read the same")
+
     def test_the_row_of_the_board_carries_the_status(self) -> None:
         self.post("/api/subagents", {"task": TASK, "workers": 2, "credits": 20})
         from modules.task import taskagents
@@ -362,6 +385,23 @@ class AutorunTests(SubCase):
         self.assertEqual(taskagents.of(self.root, TASK, self.data())["subagents"]["picked"], picked)
         self.assertEqual(subagents.view(self.root, TASK)["status"]["picked"], picked)
         self.assertIsNone(subagents.status_of(self.data())["picked"], "no root and task: not known")
+
+    def test_the_status_notes_say_when_there_is_no_credits_limit_or_the_spend_cannot_be_read(self) -> None:
+        self.prepare()
+        self.assertEqual(autorun.status(self.root, NAME)["notes"], [], "no run: nothing to warn about")
+        self.on()
+        none, unreadable = autorun.say("autorun.credits.none"), autorun.say("autorun.credits.unreadable")
+        self.assertIn(none, autorun.status(self.root, NAME)["notes"])
+        self.set(credits=100)
+        self.spend(main=1.0)
+        self.assertEqual(autorun.status(self.root, NAME)["notes"], [], "a limit is set and the spend is read")
+        self.home.path().unlink()
+        notes = autorun.status(self.root, NAME)["notes"]
+        self.assertEqual((unreadable in notes, none in notes), (True, False))
+        self.set(credits=None)
+        self.assertIn(none, autorun.status(self.root, NAME)["notes"])
+        autorun.turn_off(self.root, NAME, interactive=True)
+        self.assertEqual(autorun.status(self.root, NAME)["notes"], [])
 
     def test_the_run_stops_with_budget_at_the_task_limit(self) -> None:
         self.prepare()

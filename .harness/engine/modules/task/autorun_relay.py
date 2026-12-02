@@ -133,8 +133,23 @@ def percent_of_run(root: Path, task: str) -> int:
     return config.whole(percent, 0)
 
 
-def decide(root: Path, task: str, data: Dict[str, Any], state: Dict[str, Any], status: str, windows: Dict[str, Dict[str, int]], now: datetime) -> Dict[str, Any]:
-    """Look at the chat and change the run state in `data` (the caller saves it). Returns `{"did": <what happened>}`, plus `send` (`{kind: relay | compact, text, model, turn}`) when the thread is to send a message."""
+def count_idle_round(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any], turn: str, dry: bool) -> None:
+    """The chat is idle after a turn: count it as a round with nothing moved when the facts of `autorun.progress` are the same as at the last round, as the Stop hook does (`autorun.count_round`); `max_stalls` such rounds in a row
+    park the step the run is on. This is the count that works when no hook runs (Credits at 0, a hook that fails), and it counts the rounds before a pit stop too. A turn is counted once (`relay.counted_turn`), and not
+    when the Stop hook counted it already (`run.stop_counted`). `dry`: a first look at a copy: the count is made, no step is parked (the real look does it)."""
+    run = autorun.state_of(data)
+    relay = fresh_relay(run)
+    if turn and relay.get("counted_turn") == turn:
+        return
+    relay["counted_turn"] = turn
+    if run.pop("stop_counted", False):
+        return
+    autorun.count_round(root, task, data, info, park=not dry)
+
+
+def decide(root: Path, task: str, data: Dict[str, Any], state: Dict[str, Any], status: str, windows: Dict[str, Dict[str, int]], now: datetime, dry: bool = False) -> Dict[str, Any]:
+    """Look at the chat and change the run state in `data` (the caller saves it). Returns `{"did": <what happened>}`, plus `send` (`{kind: relay | compact, text, model, turn}`) when the thread is to send a message.
+    `dry`: `data` is a copy that is only compared (`step`): nothing is written to a file."""
     run = autorun.state_of(data)
     if run.get("state") != "on":
         return {"did": "off"}
@@ -173,6 +188,7 @@ def decide(root: Path, task: str, data: Dict[str, Any], state: Dict[str, Any], s
             return {"did": "compacting"}
         run["pit"], run["pits"] = None, int(run.get("pits", 0)) + 1
         relay["pit_turn"] = found["turn"]  # its usage is from before the compaction
+        relay["counted_turn"] = found["turn"]  # the compaction is no round of work: the round before it was counted when it was asked for
         pit = None
         found["percent"] = None
     if result == "error":
@@ -188,6 +204,8 @@ def decide(root: Path, task: str, data: Dict[str, Any], state: Dict[str, Any], s
         return {"did": "wait"}  # grace or backoff has not run out
     info = taskreview.summary(root, task, data)
     why = autorun.stop_reason(root, task, data, info)
+    if not why:
+        count_idle_round(root, task, data, info, found["turn"], dry)  # a round with nothing moved counts here, hook or none; at `max_stalls` the step is parked (and the run waits when nothing can move)
     if not why and autorun.waiting(root, task, data, info):
         run["pit"] = None
         autorun.to_questions(data)  # no step can move and questions are open: the run waits for the answers, the agent is not woken
@@ -238,7 +256,7 @@ def step(root: Path, task: str, state: Dict[str, Any], status: str, windows: Dic
     if seen is None or not autorun.is_on(seen):
         return "off"
     probe = copy.deepcopy(seen)
-    outcome = decide(root, task, probe, state, status, windows, now)
+    outcome = decide(root, task, probe, state, status, windows, now, dry=True)
     if probe == seen and "send" not in outcome:
         return outcome["did"]  # nothing to write: no lock, no churn
     with task_ops.locked(root, task) as data:

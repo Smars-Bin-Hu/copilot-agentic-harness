@@ -35,7 +35,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from core import approval, config, messages, tasks
 from core.autorunfiles import (  # noqa: F401 - the file-level helpers live in core (the gate uses them too); kept here under the same names
     HELD_SHOWN, LEDGER_FILE, MODEL, PLACEHOLDER, QUESTION, QUESTIONS_FILE, STEP, STEP_SHOWN, TALLY_FILE,
-    append_question, call_row, drop_needs, ledger_append, ledger_read, one_line, open_call, open_steps_of, park_held_call, park_step, questions_of, reopen_step, set_answers, state_dir, steps_of, tally_add, tally_name,
+    ANSWERED_KEY, answered_ids, append_question, call_row, counts_answered, drop_needs, ledger_append, ledger_read, one_line, open_call, open_steps_of, park_held_call, park_step, questions_of, reopen_step, set_answers, state_dir, steps_of, tally_add, tally_name,
     tally_of, worker_call_of,
 )
 from core.paths import cli_command, utc_now
@@ -265,11 +265,13 @@ def turn_on(
 ) -> Dict[str, Any]:
     """A person switches it on: three picks, no code (AUTORUN-API section 2). `options` (the board and the terminal): `manager_model` (a model id, or the `message.model` choice dict), `worker` (`{default}`),
     `compact_percent`. A pick left out is `auto` with Harness cost optimization on, a refusal naming it with the option off (`picks_of`). The spend limit is the task's (`subagents.py`): nothing is
-    asked here. How many workers run at once is the task's switch too (`task subagents set --workers N`): this run reads it at every worker call. Independent review may be 0."""
+    asked here. How many workers run at once is the task's switch too (`task subagents set --workers N`): this run reads it at every worker call. Independent review may be 0. A run that is live (`on`, `questions`) is refused: it is not started again."""
     task_ops.person("task autorun on", interactive, typed=False)
     task = task_ops.resolve(root, raw_task)
     data = task_ops.read(root, task)
     task_ops.require_open(data)
+    if is_live(data):
+        raise CommandError(say("autorun.on.live", name=task_ops.name_of(task)))  # a run that goes on is not started again: it would reset its counts and picks
     options = picks_of(root, options if isinstance(options, dict) else {})
     from . import tasklife  # it needs this module
 
@@ -286,8 +288,12 @@ def turn_on(
     picks = picks_stored(made, cost_optimization_on(root))
     with task_ops.locked(root, task) as again:
         task_ops.require_open(again)
+        if is_live(again):
+            raise CommandError(say("autorun.on.live", name=task_ops.name_of(task)))
         if requirements(root, task, again):
             raise CommandError(say("autorun.changed"))
+        if answered_ids(again) is None:  # an old task: the lines the person answered before the record was kept are written down now, while no run is live (a person is switching it on)
+            again[ANSWERED_KEY] = [item["id"] for item in questions_of(root, task, again) if item["answered"]]
         now = datetime.now(timezone.utc)
         atomic_write(state_dir(root, task) / CONFIG_FILE, made)
         before = state_of(again)  # worker calls that run now (the workers switch, no autorun yet) go on, with their numbers and the files they hold
@@ -378,9 +384,9 @@ def checked_answers(asked: List[Dict[str, Any]], answers: Any) -> List[Tuple[str
     return picked
 
 
-def reopen_answered(root: Path, task: str) -> List[int]:
+def reopen_answered(root: Path, task: str, data: Optional[Dict[str, Any]] = None) -> List[int]:
     """The steps of TODO.md that were parked (`[?]`) and whose questions are all answered (there is at least one: a step with no question has nothing to answer) go back to `[ ]`. Returns their numbers."""
-    asked = questions_of(root, task)
+    asked = questions_of(root, task, data)
     opened: List[int] = []
     for step in steps_of(root, task):
         own = [item for item in asked if item["step"] == step["n"] and item["checkpoint"] is None]
@@ -393,7 +399,7 @@ def answer(root: Path, raw_task: str = "", answers: Any = None, interactive: Opt
     """The person answers questions of QUESTIONS.md (AUTORUN-API section 6; the board's `POST /api/autorun/answers`, the terminal's `task autorun answer`). Some answers may be sent; the rest stay open. Under the
     task lock, all or none of the answers are written (an unknown id is refused, a question that is answered already is `StateRefused`: the board says `not-applied`). Refused too: a task whose run is neither
     `questions` nor `on`. When no question is left open: every parked step whose questions are all answered is open again (`[?]` to `[ ]`), a run in `questions` goes back to `on` with the same picks and no new
-    check, and `relay_wanted` is set (the board wakes the agent as it does for any run that is on). An answered `(check N)` question takes checkpoint N off `review.parked_at` and gives it `review.extra_checks` more checks (`taskreview.unpark`). Returns `{task, autorun, answered, open, reopened}`."""
+    check, and `relay_wanted` is set (the board wakes the agent as it does for any run that is on). The ids answered are kept in task.json (`answered_questions`, written here under the task lock): a line ticked `[x]` in the file without its id there is still open (the agent writes the file too). An answered `(check N)` question takes checkpoint N off `review.parked_at` and gives it `review.extra_checks` more checks (`taskreview.unpark`). Returns `{task, autorun, answered, open, reopened}`."""
     task_ops.person("task autorun answer", interactive, typed=False)
     task = task_ops.resolve(root, raw_task)
     with task_ops.locked(root, task) as data:
@@ -401,21 +407,22 @@ def answer(root: Path, raw_task: str = "", answers: Any = None, interactive: Opt
         run = state_of(data)
         if run.get("state") not in LIVE:
             raise CommandError(say("autorun.answer.not_run", name=task_ops.name_of(task)))
-        picked = checked_answers(questions_of(root, task), answers)
-        states = set_answers(root, task, picked)
+        picked = checked_answers(questions_of(root, task, data), answers)
+        states = set_answers(root, task, picked, data)
         unknown = [name for name, got in states.items() if got == "unknown"]
         if unknown:
             raise CommandError(say("autorun.answer.unknown", id=", ".join(unknown)))
         taken = [name for name, got in states.items() if got == "answered"]
         if taken:
             raise StateRefused(say("autorun.answer.taken", id=", ".join(taken)))
-        asked_now = questions_of(root, task)
         answered_now = {name for name, _text in picked}
+        data[ANSWERED_KEY] = sorted({*(answered_ids(data) or []), *answered_now}, key=lambda name: (len(name), name))  # the only write of this record besides the seed of `turn_on`: a `[x]` in the file alone answers nothing
+        asked_now = questions_of(root, task, data)
         unparked = [item["checkpoint"] for item in asked_now if item["id"] in answered_now and item["checkpoint"] is not None and taskreview.unpark(root, data, item["checkpoint"])]  # a `(check N)` answer: that checkpoint is checked again
         left = [item["id"] for item in asked_now if item["open"]]
         reopened: List[int] = []
         if not left:
-            reopened = reopen_answered(root, task)
+            reopened = reopen_answered(root, task, data)
             if run.get("state") == "questions" or reopened or unparked:
                 run.update(state="on", relay_wanted=utc_now(), stalls=0, progress=None, in_row=0, errors=0, pit=None)
                 if isinstance(run.get("relay"), dict):
@@ -469,9 +476,13 @@ def status(root: Path, raw_task: str = "") -> Dict[str, Any]:
         notes.append(say("autorun.config.missing"))
     if is_on(data) and budget and spent is None:
         notes.append(say("autorun.budget.unreadable"))
+    if is_on(data) and subagents.credits_of(data) is None:
+        notes.append(say("autorun.credits.none"))  # no limit: only the stalled rounds (`park_stalled`) and the person stop a run that moves nothing
+    elif is_on(data) and spent is None:
+        notes.append(say("autorun.credits.unreadable"))  # a limit is set but the spend cannot be read: the limit stops nothing
     result: Dict[str, Any] = {
         "task": task, "autorun": run_word(data), "picks": picks_shown(data, root), "picked": picked_of(root, task, data), "steps_done": len([step for step in steps if step["done"]]), "steps_total": len(steps),
-        "parked": len([step for step in steps if step["parked"]]), "questions_open": len([item for item in questions_of(root, task) if item["open"]]),
+        "parked": len([step for step in steps if step["parked"]]), "questions_open": len([item for item in questions_of(root, task, data) if item["open"]]),
         "pushed": run.get("steps", 0), "stopped": run.get("stopped"),
         "spent_credits": spent, "budget": budget, "task_credits": subagents.credits_of(data), "pits": run.get("pits", 0), "relay": run.get("relay"), "warnings": run.get("warnings") or [],
         "cost_readable": spent is not None, "notes": notes, "parallel": workers_for(data), "running": len(open_workers(data)),
@@ -558,15 +569,15 @@ def park_checkpoints(root: Path, task: str, data: Dict[str, Any], info: Dict[str
     return parked
 
 
-def has_open_question(root: Path, task: str, number: int, checkpoint: bool) -> bool:
+def has_open_question(root: Path, task: str, number: int, checkpoint: bool, data: Optional[Dict[str, Any]] = None) -> bool:
     """Is a question of step `number` (or of the checkpoint after it, `checkpoint` True) open in QUESTIONS.md, written by anyone?"""
-    return any(item["open"] and item["step"] == number and (item["checkpoint"] is not None) == checkpoint for item in questions_of(root, task))
+    return any(item["open"] and item["step"] == number and (item["checkpoint"] is not None) == checkpoint for item in questions_of(root, task, data))
 
 
 def park_asked(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any]) -> bool:
     """An open `(check N)` question, written by the harness or by the agent, parks checkpoint N at once (as if its checks were used up): no check is spent on a result that a question says cannot pass. Its answer gives the
     checks back (`taskreview.unpark`). A checkpoint that has passed or is parked is left as it is. True when one was parked. Only under autorun."""
-    asked = {item["checkpoint"] for item in questions_of(root, task) if item["open"] and item["checkpoint"] is not None}
+    asked = {item["checkpoint"] for item in questions_of(root, task, data) if item["open"] and item["checkpoint"] is not None}
     if not asked:
         return False
     parked = False
@@ -608,7 +619,7 @@ def park_stalled(root: Path, task: str, data: Dict[str, Any], steps: List[Dict[s
     step = next((item for item in steps if item["n"] == number), None)
     if step is not None:
         park_step(root, task, number)
-        if not has_open_question(root, task, number, False):  # a step that has a question open is parked without another line
+        if not has_open_question(root, task, number, False, data):  # a step that has a question open is parked without another line
             append_question(root, task, number, say("autorun.question.stalled", rounds=rounds, what=step["text"][:STEP_SHOWN]), took="none")
         return
     cps = taskreview.checkpoints(root, task, data, info.get("digest") or None, walk=bool(info.get("digest")))
@@ -616,10 +627,10 @@ def park_stalled(root: Path, task: str, data: Dict[str, Any], steps: List[Dict[s
     if here is not None:
         review = taskreview.state_of(data)
         review["parked_at"] = [*taskreview.parked_of(data), here["after"]]
-        if not has_open_question(root, task, here["after"], True):
+        if not has_open_question(root, task, here["after"], True, data):
             append_question(root, task, here["after"], say("autorun.question.stalled_check", rounds=rounds, after=here["after"]), took="none", checkpoint=True)
         return
-    if not has_open_question(root, task, 0, False):
+    if not has_open_question(root, task, 0, False, data):
         append_question(root, task, 0, say("autorun.question.stalled_end", rounds=rounds), took="none")
     to_questions(data)
 
@@ -664,7 +675,7 @@ def can_move(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any]) 
 
 def waiting(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any]) -> bool:
     """Does the run wait for the person? No step can move and a question is open."""
-    return not can_move(root, task, data, info) and any(item["open"] for item in questions_of(root, task))
+    return not can_move(root, task, data, info) and any(item["open"] for item in questions_of(root, task, data))
 
 
 def to_questions(data: Dict[str, Any]) -> None:
@@ -720,6 +731,19 @@ def relay_text(root: Path, task: str) -> str:
     return say("autorun.relay.text", task=task)
 
 
+def count_round(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any], park: bool = True) -> bool:
+    """One round of the agent ended (the Stop hook, or the board's relay when no hook ran): `run.stalls` is 0 when something moved since the last round (`progress`), else one more. `max_stalls` rounds in a row park
+    the step the run is on (`park_stalled`). True when it parked. Inside the task lock. `park` false: only the count (the relay's first look at a copy of the state writes no file)."""
+    run = state_of(data)
+    moved = progress(root, task, data, info)
+    run["stalls"] = 0 if run.get("progress") != moved else int(run.get("stalls", 0)) + 1
+    run["progress"] = moved
+    if park and run["stalls"] >= int(run.get("max_stalls", DEFAULTS["max_stalls"])):
+        park_stalled(root, task, data, steps_of(root, task), info)
+        return True
+    return False
+
+
 def on_stop(root: Path, task: str, stop_hook_active: bool = False) -> Optional[str]:
     """The agent of a task in autorun wants to stop. Returns the text that pushes it on, or None: it stops (the task says why), or it is let through while the run stays on
     (the cap of blocks in a row is reached: the board relays; a pit stop is wanted: the board compacts)."""
@@ -739,13 +763,10 @@ def on_stop(root: Path, task: str, stop_hook_active: bool = False) -> Optional[s
             stop_in(data, why)
             return None
         settle(root, task, data, info)
-        moved = progress(root, task, data, info)
-        run["stalls"] = 0 if run.get("progress") != moved else int(run.get("stalls", 0)) + 1
-        run["progress"] = moved
-        if run["stalls"] >= int(run.get("max_stalls", DEFAULTS["max_stalls"])):
-            park_stalled(root, task, data, steps_of(root, task), info)
-            if not is_on(data):
-                return None
+        count_round(root, task, data, info)
+        run["stop_counted"] = True  # the board's relay does not count this round again (`autorun_relay.decide`)
+        if not is_on(data):
+            return None
         if waiting(root, task, data, info):
             to_questions(data)  # nothing can move and questions are open: the run waits for the answers (nothing is pushed, nothing is asked in the chat)
             return None

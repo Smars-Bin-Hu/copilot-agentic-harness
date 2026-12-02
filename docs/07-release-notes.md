@@ -16,6 +16,7 @@ To see which version you have: `harness --version`.
 - **The board checks before it sends**: extensions must be able to load (the agent host setting `canvasesEnabled`, the extension files as accepted). When not, nothing is sent, the task says why, and one button fixes it (**Turn on and send**, or **Check again**).
 - **The board stops a turn nobody judges**: the extension did not connect in 30 seconds, went away, or a call waits for Copilot's own confirmation. The task page shows it in the starting card, the yellow card and the red bar.
 - **Doctor reports the extension**: its files, the events it answers, and which board chats are connected (from `.harness/runtime/presence.json`).
+- **Long job watch**: after the agent starts a job on a server (a SQL Agent job), `harness job watch --probe "<read>" --done <words> --fail <words> --expect 60m` hands it to the board. A job expected to take up to 15 minutes is waited for in the turn (`harness job wait <id>`, `watch.warm_minutes` in gate.json); a longer one is left to the board, which looks at it on its own and wakes the task's chat once, with the result, when it ends. The read must be one plain read of one system that the gate allows, and it must name this run (a first look that already says ended is refused). The task page does not show the jobs yet.
 
 ### Fixed
 

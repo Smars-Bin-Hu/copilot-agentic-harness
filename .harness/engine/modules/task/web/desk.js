@@ -1168,7 +1168,7 @@
     const live = served() && !saved;
     const brief = desk.brief || {};
     return SUBAGENTS.open({task: desk.name, title: shownName(desk), row: desk, closed, past: Boolean(desk.past) || !live,
-      review: {n: info ? (closed ? info.after_n || 0 : info.n || 0) : 0, max: info ? info.max_n : 3, can: live && Boolean(info) && SERVE.runs("review set") && (full.status === "open" || (closed && !desk.past))},
+      review: {n: info ? (closed ? info.after_n || 0 : info.n || 0) : 0, max: info ? info.max_n : 5, can: live && Boolean(info) && SERVE.runs("review set") && (full.status === "open" || (closed && !desk.past))},
       autorun: Boolean(desk.autorun), used: typeof brief.aiu === "number" ? brief.aiu : null, harness: Boolean(desk.think && desk.think.mode === "harness"),
       chatModel: chat ? modelWords(chat, chat.model_name || chat.model) : "", first: desk.todo && desk.todo.total ? Math.min(desk.todo.total, (desk.todo.done || 0) + 1) : 1}, preset);
   }

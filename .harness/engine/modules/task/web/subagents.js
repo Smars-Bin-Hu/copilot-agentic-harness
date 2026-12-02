@@ -32,7 +32,7 @@ const SUBAGENTS = (function () {
 
   // 1. review: one fresh reviewer after the other; n = passes in a row (serial, F57)
   function figRv(S) {
-    const n = S.rv || 1, xs = n === 1 ? [170] : n === 2 ? [140, 190] : [124, 162, 200], rr = n > 2 ? 11 : 12;
+    const n = Math.max(1, Math.min(S.rv || 1, 6)), xs = n === 1 ? [170] : n === 2 ? [140, 190] : n === 3 ? [124, 162, 200] : spread(n, 164, n > 4 ? 22 : 27), rr = n > 4 ? 8.5 : n > 3 ? 10 : n > 2 ? 11 : 12;  // one circle per pass, up to 6 drawn
     return svgBox(240, 104, [line("M72 46 H" + xs[n - 1], S.rv ? "fg-go" : "fg-d"),
       S.rv ? [line("M" + xs[0] + " 60 C" + xs[0] + " 82 56 82 56 64", "fg-d"), line("M51 70 l5 -6 l5 6")] : null,
       dot(56, 46, 16), xs.map((x) => rev(x, 46, rr)),
@@ -108,8 +108,9 @@ const SUBAGENTS = (function () {
       return {node, fig};
     };
     const swRv = switchOf(t("desk.sa.rv")), swWk = switchOf(t("desk.sa.wk")), swAr = switchOf(t("desk.sa.ar"));
-    // the design offers 1-3 passes; a task set higher before keeps its own number
-    const nRv = chipsOf([1, 2, 3].concat(ctx.review.n > 3 ? [ctx.review.n] : []), t("desk.sa.rv.n")), nWk = chipsOf([2, 3], t("desk.sa.wk.n"));
+    // every number the server allows (`review.max_n`, default 5; the person, 2026-12-01: offer them all), and a task's own number when it is set higher
+    const rvMax = Math.max(1, Number(ctx.review.max) || 5), rvChoices = Array.from({length: rvMax}, (_, i) => i + 1);
+    const nRv = chipsOf(rvChoices.concat(ctx.review.n > rvMax ? [ctx.review.n] : []), t("desk.sa.rv.n")), nWk = chipsOf([2, 3], t("desk.sa.wk.n"));
     const optRv = h("div", {class: "sa-opt"}, h("span", {class: "sub", title: t("desk.sa.rv.n.tip") + "\n\n" + t("desk.rv.cost"), tabindex: "0"}, t("desk.sa.rv.n")), nRv);
     const optWk = h("div", {class: "sa-opt"}, h("span", {class: "sub", title: t("desk.sa.wk.n.tip"), tabindex: "0"}, t("desk.sa.wk.n")), nWk);
     const sel = (key) => h("select", {required: "", "aria-label": t("desk.sa.ar." + key), title: t("desk.sa.ar." + key + ".tip")}, h("option", {value: ""}, t("desk.sa.ar.choose")));
@@ -162,7 +163,7 @@ const SUBAGENTS = (function () {
       for (const [sw, key] of [[swRv, "rv"], [swWk, "wk"], [swAr, "ar"]]) sw.title = sw.disabled ? t(ctx.closed && key !== "rv" ? "desk.sa.closed" : ctx.past ? "desk.sa.past" : "desk.sa.cannot") : "";
       cRv.node.classList.toggle("on", S.rv > 0); cWk.node.classList.toggle("on", S.wk > 1); cAr.node.classList.toggle("on", S.ar);
       optRv.hidden = !S.rv; optWk.hidden = S.wk < 2;
-      for (const b of nRv.children) { const on = Number(b.dataset.v) === S.rv; b.classList.toggle("on", on); b.setAttribute("aria-checked", String(on)); b.disabled = swRv.disabled || Number(b.dataset.v) > (ctx.review.max || 3); }
+      for (const b of nRv.children) { const on = Number(b.dataset.v) === S.rv; b.classList.toggle("on", on); b.setAttribute("aria-checked", String(on)); b.disabled = swRv.disabled; }
       for (const b of nWk.children) { const on = Number(b.dataset.v) === S.wk; b.classList.toggle("on", on); b.setAttribute("aria-checked", String(on)); b.disabled = swWk.disabled; }
       cRv.fig.replaceChildren(figRv(S)); cWk.fig.replaceChildren(figWk(S)); cAr.fig.replaceChildren(figAr(S));
       laneBox.replaceChildren(lane(S, ctx.first || 1)); sayLine.textContent = say(S);
@@ -304,7 +305,7 @@ const SUBAGENTS = (function () {
     const mine = pageOpener ? pageOpener(row, want) : null;
     if (mine) return mine;
     return open({task: row.name, title: typeof shownName === "function" ? shownName(row) : row.name, row, closed, past: false,
-      review: {n: sub && typeof sub.review === "number" ? sub.review : row.checks && row.checks.n ? row.checks.n : 0, max: 3, can: SERVE.runs("review set") && row.status === "open"}, autorun: Boolean(row.autorun),
+      review: {n: sub && typeof sub.review === "number" ? sub.review : row.checks && row.checks.n ? row.checks.n : 0, max: 5, can: SERVE.runs("review set") && row.status === "open"}, autorun: Boolean(row.autorun),
       used: sub && typeof sub.spent === "number" ? sub.spent : typeof brief.aiu === "number" ? brief.aiu : null, harness: Boolean(row.think && row.think.mode === "harness"),
       chatModel: chat && (chat.model_name || chat.model) ? (typeof modelWords === "function" ? modelWords(chat, chat.model_name || chat.model) : chat.model_name || chat.model) : "",
       first: row.todo && row.todo.total ? Math.min(row.todo.total, (row.todo.done || 0) + 1) : 1}, want);

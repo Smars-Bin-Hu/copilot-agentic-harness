@@ -68,3 +68,5 @@
   .sa-dlg .fm-foot .act{flex:1}
 }
 @media (max-width:420px){.sa-card{grid-template-columns:1fr}.sa-fig{grid-row:auto;height:88px}}
+.sa-dlg .sa-opt .chips{gap:4px;flex-wrap:nowrap}
+.sa-dlg .sa-opt .chip{padding:0 9px;min-width:30px;justify-content:center}

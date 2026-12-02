@@ -7,15 +7,21 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import tasks
 from .state import atomic_write, read_state, state_lock, state_path
 
 STEP = re.compile(r"^\s*[-*]\s+\[( |x|X|\?)\]\s*(.*)$")
 MODEL = re.compile(r"\s*\(model:\s*([^\s()]+)\)\s*$")
+CHECK = re.compile(r"\s*\[check\]\s*", re.IGNORECASE)  # `[check]` anywhere in a step line: a checkpoint after this step (the last step always has one)
 FILES = re.compile(r"\s*\(files:\s*([^()]*)\)\s*$")  # `(files: a.sql, sub/b.md)`: the scope of the step, paths below the task folder; with `(model: x)`, in either order
-QUESTION = re.compile(r"^\s*[-*]\s+\[( |x|X)\]\s+Q(\d+)\s+\(step\s+(\d+)\)\s*(.*)$")
+QUESTION = re.compile(r"^\s*[-*]\s+\[( |x|X)\]\s+Q(\d+)\s+\((step|check)\s+(\d+)\)\s*(.*)$")  # `(check N)`: a question of the checkpoint after step N (the checks there were used up)
+NEEDS = re.compile(r"\s*\(needs:\s*(\d+(?:\s*,\s*\d+)*)\s*\)\s*$")  # `(needs: 3)` / `(needs: 3, 5)`: written by the agent, this step was done while step 3 was parked or not checked; cleared by the harness (`drop_needs`)
+NEEDS_NOTE = re.compile(r"\s*\(needs:\s*\d+(?:\s*,\s*\d+)*\s*\)")  # the same note anywhere in a line, to cut it out
+NOTE_SPLIT = re.compile(r"\s\|\s(?=(?:options|why):)")  # the parts of a question line before `took:` and `answer:`: the text, then `options: ...` and `why: ...` in either order
+ANSWER_MAX = 1000
+OPTIONS_MAX = 12
 PLACEHOLDER = re.compile(r"^<[^<>]*>$")  # the line the template comes with: not a step yet
 STEP_SHOWN = 120
 QUESTIONS_FILE = "QUESTIONS.md"
@@ -42,9 +48,35 @@ def scope_files(text: str) -> List[str]:
     return found
 
 
+def split_notes(body: str) -> Tuple[str, str, List[str], List[int]]:
+    """`(text, model, files, needs)` of a step line without its checkbox and `[check]`: the trailing notes `(model: x)`, `(files: a, b)` and `(needs: 3, 5)` (each once, in any order) are cut from the text."""
+    model = ""
+    files: List[str] = []
+    needs: List[int] = []
+    for _note in range(3):
+        tail = MODEL.search(body)
+        if tail and not model:
+            model = tail.group(1)
+            body = body[: tail.start()].strip()
+            continue
+        tail = FILES.search(body)
+        if tail and not files:
+            files = scope_files(tail.group(1))
+            body = body[: tail.start()].strip()
+            continue
+        tail = NEEDS.search(body)
+        if tail and not needs:
+            needs = [int(item) for item in re.findall(r"\d+", tail.group(1))]
+            body = body[: tail.start()].strip()
+            continue
+        break
+    return body, model, files, needs
+
+
 def steps_of(root: Path, task: str) -> List[Dict[str, Any]]:
-    """The steps of TODO.md: {done, parked, text, model, files, n}. `[?]` is parked (`done` stays False); the trailing notes `(model: x)` and `(files: a, b)` (either order) are cut from the text;
-    `files` is the scope of the step, [] when the step names none. A line that is not a checkbox is not a step."""
+    """The steps of TODO.md: {done, parked, text, model, files, needs, check, n}. `[?]` is parked (`done` stays False); the trailing notes `(model: x)`, `(files: a, b)` and `(needs: 3)` (any order) are cut from the text;
+    `files` is the scope of the step, [] when the step names none; `needs` the numbers of the steps it was done without (while they were parked or not checked), [] when none. `check`: the line holds `[check]` (cut from the text,
+    wherever it stands): a checkpoint comes after this step; True for the last step too. A line that is not a checkbox is not a step."""
     try:
         text = (tasks.task_dir(root, task) / tasks.TODO_FILE).read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -55,31 +87,55 @@ def steps_of(root: Path, task: str) -> List[Dict[str, Any]]:
         if not match:
             continue
         body = match.group(2).strip()
-        model = ""
-        files: List[str] = []
-        for _note in range(2):  # each note once, in either order
-            tail = MODEL.search(body)
-            if tail and not model:
-                model = tail.group(1)
-                body = body[: tail.start()].strip()
-                continue
-            tail = FILES.search(body)
-            if tail and not files:
-                files = scope_files(tail.group(1))
-                body = body[: tail.start()].strip()
-                continue
-            break
+        check = bool(CHECK.search(body))
+        if check:
+            body = CHECK.sub(" ", body).strip()
+        body, model, files, needs = split_notes(body)
         if body and not PLACEHOLDER.match(body):
-            found.append({"done": match.group(1) in ("x", "X"), "parked": match.group(1) == "?", "text": body, "model": model, "files": files, "n": len(found) + 1})
+            found.append({"done": match.group(1) in ("x", "X"), "parked": match.group(1) == "?", "text": body, "model": model, "files": files, "needs": needs, "check": check, "n": len(found) + 1})
+    if found:
+        found[-1]["check"] = True  # the last step always has a checkpoint: an old plan with no `[check]` has one at the end
     return found
+
+
+def step_state(step: Dict[str, Any], running: bool = False) -> str:
+    """The state of a step (AUTORUN-API section 3), one rule for the plan view and the run card: `not_verified` (done, with `needs`), `done`, `parked`, `running` (a worker call is on it), else `todo`."""
+    if step["done"] and step.get("needs"):
+        return "not_verified"
+    if step["done"]:
+        return "done"
+    if step["parked"]:
+        return "parked"
+    return "running" if running else "todo"
+
+
+def step_row(step: Dict[str, Any], call: Any = None) -> Dict[str, Any]:
+    """A step as the page reads it: `{n, text, files, state, needs, check, running_call}`, and the old booleans `done` and `parked` (kept one more draft). `call`: the number of the worker call that runs the step, or None."""
+    return {
+        "n": step["n"], "text": step["text"], "files": list(step.get("files") or []), "state": step_state(step, call is not None), "needs": list(step.get("needs") or []), "check": bool(step.get("check")),
+        "running_call": call, "done": step["done"], "parked": step["parked"],
+    }
 
 
 def open_steps_of(steps: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [step for step in steps if not step["done"] and not step["parked"]]
 
 
+def option_labels(text: str) -> List[str]:
+    """The labels of an `options:` part: `Business days / All days` (split at ` / `), each once, empty ones dropped."""
+    found: List[str] = []
+    for part in re.split(r"\s+/\s+", text.strip()):
+        label = part.strip()
+        if label and label not in found:
+            found.append(label)
+    return found[:OPTIONS_MAX]
+
+
 def questions_of(root: Path, task: str) -> List[Dict[str, Any]]:
-    """QUESTIONS.md: {id, n, step, text, took, answer, open, held}. An unreadable file has none."""
+    """QUESTIONS.md: {id, n, step, checkpoint, text, options, why, leaning, took, answer, answered, open, held} (AUTORUN-API section 5). A line is
+    `- [ ] Q3 (step 5) <text> | options: Business days / All days | why: <text> | took: none | answer: ...`: `options` and `why` are optional and stand in any order before `took` and `answer`; an old line has neither.
+    `(check N)` instead of `(step N)` marks the question of a checkpoint: `checkpoint` is N (else None) and `step` is N for both. `options` is [{label}], `leaning` the steps whose `needs` hold this step
+    (the steps that were done without this answer). `answered` is `not open`. An unreadable file has none."""
     try:
         text = (tasks.task_dir(root, task) / QUESTIONS_FILE).read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -89,16 +145,36 @@ def questions_of(root: Path, task: str) -> List[Dict[str, Any]]:
         match = QUESTION.match(line)
         if not match:
             continue
-        body, _sep, answer = match.group(4).partition(" | answer:")
+        body, _sep, answer = match.group(5).partition(" | answer:")
         asked, sep, took = body.rpartition(" | took:")
         if not sep:
             asked, took = body, ""
-        asked = asked.strip()
+        parts = NOTE_SPLIT.split(asked.strip())
+        asked, options, why = parts[0].strip(), [], ""
+        for part in parts[1:]:
+            name, _colon, value = part.partition(":")
+            if name.strip() == "options":
+                options = option_labels(value)
+            else:
+                why = value.strip()
         found.append({
-            "id": f"Q{match.group(2)}", "n": int(match.group(2)), "step": int(match.group(3)), "text": asked, "took": took.strip(), "answer": answer.strip(),
+            "id": f"Q{match.group(2)}", "n": int(match.group(2)), "step": int(match.group(4)), "checkpoint": int(match.group(4)) if match.group(3) == "check" else None, "text": asked,
+            "options": [{"label": label} for label in options], "why": why, "leaning": [], "took": took.strip(), "answer": answer.strip(), "answered": match.group(1) != " ",
             "open": match.group(1) == " ", "held": asked.startswith("[held:"),
         })
+    if found:
+        needs = [(step["n"], step["needs"]) for step in steps_of(root, task) if step["needs"]]
+        for item in found:
+            item["leaning"] = [number for number, held in needs if item["step"] in held]
     return found
+
+
+def question_row(item: Dict[str, Any]) -> Dict[str, Any]:
+    """A question as the page reads it (AUTORUN-API section 5): `{id, step, checkpoint, text, options, why, leaning, answered, answer}`; `answer` is None while it is open."""
+    return {
+        "id": item["id"], "step": item["step"], "checkpoint": item["checkpoint"], "text": item["text"], "options": [dict(option) for option in item["options"]], "why": item["why"],
+        "leaning": list(item["leaning"]), "answered": item["answered"], "answer": item["answer"] if item["answered"] else None,
+    }
 
 
 def ledger_append(root: Path, task: str, row: Dict[str, Any]) -> None:
@@ -269,3 +345,122 @@ def park_held_call(root: Path, task: str, tool: str, summary: str, denied: bool 
             path.write_bytes(f"{head}- [ ] Q{number} (step {step}) {what} | took: held\n".encode("utf-8"))  # the text as written: Windows must not turn \n into \r\n
     except Exception:  # noqa: BLE001
         pass
+
+
+def edit_step(root: Path, task: str, number: int, edit: Callable[[str, "re.Match[str]"], Optional[str]]) -> bool:
+    """Change the line of step `number` of TODO.md with `edit(line, match)` (`line` without its end of line, `match` the `STEP` match; it returns the new line, or None to change nothing). The rest of the file is
+    kept as it is. True when the line was changed; False when `edit` said no, the step is not there, or the file cannot be written. Under the lock of the file. Never raises."""
+    try:
+        path = tasks.task_dir(root, task) / tasks.TODO_FILE
+        with state_lock(path):
+            raw = path.read_bytes().decode("utf-8", errors="replace")
+            lines = raw.splitlines(keepends=True)
+            count = 0
+            for index, line in enumerate(lines):
+                bare = line.rstrip("\r\n")
+                match = STEP.match(bare)
+                if not match:
+                    continue
+                body = split_notes(CHECK.sub(" ", match.group(2).strip()).strip())[0]
+                if not body or PLACEHOLDER.match(body):
+                    continue
+                count += 1
+                if count != number:
+                    continue
+                changed = edit(bare, match)
+                if changed is None or changed == bare:
+                    return False
+                lines[index] = changed + line[len(bare):]
+                path.write_bytes("".join(lines).encode("utf-8"))  # as written: Windows must not turn \n into \r\n
+                return True
+    except Exception:  # noqa: BLE001
+        pass
+    return False
+
+
+def _remark(old: str, new: str) -> Callable[[str, "re.Match[str]"], Optional[str]]:
+    def edit(line: str, match: "re.Match[str]") -> Optional[str]:
+        if match.group(1) != old:
+            return None
+        start = line.index("[")
+        return line[:start] + f"[{new}]" + line[start + 3:]
+    return edit
+
+
+def park_step(root: Path, task: str, number: int) -> bool:
+    """Mark step `number` of TODO.md parked: `[ ]` becomes `[?]` on its line (the rest of the line is kept as it is). True when it was changed; False when the step is not open, or the file cannot be written. Never raises."""
+    return edit_step(root, task, number, _remark(" ", "?"))
+
+
+def reopen_step(root: Path, task: str, number: int) -> bool:
+    """Step `number` of TODO.md is open again: `[?]` becomes `[ ]`. True when it was changed (False: it was not parked). Never raises."""
+    return edit_step(root, task, number, _remark("?", " "))
+
+
+def drop_needs(root: Path, task: str, number: int) -> bool:
+    """Cut the `(needs: ...)` note out of the line of step `number` (the harness does it once the steps it waited for are done and a checkpoint after them has passed). True when the note was there and is gone."""
+    def edit(line: str, match: "re.Match[str]") -> Optional[str]:
+        found = list(NEEDS_NOTE.finditer(line))
+        return line[: found[-1].start()] + line[found[-1].end():] if found else None
+    return edit_step(root, task, number, edit)
+
+
+def set_answers(root: Path, task: str, picked: List[Tuple[str, str]]) -> Dict[str, str]:
+    """Write answers into QUESTIONS.md: each `(id, text)` turns its line to `- [x] ...` with ` | answer: <text>` at the end (an empty `| answer:` mark is filled). All or none: when an id is not in the file, or its question is
+    answered already, nothing is written. Returns `{id: "ok" | "unknown" | "answered"}`. Under the lock of the file (call it inside the task lock). Never raises: a file that cannot be read or written leaves every id `unknown`."""
+    result = {item[0]: "unknown" for item in picked}
+    try:
+        path = tasks.task_dir(root, task) / QUESTIONS_FILE
+        with state_lock(path):
+            lines = path.read_bytes().decode("utf-8", errors="replace").splitlines(keepends=True)
+            rows: Dict[str, int] = {}
+            is_open: Dict[str, bool] = {}
+            for index, line in enumerate(lines):
+                match = QUESTION.match(line.rstrip("\r\n"))
+                if match:
+                    rows[f"Q{match.group(2)}"] = index
+                    is_open[f"Q{match.group(2)}"] = match.group(1) == " "
+            for name, _text in picked:
+                if name in rows:
+                    result[name] = "ok" if is_open[name] else "answered"
+            if not picked or any(state != "ok" for state in result.values()):
+                return result
+            for name, text in picked:
+                line = lines[rows[name]]
+                bare = line.rstrip("\r\n")
+                head = bare.partition(" | answer:")[0]
+                start = head.index("[")
+                lines[rows[name]] = f"{head[:start]}[x]{head[start + 3:]} | answer: {one_line(text, ANSWER_MAX)}" + line[len(bare):]
+            path.write_bytes("".join(lines).encode("utf-8"))
+    except Exception:  # noqa: BLE001
+        return {name: "unknown" for name, _text in picked}
+    return result
+
+
+def append_question(root: Path, task: str, step: int, text: str, took: str = "none", checkpoint: bool = False, options: Optional[List[str]] = None, why: str = "") -> Optional[str]:
+    """A question for the person at the end of QUESTIONS.md: `- [ ] Q<next> (step N) <text> | options: A / B | why: <why> | took: <took>`, or `(check N)` for a checkpoint (`options` and `why` only when given).
+    The same text that is already there and still open is not written twice. Returns the id (`Q3`), or None when nothing was written. Never raises."""
+    try:
+        path = tasks.task_dir(root, task) / QUESTIONS_FILE
+        if not path.parent.is_dir():
+            return None
+        what = one_line(text, 400)
+        with state_lock(path):
+            asked = questions_of(root, task)
+            for item in asked:
+                if item["open"] and item["text"] == what and item["step"] == step:
+                    return item["id"]
+            number = max([item["n"] for item in asked], default=0) + 1
+            try:
+                existing = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                existing = ""
+            head = existing if existing.strip() else "# Open questions\n\n"
+            if not head.endswith("\n"):
+                head += "\n"
+            labels = [one_line(item, 80).replace("|", "/").replace(" / ", " ") for item in (options or []) if str(item).strip()]
+            extra = (f" | options: {' / '.join(labels)}" if labels else "") + (f" | why: {one_line(why, 300)}" if why.strip() else "")
+            path.write_bytes(f"{head}- [ ] Q{number} ({'check' if checkpoint else 'step'} {step}) {what}{extra} | took: {took}\n".encode("utf-8"))
+            return f"Q{number}"
+    except Exception:  # noqa: BLE001
+        return None

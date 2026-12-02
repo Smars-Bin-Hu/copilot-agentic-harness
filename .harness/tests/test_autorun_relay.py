@@ -41,7 +41,7 @@ class RelayCase(AutorunCase):
     def setUp(self) -> None:
         super().setUp()
         self.prepare()
-        self.on()
+        self.on(options={"compact_percent": 70})  # a pick of the person (a pick left out is `auto`: the board does not compact on a percent of its own then)
         self.t0 = datetime.now(timezone.utc)
         self.sent: List[Any] = []
         self.answer: Optional[BaseException] = None
@@ -122,25 +122,18 @@ class RelayTests(RelayCase):
         self.assertEqual(self.look(chat(), after=600), "wait")  # a new wait, not an old one that has run out
         self.assertEqual(self.sent, [])
 
-    def test_the_stop_facts_are_checked_before_a_relay_and_a_run_that_should_end_is_ended(self) -> None:
-        self.set_run(steps=autorun.MIN_STEPS)
-        self.look(chat())
-        self.assertEqual(self.look(chat(), after=60), "steps")
-        self.assertEqual((self.sent, self.run_state()["stopped"]["why"]), ([], "steps"))
-
-    def test_the_end_of_time_ends_it_and_nothing_left_to_do_is_done(self) -> None:
-        self.set_run(until=(self.t0 - timedelta(minutes=1)).isoformat())
-        self.look(chat())
-        self.assertEqual(self.look(chat(), after=60), "time")
-        self.assertEqual(self.sent, [])
-
-    def test_relays_and_pushes_share_the_step_limit(self) -> None:
-        self.set_run(steps=autorun.MIN_STEPS - 1)
+    def test_a_run_has_no_step_limit_and_no_time_limit_the_relay_goes_on(self) -> None:
+        self.set_run(steps=10 ** 6, until=(self.t0 - timedelta(days=2)).isoformat(), max_steps=1)  # an old record with both caps
         self.look(chat())
         self.assertEqual(self.look(chat(), after=60), "relayed")
-        self.assertEqual(self.run_state()["steps"], autorun.MIN_STEPS)
-        self.look(chat(), after=61)
-        self.assertEqual(self.look(chat(), after=200), "steps")
+        self.assertEqual(self.run_state()["state"], "on")
+        self.assertEqual(self.run_state()["steps"], 10 ** 6 + 1)
+
+    def test_the_stop_facts_are_checked_before_a_relay_and_a_run_that_should_end_is_ended(self) -> None:
+        self.write_plan("# another plan\n")  # not the approved one any more
+        self.look(chat())
+        self.assertEqual(self.look(chat(), after=60), "integrity")
+        self.assertEqual((self.sent, self.run_state()["stopped"]["why"]), ([], "integrity"))
 
     def test_a_refused_send_counts_nothing_and_the_host_saying_no_counts_as_an_error(self) -> None:
         self.look(chat())

@@ -94,7 +94,7 @@ from .common import CommandError
 
 HEADER = "X-Harness-Board"
 KNOWN_POST = frozenset((
-    "/api/act", "/api/answer", "/api/archive", "/api/autorun/on", "/api/autorun/stop", "/api/batch", "/api/bgstop", "/api/board", "/api/callrecord",
+    "/api/act", "/api/answer", "/api/archive", "/api/autorun/answers", "/api/autorun/on", "/api/autorun/stop", "/api/batch", "/api/bgstop", "/api/board", "/api/callrecord",
     "/api/chatconfig", "/api/close", "/api/compact", "/api/company", "/api/confirm", "/api/connections", "/api/copilot-account", "/api/create",
     "/api/desk", "/api/doctor-again", "/api/draft", "/api/export", "/api/file", "/api/fileop", "/api/gh", "/api/guardon", "/api/hook-ack", "/api/host", "/api/inbox",
     "/api/intake", "/api/integrity", "/api/kb", "/api/language", "/api/live", "/api/machine", "/api/making", "/api/meter", "/api/pair", "/api/queue",
@@ -3110,9 +3110,8 @@ class Board:
     # --- autorun (1.8, step 9): the Start form, the run card, Stop ------------------------------------------------------
 
     def autorun_on(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        """`step` preview: what the Start form draws (`autorun_board.form`), and what the terminal would say before it asks for the code. Else (act): check the body again, switch autorun on with the typed code (`autorun.turn_on`
-        with `options`, so nothing is asked but the code), then give the Start order to the link thread: Allow all, `/compact` when the chat has history, `/harness-autorun` with the chosen scheduler model.
-        The chat is the task's own, as it is: no new chat. A person's click only (a paired browser)."""
+        """`step` preview: what the Start form draws (`autorun_board.form`, with `cost_optimization`). Else (act): switch autorun on with the three picks (`autorun_start_run`; no code), then give the Start order
+        to the link thread. A person's click only (a paired browser)."""
         if "autorun on" not in self.actions:
             raise CommandError(say("serve.action.off", action="autorun on"))
         task = task_ops.resolve(self.root, str(data.get("task", "")))
@@ -3120,30 +3119,37 @@ class Board:
         models = self.link.model_list()
         if str(data.get("step", "act")) == "preview":
             return self.autorun_form(task, models, still)
-        options = autorun_board.options_of(self.root, data, models)
+        result = self.autorun_start_run(task, data, models, still)
+        return {"autorun": result["autorun"], "next": say("autorun.board.started"), "open_steps": result["open_steps"], "credits": result["credits"], "picks": result["picks"]}
+
+    def autorun_start_run(self, task: str, picks: Dict[str, Any], models: List[Dict[str, Any]], still: bool) -> Dict[str, Any]:
+        """Check the picks of `picks` (`main_model`, `worker_model`, `compact_percent`; the old `manager_model` and `worker` are read too) against the host's list, switch autorun on (`autorun.turn_on`: a pick left out is
+        `auto` with Harness cost optimization on, refused by name with it off), and give the Start order to the link thread: `/compact` when the chat has history, `/harness-autorun` with the chosen main model
+        (no model for `auto`: the chat keeps its own, and the model routing picks the rest). The chat is the task's own, as it is: no new chat."""
+        options = autorun_board.options_of(self.root, picks, models)
         why = self.link.check(task, "config")  # the chat must be there to be set up and woken
         if why:
             raise CommandError(self.refusal(why))
-        out = io.StringIO()
-        result = autorun.turn_on(self.root, task, reader=lambda _asked: str(data.get("code", "")), interactive=True, out=out, force=still, options=options)
+        if thinkfacts.mode(self.root) == "harness":  # a pick left out is `auto` (`autorun.picks_of`): the routing picks it now, with the host's list and the chat as they are
+            picked = thinkfacts.subagent_picks(self.root, self.link, task, task_ops.read(self.root, task) or {})  # the routing's picks (`subpick`): None when the host's list is not known
+            if picked is not None:
+                options = dict(options, picked=picked)
+        result = autorun.turn_on(self.root, task, interactive=True, force=still, options=options)
         noted(self.root, task, "autorun on")
-        self.link.start_order(task, options["manager_model"])
-        return {"autorun": result["autorun"], "next": say("autorun.board.started"), "open_steps": result["open_steps"], "max_steps": result["max_steps"], "minutes": result["minutes"], "credits": result["credits"]}
+        made = autorun.config_of(self.root, task)
+        main = made.get("manager_model") if isinstance(made.get("manager_model"), dict) else {}
+        if main.get("id") == autorun.AUTO:
+            main = (options.get("picked") or {}).get("main_message") or {}  # the flow model when review is on; else none named: the chat keeps its own
+        self.link.start_order(task, main)
+        return result
 
     def autorun_form(self, task: str, models: List[Dict[str, Any]], still: bool) -> Dict[str, Any]:
         found = autorun_board.form(self.root, task, models)
-        found["screen"], found["ask"] = [], ""
+        found["screen"], found["ask"] = [], ""  # the code screen is gone: there is nothing to read before the picks
         found["blocked"] = self.refusal(self.link.check(task, "config")) if self.link.check(task, "config") else ""
         if not found["problems"]:
-            out = io.StringIO()
-
-            def stop(asked: str) -> str:
-                raise Preview(asked)
-
             try:
-                autorun.turn_on(self.root, task, reader=stop, interactive=True, out=out, force=still, options={})
-            except Preview as asked:
-                found["screen"], found["ask"] = [line for line in out.getvalue().splitlines() if line.strip()], asked.asked
+                tasklife.require_idle(self.root, task_ops.read(self.root, task), "task autorun on", still)
             except CommandError as error:
                 found["problems"] = [str(error)]
         return found
@@ -3164,16 +3170,41 @@ class Board:
             pass
         return {"autorun": result["autorun"], "next": result["next"], "chat_stopped": stopped}
 
-    def subagents(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        """`POST /api/subagents {task, review?, workers?, credits?}` (the paired browser, no code, like `review set`): what is given is set, what is left out stays; `credits: null` is no limit.
-        The result is `{task, subagents: <status>}`. Raises (the page shows it) when a value is out of range, the task is closed, or the body has an `autorun` field (autorun has its own switch for now)."""
-        if "autorun" in data:
-            raise CommandError(say("subagents.set.autorun"))
+    def autorun_answers(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """`POST /api/autorun/answers {task, answers: [{id, option} | {id, text}]}` (AUTORUN-API section 6; the paired browser, a person only): `autorun.answer` writes the answers into QUESTIONS.md; when none is left open the parked
+        steps are open again, the run goes back to `on` and the link thread wakes the agent as it does for any run that is on. The result is the run card."""
         task = task_ops.resolve(self.root, str(data.get("task", "")))
+        autorun.answer(self.root, task, data.get("answers"), interactive=True)
+        noted(self.root, task, "autorun answers")
+        return autorun_board.card(self.root, task)
+
+    def subagents(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """`POST /api/subagents {task, review?, workers?, credits?, autorun?, main_model?, worker_model?, compact_percent?}` (the paired browser, no code, like `review set`): what is given is set, what is left out stays;
+        `credits: null` is no limit. `autorun: true` switches autorun on with the three picks (`autorun_start_run`: the picks are checked first, then the switches are set, then the run starts); `autorun: false` is the Stop
+        of the run card (reason `person`). The result is `{task, subagents: <status>}`. Raises (the page shows it) when a value is out of range, a pick is missing (cost optimization off), the task is closed or autorun cannot start."""
+        task = task_ops.resolve(self.root, str(data.get("task", "")))
+        want = data.get("autorun")
+        if "autorun" in data and not isinstance(want, bool):
+            raise CommandError(say("subagents.set.autorun"))
+        if want is True and "autorun on" not in self.actions:
+            raise CommandError(say("serve.action.off", action="autorun on"))
+        models = self.link.model_list() if want is True else []
+        if want is True:
+            autorun.picks_of(self.root, autorun_board.options_of(self.root, data, models))  # the picks are looked at before anything is changed
         result = subagents_state.set_by_person(
             self.root, task, data.get("review"), data.get("workers"), data["credits"] if "credits" in data else subagents_state.KEEP, by="board", interactive=True,
         )
         noted(self.root, task, "subagents set")
+        if want is True:
+            started = self.autorun_start_run(task, data, models, self.idle("autorun on", task))
+            result["next"] = say("autorun.board.started")
+            result["autorun"] = {"open_steps": started["open_steps"], "picks": started["picks"]}
+        elif want is False:
+            stopped = self.autorun_stop(data)
+            result["next"], result["chat_stopped"] = stopped["next"], stopped["chat_stopped"]
+        if want is not None:  # the switches were read before the run started or stopped: the status is read again
+            now = task_ops.read(self.root, task)
+            result["subagents"] = subagents_state.status_of(now, running=autorun.open_workers(now), root=self.root)
         return result
 
     def subagents_view(self, task: str) -> Dict[str, Any]:
@@ -3771,6 +3802,15 @@ def handler_for(board: Board) -> type:
                     return self.answer(200, {"ok": True, **result})
                 except Exception as error:  # noqa: BLE001 - a refusal is shown on the page, as the terminal shows it
                     return self.answer(409, {"ok": False, "error": str(error)})
+            if path == "/api/autorun/answers":  # AUTORUN-API section 6: the answers to the questions a run in autorun waits for: the paired browser, nothing else; the answer is `{result: <run card>}`
+                if not board.paired(self.token()):
+                    return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
+                try:
+                    result = board.autorun_answers(data)
+                    print(say("serve.did", action="autorun/answers", task=shown_name(board.root, data.get("task", ""))), flush=True)
+                    return self.answer(200, {"result": result})
+                except Exception as error:  # noqa: BLE001 - a refusal is shown on the page
+                    return self.answer(409, {"error": str(error)})
             if path in ("/api/send", "/api/steer", "/api/queue", "/api/unqueue", "/api/stop", "/api/resume", "/api/compact", "/api/draft", "/api/setting", "/api/think", "/api/chatconfig", "/api/undo", "/api/rewind", "/api/verdict", "/api/export", "/api/confirm", "/api/answer", "/api/title", "/api/bgstop", "/api/guardon", "/api/subagents"):  # talk to the chat, its settings, the Gate verdicts, the Subagents switches: the paired browser, nothing else
                 if not board.paired(self.token()):
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})

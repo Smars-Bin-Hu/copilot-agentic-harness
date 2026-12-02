@@ -341,6 +341,32 @@ def collect_live(root: Path, link: Any, task: str, data: Optional[Dict[str, Any]
     return found
 
 
+def subagent_picks(root: Path, link: Any, task: str, data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The models of autorun's agents for a run that starts now with picks left as `auto` (`subpick.picks`), from the board's link: the host's list, the chat's model and window.
+    None when the host's list is not known (VS Code away): nothing is picked and the run starts as the person left it. A helper: it never raises."""
+    from . import subpick, taskreview
+
+    try:
+        held = rules(root)
+        facts = collect_live(root, link, task, data, False, held)
+        if not facts.get("models"):
+            return None
+        try:
+            window = ((link.chat_of(task) or {}).get("context") or {}).get("window")
+        except Exception:  # noqa: BLE001 - not known: the policy's percent
+            window = None
+        try:
+            again: Optional[int] = reread_r(root, dict(data, task=task), held)
+        except Exception:  # noqa: BLE001 - the rules' default
+            again = None
+        found = subpick.picks(level(data), facts, held, taskreview.state_of(data)["n"], window, again)
+        main = (facts.get("models") or {}).get(found["main"]["model"]) if found["main"]["reason"] == "flow" and found["main"]["model"] != found["chat"] else None  # the chat already runs it: nothing to name
+        found["main_message"] = ahp.model_choice(main, found["main"]["effort"]) if main else None  # `message.model` of the Start order; None: the chat keeps its own
+        return found
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def handoff(root: Path, task: str, started: Optional[float]) -> Optional[str]:
     """`fresh` when TASK.md was written at or after the last turn began (the agent handed over what it did), `stale` when not or when there is no TASK.md; None when the turn's time is not known."""
     if started is None or not task:

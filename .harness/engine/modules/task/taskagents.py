@@ -142,7 +142,7 @@ def of(root: Any, task: str, data: Optional[Dict[str, Any]]) -> Optional[Dict[st
         found["mapper"] = mapper_of(state)
     except Exception:  # noqa: BLE001 - a broken state file: empty values
         pass
-    for key, make in (("gate", lambda: gate_of(root, data)), ("review", lambda: review_of(data)), ("subagents", lambda: subagents.row_of(data)), ("workers", lambda: workers_of(data)), ("autorun", lambda: autorun_of(root, task, data))):
+    for key, make in (("gate", lambda: gate_of(root, data)), ("review", lambda: review_of(data)), ("subagents", lambda: subagents.row_of(data, root)), ("workers", lambda: workers_of(data)), ("autorun", lambda: autorun_of(root, task, data))):
         try:
             found[key] = make()
         except Exception:  # noqa: BLE001

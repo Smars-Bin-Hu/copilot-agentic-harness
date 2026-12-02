@@ -506,6 +506,7 @@
    "/api/act",
    "/api/answer",
    "/api/archive",
+   "/api/autorun/answers",
    "/api/autorun/on",
    "/api/autorun/stop",
    "/api/batch",
@@ -681,6 +682,9 @@
     "callers": [
      "serve.js"
     ]
+   },
+   "/api/autorun/answers": {
+    "no_caller": "the questions a run in autorun waits for (autorun-one-go goal, AUTORUN-API section 6): `harness task autorun answer` and this call exist; the page that sends the answers comes with the front-end rework"
    },
    "/api/autorun/on": {
     "callers": [

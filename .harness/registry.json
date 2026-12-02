@@ -42,6 +42,7 @@
       ".harness/tests/test_thinklevel.py",
       ".harness/tests/test_thinkfacts.py",
       ".harness/tests/test_thinkroute.py",
+      ".harness/tests/test_subpick.py",
       ".harness/tests/test_kbaudit.py",
       ".harness/tests/test_kbstatus.py",
       ".harness/tests/test_kbatlas.py",

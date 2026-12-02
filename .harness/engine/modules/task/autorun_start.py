@@ -146,7 +146,7 @@ def step(root: Path, task: str, order: Dict[str, Any], state: Dict[str, Any], st
     seen_model = usage_model(turn)
     if seen_model:
         wanted = str((order["model"] or {}).get("id") or "")
-        if not same_model(wanted, seen_model):
+        if wanted and wanted != "auto" and not same_model(wanted, seen_model):  # no model asked (the routing picks): nothing to compare
             warn(root, task, "model-not-switched", model_wanted=wanted, model_seen=seen_model)
         order["stage"] = "over"
         return "done"

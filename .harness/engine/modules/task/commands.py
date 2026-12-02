@@ -4,12 +4,12 @@
   task board                                 the board as a page (taskboard.py)
   task queue                                 the promote queue: who holds a repository, who is in line (taskqueue.py)
   task status|fetch|delete|diff|set-branch|promote|close|report      the work on a task (task.py)
-  task autorun on|off|status                 autorun, beta: down TODO.md without a person; on is a person at a terminal (autorun.py)
+  task autorun on|off|status|answer          autorun, beta: down TODO.md without a person; on and answer are a person at a terminal (autorun.py)
   task subagents set|status                  the Subagents switches of the task: independent checks, workers at once, one Credits limit; set is a person (subagents.py)
   task pause|resume                          a person puts a task aside and takes it back (tasklife.py)
   task handoff tests|run --env E | clear     the agent hands the tests of an environment, or a run before the write-back, to the person; the board says it waits (tasklife.py)
   task approve-plan|confirm-req|approve-promote|recover  a person at a terminal
-  task review start|status|after             independent checks, `[review]=n` (taskreview.py); after: of a closed task; set|extend|waive|dismiss: a person at a terminal
+  task review start|status|self|after        independent checks, `[review]=n` (taskreview.py); after: of a closed task; set|extend|waive|dismiss: a person at a terminal
   task snapshot list|prune                   the copies made at the gates (tasksnap.py)
   target list|show                           the target repositories (policy target.json): where they are, what their base branch is
   target refs <name>...                      where names are used: every target repository and the knowledge base, in one search (refs.py)
@@ -166,6 +166,18 @@ def cmd_report(args: argparse.Namespace) -> Dict[str, Any]:
     return result
 
 
+def autorun_picks(args: argparse.Namespace) -> Dict[str, Any]:
+    """The `options` of `autorun.turn_on` from `task autorun on`: only the picks that were given (a pick left out is `auto` or refused there)."""
+    options: Dict[str, Any] = {}
+    if args.main_model:
+        options["manager_model"] = {"id": args.main_model}
+    if args.worker_model:
+        options["worker"] = {"default": args.worker_model}
+    if args.compact is not None:
+        options["compact_percent"] = args.compact
+    return options
+
+
 def register_task(subparsers: Any) -> None:
     parser = subparsers.add_parser("task", help="tasks: a folder per task, a plan and a promote the person approves, independent checks")
     commands = parser.add_subparsers(dest="task_command", required=True)
@@ -243,7 +255,12 @@ def register_task(subparsers: Any) -> None:
         item.set_defaults(handler=handler)
         return item
 
-    add_review("start", "snapshot the result, write REVIEW/round-NNN/package.md and open the check; then call the reviewer", lambda a: taskreview.start(repo_root(), a.task))
+    start = add_review("start", "snapshot the result, write REVIEW/round-NNN/package.md and open the check; then call the reviewer", lambda a: taskreview.start(repo_root(), a.task, a.checkpoint))
+    start.add_argument("--checkpoint", type=int, default=None, help="the step number of the checkpoint to check (a `[check]` step of TODO.md, or the last step); left out, the checkpoint that is checked now")
+    own = add_review("self", "the checks are off: record the self-check of a checkpoint, PASS or FAIL with one line of what you checked (no reviewer, no person needed)", lambda a: taskreview.self_check(repo_root(), a.task, a.verdict, a.note, a.checkpoint))
+    own.add_argument("--verdict", required=True, help="PASS or FAIL")
+    own.add_argument("--note", required=True, help="one line: what you checked and found")
+    own.add_argument("--checkpoint", type=int, default=None, help="the step number of the checkpoint; left out, the checkpoint that is checked now")
     add_review("status", "n, the passes that count now, the checks used and what comes next", lambda a: taskreview.status(repo_root(), a.task))
     after = review_commands.add_parser("after", help="check a closed task after the close, as many times as the person asked ([review]=n in their prompt, or set on its page): binds this session to it; then review start and the reviewer. The task stays closed")
     after.add_argument("name", help="the closed task (its name or folder)")
@@ -392,12 +409,19 @@ def register_task(subparsers: Any) -> None:
         item.set_defaults(handler=handler)
         return item
 
-    auto_on = add_auto("on", "the person turns autorun on for the task (terminal only, a typed code; refused while the agent is at work)", lambda a: autorun.turn_on(repo_root(), a.task, force=a.force))
+    auto_on = add_auto("on", "the person turns autorun on for the task (terminal only, no code, three picks; refused while the agent is at work)", lambda a: autorun.turn_on(repo_root(), a.task, force=a.force, options=autorun_picks(a)))
     auto_on.set_defaults(person_only=True)
     auto_on.add_argument("--force", action="store_true", help="even while the agent is in the middle of a turn")
+    auto_on.add_argument("--main-model", default=None, help="the model of the default agent, which only schedules (a model id, or auto). Left out: auto with Harness cost optimization on, a refusal with it off")
+    auto_on.add_argument("--worker-model", default=None, help="the model of the worker (a model id, or auto). Same rule as --main-model")
+    auto_on.add_argument("--compact", type=int, default=None, help="the percent of the chat window at which the board ends the turn and compacts the chat, 1 to 95. Same rule as --main-model")
     off = add_auto("off", "turn autorun off: the person at a terminal, or the agent with --reason when it cannot go on", lambda a: autorun.turn_off(repo_root(), a.task, a.reason))
     off.add_argument("--reason", default="")
-    add_auto("status", "on or off, the steps done, how often it was pushed on, why it stopped", lambda a: autorun.status(repo_root(), a.task))
+    add_auto("status", "on, questions (waits for answers) or off, the steps done, how often it was pushed on, why it stopped", lambda a: autorun.status(repo_root(), a.task))
+    reply = add_auto("answer", "the person answers one question of QUESTIONS.md that the run waits for (terminal only); with the last answer the parked steps open again and the run goes on", lambda a: autorun.answer(repo_root(), a.task, [{"id": a.id, "text": a.text}]))
+    reply.set_defaults(person_only=True)
+    reply.add_argument("id", help="the question, as QUESTIONS.md names it, for example Q3")
+    reply.add_argument("text", help="the answer")
     team = commands.add_parser("subagents", help="the Subagents switches of the task: independent checks, workers at once, one Credits limit for the whole task")
     team_commands = team.add_subparsers(dest="subagents_command", required=True)
 

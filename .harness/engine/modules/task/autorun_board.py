@@ -1,8 +1,9 @@
 """autorun on the board (1.8, step 9): what the Start form offers, the checks of a Start request, and the run card. Python computes; the page (`web/autorun.js`) only draws.
 
   form(...)      the open steps, the models the host lists (the scheduler list is Claude models only), the four spend choices, the defaults of the policy
-  options_of()   the body of `POST /api/autorun/on` checked again, in the shape `autorun.turn_on(options=...)` takes
-  card(...)      `autorun.status` plus the run ledger paired by `call`, for `GET /api/autorun?task=`
+  options_of()   the picks of a body (`POST /api/autorun/on` act, `POST /api/subagents` with `autorun: true`) checked again, in the shape `autorun.turn_on(options=...)` takes; a pick left out stays out
+                 (`autorun.picks_of` makes it `auto` with Harness cost optimization on, and refuses it with the option off)
+  card(...)      `autorun.status` plus the run ledger paired by `call`, the steps by state and the questions, for `GET /api/autorun?task=`
 
 The scheduler model is checked here, on the server: with a GPT model (Copilot Fusion may pick one) the worker cannot write files, and a page can send anything.
 """
@@ -15,9 +16,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from core import ahp, messages
-from core.autorunfiles import STEP_SHOWN, ledger_read, open_steps_of, questions_of, steps_of
+from core.autorunfiles import STEP_SHOWN, ledger_read, open_steps_of, question_row, questions_of, step_row, steps_of
 
-from . import autorun, autorun_spend, task as task_ops
+from . import autorun, autorun_spend, task as task_ops, taskreview
 from .common import CommandError
 
 CLAUDE = "claude"
@@ -25,7 +26,6 @@ MANAGER_FIRST = ("haiku-5.5", "haiku")  # the scheduler is cheap: Claude Haiku 5
 WORKER_FIRST = ("sonnet",)
 MANAGER_LEVEL = "low"
 MANAGER_CONTEXT = "100000"  # the context size the design names for the scheduler (§9); only used when the model offers it
-MAX_MINUTES = 7 * 24 * 60
 RECENT_S = 24 * 3600  # a stopped run is shown on the task page for a day
 ROWS_SHOWN = 300  # the newest rows of the ledger the card lists
 TEXT_SHOWN = STEP_SHOWN
@@ -76,7 +76,7 @@ def form(root: Path, task: str, models: List[Dict[str, Any]]) -> Dict[str, Any]:
         "steps": [{"n": step["n"], "text": step["text"][:TEXT_SHOWN], "model": step["model"]} for step in open_steps],
         "models": [slim(model) for model in models], "manager_models": [slim(model) for model in claude],
         "manager_default": pick_first(claude, MANAGER_FIRST), "worker_default": worker_suggestion(models, steps),
-        "compact_percent": limits["compact_percent"], "minutes": limits["minutes"],
+        "compact_percent": limits["compact_percent"], "cost_optimization": autorun.cost_optimization_on(root),
     }
 
 
@@ -95,26 +95,29 @@ def manager_choice(found: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def options_of(root: Path, body: Dict[str, Any], models: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """The `options` of `autorun.turn_on`, from the body of a Start request. Raises CommandError (the page shows it): a scheduler model that is not a Claude model the host lists, a worker model it does not list,
-    numbers out of range. (The spend limit is the task's: `subagents.py`.)"""
-    asked = body.get("manager_model")
+    """The `options` of `autorun.turn_on`, from the picks of a body: `main_model` (or the old `manager_model`), `worker_model` (or the old `worker`), `compact_percent` (1 to 95). A pick that is given is
+    checked: a main model that is not a Claude model the host lists, a worker model it does not list, a percent out of range raise CommandError (the page shows it). A pick that is left out, or is `auto`, stays out
+    of the result: `turn_on` makes it `auto` (Harness cost optimization on) or refuses it by name (off). (The spend limit is the task's: `subagents.py`.)"""
+    options: Dict[str, Any] = {}
+    asked = body.get("main_model") if body.get("main_model") not in (None, "") else body.get("manager_model")
     wanted = str(asked.get("id") if isinstance(asked, dict) else asked or "").strip()
-    found = next((model for model in models if model["id"] == wanted), None)
-    if found is None:
-        raise CommandError(say("autorun.board.model_unknown", model=wanted or "-"))
-    if not is_claude(found):
-        raise CommandError(say("autorun.board.model_claude", model=wanted))
-    asked = body.get("worker")
+    if wanted and wanted != autorun.AUTO:
+        found = next((model for model in models if model["id"] == wanted), None)
+        if found is None:
+            raise CommandError(say("autorun.board.model_unknown", model=wanted))
+        if not is_claude(found):
+            raise CommandError(say("autorun.board.model_claude", model=wanted))
+        options["manager_model"] = manager_choice(found)
+    asked = body.get("worker_model") if body.get("worker_model") not in (None, "") else body.get("worker")
     default = str(asked.get("default") if isinstance(asked, dict) else asked or "").strip()
-    if not default:
-        raise CommandError(say("autorun.board.worker"))
-    known = [str(model["id"]) for model in models]
-    if default not in known:
-        raise CommandError(say("autorun.board.worker_unknown", model=default))
-    limits = autorun.settings(root)
-    percent = limits["compact_percent"] if body.get("compact_percent") is None else whole_between(body.get("compact_percent"), 0, 95, say("autorun.board.what.percent"))
-    minutes = limits["minutes"] if body.get("minutes") is None else whole_between(body.get("minutes"), 1, MAX_MINUTES, say("autorun.board.what.minutes"))
-    return {"manager_model": manager_choice(found), "worker": {"default": default}, "compact_percent": percent, "minutes": minutes}
+    if default and default != autorun.AUTO:
+        if default not in [str(model["id"]) for model in models]:
+            raise CommandError(say("autorun.board.worker_unknown", model=default))
+        options["worker"] = {"default": default}
+    percent = body.get("compact_percent")
+    if percent is not None and percent != autorun.AUTO:
+        options["compact_percent"] = whole_between(percent, autorun.COMPACT_LOW, autorun.COMPACT_HIGH, say("autorun.board.what.percent"))
+    return options
 
 
 # --- the run card ---------------------------------------------------------------------------------------------------
@@ -159,11 +162,6 @@ def pairs(root: Path, task: str, since: str = "") -> List[Dict[str, Any]]:
     return rows
 
 
-def left_seconds(run: Dict[str, Any], now: datetime) -> Optional[int]:
-    until = parse(run.get("until"))
-    return max(0, int((until - now).total_seconds())) if until else None
-
-
 def spent_of(root: Path, task: str, data: Dict[str, Any], run: Dict[str, Any], now_spent: Optional[float]) -> Optional[float]:
     """While the run is on: the Credits read now (`status`). When it has stopped: the count the run kept (the nano AIU it had counted)."""
     if run.get("state") == "on":
@@ -189,17 +187,23 @@ def card(root: Path, task: str) -> Dict[str, Any]:
     stopped = copy.deepcopy(run.get("stopped")) if isinstance(run.get("stopped"), dict) else None
     if stopped:
         stopped["text"] = say(f"autorun.why.{stopped.get('why') or 'done'}")
+        stopped.setdefault("detail", "")  # `text` (plain words) and `detail` stand beside `why` (AUTORUN-API section 7)
     ended = parse((stopped or {}).get("at"))
-    on = found["autorun"] == "on"
+    on = found["autorun"] in autorun.LIVE  # `questions` counts as on for the page
+    calls = {row["step"]: row["call"] for row in running}
     budget = found["budget"]
+    cps = taskreview.checkpoints(root, task, data)
+    here = taskreview.current(cps)
+    checkpoint = dict(here, review=here["n"] if here["kind"] == "review" else 0) if here is not None else None  # `review` is what the page's check row reads: n, or 0 for a self-check
     return {
         "task": task, "autorun": found["autorun"], "has_run": bool(run.get("started_at")), "show": bool(run.get("started_at")) and (on or (ended is not None and (now - ended).total_seconds() < RECENT_S)),
         "done": found["steps_done"], "parked": found["parked"], "left": len(open_left), "total": found["steps_total"],
         "current": {"n": pick["n"], "text": pick["text"][:TEXT_SHOWN], "model": pick["model"]} if pick and on else None,
         "parallel": found["parallel"], "running": [{"n": row["step"], "text": row["text"], "model": row["model"], "call": row["call"]} for row in running] if on else [],
         "spent": spent_of(root, task, data, run, found["spent_credits"]), "budget_add": budget.get("add_credits") if budget else None, "task_credits": found["task_credits"], "cost_readable": found["cost_readable"],
-        "left_s": left_seconds(run, now) if on else None, "pushed": found["pushed"], "max_steps": found["max_steps"], "relay": (found["relay"] or {}).get("count", 0), "pits": found["pits"],
+        "pushed": found["pushed"], "relay": (found["relay"] or {}).get("count", 0), "pits": found["pits"],
         "warnings": [str(item) for item in found["warnings"]], "start": run.get("start") if isinstance(run.get("start"), dict) else None, "notes": found["notes"],
-        "questions_open": found["questions_open"], "questions_total": len(questions), "questions_file": "QUESTIONS.md" if questions else "",
+        "steps": [dict(step_row(step, calls.get(step["n"]) if on else None), text=step["text"][:TEXT_SHOWN]) for step in steps], "questions": [question_row(item) for item in questions],
+        "checkpoint": checkpoint, "questions_open": found["questions_open"], "questions_total": len(questions), "questions_file": "QUESTIONS.md" if questions else "",
         "stopped": stopped, "rows": rows[-ROWS_SHOWN:], "rows_cut": max(0, len(rows) - ROWS_SHOWN), "as_of": now.isoformat(),
     }

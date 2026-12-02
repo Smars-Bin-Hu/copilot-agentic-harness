@@ -148,6 +148,8 @@ Workers are the way files are changed in parallel. They do not need autorun.
 - **At the limit**: every subagent call is refused (the reviewer too, so raise the limit before an independent check), and the reason says how much is spent and how to raise the limit. The agent is told to wrap up and say where the work stands. Your own messages still go through. With autorun on, the run stops (reason `budget`).
 - **With an API key instead of Copilot**, Copilot records 0 Credits, so the spend reads 0 and the limit stops nothing. When the record cannot be read at all, the status says so and the limit stops nothing.
 
+### What comes next: three switches (design, not built in 1.9.0)
+
 ### What comes next: checkpoints and autorun in one go (design, not built yet)
 
 Workers and the one Credits limit above are built. The rest of the design is not yet: a window named **Subagents** on the task page for the three switches (Independent review, Parallel workers, Autorun) and the limit, and the parts below. Until then, the commands above set workers and the limit, `[review]=n` or the task page sets the checks, and autorun keeps its own Start window.
@@ -165,7 +167,8 @@ Workers and the one Credits limit above are built. The rest of the design is not
 - A later step that leans on a parked one is still done, by reasoning, and marked *not verified · needs step N*.
 - At the end all questions are asked at once.
 
-Which models run it: [06 Saving time and money](06-cost-optimization.md#subagents-which-model-runs-what-design-not-built-in-190).
+Which models run it: [06 Saving time and money](06-cost-optimization.md#subagents-which-model-runs-what).
+
 ## autorun: working down the list (beta; only you can switch it on)
 
 After the plan is approved, what is left is doing it step by step. Autorun lets the agent work down `TODO.md` without you watching every step, and you come back to one whole diff.

@@ -18,6 +18,13 @@ not exist) is invalid and given back, up to `review.free_invalid` in a round of 
 
 The number of checks is limited: n + `review.extra_checks` (task.json) + what the person allowed.
 A promote dry-run is refused until the passes are there or the person waived them.
+
+Checkpoints (autorun-one-go, step 4): a step line of TODO.md with `[check]` has a checkpoint after it; the last step always has one (`core.autorunfiles.steps_of`). Each round carries
+`checkpoint: <step n>` (`task review start --checkpoint N`; left out, the current one: the first whose verdict is not `pass` or `parked`). A round with no such field (an old record) belongs
+to the last checkpoint. Passes in a row, checks used and the limit (n + `review.extra_checks` + what the person allowed there, `review.extras`) are counted for each checkpoint over its own rounds.
+The last checkpoint is today's check: passes on the result as it is now, the promote gate (`satisfied`) reads it alone. An earlier one, once it has its n passes in a row, stays `pass`: the work
+changes after it, as it should. With the checks off (n = 0) a checkpoint is a self-check: `task review self --verdict PASS|FAIL --note "..."`, a round with `kind: "self"` (no reviewer, no package),
+n 1, the limit 1 + `review.extra_checks`; it never gates the promote. A plan with no steps has no checkpoints: all rounds count together, as before.
 The state is `review` in task.json. Passes are not stored as a number: they are counted from the rounds and the
 digest of the result as it is now, so nobody has to remember to reset them.
 """
@@ -30,6 +37,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from core import approval, config, filecache, messages, tasks
+from core.autorunfiles import steps_of
 from core.paths import cli_command, utc_now
 
 from . import evidence, task as task_ops
@@ -40,6 +48,8 @@ from .policy import POLICY_NAME
 AGENT = "reviewer"
 DEFAULTS = {"extra_checks": 2, "max_n": 5, "free_invalid": 2}
 PACKAGE = "package.md"
+SELF = "self"  # `kind` of a round that is a self-check of a checkpoint (the checks are off): no reviewer, no package
+NOTE_SHOWN = 300
 VERDICT_FILE = "verdict.md"
 VERDICT_LINES = 3  # the verdict is looked for in this many non-empty lines from the top
 CHANGED_SHOWN = 5  # the files changed after a pass that a message names; the rest are counted
@@ -135,15 +145,161 @@ def counted(item: Dict[str, Any]) -> bool:
     return bool(item.get("verdict")) and not item.get("refunded") and not item.get("dismissed")
 
 
-def done_now(data: Dict[str, Any], after: bool = False) -> List[Dict[str, Any]]:
-    """The finished checks of the current round of the task that count, in order. `after`: the checks after the close instead."""
-    return [item for item in rounds_now(data, after) if counted(item)]
+def done_now(data: Dict[str, Any], after: bool = False, scope: Optional["Scope"] = None) -> List[Dict[str, Any]]:
+    """The finished checks of the current round of the task that count, in order. `after`: the checks after the close instead. `scope`: one checkpoint's rounds only (see `scope_of`)."""
+    return [item for item in rounds_now(data, after, scope) if counted(item)]
 
 
-def rounds_now(data: Dict[str, Any], after: bool = False) -> List[Dict[str, Any]]:
+def rounds_now(data: Dict[str, Any], after: bool = False, scope: Optional["Scope"] = None) -> List[Dict[str, Any]]:
     """The checks of the task's current round (a new round after a promote starts the count again). The checks after the close (`after`, 1.8.18)
-    are kept apart: they are never the task's own checks, so they move no gate, dot or count of the work."""
-    return [item for item in state_of(data)["rounds"] if item.get("task_round") == data["round"] and bool(item.get("after")) == after]
+    are kept apart: they are never the task's own checks, so they move no gate, dot or count of the work. A self-check (`kind: "self"`) is no check by a reviewer: it is not here (see `self_done`).
+    `scope`: the rounds of one checkpoint only; None: all of them (a plan with no checkpoints)."""
+    return [item for item in state_of(data)["rounds"] if item.get("task_round") == data["round"] and bool(item.get("after")) == after and item.get("kind") != SELF and belongs(item, scope)]
+
+
+# --- checkpoints ----------------------------------------------------------------------------------------------
+
+Scope = Tuple[int, Tuple[int, ...]]  # (the step number of the checkpoint, the step numbers of every checkpoint of the plan)
+
+
+def marks_of(root: Path, task: str) -> List[int]:
+    """The step numbers that have a checkpoint after them: the steps with `[check]`, and the last step. [] when the plan has no steps."""
+    try:
+        return [int(step["n"]) for step in steps_of(root, task) if step.get("check")]
+    except Exception:  # noqa: BLE001 - a plan that cannot be read has no checkpoints: the checks count together
+        return []
+
+
+def scope_of(root: Path, task: str, at: Any = None) -> Optional[Scope]:
+    """The scope of checkpoint `at`; a number that is no checkpoint of the plan (or none) is the last. None: the plan has no checkpoints."""
+    marks = marks_of(root, task)
+    if not marks:
+        return None
+    return (at if isinstance(at, int) and not isinstance(at, bool) and at in marks else marks[-1], tuple(marks))
+
+
+def belongs(item: Dict[str, Any], scope: Optional[Scope]) -> bool:
+    """Does this round belong to the checkpoint of `scope`? A round with no `checkpoint` (an old record), or one the plan no longer has, belongs to the last."""
+    if scope is None:
+        return True
+    at, known = scope
+    found = item.get("checkpoint")
+    owner = found if isinstance(found, int) and not isinstance(found, bool) and found in known else known[-1]
+    return owner == at
+
+
+def is_last(scope: Optional[Scope]) -> bool:
+    return scope is None or scope[0] == scope[1][-1]
+
+
+def self_done(data: Dict[str, Any], scope: Optional[Scope] = None) -> List[Dict[str, Any]]:
+    """The self-checks of the current round of the task, in order (of one checkpoint with `scope`)."""
+    return [item for item in state_of(data)["rounds"] if item.get("kind") == SELF and item.get("task_round") == data["round"] and not item.get("after") and counted(item) and belongs(item, scope)]
+
+
+def extra_of(data: Dict[str, Any], scope: Optional[Scope]) -> int:
+    """The checks the person allowed beyond the limit: for the checkpoint of `scope` (the old single number counts for the last one); with no scope, that old number."""
+    review = state_of(data)
+    if scope is None:
+        return int(review["extra"] or 0)
+    extras = review.get("extras") if isinstance(review.get("extras"), dict) else {}
+    return int(extras.get(str(scope[0])) or 0) + (int(review["extra"] or 0) if is_last(scope) else 0)
+
+
+def parked_of(data: Dict[str, Any]) -> List[int]:
+    """The checkpoints whose checks were used up under autorun (`review.parked_at`, written by the run); [] by default."""
+    found = state_of(data).get("parked_at")
+    return [item for item in found if isinstance(item, int) and not isinstance(item, bool)] if isinstance(found, list) else []
+
+
+def checkpoints(root: Path, task: str, data: Dict[str, Any], digest: Optional[str] = None, walk: bool = True) -> List[Dict[str, Any]]:
+    """The checkpoints of the plan (AUTORUN-API section 4): `{after, kind, n, used, checks_max, passes, verdict}` for each, in plan order. [] when the plan has no steps.
+    `kind` is `review` (n >= 1: n passes in a row, a new reviewer each) or `self` (the checks are off: the agent checks, n 1). `checks_max` is n + `review.extra_checks` + what the person allowed there.
+    `verdict`: `pass`; `parked` (`review.parked_at` names it and it has not passed); `open` (the first one that is neither: it is being checked, or its steps are all done or parked); `todo` (the rest).
+    The last review checkpoint counts its passes on the result as it is now (`digest`, walked when left out; `walk` False: from the records alone); an earlier one from its records, and it stays `pass` once reached.
+    A reader: nothing is saved."""
+    marks = marks_of(root, task)
+    if not marks:
+        return []
+    review = state_of(data)
+    n = int(review["n"] or 0)
+    kind = "review" if n >= 1 else SELF
+    wanted = n if kind == "review" else 1
+    parked = parked_of(data)
+    waived = bool(review["waived"]) and review["waived"].get("task_round") == data.get("round")
+    open_steps = [step for step in steps_of(root, task) if not step["done"] and not step["parked"]]
+    found: List[Dict[str, Any]] = []
+    unresolved = None
+    for at in marks:
+        scope = (at, tuple(marks))
+        if kind == SELF:
+            rows = self_done(data, scope)
+            count = 0
+            for item in reversed(rows):
+                if item["verdict"] != "PASS":
+                    break
+                count += 1
+        else:
+            rows = done_now(data, scope=scope)
+            if is_last(scope) and rows and walk and not is_settled(data):
+                if digest is None:
+                    digest = tasksnap.results_digest(root, task)
+                count = passes(data, digest, scope=scope)
+            else:
+                count = streak(data, scope=scope)
+        reached = count >= wanted or (kind == "review" and is_last(scope) and waived and not is_settled(data))
+        if reached:
+            verdict = "pass"
+        elif at in parked:
+            verdict = "parked"
+        elif unresolved is None:
+            unresolved = at
+            verdict = "open" if (rows or pending(data) is not None or not [step for step in open_steps if step["n"] <= at]) else "todo"
+        else:
+            verdict = "todo"
+        found.append({"after": at, "kind": kind, "n": wanted, "used": len(rows), "checks_max": wanted + settings(root)["extra_checks"] + extra_of(data, scope), "passes": count, "verdict": verdict})
+    return found
+
+
+def current(cps: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The checkpoint that is checked now: the first whose verdict is not `pass` or `parked`. None: every one has passed or is parked (or the plan has none)."""
+    return next((item for item in cps if item["verdict"] not in ("pass", "parked")), None)
+
+
+FINDING_SHOWN = 200
+_BULLET = re.compile(r"^(?:[-*\u2022]|\d+[.)])\s+")
+
+
+def last_finding(root: Path, task: str, data: Dict[str, Any], cp: Dict[str, Any]) -> str:
+    """The first finding of the last FAIL of checkpoint `cp` (a row of `checkpoints`), on one line: the note of a self-check, or the first line of the reviewer's answer after the verdict line. "" when there is no FAIL."""
+    scope = (int(cp["after"]), tuple(marks_of(root, task)))
+    rows = self_done(data, scope) if cp["kind"] == SELF else done_now(data, scope=scope)
+    fails = [item for item in rows if item.get("verdict") != "PASS"]
+    if not fails:
+        return ""
+    last = fails[-1]
+    if cp["kind"] == SELF:
+        return " ".join(str(last.get("note") or "").split())[:FINDING_SHOWN]
+    for line in str(last.get("answer") or "").splitlines():
+        line = line.strip().strip("*#>`_ ")
+        if line and not _VERDICT.match(line):
+            return " ".join(_BULLET.sub("", line).split())[:FINDING_SHOWN]
+    return ""
+
+
+def checkpoint_next(root: Path, task: str, data: Dict[str, Any], cp: Dict[str, Any]) -> str:
+    """What the agent does next for checkpoint `cp` (a row of `checkpoints`): the reviewer, `review start --checkpoint N`, or `review self`; or the words for checks that are used up."""
+    name = task_ops.name_of(task)
+    if cp["kind"] == SELF:
+        if cp["used"] >= cp["checks_max"]:
+            return say("review.checkpoint.limit", after=cp["after"], used=cp["used"], limit=cp["checks_max"], task=task)
+        return say("review.self.next", after=cp["after"], task=task, left=cp["checks_max"] - cp["used"])
+    waiting = pending(data)
+    if waiting is not None:
+        return say("review.start.next", agent=AGENT, package=f"{round_dir(task, int(waiting['number']))}/{PACKAGE}")
+    if cp["used"] >= cp["checks_max"]:
+        return say("review.checkpoint.limit", after=cp["after"], used=cp["used"], limit=cp["checks_max"], task=task)
+    return say("review.checkpoint.next", after=cp["after"], left=cp["n"] - cp["passes"], n=cp["n"], name=name)
 
 
 def pending(data: Dict[str, Any], after: bool = False) -> Optional[Dict[str, Any]]:
@@ -151,10 +307,10 @@ def pending(data: Dict[str, Any], after: bool = False) -> Optional[Dict[str, Any
     return found[-1] if found else None
 
 
-def passes(data: Dict[str, Any], digest: str, after: bool = False) -> int:
+def passes(data: Dict[str, Any], digest: str, after: bool = False, scope: Optional[Scope] = None) -> int:
     """Passes in a row, counted back from the last check, all on the result as it is now."""
     count = 0
-    for item in reversed(done_now(data, after)):
+    for item in reversed(done_now(data, after, scope)):
         if item["verdict"] != "PASS" or item["digest"] != digest or not digest:
             break
         count += 1
@@ -167,7 +323,7 @@ def outdated(root: Path, task: str, data: Dict[str, Any], digest: Optional[str] 
     is settled (its checks are history). A run recorded in RUNS/ after the check is a change too: the evidence is part of what is checked."""
     if is_settled(data):
         return None
-    done = done_now(data)
+    done = done_now(data, scope=scope_of(root, task))
     if not done or done[-1]["verdict"] != "PASS" or not done[-1].get("digest"):
         return None
     last = done[-1]
@@ -211,16 +367,16 @@ def changed_text(found: Dict[str, Any]) -> str:
     return say("review.changed", round=found["round"], files=files)
 
 
-def limit(root: Path, data: Dict[str, Any], after: bool = False) -> int:
+def limit(root: Path, data: Dict[str, Any], after: bool = False, scope: Optional[Scope] = None) -> int:
     review = state_of(data)
     if after:
         found = after_of(data)
         return int(found.get("n") or 0) + settings(root)["extra_checks"] + int(found.get("extra") or 0)
-    return review["n"] + settings(root)["extra_checks"] + review["extra"]
+    return review["n"] + settings(root)["extra_checks"] + extra_of(data, scope)
 
 
-def used(data: Dict[str, Any], after: bool = False) -> int:
-    return len(done_now(data, after))
+def used(data: Dict[str, Any], after: bool = False, scope: Optional[Scope] = None) -> int:
+    return len(done_now(data, after, scope))
 
 
 # --- checks after the close (1.8.18) -----------------------------------------------------------------
@@ -259,9 +415,9 @@ def is_settled(data: Dict[str, Any]) -> bool:
     return data.get("status") == "closed" or (data.get("promote") or {}).get("state") == "done"
 
 
-def streak(data: Dict[str, Any], after: bool = False) -> int:
+def streak(data: Dict[str, Any], after: bool = False, scope: Optional[Scope] = None) -> int:
     """The passes in a row at the end of the checks of this round, all on the version the last check looked at. From the records alone."""
-    done = done_now(data, after)
+    done = done_now(data, after, scope)
     if not done:
         return 0
     last, count = done[-1].get("digest"), 0
@@ -309,10 +465,11 @@ def dots(data: Dict[str, Any], root: Optional[Path] = None, task: str = "") -> D
     after count no more; `old` says how many there were (a green ring each) and `old_round` the round of the last one. Without them, or for a settled
     task, the records alone: the passes at the end, on the version the last check looked at."""
     review = state_of(data)
-    done = done_now(data)
+    scope = scope_of(root, task) if root is not None and task else None  # the last checkpoint: the check of the result as a whole
+    done = done_now(data, scope=scope)
     waived = bool(review["waived"]) and review["waived"].get("task_round") == data.get("round")
     found = {
-        "n": int(review["n"] or 0), "passes": streak(data), "total": len(done), "fails": len([item for item in done if item["verdict"] != "PASS"]),
+        "n": int(review["n"] or 0), "passes": streak(data, scope=scope), "total": len(done), "fails": len([item for item in done if item["verdict"] != "PASS"]),
         "last": done[-1]["verdict"] if done else "", "pending": pending(data) is not None, "waived": waived, "old": 0, "old_round": 0,
     }
     if root is not None and task and found["n"] and found["passes"] and not waived and not is_settled(data) and done[-1].get("digest"):
@@ -328,18 +485,19 @@ def summary(root: Path, task: str, data: Dict[str, Any], settled: bool = False, 
     `walk` False (1.9.x, the board's rounds part): the files of an unsettled task are not walked; `digest` is empty, `passes` 0, `waived` False and `changed` None. The caller says so only when it shows none of these
     (`taskdesk.past_needs_walk` decides); a settled task is not walked either way."""
     review = state_of(data)
-    done = done_now(data)
+    scope = scope_of(root, task)  # the last checkpoint: what gates the promote; the others are in `checkpoints`
+    done = done_now(data, scope=scope)
     if not walk and not (settled and is_settled(data)):
         found = {"passes": 0, "waived": False, "digest": "", "changed": None}
     elif settled and is_settled(data):
         waived = bool(review["waived"]) and review["waived"].get("task_round") == data["round"]
-        found = {"passes": streak(data), "waived": waived, "digest": done[-1].get("digest", "") if done else "", "changed": None}
+        found = {"passes": streak(data, scope=scope), "waived": waived, "digest": done[-1].get("digest", "") if done else "", "changed": None}
     else:
         digest = tasksnap.results_digest(root, task)
         waived = bool(review["waived"]) and review["waived"].get("digest") == digest and review["waived"].get("task_round") == data["round"]
-        found = {"passes": passes(data, digest), "waived": waived, "digest": digest, "changed": None if waived else outdated(root, task, data, digest)}
+        found = {"passes": passes(data, digest, scope=scope), "waived": waived, "digest": digest, "changed": None if waived else outdated(root, task, data, digest)}
     return {
-        "n": review["n"], "passes": found["passes"], "checks_used": used(data), "checks_limit": limit(root, data),
+        "n": review["n"], "passes": found["passes"], "checks_used": used(data, scope=scope), "checks_limit": limit(root, data, scope=scope),
         "pending_round": (pending(data) or {}).get("number"), "last_verdict": done[-1]["verdict"] if done else "",
         "waived": found["waived"], "digest": found["digest"], "changed": found["changed"],
     }
@@ -468,7 +626,14 @@ def require_checkable(data: Dict[str, Any]) -> bool:
     return False
 
 
-def start(root: Path, raw_task: str = "") -> Dict[str, Any]:
+def count_in(data: Dict[str, Any], scope: Optional[Scope], digest: str, after: bool = False) -> int:
+    """The passes in a row for the checkpoint of `scope`: the last one (and a plan with none) on the result as it is now, an earlier one from its records."""
+    if after or is_last(scope):
+        return passes(data, digest, after, scope)
+    return streak(data, after, scope)
+
+
+def start(root: Path, raw_task: str = "", checkpoint: Optional[int] = None) -> Dict[str, Any]:
     task = task_ops.resolve(root, raw_task)
     early = ""
     with task_ops.locked(root, task) as data:  # what refuses before a round: no check is used; a run that is not back is handed to the person
@@ -488,29 +653,43 @@ def start(root: Path, raw_task: str = "") -> Dict[str, Any]:
         if early:
             raise CommandError(early)
         digest = tasksnap.results_digest(root, task)
-        if passes(data, digest, after) >= wanted:
-            raise CommandError(say("review.after.enough" if after else "review.enough", n=wanted))
         waiting = pending(data, after)
-        if waiting is None and used(data, after) >= limit(root, data, after):
-            gone = None if after else outdated(root, task, data, digest)  # the last check passed: say what undid it, not where its problems are (1.8.59)
+        scope: Optional[Scope] = None
+        if not after:
+            marks = marks_of(root, task)
+            if checkpoint is not None and marks and checkpoint not in marks:
+                raise CommandError(say("review.checkpoint.unknown", after=checkpoint, marks=", ".join(str(item) for item in marks)))
+            if waiting is not None:
+                scope = scope_of(root, task, waiting.get("checkpoint"))  # an open round keeps its checkpoint
+            elif checkpoint is not None:
+                scope = scope_of(root, task, checkpoint)
+            else:
+                found = current(checkpoints(root, task, data, digest))
+                scope = scope_of(root, task, found["after"] if found else None)
+        if count_in(data, scope, digest, after) >= wanted:
+            raise CommandError(say("review.after.enough" if after else "review.enough", n=wanted))
+        if waiting is None and used(data, after, scope) >= limit(root, data, after, scope):
+            gone = None if after or not is_last(scope) else outdated(root, task, data, digest)  # the last check passed: say what undid it, not where its problems are (1.8.59)
             if gone:
-                raise CommandError(say("review.limit.changed", changed=changed_text(gone), used=used(data), limit=limit(root, data)))
-            raise CommandError(say("review.after.limit" if after else "review.limit", used=used(data, after), limit=limit(root, data, after), task=task))
+                raise CommandError(say("review.limit.changed", changed=changed_text(gone), used=used(data, scope=scope), limit=limit(root, data, scope=scope)))
+            if scope is not None and len(scope[1]) > 1:
+                raise CommandError(say("review.checkpoint.limit", after=scope[0], used=used(data, scope=scope), limit=limit(root, data, scope=scope), task=task))
+            raise CommandError(say("review.after.limit" if after else "review.limit", used=used(data, after, scope), limit=limit(root, data, after, scope), task=task))
         diff_file = ""
         if any(relative.lower().startswith(tasks.DEV_NAME.lower() + "/") for relative, _ in tasksnap.result_files(root, task)) and (data.get("target_files") or data.get("manual_files")):
             _, text = task_ops.changes(root, task, data)
             path = tasks.task_dir(root, task) / tasks.CHANGES_NAME
             path.write_text(text, encoding="utf-8")
             diff_file = f"{task}/{tasks.CHANGES_NAME}"
-        done = done_now(data, after)
+        done = done_now(data, after, scope)
         number = waiting["number"] if waiting else len(review["rounds"]) + 1
         snapshot = tasksnap.take(root, task, f"review-{number:03d}")
-        entry = waiting or {"number": number, "task_round": data["round"], **({"after": True} if after else {})}
+        entry = waiting or {"number": number, "task_round": data["round"], **({"after": True} if after else {}), **({"checkpoint": scope[0]} if scope is not None else {})}
         entry.update(digest=snapshot["digest"], started_at=utc_now(), snapshot=snapshot["snapshot"], ordinal=len(done) + 1, verdict="")
         if waiting is None:
             review["rounds"].append(entry)
         previous = done[-1] if done and done[-1]["verdict"] != "PASS" else None
-        given_back = [item for item in rounds_now(data, after) if item.get("refunded") and item.get("number") != number]
+        given_back = [item for item in rounds_now(data, after, scope) if item.get("refunded") and item.get("number") != number]
         if given_back and (not done or given_back[-1]["number"] > done[-1]["number"]):
             previous = given_back[-1]
         folder = root / round_dir(task, number)
@@ -518,7 +697,7 @@ def start(root: Path, raw_task: str = "") -> Dict[str, Any]:
         (folder / PACKAGE).write_text(package_text(root, task, data, entry, snapshot["files"], diff_file, previous), encoding="utf-8")
         task_ops.note(data, "review-start", f"round-{number:03d}" + (" after" if after else ""))
         package = f"{round_dir(task, number)}/{PACKAGE}"
-        info = {"n": wanted, "passes": passes(data, snapshot["digest"], after), "checks_used": used(data, after), "checks_limit": limit(root, data, after), "after": after}
+        info = {"n": wanted, "passes": count_in(data, scope, snapshot["digest"], after), "checks_used": used(data, after, scope), "checks_limit": limit(root, data, after, scope), "after": after, "checkpoint": scope[0] if scope is not None else None}
     following = say("review.after.start.next", agent=AGENT, package=package, task=task_ops.name_of(task)) if after else say("review.start.next", agent=AGENT, package=package)
     return {"task": task, "round": number, "package": package, "snapshot": snapshot["snapshot"], **info, "next": following}
 
@@ -547,7 +726,8 @@ def record(root: Path, task: str, answer: str) -> Optional[Dict[str, Any]]:
         (folder / VERDICT_FILE).write_text(answer.rstrip() + "\n", encoding="utf-8")
         task_ops.note(data, "review", f"round-{entry['number']:03d} {verdict}" + (" invalid" if entry.get("invalid") else "") + (" after" if after else ""))
         digest = tasksnap.results_digest(root, task)
-        info = {"verdict": verdict, "invalid": bool(entry.get("invalid")), "refunded": bool(entry.get("refunded")), "dropped": len(entry.get("dropped") or []), "round": entry["number"], "n": after_n(data) if after else state_of(data)["n"], "passes": passes(data, digest, after), "checks_used": used(data, after), "checks_limit": limit(root, data, after), "after": after}
+        scope = None if after else scope_of(root, task, entry.get("checkpoint"))
+        info = {"verdict": verdict, "invalid": bool(entry.get("invalid")), "refunded": bool(entry.get("refunded")), "dropped": len(entry.get("dropped") or []), "round": entry["number"], "n": after_n(data) if after else state_of(data)["n"], "passes": count_in(data, scope, digest, after), "checks_used": used(data, after, scope), "checks_limit": limit(root, data, after, scope), "after": after, "checkpoint": scope[0] if scope is not None else None}
     return info
 
 
@@ -587,6 +767,10 @@ def next_text(root: Path, task: str, data: Dict[str, Any]) -> str:
     info = summary(root, task, data)
     if info["n"] == 0:
         return say("review.off")
+    cps = checkpoints(root, task, data, info["digest"] or None, walk=bool(info["digest"]))
+    cur = current(cps)
+    if cur is not None and len(cps) > 1 and cur is not cps[-1]:
+        return checkpoint_next(root, task, data, cur)  # an earlier checkpoint is checked now: its own count, not the last one's
     if info["waived"]:
         return say("review.next.waived")
     if info["passes"] >= info["n"]:
@@ -627,6 +811,41 @@ def undone(root: Path, task: str, data: Dict[str, Any]) -> str:
     return undone_text(info)
 
 
+def self_check(root: Path, raw_task: str = "", verdict: str = "", note: str = "", checkpoint: Optional[int] = None) -> Dict[str, Any]:
+    """`task review self` (the checks are off): the agent records the check of a checkpoint it did itself, as a round with `kind: "self"` (no reviewer, no package). No person is needed, and it never gates the promote.
+    The checkpoint is `checkpoint`, else the current one (the first whose verdict is not `pass` or `parked`). n is 1: a PASS settles it; a FAIL is one used check of 1 + `review.extra_checks`."""
+    task = task_ops.resolve(root, raw_task)
+    found = str(verdict or "").strip().upper()
+    if found not in ("PASS", "FAIL"):
+        raise CommandError(say("review.self.verdict"))
+    text = " ".join(str(note or "").split())[:NOTE_SHOWN]
+    if not text:
+        raise CommandError(say("review.self.note"))
+    with task_ops.locked(root, task) as data:
+        task_ops.require_open(data)
+        review = state_of(data)
+        if review["n"] >= 1:
+            raise CommandError(say("review.self.on", task=task))
+        marks = marks_of(root, task)
+        if not marks:
+            raise CommandError(say("review.self.no_plan", task=task))
+        if checkpoint is not None and checkpoint not in marks:
+            raise CommandError(say("review.checkpoint.unknown", after=checkpoint, marks=", ".join(str(item) for item in marks)))
+        cps = checkpoints(root, task, data, walk=False)
+        cp = next((item for item in cps if item["after"] == checkpoint), None) if checkpoint is not None else (current(cps) or cps[-1])
+        if cp is None or cp["verdict"] == "pass":
+            raise CommandError(say("review.self.done", after=checkpoint if checkpoint is not None else marks[-1]))
+        if cp["used"] >= cp["checks_max"]:
+            raise CommandError(say("review.checkpoint.limit", after=cp["after"], used=cp["used"], limit=cp["checks_max"], task=task))
+        now = utc_now()
+        review["rounds"].append({"number": len(review["rounds"]) + 1, "task_round": data["round"], "kind": SELF, "checkpoint": cp["after"], "verdict": found, "note": text, "started_at": now, "finished_at": now})
+        task_ops.note(data, "review-self", f"step {cp['after']} {found}")
+        used_now = cp["used"] + 1
+        left = cp["checks_max"] - used_now
+    following = say("review.self.pass", after=cp["after"]) if found == "PASS" else say("review.self.fail", after=cp["after"], left=left)
+    return {"task": task, "checkpoint": cp["after"], "verdict": found, "kind": SELF, "checks_used": used_now, "checks_limit": cp["checks_max"], "next": following}
+
+
 def person(command: str, interactive: Optional[bool], typed: bool = True) -> None:
     task_ops.person(command, interactive, typed)
 
@@ -650,7 +869,7 @@ def set_by_person(root: Path, raw_task: str, number: int, interactive: Optional[
             review["n"] = number
             review["set"] = {"n": number, "at": utc_now()}
             task_ops.note(data, "review-set", f"{before} -> {number}")
-        return {"task": task, "n": number, "was": before, "changed": before != number, "checks_limit": limit(root, data), "next": say("review.set.next", n=number)}
+        return {"task": task, "n": number, "was": before, "changed": before != number, "checks_limit": limit(root, data, scope=scope_of(root, task)), "next": say("review.set.next", n=number)}
 
 
 def set_after(root: Path, task: str, data: Dict[str, Any], number: int, by: str) -> Dict[str, Any]:
@@ -732,13 +951,21 @@ def extend(root: Path, raw_task: str, checks: int, reader: Optional[Callable[[st
     data = task_ops.read(root, task)
     task_ops.require_open(data)
     info = summary(root, task, data)
-    approval.say(out, say("review.extend.screen", task=task, used=info["checks_used"], limit=info["checks_limit"], checks=checks, last=info["last_verdict"] or "-"))
+    cps = checkpoints(root, task, data, info["digest"] or None, walk=bool(info["digest"]))
+    cur = current(cps) or (cps[-1] if cps else None)  # the extra checks go to the checkpoint that is checked now
+    shown_used, shown_limit = (cur["used"], cur["checks_max"]) if cur else (info["checks_used"], info["checks_limit"])
+    approval.say(out, say("review.extend.screen", task=task, used=shown_used, limit=shown_limit, checks=checks, last=info["last_verdict"] or "-"))
     task_ops.typed(say("review.extend.ask"), info["digest"] or "0" * 64, say("review.extend.no"), reader)
     with task_ops.locked(root, task) as again:
-        state_of(again)["extra"] += checks
-        task_ops.note(again, "review-extend", f"+{checks}")
+        if cur is not None:
+            extras = state_of(again).setdefault("extras", {})
+            extras[str(cur["after"])] = int(extras.get(str(cur["after"])) or 0) + checks
+            task_ops.note(again, "review-extend", f"+{checks}" + (f" @{cur['after']}" if len(cps) > 1 else ""))
+        else:
+            state_of(again)["extra"] += checks
+            task_ops.note(again, "review-extend", f"+{checks}")
         again["waiting"] = {"since": utc_now(), "why": "go-review"}  # the agent is not told: the board says so until the next prompt
-        new_limit = limit(root, again)
+        new_limit = limit(root, again, scope=scope_of(root, task, cur["after"] if cur else None))
     return {"task": task, "checks_limit": new_limit, "next": say("review.extend.next")}
 
 

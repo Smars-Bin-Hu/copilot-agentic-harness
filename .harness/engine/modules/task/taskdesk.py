@@ -76,6 +76,8 @@ def reviews(root: Path, task: str, data: Dict[str, Any], walk: bool = True) -> D
         later = taskreview.after_summary(root, task, data) if taskreview.after_of(data) else None
         rounds, after_rounds = [], []
         for item in reversed(taskreview.state_of(data)["rounds"]):
+            if item.get("kind") == taskreview.SELF:
+                continue  # a self-check of a checkpoint is no round of a reviewer: no package, no answer
             number = int(item.get("number") or 0)
             folder = tasks.task_dir(root, task) / tasksnap.REVIEW_DIR / f"round-{number:03d}"
             digest = (later if item.get("after") and later else info)["digest"]

@@ -6,19 +6,20 @@ The usage rows are the one of a real Copilot CLI run (`test_autorun_hooks.USAGE_
 from __future__ import annotations
 
 import argparse
-import io
 import json
 import unittest
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 from unittest import mock
 
 import support  # noqa: F401  (puts the engine on sys.path)
 import test_autorun_hooks as hooks
+import test_autorun_board
 import test_boardacts
 from support import pre_tool
 from taskcase import NAME, SESSION, TASK
 from test_autorun_hooks import AGENTS
+from test_vslink import until
 from test_autorun_spend import Home
 
 from core import copilot_events
@@ -69,7 +70,7 @@ class SetStatusTests(SubCase):
             args = parser.parse_args(["task", "subagents", "set", "--task", NAME, "--credits", "none"])
             self.assertEqual({key: args.handler(args)["subagents"][key] for key in ("workers", "credits")}, {"workers": 3, "credits": None})
         found = self.run_cli("task", "subagents", "status")["subagents"]  # the command itself, as the agent runs it (its own process has no Copilot home of this test: the spend is not known there)
-        self.assertEqual({key: found[key] for key in ("review", "workers", "autorun", "credits", "reached", "running")}, {"review": 2, "workers": 3, "autorun": False, "credits": None, "reached": False, "running": []})
+        self.assertEqual({key: found[key] for key in ("review", "workers", "autorun", "credits", "reached", "running")}, {"review": 2, "workers": 3, "autorun": "off", "credits": None, "reached": False, "running": []})
         self.assertEqual((self.status()["spent"], self.status()["spent_known"]), (0.0, True))
         self.assertEqual(self.data()["review"]["n"], 2, "the checks are the task's own `review.n`")
 
@@ -136,7 +137,7 @@ class BoardTests(test_boardacts.ActsCase):
             status, data, _ = self.post("/api/subagents", dict(body, task=TASK))
             self.assertEqual(status, 409, body)
             self.assertTrue(data["error"], body)
-        status, data, _ = self.post("/api/subagents", {"task": TASK, "workers": 2, "autorun": True})
+        status, data, _ = self.post("/api/subagents", {"task": TASK, "workers": 2, "autorun": "yes"})
         self.assertEqual(status, 409)
         self.assertEqual(data["error"], subagents.say("subagents.set.autorun"))
         self.assertNotIn("subagents", self.data(), "a refused call changes nothing")
@@ -162,6 +163,21 @@ class BoardTests(test_boardacts.ActsCase):
         self.assertEqual(data["calls"], [])
         self.assertEqual((data["status"]["workers"], data["status"]["credits"]), (2, 20))
 
+    def test_the_read_gives_the_checkpoints_and_which_step_has_one(self) -> None:
+        (self.task / "TODO.md").write_text("# TODO\n\n- [x] one [check]\n- [ ] two\n- [ ] three\n", encoding="utf-8")
+        cookie = self.pair()
+        status, data, _ = self.request("GET", "/api/subagents?task=" + NAME, cookie=cookie)
+        self.assertEqual(status, 200, data)
+        self.assertEqual([(step["n"], step["check"]) for step in data["steps"]], [(1, True), (2, False), (3, True)])
+        self.assertEqual(data["checkpoints"], [
+            {"after": 1, "kind": "self", "n": 1, "used": 0, "checks_max": 3, "passes": 0, "verdict": "open"},
+            {"after": 3, "kind": "self", "n": 1, "used": 0, "checks_max": 3, "passes": 0, "verdict": "todo"},
+        ], "the checks are off: self-checks, n 1, at most 3")
+        self.post("/api/subagents", {"task": TASK, "review": 2})
+        data = self.request("GET", "/api/subagents?task=" + NAME, cookie=cookie)[1]
+        self.assertEqual([(item["kind"], item["n"], item["checks_max"]) for item in data["checkpoints"]], [("review", 2, 4), ("review", 2, 4)])
+        self.assertEqual(set(data["checkpoints"][0]), {"after", "kind", "n", "used", "checks_max", "passes", "verdict"})
+
     def test_the_row_of_the_board_carries_the_status(self) -> None:
         self.post("/api/subagents", {"task": TASK, "workers": 2, "credits": 20})
         from modules.task import taskagents
@@ -169,6 +185,62 @@ class BoardTests(test_boardacts.ActsCase):
         found = taskagents.of(self.root, TASK, self.data())["subagents"]
         self.assertEqual({key: found[key] for key in ("workers", "credits", "reached")}, {"workers": 2, "credits": 20, "reached": False})
         self.assertNotIn("running", found)
+
+
+class AutorunSwitchTests(test_autorun_board.BoardCase):
+    """`POST /api/subagents` with `autorun` (AUTORUN-API section 2): the board with a bound chat, a task ready for autorun and a paired browser."""
+
+    def ask(self, **fields: Any) -> Any:
+        return self.post("/api/subagents", {"task": TASK, **fields})
+
+    def test_autorun_true_with_the_three_picks_switches_it_on_without_a_code(self) -> None:
+        status, data, _ = self.ask(autorun=True, main_model="claude-haiku-5.5", worker_model="claude-sonnet-5.5", compact_percent=70)
+        self.assertEqual(status, 200, data)
+        found = data["result"]["subagents"]
+        self.assertEqual((found["autorun"], found["picks"]), ("on", {"main_model": "claude-haiku-5.5", "worker_model": "claude-sonnet-5.5", "compact_percent": 70, "cost_optimization": True}))
+        self.assertEqual(self.data()["autorun"]["state"], "on")
+        self.assertTrue(until(lambda: [item for item in self.sends() if item["message"]["text"] == "/compact"]))  # the Start order, as `/api/autorun/on` gives it
+
+    def test_autorun_true_in_mode_me_names_every_missing_pick_and_changes_nothing(self) -> None:
+        self.models_me()
+        status, data, _ = self.ask(autorun=True, workers=2, credits=40, main_model="claude-haiku-5.5")
+        self.assertEqual(status, 409)
+        self.assertEqual(data["error"], autorun.say("subagents.deny.picks", missing="worker_model, compact_percent"))
+        self.assertFalse(self.data().get("autorun"))
+        self.assertNotIn("subagents", self.data(), "the picks are looked at before the switches are set")
+        status, data, _ = self.ask(autorun=True)
+        self.assertEqual(data["error"], autorun.say("subagents.deny.picks", missing="main_model, worker_model, compact_percent"))
+        status, data, _ = self.ask(autorun=True, main_model="claude-haiku-5.5", worker_model="claude-sonnet-5.5", compact_percent=70)
+        self.assertEqual((status, data["result"]["subagents"]["autorun"]), (200, "on"))
+
+    def test_autorun_true_with_cost_optimization_on_stores_auto_and_review_0_is_fine(self) -> None:
+        self.assertEqual(self.data()["review"]["n"], 1)
+        status, data, _ = self.ask(autorun=True, review=0, workers=2, credits=40)
+        self.assertEqual(status, 200, data)
+        found = data["result"]["subagents"]
+        self.assertEqual((found["autorun"], found["review"], found["workers"], found["credits"]), ("on", 0, 2, 40))
+        self.assertEqual(found["picks"], {"main_model": "auto", "worker_model": "auto", "compact_percent": "auto", "cost_optimization": True})
+
+    def test_a_pick_the_host_does_not_list_or_a_percent_out_of_range_is_refused(self) -> None:
+        for bad in ({"main_model": "gpt-6-luna"}, {"main_model": "nothing-like-it"}, {"worker_model": "not-listed"}, {"compact_percent": 0}, {"compact_percent": 96}):
+            self.assertEqual(self.ask(autorun=True, **bad)[0], 409, bad)
+        self.assertFalse(self.data().get("autorun"))
+
+    def test_autorun_false_is_the_stop_of_the_run_card(self) -> None:
+        self.assertEqual(self.ask(autorun=True)[0], 200)
+        status, data, _ = self.ask(autorun=False)
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data["result"]["subagents"]["autorun"], "off")
+        run = self.data()["autorun"]
+        self.assertEqual((run["state"], run["stopped"]["why"]), ("off", "person"))
+        self.assertEqual(self.ask(autorun=False)[0], 409, "it is off already, as `/api/autorun/stop` says")
+
+    def test_without_the_field_autorun_is_left_as_it_is_and_a_text_is_refused(self) -> None:
+        self.assertEqual(self.ask(autorun=True)[0], 200)
+        status, data, _ = self.ask(workers=2)
+        self.assertEqual((status, data["result"]["subagents"]["autorun"]), (200, "on"))
+        self.assertEqual(self.ask(autorun="yes")[0], 409)
+        self.assertEqual(self.ask(autorun=1)[0], 409)
 
 
 class LimitTests(SubCase):
@@ -254,23 +326,26 @@ class LimitTests(SubCase):
 
 
 class AutorunTests(SubCase):
-    def test_autorun_on_asks_no_spend_limit(self) -> None:
+    def test_autorun_on_asks_no_spend_limit_and_no_code(self) -> None:
         self.prepare()
         self.set(credits=300)
-        asked: List[str] = []
-        typed = autorun.code_source(self.root, TASK, self.data())[:6]
-
-        def reader(question: str) -> str:
-            asked.append(question)
-            return typed
-
-        out = io.StringIO()
-        result = autorun.turn_on(self.root, NAME, reader=reader, interactive=True, out=out, force=True, options={})
-        self.assertEqual(len(asked), 1, asked)  # the code, and nothing else
+        with mock.patch("builtins.input", side_effect=AssertionError("something was asked")), mock.patch("core.approval.ask", side_effect=AssertionError("a code was asked")):
+            result = autorun.turn_on(self.root, NAME, interactive=True, force=True, options={})
         self.assertNotIn("budget", result)
         self.assertEqual(result["credits"], 300)
-        self.assertIn("300", out.getvalue())
         self.assertIsNone(json.loads((state_dir(self.root, TASK) / autorun.CONFIG_FILE).read_text(encoding="utf-8"))["budget"])
+
+    def test_the_status_carries_the_run_word_and_the_picks(self) -> None:
+        self.prepare()
+        found = self.status()
+        self.assertEqual((found["autorun"], found["picks"]["main_model"], found["picks"]["cost_optimization"]), ("off", None, True))
+        self.on(options={"manager_model": {"id": "m-big"}, "worker": {"default": "m-mid"}, "compact_percent": 50})
+        found = self.status()
+        self.assertEqual((found["autorun"], found["picks"]), ("on", {"main_model": "m-big", "worker_model": "m-mid", "compact_percent": 50, "cost_optimization": True}))
+        from modules.task import taskagents
+
+        row = taskagents.of(self.root, TASK, self.data())["subagents"]  # the row of the board has the same two fields, read from the run state
+        self.assertEqual((row["autorun"], row["picks"]["worker_model"]), ("on", "m-mid"))
 
     def test_the_run_stops_with_budget_at_the_task_limit(self) -> None:
         self.prepare()

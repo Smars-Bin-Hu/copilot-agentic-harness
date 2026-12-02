@@ -6264,5 +6264,18 @@
   "wizard.b.sub": "On: you only set a brain level; the harness picks the model and when to switch. Settings can change it later.",
   "wizard.b.skipnote": "It stays on, with no highest level. Settings › You › Preference changes it.",
   "wizard.v.brain": "Cost optimization",
-  "br.tell": "Tell the agent…"
+  "br.tell": "Tell the agent…",
+  "review.checkpoint.unknown": "Step {after} has no checkpoint. The checkpoints of the plan are after steps: {marks}.",
+  "review.checkpoint.next": "The checkpoint after step {after} needs {left} more passes (needed in a row: {n}, each with a new reviewer). Run `{command} task review start --checkpoint {after}`, then call the reviewer. Do not start a step after step {after} before it has passed.",
+  "review.checkpoint.limit": "The checks of the checkpoint after step {after} are used up: checks done: {used}; limit: {limit}; and it has not passed. Do not check it any more. Write what is wrong into {task}/QUESTIONS.md as a question of that step.",
+  "review.self.next": "The checks are off, so the checkpoint after step {after} is a self-check. Read the result of the steps up to step {after} against {task}/REQ.md and the plan, then run `{command} task review self --verdict PASS|FAIL --note \"<one line: what you checked and found>\"`. Checks left: {left}.",
+  "review.self.pass": "Self-check of the checkpoint after step {after} recorded: PASS. Go on.",
+  "review.self.fail": "Self-check of the checkpoint after step {after} recorded: FAIL. Fix what the note says, then run `task review self` again. Checks left: {left}.",
+  "review.self.verdict": "The verdict is PASS or FAIL: `--verdict PASS|FAIL`.",
+  "review.self.note": "Say in one line what you checked and found: `--note \"<one line>\"`.",
+  "review.self.on": "Independent checks are on for {task}: use `task review start` and the reviewer. `task review self` is only for a task whose checks are off.",
+  "review.self.no_plan": "{task}/TODO.md has no steps, so the plan has no checkpoint to check.",
+  "review.self.done": "The checkpoint after step {after} has passed already: nothing to check.",
+  "autorun.next.checkpoint": "Every step up to the checkpoint after step {after} is done or parked. Check it before any step after it. {next}",
+  "autorun.deny.checkpoint": "Refused: step {step} comes after the checkpoint after step {after}, and that checkpoint has not passed. Check it first. {next}"
 }

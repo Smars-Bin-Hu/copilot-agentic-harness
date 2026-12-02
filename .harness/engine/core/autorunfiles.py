@@ -14,6 +14,7 @@ from .state import atomic_write, read_state, state_lock, state_path
 
 STEP = re.compile(r"^\s*[-*]\s+\[( |x|X|\?)\]\s*(.*)$")
 MODEL = re.compile(r"\s*\(model:\s*([^\s()]+)\)\s*$")
+CHECK = re.compile(r"\s*\[check\]\s*", re.IGNORECASE)  # `[check]` anywhere in a step line: a checkpoint after this step (the last step always has one)
 FILES = re.compile(r"\s*\(files:\s*([^()]*)\)\s*$")  # `(files: a.sql, sub/b.md)`: the scope of the step, paths below the task folder; with `(model: x)`, in either order
 QUESTION = re.compile(r"^\s*[-*]\s+\[( |x|X)\]\s+Q(\d+)\s+\(step\s+(\d+)\)\s*(.*)$")
 PLACEHOLDER = re.compile(r"^<[^<>]*>$")  # the line the template comes with: not a step yet
@@ -43,8 +44,9 @@ def scope_files(text: str) -> List[str]:
 
 
 def steps_of(root: Path, task: str) -> List[Dict[str, Any]]:
-    """The steps of TODO.md: {done, parked, text, model, files, n}. `[?]` is parked (`done` stays False); the trailing notes `(model: x)` and `(files: a, b)` (either order) are cut from the text;
-    `files` is the scope of the step, [] when the step names none. A line that is not a checkbox is not a step."""
+    """The steps of TODO.md: {done, parked, text, model, files, check, n}. `[?]` is parked (`done` stays False); the trailing notes `(model: x)` and `(files: a, b)` (either order) are cut from the text;
+    `files` is the scope of the step, [] when the step names none. `check`: the line holds `[check]` (cut from the text, wherever it stands): a checkpoint comes after this step; True for the last step too.
+    A line that is not a checkbox is not a step."""
     try:
         text = (tasks.task_dir(root, task) / tasks.TODO_FILE).read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -55,6 +57,9 @@ def steps_of(root: Path, task: str) -> List[Dict[str, Any]]:
         if not match:
             continue
         body = match.group(2).strip()
+        check = bool(CHECK.search(body))
+        if check:
+            body = CHECK.sub(" ", body).strip()
         model = ""
         files: List[str] = []
         for _note in range(2):  # each note once, in either order
@@ -70,7 +75,9 @@ def steps_of(root: Path, task: str) -> List[Dict[str, Any]]:
                 continue
             break
         if body and not PLACEHOLDER.match(body):
-            found.append({"done": match.group(1) in ("x", "X"), "parked": match.group(1) == "?", "text": body, "model": model, "files": files, "n": len(found) + 1})
+            found.append({"done": match.group(1) in ("x", "X"), "parked": match.group(1) == "?", "text": body, "model": model, "files": files, "check": check, "n": len(found) + 1})
+    if found:
+        found[-1]["check"] = True  # the last step always has a checkpoint: an old plan with no `[check]` has one at the end
     return found
 
 

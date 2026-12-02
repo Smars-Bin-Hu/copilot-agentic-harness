@@ -246,6 +246,17 @@ class Reviewer(StageCase):
         found = self.stages()["review"]
         self.assertEqual((found["states"], found["stamp"]), (["pass"], True))
 
+    def test_a_self_check_is_no_check_of_a_reviewer(self) -> None:
+        from modules.task import taskreview
+
+        self.new("job", "dev")
+        with task_ops.locked(self.root, f"{BASE}/job") as data:
+            taskreview.state_of(data)["rounds"].append({"number": 1, "task_round": data["round"], "kind": "self", "checkpoint": 1, "verdict": "PASS", "note": "read it"})
+        self.assertIsNone(self.stages()["review"], "the checks are off and only a self-check exists: no marks")
+        with task_ops.locked(self.root, f"{BASE}/job") as data:
+            taskreview.state_of(data)["n"] = 1
+        self.assertEqual(self.stages()["review"]["states"], ["todo"], "a self-check is not a pass")
+
 
 if __name__ == "__main__":
     unittest.main()

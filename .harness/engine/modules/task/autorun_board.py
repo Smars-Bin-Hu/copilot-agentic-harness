@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional
 from core import ahp, messages
 from core.autorunfiles import STEP_SHOWN, ledger_read, open_steps_of, questions_of, steps_of
 
-from . import autorun, autorun_spend, task as task_ops
+from . import autorun, autorun_spend, task as task_ops, taskreview
 from .common import CommandError
 
 CLAUDE = "claude"
@@ -199,6 +199,9 @@ def card(root: Path, task: str) -> Dict[str, Any]:
     ended = parse((stopped or {}).get("at"))
     on = found["autorun"] == "on"
     budget = found["budget"]
+    cps = taskreview.checkpoints(root, task, data)
+    here = taskreview.current(cps)
+    checkpoint = dict(here, review=here["n"] if here["kind"] == "review" else 0) if here is not None else None  # `review` is what the page's check row reads: n, or 0 for a self-check
     return {
         "task": task, "autorun": found["autorun"], "has_run": bool(run.get("started_at")), "show": bool(run.get("started_at")) and (on or (ended is not None and (now - ended).total_seconds() < RECENT_S)),
         "done": found["steps_done"], "parked": found["parked"], "left": len(open_left), "total": found["steps_total"],
@@ -207,6 +210,6 @@ def card(root: Path, task: str) -> Dict[str, Any]:
         "spent": spent_of(root, task, data, run, found["spent_credits"]), "budget_add": budget.get("add_credits") if budget else None, "task_credits": found["task_credits"], "cost_readable": found["cost_readable"],
         "left_s": left_seconds(run, now) if on else None, "pushed": found["pushed"], "max_steps": found["max_steps"], "relay": (found["relay"] or {}).get("count", 0), "pits": found["pits"],
         "warnings": [str(item) for item in found["warnings"]], "start": run.get("start") if isinstance(run.get("start"), dict) else None, "notes": found["notes"],
-        "questions_open": found["questions_open"], "questions_total": len(questions), "questions_file": "QUESTIONS.md" if questions else "",
+        "checkpoint": checkpoint, "questions_open": found["questions_open"], "questions_total": len(questions), "questions_file": "QUESTIONS.md" if questions else "",
         "stopped": stopped, "rows": rows[-ROWS_SHOWN:], "rows_cut": max(0, len(rows) - ROWS_SHOWN), "as_of": now.isoformat(),
     }

@@ -465,6 +465,16 @@ class DeskTests(ServeCase):
         self.assertIn("approve-plan", [item["action"] for item in desk["actions"]])
         self.assertTrue(desk["history"])
 
+    def test_a_self_check_round_is_not_listed_among_the_rounds_of_the_reviewer(self) -> None:
+        from modules.task import taskreview
+
+        with task_ops.locked(self.root, TASK) as data:
+            rounds = taskreview.state_of(data)["rounds"]
+            rounds.append({"number": 1, "task_round": data["round"], "kind": "self", "checkpoint": 1, "verdict": "PASS", "note": "read it", "started_at": "2026-12-02T00:00:00Z"})
+            rounds.append({"number": 2, "task_round": data["round"], "ordinal": 1, "verdict": "FAIL", "digest": "x", "started_at": "2026-12-02T00:01:00Z"})
+        found = taskdesk.reviews(self.root, TASK, task_ops.read(self.root, TASK))
+        self.assertEqual([item["number"] for item in found["rounds"]], [2])
+
     def test_the_overview_leaves_out_what_is_still_the_templates_text(self) -> None:
         """1.7.38 (C11 T2-05): `Updated: <yyyy-mm-dd>` and the empty sections of a closed Q&A task were shown as if the agent had written them. The file is not changed."""
         text = ("# TASK: q\n\n- **Kind**: Q&A\n- **Updated**: <yyyy-mm-dd>\n- **Status**: <in progress / done>\n- **Doing now**: <one sentence>\n- **Next step**: ship it\n\n"

@@ -113,6 +113,17 @@ class WorkerCallTests(HookCase):
         self.hook(post_tool(SESSION, "Agent", dict(WORKER, model="m")))  # the end of the tool call
         self.assertNotIn("worker_open", self.run_state())  # (a fourth call would meet the stall rule: three calls with no tick)
 
+    def test_a_call_for_a_step_after_an_unpassed_checkpoint_is_denied_with_its_name_and_a_call_before_it_is_not(self) -> None:
+        self.prepare(todo="# TODO\n\n- [x] 改 a.sql [check]\n- [ ] 写测试说明\n- [ ] 收尾\n")
+        self.on()
+        out = self.call(prompt="写测试说明: 第 2 步")
+        self.assertEqual(self.decision(out), "deny")
+        self.assertIn("第 1 步后的检查点", self.reason(out))
+        self.assertIn("review start --checkpoint 1", self.reason(out))
+        self.assertEqual((self.ledger(), self.run_state()["state"]), ([], "on"), "no start line, and the run goes on")
+        self.assertEqual(self.call(prompt="改 a.sql 再看一遍"), {})
+        self.assertEqual(self.ledger()[0]["step"], 1)
+
     def test_a_step_not_in_the_prompt_is_null(self) -> None:
         self.prepare()
         self.on()

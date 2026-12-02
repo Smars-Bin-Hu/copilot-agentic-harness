@@ -6264,5 +6264,18 @@
   "wizard.b.sub": "开：你只设大脑档位；harness 选模型、决定什么时候换。以后可以在 Settings 里改。",
   "wizard.b.skipnote": "保持开着，不设最高档位。Settings › You › Preference 可以改。",
   "wizard.v.brain": "成本优化",
-  "br.tell": "告诉 agent…"
+  "br.tell": "告诉 agent…",
+  "review.checkpoint.unknown": "第 {after} 步后面没有检查点。计划里的检查点在这些步骤之后：{marks}。",
+  "review.checkpoint.next": "第 {after} 步后的检查点还差 {left} 次通过（要连续通过 {n} 次，每次换一个新的 reviewer）。运行 `{command} task review start --checkpoint {after}`，再调用 reviewer。它通过之前，不要开始第 {after} 步之后的步骤。",
+  "review.checkpoint.limit": "第 {after} 步后的检查点，检查次数用完了：已经查了 {used} 次，上限是 {limit} 次，还没有通过。不要再查它。把问题作为这一步的问题写进 {task}/QUESTIONS.md。",
+  "review.self.next": "独立检查关着，所以第 {after} 步后的检查点是自查。对照 {task}/REQ.md 和计划，读第 {after} 步之前各步的成果，然后运行 `{command} task review self --verdict PASS|FAIL --note \"<一行：你查了什么、发现了什么>\"`。还剩 {left} 次检查。",
+  "review.self.pass": "第 {after} 步后检查点的自查已记录：PASS。接着做。",
+  "review.self.fail": "第 {after} 步后检查点的自查已记录：FAIL。按 note 里的问题改，再运行 `task review self`。还剩 {left} 次检查。",
+  "review.self.verdict": "结论是 PASS 或 FAIL：`--verdict PASS|FAIL`。",
+  "review.self.note": "用一行写你查了什么、发现了什么：`--note \"<一行>\"`。",
+  "review.self.on": "{task} 的独立检查是开着的：用 `task review start` 和 reviewer。`task review self` 只用于检查关着的任务。",
+  "review.self.no_plan": "{task}/TODO.md 里没有步骤，计划没有可查的检查点。",
+  "review.self.done": "第 {after} 步后的检查点已经通过：不用再查。",
+  "autorun.next.checkpoint": "到第 {after} 步后的检查点为止，每一步都做完或停靠了。先查这个检查点，再做它后面的步骤。{next}",
+  "autorun.deny.checkpoint": "已拒绝：第 {step} 步在第 {after} 步后的检查点之后，而那个检查点还没有通过。先查它。{next}"
 }

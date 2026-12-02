@@ -21,7 +21,7 @@ import test_chatsend
 from test_vslink import until
 
 from core import autorunfiles, logs
-from modules.task import autorun, autorun_board, autorun_start, task as task_ops, tasktrace, vslink
+from modules.task import autorun, autorun_board, autorun_start, task as task_ops, taskreview, tasktrace, vslink
 
 TODO = "# TODO\n\n- [ ] edit a.sql (model: claude-sonnet-5.5)\n- [ ] write the test note\n"
 GPT = {"id": "gpt-6-luna", "name": "GPT 6 Luna", "policyState": "enabled", "configSchema": {"properties": {"thinkingLevel": {"enum": ["low", "medium"], "default": "low"}}}}
@@ -199,6 +199,18 @@ class CardTests(BoardCase):
         self.assertEqual((card["autorun"], card["show"], card["stopped"]["why"]), ("off", True, "person"))
         self.assertTrue(card["stopped"]["text"])
         self.assertIsNone(card["current"])
+
+    def test_the_card_carries_the_checkpoint_that_is_checked_now_with_review_and_used(self) -> None:
+        (self.root / TASK / "TODO.md").write_text("# TODO\n\n- [x] edit a.sql [check]\n- [ ] write the test note\n", encoding="utf-8")
+        self.assertEqual(self.post("/api/autorun/on", self.body())[0], 200)
+        card = self.request("GET", "/api/autorun?task=" + TASK, cookie=self.cookie)[1]["card"]
+        self.assertEqual(card["checkpoint"], {"after": 1, "kind": "review", "n": 1, "used": 0, "checks_max": 3, "passes": 0, "verdict": "open", "review": 1})
+        taskreview.set_by_person(self.root, TASK, 0, interactive=True)
+        card = self.request("GET", "/api/autorun?task=" + TASK, cookie=self.cookie)[1]["card"]
+        self.assertEqual((card["checkpoint"]["kind"], card["checkpoint"]["review"], card["checkpoint"]["n"], card["checkpoint"]["checks_max"]), ("self", 0, 1, 3), "review 0 is a self-check")
+        taskreview.self_check(self.root, TASK, "PASS", "read it")
+        card = self.request("GET", "/api/autorun?task=" + TASK, cookie=self.cookie)[1]["card"]
+        self.assertEqual((card["checkpoint"]["after"], card["checkpoint"]["verdict"]), (2, "todo"), "the first passed: the next one is shown")
 
     def test_the_rows_of_an_earlier_run_are_left_out_and_a_task_with_no_run_shows_no_card(self) -> None:
         card = self.request("GET", "/api/autorun?task=" + TASK, cookie=self.cookie)[1]["card"]

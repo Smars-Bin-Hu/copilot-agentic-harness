@@ -799,5 +799,180 @@ class PromoteGateTests(TaskCase):
         self.assertIn("FAIL", text)
 
 
+class CheckpointTests(ReviewCase):
+    """Checkpoints (autorun-one-go, step 4): a `[check]` step has one after it, the last step always has one; each is counted on its own rounds; the checks off make a checkpoint a self-check."""
+
+    PLAN = "# TODO\n\n- [x] load the rows [check]\n- [x] clean them\n- [ ] write the note (files: RCA.md)\n"  # checkpoints after step 1 and after step 3 (the last)
+
+    def plan(self, text: Optional[str] = None) -> None:
+        (self.folder() / "TODO.md").write_text(self.PLAN if text is None else text, encoding="utf-8")
+
+    def rows(self) -> list:
+        return [(item["after"], item["kind"], item["n"], item["used"], item["checks_max"], item["passes"], item["verdict"]) for item in taskreview.checkpoints(self.root, JOB, task_ops.read(self.root, JOB))]
+
+    def marks(self) -> list:
+        return [item.get("checkpoint") for item in self.review_state()["rounds"]]
+
+    def test_an_old_plan_has_one_checkpoint_at_the_end_and_a_check_mark_adds_one(self) -> None:
+        self.job(1)
+        self.assertEqual(self.rows(), [], "no TODO.md: no steps, no checkpoint")
+        self.plan("# TODO\n\n- [ ] one\n- [ ] two\n- [ ] three\n")
+        self.assertEqual(self.rows(), [(3, "review", 1, 0, 3, 0, "todo")])
+        self.plan()
+        self.assertEqual([item[0] for item in self.rows()], [1, 3])
+        self.assertEqual([item[6] for item in self.rows()], ["open", "todo"], "step 1 is done: the first checkpoint is checked now")
+
+    def test_each_checkpoint_counts_its_own_passes_and_checks(self) -> None:
+        self.job(2)
+        self.plan()
+        self.check(PASS)
+        self.assertEqual(self.rows(), [(1, "review", 2, 1, 4, 1, "open"), (3, "review", 2, 0, 4, 0, "todo")])
+        self.check(FAIL)
+        self.check(PASS)
+        self.check(PASS)
+        self.assertEqual(self.rows()[0], (1, "review", 2, 4, 4, 2, "pass"), "n + 2 = 4 checks, 2 passes in a row at the end")
+        self.assertEqual(self.rows()[1][3:], (0, 4, 0, "todo"), "the other checkpoint has used nothing (its last step is not done yet)")
+        self.assertEqual(self.marks(), [1, 1, 1, 1])
+        started = self.start()
+        self.assertEqual((started["checkpoint"], started["passes"], started["checks_used"], started["checks_limit"]), (3, 0, 0, 4), "the next check is the current one: the last checkpoint, counted from zero")
+        self.assertEqual(self.marks()[-1], 3)
+
+    def test_a_checkpoint_stays_passed_when_the_work_changes_after_it_and_the_last_one_does_not(self) -> None:
+        self.job(1)
+        self.plan()
+        self.check(PASS)
+        self.result("v2")
+        self.check(PASS)
+        self.assertEqual([item[6] for item in self.rows()], ["pass", "pass"])
+        self.result("v3")
+        self.assertEqual([item[6] for item in self.rows()], ["pass", "open"], "the first stays passed; the last is counted on the result as it is now")
+        self.assertEqual(taskreview.summary(self.root, JOB, task_ops.read(self.root, JOB))["passes"], 0)
+
+    def test_checks_up_to_the_limit_of_one_checkpoint_do_not_use_the_other_ones(self) -> None:
+        self.job(1)
+        self.plan()
+        for _ in range(3):
+            self.check(FAIL)
+        self.assertEqual(self.rows()[0], (1, "review", 1, 3, 3, 0, "open"))
+        refused = self.refused("task", "review", "start")
+        self.assertIn("第 1 步后的检查点", refused)
+        started = self.cli_json("task", "review", "start", "--checkpoint", "3")
+        self.assertEqual((started["checkpoint"], started["checks_used"], started["checks_limit"]), (3, 0, 3), "a check opened is not used until it is finished")
+        self.assertIn("没有检查点", self.refused("task", "review", "start", "--checkpoint", "2"))
+
+    def test_the_person_extends_the_checkpoint_that_is_checked_now(self) -> None:
+        self.job(1)
+        self.plan()
+        for _ in range(3):
+            self.check(FAIL)
+        self.person(taskreview.extend, 2)
+        self.assertEqual(self.review_state()["extras"], {"1": 2})
+        self.assertEqual([(item[0], item[4]) for item in self.rows()], [(1, 5), (3, 3)])
+        self.check(PASS)
+        self.assertEqual(self.rows()[0][6], "pass")
+        self.person(taskreview.extend, 1)
+        self.assertEqual([(item[0], item[4]) for item in self.rows()], [(1, 5), (3, 4)])
+
+    def test_the_old_single_extra_counts_for_the_last_checkpoint(self) -> None:
+        self.job(1)
+        self.plan()
+        self.review_state()  # the state exists
+        with task_ops.locked(self.root, JOB) as data:
+            data["review"]["extra"] = 2
+        self.assertEqual([(item[0], item[4]) for item in self.rows()], [(1, 3), (3, 5)])
+        self.assertEqual(taskreview.summary(self.root, JOB, task_ops.read(self.root, JOB))["checks_limit"], 5)
+
+    def test_a_round_with_no_checkpoint_field_belongs_to_the_last_checkpoint(self) -> None:
+        self.job(1)
+        self.plan()
+        self.check(PASS)
+        with task_ops.locked(self.root, JOB) as data:  # an old record: the round was written before rounds carried a checkpoint
+            data["review"]["rounds"][0].pop("checkpoint")
+        rows = self.rows()
+        self.assertEqual((rows[0][3], rows[0][6]), (0, "open"))
+        self.assertEqual((rows[1][3], rows[1][5], rows[1][6]), (1, 1, "pass"))
+        info = taskreview.summary(self.root, JOB, task_ops.read(self.root, JOB))
+        self.assertEqual((info["passes"], info["checks_used"]), (1, 1))
+        self.assertTrue(taskreview.satisfied(self.root, JOB, task_ops.read(self.root, JOB)))
+
+    def test_a_plan_with_no_steps_counts_every_round_together_as_before(self) -> None:
+        self.job(2)
+        self.check(PASS)
+        self.check(PASS)
+        self.assertEqual(self.marks(), [None, None])
+        self.assertEqual(taskreview.summary(self.root, JOB, task_ops.read(self.root, JOB))["passes"], 2)
+        self.assertTrue(taskreview.satisfied(self.root, JOB, task_ops.read(self.root, JOB)))
+
+    def test_the_promote_gate_reads_the_last_checkpoint_alone(self) -> None:
+        self.job(1)
+        self.plan()
+        self.check(PASS)  # the first checkpoint
+        self.assertFalse(taskreview.satisfied(self.root, JOB, task_ops.read(self.root, JOB)))
+        self.check(PASS)
+        self.assertTrue(taskreview.satisfied(self.root, JOB, task_ops.read(self.root, JOB)))
+
+    def test_parked_checkpoints_are_read_from_parked_at(self) -> None:
+        self.job(1)
+        self.plan()
+        with task_ops.locked(self.root, JOB) as data:
+            data["review"]["parked_at"] = [1]
+        self.assertEqual([item[6] for item in self.rows()], ["parked", "todo"])
+        self.assertEqual(taskreview.current(taskreview.checkpoints(self.root, JOB, task_ops.read(self.root, JOB)))["after"], 3)
+
+
+class SelfCheckTests(ReviewCase):
+    """With the checks off a checkpoint is a self-check: `task review self`, a round with `kind: self`, n 1, the limit 1 + extra_checks; it never gates the promote."""
+
+    PLAN = CheckpointTests.PLAN
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.job(0)
+        (self.folder() / "TODO.md").write_text(self.PLAN, encoding="utf-8")
+
+    def own(self, verdict: str = "PASS", note: str = "read the rows against REQ.md", *extra: str) -> Dict[str, Any]:
+        return self.cli_json("task", "review", "self", "--verdict", verdict, "--note", note, *extra)
+
+    def rows(self) -> list:
+        return [(item["after"], item["kind"], item["n"], item["used"], item["checks_max"], item["passes"], item["verdict"]) for item in taskreview.checkpoints(self.root, JOB, task_ops.read(self.root, JOB))]
+
+    def test_a_self_check_is_a_round_with_no_reviewer_and_no_package(self) -> None:
+        self.assertEqual(self.rows(), [(1, "self", 1, 0, 3, 0, "open"), (3, "self", 1, 0, 3, 0, "todo")])
+        done = self.own()
+        self.assertEqual((done["checkpoint"], done["verdict"], done["kind"], done["checks_used"], done["checks_limit"]), (1, "PASS", "self", 1, 3))
+        entry = self.review_state()["rounds"][0]
+        self.assertEqual((entry["kind"], entry["checkpoint"], entry["verdict"], entry["note"]), ("self", 1, "PASS", "read the rows against REQ.md"))
+        self.assertNotIn("REVIEW", self.names(), "no package, no snapshot")
+        self.assertEqual(self.rows(), [(1, "self", 1, 1, 3, 1, "pass"), (3, "self", 1, 0, 3, 0, "todo")])
+        self.assertEqual(taskreview.done_now(task_ops.read(self.root, JOB)), [], "a self-check is no check of a reviewer")
+
+    def test_a_fail_is_one_used_check_of_three_and_the_fourth_is_refused(self) -> None:
+        for _ in range(3):
+            self.assertEqual(self.own("FAIL", "the totals are off")["verdict"], "FAIL")
+        self.assertEqual(self.rows()[0], (1, "self", 1, 3, 3, 0, "open"))
+        self.assertIn("第 1 步后的检查点", self.refused("task", "review", "self", "--verdict", "PASS", "--note", "x"))
+        self.assertEqual(self.own("PASS", "last checkpoint", "--checkpoint", "3")["checkpoint"], 3)
+
+    def test_what_is_refused(self) -> None:
+        self.assertIn("PASS 或 FAIL", self.refused("task", "review", "self", "--verdict", "MAYBE", "--note", "x"))
+        self.assertIn("一行", self.refused("task", "review", "self", "--verdict", "PASS", "--note", "  "))
+        self.assertIn("没有检查点", self.refused("task", "review", "self", "--verdict", "PASS", "--note", "x", "--checkpoint", "2"))
+        self.own()
+        self.assertIn("已经通过", self.refused("task", "review", "self", "--verdict", "PASS", "--note", "x", "--checkpoint", "1"))
+        self.say("[review]=1 查一下")
+        self.assertIn("独立检查是开着的", self.refused("task", "review", "self", "--verdict", "PASS", "--note", "x"))
+
+    def test_a_plan_with_no_steps_has_nothing_to_check(self) -> None:
+        (self.folder() / "TODO.md").write_text("# TODO\n", encoding="utf-8")
+        self.assertIn("没有步骤", self.refused("task", "review", "self", "--verdict", "PASS", "--note", "x"))
+
+    def test_the_self_check_never_gates_the_promote(self) -> None:
+        for _ in range(3):
+            self.own("FAIL", "bad")
+        self.assertTrue(taskreview.satisfied(self.root, JOB, task_ops.read(self.root, JOB)))
+        self.assertEqual(taskreview.summary(self.root, JOB, task_ops.read(self.root, JOB))["checks_used"], 0)
+        self.assertIn("没有开启独立检查", self.refused("task", "review", "start"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -163,6 +163,21 @@ class BoardTests(test_boardacts.ActsCase):
         self.assertEqual(data["calls"], [])
         self.assertEqual((data["status"]["workers"], data["status"]["credits"]), (2, 20))
 
+    def test_the_read_gives_the_checkpoints_and_which_step_has_one(self) -> None:
+        (self.task / "TODO.md").write_text("# TODO\n\n- [x] one [check]\n- [ ] two\n- [ ] three\n", encoding="utf-8")
+        cookie = self.pair()
+        status, data, _ = self.request("GET", "/api/subagents?task=" + NAME, cookie=cookie)
+        self.assertEqual(status, 200, data)
+        self.assertEqual([(step["n"], step["check"]) for step in data["steps"]], [(1, True), (2, False), (3, True)])
+        self.assertEqual(data["checkpoints"], [
+            {"after": 1, "kind": "self", "n": 1, "used": 0, "checks_max": 3, "passes": 0, "verdict": "open"},
+            {"after": 3, "kind": "self", "n": 1, "used": 0, "checks_max": 3, "passes": 0, "verdict": "todo"},
+        ], "the checks are off: self-checks, n 1, at most 3")
+        self.post("/api/subagents", {"task": TASK, "review": 2})
+        data = self.request("GET", "/api/subagents?task=" + NAME, cookie=cookie)[1]
+        self.assertEqual([(item["kind"], item["n"], item["checks_max"]) for item in data["checkpoints"]], [("review", 2, 4), ("review", 2, 4)])
+        self.assertEqual(set(data["checkpoints"][0]), {"after", "kind", "n", "used", "checks_max", "passes", "verdict"})
+
     def test_the_row_of_the_board_carries_the_status(self) -> None:
         self.post("/api/subagents", {"task": TASK, "workers": 2, "credits": 20})
         from modules.task import taskagents

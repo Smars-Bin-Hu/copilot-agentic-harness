@@ -9,7 +9,7 @@
   task pause|resume                          a person puts a task aside and takes it back (tasklife.py)
   task handoff tests|run --env E | clear     the agent hands the tests of an environment, or a run before the write-back, to the person; the board says it waits (tasklife.py)
   task approve-plan|confirm-req|approve-promote|recover  a person at a terminal
-  task review start|status|after             independent checks, `[review]=n` (taskreview.py); after: of a closed task; set|extend|waive|dismiss: a person at a terminal
+  task review start|status|self|after        independent checks, `[review]=n` (taskreview.py); after: of a closed task; set|extend|waive|dismiss: a person at a terminal
   task snapshot list|prune                   the copies made at the gates (tasksnap.py)
   target list|show                           the target repositories (policy target.json): where they are, what their base branch is
   target refs <name>...                      where names are used: every target repository and the knowledge base, in one search (refs.py)
@@ -255,7 +255,12 @@ def register_task(subparsers: Any) -> None:
         item.set_defaults(handler=handler)
         return item
 
-    add_review("start", "snapshot the result, write REVIEW/round-NNN/package.md and open the check; then call the reviewer", lambda a: taskreview.start(repo_root(), a.task))
+    start = add_review("start", "snapshot the result, write REVIEW/round-NNN/package.md and open the check; then call the reviewer", lambda a: taskreview.start(repo_root(), a.task, a.checkpoint))
+    start.add_argument("--checkpoint", type=int, default=None, help="the step number of the checkpoint to check (a `[check]` step of TODO.md, or the last step); left out, the checkpoint that is checked now")
+    own = add_review("self", "the checks are off: record the self-check of a checkpoint, PASS or FAIL with one line of what you checked (no reviewer, no person needed)", lambda a: taskreview.self_check(repo_root(), a.task, a.verdict, a.note, a.checkpoint))
+    own.add_argument("--verdict", required=True, help="PASS or FAIL")
+    own.add_argument("--note", required=True, help="one line: what you checked and found")
+    own.add_argument("--checkpoint", type=int, default=None, help="the step number of the checkpoint; left out, the checkpoint that is checked now")
     add_review("status", "n, the passes that count now, the checks used and what comes next", lambda a: taskreview.status(repo_root(), a.task))
     after = review_commands.add_parser("after", help="check a closed task after the close, as many times as the person asked ([review]=n in their prompt, or set on its page): binds this session to it; then review start and the reviewer. The task stays closed")
     after.add_argument("name", help="the closed task (its name or folder)")

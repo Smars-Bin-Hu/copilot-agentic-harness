@@ -249,7 +249,7 @@ def set_by_person(root: Path, raw_task: str = "", review: Any = None, workers: A
 
 
 def view(root: Path, task: str) -> Dict[str, Any]:
-    """`GET /api/subagents?task=T` (SUBAGENTS-API section 4): the steps of the plan with their files and the call that runs each, the worker calls of the run ledger (paired, with their summaries), and the status.
+    """`GET /api/subagents?task=T` (SUBAGENTS-API section 4): the steps of the plan with their files, whether a checkpoint follows each (`check`) and the call that runs each, the checkpoints (AUTORUN-API section 4), the worker calls of the run ledger (paired, with their summaries), and the status.
     The ledger is the one the worker calls write; a task that never ran a worker has no calls. A read: nothing is saved."""
     from core.autorunfiles import steps_of
 
@@ -262,7 +262,7 @@ def view(root: Path, task: str) -> Dict[str, Any]:
         call.setdefault("files_hook_only", False)
     running = {row.get("step"): row.get("call") for row in calls if row.get("result") == "running"}
     steps = [
-        {"n": step["n"], "text": step["text"], "files": list(step.get("files") or []), "done": step["done"], "parked": step["parked"], "running_call": running.get(step["n"])}
+        {"n": step["n"], "text": step["text"], "files": list(step.get("files") or []), "done": step["done"], "parked": step["parked"], "check": bool(step.get("check")), "running_call": running.get(step["n"])}
         for step in steps_of(root, task)
     ]
-    return {"steps": steps, "calls": calls, "status": status_of(data, running=autorun.open_workers(data), root=root)}
+    return {"steps": steps, "checkpoints": taskreview.checkpoints(root, task, data), "calls": calls, "status": status_of(data, running=autorun.open_workers(data), root=root)}

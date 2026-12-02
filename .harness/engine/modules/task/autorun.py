@@ -104,9 +104,10 @@ def wants_promote(root: Path, task: str, data: Dict[str, Any]) -> bool:
 
 
 def progress(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any]) -> List[Any]:
-    """What must move for a push to count: steps ticked or parked, checks used, passes, the promote state."""
+    """What must move for a push to count: steps ticked or parked, checks used, passes, the promote state, the rounds of every checkpoint (an earlier checkpoint's check moves nothing in `info`)."""
     steps = steps_of(root, task)
-    return [len([step for step in steps if step["done"]]), len([step for step in steps if step["parked"]]), info["checks_used"], info["passes"], (data.get("promote") or {}).get("state", "none")]
+    return [len([step for step in steps if step["done"]]), len([step for step in steps if step["parked"]]), info["checks_used"], info["passes"], (data.get("promote") or {}).get("state", "none"),
+            len(taskreview.state_of(data)["rounds"])]
 
 
 def credits_spent(root: Path, task: str, data: Dict[str, Any]) -> Optional[float]:
@@ -353,8 +354,9 @@ def fact_reason(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any
             return "budget"
     if subagents.over(data) is not None:
         return "budget"  # the Credits limit of the task (main agent and every subagent) is reached
-    passed = info["passes"] >= info["n"] or info["waived"]
-    if not passed and not info["pending_round"] and info["checks_used"] >= info["checks_limit"]:
+    cps = taskreview.checkpoints(root, task, data, info.get("digest") or None, walk=bool(info.get("digest")))
+    here = taskreview.current(cps)  # the checkpoint that is checked now: its own checks (n + 2 + what the person allowed) ran out without its passes
+    if here is not None and not info.get("pending_round") and here["used"] >= here["checks_max"]:
         return "review"
     return ""
 
@@ -381,6 +383,10 @@ def next_text(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any])
     Order: an open step, the open questions (one ask for all), a `[?]` whose questions are answered, the check, the promote plan."""
     steps = steps_of(root, task)
     open_steps = open_steps_of(steps)
+    cps = taskreview.checkpoints(root, task, data, info.get("digest") or None, walk=bool(info.get("digest")))
+    here = taskreview.current(cps)
+    if here is not None and here is not cps[-1] and (not open_steps or open_steps[0]["n"] > here["after"]):
+        return say("autorun.next.checkpoint", after=here["after"], task=task, next=taskreview.checkpoint_next(root, task, data, here))  # a checkpoint is a barrier: before any step after it
     if open_steps:
         return say("autorun.next.step", step=open_steps[0]["text"][:STEP_SHOWN], left=len(open_steps), task=task)
     asked = [item for item in questions_of(root, task) if item["open"]]
@@ -389,8 +395,8 @@ def next_text(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any])
     parked = [step for step in steps if step["parked"]]
     if parked:
         return say("autorun.next.parked", task=task, steps=", ".join(str(step["n"]) for step in parked))
-    if not (info["passes"] >= info["n"] or info["waived"]):
-        return say("autorun.next.review", next=taskreview.next_text(root, task, data))
+    if here is not None:  # the last checkpoint: today's final check (the reviewer), or a self-check when the checks are off
+        return say("autorun.next.review", next=taskreview.next_text(root, task, data) if here["kind"] == "review" else taskreview.checkpoint_next(root, task, data, here))
     if wants_promote(root, task, data) and (data.get("promote") or {}).get("state", "none") == "none":
         return say("autorun.next.promote", task=task)
     return ""
@@ -549,6 +555,11 @@ def admit(root: Path, task: str, tool_input: Dict[str, Any], tool_use_id: str, p
             return say("autorun.deny.busy") if cap == 1 else say("autorun.deny.busy_parallel", open=len(running), max=cap)
         prompt = str((tool_input or {}).get("prompt") or "")
         step = step_for(root, task, prompt)
+        if on and step:  # a checkpoint is a barrier: no step after a checkpoint that has not passed (or is not parked) is handed out
+            cps = taskreview.checkpoints(root, task, data, info.get("digest") or None, walk=bool(info.get("digest")))
+            here = taskreview.current(cps)
+            if here is not None and step["n"] > here["after"]:
+                return say("autorun.deny.checkpoint", after=here["after"], step=step["n"], task=task, next=taskreview.checkpoint_next(root, task, data, here))
         scope = list(step.get("files") or []) if step else []
         claims = run.get("claims") if isinstance(run.get("claims"), dict) else {}
         open_numbers = {call.get("n"): call for _key, call in running}

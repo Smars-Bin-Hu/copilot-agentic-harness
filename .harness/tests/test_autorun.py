@@ -224,6 +224,22 @@ class PushTests(AutorunCase):
         row = self.run_cli("task", "list")["tasks"][0]
         self.assertEqual(row["waiting_why"], "promote")  # the approval that waits says more than "autorun stopped"
 
+    def test_the_stop_hook_pushes_to_the_checkpoint_before_the_next_step_and_a_self_check_ends_the_run(self) -> None:
+        self.prepare(review=False, todo="# TODO\n\n- [ ] first [check]\n- [ ] second\n")
+        self.on()
+        (self.task / "TODO.md").write_text("# TODO\n\n- [x] first [check]\n- [ ] second\n", encoding="utf-8")
+        pushed = self.stop()
+        self.assertEqual(pushed.get("decision"), "block", pushed)
+        self.assertIn("review self", pushed["reason"])
+        self.assertNotIn("「second」", pushed["reason"])
+        self.run_cli("task", "review", "self", "--verdict", "PASS", "--note", "first step read against REQ.md")
+        self.assertIn("「second」", self.stop(stop_hook_active=True)["reason"])
+        (self.task / "TODO.md").write_text("# TODO\n\n- [x] first [check]\n- [x] second\n", encoding="utf-8")
+        self.assertIn("review self", self.stop(stop_hook_active=True)["reason"], "the last checkpoint is a self-check: the run is not done before it")
+        self.run_cli("task", "review", "self", "--verdict", "PASS", "--note", "the whole result read against REQ.md")
+        self.assertNotEqual(self.stop(stop_hook_active=True).get("decision"), "block")
+        self.assertEqual(self.run_state()["stopped"]["why"], "done")
+
     def test_the_prompt_says_autorun_is_on(self) -> None:
         self.prepare()
         self.on()
@@ -548,6 +564,95 @@ class NextTextOrderTests(AutorunCase):
         self.assertEqual(self.text(), "")
 
 
+class CheckpointBarrierTests(AutorunCase):
+    """A checkpoint is a barrier: when every step up to it is done or parked the agent is pushed to check it, and no step after it is handed out or called before it has passed."""
+
+    TODO = "# TODO\n\n- [ ] load the rows [check]\n- [ ] clean the rows\n- [ ] write the note\n"
+
+    def text(self) -> str:
+        data = self.data()
+        return autorun.next_text(self.root, TASK, data, autorun.taskreview.summary(self.root, TASK, data))
+
+    def todo(self, *marks: str) -> None:
+        lines = [("- [%s] " % mark) + text for mark, text in zip(marks, ("load the rows [check]", "clean the rows", "write the note"))]
+        (self.task / "TODO.md").write_text("# TODO\n\n" + "\n".join(lines) + "\n", encoding="utf-8")
+
+    def test_steps_up_to_the_checkpoint_are_handed_out_then_the_check_comes_first(self) -> None:
+        self.prepare(todo=self.TODO)
+        self.dev("notes.md", "v1\n")
+        self.assertIn("「load the rows」", self.text())
+        self.todo("x", " ", " ")
+        text = self.text()
+        self.assertNotIn("「clean the rows」", text, "the step after the checkpoint waits for it")
+        self.assertIn(autorun.say("autorun.next.checkpoint", after=1, next=autorun.taskreview.checkpoint_next(self.root, TASK, self.data(), autorun.taskreview.current(autorun.taskreview.checkpoints(self.root, TASK, self.data()))), task=TASK), text)
+        self.assertIn("review start --checkpoint 1", text)
+        self.pass_review()  # the default is the checkpoint that is checked now
+        self.assertEqual(self.data()["review"]["rounds"][0]["checkpoint"], 1)
+        self.assertIn("「clean the rows」", self.text())
+
+    def test_a_parked_step_before_the_checkpoint_does_not_hold_the_barrier_back(self) -> None:
+        self.prepare(todo=self.TODO)
+        self.dev("notes.md", "v1\n")
+        self.todo("?", " ", " ")
+        self.assertIn("review start --checkpoint 1", self.text())
+
+    def test_every_step_done_with_an_earlier_checkpoint_unpassed_checks_that_one_before_the_last(self) -> None:
+        self.prepare(todo=self.TODO)
+        self.dev("notes.md", "v1\n")
+        self.todo("x", "x", "x")
+        text = self.text()
+        self.assertIn("review start --checkpoint 1", text)
+        self.pass_review()
+        text = self.text()
+        self.assertIn("独立检查还没通过", text, "the last checkpoint is today's final check")
+        self.assertNotIn("--checkpoint", text)
+        self.pass_review()
+        self.assertEqual(self.text(), "")
+
+    def test_the_checks_off_make_the_checkpoints_self_checks_and_the_run_is_done_only_after_them(self) -> None:
+        self.prepare(review=False, todo=self.TODO)
+        self.on()
+        self.todo("x", " ", " ")
+        self.assertIn("review self", self.text())
+        self.run_cli("task", "review", "self", "--verdict", "PASS", "--note", "the rows load")
+        self.assertIn("「clean the rows」", self.text())
+        self.todo("x", "x", "x")
+        self.assertIn("review self", self.text(), "the last checkpoint is a self-check too")
+        self.run_cli("task", "review", "self", "--verdict", "PASS", "--note", "the note matches")
+        self.assertEqual(self.text(), "")
+
+    def test_a_worker_call_for_a_step_after_an_unpassed_checkpoint_is_refused_and_named(self) -> None:
+        self.prepare(todo=self.TODO)
+        self.on(options={"worker": {"default": "m-mid"}})
+        self.todo("x", " ", " ")
+        refused = autorun.on_subagent_call(self.root, TASK, {"model": "m-mid", "prompt": "clean the rows: do step 2"})
+        self.assertIsNotNone(refused)
+        self.assertIn("第 2 步", refused)
+        self.assertIn("第 1 步后的检查点", refused)
+        self.assertIn("review start --checkpoint 1", refused)
+        self.assertEqual(self.run_state().get("worker_calls", 0), 0, "a refused call is not counted")
+        self.assertEqual(self.run_state()["state"], "on", "a barrier ends nothing")
+        self.assertIsNone(autorun.on_subagent_call(self.root, TASK, {"model": "m-mid", "prompt": "load the rows again"}), "a step before the checkpoint is called as before")
+        autorun.ledger_end(self.root, TASK)
+        self.dev("notes.md", "v1\n")
+        self.pass_review()
+        self.assertIsNone(autorun.on_subagent_call(self.root, TASK, {"model": "m-mid", "prompt": "clean the rows: do step 2"}))
+
+    def test_an_earlier_checkpoint_with_its_checks_used_up_ends_the_run_as_a_review_stop(self) -> None:
+        """The stop reason `review` is per checkpoint now (step 5 turns it into a parked checkpoint with a question)."""
+        self.prepare(todo=self.TODO)
+        self.on()
+        self.todo("x", " ", " ")
+        self.dev("notes.md", "v1\n")
+        for _ in range(3):
+            self.run_cli("task", "review", "start")
+            autorun.taskreview.record(self.root, TASK, "VERDICT: FAIL\n- REQ.md:1 the rows are wrong | 依据：REQ.md:1")
+        data = self.data()
+        info = autorun.taskreview.summary(self.root, TASK, data)
+        self.assertEqual(info["checks_used"], 0, "the last checkpoint has used nothing")
+        self.assertEqual(autorun.fact_reason(self.root, TASK, data, info), "review")
+
+
 class StepScopeTests(AutorunCase):
     def test_files_and_model_notes_are_cut_from_the_step_in_either_order(self) -> None:
         todo = (
@@ -562,6 +667,24 @@ class StepScopeTests(AutorunCase):
         ])
         self.assertEqual([step["n"] for step in steps], [1, 2, 3, 4, 5, 6])
         self.assertEqual([step["done"] for step in steps][3:5], [False, True])
+
+    def test_a_check_mark_is_cut_from_the_step_wherever_it_stands_and_the_last_step_always_has_one(self) -> None:
+        todo = (
+            "# TODO\n\n- [ ] load rows [check]\n- [ ] [check] first word\n- [ ] middle [CHECK] here (files: a.sql) (model: m-a)\n- [x] done one (files: b.sql) [check] (model: m-b)\n"
+            "- [ ] plain\n- [ ] [check]\n- [?] last, no mark\n"
+        )
+        self.prepare(todo=todo)
+        steps = autorun.steps_of(self.root, TASK)
+        self.assertEqual([(step["n"], step["text"], step["check"]) for step in steps], [
+            (1, "load rows", True), (2, "first word", True), (3, "middle here", True), (4, "done one", True), (5, "plain", False), (6, "last, no mark", True),
+        ])
+        self.assertEqual((steps[2]["files"], steps[2]["model"], steps[3]["files"], steps[3]["model"]), (["a.sql"], "m-a", ["b.sql"], "m-b"))
+
+    def test_an_old_plan_with_no_check_mark_has_the_last_step_marked_and_an_empty_plan_none(self) -> None:
+        self.prepare(todo="# TODO\n\n- [ ] a\n- [ ] b\n- [ ] c\n")
+        self.assertEqual([step["check"] for step in autorun.steps_of(self.root, TASK)], [False, False, True])
+        self.prepare(todo="# TODO\n\n<nothing yet>\n")
+        self.assertEqual(autorun.steps_of(self.root, TASK), [])
 
     def test_the_models_of_the_steps_are_still_the_allowed_workers(self) -> None:
         self.prepare(todo="# TODO\n\n- [ ] a (files: DEV/a.sql) (model: m-x)\n")

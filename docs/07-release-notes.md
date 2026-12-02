@@ -36,7 +36,6 @@ To see which version you have: `harness --version`.
 - **Command hooks**: `.github/hooks/harness.json` is gone. The first board start after the upgrade removes the harness's own copy; a copy you changed stays and `harness doctor` warns. The doctor checks for the hook file and the `PostToolUse` matcher are dropped.
 - **Allow all in board chats**: the Permissions choice is gone from the chat settings, autorun Start no longer sets it, and the gate refuses an agent's command or write that would switch a chat to it. A chat you set to Allow all in the VS Code editor is not run by the harness.
 - **Where things moved on the board** (1.9.0): the terminal is in the top bar beside search, no longer in the account menu; filter and sort are in the menu behind the three dots; the board's totals are in the numbers mark; the board report opens from search (Cmd K or Ctrl K). **Models: Harness / Me** is now the switch **Harness cost optimization** (on = Harness, off = Me); your saved choice is kept.
-- **Known in 1.9.0**: right after the board moves a task to a new chat, the brain slider may read the cache as cold and change the model a message early. A fix is tested and comes with the next version.
 - **Known risk**: with no extension, reads and read-only commands still run until the board stops the turn. Chats opened in the VS Code editor are not covered. All of it, and what to do instead: [14 What is not supported](14-not-supported.md).
 
 ## 1.8.61 (1.8.0 – 1.8.61, 2026-11-17 – 2026-11-27)

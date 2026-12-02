@@ -1518,6 +1518,13 @@ class VsLink:
             ids |= ahp.sdk_ids(held["state"])
         return ids
 
+    def sdk_ids(self, task: str) -> List[str]:
+        """(1.9) The Copilot session ids of the chat `task` is bound to, as the host's turns gave them (the first model call of a chat gives its id). Empty: no chat, or no call yet.
+        The task's own `sessions` learn a chat only when a hook of the harness runs in it, so a chat the board opened (go on in a new chat) is not there until then."""
+        with self.lock:
+            binding = self.bound.get(task) if self.ready else None
+            return sorted(self._sdk_of(binding["session"], binding.get("chat"))) if binding and binding.get("session") else []
+
     def _ids_of(self, session: str, chat: Any) -> Set[str]:
         """(under the lock) The ids a hook may name this chat by: its Copilot session ids, and the tail of its address (the same id on a host that does not tell them apart)."""
         return {self._tail(session)} | self._sdk_of(session, chat)

@@ -143,7 +143,19 @@ def cache_of(view: Dict[str, Any], seen: Optional[Dict[str, Any]], now: float, h
     return "warm" if now + (margin if isinstance(margin, (int, float)) and not isinstance(margin, bool) else 0) < until else "cold"
 
 
-def session_path(data: Optional[Dict[str, Any]]) -> Optional[Path]:
+def session_path(data: Optional[Dict[str, Any]], ids: Any = None) -> Optional[Path]:
+    """The Copilot record of the chat a message goes to. `ids`: the Copilot session ids of the bound chat, as the board's link knows them (`VsLink.sdk_ids`); of those with a record, the newest.
+    Without one, the newest session the task itself recorded. (Real host, 2026-12-01: after the board opened a new chat, the task still named the old one, whose cache had run out,
+    so a warm new chat was taken as cold and its model changed at once.)"""
+    found = []
+    for ident in ids if isinstance(ids, list) else []:
+        try:
+            path = copilot_events.events_path(str(ident))
+            found.append((path.stat().st_mtime, path))
+        except Exception:  # noqa: BLE001 - an id with no record: the next one
+            continue
+    if found:
+        return max(found)[1]
     sessions = [item for item in (data or {}).get("sessions") or [] if isinstance(item, dict) and item.get("session_id")]
     try:
         return copilot_events.events_path(str(sessions[-1]["session_id"])) if sessions else None
@@ -273,7 +285,7 @@ def collect(root: Path, data: Optional[Dict[str, Any]], view: Optional[Dict[str,
         return out
     try:
         if seen == "read":
-            seen = record(session_path(data))
+            seen = record(session_path(data, view.get("sdk")))
         used = (view.get("context") or {}).get("used") if isinstance(view.get("context"), dict) else None
         out["current"] = str(view.get("model") or (seen or {}).get("model") or "")
         out["history"] = int(used) if isinstance(used, (int, float)) and not isinstance(used, bool) else None
@@ -297,7 +309,11 @@ def collect_live(root: Path, link: Any, task: str, data: Optional[Dict[str, Any]
     except Exception:  # noqa: BLE001
         pass
     try:
-        view = link.chat_of(task) or {}
+        view = dict(link.chat_of(task) or {})
+        try:
+            view["sdk"] = list(link.sdk_ids(task))
+        except Exception:  # noqa: BLE001 - a link without ids (a test's small link): the task's own sessions
+            pass
         if view.get("bound") and view.get("model"):
             with link.lock:
                 binding = link.bound.get(task) or {}

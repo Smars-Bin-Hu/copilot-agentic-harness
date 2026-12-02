@@ -16,6 +16,7 @@ To see which version you have: `harness --version`.
 - **The board checks before it sends**: extensions must be able to load (the agent host setting `canvasesEnabled`, the extension files as accepted). When not, nothing is sent, the task says why, and one button fixes it (**Turn on and send**, or **Check again**).
 - **The board stops a turn nobody judges**: the extension did not connect in 30 seconds, went away, or a call waits for Copilot's own confirmation. The task page shows it in the starting card, the yellow card and the red bar.
 - **Doctor reports the extension**: its files, the events it answers, and which board chats are connected (from `.harness/runtime/presence.json`).
+- **The brain slider**: you set how hard the agent thinks (Off, Deep, Smart, Max) and the harness picks the model, the effort and the window, changes the model at a cheap moment, opens a large window only when the task needs it, and may compact or move the task to a new chat before a message; **Models: Me** in Settings gives the manual choices back. See [02 Features](02-features.md#how-hard-the-agent-thinks-the-brain-slider).
 
 ### Fixed
 

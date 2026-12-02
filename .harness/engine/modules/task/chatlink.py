@@ -143,5 +143,7 @@ def adopt(root: Any, task: str, made: Dict[str, Any]) -> Optional[Dict[str, Any]
         if model:
             found["model"] = model
         data["chat"] = found
+        if made.get("think") and not isinstance(data.get("think"), dict):  # (1.9) the thinking level set in the New task form: kept on the task, as a level set later is
+            data["think"] = {"level": made["think"], "at": utc_now()}
         atomic_write(path, data)
         return found

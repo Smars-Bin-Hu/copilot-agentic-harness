@@ -848,7 +848,7 @@ class VsLink:
         resource = "ahp-session:/" + str(uuid.uuid4())
         made = {"name": plan["name"], "kind": plan["kind"], "source": plan["source"], "lang": plan["lang"], "permission": plan["permission"], "model": plan["model"], "text": text,
                 "files": chatsend.listed(attachments or []), "session": resource, "chat": "", "title": "", "made_at": utc_now(), "clock": time.monotonic(),
-                "keep_model": plan.get("keep_model", True), "then": plan.get("then") or "", "stage": "asking", "stage_at": utc_now(), "stage_clock": time.monotonic(), "error": "",
+                "keep_model": plan.get("keep_model", True), "think": plan.get("think") or 0, "then": plan.get("then") or "", "stage": "asking", "stage_at": utc_now(), "stage_clock": time.monotonic(), "error": "",
                 "approve": plan["approve"], "initiator": "", "cid": clean_cid(cid)}
         job = Job("create", "", text, plan["model"], dict(plan, session=resource, made=made), attachments)
         if made["name"]:
@@ -1518,6 +1518,13 @@ class VsLink:
             ids |= ahp.sdk_ids(held["state"])
         return ids
 
+    def sdk_ids(self, task: str) -> List[str]:
+        """(1.9) The Copilot session ids of the chat `task` is bound to, as the host's turns gave them (the first model call of a chat gives its id). Empty: no chat, or no call yet.
+        The task's own `sessions` learn a chat only when a hook of the harness runs in it, so a chat the board opened (go on in a new chat) is not there until then."""
+        with self.lock:
+            binding = self.bound.get(task) if self.ready else None
+            return sorted(self._sdk_of(binding["session"], binding.get("chat"))) if binding and binding.get("session") else []
+
     def _ids_of(self, session: str, chat: Any) -> Set[str]:
         """(under the lock) The ids a hook may name this chat by: its Copilot session ids, and the tail of its address (the same id on a host that does not tell them apart)."""
         return {self._tail(session)} | self._sdk_of(session, chat)
@@ -1873,10 +1880,15 @@ class VsLink:
                     continue
                 sent: List[Optional[BaseException]] = []
 
-                def send(text: str, model: Optional[Dict[str, Any]], task: str = task) -> Optional[BaseException]:
+                def send(text: str, model: Optional[Dict[str, Any]], task: str = task, data: Dict[str, Any] = data) -> Optional[BaseException]:
+                    think = None
+                    if text != autorun_relay.COMPACT_TEXT:  # 1.9: the relay follows the brain level like any message of the board; a /compact names no model
+                        model, think = self._relay_model(task, data, model)
                     job = Job("relay", task, text, model)
                     self._do(link, job)  # on this thread: it looks at the binding and the chat again, and refuses rather than guess
                     sent.append(job.error)
+                    if job.error is None and think is not None:
+                        self._relay_sent(task, text, model, think)
                     return job.error
 
                 autorun_relay.step(self.root, task, state, status, windows, send)
@@ -1886,6 +1898,29 @@ class VsLink:
                 raise
             except Exception:  # noqa: BLE001 - a helper: the run waits for the next look
                 self.relay_hold[task] = time.monotonic() + RELAY_HOLD
+
+    def _relay_model(self, task: str, data: Dict[str, Any], model: Optional[Dict[str, Any]]) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+        """(1.9) The model of a relay: what the task's brain level gives (`thinkfacts.pick`), and the decision to record. No decision (mode `me`, the host lists no model of the task's
+        tier, any failure): the chat's own model goes, as before."""
+        try:
+            from . import thinkfacts  # it reads this link: loaded when a relay goes
+
+            chosen, think = thinkfacts.pick(self.root, self, task, data)
+        except Exception:  # noqa: BLE001 - a helper: the relay goes on the chat's model
+            return model, None
+        if think is None or think.get("reason") == "no_models" or chosen is None:
+            return model, think
+        return chosen, think
+
+    def _relay_sent(self, task: str, text: str, model: Optional[Dict[str, Any]], think: Dict[str, Any]) -> None:
+        """(1.9) One line of `.task/sent.jsonl` for a relay that went, with its decision, so the report can say what each autorun prompt asked for. Never raises."""
+        try:
+            with self.lock:
+                binding = dict(self.bound.get(task) or {})
+            chatsend.record(self.root, task, {"at": utc_now(), "task": task, "kind": "relay", "chat": binding.get("chat", ""), "title": "", "turn": "", "text": text,
+                                              "model": model or {}, "by": "autorun", "think": think})
+        except Exception:  # noqa: BLE001
+            pass
 
     def _calm(self, step: Callable[[], None]) -> None:
         """One step of the loop whose call the host may not answer in time (1.7.45): that is a slow host, not a lost one, until SLOW_LIMIT of them come in a row.
@@ -2141,7 +2176,7 @@ class VsLink:
             if made is None and str(plan.get("name") or ""):  # made without `create` (a caller of the old shape): kept now
                 made = {"name": plan["name"], "kind": plan["kind"], "source": plan["source"], "lang": plan["lang"], "permission": plan["permission"], "model": job.model, "text": job.text,
                         "files": chatsend.listed(job.attachments or []), "session": resource, "chat": chat, "title": "", "made_at": utc_now(), "clock": time.monotonic(),
-                        "keep_model": plan.get("keep_model", True), "then": plan.get("then") or "", "stage": "asking", "stage_at": utc_now(), "stage_clock": time.monotonic(), "error": ""}
+                        "keep_model": plan.get("keep_model", True), "think": plan.get("think") or 0, "then": plan.get("then") or "", "stage": "asking", "stage_at": utc_now(), "stage_clock": time.monotonic(), "error": ""}
                 self.created.append(made)
             if made is not None:
                 made["chat"] = chat

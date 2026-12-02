@@ -31,7 +31,7 @@ import time
 
 from typing import Any, Dict, List, Optional
 
-from core import guardrails, messages, repo_paths, tasks
+from core import autorunfiles, guardrails, messages, repo_paths, tasks
 from core.context import Context
 from core.events import Decision, HookEvent
 from core.paths import cli_command, utc_now
@@ -68,6 +68,12 @@ def after_task(ctx: Context) -> Optional[Dict[str, Any]]:
 def is_subagent_session(ctx: Context) -> bool:
     """A subagent runs in a session of its own, linked to its parent by core."""
     return bool(ctx.state.get("parent_session_id"))
+
+
+def autorun_running(data: Dict[str, Any]) -> bool:
+    """Is autorun on for this task? (`autorun` also holds the worker calls of a task that never ran autorun: its being there says nothing.)"""
+    run = data.get("autorun")
+    return isinstance(run, dict) and run.get("state") == "on"
 
 
 def relay(ctx: Context) -> Dict[str, Any]:
@@ -136,6 +142,17 @@ def task_text(ctx: Context, data: Dict[str, Any]) -> str:
     run = data.get("autorun") if isinstance(data.get("autorun"), dict) else {}
     if run.get("state") == "on":
         lines.append(say("autorun.inject", step=run.get("steps", 0), limit=run.get("max_steps", 0), task=name))
+    from . import subagents
+
+    workers = subagents.workers_of(data)
+    if run.get("state") == "on" and workers >= 2:
+        lines.append(say("autorun.inject.workers", n=workers, skill_file=".github/skills/harness-autorun/SKILL.md"))
+    if workers >= 2:
+        lines.append(say("subagents.inject", n=workers))
+
+    full = subagents.limit_text(ctx.root, name)  # the Credits limit of the task is reached: wrap up, call no subagent (the person's own messages still go through)
+    if full:
+        lines.append(full)
     return "\n".join(lines)
 
 
@@ -251,9 +268,19 @@ def end_ask_turn(ctx: Context, data: Dict[str, Any]) -> None:
         pass
 
 
+def worker_child_prompt(ctx: Context, event: HookEvent) -> None:
+    data = open_task(ctx) if ctx.state.get("parent_session_id") else None
+    if data is not None and isinstance(data.get("autorun"), dict):
+        from . import autorun
+
+        autorun.on_child_prompt(ctx.root, data["task"], event.session_id, event.prompt)
+
+
 def on_user_prompt(event: HookEvent, ctx: Context) -> Optional[Decision]:
     if event.from_subagent or event.continuation:
         # A subagent call message, or the reason of a Stop block fed back by the engine. Not the user.
+        if event.from_subagent and not ctx.admin:
+            worker_child_prompt(ctx, event)  # a worker session: the subagent of the call whose message this is
         if event.continuation and not ctx.admin:
             note_harness(ctx, event)
         return None
@@ -306,9 +333,18 @@ def on_subagent_call(event: HookEvent, ctx: Context) -> Optional[Decision]:
     called = event.subagent_target.strip() or say("rules.subagent.generic")
     if ctx.admin:
         return Decision(permission="deny", reason=say("rules.subagent.admin", called=called), facts={"kind": "subagent"})
+    data = open_task(ctx)
+    if data is not None:
+        from . import subagents
+
+        full = subagents.call_refusal(ctx.root, data["task"])  # the task's one Credits limit: every subagent call (worker, reviewer, mapper) is looked at first
+        if full:
+            from . import autorun
+
+            autorun.stop_at_limit(ctx.root, data["task"])  # a run that is on ends here, with the reason `budget`: the limit is the task's
+            return Decision(permission="deny", reason=full, facts={"kind": "task-subagent"})
     if called.lower() == mapreduce.AGENT:
         return mapreduce.on_call(ctx)
-    data = open_task(ctx)
     if data is None:
         checked = after_task(ctx) if called.lower() == taskreview.AGENT else None
         if checked is None:
@@ -340,24 +376,37 @@ def tool_input_of(event: HookEvent) -> Dict[str, Any]:
     return given if isinstance(given, dict) else {}
 
 
-def worker_call_over(ctx: Context) -> None:
+def worker_call_return(event: HookEvent, ctx: Context, failed: bool = False) -> None:
+    """The `Agent` tool call of a worker came back in the main chat. On Copilot CLI that is only "started in background" (the call names its subagent and stays open: the subagent's own Stop ends it);
+    in VS Code it is the end of the subagent's work. A call that failed never started. Which of them it is, `subcalls` tells from the result."""
     data = open_task(ctx)
-    if data is None or not (isinstance(data.get("autorun"), dict) and isinstance(data["autorun"].get("worker_open"), dict)):
+    if data is None or not isinstance(data.get("autorun"), dict):
         return
-    from . import autorun
+    from . import autorun, subcalls
 
-    autorun.worker_done(ctx.root, data["task"])
+    autorun.on_call_return(ctx.root, data["task"], subcalls.tool_use_id_of(event.raw), event.subagent_prompt, event.tool_response, failed)
+
+
+def reply_of(raw: Dict[str, Any]) -> Any:
+    """What a subagent's end says: its reply, and why it ended. Copilot (recorded 2026-11-17): the reply is `response` and the end is `stopReason`/`stop_reason`; `last_assistant_message` is the Claude Code name."""
+    message = next((str(raw[key]) for key in ("response", "last_assistant_message", "lastAssistantMessage") if raw.get(key)), "")
+    stop = next((str(raw[key]) for key in ("stop_reason", "stopReason") if raw.get(key)), "")
+    return message, stop
 
 
 def worker_call(event: HookEvent, ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
-    """The worker is called (autorun.py has the five checks). A refusal here is not a gate refusal and does not end the run. A call that is let through opens a line of the run ledger. Without autorun it is refused."""
+    """The worker is called (autorun.py has the checks). A refusal here is not a gate refusal and does not end the run. A call that is let through opens a line of the run ledger. With autorun off it is
+    let through only when the task's workers switch is 2 or more (`task subagents set --workers 2`); otherwise it is refused."""
     from . import autorun
 
     given = tool_input_of(event)
-    text = autorun.on_subagent_call(ctx.root, data["task"], given)
+    from . import subcalls
+
+    placed: Dict[str, Any] = {}
+    text = autorun.on_subagent_call(ctx.root, data["task"], given, subcalls.tool_use_id_of(event.raw), placed)
     if text:
         return Decision(permission="deny", reason=text, facts={"kind": "autorun-call"})
-    autorun.ledger_start(ctx.root, data["task"], given, event.session_id)
+    autorun.ledger_start(ctx.root, data["task"], given, event.session_id, placed.get("n"), str(placed.get("key") or ""))
     return None
 
 
@@ -368,8 +417,12 @@ def on_subagent_start(event: HookEvent, ctx: Context) -> Optional[Decision]:
         return Decision(context=say("mapreduce.start.context") + "\n" + say("rules.language"))
     data = open_task(ctx)
     if data is not None and event.agent_type.strip().lower() == WORKER:
-        if not (isinstance(data.get("autorun"), dict) and data["autorun"].get("state") == "on"):
+        from . import autorun
+
+        if not autorun.in_work(data):
             return None
+        if event.agent_id:
+            autorun.on_agent_start(ctx.root, data["task"], event.agent_id)  # the subagent has a name now: it is the call that has none
         return Decision(context=say("autorun.start.worker", task=data["task"]) + "\n" + say("rules.language"))
     if event.agent_type.strip().lower() != taskreview.AGENT:
         return None
@@ -388,21 +441,41 @@ def on_subagent_start(event: HookEvent, ctx: Context) -> Optional[Decision]:
 # --- what happened, and the reminders at Stop ----------------------------------------------------
 
 
+def on_worker_write(event: HookEvent, ctx: Context) -> Optional[Decision]:
+    """With several workers at once (the task's workers switch is 2 or more, or two calls are open), a worker's write to a file another open worker holds (its step's files, or the first it wrote) is refused:
+    the file is that worker's until it ends. Not looked at with one worker at a time."""
+    if event.event != "PreToolUse" or event.tool_kind not in ("edit", "create") or not is_subagent_session(ctx) or ctx.admin:
+        return None
+    data = open_task(ctx)
+    from . import autorun
+
+    if data is None or not autorun.guards_writes(data):
+        return None
+
+    name = data["task"].lower().rstrip("/")
+    paths = [relative[len(name) + 1 :] for raw in event.paths for relative in repo_paths.repo_relative(raw, ctx.root, event.cwd) if relative is not None and relative.lower().startswith(name + "/")]
+    text = autorun.on_writes(ctx.root, data["task"], event.session_id, paths, autorunfiles.child_type(ctx.root, event.surface, ctx.state))
+    return Decision(permission="deny", reason=text, facts={"kind": "autorun-claim"}) if text else None
+
+
 def on_task_write(event: HookEvent, ctx: Context) -> None:
     """A write that went through, inside the task of this session: remember it, and whether it was TASK.md."""
     data = open_task(ctx)
     if data is None or event.tool_kind not in ("edit", "create"):
         return
     name = data["task"].lower().rstrip("/")
-    worker = is_subagent_session(ctx) and isinstance(data.get("autorun"), dict) and data["autorun"].get("state") == "on"
+    from . import autorun
+
+    kind = autorunfiles.child_type(ctx.root, event.surface, ctx.state) if is_subagent_session(ctx) else ""
+    worker = is_subagent_session(ctx) and autorun.in_work(data) and kind in ("", autorun.WORKER)  # a reviewer or a mapper is no worker: its writes are not a call's
     for raw in event.paths:
         for relative in repo_paths.repo_relative(raw, ctx.root, event.cwd):
             if relative is None or not relative.lower().startswith(name + "/"):
                 continue
             if worker:
-                from . import autorun
-
-                autorun.tally_add(ctx.root, data["task"], "files", relative[len(name) + 1 :])  # what this worker call changed, for its `end` line
+                bound = autorun.bind_writer(ctx.root, data["task"], event.session_id, kind)
+                if bound is not None or autorun.is_on(data):  # not bound to a call: only a run (one worker at a time) falls back to the call that is open
+                    autorun.tally_add(ctx.root, data["task"], "files", relative[len(name) + 1 :], call=bound)  # what this worker call changed, for its `end` line (the call of this subagent; else the one that is open)
             state = relay(ctx)
             state["wrote"] = True
             if relative.lower() == f"{name}/{tasks.TASK_FILE}".lower():
@@ -481,7 +554,7 @@ def task_file_stop(ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
 def redeliver_stop(ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
     """The task was delivered, the person went on talking (that took the delivery away), and the agent stops without delivering again: the task would show no "to accept" any more.
     Said once in a prompt. Not for a development task with a target (its promote is the acceptance), not in autorun, not while the agent waits for an answer or the person's run."""
-    if isinstance(data.get("deliver"), dict) or data.get("autorun") or data.get("handoff"):
+    if isinstance(data.get("deliver"), dict) or autorun_running(data) or data.get("handoff"):
         return None
     if data.get("kind") in ("dev", "kb") and data.get("target_mode"):
         return None
@@ -503,7 +576,7 @@ def redeliver_stop(ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
 def write_back_stop(ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
     """The write-back is done and the task still has loose ends the agent leaves behind: steps of TODO.md not ticked, no COMMIT-MESSAGE.md for the person to copy.
     Said once in a session (never in autorun, which pushes the steps itself). Only the facts of the files are looked at."""
-    if (data.get("promote") or {}).get("state") != "done" or data.get("autorun"):
+    if (data.get("promote") or {}).get("state") != "done" or autorun_running(data):
         return None
     state = ctx.module_state(NAME)
     if state.get("done_reminded"):
@@ -569,7 +642,7 @@ def kb_offer_stop(ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
     knowledge base, the agent offers the next step in one line. Only where the code repositories and a knowledge base
     are set up (a team that registered none has not chosen to build one; doctor says so), never in autorun (nobody is
     there to answer), and no longer once a first domain is learned. `kb_offer: false` in task.json turns it off. Looks only at which files exist."""
-    if not ctx.policy(POLICY_NAME).get("kb_offer", True) or data.get("kind") == "kb" or data.get("autorun"):
+    if not ctx.policy(POLICY_NAME).get("kb_offer", True) or data.get("kind") == "kb" or autorun_running(data):
         return None
     state = ctx.module_state(NAME)
     if state.get("kb_offered"):
@@ -737,19 +810,27 @@ def on_subagent_stop(event: HookEvent, ctx: Context) -> Optional[Decision]:
     if event.agent_type.strip().lower() != WORKER:
         return None
     data = open_task(ctx)
-    if data is None or not (isinstance(data.get("autorun"), dict) and data["autorun"].get("state") == "on"):
-        return None
+    if data is None or not isinstance(data.get("autorun"), dict):
+        return None  # (the run may have ended while the worker went on: its call still gets its `end` line)
     from . import autorun
 
-    raw = event.raw
-    # Copilot (recorded 2026-11-17): the reply is `response` and the end is `stopReason`/`stop_reason`; `last_assistant_message` is the Claude Code name.
-    message = next((str(raw[key]) for key in ("response", "last_assistant_message", "lastAssistantMessage") if raw.get(key)), "")
-    stop = next((str(raw[key]) for key in ("stop_reason", "stopReason") if raw.get(key)), "")
-    autorun.ledger_end(ctx.root, data["task"], message, stop)
+    message, stop = reply_of(event.raw)
+    autorun.ledger_end(ctx.root, data["task"], message, stop, event.agent_id)
     return None
 
 
+def worker_child_stop(ctx: Context, event: HookEvent) -> None:
+    data = open_task(ctx)
+    if data is not None and isinstance(data.get("autorun"), dict):
+        from . import autorun
+
+        message, stop = reply_of(event.raw)
+        autorun.on_child_stop(ctx.root, data["task"], event.session_id, message, stop)
+
+
 def on_stop(event: HookEvent, ctx: Context) -> Optional[Decision]:
+    if is_subagent_session(ctx) and not ctx.admin:
+        worker_child_stop(ctx, event)
     if is_subagent_session(ctx) or ctx.admin:
         return None  # a subagent finishing; admin mode has no task
     data = open_task(ctx)
@@ -780,14 +861,18 @@ def on_stop(event: HookEvent, ctx: Context) -> Optional[Decision]:
 
 
 def handle(event: HookEvent, ctx: Context) -> Optional[Decision]:
-    if event.event == "PostToolUseFailure":  # only for the worker of autorun: a call that failed to start has no SubagentStop
-        if event.tool_kind == "subagent" and event.subagent_target.strip().lower() == WORKER and not is_subagent_session(ctx):
-            worker_call_over(ctx)
+    if event.event == "PostToolUseFailure":  # a call that failed to start has no SubagentStop
+        if event.tool_kind == "subagent" and not is_subagent_session(ctx) and not ctx.admin:
+            if event.subagent_target.strip().lower() == WORKER:
+                worker_call_return(event, ctx, failed=True)
         return None
     if event.event == "PreToolUse" and event.tool_kind == "ask":
         refused = on_ask_call(event, ctx)
         if refused is not None:
             return refused  # refused: the person is not asked, so the board is not told "asking"
+    claimed = on_worker_write(event, ctx)
+    if claimed is not None:
+        return claimed
     note_asking(event, ctx)
     if event.event == "SubagentStop":
         return on_subagent_stop(event, ctx)
@@ -800,7 +885,7 @@ def handle(event: HookEvent, ctx: Context) -> Optional[Decision]:
     if event.event == "SubagentStart":
         return on_subagent_start(event, ctx)
     if event.event == "PostToolUse" and event.tool_kind == "subagent" and event.subagent_target.strip().lower() == WORKER and not is_subagent_session(ctx):
-        worker_call_over(ctx)  # the worker's tool call ended: the next worker may be called (its SubagentStop has done it already, as a rule)
+        worker_call_return(event, ctx)  # the worker's tool call came back: it ends the call (VS Code) or only names the subagent (Copilot CLI: the subagent runs on)
     if event.event == "PostToolUse":
         if event.tool_kind == "ask":
             note_ask_return(ctx)

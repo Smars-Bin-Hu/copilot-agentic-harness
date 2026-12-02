@@ -9,12 +9,43 @@ from typing import Any, Dict, List, Optional
 
 import support  # noqa: F401  (puts the engine on sys.path)
 from core.state import update_state
-from modules.task import autorun
+from modules.task import autorun, subagents
 from support import payload, post_tool, pre_tool, subagent_start, subagent_stop
-from taskcase import SESSION, TASK
+from taskcase import NAME, SESSION, TASK
 from test_autorun import AutorunCase
+from test_autorun_spend import Home
 
 CHILD = "child-worker"
+# Copied from a real run (Copilot CLI 1.0.118, 2026-12-01, `events-dae9f189.jsonl`): the Agent tool's ids and its "started in background" result, a usage row and a subagent.started row.
+# In API key mode the row has no `copilotUsage`: `priced` gives it the one thing a Copilot plan adds, so that `call_nano` finds a price.
+TOOLS = ("toolu_017mmBbBVRxkoFw1FZzg9xxN", "toolu_01Jo9zJMBYAShpJ68NS1bXba", "toolu_01SpikeThirdCallXXXXXX")
+AGENTS = ("ffae4f60-943b-409e-a6d6-dbefaa9f9bee", "e5e47386-20ab-4303-a3ef-35c2edea2a1a")
+BACKGROUND = "Agent started in background with agent_id: {agent}. You'll be notified when it completes. Tell the user you're waiting and end your response, or continue unrelated work until notified."
+USAGE_ROW = {
+    "type": "session.usage_record",
+    "data": {"apiCallIdFromUsageId": True, "usage": {
+        "accounting": {"sourceSessionId": "dae9f189-7d3e-446d-a176-d1252d403f58", "sequence": 1, "usageId": "msg_011ChbsEoJCfkV8BMzumZpDV"}, "model": "claude-haiku-5-5", "initiator": "agent",
+        "aiCreditsStatus": "unavailable", "cost": 0.0, "duration": 2017, "inputTokens": 35529, "outputTokens": 322, "finishReason": "tool_calls", "interactionType": "conversation-agent"}},
+    "id": "48fb044b-e1bb-47c7-b6ef-8e94a836d084", "timestamp": "2026-12-01T23:23:22.740Z",
+}
+STARTED_ROW = {
+    "type": "subagent.started", "data": {"toolCallId": TOOLS[0], "agentName": "worker", "agentDisplayName": "worker", "agentType": "worker", "executionMode": "background"},
+    "agentId": AGENTS[0], "id": "b893e0ce-dcc5-41c6-88e3-8cbb38661984", "timestamp": "2026-12-01T23:23:31.208Z",
+}
+
+
+def priced(credits: float, agent: str = "") -> str:
+    row = json.loads(json.dumps(USAGE_ROW))
+    row["data"]["usage"]["copilotUsage"] = {"totalNanoAiu": int(credits * 1_000_000_000)}
+    if agent:
+        row["agentId"] = agent
+    return json.dumps(row) + "\n"
+
+
+def worker_started(agent: str, tool: str) -> str:
+    row = json.loads(json.dumps(STARTED_ROW))
+    row["agentId"], row["data"]["toolCallId"] = agent, tool
+    return json.dumps(row) + "\n"
 WORKER = {"agent_type": "worker", "prompt": "改 a.sql: 照 PLAN 的第 1 节做"}
 ASK = {"question": "Which table?"}
 
@@ -54,7 +85,7 @@ class WorkerCallTests(HookCase):
         self.prepare()
         out = self.call()
         self.assertEqual(self.decision(out), "deny")
-        self.assertIn("autorun 已经关了", self.reason(out))
+        self.assertEqual(self.reason(out), autorun.say("subagents.deny.off"))
         self.assertEqual(self.ledger(), [])
 
     def test_an_allowed_call_writes_the_start_line(self) -> None:
@@ -90,7 +121,7 @@ class WorkerCallTests(HookCase):
 
     def test_a_refusal_is_a_deny_with_the_text_and_does_not_end_the_run(self) -> None:
         self.prepare()
-        self.on(options={"worker": {"default": "m-mid"}, "budget": None})
+        self.on(options={"worker": {"default": "m-mid"}})
         out = self.call()
         self.assertEqual(self.decision(out), "deny")
         self.assertIn("m-mid", self.reason(out))
@@ -193,6 +224,491 @@ class LedgerEndTests(HookCase):
         self.on()
         (self.task / ".task" / "autorun-run.jsonl").write_text("not json\n", encoding="utf-8")
         self.assertEqual(self.end(), {})
+
+
+class ParallelWorkerTests(HookCase):
+    """Several workers at once (the task's workers switch, with autorun on), as the Copilot CLI runs them: each call returns at once with its subagent's id, and each subagent has a session and a Stop of its own."""
+
+    PROMPTS = ("改 a.sql: 照 PLAN 的第 1 节做", "写测试说明: 照 PLAN 的第 2 节做")
+
+    def start(self, parallel: int = 2) -> None:
+        self.prepare()
+        subagents.set_by_person(self.root, NAME, workers=parallel, interactive=True)
+        self.on()
+
+    def call_tool(self, number: int, **given: Any) -> Dict[str, Any]:
+        data = pre_tool(SESSION, "Agent", dict(WORKER, prompt=self.PROMPTS[number], **given))
+        data["tool_use_id"] = TOOLS[number]
+        return self.hook(data)
+
+    def background(self, number: int) -> None:
+        """The main chat's PostToolUse of call `number`: the result names the subagent, the subagent runs on."""
+        data = post_tool(SESSION, "Agent", dict(WORKER, prompt=self.PROMPTS[number]), BACKGROUND.format(agent=AGENTS[number]))
+        data["tool_use_id"] = TOOLS[number]
+        self.hook(data)
+
+    def child_of(self, number: int, parent: bool = True) -> str:
+        """The subagent session of call `number`: its first prompt is the call message, then it is linked to its parent."""
+        session = AGENTS[number]
+        self.hook(payload("UserPromptSubmit", session, prompt=self.PROMPTS[number]))
+        update_state(self.root, "vscode", session, lambda state: state.update(parent_session_id=SESSION, active_task=self.session_state(SESSION)["active_task"]))
+        return session
+
+    def child_stop(self, number: int, message: str = "改了 DEV/a.sql") -> Dict[str, Any]:
+        data = payload("Stop", AGENTS[number], last_assistant_message=message, stop_reason="end_turn")
+        return self.hook(data)
+
+    def two_running(self, begun: bool = False) -> None:
+        if not begun:
+            self.start()
+        for number in (0, 1):
+            self.assertEqual(self.call_tool(number, model="m"), {})
+            self.background(number)
+            self.child_of(number)
+
+    def ends(self) -> Dict[int, Dict[str, Any]]:
+        return {row["call"]: row for row in self.ledger() if row["event"] == "end"}
+
+    def test_two_workers_run_at_once_and_a_third_is_refused(self) -> None:
+        self.start()
+        self.assertEqual(self.call_tool(0, model="m"), {})
+        self.assertEqual(self.call_tool(1, model="m"), {})
+        out = self.hook(dict(pre_tool(SESSION, "Agent", dict(WORKER, prompt="third")), tool_use_id=TOOLS[2]))
+        self.assertEqual(self.decision(out), "deny")
+        self.assertEqual(self.reason(out), autorun.say("autorun.deny.busy_parallel", open=2, max=2))
+        starts = [row for row in self.ledger() if row["event"] == "start"]
+        self.assertEqual([(row["call"], row["tool_use_id"], row["step"]) for row in starts], [(1, TOOLS[0], 1), (2, TOOLS[1], 2)])
+        self.assertEqual(sorted(self.run_state()["calls"]), sorted(TOOLS[:2]))
+
+    def test_neither_the_main_stop_nor_the_background_return_frees_the_slot_the_workers_own_stop_does(self) -> None:
+        self.start(1)
+        self.assertEqual(self.call_tool(0, model="m"), {})
+        self.background(0)  # "Agent started in background": the call returned, the worker did not end
+        self.child_of(0)
+        self.stop()  # the main chat's Stop comes before the worker's
+        out = self.call_tool(1, model="m")
+        self.assertEqual((self.decision(out), self.reason(out)), ("deny", autorun.say("autorun.deny.busy")))  # parallel 1: the text of the one-at-a-time rule
+        self.assertEqual(self.run_state()["calls"][TOOLS[0]]["agent"], AGENTS[0])
+        self.assertEqual(self.ends(), {})
+        self.child_stop(0)
+        self.assertEqual(self.run_state()["calls"], {})
+        self.assertEqual(list(self.ends()), [1])
+        self.assertEqual(self.call_tool(1, model="m"), {})
+
+    def test_the_end_line_of_each_call_has_its_own_files_and_credits(self) -> None:
+        self.start()
+        home = Home(self, SESSION)
+        self.env = dict(self.env, **{"COPILOT_HOME": str(home.folder)})  # the hook runs in its own process: it reads the same Copilot home
+        home.add(priced(500.0))  # what the session spent before the run
+        self.two_running(begun=True)
+        home.add(worker_started(AGENTS[0], TOOLS[0]) + worker_started(AGENTS[1], TOOLS[1]))
+        home.add(priced(4.5, AGENTS[0]) + priced(7.0, AGENTS[1]) + priced(1.25, AGENTS[0]) + priced(2.0))  # interleaved, as in the real file
+        self.write("DEV/a.sql", session=AGENTS[0])
+        self.write("DEV/b.sql", session=AGENTS[1])
+        self.write("notes-a.md", session=AGENTS[0])
+        for name, agent in (("DEV/a.sql", AGENTS[0]), ("DEV/b.sql", AGENTS[1]), ("notes-a.md", AGENTS[0])):
+            data = post_tool(agent, "Write", {"path": f"{TASK}/{name}", "file_text": "x"})
+            data["cwd"] = str(self.root)
+            self.hook(data)
+        (self.task / "DEV" / "term.md").write_text("by the terminal\n", encoding="utf-8")  # no write hook: with two workers nobody can say whose it is
+        self.child_stop(1, "DONE: b")
+        self.child_stop(0, "DONE: a")
+        ends = self.ends()
+        self.assertEqual(sorted(ends[1]["files"]), ["DEV/a.sql", "notes-a.md"])
+        self.assertEqual(ends[2]["files"], ["DEV/b.sql"])
+        self.assertAlmostEqual(ends[1]["credits"], 5.75)
+        self.assertAlmostEqual(ends[2]["credits"], 7.0)
+        self.assertEqual((ends[1]["agent_id"], ends[2]["agent_id"]), (AGENTS[0], AGENTS[1]))
+        for row in ends.values():
+            self.assertTrue(row["files_hook_only"])
+            self.assertNotIn("approx", row)
+            self.assertEqual(row["result"], "done")
+
+    def test_the_gate_refusals_of_a_worker_are_counted_in_its_own_call(self) -> None:
+        self.two_running()
+        self.assertEqual(self.decision(self.write("TODO.md", session=AGENTS[1])), "deny")
+        self.assertEqual(self.decision(self.write("../../../../.harness/policies/gate.json", session=AGENTS[1])), "deny")
+        self.child_stop(0)
+        self.child_stop(1)
+        ends = self.ends()
+        self.assertEqual((ends[1]["denied"], ends[1]["held"]), (0, 0))
+        self.assertEqual(ends[2]["denied"], 2)
+        self.assertEqual(autorun.questions_of(self.root, TASK)[0]["step"], 2)  # the held line names the step of the call that made it
+
+    def test_a_file_of_another_open_worker_is_refused_and_free_when_that_worker_ends(self) -> None:
+        self.two_running()
+        self.assertEqual(self.write("DEV/shared.sql", session=AGENTS[0]), {})
+        out = self.write("DEV/shared.sql", session=AGENTS[1])
+        self.assertEqual(self.decision(out), "deny")
+        self.assertEqual(self.reason(out), autorun.say("autorun.deny.claimed", shown="DEV/shared.sql", step=1, call=1))
+        self.assertEqual(self.write("DEV/shared.sql", session=AGENTS[0]), {})  # its own file again
+        self.assertEqual(self.write("DEV/other.sql", session=AGENTS[1]), {})
+        self.child_stop(0)
+        self.assertEqual(self.run_state()["claims"], {"dev/other.sql": 2})  # the claims of the ended call are released
+        self.assertEqual(self.write("DEV/shared.sql", session=AGENTS[1]), {})
+
+    def test_a_write_of_a_session_that_cannot_be_placed_is_refused_until_it_binds_by_prompt(self) -> None:
+        self.start()
+        self.assertEqual(self.call_tool(0, model="m"), {})  # two calls open, neither bound to a subagent
+        self.assertEqual(self.call_tool(1, model="m"), {})
+        third = "child-third"
+        self.hook(payload("UserPromptSubmit", third, prompt="something that is no call message"))
+        update_state(self.root, "vscode", third, lambda state: state.update(parent_session_id=SESSION, active_task=self.session_state(SESSION)["active_task"]))
+        out = self.write("DEV/a.sql", session=third)
+        self.assertEqual((self.decision(out), self.reason(out)), ("deny", autorun.say("autorun.deny.unbound", shown="DEV/a.sql")))
+        self.hook(payload("UserPromptSubmit", third, prompt=self.PROMPTS[0]))  # its call message: now it is the subagent of call 1
+        self.assertEqual(self.run_state()["calls"][TOOLS[0]]["agent"], third)
+        self.assertEqual(self.write("DEV/a.sql", session=third), {})
+
+    def test_the_refused_write_is_counted_in_the_tally_of_the_worker_that_was_refused(self) -> None:
+        self.two_running()
+        self.write("DEV/shared.sql", session=AGENTS[0])
+        self.write("DEV/shared.sql", session=AGENTS[1])
+        self.child_stop(0)
+        self.child_stop(1)
+        self.assertEqual((self.ends()[1]["denied"], self.ends()[2]["denied"]), (0, 1))
+
+    def test_one_worker_at_a_time_makes_no_claims(self) -> None:
+        self.start(1)
+        self.assertEqual(self.call_tool(0, model="m"), {})
+        self.child_of(0)
+        self.assertEqual(self.write("DEV/a.sql", session=AGENTS[0]), {})
+        self.assertEqual(self.run_state()["claims"], {})
+
+    def test_with_one_worker_the_terminal_writes_are_still_found_and_nothing_is_marked_hook_only(self) -> None:
+        self.start(1)
+        self.assertEqual(self.call_tool(0, model="m"), {})
+        (self.task / "DEV").mkdir(exist_ok=True)
+        (self.task / "DEV" / "term.md").write_text("by the terminal\n", encoding="utf-8")
+        self.end()
+        end = self.ends()[1]
+        self.assertEqual(end["files"], ["DEV/term.md"])
+        self.assertNotIn("files_hook_only", end)
+
+    def test_a_call_ends_once_whichever_end_comes_first(self) -> None:
+        self.two_running()
+        self.child_stop(0)
+        self.hook(subagent_stop(SESSION, "worker", AGENTS[0], "DONE: a"))  # the main chat's SubagentStop for the same subagent, later
+        self.assertEqual([row["call"] for row in self.ledger() if row["event"] == "end"], [1])
+        self.assertEqual(list(self.run_state()["calls"]), [TOOLS[1]])  # the other call is not touched
+        self.hook(subagent_stop(SESSION, "worker", AGENTS[1], "QUESTION: which? | took: none"))
+        self.assertEqual(self.ends()[2]["result"], "parked")  # the SubagentStop carries the reply the child's Stop may not
+
+    def test_a_child_stop_without_a_reply_says_so(self) -> None:
+        self.two_running()
+        self.hook(payload("Stop", AGENTS[0]))
+        self.assertIs(self.ends()[1]["reply"], False)
+
+    def test_a_synchronous_return_ends_the_call_by_its_tool_use_id(self) -> None:
+        """VS Code: the call returns when the subagent is done, with its reply; with two calls open only the one whose id it is ends."""
+        self.start()
+        self.assertEqual(self.call_tool(0, model="m"), {})
+        self.assertEqual(self.call_tool(1, model="m"), {})
+        data = post_tool(SESSION, "Agent", dict(WORKER, prompt=self.PROMPTS[1]), "QUESTION: which? | took: none")
+        data["tool_use_id"] = TOOLS[1]
+        self.hook(data)
+        self.assertEqual({call: row["result"] for call, row in self.ends().items()}, {2: "parked"})
+        self.assertEqual(list(self.run_state()["calls"]), [TOOLS[0]])
+        failed = payload("PostToolUseFailure", SESSION, tool_name="Agent", tool_input=dict(WORKER, prompt=self.PROMPTS[0]), error="failed to start")
+        failed["tool_use_id"] = TOOLS[0]
+        self.hook(failed)
+        self.assertEqual(self.ends()[1]["result"], "failed")
+
+    def test_a_legacy_worker_open_still_holds_the_slot_and_ends_with_the_worker(self) -> None:
+        self.start(1)
+        self.assertEqual(self.call_tool(0, model="m"), {})
+        self.change(worker_open={"call": 1, "at": autorun.utc_now()}, calls={})
+        self.assertEqual(self.decision(self.call_tool(1, model="m")), "deny")
+        self.assertNotIn("worker_open", self.run_state())
+        self.end()
+        self.assertEqual(self.run_state()["calls"], {})
+        self.assertEqual(self.call_tool(1, model="m"), {})
+
+    def test_the_card_and_the_agents_list_every_running_worker(self) -> None:
+        from modules.task import autorun_board, taskagents
+
+        self.two_running()
+        card = autorun_board.card(self.root, TASK)
+        self.assertEqual((card["parallel"], [(row["n"], row["call"]) for row in card["running"]]), (2, [(1, 1), (2, 2)]))
+        self.assertEqual(card["current"]["n"], 1)
+        found = taskagents.autorun_of(self.root, TASK, self.data())
+        self.assertEqual((found["parallel"], found["running"]), (2, [1, 2]))
+        self.child_stop(0)
+        self.assertEqual([row["n"] for row in autorun_board.card(self.root, TASK)["running"]], [2])
+
+
+SCOPED = (
+    "# TODO\n\n- [ ] 改 a.sql (files: DEV/a.sql, DEV/shared.sql)\n- [ ] 写测试说明 (model: m) (files: DEV/b.sql, DEV/shared.sql)\n- [ ] 第三步 (files: DEV/c.sql)\n"
+)
+
+
+class WorkersWithoutAutorunTests(HookCase):
+    """The workers switch alone (autorun off, parallel-subagents goal): worker calls are let through by the switch, handed out by the files of each step, and written to the run ledger."""
+
+    PROMPTS = ("改 a.sql: 照 PLAN 的第 1 节做", "写测试说明: 照 PLAN 的第 2 节做", "第三步: 做")
+    call_tool = ParallelWorkerTests.call_tool
+    background = ParallelWorkerTests.background
+    child_of = ParallelWorkerTests.child_of
+    child_stop = ParallelWorkerTests.child_stop
+    ends = ParallelWorkerTests.ends
+
+    def start(self, workers: int = 2, todo: str = SCOPED) -> None:
+        self.prepare(todo=todo)
+        subagents.set_by_person(self.root, NAME, workers=workers, interactive=True)
+
+    def running(self, numbers: Any = (0, 1)) -> None:
+        for number in numbers:
+            self.assertEqual(self.call_tool(number), {})
+            self.background(number)
+            self.child_of(number)
+
+    def test_workers_two_lets_two_calls_through_with_autorun_off_and_refuses_a_third(self) -> None:
+        self.start(todo="# TODO\n\n- [ ] 改 a.sql\n- [ ] 写测试说明\n- [ ] 第三步\n")
+        self.assertFalse(autorun.is_on(self.data()))
+        self.assertEqual(self.call_tool(0), {})
+        self.assertEqual(self.call_tool(1), {})
+        out = self.call_tool(2)
+        self.assertEqual((self.decision(out), self.reason(out)), ("deny", autorun.say("autorun.deny.busy_parallel", open=2, max=2)))
+        starts = [row for row in self.ledger() if row["event"] == "start"]
+        self.assertEqual([(row["call"], row["tool_use_id"], row["step"]) for row in starts], [(1, TOOLS[0], 1), (2, TOOLS[1], 2)])
+        self.assertEqual(sorted(self.run_state()["calls"]), sorted(TOOLS[:2]))
+        self.assertNotIn("state", self.run_state())  # a run was not begun: only the calls are kept
+        self.background(0)
+        self.child_of(0)
+        self.child_stop(0)
+        self.assertEqual(self.call_tool(2), {})  # the end of one worker lets the next in
+
+    def test_workers_one_without_autorun_is_refused_and_says_how_to_switch_it_on(self) -> None:
+        self.start(workers=1)
+        out = self.call_tool(0)
+        self.assertEqual((self.decision(out), self.reason(out)), ("deny", autorun.say("subagents.deny.off")))
+        self.assertIn("task subagents set --workers 2", self.reason(out))
+        self.assertEqual(self.ledger(), [])
+        self.assertNotIn("calls", self.data().get("autorun") or {})
+
+    def test_a_step_whose_files_overlap_a_running_step_is_refused_and_nothing_is_registered(self) -> None:
+        self.start()
+        self.assertEqual(self.call_tool(0), {})
+        out = self.call_tool(1)  # step 2 lists DEV/shared.sql, which step 1 holds
+        self.assertEqual(self.decision(out), "deny")
+        self.assertEqual(self.reason(out), autorun.say("subagents.deny.overlap", step=1, shown="DEV/shared.sql", text="改 a.sql"))
+        self.assertIn("1", self.reason(out))
+        self.assertEqual([row["call"] for row in self.ledger() if row["event"] == "start"], [1])
+        run = self.run_state()
+        self.assertEqual((list(run["calls"]), run["worker_calls"]), ([TOOLS[0]], 1))
+        self.assertEqual(run["claims"], {"dev/a.sql": 1, "dev/shared.sql": 1})
+        self.background(0)
+        self.child_of(0)
+        self.child_stop(0)
+        self.assertEqual(self.run_state()["claims"], {})  # the files are free when the call ends
+        self.assertEqual(self.call_tool(1), {})
+
+    def test_a_step_with_free_files_runs_beside_another_and_a_step_without_files_is_not_held_back(self) -> None:
+        self.start(todo="# TODO\n\n- [ ] 改 a.sql (files: DEV/a.sql)\n- [ ] 写测试说明 (files: DEV/b.sql)\n- [ ] 第三步\n")
+        self.assertEqual(self.call_tool(0), {})
+        self.assertEqual(self.call_tool(1), {})
+        self.assertEqual(self.run_state()["claims"], {"dev/a.sql": 1, "dev/b.sql": 2})
+        self.background(0)
+        self.child_of(0)
+        self.child_stop(0)
+        self.assertEqual(self.call_tool(2), {})  # no files written: nothing to overlap
+
+    def test_a_write_outside_the_scope_is_let_through_when_free_and_refused_when_held(self) -> None:
+        self.start(todo="# TODO\n\n- [ ] 改 a.sql (files: DEV/a.sql)\n- [ ] 写测试说明 (files: DEV/b.sql)\n")
+        self.running()
+        self.assertEqual(self.write("DEV/a.sql", session=AGENTS[0]), {})  # its own scope
+        out = self.write("DEV/b.sql", session=AGENTS[0])  # the scope of step 2
+        self.assertEqual((self.decision(out), self.reason(out)), ("deny", autorun.say("autorun.deny.claimed", shown="DEV/b.sql", step=2, call=2)))
+        self.assertEqual(self.write("DEV/free.sql", session=AGENTS[0]), {})  # in nobody's scope: let through, and held
+        self.assertEqual(self.run_state()["claims"]["dev/free.sql"], 1)
+        out = self.write("DEV/free.sql", session=AGENTS[1])
+        self.assertEqual((self.decision(out), self.reason(out)), ("deny", autorun.say("autorun.deny.claimed", shown="DEV/free.sql", step=1, call=1)))
+        self.assertEqual(self.write("DEV/b.sql", session=AGENTS[1]), {})
+        self.child_stop(0)
+        self.child_stop(1)
+        self.assertEqual((self.ends()[1]["denied"], self.ends()[2]["denied"]), (1, 1))
+
+    def test_a_write_of_a_session_that_is_no_worker_passes_when_no_call_is_open(self) -> None:
+        self.start()
+        self.child()  # a subagent session (a reviewer, say) while no worker is called
+        self.assertEqual(self.write("DEV/a.sql", session=CHILD), {})
+
+    def test_the_ledger_has_start_and_end_rows_with_files_summary_and_credits_without_autorun(self) -> None:
+        self.start(todo="# TODO\n\n- [ ] 改 a.sql (files: DEV/a.sql)\n- [ ] 写测试说明 (files: DEV/b.sql)\n")
+        home = Home(self, SESSION)
+        self.env = dict(self.env, **{"COPILOT_HOME": str(home.folder)})
+        home.add(priced(500.0))
+        self.running()
+        home.add(worker_started(AGENTS[0], TOOLS[0]) + worker_started(AGENTS[1], TOOLS[1]))
+        home.add(priced(4.5, AGENTS[0]) + priced(7.0, AGENTS[1]) + priced(1.25, AGENTS[0]))
+        for name, agent in (("DEV/a.sql", AGENTS[0]), ("DEV/b.sql", AGENTS[1])):
+            self.write(name, session=agent)
+            data = post_tool(agent, "Write", {"path": f"{TASK}/{name}", "file_text": "x"})
+            data["cwd"] = str(self.root)
+            self.hook(data)
+        self.child_stop(1, "wrote b\nDONE: wrote DEV/b.sql, 3 lines")
+        self.hook(subagent_stop(SESSION, "worker", AGENTS[0], "x" * 400 + "\nDONE: " + "y" * 400))
+        ends = self.ends()
+        self.assertEqual([row["event"] for row in self.ledger()], ["start", "start", "end", "end"])
+        self.assertEqual((ends[1]["files"], ends[2]["files"]), (["DEV/a.sql"], ["DEV/b.sql"]))
+        self.assertEqual(ends[2]["summary"], "DONE: wrote DEV/b.sql, 3 lines"[len("DONE: "):])
+        self.assertEqual((len(ends[1]["summary"]), set(ends[1]["summary"])), (300, {"y"}))
+        self.assertAlmostEqual(ends[1]["credits"], 5.75)
+        self.assertAlmostEqual(ends[2]["credits"], 7.0)
+        self.assertEqual((ends[1]["result"], ends[2]["result"]), ("done", "done"))
+        self.assertEqual(self.run_state()["calls"], {})
+
+    def test_a_worker_session_never_writes_the_four_files_even_with_autorun_off(self) -> None:
+        self.start(todo="# TODO\n\n- [ ] 改 a.sql (files: DEV/a.sql)\n- [ ] 写测试说明 (files: DEV/b.sql)\n")
+        self.running()
+        for name in ("TODO.md", "TASK.md", "LOG.md", "QUESTIONS.md"):
+            out = self.write(name, session=AGENTS[0])
+            self.assertEqual(self.decision(out), "deny", name)
+            self.assertEqual(self.reason(out), autorun.say("autorun.deny.write_worker", shown=f"{TASK}/{name}"))
+        self.assertEqual(self.write("DEV/a.sql", session=AGENTS[0]), {})  # its own files are fine
+        self.assertEqual(self.write("TODO.md"), {})  # the default agent keeps them
+        self.child_stop(0)
+        self.assertEqual(self.ends()[1]["denied"], 4)
+
+    def test_a_reviewer_session_is_not_bound_to_a_worker_call_nor_claim_checked(self) -> None:
+        import time as clock
+
+        self.start(todo="# TODO\n\n- [ ] 改 a.sql (files: DEV/a.sql)\n- [ ] 写测试说明 (files: DEV/b.sql)\n")
+        self.assertEqual(self.call_tool(0), {})  # one worker call open, no subagent bound to it yet
+        reviewer = "child-reviewer"
+        update_state(self.root, "vscode", SESSION, lambda state: state["subagents"]["active"].append(
+            {"agent_id": "reviewer@1", "agent_type": "reviewer", "at": clock.time(), "awaiting_child": False, "child_session_id": reviewer}))
+        self.hook(payload("UserPromptSubmit", reviewer, prompt="check the result"))
+        update_state(self.root, "vscode", reviewer, lambda state: state.update(parent_session_id=SESSION, active_task=self.session_state(SESSION)["active_task"]))
+        self.assertEqual(self.write("review-notes.md", session=reviewer), {})
+        self.assertEqual(self.write("DEV/a.sql", session=reviewer), {})  # a file the worker's step holds: not checked, the reviewer is no worker
+        data = post_tool(reviewer, "Write", {"path": f"{TASK}/review-notes.md", "file_text": "x"})
+        data["cwd"] = str(self.root)
+        self.hook(data)
+        call = self.run_state()["calls"][TOOLS[0]]
+        self.assertEqual((call["agent"], call["bound_by"]), ("", ""))
+        self.assertEqual(self.run_state()["claims"], {"dev/a.sql": 1})
+        from core.autorunfiles import tally_of
+
+        self.assertEqual(tally_of(self.root, TASK, 1).get("files", []), [])
+        self.assertEqual(self.write("TODO.md", session=reviewer), {})  # not a worker: the four files are not its to be kept from
+
+    def test_a_session_of_unknown_type_is_not_bound_by_order(self) -> None:
+        self.start()
+        self.assertEqual(self.call_tool(0), {})
+        self.child()  # no record of what the child is
+        out = self.write("DEV/a.sql", session=CHILD)
+        self.assertEqual((self.decision(out), self.reason(out)), ("deny", autorun.say("autorun.deny.unbound", shown="DEV/a.sql")))
+        self.assertEqual(self.run_state()["calls"][TOOLS[0]]["agent"], "")
+
+    def test_a_task_that_only_stored_a_worker_call_is_not_in_autorun_for_the_reminders(self) -> None:
+        from core.context import Context
+        from modules.task import handler
+
+        self.start()
+        self.assertEqual(self.call_tool(0), {})
+        self.end()
+        data = self.data()
+        self.assertTrue(data["autorun"] and not autorun.is_on(data))  # a call was stored, autorun never was on
+        self.assertFalse(handler.autorun_running(data))
+        ctx = Context(self.root, {"modules": {}})
+        data = dict(data, promote={"state": "done"})
+        self.assertIsNotNone(handler.write_back_stop(ctx, data))  # the steps are not ticked: the reminder fires as on main
+        self.assertIsNone(handler.write_back_stop(Context(self.root, {"modules": {}}), dict(data, autorun=dict(data["autorun"], state="on"))))
+
+    SYNC = json.loads((Path(__file__).parent / "data" / "sync_workers_s1.json").read_text(encoding="utf-8"))  # a real run: two workers in one reply, mode sync
+
+    def sync_run(self, with_events: bool = True) -> List[Dict[str, Any]]:
+        """Two worker calls in one reply as Copilot CLI sent them (`mode: sync`, the same first 200 characters, the result is not a "started in background" text); each child's first prompt is its call's whole message."""
+        calls = self.SYNC["calls"]
+        files = ("notes/orders-summary.md", "notes/customer-summary.md")
+        todo = "# TODO\n\n" + "".join(f"- [ ] {call['step']} (files: {name})\n" for call, name in zip(calls, files))
+        self.start(todo=todo)
+        home = Home(self, SESSION)
+        self.env = dict(self.env, **{"COPILOT_HOME": str(home.folder)})
+        self.assertEqual(calls[0]["prompt"][:200], calls[1]["prompt"][:200])
+        for call in calls:
+            data = pre_tool(SESSION, "Agent", {"agent_type": "worker", "mode": "sync", "name": "w", "prompt": call["prompt"]})
+            data["tool_use_id"] = call["tool"]
+            self.assertEqual(self.hook(data), {})
+        if with_events:
+            home.add("".join(json.dumps(call["started"]) + "\n" for call in calls))
+        for call in calls:  # the child's state is linked to its parent before its first prompt, as the engine does for a claimed child
+            update_state(self.root, "vscode", call["agent"], lambda state: state.update(parent_session_id=SESSION, active_task=self.session_state(SESSION)["active_task"]))
+            self.hook(payload("UserPromptSubmit", call["agent"], prompt=call["prompt"]))
+        return calls
+
+    def finish_sync(self, calls: List[Dict[str, Any]], files: Any) -> None:
+        for call, name in zip(calls, files):
+            self.assertEqual(self.write(name, session=call["agent"]), {})  # the write of the child that is bound passes
+            data = post_tool(call["agent"], "Write", {"path": f"{TASK}/{name}", "file_text": "x"})
+            data["cwd"] = str(self.root)
+            self.hook(data)
+        for call in calls:
+            self.hook(payload("Stop", call["agent"]))  # the subagent's own Stop comes first and carries no reply
+        for call in calls:  # the reply of mode sync: the main chat's PostToolUse of the Agent call
+            data = post_tool(SESSION, "Agent", {"agent_type": "worker", "mode": "sync", "prompt": call["prompt"]}, call["reply"])
+            data["tool_use_id"] = call["tool"]
+            self.hook(data)
+
+    def check_sync(self, calls: List[Dict[str, Any]], files: Any, how: str) -> None:
+        from modules.task import subagents as sub
+
+        shown = sub.view(self.root, TASK)["calls"]
+        self.assertEqual([row["files"] for row in shown], [[name] for name in files])  # each call has its own file
+        for call, row in zip(calls, shown):
+            self.assertEqual(row["result"], "done")
+            self.assertEqual(row["summary"], autorun.summary_of(call["reply"]))
+            self.assertTrue(row["summary"].startswith("Wrote"))
+        self.assertEqual(len([row for row in self.ledger() if row["event"] == "end"]), 2)  # no call ended twice
+        self.assertEqual(len([row for row in self.ledger() if row["event"] == "reply"]), 2)
+        self.assertEqual(self.run_state()["calls"], {})
+
+    def test_sync_calls_with_the_same_first_200_characters_are_bound_by_the_events_pair(self) -> None:
+        calls = self.sync_run()
+        bound = {key: (call["agent"], call["bound_by"]) for key, call in self.run_state()["calls"].items()}
+        self.assertEqual(bound, {call["tool"]: (call["agent"], "events") for call in calls})
+        files = ("notes/orders-summary.md", "notes/customer-summary.md")
+        self.finish_sync(calls, files)
+        self.check_sync(calls, files, "events")
+        self.assertFalse([row for row in self.ends().values() if row["denied"]])
+
+    def test_sync_calls_without_an_events_row_are_bound_by_the_whole_prompt(self) -> None:
+        calls = self.sync_run(with_events=False)
+        bound = {key: (call["agent"], call["bound_by"]) for key, call in self.run_state()["calls"].items()}
+        self.assertEqual(bound, {call["tool"]: (call["agent"], "prompt") for call in calls})
+        files = ("notes/orders-summary.md", "notes/customer-summary.md")
+        self.finish_sync(calls, files)
+        self.check_sync(calls, files, "prompt")
+
+    def test_a_child_whose_prompt_matches_only_by_its_first_words_is_not_bound_when_two_calls_share_them(self) -> None:
+        calls = self.sync_run(with_events=False)
+        other = "child-other"
+        update_state(self.root, "vscode", other, lambda state: state.update(parent_session_id=SESSION, active_task=self.session_state(SESSION)["active_task"]))
+        # (both calls are bound already by the loop above; a third child with the same first words finds no free call)
+        self.hook(payload("UserPromptSubmit", other, prompt=calls[0]["prompt"][:400] + " changed"))
+        self.assertEqual(sorted(call["agent"] for call in self.run_state()["calls"].values()), sorted(call["agent"] for call in calls))
+
+    def test_an_end_without_a_done_line_has_an_empty_summary(self) -> None:
+        self.start()
+        self.assertEqual(self.call_tool(0), {})
+        self.end("did it")
+        self.assertEqual(self.ends()[1]["summary"], "")
+
+    def test_the_row_and_the_view_list_the_open_calls_with_their_files_and_summaries(self) -> None:
+        from modules.task import subagents as sub, taskagents
+
+        self.start(todo="# TODO\n\n- [ ] 改 a.sql (files: DEV/a.sql)\n- [ ] 写测试说明 (files: DEV/b.sql)\n")
+        self.running()
+        rows = taskagents.workers_of(self.data())
+        self.assertEqual([(row["call"], row["step"], row["text"], row["files"], row["model"]) for row in rows], [(1, 1, "改 a.sql", ["DEV/a.sql"], ""), (2, 2, "写测试说明", ["DEV/b.sql"], "")])
+        self.assertTrue(all(row["since"] for row in rows))
+        self.assertEqual([row["call"] for row in taskagents.of(self.root, TASK, self.data())["workers"]], [1, 2])
+        self.child_stop(0, "DONE: made a")
+        shown = sub.view(self.root, TASK)
+        self.assertEqual([(step["n"], step["files"], step["running_call"]) for step in shown["steps"]], [(1, ["DEV/a.sql"], None), (2, ["DEV/b.sql"], 2)])
+        self.assertEqual([(row["call"], row["result"], row["summary"]) for row in shown["calls"]], [(1, "done", "made a"), (2, "running", "")])
+        self.assertEqual([row["call"] for row in taskagents.workers_of(self.data())], [2])
 
 
 class SubagentStartTests(HookCase):

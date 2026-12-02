@@ -16,7 +16,7 @@ from core.autorunfiles import LEDGER_FILE, STEP_SHOWN, state_dir, steps_of
 from core.logs import read_tail, session_log_path
 from core.state import SUBAGENT_ACTIVE_TTL_SECONDS
 
-from . import autorun, common, mapreduce, tasklife
+from . import autorun, common, mapreduce, subagents, tasklife
 from .tasksub import TAIL_BYTES
 from .autorun_board import parse
 
@@ -82,7 +82,18 @@ def autorun_of(root: Any, task: str, data: Dict[str, Any]) -> Optional[Dict[str,
     if not open_ones:
         return None
     last = list(open_ones.values())[-1]
-    return {"step": int(last.get("step") or 0), "total": len(steps_of(root, task)), "text": str(last.get("text") or "")[:STEP_SHOWN]}
+    return {
+        "step": int(last.get("step") or 0), "total": len(steps_of(root, task)), "text": str(last.get("text") or "")[:STEP_SHOWN],
+        "parallel": autorun.workers_for(data), "running": [int(row.get("step") or 0) for row in open_ones.values()],
+    }
+
+
+def workers_of(data: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Every open worker call, with autorun or without (SUBAGENTS-API section 3): `{call, step, text, files, model, since}`, oldest first. A reader: nothing is saved."""
+    return [
+        {"call": call.get("n"), "step": call.get("step"), "text": str(call.get("text") or "")[:STEP_SHOWN], "files": [str(item) for item in (call.get("files") or [])], "model": str(call.get("model") or ""), "since": str(call.get("at") or "")}
+        for call in autorun.open_workers(data)
+    ]
 
 
 GATE_MINUTES = 10
@@ -121,17 +132,17 @@ def gate_oldest(root: Any, data: Dict[str, Any]) -> Optional[float]:
 
 
 def of(root: Any, task: str, data: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    """The `agents` of a row of the board: `{subs, autorun, review, mapper, gate}`; None when task.json is not known. The caller asks only for an open task."""
+    """The `agents` of a row of the board: `{subs, autorun, review, mapper, subagents, gate}`; None when task.json is not known. The caller asks only for an open task."""
     if not isinstance(data, dict) or not data:
         return None
-    found: Dict[str, Any] = {"subs": [], "autorun": None, "review": None, "mapper": None, "gate": {"n": 0, "minutes": GATE_MINUTES}}
+    found: Dict[str, Any] = {"subs": [], "autorun": None, "workers": [], "review": None, "mapper": None, "subagents": None, "gate": {"n": 0, "minutes": GATE_MINUTES}}
     try:
         state = tasklife.session_state(root, data)
         found["subs"] = subs_of(state, time.time())
         found["mapper"] = mapper_of(state)
     except Exception:  # noqa: BLE001 - a broken state file: empty values
         pass
-    for key, make in (("gate", lambda: gate_of(root, data)), ("review", lambda: review_of(data)), ("autorun", lambda: autorun_of(root, task, data))):
+    for key, make in (("gate", lambda: gate_of(root, data)), ("review", lambda: review_of(data)), ("subagents", lambda: subagents.row_of(data)), ("workers", lambda: workers_of(data)), ("autorun", lambda: autorun_of(root, task, data))):
         try:
             found[key] = make()
         except Exception:  # noqa: BLE001

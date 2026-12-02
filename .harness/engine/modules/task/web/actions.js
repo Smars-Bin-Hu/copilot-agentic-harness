@@ -29,7 +29,7 @@ const ACTIONS = (function () {
   const TABLE = {
     create: {cls: 1}, send: {cls: 1}, ask: {cls: 1}, reply: {cls: 1}, closetell: {cls: 1}, go: {cls: 1}, inbox: {cls: 1}, queue: {cls: 1}, steer: {cls: 1}, skill: {cls: 1}, direct: {cls: 1}, report: {cls: 1},
     draft: {cls: (body) => ({add: 1, delete: 5}[body && body.op] || 2), word: "removing"}, file: {cls: (body) => ({write: 1, file: 1, folder: 1, rename: 2, delete: 5}[body && body.op] || 2), word: "removing"},
-    title: {cls: 2}, setting: {cls: 2}, chatconfig: {cls: 2}, allow: {cls: 2}, "review set": {cls: 2}, "task link": {cls: 2}, "test runner": {cls: 2}, setup: {cls: 2},
+    title: {cls: 2}, setting: {cls: 2}, subagents: {cls: 2}, chatconfig: {cls: 2}, allow: {cls: 2}, "review set": {cls: 2}, "task link": {cls: 2}, "test runner": {cls: 2}, setup: {cls: 2},
     pause: {cls: 3, word: "pausing"}, resume: {cls: 3, word: "resuming"}, stop: {cls: 3, word: "stopping"}, close: {cls: 3, word: "closing"}, reopen: {cls: 3, word: "reopening"}, accept: {cls: 3, word: "accepting"},
     autorun: {cls: 3, word: "autorun"}, compact: {cls: 3, word: "compacting"}, retry: {cls: 3, word: "retrying"}, offwork: {cls: 3, word: "pausing"}, onwork: {cls: 3, word: "resuming"}, bgstop: {cls: 3, word: "stopping"}, guardon: {cls: 3, word: "retrying"}, run: {cls: 3, word: "stopping"},
     approve: {cls: 4}, dismiss: {cls: 4}, confirm: {cls: 4}, answer: {cls: 4}, "confirm-req": {cls: 4}, "approve-plan": {cls: 4}, "approve-promote": {cls: 4}, recover: {cls: 4}, "review extend": {cls: 4}, "review waive": {cls: 4},

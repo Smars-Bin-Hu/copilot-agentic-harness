@@ -65,6 +65,25 @@ def lines_of(path: Any, start: int, stop: Optional[int] = None) -> Optional[tupl
     return rows, start + cut
 
 
+def advanced(data: Dict[str, Any], cost: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """`cost` (`{"session", "pos", "nano"}`) read forward to where the events file of the task's session ends now: the new `cost`, with every usage row since counted (a subagent's too).
+    The caller keeps it, or not. None: cannot be read (no session, no file, no read). A cost of another session (or of none: the task had no session when the count began) is read from the file's start; what was counted stays."""
+    session = data.get("session_id")
+    path = events_file(data)
+    if not isinstance(session, str) or not session or path is None:
+        return None
+    nano = float(cost.get("nano") or 0)
+    pos = int(cost.get("pos") or 0) if cost.get("session") == session else 0
+    got = lines_of(path, pos)
+    if got is None:
+        return None
+    rows, end = got
+    for row in rows:
+        if row.get("type") == "session.usage_record":
+            nano += nano_of(row)
+    return {"session": session, "pos": end, "nano": nano}
+
+
 def credits_spent(data: Dict[str, Any]) -> Optional[float]:
     """Credits this run has spent. Moves `data["autorun"]["cost"]` forward (the caller saves it, or not). None: cannot be read."""
     run = data.get("autorun")
@@ -92,6 +111,22 @@ def credits_spent(data: Dict[str, Any]) -> Optional[float]:
             nano += nano_of(row)
     run["cost"] = {"session": session, "pos": end, "nano": nano}
     return nano / NANO
+
+
+def subagent_starts(data: Dict[str, Any]) -> Dict[str, str]:
+    """`{agentId: toolCallId}` of every `subagent.started` row of the task session's events file: which tool call started which subagent (the `agentId` is the subagent's hook session id, the `toolCallId` the
+    `tool_use_id` of the call). A helper: {} when the file cannot be read, so the other ways of binding go on."""
+    try:
+        path = events_file(data)
+        got = lines_of(path, 0) if path is not None else None
+        found: Dict[str, str] = {}
+        for row in got[0] if got else []:
+            body = row.get("data") if isinstance(row.get("data"), dict) else {}
+            if row.get("type") == "subagent.started" and isinstance(row.get("agentId"), str) and isinstance(body.get("toolCallId"), str):
+                found[row["agentId"]] = body["toolCallId"]
+        return found
+    except Exception:  # noqa: BLE001
+        return {}
 
 
 def position(data: Dict[str, Any]) -> Optional[int]:
@@ -131,3 +166,16 @@ def credits_between(data: Dict[str, Any], start: int, stop: int) -> Optional[Dic
             elif agent:
                 approx = True
     return {"credits": worker, "all": total, "approx": approx}
+
+
+def credits_of_agent(data: Dict[str, Any], agent: str, start: int = 0) -> Optional[float]:
+    """The Credits one subagent spent: the usage rows of the events file (from byte `start`) whose `agentId` is `agent`. Exact, and the only way to tell two workers that run at once apart.
+    0.0 when the file has no row of it (an API key run prices every row at 0). None: cannot be read, or no agent is named."""
+    path = events_file(data)
+    if path is None or not agent:
+        return None
+    got = lines_of(path, max(0, start - 1))  # one byte before `start`: a line cut by `start` then fails to parse and is skipped
+    if got is None:
+        return None
+    rows, _ = got
+    return sum(nano_of(row) for row in rows if row.get("type") == "session.usage_record" and str(row.get("agentId") or "") == agent) / NANO

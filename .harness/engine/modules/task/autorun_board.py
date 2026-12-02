@@ -26,7 +26,6 @@ WORKER_FIRST = ("sonnet",)
 MANAGER_LEVEL = "low"
 MANAGER_CONTEXT = "100000"  # the context size the design names for the scheduler (§9); only used when the model offers it
 MAX_MINUTES = 7 * 24 * 60
-MAX_ADD = 1_000_000
 RECENT_S = 24 * 3600  # a stopped run is shown on the task page for a day
 ROWS_SHOWN = 300  # the newest rows of the ledger the card lists
 TEXT_SHOWN = STEP_SHOWN
@@ -71,14 +70,12 @@ def form(root: Path, task: str, models: List[Dict[str, Any]]) -> Dict[str, Any]:
     steps = steps_of(root, task)
     open_steps = open_steps_of(steps)
     limits = autorun.settings(root)
-    base = autorun.recommend_budget(len(steps))
     claude = claude_models(models)
     return {
         "task": task, "problems": autorun.requirements(root, task, data), "total": len(steps),
         "steps": [{"n": step["n"], "text": step["text"][:TEXT_SHOWN], "model": step["model"]} for step in open_steps],
         "models": [slim(model) for model in models], "manager_models": [slim(model) for model in claude],
         "manager_default": pick_first(claude, MANAGER_FIRST), "worker_default": worker_suggestion(models, steps),
-        "budget": {"recommended": base, "choices": [None, base, base * 2, base * 4]},
         "compact_percent": limits["compact_percent"], "minutes": limits["minutes"],
     }
 
@@ -99,7 +96,7 @@ def manager_choice(found: Dict[str, Any]) -> Dict[str, Any]:
 
 def options_of(root: Path, body: Dict[str, Any], models: List[Dict[str, Any]]) -> Dict[str, Any]:
     """The `options` of `autorun.turn_on`, from the body of a Start request. Raises CommandError (the page shows it): a scheduler model that is not a Claude model the host lists, a worker model it does not list,
-    numbers out of range, a spend limit that is not `null` or `{add_credits}`."""
+    numbers out of range. (The spend limit is the task's: `subagents.py`.)"""
     asked = body.get("manager_model")
     wanted = str(asked.get("id") if isinstance(asked, dict) else asked or "").strip()
     found = next((model for model in models if model["id"] == wanted), None)
@@ -117,13 +114,7 @@ def options_of(root: Path, body: Dict[str, Any], models: List[Dict[str, Any]]) -
     limits = autorun.settings(root)
     percent = limits["compact_percent"] if body.get("compact_percent") is None else whole_between(body.get("compact_percent"), 0, 95, say("autorun.board.what.percent"))
     minutes = limits["minutes"] if body.get("minutes") is None else whole_between(body.get("minutes"), 1, MAX_MINUTES, say("autorun.board.what.minutes"))
-    budget = body.get("budget")
-    if budget is not None:
-        add = budget.get("add_credits") if isinstance(budget, dict) else None
-        if isinstance(add, bool) or not isinstance(add, (int, float)) or not 0 < add <= MAX_ADD:
-            raise CommandError(say("autorun.budget.invalid"))
-        budget = {"add_credits": add}
-    return {"manager_model": manager_choice(found), "worker": {"default": default}, "compact_percent": percent, "minutes": minutes, "budget": budget}
+    return {"manager_model": manager_choice(found), "worker": {"default": default}, "compact_percent": percent, "minutes": minutes}
 
 
 # --- the run card ---------------------------------------------------------------------------------------------------
@@ -142,6 +133,7 @@ def pairs(root: Path, task: str, since: str = "") -> List[Dict[str, Any]]:
     of the task) are left out. Oldest first."""
     rows: List[Dict[str, Any]] = []
     open_ones: Dict[Any, Dict[str, Any]] = {}
+    ended: Dict[Any, Dict[str, Any]] = {}  # the last row of each call whose `end` line is in: a `reply` line that follows is merged into it
     began = parse(since)
     for line in ledger_read(root, task):
         moment = parse(line.get("at"))
@@ -150,13 +142,20 @@ def pairs(root: Path, task: str, since: str = "") -> List[Dict[str, Any]]:
         call = line.get("call")
         if line.get("event") == "start":
             row = {"call": call, "step": line.get("step"), "text": str(line.get("text") or "")[:TEXT_SHOWN], "model": str(line.get("model") or ""), "start": line.get("at"), "end": None,
-                   "result": "running", "credits": None, "approx": False, "held": 0, "denied": 0, "files": []}
+                   "result": "running", "credits": None, "approx": False, "held": 0, "denied": 0, "files": [], "summary": "", "files_hook_only": False}
             open_ones[call] = row
             rows.append(row)
         elif line.get("event") == "end" and call in open_ones:
             row = open_ones.pop(call)
+            ended[call] = row
             row.update(end=line.get("at"), result=str(line.get("result") or "done"), credits=line.get("credits"), approx=bool(line.get("approx")), held=int(line.get("held") or 0), denied=int(line.get("denied") or 0),
-                       files=[str(item) for item in (line.get("files") or [])][:20])
+                       files=[str(item) for item in (line.get("files") or [])][:20], summary=str(line.get("summary") or "")[:300], files_hook_only=bool(line.get("files_hook_only")))
+        elif line.get("event") == "reply" and call in ended:
+            row = ended[call]
+            if not row["summary"]:
+                row["summary"] = str(line.get("summary") or "")[:300]
+            if row["result"] == "done" and line.get("result") in ("parked", "failed"):
+                row["result"] = str(line["result"])
     return rows
 
 
@@ -182,7 +181,8 @@ def card(root: Path, task: str) -> Dict[str, Any]:
     steps = steps_of(root, task)
     now = datetime.now(timezone.utc)
     rows = pairs(root, task, str(run.get("started_at") or ""))
-    open_call = next((row for row in reversed(rows) if row["result"] == "running"), None)
+    running = [row for row in rows if row["result"] == "running"]
+    open_call = running[0] if running else None  # the first one that is open (`current`); `running` lists them all
     open_left = open_steps_of(steps)
     pick = next((step for step in steps if open_call and step["n"] == open_call["step"]), None) or (open_left[0] if open_left else None)
     questions = questions_of(root, task)
@@ -196,7 +196,8 @@ def card(root: Path, task: str) -> Dict[str, Any]:
         "task": task, "autorun": found["autorun"], "has_run": bool(run.get("started_at")), "show": bool(run.get("started_at")) and (on or (ended is not None and (now - ended).total_seconds() < RECENT_S)),
         "done": found["steps_done"], "parked": found["parked"], "left": len(open_left), "total": found["steps_total"],
         "current": {"n": pick["n"], "text": pick["text"][:TEXT_SHOWN], "model": pick["model"]} if pick and on else None,
-        "spent": spent_of(root, task, data, run, found["spent_credits"]), "budget_add": budget.get("add_credits") if budget else None, "cost_readable": found["cost_readable"],
+        "parallel": found["parallel"], "running": [{"n": row["step"], "text": row["text"], "model": row["model"], "call": row["call"]} for row in running] if on else [],
+        "spent": spent_of(root, task, data, run, found["spent_credits"]), "budget_add": budget.get("add_credits") if budget else None, "task_credits": found["task_credits"], "cost_readable": found["cost_readable"],
         "left_s": left_seconds(run, now) if on else None, "pushed": found["pushed"], "max_steps": found["max_steps"], "relay": (found["relay"] or {}).get("count", 0), "pits": found["pits"],
         "warnings": [str(item) for item in found["warnings"]], "start": run.get("start") if isinstance(run.get("start"), dict) else None, "notes": found["notes"],
         "questions_open": found["questions_open"], "questions_total": len(questions), "questions_file": "QUESTIONS.md" if questions else "",

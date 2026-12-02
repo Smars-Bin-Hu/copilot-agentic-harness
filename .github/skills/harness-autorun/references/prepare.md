@@ -17,11 +17,12 @@ Nobody can be asked while autorun runs. Ask everything here, with `generic-grill
 
 The worker starts every step with an empty head. A step must carry what it needs.
 
-- One step, one line, one sentence: `- [ ] <what to do> (PLAN §<section>)`.
+- One step, one line, one task: `- [ ] <what to do> (PLAN §<section>)`.
 - Name the `PLAN.md` section the step follows. The worker reads that section, not the whole plan.
 - Name the file to change and what comes out, so a step can be told done or not.
 - If the step's SOP names a check, say so. The worker runs it before it hands back.
-- For a hard step, add `(model: <id>)` at the end. `<id>` has no space and no bracket. Leave it out for the rest: they use the default model.
+- When the step changes files, end it with `(files: path, path)` (last on the line), the paths relative to the task folder (`DEV/...`). A step that only reads has none. Workers are handed steps by these files, and two steps with the same file never run at the same time.
+- Order at the end of the line: `(PLAN §x)`, then `(model: <id>)`, then `(files: ...)` last. For a hard step, add `(model: <id>)`. `<id>` has no space and no bracket. Leave it out for the rest: they use the default model.
 - Order by what depends on what.
 - Do not write the independent check or the promote as steps. The loop does them after the last step, and the final questions come before the check.
 - No step like "check with the user": nobody is there. A point that needs a person goes into `QUESTIONS.md` during the run, or is asked now.
@@ -30,8 +31,8 @@ The worker starts every step with an empty head. A step must carry what it needs
 Good:
 
 ```text
-- [ ] Add the column delay_minutes in DEV/sim_repo/sql/orders_delay.sql (PLAN §2)
-- [ ] Rewrite the date join in DEV/sim_repo/sql/load_orders.sql, run the row-count check in the SOP (PLAN §3.2) (model: claude-opus-5.5)
+- [ ] Add the column delay_minutes in DEV/sim_repo/sql/orders_delay.sql (PLAN §2) (files: DEV/sim_repo/sql/orders_delay.sql)
+- [ ] Rewrite the date join in DEV/sim_repo/sql/load_orders.sql, run the row-count check in the SOP (PLAN §3.2) (model: claude-opus-5.5) (files: DEV/sim_repo/sql/load_orders.sql)
 ```
 
 Bad:
@@ -45,4 +46,4 @@ Bad:
 
 - Is anything in the plan "to be decided later"? Decide it now.
 - Is there a step they want to do themselves? Take it out of `TODO.md`.
-- How long will they be away, and what spend limit do they want? Both are chosen when they switch it on.
+- How long will they be away, and how many workers at once, and what Credits limit? More workers only help when steps touch different files: steps with the same file wait for each other. The limit is the task's (`harness task subagents set --credits N`); the workers number is `harness task subagents set --workers 2`.

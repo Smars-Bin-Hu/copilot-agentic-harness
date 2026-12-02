@@ -166,7 +166,7 @@ const SUBAGENTS = (function () {
       for (const b of nWk.children) { const on = Number(b.dataset.v) === S.wk; b.classList.toggle("on", on); b.setAttribute("aria-checked", String(on)); b.disabled = swWk.disabled; }
       cRv.fig.replaceChildren(figRv(S)); cWk.fig.replaceChildren(figWk(S)); cAr.fig.replaceChildren(figAr(S));
       laneBox.replaceChildren(lane(S, ctx.first || 1)); sayLine.textContent = say(S);
-      optAr.hidden = !S.ar || ctx.harness || was.ar;  // a run that is on keeps the picks it started with optCo.hidden = !S.ar || !ctx.harness;
+      optAr.hidden = !S.ar || ctx.harness || was.ar; optCo.hidden = !S.ar || !ctx.harness;  // a run that is on keeps the picks it started with
       coMain.textContent = S.rv ? (view.team && view.team.flow_model_name) ||  /* brain-route API §14 will name where these two come from; not defined yet */ t("desk.sa.co.flow") : t("desk.sa.co.asnow", {model: ctx.chatModel || t("desk.sa.co.chat")});
       coMain.title = S.rv ? t("desk.sa.co.flow.tip") : t("desk.sa.co.asnow.tip");
       const comp = view.team && view.team.harness_compact_percent;
@@ -266,7 +266,7 @@ const SUBAGENTS = (function () {
         if (S.rv !== was.rv) body.review = S.rv;
         if (S.wk !== was.wk) body.workers = S.wk;
         if (S.limit !== was.limit) body.credits = S.limit === "" ? null : Number(S.limit);
-        if (Object.keys(body).length > 1) steps.push(() => ACTIONS.call("/api/subagents", body, {act: "setting"}));  // class 2, as boardacts.PATHS lists it
+        if (Object.keys(body).length > 1) steps.push(() => ACTIONS.call("/api/subagents", body, {act: "subagents"}));  // class 2, as boardacts.PATHS lists it
       } else if (S.rv !== was.rv) steps.push(() => ACTIONS.call("/api/act", {action: "review set", task: ctx.task, n: S.rv, step: "act"}, {act: "review set"}));
       if (was.ar && !S.ar) steps.push(() => ACTIONS.raw("/api/autorun/stop", {task: ctx.task}, {act: "autorun"}).then((answer) => (answer && answer.ok === false ? Promise.reject(new Error(answer.why || answer.error || "")) : answer)));
       legacy = S.ar && !was.ar;  // autorun's own Start window (it still asks for the code) opens with the three picks filled in

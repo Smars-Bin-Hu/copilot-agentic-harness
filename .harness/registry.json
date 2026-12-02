@@ -195,6 +195,8 @@
         ".harness/tests/test_gate_ask.py",
         ".harness/tests/test_task_askturn.py",
         ".harness/tests/test_mapreduce.py",
+        ".harness/tests/test_subcalls.py",
+        ".harness/tests/test_subagents.py",
         ".harness/tests/test_task.py",
         ".harness/tests/test_task_manual.py",
         ".harness/tests/test_intake.py",

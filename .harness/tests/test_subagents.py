@@ -1,0 +1,317 @@
+"""The Subagents switches of a task and its one Credits limit (parallel-subagents goal, DESIGN section 7): set and status by the command line and by the board, the refusals of a value,
+the limit (the spend of the main agent and of every subagent, a worker, a reviewer and a mapper call refused at it, the line in the agent's context), and autorun, which asks no spend limit of its own now.
+
+The usage rows are the one of a real Copilot CLI run (`test_autorun_hooks.USAGE_ROW`, from `events-dae9f189.jsonl`), given a price (`priced`): an API key run records none."""
+
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import unittest
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+from unittest import mock
+
+import support  # noqa: F401  (puts the engine on sys.path)
+import test_autorun_hooks as hooks
+import test_boardacts
+from support import pre_tool
+from taskcase import NAME, SESSION, TASK
+from test_autorun_hooks import AGENTS
+from test_autorun_spend import Home
+
+from core import copilot_events
+from core.autorunfiles import state_dir
+from core.paths import cli_command
+from modules.task import autorun, boardserve, commands, subagents
+from modules.task.common import CommandError
+
+READER = {"agent_type": "reviewer", "prompt": "check the result"}
+MAPPER = {"agent_type": "mapper", "prompt": "read part 1"}
+
+
+class SubCase(hooks.HookCase):
+    """A task with a plan, steps and checks on, its session's events file, and the helpers to set the switches and to add usage."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.home = Home(self, SESSION)
+        self.env = dict(self.env, **{"COPILOT_HOME": str(self.home.folder)})  # a hook runs in its own process: it reads the same Copilot home
+
+    def spend(self, main: float = 0.0, sub: float = 0.0) -> None:
+        """Usage rows into the events file: the main agent's, and a subagent's (a row with an `agentId`)."""
+        text = (hooks.priced(main) if main else "") + (hooks.priced(sub, AGENTS[0]) if sub else "")
+        self.home.add(text)
+
+    def set(self, **given: Any) -> Dict[str, Any]:
+        return subagents.set_by_person(self.root, NAME, interactive=True, **given)
+
+    def status(self) -> Dict[str, Any]:
+        return subagents.status(self.root, NAME)["subagents"]
+
+    def refusal_of(self, output: Dict[str, Any]) -> str:
+        self.assertEqual(self.decision(output), "deny", output)
+        return self.reason(output)
+
+
+class SetStatusTests(SubCase):
+    def test_set_and_status_by_the_command_line(self) -> None:
+        self.prepare()
+        parser = argparse.ArgumentParser()
+        commands.register_task(parser.add_subparsers(dest="top"))
+        with mock.patch.object(commands, "repo_root", return_value=self.root), mock.patch("core.approval.terminal_person", return_value=True):
+            args = parser.parse_args(["task", "subagents", "set", "--task", NAME, "--review", "2", "--workers", "2", "--credits", "100"])
+            result = args.handler(args)
+            self.assertEqual({key: result["subagents"][key] for key in ("review", "workers", "credits", "reached")}, {"review": 2, "workers": 2, "credits": 100, "reached": False})
+            args = parser.parse_args(["task", "subagents", "set", "--task", NAME, "--workers", "3"])  # a field left out stays
+            self.assertEqual({key: args.handler(args)["subagents"][key] for key in ("review", "workers", "credits")}, {"review": 2, "workers": 3, "credits": 100})
+            args = parser.parse_args(["task", "subagents", "set", "--task", NAME, "--credits", "none"])
+            self.assertEqual({key: args.handler(args)["subagents"][key] for key in ("workers", "credits")}, {"workers": 3, "credits": None})
+        found = self.run_cli("task", "subagents", "status")["subagents"]  # the command itself, as the agent runs it (its own process has no Copilot home of this test: the spend is not known there)
+        self.assertEqual({key: found[key] for key in ("review", "workers", "autorun", "credits", "reached", "running")}, {"review": 2, "workers": 3, "autorun": False, "credits": None, "reached": False, "running": []})
+        self.assertEqual((self.status()["spent"], self.status()["spent_known"]), (0.0, True))
+        self.assertEqual(self.data()["review"]["n"], 2, "the checks are the task's own `review.n`")
+
+    def test_the_agent_cannot_set_them(self) -> None:
+        self.prepare()
+        self.assertIn("只能由用户", self.refused("task", "subagents", "set", "--workers", "2"))
+        self.assertNotIn("subagents", self.data())
+        self.assertEqual(self.run_cli("task", "subagents", "status")["subagents"]["workers"], 1, "a task never set: off, no limit")
+
+    def test_a_value_out_of_range_is_refused_and_nothing_changes(self) -> None:
+        self.prepare()
+        self.set(workers=2, credits=50)
+        top = subagents.settings(self.root)["max_workers"]
+        for bad in ({"workers": top + 1}, {"workers": -1}, {"workers": True}, {"review": 9}, {"review": -1}, {"credits": -1}, {"credits": 0}, {"credits": "many"}, {"credits": True}, {"credits": 1.5}):
+            with self.assertRaises(CommandError, msg=bad):
+                self.set(**bad)
+        with self.assertRaises(CommandError):
+            self.set(workers=2, review=9)  # one bad value stops the whole call
+        found = self.status()
+        self.assertEqual((found["workers"], found["credits"], found["review"]), (2, 50, 1), "[review]=1 came from the prompt of `prepare`")
+        self.assertEqual(self.set(workers=0)["subagents"]["workers"], 1, "0 is taken as off")
+
+    def test_a_closed_task_is_refused(self) -> None:
+        self.prepare()
+        self.run_cli("task", "close", "--todo-open", "test")
+        with self.assertRaises(CommandError):
+            self.set(workers=2)
+
+    def test_counting_starts_at_the_first_set_and_a_new_limit_does_not_reset_it(self) -> None:
+        self.prepare()
+        self.spend(main=5.0)  # before the first set: not the task's count
+        self.set(credits=100)
+        self.spend(main=2.0, sub=3.0)
+        self.assertAlmostEqual(self.status()["spent"], 5.0)
+        self.set(credits=50)
+        self.assertAlmostEqual(self.status()["spent"], 5.0)
+
+
+class BoardTests(test_boardacts.ActsCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.home = Home(self, SESSION)
+
+    def test_a_call_without_a_cid_answers_with_the_status(self) -> None:
+        status, data, _ = self.post("/api/subagents", {"task": TASK, "workers": 2, "review": 1, "credits": 100})
+        self.assertEqual(status, 200, data)
+        found = data["result"]["subagents"]
+        self.assertEqual({key: found[key] for key in ("review", "workers", "credits", "spent_known", "reached")}, {"review": 1, "workers": 2, "credits": 100, "spent_known": True, "reached": False})
+        self.assertEqual(self.data()["subagents"]["by"], "board")
+        status, data, _ = self.post("/api/subagents", {"task": TASK, "credits": None})  # null is no limit; workers stays
+        self.assertEqual((status, data["result"]["subagents"]["credits"], data["result"]["subagents"]["workers"]), (200, None, 2))
+
+    def test_a_call_with_a_cid_is_accepted_and_ends_by_an_event(self) -> None:
+        status, data, _ = self.post("/api/subagents", {"task": TASK, "workers": 3, "cid": test_boardacts.CID})
+        self.assertEqual((status, data.get("accepted"), data.get("cid")), (200, True, test_boardacts.CID))
+        line = self.outcome()
+        self.assertEqual((line["state"], line["result"]["subagents"]["workers"]), ("done", 3))
+        taken = [item for item in self.told if item.get("cid") == test_boardacts.CID][0]
+        self.assertEqual((taken["state"], taken["task"], taken["action"], taken["class"]), ("accepted", TASK, "subagents", 2))
+        self.assertIn(test_boardacts.CID, self.boards[0].acts.cids_of(boardserve.Board.row_name(TASK)), "the task's row carries the cid")
+
+    def test_a_refusal_comes_back_as_409_and_as_a_failed_event(self) -> None:
+        for body in ({"workers": 4}, {"review": 9}, {"credits": -1}):
+            status, data, _ = self.post("/api/subagents", dict(body, task=TASK))
+            self.assertEqual(status, 409, body)
+            self.assertTrue(data["error"], body)
+        status, data, _ = self.post("/api/subagents", {"task": TASK, "workers": 2, "autorun": True})
+        self.assertEqual(status, 409)
+        self.assertEqual(data["error"], subagents.say("subagents.set.autorun"))
+        self.assertNotIn("subagents", self.data(), "a refused call changes nothing")
+        self.post("/api/subagents", {"task": TASK, "workers": 4, "cid": test_boardacts.CID})
+        line = self.outcome()
+        self.assertEqual(line["state"], "failed")
+        self.assertTrue(line["why"])
+
+    def test_a_closed_task_is_refused(self) -> None:
+        self.run_cli("task", "close", "--todo-open", "test")
+        self.assertEqual(self.post("/api/subagents", {"task": TASK, "workers": 2})[0], 409)
+
+    def test_the_page_must_be_paired(self) -> None:
+        self.assertEqual(self.request("POST", "/api/subagents", {"task": TASK, "workers": 2})[0], 403)
+        self.assertEqual(self.request("GET", "/api/subagents?task=" + NAME)[0], 403)
+
+    def test_the_read_gives_steps_calls_and_the_status(self) -> None:
+        (self.task / "TODO.md").write_text("# TODO\n\n- [x] one\n- [ ] two\n- [?] three\n", encoding="utf-8")
+        self.post("/api/subagents", {"task": TASK, "workers": 2, "credits": 20})
+        status, data, _ = self.request("GET", "/api/subagents?task=" + NAME, cookie=self.pair())
+        self.assertEqual(status, 200, data)
+        self.assertEqual([(step["n"], step["text"], step["done"], step["parked"], step["running_call"]) for step in data["steps"]], [(1, "one", True, False, None), (2, "two", False, False, None), (3, "three", False, True, None)])
+        self.assertEqual(data["calls"], [])
+        self.assertEqual((data["status"]["workers"], data["status"]["credits"]), (2, 20))
+
+    def test_the_row_of_the_board_carries_the_status(self) -> None:
+        self.post("/api/subagents", {"task": TASK, "workers": 2, "credits": 20})
+        from modules.task import taskagents
+
+        found = taskagents.of(self.root, TASK, self.data())["subagents"]
+        self.assertEqual({key: found[key] for key in ("workers", "credits", "reached")}, {"workers": 2, "credits": 20, "reached": False})
+        self.assertNotIn("running", found)
+
+
+class LimitTests(SubCase):
+    def test_the_spend_is_every_usage_row_of_the_session_main_and_subagent(self) -> None:
+        self.prepare()
+        self.set(credits=10)
+        self.spend(main=3.0, sub=4.0)
+        found = self.status()
+        self.assertEqual((found["spent"], found["spent_known"], found["reached"]), (7.0, True, False))
+        self.spend(main=3.0)
+        self.assertTrue(self.status()["reached"])
+        self.assertTrue(copilot_events.call_nano(json.loads(hooks.priced(1.0))["data"]), "the rows are priced")
+
+    def test_a_worker_call_is_refused_at_the_limit_with_the_spend_and_the_limit(self) -> None:
+        self.prepare()
+        self.on()
+        self.set(credits=10)
+        self.spend(main=4.0)
+        self.assertEqual(self.call(model="m"), {}, "under the limit the call goes on")
+        self.end()
+        self.spend(sub=6.0)
+        out = self.call(model="m")
+        text = self.refusal_of(out)
+        self.assertEqual(text, subagents.say("subagents.deny.limit", spent="10", limit=10, command=cli_command()))
+        self.assertEqual(len([row for row in self.ledger() if row["event"] == "start"]), 1, "the refused call opened no line")
+        self.assertTrue(self.data()["subagents"]["reached"])
+        row = [item for item in self.session_log(SESSION) if item.get("tool_name") == "Agent"][-1]
+        self.assertEqual(row["kind"], "task-subagent")
+
+    def test_a_reviewer_call_and_a_mapper_call_are_refused_at_the_limit_too(self) -> None:
+        self.prepare()
+        self.set(credits=5)
+        refusal = subagents.say("subagents.deny.limit", spent="5", limit=5, command=cli_command())
+        for given in (READER, MAPPER):
+            below = self.hook(pre_tool(SESSION, "Agent", given))
+            self.assertNotEqual(self.reason(below) if self.decision(below) else "", refusal, given)  # under the limit the call meets its own rules (a mapper is refused for lack of a typed command), not the limit
+        self.spend(main=5.0)
+        for given in (READER, MAPPER):
+            self.assertEqual(self.refusal_of(self.hook(pre_tool(SESSION, "Agent", given))), refusal, given)
+
+    def test_the_context_says_so_while_the_limit_is_reached_and_the_person_still_gets_through(self) -> None:
+        self.prepare()
+        self.set(credits=5)
+        line = subagents.say("subagents.limit.reached", spent="6", limit=5, command=cli_command())
+        self.assertNotIn(line, self.context(self.prompt("go on")))
+        self.spend(main=6.0)
+        loud = self.prompt("go on")
+        self.assertNotIn("permissionDecision", loud, "the person's own message is not blocked")
+        self.assertIn(line, self.context(loud))
+        self.set(credits=100)  # raised: the line goes
+        self.assertNotIn(line, self.context(self.prompt("go on")))
+        self.assertFalse(self.status()["reached"])
+
+    def test_a_null_limit_never_refuses_and_reads_nothing(self) -> None:
+        self.prepare()
+        self.on()
+        self.set(workers=2)
+        self.spend(main=1000.0)
+        self.assertEqual(self.call(model="m"), {})
+        self.assertNotIn(subagents.say("subagents.limit.reached", spent="1000", limit=1, command=cli_command())[:10], self.context(self.prompt("go on")))
+        self.assertEqual(self.data()["subagents"]["cost"]["pos"], 0, "no limit: the hooks did not read the events")
+
+    def test_an_unreadable_record_never_refuses_and_status_says_the_spend_is_not_known(self) -> None:
+        self.prepare()
+        self.on()
+        self.set(credits=1)
+        self.spend(main=9.0)
+        self.home.path().unlink()
+        self.assertEqual(self.call(model="m"), {})
+        found = self.status()
+        self.assertEqual((found["spent"], found["spent_known"], found["reached"]), (None, False, False))
+        self.assertTrue(subagents.status(self.root, NAME)["notes"])
+
+    def test_an_events_file_that_is_shorter_than_where_counting_ended_is_read_from_its_start(self) -> None:
+        self.prepare()
+        self.set(credits=100)
+        self.spend(main=4.0, sub=4.0)
+        self.prompt("go on")  # a hook reads and keeps the count
+        self.assertEqual(self.status()["spent"], 8.0)
+        self.home.path().write_text("", encoding="utf-8")  # a new file: the position is past its end
+        self.spend(main=1.0)
+        self.assertEqual(self.status()["spent"], 9.0, "what was counted stays, the new rows add")
+
+
+class AutorunTests(SubCase):
+    def test_autorun_on_asks_no_spend_limit(self) -> None:
+        self.prepare()
+        self.set(credits=300)
+        asked: List[str] = []
+        typed = autorun.code_source(self.root, TASK, self.data())[:6]
+
+        def reader(question: str) -> str:
+            asked.append(question)
+            return typed
+
+        out = io.StringIO()
+        result = autorun.turn_on(self.root, NAME, reader=reader, interactive=True, out=out, force=True, options={})
+        self.assertEqual(len(asked), 1, asked)  # the code, and nothing else
+        self.assertNotIn("budget", result)
+        self.assertEqual(result["credits"], 300)
+        self.assertIn("300", out.getvalue())
+        self.assertIsNone(json.loads((state_dir(self.root, TASK) / autorun.CONFIG_FILE).read_text(encoding="utf-8"))["budget"])
+
+    def test_the_run_stops_with_budget_at_the_task_limit(self) -> None:
+        self.prepare()
+        self.on()
+        self.set(credits=5)
+        self.spend(main=2.0, sub=3.0)
+        self.refusal_of(self.call(model="m"))
+        self.assertEqual((self.run_state()["state"], self.run_state()["stopped"]["why"]), ("off", "budget"))
+
+    def test_a_run_that_began_with_its_own_limit_is_still_read(self) -> None:
+        self.prepare()
+        self.on()
+        self.own_budget(1.0)  # what an older `autorun on` wrote
+        self.spend(main=2.0)
+        self.refusal_of(self.call(model="m"))
+        self.assertEqual(self.run_state()["stopped"]["why"], "budget")
+
+
+class InjectTests(SubCase):
+    """Step 13: the default agent is told about the workers switch while workers is 2 or more."""
+
+    def test_the_line_is_in_the_prompt_context_only_with_workers_of_two_or_more(self) -> None:
+        self.prepare()
+        line = subagents.say("subagents.inject", n=2)
+        self.set(workers=2)
+        self.assertIn(line, self.context(self.prompt("go on")))
+        self.set(workers=1)
+        self.assertNotIn(line[:30], self.context(self.prompt("go on")))
+        self.set(workers=3)
+        self.assertIn(subagents.say("subagents.inject", n=3), self.context(self.prompt("go on")))
+
+
+class PolicyTests(unittest.TestCase):
+    def test_max_workers_is_a_policy_key_with_a_default_of_three(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(subagents.settings(Path(folder)), {"max_workers": 3})
+        shipped = json.loads((Path(__file__).resolve().parents[1] / "policies" / "task.json").read_text(encoding="utf-8"))
+        self.assertEqual(shipped["subagents"], {"max_workers": 3})
+
+
+if __name__ == "__main__":
+    unittest.main()

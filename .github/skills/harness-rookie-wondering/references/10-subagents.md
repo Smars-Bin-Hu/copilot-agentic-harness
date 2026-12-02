@@ -11,15 +11,15 @@ A subagent is another agent that the main agent calls. It works in **its own ses
 | What it buys | Example | State in this repository |
 | --- | --- | --- |
 | An independent point of view | A check by someone who has not seen the author's reasoning | **Done**: the reviewer |
-| Parallel work | Reading many files at the same time, a summary of each | **Done**: `/generic-mapreduce` and the read-only mapper, for reading only |
+| Parallel work | Reading many files at the same time, or changing files on steps that do not overlap | **Done**: the read-only mapper (`/generic-mapreduce`) for reading; several workers at once (`harness task subagents set --workers 2`), with or without autorun, for changing files |
 | Working unattended | Working down a list, stopping only for what a person must decide | **Done (beta)**: autorun. It is a mode of a task. The default agent only schedules; the `worker` subagent does one step per call in a fresh context |
 
 ### 10.2 The rules now
 
 - The reviewer: needs a task, a `[review]=n` written by the user, and `task review start` first (checks on).
 - The mapper: needs the user to type `/generic-mapreduce`. The hook lets it through by reading **the user's prompt** (the engine writes into the prompt which skill the user called) and gives this session a number of calls (4 by default, within 60 minutes), one less with every call. The agent writing the command itself does not count, so it can neither switch it on nor go over.
-- The worker: only the default agent of a task with autorun on can call it. It does one `TODO.md` step and hands back one line. A step it cannot settle is parked `[?]` with its question in `QUESTIONS.md`; all questions are asked once, at the end, before the independent check.
-- Autorun has three layers: the scheduler calling the worker, the Stop hook (pushes the scheduler on, by the facts), and the board relay (sends the next message when the chat stops, and `/compact` at the compact percent). The spend limit is chosen at Start and kept per run in the task. The scheduling chat must use a Claude model.
+- The worker: only the default agent of a task can call it, when the person set workers to 2 or 3 (`harness task subagents set --workers 2`) or switched autorun on. With workers at 1 and autorun off it is refused. It does one `TODO.md` step and hands back one line. A step it cannot settle is parked `[?]` with its question in `QUESTIONS.md`; all questions are asked once, at the end, before the independent check.
+- Autorun has three layers: the scheduler calling the worker, the Stop hook (pushes the scheduler on, by the facts), and the board relay (sends the next message when the chat stops, and `/compact` at the compact percent). Autorun has no spend limit of its own: the task's Credits limit (`harness task subagents set --credits N`) stops it, and at the limit every subagent call is refused (the reviewer too). Default: workers 1, no limit. The scheduling chat must use a Claude model.
 - Other subagents: always refused.
 - A session in admin mode: cannot call a subagent.
 - The platform's own semantic search (`search_code_subagent`) is a tool and is not limited.
@@ -40,9 +40,9 @@ PreToolUse judges these (by the agent name in the call), not `user-invocable` or
 - **Agents do not pass messages to each other.** They all read and write the files of the task folder. People can read the files too, and the work can go on after a break.
 - The output must be readable by a hook: the reviewer's first line is `VERDICT: PASS` or `FAIL`, and the hook saves it as written, as `verdict.md`.
 
-### 10.5 Why several subagents do not change the same files in parallel
+### 10.5 Changing files in parallel: only on steps whose files do not overlap
 
-Merging hides conflicts; it costs a lot; and a target repository cannot be run, so there is no way to judge whether the merged result is right. So for now parallel work is for reading only.
+Merging hides conflicts; it costs a lot; and a target repository cannot be run, so there is no way to judge whether a merged result is right. So files are changed in parallel only through workers on steps whose files do not overlap (each step ends with `(files: ...)`), and a hook keeps each file to one running worker. Nothing is merged. The target repository still cannot be run, so each step's check stands alone.
 
 ### 10.6 What a subagent looks like to a hook
 

@@ -246,6 +246,10 @@
    "/api/autorun/on": {
     "count": 1,
     "reason": "a read or a preview that changes nothing; sent at once, the person waits for the outcome (rows: autorun.start.code.enter, autorun.start.go, autorun.start.preview)"
+   },
+   "/api/subagents": {
+    "count": 1,
+    "reason": "a read (GET, class 6 in SUBAGENTS-API section 4): the steps, calls and status beside the autorun card while a run is shown; asked once on a 404"
    }
   },
   "batch.js": {
@@ -402,6 +406,10 @@
    "/api/autorun/on": {
     "count": 1,
     "reason": "a preview that changes nothing (`step: preview`): the model lists of autorun's three picks (SUBAGENTS-API draft 1 does not carry them: autorun goal, model routing); the answer is drawn at once"
+   },
+   "/api/subagents": {
+    "count": 1,
+    "reason": "a read (GET, class 6 in SUBAGENTS-API section 4): the window's switches and the task's credits/spent when it opens; a 404 says the board has no route yet"
    }
   },
   "super.js": {
@@ -491,16 +499,6 @@
    "file": "wizard.js",
    "reason": "known, see report: a literal no code path calls (dead); the route has no real caller",
    "thing": "/api/language"
-  },
-  {
-   "file": "subagents.js",
-   "reason": "pending back end: SUBAGENTS-API draft 1 (parallel-subagents goal; GET status, POST review/workers/credits). Until it is merged the board answers 404 and the Subagents window says \"not available yet\" for workers and the limit. Remove this entry when boardserve answers the route",
-   "thing": "/api/subagents"
-  },
-  {
-   "file": "autorun.js",
-   "reason": "pending back end: SUBAGENTS-API draft 1 (GET steps, calls, status beside the autorun card). Asked once; a 404 leaves the card drawn from /api/autorun alone. Remove this entry when boardserve answers the route",
-   "thing": "/api/subagents"
   }
  ],
  "names": {
@@ -532,6 +530,7 @@
    "/api/skill",
    "/api/steer",
    "/api/stop",
+   "/api/subagents",
    "/api/super/history/act",
    "/api/super/send",
    "/api/tell",
@@ -541,7 +540,6 @@
   "actions_unmarked": {
    "/api/autorun/answers": "(autorun back end, not in this board yet) the answers to the open questions of a finished run, all at once; a 404 says \"not available yet\" and points at the questions file",
    "/api/create": "the server answers with a `making` entry of its own and the new row, not an acts event; the pending item only shows the form while it waits (chat.js)",
-   "/api/subagents": "(Subagents, SUBAGENTS-API draft 1 of the parallel-subagents back end, not in this board yet; boardacts.PATHS will list it, class 2) review, workers and the task's credits limit; the page treats a 404 as \"not available yet\" and does review through `review set`",
    "/api/think": "(round 3) a brain level kept on a task (`step: set`) and the highest level (`step: cap`): one small value, written at once and answered the old way (no acts event); the slider and Preference draw the answer and go back on a refusal (chat.js, desk.js, wizard.js)"
   },
   "parts": [
@@ -587,6 +585,12 @@
    "/api/autorun": {
     "callers": [
      "autorun.js"
+    ]
+   },
+   "/api/subagents": {
+    "callers": [
+     "autorun.js",
+     "subagents.js"
     ]
    },
    "/asset/": {
@@ -993,6 +997,12 @@
    "/api/stream": {
     "callers": [
      "store.js"
+    ]
+   },
+   "/api/subagents": {
+    "callers": [
+     "autorun.js",
+     "subagents.js"
     ]
    },
    "/api/super": {

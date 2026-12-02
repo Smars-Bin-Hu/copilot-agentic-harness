@@ -771,6 +771,41 @@ class TicketFieldTests(English, TaskCase):
         both_languages(self, "task.link.id")
 
 
+class AutorunRefusalIsFilledTests(unittest.TestCase):
+    """A call the user must approve, in a task in autorun, is refused with `gate.external.autorun`. Its text has `{what}`, `{call}`, `{command}` and `{system}`; one that is not given makes `messages.text` return the bare template, and the agent
+    (and the person) then sees no reason. Seen on a company PC: `Denied by preToolUse hook: {what} Command: {call} ... {command} ... {system}`."""
+
+    def said(self, language: str, **action: Any) -> str:
+        from modules.gate import rules
+
+        with mock.patch.dict(os.environ, {"HARNESS_LANGUAGE": language}):
+            messages.reset()
+            self.addCleanup(messages.reset)
+            return rules.external_autorun(SimpleNamespace(**dict({"system": "gps_db", "env": "dev", "verb": "write", "zone": ""}, **action)), "harness @a > $env:TEMP\\o.json")
+
+    def test_no_placeholder_is_left_in_either_language(self) -> None:
+        for language in ("en", "zh"):
+            for zone in ("", "broken"):
+                said = self.said(language, zone=zone)
+                self.assertNotRegex(said, r"[{}]", (language, zone, said))
+
+    def test_it_names_the_call_the_system_and_the_way_to_stop(self) -> None:
+        for language in ("en", "zh"):
+            said = self.said(language)
+            self.assertIn("harness @a > $env:TEMP\\o.json", said, language)
+            self.assertIn("gps_db (dev)", said, language)  # who must be asked: the place the call goes to
+            self.assertIn("task autorun off --reason", said, language)
+        self.assertIn("write", self.said("en"))
+        self.assertIn("could not judge", self.said("en", zone="broken"))
+
+    def test_the_text_has_no_name_the_code_does_not_give(self) -> None:
+        import string
+
+        for language in ("en", "zh"):
+            wanted = {name for _text, name, _spec, _conv in string.Formatter().parse(messages.table(language)["gate.external.autorun"]) if name}
+            self.assertEqual(wanted, {"what", "call", "command", "system"}, language)
+
+
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class PageScriptsParseTests(unittest.TestCase):
     """A script of the board that does not parse leaves a blank page (a `//` comment put in the middle of a line did it once, in the browser check of F1): every script of the page must pass `node --check`."""

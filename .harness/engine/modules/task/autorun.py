@@ -392,6 +392,7 @@ def on_stop(root: Path, task: str, stop_hook_active: bool = False) -> Optional[s
         if not is_on(data):
             return None
         run = state_of(data)
+        run.pop("worker_open", None)  # the scheduler's turn ends: no worker of it runs any more (a call that never reached its SubagentStop must not hold the next one back)
         in_row_step(data, stop_hook_active)
         if run.get("pit"):
             return None  # the turn is to end: no stall is counted
@@ -437,6 +438,8 @@ def on_subagent_call(root: Path, task: str, tool_input: Dict[str, Any]) -> Optio
             return say("autorun.deny.model", model=model, allowed=", ".join(allowed))
         if default and not model:
             return say("autorun.deny.model_default", default=default)
+        if isinstance(run.get("worker_open"), dict):  # one worker at a time (2026-12-01): two at once were allowed, and the run ledger gave the second one's files and Credits to the wrong call
+            return say("autorun.deny.busy")
         moved = progress(root, task, data, info)
         if run.get("tick_progress") != moved:
             run["tick_progress"] = moved
@@ -446,8 +449,23 @@ def on_subagent_call(root: Path, task: str, tool_input: Dict[str, Any]) -> Optio
             return say("autorun.deny.stalled", task=task)
         run["worker_calls"] = int(run.get("worker_calls", 0)) + 1
         run["calls_since_tick"] = int(run.get("calls_since_tick", 0)) + 1
+        run["worker_open"] = {"call": run["worker_calls"], "at": utc_now()}  # set here, under the lock, so a second call made at the same moment is refused before any ledger line is written
         data["autorun"] = run
         return None
+
+
+def worker_done(root: Path, task: str) -> None:
+    """The worker call that runs is over (its SubagentStop, the end of the tool call, or the scheduler's own Stop): the next one may start. Never raises."""
+    try:
+        seen = tasks.read(root, task)
+        if seen is None or not isinstance(state_of(seen).get("worker_open"), dict):
+            return
+        with task_ops.locked(root, task) as data:
+            run = data.get("autorun")
+            if isinstance(run, dict):
+                run.pop("worker_open", None)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 # --- step 3 (hook and gate): the worker's ledger lines, the held calls, the time of a question -------
@@ -537,6 +555,8 @@ def ledger_end(root: Path, task: str, message: str = "", stop_reason: str = "") 
         ledger_append(root, task, row)
     except Exception:  # noqa: BLE001
         pass
+    finally:
+        worker_done(root, task)
 
 
 def add_wait(root: Path, task: str, seconds: float) -> None:

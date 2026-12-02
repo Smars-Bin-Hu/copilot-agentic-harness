@@ -1466,6 +1466,11 @@
   // The one button of the guard's cards: Turn on and send (the extension setting is off), Check again (a policy or the files: the board cannot change them), Try again (the extension did not start, or went away: a short "go on" starts it again).
   function guardButton() {
     const code = guardCode();
+    if (code === "nostart" && desk.chat && desk.chat.bound && SERVE.runs("send")) {  // ext-startup: Copilot dropped this chat's extension (it gives one 30 s) and the chat never gets it back: a new chat starts its own
+      const button = h("button", {type: "button", class: "act chat-act", title: t("desk.guard.newchat.tip")}, t("desk.newchat.go"));
+      button.addEventListener("click", () => chatGoOn(desk.name));
+      return button;
+    }
     const turnOn = code === "off", again = ["nostart", "lost", "unjudged"].includes(code);
     const label = t(turnOn ? "desk.guard.turnon" : again ? "desk.waits.retry" : "desk.guard.check");
     const button = h("button", {type: "button", class: "act chat-act", title: turnOn ? t("desk.guard.turnon.tip") : again ? t("desk.guard.stopped.tip") : t("desk.guard.check.tip")}, label);

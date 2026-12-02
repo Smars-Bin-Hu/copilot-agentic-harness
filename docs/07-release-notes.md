@@ -20,6 +20,7 @@ To see which version you have: `harness --version`.
 
 ### Fixed
 
+- **An `ado` comment shows as Markdown** (ado 0.4.15, 2026-12-01): `ado comment` sends the text with `format=markdown`, so headings, lists, code and tables show on the work item instead of their `#` and `*`. `ado comments` shows a Markdown comment as written.
 - **The board answers the extension at once, also right after it starts** (2026-12-01): what the host pushes and the guard have a lane of their own, so a slow read of an old chat no longer holds them up (a load question waited 6 minutes on a work computer). Old chats read once are not read again after a board start (`.harness/runtime/chat-ids.json`). The extension is allowed always. How and the numbers: [05 Design](05-design.md#the-boards-link-the-checks-never-wait-behind-a-slow-read).
 
 ### Retired

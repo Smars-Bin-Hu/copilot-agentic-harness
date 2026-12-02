@@ -159,6 +159,8 @@ def look(state: Any, presence: Dict[str, Any], now: float, turn_started: Optiona
             stop = {"why": "lost", "reason": str(presence.get("why") or ""), "gone": since}  # it was there for this turn, and went
         elif presence.get("state") != "connected" and began is not None and now - began > ARM_S and called(state) and not loading(state):
             stop = {"why": "nostart", "reason": str(presence.get("why") or presence.get("state") or "never")}  # a tool call came and no extension judges it (`unknown`: no Copilot session id of the chat is known)
+        elif any(act["do"] == "deny" for act in acts) and presence.get("state") in ("never", "gone") and not loading(state):
+            stop = {"why": "nostart", "reason": "absent", "command": next(act["command"] for act in acts if act["do"] == "deny")}  # ext-startup: no extension in this chat at all (Copilot gave up on it, 30 s): the cause is that, not the call
         elif any(act["do"] == "deny" for act in acts):
             stop = {"why": "unjudged", "command": next(act["command"] for act in acts if act["do"] == "deny")}
         if stop:

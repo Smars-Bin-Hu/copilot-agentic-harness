@@ -45,6 +45,7 @@ NEVER_RAN_SESSIONS = 5  # the newest Copilot sessions of this folder
 NEVER_RAN_DAYS = 14
 FOLDER_MARGIN = 86400.0  # seconds: a session folder older than the floor by more than this cannot hold a session that began after it
 NEVER_RAN_SCAN_BYTES = 16 * 1024 * 1024
+ABORT_MARK = '"type":"abort"'  # a turn of the session was stopped (Copilot's events.jsonl, spaces taken out before the match)
 
 
 TOPICS = "HARNESS_DOCTOR_TOPICS"  # the board's own run (1.7.38): a warning about the company's content (knowledge base, standards, repositories) says so, `[WARN:company]`; one about its copies `[WARN:copies]`; a person's run prints `[WARN]` as always
@@ -553,11 +554,11 @@ def check_hooks_ran(report: Report, root: Path, registry: Dict[str, Any], now: O
         names = [name for at, name in (copilot_folders() or []) if at >= early]
         base = copilot_events.home() / "session-state"
         folders = sorted((path for path in (base / name / copilot_events.FILE_NAME for name in names) if path.is_file()), key=lambda item: item.stat().st_mtime, reverse=True)
-        read, silent = 0, []
+        read, silent, stopped = 0, [], []
         for item in folders:
             if read >= NEVER_RAN_SESSIONS:
                 break
-            started, cwd, tools, scanned = None, "", False, 0
+            started, cwd, tools, aborted, scanned = None, "", False, False, 0
             known = session_start(root, item)  # (doctor-split) the start of a record never changes: one of another folder is not opened again
             if known is not None and (not known[1] or os.path.normcase(os.path.realpath(known[1])) != here):
                 continue
@@ -573,8 +574,10 @@ def check_hooks_ran(report: Report, root: Path, registry: Dict[str, Any], now: O
                         keep_start(root, item, data.get("startTime"), cwd)
                         if started is None or started < floor or not cwd or os.path.normcase(os.path.realpath(cwd)) != here:
                             break
-                    if '"tool.execution_start"' in line:
+                    if not tools and '"tool.execution_start"' in line:
                         tools = True
+                    if tools and ABORT_MARK in line.replace(" ", ""):  # the board stopped a turn of it (its guard cancels a turn no extension judges)
+                        aborted = True
                         break
                     if scanned > NEVER_RAN_SCAN_BYTES:
                         break
@@ -582,13 +585,17 @@ def check_hooks_ran(report: Report, root: Path, registry: Dict[str, Any], now: O
                 continue
             read += 1
             if tools and safe_name(item.parent.name) not in logged:
-                silent.append(item.parent.name)
+                (stopped if aborted else silent).append(item.parent.name)
     except Exception as error:  # noqa: BLE001 - a record that cannot be read is said, not taken for clean
         report.warn(say("doctor.hook.ran_unreadable", error=" ".join(str(error).split())[:200]))
         return
     if silent:
         report.error(say("doctor.hook.never_ran", count=len(silent), sessions=read, ids=", ".join(name[:8] for name in silent)))
-    elif read:
+    if stopped:  # ext-startup: no hook ran and a turn was stopped: the board's guard caught a chat whose extension did not start (Copilot gives up on it after 30 s). Said, but not a reason to close the board
+        report.warn(say("doctor.hook.never_ran_stopped", count=len(stopped), sessions=read, ids=", ".join(name[:8] for name in stopped)))
+    if silent or stopped:
+        return
+    if read:
         report.ok(say("doctor.hook.ran_ok", sessions=read))
 
 

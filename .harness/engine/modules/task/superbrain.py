@@ -47,6 +47,7 @@ DIGEST_CHARS = 2000
 MAX_TEXT = 1000  # characters of what the person types
 MAX_QUEUED = 5  # sentences the person can type while a turn runs; more are refused (`queue-full`)
 MAX_QUEUE_CHARS = 3000  # and all of them together
+GUARDED = "unguarded"  # (hook extension) the link's refusal of a turn nobody could judge (`vslink._unguarded`): the person's words wait, and the page shows the guard's reason with its button
 RETRY_AFTER = 10.0  # seconds between two tries to send the queue after an error or a timeout (asleep and limit are only looked at, so they need no wait)
 SEVERAL = "The person sent these messages while you were answering. Answer each one, in order."
 CLIP_NAME, CLIP_TITLE = 60, 100
@@ -516,6 +517,10 @@ class Brain:
             out["lines"] = supercontext.shown_lines(self.root, rec["lines"], self.now().date().isoformat())  # step 17: lines made by code (a file edited outside, a name noted, a rule due for a look); the page puts them among the messages by `at`
             out["routines"] = superlearn.shown(self.root, self.now().date().isoformat())  # delivery 3: the routines the agent named (quick buttons); the page uses one with `{op: routine, name, task}` on `/api/super/learned`
             out["loops"] = self.loops.summary() if self.loops is not None else {"open": 0, "overdue": 0, "items": []}  # step 21: what the person waits for (code only)
+            if self.held == GUARDED:  # (hook extension) the words wait because nobody could judge the turn: the reason, and so the button (`guard`)
+                found = self.guard()
+                if found:
+                    out["guard"] = found
             away = self.away.block() if self.away is not None else None
             if away is not None:
                 out["away"] = away  # step 21: the block of the last return, until the person has read it
@@ -690,7 +695,8 @@ class Brain:
             return {"ok": True}
 
     def ask(self, text: Any, token: Any = None, picked: Any = None, redo: Any = None) -> Dict[str, Any]:
-        """The person's words go to the agent with the digest. `{ok: true}` or `{ok: false, why}`.
+        """The person's words go to the agent with the digest. `{ok: true}` or `{ok: false, why}`. Words the link refused because nobody could judge the turn (GUARDED) wait in the queue:
+        `{ok: true, queued: true, id, why: unguarded, guard}`; `/api/guardon` sends them.
         `token`: the pairing token of the browser that typed; the newest is kept in memory only (`self.pairing`) for `run`. `picked`: `{ref, task}` when the person pressed a candidate button; anything else is dropped.
         It sends and presses nothing more than the turn itself: what the turn asked is carried out by `tick`."""
         words = str(text or "").strip()
@@ -710,9 +716,11 @@ class Brain:
             if pick and not any(item.get("kind") == "ask" and isinstance(item.get("you"), str) and item["you"].strip() == words for item in rec["exchanges"]):
                 pick = None  # a pick counts only with words the person typed in an earlier ask of today: never with words the agent wrote (the `ref` of its pick item; review 2026-11-29, B1)
             waiting = bool(rec["queued"])  # words already wait (they could not go out): these come after them
+        guarded = False
         if not waiting:
             done = self.turn("ask", "Person asks: " + words, words, words, pick)
-            if done.get("why") != "busy":
+            guarded = done.get("why") == GUARDED  # nobody could judge the turn: the words wait (`/api/guardon` sends them once the person turned the extension on)
+            if done.get("why") != "busy" and not guarded:
                 if done.get("ok"):
                     self.note_pick(pick)  # the press counts when its words were taken
                 return done
@@ -723,11 +731,32 @@ class Brain:
             item = {"id": "q-" + uuid.uuid4().hex[:10], "text": words, "at": utc_now(), **({"picked": pick} if pick else {})}
             rec["queued"].append(item)
             self.save(rec)
-            if self.sync(rec):  # the turn may have ended since: `tick` sends the words
+            if guarded:
+                self.held, self.retry_at = GUARDED, time.time() + RETRY_AFTER
+            elif self.sync(rec):  # the turn may have ended since: `tick` sends the words
                 self.save(rec)
             self.poke(rec)
         self.note_pick(pick)
+        if guarded:
+            return {"ok": True, "queued": True, "id": item["id"], "why": GUARDED, "guard": self.guard()}
         return {"ok": True, "queued": True, "id": item["id"]}
+
+    def guard(self) -> Dict[str, Any]:
+        """(hook extension) What the link's guard says of the super chat (`vslink.guard_view`: state, why, reason), or {}: why its turns are not sent, and so which button the page shows
+        (`why` off: Turn on and send; any other: Check again)."""
+        try:
+            found = self.link.guard_of(vslink.SUPER_KEY)
+        except Exception:  # noqa: BLE001 - a link without a guard (tests, an older link) says nothing
+            return {}
+        return vslink.guard_view(found) if isinstance(found, dict) and found else {}
+
+    def retry_now(self) -> bool:
+        """After the person turned the extension on, or checked again (`/api/guardon` for the super chat): the queued words go out at the next look, not RETRY_AFTER later. True when words wait."""
+        with self.lock:
+            self.retry_at = 0.0
+            waiting = bool(self.load()["queued"])
+        self.wake.set()
+        return waiting
 
     def correct(self, text: str, change: Any, token: Any = None) -> Dict[str, Any]:
         """A correction of one change the agent made to its home (`/redo <words>`, or the button with `change`: `H<n>`): the words and the change's before and after go to the agent as a turn of kind `redo`, which may change the home and presses nothing.

@@ -78,6 +78,9 @@ RECENT_KEEP = 3000  # (1.9.x) actions kept per channel, with their arrival numbe
 CHAT_IDS = "chat-ids.json"  # (1.9.x) in the runtime folder: what the reads of old chats found (`_scan`), kept for the next board start
 GUARD_ACTIONS = ("chat/turnStarted", "chat/toolCallReady", "chat/turnCancelled", "chat/turnComplete")  # (1.9.x) an action of these kinds makes the guard look at once, not at its next second
 RECENT_FOR = 120.0  # (1.9.x) seconds a channel with no new action keeps its recent actions
+EXT_SLOTS = 3  # ext-startup: at most this many new chats start their harness extension at once (policy task.json board.extension_slots; 0: no limit). Copilot gives an extension 30 s to start
+EXT_START_MAX = 35.0  # ext-startup: seconds a new chat counts as starting its extension, unless it connects sooner (Copilot gives up on it after 30 s)
+EXT_QUEUE_MAX = 90.0  # ext-startup: at most this long a new chat waits for a slot; then it goes anyway
 SUPER_KEY = "(super)"  # the key of the super agent chat in `guards` (it has no task)
 KEEP_SHOWN = 120.0  # 1.7.45: seconds the rows keep the chat they showed after the connection went away, while it comes back and the chats are found again, so a task does not flash idle
 
@@ -279,6 +282,7 @@ class VsLink:
         self.guarding = False  # (hook extension) the board serves this link: with no judging service (`presence_of` None) it then sends nothing (`noservice`); tests and a link without a board leave it off
         self.asked_of: Optional[Callable[[str], bool]] = None  # (hook extension) the board gives `hookserve.was_asked`: a call the gate answered with ask waits for the person, it is not unjudged
         self.presence_of: Optional[Callable[[str], Dict[str, Any]]] = None  # (hook extension) the board gives `hookserve.present` when its judging service runs; None: no guard (no preflight, `_guard` does nothing)
+        self.ext_starting: Dict[str, Tuple[float, str]] = {}  # ext-startup: session of a new chat -> (monotonic start, chat): its extension may still be starting (`_ext_slot`)
         self.guards: Dict[str, Dict[str, Any]] = {}  # (hook extension) task (or SUPER_KEY) -> {state: off|nostart|lost|unjudged, why, at, call}: why the board refused or stopped; cleared by the next send that goes out; memory only
         self.guard_at = 0.0
         self.guard_poke = False  # the presence changed: look at once
@@ -775,6 +779,8 @@ class VsLink:
                 out.append({"name": str(item.get("name") or ""), "kind": str(item.get("kind") or ""), "since": str(item.get("made_at") or ""), "stage": stage,
                             "stage_since": str(item.get("stage_at") or item.get("made_at") or ""), "slow": stage == "asking" and now - float(item.get("stage_clock") or now) > STAGE_SLOW,
                             "error": str(item.get("error") or ""), "initiator": str(item.get("initiator") or "")})
+                if item.get("queued"):
+                    out[-1]["queued"] = int(item["queued"])  # ext-startup: waits until fewer new chats are starting their extension
                 if item.get("cid"):
                     out[-1]["cid"] = str(item["cid"])
             return out
@@ -1646,10 +1652,12 @@ class VsLink:
         """A new task whose chat the guard refused (`refused`, error `unguarded` or the guard's code: off, policy, missing, changed) is made again from what the board kept of it, once the guard says yes.
         False: no such row."""
         with self.lock:
-            found = [made for made in self.created if made.get("name") == name and made.get("stage") == "refused" and made.get("error") in ("unguarded",) + judgeguard.REASONS]
+            found = [made for made in self.created if made.get("name") == name and made.get("stage") == "refused" and made.get("error") in ("unguarded", "nostart") + judgeguard.REASONS]
             if not found:
                 return False
             made = found[-1]
+            if made.get("error") == "nostart":  # ext-startup: its chat's session runs on without the extension (Copilot gave up on it): a new session, so Copilot starts the extension again
+                made.update(session="ahp-session:/" + str(uuid.uuid4()), chat="", asked=False)
             made.update(stage="asking", stage_at=utc_now(), stage_clock=time.monotonic(), error="")
         job = Job("create", "", made["text"], made["model"], self._made_plan(made, False), self.refused_files.pop(str(name), None))
         self.jobs.put(job)
@@ -1753,6 +1761,10 @@ class VsLink:
             else:
                 self._guard_record(key, why, detail)
                 line = messages.text("guard.stopped.nostart", seconds=int(judgeguard.ARM_S))
+                with self.lock:
+                    making = None if key in self.bound else next((made for made in self.created if made.get("name") == key and made.get("stage") != "refused"), None)
+                if making is not None:  # ext-startup: the first turn of a new task: its row says why and offers Try again (a new chat, so a new session that starts the extension)
+                    self._stage(making, "refused", "nostart")
             self._guard_note(key, "send", line)
 
     def _guard_note(self, key: str, action: str, line: str) -> None:
@@ -2123,6 +2135,7 @@ class VsLink:
                         job.result = {"session": resource, "chat": chat, "initiator": "", "turn": ""}
                         return
             else:
+                self._ext_slot(made, resource)  # ext-startup: not too many new chats start their extension at once
                 if job.cancelled:
                     raise Refused("timeout")
                 if made is not None:
@@ -2816,6 +2829,43 @@ class VsLink:
             known = self.sessions.get(binding["session"])
             title = str((known or {}).get("title") or binding.get("title") or "")
         job.result = {"chat": chat, "title": title, "view": view, "line": ""}
+
+    def ext_slots(self) -> int:
+        try:
+            value = (config.policy_or_empty(self.root, "task").get("board") or {}).get("extension_slots", EXT_SLOTS)
+            return max(0, int(value))
+        except Exception:  # noqa: BLE001 - a setting that cannot be read is the default
+            return EXT_SLOTS
+
+    def _ext_slot(self, made: Optional[Dict[str, Any]], resource: str) -> None:
+        """ext-startup: before a new chat is made, wait while EXT_SLOTS (`ext_slots`) others are still starting their extension: on a slow PC many extension processes at once
+        start slower, and one that is not up 30 s after its launch is dropped by Copilot (the chat then runs without the harness). The row says it waits (`queued`: how many before it).
+        Runs on the chat's own thread (`_do_alone`). No guard, or no limit: nothing. After EXT_QUEUE_MAX it goes anyway."""
+        slots = self.ext_slots() if self.presence_of is not None else 0
+        if not slots:
+            return
+        began = time.monotonic()
+        while True:
+            with self.lock:
+                now = time.monotonic()
+                for session, (since, chat) in list(self.ext_starting.items()):
+                    if now - since > pace.scaled(EXT_START_MAX):
+                        self.ext_starting.pop(session, None)
+                        continue
+                    made_chat = next((str(item.get("chat") or "") for item in self.created if item.get("session") == session), chat)
+                    if self._presence_locked(session, made_chat).get("state") == "connected":
+                        self.ext_starting.pop(session, None)
+                before = len(self.ext_starting)
+                if before < slots or now - began > pace.scaled(EXT_QUEUE_MAX) or self.stop_flag.is_set():
+                    self.ext_starting[resource] = (now, "")
+                    if made is not None and made.get("queued"):
+                        made.pop("queued", None)
+                        self.dirty = True
+                    return
+                if made is not None and made.get("queued") != before:
+                    made["queued"] = before
+                    self.dirty = True
+            time.sleep(pace.scaled(0.5))
 
     def _subscribe(self, link: ahp.Connection) -> None:
         with self.lock:

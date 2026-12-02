@@ -1148,7 +1148,9 @@ class WorkerCallTests(AutorunCase):
         self.on(options=self.OPTIONS)
         for _ in range(3):
             self.assertIsNone(self.call(model="m-mid"))
-        self.assertIn("[?]", self.call(model="m-mid"))
+        refused = self.call(model="m-mid") or ""
+        for part in autorun.say("autorun.deny.stalled", task="\0").split("\0"):  # the stall refusal, whatever the task path (it no longer tells the agent to park: the harness does)
+            self.assertIn(part, refused)
         run = self.run_state()
         self.assertEqual((run["worker_calls"], run["calls_since_tick"], run["state"]), (3, 3, "on"))
         self.tick(1)

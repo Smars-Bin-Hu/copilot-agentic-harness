@@ -5839,6 +5839,7 @@
   "super.line.review": "Still want: '{text}'?",
   "super.line.learn": "Tidied {tidied}, learned {learned} routines.",
   "super.line.counted": "You often add \"{text}\" when you write to {kind} tasks. I noted it as a house rule.",
+  "super.line.gone": "I took \"{text}\" out of my memory: its task {task} is archived. Undo brings it back.",
   "super.line.routine.card": "{name} on {task}: {steps}",
   "super.line.routine.ran": "{name} on {task}: the steps were handed to the board.",
   "super.learn.why.routine": "no such routine",

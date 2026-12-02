@@ -392,7 +392,7 @@ def answer(root: Path, raw_task: str = "", answers: Any = None, interactive: Opt
     """The person answers questions of QUESTIONS.md (AUTORUN-API section 6; the board's `POST /api/autorun/answers`, the terminal's `task autorun answer`). Some answers may be sent; the rest stay open. Under the
     task lock, all or none of the answers are written (an unknown id is refused, a question that is answered already is `StateRefused`: the board says `not-applied`). Refused too: a task whose run is neither
     `questions` nor `on`. When no question is left open: every parked step whose questions are all answered is open again (`[?]` to `[ ]`), a run in `questions` goes back to `on` with the same picks and no new
-    check, and `relay_wanted` is set (the board wakes the agent as it does for any run that is on). Returns `{task, autorun, answered, open, reopened}`."""
+    check, and `relay_wanted` is set (the board wakes the agent as it does for any run that is on). An answered `(check N)` question takes checkpoint N off `review.parked_at` and gives it `review.extra_checks` more checks (`taskreview.unpark`). Returns `{task, autorun, answered, open, reopened}`."""
     task_ops.person("task autorun answer", interactive, typed=False)
     task = task_ops.resolve(root, raw_task)
     with task_ops.locked(root, task) as data:
@@ -408,11 +408,14 @@ def answer(root: Path, raw_task: str = "", answers: Any = None, interactive: Opt
         taken = [name for name, got in states.items() if got == "answered"]
         if taken:
             raise StateRefused(say("autorun.answer.taken", id=", ".join(taken)))
-        left = [item["id"] for item in questions_of(root, task) if item["open"]]
+        asked_now = questions_of(root, task)
+        answered_now = {name for name, _text in picked}
+        unparked = [item["checkpoint"] for item in asked_now if item["id"] in answered_now and item["checkpoint"] is not None and taskreview.unpark(root, data, item["checkpoint"])]  # a `(check N)` answer: that checkpoint is checked again
+        left = [item["id"] for item in asked_now if item["open"]]
         reopened: List[int] = []
         if not left:
             reopened = reopen_answered(root, task)
-            if run.get("state") == "questions" or reopened:
+            if run.get("state") == "questions" or reopened or unparked:
                 run.update(state="on", relay_wanted=utc_now(), stalls=0, progress=None, in_row=0, errors=0, pit=None)
                 if isinstance(run.get("relay"), dict):
                     run["relay"].update(next_at="", last="")  # the grace of the relay starts again

@@ -1,6 +1,6 @@
 ---
 name: harness-autorun
-description: 'autorun (beta): the default agent only schedules: a worker does one TODO step per call, the work is checked at checkpoints, a step it cannot settle is parked as [?] with its question in QUESTIONS.md, and all questions are asked together at the end. This skill takes the user through getting ready and switching autorun on, and sets the scheduling rules while it runs. Use only when the user clearly types /harness-autorun; an agent must not call it by itself. Keywords: autorun, unattended, run to the end, keep going, no need to watch.'
+description: 'autorun (beta): the default agent only schedules: a worker does one TODO step per call, the work is checked at checkpoints, a step it cannot settle is parked as [?] with its question in QUESTIONS.md, and when no step can move, all open questions are asked at once. This skill takes the user through getting ready and switching autorun on, and sets the scheduling rules while it runs. Use only when the user clearly types /harness-autorun; an agent must not call it by itself. Keywords: autorun, unattended, run to the end, keep going, no need to watch.'
 argument-hint: 'Task name (optional; the current task by default)'
 disable-model-invocation: true
 type: workflow
@@ -14,7 +14,7 @@ board-order: 7
 
 # autorun: working down the list (beta)
 
-Autorun is a mode of a task. The default agent does not do the steps itself: it calls the `worker` once per step of `TODO.md`, ticks the step, and goes on. A step that cannot be settled is parked (`[?]`) with its question in `QUESTIONS.md`, and the run goes on with the next one. The work is checked at the checkpoints of the plan. The questions are asked together at the end.
+Autorun is a mode of a task. The default agent does not do the steps itself: it calls the `worker` once per step of `TODO.md`, ticks the step, and goes on. A step that cannot be settled is parked (`[?]`) with its question in `QUESTIONS.md`, and the run goes on with the next one. The work is checked at the checkpoints of the plan. When no step can move, all open questions are asked at once.
 
 It hands over control, so only the user can switch it on: the Subagents window of the task page, or `harness task autorun on --main-model M --worker-model W --compact N` in their own terminal. No code is typed. The three picks are the model of the chat that schedules, the model of the worker, and the percent of the chat window at which the board compacts the chat. With Harness cost optimization on, a pick left out is `auto`: the model routing picks it ([which model runs what](../../../docs/06-cost-optimization.md#subagents-which-model-runs-what)). With it off, all three are needed. You cannot switch autorun on.
 
@@ -24,7 +24,7 @@ The file formats (`TODO.md`, `QUESTIONS.md`) and who may write what are in [work
 
 ## When to Use This Skill
 
-**Use it only when the user types `/harness-autorun`.** You cannot call it yourself, and you cannot suggest "let's just switch autorun on" to save effort.
+**Use it only when the user types `/harness-autorun`.** The board also sends it when the person switches autorun on. You cannot call it yourself, and you cannot suggest "let's just switch autorun on" to save effort.
 
 It fits when the plan is approved, what is left is doing it step by step, and the user will be away and wants to see one diff on return. It does not fit when the requirement or design is not settled, or when the user wants to look at every step.
 
@@ -38,6 +38,8 @@ All are needed before switching on. `cannot_turn_on` of `harness task autorun st
 - Independent checks may be on or off. Off, the checkpoints are self-checks.
 
 ## Step-by-Step Workflows
+
+**First run `harness task autorun status`.** When it says autorun is `on`, the board sent you here: go straight to B and do not ask the person anything. Otherwise start at A.
 
 **The chat that schedules must use a Claude model.** The worker is a Claude agent and needs the chat's `create` and `edit` file tools; a chat on another model family (Copilot Fusion may pick one) has other file tools, and the worker then cannot write a file. A chat that exists does not read a changed `worker.agent.md` again: open a new chat after any change to it.
 
@@ -53,30 +55,30 @@ All are needed before switching on. `cannot_turn_on` of `harness task autorun st
 
 You only schedule and keep the record. Take the first open step (not `[x]`, not `[?]`) and:
 
-1. Call `worker` with the step's whole line copied unchanged from `TODO.md`, then the task path. If the step has `(model: x)`, that is its model; otherwise the first refusal names the default one, and you call again with it. When workers is 2 or more (`harness task autorun status` shows the number as `parallel`), see [Parallel workers](#parallel-workers) below.
+1. Call `worker` with the step's whole line copied unchanged from `TODO.md`, then the task path. The push names the model to pass (the routing's pick for the step, the step's own `(model: x)`, or the person's worker default). Pass it as the `model` of the call, exactly as written. With no push (a new session), use the step's `(model: x)`; with none, the first refusal names an allowed one. When workers is 2 or more (`harness task autorun status` shows the number as `parallel`), see [Parallel workers](#parallel-workers) below.
 2. Read the reply. The worker must have run the check the step's SOP names and reported the result. If it did not, call it again for the check.
-3. Tick the step in `TODO.md`, update `TASK.md`, and add one line to `LOG.md`. Every step gets its line, with no exception. Go to the next step.
+3. Tick the step in `TODO.md`, update `TASK.md`, and add one line to `LOG.md`: what was done, and a decision with its reason if there was one. Every step gets its line, with no exception. Go to the next step.
 
 **Checkpoints.** A step line with `[check]` has a checkpoint after it; the last step always has one (a plan with no `[check]` has only that one). When every step up to a checkpoint is done or parked, check it before you start any step after it: a step after an unpassed checkpoint is refused.
 
-- Checks on: `harness task review start --checkpoint N` (N is the step number), then call `reviewer`. It needs `n` passes in a row, each by a new reviewer. Send its findings to the worker as the next call, then check again.
-- Checks off: read the result of the steps up to N against `REQ.md` and the plan, then `harness task review self --verdict PASS|FAIL --note "<one line: what you checked and found>"`. Pass once. On FAIL, send what the note says to the worker, then check again.
-- Each checkpoint has its own count: `n` + 2 checks (self-check: 3). When they are used up, the checkpoint is parked: write what is wrong into `QUESTIONS.md` as a question of that step, and go on. Do not check it again.
+- Checks on: `harness task review start --checkpoint N` (N is the step number), then call `reviewer`. `n` is the number the person set (`[review]=n`): it needs `n` passes in a row, each by a new reviewer, and at most `n` + 2 checks. On a FAIL, call the worker for the step the findings are about: its `TODO.md` line copied unchanged (a ticked line is found too), then the findings. Then check again.
+- Checks off: read the result of the steps up to N against `REQ.md` and the plan, then `harness task review self --verdict PASS|FAIL --note "<one line: what you checked and found>"`. One pass settles it; at most 3 self-checks. On FAIL, call the worker as above, with what the note says, then check again.
+- Each checkpoint has its own count. When it is used up, the harness parks the checkpoint and writes the question `(check N)` itself: you write nothing. Go on, and do not check it again. When the person answers that question, the checkpoint gets more checks and the run checks it again.
 
-**Needs.** When you do a step while a step it depends on is parked (or not checked yet), end its `TODO.md` line with `(needs: <n>)`, or `(needs: 3, 5)`. The board shows it as "not verified, needs step N". The harness takes the note off once step N is done and a checkpoint after both has passed.
+**Needs.** When you do a step while a step it depends on is parked (or not checked yet), end its `TODO.md` line with `(needs: <n>)`, or `(needs: 3, 5)`. The board shows it as "not verified, needs step N". The harness takes the note off once step N is done and a checkpoint after both has passed. The note at the end of a line does not change which step the line names: copy the line with it or without it.
 
 Four hard rules:
 
 - **A failed call is retried once.** A worker call that fails is called again. A reply with `REFUSED:` and no `DONE:` is not a failed call: see the table in Parallel workers. If it fails again, mark the step `[?]`, write the reason into `QUESTIONS.md` with `took: none`, and go on.
 - **`QUESTION:` goes into the file.** A reply `QUESTION: <q> | took: <x or none>` is written into `QUESTIONS.md` as the next `Qn`. `took: none`: mark the step `[?]` and go on. Otherwise tick the step and keep the question for the end.
-- **A held call does not park a step.** A `[held: ...]` line in `QUESTIONS.md` (`took: held`) is written by a hook. If the worker finished the step another way, tick it. Only the worker's own `took: none` parks a step.
+- **A call the gate refuses or holds is a question, never a stop.** A hook writes a `[held: ...]` line in `QUESTIONS.md` (`took: held`). If the worker finished the step another way, tick it. If it reports `took: none`, the step is parked. Go on either way.
 - **You never fix a finding.** Reviewer findings go to the worker as its next call. You do not change `DEV/` yourself.
 
 Also:
 
-- Do not ask the user, do not wait, do not promote. Do not change the confirmation line of `REQ.md`.
+- Do not ask the user, do not wait, do not promote (`promote --dry-run` only makes the plan and is allowed at the end). Do not change the confirmation line of `REQ.md`.
 - **A refused call: do what the refusal says.** Park the step (`[?]`) only when the refusal says so, or when the same refusal comes again with nothing else running (not for busy, overlap, claimed or unbound). Do not go round a refusal. The table in [Parallel workers](#parallel-workers) lists the refusals and what to do. The exception: a refusal that says workers and autorun are off. Stop at once, do not park the remaining steps, and tell the user.
-- **When no step can move and questions are open**: do not ask in the chat. Make sure each question is a line in `QUESTIONS.md`, then stop. The run goes to the state `questions`; the person answers all of them at once (on the board, or `harness task autorun answer Q3 "<answer>"`). The harness writes the answers into `QUESTIONS.md`, opens the parked steps again (`[?]` back to `[ ]`) and wakes you. Read each answer, and do those steps.
+- **When no step can move and questions are open**: do not ask in the chat. Make sure each question is a line in `QUESTIONS.md`, then stop. The run goes to the state `questions`; the person answers all of them at once (on the board, or `harness task autorun answer Q3 "<answer>"`). The harness writes the answers into `QUESTIONS.md`, changes `[?]` back to `[ ]` for each step whose questions are all answered, and wakes you. Do not edit `[?]` for these yourself. Read each answer, and do those steps. A `[?]` that has no open question is not opened by the harness: the push says what to do with it.
 - **When every step is ticked and no question is open**: the last checkpoint is the final check. When it has passed, run `harness task promote --dry-run`, give the user the link to `PROMOTE-PLAN.diff`, and stop. When `DEV/` holds only `DEV/_server/`, there is no promote: run the scripts on DEV where a tool pack's skill says so and record what they printed (`RUNS/DEV/`); where only the user may run them, `harness task handoff run` parks that step with a question; then go on.
 
 ### Parallel workers
@@ -98,7 +100,8 @@ Only when the task's workers switch is 2 or more (the person sets it: `harness t
 | unbound (a write refused: the step of the session is not known) | Not a failed call. Call the step again after the other workers end; do not park it for this |
 | stalled (nothing moved in the last calls) | Park the step with its question, go on with the next |
 | pit (end this turn) | End the turn; the run goes on after a short stop |
-| model (not allowed) | Call again with the model the refusal names |
+| model (not allowed) | Call again with the model the refusal names, as the `model` of the call |
+| reviewer model (the work was done on a stronger one) | Call the reviewer again with the model the refusal names, or a stronger one |
 | off, ended | Stop; do not park the other steps; tell the user |
 | Credits limit reached | Stop calling; do not park the open steps; tell the user in one line; the run ends with `budget` |
 
@@ -129,11 +132,11 @@ There is no time limit and no step limit. Run `harness task autorun off --reason
 
 ## Gotchas
 
-- **Do not take a detour around a refusal.** Do what it says (see the table in Parallel workers); park the step only as the rules say.
+- **Do not take a detour around a refusal.** Do what it says (see the table in Parallel workers); park the step only as the rules say. A refusal by the gate is no reason to stop the run.
 - **Do not write `PLAN.md`.** The write is refused. Write the change as a question.
 - **Do not tick a step the worker did not finish.** The reviewer and the user check it.
 - **Do not settle a trade-off the plan does not cover.** The worker takes a safe way and reports it in `took`, or you park the step. The user decides at the end.
-- **Do not start a step after an unpassed checkpoint.** Check it first, or park it with its question.
+- **Do not start a step after an unpassed checkpoint.** Check it first.
 - **Do not call a subagent other than `worker` and `reviewer`.**
 - **A new session carries on the same run.** Read `TASK.md`, `TODO.md` and `QUESTIONS.md`.
 

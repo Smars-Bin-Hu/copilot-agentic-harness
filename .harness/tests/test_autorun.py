@@ -378,6 +378,28 @@ class StopTests(AutorunCase):
         self.stop(stop_hook_active=True)
         self.assertEqual(len(self.questions()), 1, "the same checkpoint is parked once")
 
+    def test_the_answer_of_a_check_question_takes_the_checkpoint_off_the_parked_list_and_gives_it_more_checks(self) -> None:
+        from modules.task import taskreview
+
+        self.prepare(todo="# TODO\n\n- [ ] first [check]\n- [ ] second\n")
+        self.dev("notes.md", "v1\n")
+        self.on()
+        (self.task / "TODO.md").write_text("# TODO\n\n- [x] first [check]\n- [ ] second\n", encoding="utf-8")
+        for _ in range(3):  # n + 2
+            self.run_cli("task", "review", "start")
+            taskreview.record(self.root, TASK, "VERDICT: FAIL\n- DEV/notes.md:1 the rows are wrong | basis: REQ.md\n")
+        self.stop()
+        self.assertEqual(self.data()["review"]["parked_at"], [1])
+        before = taskreview.checkpoints(self.root, TASK, self.data())[0]
+        self.assertEqual((before["verdict"], before["used"], before["checks_max"]), ("parked", 3, 3))
+        found = autorun.answer(self.root, NAME, [{"id": self.questions()[0]["id"], "text": "look again"}], interactive=True)
+        self.assertEqual(found["answered"], ["Q1"])
+        review = self.data()["review"]
+        self.assertEqual(review["parked_at"], [], "the checkpoint is no longer parked")
+        self.assertEqual(review["extras"], {"1": taskreview.settings(self.root)["extra_checks"]}, "the store `review extend` writes")
+        after = taskreview.checkpoints(self.root, TASK, self.data())[0]
+        self.assertEqual((after["verdict"], after["checks_max"] - after["used"]), ("open", taskreview.settings(self.root)["extra_checks"]), "the run checks it again")
+
     def test_a_self_check_that_ran_out_is_parked_the_same_way(self) -> None:
         self.prepare(review=False, todo="# TODO\n\n- [x] first [check]\n- [ ] second\n")
         self.on()

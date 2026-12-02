@@ -212,6 +212,21 @@ def parked_of(data: Dict[str, Any]) -> List[int]:
     return [item for item in found if isinstance(item, int) and not isinstance(item, bool)] if isinstance(found, list) else []
 
 
+def unpark(root: Path, data: Dict[str, Any], after: int) -> bool:
+    """The person answered the `(check N)` question of a parked checkpoint: it leaves `review.parked_at` and gets `review.extra_checks` more checks (the store `review extend` writes: `review.extras`), so
+    the run checks it again. True when it was parked. Inside the task lock."""
+    review = state_of(data)
+    if after not in parked_of(data):
+        return False
+    review["parked_at"] = [item for item in parked_of(data) if item != after]
+    if not isinstance(review.get("extras"), dict):
+        review["extras"] = {}
+    extras = review["extras"]
+    extras[str(after)] = int(extras.get(str(after)) or 0) + settings(root)["extra_checks"]
+    task_ops.note(data, "review-extend", f"+{settings(root)['extra_checks']} @{after} (answered)")
+    return True
+
+
 def checkpoints(root: Path, task: str, data: Dict[str, Any], digest: Optional[str] = None, walk: bool = True) -> List[Dict[str, Any]]:
     """The checkpoints of the plan (AUTORUN-API section 4): `{after, kind, n, used, checks_max, passes, verdict}` for each, in plan order. [] when the plan has no steps.
     `kind` is `review` (n >= 1: n passes in a row, a new reviewer each) or `self` (the checks are off: the agent checks, n 1). `checks_max` is n + `review.extra_checks` + what the person allowed there.

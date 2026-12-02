@@ -718,7 +718,8 @@ class PageTests(unittest.TestCase):
 
     def test_the_costs_are_said_where_they_are_chosen(self) -> None:
         desk = source("desk.js")
-        self.assertIn('h("p", {class: "set-warn tk-cost"}, t("desk.rv.cost"))', desk)  # under the stepper of This task, once a check is asked for
+        self.assertIn('t("desk.sa.rv.n.tip") + "\\n\\n" + t("desk.rv.cost")', source("subagents.js"))  # (Subagents window) the cost is in the hover of "Passes in a row", where the number is chosen
+        self.assertIn('t("desk.rv.cost")', desk[desk.index("function openTaskSettings()"):])  # and in the hover of the Subagents line of This task
         self.assertIn("switching.hidden = !(from && to && from !== to);", desk)  # only a model other than the one the chat runs on
         self.assertIn('save(pick.value, "", 0); warnSwitch();', desk)
         self.assertIn('title: t("desk.set.thinking.hint")', desk)  # (forms F34) the hint is the hover card of Thinking and of the model button
@@ -748,17 +749,17 @@ class PageTests(unittest.TestCase):
     def test_independent_review_is_set_on_the_task_page_and_not_with_a_message(self) -> None:
         desk = source("desk.js")
         self.assertNotIn("set-checks", desk)  # the reply panel has no 0 to 5
-        self.assertIn("openTaskSettings()", desk)  # front-end rework (F8): the Checks section of the This task window
-        self.assertIn('{action: "review set", task: desk.name, n: checks, step: "act"}', desk)  # the command of a terminal, not text in a prompt
+        self.assertIn("openTaskSettings()", desk)  # front-end rework (F8): the This task window, whose Subagents line opens the Subagents window
+        self.assertIn('ACTIONS.call("/api/act", {action: "review set", task: ctx.task, n: S.rv, step: "act"}, {act: "review set"})', source("subagents.js"))  # the command of a terminal, not text in a prompt
         self.assertNotIn("[review]", messages.text("desk.rv.hint"))
 
     def test_independent_review_stays_at_the_head_of_an_earlier_round(self) -> None:
         desk = source("desk.js")
-        start = desk.index("function openTaskSettings()")
+        start = desk.index("function openSubagents(preset)")
         button = desk[start:desk.index("\n  }\n", start)]
-        self.assertIn('canReview = live && Boolean(info) && SERVE.runs("review set") && (full.status === "open" || (full.status === "closed" && !desk.past))', button)  # the task's setting: an earlier round is no reason to hide it (1.8.18: a closed task sets its checks after the close, not in an earlier round)
+        self.assertIn('can: live && Boolean(info) && SERVE.runs("review set") && (full.status === "open" || (closed && !desk.past))', button)  # the task's setting: an earlier round is no reason to hide it (1.8.18: a closed task sets its checks after the close, not in an earlier round)
         self.assertIn("const info = full.settings", button)  # an earlier round is drawn as closed; the task is not
-        self.assertIn('desk.past ? t("desk.rv.current", {round: full.round}) : ""', button)  # the section's hover says it sets the current round
+        self.assertIn('desk.past ? t("desk.rv.current", {round: full.round})', desk)  # the section's hover says it sets the current round
         self.assertIn('class: "tk-icon tk-setbtn"', desk)  # the window opens from the head, on an earlier round too
         self.assertIn("{round: number, review: found.marks || null, steps:", desk)  # the pill beside the ribbon: the checks of that round, as it ended
         self.assertIn('review.stamp ? t("desk.checks.done", {passes, n: review.n})', source("status.js"))  # passed often enough: the hover says done

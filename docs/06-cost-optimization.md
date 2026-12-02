@@ -19,7 +19,7 @@ One thing first: the harness's own log records no token counts, only the numbers
 - **Tasks have three tiers.** Q&A has just a `TASK.md`, or no task at all; an RCA or a design has a few more files; only a task that changes a target repository has `DEV/`, a plan approval and a write-back. A small task does not go through the heavy flow.
 - **Independent checks are off by default.** They run only when you write `[review]=n`, and you decide how many. Without the mark you pay nothing for checks.
 - **There are three subagents only, all switched on by you.** The worker is for the steps of a task: you set how many run at once (`harness task subagents set --workers`, or autorun), and one Credits limit covers the whole task (`--credits`): at the limit every subagent call is refused and autorun stops. The reviewer needs your `[review]=n`; the mapper needs you to type `/generic-mapreduce`, tells you first how much more it costs, sends mappers only after you agree, and sends 4 at most in one run (`mapreduce.max_agents` in `task.json`). The agent cannot switch them on. In B13 the orchestration of several agents was measured at about 4.5 times the usage (see section 9), so 1.1 dropped it.
-- **You pick the model.** The advice: a strong model for thinking, plans and approaches; a medium model for doing. The reviewer uses Sonnet by default, as written in `.github/agents/reviewer.agent.md`; a company can change it.
+- **You say how hard to think; the harness picks the model.** You set a level with [the brain slider](02-features.md#how-hard-the-agent-thinks-the-brain-slider): Off, Deep, Smart or Max. The harness picks the model, the thinking effort and the window from it, the cheapest way. The advice: Smart or Max for a hard requirement or plan, Off for doing. To pick models yourself, set **Models** to **Me**. The reviewer uses Sonnet by default, as written in `.github/agents/reviewer.agent.md`; a company can change it.
 
 ## 3. Read less: let the model read only what it needs
 
@@ -159,16 +159,16 @@ In order of size, the ways to spend less are: pick the tier by the stage of the 
 
 - For a task with many pauses of yours, expect each message after a pause to cost a cold call. Answer several open points in one message, not one message for each.
 - Do not open a new chat to "clean up" a small one. Open one when the task page shows a large context and you have been away.
-- Pick the model for the stage: a strong one for the requirement and the plan, a lighter one for mechanical steps.
+- Set the level for the stage: Smart or Max for a hard requirement or plan, Off for mechanical steps. The harness changes the model at a moment when the change costs nothing more.
 - See the numbers of a task on its analysis page (`harness task report`): the calls whose cache had run out are listed with what the wait cost.
 
-### What is planned
+### What the board does
 
-A router in the harness that makes these choices for every message the board sends, and writes down each choice with its reason and its cost. See [05](05-design.md#the-task-is-the-memory-the-chat-is-rented-the-model-is-a-tier).
+For every message the board sends to a task's chat, the harness picks the model, the thinking effort and the window from the task's level, and decides whether the chat is kept, compacted first or replaced by a new one. Each choice is written to `.task/sent.jsonl` with its reason and the numbers it was made from. See [05](05-design.md#the-task-is-the-memory-the-chat-is-rented-the-model-is-a-tier).
 
 ## 11. A long task: where the money goes, and the plan
 
-A long task here is one task worked on for days: a person comes back to it twenty times or more, approves commands and answers questions on the way, and most of those times more than five minutes have passed. Section 10 gives the prices. This section explains where the credits of such a task go, what works best, and what the harness plans to do for you. **Of the plan, three small parts are built: the agent file of layer 1, which the board does not use yet; the shorter wait of layer 2 (one round of 240 seconds, at most 4); and the three questions of layer 4 in the evidence skill.** The rest is planned, and so is the router of section 10, whose rules this plan replaces.
+A long task here is one task worked on for days: a person comes back to it twenty times or more, approves commands and answers questions on the way, and most of those times more than five minutes have passed. Section 10 gives the prices. This section explains where the credits of such a task go, what works best, and what the harness plans to do for you. **Of the plan, these parts are built: the agent file of layer 1, which the board does not use yet; the shorter wait of layer 2 (one round of 240 seconds, at most 4); where each message of the board goes in layer 2 (keep, compact first, or a new chat); layer 3 as the thinking level (the brain slider) with its window rule; and the three questions of layer 4 in the evidence skill.** The rest is planned.
 
 ### What people run into
 
@@ -241,8 +241,8 @@ The harness decides these things itself and logs what it did. It does not ask yo
 | Layer | What the harness will do | Worth, on the one real task (estimated) |
 | --- | --- | --- |
 | 1. A smaller fixed start | Open the chat of a task with an agent file that lists only the tools a task uses: 16, not 54 | 6% there; about 20% on small chats |
-| 2. Waiting, and coming back | While it waits for you, the agent looks again every 4 minutes, not every 9, at most 4 times; then it stops, and what you approve later is run by the board, with the results kept and given to the agent in one message. When you come back to a cold chat whose history is over the re-open line: a new chat. When the chat is warm and its history is over the compaction line: compact before the next message | a new chat on a cold return: 54% to 62%; the shorter wait alone: 17% |
-| 3. Model, thinking effort and window | A default by the kind of task (below), medium effort, no Opus unless you switch the enhanced mode on; a change of model happens where one stage ends and the next begins | not measured |
+| 2. Waiting, and coming back | While it waits for you, the agent looks again every 4 minutes, not every 9, at most 4 times; then it stops, and what you approve later is run by the board, with the results kept and given to the agent in one message. Built: when the board sends to a cold chat whose history is over the re-open line, the message goes to a new chat; when the chat is warm and its history is over the compaction line, the board compacts before the message | a new chat on a cold return: 54% to 62%; the shorter wait alone: 17% |
+| 3. Model, thinking effort and window | Built: you set a level ([the brain slider](02-features.md#how-hard-the-agent-thinks-the-brain-slider)); the harness picks the model, the effort and the window. A default by the kind of task (below), medium effort, no Opus below Smart. A stronger model is taken when a change costs nothing more: a new chat or a cold cache, usually where one stage ends and the next begins | not measured |
 | 4. Inside a turn | Rules for the agent: large output to a file, one command for a batch of queries, a subagent for a lookup that explores | one such lookup: about 3 credits in a subagent, several times that in a large main chat |
 
 The shares cannot be added. Together they come to about 71% on that task (56% to 74% when the two guesses of the estimate move). **All of this assumes that nothing is lost when a chat is replaced, which is not measured.** The design is in [05](05-design.md#the-cost-of-a-long-task-four-layers-planned).
@@ -254,7 +254,7 @@ The shares cannot be added. Together they come to about 71% on that task (56% to
 | Re-open (cold chat) | the larger of 2 × R and 60,000 | 60,000 |
 | Compaction (warm chat) | 2.5 × R + 55,000 | 100,000 |
 
-R cannot be known in advance. The harness will take the sizes of the files `TASK.md` names for the next step as a lower bound, use what the last new chat of the same task really read when there is one, and fall back to 18,000. After every new chat it will record what was really read. The lines are set high so that a wrong R does not turn the decision on a small chat, where little can be saved anyway. A new chat also needs a good handover: `TASK.md` written after the last file the turn changed. That mark says the state was written, not that it is complete.
+R cannot be known in advance. The harness takes what the newest chat of the task held at its first call, less the fixed start; with no chat yet, 18,000; never less than the size of the task's own files. The lines are set high so that a wrong R does not turn the decision on a small chat, where little can be saved anyway. A new chat also needs a good handover: `TASK.md` written since the last turn began. Without it the cold chat is kept. That mark says the state was written, not that it is complete. The board never moves a chat while autorun runs or while the agent works, and messages you type in the VS Code editor do not go through it.
 
 **Defaults by the kind of task**
 
@@ -262,10 +262,54 @@ R cannot be known in advance. The harness will take the sizes of the files `TASK
 | --- | --- | --- |
 | Development, knowledge base, design | Claude Sonnet | 200,000 |
 | Root cause analysis | Claude Sonnet; reading logs goes to a subagent on Claude Haiku | 200,000 |
-| Questions and answers | Claude Haiku | 100,000 |
-| Enhanced mode, when you switch it on | Claude Opus for the requirement and the plan of a development task, then back to the default | 200,000 |
+| Questions and answers | Claude Haiku | 200,000 |
 
-**The window.** The price follows the tokens, not the window. The window sets how far a chat can grow and when Copilot compacts by itself; inside a turn that is the only brake there is. So the default is the smaller window. A chat will be opened with the window of 1,000,000 tokens when the fixed start and R together are over about 100,000, or after Copilot had to compact twice in one stage because the window was full. A new chat does not carry the old history, so the size of the old chat does not matter for this.
+This is the level **Off**. **Deep** keeps the model and raises the effort to high. **Smart** takes Claude Opus at the next cheap moment. **Max** takes Claude Opus with high effort at once. The level stays until you change it.
+
+**The window.** The price follows the tokens, not the window. The window sets how far a chat can grow and when Copilot compacts by itself; inside a turn that is the only brake there is. So the default is the smaller window. A new chat, or a chat that changes model, gets the window of 1,000,000 tokens when what it holds once it can work (the fixed start and R, as the task's newest chat measured it) is over 100,000, or after Copilot had to compact the task's chats twice in one stage because the window was full; the count starts again after the next approval. A chat that goes on on its model keeps its window. A new chat does not carry the old history, so the size of the old chat does not matter for this. When a model has no 1,000,000 window, it gets its largest.
+
+### Which model and effort each level uses, and why
+
+The levels have to be an order a person can trust: each step up should cost more and do better. A stronger model and a higher effort both raise the cost. So the question is which of the two to raise first, and when a higher effort on the smaller model is worse value than the larger model at a lower effort. Two kinds of evidence answer it: the cost structure (section 10) and the vendor's published benchmark results, read at every effort level and cost per task. The harness's own tasks have not been measured this way.
+
+**The ladder**
+
+| Level | Model | Effort |
+| --- | --- | --- |
+| Off | Claude Sonnet (Claude Haiku for questions and answers) | medium |
+| Deep | the same model | high |
+| Smart | Claude Opus | medium |
+| Max | Claude Opus | high |
+
+Sonnet at xhigh or max is never used, and neither is Opus at xhigh or max.
+
+**The evidence.** Score and cost per task at each effort level, as the vendor published them for its agentic coding and knowledge-work benchmarks ([Claude Sonnet 5.5 launch](https://www.anthropic.com/news/claude-sonnet-5-5), the chart *Accuracy vs. cost*, read 2026-12-01). Cost is US dollars per task at the API's list prices, not Copilot credits.
+
+| Benchmark | Sonnet medium (Off) | Sonnet high (Deep) | Opus medium (Smart) | Opus high (Max) | Sonnet xhigh | Sonnet max | Opus xhigh |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Terminal-Bench 4.0 | 28.8% · $0.83 | 43.0% · $1.94 | 57.6% · $2.94 | 64.2% · $3.88 | 61.5% · $5.30 | 70.6% · $12.54 | 66.4% · $7.35 |
+| FrontierCode 1.1 | 36.5% · $0.24 | 49.4% · $0.42 | 54.6% · $0.80 | 54.0% · $1.09 | 52.1% · $1.59 | 46.2% · $20.78 | 51.4% · $2.25 |
+| CursorBench 4.0 | 39.2% · $0.70 | 47.8% · $1.67 | 52.5% · $2.91 | 56.0% · $3.97 | 53.1% · $3.88 | 55.5% · $9.67 | 56.0% · $6.98 |
+| AA-Briefcase 1.1 (Elo) | 1461 · $1.64 | 1634 · $3.95 | 1642 · $4.40 | 1705 · $6.27 | 1746 · $9.63 | 1811 · $29.19 | 1780 · $12.27 |
+| AutomationBench 1.0.6 ([Zapier](https://zapier.com/benchmarks/claude-sonnet5_5-report)) | 23.3% · $0.29 | 29.4% · $0.34 | 28.6% · $0.60 | 32.0% · $0.65 | 36.8% · $0.45 | 44.7% · $1.08 | 34.4% · $0.80 |
+
+What follows from it:
+
+- **The four levels are in order.** On all five benchmarks the cost goes up level by level. The score goes up too, but three steps are about flat: Opus high is no better than Opus medium on FrontierCode, and Sonnet high is about level with Opus medium on AutomationBench and AA-Briefcase.
+- **Effort first, then the model.** From Off to Deep the score rises 6 to 14 points on the four benchmarks scored in percent, for 1.2 to 2.4 times the cost. Past high, Sonnet's cost grows much faster than its score: on FrontierCode, Sonnet at max scores lower than at high and costs about 50 times as much.
+- **Sonnet at max against Opus at medium.** Sonnet at max scores higher on four of the five benchmarks and lower on FrontierCode, for 1.8 to 26 times the cost. Where the cost is matched, Opus wins the three coding benchmarks: Opus high beats Sonnet xhigh on Terminal-Bench, FrontierCode and CursorBench at about the same cost or less. So a level that wants more than Deep changes the model rather than raising Sonnet's effort. The vendor writes the same: Sonnet 5.5 "complements Opus 5.5 best when running at lower effort settings", and Opus "remains clearly stronger at complex, open-ended work requiring sustained judgment" ([Claude Sonnet 5.5 launch](https://www.anthropic.com/news/claude-sonnet-5-5)).
+- **Max is Opus at high, not xhigh or max.** Against Opus high, Opus xhigh adds 0 to 2.4 points on Terminal-Bench, CursorBench and AutomationBench, loses 2.6 on FrontierCode, and costs 1.2 to 2.1 times as much. The vendor's own headline numbers use max effort ([Claude Opus 5.5 launch](https://www.anthropic.com/news/claude-opus-5-5)), so they are not the setting to copy.
+- **The exception.** On AutomationBench (business workflows across simulated apps, not coding), Sonnet at xhigh beats Opus at high for less money. The tasks of this harness are code and data work, so the coding benchmarks weigh more.
+- **Medium for Off follows the vendor's advice.** For agentic coding and multistep tool use, start with medium for well-specified tasks and move to high for harder or longer ones ([Effort](https://platform.claude.com/docs/en/build-with-claude/effort)). Sonnet's own default is high, and the vendor's default for Opus is medium.
+
+**The limits of this evidence.**
+
+- All the numbers except AutomationBench are the vendor's own.
+- They are short benchmark tasks priced at API rates. Copilot bills credits, and its rates per model may not keep the same ratios.
+- Claude Haiku (questions and answers) is not in these results.
+- The vendor's advice is to run an effort sweep on your own evals. The harness has not done that on its tasks yet; until it does, the ladder rests on the evidence above.
+
+**A highest level.** **Settings**, **You**, **Preference**, **Models: Harness** can set the highest level any task may use (`think_max` in `user.override.json`). The slider and every message stop there. A task keeps the level it was set to, and gets it back when the highest level is raised again.
 
 ### A batch of queries: a file, yourself, or a subagent
 
@@ -281,11 +325,31 @@ When no answer is yes: run it yourself.
 
 A subagent is cheap to start because it carries few tools and none of the main chat's history. It is not free: it pays its own start and its own calls, and several subagents pay several starts. Its summary cannot be checked from the main chat. A subagent on a stronger model than the main chat costs more than the main chat: in one measured task the main agent on Claude Haiku 5.5 spent 4.6 credits and the reviewer subagent on Claude Sonnet 5.5 spent 14.8.
 
+### Subagents: which model runs what (design, not built in 1.9.0)
+
+The design of the three subagent switches is in [02 Features](02-features.md#what-comes-next-three-switches-design-not-built-in-190). This part is about the models.
+
+**Harness cost optimization off**: before autorun can be switched on you pick three things yourself: the main agent's model, the workers' model, and how full the main chat may get before it is compacted.
+
+**Harness cost optimization on**: the harness picks them, and the Subagents window shows what it picked and why.
+
+| Case | The main agent runs on | Why |
+| --- | --- | --- |
+| Autorun off | the model of the chat, as now | It does the work itself, or puts the workers' results together |
+| Autorun on, Independent review on | a model for running the flow (the General model) | It only hands out steps, reads summaries and counts passes. The reviewers guard the quality |
+| Autorun on, Independent review off | the model of the chat, as now | It is the only one that checks the work |
+
+- **Workers**: by your brain level and the kind of step, up to your highest level.
+- **Reviewers**: never a weaker model than the worker whose step they check.
+- **When the model changes**: when autorun starts. The chat is handed over at that moment anyway, so the change costs no extra cold read. When the run has ended and its questions are answered, the chat goes back to the model it had.
+
+Not known yet: whether the questions a lighter main agent collects for the end are as good as those of the stronger model.
+
 ### What is not known
 
 - The same numbers on a work computer, measured and not read from a report: how long people stay away, how large a chat is, how long an approval takes.
 - How much is lost when a chat is replaced or compacted: what was said in the conversation and written in no file, and the rework that follows.
-- What a new chat must read again on a long task. It was measured once, at 18,000 tokens. The harness will estimate it from the files `TASK.md` names and correct it with what each new chat really read.
+- What a new chat must read again on a long task. It was measured once, at 18,000 tokens. The harness takes what each task's newest chat really held at its first call.
 - Whether a stronger model or deeper thinking at the requirement and the plan pays for itself in less rework.
 - Whether a plan is billed by credits or by requests. The numbers here are in AI credits.
 
@@ -294,7 +358,7 @@ A subagent is cheap to start because it carries few tools and none of the main c
 - Start a new chat when a stage ends, and after a long break on a large chat.
 - Answer several open points in one message.
 - Approve a held command soon after it appears, or expect the turn after it to cost a cold return.
-- Pick the model and the thinking effort yourself when you know the task is easy or hard. The defaults by kind of task above are a starting point, not a measured optimum.
+- Raise the level when you know the task is hard; leave it Off when it is easy. The defaults by kind of task above are a starting point, not a measured optimum.
 - Do not change the model in the middle of a working chat.
 - Keep `TASK.md` naming the next step and the files it needs. A new chat then reads those, not the whole folder.
 

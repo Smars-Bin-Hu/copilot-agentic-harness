@@ -853,18 +853,19 @@ class WordsOfTheBoardTests(unittest.TestCase):
         text = (WEB / "servers.js").read_text(encoding="utf-8")
         self.assertIn('t(slow ? "connections.kept.noanswer" : "connections.kept")', text)
 
-    def test_forgetting_a_sign_in_asks_once_for_every_row(self) -> None:
+    def test_forgetting_a_sign_in_is_done_at_once_with_undo_and_deleting_asks_in_the_page(self) -> None:
+        """(front-end rework, RULES 10 and 14) Forget my sign-in, Forget the az sign-in and the Forget of a sign-in left over are done at once, with one Undo line (the board keeps the old values); deleting a
+        connection of one's own is for good, so it asks first in a window of the page (no browser confirm), with the focus on Cancel."""
         text = (WEB / "servers.js").read_text(encoding="utf-8")
-        start = text.index("function sure(button, row, run)")
-        part = text[start:text.index("\n  }\n", start)]
-        self.assertIn("window.confirm(", part)
-        self.assertNotIn("!row.own ||", part)
-        for key in ("connections.forget.signin.ask", "connections.forget.tool.ask"):
+        self.assertNotIn("window.confirm(", text)
+        self.assertEqual(text.count("undoLine(") - 1, 4, "one Undo for: an edit or an add, a delete, Forget my (or the program's) sign-in, a sign-in left over")
+        ask = text[text.index("function deleteAsk(row, names, env)"):]
+        ask = ask[:ask.index("\n  }\n")]
+        self.assertIn("quietly(() => no.focus());", ask)
+        self.assertIn('ask("delete", {alias: row.alias})', ask)
+        for key in ("connections.delete.title", "connections.delete.lead", "connections.forgot.signin", "connections.forgot.tool", "connections.undo"):
             for language in ("en", "zh"):
-                self.assertIn("{name}" if "signin" in key else "{program}", self.table(language)[key])
-        self.assertEqual(text.count("sure(forget"), 3, "every × and every Forget button asks")
-        orphan = text[text.index("function orphanRow(item, redraw)"):]
-        self.assertIn('window.confirm(t("connections.forget.signin.ask"', orphan[:900], "a sign-in kept for a connection that is gone asks too")
+                self.assertTrue(self.table(language)[key], (key, language))
 
     def test_a_red_row_of_the_enter_screen_has_a_red_note(self) -> None:
         text = (WEB / "enter.js").read_text(encoding="utf-8")
@@ -874,7 +875,7 @@ class WordsOfTheBoardTests(unittest.TestCase):
     def test_the_add_button_has_the_action_and_the_form_keeps_the_longer_name(self) -> None:
         text = (WEB / "servers.js").read_text(encoding="utf-8")
         self.assertIn('t("connections.own.add.go"))', text)
-        self.assertIn('h("h4", {class: "mc-h"}, t("connections.own.add"))', text)
+        self.assertIn('t("connections.edit.title", {name: row.alias}) : t("connections.own.add")', text)  # (front-end rework) the form's title: Add a connection of your own, or Edit <name>
         self.assertNotEqual(self.table("en")["connections.own.add.go"], self.table("en")["connections.own.add"])
         self.assertNotEqual(self.table("zh")["connections.own.add.go"], self.table("zh")["connections.own.add"])
 

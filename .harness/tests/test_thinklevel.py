@@ -1,0 +1,252 @@
+"""The brain slider (1.9): what a message runs on for each level, by the state of the chat. `brain.decide` is pure: every case here is a dict in, a dict out."""
+
+from __future__ import annotations
+
+import copy
+import unittest
+from typing import Any, Dict
+
+import support  # noqa: F401 - the engine on the path
+
+from modules.task import thinklevel as brain
+
+
+def model(name: str, levels: Any = ("low", "medium", "high"), sizes: Any = (200000, 1000000)) -> Dict[str, Any]:
+    return {"id": name, "name": name.title(), "thinking": {"levels": list(levels), "default": "medium", "key": "thinkingLevel", "labels": {item: item.upper() for item in levels}} if levels else None,
+            "context": {"sizes": [{"id": size, "label": str(size)} for size in sizes], "default": sizes[0]} if sizes else None}
+
+
+SONNET, OPUS, HAIKU = model("claude-sonnet-5.5"), model("claude-opus-5.5"), model("claude-haiku-5.5")
+LISTED = {item["id"]: item for item in (SONNET, OPUS, HAIKU)}
+RULES = copy.deepcopy(brain.DEFAULTS)
+
+
+def facts(**over: Any) -> Dict[str, Any]:
+    return {"base": SONNET, "strong": OPUS, "models": LISTED, "current": SONNET["id"], "cache": "warm", "history": 200000, "fresh": False, "prices": {}, **over}
+
+
+class DecideCase(unittest.TestCase):
+    def ran(self, level: int, **over: Any) -> Dict[str, Any]:
+        return brain.decide(level, facts(**over), RULES)
+
+    def on(self, found: Dict[str, Any]) -> str:
+        return f"{found['model']['id'] if found['model'] else '-'} {found['effort']['id'] if found['effort'] else '-'}"
+
+    def test_off_is_the_default_and_costs_one(self) -> None:
+        found = self.ran(0)
+        self.assertEqual((self.on(found), found["reason"], found["multiplier"], found["switch_credits"], found["later"]), ("claude-sonnet-5.5 medium", "default", 1.0, 0.0, None))
+        self.assertEqual(found["context"], 0)  # the chat goes on with the model it has: no size is named, so its window stays
+        self.assertEqual(self.ran(0, context_now=1000000)["context"], 1000000)  # the size its newest message asked for is repeated
+        self.assertEqual(self.ran(0, fresh=True, context_now=1000000)["context"], 200000)  # a new chat: the largest size not over the rule's 200k
+        light = model("claude-haiku-5.5", sizes=(100000, 936000))
+        self.assertEqual(brain.context_for(light, 200000), 100000)  # measured on a real host: not 936000
+        self.assertEqual(brain.context_for(light, 1000000), 936000)
+        self.assertEqual(brain.context_for(light, 50000), 100000)  # none fits under: the smallest
+        self.assertEqual(self.ran(2, cache="cold", context_now=1000000)["context"], 200000)  # another model: its own size
+        self.assertEqual(found["effort"]["name"], "MEDIUM")  # the host's own label goes with the id
+
+    def test_deep_keeps_the_model_and_thinks_longer(self) -> None:
+        for over in ({"cache": "cold"}, {"history": 100000}, {"fresh": True}):
+            found = self.ran(1, **over)
+            self.assertEqual((self.on(found), found["switch_credits"]), ("claude-sonnet-5.5 high", 0.0), over)
+        self.assertEqual(self.ran(1, cache="cold")["reason"], "same_model")
+        self.assertGreater(self.ran(1, cache="cold")["multiplier"], 1.0)
+        self.assertLess(self.ran(1, cache="cold")["multiplier"], self.ran(3)["multiplier"])
+
+    def test_a_new_thinking_level_waits_like_a_model_on_a_warm_long_chat(self) -> None:
+        # U6, measured 2026-12-01: a message with another thinking level made the host write the chat again
+        for cache in ("warm", None):
+            found = self.ran(1, cache=cache, effort_now="medium")
+            self.assertEqual((self.on(found), found["reason"], found["later"]["model"]["id"], found["later"]["effort"]["id"]), ("claude-sonnet-5.5 medium", "cache_warm_wait", "claude-sonnet-5.5", "high"))
+        found = self.ran(1)  # the chat's level is not known: none is named, the chat keeps its own
+        self.assertEqual((self.on(found), found["reason"], found["later"]["effort"]["id"]), ("claude-sonnet-5.5 -", "cache_warm_wait", "high"))
+        self.assertEqual((self.on(self.ran(1, effort_now="high")), self.ran(1, effort_now="high")["reason"], self.ran(1, effort_now="high")["later"]), ("claude-sonnet-5.5 high", "same_model", None))  # already there
+        self.assertEqual((self.on(self.ran(0, effort_now="high")), self.ran(0, effort_now="high")["reason"]), ("claude-sonnet-5.5 high", "cache_warm_wait"))  # back down waits too
+        self.assertEqual(self.ran(0)["reason"], "default")  # not known, level 0: the default is taken as what runs
+
+    def test_smart_waits_while_the_cache_is_warm_and_the_chat_is_long(self) -> None:
+        found = self.ran(2)
+        self.assertEqual((self.on(found), found["reason"], found["switch_credits"]), ("claude-sonnet-5.5 -", "cache_warm_wait", 0.0))  # neither the model nor the thinking changes on a warm long chat
+        self.assertEqual((found["later"]["model"]["id"], found["later"]["effort"]["id"]), ("claude-opus-5.5", "medium"))
+        self.assertGreater(found["later"]["multiplier"], found["multiplier"])
+
+    def test_smart_switches_when_the_cache_is_cold(self) -> None:
+        found = self.ran(2, cache="cold")
+        self.assertEqual((self.on(found), found["reason"], found["switch_credits"], found["later"]), ("claude-opus-5.5 medium", "cache_cold", 0.0, None))
+
+    def test_smart_switches_when_the_chat_is_short(self) -> None:
+        found = self.ran(2, history=20000)
+        self.assertEqual((self.on(found), found["reason"]), ("claude-opus-5.5 medium", "history_short"))
+        self.assertEqual(found["switch_credits"], 10.0)  # 20k tokens written at 500 a million
+        self.assertEqual(self.ran(2, history=115000)["reason"], "history_short")  # 55k fixed start + 60k of history: the line itself is still short
+        self.assertEqual(self.ran(2, history=115001)["reason"], "cache_warm_wait")
+
+    def test_a_cache_that_is_not_known_is_taken_as_warm(self) -> None:
+        self.assertEqual(self.ran(2, cache=None)["reason"], "cache_warm_wait")
+        self.assertEqual(self.ran(2, cache=None, history=None)["reason"], "cache_warm_wait")  # no size either: nothing is paid on a guess
+
+    def test_a_change_of_model_that_waits_says_what_the_rewrite_would_have_cost(self) -> None:
+        now = brain.decide(2, facts(history=200000), dict(RULES, switch_tokens=10 ** 9))  # the same chat, switched at once: what it pays
+        self.assertEqual(self.ran(2, history=200000)["avoided_credits"], now["switch_credits"])
+        self.assertGreater(now["switch_credits"], 0)
+        self.assertIsNone(self.ran(2, cache=None, history=None)["avoided_credits"])  # no size: no figure
+        self.assertIsNone(self.ran(1, effort_now="medium")["avoided_credits"])  # a thinking level that waits: the model stays, no rewrite of a price we know is put off
+        self.assertIsNone(self.ran(2, history=20000)["avoided_credits"])  # switched: nothing was put off
+        self.assertIsNone(self.ran(0)["avoided_credits"])
+
+    def test_max_switches_now_and_says_what_it_costs(self) -> None:
+        found = self.ran(3)
+        self.assertEqual((self.on(found), found["reason"], found["switch_credits"], found["later"]), ("claude-opus-5.5 high", "switch_now", 100.0, None))  # 200k at 500 a million
+        self.assertIsNone(self.ran(3, history=None)["switch_credits"])  # the size is not known: the cost is not made up
+        self.assertEqual((self.ran(3, cache="cold")["reason"], self.ran(3, cache="cold")["switch_credits"]), ("cache_cold", 0.0))
+
+    def test_autorun_goes_down_at_once_when_the_calls_ahead_pay_for_it(self) -> None:
+        on_opus = {"current": OPUS["id"], "autorun": True}
+        found = self.ran(0, **on_opus)
+        self.assertEqual((self.on(found), found["reason"], found["later"]), ("claude-sonnet-5.5 medium", "autorun_down", None))  # no pause comes under autorun: waiting would keep 2x
+        self.assertEqual(found["switch_credits"], 50.0)  # 200k written once at 250 a million
+        self.assertEqual(self.ran(1, **on_opus)["reason"], "autorun_down")
+        self.assertEqual(self.ran(0, current=OPUS["id"])["reason"], "cache_warm_wait")  # a person's chat waits for the pause, as before
+        self.assertEqual(brain.decide(0, facts(**on_opus), dict(RULES, down_payback_calls=0))["reason"], "cache_warm_wait")  # 0 turns it off
+        self.assertEqual(brain.decide(0, facts(**on_opus), dict(RULES, down_payback_calls=20))["reason"], "cache_warm_wait")  # 20 calls do not pay for the rewrite (about 21 are needed)
+        self.assertEqual(self.ran(0, history=None, **on_opus)["reason"], "cache_warm_wait")  # no size: nothing is paid on a guess
+        self.assertEqual(self.ran(2, current=HAIKU["id"], autorun=True)["reason"], "cache_warm_wait")  # going up is not a saving: it waits for the next cheap moment (the pit stop's compaction)
+        self.assertEqual(self.ran(0, current=HAIKU["id"], autorun=True)["reason"], "cache_warm_wait")
+        self.assertIn("autorun_down", brain.REASONS)
+
+    def test_a_new_chat_pays_no_switch(self) -> None:
+        for over in ({"fresh": True}, {"current": ""}):
+            found = self.ran(2, **over)
+            self.assertEqual((self.on(found), found["reason"], found["switch_credits"]), ("claude-opus-5.5 medium", "fresh_chat", 0.0))
+        self.assertEqual(self.ran(0, fresh=True)["reason"], "default")
+
+    def test_once_on_the_strong_model_the_chat_stays_there(self) -> None:
+        found = self.ran(2, current=OPUS["id"])
+        self.assertEqual((self.on(found), found["reason"], found["later"]), ("claude-opus-5.5 medium", "same_model", None))  # warm, and no way back to the weaker model with high thinking
+
+    def test_going_down_waits_for_a_cheap_moment_too(self) -> None:
+        found = self.ran(0, current=OPUS["id"])
+        self.assertEqual((self.on(found), found["reason"], found["later"]["model"]["id"]), ("claude-opus-5.5 -", "cache_warm_wait", "claude-sonnet-5.5"))
+        self.assertEqual(self.on(self.ran(1, current=OPUS["id"], effort_now="medium")), "claude-opus-5.5 medium")  # deep while it waits: the thinking waits too
+        self.assertEqual(self.on(self.ran(0, current=OPUS["id"], cache="cold")), "claude-sonnet-5.5 medium")
+
+    def test_a_chat_on_a_model_the_host_does_not_list_names_no_model_while_it_waits(self) -> None:
+        found = self.ran(2, current="some-other-model")
+        self.assertEqual((found["model"], found["effort"], found["multiplier"], found["reason"]), (None, None, None, "cache_warm_wait"))
+        self.assertEqual(found["later"]["model"]["id"], "claude-opus-5.5")
+
+    def test_the_persons_cap_stops_the_slider_and_every_decision(self) -> None:
+        held = facts(cap=1, fresh=True)
+        self.assertEqual(brain.top(held), (1, "capped"))
+        found = brain.decide(3, held, RULES)
+        self.assertEqual((found["level"], self.on(found)), (1, "claude-sonnet-5.5 high"))  # Max asked, Deep given: no Opus
+        self.assertEqual([item["level"] for item in brain.preview(held, RULES)["levels"]], [0, 1])
+        self.assertEqual(brain.top(facts(cap=0)), (0, "capped"))
+        self.assertEqual(brain.top(facts(cap=3)), (3, ""))  # a cap at the top changes nothing
+        self.assertEqual(brain.top(facts(cap=2, strong=None)), (1, "no_stronger"))  # the lower of the two holds
+        for odd in (None, True, -1, 7, "1"):
+            self.assertEqual(brain.top(facts(cap=odd)), (3, ""))
+
+    def test_without_a_stronger_model_the_slider_ends_at_deep(self) -> None:
+        for strong in (None, SONNET):
+            held = facts(strong=strong)
+            self.assertEqual(brain.top(held), (1, "no_stronger"))
+            found = brain.decide(3, held, RULES)
+            self.assertEqual((found["level"], self.on(found), found["reason"]), (1, "claude-sonnet-5.5 high", "same_model"))
+            self.assertEqual([item["level"] for item in brain.preview(held, RULES)["levels"]], [0, 1])
+
+    def test_without_a_model_list_the_level_is_kept_and_nothing_is_named(self) -> None:
+        held = facts(base=None, strong=None, models={})
+        found = brain.decide(2, held, RULES)
+        self.assertEqual((found["level"], found["model"], found["effort"], found["multiplier"], found["reason"]), (2, None, None, None, "no_models"))
+        seen = brain.preview(held, RULES)
+        self.assertEqual((seen["max_level"], seen["max_reason"], len(seen["levels"])), (3, "no_models", 4))
+
+    def test_preview_has_every_level(self) -> None:
+        seen = brain.preview(facts(), RULES)
+        self.assertEqual((seen["max_level"], seen["max_reason"], [item["level"] for item in seen["levels"]]), (3, "", [0, 1, 2, 3]))
+        self.assertTrue(all(item["reason"] in brain.REASONS for item in seen["levels"]))
+
+    def test_the_mark_figure_does_not_move_with_the_cache(self) -> None:
+        self.assertEqual(brain.nominal(2, facts(cache="warm"), RULES), brain.nominal(2, facts(cache="cold"), RULES))
+        self.assertEqual(brain.nominal(2, facts(), RULES), 2.0)  # every token of the stronger model is twice the price
+        self.assertEqual(brain.nominal(0, facts(), RULES), 1.0)
+
+
+class WindowCase(unittest.TestCase):
+    def size(self, level: int = 0, **over: Any) -> Any:
+        found = brain.decide(level, facts(**over), RULES)
+        return found["context"], found["context_reason"]
+
+    def test_a_new_chat_opens_small_unless_the_task_needs_more(self) -> None:
+        self.assertEqual(self.size(fresh=True), (200000, "default"))
+        self.assertEqual(self.size(fresh=True, reread=100000), (200000, "default"))  # the line itself is still small
+        self.assertEqual(self.size(fresh=True, reread=100001), (1000000, "big_start"))
+        self.assertEqual(self.size(fresh=True, compactions=1), (200000, "default"))
+        self.assertEqual(self.size(fresh=True, compactions=2), (1000000, "compacted"))
+        self.assertEqual(self.size(2, fresh=True, reread=150000), (1000000, "big_start"))  # the stronger model of a new chat too
+
+    def test_a_chat_that_goes_on_keeps_its_window(self) -> None:
+        self.assertEqual(self.size(reread=500000, compactions=5), (0, "kept"))  # nothing is named: the chat keeps what it has
+        self.assertEqual(self.size(context_now=1000000, compactions=5), (1000000, "kept"))
+        self.assertEqual(self.size(1, context_now=200000, compactions=5), (200000, "kept"))  # deep: the same model
+
+    def test_a_switch_of_model_takes_the_window_the_task_needs(self) -> None:
+        self.assertEqual(self.size(2, cache="cold", compactions=2), (1000000, "compacted"))  # another model: the chat is written again anyway
+        self.assertEqual(self.size(2, cache="cold", reread=300000), (200000, "default"))  # the start of a chat that goes on is not what it reads back
+        self.assertEqual(self.size(2, cache="cold"), (200000, "default"))
+
+    def test_a_model_without_the_large_size_gets_its_largest(self) -> None:
+        small = model("claude-sonnet-5.5", sizes=(128000, 400000))
+        found = brain.decide(0, facts(base=small, models={small["id"]: small}, current=small["id"], fresh=True, reread=200000), RULES)
+        self.assertEqual((found["context"], found["context_reason"]), (400000, "big_start"))
+        bare = model("claude-sonnet-5.5", sizes=())
+        found = brain.decide(0, facts(base=bare, models={bare["id"]: bare}, fresh=True, reread=200000), RULES)
+        self.assertEqual((found["context"], found["context_reason"]), (0, "none"))
+
+    def test_the_rules_can_switch_it_off(self) -> None:
+        rules = dict(RULES, big_after_compactions=0, big_start_tokens=10 ** 9)
+        self.assertEqual(brain.decide(0, facts(fresh=True, reread=500000, compactions=9), rules)["context"], 200000)
+
+    def test_every_answer_names_a_known_reason(self) -> None:
+        for over in ({}, {"fresh": True}, {"fresh": True, "reread": 200000}, {"compactions": 3, "cache": "cold"}, {"base": None}):
+            for level in brain.LEVELS:
+                self.assertIn(brain.decide(level, facts(**over), RULES)["context_reason"], brain.CONTEXT_REASONS)
+
+
+class PartsCase(unittest.TestCase):
+    def test_level_of(self) -> None:
+        self.assertEqual([brain.level_of(item) for item in (0, 3, "2", " 1 ", 4, -1, None, True, "x", 1.5)], [0, 3, 2, 1, 0, 0, 0, 0, 0, 0])
+
+    def test_tier_model_takes_the_first_pattern_that_fits_and_the_newest_name(self) -> None:
+        listed = [model("claude-sonnet-4"), model("claude-sonnet-4.5"), model("claude-sonnet-10"), model("gpt-9")]
+        self.assertEqual(brain.tier_model(listed, ["claude-opus-*", "claude-sonnet-*"])["id"], "claude-sonnet-10")
+        self.assertEqual(brain.tier_model(listed, ["gpt-9", "claude-sonnet-*"])["id"], "gpt-9")
+        self.assertIsNone(brain.tier_model(listed, ["claude-opus-*"]))
+        self.assertIsNone(brain.tier_model(listed, None))
+
+    def test_effort_for(self) -> None:
+        self.assertEqual(brain.effort_for(SONNET, "high", True), "high")
+        self.assertEqual(brain.effort_for(model("m", ("low", "medium", "xhigh")), "high", True), "xhigh")  # the weakest above it
+        self.assertEqual(brain.effort_for(model("m", ("low", "medium")), "high", True), "medium")  # none above: the strongest it has
+        self.assertEqual(brain.effort_for(model("m", ("low", "high")), "medium", False), "")  # not raised and not there: the default is named only if the model has it
+        self.assertEqual(brain.effort_for(model("m", ()), "high", True), "")
+        self.assertEqual(brain.effort_for(None, "high", True), "")
+
+    def test_context_for(self) -> None:
+        self.assertEqual(brain.context_for(SONNET, 200000), 200000)
+        self.assertEqual(brain.context_for(model("m", sizes=(100000, 400000)), 200000), 100000)  # the largest not over it, not the larger window
+        self.assertEqual(brain.context_for(model("m", sizes=(100000,)), 200000), 100000)  # the only one
+        self.assertEqual(brain.context_for(model("m", sizes=()), 200000), 0)
+        self.assertEqual(brain.context_for({"id": "m", "context": {"sizes": [{"id": "long", "label": "Long"}]}}, 200000), 0)  # not a number: none asked
+
+    def test_prices_seen_in_the_record_win_over_the_rules(self) -> None:
+        held = facts(prices={"claude-opus-5.5": {"read": 30, "write": 500, "output": 1000}})
+        self.assertEqual(brain.price_of("claude-opus-5.5", held, RULES)["read"], 30.0)
+        self.assertEqual(brain.price_of("claude-sonnet-5.5", held, RULES)["read"], 10.0)
+        self.assertIsNone(brain.price_of("unlisted-model", held, RULES))
+        self.assertIsNone(brain.decide(2, facts(base=model("unlisted-model"), current="unlisted-model", cache="cold"), RULES)["multiplier"])  # no price for the default: no figure
+
+
+if __name__ == "__main__":
+    unittest.main()

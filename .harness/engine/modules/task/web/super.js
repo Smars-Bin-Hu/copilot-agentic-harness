@@ -38,6 +38,22 @@ const SUPER = (function () {
   const stamp = () => { const now = new Date(); return two(now.getHours()) + ":" + two(now.getMinutes()); };
   const taskUrl = (task) => "/task/" + encodeURIComponent(task);
   const plain = (text) => String(text || "").replace(/\s*(\.{3}|…)$/, "");
+  // A wait as a person reads it at a glance: "45 min", "1 h 6 min", "30 s" (the exact time is in the hover).
+  function shortWait(seconds) {
+    const total = Math.max(0, Math.round(Number(seconds) || 0));
+    if (total < 60) return t("super.wb.dur.s", {s: total});
+    if (total < 3600) return t("super.wb.dur.min", {m: Math.floor(total / 60)});
+    return t("super.short.h", {h: Math.floor(total / 3600), m: Math.floor((total % 3600) / 60)});
+  }
+
+  // F27 (lead rule: an unknown never passes): the Undo of a handled card is the one press of today's record (`/api/super/day` rows) that matches the card's task AND action, made by the
+  // person since the card was pressed (`since`, ms), and that the record allows to undo. Zero or more than one such press, or no known action: no Undo, and `why` says which.
+  function undoPick(rows, task, act, since) {
+    if (!task || !act) return {why: "unknown"};
+    const found = (Array.isArray(rows) ? rows : []).filter((one) => one && one.by === "you" && one.task === task && one.act === act && one.cid
+      && (!since || Date.parse(one.at || "") >= since) && one.undo && (one.undo.can === "undo" || one.undo.can === "cancel"));
+    return found.length === 1 ? {cid: String(found[0].cid)} : {why: found.length ? "many" : "none"};
+  }
 
   // The tasks that wait for the person, as the bar's badge counts them (the rows of the board; the same rule as superview.py).
   function waiting(rows) {
@@ -124,7 +140,12 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const fixSay = h("span", {class: "sg-fixsay"});
     const fixX = h("button", {type: "button", class: "sg-x", title: t("super.grow.fix.cancel"), "aria-label": t("super.grow.fix.cancel")}, "\u2715");
     const fixTag = h("div", {class: "sg-fixtag", hidden: ""}, fixSay, fixX);
-    const box = h("div", {class: "sa-box"}, field, newTask, counter, direct.button, send);
+    // S12 (1.9 front-end rework): the input grows. The expand icon makes it tall (about 60 % of the pane, or the height the person dragged last, kept in localStorage); its top edge drags;
+    // after a send, or Esc, it is one line again.
+    const TALL_KEY = "harness.super-input-height";
+    const tallBtn = h("button", {type: "button", class: "sa-tall", "aria-pressed": "false"});
+    const grip = h("div", {class: "sa-grip", role: "separator", "aria-orientation": "horizontal", title: t("super.input.drag")});
+    const box = h("div", {class: "sa-box"}, grip, field, newTask, counter, direct.button, tallBtn, send);
     const to = h("div", {class: "sa-to", hidden: "", title: t("super.direct.to.tip")});  // "To: <task>": where the words go while a task is targeted
     const complete = h("div", {class: "sa-comp", role: "listbox", hidden: "", "aria-label": t("super.route.pick")});
     // The pop-out (companion.js): a small window that stays on top of every other window. Only where the browser can open one (Document Picture-in-Picture: Chrome, Edge).
@@ -161,11 +182,17 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     backlog.append(blEmpty);
     queue.append(backlog);
     queue.insertBefore(backlog, doneBox);
+    // F26 (1.9 front-end rework): a card that wants the person's reply has a Reply button; it turns the Super tab into the 1:1 view of that task: its name (a click opens its page beside),
+    // a back arrow, the task agent's latest words (the Live items `/api/live` gives the task page) and the card's question, highlighted. The input under it sends to that task only (the path of @task).
+    const oneBack = h("button", {type: "button", class: "sa-oneback"});
+    const oneName = h("button", {type: "button", class: "sa-onename"});
+    const oneBody = h("div", {class: "sa-onebody", role: "log"});
+    const onePane = h("section", {class: "sa-one", hidden: "", "aria-label": t("super.one.label")}, h("div", {class: "sa-onehead"}, oneBack, oneName), oneBody);
     const hist = typeof SUPERHIST !== "undefined" ? SUPERHIST.create(streamWrap, (text) => rich(text)) : null;  // the earlier days (superhist.js)
     const robot = typeof ROBOT !== "undefined" ? ROBOT.svg({glow: true}) : null;  // the robot's own drawing (robot.js); the tray and its letters are drawn by superloop.js in CSS
     const stage = h("div", {class: "sg-stage"}, h("div", {class: "sg-bot"}, h("span", {class: "sg-robot"}, robot), SUPERLOOP.tray), SUPERGROW.button, SUPERLOOP.pop);
     sv.append(h("div", {class: "sa-head"}, h("div", {class: "sa-who"}, h("div", {class: "sa-name"}, t("super.name")), lineEl), hbar, costEl, hist ? hist.button : null, popUp), stage, team, filterEl, banner,
-      h("div", {class: "sa-body"}, queue, streamWrap), SUPERDAY.node, quick, h("div", {class: "sa-input"}, complete, direct.tray, to, fixTag, box));
+      onePane, h("div", {class: "sa-body"}, queue, streamWrap), SUPERDAY.node, quick, h("div", {class: "sa-input"}, complete, direct.tray, to, fixTag, box));
 
     foldBtn.addEventListener("click", () => setFold(!chatFolded, true));
     foldLine.addEventListener("click", () => setFold(false, true));
@@ -430,7 +457,24 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       event.preventDefault();
       mateMenuOpen(mate);
     });
+    // S14 (1.9 front-end rework): the Super node of the graph shows only the super agent's own words, its answers and its lines (no task rows); again: everything. Picking a task ends it.
+    let superOnly = false;
+    function setSuperOnly(on) {
+      superOnly = Boolean(on);
+      if (superOnly && filter) { setFilter(""); return; }
+      drawOnly();
+      applyFilter();
+    }
+    function drawOnly() {
+      if (filter) return;
+      filterEl.hidden = !superOnly;
+      filterEl.title = superOnly ? t("super.only.tip") : "";
+      filterEl.replaceChildren(...(superOnly ? [t("super.only") + " ", h("button", {type: "button", class: "sa-x", title: t("super.filter.clear"), "aria-label": t("super.filter.clear")}, "×")] : []));
+      const clear = filterEl.querySelector(".sa-x");
+      if (clear) clear.addEventListener("click", () => setSuperOnly(false));
+    }
     function setFilter(task) {
+      if (task) superOnly = false;
       filter = task;
       teamSig = "";
       drawTeam(mates, served);
@@ -438,6 +482,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       filterEl.replaceChildren(...(task ? [t("super.filter.only") + " ", taskLink(task, undefined, undefined, mates.find((mate) => mate.task === task)), " ", h("button", {type: "button", class: "sa-x", title: t("super.filter.clear"), "aria-label": t("super.filter.clear")}, "×")] : []));
       const clear = filterEl.querySelector(".sa-x");
       if (clear) clear.addEventListener("click", () => setFilter(""));
+      drawOnly();
       applyFilter();
       drawInput();
     }
@@ -446,7 +491,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       let chat = 0, open = 0;
       for (const node of stream.children) {
         if (node === empty || node === earlier) continue;
-        node.hidden = Boolean(filter) && node.dataset.task !== filter;
+        node.hidden = (Boolean(filter) && node.dataset.task !== filter) || (superOnly && !filter && Boolean(node.dataset.task));
         if (!node.hidden) chat++;
       }
       for (const node of queueList.children) {
@@ -486,13 +531,18 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const youWords = (text) => (/^\/redo\s+\S/.test(String(text)) ? t("super.grow.fix.said", {say: String(text).replace(/^\/redo\s+/, "")}) : text);  // a correction is shown as "Correction: <words>", never as the command
     function addYou(text, at, task) {
       const body = h("div", {class: "sa-ytext"}, youWords(text)), bub = h("div", {class: "sa-bub", title: at ? when(at, 11, 16) : null}, body);
+      const copy = h("button", {type: "button", class: "sa-copy", title: t("super.copy"), "aria-label": t("super.copy")}, "\u29c9");  // S4: the person's own words can be selected and copied
+      copy.addEventListener("click", () => {
+        const done = () => { copy.textContent = "\u2713"; setTimeout(() => { copy.textContent = "\u29c9"; }, 1200); };
+        try { navigator.clipboard.writeText(body.textContent).then(done, () => undefined); } catch (error) { /* no clipboard: the text can still be selected */ }
+      });
       if (task && routeEstimate(text) > FOLD_LINES) {
         const more = h("button", {type: "button", class: "sa-askmore sa-ymore"}, t("super.more"));
         body.classList.add("sa-clip");
         more.addEventListener("click", () => { body.classList.remove("sa-clip"); more.remove(); });
         bub.append(more);
       }
-      const row = h("div", {class: "sa-row me", "data-task": task || null}, bub);
+      const row = h("div", {class: "sa-row me", "data-task": task || null}, copy, bub);
       chatRows.push(row);
       add(row, true);
       foldChat();
@@ -894,7 +944,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         yes.disabled = true; yes.textContent = t("board.serve.working"); said.replaceChildren();
         ACTIONS.call("/api/act", {action: "approve-action", task: item.task, step: "act", code: input.value.trim(), seen: {code, files: VIEWED.get(code) || {}}}, {act: "approve", key: code}).then(() => {  // 1.9.x: the same mark as the task page's Approve (its card shows "working" too)
           const entry = known.get(item.id);
-          if (entry) entry.clicked = receiptFor("approve-action");
+          if (entry) { entry.clicked = receiptFor("approve-action"); entry.clickedAct = "approve-action"; entry.clickedAt = Date.now(); }
           TYPED.delete(code); VIEWED.delete(code);
           SERVE.done(); poll(); emit();
         }, (error) => {
@@ -1047,7 +1097,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         const button = actionButton(row, one);
         button.dataset.act = one.action;
         button.dataset.settle = String(SETTLE_MS);
-        button.addEventListener("click", () => { const entry = known.get(item.id); if (entry) entry.clicked = receiptFor(one.action); holdAfterMark(button, item.task); });  // what the receipt says if this settles it (a window the person closes settles nothing: the next poll says so)
+        button.addEventListener("click", () => { const entry = known.get(item.id); if (entry) { entry.clicked = receiptFor(one.action); entry.clickedAct = one.action; entry.clickedAt = Date.now(); } holdAfterMark(button, item.task); });  // what the receipt says if this settles it (a window the person closes settles nothing: the next poll says so)
         nodes.push(button);
       }
       return nodes;
@@ -1057,16 +1107,19 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const open = taskLink(entry.item.task, t("super.open") + " ↗", "act sa-open");
       const goes = buttons.filter((node) => node.classList && node.classList.contains("sa-call")).map((node) => node.querySelector(".sa-callgo")).filter(Boolean);
       entry.acts.classList.toggle("sa-calls", goes.length > 0);
-      if (goes.length) goes[goes.length - 1].append(open);  // a held call: "Open task" sits in the row of its buttons, not on a line of its own
+      void open;  // 1.9: Open task is the icon in the card's head
       const toChat = hasSay(entry.item) && !REPLIES(entry.item) ? h("button", {type: "button", class: "act" + (entry.item.why === "stopped" ? " hot" : ""), title: t("super.say.tip")}, t(entry.item.why === "stopped" ? "super.say.reply" : "super.say.show")) : null;
       if (toChat) toChat.addEventListener("click", () => showSay(entry.item));
-      entry.acts.replaceChildren(...(toChat ? [toChat] : []), ...buttons, ...(goes.length ? [] : [open]));
+      const reply = SAYS(entry.item) || REPLIES(entry.item) ? h("button", {type: "button", class: "act primary hot sa-replybtn", title: t("super.one.reply.tip")}, t("super.one.reply")) : null;
+      if (reply) reply.addEventListener("click", () => openOne(entry));
+      entry.acts.replaceChildren(...(reply ? [reply] : []), ...(toChat && !reply ? [toChat] : []), ...buttons);
+      entry.acts.hidden = !entry.acts.children.length;
       entry.sig = sigOf(entry);
     }
     function drawWaited(entry) {
       const seconds = entry.item.waited_s;
-      entry.waited.textContent = seconds === null || seconds === undefined ? "" : t("super.waited", {time: clock(seconds)});
-      entry.waited.title = entry.item.since ? when(entry.item.since, 0, 19) : "";
+      entry.waited.textContent = seconds === null || seconds === undefined ? "" : shortWait(seconds);
+      entry.waited.title = seconds === null || seconds === undefined ? "" : t("super.waited", {time: clock(seconds)}) + (entry.item.since ? " \u00b7 " + when(entry.item.since, 0, 19) : "");
     }
     // The reply box of a "stopped" item (the agent ended its turn with a question in text): the answer goes to the task's chat through /api/send, the item folds as answered.
     // On a refusal (409 and the like) the reasons show under the box and the words stay.
@@ -1157,9 +1210,10 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const rows = parts[1];
       if (result.more) rows.push(h("li", {class: "sa-pvmore"}, t("super.preview.more")));
       let all = null;
-      if (kind === "plan" || kind === "req") {
-        all = h("button", {type: "button", class: "act sa-pvall"}, t("super.preview.all", {n: result.total || 0}));
-        all.addEventListener("click", () => readAll(item, kind, all));
+      if (kind === "plan" || kind === "req") {  // S10, S10b (1.9 front-end rework): the task page opens beside the chat on its Requirement or Plan tab; with no task window, the old window of the whole text
+        const pane = typeof TASKWIN !== "undefined" && typeof TASKWIN.open === "function";
+        all = h("button", {type: "button", class: "act sa-pvall", title: pane ? t("super.preview.read.tip") : null}, pane ? t(kind === "plan" ? "super.preview.read.plan" : "super.preview.read.req") : t("super.preview.all", {n: result.total || 0}));
+        all.addEventListener("click", () => { if (pane) TASKWIN.open(item.task, kind); else readAll(item, kind, all); });
       }
       box.replaceChildren(h("summary", null, parts[0]), h("ul", {class: "sa-pvlist"}, ...rows), ...(all ? [all] : []), taskLink(item.task, t(parts[2]) + " ↗", "sa-pvopen"));
       box.hidden = false;
@@ -1191,8 +1245,12 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       entry.xtra.hidden = !entry.xtra.children.length;
     }
     function build(item) {
-      const why = h("span", {class: "sa-why " + (item.why === "error" ? "err" : item.why === "stuck" ? "stuck" : "")}, whyText(item));
+      // 1.9 front-end rework (lead review): the head is the task's name, one dot and one word, the wait as a short time (the exact one in the hover) and Open task as an icon.
+      const why = h("span", {class: "sa-why " + (item.why === "error" ? "err" : item.why === "stuck" ? "stuck" : "")}, h("i", {class: "sa-wdot", "aria-hidden": "true"}), whyText(item));
       const waited = h("span", {class: "sa-when"});
+      const openIcon = taskLink(item.task, "\u2197", "sa-openic");
+      openIcon.title = t("super.open.tip");
+      openIcon.setAttribute("aria-label", t("super.open"));
       const what = h("div", {class: "sa-what"}, mainOf(item));
       what.title = fullOf(item) || (item.why === "accept" && item.deliver && item.deliver.at ? t("super.accept.at", {at: when(item.deliver.at, 0, 16)}) : "");
       if (callsOf(item).length) what.hidden = true;  // the held calls under it show the command, with its code
@@ -1216,9 +1274,12 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const more = !asksPerson(item) && !["error", "stuck", "accept"].includes(item.why) && item.detail && item.detail !== item.title ? h("details", {class: "sa-more"}, h("summary", null, t("super.details")), h("pre", null, item.detail)) : null;
       const node = h("div", {class: "sa-row item" + (item.why === "error" ? " err" : ""), "data-task": item.task, "data-id": item.id},
         h("span", {class: "sa-mini hot"}, PET.face("you", (mates.find((mate) => mate.task === item.task) || {}).kind, 0)),
-        h("div", {class: "sa-bub fwd"}, h("div", {class: "sa-fw"}, taskLink(item.task, undefined, undefined, item), why, waited), what, xtra, more, acts));
+        h("div", {class: "sa-bub fwd"}, h("div", {class: "sa-fw"}, taskLink(item.task, undefined, undefined, mates.find((mate) => mate.task === item.task) || {task: item.task}), why, waited, openIcon), what, xtra, more, acts));
+      // the same words are not said twice on a card: a sentence that only repeats the word of the head (or the card's title, "waits for you") is left out
+      const sameAs = (text) => String(text || "").trim().toLowerCase();
+      if (!said(item) && [sameAs(whyText(item)), sameAs(item.title), sameAs(t("super.wb.st.wait"))].includes(sameAs(what.textContent))) what.hidden = true;
       const entry = {item, node, acts, waited, what, why, xtra, xsig: "", sig: "", clicked: ""};
-      if (SAYS(item) || REPLIES(item)) node.querySelector(".sa-bub").insertBefore(replyBox(entry), acts);
+      // F26: no bare reply box on the card: the Reply button (drawActs) opens the 1:1 view
       const preview = previewBox(item);
       if (preview) node.querySelector(".sa-bub").insertBefore(preview, acts);
       drawExtra(entry);
@@ -1249,6 +1310,73 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       if (entry.item.why === "confirm" && (found.kind === "allow" || found.kind === "deny")) return t(found.kind === "allow" ? "super.done.allowed" : "super.done.denied");
       if (["question", "asking"].includes(entry.item.why) && found.kind === "answer") return found.text ? t("super.done.answered", {text: found.text}) : t("super.done.answered.none");
       return "";
+    }
+    let oneTask = "", oneScroll = 0, oneToken = 0;
+    function openOne(entry) {
+      const item = entry.item, task = item.task, row = rowFor(task), mine = ++oneToken;
+      oneScroll = stream.scrollTop;
+      oneTask = task;
+      oneBack.textContent = "\u2190";
+      oneBack.title = t("super.one.back");
+      oneBack.setAttribute("aria-label", oneBack.title);
+      oneName.textContent = shownName(row) || task;
+      oneName.title = t("super.one.name.tip", {task});
+      const question = h("div", {class: "sa-oneq"}, h("div", {class: "sa-oneqh"}, h("i", {class: "sa-wdot", "aria-hidden": "true"}), whyText(item), item.waited_s ? h("span", {class: "sa-when", title: t("super.waited", {time: clock(item.waited_s)})}, shortWait(item.waited_s)) : null), h("div", {class: "sa-text"}, rich(String(fullOf(item) || mainOf(item) || ""))));
+      oneBody.replaceChildren(h("div", {class: "sa-onewait"}, spinner()), question);
+      onePane.hidden = false;
+      sv.classList.add("sa-one-on");
+      setFilter(task);  // the input sends to this task, as @task does
+      field.focus();
+      SERVE.post("/api/live", {task: row.task || task}).then((answer) => {
+        if (mine !== oneToken) return;
+        const items = ((answer && answer.live && answer.live.items) || []).filter((one) => one && one.kind === "text" && String(one.text || "").trim()).slice(-ONE_TEXTS);
+        const words = items.length ? items.map((one) => h("div", {class: "sa-row"}, h("span", {class: "sa-mini"}, PET.face("calm", "", 0)), h("div", {class: "sa-bub agent"}, h("div", {class: "sa-fw"}, h("b", null, shownName(row) || task)), h("div", {class: "sa-text"}, rich(String(one.text))))))
+          : [h("div", {class: "sa-onenone"}, t("super.one.none"))];
+        oneBody.replaceChildren(...words, question);
+        oneBody.scrollTop = oneBody.scrollHeight;
+      }, () => { if (mine === oneToken) oneBody.replaceChildren(h("div", {class: "sa-onenone"}, t("super.one.none")), question); });
+    }
+    function closeOne() {
+      if (!oneTask) return;
+      oneTask = "";
+      oneToken++;
+      onePane.hidden = true;
+      sv.classList.remove("sa-one-on");
+      setFilter("");
+      stream.scrollTop = oneScroll;
+    }
+    const ONE_TEXTS = 4;  // the agent's latest words and a few before them
+    oneBack.addEventListener("click", closeOne);
+    oneName.addEventListener("click", () => { if (typeof TASKWIN !== "undefined" && TASKWIN.open) TASKWIN.open(oneTask); else if (options.front) options.front(oneTask); });
+    document.addEventListener("keydown", (event) => { if (oneTask && event.key === "Escape" && !event.defaultPrevented && sv.isConnected && !sv.hidden && !document.querySelector(".shade")) { event.preventDefault(); closeOne(); } });
+    // F27: a wait the person handled shows a green word and counts down (5 s; 10 s after an action that needed a code), with Undo while the board's record allows one, then it folds into its dim line.
+    const CODE_ACTS = new Set(["approve-action", "approve-plan", "approve-promote", "confirm-req", "recover", "review extend", "review waive", "review dismiss"]);
+    const NOUNDO = {none: "super.handled.noundo", many: "super.handled.noundo.many", unknown: "super.handled.noundo.unknown"};
+    function undoFor(entry, slot) {  // the one matching press of today's record (undoPick): its Undo; else Done, and the hover says why
+      const none = (why) => slot.replaceChildren(h("span", {class: "sa-noundo", title: t(NOUNDO[why] || NOUNDO.unknown)}, t("super.handled.final")));
+      SERVE.call("/api/super/day", {}, 20).then((answer) => {
+        const pick = undoPick(answer && answer.rows, entry.item.task, entry.clickedAct || "", entry.clickedAt ? entry.clickedAt - 5000 : 0);
+        if (pick.cid) slot.replaceChildren(SUPERFEED.undoButton(pick.cid, "undo", t("super.feed.undo"), t("super.handled.undo.tip"), false));
+        else none(pick.why);
+      }, () => none("unknown"));
+    }
+    function handledNode(one) {
+      const entry = one.entry, node = entry.node, code = CODE_ACTS.has(entry.clickedAct || "");
+      const word = String(entry.receipt || "").replace(/^[\u2713\u2192]\s*/, "").replace(/\s\u00b7\s\d\d:\d\d$/, "") || t("super.center.handled");
+      node.classList.add("handled");
+      entry.why.className = "sa-why ok";
+      entry.why.replaceChildren(h("i", {class: "sa-wdot", "aria-hidden": "true"}), word);
+      entry.waited.textContent = "";
+      for (const part of node.querySelectorAll(".sa-pv, .sa-xtra, .sa-more, .sa-reply")) part.hidden = true;
+      const slot = h("span", {class: "sa-hundo"});
+      if (code) slot.append(h("span", {class: "sa-noundo", title: t("super.handled.noundo.code")}, t("super.handled.final")));
+      else undoFor(entry, slot);
+      entry.acts.replaceChildren(slot);
+      entry.acts.hidden = false;
+      const box = SUPERFOLD.wrap("handled:" + one.key, node, word, [], 0, {ms: code ? 10000 : 5000, line: () => { const dim = dimRow(one); const at = noteRows.get(one.key); if (at) at.node = box; return dim; }});
+      box.dataset.task = one.task;
+      box.dataset.nid = one.key;
+      return box;
     }
     function fold(entry, next) {
       const counting = COUNT.get(entry.item.id);
@@ -1372,8 +1500,11 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       } else {
         const sig = JSON.stringify([one.kind, one.task, one.note && one.note.said, one.summary, one.note && one.note.handled, one.entry && one.entry.receipt, Math.floor(Date.now() / 60000)]);
         if (row.live || !row.node || row.sig !== sig) {
-          const next = dimRow(one);
-          if (row.node) row.node.replaceWith(next);
+          const just = row.live && one.entry && one.entry.node && typeof SUPERFOLD !== "undefined";
+          const spot = just && row.node && row.node.isConnected ? h("i", {hidden: ""}) : null;  // the card moves into its countdown box: keep its place
+          if (spot) row.node.replaceWith(spot);
+          const next = just ? handledNode(one) : dimRow(one);
+          if (spot) spot.replaceWith(next); else if (row.node && row.node.isConnected) row.node.replaceWith(next);
           row.node = next;
           row.sig = sig;
           row.at = 0;
@@ -1387,9 +1518,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     // The words of the task and the stop summary under a live card; the card's own line is not said twice.
     function noteWords(entry, one) {
       const bub = entry.node.querySelector(".sa-bub");
-      if (!bub) return;
-      const fw = bub.querySelector(".sa-fw");
-      if (fw && !entry.nname) { entry.nname = taskLink(entry.item.task, undefined, undefined, mates.find((mate) => mate.task === entry.item.task) || {task: entry.item.task}); entry.nname.classList.add("sa-ntask"); fw.insertBefore(entry.nname, fw.firstChild); }  // the task's own name first: the card's first link says what it asks
+      if (!bub) return;  // 1.9: the card's head already names the task (one name, not two)
       // In the centre a task's last words have no row of their own (`.sayrow` is hidden there): the card carries them, two lines, a click opens all of it.
       const say = SAYS_SHOWN.get(entry.item.id), full = say ? String(say.say.text || "") : String((one.note && one.note.said) || "");
       const said_ = firstLine(full), shownNow = String(entry.what.textContent || "");
@@ -1689,6 +1818,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       statEl.replaceChildren(...(failed ? [failed] : mood === "sleep" ? [t("super.line.asleep")] : mood === "tired" ? [t("super.line.tired")] : statMarks(status)));
       statEl.title = statEl.textContent;
       reportBtn.disabled = Boolean(talkOff()) || thinkingNow();  // as the quick asks: not while the agent sleeps, is at its limit or thinks
+      reportBtn.title = talkOff() ? t("super.head.report.off", {why: t(OFF[talkOff()])}) : t("super.head.report.tip");
       drawSwitch();
     }
     function drawSwitch() {
@@ -1712,14 +1842,34 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       SERVE.call("/api/super/settings", {set: {stop_summary: !stopSum}}, 30).then((result) => { if (!readSettings(result)) bad(); }, bad).then(() => { sumBusy = false; sumBtn.disabled = false; });
     });
     reportBtn.addEventListener("click", () => ask({kind: "report"}, t("super.head.report")));
+    // S1 (1.9 front-end rework): the words nobody could judge wait (`talk.guard`, superbrain: {state, why, reason}); one line says why, one button: the setting is off -> Turn on and send,
+    // anything else -> Check again (`/api/guardon` for the super chat, vslink.SUPER_KEY). An older server sends no guard: nothing shows.
+    let guardBusy = false;
+    function guardNode(guard) {
+      const turnOn = guard.why === "off";
+      const label = t(turnOn ? "desk.guard.turnon" : "desk.guard.check");
+      const go = h("button", {type: "button", class: "act" + (turnOn ? " primary" : ""), title: t(turnOn ? "desk.guard.turnon.tip" : "desk.guard.check.tip"), disabled: guardBusy ? "" : null}, guardBusy ? t("board.serve.working") : label);
+      go.addEventListener("click", () => {
+        if (guardBusy) return;
+        guardBusy = true;
+        bannerSig = "";
+        drawBanner();
+        ACTIONS.call("/api/guardon", Object.assign({task: "(super)"}, turnOn ? {} : {check: true}), {act: "guardon"})
+          .then(() => poll(), (error) => addSys(actBad(error), "", true))
+          .then(() => { guardBusy = false; bannerSig = ""; drawBanner(); });
+      });
+      return [h("span", {class: "sa-guardt", title: guard.reason || ""}, guard.reason || t("super.guard.none")), go];
+    }
     function drawBanner() {
-      const mood = moodNow();
-      const kind = mood === "sleep" ? "sleep" : mood === "tired" ? "tired" : !talk && heard ? "none" : "";  // 1.8.x: no talk before the first answer is "not heard yet", not "no agent"
-      const sig = kind + (talk ? "|" + talk.spent + "|" + talk.limit : "");
+      const mood = moodNow(), guard = talk && talk.guard && typeof talk.guard === "object" && talk.guard.why ? talk.guard : null;
+      const kind = guard ? "guard" : mood === "sleep" ? "sleep" : mood === "tired" ? "tired" : !talk && heard ? "none" : "";  // 1.8.x: no talk before the first answer is "not heard yet", not "no agent"
+      const sig = kind + (talk ? "|" + talk.spent + "|" + talk.limit : "") + (guard ? "|" + guard.why + "|" + guard.reason + "|" + guardBusy : "");
       if (sig === bannerSig) return;
       bannerSig = sig;
       banner.hidden = !kind;
+      banner.classList.toggle("sa-guard", kind === "guard");
       if (!kind) { banner.replaceChildren(); return; }
+      if (kind === "guard") { banner.replaceChildren(...guardNode(guard)); return; }
       const text = kind === "sleep" ? t("super.banner.asleep") : kind === "tired" ? t("super.banner.tired", {spent: amount(talk.spent || 0), limit: amount(talk.limit || 0)}) : t("super.banner.none");
       banner.replaceChildren(h("span", null, text));
     }
@@ -1748,15 +1898,10 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       drawHolder(off, routing);
       box.classList.toggle("off", Boolean(off));
       quick.hidden = Boolean(talkOff());
-      if (!quick.children.length) {
-        quick.append(...SUPERFEED.quick(), SUPERLINES.quick);
-        for (const [key, body] of [["super.quick.next", () => ({text: t("super.quick.next")})], ["super.quick.summary", () => ({kind: "summary"})]]) {
-          const button = h("button", {type: "button"}, t(key));
-          button.addEventListener("click", () => ask(body(), t(key)));
-          quick.append(button);
-        }
-      }
-      for (const button of quick.children) button.disabled = button.classList.contains("sf-quick") ? false : quickOff;  // "who waits for me" is answered by the page: it works while the agent thinks
+      if (!quick.children.length) quick.append(reportBtn, sumBtn, SUPERDAY.button, h("i", {class: "sa-qsep", "aria-hidden": "true"}), ...SUPERFEED.quick(), SUPERLINES.quick);
+      quick.hidden = false;  // S3: Today and Who waits for me work while the agent cannot talk; Report says why it is off
+      for (const button of quick.children) if (button.tagName === "BUTTON" && button !== reportBtn && button !== sumBtn && button !== SUPERDAY.button) button.disabled = button.classList.contains("sf-quick") ? false : quickOff;  // "who waits for me" is answered by the page: it works while the agent thinks
+      sv.classList.toggle("sa-off-talk", Boolean(talkOff()));
       routeComplete();
       drawDirect();
     }
@@ -1764,7 +1909,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     function drawDirect() {
       const typed = field.value.trim(), target = routeTarget(typed), on = Boolean(target) && !talkOff() || Boolean(filter);
       direct.button.hidden = !on;
-      if (newTask) newTask.hidden = on;  // the room is for the words and the options
+      if (newTask) newTask.hidden = on || !talkOff();  // S11: the board's own New task, only while the super agent cannot take the words
       counter.hidden = !on;
       to.hidden = !on;
       direct.tray.classList.toggle("sa-off", !on);
@@ -1852,7 +1997,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const redo = !body && !text && fixing ? fixing.change : "";  // the words correct a change of its home
       if (redo && !/^\/redo\b/.test(typed)) typed = "/redo " + typed;  // the server takes `/redo <words>`; the person's bubble says "Correction: <words>"
       if (redo) body = {text: typed, redo};
-      if (!text) field.value = "";
+      if (!text) { field.value = ""; setTall(false); }
       if (filter) setFilter("");
       const mine = (body && asked(body.kind)) || typed;
       const local = !body && thinkingNow() ? "local-" + Date.now().toString(36) : "";  // it answers now: the words will queue, so they show as queued at the keypress (GOAL item 9)
@@ -1964,12 +2109,12 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const options = direct.values();
       const keep = !directSlow(target.task, options);
       if (keep) directPending(true);
-      else { routeBusy = true; field.value = ""; field.style.height = "auto"; }
+      else { routeBusy = true; field.value = ""; setTall(false); }
       routeComplete();
       drawDirect();
       let result;
       try { result = await directSend(target.task, target.text, options); } finally { if (keep) directPending(false); else routeBusy = false; }
-      if (result.ok) { if (keep) { field.value = ""; field.style.height = "auto"; } direct.clear(); routeComplete(); drawInput(); return; }
+      if (result.ok) { if (keep) { field.value = ""; setTall(false); } direct.clear(); routeComplete(); drawInput(); return; }
       if (!field.value) field.value = typed;  // refused: the words come back into the input
       field.dispatchEvent(new Event("input"));
     }
@@ -2123,7 +2268,43 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     field.addEventListener("input", () => { routePick = -1; routeComplete(); drawDirect(); });
     send.addEventListener("click", () => submit(true));
     field.addEventListener("keydown", (event) => { if (isEnter(event) && !event.shiftKey) { event.preventDefault(); submit(); } });
-    field.addEventListener("input", () => { setFold(false, false); field.style.height = "auto"; field.style.height = Math.min(120, field.scrollHeight) + "px"; });
+    field.addEventListener("input", () => { setFold(false, false); if (tallOn) return; field.style.height = "auto"; field.style.height = Math.min(120, field.scrollHeight) + "px"; });
+    let tallOn = false;
+    const tallMax = () => Math.max(120, Math.round(sv.getBoundingClientRect().height * 0.8));
+    function tallHeight() {
+      let kept = 0;
+      try { kept = Number(localStorage.getItem(TALL_KEY)) || 0; } catch (error) { /* the default */ }
+      return clamp(kept || Math.round(sv.getBoundingClientRect().height * 0.6), 80, tallMax());
+    }
+    function setTall(on, height) {
+      tallOn = Boolean(on);
+      box.classList.toggle("tall", tallOn);
+      tallBtn.setAttribute("aria-pressed", tallOn ? "true" : "false");
+      tallBtn.textContent = tallOn ? "\u2921" : "\u2922";
+      tallBtn.title = t(tallOn ? "super.input.short" : "super.input.tall");
+      tallBtn.setAttribute("aria-label", tallBtn.title);
+      field.style.height = tallOn ? (height || tallHeight()) + "px" : "auto";
+      if (!tallOn && field.value) field.style.height = Math.min(120, field.scrollHeight) + "px";
+    }
+    setTall(false);
+    tallBtn.addEventListener("click", () => { setTall(!tallOn); field.focus(); });
+    field.addEventListener("keydown", (event) => { if (event.key === "Escape" && tallOn) { event.preventDefault(); event.stopPropagation(); setTall(false); } });
+    grip.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      const start = event.clientY, from = field.getBoundingClientRect().height;
+      try { grip.setPointerCapture(event.pointerId); } catch (error) { /* the moves still come */ }
+      const move = (ev) => { const next = clamp(Math.round(from + start - ev.clientY), 40, tallMax()); setTall(true, next); };
+      const end = () => {
+        grip.removeEventListener("pointermove", move);
+        grip.removeEventListener("pointerup", end);
+        grip.removeEventListener("pointercancel", end);
+        try { localStorage.setItem(TALL_KEY, String(Math.round(field.getBoundingClientRect().height))); } catch (error) { /* not kept */ }
+      };
+      grip.addEventListener("pointermove", move);
+      grip.addEventListener("pointerup", end);
+      grip.addEventListener("pointercancel", end);
+    });
     if (newTask) newTask.addEventListener("click", () => { const text = field.value.trim(); CHAT.create(text ? {text} : undefined); field.value = ""; });  // the text moved into the new-task dialog
 
     // ---------- asking the server ----------
@@ -2332,8 +2513,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       popUp.setAttribute("aria-label", popUp.title);
       popUp.addEventListener("click", () => COMPANION.open(pop));
     }
-    return {node: sv, centre: setCentre, show, hide, heard: () => heard, note: () => (heard ? "" : failed || t("board.enter.checking")), subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }, setVscode: (status) => { vsDown = Boolean(status) && !status.ready; if (shown) { drawStatus(); drawBanner(); drawInput(); applyMood(); } emit(); }};
+    return {node: sv, centre: setCentre, show, hide, superOnly: (on) => { if (on === undefined) return superOnly; setSuperOnly(on); return superOnly; }, heard: () => heard, note: () => (heard ? "" : failed || t("board.enter.checking")), subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }, setVscode: (status) => { vsDown = Boolean(status) && !status.ready; if (shown) { drawStatus(); drawBanner(); drawInput(); applyMood(); } emit(); }};
   }
 
-  return {create, waiting, planNotes, waitLines};
+  return {create, waiting, planNotes, waitLines, undoPick};
 })();

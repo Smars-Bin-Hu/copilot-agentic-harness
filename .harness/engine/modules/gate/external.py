@@ -1500,24 +1500,26 @@ def as_run(tokens: List[str]) -> Optional[Tuple[str, str]]:
 
 
 _WAIT_RUN_OPTIONS = ("--r", "--ru", "--run")  # argparse takes a start of an option that no other option starts with
+_JOB_PROBE_OPTIONS = ("--p", "--pr", "--pro", "--prob", "--probe")  # `harness job watch --probe` (1.9, the long job watch): the board runs it later, word for word
 
 
 def _wait_run(tokens: List[str]) -> Optional[str]:
-    """The command(s) `harness wait` is given with `--run`, one to a line, when this segment is such a call (`harness`, `harness.cmd`, `cli.py`, with the options of the harness before `wait`, `--run=<command>`, `--ru`, the
+    """The command(s) `harness wait` is given with `--run` (or `harness job watch` with `--probe`), one to a line, when this segment is such a call (`harness`, `harness.cmd`, `cli.py`, with the options of the harness before `wait`, `--run=<command>`, `--ru`, the
     option twice: the program runs the last one, the gate reads all of them); else None."""
     found = _harness_words(tokens)
     if found is None:
         return None
     sub = _harness_sub(found[1])
-    if sub is None or sub[1] != "wait":
+    if sub is None or sub[1] not in ("wait", "job"):
         return None
+    options = _WAIT_RUN_OPTIONS if sub[1] == "wait" else _JOB_PROBE_OPTIONS  # `harness job <any> --probe X`: every value is read, whatever the word after `job`
     rest = found[1][sub[0] + 1:]
     values: List[str] = []
     for index, word in enumerate(rest):
-        if word in _WAIT_RUN_OPTIONS and index + 1 < len(rest):
+        if word in options and index + 1 < len(rest):
             values.append(rest[index + 1])
         else:
-            values.extend(word[len(option) + 1:] for option in _WAIT_RUN_OPTIONS if word.startswith(option + "="))
+            values.extend(word[len(option) + 1:] for option in options if word.startswith(option + "="))
     return "\n".join(values) if values else None
 
 

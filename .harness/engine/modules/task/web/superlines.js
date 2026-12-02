@@ -96,7 +96,9 @@ const SUPERLINES = (function () {
     else if (restore.op) btns.push(button(id, id + ":restore", t("super.lines.edit.restore"), t("super.lines.edit.restore.tip"), true, restore, () => mine.set(id, {state: "restored"})));
     if (local.state === "trusted") btns.push(tag("super.lines.edit.trusted"));
     else if (trust.op) btns.push(button(id, id + ":trust", t("super.lines.edit.trust"), t("super.lines.edit.trust.tip"), false, trust, () => mine.set(id, {state: "trusted"})));
-    return shell("sl-edit", editText(one, local), btns, id, str(one.file));
+    const node = shell("sl-edit", editText(one, local), btns, id, str(one.file));
+    const done = local.state === "restored" ? "super.lines.edit.restored" : local.state === "trusted" ? "super.lines.edit.trusted" : "";
+    return done && !sorry.get(id) && typeof SUPERFOLD !== "undefined" ? SUPERFOLD.wrap("edit:" + id, node, editText(one, local) + " · " + t(done), []) : node;  // F12: done: it counts down and folds
   }
   function nameLine(one) {
     const id = str(one.id), undo = obj(one.undo), local = mine.get(id) || {};
@@ -113,7 +115,11 @@ const SUPERLINES = (function () {
       btns.push(button(id, id + ":drop", t("super.lines.review.drop"), t("super.lines.review.drop.tip"), false, drop, (answer) => mine.set(id, {state: "dropped", change: str(answer.change)})));
       btns.push(button(id, id + ":keep", t("super.lines.review.keep"), t("super.lines.review.keep.tip"), true, keep, () => mine.set(id, {state: "kept"})));
     } else btns.push(tag("super.lines.review.done"));
-    return shell("sl-review", str(one.text), btns, id);
+    const node = shell("sl-review", str(one.text), btns, id);
+    const done = local.state === "kept" ? "super.lines.review.kept" : local.state === "dropped" ? "super.lines.review.dropped" : one.open === true && keep.op ? "" : "super.lines.review.done";
+    if (!done || sorry.get(id) || typeof SUPERFOLD === "undefined") return node;
+    const back = local.state === "dropped" && local.change ? button(id, id + ":back", t("super.grow.undelete"), t("super.grow.delete.tip"), false, {op: "undo", change: local.change}, () => mine.delete(id)) : null;
+    return SUPERFOLD.wrap("review:" + id, node, str(one.text) + " · " + t(done), [back], local.state ? 0 : Date.parse(str(one.at)) || 0);  // F12: a choice made here counts down; one made before is folded at once
   }
   // The board's own tidy or count: the line of "it changed its home" with another lead (the state is read from the record each time by the server).
   // The words of a tidy or a count of the board: "Merged 2 rules. Learned a routine: name" (the sentence the server stored has counts in it, with no plural). A count (`from` "counted") keeps its own sentence.

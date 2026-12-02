@@ -1,0 +1,269 @@
+"""Front-end rework round 3: the brain slider and "Harness cost optimization" on the board (brain-route API sections 2, 3, 4, 7, 12, 13).
+
+- the switch: Settings > You > Preference and the setup's Cost page write `models` (harness | me); its card says what On does and what both do, never "by stage", never a spending limit
+- the highest level: read and set with `/api/think {step: "cap"}`; a refusal (409) puts the pick back with one line; a capped task stops at the cap and its card says why, its own level kept
+- the setup's new step: after Copilot, skippable, in the review
+- pickers vs slider: with the switch on, New task, the code windows and Say something show the slider and not Model / Thinking / Context; off, the three fields
+
+The slider and modelPick are cut out of chat.js and run in node with a small fake page.
+"""
+
+import json
+import re
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+
+WEB = Path(__file__).resolve().parents[1] / "engine" / "modules" / "task" / "web"
+CORE = Path(__file__).resolve().parents[1] / "engine" / "core"
+NODE = shutil.which("node")
+CHAT = (WEB / "chat.js").read_text(encoding="utf-8")
+WIZARD = (WEB / "wizard.js").read_text(encoding="utf-8")
+SETTINGS = (WEB / "settings.js").read_text(encoding="utf-8")
+DESK = (WEB / "desk.js").read_text(encoding="utf-8")
+SERVE = (WEB / "serve.js").read_text(encoding="utf-8")
+BOARD = (WEB / "board.js").read_text(encoding="utf-8")
+TEXTS = {code: json.loads((CORE / f"messages.{code}.json").read_text(encoding="utf-8")) for code in ("en", "zh")}
+
+FAKE = r"""
+"use strict";
+const TEXT = %(texts)s;
+const t = (key, values) => { let out = TEXT[key] === undefined ? key : TEXT[key]; for (const [k, v] of Object.entries(values || {})) out = out.split("{" + k + "}").join(String(v)); return out; };
+const amount = (n) => String(n);
+function node(tag) {
+  const n = {tag, children: [], attrs: {}, style: {props: {}, setProperty(k, v) { this.props[k] = v; }}, dataset: {}, hidden: false, title: "", textContent: "", tabIndex: 0, listeners: {},
+    classList: {set: new Set(), add(c) { this.set.add(c); }, remove(c) { this.set.delete(c); }, toggle(c, on) { if (on === undefined ? !this.set.has(c) : on) this.set.add(c); else this.set.delete(c); }, contains(c) { return this.set.has(c); }},
+    setAttribute(k, v) { this.attrs[k] = String(v); }, getAttribute(k) { return this.attrs[k]; }, append(...kids) { this.children.push(...kids); }, replaceChildren(...kids) { this.children = kids; },
+    addEventListener(kind, fn) { (this.listeners[kind] = this.listeners[kind] || []).push(fn); }, setPointerCapture() {}, hasPointerCapture() { return false; }, getBoundingClientRect() { return {left: 0, width: 132}; }};
+  return n;
+}
+const h = (tag, attrs, ...kids) => { const n = node(tag); for (const [k, v] of Object.entries(attrs || {})) { if (v === null || v === undefined) continue; if (k === "class") String(v).split(" ").forEach((c) => c && n.classList.add(c)); else if (k === "hidden") n.hidden = true; else if (k === "title") n.title = v; else n.attrs[k] = String(v); } n.children = kids.flat().filter((k) => k !== null && k !== undefined); return n; };
+globalThis.document = {createElementNS: (ns, tag) => node(tag)};
+const POSTS = [];
+let ANSWER = null;  // what the fake server says to a read: a result, or an Error
+globalThis.SERVE = {post: (path, body) => { POSTS.push([path, body, "post"]); return ANSWER instanceof Error ? Promise.reject(ANSWER) : Promise.resolve({result: ANSWER}); }};
+globalThis.ACTIONS = {call: (path, body, mark) => { POSTS.push([path, body, mark && mark.act]); return Promise.resolve({result: ANSWER}); }};
+const ask = (path, body, mark) => (mark ? ACTIONS.call(path, body, mark) : SERVE.post(path, body)).then((data) => data.result);
+const shown = (error) => (error && error.message) || String(error);
+function ownPick(task, opts) { return {own: true, node: h("div", {class: "fm-own"}), enable() {}, apply: () => Promise.resolve({own: true})}; }
+%(code)s
+const flat = (n, out) => { out = out || []; if (n && typeof n === "object") { out.push(n); (n.children || []).forEach((k) => flat(k, out)); } return out; };
+const find = (root, cls) => flat(root).find((n) => n.classList && n.classList.contains(cls));
+const tick = () => new Promise((go) => setTimeout(go, 0));
+const LEVELS = [
+  {level: 0, model: {id: "m-gen", name: "General One"}, effort: {id: "medium", name: "medium"}, context: 0, context_reason: "kept", multiplier: 1, switch_credits: 0, later: null, reason: "default"},
+  {level: 1, model: {id: "m-gen", name: "General One"}, effort: {id: "medium", name: "medium"}, context: 0, context_reason: "kept", multiplier: 1.4, switch_credits: 0, later: {model: {id: "m-gen", name: "General One"}, effort: {id: "high", name: "high"}, multiplier: 1.4}, reason: "cache_warm_wait"},
+  {level: 2, model: {id: "m-gen", name: "General One"}, effort: null, context: 0, context_reason: "kept", multiplier: 1, switch_credits: 0, later: {model: {id: "m-big", name: "Complex One"}, effort: {id: "high", name: "high"}, multiplier: 2.2}, reason: "cache_warm_wait"},
+  {level: 3, model: {id: "m-big", name: "Complex One"}, effort: {id: "high", name: "high"}, context: "1M", context_reason: "compacted", multiplier: 2.4, switch_credits: 3.5, later: null, reason: "switch_now"},
+];
+const out = {};
+(async () => {
+  %(body)s
+  console.log(JSON.stringify(out));
+})().catch((error) => { console.log(JSON.stringify({error: String(error && error.stack || error)})); });
+"""
+
+
+def cut() -> str:
+    start = CHAT.index("  const BRAIN_KEYS = ")
+    end = CHAT.index("  function ownPick(task, opts) {")
+    return CHAT[start:end]
+
+
+def run(body: str) -> dict:
+    script = FAKE % {"texts": json.dumps(TEXTS["en"]), "code": cut(), "body": body}
+    done = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=60)
+    found = json.loads(done.stdout.strip().splitlines()[-1]) if done.stdout.strip() else {"error": done.stderr}
+    if "error" in found:
+        raise AssertionError(found["error"])
+    return found
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class SliderTest(unittest.TestCase):
+    def test_harness_mode_shows_the_slider_and_its_level_goes_with_an_approval(self) -> None:
+        found = run("""
+          ANSWER = {mode: "harness", level: 1, set_level: 1, max_level: 3, max_reason: "", levels: LEVELS};
+          const pick = modelPick("fix-the-tests", {button: true, act: true, think: {mode: "harness", level: 1, max_level: 3, max_reason: "", multiplier: 1.4}});
+          await tick(); await tick();
+          out.slider = Boolean(find(pick.node, "brain-slide"));
+          out.own = Boolean(find(pick.node, "fm-own"));
+          out.same = await pick.apply();
+          const slide = find(pick.node, "brain-slide");
+          slide.listeners.keydown[0]({key: "ArrowRight", preventDefault() {}});
+          out.changed = await pick.apply();
+          out.posts = POSTS.map((p) => [p[0], p[1].step, p[2]]);
+        """)
+        self.assertTrue(found["slider"])
+        self.assertFalse(found["own"])  # no Model / Thinking / Context while the switch is on
+        self.assertEqual(found["same"], {})
+        self.assertEqual(found["changed"], {"think": 2})  # with the approval itself (API section 3): nothing kept before the code is checked
+        self.assertEqual(found["posts"], [["/api/think", "read", "post"]])
+
+    def test_say_something_keeps_a_changed_level_first_through_actions(self) -> None:
+        found = run("""
+          ANSWER = {mode: "harness", level: 0, set_level: 0, max_level: 3, max_reason: "", levels: LEVELS};
+          const pick = modelPick("fix-the-tests", {button: true, think: {mode: "harness", level: 0, max_level: 3}});
+          await tick(); await tick();
+          find(pick.node, "brain-slide").listeners.keydown[0]({key: "End", preventDefault() {}});
+          out.extra = await pick.apply();
+          out.posts = POSTS.map((p) => [p[0], p[1].step, p[1].level, p[2]]);
+        """)
+        self.assertEqual(found["extra"], {})
+        self.assertEqual(found["posts"][-1], ["/api/think", "set", 3, "setting"])
+
+    def test_me_mode_and_an_older_board_show_the_three_fields(self) -> None:
+        found = run("""
+          const me = modelPick("fix-the-tests", {button: true, think: {mode: "me"}});
+          await tick();
+          out.me = Boolean(find(me.node, "fm-own")) && !find(me.node, "brain-slide");
+          out.meReads = POSTS.length;
+          ANSWER = {mode: "me", level: 0, max_level: 3, levels: LEVELS};
+          const asked = modelPick("fix-the-tests", {button: true});
+          await tick(); await tick();
+          out.asked = Boolean(find(asked.node, "fm-own"));
+          ANSWER = new Error("no route");
+          const old = modelPick("fix-the-tests", {button: true});
+          await tick(); await tick();
+          out.old = Boolean(find(old.node, "fm-own"));
+          ANSWER = {mode: "harness", level: 0, max_level: 3, levels: LEVELS};
+          const on = modelPick("fix-the-tests", {button: true});
+          await tick(); await tick();
+          out.on = Boolean(find(on.node, "brain-slide"));
+          const oneOff = modelPick("", {});
+          out.oneOff = Boolean(oneOff.own);
+        """)
+        self.assertTrue(found["me"])
+        self.assertEqual(found["meReads"], 0)  # the row says me: no read
+        self.assertTrue(found["asked"])
+        self.assertTrue(found["old"])  # no brain back end: the fields as before
+        self.assertTrue(found["on"])
+        self.assertTrue(found["oneOff"])  # a one-off chat has no task, no level
+
+    def test_a_capped_task_stops_at_the_cap_and_keeps_its_own_level(self) -> None:
+        found = run("""
+          ANSWER = {mode: "harness", level: 1, set_level: 3, max_level: 1, max_reason: "capped", levels: LEVELS.slice(0, 2)};
+          const s = brain({task: "fix-the-tests", think: {mode: "harness", level: 1, max_level: 1, max_reason: "capped"}});
+          await s.loaded;
+          const slide = find(s.node, "brain-slide");
+          out.level = s.level();
+          slide.listeners.keydown[0]({key: "End", preventDefault() {}});
+          out.after = s.level();
+          out.changed = s.changed();
+          out.card = slide.title;
+          out.max = slide.attrs["aria-valuemax"];
+          out.dim = find(s.node, "track").children.filter((n) => n.classList.contains("off")).length;
+        """)
+        self.assertEqual(found["level"], 1)
+        self.assertEqual(found["after"], 1)  # the slider stops at the cap
+        self.assertFalse(found["changed"])  # nothing to keep: the task's own level (Max) stays
+        self.assertEqual(found["max"], "1")
+        self.assertEqual(found["dim"], 2)
+        self.assertIn(TEXTS["en"]["ui.brain.max.capped"].replace("{level}", "Deep"), found["card"])
+        self.assertIn(TEXTS["en"]["ui.brain.max.kept"].replace("{own}", "Max"), found["card"])
+
+    def test_the_card_says_now_and_after_the_pause_and_never_caught_up(self) -> None:
+        found = run("""
+          ANSWER = {mode: "harness", level: 1, set_level: 1, max_level: 3, max_reason: "", levels: LEVELS, reread: 120000, compactions: 2};
+          const s = brain({task: "fix-the-tests", think: {mode: "harness", level: 1, max_level: 3}});
+          await s.loaded;
+          const slide = find(s.node, "brain-slide");
+          out.deep = slide.title;
+          slide.listeners.keydown[0]({key: "ArrowRight", preventDefault() {}});
+          out.smart = slide.title;
+          out.cost = find(s.node, "brain-cost").textContent;
+          slide.listeners.keydown[0]({key: "ArrowRight", preventDefault() {}});
+          out.max = slide.title;
+          s.enable(false);
+          out.off = slide.title;
+        """)
+        self.assertIn("Thinking: now medium, after the pause high", found["deep"])  # B19
+        self.assertIn("Thinking after the pause: high", found["smart"])  # the effort now is not known: not named
+        self.assertIn("Model: now General One, after the pause Complex One", found["smart"])
+        self.assertIn("→", found["cost"])  # "≈×1 → ×2.2"
+        self.assertIn(TEXTS["en"]["ui.brain.why.switch_now"], found["max"])
+        self.assertIn("Switch, once: about 3.5 credits", found["max"])
+        self.assertIn("Context: 1M for the next new chat (Copilot compacted 2 times in this stage)", found["max"])  # B15
+        self.assertIn(TEXTS["en"]["ui.brain.card.off"], found["off"])  # Don't wake the agent (B13)
+        for card in (found["deep"], found["smart"], found["max"]):
+            self.assertNotIn("caught up", card.lower())
+
+
+class PickersTest(unittest.TestCase):
+    def test_new_task_sends_think_with_the_switch_on_and_the_three_fields_with_it_off(self) -> None:
+        create = CHAT.split("  function create(preset) {")[1].split("\n  function ")[0]
+        self.assertIn('const modelRow = h("div", {class: "fm-grid3", hidden: ""}', create)
+        self.assertIn("brainRow.hidden = !harness(); modelRow.hidden = harness();", create)
+        self.assertIn("...(harness() ? {think: slider.level()} : {model: model.value, thinking: thinking.value, context: sizes.chosen()})", create)  # API section 4
+        self.assertIn("slider.kind(item)", create)  # the levels of the kind picked
+        self.assertNotIn("BRAIN-ROUTE", CHAT + DESK + SETTINGS + SERVE)
+
+    def test_code_windows_and_say_something_use_the_rows_mode(self) -> None:
+        self.assertIn("CHAT.modelPick(row.name, {button: true, act: true, think: row.think})", SERVE)
+        self.assertIn('...(extra && typeof extra.think === "number" ? {think: extra.think} : {})', SERVE)
+        self.assertIn("modelPick(row.name, {button: true, think: row.think})", CHAT)
+        say = DESK.split("  function settingsRow() {")[1].split("\n  }\n")[0]
+        self.assertIn('desk.think && desk.think.mode === "harness"', say)
+        self.assertIn("CHAT.brain({task: desk.name, think: desk.think, save: true})", say)
+        win = DESK.split("  function openTaskSettings() {")[1]
+        self.assertIn('ACTIONS.call("/api/think", {task: desk.name, step: "set", level: slider.level()}, {act: "setting"})', win)
+
+
+class SwitchAndCapTest(unittest.TestCase):
+    def test_the_switch_card_is_api_section_13(self) -> None:
+        brain = WIZARD.split("parts.brain = function")[1].split("parts.kb = function")[0]
+        for key in ("ui.brain.opt.1", "ui.brain.opt.2", "ui.brain.opt.3", "ui.brain.opt.4", "ui.brain.opt.5", "ui.brain.opt.on", "ui.brain.opt.off", "ui.brain.opt.both"):
+            self.assertIn('"' + key + '"', WIZARD)
+            for code in ("en", "zh"):
+                self.assertTrue(TEXTS[code].get(key), (code, key))
+        words = " ".join(TEXTS["en"][key] for key in TEXTS["en"] if key.startswith("ui.brain.opt.")).lower()
+        for banned in ("by stage", "per stage", "limits spending", "spending limit", "caught up"):
+            self.assertNotIn(banned, words)
+        self.assertIn('api.models(value)', brain)
+        self.assertIn('send("/api/language", {models: who})', WIZARD)
+
+    def test_the_highest_level_is_read_set_cleared_and_a_refusal_puts_it_back(self) -> None:
+        self.assertIn("const CAPS = [0, 1, 2, 3, null];", WIZARD)
+        self.assertIn('ACTIONS.call("/api/think", {step: "cap", cap: body.cap}, {act: "setup"})', WIZARD)  # 0-3 sets, null clears
+        self.assertIn('send("/api/think", {step: "cap"})', WIZARD)  # the read
+        brain = WIZARD.split("parts.brain = function")[1].split("parts.kb = function")[0]
+        self.assertIn("b.cap = was; refuse(error);", brain)
+        self.assertIn("Promise.resolve(pick(value)).catch(() => paint(was));", WIZARD)  # the pressed one goes back
+        self.assertIn("on ? el(\"div\", \"wz-field\"", brain)  # only while On
+
+    def test_settings_you_has_preference_under_the_language(self) -> None:
+        you = SETTINGS.split("function youSection(id, env) {")[1].split("\n      }\n")[0]
+        self.assertIn('WIZARD.mount("brain", prefBox', you)
+        self.assertLess(you.index('"data-part": "preference"'), you.index('"data-part": "copilot"'))
+
+
+class SetupStepTest(unittest.TestCase):
+    def test_the_cost_page_comes_after_copilot_and_can_be_skipped(self) -> None:
+        pages = re.findall(r'"([a-z]+)"', re.search(r"const PAGES = \[(.*?)\]", WIZARD).group(1))
+        self.assertEqual(pages, ["welcome", "you", "programs", "copilot", "brain", "kb", "repos", "review"])
+        self.assertIn('"wizard.s.brain"', re.search(r"const SEGMENTS = \[(.*?)\]", WIZARD).group(1))
+        brain = WIZARD.split("parts.brain = function")[1].split("parts.kb = function")[0]
+        self.assertIn('later: {note: t("wizard.b.skipnote")}', brain)  # Skip, like the other steps
+        self.assertIn('api.models(pick.models).then(() => (pick.models === "me" ? null : api.cap({cap: pick.cap})))', brain)
+        self.assertIn('brain: [4]', WIZARD)  # the review's Set up goes back to it
+        self.assertIn('id: "brain", done: true, label: t("wizard.v.brain")', WIZARD)
+        for code in ("en", "zh"):
+            for key in ("wizard.s.brain", "wizard.b.title", "wizard.b.sub", "wizard.b.skipnote", "wizard.v.brain"):
+                self.assertTrue(TEXTS[code].get(key), (code, key))
+
+    def test_the_fake_setup_answers_the_cap_with_a_refusal_on_demand(self) -> None:
+        self.assertIn('if (F.cap === 9 || !(body.cap === null || [0, 1, 2, 3].includes(body.cap))) return fail(', WIZARD)
+
+
+class MenuTest(unittest.TestCase):
+    def test_steer_and_answer_are_one_tell_the_agent(self) -> None:
+        menu = BOARD.split("  function rowMenu(row, got, button, byKey) {")[1].split("\n  }\n")[0]
+        self.assertIn('["steer", "answer"].includes(item.action)', menu)
+        self.assertIn('t("br.tell")', menu)
+        self.assertEqual(TEXTS["en"]["br.tell"], "Tell the agent…")
+        self.assertTrue(TEXTS["zh"]["br.tell"])
+
+
+if __name__ == "__main__":
+    unittest.main()

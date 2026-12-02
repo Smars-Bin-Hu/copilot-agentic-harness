@@ -445,3 +445,21 @@ button.lt-back{background:none;font:12px var(--sans);cursor:pointer}
 .lv-toolswrap.is-finding{position:sticky;z-index:14;padding:6px 0 8px;background:var(--card);box-shadow:0 10px 12px -10px rgba(0,0,0,.35)}
 .lv-find-bar .lv-find-in{border:0!important;box-shadow:none!important;background:transparent!important;padding:4px 0!important;height:auto;min-height:0}
 .lv-find-in::-webkit-search-cancel-button{display:none}
+/* the / Skill menu of Say something (front-end rework, F7) */
+.rp-skill-b{gap:4px}.rp-skill-b b{font:600 13px var(--mono)}.rp-skill-b svg{width:12px;height:12px;color:var(--soft)}
+.rp-skill-menu{position:fixed;z-index:420;display:flex;flex-direction:column;padding:6px;border:1px solid var(--line2);border-radius:12px;background:var(--pop);box-shadow:var(--glass-shadow);color:var(--ink)}
+.rp-skill-menu[hidden]{display:none}
+.rp-skill-s{display:flex;align-items:center;gap:8px;height:36px;padding:0 10px;margin:0 0 4px;border:1px solid var(--line2);border-radius:9px;background:var(--card)}
+.rp-skill-s svg{flex:none;width:14px;height:14px;color:var(--soft)}
+.rp-skill-find{flex:1 1 auto;min-width:0;height:100%;border:0;outline:0;background:transparent;color:var(--ink);font:inherit;font-size:13.5px}
+.rp-skill-list{flex:1 1 auto;min-height:0;overflow-y:auto}
+.rp-skill-g{padding:8px 10px 2px;font-size:11.5px;font-weight:600;color:var(--soft)}.rp-skill-g span{font-weight:400}
+.rp-skill-o{display:flex;flex-direction:column;align-items:flex-start;gap:1px;width:100%;padding:6px 10px;border:0;border-radius:8px;background:transparent;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.rp-skill-o.on{background:var(--hover)}
+.rp-skill-n{display:flex;align-items:center;gap:0;min-width:0;max-width:100%;font-size:13.5px}.rp-skill-n b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rp-skill-p{display:inline-grid;place-items:center;margin-left:6px;color:var(--soft)}.rp-skill-p svg{width:12px;height:12px}
+.rp-skill-a{max-width:100%;font-size:12px;color:var(--soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rp-skill-note{margin:8px 10px}
+.rp-skill-s .rp-skill-find{-webkit-appearance:none;appearance:none;padding:0;border:0;border-radius:0;box-shadow:none}
+.rp-skill-s:focus-within{border-color:var(--soft)}
+.lv-tools-static{margin:6px 0 8px}

@@ -420,7 +420,7 @@ class ServeTests(SendCase):
         self.assertIn("align-items:center;justify-content:center;z-index:170}", source("page.css"))  # dialogs sit over the dock (160) and the reply pill
         self.assertIn(".tk-foot{padding-bottom:120px}", source("live.css"))  # room for the pill and the dock under the last line
         self.assertIn('.replace(/\\s*(\\.{3}|\\u2026)$/, "")', source("common.js"))  # a dialog title drops the dots of the button label
-        self.assertIn('actionTitle(action) + " \u00b7 " + row.name'.replace("\u00b7", "·"), source("chat.js"))
+        self.assertIn('head(actionTitle(action), {tip: t("desk.send.hint"), sub: shownName(row)', source("chat.js"))  # (forms) the task's name is the line under the title
         for key in ("desk.rewind.off", "desk.rewind.input", "desk.rewind.wait", "desk.rewind.away", "desk.rewind.plan", "desk.rewind.req", "desk.rewind.outside", "desk.rewind.why.harness"):
             self.assertTrue(messages.text(key), key)
 
@@ -625,8 +625,8 @@ class PageTests(unittest.TestCase):
     def test_a_row_draws_steer_once(self) -> None:
         """1.6.104: a task that waited for something with no button of its own while its agent worked had Steer as its first button and again among the words to the agent."""
         board = source("board.js")
-        self.assertIn("const first = items.find((item) => isHot(row, item) && !TALK.includes(item.action));", board)
-        self.assertIn("const talk = items.filter((item) => TALK.includes(item.action));", board)
+        self.assertIn("const hot = items.find((item) => isHot(row, item) && !TALK.includes(item.action));", board)  # (front-end rework) steer and stop are in the row's menu, once
+        self.assertEqual(board.count("TALK.includes"), 1)
 
     def test_the_panel_is_moved_by_its_header_and_sized_by_its_edges_and_the_place_is_kept(self) -> None:
         """1.6.103: the panel covered the messages it answers, so it had to be shut and opened again and again."""
@@ -643,11 +643,11 @@ class PageTests(unittest.TestCase):
     def test_every_dialog_that_sends_to_an_agent_offers_the_model(self) -> None:
         """1.6.101: a task's chat (go on, New task, Learn) has no Copilot Fusion by default, and the results, Ask agent, an approval and the close message can change the model too."""
         chat = source("chat.js")
-        self.assertIn("function modelPick(task)", chat)
+        self.assertIn("function modelPick(task, opts)", chat)
         self.assertIn('const pick = (task ? (state.current.id ? state.current : remembered()) : found.small) || {};', chat)  # a task: its own model, else the last one picked; a one-off: the server's default
         self.assertIn('return ask("/api/setting", {task, id: model.value, thinking: level.value, context}, {act: "setting"})', chat)  # a pick for a task is kept on the task
         self.assertIn("const last = remembered();", chat)  # New task starts on the model last picked for a task
-        for name, used in (("chat.js", "const pick = modelPick(row.name);"), ("dock.js", 'CHAT.modelPick(task || "")'), ("run.js", "CHAT.modelPick(task)"), ("serve.js", "CHAT.modelPick(row.name)"), ("desk.js", "CHAT.modelPick(desk.name)")):
+        for name, used in (("chat.js", "const pick = modelPick(row.name, {button: true, think: row.think});"), ("dock.js", 'CHAT.modelPick(task || "")'), ("run.js", "CHAT.modelPick(task)"), ("serve.js", "CHAT.modelPick(row.name, {button: true"), ("desk.js", "CHAT.modelPick(desk.name)")):  # round 3: the row's `think` says whether the brain slider stands there instead (test_brain_front)
             text = source(name)
             self.assertIn(used, text, name)
             self.assertIn("pick.apply()", text, name)  # the pick is kept before the message goes
@@ -659,8 +659,8 @@ class PageTests(unittest.TestCase):
         self.assertIn("holder.hidden = list.length < 2;", chat)
         self.assertIn("if (!task) return {model: model.value, thinking: level.value, ...(context ? {context} : {})};", chat)
         self.assertIn("sizes.same(of(model.value), state.current.context)) return {};", chat)  # a task is written to only when the pick changed
-        self.assertIn("model: model.value, thinking: thinking.value, context: sizes.chosen(), lang: state.lang", chat)  # New task
-        self.assertIn('field(t("board.new.context"), room, "new-context")', chat)
+        self.assertIn("{model: model.value, thinking: thinking.value, context: sizes.chosen()}), lang: state.lang", chat)  # New task: the three picks go when the person picks (Harness cost optimization off), the level when the harness does
+        self.assertIn('field(t("board.new.context"), room, errs.context', chat)  # (forms) the three fields stay in their row: one size is a dimmed field, not a hidden one
         self.assertIn(".new-field[hidden],.model-pick select[hidden]{display:none}", source("page.css"))
 
     def test_the_persons_words_have_one_place(self) -> None:
@@ -672,7 +672,7 @@ class PageTests(unittest.TestCase):
     def test_stop_withdraw_and_try_again_are_beside_the_pill_on_every_tab(self) -> None:
         reply = source("reply.js")
         self.assertIn('const bar = h("div", {class: "rp-bar"}, pill, halt, back, again);', reply)
-        self.assertIn("document.body.append(bar, panel);", reply)
+        self.assertIn("document.body.append(bar, panel, skillMenu);", reply)
         self.assertIn('halt.hidden = state !== "busy"', reply)
         self.assertIn('back.hidden = !info.show || !live || !["busy", "idle", "input", "error"].includes(state)', reply)  # a message sent by mistake is taken back while the agent works too
         self.assertIn("again.hidden = !info.show || !live || !live.retry;", reply)
@@ -699,7 +699,9 @@ class PageTests(unittest.TestCase):
 
     def test_the_header_says_the_link_and_the_pairing_and_the_line_only_what_needs_the_person(self) -> None:
         board, serve, desk = source("board.js"), source("serve.js"), source("desk.js")
-        self.assertIn("statusBox.replaceChildren(...[SHELL.vsPill(vscode)", board)
+        self.assertIn('list.push({n: t("br.sys.host")', board)  # (front-end rework) the link and the pairing are lines of the systems plug's card
+        self.assertIn('list.push({n: t("br.sys.pair")', board)
+        self.assertIn("SERVE.banner(true)", board)
         self.assertIn("SERVE.pairMark(true)", desk)
         self.assertIn("kpis.after(banner(true));", serve)
         self.assertIn("(paired && node.dataset.quiet)", serve)  # paired, nothing wrong: the line is empty
@@ -709,16 +711,17 @@ class PageTests(unittest.TestCase):
     def test_the_line_under_the_name_is_short_and_a_card_says_the_rest(self) -> None:
         desk = source("desk.js")
         self.assertNotIn("desk.subtitle", desk)
-        self.assertIn('h("span", {class: "tk-when"}, icon(CLOCK, 13), changed)), factsCard, t("desk.fact.label"))', desk)
-        self.assertIn('changed, desk.domains, desk.autorun', desk)  # how long ago moves on by itself, so it is part of what is compared
-        self.assertIn(".tk-when svg{flex:none;width:13px", source("desk.css"))  # an icon with no size in the style fills its box
+        # front-end rework (F2): the line is the stages, the TODO, the time and the credits; the kind, tier, round and last change are the card of the name
+        self.assertIn('Status.card(h("span", {class: "tk-num"}, icon(CLOCK, 13), h("b", null, known ? clock(brief.active_s) : "-")), card, t("desk.rw.time.title"))', desk)
+        self.assertIn('known("changed", when(desk.updated_at, 0, 16) + " \\u00b7 " + agoText(desk.updated_at))', desk)
+        self.assertIn(".tk-num svg{width:13px;height:13px", source("desk.css"))  # an icon with no size in the style fills its box
 
     def test_the_costs_are_said_where_they_are_chosen(self) -> None:
         desk = source("desk.js")
-        self.assertIn('h("p", {class: "set-warn"}, t("desk.rv.cost"))', desk)
+        self.assertIn('h("p", {class: "set-warn tk-cost"}, t("desk.rv.cost"))', desk)  # under the stepper of This task, once a check is asked for
         self.assertIn("switching.hidden = !(from && to && from !== to);", desk)  # only a model other than the one the chat runs on
         self.assertIn('save(pick.value, "", 0); warnSwitch();', desk)
-        self.assertIn('h("p", {class: "set-tip"}, t("desk.set.thinking.hint"))', desk)
+        self.assertIn('title: t("desk.set.thinking.hint")', desk)  # (forms F34) the hint is the hover card of Thinking and of the model button
         self.assertIn('level === "medium" ? t("desk.set.thinking.recommended", {level}) : level', source("common.js"))
         for page in (desk, source("chat.js")):
             self.assertIn("thinkingLabel(", page)
@@ -745,20 +748,18 @@ class PageTests(unittest.TestCase):
     def test_independent_review_is_set_on_the_task_page_and_not_with_a_message(self) -> None:
         desk = source("desk.js")
         self.assertNotIn("set-checks", desk)  # the reply panel has no 0 to 5
-        self.assertIn("ui.review.set(", desk)
-        self.assertIn('{action: "review set", task: desk.name, n, step: "act"}', desk)  # the command of a terminal, not text in a prompt
+        self.assertIn("openTaskSettings()", desk)  # front-end rework (F8): the Checks section of the This task window
+        self.assertIn('{action: "review set", task: desk.name, n: checks, step: "act"}', desk)  # the command of a terminal, not text in a prompt
         self.assertNotIn("[review]", messages.text("desk.rv.hint"))
 
     def test_independent_review_stays_at_the_head_of_an_earlier_round(self) -> None:
         desk = source("desk.js")
-        start = desk.index("function reviewButton()")
+        start = desk.index("function openTaskSettings()")
         button = desk[start:desk.index("\n  }\n", start)]
-        self.assertIn('if (!served() || !info || (full.status !== "open" && !closed) || (closed && desk.past)) return null;', button)  # the task's setting: an earlier round is no reason to hide it (1.8.18: a closed task shows its checks after the close, not in an earlier round)
-        self.assertNotIn("desk.past ||", button)
-        self.assertIn("const info = full.settings;", button)  # an earlier round is drawn as closed; the task is not
-        self.assertIn('desk.past ? h("p", {class: "set-tip"}, t("desk.rv.current", {round: full.round})) : null', button)
-        self.assertIn("if (on) inView(pop);", button)  # behind the round tabs the button can sit mid-row in a narrow window
-        self.assertIn("ui.review.set(JSON.stringify([full.settings && [full.settings.n, full.settings.max_n], full.status, desk.past && full.round]), () => reviewButton());", desk)
+        self.assertIn('canReview = live && Boolean(info) && SERVE.runs("review set") && (full.status === "open" || (full.status === "closed" && !desk.past))', button)  # the task's setting: an earlier round is no reason to hide it (1.8.18: a closed task sets its checks after the close, not in an earlier round)
+        self.assertIn("const info = full.settings", button)  # an earlier round is drawn as closed; the task is not
+        self.assertIn('desk.past ? t("desk.rv.current", {round: full.round}) : ""', button)  # the section's hover says it sets the current round
+        self.assertIn('class: "tk-icon tk-setbtn"', desk)  # the window opens from the head, on an earlier round too
         self.assertIn("{round: number, review: found.marks || null, steps:", desk)  # the pill beside the ribbon: the checks of that round, as it ended
         self.assertIn('review.stamp ? t("desk.checks.done", {passes, n: review.n})', source("status.js"))  # passed often enough: the hover says done
         for language in ("en", "zh"):

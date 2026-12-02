@@ -44,7 +44,8 @@
     if (!/^https?:$/.test(location.protocol)) return null;
     return h("div", {class: "crumbs sub"}, h("a", {href: "/"}, "\u2190 " + t("desk.back")), " \u00b7 ",
       h("a", {href: "/task/" + encodeURIComponent(info.name)}, t("report.back")),
-      served() ? [" \u00b7 ", h("a", {href: "/report-save/" + encodeURIComponent(info.name), download: "", title: t("report.save.hint")}, t("report.save")), " \u00b7 ", askWhy()] : null);
+      served() ? [" \u00b7 ", h("a", {href: "/report-save/" + encodeURIComponent(info.name), download: "", title: t("report.save.hint")}, t("report.save")),
+        " \u00b7 ", h("a", {href: "/snapshot/" + encodeURIComponent(info.name), download: "", title: t("desk.save.hint")}, t("report.save.task")), " \u00b7 ", askWhy()] : null);  // F10: the task page's own copy is saved from here (it left the task page's menu)
   }
 
   function header() {

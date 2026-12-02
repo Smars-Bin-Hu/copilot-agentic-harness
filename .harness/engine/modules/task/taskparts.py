@@ -28,7 +28,7 @@ KEYS: Dict[str, Tuple[str, ...]] = {  # the desk keys of each part but `core` (w
     "access": ("allow", "links", "link_types"), "docs": ("docs",), "changes": ("changes", "commit"), "files": ("files",), "scripts": ("scripts",), "runs": ("evidence", "calls"),
     "review": ("review",), "trace": ("trace",), "tree": ("tree",), "test": ("test",), "intake": ("intake",), "rounds": ("rounds",),
 }
-NEW_KEYS = ("docs_core", "hints", "parts")  # keys of `core` that the desk has not
+NEW_KEYS = ("docs_core", "hints", "parts", "watches")  # keys of `core` that the desk has not (`watches`: 1.9, the long job watch)
 CORE_DOCS = (tasks.TASK_FILE, tasks.REQ_FILE, tasks.PLAN_NAME, tasks.TODO_FILE)  # the documents that Overview, Requirement, Plan and TODO draw
 WRITES_BACK = ("dev", "kb")  # as in desk.js: the kinds that have a plan, a diff and a commit
 KEPT_TASKS = 60  # the tasks whose versions are kept
@@ -95,7 +95,17 @@ def core(root: Path, name: str, served: Any = ()) -> Dict[str, Any]:
         "warn": health.check(root, row, data) if is_open else [],
         "report": "/" + report.relative_to(root / common.REPORTS_DIR).as_posix() if report.is_file() else "",
         "docs_core": docs_core(root, task), "hints": hints(root, row, task, data), "parts": {},
+        "watches": watched(root, task),
     }
+
+
+def watched(root: Path, task: str) -> Dict[str, Any]:
+    """1.9, the long job watch: the task's watched jobs as the page will show them (`core.watches.summary`; no page draws it yet). One stat when the task has none."""
+    from core import watches
+
+    if not (tasks.task_dir(root, task) / watches.FILE).is_file():
+        return {"watches": [], "watching": 0, "worst": "", "late": False}
+    return watches.summary(root, task)
 
 
 def docs_core(root: Path, task: str) -> List[Dict[str, Any]]:

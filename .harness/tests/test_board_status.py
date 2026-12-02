@@ -77,7 +77,7 @@ class PageTests(unittest.TestCase):
 
     def test_the_list_draws_the_marks_and_no_longer_the_last_tool_or_reply(self) -> None:
         board = source("board.js")
-        self.assertIn("Status.row(row, {live})", board)
+        self.assertIn("Status.stages(row, live)", board)  # (front-end rework) the row's details line takes the stages from status.js
         self.assertNotIn("subNodes(", board)
         self.assertNotIn("subLine(", board)
         self.assertIn("subNodes(", source("common.js"))  # the task page still draws `sub`
@@ -87,8 +87,8 @@ class PageTests(unittest.TestCase):
         lobby, css = source("lobby.js"), source("lobby.css")
         self.assertNotIn("lb-mini", lobby + css)
         self.assertNotIn("STATE_TEXT", lobby)
-        for name in ("actions: actionStrip", "figures"):
-            self.assertIn(name, source("board.js"))
+        self.assertIn("figures", source("board.js"))  # (front-end rework) the lobby card is gone from the board; its facts are the hover card of the row's robot
+        self.assertIn("tipped(node, () => taskCard(row))", source("board.js"))
         self.assertIn("Status.place(card", lobby)
         self.assertIn("matchMedia(\"(hover: none), (max-width: 700px)\")", lobby)  # touch or a narrow window: a click opens it
         self.assertIn("event.key !== \"Escape\"", lobby)

@@ -45,6 +45,7 @@ POLICY_SCHEMA = {
         },
         "git": {"type": "object", "properties": {"approval_minutes": {"type": "integer", "minimum": 1}}},
         "wait": {"type": "object", "properties": {"lap_seconds": {"type": "integer", "minimum": 5}, "laps": {"type": "integer", "minimum": 1}}},  # `harness wait`: one lap and how many (modules/gate/wait.py)
+        "watch": {"type": "object", "properties": {"warm_minutes": {"type": "integer", "minimum": 1}, "max_jobs": {"type": "integer", "minimum": 1}, "error_limit": {"type": "integer", "minimum": 1}}},  # `harness job watch` (1.9): the most a turn waits warm, how many jobs, errors in a row (core/watches.py; others there)
         "circuit_breaker": {
             "type": "object",
             "properties": {"repeat_limit": {"type": "integer", "minimum": 0}},

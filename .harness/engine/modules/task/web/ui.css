@@ -229,9 +229,59 @@ button.is-waiting::before{content:"";display:inline-block;width:.85em;height:.85
 .tag.starting{display:inline-flex;align-items:center}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 @media (prefers-reduced-motion:reduce){.spin,button.is-waiting::before{animation:spin 2.4s linear infinite!important}}
-.hover-card{position:fixed;z-index:400;max-width:min(380px,calc(100vw - 24px));padding:7px 10px;border:1px solid var(--line2);border-radius:8px;background:var(--pop);color:var(--ink);box-shadow:0 6px 24px rgba(0,0,0,.18);font:12.5px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;letter-spacing:0;text-transform:none;pointer-events:none;overflow-wrap:anywhere}
-.hover-card>div+div{margin-top:3px}.hover-card b{font-weight:600}.hover-card .mk{font-weight:600;margin:0 1px}.hover-card .mk.ok{color:var(--good-dot)}.hover-card .mk.bad{color:var(--hot-dot)}
 .act.primary:not(:disabled){background:var(--btn);border-color:var(--btn);color:var(--btn-ink);font-weight:600}.act.primary:not(:disabled):hover{background:var(--btn-hover);border-color:var(--btn-hover)}  /* the one main button of a window (1.7.28) */
 @media (max-width:900px){.copyright{bottom:72px;max-width:calc(100% - 32px)}footer:has(>.copyright){padding-bottom:112px}}  /* the dock is a row along the bottom edge here: the notice stands above it, not under its buttons (1.7.38, F1 U2) */
 .pair-control{display:inline-flex;align-items:center;gap:6px}.pair-btn{font-size:12px;padding:2px 10px}.pair-said{font-weight:400}
 .lb-top h1.lb-home{cursor:pointer;width:max-content;border-radius:8px;margin-left:-4px;padding:2px 8px 2px 4px}.lb-top h1.lb-home:hover{background:var(--hover)}.lb-top h1.lb-home:focus-visible{outline:2px solid var(--ink);outline-offset:2px}  /* (1.8.39) the logo goes to the Enter screen */
+
+/* ===== the new look (front-end rework 2026-12, F2): Paper's layout and type on the board's own colours =====
+   Serif for names, headings and sentences; a quiet sans for controls, numbers and marks; more air, thin dividers, few boxes, no shadows on cards, slow fades.
+   Not taken: Paper's warm colours. Every colour here is a token of tokens.css (light and dark), so the wallpaper, the light/dark switch and the scrim under dialogs stay as they were. */
+:root{--serif:ui-serif,"New York","Iowan Old Style","Palatino Linotype",Palatino,Georgia,"Songti SC","Noto Serif CJK SC","SimSun",serif;--ui:var(--sans)}
+body{font:15px/1.6 var(--serif);font-feature-settings:"tnum" 1}
+h1{font:600 19px/1.25 var(--serif);letter-spacing:-.01em}
+h2{font:600 18px/1.3 var(--serif);letter-spacing:-.005em}
+h3{font:600 16px/1.35 var(--serif)}
+button,input,select,textarea,kbd,th,td.num,.act,.chip,.tag,.sub,.kpi,.legend,.lb-seg,.vs-pill,.hover-card,.st-row,.st-pop,.act-menu,.menu-title,.copyright,footer,.btn,.ibtn,.sdw,.fact,.tab,.subtab,code,pre{font-family:var(--ui)}
+code,pre,kbd,.mono{font-family:var(--mono)}
+.sub{font-size:13px}
+.card{border-radius:18px;box-shadow:none}
+.act{height:30px;font-size:13px;padding:0 12px;border-radius:10px;transition:background .25s ease,border-color .25s ease,color .25s ease}
+.act.big{height:38px;font-size:14px;padding:0 18px;border-radius:12px}
+.act-more{width:30px}
+.chip{height:30px;font-size:13px;border-radius:12px;transition:color .25s ease,border-color .25s ease,background .25s ease}
+.tag{border-radius:8px;height:24px;font-size:12.5px}
+.lb-seg{border-radius:12px;padding:3px}.lb-seg button{border-radius:9px;height:30px;font-size:13px;transition:background .25s ease,color .25s ease}.lb-seg button.on{box-shadow:none}
+input[type=text],input[type=search],textarea,select{border-radius:12px;transition:border-color .25s ease}
+.act-menu{border-radius:16px;padding:8px;box-shadow:0 10px 34px rgba(0,0,0,.16)}.act-menu .act{height:36px;font-size:14px;border-radius:10px}
+.dialog{border-radius:22px;box-shadow:var(--glass-shadow)}
+:focus-visible{outline-offset:3px;border-radius:10px}
+/* the one hover card (common.js HOVER): the pointer may rest on it, its text can be selected, a copy icon beside names and paths */
+.hover-card{position:fixed;z-index:1300;max-width:min(380px,calc(100vw - 24px));padding:9px 12px;border:1px solid var(--line2);border-radius:12px;background:var(--pop);color:var(--ink);box-shadow:0 8px 24px rgba(0,0,0,.16);font:13px/1.5 var(--ui);letter-spacing:0;text-transform:none;text-align:left;font-weight:400;white-space:normal;overflow-wrap:anywhere;pointer-events:auto;user-select:text;-webkit-user-select:text;cursor:auto}
+.hover-card::before{content:"";position:absolute;left:0;right:0;top:-9px;height:9px}  /* a bridge over the gap: the pointer can cross it */
+.hover-card.up::before{top:auto;bottom:-9px}
+.hover-card>div+div{margin-top:3px}.hover-card b{font-weight:600}.hover-card .mk{font-weight:600;margin:0 1px}.hover-card .mk.ok{color:var(--good-dot)}.hover-card .mk.bad{color:var(--hot-dot)}
+.hover-card .mute{color:var(--soft)}.hover-card .hotw{color:var(--hot)}.hover-card .no{color:var(--bad)}.hover-card .ok{color:var(--good)}
+.hover-card table{border-collapse:collapse;margin-top:4px;font-size:12.5px}.hover-card td{padding:1px 10px 1px 0;border:0;vertical-align:top;background:none!important}.hover-card td:first-child{color:var(--soft);white-space:nowrap}
+.hover-card code{font-size:11.5px}
+.hv-copy{display:inline-grid;place-items:center;width:20px;height:20px;margin-left:4px;vertical-align:-5px;padding:0;border:0;border-radius:5px;background:transparent;color:var(--soft);cursor:pointer}
+.hv-copy:hover{background:var(--hover);color:var(--ink)}.hv-copy.done{color:var(--good)}
+/* the line icons of common.js (uiIcon) */
+svg.ic{flex:none;display:inline-block;vertical-align:-.15em}
+/* a state: one dot and one word (RULES 3; common.js stateDot) */
+.sdw{display:inline-flex;align-items:center;gap:7px;font-size:13.5px;font-weight:500;color:var(--soft);white-space:nowrap}
+.sdw::before{content:"";flex:none;width:9px;height:9px;border-radius:50%;background:var(--c,var(--soft))}
+.sdw.waits{--c:var(--hot-dot);color:var(--hot)}.sdw.working{--c:var(--good-dot);color:var(--good)}.sdw.running{--c:var(--run);color:var(--run)}.sdw.failed{--c:var(--bad);color:var(--bad)}
+.sdw.quiet,.sdw.paused{--c:var(--tool)}.sdw.paused::before{background:none;border:2px solid var(--c)}.sdw.done::before{display:none}
+/* a fact: an icon and a number (RULES 4) */
+.fact{display:inline-flex;align-items:center;gap:5px;color:var(--soft);font-size:13.5px;white-space:nowrap;font-variant-numeric:tabular-nums}.fact b{color:var(--ink);font-weight:600}
+/* the small switch "Details: Always / On hover" lives in a menu; the brain level badge is the one magenta (never a state) */
+.badge{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:8px;font:500 12px/1 var(--ui);white-space:nowrap;background:var(--track);color:var(--soft)}
+.badge.hot{background:var(--hot-bg);color:var(--hot)}.badge.brain{background:rgba(165,25,160,.11);color:#9a118f}
+html[data-theme="dark"] .badge.brain{background:rgba(240,138,230,.14);color:#f4a0ec}
+@media (prefers-reduced-motion:reduce){.act,.chip,.lb-seg button{transition:none}}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+/* (front-end rework F22) a number tile never runs into the next one: the value wraps in its own column (the report, the performance review) */
+.kpi{min-width:0}
+.kpi b,.kpi b.long,.pf-kpis .kpi b{white-space:normal;overflow-wrap:anywhere}
+@media (max-width:560px){.kpi b,.kpi b.long,.pf-kpis .kpi b{font-size:22px;line-height:1.25}}

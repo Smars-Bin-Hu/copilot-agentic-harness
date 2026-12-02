@@ -8,6 +8,17 @@ is read: headings, paragraphs, lists (nested, with `[ ]` / `[x]`), tables, fence
   block  {"t": "h", "level", "spans"} | {"t": "p", "spans"} | {"t": "ul"|"ol", "start", "items": [{"check", "spans", "blocks"}]}
          | {"t": "code", "lang", "text"} | {"t": "quote", "blocks"} | {"t": "table", "head", "align", "rows"} | {"t": "hr"}
   span   {"t": "text", "v"} | {"t": "code", "v"} | {"t": "b"|"i"|"s", "c": [spans]} | {"t": "a", "href", "c": [spans]} | {"t": "br"}
+
+Front-end rework (markdown gaps G1-G9; old pages ignore a key they do not know):
+  G1 a placeholder `<...>` of a template: {"t": "ph", "c": [spans]} (not `a < b`, `<=`, `<-`, `<http`)
+  G2 `[T1]` `[R1]` `[A1]`: {"t": "tag", "v"}; `[E7]`: {"t": "cite", "v"}
+  G3 a bare http(s) URL and `<https://...>` / `<mailto:...>`: a link
+  G4 `_italic_` (not inside snake_case)
+  G5 a heading has "id" (lower case, dashes; the same text again gets -2)
+  G6 a heading or a list item that starts with a date (`2026-11-16 10:08 | ...`): "date", "time" and the spans without them
+  G7 a list whose every item is `**Key**: value`: "kind": "props", each item "key" and "value" (spans)
+  G8 a ticked or open step that ends with `<- now`: "now": true, the mark taken out of its spans
+  G9 a table rule may have one dash a column (`:-:`, `-:`)
 """
 
 from __future__ import annotations
@@ -25,6 +36,14 @@ RULE = re.compile(r"^\s{0,3}([-*_])(\s*\1){2,}\s*$")
 ITEM = re.compile(r"^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$")
 CHECK = re.compile(r"^\[([ xX])\]\s+(.*)$")
 TABLE_RULE = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$")
+TABLE_RULE_PIPED = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$")  # G9: one dash is enough when the line has a pipe (`|:-:|-:|`)
+TAG = re.compile(r"\[([TRA]\d{1,3})\]")
+CITE = re.compile(r"\[(E\d{1,4})\]")
+AUTOLINK = re.compile(r"<((?:https?://|mailto:)[^\s<>]+)>", re.IGNORECASE)
+BARE_URL = re.compile(r"https?://[^\s<>`]+", re.IGNORECASE)
+DATED = re.compile(r"^(\d{4}-\d{2}-\d{2})(?:[ T](\d{1,2}:\d{2})(?::\d{2})?)?\s*(?:\||\u2014|\u2013|-|:)\s+(\S.*)$")
+NOW_MARK = re.compile(r"\s*<-+\s*now\s*$", re.IGNORECASE)
+PH_MAX = 400
 SAFE_SCHEME = re.compile(r"^(https?:|mailto:)", re.IGNORECASE)
 ANY_SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
 
@@ -45,6 +64,57 @@ def safe_href(raw: str) -> Optional[str]:
 
 
 CLOSERS = ")]},.;:!?"
+
+
+def table_rule(line: str) -> bool:
+    return bool(TABLE_RULE.match(line) or ("|" in line and TABLE_RULE_PIPED.match(line)))
+
+
+def placeholder_end(text: str, start: int) -> int:
+    """G1: where the placeholder that opens at `start` (a `<`) closes, one level of `<...>` inside it allowed; -1 when it is not one."""
+    after = text[start + 1:start + 2]
+    if not after or after.isspace() or after in "=<-/>" or text[start + 1:start + 5].lower() == "http" or text[start + 1:start + 8].lower() == "mailto:":
+        return -1
+    if start > 0 and not (text[start - 1].isspace() or text[start - 1] in "([{\"'`/*_|,"):
+        return -1  # `a<b>`: generic code, not a template's gap
+    depth, index = 0, start
+    while index < len(text) and index - start <= PH_MAX:
+        char = text[index]
+        if char == "<":
+            depth += 1
+            if depth > 2:
+                return -1
+        elif char == ">":
+            depth -= 1
+            if depth == 0:
+                return index if index > start + 1 and not text[index - 1].isspace() else -1
+        elif char == "\n":
+            return -1
+        index += 1
+    return -1
+
+
+HTML_TAGS = {"a", "abbr", "b", "body", "br", "button", "code", "details", "div", "em", "embed", "form", "h1", "h2", "h3", "head", "hr", "html", "i", "iframe", "img", "input", "kbd", "li", "link", "meta",
+             "object", "ol", "p", "pre", "s", "script", "span", "strong", "style", "sub", "summary", "sup", "svg", "table", "td", "th", "tr", "u", "ul", "video", "audio", "source", "template", "textarea"}
+
+
+def html_like(text: str, start: int, end: int) -> bool:
+    """`<script>`, `<div class="x">`, `<br/>`: a tag of HTML, kept as plain text (it is never markup on the page), not shown as a template's gap."""
+    word = re.match(r"/?([A-Za-z][A-Za-z0-9]*)", text[start + 1:end])
+    return bool(word) and (word.group(1).lower() in HTML_TAGS or f"</{word.group(1)}" in text[end:])
+
+
+def bare_url_end(text: str, start: int) -> int:
+    """G3: the end of a bare http(s) URL at `start`; a closing mark at its end (`.`, `,`, an unbalanced `)`) is not part of it."""
+    found = BARE_URL.match(text, start)
+    if not found:
+        return -1
+    end = found.end()
+    while end > start and text[end - 1] in ".,;:!?'\"*_~":
+        end -= 1
+    while end > start and text[end - 1] == ")" and text[start:end].count("(") < text[start:end].count(")"):
+        end -= 1
+    return end
 
 
 def closing(text: str, start: int, mark: str) -> int:
@@ -96,6 +166,30 @@ def spans(text: str) -> List[Span]:
                 out.append({"t": "img", "alt": alt, "src": path} if path and not ANY_SCHEME.match(path) and not path.startswith("//") else {"t": "text", "v": alt})
                 index = end
                 continue
+        if char == "<":
+            auto = AUTOLINK.match(text, index)
+            if auto:  # G3
+                flush()
+                href = safe_href(auto.group(1))
+                out.append({"t": "a", "href": href, "c": [{"t": "text", "v": auto.group(1)}]} if href else {"t": "text", "v": auto.group(1)})
+                index = auto.end()
+                continue
+            end = placeholder_end(text, index)
+            if end != -1 and html_like(text, index, end):
+                end = -1
+            if end != -1:  # G1
+                flush()
+                out.append({"t": "ph", "c": spans(text[index + 1:end])})
+                index = end + 1
+                continue
+        if char in "hH" and (index == 0 or not (text[index - 1].isalnum() or text[index - 1] in "/:.")):
+            end = bare_url_end(text, index)
+            if end != -1:  # G3
+                flush()
+                url = text[index:end]
+                out.append({"t": "a", "href": url, "c": [{"t": "text", "v": url}]})
+                index = end
+                continue
         if char == "[":
             found = link_at(text, index)
             if found:
@@ -104,6 +198,24 @@ def spans(text: str) -> List[Span]:
                 safe = safe_href(href)
                 out.append({"t": "a", "href": safe, "c": spans(label)} if safe else {"t": "text", "v": label})
                 index = end
+                continue
+            for pattern, kind in ((TAG, "tag"), (CITE, "cite")):  # G2
+                mark = pattern.match(text, index)
+                if mark:
+                    break
+            if mark:
+                flush()
+                out.append({"t": kind, "v": mark.group(1)})
+                index = mark.end()
+                continue
+        if char == "_" and (index == 0 or not text[index - 1].isalnum()) and index + 1 < size and not text[index + 1].isspace() and text[index + 1] != "_":
+            end = closing(text, index + 1, "_")
+            while end != -1 and (end + 1 < size and (text[end + 1].isalnum() or text[end + 1] == "_")):
+                end = closing(text, end + 1, "_")
+            if end != -1:  # G4: `_italic_`; snake_case stays a name
+                flush()
+                out.append({"t": "i", "c": spans(text[index + 1:end])})
+                index = end + 1
                 continue
         for mark, kind in (("**", "b"), ("__", "b"), ("~~", "s"), ("*", "i")):
             if text.startswith(mark, index) and index + len(mark) < size and not text[index + len(mark)].isspace():
@@ -227,10 +339,56 @@ def list_block(lines: List[str], index: int) -> Tuple[Block, int]:
             lead.append(inner.pop(0).strip())
         if lead:
             text += "\n" + "\n".join(lead)
-        block["items"].append({"check": check, "spans": spans(text.replace("\n", " ")), "blocks": blocks(inner) if inner else []})
+        line_text = text.replace("\n", " ")
+        item: Dict[str, Any] = {"check": check}
+        if check is not None and NOW_MARK.search(line_text):  # G8
+            line_text, item["now"] = NOW_MARK.sub("", line_text), True
+        dated = DATED.match(line_text)
+        if dated:  # G6
+            item["date"], line_text = dated.group(1), dated.group(3)
+            if dated.group(2):
+                item["time"] = dated.group(2)
+        item.update(spans=spans(line_text), blocks=blocks(inner) if inner else [])
+        block["items"].append(item)
         while index < len(lines) and not lines[index].strip() and index + 1 < len(lines) and ITEM.match(lines[index + 1]) and indent_of(lines[index + 1]) == base:
             index += 1  # a blank line between two items of the same list
+    props(block)
     return block, index
+
+
+def props(block: Block) -> None:
+    """G7: a list whose every item is `**Key**: value` (no box, nothing under it) is a list of properties: "kind": "props", and each item its "key" and "value"."""
+    items = block["items"]
+    if not items or any(item["check"] is not None or item["blocks"] or item.get("date") for item in items):
+        return
+    found = []
+    for item in items:
+        parts = item["spans"]
+        if len(parts) < 2 or parts[0]["t"] != "b" or parts[1]["t"] != "text" or not parts[1]["v"].startswith(":"):
+            return
+        key = "".join(span.get("v", "") for span in parts[0]["c"]).strip()
+        rest = parts[1]["v"][1:].lstrip()
+        found.append((key, ([{"t": "text", "v": rest}] if rest else []) + parts[2:]))
+    block["kind"] = "props"
+    for item, (key, value) in zip(items, found):
+        item["key"], item["value"] = key, value
+
+
+def heading_ids(found: List[Block]) -> None:
+    """G5: an id on every heading, from its words: lower case, letters, digits and dashes; the same id again gets -2, -3."""
+    seen: Dict[str, int] = {}
+
+    def words(parts: List[Span]) -> str:
+        return "".join(span.get("v", "") if "v" in span else words(span.get("c", [])) for span in parts)
+
+    for block in found:
+        if block.get("t") != "h":
+            continue
+        base = re.sub(r"[^\w\- ]+", "", words(block["spans"]).strip().lower(), flags=re.UNICODE).strip().replace(" ", "-")
+        base = re.sub(r"-{2,}", "-", base) or "section"
+        count = seen.get(base, 0) + 1
+        seen[base] = count
+        block["id"] = base if count == 1 else f"{base}-{count}"
 
 
 def blocks(lines: List[str]) -> List[Block]:
@@ -253,7 +411,14 @@ def blocks(lines: List[str]) -> List[Block]:
             continue
         heading = HEADING.match(line)
         if heading:
-            out.append({"t": "h", "level": len(heading.group(1)), "spans": spans(heading.group(2))})
+            words, head = heading.group(2), {"t": "h", "level": len(heading.group(1))}
+            dated = DATED.match(words)
+            if dated:  # G6
+                head["date"], words = dated.group(1), dated.group(3)
+                if dated.group(2):
+                    head["time"] = dated.group(2)
+            head["spans"] = spans(words)
+            out.append(head)
             index += 1
             continue
         if RULE.match(line):
@@ -271,7 +436,7 @@ def blocks(lines: List[str]) -> List[Block]:
                 index += 1
             out.append({"t": "quote", "blocks": blocks(quoted)})
             continue
-        if "|" in line and index + 1 < len(lines) and TABLE_RULE.match(lines[index + 1]):
+        if "|" in line and index + 1 < len(lines) and table_rule(lines[index + 1]):
             head = cells(line)
             aligns = [align_of(cell) for cell in cells(lines[index + 1])]
             index += 2
@@ -284,7 +449,7 @@ def blocks(lines: List[str]) -> List[Block]:
             continue
         paragraph = [line.strip()]
         index += 1
-        while index < len(lines) and lines[index].strip() and not starts_block(lines[index]) and not ("|" in lines[index] and index + 1 < len(lines) and TABLE_RULE.match(lines[index + 1])):
+        while index < len(lines) and lines[index].strip() and not starts_block(lines[index]) and not ("|" in lines[index] and index + 1 < len(lines) and table_rule(lines[index + 1])):
             paragraph.append(lines[index].strip())
             index += 1
         text = " ".join(paragraph)
@@ -309,7 +474,9 @@ def parse(text: str) -> Dict[str, Any]:
     text = text[1:] if text.startswith("\ufeff") else text  # a file written by Windows PowerShell or Notepad starts with a BOM: it would hide the first heading
     lines = without_comments(text.replace("\r\n", "\n").replace("\r", "\n").split("\n"))
     cut = len(lines) > MAX_LINES
-    return {"blocks": blocks(lines[:MAX_LINES]), "cut": cut}
+    found = blocks(lines[:MAX_LINES])
+    heading_ids(found)
+    return {"blocks": found, "cut": cut}
 
 
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}  # no svg: it can carry a script

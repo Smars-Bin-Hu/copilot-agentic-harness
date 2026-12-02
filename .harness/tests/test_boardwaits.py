@@ -265,7 +265,7 @@ class WakeTests(unittest.TestCase):
     def fake(self, outcome: str, gate: threading.Event) -> Any:
         fake = board()
 
-        def wake_go(_task: str) -> str:
+        def wake_go(_task: str, _words: str = "") -> str:
             gate.wait(5)
             return outcome
 

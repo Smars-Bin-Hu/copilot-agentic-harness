@@ -1,22 +1,64 @@
 /* The task window of the served board (taskwin.js, 1.8.36). Over the board, the dock and the fixed pills (160); under the dialogs (.shade, 165 in ui.css: a dialog is added later to the body), the account pill (.hd-acct 1200, hidden while the window fills the screen) and the Terminal (1200). */
-.tw{position:fixed;z-index:164;display:flex;flex-direction:column;background:var(--bg);border:1px solid var(--line2);border-radius:12px;overflow:hidden;box-shadow:var(--glass-shadow);min-width:0}
+.tw{position:fixed;z-index:164;display:flex;flex-direction:row;background:var(--bg);border:1px solid var(--line2);border-radius:12px;overflow:hidden;box-shadow:var(--glass-shadow);min-width:0}
 .tw[hidden],.tw-strip[hidden]{display:none}
 .tw.max{inset:0!important;width:auto!important;height:auto!important;border-radius:0;border:0}
-.tw-bar{display:flex;align-items:flex-end;gap:6px;height:38px;padding:0 6px 0 8px;background:var(--card);border-bottom:1px solid var(--line);cursor:grab;user-select:none;flex:none;touch-action:none}
-.tw.max .tw-bar{cursor:default}
-.tw-tabs{display:flex;align-items:flex-end;gap:2px;overflow-x:auto;scrollbar-width:none;min-width:0;flex:1 1 0;height:100%}
-.tw-tabs::-webkit-scrollbar{display:none}
-.tw-tab{display:flex;align-items:center;border-radius:8px 8px 0 0;border:1px solid transparent;border-bottom:0;color:var(--soft);flex:none;max-width:200px;min-width:0;margin-bottom:-1px;height:30px}
-.tw-tab.on{background:var(--bg);color:var(--ink);border-color:var(--line2);box-shadow:inset 0 2px 0 var(--ink)}
-.tw-tab.on .tw-tab-n{font-weight:600}
-.tw-tab.cold:not(.on) .tw-tab-n{opacity:.55}
-.tw-tab-n{border:0;background:none;padding:0 4px 0 10px;font:12px var(--mono);color:inherit;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;max-width:170px;height:100%}
-.tw-tab-x{border:0;background:none;color:var(--soft);cursor:pointer;padding:0 8px 0 4px;font-size:11px;line-height:30px}
-.tw-tab-x:hover{color:var(--ink)}
-.tw-btns{display:flex;gap:2px;align-self:center;flex:none;margin-left:4px;padding-left:6px;border-left:1px solid var(--line2)}  /* apart from the tabs: the window's ✕ closes every tab */
+/* 1.9 front-end rework (F11, F20): the rail of avatars on the window's left edge. Top: minimize (a narrow screen: back); then Super pinned, a line, one robot per task; foot: the window's buttons. */
+.tw-rail{flex:none;display:flex;flex-direction:column;align-items:stretch;width:52px;background:var(--card);border-right:1px solid var(--line);cursor:grab;user-select:none;touch-action:none;min-height:0}
+.tw.max .tw-rail,.tw.split .tw-rail{cursor:default}
+.tw-rtop{display:flex;flex-direction:column;align-items:center;gap:1px;padding:6px 0 4px;border-bottom:1px solid var(--line);flex:none}
+.tw-wide .tw-rtop{flex-direction:row;justify-content:flex-start;padding:6px 8px 4px;gap:2px}
+.tw-rtop .tw-b{width:26px;height:24px}
+.tw-rtop .tw-b svg{width:14px;height:14px}
+.tw-rlist{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:none;display:flex;flex-direction:column;align-items:stretch;gap:2px;padding:4px 0}
+.tw-rlist::-webkit-scrollbar{display:none}
+.tw-supslot{display:flex;flex-direction:column}
+.tw-rsep{display:block;height:1px;margin:6px 10px;background:var(--line2);flex:none}
+.tw-rsep[hidden]{display:none}
+.tw-tabs{display:flex;flex-direction:column;gap:2px;min-width:0}
+.tw-tab{position:relative;display:flex;align-items:center;color:var(--soft);flex:none;min-width:0}
+.tw-tab-n,.tw-sup{display:flex;align-items:center;gap:8px;width:100%;border:0;background:none;padding:5px 0 5px 9px;color:inherit;cursor:pointer;min-width:0;border-radius:0;position:relative;font:12px var(--mono);text-align:left}
+.tw-tab-n:hover,.tw-sup:hover,.tw-tab-n:focus-visible,.tw-sup:focus-visible{background:var(--hover);color:var(--ink)}
+.tw-tab.on .tw-tab-n,.tw-sup.on{background:var(--hover);color:var(--ink);font-weight:600;box-shadow:inset 3px 0 0 var(--ink)}
+.tw-sup[hidden]{display:none}
+.tw-tab.cold:not(.on) .tw-av{opacity:.55}
+.tw-tab-t{display:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1 1 auto}
+.tw-wide .tw-rail{width:200px}
+.tw-wide .tw-tab-t{display:block}
+/* a task: a round robot head; the ring is its state, the eyes follow; an amber dot: it waits for you */
+.tw-av,.tw-sav{position:relative;flex:none;display:grid;place-items:center;--c:var(--soft)}
+.tw-av{width:30px;height:30px;border-radius:50%;box-sizing:border-box;border:2px solid var(--c);background:var(--bg)}
+.tw-av .robot{width:20px}
+.tw-tab[data-k="wait"]{--c:var(--hot-dot)}
+.tw-tab[data-k="work"]{--c:var(--good-dot)}
+.tw-tab[data-k="err"]{--c:var(--bad)}
+.tw-tab[data-k="idle"]{--c:var(--soft)}
+.tw-tab[data-k="work"] .tw-av{border-style:dashed}
+.tw-tab[data-k="idle"] .tw-av{border-style:dotted}
+.tw-wd{display:none;position:absolute;top:-2px;right:-3px;width:9px;height:9px;border-radius:50%;background:var(--hot-dot);box-shadow:0 0 0 2px var(--card)}
+.tw-tab[data-k="wait"] .tw-wd,.tw-sup[data-k="wait"] .tw-wd{display:block}
+/* Super (F20): a square dark head like the logo, a bit bigger, a line under it */
+.tw-sup{padding-top:6px;padding-bottom:8px;margin-bottom:2px}
+.tw-sav{width:36px;height:36px;margin-left:-3px;border-radius:10px;background:#16181c;box-shadow:0 0 0 1px var(--line2);--c:var(--good-dot)}
+.tw-sav .robot{width:26px}
+.tw-sav .robot .r-head{fill:#2a2d33;stroke:#4a4f58}
+.tw-sav .robot .r-visor{fill:#0b0c0e}
+.tw-sav .robot .r-ant{stroke:#4a4f58}
+.tw-sup[data-k="wait"] .tw-sav{--c:var(--hot-dot);box-shadow:0 0 0 2px var(--hot-dot)}
+.tw-sup[data-k="idle"] .tw-sav{--c:var(--soft)}
+.tw-sup[data-k="err"] .tw-sav{--c:var(--bad)}
+.tw-sup .tw-tab-t{font:600 13px var(--sans,inherit)}
+.tw-dot{display:block;width:10px;height:10px;border-radius:50%;background:var(--c)}
+/* the x of a task: on the avatar, on a hover or a focus; in the wide rail at the end of the row */
+.tw-tab-x{position:absolute;left:28px;top:1px;width:16px;height:16px;border-radius:50%;border:1px solid var(--line2);background:var(--card);color:var(--soft);cursor:pointer;display:none;place-items:center;padding:0}
+.tw-tab-x svg{width:9px;height:9px}
+.tw-tab:hover .tw-tab-x,.tw-tab:focus-within .tw-tab-x{display:grid}
+.tw-tab-x:hover{color:var(--ink);border-color:var(--ink)}
+.tw-wide .tw-tab-x{left:auto;right:8px;top:50%;margin-top:-8px}
 .tw-b{width:28px;height:28px;border:0;border-radius:7px;background:none;color:var(--soft);cursor:pointer;display:grid;place-items:center;text-decoration:none;font-size:14px;padding:0}
+.tw-b svg{width:15px;height:15px}
 .tw-b:hover,.tw-b:focus-visible{background:var(--hover);color:var(--ink)}
 .tw-b[hidden]{display:none}
+.tw-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column}
 .tw-body{flex:1;min-height:0;position:relative;background:var(--bg)}
 .tw-frame{position:absolute;inset:0;width:100%;height:100%;border:0;background:var(--bg)}
 .tw-frame[hidden]{display:none}
@@ -45,7 +87,6 @@ html.tw-full :is(.sh-pill,.hd-menu,.hm-coach,.dock-btn,.dock-panel,.hd-acct,.ter
 .tw.split{left:auto!important;top:0!important;right:0!important;bottom:0!important;width:var(--tw-sp)!important;height:auto!important;border-radius:0;border:0;border-left:1px solid var(--line2);box-shadow:none}
 html.tw-tall .tw.split{left:0!important;top:auto!important;width:auto!important;height:var(--tw-sp)!important;border-left:0;border-top:1px solid var(--line2)}
 .tw.split .tw-grip{display:none}
-.tw.split .tw-bar{cursor:default}
 .tw-div{position:fixed;z-index:165;top:0;bottom:0;right:calc(var(--tw-sp) - 5px);width:10px;cursor:col-resize;touch-action:none}
 .tw-div::after{content:"";position:absolute;left:4px;top:50%;width:2px;height:44px;margin-top:-22px;border-radius:2px;background:var(--line2);transition:background .12s}
 .tw-div:hover::after{background:var(--soft)}
@@ -61,6 +102,6 @@ html.tw-split.tw-tall:not(.en-open) :is(.dock-btn,.dock-panel,.run-panel,.rp,.rp
   .tw-mode{display:none}
   .tw{inset:0!important;width:auto!important;height:auto!important;border-radius:0;border:0}
   .tw-grip,.tw-max-b{display:none}
-  .tw-bar{cursor:default}
+  .tw-rail{cursor:default}
   .tw-strip{max-width:calc(100vw - 24px);bottom:66px}
 }

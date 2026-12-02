@@ -70,18 +70,8 @@ const Status = (function () {
     if (pop.node) pop.node.classList.remove("on");
   }
 
-  // Delegated, once: a page of 100 rows has no listener on a row.
-  document.addEventListener("mouseover", (event) => {
-    const hit = event.target instanceof Element ? event.target.closest("[data-tip]") : null;
-    if (hit && hit !== pop.anchor) showTip(hit);
-    else if (!hit && pop.anchor) hideTip();
-  });
-  document.addEventListener("focusin", (event) => { const hit = event.target instanceof Element ? event.target.closest("[data-tip]") : null; if (hit) showTip(hit); });
-  document.addEventListener("focusout", () => hideTip());
-  document.addEventListener("keydown", (event) => { if (event.key === "Escape") hideTip(); });
-  document.addEventListener("scroll", () => { if (pop.anchor) hideTip(); }, true);
-  window.addEventListener("resize", () => hideTip());
-  document.documentElement.addEventListener("mouseleave", () => hideTip());
+  // (front-end rework) A [data-tip] mark is opened by the page's one hover card (common.js HOVER): the same 220 ms, the card that stays under the pointer, Tab, Esc and touch.
+  // showTip / hideTip stay for the card below (it closes a tip that is up), and the old panel is never shown.
 
   // --- the clock: one interval for every run time on the page, and the housekeeping of the tip ---------------------
   function paintRun(node) {
@@ -299,6 +289,7 @@ const Status = (function () {
     clearTimeout(hold.timer);
     if (hold.anchor === anchor && hold.node && hold.node.classList.contains("on")) return;
     hideTip();
+    if (typeof HOVER !== "undefined") HOVER.close();  // one card at a time
     hold.anchor = anchor;
     fillCard(true);
     if (hold.anchor) holdNode().classList.add("on");

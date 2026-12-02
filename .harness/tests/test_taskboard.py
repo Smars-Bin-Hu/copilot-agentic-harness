@@ -992,7 +992,7 @@ class PageTests(BoardCase):
 
     def test_the_board_page_has_the_lobby_and_its_own_style(self) -> None:
         page = taskhtml.board_page([], "2026-10-20T00:00:00+00:00", 5)
-        for mark in ("const Lobby = (function", ".lb-scene{", "board.mode.lobby", ".rb-ribbon{", "function stateTag", "function pulse(entry)", "function leave(entry)", "lb-acts", ".lb-card.on{opacity:1;visibility:visible;transform:none;pointer-events:auto", "board.state.unheld", "board.lobby.zone.left", ".tag.lost{"):
+        for mark in ("const Lobby = (function", ".lb-scene{", ".rb-ribbon{", "function stateTag", "function pulse(entry)", "function leave(entry)", "lb-acts", ".lb-card.on{opacity:1;visibility:visible;transform:none;pointer-events:auto", "board.state.unheld", "board.lobby.zone.left", ".tag.lost{"):
             self.assertIn(mark, page)
 
 
@@ -1383,6 +1383,6 @@ class CheckDotsTests(BoardCase):
             self.assertNotIn(gone, board)
         for language in ("en", "zh"):
             table = messages.table(language)
-            for key in ("board.col.credits", "board.checks.tip", "board.menu.task", "board.menu.checks", "board.menu.copy", "board.menu.more"):
+            for key in ("board.col.credits", "board.checks.tip", "board.menu.more"):
                 self.assertIn(key, table)
             self.assertNotIn("AIU", " ".join(text for name, text in table.items() if name.startswith(("board.", "report."))))

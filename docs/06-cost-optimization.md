@@ -325,6 +325,26 @@ When no answer is yes: run it yourself.
 
 A subagent is cheap to start because it carries few tools and none of the main chat's history. It is not free: it pays its own start and its own calls, and several subagents pay several starts. Its summary cannot be checked from the main chat. A subagent on a stronger model than the main chat costs more than the main chat: in one measured task the main agent on Claude Haiku 5.5 spent 4.6 credits and the reviewer subagent on Claude Sonnet 5.5 spent 14.8.
 
+### Subagents: which model runs what (design, not built in 1.9.0)
+
+The design of the three subagent switches is in [02 Features](02-features.md#what-comes-next-three-switches-design-not-built-in-190). This part is about the models.
+
+**Harness cost optimization off**: before autorun can be switched on you pick three things yourself: the main agent's model, the workers' model, and how full the main chat may get before it is compacted.
+
+**Harness cost optimization on**: the harness picks them, and the Subagents window shows what it picked and why.
+
+| Case | The main agent runs on | Why |
+| --- | --- | --- |
+| Autorun off | the model of the chat, as now | It does the work itself, or puts the workers' results together |
+| Autorun on, Independent review on | a model for running the flow (the General model) | It only hands out steps, reads summaries and counts passes. The reviewers guard the quality |
+| Autorun on, Independent review off | the model of the chat, as now | It is the only one that checks the work |
+
+- **Workers**: by your brain level and the kind of step, up to your highest level.
+- **Reviewers**: never a weaker model than the worker whose step they check.
+- **When the model changes**: when autorun starts. The chat is handed over at that moment anyway, so the change costs no extra cold read. When the run has ended and its questions are answered, the chat goes back to the model it had.
+
+Not known yet: whether the questions a lighter main agent collects for the end are as good as those of the stronger model.
+
 ### What is not known
 
 - The same numbers on a work computer, measured and not read from a report: how long people stay away, how large a chat is, how long an approval takes.

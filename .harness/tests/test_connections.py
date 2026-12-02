@@ -721,7 +721,7 @@ class SettingsPlacesPageTests(unittest.TestCase):
         self.assertIn('const SECTIONS = ["you", "computer", "packs", "connections"];', code)
         for old in ("programs", "copilot", "kb", "repos", "network", "adv", "mcp", "tools", "local", "older"):
             self.assertRegex(code, r"\b" + old + r": \[\"", old)
-        self.assertIn("BRAIN-ROUTE", code)
+        self.assertIn("Harness cost optimization", code)  # round 3 built what the BRAIN-ROUTE mark stood for
 
     def test_the_page_offers_edit_and_delete_only_on_a_connection_of_ones_own(self) -> None:
         code = (self.WEB / "servers.js").read_text(encoding="utf-8")

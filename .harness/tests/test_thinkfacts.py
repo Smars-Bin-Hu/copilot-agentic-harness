@@ -156,7 +156,7 @@ class CapTests(ThinkCase):
             self.assertEqual(self.post("/api/think", {"step": "cap", "cap": bad})[0], 409)
         self.assertEqual(config.policy_or_empty(self.root, "user").get("think_max"), 1)  # nothing written
         self.assertEqual(self.post("/api/think", {"step": "cap", "cap": None})[1]["result"], {"cap": None})
-        self.assertNotIn("think_max", config.policy_or_empty(self.root, "user"))
+        self.assertIsNone(config.policy_or_empty(self.root, "user").get("think_max"))  # the shipped file names it as null: no limit
         self.assertEqual(self.post("/api/think", {"step": "read"})[1]["result"]["max_level"], 3)
 
 

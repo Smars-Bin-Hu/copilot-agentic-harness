@@ -659,7 +659,7 @@ class PageTests(unittest.TestCase):
         self.assertIn("holder.hidden = list.length < 2;", chat)
         self.assertIn("if (!task) return {model: model.value, thinking: level.value, ...(context ? {context} : {})};", chat)
         self.assertIn("sizes.same(of(model.value), state.current.context)) return {};", chat)  # a task is written to only when the pick changed
-        self.assertIn("model: model.value, thinking: thinking.value, context: sizes.chosen(), lang: state.lang", chat)  # New task
+        self.assertIn("{model: model.value, thinking: thinking.value, context: sizes.chosen()}), lang: state.lang", chat)  # New task: the three picks go when the person picks (Harness cost optimization off), the level when the harness does
         self.assertIn('field(t("board.new.context"), room, errs.context', chat)  # (forms) the three fields stay in their row: one size is a dimmed field, not a hidden one
         self.assertIn(".new-field[hidden],.model-pick select[hidden]{display:none}", source("page.css"))
 

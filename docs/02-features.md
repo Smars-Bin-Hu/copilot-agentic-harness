@@ -128,6 +128,30 @@ For a job that needs a lot of reading and can be split into parts that have noth
 - **What it does not do**: changing files in parallel. The reason: a target repository cannot be run, so nothing can judge whether the merged result is right.
 - No task has to be open first. The skill is in [.github/skills/generic-mapreduce/](../.github/skills/generic-mapreduce/).
 
+### What comes next: three switches (design, not built in 1.9.0)
+
+This is the design the next versions build. In 1.9.0 the parts above and below work as they are described there.
+
+Today there are three separate ways to use subagents: the independent check, reading in parallel, and autorun. Each has its own switch, its own limit and its own rules about the others. The design makes them **three switches of one task that mix freely**, in one window named **Subagents**, with one Credits limit for the whole task.
+
+- **The main agent runs the flow.** Workers and reviewers are its subagents. A subagent does its part and hands back a summary; the main agent reads only the summary.
+- **Independent review**: off, or 1 to 3 passes in a row. One reviewer after the other, each one new; a fail goes back to be fixed and the count starts again. Off: the agent checks its own work at the same points.
+- **Parallel workers**: off, or at most 2 or 3 at once. The main agent hands out work by the files each plan step names: one step split among workers, or separate steps to separate workers. A worker may write, inside its own files. Two workers never write one file: the first writer keeps a file until it ends. A worker with no files only reads, which is what the mapper does today.
+- **Autorun**: off, one chat does the steps. On, every step goes to a fresh worker and the run goes to the end. No code to type.
+- **One Credits limit for the task**: a whole number, or none. The main agent, the workers and the reviewers all count.
+
+**The plan does not know the switches.** A plan always holds the steps, the files of each step, and the checkpoints: the steps after which the work is checked, placed by the agent that writes the plan by the size of the work. There is always a checkpoint after the last step; an older plan with none has only that one. The switches are read when work is handed out, so a switch you change in the middle counts from the next step and the plan is not written again.
+
+**With autorun on, finishing in one go comes first.**
+
+- The run stops for the Credits limit. It also stops when the integrity guard reports a changed guardrail file.
+- A check that fails is fixed and checked again, up to the same limit as today (n + 2 checks at each checkpoint).
+- A checkpoint that used up its checks, a step the agent cannot do, a decision a person must make, and a call the gate holds for you do not stop the run. The step is parked, its question is kept, and the run goes on.
+- A later step that leans on a parked one is still done, by reasoning, and marked *not verified · needs step N*.
+- At the end all questions are asked at once.
+
+Which models run it: [06 Saving time and money](06-cost-optimization.md#subagents-which-model-runs-what-design-not-built-in-190).
+
 ## autorun: working down the list (beta; only you can switch it on)
 
 After the plan is approved, what is left is doing it step by step. Autorun lets the agent work down `TODO.md` without you watching every step, and you come back to one whole diff.

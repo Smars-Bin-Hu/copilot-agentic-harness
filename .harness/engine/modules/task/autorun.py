@@ -349,7 +349,7 @@ def turn_off(root: Path, raw_task: str = "", reason: str = "", interactive: Opti
 
 
 def checked_answers(asked: List[Dict[str, Any]], answers: Any) -> List[Tuple[str, str]]:
-    """`[(id, text)]` of the answers of a request: each `{id, option}` (the number of one of the question's options, counted from 0; the text is its label) or `{id, text}`. Raises CommandError for a body that is
+    """`[(id, text)]` of the answers of a request: each `{id, option}` (the number of one of the question's options, counted from 0; the text is its label, or `<label>: <text>` when `text` is given too) or `{id, text}`. Raises CommandError for a body that is
     no list, an answer with no id or neither pick, an option the question does not have, an id twice. Whether the id exists and is still open is for `set_answers`."""
     if not isinstance(answers, list) or not answers:
         raise CommandError(say("autorun.answer.none"))
@@ -369,7 +369,8 @@ def checked_answers(asked: List[Dict[str, Any]], answers: Any) -> List[Tuple[str
                     raise CommandError(say("autorun.answer.option", id=name, option=option))
                 picked.append((name, ""))  # an unknown id is refused with its own words below
                 continue
-            picked.append((name, str(options[option]["label"])))
+            label = str(options[option]["label"])
+            picked.append((name, f"{label}: {text.strip()}" if isinstance(text, str) and text.strip() else label))  # a pick with words of its own keeps both
         elif isinstance(text, str) and text.strip():
             picked.append((name, text.strip()))
         else:
@@ -557,6 +558,27 @@ def park_checkpoints(root: Path, task: str, data: Dict[str, Any], info: Dict[str
     return parked
 
 
+def has_open_question(root: Path, task: str, number: int, checkpoint: bool) -> bool:
+    """Is a question of step `number` (or of the checkpoint after it, `checkpoint` True) open in QUESTIONS.md, written by anyone?"""
+    return any(item["open"] and item["step"] == number and (item["checkpoint"] is not None) == checkpoint for item in questions_of(root, task))
+
+
+def park_asked(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any]) -> bool:
+    """An open `(check N)` question, written by the harness or by the agent, parks checkpoint N at once (as if its checks were used up): no check is spent on a result that a question says cannot pass. Its answer gives the
+    checks back (`taskreview.unpark`). A checkpoint that has passed or is parked is left as it is. True when one was parked. Only under autorun."""
+    asked = {item["checkpoint"] for item in questions_of(root, task) if item["open"] and item["checkpoint"] is not None}
+    if not asked:
+        return False
+    parked = False
+    for cp in taskreview.checkpoints(root, task, data, info.get("digest") or None, walk=bool(info.get("digest"))):
+        if cp["after"] in asked and cp["verdict"] not in ("pass", "parked"):
+            review = taskreview.state_of(data)
+            review["parked_at"] = [*taskreview.parked_of(data), cp["after"]]
+            task_ops.note(data, "autorun-park", say("autorun.note.parked_asked", after=cp["after"]))
+            parked = True
+    return parked
+
+
 def park_handoff(root: Path, task: str, data: Dict[str, Any], steps: List[Dict[str, Any]]) -> bool:
     """The person is to run something outside the harness: the step the run is on is parked, with a question that names what to run; the run goes on. Once for each handoff. True when it parked."""
     handed = data.get("handoff")
@@ -586,16 +608,19 @@ def park_stalled(root: Path, task: str, data: Dict[str, Any], steps: List[Dict[s
     step = next((item for item in steps if item["n"] == number), None)
     if step is not None:
         park_step(root, task, number)
-        append_question(root, task, number, say("autorun.question.stalled", rounds=rounds, what=step["text"][:STEP_SHOWN]), took="none")
+        if not has_open_question(root, task, number, False):  # a step that has a question open is parked without another line
+            append_question(root, task, number, say("autorun.question.stalled", rounds=rounds, what=step["text"][:STEP_SHOWN]), took="none")
         return
     cps = taskreview.checkpoints(root, task, data, info.get("digest") or None, walk=bool(info.get("digest")))
     here = taskreview.current(cps)
     if here is not None:
         review = taskreview.state_of(data)
         review["parked_at"] = [*taskreview.parked_of(data), here["after"]]
-        append_question(root, task, here["after"], say("autorun.question.stalled_check", rounds=rounds, after=here["after"]), took="none", checkpoint=True)
+        if not has_open_question(root, task, here["after"], True):
+            append_question(root, task, here["after"], say("autorun.question.stalled_check", rounds=rounds, after=here["after"]), took="none", checkpoint=True)
         return
-    append_question(root, task, 0, say("autorun.question.stalled_end", rounds=rounds), took="none")
+    if not has_open_question(root, task, 0, False):
+        append_question(root, task, 0, say("autorun.question.stalled_end", rounds=rounds), took="none")
     to_questions(data)
 
 
@@ -623,8 +648,9 @@ def clear_needs(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any
 
 
 def settle(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any]) -> None:
-    """The facts that used to stop a run and now park and ask: a handoff, a checkpoint with its checks used up; and the `needs` notes that a passed checkpoint clears. Inside the task lock, at the Stop hook and at a worker call."""
+    """The facts that used to stop a run and now park and ask: a handoff, a checkpoint with an open `(check N)` question or with its checks used up; and the `needs` notes that a passed checkpoint clears. Inside the task lock, at the Stop hook and at a worker call."""
     park_handoff(root, task, data, steps_of(root, task))
+    park_asked(root, task, data, info)
     park_checkpoints(root, task, data, info)
     clear_needs(root, task, data, info)
 
@@ -664,6 +690,9 @@ def next_text(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any])
         return with_model(text, model_for_reviewer(root, task, data) if here["kind"] == "review" else "", "autorun.next.reviewer_model")
     if open_steps:
         text = say("autorun.next.step", step=open_steps[0]["text"][:STEP_SHOWN], left=len(open_steps), task=task)
+        before = [step["n"] for step in steps if step["parked"] and step["n"] < open_steps[0]["n"]]
+        if before:  # the agent leans on a parked step without knowing it: remind it at this moment
+            text += say("autorun.next.leans", steps=", ".join(str(number) for number in before))
         return with_model(text, model_for_step(root, task, open_steps[0]), "autorun.next.model")
     if here is not None:  # the last checkpoint: today's final check (the reviewer), or a self-check when the checks are off. A question never holds the check back
         again = taskreview.next_text(root, task, data) if here["kind"] == "review" else taskreview.checkpoint_next(root, task, data, here)

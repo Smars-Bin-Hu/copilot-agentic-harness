@@ -188,6 +188,7 @@
   "autorun.question.no_finding": "没有记录到发现",
   "autorun.question.handoff": "请在 harness 外面的 {env} 跑：{what}",
   "autorun.note.parked_check": "第 {after} 步后的检查点检查次数用完：已停靠，问题已写下",
+  "autorun.note.parked_asked": "第 {after} 步后的检查点有未答的问题：已停靠，不再消耗检查次数",
   "autorun.deny.plan": "已拒绝：{task} 的 PLAN.md 是用户的，autorun 里谁都不写它（{shown}）。想要的改动写成 {task}/QUESTIONS.md 里的一个问题：`- [ ] Q<n> (step <N>) <改什么、为什么> | took: none`，并把它涉及的每一步在 {task}/TODO.md 里标成 `[?]`。然后做下一步。",
   "subagents.limit.none": "不限",
   "subagents.deny.limit": "这个任务的 Credits 上限到了：已花 {spent}，上限 {limit}。现在不再调用 subagent。用手上已有的收尾并告诉用户；用户可以调高上限（`{command} task subagents set --credits N`，或在看板上任务的 Subagents 窗口里）。",
@@ -6307,5 +6308,6 @@
   "autorun.next.checkpoint": "到第 {after} 步后的检查点为止，每一步都做完或停靠了。先查做完的步骤（停靠的步骤等答复后再查）。先查这个检查点，再做它后面的步骤。{next}",
   "autorun.deny.checkpoint": "已拒绝：第 {step} 步在第 {after} 步后的检查点之后，而那个检查点还没有通过。先查它。{next}",
   "autorun.next.model": " 调这一步的 worker 时要传模型 \"{model}\"。",
+  "autorun.next.leans": " 这一步之前已停靠的步骤：{steps}。如果这一步依赖其中某一步，勾选时在它的 TODO.md 行末写上 `(needs: N)`。",
   "autorun.next.reviewer_model": " 调审查者时要用模型 \"{model}\" 或更强的模型。"
 }

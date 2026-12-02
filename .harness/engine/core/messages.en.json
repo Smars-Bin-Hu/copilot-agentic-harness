@@ -188,6 +188,7 @@
   "autorun.question.no_finding": "no finding was recorded",
   "autorun.question.handoff": "Run this outside the harness in {env}: {what}",
   "autorun.note.parked_check": "the checks of the checkpoint after step {after} are used up: parked, a question is written",
+  "autorun.note.parked_asked": "the checkpoint after step {after} has an open question: parked, its checks are not spent",
   "autorun.deny.plan": "Refused: PLAN.md of {task} is the user's, and in autorun nobody writes it ({shown}). Write the change you want as a question in {task}/QUESTIONS.md: `- [ ] Q<n> (step <N>) <the change and why> | took: none`, and mark each step it touches `[?]` in {task}/TODO.md. Then go on with the next step.",
   "subagents.limit.none": "no limit",
   "subagents.deny.limit": "The Credits limit of this task is reached: {spent} spent of {limit}. No subagent is called now. Finish with what you have and tell the person; they can raise the limit (`{command} task subagents set --credits N`, or the task's Subagents window on the board).",
@@ -6307,5 +6308,6 @@
   "autorun.next.checkpoint": "Every step up to the checkpoint after step {after} is done or parked. Check the done ones (parked steps are checked after their answers). Check it before any step after it. {next}",
   "autorun.deny.checkpoint": "Refused: step {step} comes after the checkpoint after step {after}, and that checkpoint has not passed. Check it first. {next}",
   "autorun.next.model": " Pass the model \"{model}\" when you call the worker for this step.",
+  "autorun.next.leans": " Parked before this step: {steps}. If this step leans on one of them, end its TODO.md line with `(needs: N)` when you tick it.",
   "autorun.next.reviewer_model": " Call the reviewer with the model \"{model}\" or a stronger one."
 }

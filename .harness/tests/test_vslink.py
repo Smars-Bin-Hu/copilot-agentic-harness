@@ -30,7 +30,7 @@ def until(check: Callable[[], Any], seconds: float = 10.0) -> Any:
 
 
 def summary(resource: str, chat: str, folder: str, status: int = 33, title: str = "A chat") -> Dict[str, Any]:
-    return {"resource": resource, "provider": "copilotcli", "title": title, "status": status, "modifiedAt": "2026-10-31T10:00:00.000Z",
+    return {"resource": resource, "provider": "copilotcli", "title": title, "status": status, "modifiedAt": ahp.utc_stamp(),  # used just now: the link keeps it (chat-reclaim)
             "workingDirectories": ["file://" + folder], "project": {"uri": "file://" + folder}, "defaultChat": chat, "chats": [{"resource": chat}]}
 
 

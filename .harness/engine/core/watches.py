@@ -38,6 +38,7 @@ RUNS = "RUNS"
 
 WATCHING, DONE, FAILED, TIMEOUT, BLIND, STOPPED = "watching", "done", "failed", "timeout", "blind", "stopped"
 ENDED = (DONE, FAILED)  # ends the agent is woken for
+STATE_WORDS = {WATCHING: "job.state.watching", DONE: "job.state.done", FAILED: "job.state.failed", TIMEOUT: "job.state.timeout", BLIND: "job.state.blind", STOPPED: "job.state.stopped"}  # the message of each state
 STATES = (WATCHING, DONE, FAILED, TIMEOUT, BLIND, STOPPED)
 TOLD_DONE = ("wait", "stop", "prompt", "message")  # the agent has it
 
@@ -560,7 +561,7 @@ def wake_text(root: Path, task: str, records: List[Dict[str, Any]], say: Callabl
             full = out_file(root, task, record).read_text(encoding="utf-8")
         except OSError:
             pass
-        parts.append(say("job.wake.item", label=record.get("label", ""), state=say("job.state." + record.get("state", "")), ran=ran,
+        parts.append(say("job.wake.item", label=record.get("label", ""), state=say(STATE_WORDS.get(str(record.get("state")), "job.state.stopped")), ran=ran,
                          out=out_relative(root, task, record), tail=tail(full) or "-", then=record.get("then") or "-"))
     parts.append(say("job.wake.tail"))
     return "\n\n".join(parts)

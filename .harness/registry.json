@@ -354,6 +354,7 @@
         ".harness/tests/test_gate_external.py",
         ".harness/tests/test_outbox.py",
         ".harness/tests/test_wait.py",
+        ".harness/tests/test_jobwatch.py",
         ".harness/tests/test_admin.py",
         ".github/skills/harness-admin/",
         ".github/instructions/workspace.instructions.md",

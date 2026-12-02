@@ -136,7 +136,7 @@ def wait(root: Path, watch_id: str, runner: Optional[Callable[[str], Any]] = Non
                 break
             if int(spent) // 30 != shown:  # a line every 30 seconds, so the terminal shows it is alive
                 shown = int(spent) // 30
-                print(say("job.round", seconds=int(spent), state=say("job.state." + str(record.get("state")))), file=sys.stderr, flush=True)
+                print(say("job.round", seconds=int(spent), state=say(watches.STATE_WORDS.get(str(record.get("state")), "job.state.stopped"))), file=sys.stderr, flush=True)
             sleep(min(POLL_SECONDS * 15, max(0.0, lap - spent)) if not board_now else min(POLL_SECONDS, max(0.0, lap - spent)))
     finally:
         watches.add_warm(root, name, watch_id, clock() - started)
@@ -158,7 +158,7 @@ def _ended(root: Path, task: str, record: Dict[str, Any], seconds: float) -> Dic
             return {**facts, "next": say("job.next.told_already", id=record["id"])}
         text = watches.wake_text(root, task, [record], lambda key, **values: say(key, **values))
         return {**facts, "seconds": int(seconds), "next": text}
-    return {**facts, "exit_code": 1, "next": say("job.next.state", state=say("job.state." + str(state)), why=say(record.get("why") or "job.stopped", system=record.get("system", "")))}
+    return {**facts, "exit_code": 1, "next": say("job.next.state", state=say(watches.STATE_WORDS.get(str(state), "job.state.stopped")), why=say(record.get("why") or "job.stopped", system=record.get("system", "")))}
 
 
 def stop(root: Path, watch_id: str) -> Dict[str, Any]:

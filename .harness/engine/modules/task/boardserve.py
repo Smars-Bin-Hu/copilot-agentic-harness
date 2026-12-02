@@ -1354,7 +1354,8 @@ class Board:
     WATCH_JUMP_S = 120.0  # the clock moved this much more than the sleep: the computer slept; every job is looked at at once (LJ-8)
 
     def watch_heard(self, task: str, part: str) -> None:
-        """A notice (core.notify): `watch` means a job was handed over: the watcher looks now (LJ-2). Only sets a flag."""
+        """A notice of a command (`/api/notice`, boardstream.notice): `watch` means a job was handed over: the watcher looks now (LJ-2). Only sets a flag.
+        Not a listener of core.notify: a listener in this process would keep the process's own notices from going out (notify sends only when nobody listens), and jobs are handed over by commands only."""
         nudge = getattr(self, "watch_nudge", None)
         if part == "watch" and nudge is not None:
             nudge.set()
@@ -1458,8 +1459,7 @@ class Board:
         watches.update(self.root, name, change)
 
     def start_watcher(self) -> None:
-        self.watch_nudge = threading.Event()
-        notify.listen(self.watch_heard)
+        self.watch_nudge = threading.Event()  # set by `/api/notice` (`watch`: a command handed a job over) and by the stop
         threading.Thread(target=self.watch_loop, daemon=True, name="board-watch").start()
 
     def close_promoted(self) -> List[str]:
@@ -4362,7 +4362,6 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
         board.sweeping.set()  # the streams end with this
         if getattr(board, "watch_nudge", None) is not None:
             board.watch_nudge.set()  # the watcher sees the stop at once
-            notify.unlisten(board.watch_heard)
         board.brain.stop(0)  # the super chat's thread: no wait for a press it is in
         board.stop_hub()
         board.runner.stop_all()

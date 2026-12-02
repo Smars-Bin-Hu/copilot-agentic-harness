@@ -112,16 +112,12 @@ def action_of(item: Dict[str, Any], rows: List[Dict[str, Any]], served: Optional
     return dict(out, ok=True)
 
 
-MAX_BUDGET = 1000  # Credits of a filled-in spend limit
 MODEL_FORM = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$")
 
 
 def preset_of(item: Dict[str, Any]) -> Dict[str, Any]:
-    """What an `autorun on` item may fill in on the Start form: `budget` (Credits, 1 to MAX_BUDGET) and `model` (a model id). Anything else is left out, never an error."""
+    """What an `autorun on` item may fill in on the Start form: `model` (a model id). No spend limit is filled in: the limit of a task is set in the Subagents window. Anything else is left out, never an error."""
     out: Dict[str, Any] = {}
-    budget = item.get("budget")
-    if isinstance(budget, (int, float)) and not isinstance(budget, bool) and 0 < budget <= MAX_BUDGET:
-        out["budget"] = int(budget) if float(budget).is_integer() else round(float(budget), 1)
     model = item.get("model")
     if isinstance(model, str) and MODEL_FORM.match(model):
         out["model"] = model

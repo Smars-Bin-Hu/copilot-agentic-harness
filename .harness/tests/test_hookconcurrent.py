@@ -45,7 +45,7 @@ NAMES = ("alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel
 TASKED = 4  # the first sessions each have a task of their own, bound to the session
 SWITCH = 1e-5  # seconds: the interval at which the interpreter may switch threads
 REFUSED_COMMANDS = ("rm -rf /", "rm -rf ~", "rm -rf .", "rm -rf /*")
-EXTRA_MASK = {"mtime"}  # besides the masking of `test_hookequiv`: the modification time (nanoseconds) of a file that a rewind point of the task keeps
+EXTRA_MASK = {"mtime", "at"}  # besides the masking of `test_hookequiv`: the modification time (nanoseconds) of a file that a rewind point of the task keeps; `at`, the wall-clock time a subagent call was let through (subcalls.py)
 ALLOWED_COMMANDS = ("echo hello-{name}", "ls -la", "pwd", "git status")
 
 

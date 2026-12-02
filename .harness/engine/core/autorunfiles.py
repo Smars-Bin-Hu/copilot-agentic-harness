@@ -10,16 +10,18 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from . import tasks
-from .state import atomic_write, state_lock
+from .state import atomic_write, read_state, state_lock, state_path
 
 STEP = re.compile(r"^\s*[-*]\s+\[( |x|X|\?)\]\s*(.*)$")
 MODEL = re.compile(r"\s*\(model:\s*([^\s()]+)\)\s*$")
+FILES = re.compile(r"\s*\(files:\s*([^()]*)\)\s*$")  # `(files: a.sql, sub/b.md)`: the scope of the step, paths below the task folder; with `(model: x)`, in either order
 QUESTION = re.compile(r"^\s*[-*]\s+\[( |x|X)\]\s+Q(\d+)\s+\(step\s+(\d+)\)\s*(.*)$")
 PLACEHOLDER = re.compile(r"^<[^<>]*>$")  # the line the template comes with: not a step yet
 STEP_SHOWN = 120
 QUESTIONS_FILE = "QUESTIONS.md"
 LEDGER_FILE = "autorun-run.jsonl"
-TALLY_FILE = "autorun-call.json"  # what the running worker call did so far: files edited, calls refused, calls held (the end line of the ledger reads it)
+TALLY_FILE = "autorun-call.json"  # the tally of the one worker call of a run before several could run at once; still read, and written when no call is known
+TALLY_CALL_FILE = "autorun-call-{call}.json"  # what one worker call did so far: files edited, calls refused, calls held (the `end` line of the ledger reads it)
 HELD_SHOWN = 200
 
 
@@ -27,8 +29,22 @@ def state_dir(root: Path, task: str) -> Path:
     return tasks.task_dir(root, task) / tasks.STATE_DIR
 
 
+def scope_files(text: str) -> List[str]:
+    """The paths of a `(files: ...)` note: split at commas, `./` and a leading slash cut, `\\` read as `/`, each once."""
+    found: List[str] = []
+    for part in str(text).split(","):
+        path = part.strip().replace("\\", "/")
+        while path.startswith("./"):
+            path = path[2:]
+        path = path.lstrip("/")
+        if path and path not in found:
+            found.append(path)
+    return found
+
+
 def steps_of(root: Path, task: str) -> List[Dict[str, Any]]:
-    """The steps of TODO.md: {done, parked, text, model, n}. `[?]` is parked (`done` stays False); a trailing `(model: x)` is cut from the text. A line that is not a checkbox is not a step."""
+    """The steps of TODO.md: {done, parked, text, model, files, n}. `[?]` is parked (`done` stays False); the trailing notes `(model: x)` and `(files: a, b)` (either order) are cut from the text;
+    `files` is the scope of the step, [] when the step names none. A line that is not a checkbox is not a step."""
     try:
         text = (tasks.task_dir(root, task) / tasks.TODO_FILE).read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -40,12 +56,21 @@ def steps_of(root: Path, task: str) -> List[Dict[str, Any]]:
             continue
         body = match.group(2).strip()
         model = ""
-        tail = MODEL.search(body)
-        if tail:
-            model = tail.group(1)
-            body = body[: tail.start()].strip()
+        files: List[str] = []
+        for _note in range(2):  # each note once, in either order
+            tail = MODEL.search(body)
+            if tail and not model:
+                model = tail.group(1)
+                body = body[: tail.start()].strip()
+                continue
+            tail = FILES.search(body)
+            if tail and not files:
+                files = scope_files(tail.group(1))
+                body = body[: tail.start()].strip()
+                continue
+            break
         if body and not PLACEHOLDER.match(body):
-            found.append({"done": match.group(1) in ("x", "X"), "parked": match.group(1) == "?", "text": body, "model": model, "n": len(found) + 1})
+            found.append({"done": match.group(1) in ("x", "X"), "parked": match.group(1) == "?", "text": body, "model": model, "files": files, "n": len(found) + 1})
     return found
 
 
@@ -103,20 +128,43 @@ def ledger_read(root: Path, task: str) -> List[Dict[str, Any]]:
     return rows
 
 
-def tally_of(root: Path, task: str) -> Dict[str, Any]:
+def tally_name(call: Any = None) -> str:
+    """The file of the tally of call number `call`; the old single file when no call is given."""
+    return TALLY_CALL_FILE.format(call=call) if isinstance(call, int) and not isinstance(call, bool) and call > 0 else TALLY_FILE
+
+
+def _json_file(path: Path) -> Dict[str, Any]:
     try:
-        found = json.loads((state_dir(root, task) / TALLY_FILE).read_text(encoding="utf-8"))
+        found = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     return found if isinstance(found, dict) else {}
 
 
-def tally_add(root: Path, task: str, key: str, value: Any = 1) -> None:
-    """`key` is `files` (a path is added once), `denied` or `held` (a count). Never raises."""
+def tally_of(root: Path, task: str, call: Any = None) -> Dict[str, Any]:
+    """The tally of worker call `call` (its own file; the old single file when that holds this call). `call` left out: the call that is open now, as the ledger says (the last one when several are).
+    No call open and none given: the old single file."""
+    if call is None:
+        started = open_call(root, task)
+        call = started.get("call") if started else None
+    if isinstance(call, int) and not isinstance(call, bool) and call > 0:
+        found = _json_file(state_dir(root, task) / tally_name(call))
+        if found:
+            return found
+        legacy = _json_file(state_dir(root, task) / TALLY_FILE)
+        return legacy if legacy.get("call") == call else {}
+    return _json_file(state_dir(root, task) / TALLY_FILE)
+
+
+def tally_add(root: Path, task: str, key: str, value: Any = 1, call: Any = None) -> None:
+    """`key` is `files` (a path is added once), `denied` or `held` (a count), for worker call `call`; left out, for the call that is open now (the last one: the same as before several could run at once). Never raises."""
     try:
-        path = state_dir(root, task) / TALLY_FILE
+        if call is None:
+            started = open_call(root, task)
+            call = started.get("call") if started else None
+        path = state_dir(root, task) / tally_name(call)
         with state_lock(path):  # (hook concurrency) the calls of a worker session are judged at once: read, change and write back is one step. Nothing inside takes another lock
-            found = tally_of(root, task)
+            found = _json_file(path) or (tally_of(root, task, call) if call is not None else {})  # a run begun before the tally had a file for each call goes on in its one file
             if key == "files":
                 files = found.setdefault("files", [])
                 if value not in files:
@@ -128,24 +176,75 @@ def tally_add(root: Path, task: str, key: str, value: Any = 1) -> None:
         pass
 
 
+def open_calls_of(root: Path, task: str) -> List[Dict[str, Any]]:
+    """The `start` lines that have no `end` line yet, oldest first. A `start` is closed by the next `end` of the same call number, so a number used again by a later run is not hidden by the end of the first."""
+    pending: Dict[Any, Dict[str, Any]] = {}
+    for row in ledger_read(root, task):
+        if row.get("event") == "start":
+            pending.pop(row.get("call"), None)
+            pending[row.get("call")] = row
+        elif row.get("event") == "end":
+            pending.pop(row.get("call"), None)
+    return list(pending.values())
+
+
 def open_call(root: Path, task: str) -> Optional[Dict[str, Any]]:
     """The last `start` line that has no `end` line yet."""
-    rows = ledger_read(root, task)
-    ended = {row.get("call") for row in rows if row.get("event") == "end"}
-    started = [row for row in rows if row.get("event") == "start" and row.get("call") not in ended]
+    started = open_calls_of(root, task)
     return started[-1] if started else None
+
+
+def call_row(root: Path, task: str, call: Any) -> Optional[Dict[str, Any]]:
+    """The last `start` line of worker call number `call`."""
+    found = [row for row in ledger_read(root, task) if row.get("event") == "start" and row.get("call") == call]
+    return found[-1] if found else None
+
+
+def worker_call_of(data: Optional[Dict[str, Any]], session: str) -> Optional[int]:
+    """The number of the worker call whose subagent session is `session` (the task state says so: `autorun.calls`), or None. Reads only."""
+    run = data.get("autorun") if isinstance(data, dict) else None
+    calls = run.get("calls") if isinstance(run, dict) else None
+    if not session or not isinstance(calls, dict):
+        return None
+    for call in calls.values():
+        if isinstance(call, dict) and call.get("agent") == session and isinstance(call.get("n"), int):
+            return int(call["n"])
+    return None
+
+
+def child_type(root: Path, surface: str, state: Dict[str, Any]) -> str:
+    """The agent type (lower case) the parent recorded for this subagent session (`subagents.active[].child_session_id`, set when the child's first prompt claimed its `SubagentStart`), or "" when it is not
+    known (the entry is gone: the parent's Stop clears them, and a Copilot CLI subagent runs on after it). A session that is no subagent has none. Reads only; never raises."""
+    try:
+        parent, own = str(state.get("parent_session_id") or ""), str(state.get("session_id") or "")
+        if not parent or not own:
+            return ""
+        found = read_state(state_path(root, surface, parent), surface, parent)
+        for entry in found["subagents"]["active"]:
+            if entry.get("child_session_id") == own:
+                return str(entry.get("agent_type") or "").strip().lower()
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
+def has_open_calls(data: Optional[Dict[str, Any]]) -> bool:
+    """Does the task hold a worker call (`autorun.calls`)? Reads only."""
+    run = data.get("autorun") if isinstance(data, dict) else None
+    return isinstance(run, dict) and bool(run.get("calls"))
 
 
 def one_line(text: str, limit: int = HELD_SHOWN) -> str:
     return " ".join(str(text).split())[:limit]
 
 
-def park_held_call(root: Path, task: str, tool: str, summary: str, denied: bool = False) -> None:
+def park_held_call(root: Path, task: str, tool: str, summary: str, denied: bool = False, call: Any = None) -> None:
     """A call of the worker was held (or refused): a line in QUESTIONS.md for the person, `took: held`. The next number, the running step (else the first open one).
     `took: held`, not `none`: a held call is an open question for the end, never the park of a step
-    (the worker may have found another way and finished it). Only the worker's own `took: none` parks. The same call twice in a row is one line. Counts it in the tally of the call. Never raises."""
+    (the worker may have found another way and finished it). Only the worker's own `took: none` parks. The same call twice in a row is one line. Counts it in the tally of worker call `call`
+    (the step of that call; when it is not known, the call that is open now). Never raises."""
     try:
-        tally_add(root, task, "denied" if denied else "held")
+        tally_add(root, task, "denied" if denied else "held", call=call)
         what = f"[held: {one_line(tool, 60)}] {one_line(summary)}"
         path = tasks.task_dir(root, task) / QUESTIONS_FILE
         if not path.parent.is_dir():
@@ -154,7 +253,7 @@ def park_held_call(root: Path, task: str, tool: str, summary: str, denied: bool 
             asked = questions_of(root, task)
             if asked and asked[-1]["text"] == what:
                 return
-            started = open_call(root, task)
+            started = (call_row(root, task, call) if call is not None else None) or open_call(root, task)
             step = started.get("step") if started else None
             if not isinstance(step, int):
                 open_ones = open_steps_of(steps_of(root, task))

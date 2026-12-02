@@ -368,7 +368,8 @@ def problems(texts: Dict[str, str], contract: Dict[str, Any], back: Dict[str, An
             out.append("names actions_unmarked %s: STALE, the JS no longer hands it to ACTIONS or boardacts.PATHS lists it now. Remove it from %s." % (path, CONTRACT_REL))
         elif not str(why).strip():
             out.append("names actions_unmarked %s: no reason. %s" % (path, HOW))
-    unseen = sorted(path for path in back["actions"] if not any(scan.calls[name].get(path) for name in files))
+    waiting = {path for path, found in (contract.get("routes", {}).get("post") or {}).items() if isinstance(found, dict) and str(found.get("no_caller", "")).strip()}  # a route whose contract entry says why no page calls it yet: no file has it
+    unseen = sorted(path for path in back["actions"] if path not in waiting and not any(scan.calls[name].get(path) for name in files))
     if unseen:
         out.append("names action paths: STALE, boardacts.PATHS lists %s and no front-end file has the path. Remove it from boardacts.PATHS." % ", ".join(unseen))
 

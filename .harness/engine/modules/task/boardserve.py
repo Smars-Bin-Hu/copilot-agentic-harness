@@ -83,6 +83,7 @@ from . import tasksize
 from . import wallpaper
 from . import superact, superbrain, supercontext, superdirect, superfacts, superhome, superpreview, superroute, superview, taskreopen
 from . import superday, superjournal, superlearn, superloops, superrun
+from . import subagents as subagents_state
 from . import taskagents
 from . import accept, autorun, boardacts, boardpairs, autorun_board, boardterm, chatask, chatnew, chatsend, common, gatereview, health, intake, mdtree, task as task_ops, taskarchive, taskboard, taskdesk, taskfiles, taskhtml, taskinbox, taskinsight, tasklife, tasksub, taskreview, vslink
 from . import ready as readiness
@@ -96,7 +97,7 @@ KNOWN_POST = frozenset((
     "/api/desk", "/api/doctor-again", "/api/draft", "/api/export", "/api/file", "/api/fileop", "/api/gh", "/api/guardon", "/api/hook-ack", "/api/host", "/api/inbox",
     "/api/intake", "/api/integrity", "/api/kb", "/api/language", "/api/live", "/api/machine", "/api/making", "/api/meter", "/api/pair", "/api/queue",
     "/api/reach", "/api/ready", "/api/reboard", "/api/reopen", "/api/report/save", "/api/resume", "/api/rewind", "/api/rounds", "/api/run", "/api/send", "/api/setting",
-    "/api/setup", "/api/shutdown", "/api/skill", "/api/status", "/api/steer", "/api/stop", "/api/super", "/api/super/ask", "/api/super/history",
+    "/api/setup", "/api/shutdown", "/api/skill", "/api/status", "/api/steer", "/api/stop", "/api/subagents", "/api/super", "/api/super/ask", "/api/super/history",
     "/api/super/history/act", "/api/super/learned", "/api/super/loops", "/api/super/preview", "/api/super/pulse", "/api/super/recharge", "/api/super/route", "/api/super/seen", "/api/super/send",
     "/api/super/settings", "/api/super/day", "/api/super/talk", "/api/super/undo", "/api/super/unqueue", "/api/tell", "/api/term", "/api/title", "/api/undo", "/api/unqueue", "/api/verdict", "/api/void", "/api/wall",
     "/api/wallfolder", "/api/wallpick", "/api/stream", "/api/state", "/api/notice", "/api/part", "/api/look",
@@ -2847,7 +2848,7 @@ class Board:
         result = autorun.turn_on(self.root, task, reader=lambda _asked: str(data.get("code", "")), interactive=True, out=out, force=still, options=options)
         noted(self.root, task, "autorun on")
         self.link.start_order(task, options["manager_model"])
-        return {"autorun": result["autorun"], "next": say("autorun.board.started"), "open_steps": result["open_steps"], "max_steps": result["max_steps"], "minutes": result["minutes"], "budget": result["budget"]}
+        return {"autorun": result["autorun"], "next": say("autorun.board.started"), "open_steps": result["open_steps"], "max_steps": result["max_steps"], "minutes": result["minutes"], "credits": result["credits"]}
 
     def autorun_form(self, task: str, models: List[Dict[str, Any]], still: bool) -> Dict[str, Any]:
         found = autorun_board.form(self.root, task, models)
@@ -2860,7 +2861,7 @@ class Board:
                 raise Preview(asked)
 
             try:
-                autorun.turn_on(self.root, task, reader=stop, interactive=True, out=out, force=still, options={"budget": None})
+                autorun.turn_on(self.root, task, reader=stop, interactive=True, out=out, force=still, options={})
             except Preview as asked:
                 found["screen"], found["ask"] = [line for line in out.getvalue().splitlines() if line.strip()], asked.asked
             except CommandError as error:
@@ -2882,6 +2883,22 @@ class Board:
         except Exception:  # noqa: BLE001 - the run is off; the person may stop the chat in VS Code
             pass
         return {"autorun": result["autorun"], "next": result["next"], "chat_stopped": stopped}
+
+    def subagents(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """`POST /api/subagents {task, review?, workers?, credits?}` (the paired browser, no code, like `review set`): what is given is set, what is left out stays; `credits: null` is no limit.
+        The result is `{task, subagents: <status>}`. Raises (the page shows it) when a value is out of range, the task is closed, or the body has an `autorun` field (autorun has its own switch for now)."""
+        if "autorun" in data:
+            raise CommandError(say("subagents.set.autorun"))
+        task = task_ops.resolve(self.root, str(data.get("task", "")))
+        result = subagents_state.set_by_person(
+            self.root, task, data.get("review"), data.get("workers"), data["credits"] if "credits" in data else subagents_state.KEEP, by="board", interactive=True,
+        )
+        noted(self.root, task, "subagents set")
+        return result
+
+    def subagents_view(self, task: str) -> Dict[str, Any]:
+        """`GET /api/subagents?task=T`: the steps of the plan with their files, the worker calls of the run ledger with their summaries, and the status (SUBAGENTS-API section 4). A read."""
+        return subagents_state.view(self.root, task_ops.resolve(self.root, task))
 
     def autorun_card(self, task: str) -> Dict[str, Any]:
         """The run card of the task page: `autorun_board.card`. A read; the paired browser only, as the other two."""
@@ -3217,6 +3234,14 @@ def handler_for(board: Board) -> type:
                     return self.answer(200, {"ok": True, "card": board.autorun_card(found)})
                 except Exception as error:  # noqa: BLE001 - the page keeps what it shows
                     return self.answer(404, {"ok": False, "error": str(error)})
+            if path == "/api/subagents":  # the Subagents panel of a task page: the steps with their files, the worker calls with their summaries, the status. A read for the paired browser
+                if not board.paired(self.token()):
+                    return self.send(403, json.dumps({"error": say("serve.pair.needed"), "unpaired": True}).encode("utf-8"), "application/json; charset=utf-8")
+                try:
+                    found = parse_qs(urlparse(self.path).query).get("task", [""])[0]
+                    return self.answer(200, {"ok": True, **board.subagents_view(found)})
+                except Exception as error:  # noqa: BLE001 - the page keeps what it shows
+                    return self.answer(404, {"ok": False, "error": str(error)})
             shown = re.fullmatch(r"/tasks/([^/]+)/performance", path)
             if shown:  # the Agent Performance Review page (1.7.41): read only, drawn when asked
                 try:
@@ -3431,7 +3456,7 @@ def handler_for(board: Board) -> type:
                     return self.answer(200, {"ok": True, **result})
                 except Exception as error:  # noqa: BLE001 - a refusal is shown on the page, as the terminal shows it
                     return self.answer(409, {"ok": False, "error": str(error)})
-            if path in ("/api/send", "/api/steer", "/api/queue", "/api/unqueue", "/api/stop", "/api/resume", "/api/compact", "/api/draft", "/api/setting", "/api/chatconfig", "/api/undo", "/api/rewind", "/api/verdict", "/api/export", "/api/confirm", "/api/answer", "/api/title", "/api/bgstop", "/api/guardon"):  # talk to the chat, its settings, the Gate verdicts: the paired browser, nothing else
+            if path in ("/api/send", "/api/steer", "/api/queue", "/api/unqueue", "/api/stop", "/api/resume", "/api/compact", "/api/draft", "/api/setting", "/api/chatconfig", "/api/undo", "/api/rewind", "/api/verdict", "/api/export", "/api/confirm", "/api/answer", "/api/title", "/api/bgstop", "/api/guardon", "/api/subagents"):  # talk to the chat, its settings, the Gate verdicts, the Subagents switches: the paired browser, nothing else
                 if not board.paired(self.token()):
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
                 try:

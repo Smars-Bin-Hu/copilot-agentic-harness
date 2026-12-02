@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import argparse
+import contextlib
 import io
 import json
 from datetime import datetime, timedelta, timezone
@@ -10,7 +12,7 @@ from typing import Any, Dict, List, Optional
 
 import support  # noqa: F401  (puts the engine on sys.path)
 from core import tasks
-from modules.task import autorun, task as task_ops, tasklife
+from modules.task import autorun, subagents, task as task_ops, tasklife
 from modules.task.common import CommandError
 from support import payload, pre_tool
 from taskcase import NAME, SESSION, TASK, TaskCase
@@ -28,8 +30,16 @@ class AutorunCase(TaskCase):
 
     def on(self, code: Optional[str] = None, out: Any = None, options: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         typed = code if code is not None else autorun.code_source(self.root, TASK, self.data())[:6]
-        found = {"budget": None} if options is None else options  # the board's form: nothing but the code is asked
+        found = {} if options is None else options  # the board's form: nothing but the code is asked
         return autorun.turn_on(self.root, NAME, reader=lambda _prompt: typed, interactive=True, out=out or io.StringIO(), force=True, options=found)  # these tests are about autorun; whether the agent has stopped is tested in test_tasklife
+
+    def own_budget(self, add: float) -> None:
+        """A run that has a spend limit of its own in `.task/autorun.json`, as one switched on before the task had one limit: written by the code that writes the config, read again at every check."""
+        from core.autorunfiles import state_dir
+        from core.state import atomic_write
+
+        config = dict(autorun.config_of(self.root, TASK), budget=autorun.config_for({}, [], autorun.settings(self.root), {"base_credits": 0.0, "add_credits": add})["budget"])
+        atomic_write(state_dir(self.root, TASK) / autorun.CONFIG_FILE, config)
 
     def stop(self, **fields: Any) -> Dict[str, Any]:
         return self.hook(payload("Stop", SESSION, **fields))
@@ -288,44 +298,29 @@ class QuestionsAndConfigTests(AutorunCase):
         path.write_text("[1]", encoding="utf-8")
         self.assertEqual(autorun.config_of(self.root, TASK), {})
 
-    def test_the_recommended_budget(self) -> None:
-        self.assertEqual([autorun.recommend_budget(n) for n in (1, 20, 21, 60, 61, 500)], [500, 500, 1000, 1000, 2000, 2000])
-
     def test_turn_on_with_options_writes_the_config_and_the_run_state(self) -> None:
         self.prepare(todo="# TODO\n\n- [ ] a (model: m-big)\n- [ ] b\n")
-        self.on(options={"worker": {"default": "m-mid", "allowed": ["m-mid"]}, "manager_model": {"id": "m-low"}, "compact_percent": 50, "minutes": 90, "budget": {"base_credits": 12.5, "add_credits": 700}})
+        self.on(options={"worker": {"default": "m-mid", "allowed": ["m-mid"]}, "manager_model": {"id": "m-low"}, "compact_percent": 50, "minutes": 90})
         found = autorun.config_of(self.root, TASK)
         self.assertEqual(found["worker"], {"default": "m-mid", "allowed": ["m-mid", "m-big"]})
         self.assertEqual((found["schema_version"], found["compact_percent"], found["minutes"], found["manager_model"]), (1, 50, 90, {"id": "m-low"}))
-        self.assertEqual(found["budget"], {"base_credits": 12.5, "add_credits": 700})
+        self.assertIsNone(found["budget"], "the spend limit is the task's now (test_subagents)")
         run = self.run_state()
         for key, value in {"in_row": 0, "relay_wanted": "", "pit": None, "worker_calls": 0, "calls_since_tick": 0, "errors": 0, "pits": 0, "warnings": []}.items():
             self.assertEqual(run[key], value, key)
         self.assertNotIn("max_denies", run)
 
-    def test_without_options_the_terminal_asks_for_the_budget_as_a_numbered_choice(self) -> None:
+    def test_the_terminal_asks_for_the_code_and_nothing_about_a_spend_limit(self) -> None:
         self.prepare()
         code = autorun.code_source(self.root, TASK, self.data())[:6]
-        asked = []
-        answers = iter(["9", "3", code])  # a wrong number is asked again
+        asked: List[str] = []
 
         def reader(prompt: str) -> str:
             asked.append(prompt)
-            return next(answers)
+            return code
 
-        out = io.StringIO()
-        autorun.turn_on(self.root, NAME, reader=reader, interactive=True, out=out, force=True)
-        self.assertIn("1000", asked[1])
-        self.assertEqual(autorun.config_of(self.root, TASK)["budget"]["add_credits"], 1000)  # 2 steps: 500 recommended, 2 x 500
-        self.assertIn("1000", out.getvalue())
-
-    def test_an_empty_answer_takes_the_recommended_choice_and_one_is_no_limit(self) -> None:
-        self.prepare()
-        code = autorun.code_source(self.root, TASK, self.data())[:6]
-        autorun.turn_on(self.root, NAME, reader=lambda _p, _a=iter(["", code]): next(_a), interactive=True, out=io.StringIO(), force=True)
-        self.assertEqual(autorun.config_of(self.root, TASK)["budget"]["add_credits"], 500)
-        autorun.turn_off(self.root, NAME, interactive=True)
-        autorun.turn_on(self.root, NAME, reader=lambda _p, _a=iter(["1", code]): next(_a), interactive=True, out=io.StringIO(), force=True)
+        autorun.turn_on(self.root, NAME, reader=reader, interactive=True, out=io.StringIO(), force=True)
+        self.assertEqual(len(asked), 1)
         self.assertIsNone(autorun.config_of(self.root, TASK)["budget"])
 
     def test_max_steps_comes_from_the_number_of_steps(self) -> None:
@@ -352,20 +347,32 @@ class BudgetTests(AutorunCase):
         from unittest import mock
 
         self.prepare()
-        self.on(options={"budget": {"base_credits": 0, "add_credits": 100}})
+        self.on()
+        self.own_budget(100)
         with mock.patch.object(autorun, "credits_spent", return_value=100.0):
+            self.assertEqual(self.ended(), "budget")
+
+    def test_the_credits_limit_of_the_task_stops_it_the_same_way(self) -> None:
+        from unittest import mock
+
+        from modules.task import subagents
+
+        self.prepare()
+        self.on()
+        with mock.patch.object(subagents, "over", return_value=(100.0, 100)):
             self.assertEqual(self.ended(), "budget")
 
     def test_an_unreadable_spend_or_no_limit_never_stops_it(self) -> None:
         from unittest import mock
 
         self.prepare()
-        self.on(options={"budget": {"base_credits": 0, "add_credits": 100}})
+        self.on()
+        self.own_budget(100)
         with mock.patch.object(autorun, "credits_spent", return_value=None):
             self.assertEqual(self.ended(), "")
         self.assertEqual(self.run_state()["state"], "on")
         autorun.turn_off(self.root, NAME, interactive=True)
-        self.on(options={"budget": None})
+        self.on()
         with mock.patch.object(autorun, "credits_spent", return_value=10 ** 9):
             self.assertEqual(self.ended(), "")
 
@@ -452,34 +459,129 @@ class NextTextOrderTests(AutorunCase):
         self.assertEqual(self.text(), "")
 
 
+class StepScopeTests(AutorunCase):
+    def test_files_and_model_notes_are_cut_from_the_step_in_either_order(self) -> None:
+        todo = (
+            "# TODO\n\n- [ ] plain step\n- [ ] only model (model: m-a)\n- [ ] only files (files: DEV/a.sql, sub/b.md)\n"
+            "- [ ] both (files: ./DEV/c.sql,DEV\\d.sql, DEV/c.sql) (model: m-b)\n- [x] other way (model: m-c) (files: x.md)\n- [?] empty (files: )\n"
+        )
+        self.prepare(todo=todo)
+        steps = autorun.steps_of(self.root, TASK)
+        self.assertEqual([(step["text"], step["model"], step["files"]) for step in steps], [
+            ("plain step", "", []), ("only model", "m-a", []), ("only files", "", ["DEV/a.sql", "sub/b.md"]),
+            ("both", "m-b", ["DEV/c.sql", "DEV/d.sql"]), ("other way", "m-c", ["x.md"]), ("empty", "", []),
+        ])
+        self.assertEqual([step["n"] for step in steps], [1, 2, 3, 4, 5, 6])
+        self.assertEqual([step["done"] for step in steps][3:5], [False, True])
+
+    def test_the_models_of_the_steps_are_still_the_allowed_workers(self) -> None:
+        self.prepare(todo="# TODO\n\n- [ ] a (files: DEV/a.sql) (model: m-x)\n")
+        self.on()
+        self.assertEqual(autorun.config_of(self.root, TASK)["worker"]["allowed"], ["m-x"])
+
+
 class WorkerCallTests(AutorunCase):
-    OPTIONS = {"worker": {"default": "m-mid", "allowed": ["m-mid", "m-big"]}, "budget": None}
+    OPTIONS = {"worker": {"default": "m-mid", "allowed": ["m-mid", "m-big"]}}
 
     def call(self, **tool_input: Any) -> Optional[str]:
         """A worker call after the one before has ended (one worker at a time: `test_one_worker_at_a_time`)."""
-        autorun.worker_done(self.root, TASK)
+        autorun.ledger_end(self.root, TASK)
         return autorun.on_subagent_call(self.root, TASK, tool_input)
 
     def test_one_worker_at_a_time(self) -> None:
-        """2026-12-01, a real run: the scheduler called two workers at once, and the run ledger gave the second one's files and Credits to the wrong call. A second call while
-        one runs is refused (not counted, the step is not parked); the end of the call, or the scheduler's Stop, lets the next one through."""
+        """2026-12-01, a real run: the scheduler called two workers at once, and the run ledger gave the second one's files and Credits to the wrong call. With the default (workers 1) a second call
+        while one runs is refused (not counted, the step is not parked); only the end of that worker (its Stop, its SubagentStop, or the return of a call that ran inside) lets the next one through."""
         self.prepare()
         self.on(options=self.OPTIONS)
-        self.assertIsNone(autorun.on_subagent_call(self.root, TASK, {"model": "m-mid"}))
-        busy = autorun.on_subagent_call(self.root, TASK, {"model": "m-mid"})
+        self.assertIsNone(autorun.on_subagent_call(self.root, TASK, {"model": "m-mid", "prompt": "step one"}, "toolu_one"))
+        busy = autorun.on_subagent_call(self.root, TASK, {"model": "m-mid", "prompt": "step one"}, "toolu_two")
         self.assertEqual(busy, autorun.say("autorun.deny.busy"))
         run = self.run_state()
-        self.assertEqual((run["worker_calls"], run["calls_since_tick"], run["worker_open"]["call"], run["state"]), (1, 1, 1, "on"))
-        autorun.worker_done(self.root, TASK)
-        self.assertNotIn("worker_open", self.run_state())
+        self.assertEqual((run["worker_calls"], run["calls_since_tick"], autorun.workers_for(self.data()), run["state"]), (1, 1, 1, "on"))
+        self.assertEqual([(key, call["n"], call["kind"]) for key, call in run["calls"].items()], [("toolu_one", 1, "worker")])
+        self.stop()  # the scheduler's turn ends: on the CLI the worker runs on, so its slot is not freed
+        self.assertEqual(list(self.run_state()["calls"]), ["toolu_one"])
+        autorun.ledger_end(self.root, TASK)
+        self.assertEqual(self.run_state()["calls"], {})
         self.assertIsNone(autorun.on_subagent_call(self.root, TASK, {"model": "m-mid"}))
-        self.assertIn("worker_open", self.run_state())
-        self.stop()  # the scheduler's turn ends: no worker of it runs any more
+
+    def test_a_run_begun_with_worker_open_is_read_as_one_call(self) -> None:
+        """A run that was on before the calls were kept holds `worker_open`: it is one call, it holds the slot, and the end of the worker frees it."""
+        self.prepare()
+        self.on(options=self.OPTIONS)
+        data = json.loads((self.task / ".task" / "task.json").read_text(encoding="utf-8"))
+        data["autorun"]["worker_open"] = {"call": 4, "at": autorun.utc_now()}
+        data["autorun"].pop("calls")
+        data["autorun"]["worker_calls"] = 4
+        (self.task / ".task" / "task.json").write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(autorun.on_subagent_call(self.root, TASK, {"model": "m-mid"}), autorun.say("autorun.deny.busy"))
         self.assertNotIn("worker_open", self.run_state())
+        self.assertEqual([call["n"] for call in self.run_state()["calls"].values()], [4])
+        autorun.ledger_end(self.root, TASK)
+        self.assertIsNone(autorun.on_subagent_call(self.root, TASK, {"model": "m-mid"}))
+
+    def set_workers(self, workers: int) -> None:
+        subagents.set_by_person(self.root, NAME, workers=workers, interactive=True)
+
+    def test_workers_lets_that_many_workers_run_and_refuses_the_next(self) -> None:
+        self.prepare()
+        self.set_workers(2)
+        self.on(options=self.OPTIONS)
+        self.assertNotIn("parallel", self.run_state())
+        self.assertNotIn("parallel", autorun.config_of(self.root, TASK))
+        self.assertIsNone(autorun.on_subagent_call(self.root, TASK, {"model": "m-mid", "prompt": "a"}, "toolu_a"))
+        self.assertIsNone(autorun.on_subagent_call(self.root, TASK, {"model": "m-mid", "prompt": "b"}, "toolu_b"))
+        busy = autorun.on_subagent_call(self.root, TASK, {"model": "m-mid", "prompt": "c"}, "toolu_c")
+        self.assertEqual(busy, autorun.say("autorun.deny.busy_parallel", open=2, max=2))
+        self.assertEqual(sorted(self.run_state()["calls"]), ["toolu_a", "toolu_b"])
+        self.assertEqual(autorun.status(self.root, TASK)["running"], 2)
+
+    def test_a_run_begun_with_parallel_reads_it_as_workers(self) -> None:
+        self.prepare()
+        self.on(options=self.OPTIONS)
+        data = json.loads((self.task / ".task" / "task.json").read_text(encoding="utf-8"))
+        data["autorun"]["parallel"] = 2
+        (self.task / ".task" / "task.json").write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(autorun.workers_for(self.data()), 2)
+        self.assertIsNone(autorun.on_subagent_call(self.root, TASK, {"model": "m-mid", "prompt": "a"}, "toolu_a"))
+        self.assertIsNone(autorun.on_subagent_call(self.root, TASK, {"model": "m-mid", "prompt": "b"}, "toolu_b"))
+        self.assertEqual(autorun.on_subagent_call(self.root, TASK, {"model": "m-mid", "prompt": "c"}, "toolu_c"), autorun.say("autorun.deny.busy_parallel", open=2, max=2))
+
+    def test_the_cli_has_no_parallel_flag(self) -> None:
+        from modules.task import commands
+
+        parser = argparse.ArgumentParser()
+        commands.register_task(parser.add_subparsers())
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            parser.parse_args(["task", "autorun", "on", "--parallel", "2"])
+        self.assertTrue(parser.parse_args(["task", "autorun", "on"]).person_only)
+
+    def test_calls_that_run_without_autorun_go_on_when_it_is_switched_on(self) -> None:
+        self.prepare()
+        self.set_workers(2)
+        self.assertIsNone(autorun.on_subagent_call(self.root, TASK, {"prompt": "a"}, "toolu_a"))
+        self.on(options=self.OPTIONS)
+        run = self.run_state()
+        self.assertEqual((list(run["calls"]), run["worker_calls"]), (["toolu_a"], 1))
+        self.assertIsNone(autorun.on_subagent_call(self.root, TASK, {"model": "m-mid", "prompt": "b"}, "toolu_b"))
+        self.assertEqual(sorted(call["n"] for call in self.run_state()["calls"].values()), [1, 2])
+
+    def test_a_call_open_too_long_is_lost_and_frees_its_slot(self) -> None:
+        self.prepare()
+        self.on(options=self.OPTIONS)
+        self.assertIsNone(autorun.on_subagent_call(self.root, TASK, {"model": "m-mid", "prompt": "a"}, "toolu_a"))
+        autorun.ledger_start(self.root, TASK, {"prompt": "a"}, "s", 1, "toolu_a")
+        data = json.loads((self.task / ".task" / "task.json").read_text(encoding="utf-8"))
+        data["autorun"]["calls"]["toolu_a"]["at"] = (datetime.now(timezone.utc) - timedelta(minutes=45)).isoformat()
+        (self.task / ".task" / "task.json").write_text(json.dumps(data), encoding="utf-8")
+        self.assertIsNone(autorun.on_subagent_call(self.root, TASK, {"model": "m-mid", "prompt": "b"}, "toolu_b"))
+        ends = [row for row in autorun.ledger_read(self.root, TASK) if row["event"] == "end"]
+        self.assertEqual([(row["call"], row["result"]) for row in ends], [(1, "lost")])
+        self.assertEqual(list(self.run_state()["calls"]), ["toolu_b"])
 
     def test_1_not_on(self) -> None:
         self.prepare()
-        self.assertIn("autorun 已经关了", self.call(model="m-mid"))
+        self.assertEqual(self.call(model="m-mid"), autorun.say("subagents.deny.off"))
 
     def test_2_a_fact_ends_the_run(self) -> None:
         self.prepare()

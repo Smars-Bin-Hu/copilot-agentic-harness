@@ -16,7 +16,7 @@ board-order: 7
 
 Autorun is a mode of a task. The default agent does not do the steps itself: it calls the `worker` once per step of `TODO.md`, ticks the step, and goes on. A step that cannot be settled is parked (`[?]`) with its question in `QUESTIONS.md`. The questions are asked together at the end.
 
-It hands over control, so only the user can switch it on: the board's Start button, or `harness task autorun on` in their own terminal (they read the steps and limits, and type the code). You cannot.
+It hands over control, so only the user can switch it on: the board's Start button, or `harness task autorun on` in their own terminal (they read the steps and limits, and type the code). You cannot. How many workers run at once is the task's workers switch, set only by the person: `harness task subagents set --workers 2` (1 is off; with autorun on it means one at a time). The spend limit is the task's Credits limit (`harness task subagents set --credits N`); at the limit the run stops with `budget`. When Copilot's record of the spend cannot be read, the limit does not stop calls.
 
 The file formats (`TODO.md`, `QUESTIONS.md`) and who may write what are in [workspace.instructions.md](../../instructions/workspace.instructions.md).
 
@@ -51,13 +51,13 @@ All are needed before switching on. `cannot_turn_on` of `harness task autorun st
 
 You only schedule and keep the record. Take the first open step (not `[x]`, not `[?]`) and:
 
-1. Call `worker` with the step text and the task path. If the step has `(model: x)`, that is its model.
+1. Call `worker` with the step's whole line copied unchanged from `TODO.md`, then the task path. If the step has `(model: x)`, that is its model; otherwise the first refusal names the default one, and you call again with it. When workers is 2 or more (`harness task autorun status` shows the number as `parallel`), see [Parallel workers](#parallel-workers) below.
 2. Read the reply. The worker must have run the check the step's SOP names and reported the result. If it did not, call it again for the check.
 3. Tick the step in `TODO.md`, update `TASK.md`, and add one line to `LOG.md`. Every step gets its line, with no exception. Go to the next step.
 
-Three hard rules:
+Four hard rules:
 
-- **A failed call is retried once.** A worker call that fails is called again. If it fails again, mark the step `[?]`, write the reason into `QUESTIONS.md` with `took: none`, and go on.
+- **A failed call is retried once.** A worker call that fails is called again. A reply with `REFUSED:` and no `DONE:` is not a failed call: see the table in Parallel workers. If it fails again, mark the step `[?]`, write the reason into `QUESTIONS.md` with `took: none`, and go on.
 - **`QUESTION:` goes into the file.** A reply `QUESTION: <q> | took: <x or none>` is written into `QUESTIONS.md` as the next `Qn`. `took: none`: mark the step `[?]` and go on. Otherwise tick the step and keep the question for the end.
 - **A held call does not park a step.** A `[held: ...]` line in `QUESTIONS.md` (`took: held`) is written by a hook. If the worker finished the step another way, tick it. Only the worker's own `took: none` parks a step.
 - **You never fix a finding.** Reviewer findings go to the worker as its next call. You do not change `DEV/` yourself.
@@ -65,9 +65,32 @@ Three hard rules:
 Also:
 
 - Do not ask the user, do not wait, do not promote. Do not change the confirmation line of `REQ.md`.
-- A call the gate refuses is not a stop. Mark the step `[?]` and go on. The exception: a worker call refused because autorun is off. Stop at once, do not park the remaining steps, and tell the user.
+- **A refused call: do what the refusal says.** Park the step (`[?]`) only when the refusal says so, or when the same refusal comes again with nothing else running (not for busy, overlap, claimed or unbound). Do not go round a refusal. The table in [Parallel workers](#parallel-workers) lists the refusals and what to do. The exception: a refusal that says workers and autorun are off. Stop at once, do not park the remaining steps, and tell the user.
 - **When no open step is left**: ask all open questions at once, with one `ask_user` (the hook lets it through only now). Write each answer into `QUESTIONS.md`, turn the `[?]` back to `[ ]`, and go on with them.
 - **When every step is ticked and no question is open** (held lines included: ask them first, even when every step is ticked): run the independent check (`harness task review start`, call `reviewer`). Send its findings to the worker. Then `harness task promote --dry-run`, give the user the link to `PROMOTE-PLAN.diff`, and stop. When `DEV/` holds only `DEV/_server/`, there is no promote: run the scripts on DEV where a tool pack's skill says so and record what they printed (`RUNS/DEV/`); where only the user may run them, `harness task handoff run`; then stop.
+
+### Parallel workers
+
+Only when the task's workers switch is 2 or more (the person sets it: `harness task subagents set --workers 2`; you cannot). With 1, call one worker at a time as above.
+
+- One step goes to one worker. Start the call message with the step's whole line copied unchanged from `TODO.md` (`(files: ...)` included): the engine finds the step by that text and holds its files. A paraphrase finds no step.
+- A step that changes files ends with `(files: path, path)`. Two steps that list the same file never run at the same time: the call for the second is refused (overlap).
+- Take up to N open steps whose files do not overlap and that do not need each other's result, and call a worker for each **in the same reply**. Only then do they run together. N is the workers number.
+- A step with no `(files: ...)` that changes files: call one worker for it while no other worker runs, and wait for its reply. Never do it yourself.
+- Read the `DONE:`, `REFUSED:` and `QUESTION:` lines of each reply and nothing else. Tick each step, update `TASK.md` and add the `LOG.md` line when its own worker replies, as in B.
+- The call is refused, the step is not. A refused call does not park the step. You cannot wait: read the replies you have or do other work, then call again; with nothing else to do, end the turn and the run goes on. Do not call again at once.
+
+| Refusal says | What to do |
+| --- | --- |
+| busy (N calls are running) | Read the replies you have or do other work, then call again for this step |
+| overlap (another step holds a file this step lists) | Call another step whose files are free; call this one again after that worker replies |
+| claimed, or a reply has `REFUSED:` for a file a running worker holds | Not a failed call. Do not go round it and do not re-split the step. After that worker ends, call a worker for this step again |
+| unbound (a write refused: the step of the session is not known) | Not a failed call. Call the step again after the other workers end; do not park it for this |
+| stalled (nothing moved in the last calls) | Park the step with its question, go on with the next |
+| pit (end this turn) | End the turn; the run goes on after a short stop |
+| model (not allowed) | Call again with the model the refusal names |
+| off, ended | Stop; do not park the other steps; tell the user |
+| Credits limit reached | Stop calling; do not park the open steps; tell the user in one line; the run ends with `budget` |
 
 ### C. Park, do not stop
 
@@ -82,7 +105,7 @@ The code judges the stops (table below). You park a step; you do not stop the ru
 | `stalled` | Several rounds with no progress (a parked step counts as progress) |
 | `time` | The time limit passed |
 | `steps` | Pushes plus relays reached the cap (based on the number of steps) |
-| `budget` | The spend limit the user chose is reached |
+| `budget` | The task's Credits limit is reached |
 | `error` | The board's relay failed three times in a row |
 | `person` | The user switched it off or pressed stop |
 | `agent` | You ran `autorun off` because going on would do harm |
@@ -91,7 +114,7 @@ The numbers are under `autorun` in `.harness/policies/task.json`. The board show
 
 ## Gotchas
 
-- **Do not take a detour around a refusal.** Park the step.
+- **Do not take a detour around a refusal.** Do what it says (see the table in Parallel workers); park the step only as the rules say.
 - **Do not change `PLAN.md`.** A change ends the approval and the run stops.
 - **Do not tick a step the worker did not finish.** The reviewer and the user check it.
 - **Do not settle a trade-off the plan does not cover.** The worker takes a safe way and reports it in `took`, or you park the step. The user decides at the end.
@@ -103,6 +126,7 @@ The numbers are under `autorun` in `.harness/policies/task.json`. The board show
 | Issue | Solution |
 | --- | --- |
 | `task autorun on` says it cannot be switched on | Supply what it lists |
+| A worker call is refused busy, overlap or claimed | Read the replies you have or do other work, then call again. Do not park the step, do not split it |
 | The run stopped | `harness task autorun status`, read `stopped`, tell the user |
 | You must stop it | `harness task autorun off --reason "<why>"` |
 | The user is back and wants it to go on | They switch it on again (Start, or `harness task autorun on`) |

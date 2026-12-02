@@ -183,7 +183,9 @@ class BudgetReadTests(AutorunCase):
         self.prepare()
         home = Home(self, SESSION)
         home.add(usage(500.0))  # spent before the run: not counted
-        self.on(options={"budget": budget})
+        self.on()
+        if budget:
+            self.own_budget(budget["add_credits"])  # the run's own limit, as an older `autorun on` made it
         return home
 
     def test_the_limit_reached_ends_the_run_with_budget(self) -> None:
@@ -213,7 +215,7 @@ class LedgerCreditsTests(AutorunCase):
         self.prepare()
         home = Home(self, SESSION)
         home.add(usage(500.0))
-        self.on(options={"budget": None})
+        self.on()
         autorun.ledger_start(self.root, TASK, {"prompt": "x"}, SESSION)
         home.add(started("a1", "worker") + usage(4.5, "a1") + usage(1.0))
         autorun.ledger_end(self.root, TASK, "DONE: x | files: - | check: none")
@@ -224,7 +226,7 @@ class LedgerCreditsTests(AutorunCase):
     def test_an_unreadable_file_leaves_credits_empty(self) -> None:
         self.prepare()
         home = Home(self, SESSION)
-        self.on(options={"budget": None})
+        self.on()
         autorun.ledger_start(self.root, TASK, {"prompt": "x"}, SESSION)
         home.path().unlink()
         autorun.ledger_end(self.root, TASK, "DONE: x")

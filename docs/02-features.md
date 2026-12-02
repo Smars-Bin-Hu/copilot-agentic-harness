@@ -109,13 +109,15 @@ Nothing is checked by default. When you pick a number under **Independent review
 
 ## Subagents
 
-There are two only, both switched on by you; the agent cannot switch them on.
+There are three, all switched on by you; the agent cannot switch them on.
 
 - **reviewer**: the independent check. It needs a task, a `[review]=n` you wrote, and `task review start` first.
 - **mapper**: reading in parallel chunks, read only. It needs you to type `/generic-mapreduce`; see below.
-- **worker**: does one step of `TODO.md` in autorun. Only the default agent of a task with autorun on can call it; see [autorun](#autorun-working-down-the-list-beta-only-you-can-switch-it-on).
+- **worker**: does one step of `TODO.md`. The default agent of a task calls it when you have set workers to 2 or 3, or when autorun is on; see [Workers](#workers-changing-files-in-parallel).
 - Every other subagent is refused. The board's `super` chat is not a subagent: see [the super agent view](#the-super-agent-view). A session in admin mode cannot call a subagent.
 - The platform's own semantic search is a tool and is not under this limit.
+
+The switches of a task are set in one place: `harness task subagents set` (terminal only, no code). `harness task subagents status` shows them: the independent checks, the workers, the Credits limit, the Credits spent, and whether the limit is reached. The board's Subagents window for the same switches comes with the front-end work; until then use the commands.
 
 ### Reading in parallel chunks: `/generic-mapreduce`
 
@@ -128,20 +130,39 @@ For a job that needs a lot of reading and can be split into parts that have noth
 - **What it does not do**: changing files in parallel. The reason: a target repository cannot be run, so nothing can judge whether the merged result is right.
 - No task has to be open first. The skill is in [.github/skills/generic-mapreduce/](../.github/skills/generic-mapreduce/).
 
+### Workers: changing files in parallel
+
+Workers are the way files are changed in parallel. They do not need autorun.
+
+- **Switch**: `harness task subagents set --workers 2` or `--workers 3` (the most at once; the top is `subagents.max_workers` in `task.json`). `--workers 1` is off for manual use: with autorun off, a worker call is refused and the reason says how to switch workers on; autorun still runs one worker at a time. **Default: workers 1 (off) until you set it.**
+- **Which steps run together**: a step of `TODO.md` that changes files ends with `(files: path, path)`: paths relative to the task folder, separated by commas, at the end of the step line, with or without `(model: ...)` in any order. A step that only reads has none. The agent writes it when it writes the plan (check it before you approve); you can edit it like any step. The default agent calls one worker per step, in the same reply, for steps whose files do not overlap. A step with no `(files: ...)` goes alone, while no other worker runs.
+- **Two steps that share a file never run at once**: the call for the second is refused, and the reason names the running step. The call is refused, not the step: it is called again after the first worker replies.
+- **Held files, two rules**: the files a step lists in `(files: ...)` are held for its worker from the call on, and another step that lists one of them is refused until that worker ends. A file outside every list belongs to the first worker that writes it, until that worker ends. A worker writes only files no other running worker holds; a write to a held file is refused, and the worker reports it with a `REFUSED:` line.
+- **What is kept for each call**: the files the worker wrote, its own Credits and its summary line (its `DONE:` line). The main agent reads only that line. With several workers at once the files are the ones the hooks saw, so a write through the terminal is not counted.
+- **What it does not do**: it does not judge the merged result. A target repository cannot be run, so each step's check stands alone.
+
+### Credits limit: one limit for the whole task
+
+- **Set it**: `harness task subagents set --credits N` (a whole number from 1); `--credits none` takes the limit away. Only you can set it. **Default: no limit until you set one.** `harness task subagents status` shows the workers and the limit.
+- **What it counts**: the Credits of the main agent and of every subagent of the task, from Copilot's own session record.
+- **At the limit**: every subagent call is refused (the reviewer too, so raise the limit before an independent check), and the reason says how much is spent and how to raise the limit. The agent is told to wrap up and say where the work stands. Your own messages still go through. With autorun on, the run stops (reason `budget`).
+- **With an API key instead of Copilot**, Copilot records 0 Credits, so the spend reads 0 and the limit stops nothing. When the record cannot be read at all, the status says so and the limit stops nothing.
+
 ## autorun: working down the list (beta; only you can switch it on)
 
 After the plan is approved, what is left is doing it step by step. Autorun lets the agent work down `TODO.md` without you watching every step, and you come back to one whole diff.
 
 - **Who does what**: the default agent only schedules. For each open step it calls the subagent `worker`, which does that one step in a fresh context and hands back one line. The run does not fill up one long chat.
-- **Only you can switch it on**: on the task page press **Start autorun**, or run `harness task autorun on` in a terminal. You pick the scheduler model and the worker model, the compact percent, the minutes and a spend limit, then type the code. When an agent runs this command, it is refused.
+- **Only you can switch it on**: on the task page press **Start autorun**, or run `harness task autorun on` in a terminal. You pick the scheduler model and the worker model, the compact percent and the minutes, then type the code. When an agent runs this command, it is refused.
 - **Which models**: the scheduling chat must use a Claude model. With a GPT model the Claude worker gets no file tools. The Start form offers Claude models only.
-- **Spend limit**: no limit, or the recommended Credits, or twice or four times that. The limit is per run and is kept in the task, not in a policy.
+- **Spend limit**: autorun has none of its own. The run stops at the task's [Credits limit](#credits-limit-one-limit-for-the-whole-task).
+- **Parallel workers**: autorun follows the task's workers switch. With workers at 1 it runs one worker at a time; with 2 or 3, workers on steps whose files do not overlap run together, as in [Workers](#workers-changing-files-in-parallel).
 - **What Start does**: it compacts the chat if it has history, then sends `/harness-autorun` with the model you chose.
 - **Needed before switching on**: an approved plan, unticked steps in `TODO.md`, and independent checks (`[review]=n`, n at least 1). Type `/harness-autorun`, and the agent takes you through getting these ready.
 - **A step that cannot be settled is parked**: it is marked `[?]` and its question goes to `QUESTIONS.md`; the run goes on with the next step. A call the gate holds for you is listed there as `[held: ...]` and does not park the step. All questions are asked once, at the end, before the independent check.
 - **Three layers keep it going**: (1) the scheduler calls the worker step by step; (2) when the scheduler wants to stop early, the Stop hook looks at the facts and pushes it on; (3) the board relays when the chat stops (after 15 seconds, same model), waits 60, 300 and 900 seconds after an error and stops after 3, and at the compact percent it has the chat end its turn and sends `/compact` (a pit stop). With no board there is no relay.
 - **The run card** (on the task page): steps done, parked and left, spend of the limit, time left, relays, pit stops, warnings and questions. The step list comes from the run ledger `.task/autorun-run.jsonl`, written by code: one start line and one end line per worker call. A click on a step opens Trace at that call. **Stop** is on the card.
-- **When it stops** (the code judges all of these): `done`; `plan` (the plan changed); `review` (the checks are used up without a pass); `handoff` (you must run something outside); `stalled` (3 calls in a row with no progress); `time`; `steps` (the cap of calls); `budget` (the spend limit); `error` (3 relay errors); `person` (you stopped it); `agent` (going on would do harm). A refusal by the gate no longer stops the run.
+- **When it stops** (the code judges all of these): `done`; `plan` (the plan changed); `review` (the checks are used up without a pass); `handoff` (you must run something outside); `stalled` (3 calls in a row with no progress); `time`; `steps` (the cap of calls); `budget` (the task's Credits limit); `error` (3 relay errors); `person` (you stopped it); `agent` (going on would do harm). A refusal by the gate no longer stops the run.
 - **The scope stays the same**: the default agent writes only `TODO.md`, `TASK.md`, `LOG.md` and `QUESTIONS.md`; the worker writes the rest of the task folder. Git and the target repositories stay out of reach as before. Nothing is written back on the way.
 - **A worker's confirmation shows on the board.** When a tool of the worker needs a yes, you can approve it on the board.
 - **When it is done**: the write-back still needs your `task approve-promote`. The reason for the stop shows on the board (`task list`).
@@ -221,6 +242,7 @@ Ask in your own words; the agent picks the skill (it asks first for the ones mar
 | Keep what a task taught for the next time | `generic-capture-knowledge` (asks first) |
 | Check code against your company's standards | `generic-code-standards` (asks first) |
 | Read a lot in parallel | `/generic-mapreduce` (you start it) |
+| Change files in parallel | `harness task subagents set --workers 2` |
 | Work a long goal over many sessions | `/generic-goal-driven` (you start it) |
 | Let the agent work down a list unattended (beta) | `/harness-autorun`; start it on the task page |
 | Turn a routine you repeat into skills | `generic-workflow-design` (asks first), then `/generic-workflow-build` (you start it) |
@@ -250,7 +272,7 @@ The third button of the board's header. It is never the default and the board do
 **The command deck** (1.8.25): the view fills the window, with a thin green edge that says you are in the super agent's mode (red when the agent host is not connected). The board's own buttons (search, settings, terminal, stop, the round buttons) are not there: **—** at the top left minimizes the mode to a small lit pill at the bottom right of the board, and a click on the pill brings it back as you left it. A click on the super agent in the middle of the bridge puts the chat back to All.
 
 - **The bridge**, above the chat: the super agent and a line to each open task, the subagents a task runs now as small circles under it, a dot moving where work goes on. With many tasks they are grouped (error, waits for you, working, paused) and the rest of a group is one **+N** that lists them. A click on an avatar sends your next words straight to that task's chat (**To:** in the input); a right click opens its menu. **Closed N** lists the closed tasks.
-- **Left: Waiting for you and Agents running.** The tree shows each open task, what a working task does now (its last tool call), how many calls the gate refused in the last 10 minutes, and its subagents (reviewers of a check round, the autorun worker and its step, mappers with how many were started; only the kind and the count are known).
+- **Left: Waiting for you and Agents running.** The tree shows each open task, what a working task does now (its last tool call), how many calls the gate refused in the last 10 minutes, and its subagents (reviewers of a check round, the workers and their steps, mappers with how many were started; only the kind and the count are known).
 - **Right: Data and Task.** Data: **Needs a look** (errors, a full context, stuck, gate refusals, cost), **Waits on you** (ranked by what you are asked to decide), **Pipeline** (one line of steps per kind of task: dev and kb, test with its environments, rca/design/other, qa; the step where most tasks wait for you is lit; Done counts the closed ones), **Where the time goes** (model, tools, subagents, approvals in the chat, waiting for you; only tasks with Copilot's record) and **Spend** (open tasks, since they began). A task page opens in Task, in tabs.
 - Each panel folds with **—**; a side with both folded becomes a narrow rail. The lines between the columns can be dragged (a double click resets them); the deck keeps your widths and folds.
 - **Battery**, next to the name: the super agent's Credits left today. A click shows the numbers and **Recharge +25 / +50**: for today only (at most 200 extra a day), only from your paired browser.

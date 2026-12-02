@@ -30,7 +30,7 @@ ACT_ACTIONS = ("approve-action", "dismiss action", "task allow", "accept", "reop
 PATHS = ("/api/act", "/api/batch", "/api/confirm", "/api/answer", "/api/stop", "/api/steer", "/api/queue", "/api/draft",
          "/api/close", "/api/archive", "/api/send", "/api/super/send", "/api/super/history/act",  # batch b: Close, Archive, a message to the chat (`/api/send`), the Super view's direct message and its history panel
          "/api/compact", "/api/resume", "/api/title", "/api/bgstop", "/api/setting", "/api/chatconfig", "/api/guardon", "/api/tell", "/api/void", "/api/making", "/api/hook-ack",  # batch c: the buttons that change something and draw nothing from the answer
-         "/api/autorun/on", "/api/autorun/stop", "/api/fileop", "/api/run", "/api/skill", "/api/setup", "/api/integrity", "/api/report/save")  # (`ONLY` names the steps and ops of seven of them that change something; the others of those paths read, preview or wait for their answer)
+         "/api/autorun/on", "/api/autorun/stop", "/api/fileop", "/api/run", "/api/skill", "/api/setup", "/api/integrity", "/api/report/save", "/api/subagents")  # (`ONLY` names the steps and ops of seven of them that change something; the others of those paths read, preview or wait for their answer)
 RAW_PATHS = ("/api/super/send", "/api/super/history/act", "/api/autorun/on", "/api/autorun/stop")  # these answer `{ok, why ...}` (not `{result}`) with status 200: an `ok: false` is the call's failure, and the whole answer goes in the event (`answer`) so the page's own code reads it as it always did
 QUIET_PATHS = ("/api/super/history/act",)  # a change of the chat's old days, no task: no touch of the hub
 DRAFT_OPS = ("add", "edit", "delete", "use")  # the notes the page saves from a panel (batch c: also a change of one note; the answer's list rides in the event, and a list over the cap is read again by the page); `list` is a read and stays as it was
@@ -46,7 +46,7 @@ CLASS_OF_PATH = {"/api/batch": ("approve", 4), "/api/confirm": ("confirm", 4), "
                  "/api/close": ("close", 3), "/api/archive": ("archive", 5), "/api/send": ("send", 1), "/api/super/send": ("direct", 1), "/api/super/history/act": ("history", 5), "/api/compact": ("compact", 3),
                  "/api/resume": ("retry", 3), "/api/title": ("title", 2), "/api/bgstop": ("bgstop", 3), "/api/setting": ("setting", 2), "/api/chatconfig": ("chatconfig", 2), "/api/guardon": ("guardon", 3), "/api/tell": ("tell", 4),
                  "/api/void": ("void", 5), "/api/making": ("making", 5), "/api/hook-ack": ("hook-ack", 4), "/api/autorun/on": ("autorun", 3), "/api/autorun/stop": ("autorun", 3),
-                 "/api/run": ("run", 3), "/api/skill": ("skill", 1), "/api/setup": ("setup", 2), "/api/integrity": ("integrity", 4), "/api/report/save": ("report", 1)}
+                 "/api/run": ("run", 3), "/api/skill": ("skill", 1), "/api/setup": ("setup", 2), "/api/integrity": ("integrity", 4), "/api/report/save": ("report", 1), "/api/subagents": ("subagents", 2)}
 CLASS_OF_DRAFT = {"add": 1, "edit": 2, "use": 2, "delete": 5}
 CLASS_OF_FILEOP = {"write": 1, "file": 1, "folder": 1, "rename": 2, "delete": 5}
 

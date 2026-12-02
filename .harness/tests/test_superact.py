@@ -343,11 +343,11 @@ class VocabularyTests(BrainCase):
 
 
 class AutorunPresetTests(unittest.TestCase):
-    """GOAL item 1 (H, review 2026-11-29): "autorun on" opens the Start form filled in with what the person said; only a sane budget and a model id pass through."""
+    """GOAL item 1 (H, review 2026-11-29): "autorun on" opens the Start form filled in with what the person said; only a model id passes through (the spend limit is the task's, set in the Subagents window: a budget is never filled in)."""
 
-    def test_budget_and_model_pass_through_and_bad_ones_are_left_out(self) -> None:
-        self.assertEqual(superact.preset_of({"budget": 20, "model": "claude-sonnet-5.5"}), {"preset": {"budget": 20, "model": "claude-sonnet-5.5"}})
-        for bad in ({"budget": 0}, {"budget": -3}, {"budget": 5000}, {"budget": True}, {"budget": "20"}, {"model": "a b"}, {"model": "x" * 200}, {}):
+    def test_model_passes_through_and_budget_and_bad_ones_are_left_out(self) -> None:
+        self.assertEqual(superact.preset_of({"budget": 20, "model": "claude-sonnet-5.5"}), {"preset": {"model": "claude-sonnet-5.5"}})
+        for bad in ({"budget": 20}, {"budget": 0}, {"model": "a b"}, {"model": "x" * 200}, {}):
             self.assertEqual(superact.preset_of(bad), {}, bad)
 
     def test_the_page_opens_the_start_form_with_the_preset(self) -> None:

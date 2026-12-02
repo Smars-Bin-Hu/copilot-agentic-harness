@@ -38,7 +38,9 @@ Before adding one, answer: which failure does it prevent? Why can the default ag
 | --- | --- | --- |
 | reviewer | The independent checker: looks only at the requirement, the work and the diff, gives PASS or FAIL, and changes no file. On only when the user writes `[review]=n` | The default agent (a hook requires `task review start` first) |
 | mapper | The read-only chunk reader: reads the part it is given and hands in a summary with sources. No edit tools, no terminal | The default agent, and only after the user types `/generic-mapreduce` (a hook counts the calls; the limit is `mapreduce.max_agents` in `task.json`) |
-| worker | The step doer of autorun: does one `TODO.md` step in a fresh context, runs the check the step names, hands back one line. No ask tool; never writes `TODO.md`, `TASK.md`, `LOG.md`, `QUESTIONS.md` | The default agent, in a task with autorun on (one call per step) |
+| worker | The step doer of autorun: does one `TODO.md` step in a fresh context, runs the check the step names, hands back one line. No ask tool; never writes `TODO.md`, `TASK.md`, `LOG.md`, `QUESTIONS.md` | The default agent, in a task with autorun on (one call per step), or with workers on (see below) |
+
+Workers: autorun alone runs one worker at a time. When the person sets the task's workers switch to 2 or more (`harness task subagents set --workers 2`; only the person can, you cannot), up to that many run at once, each on one step: the call starts with the step's whole line from `TODO.md`, and the steps' `(files: ...)` must not overlap with a running one. A worker writes only files no other running worker has written; a hook refuses otherwise. The task's Credits limit (`harness task subagents set --credits N`) stops every subagent call when it is reached; when Copilot's record of the spend cannot be read, it does not stop calls.
 
 A session with no task cannot call the reviewer, except to check a closed task after `task review after` (skill `harness-my-task`). A session must run `task review start` before calling it. The mapper does not depend on a task, only on whether the user typed `/generic-mapreduce`. Every other subagent is refused.
 
@@ -54,7 +56,7 @@ A message that starts with `/harness-ask` is a question from the person through 
 
 ## Models
 
-- The reviewer and the mapper use Sonnet and fall back to Haiku: they run whether the main model is Sonnet or Opus.
+- The reviewer and the mapper use Sonnet and fall back to Haiku: they run whether the main model is Sonnet or Opus. The worker uses Sonnet 5.5 and runs in a chat on a Claude model.
 - A `model` fallback list stays within one series. reviewer and mapper are the exception (`any_series` in `agents.json`): they may fall back across series when a strong model is not available.
   The series are defined in `.harness/policies/agents.json`; the repository test `test_agent_series.py` checks the shipped agent files.
 - Use the display names in the Copilot drop-down list of this machine. Check them again in a new environment.

@@ -44,7 +44,7 @@ class BoardCase(SendCase):
 
     def body(self, **fields: Any) -> Dict[str, Any]:
         return {"step": "act", "code": autorun.code_source(self.root, TASK, self.data())[:6], "manager_model": "claude-haiku-5.5", "worker": {"default": "claude-sonnet-5.5"},
-                "compact_percent": 70, "minutes": 60, "budget": {"add_credits": 500}, **fields}
+                "compact_percent": 70, "minutes": 60, **fields}
 
     def sends(self) -> List[Dict[str, Any]]:
         return [item["action"] for item in self.dispatched() if item["action"].get("type") == "chat/turnStarted"]
@@ -58,12 +58,12 @@ class BoardCase(SendCase):
 
 
 class StartTests(BoardCase):
-    def test_the_form_offers_claude_models_only_four_spend_choices_and_the_open_steps(self) -> None:
+    def test_the_form_offers_claude_models_only_no_spend_choice_and_the_open_steps(self) -> None:
         status, data, _headers = self.post("/api/autorun/on", {"step": "preview"})
         self.assertEqual(status, 200, data)
         self.assertEqual([item["id"] for item in data["manager_models"]], ["claude-sonnet-5.5", "claude-haiku-5.5"])
         self.assertEqual((data["manager_default"], data["worker_default"]), ("claude-haiku-5.5", "claude-sonnet-5.5"))  # the model the steps name is the worker's default
-        self.assertEqual(data["budget"]["choices"], [None, 500, 1000, 2000])
+        self.assertNotIn("budget", data, "no spend limit is asked: it is the task's")
         self.assertEqual([(item["n"], item["model"]) for item in data["steps"]], [(1, "claude-sonnet-5.5"), (2, "")])
         self.assertEqual((data["problems"], data["ask"] != ""), ([], True))
         self.assertIn("gpt-6-luna", [item["id"] for item in data["models"]])
@@ -77,7 +77,7 @@ class StartTests(BoardCase):
         self.assertEqual(status, 409)
         status, data, _headers = self.post("/api/autorun/on", self.body(worker={"default": "not-listed"}))
         self.assertEqual(status, 409)
-        for bad in ({"minutes": 0}, {"compact_percent": 120}, {"budget": {"add_credits": -5}}, {"budget": {}}):
+        for bad in ({"minutes": 0}, {"compact_percent": 120}):
             self.assertEqual(self.post("/api/autorun/on", self.body(**bad))[0], 409, bad)
         self.assertFalse(self.data().get("autorun"))
         self.assertEqual((self.sends(), self.config_actions()), ([], []))
@@ -97,8 +97,8 @@ class StartTests(BoardCase):
         made = autorun.config_of(self.root, TASK)
         self.assertEqual(made["manager_model"]["id"], "claude-haiku-5.5")
         self.assertEqual(made["manager_model"]["config"]["thinkingLevel"], "low")
-        self.assertEqual((made["worker"]["default"], made["worker"]["allowed"], made["minutes"], made["compact_percent"], made["budget"]["add_credits"]),
-                         ("claude-sonnet-5.5", ["claude-sonnet-5.5"], 60, 70, 500))
+        self.assertEqual((made["worker"]["default"], made["worker"]["allowed"], made["minutes"], made["compact_percent"], made["budget"]),
+                         ("claude-sonnet-5.5", ["claude-sonnet-5.5"], 60, 70, None))
         self.assertFalse(self.config_actions())  # no Allow all: the chat is not set to anything (hook extension)
         self.assertTrue(until(lambda: [item for item in self.sends() if item["message"]["text"] == "/compact"]))  # the chat has history: compact
         self.assertEqual(self.sends()[0]["message"].get("model"), None)
@@ -153,7 +153,7 @@ class CardTests(BoardCase):
         self.assertEqual(status, 200, data)
         card = data["card"]
         self.assertEqual((card["autorun"], card["show"], card["total"], card["left"], card["done"], card["parked"]), ("on", True, 2, 2, 0, 0))
-        self.assertEqual(card["budget_add"], 500)
+        self.assertEqual((card["budget_add"], card["task_credits"]), (None, None))
         self.assertEqual([(row["call"], row["step"], row["result"], row["held"], row["denied"], row["credits"]) for row in card["rows"]], [(1, 1, "done", 2, 1, 4.5), (2, 2, "running", 0, 0, None)])
         self.assertEqual(card["current"]["n"], 2)  # the step of the call that runs
         self.assertGreater(card["left_s"], 3000)

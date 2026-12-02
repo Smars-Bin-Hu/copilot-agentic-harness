@@ -5,6 +5,7 @@
   task queue                                 the promote queue: who holds a repository, who is in line (taskqueue.py)
   task status|fetch|delete|diff|set-branch|promote|close|report      the work on a task (task.py)
   task autorun on|off|status                 autorun, beta: down TODO.md without a person; on is a person at a terminal (autorun.py)
+  task subagents set|status                  the Subagents switches of the task: independent checks, workers at once, one Credits limit; set is a person (subagents.py)
   task pause|resume                          a person puts a task aside and takes it back (tasklife.py)
   task handoff tests|run --env E | clear     the agent hands the tests of an environment, or a run before the write-back, to the person; the board says it waits (tasklife.py)
   task approve-plan|confirm-req|approve-promote|recover  a person at a terminal
@@ -25,8 +26,8 @@ from core.lazywork import LazyModule
 from core.paths import repo_root
 
 
-accept, autorun, boardbg, boardserve, common, intake, kbsetup, perfreview, perfroll, taskarchive, refs, task, runrecord, task_report, taskboard, taskfork, tasklife, taskqueue, taskreview, tasksnap, testdefects, testrecord = (
-    LazyModule("." + name, __package__) for name in "accept autorun boardbg boardserve common intake kbsetup perfreview perfroll taskarchive refs task runrecord task_report taskboard taskfork tasklife taskqueue taskreview tasksnap testdefects testrecord".split()
+accept, autorun, boardbg, boardserve, common, intake, kbsetup, perfreview, perfroll, taskarchive, refs, task, runrecord, subagents, task_report, taskboard, taskfork, tasklife, taskqueue, taskreview, tasksnap, testdefects, testrecord = (
+    LazyModule("." + name, __package__) for name in "accept autorun boardbg boardserve common intake kbsetup perfreview perfroll taskarchive refs task runrecord subagents task_report taskboard taskfork tasklife taskqueue taskreview tasksnap testdefects testrecord".split()
 )
 approval, render, starticon, targets = (LazyModule(name, __package__) for name in "core.approval core.render core.starticon core.targets".split())
 # What the parser shows of two of them (same values as taskboard.DEFAULT_REFRESH and intake.PASTE_KINDS; test_cli_imports compares them)
@@ -397,6 +398,30 @@ def register_task(subparsers: Any) -> None:
     off = add_auto("off", "turn autorun off: the person at a terminal, or the agent with --reason when it cannot go on", lambda a: autorun.turn_off(repo_root(), a.task, a.reason))
     off.add_argument("--reason", default="")
     add_auto("status", "on or off, the steps done, how often it was pushed on, why it stopped", lambda a: autorun.status(repo_root(), a.task))
+    team = commands.add_parser("subagents", help="the Subagents switches of the task: independent checks, workers at once, one Credits limit for the whole task")
+    team_commands = team.add_subparsers(dest="subagents_command", required=True)
+
+    def add_team(name: str, text: str, handler: Any) -> argparse.ArgumentParser:
+        item = team_commands.add_parser(name, help=text)
+        item.add_argument("--task", default="", help="the task folder (or just its name); left out, the one open task")
+        item.set_defaults(handler=handler)
+        return item
+
+    def credits_arg(text: str) -> Any:
+        return None if text.strip().lower() in ("none", "null", "off", "") else text
+
+    team_set = add_team("set", "the person sets what is given and leaves the rest as it is (terminal only, no code)", lambda a: subagents.set_by_person(repo_root(), a.task, a.review, a.workers, a.credits if a.credits_given else subagents.KEEP))
+    team_set.set_defaults(person_only=True, credits_given=False)
+    team_set.add_argument("--review", type=int, default=None, help="independent checks in a row (0 switches them off, the same as `task review set --n`)")
+    team_set.add_argument("--workers", type=int, default=None, help="workers at once: 1 is off, 2 or 3 is the most (the top is the policy's subagents.max_workers)")
+
+    class CreditsAction(argparse.Action):
+        def __call__(self, parser: Any, namespace: Any, values: Any, option_string: Any = None) -> None:
+            setattr(namespace, self.dest, credits_arg(values))
+            namespace.credits_given = True
+
+    team_set.add_argument("--credits", action=CreditsAction, default=None, help="the Credits limit of the whole task (the main agent and every subagent); `none` for no limit")
+    add_team("status", "the checks, the workers, the limit, the Credits spent and whether the limit is reached", lambda a: subagents.status(repo_root(), a.task))
     close = add("close", "the session lets go of the task and the report is written; the folder stays where it is (refused while steps of TODO.md are not ticked, unless --todo-open says why; a person at a terminal is refused while the agent is at work)", lambda a: close_task(a))
     close.add_argument("--reason", default="")
     close.add_argument("--todo-open", default="", help="why steps of TODO.md stay unticked (tick the ones that are done first)")

@@ -489,6 +489,7 @@
    "/api/skill",
    "/api/steer",
    "/api/stop",
+   "/api/subagents",
    "/api/super/history/act",
    "/api/super/send",
    "/api/tell",
@@ -542,6 +543,9 @@
     "callers": [
      "autorun.js"
     ]
+   },
+   "/api/subagents": {
+    "no_caller": "the Subagents panel of a task (parallel-subagents goal): `harness task subagents status` and this read exist; the page that draws the steps, workers and summaries comes with the front-end rework"
    },
    "/asset/": {
     "no_caller": "the styles, scripts and texts of a served page: the page's own tags load them, no script asks"
@@ -943,6 +947,9 @@
     "callers": [
      "store.js"
     ]
+   },
+   "/api/subagents": {
+    "no_caller": "the Subagents switches of a task (parallel-subagents goal): `harness task subagents set` and this call exist; the Team dialog that sends it comes with the front-end rework"
    },
    "/api/super": {
     "callers": [

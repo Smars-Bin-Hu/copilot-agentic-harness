@@ -1,0 +1,59 @@
+{
+ "note": "copied from a real Copilot CLI run (2026-12-02, workers 3, autorun off, mode sync): two workers called in one reply; reply of the second is that of its retry (call 3), the first one's own was a refusal",
+ "calls": [
+  {
+   "tool": "toolu_01RBPQAHbUMRsr13YUHDQqEg",
+   "agent": "9bec6451-0138-41ca-9a27-a1aac979462b",
+   "prompt": "You are doing one step of the task warehouse-load-slow (kind: RCA). Task folder: /home/user/lab-copy/.workspace/sandbox/tasks/warehouse-load-slow/ (relative to the repository root /home/user/lab-copy).\n\nStep line from TODO.md, do exactly this:\n\"Write notes/orders-summary.md: five lines on what knowledge-base/domains/orders says about how and when orders load (files: notes/orders-summary.md)\"\n\nDetails:\n- Read knowledge-base/domains/orders (architecture.md first, then objects/ and the other files as needed) from the repository root. Read the knowledge base only, not the code.\n- Create the file <task folder>/notes/orders-summary.md (create the notes/ folder inside the task folder if it is missing). Write exactly five lines of plain English, about how and when orders load, based only on what the knowledge base says. Name the job, table and schedule where the knowledge base gives them.\n- Write only inside the task folder. Do not change any other file, do not touch TODO.md, LOG.md or TASK.md, and do not write anything in the knowledge base or in any target repository.\n- Do not run git commands that write anything.\n- Reply with one line starting with DONE: and the path written, or REFUSED: <reason>, or QUESTION: <question>. Keep the reply short.",
+   "step": "Write notes/orders-summary.md: five lines on what knowledge-base/domains/orders says about how and when orders load (fil",
+   "reply": "DONE: Wrote a five-line summary of how and when orders load, based only on the orders knowledge base (nightly job Orders_Nightly → usp_load_orders_header → orders_header; no schedule or timing given beyond \"nightly\"; open question req-0001 on the double run) | files: .workspace/sandbox/tasks/warehouse-load-slow/notes/orders-summary.md | check: none",
+   "started": {
+    "type": "subagent.started",
+    "data": {
+     "toolCallId": "toolu_01RBPQAHbUMRsr13YUHDQqEg",
+     "agentName": "worker",
+     "agentDisplayName": "worker",
+     "agentDescription": "The step doer. The default agent calls it once per TODO step, in a task with autorun on or with workers switched on by the person. It does that one step in a fresh context, runs the check the step names, and hands back a short summary. It cannot ask the user.",
+     "model": "anthropic/claude-haiku-5-5",
+     "interactionId": "470796b8-1b6e-48b9-a5f9-f626fa7bd6e6",
+     "taskModelSource": "custom_agent_definition",
+     "modelSelectionSource": "agent_definition_default",
+     "resumable": false,
+     "agentType": "worker",
+     "executionMode": "sync"
+    },
+    "agentId": "9bec6451-0138-41ca-9a27-a1aac979462b",
+    "id": "e3f30f33-9cd9-400b-8987-baa3ec510cc5",
+    "timestamp": "2026-12-02T03:58:02.685Z",
+    "parentId": "c36e99c4-786b-471a-bae5-ed771564f6f6"
+   }
+  },
+  {
+   "tool": "toolu_01GwN2bt1Vz7iSSPBQYimSMC",
+   "agent": "3aeffa95-6242-4c84-a339-5633c5cd5549",
+   "prompt": "You are doing one step of the task warehouse-load-slow (kind: RCA). Task folder: /home/user/lab-copy/.workspace/sandbox/tasks/warehouse-load-slow/ (relative to the repository root /home/user/lab-copy).\n\nStep line from TODO.md, do exactly this:\n\"Write notes/customer-summary.md: five lines on what knowledge-base/domains/customer says about its jobs and tables (files: notes/customer-summary.md)\"\n\nDetails:\n- Read knowledge-base/domains/customer (architecture.md first, then objects/ and the other files as needed) from the repository root. Read the knowledge base only, not the code.\n- Create the file <task folder>/notes/customer-summary.md (create the notes/ folder inside the task folder if it is missing). Write exactly five lines of plain English about the jobs and tables of the customer domain, based only on what the knowledge base says. Name each job and table the knowledge base gives.\n- Write only inside the task folder. Do not change any other file, do not touch TODO.md, LOG.md or TASK.md, and do not write anything in the knowledge base or in any target repository.\n- Do not run git commands that write anything.\n- Reply with one line starting with DONE: and the path written, or REFUSED: <reason>, or QUESTION: <question>. Keep the reply short.",
+   "step": "Write notes/customer-summary.md: five lines on what knowledge-base/domains/customer says about its jobs and tables (file",
+   "reply": "DONE: Wrote the five-line customer-domain summary from the knowledge base only | files: .workspace/sandbox/tasks/warehouse-load-slow/notes/customer-summary.md | check: none (no check named in the step)",
+   "started": {
+    "type": "subagent.started",
+    "data": {
+     "toolCallId": "toolu_01GwN2bt1Vz7iSSPBQYimSMC",
+     "agentName": "worker",
+     "agentDisplayName": "worker",
+     "agentDescription": "The step doer. The default agent calls it once per TODO step, in a task with autorun on or with workers switched on by the person. It does that one step in a fresh context, runs the check the step names, and hands back a short summary. It cannot ask the user.",
+     "model": "anthropic/claude-haiku-5-5",
+     "interactionId": "470796b8-1b6e-48b9-a5f9-f626fa7bd6e6",
+     "taskModelSource": "custom_agent_definition",
+     "modelSelectionSource": "agent_definition_default",
+     "resumable": false,
+     "agentType": "worker",
+     "executionMode": "sync"
+    },
+    "agentId": "3aeffa95-6242-4c84-a339-5633c5cd5549",
+    "id": "c36e99c4-786b-471a-bae5-ed771564f6f6",
+    "timestamp": "2026-12-02T03:58:02.682Z",
+    "parentId": "546e33b2-2794-433f-a57b-8743b7277a19"
+   }
+  }
+ ]
+}

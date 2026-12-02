@@ -1,4 +1,4 @@
-"""task.json: how many files a fetch may copy, the contributor line of the commit message, the TASK.md reminder, the checks of `[review]=n`, the snapshots, what the report reads, how many mappers `/generic-mapreduce` may call, the daily Credits of the super agent chat."""
+"""task.json: how many files a fetch may copy, the contributor line of the commit message, the TASK.md reminder, the checks of `[review]=n`, the snapshots, what the report reads, how many mappers `/generic-mapreduce` may call, the most workers at once a task may allow, the daily Credits of the super agent chat."""
 
 from __future__ import annotations
 
@@ -27,6 +27,7 @@ POLICY_SCHEMA = {
                 "minutes": {"type": "integer", "minimum": 1}, "max_stalls": {"type": "integer", "minimum": 1},
                 "steps_per_todo": {"type": "integer", "minimum": 1}, "stop_cap": {"type": "integer", "minimum": 1},
                 "compact_percent": {"type": "integer", "minimum": 0, "maximum": 100},
+                "stale_minutes": {"type": "integer", "minimum": 1},
                 "relay": {
                     "type": "object",
                     "properties": {
@@ -36,6 +37,7 @@ POLICY_SCHEMA = {
                 },
             },
         },
+        "subagents": {"type": "object", "properties": {"max_workers": {"type": "integer", "minimum": 1}}},
         "super": {"type": "object", "properties": {"daily_credits": {"type": "number", "minimum": 0}}},
         "mapreduce": {
             "type": "object",

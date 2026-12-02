@@ -73,6 +73,9 @@ def check_task_write(event: HookEvent, ctx: Context) -> Optional[Decision]:
     dev = f"{task}/{tasks.DEV_NAME}"
     autorun_on = isinstance(data.get("autorun"), dict) and data["autorun"].get("state") == "on"  # a task in autorun: who writes what is fixed (the default agent: four files; the worker: not those)
     worker = bool(ctx.state.get("parent_session_id"))
+    # workers without autorun (the task's workers switch): a worker session still never writes the four files. A subagent the parent named as another kind (a reviewer, a mapper) is not one.
+    subs = data.get("subagents") if isinstance(data.get("subagents"), dict) else {}
+    worker_guard = worker and not autorun_on and (autorunfiles.has_open_calls(data) or (isinstance(subs.get("workers"), int) and subs["workers"] >= 2)) and autorunfiles.child_type(ctx.root, event.surface, ctx.state) in ("", "worker")
     for raw in event.paths:
         for relative in repo_paths.repo_relative(raw, ctx.root, event.cwd):
             shown = relative if relative is not None else raw
@@ -81,6 +84,10 @@ def check_task_write(event: HookEvent, ctx: Context) -> Optional[Decision]:
             if autorun_on:
                 limited = _autorun_write(relative, task, shown, worker)
                 if limited:
+                    return limited
+            elif worker_guard:
+                limited = _autorun_write(relative, task, shown, True)
+                if limited and limited.facts.get("kind") == "autorun-write":
                     return limited
             if relative.lower() == f"{task}/{tasks.PLAN_NAME}".lower():
                 unclear = tasks.req_unclear(ctx.root, task, data)  # 1.8.49: a plan is written on a settled requirement, never beside an open one
@@ -818,15 +825,20 @@ def park_worker_call(event: HookEvent, ctx: Context, decided: Decision) -> None:
     try:
         task = ctx.state.get("active_task")
         data = tasks.read(ctx.root, task) if task else None
-        if data is None or not (isinstance(data.get("autorun"), dict) and data["autorun"].get("state") == "on"):
+        if data is None:
             return
         kind = str(decided.facts.get("kind") or "")
+        call = autorunfiles.worker_call_of(data, event.session_id)  # the worker call of this subagent: with several at once, the refusal is counted in its own tally (None: the call that is open, as before)
         held = decided.permission == "ask" or kind == "git-approval" or (isinstance(decided.facts.get("external"), dict) and decided.facts["external"].get("decision") in ("outbox", "human"))
+        if not (isinstance(data.get("autorun"), dict) and data["autorun"].get("state") == "on"):
+            if call is not None:  # workers without autorun: the refusal or hold counts in the tally of its call; nothing is written for the person (QUESTIONS.md is a run's)
+                autorunfiles.tally_add(ctx.root, task, "held" if held and kind not in NOT_PARKED else "denied", call=call)
+            return
         if kind in NOT_PARKED:
-            autorunfiles.tally_add(ctx.root, task, "denied")
+            autorunfiles.tally_add(ctx.root, task, "denied", call=call)
             return
         summary = event.command or ", ".join(event.paths) or event.tool_name
-        autorunfiles.park_held_call(ctx.root, task, event.tool_name, summary, denied=not held)
+        autorunfiles.park_held_call(ctx.root, task, event.tool_name, summary, denied=not held, call=call)
     except Exception:  # noqa: BLE001
         pass
 

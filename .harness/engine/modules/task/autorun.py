@@ -1,7 +1,7 @@
 """autorun (beta): the default agent only schedules; a worker does one TODO step at a time, and a fact says when the run stops.
 
 It is a mode of a task, not an agent. A person turns it on (`task autorun on`, or the board): the plan is approved, TODO.md has
-open steps, independent checks are on, and the person picks a spend limit. From then on the default agent calls the worker for each
+open steps, independent checks are on, and the person has the task's Credits limit set (or none). From then on the default agent calls the worker for each
 open step. The Stop hook is the second layer: when the agent stops early it is pushed on (or lets the board relay it).
 
 Everything is told from facts, by code; nothing here asks a model, and nothing uses the runtime's "ask":
@@ -10,7 +10,7 @@ Everything is told from facts, by code; nothing here asks a model, and nothing u
   plan      PLAN.md is no longer the version the person approved
   review    the checks ran out without the passes
   handoff   the person is to run something outside the harness
-  budget    the run spent what the person allowed (`.task/autorun.json`)
+  budget    the Credits limit of the task was reached (`subagents.py`; a run switched on before that had its own limit in `.task/autorun.json`, still read)
   steps     pushed on and relayed max_steps times (max(20, steps_per_todo x steps))
   time      the minutes of the run went by
   stalled   max_stalls rounds in a row with nothing moved (no step ticked or parked, no check, no promote plan)
@@ -33,20 +33,19 @@ from typing import Any, Callable, Dict, List, Optional
 from core import approval, config, messages, tasks
 from core.autorunfiles import (  # noqa: F401 - the file-level helpers live in core (the gate uses them too); kept here under the same names
     HELD_SHOWN, LEDGER_FILE, MODEL, PLACEHOLDER, QUESTION, QUESTIONS_FILE, STEP, STEP_SHOWN, TALLY_FILE,
-    ledger_append, ledger_read, one_line, open_call, open_steps_of, park_held_call, questions_of, state_dir, steps_of, tally_add, tally_of,
+    call_row, ledger_append, ledger_read, one_line, open_call, open_steps_of, park_held_call, questions_of, state_dir, steps_of, tally_add, tally_name, tally_of, worker_call_of,
 )
 from core.paths import cli_command, utc_now
 from core.state import atomic_write
 
-from . import autorun_spend, common, task as task_ops, taskreview, tasksnap
+from . import autorun_spend, common, subagents, subcalls, task as task_ops, taskreview, tasksnap
 from .common import CommandError
 
 RELAY_DEFAULTS = {"grace_seconds": 15, "backoff": [60, 300, 900], "max_errors": 3}
-DEFAULTS: Dict[str, Any] = {"minutes": 480, "max_stalls": 3, "steps_per_todo": 3, "stop_cap": 8, "compact_percent": 70, "relay": RELAY_DEFAULTS}
+DEFAULTS: Dict[str, Any] = {"minutes": 480, "max_stalls": 3, "steps_per_todo": 3, "stop_cap": 8, "compact_percent": 70, "stale_minutes": subcalls.STALE_MINUTES, "relay": RELAY_DEFAULTS}
 REASONS = ("done", "plan", "review", "handoff", "stalled", "time", "steps", "budget", "error", "person", "agent")
 MIN_STEPS = 20
 CONFIG_FILE = "autorun.json"
-BUDGET_TRIES = 3
 ASK_AT_ONCE = 20  # chatask.MAX_QUESTIONS: more questions than this are asked in batches
 LISTED_QUESTIONS = 20
 
@@ -60,6 +59,7 @@ def settings(root: Path) -> Dict[str, Any]:
     if not isinstance(found, dict):
         found = {}
     result: Dict[str, Any] = {key: config.whole(found.get(key), value) for key, value in DEFAULTS.items() if key != "relay"}
+    result["stale_minutes"] = max(1, result["stale_minutes"])
     relay = found.get("relay") if isinstance(found.get("relay"), dict) else {}
     backoff = relay.get("backoff")
     result["relay"] = {
@@ -81,11 +81,6 @@ def config_of(root: Path, task: str) -> Dict[str, Any]:
     except (OSError, ValueError):
         return {}
     return found if isinstance(found, dict) else {}
-
-
-def recommend_budget(n_steps: int) -> int:
-    """Credits a run may add, by the number of steps (A6; to be tuned with real runs)."""
-    return 500 if n_steps <= 20 else 1000 if n_steps <= 60 else 2000
 
 
 def state_of(data: Dict[str, Any]) -> Dict[str, Any]:
@@ -145,40 +140,6 @@ def code_source(root: Path, task: str, data: Dict[str, Any]) -> str:
     return common.sha256_text("\n".join([task, str(data.get("round")), tasks.plan_digest(root, task), *[step["text"] for step in steps_of(root, task)]]))
 
 
-def budget_limit(budget: Optional[Dict[str, Any]]) -> str:
-    return say("autorun.budget.none") if not budget else say("autorun.budget.add", add=budget["add_credits"])
-
-
-def ask_budget(count: int, reader: Optional[Callable[[str], str]]) -> Optional[Dict[str, Any]]:
-    """The spend limit, as a numbered choice: no limit, or the recommended number of Credits (and twice, four times) on top of what is spent now."""
-    base = recommend_budget(count)
-    adds = [None, base, base * 2, base * 4]
-    lines = [say("autorun.budget.ask", steps=count)]
-    for index, add in enumerate(adds, 1):
-        lines.append(say("autorun.budget.choice.none", n=index) if add is None else say("autorun.budget.choice.add", n=index, add=add) + (say("autorun.budget.recommended") if add == base else ""))
-    lines.append(say("autorun.budget.pick", last=len(adds), default=2))
-    for _ in range(BUDGET_TRIES):
-        try:
-            answer = (reader or input)("\n".join(lines)).strip()
-        except EOFError:
-            raise CommandError(messages.text("approval.no_input")) from None
-        number = 2 if not answer else int(answer) if answer.isdigit() else 0
-        if 1 <= number <= len(adds):
-            return None if adds[number - 1] is None else {"base_credits": 0.0, "add_credits": adds[number - 1]}
-    raise CommandError(say("autorun.budget.invalid"))
-
-
-def budget_of(value: Any) -> Optional[Dict[str, Any]]:
-    """The budget of the options: None is no limit; else a number of Credits to add."""
-    if value is None:
-        return None
-    add = value.get("add_credits") if isinstance(value, dict) else None
-    if isinstance(add, bool) or not isinstance(add, (int, float)) or add <= 0:
-        raise CommandError(say("autorun.budget.invalid"))
-    base = value.get("base_credits")
-    return {"base_credits": float(base) if isinstance(base, (int, float)) and not isinstance(base, bool) else 0.0, "add_credits": add}
-
-
 def config_for(options: Dict[str, Any], steps: List[Dict[str, Any]], limits: Dict[str, Any], budget: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """What `.task/autorun.json` holds. The allowed workers are the default and every `(model: x)` of the steps, so the typed code is the approval."""
     worker = options.get("worker") if isinstance(options.get("worker"), dict) else {}
@@ -202,7 +163,8 @@ def turn_on(
     root: Path, raw_task: str = "", reader: Optional[Callable[[str], str]] = None, interactive: Optional[bool] = None, out: Any = None, force: bool = False,
     options: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """`options` (the board): manager_model, worker, compact_percent, minutes, budget (None: no limit). Without it a terminal asks the spend limit as a numbered choice."""
+    """`options` (the board): manager_model, worker, compact_percent, minutes. The spend limit is the task's (`subagents.py`): nothing is asked here. How many workers run at once is the task's
+    switch too (`task subagents set --workers N`): this run reads it at every worker call."""
     task_ops.person("task autorun on", interactive)
     task = task_ops.resolve(root, raw_task)
     data = task_ops.read(root, task)
@@ -217,6 +179,7 @@ def turn_on(
     steps = steps_of(root, task)
     open_steps = open_steps_of(steps)
     options = options if isinstance(options, dict) else {}
+    workers = subagents.workers_of(data)
     review = taskreview.summary(root, task, data)
     source = code_source(root, task, data)
     made = config_for(options, steps, limits, None)
@@ -230,14 +193,14 @@ def turn_on(
         *([say("autorun.screen.worker", default=made["worker"]["default"] or "-", allowed=", ".join(made["worker"]["allowed"]))] if made["worker"]["allowed"] else []),
         *([say("autorun.screen.manager", model=made["manager_model"].get("id"))] if made["manager_model"].get("id") else []),
         say("autorun.screen.model"),
+        *([say("autorun.screen.parallel", n=workers)] if workers > 1 else []),
         *([say("autorun.screen.compact", percent=made["compact_percent"])] if made["compact_percent"] else []),
         say("autorun.screen.limits", steps=max_steps, minutes=made["minutes"], n=review["n"], checks=review["checks_limit"]),
         say("autorun.screen.scope", task=task),
         say("autorun.screen.end"),
     )
-    budget = budget_of(options["budget"]) if "budget" in options else ask_budget(len(steps), reader)
-    made["budget"] = budget
-    approval.say(out, say("autorun.screen.budget", limit=budget_limit(budget)))
+    limit = subagents.credits_of(data)  # the spend limit is the task's (`harness task subagents set --credits N`): autorun asks none of its own
+    approval.say(out, say("autorun.screen.limit", limit=say("autorun.limit.add", credits=limit) if limit is not None else say("subagents.limit.none")))
     task_ops.typed(say("autorun.screen.question"), source, say("autorun.screen.refused"), reader)
     with task_ops.locked(root, task) as again:
         task_ops.require_open(again)
@@ -245,16 +208,20 @@ def turn_on(
             raise CommandError(say("autorun.changed"))
         now = datetime.now(timezone.utc)
         atomic_write(state_dir(root, task) / CONFIG_FILE, made)
+        before = state_of(again)  # worker calls that run now (the workers switch, no autorun yet) go on, with their numbers and the files they hold
+        kept_calls = {key: call for key, call in subcalls.valid(before.get("calls")).items()}
+        kept_claims = dict(before.get("claims")) if kept_calls and isinstance(before.get("claims"), dict) else {}
+        kept_number = int(before.get("worker_calls") or 0) if kept_calls else 0
         again["autorun"] = {
             "state": "on", "started_at": now.isoformat(), "until": (now + timedelta(minutes=made["minutes"])).isoformat(),
             "steps": 0, "max_steps": max_steps, "max_stalls": limits["max_stalls"],
-            "stalls": 0, "progress": None, "stopped": None,
-            "in_row": 0, "relay_wanted": "", "pit": None, "worker_calls": 0, "calls_since_tick": 0, "tick_progress": None, "errors": 0,
+            "stalls": 0, "progress": None, "stopped": None, "calls": kept_calls, "claims": kept_claims,
+            "in_row": 0, "relay_wanted": "", "pit": None, "worker_calls": kept_number, "calls_since_tick": 0, "tick_progress": None, "errors": 0,
             "relay": {"count": 0, "next_at": "", "last": ""}, "cost": autorun_spend.fresh_cost(again), "pits": 0, "warnings": [],
         }
         tasklife.resume_in(again)
         task_ops.note(again, "autorun-on", say("autorun.note.on", steps=len(open_steps), max_steps=max_steps, minutes=made["minutes"]))
-    return {"task": task, "autorun": "on", "open_steps": len(open_steps), "max_steps": max_steps, "minutes": made["minutes"], "budget": budget, "next": say("autorun.on.next")}
+    return {"task": task, "autorun": "on", "open_steps": len(open_steps), "max_steps": max_steps, "minutes": made["minutes"], "credits": limit, "workers": workers, "next": say("autorun.on.next")}
 
 
 def stop_in(data: Dict[str, Any], why: str, detail: str = "") -> None:
@@ -264,6 +231,19 @@ def stop_in(data: Dict[str, Any], why: str, detail: str = "") -> None:
     run.update(state="off", stopped={"why": why, "detail": detail, "at": utc_now()})
     data["autorun"] = run
     task_ops.note(data, "autorun-off", say("note.detail", what=say(f"autorun.why.{why}"), detail=detail) if detail else say(f"autorun.why.{why}"))
+
+
+def stop_at_limit(root: Path, task: str) -> None:
+    """The task's Credits limit is reached (`subagents.py`): a run that is on ends, with the reason `budget`. A helper: it never raises into a hook."""
+    try:
+        seen = tasks.read(root, task)
+        if seen is None or not is_on(seen):
+            return
+        with task_ops.locked(root, task) as data:
+            if is_on(data):
+                stop_in(data, "budget")
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def turn_off(root: Path, raw_task: str = "", reason: str = "", interactive: Optional[bool] = None) -> Dict[str, Any]:
@@ -296,8 +276,8 @@ def status(root: Path, raw_task: str = "") -> Dict[str, Any]:
         "task": task, "autorun": run.get("state", "off"), "steps_done": len([step for step in steps if step["done"]]), "steps_total": len(steps),
         "parked": len([step for step in steps if step["parked"]]), "questions_open": len([item for item in questions_of(root, task) if item["open"]]),
         "pushed": run.get("steps", 0), "max_steps": run.get("max_steps"), "until": run.get("until", ""), "stopped": run.get("stopped"),
-        "spent_credits": spent, "budget": budget, "pits": run.get("pits", 0), "relay": run.get("relay"), "warnings": run.get("warnings") or [],
-        "cost_readable": spent is not None, "notes": notes,
+        "spent_credits": spent, "budget": budget, "task_credits": subagents.credits_of(data), "pits": run.get("pits", 0), "relay": run.get("relay"), "warnings": run.get("warnings") or [],
+        "cost_readable": spent is not None, "notes": notes, "parallel": workers_for(data), "running": len(open_workers(data)),
     }
     if not is_on(data):
         result["cannot_turn_on"] = requirements(root, task, data)
@@ -319,12 +299,14 @@ def fact_reason(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any
         return "time"
     if isinstance(data.get("handoff"), dict) and data["handoff"].get("what"):
         return "handoff"  # the person is to run something outside the harness: nobody can go on before it is back
-    budget = config_of(root, task).get("budget")
+    budget = config_of(root, task).get("budget")  # a run that was switched on before the task had one limit still has its own
     add = budget.get("add_credits") if isinstance(budget, dict) else None
     if isinstance(add, (int, float)) and not isinstance(add, bool):
         spent = credits_spent(root, task, data)
         if spent is not None and spent >= add:
             return "budget"
+    if subagents.over(data) is not None:
+        return "budget"  # the Credits limit of the task (main agent and every subagent) is reached
     passed = info["passes"] >= info["n"] or info["waived"]
     if not passed and not info["pending_round"] and info["checks_used"] >= info["checks_limit"]:
         return "review"
@@ -392,7 +374,6 @@ def on_stop(root: Path, task: str, stop_hook_active: bool = False) -> Optional[s
         if not is_on(data):
             return None
         run = state_of(data)
-        run.pop("worker_open", None)  # the scheduler's turn ends: no worker of it runs any more (a call that never reached its SubagentStop must not hold the next one back)
         in_row_step(data, stop_hook_active)
         if run.get("pit"):
             return None  # the turn is to end: no stall is counted
@@ -413,59 +394,288 @@ def on_stop(root: Path, task: str, stop_hook_active: bool = False) -> Optional[s
         return say("autorun.push", step=run["steps"], limit=run.get("max_steps", MIN_STEPS)) + text
 
 
-def on_subagent_call(root: Path, task: str, tool_input: Dict[str, Any]) -> Optional[str]:
-    """A worker is called. Five checks in order; the text of the first that fails is returned (a refusal), None lets the call pass, and counts it."""
+# --- the worker calls: several at once (DESIGN section 3) -------------------------------------------
+
+
+def workers_for(data: Optional[Dict[str, Any]]) -> int:
+    """The most workers at once: the task's switch (`subagents.workers_of`, 1 is off). A run that was begun with the old `--parallel N` has it in `run["parallel"]`: it counts as that many while the run is on."""
+    seen = data or {}
+    found = subagents.workers_of(seen)
+    legacy = state_of(seen).get("parallel")
+    if found < 2 and is_on(seen) and isinstance(legacy, int) and not isinstance(legacy, bool) and legacy >= 2:
+        return legacy
+    return found
+
+
+def cap_of(data: Optional[Dict[str, Any]]) -> int:
+    """The most worker calls open at once: the workers switch when it is 2 or more, else one (autorun alone, as before)."""
+    return max(1, workers_for(data))
+
+
+def calls_of(run: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    """The worker calls of the run, `run["calls"]` (made here when it is not there). A run that began before calls existed holds `worker_open`: it counts as one call without a subagent (`subcalls.adopt_legacy`)."""
+    calls = run.get("calls")
+    if not isinstance(calls, dict):
+        calls = run["calls"] = {}
+    legacy = run.pop("worker_open", None)
+    if isinstance(legacy, dict):
+        subcalls.adopt_legacy(calls, legacy, WORKER)
+    return calls
+
+
+def open_workers(data: Optional[Dict[str, Any]], stale_minutes: int = subcalls.STALE_MINUTES) -> List[Dict[str, Any]]:
+    """The worker calls that are open (oldest first), as a reader sees them: the state is not changed. Each has `key`."""
+    run = state_of(data or {})
+    calls: Dict[str, Dict[str, Any]] = dict(subcalls.valid(run.get("calls")))
+    if isinstance(run.get("worker_open"), dict):
+        subcalls.adopt_legacy(calls, run["worker_open"], WORKER)
+    return [{**call, "key": key} for key, call in subcalls.open_calls(calls, WORKER, stale_minutes)]
+
+
+def release(run: Dict[str, Any], numbers: List[Any]) -> None:
+    """The calls with these numbers have ended: the files they held are free."""
+    claims = run.get("claims")
+    if isinstance(claims, dict):
+        for path in [path for path, owner in claims.items() if owner in numbers]:
+            del claims[path]
+
+
+def on_subagent_call(root: Path, task: str, tool_input: Dict[str, Any], tool_use_id: str = "", placed: Optional[Dict[str, Any]] = None) -> Optional[str]:
+    """A worker is called. Five checks in order; the text of the first that fails is returned (a refusal), None lets the call pass, and counts it (it opens a call: `calls[<tool_use_id>]`).
+    `placed` (an empty dict) is filled with the `key` and the number `n` of the call that was opened. A call that was open too long (`stale_minutes`) is taken as lost: it gets its `end` line here, so it holds nobody back."""
+    lost: List[Dict[str, Any]] = []
+    try:
+        return admit(root, task, tool_input, tool_use_id, placed, lost)
+    finally:
+        for call in lost:
+            write_end(root, task, call)
+
+
+def step_for(root: Path, task: str, prompt: str) -> Optional[Dict[str, Any]]:
+    """The step a call message is about: the first step whose first `STEP_MATCH` characters are in the message, or None (a reader, or a one-off job)."""
+    return next((step for step in steps_of(root, task) if step["text"][:STEP_MATCH] in prompt), None)
+
+
+def hold(run: Dict[str, Any], number: Any, paths: List[str]) -> None:
+    """The call `number` holds these files (`run["claims"]`, keys lower case) until it ends."""
+    claims = run.setdefault("claims", {})
+    for path in paths:
+        claims[path.lower()] = number
+
+
+def admit(root: Path, task: str, tool_input: Dict[str, Any], tool_use_id: str, placed: Optional[Dict[str, Any]], lost: List[Dict[str, Any]]) -> Optional[str]:
     seen = tasks.read(root, task)
-    if seen is None or not is_on(seen):
-        return say("autorun.deny.off")
+    if seen is None or not (is_on(seen) or workers_for(seen) >= 2):
+        return say("subagents.deny.off")  # the workers switch is off and so is autorun: nobody may call a worker (the text says how to switch it on)
+    limits = settings(root)
     with task_ops.locked(root, task) as data:
-        if not is_on(data):
-            return say("autorun.deny.off")
-        run = state_of(data)
-        info = taskreview.summary(root, task, data)
-        why = fact_reason(root, task, data, info)
-        if why:
-            stop_in(data, why)
-            return say("autorun.deny.ended")
-        if run.get("pit"):
-            return say("autorun.deny.pit")
-        found = config_of(root, task).get("worker")
-        worker = found if isinstance(found, dict) else {}
-        allowed = [str(item) for item in (worker.get("allowed") or [])]
-        default = str(worker.get("default") or "")
-        model = str((tool_input or {}).get("model") or "")
-        if model and allowed and model not in allowed:
-            return say("autorun.deny.model", model=model, allowed=", ".join(allowed))
-        if default and not model:
-            return say("autorun.deny.model_default", default=default)
-        if isinstance(run.get("worker_open"), dict):  # one worker at a time (2026-12-01): two at once were allowed, and the run ledger gave the second one's files and Credits to the wrong call
-            return say("autorun.deny.busy")
-        moved = progress(root, task, data, info)
-        if run.get("tick_progress") != moved:
-            run["tick_progress"] = moved
-            run["calls_since_tick"] = 0
-        if int(run.get("calls_since_tick", 0)) >= int(run.get("max_stalls", DEFAULTS["max_stalls"])):
+        on = is_on(data)
+        cap = cap_of(data)
+        if not on and cap < 2:
+            return say("subagents.deny.off")
+        run = data.get("autorun") if isinstance(data.get("autorun"), dict) else {}  # a task that never ran autorun has none: the calls live in it all the same
+        calls = calls_of(run)
+        gone = subcalls.expire(calls, limits["stale_minutes"])
+        release(run, [call.get("n") for call in gone])
+        lost.extend(gone)
+        if gone:
             data["autorun"] = run
-            return say("autorun.deny.stalled", task=task)
+        info = taskreview.summary(root, task, data) if on else {}
+        if on:  # these checks are about a run: with autorun off a call has only what the gate decides
+            why = fact_reason(root, task, data, info)
+            if why:
+                stop_in(data, why)
+                return say("autorun.deny.ended")
+            if run.get("pit"):
+                return say("autorun.deny.pit")
+            found = config_of(root, task).get("worker")
+            worker = found if isinstance(found, dict) else {}
+            allowed = [str(item) for item in (worker.get("allowed") or [])]
+            default = str(worker.get("default") or "")
+            model = str((tool_input or {}).get("model") or "")
+            if model and allowed and model not in allowed:
+                return say("autorun.deny.model", model=model, allowed=", ".join(allowed))
+            if default and not model:
+                return say("autorun.deny.model_default", default=default)
+        running = subcalls.open_calls(calls, WORKER, limits["stale_minutes"])
+        if len(running) >= cap:  # the workers that run now, counted from the calls that are open; only the end of a worker lets the next one in (the main chat's Stop and the return of a background call do not)
+            return say("autorun.deny.busy") if cap == 1 else say("autorun.deny.busy_parallel", open=len(running), max=cap)
+        prompt = str((tool_input or {}).get("prompt") or "")
+        step = step_for(root, task, prompt)
+        scope = list(step.get("files") or []) if step else []
+        claims = run.get("claims") if isinstance(run.get("claims"), dict) else {}
+        open_numbers = {call.get("n"): call for _key, call in running}
+        for path in scope:  # the files of this step may not be held by a step that runs now
+            owner = claims.get(path.lower())
+            if owner is not None and owner in open_numbers:
+                return say("subagents.deny.overlap", step=open_numbers[owner].get("step") or "-", shown=path, text=str(open_numbers[owner].get("text") or "")[:STEP_SHOWN])
+        if on:
+            moved = progress(root, task, data, info)
+            if run.get("tick_progress") != moved:
+                run["tick_progress"] = moved
+                run["calls_since_tick"] = 0
+            if int(run.get("calls_since_tick", 0)) >= int(run.get("max_stalls", DEFAULTS["max_stalls"])):
+                data["autorun"] = run
+                return say("autorun.deny.stalled", task=task)
+            run["calls_since_tick"] = int(run.get("calls_since_tick", 0)) + 1
         run["worker_calls"] = int(run.get("worker_calls", 0)) + 1
-        run["calls_since_tick"] = int(run.get("calls_since_tick", 0)) + 1
-        run["worker_open"] = {"call": run["worker_calls"], "at": utc_now()}  # set here, under the lock, so a second call made at the same moment is refused before any ledger line is written
+        key = subcalls.register(calls, WORKER, tool_use_id, prompt, run["worker_calls"])  # set here, under the lock, so a second call made at the same moment is counted after this one, before any ledger line is written
+        calls[key].update(step=step["n"] if step else None, text=step["text"][:STEP_SHOWN] if step else "", files=scope, model=str((tool_input or {}).get("model") or ""))
+        hold(run, run["worker_calls"], scope)
+        if placed is not None:
+            placed.update(key=key, n=run["worker_calls"])
         data["autorun"] = run
         return None
 
 
-def worker_done(root: Path, task: str) -> None:
-    """The worker call that runs is over (its SubagentStop, the end of the tool call, or the scheduler's own Stop): the next one may start. Never raises."""
+def end_with(root: Path, task: str, work: Callable[[Dict[str, Dict[str, Any]]], Optional[Dict[str, Any]]], message: str = "", stop_reason: str = "", reply: bool = True) -> Optional[Dict[str, Any]]:
+    """Take one call out of the run's calls (`work` says which, under the task lock), free its files, and write its `end` line. The call is taken out once: the first of the ends that name it writes the line,
+    the others find nothing. Returns the ended call, or None. Never raises."""
+    ended: Optional[Dict[str, Any]] = None
     try:
-        seen = tasks.read(root, task)
-        if seen is None or not isinstance(state_of(seen).get("worker_open"), dict):
-            return
         with task_ops.locked(root, task) as data:
             run = data.get("autorun")
-            if isinstance(run, dict):
-                run.pop("worker_open", None)
+            if not isinstance(run, dict):
+                return None
+            ended = work(calls_of(run))
+            if ended is not None:
+                release(run, [ended.get("n")])
+    except Exception:  # noqa: BLE001
+        return None
+    if ended is not None:
+        write_end(root, task, ended, message, stop_reason, reply)
+    return ended
+
+
+def has_calls(data: Optional[Dict[str, Any]]) -> bool:
+    run = state_of(data or {})
+    return bool(subcalls.valid(run.get("calls"))) or isinstance(run.get("worker_open"), dict)
+
+
+def bind_writer(root: Path, task: str, session: str, kind: str = "") -> Optional[int]:
+    """The number of the worker call a subagent session is, or None. A session that is not bound to a call yet is bound when exactly one open call has no subagent (a guess that cannot be wrong
+    when it is the only choice; `bound_by: order`), and only when the session is known to be a worker (`kind`, the agent type the parent recorded): a reviewer or a session of unknown type is never bound by order. Never raises."""
+    try:
+        data = tasks.read(root, task)
+        found = worker_call_of(data, session)
+        if found is not None or not session or not has_calls(data):
+            return found
+        with task_ops.locked(root, task) as again:
+            calls = calls_of(state_of(again))
+            if subcalls.call_of_agent(calls, session):
+                return worker_call_of(again, session)
+            if bind_events(again, calls, session):
+                return worker_call_of(again, session)
+            if kind != WORKER:
+                return None
+            loose = [key for key, call in subcalls.open_calls(calls, WORKER) if not subcalls.bound(call)]
+            if len(loose) == 1 and subcalls.bind(calls, loose[0], session, subcalls.BY_ORDER):
+                return int(calls[loose[0]].get("n") or 0) or None
     except Exception:  # noqa: BLE001
         pass
+    return None
+
+
+def bind_events(data: Dict[str, Any], calls: Dict[str, Dict[str, Any]], session: str) -> bool:
+    """Bind the subagent session to its call by Copilot's own record (`subagent.started`: the subagent and the tool call that started it), the exact way when the result of the call says nothing (`mode: sync`).
+    Reads the events file only when an open call has no subagent yet. Inside the caller's lock. A helper: False when nothing could be bound."""
+    try:
+        if not session or not any(not subcalls.bound(call) for _key, call in subcalls.open_calls(calls, WORKER)):
+            return False
+        tool = autorun_spend.subagent_starts(data).get(session)
+        return bool(tool) and bool(subcalls.bind_pair(calls, session, tool))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def on_child_prompt(root: Path, task: str, session: str, prompt: str) -> None:
+    """The first prompt of a subagent session is its call message: bind the session to the worker call that sent it. Never raises."""
+    try:
+        if not has_calls(tasks.read(root, task)):
+            return
+        with task_ops.locked(root, task) as data:
+            calls = calls_of(state_of(data))
+            if not subcalls.call_of_agent(calls, session) and not bind_events(data, calls, session):
+                subcalls.bind_prompt(calls, session, prompt, WORKER)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def on_agent_start(root: Path, task: str, agent_id: str) -> None:
+    """The main chat's SubagentStart of a worker names the subagent: bound to the one open call that has none. Never raises."""
+    try:
+        if not agent_id or not has_calls(tasks.read(root, task)):
+            return
+        with task_ops.locked(root, task) as data:
+            calls = calls_of(state_of(data))
+            loose = [key for key, call in subcalls.open_calls(calls, WORKER) if not subcalls.bound(call)]
+            if len(loose) == 1 and not subcalls.call_of_agent(calls, agent_id):
+                subcalls.bind(calls, loose[0], agent_id, subcalls.BY_ORDER)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def on_child_stop(root: Path, task: str, session: str, message: str = "", stop_reason: str = "") -> Optional[Dict[str, Any]]:
+    """The worker's own Stop: its call is over (the first of the ends). The reply is what the Stop carries; without one the `end` line says `reply: false`."""
+    if worker_call_of(tasks.read(root, task), session) is None:
+        return None  # this session is no worker of the run (a reviewer, a mapper)
+    return end_with(root, task, lambda calls: subcalls.end_by_agent(calls, session, "stop"), message, stop_reason, bool(message))
+
+
+def on_call_return(root: Path, task: str, tool_use_id: str = "", prompt: str = "", result: Any = "", failed: bool = False) -> Optional[Dict[str, Any]]:
+    """The `Agent` tool call of a worker came back in the main chat. "Started in background" (Copilot CLI) only names the subagent: nothing ends. Anything else is the reply of a subagent that ran
+    inside the call (VS Code), or the failure of a call that never ran: the call ends."""
+    ended = None
+    if has_calls(tasks.read(root, task)):
+        ended = end_with(root, task, lambda calls: subcalls.end_by_return(calls, tool_use_id, prompt, result, failed, WORKER)["ended"], str(result or ""), "failed" if failed else "")
+    if ended is None and not failed and tool_use_id and not subcalls.is_background(result):
+        late_reply(root, task, str(result or ""), tool_use_id=tool_use_id)  # the call ended already (the subagent's own Stop came first): the reply of `mode: sync` arrives here
+    return ended
+
+
+def guards_writes(data: Optional[Dict[str, Any]]) -> bool:
+    """Do the writes of workers need judging? With several workers at once (the switch is 2 or more, or two calls are open): yes. With one at a time nothing is looked at."""
+    return bool(data) and (workers_for(data) >= 2 or len(open_workers(data)) >= 2)
+
+
+def in_work(data: Optional[Dict[str, Any]]) -> bool:
+    """Is there a run, or a worker call that is open (the workers switch without autorun)? Then the subagent sessions of the task are workers."""
+    return bool(data) and (is_on(data) or has_calls(data))
+
+
+def on_writes(root: Path, task: str, session: str, paths: List[str], kind: str = "") -> Optional[str]:
+    """A worker is about to write these files (paths below the task folder). With several workers at once a file belongs to the call that holds it (its step's `files`, or the first worker that writes it)
+    until that call ends: another worker is refused (the text says which step holds it). A file nobody holds is let through and held. So is the write of a session that is bound to no call
+    (`autorun.deny.unbound`) refused. When one worker runs at a time nothing is looked at. Returns the refusal, or None."""
+    seen = tasks.read(root, task)
+    if not guards_writes(seen) or not paths or not open_workers(seen):
+        return None  # nobody is called: a subagent that writes here is no worker (a reviewer)
+    number = bind_writer(root, task, session, kind)
+    if number is None and kind and kind != WORKER:
+        return None  # a subagent the parent named as another kind (a reviewer, a mapper) is no worker: nothing is claimed for it
+    if number is None:  # a guard passes nothing it cannot judge: with several workers at once, a write whose worker is not known is refused
+        tally_add(root, task, "denied")
+        return say("autorun.deny.unbound", shown=paths[0])
+    with task_ops.locked(root, task) as data:
+        run = data.get("autorun") if isinstance(data.get("autorun"), dict) else {}
+        calls = calls_of(run)
+        open_numbers = {call.get("n"): call for _key, call in subcalls.open_calls(calls, WORKER, settings(root)["stale_minutes"])}
+        claims = run.setdefault("claims", {})
+        if number not in open_numbers:
+            return None
+        refused = ""
+        for path in paths:
+            owner = claims.get(path.lower())
+            if owner is not None and owner != number and owner in open_numbers:
+                refused = say("autorun.deny.claimed", shown=path, step=open_numbers[owner].get("step") or (call_row(root, task, owner) or {}).get("step") or "-", call=owner)
+                break
+        if not refused:
+            hold(run, number, paths)
+            data["autorun"] = run
+    if refused:
+        tally_add(root, task, "denied", call=number)
+        return refused
+    return None
 
 
 # --- step 3 (hook and gate): the worker's ledger lines, the held calls, the time of a question -------
@@ -473,23 +683,31 @@ def worker_done(root: Path, task: str) -> None:
 WORKER = "worker"
 STEP_MATCH = 60
 FAILED_STOPS = ("error", "failed", "failure", "aborted", "cancelled", "canceled", "timeout")
+REPLY_DONE = re.compile(r"^\s*DONE:\s*(.*)$", re.MULTILINE)
+SUMMARY_SHOWN = 300
 REPLY_QUESTION = re.compile(r"^\s*QUESTION:\s*(.*)$", re.MULTILINE)
 NO_WAY = re.compile(r"^(?:none)?\s*(?:[.;,:!]|$)", re.IGNORECASE)  # `took: none`, also `took: none. I changed no files`; not `took: none of the columns`
 ASK_WAIT_MAX = 24 * 3600  # a wait longer than this is not a person answering: it is a stale mark
 
 
-def ledger_start(root: Path, task: str, tool_input: Dict[str, Any], session: str = "") -> None:
-    """A worker call was let through (`on_subagent_call` counted it): the `start` line, and a fresh tally. Never raises."""
+def ledger_start(root: Path, task: str, tool_input: Dict[str, Any], session: str = "", call: Optional[int] = None, key: str = "") -> None:
+    """A worker call was let through (`on_subagent_call` counted it as call number `call`, key `key`): the `start` line, and a fresh tally of its own (`autorun-call-<n>.json`). Never raises."""
     try:
         data = tasks.read(root, task) or {}
-        call = int(state_of(data).get("worker_calls", 0))
+        run = state_of(data)
+        call = call if isinstance(call, int) and not isinstance(call, bool) else int(run.get("worker_calls", 0))
         prompt = str((tool_input or {}).get("prompt") or "")
-        found = next((step for step in steps_of(root, task) if step["text"][:STEP_MATCH] in prompt), None)
+        found = step_for(root, task, prompt)
         ledger_append(root, task, {
             "event": "start", "call": call, "at": utc_now(), "step": found["n"] if found else None, "text": found["text"][:STEP_SHOWN] if found else "",
-            "model": str((tool_input or {}).get("model") or ""), "session": session, "agent_id": "",
+            "model": str((tool_input or {}).get("model") or ""), "session": session, "agent_id": "", "tool_use_id": key,
         })
-        atomic_write(state_dir(root, task) / TALLY_FILE, {"call": call, "files": [], "denied": 0, "held": 0, "before": hashes_of(root, task), "pos": autorun_spend.position(data)})
+        tally: Dict[str, Any] = {"call": call, "files": [], "denied": 0, "held": 0, "pos": autorun_spend.position(data)}
+        if workers_for(data) < 2 and len(open_workers(data)) < 2:
+            tally["before"] = hashes_of(root, task)  # one worker at a time: whatever changed in the folder is this call's
+        else:
+            tally["hook_only"] = True  # several at once: a file written through the terminal cannot be told from another worker's
+        atomic_write(state_dir(root, task) / tally_name(call), tally)
     except Exception:  # noqa: BLE001
         pass
 
@@ -523,40 +741,102 @@ def reply_result(message: str, stop_reason: str = "") -> str:
     return "parked" if not sep or NO_WAY.match(took.strip()) else "done"
 
 
-def call_credits(root: Path, task: str, tally: Dict[str, Any]) -> Dict[str, Any]:
-    """`credits` of one worker call: its usage in the events file between the `start` byte and now (`approx` when a usage row could not be named). {} when it cannot be read."""
+def summary_of(message: str) -> str:
+    """The worker's `DONE:` line (the last one), white space squeezed, at most `SUMMARY_SHOWN` characters; "" when the reply has none. The main agent reads only this."""
+    found = REPLY_DONE.findall(str(message or ""))
+    return " ".join(found[-1].split())[:SUMMARY_SHOWN] if found else ""
+
+
+def call_credits(root: Path, task: str, tally: Dict[str, Any], agent: str = "") -> Dict[str, Any]:
+    """`credits` of one worker call. With the subagent known: its own usage rows in the events file (`agentId`), exact whatever else runs. Else the usage in the events file between the `start` byte and now
+    (`approx` when a usage row could not be named, or when other workers ran at the same time). {} when it cannot be read."""
     start = tally.get("pos")
     if not isinstance(start, int) or isinstance(start, bool):
         return {}
     data = tasks.read(root, task) or {}
+    if agent:
+        own = autorun_spend.credits_of_agent(data, agent, start)
+        if own is not None:
+            return {"credits": round(float(own), 4)}
     stop = autorun_spend.position(data)
     got = autorun_spend.credits_between(data, start, stop) if isinstance(stop, int) else None
     if not got:
         return {}
     found: Dict[str, Any] = {"credits": round(float(got["credits"]), 4)}
-    if got.get("approx"):
+    if got.get("approx") or tally.get("hook_only"):
         found["approx"] = True
     return found
 
 
-def ledger_end(root: Path, task: str, message: str = "", stop_reason: str = "") -> None:
-    """The worker call ended: the `end` line for the call that is open, with the Credits of the worker in the events between its start and now. Never raises."""
+def write_end(root: Path, task: str, call: Dict[str, Any], message: str = "", stop_reason: str = "", reply: bool = True) -> None:
+    """The `end` line of an ended call (`subcalls` returns it with its `result`): the files, the refused and held calls and the Credits of this call alone. Never raises."""
     try:
-        started = open_call(root, task)
-        if started is None:
-            return
-        tally = tally_of(root, task)
-        same = tally.get("call") == started.get("call")
+        number = call.get("n")
+        tally = tally_of(root, task, number)
+        same = tally.get("call") == number
+        result = str(call.get("result") or "done")
         row = {
-            "event": "end", "call": started.get("call"), "at": utc_now(), "result": reply_result(message, stop_reason), "credits": None,
+            "event": "end", "call": number, "at": utc_now(), "result": reply_result(message, stop_reason) if result == "done" else result, "credits": None,
             "files": changed_files(root, task, tally) if same else [], "denied": int(tally.get("denied", 0)) if same else 0, "held": int(tally.get("held", 0)) if same else 0,
+            "summary": summary_of(message),
         }
-        row.update(call_credits(root, task, tally) if same else {})
+        if same and tally.get("hook_only"):
+            row["files_hook_only"] = True
+        if call.get("agent"):
+            row["agent_id"] = call["agent"]
+        if not reply:
+            row["reply"] = False
+        row.update(call_credits(root, task, tally, str(call.get("agent") or "")) if same else {})
         ledger_append(root, task, row)
     except Exception:  # noqa: BLE001
         pass
-    finally:
-        worker_done(root, task)
+
+
+def ledger_end(root: Path, task: str, message: str = "", stop_reason: str = "", agent_id: str = "") -> None:
+    """The main chat's SubagentStop of a worker: the `end` line of the call it ends, if that call is still open (its own Stop may have ended it already). With the subagent's id: that call. Without it
+    (VS Code): the call, when only one is open; with several open and no id nobody can tell which one it is, and the return of each call ends it. Never raises."""
+
+    def work(calls: Dict[str, Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        open_ones = subcalls.open_calls(calls, WORKER, subcalls.STALE_MINUTES * 1000)
+        if agent_id:
+            found = subcalls.end_by_agent(calls, agent_id, "subagent_stop")
+            if found is not None or subcalls.call_of_agent(calls, agent_id):
+                return found
+        if len(open_ones) == 1 and (not agent_id or not subcalls.bound(open_ones[0][1])):  # an id that is no call's: the one call that has no subagent yet; a call bound to another subagent is not this one's
+            return subcalls.finish(calls, open_ones[0][0], "subagent_stop")
+        if not calls and not agent_id:  # a run begun before calls were kept: the ledger knows the call that is open
+            started = open_call(root, task)
+            if started is not None:
+                return {"kind": WORKER, "n": started.get("call"), "agent": "", "result": "done", "ended_by": "subagent_stop", "key": ""}
+        return None
+
+    if end_with(root, task, work, message, stop_reason, True) is None and message and agent_id:
+        late_reply(root, task, message, agent=agent_id, stop_reason=stop_reason)
+
+
+def late_reply(root: Path, task: str, message: str, tool_use_id: str = "", agent: str = "", stop_reason: str = "") -> None:
+    """The reply of a worker came after its call ended (the subagent's own Stop is first on Copilot CLI; with `mode: sync` the reply is in the main chat's PostToolUse of the `Agent` call and in the main
+    chat's SubagentStop). The call is not ended twice: a `reply` line says what the worker said (`summary`, `result`), once, for a call whose `end` line has no summary; the card and the view merge it. Never raises."""
+    try:
+        summary = summary_of(message)
+        number: Any = None
+        state: Dict[Any, Dict[str, Any]] = {}
+        for row in ledger_read(root, task):
+            call = row.get("call")
+            if row.get("event") == "start":
+                state[call] = {"tool": row.get("tool_use_id"), "end": None, "reply": False}
+            elif call in state and row.get("event") == "end":
+                state[call]["end"] = row
+            elif call in state and row.get("event") == "reply":
+                state[call]["reply"] = True
+        for call, found in state.items():
+            if found["end"] is not None and not found["reply"] and not found["end"].get("summary") and ((tool_use_id and found["tool"] == tool_use_id) or (agent and found["end"].get("agent_id") == agent)):
+                number = call
+        if number is None or (not summary and reply_result(message, stop_reason) == "done"):
+            return
+        ledger_append(root, task, {"event": "reply", "call": number, "at": utc_now(), "summary": summary, "result": reply_result(message, stop_reason)})
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def add_wait(root: Path, task: str, seconds: float) -> None:

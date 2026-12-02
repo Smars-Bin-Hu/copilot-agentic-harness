@@ -154,6 +154,7 @@
   "autorun.push": "autorun 第 {step} 次继续。",
   "autorun.next.step": "接着做 {task}/TODO.md 里下一个没做的步骤：「{step}」（还剩 {left} 步）。调 worker 去做，做完在 TODO.md 里勾掉，更新 TASK.md，往 LOG.md 加一行（做了什么；有决定的话带上原因）。不要问用户，不要 promote。解决不了的步骤：标成 `[?]`，把问题按 `- [ ] Q<n> (step <n>) <问题> | took: none` 写进 QUESTIONS.md（`took` 前面可以加 `| options: A / B | why: <原因>`），做下一步。依赖的步骤被挂起时，你照做的步骤在 TODO.md 那一行末尾加 `(needs: <n>)`。只有继续下去会造成损害时，才运行 `{command} task autorun off --reason \"<原因>\"`。",
   "autorun.next.review": "步骤都勾完了，独立检查还没通过。{next}",
+  "autorun.next.review_parked": "到第 {after} 步后的检查点为止，每一步都做完或停靠了。先查做完的步骤（停靠的步骤等答复后再查）。{next}",
   "autorun.next.promote": "步骤都勾完了，检查也通过了。运行 `{command} task promote --dry-run`，把 PROMOTE-PLAN.diff 的链接写进回答，然后停下等用户批准。不要运行不带 --dry-run 的 promote。",
   "autorun.cannot": "现在不能开 autorun：",
   "autorun.need.plan": "还没有计划。先让 agent 写好 PLAN.md，你运行 `{command} task approve-plan --task {name}`。",
@@ -6303,7 +6304,7 @@
   "review.self.on": "{task} 的独立检查是开着的：用 `task review start` 和 reviewer。`task review self` 只用于检查关着的任务。",
   "review.self.no_plan": "{task}/TODO.md 里没有步骤，计划没有可查的检查点。",
   "review.self.done": "第 {after} 步后的检查点已经通过：不用再查。",
-  "autorun.next.checkpoint": "到第 {after} 步后的检查点为止，每一步都做完或停靠了。先查这个检查点，再做它后面的步骤。{next}",
+  "autorun.next.checkpoint": "到第 {after} 步后的检查点为止，每一步都做完或停靠了。先查做完的步骤（停靠的步骤等答复后再查）。先查这个检查点，再做它后面的步骤。{next}",
   "autorun.deny.checkpoint": "已拒绝：第 {step} 步在第 {after} 步后的检查点之后，而那个检查点还没有通过。先查它。{next}",
   "autorun.next.model": " 调这一步的 worker 时要传模型 \"{model}\"。",
   "autorun.next.reviewer_model": " 调审查者时要用模型 \"{model}\" 或更强的模型。"

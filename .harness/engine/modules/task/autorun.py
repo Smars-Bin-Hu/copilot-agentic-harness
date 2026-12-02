@@ -666,7 +666,8 @@ def next_text(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any])
         text = say("autorun.next.step", step=open_steps[0]["text"][:STEP_SHOWN], left=len(open_steps), task=task)
         return with_model(text, model_for_step(root, task, open_steps[0]), "autorun.next.model")
     if here is not None:  # the last checkpoint: today's final check (the reviewer), or a self-check when the checks are off. A question never holds the check back
-        text = say("autorun.next.review", next=taskreview.next_text(root, task, data) if here["kind"] == "review" else taskreview.checkpoint_next(root, task, data, here))
+        again = taskreview.next_text(root, task, data) if here["kind"] == "review" else taskreview.checkpoint_next(root, task, data, here)
+        text = say("autorun.next.review_parked" if any(step["parked"] for step in steps) else "autorun.next.review", next=again, after=here["after"])  # parked steps: say what is true, never "every step is ticked"
         return with_model(text, model_for_reviewer(root, task, data) if here["kind"] == "review" else "", "autorun.next.reviewer_model")
     parked = [step for step in steps if step["parked"]]
     if parked:

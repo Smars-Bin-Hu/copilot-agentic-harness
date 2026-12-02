@@ -154,6 +154,7 @@
   "autorun.push": "Autorun: going on, round {step}.",
   "autorun.next.step": "Go on with the next open step in {task}/TODO.md: \"{step}\" ({left} steps left). Call the worker for it, then tick it in TODO.md, update TASK.md, and add one line to LOG.md (what was done; a decision with its reason, if there was one). Do not ask the user, and do not promote. A step you cannot settle: mark it `[?]`, write the question in QUESTIONS.md as `- [ ] Q<n> (step <n>) <question> | took: none` (you may add `| options: A / B | why: <why>` before `took`), and go on with the next step. A step you do although a step it depends on is parked gets `(needs: <n>)` at the end of its TODO.md line. Run `{command} task autorun off --reason \"<why>\"` only when going on would do harm.",
   "autorun.next.review": "Every step is ticked, and the independent check has not passed yet. {next}",
+  "autorun.next.review_parked": "The steps up to the checkpoint after step {after} are done or parked. Check the done ones (parked steps are checked after their answers). {next}",
   "autorun.next.promote": "Every step is ticked and the check has passed. Run `{command} task promote --dry-run`, put the link to PROMOTE-PLAN.diff in your answer, then stop and wait for the user to approve. Do not run promote without --dry-run.",
   "autorun.cannot": "Autorun cannot be switched on now:",
   "autorun.need.plan": "There is no plan yet. Let the agent write PLAN.md first, then run `{command} task approve-plan --task {name}`.",
@@ -6303,7 +6304,7 @@
   "review.self.on": "Independent checks are on for {task}: use `task review start` and the reviewer. `task review self` is only for a task whose checks are off.",
   "review.self.no_plan": "{task}/TODO.md has no steps, so the plan has no checkpoint to check.",
   "review.self.done": "The checkpoint after step {after} has passed already: nothing to check.",
-  "autorun.next.checkpoint": "Every step up to the checkpoint after step {after} is done or parked. Check it before any step after it. {next}",
+  "autorun.next.checkpoint": "Every step up to the checkpoint after step {after} is done or parked. Check the done ones (parked steps are checked after their answers). Check it before any step after it. {next}",
   "autorun.deny.checkpoint": "Refused: step {step} comes after the checkpoint after step {after}, and that checkpoint has not passed. Check it first. {next}",
   "autorun.next.model": " Pass the model \"{model}\" when you call the worker for this step.",
   "autorun.next.reviewer_model": " Call the reviewer with the model \"{model}\" or a stronger one."

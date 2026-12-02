@@ -302,12 +302,9 @@ class StopTests(AutorunCase):
         self.on()
         for _ in range(3):
             self.stop()
-        pushed = self.stop()  # the only step is parked, a checkpoint is left: the agent is sent to the check
-        self.assertEqual(pushed.get("decision"), "block", pushed)
-        self.assertIn("独立检查还没通过", pushed["reason"])
-        self.assertEqual(self.run_state()["state"], "on")
-        self.dev("notes.md", "v1\n")
-        self.pass_review()
+        self.assertNotEqual(self.stop().get("decision"), "block")  # the fourth Stop parks the step, and the run waits at once
+        self.assertEqual(self.run_state()["state"], "questions", "the only step is parked: its checkpoint waits (nothing of its own is done), so no check is pushed and nothing can move")
+        self.assertEqual([item["step"] for item in self.questions()], [1], "no question beyond the stall's")
         self.assertNotEqual(self.stop().get("decision"), "block")
         self.assertEqual(self.run_state()["state"], "questions", "no step can move and a question is open")
         self.assertIsNone(self.run_state()["stopped"])
@@ -693,7 +690,8 @@ class NextTextOrderTests(AutorunCase):
         (self.task / "QUESTIONS.md").write_text("# Open questions\n\n- [ ] Q1 (step 2) which? | took: none\n- [ ] Q2 (step 1) sure? | took: yes\n", encoding="utf-8")
         self.assertIn("「c」", self.text())  # an open step comes first
         (self.task / "TODO.md").write_text("# TODO\n\n- [x] a\n- [?] b\n- [x] c\n", encoding="utf-8")
-        self.assertIn("独立检查还没通过", self.text())  # the check comes before the questions: a question never holds it back
+        self.assertIn("做完或停靠", self.text())  # the check comes before the questions: a question never holds it back; the push says done or parked, not "every step is ticked"
+        self.assertNotIn("步骤都勾完了", self.text())
         self.pass_review()
         data = self.data()
         info = autorun.taskreview.summary(self.root, TASK, data)
@@ -732,11 +730,13 @@ class CheckpointBarrierTests(AutorunCase):
         self.assertEqual(self.data()["review"]["rounds"][0]["checkpoint"], 1)
         self.assertIn("「clean the rows」", self.text())
 
-    def test_a_parked_step_before_the_checkpoint_does_not_hold_the_barrier_back(self) -> None:
+    def test_a_checkpoint_with_only_parked_steps_is_waiting_and_does_not_hold_the_barrier_back(self) -> None:
         self.prepare(todo=self.TODO)
         self.dev("notes.md", "v1\n")
         self.todo("?", " ", " ")
-        self.assertIn("review start --checkpoint 1", self.text())
+        text = self.text()
+        self.assertNotIn("--checkpoint", text, "a checkpoint whose segment is all parked is waiting: it is no barrier")
+        self.assertIn("「clean the rows」", text)
 
     def test_every_step_done_with_an_earlier_checkpoint_unpassed_checks_that_one_before_the_last(self) -> None:
         self.prepare(todo=self.TODO)
@@ -1575,3 +1575,75 @@ class BadSettingTests(AutorunCase):
         override.write_text(json.dumps({"autorun": {key: "abc" for key in autorun.DEFAULTS}, "board": {"port": "abc"}}), encoding="utf-8")
         self.assertEqual(autorun.settings(self.root), autorun.DEFAULTS)
         self.assertEqual(boardserve.settings(self.root)["port"], 8765)
+
+
+class WaitingCheckpointTests(AutorunCase):
+    """A checkpoint is due only when its steps are done or parked and one of its own is done; with all of its own parked it waits (a real run: 4 steps, [check] on 2 and 4, step 1 done, 2-4 parked)."""
+
+    QUESTIONS = "# Open questions\n\n- [ ] Q1 (step 2) Who owns it? | took: none\n- [ ] Q2 (step 3) Which sign-off? | took: none\n- [ ] Q3 (step 4) Which terms? | took: none\n"
+
+    def begin(self, marks: str) -> None:
+        """Review 0 (self-checks), the run is on, TODO has the given marks for the four steps (the checkpoints are after 2 and 4), and the first checkpoint has passed its self-check."""
+        self.prepare(review=False, todo="# TODO\n\n- [ ] orders\n- [ ] owner [check]\n- [ ] sign-off\n- [ ] glossary [check]\n")
+        self.on()
+        self.ticks(marks)
+
+    def ticks(self, marks: str) -> int:
+        names = ("orders", "owner [check]", "sign-off (needs: 2)", "glossary [check]")
+        lines = [f"- [{mark}] {text}" for mark, text in zip(marks, names)]
+        (self.task / "TODO.md").write_text("# TODO\n\n" + "\n".join(lines) + "\n", encoding="utf-8")
+        return len([mark for mark in marks if mark == "x"])
+
+    def checkpoints(self) -> list:
+        return autorun.taskreview.checkpoints(self.root, TASK, self.data())
+
+    def questions(self) -> list:
+        from core.autorunfiles import questions_of
+
+        return questions_of(self.root, TASK)
+
+    def test_a_checkpoint_of_parked_steps_only_is_waiting_and_the_run_goes_to_questions_at_once(self) -> None:
+        self.begin("x???")
+        (self.task / "QUESTIONS.md").write_text(self.QUESTIONS, encoding="utf-8")
+        found = self.checkpoints()
+        self.assertEqual([(item["after"], item["verdict"], item.get("waiting", False)) for item in found], [(2, "open", False), (4, "todo", True)], "step 1 is done: checkpoint 2 is due; checkpoint 4 has only parked steps")
+        self.assertIn("review self", self.stop()["reason"], "checkpoint 2 is due first")
+        self.run_cli("task", "review", "self", "--verdict", "PASS", "--note", "step 1 read against REQ.md")
+        found = self.checkpoints()
+        self.assertEqual([(item["verdict"], item.get("waiting", False)) for item in found], [("pass", False), ("todo", True)])
+        self.assertIsNone(autorun.taskreview.current(found), "a waiting checkpoint is not the one that is checked")
+        self.assertFalse(autorun.can_move(self.root, TASK, self.data(), autorun.taskreview.summary(self.root, TASK, self.data())))
+        output = self.stop()
+        self.assertNotEqual(output.get("decision"), "block", output)
+        run = self.run_state()
+        self.assertEqual((run["state"], run["stalls"], run["steps"]), ("questions", 0, 1), "no stall round and no push (only the first push, for checkpoint 2)")
+        self.assertEqual([(item["step"], item["checkpoint"]) for item in self.questions()], [(2, None), (3, None), (4, None)], "no new question")
+        from modules.task import subagents
+
+        self.assertEqual([item["verdict"] for item in subagents.view(self.root, TASK)["checkpoints"]], ["pass", "todo"], "the page sees `todo` for a waiting checkpoint")
+
+    def test_a_done_step_in_the_segment_makes_the_checkpoint_due_and_the_push_says_done_or_parked(self) -> None:
+        self.begin("x?x?")
+        (self.task / "QUESTIONS.md").write_text("# Open questions\n\n- [ ] Q1 (step 2) Who owns it? | took: none\n- [ ] Q2 (step 4) Which terms? | took: none\n", encoding="utf-8")
+        self.run_cli("task", "review", "self", "--verdict", "PASS", "--note", "step 1 read against REQ.md")
+        found = self.checkpoints()
+        self.assertEqual([(item["after"], item["verdict"], item.get("waiting", False)) for item in found], [(2, "pass", False), (4, "open", False)])
+        output = self.stop()
+        self.assertEqual(output.get("decision"), "block", output)
+        self.assertIn(autorun.say("autorun.next.review_parked", after=4, next=autorun.taskreview.checkpoint_next(self.root, TASK, self.data(), found[1])), output["reason"])
+        self.assertIn("做完或停靠", output["reason"])
+        self.assertNotIn(autorun.say("autorun.next.review", next="")[:20], output["reason"], "never `Every step is ticked` while a step is parked")
+
+    def test_the_answers_reopen_the_steps_and_a_done_step_makes_the_waiting_checkpoint_due_again(self) -> None:
+        self.begin("x???")
+        self.run_cli("task", "review", "self", "--verdict", "PASS", "--note", "step 1 read against REQ.md")
+        (self.task / "QUESTIONS.md").write_text(self.QUESTIONS, encoding="utf-8")
+        self.stop()
+        self.assertEqual(self.run_state()["state"], "questions")
+        autorun.answer(self.root, NAME, [{"id": "Q1", "text": "Dana"}, {"id": "Q2", "text": "one line"}, {"id": "Q3", "text": "three"}], interactive=True)
+        self.assertEqual(self.run_state()["state"], "on")
+        self.assertEqual([item.get("waiting", False) for item in self.checkpoints()], [False, False], "open steps again: nothing waits")
+        self.ticks("xxxx")
+        found = self.checkpoints()
+        self.assertEqual([(item["verdict"], item.get("waiting", False)) for item in found], [("pass", False), ("open", False)])
+        self.assertIn("review self", self.stop()["reason"])

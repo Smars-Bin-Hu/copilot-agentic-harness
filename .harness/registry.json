@@ -99,6 +99,7 @@
         "UserPromptSubmit",
         "PreToolUse",
         "PostToolUse",
+        "PostToolUseFailure",
         "SubagentStart",
         "SubagentStop",
         "Stop"
@@ -293,6 +294,7 @@
         ".harness/tests/test_extension.py",
         ".harness/tests/test_oldhooks.py",
         ".harness/tests/test_judgeguard.py",
+        ".harness/tests/test_extstartup.py",
         ".harness/tests/test_once.py",
         ".harness/tests/test_cli_imports.py",
         ".harness/tests/test_hookequiv.py",

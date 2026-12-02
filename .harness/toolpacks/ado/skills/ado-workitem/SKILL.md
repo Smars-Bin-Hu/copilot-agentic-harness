@@ -46,6 +46,8 @@ ado tags                  the tags in use
    A text that is long, or has a Windows path or a regular expression, goes in a file first and `--file <that file>` names it. Keep every file you send in `OUT/ado/<id>/` of the task folder, one new file per write, named `<yyyymmdd-hhmmss>-comment.md` (the time from `date +%Y%m%d-%H%M%S`; never reuse or overwrite one: they are the record of what was sent). The path is from the repository root: `.workspace/sandbox/tasks/<task>/OUT/ado/<id>/<name>`. Not at the root of the task folder.
 3. The gate holds the write: do as the hold says (tell the user what waits, wait for the answer, and run the same command again once it is approved). When the user opened the linked items for the task, a write to them runs at once; a new item always waits. There is no delete.
 
+**A comment is Markdown**: `ado comment` sends the text as Markdown, as written. Headings, lists, `code`, tables and links show on the item; write no HTML. `--description` of `update` and `create` is not Markdown: its lines are kept, nothing else is formatted.
+
 **Test result as a comment**: write the result (what was run, what came back, the evidence ids E1, E2 of `generic-evidence-run`) into a new file in `OUT/ado/<id>/` (as in step 2), then `ado comment <id> --file <that file>`. `ado attach <id> --file <path>` adds a file (a log, a screenshot) when the text is too long. Before `update --state`, read `ado item <id>` and `ado states --type <type>`; a workflow may allow only some moves.
 
 ## Gotchas

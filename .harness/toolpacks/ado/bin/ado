@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """ado: Azure DevOps for the agent, one plain command per thing to do (tool pack `ado`, 0.4).
 
-The agent never builds an `az rest` call: this program knows the addresses, the API versions, the JSON patch forms and the HTML of a comment. The
+The agent never builds an `az rest` call: this program knows the addresses, the API versions, the JSON patch forms and the HTML of a description (a comment goes as Markdown). The
 organization, the project and the server address come from the harness connection of type `azure-devops`; the sign-in is the Azure CLI's (`signin`: one
 `az account get-access-token` per run, kept in memory only) or a personal access token (`token`); the requests go out with the proxy and the CA bundle
 VS Code was started with.
@@ -242,9 +242,17 @@ def unescaped(text: str) -> str:
     return re.sub(r"\\([n\\])", lambda found: "\n" if found.group(1) == "n" else "\\", text)
 
 
-def comment_html(text: str) -> str:
-    """A comment's text as Azure DevOps shows it: HTML, so each line keeps its own line."""
+def lines_html(text: str) -> str:
+    """A description's text as Azure DevOps shows it: HTML, so each line keeps its own line. A comment is sent as Markdown instead (`comment`)."""
     return "<br>".join(html.escape(part) for part in text.replace("\r\n", "\n").split("\n"))
+
+
+def comment_text(row: dict, limit: int = 0) -> str:
+    """A comment as text: one written as Markdown is shown as written (its `<` and `&` are the author's), one written as HTML is turned to text."""
+    if str(row.get("format") or "").lower() != "markdown":
+        return plain(row.get("text"), limit)
+    text = str(row.get("text") or "").replace("\r\n", "\n").strip()
+    return (text[:limit] + " …") if limit and len(text) > limit else text
 
 
 def when(stamp: str) -> str:
@@ -368,8 +376,8 @@ def comments(ado: Ado, args) -> str:
     rows = found.get("comments") or []
     if not rows:
         return f"#{args.id} has no comment"
-    out = "\n\n".join(f"[{when(row.get('createdDate'))}] {who(row.get('createdBy'))}\n{plain(row.get('text'), 2000)}" for row in rows)
-    if any(len(plain(row.get("text"))) > 2000 for row in rows):
+    out = "\n\n".join(f"[{when(row.get('createdDate'))}] {who(row.get('createdBy'))}\n{comment_text(row, 2000)}" for row in rows)
+    if any(len(comment_text(row)) > 2000 for row in rows):
         out += f"\n\n(a comment is cut at 2000 characters; `ado --json comments {args.id}` has the whole text)"
     return out
 
@@ -539,7 +547,7 @@ def comment(ado: Ado, args) -> str:
     text = read_text(args)
     if not text.strip():
         raise Stop("nothing to write: give --text \"…\" or --file <path>")
-    found = ado.call("POST", ado.api + f"wit/workItems/{args.id}/comments", {"api-version": COMMENTS}, {"text": comment_html(text)})
+    found = ado.call("POST", ado.api + f"wit/workItems/{args.id}/comments", {"format": "markdown", "api-version": COMMENTS}, {"text": text.replace("\r\n", "\n")})
     return json.dumps(found, indent=2) if args.json else f"comment {found.get('id', '')} added to #{args.id}: {ado.web}/_workitems/edit/{args.id}"
 
 
@@ -574,7 +582,7 @@ def patch_ops(ado: Ado, args, kind: str, current_tags: str = "") -> list:
     ops, cache = [], {}
     for key, value in (("state", args.state), ("title", args.title), ("assigned", args.assign), ("area", args.area), ("iteration", args.iteration), ("description", args.description)):
         if value:
-            ops.append({"op": "add", "path": f"/fields/{FIELDS[key]}", "value": comment_html(unescaped(value)) if key == "description" else value})
+            ops.append({"op": "add", "path": f"/fields/{FIELDS[key]}", "value": lines_html(unescaped(value)) if key == "description" else value})
     for name, value in pairs(args.field, "--field").items():
         ops.append({"op": "add", "path": "/fields/" + field_ref(ado, kind, name, cache), "value": value})
     if args.tag or args.untag:
@@ -985,7 +993,7 @@ def deploy(ado: Ado, args) -> str:
 
 # --- the command line ----------------------------------------------------------------------------------------------------------------------------------------
 
-PACK_VERSION = "0.4.14"  # the same as toolpack.json
+PACK_VERSION = "0.4.15"  # the same as toolpack.json
 
 
 def parser() -> argparse.ArgumentParser:

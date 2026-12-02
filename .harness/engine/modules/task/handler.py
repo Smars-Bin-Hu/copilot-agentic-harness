@@ -345,6 +345,15 @@ def tool_input_of(event: HookEvent) -> Dict[str, Any]:
     return given if isinstance(given, dict) else {}
 
 
+def worker_call_over(ctx: Context) -> None:
+    data = open_task(ctx)
+    if data is None or not (isinstance(data.get("autorun"), dict) and isinstance(data["autorun"].get("worker_open"), dict)):
+        return
+    from . import autorun
+
+    autorun.worker_done(ctx.root, data["task"])
+
+
 def worker_call(event: HookEvent, ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
     """The worker is called (autorun.py has the five checks). A refusal here is not a gate refusal and does not end the run. A call that is let through opens a line of the run ledger. Without autorun it is refused."""
     from . import autorun
@@ -802,6 +811,10 @@ def on_stop(event: HookEvent, ctx: Context) -> Optional[Decision]:
 
 
 def handle(event: HookEvent, ctx: Context) -> Optional[Decision]:
+    if event.event == "PostToolUseFailure":  # only for the worker of autorun: a call that failed to start has no SubagentStop
+        if event.tool_kind == "subagent" and event.subagent_target.strip().lower() == WORKER and not is_subagent_session(ctx):
+            worker_call_over(ctx)
+        return None
     if event.event == "PreToolUse" and event.tool_kind == "ask":
         refused = on_ask_call(event, ctx)
         if refused is not None:
@@ -817,6 +830,8 @@ def handle(event: HookEvent, ctx: Context) -> Optional[Decision]:
         return on_subagent_call(event, ctx)
     if event.event == "SubagentStart":
         return on_subagent_start(event, ctx)
+    if event.event == "PostToolUse" and event.tool_kind == "subagent" and event.subagent_target.strip().lower() == WORKER and not is_subagent_session(ctx):
+        worker_call_over(ctx)  # the worker's tool call ended: the next worker may be called (its SubagentStop has done it already, as a rule)
     if event.event == "PostToolUse":
         if event.tool_kind == "ask":
             note_ask_return(ctx)

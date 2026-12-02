@@ -196,7 +196,7 @@ def external_outbox(action: Any, command: str, code: str, minutes: int, draft: s
 
 
 def external_autorun(action: Any, command: str) -> str:
-    return say("gate.external.autorun", what=_what(action, "gate.external.autorun"), call=command)
+    return say("gate.external.autorun", what=_what(action, "gate.external.autorun"), call=command, system=place(action.system, action.env))  # `{system}` is in the text: without it `messages.text` gives the bare template back, with `{what}` and `{call}` unfilled
 
 
 def external_approved(commands: Any) -> str:

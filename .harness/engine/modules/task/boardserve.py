@@ -417,10 +417,11 @@ def shown_name(root: Path, task: Any) -> str:
 def guarded_making(item: Dict[str, Any], guard: Dict[str, Any]) -> bool:
     """(hook extension) A new task whose chat the board did not make because the harness could not judge its calls (the row's error is `unguarded` or the guard's code): the row gets the reason
     in the board's words and `guard`, the code that picks its one button (Turn on and send, Check again). False: not such a row, nothing changed."""
-    if not (item.get("error") == "unguarded" or (guard.get("state") == "off" and item.get("error") in judgeguard.REASONS)):
+    stopped = guard.get("state") == "nostart" and item.get("error") == "nostart"  # ext-startup: its first turn was stopped: the extension did not start (Copilot gave up on it)
+    if not (stopped or item.get("error") == "unguarded" or (guard.get("state") == "off" and item.get("error") in judgeguard.REASONS)):
         return False
     item["error"] = vslink.guard_view(guard).get("reason") or say("send.refused.unguarded")
-    item["guard"] = str(guard.get("why") or "") if guard.get("state") == "off" else ""
+    item["guard"] = "nostart" if stopped else str(guard.get("why") or "") if guard.get("state") == "off" else ""
     return True
 
 
@@ -2860,8 +2861,16 @@ class Board:
 
     def guardon(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """(hook extension) "Turn on and send" (`check` false: the board sets the host's extension setting) or "Check again" (`check` true): the guard looks again, and when it says yes the message it refused goes
-        the way the person sent it (a send of a task: its text, model and files; a new task: its chat is made again). `task`: a task, or the name of a new task whose chat was refused. Nothing kept: the guard is only cleared."""
+        the way the person sent it (a send of a task: its text, model and files; a new task: its chat is made again). `task`: a task, the name of a new task whose chat was refused, or `vslink.SUPER_KEY` (the super agent's chat: its waiting words go out, `sent` says whether there were any). Nothing kept: the guard is only cleared."""
         name = str(data.get("task", ""))
+        if name == vslink.SUPER_KEY:  # the super agent's chat (play feedback 1, 2026-12-01: its page had no way to turn the extension on): the setting, then the words that wait go out
+            try:
+                self.link.guard_on(vslink.SUPER_KEY, data.get("check") is not True)
+            except vslink.Refused as error:
+                raise CommandError(self.refusal(error.why)) from None
+            except Exception as error:  # noqa: BLE001
+                raise CommandError(ahp_scrub(error)) from None
+            return {"guard": "on", "sent": self.brain.retry_now()}
         try:
             resolved = task_ops.resolve(self.root, name)
             exists = tasks.read(self.root, resolved) is not None

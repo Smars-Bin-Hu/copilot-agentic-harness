@@ -342,12 +342,43 @@ class TraceTests(ThinkCase):
         thinks = [(100.0, {"level": 0, "reason": "default", "model": SONNET, "effort": "medium", "multiplier": 1.0, "cache": "warm"}),
                   (500.0, {"level": 2, "reason": "cache_cold", "model": OPUS, "effort": "medium", "multiplier": 2.0, "cache": "cold"})]
         self.assertEqual(thinkfacts.think_near(thinks, 104.0)["level"], 0)
-        self.assertEqual(thinkfacts.think_near(thinks, 530.0), {"level": 2, "reason": "cache_cold", "model": OPUS, "effort": "medium", "multiplier": 2.0})
+        self.assertEqual({key: value for key, value in thinkfacts.think_near(thinks, 530.0).items() if value is not None},
+                         {"level": 2, "reason": "cache_cold", "model": OPUS, "effort": "medium", "multiplier": 2.0, "cache": "cold"})
         self.assertIsNone(thinkfacts.think_near(thinks, 300.0))  # typed in the editor: the board sent nothing near it
         self.assertIsNone(thinkfacts.think_near(thinks, None))
         prompts = [{"aiu": 10.0, "think": {"level": 2, "multiplier": 2.0}}, {"aiu": 4.0, "think": {"level": 0, "multiplier": 1.0}}, {"aiu": 3.0, "think": None}, {"aiu": None, "think": {"level": 3, "multiplier": 2.7}}]
         self.assertEqual(thinkfacts.extra_credits(prompts), 5.0)  # half of the 10 credits would not have been spent at the default
         self.assertIsNone(thinkfacts.extra_credits(prompts[1:3]))
+
+    def test_what_ran_is_checked_against_what_the_board_asked_for(self) -> None:
+        asked = {"model": SONNET, "effort": "Medium"}
+        run = lambda model, effort="medium": {"model": model, "effort": effort, "calls": 2}  # noqa: E731
+        self.assertEqual(thinkfacts.ran_check(asked, [run(SONNET)]), "same")
+        self.assertEqual(thinkfacts.ran_check(asked, [run(SONNET), run(SONNET, "")]), "same")  # an effort the record does not give is not a difference
+        self.assertEqual(thinkfacts.ran_check(asked, [run(SONNET), run(OPUS)]), "differs")
+        self.assertEqual(thinkfacts.ran_check(asked, [run(SONNET, "high")]), "differs")
+        for nothing in (None, {}, {"model": ""}):  # nothing asked: no verdict, not "same"
+            self.assertIsNone(thinkfacts.ran_check(nothing, [run(SONNET)]))
+        self.assertIsNone(thinkfacts.ran_check(asked, []))  # no run in the record: nothing to compare
+        self.assertIsNone(thinkfacts.ran_check(asked, "not a list"))
+
+    def test_the_routing_over_a_task_is_counted_with_the_failures(self) -> None:
+        place = lambda chat, reason="x": {"chat": chat, "reason": reason}  # noqa: E731
+        thinks = [(1.0, {"reason": "default", "place": None}), (2.0, {"reason": "cache_warm_wait", "place": place("compact")}), (3.0, {"reason": "fresh_chat", "place": place("new")}),
+                  (4.0, {"reason": "switch_now", "place": place("keep")}), (5.0, {"reason": "failed", "place": None}), (6.0, {"reason": "default", "place": place("keep", "failed")})]
+        prompts = [{"think": {"check": "differs"}}, {"think": {"check": "same"}}, {"think": None}]
+        self.assertEqual(thinkfacts.routing_summary(thinks, prompts),
+                         {"decisions": 6, "by_reason": {"default": 2, "cache_warm_wait": 1, "fresh_chat": 1, "switch_now": 1, "failed": 1}, "compactions": 1, "new_chats": 1, "switches": 1, "failed": 2, "differs": 1})
+        self.assertIsNone(thinkfacts.routing_summary([], prompts))
+
+    def test_a_decision_that_fails_is_recorded_not_hidden(self) -> None:
+        from unittest import mock
+
+        self.set_level(2)
+        with mock.patch.object(thinklevel, "decide", side_effect=RuntimeError("boom")):
+            model, think = thinkfacts.pick(self.root, self.vs, TASK, self.data())
+        self.assertEqual((think["reason"], think["level"], think["model"]), ("failed", 2, ""))  # the message goes as before, and the record says the choice was not made
+        self.assertIn("failed", thinklevel.REASONS)
 
     def test_what_the_board_sent_is_read_back_from_the_task(self) -> None:
         self.set_level(1)

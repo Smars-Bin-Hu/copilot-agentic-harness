@@ -391,7 +391,8 @@ def pick(root: Path, link: Any, task: str, data: Optional[Dict[str, Any]], fresh
             return chatsend.model_of(data or {}), entry_of(found, facts)
         return message_model(found, facts), entry_of(found, facts)
     except Exception:  # noqa: BLE001 - fail open (unlike the gate): a message must not be lost to its price
-        return chatsend.model_of(data or {}), None
+        return chatsend.model_of(data or {}), {"level": level(data), "reason": "failed", "model": "", "effort": "", "context": 0, "context_reason": "", "multiplier": None,
+                                                "switch_credits": None, "later": "", "cache": None, "history": None}  # the message goes as before, and the record says the choice was not made
 
 
 def plan_new(root: Path, link: Any, plan: Dict[str, Any], wanted: Any) -> None:
@@ -457,7 +458,8 @@ def sent_thinks(root: Path, task: str) -> List[Tuple[float, Dict[str, Any]]]:
             continue
         at = copilot_events.seconds(row.get("at")) if isinstance(row, dict) else None
         if at is not None and isinstance(row.get("think"), dict):
-            out.append((at, row["think"]))
+            place = row.get("place") if isinstance(row.get("place"), dict) else None
+            out.append((at, dict(row["think"], place={"chat": place.get("chat"), "reason": place.get("reason")} if place else None)))
     return out
 
 
@@ -470,7 +472,44 @@ def think_near(thinks: List[Tuple[float, Dict[str, Any]]], at: Any) -> Optional[
     if not near:
         return None
     found = min(near, key=lambda item: item[0])[1]
-    return {key: found.get(key) for key in ("level", "reason", "model", "effort", "multiplier")}
+    return {key: found.get(key) for key in ("level", "reason", "model", "effort", "multiplier", "cache", "history", "switch_credits", "later", "place")}
+
+
+def ran_check(think: Optional[Dict[str, Any]], runs: Any) -> Optional[str]:
+    """Did the model run what the board asked for? `same`: every run of the prompt is on the model asked (and on the effort asked, when both are known); `differs`: a run is not; None: the board
+    asked for nothing (the chat kept its own model, or the choice failed) or the record gave no run, so nothing can be compared. The board's request is not the host's doing: a `differs` is a
+    thing to look at, not always a fault (the host may have kept the chat's model for a reason of its own)."""
+    asked, effort = str((think or {}).get("model") or ""), str((think or {}).get("effort") or "").lower()
+    runs = [item for item in runs if isinstance(item, dict)] if isinstance(runs, list) else []
+    if not asked or not runs:
+        return None
+    for item in runs:
+        if str(item.get("model") or "") != asked:
+            return "differs"
+        ran = str(item.get("effort") or "").lower()
+        if effort and ran and ran != effort:
+            return "differs"
+    return "same"
+
+
+def routing_summary(thinks: List[Tuple[float, Dict[str, Any]]], prompts: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """What the routing did over a task, for the report: `{decisions, by_reason, compactions, new_chats, switches, failed, differs}`. From every message the board sent with a decision
+    (`.task/sent.jsonl`), so a decision that failed or one whose prompt the record does not show is in it too. `switches`: decisions that changed the model at once and paid a rewrite
+    (`switch_now`, `autorun_down`, or `history_short`/`cache_cold` where a rewrite was priced). `differs`: prompts whose runs were not what was asked. None: the board decided nothing."""
+    if not thinks:
+        return None
+    by_reason: Dict[str, int] = {}
+    out = {"decisions": len(thinks), "by_reason": by_reason, "compactions": 0, "new_chats": 0, "switches": 0, "failed": 0, "differs": 0}
+    for _at, think in thinks:
+        reason = str(think.get("reason") or "")
+        by_reason[reason] = by_reason.get(reason, 0) + 1
+        out["failed"] += reason == "failed" or (think.get("place") or {}).get("reason") == "failed"
+        chat = (think.get("place") or {}).get("chat")
+        out["compactions"] += chat == "compact"
+        out["new_chats"] += chat == "new"
+        out["switches"] += reason in ("switch_now", "autorun_down")
+    out["differs"] = sum(1 for prompt in prompts if isinstance(prompt.get("think"), dict) and prompt["think"].get("check") == "differs")
+    return out
 
 
 def extra_credits(prompts: List[Dict[str, Any]]) -> Optional[float]:

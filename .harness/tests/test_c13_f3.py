@@ -344,6 +344,34 @@ class ModelAndEffortTests(BoardCase):
         self.assertEqual([run["model"] for run in info["prompts"][0]["model_calls"]["runs"]], ["claude-sonnet-5.5"])
         self.assertEqual(info["prompts"][0]["model_calls"]["calls"], 1)
 
+    def sent_line(self, at: float, think: Any, place: Any = None) -> None:
+        """A line of `.task/sent.jsonl` as the board writes it, `seconds` before the prompt."""
+        import datetime
+
+        from modules.task import chatsend
+
+        path = chatsend.sent_file(self.root, f"{BASE}/job")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.datetime.fromtimestamp(at, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000+00:00")
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps({"at": stamp, "kind": "answer", "think": think, "place": place}) + "\n")
+
+    def test_the_report_checks_what_ran_against_what_the_board_asked_and_counts_the_routing(self) -> None:
+        asked = {"level": 2, "reason": "cache_warm_wait", "model": "claude-sonnet-5.5", "effort": "medium", "multiplier": 1.0, "cache": "warm", "history": 90000, "switch_credits": 0}
+        self.new()
+        times = self.prompt_times()
+        self.sent_line(times[0].timestamp() - 3, asked, {"chat": "compact", "reason": "warm_full", "history": 90000})
+        self.sent_line(times[0].timestamp() - 2000, {"level": 0, "reason": "failed", "model": "", "effort": ""})  # an older decision that failed: counted, no prompt of it
+        self.copilot_record(S1, one_prompt(times[0], 5, 1, 1000) + [spent(times[0], 5, "claude-sonnet-5.5", "medium", 10)])
+        info = taskinsight.of_task(self.root, f"{BASE}/job")
+        self.assertEqual((info["prompts"][0]["think"]["check"], info["prompts"][0]["think"]["place"], info["prompts"][0]["think"]["history"]), ("same", {"chat": "compact", "reason": "warm_full"}, 90000))
+        self.assertEqual(info["routing"], {"decisions": 2, "by_reason": {"failed": 1, "cache_warm_wait": 1}, "compactions": 1, "new_chats": 0, "switches": 0, "failed": 1, "differs": 0})
+        self.copilot_record(S1, one_prompt(times[0], 5, 1, 1000) + [spent(times[0], 5, "claude-haiku-5.5", "medium", 10)])  # the host ran another model than the board asked for
+        info = taskinsight.of_task(self.root, f"{BASE}/job")
+        self.assertEqual((info["prompts"][0]["think"]["check"], info["routing"]["differs"]), ("differs", 1))
+        self.assertEqual(taskinsight.for_agent(info)["routing"]["differs"], 1)
+        self.assertEqual(taskinsight.for_agent(info)["routing"]["compactions"], 1)
+
     def test_a_record_with_no_usage_gives_no_mark_and_nothing_is_guessed(self) -> None:
         info = self.report(lambda times: one_prompt(times[0], 5, 1, 1000))
         self.assertEqual(info["prompts"][0]["model_calls"], {"runs": [], "calls": 0, "more": 0})

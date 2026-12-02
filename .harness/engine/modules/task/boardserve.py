@@ -2876,7 +2876,7 @@ class Board:
                 facts = thinkfacts.collect_live(self.root, self.link, task, found, False, held)
                 place = thinkfacts.place_of(self.root, task, found, facts, held, self.chat_in_making(task))
         except Exception:  # noqa: BLE001 - a helper fails open: the chat the task has
-            place = None
+            place = {"chat": "keep", "reason": "failed"} if job == "send" else None  # recorded, so the report can count it; "keep" is what was done
         chat = (place or {}).get("chat", "keep")
         if chat == "new":
             with self.__dict__.setdefault("place_lock", threading.Lock()):  # two messages at once must not both make a chat

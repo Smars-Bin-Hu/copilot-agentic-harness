@@ -1293,7 +1293,7 @@
   "archive.why.new": "从没开始过（没有任务状态）",
   "archive.why.open": "还没关闭：由用户关闭（看板上的“验收并关闭”或“关闭”；或在他自己的终端里运行 `harness task close`）",
   "archive.why.partial": "它的 promote 中途出错：先还原",
-  "archive.why.autorun": "autorun 开着",
+  "archive.why.autorun": "autorun 在运行(或在等回答)",
   "archive.to.missing": "归档到哪个文件夹？给 `--to <绝对路径>`（不存在会新建）。加 `--remember` 下次默认用它。",
   "archive.to.relative": "`{to}` 不是绝对路径。请给归档文件夹的完整路径。",
   "archive.to.inside": "`{to}` 在任务文件夹里面。请选 `.workspace/sandbox/tasks/` 之外的文件夹，一般在仓库外面。",

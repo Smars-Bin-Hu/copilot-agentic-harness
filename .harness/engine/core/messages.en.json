@@ -1293,7 +1293,7 @@
   "archive.why.new": "never started (no task state)",
   "archive.why.open": "not closed yet: the user closes it (Accept and close, or Close, on the board; `harness task close` in their terminal)",
   "archive.why.partial": "its promote stopped halfway: recover it first",
-  "archive.why.autorun": "autorun is on",
+  "archive.why.autorun": "autorun is running (or waits for answers)",
   "archive.to.missing": "Which folder? Give `--to <absolute path>` (it is made when missing). Add `--remember` to keep it for next time.",
   "archive.to.relative": "`{to}` is not an absolute path. Give the full path of the archive folder.",
   "archive.to.inside": "`{to}` is inside the task folder. Pick a folder outside `.workspace/sandbox/tasks/`, usually outside the repository.",

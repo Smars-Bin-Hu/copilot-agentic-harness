@@ -53,7 +53,7 @@ CONFIG_FILE = "autorun.json"
 AUTO = "auto"  # a pick left to the model routing: stored when Harness cost optimization is on and the person gave none
 PICKS = ("main_model", "worker_model", "compact_percent")  # the field names of AUTORUN-API section 2
 COMPACT_LOW, COMPACT_HIGH = 1, 95
-LIVE = ("on", "questions")  # the run states of a run that has not ended: `questions` waits for the person's answers (`to_questions`)
+LIVE = tasks.AUTORUN_LIVE  # the run states of a run that has not ended: `questions` waits for the person's answers (`to_questions`); one definition, in core (the gate reads core only)
 
 
 def say(key: str, /, **values: Any) -> str:

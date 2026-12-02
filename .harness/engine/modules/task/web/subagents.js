@@ -106,8 +106,8 @@ const SUBAGENTS = (function () {
       return {node, fig};
     };
     const swRv = switchOf(t("desk.sa.rv")), swWk = switchOf(t("desk.sa.wk")), swAr = switchOf(t("desk.sa.ar"));
-    const nRv = chipsOf([1, 2, 3], t("desk.sa.rv.n")), nWk = chipsOf([2, 3], t("desk.sa.wk.n"));
-    const optRv = h("div", {class: "sa-opt"}, h("span", {class: "sub", title: t("desk.sa.rv.n.tip"), tabindex: "0"}, t("desk.sa.rv.n")), nRv);
+    const nRv = chipsOf([1, 2, 3].concat(ctx.review.n > 3 ? [ctx.review.n] : []), t("desk.sa.rv.n"))  // the design offers 1-3; a task set higher before keeps its own number, nWk = chipsOf([2, 3], t("desk.sa.wk.n"));
+    const optRv = h("div", {class: "sa-opt"}, h("span", {class: "sub", title: t("desk.sa.rv.n.tip") + "\n\n" + t("desk.rv.cost"), tabindex: "0"}, t("desk.sa.rv.n")), nRv);
     const optWk = h("div", {class: "sa-opt"}, h("span", {class: "sub", title: t("desk.sa.wk.n.tip"), tabindex: "0"}, t("desk.sa.wk.n")), nWk);
     const sel = (key) => h("select", {required: "", "aria-label": t("desk.sa.ar." + key), title: t("desk.sa.ar." + key + ".tip")}, h("option", {value: ""}, t("desk.sa.ar.choose")));
     const selMain = sel("main"), selWork = sel("work"), selComp = sel("comp");
@@ -191,6 +191,7 @@ const SUBAGENTS = (function () {
       if (S.ar && !was.ar && view.team === null) lines.push(t("desk.sa.ar.legacy"));
       if (view.team === undefined) lines.push(t("desk.sa.reading"));
       note.hidden = !lines.length; note.textContent = lines.join(" ");
+      if (!off.length) note.classList.remove("hot");
     }
     // the inputs
     swRv.addEventListener("change", () => { S.rv = swRv.checked ? Math.max(1, was.rv || 1) : 0; said.textContent = ""; draw(); });
@@ -253,7 +254,7 @@ const SUBAGENTS = (function () {
     function run() {
       if (apply.getAttribute("aria-disabled") === "true" || apply.disabled) { said.textContent = apply.title; return; }
       const off = unavailable();
-      if (off.length) { said.textContent = t("desk.sa.notyet", {what: off.join(", ")}); return; }
+      if (off.length) { said.textContent = ""; note.classList.remove("hot"); void note.offsetWidth; note.classList.add("hot"); return; }  // the line under the cards says it already: the press marks it, not a second copy
       const steps = [];
       let legacy = false;
       if (canTeam()) {

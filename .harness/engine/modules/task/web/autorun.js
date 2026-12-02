@@ -7,7 +7,7 @@ const AUTORUN = (function () {
   const watching = {task: "", run: false, on: null, onTrace: null, timer: false, shown: "", card: null, steps: false, asking: false, answers: {}};
   const COIN = ["M3 4.6v6.8c0 1.1 2.2 2 5 2s5-.9 5-2V4.6", "M8 2.6c2.8 0 5 .9 5 2s-2.2 2-5 2-5-.9-5-2 2.2-2 5-2z"];
   const CLOCK = ["M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2z", "M8 5v3.2l2 1.3"];
-  const icon = (paths, size) => { const node = typeof lineSvg === "function" ? lineSvg(paths.map((d) => ["path", {d}])) : null; if (node) { node.setAttribute("width", size); node.setAttribute("height", size); } return node; };
+  const icon = (paths, size) => { const node = typeof lineSvg === "function" ? lineSvg(paths.map((d) => ["path", {d}])) : null; if (node) { node.setAttribute("width", size); node.setAttribute("height", size); node.style.cssText = "width:" + size + "px;height:" + size + "px;flex:none"; } return node; };
 
   const info = (text) => h("span", {class: "ar-info", title: text, tabindex: "0", role: "img", "aria-label": text}, "i");
   const secondsOf = (from, to) => { const a = Date.parse(from), b = Date.parse(to); return isNaN(a) || isNaN(b) ? null : Math.max(0, (b - a) / 1000); };
@@ -158,9 +158,9 @@ const AUTORUN = (function () {
   function questionsMark(card, open) {
     const list = Array.isArray(card.questions) ? card.questions : [];
     const n = list.length ? list.filter((item) => !item.answered).length : card.questions_open || 0;
-    if (!n) return null;
+    if (!n || (!open && list.length)) return null;  // at the end the questions are listed under the head: their count is said there, once (RULES 6)
     const tip = [t("desk.sa.run.q.tip"), ...list.filter((item) => !item.answered).map((item, i) => (i + 1) + " · " + whereOf(item) + ": " + item.text)].join("\n");
-    return h("span", {class: "ar-qm", tabindex: "0", title: tip}, h("i", {class: "qd"}), open ? t("desk.sa.run.q", {n}) : t("desk.sa.run.q", {n}));
+    return h("span", {class: "ar-qm", tabindex: "0", title: tip}, h("i", {class: "qd"}), t(n === 1 ? "desk.sa.run.q.one" : "desk.sa.run.q", {n}));
   }
   const whereOf = (item) => (item.checkpoint ? t("desk.sa.run.q.check", {n: item.checkpoint}) : item.step ? t("desk.sa.run.step.short", {n: item.step}) : t("desk.sa.run.q.task"));
   function workerRow(one, card) {
@@ -169,7 +169,7 @@ const AUTORUN = (function () {
       files.length ? t("desk.sa.run.files", {files: files.join(", ")}) : "", one.needs && one.needs.length ? t("desk.sa.run.needs.tip", {n: one.needs.join(", ")}) : ""].filter(Boolean).join("\n");
     return h("div", {class: "ar-row", tabindex: "0", title: tip}, h("span", {class: "dot go"}), h("span", {class: "t"}, (one.step !== undefined && one.step !== null ? one.step + " " : "") + (one.text || "")),
       one.needs && one.needs.length ? h("span", {class: "tag hot", title: t("desk.sa.run.needs.tip", {n: one.needs.join(", ")})}, t("desk.sa.run.needs", {n: one.needs.join(", ")})) : null,
-      files.length ? h("span", {class: "sub"}, t("desk.sa.run.nfiles", {n: files.length})) : null,
+      files.length ? h("span", {class: "sub"}, t(files.length === 1 ? "desk.sa.run.nfiles.one" : "desk.sa.run.nfiles", {n: files.length})) : null,
       h("span", {class: "tm"}, typeof one.seconds === "number" ? clock(one.seconds) : ""));
   }
   function workerRows(card) {
@@ -224,8 +224,8 @@ const AUTORUN = (function () {
     });
     refreshSend();
     const notVerified = Array.isArray(card.steps) ? card.steps.filter((step) => step.state === "not_verified") : [];
-    return [h("h3", {class: "ar-h"}, t("desk.sa.run.qs", {n: list.length})), h("ol", {class: "ar-qs"}, items),
-      h("div", {class: "ar-foot"}, notVerified.length ? h("span", {class: "sub ar-nv", tabindex: "0", title: notVerified.map((step) => t("desk.sa.run.nv.one", {n: step.n, text: step.text || "", needs: (step.needs || []).join(", ")})).join("\n")}, t("desk.sa.run.nv", {n: notVerified.length})) : null,
+    return [h("h3", {class: "ar-h"}, t(list.length === 1 ? "desk.sa.run.qs.one" : "desk.sa.run.qs", {n: list.length})), h("ol", {class: "ar-qs"}, items),
+      h("div", {class: "ar-foot"}, notVerified.length ? h("span", {class: "sub ar-nv", tabindex: "0", title: notVerified.map((step) => t("desk.sa.run.nv.one", {n: step.n, text: step.text || "", needs: (step.needs || []).join(", ")})).join("\n")}, t(notVerified.length === 1 ? "desk.sa.run.nv.single" : "desk.sa.run.nv", {n: notVerified.length})) : null,
         h("span", {class: "ar-sp"}), said, send)];
   }
 

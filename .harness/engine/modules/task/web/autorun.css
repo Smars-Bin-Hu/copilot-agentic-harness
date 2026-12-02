@@ -5,14 +5,6 @@
 .ar-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0}
 .ar-head h2{margin:0;font-size:14.5px;min-width:0;overflow-wrap:anywhere}
 .ar-head .ar-sp{flex:1}
-.ar-counts{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin-top:8px}
-.ar-bar{flex:1 1 140px;min-width:100px;height:6px;border-radius:3px;background:var(--track);display:flex;overflow:hidden}
-.ar-bar i{display:block;height:100%}.ar-bar .d{background:var(--good-dot)}.ar-bar .p{background:var(--hot-dot)}
-.ar-now{margin:8px 0 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ar-facts{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-top:8px;font-size:12.5px;color:var(--soft)}
-.ar-facts b{color:var(--ink);font-weight:550}
-.ar-spend{display:inline-flex;align-items:center;gap:6px;min-width:0}
-.ar-spend .ar-thin{width:70px;height:4px;border-radius:2px;background:var(--track);overflow:hidden;flex:none}.ar-spend .ar-thin i{display:block;height:100%;background:var(--good-dot)}.ar-spend .ar-thin.hot i{background:var(--hot-dot)}
 .ar-warn{margin:8px 0 0;color:var(--hot);overflow-wrap:anywhere}
 .ar-why{margin:8px 0 0;overflow-wrap:anywhere}
 .ar-q{margin:8px 0 0}.ar-q a{color:inherit}

@@ -1,7 +1,9 @@
 // Subagents (front-end rework, F42–F66): one window for how a task runs. Three switches that mix freely (Independent review, Parallel workers, Autorun) and one credits limit for the
 // whole task. The main agent runs the flow; workers and reviewers are its subagents. The figures are drawn from the state (circles are agents). Only in a served page.
-// Data: `GET /api/team?task=` and `POST /api/team` (TEAM-API, parallel-subagents back end). A board without them answers 404: the window then does what today's routes can
-// (`review set`; autorun's own Start window, which still asks for its code; `/api/autorun/stop`) and says plainly which part is not available yet. Nothing is faked.
+// Data: `GET /api/subagents?task=` (`status`: review, workers, autorun, credits, spent, spent_known, reached) and `POST /api/subagents` {task, review, workers, credits}
+// (SUBAGENTS-API draft 1, parallel-subagents back end). Autorun is not in it yet: on goes through autorun's own Start window (it still asks for its code), off through
+// `/api/autorun/stop`. A closed task's checks after the close stay `review set`. A board without the route answers 404: review then goes through `review set`, and the
+// window says plainly that workers and the credits limit are not available yet. Nothing is faked.
 "use strict";
 
 const SUBAGENTS = (function () {
@@ -87,7 +89,7 @@ const SUBAGENTS = (function () {
   // `ctx` (desk.js): task, row (for autorun's Start window), closed, past, review {n, max, can}, autorun (on now), used (credits of this task, or null), harness (cost optimization on),
   // chatModel (the name of the chat's model), first (the first step of the example), stopRun (a running autorun can be stopped).
   function open(ctx, preset) {
-    const view = {team: undefined, picks: null};  // team: undefined = not read yet, null = the board has no /api/team (404), an object = its answer
+    const view = {team: undefined, picks: null};  // team: undefined = not read yet, null = the board has no /api/subagents (404), an object = its `status`
     const S = {rv: ctx.review.n || 0, wk: 1, ar: Boolean(ctx.autorun), limit: "", main: "", work: "", comp: ""};
     const was = Object.assign({}, S);
     if (preset && preset.autorun) S.ar = true;
@@ -145,7 +147,7 @@ const SUBAGENTS = (function () {
 
     // what may be changed here and now
     const live = !ctx.past;
-    const canTeam = () => view.team && typeof view.team === "object";
+    const canTeam = () => Boolean(view.team && typeof view.team === "object" && !ctx.closed);  // the route refuses a closed task: its checks after the close are `review set`
     const unavailable = () => {  // the parts the person changed that this board cannot do: their names, for one plain line
       if (canTeam()) return [];
       const out = [];
@@ -164,8 +166,8 @@ const SUBAGENTS = (function () {
       for (const b of nWk.children) { const on = Number(b.dataset.v) === S.wk; b.classList.toggle("on", on); b.setAttribute("aria-checked", String(on)); b.disabled = swWk.disabled; }
       cRv.fig.replaceChildren(figRv(S)); cWk.fig.replaceChildren(figWk(S)); cAr.fig.replaceChildren(figAr(S));
       laneBox.replaceChildren(lane(S, ctx.first || 1)); sayLine.textContent = say(S);
-      optAr.hidden = !S.ar || ctx.harness || (was.ar && !canTeam()); optCo.hidden = !S.ar || !ctx.harness;
-      coMain.textContent = S.rv ? (view.team && view.team.flow_model_name) || t("desk.sa.co.flow") : t("desk.sa.co.asnow", {model: ctx.chatModel || t("desk.sa.co.chat")});
+      optAr.hidden = !S.ar || ctx.harness || was.ar;  // a run that is on keeps the picks it started with optCo.hidden = !S.ar || !ctx.harness;
+      coMain.textContent = S.rv ? (view.team && view.team.flow_model_name) ||  /* brain-route API §14 will name where these two come from; not defined yet */ t("desk.sa.co.flow") : t("desk.sa.co.asnow", {model: ctx.chatModel || t("desk.sa.co.chat")});
       coMain.title = S.rv ? t("desk.sa.co.flow.tip") : t("desk.sa.co.asnow.tip");
       const comp = view.team && view.team.harness_compact_percent;
       coComp.textContent = nonEmpty(comp) ? comp + "%" : t("desk.sa.co.byharness");
@@ -179,6 +181,7 @@ const SUBAGENTS = (function () {
       if (!usedBar.hidden) usedBar.firstElementChild.style.width = Math.min(100, (used / Math.max(1, Number(v))) * 100).toFixed(1) + "%";
       usedWords.textContent = used === null || used === undefined ? t("desk.sa.used.unknown") : t("desk.sa.used", {n: amount(used)});
       usedWords.title = used === null || used === undefined ? t("desk.sa.used.unknown.tip") : t("desk.sa.used.tip", {n: amount(used)});
+      if (view.team && view.team.spent_known === false) usedWords.title = t("desk.sa.used.unknown.tip") + "\n" + t("desk.sa.used.nostop");
       num.disabled = quick.disabled = !live || ctx.closed;
       for (const c of quick.children) c.disabled = num.disabled;
       // Apply: grey with the reason while a pick is missing (RULES 14); a part this board cannot do is said under the cards before the press
@@ -189,7 +192,8 @@ const SUBAGENTS = (function () {
       needNote.hidden = !missing.length; needNote.textContent = missing.length ? t("desk.sa.need.short") : "";
       const lines = [];
       if (off.length) lines.push(t("desk.sa.notyet", {what: off.join(", ")}));
-      if (S.ar && !was.ar && view.team === null) lines.push(t("desk.sa.ar.legacy"));
+      if (S.ar && !was.ar && view.team !== undefined) lines.push(t("desk.sa.ar.legacy"));  // SUBAGENTS-API draft 1: autorun keeps its own switch for now
+      if (view.team && view.team.reached) lines.push(t("desk.sa.reached"));
       if (view.team === undefined) lines.push(t("desk.sa.reading"));
       note.hidden = !lines.length; note.textContent = lines.join(" ");
       if (!off.length) note.classList.remove("hot");
@@ -204,7 +208,7 @@ const SUBAGENTS = (function () {
     num.addEventListener("input", () => { const clean = num.value.replace(/[^0-9]/g, "").replace(/^0+/, ""); S.limit = clean; draw(); });
     for (const [select, key] of [[selMain, "main"], [selWork, "work"], [selComp, "comp"]]) select.addEventListener("change", () => { S[key] = select.value; draw(); });
 
-    // The model lists of the three picks: /api/team when the board has it, else what autorun's Start form offers today (`/api/autorun/on` preview).
+    // The model lists of the three picks: what autorun's Start form offers today (`/api/autorun/on` preview). SUBAGENTS-API draft 1 does not carry them (autorun goal, model routing).
     function fillPicks(models, mains, percent) {
       const opt = (value, label) => h("option", {value: String(value)}, label);
       const short = (m) => String(m.name || m.id).replace(/^claude\s+/i, "");  // three picks side by side: the short name, the whole one on hover
@@ -220,7 +224,6 @@ const SUBAGENTS = (function () {
     function readPicks() {
       if (view.picks || ctx.harness) return;
       view.picks = "reading";
-      if (canTeam() && Array.isArray(view.team.models)) { fillPicks(view.team.models, view.team.main_models || view.team.models, view.team.compact_percent); view.picks = "ok"; draw(); return; }
       SERVE.post("/api/autorun/on", {task: ctx.task, step: "preview"}).then((data) => {
         view.picks = "ok"; view.preview = data;
         fillPicks(data.models, data.manager_models, data.compact_percent);
@@ -229,16 +232,16 @@ const SUBAGENTS = (function () {
       }, (error) => { view.picks = null; said.replaceChildren(...SERVE.reasons(t("desk.sa.picks.fail", {why: (error && error.message) || String(error)}))); });
     }
 
-    // What the window shows when it opens: /api/team, or today's facts (absent: 404)
-    SERVE.read("/api/team?task=" + encodeURIComponent(ctx.task)).then((data) => {
-      const team = (data && data.team) || data || {};
+    // What the window shows when it opens: `/api/subagents` (its `status`), or today's facts (absent: 404)
+    SERVE.read("/api/subagents?task=" + encodeURIComponent(ctx.task)).then((data) => {
+      const team = (data && data.status) || {};
       view.team = team;
-      if (typeof team.review === "number") S.rv = was.rv = team.review;
+      if (typeof team.review === "number" && !ctx.closed) S.rv = was.rv = team.review;
       if (typeof team.workers === "number") S.wk = was.wk = Math.max(1, team.workers);
       if (typeof team.autorun === "boolean") S.ar = was.ar = team.autorun;
-      S.limit = was.limit = nonEmpty(team.limit) ? String(team.limit) : "";
-      if (typeof team.used === "number") ctx.used = team.used;
-      for (const key of ["main", "work", "comp"]) { const value = team.picks && team.picks[{main: "main_model", work: "worker_model", comp: "compact_percent"}[key]]; if (nonEmpty(value)) S[key] = was[key] = String(value); }
+      S.limit = was.limit = nonEmpty(team.credits) ? String(team.credits) : "";
+      if (typeof team.spent === "number") ctx.used = team.spent; else if (team.spent_known === false) ctx.used = null;
+      // the three autorun picks and the model lists are not in draft 1 (autorun goal, model routing): read from autorun's preview below
       if (preset && preset.autorun) S.ar = true;
       prefill();
       if (S.ar) readPicks();
@@ -251,21 +254,22 @@ const SUBAGENTS = (function () {
     });
     draw();
 
-    // Apply. With /api/team: one call. Without: what today's routes do, one after the other; a part they cannot do is refused before anything runs.
+    // Apply. With /api/subagents: one call for review, workers and credits. Without: what today's routes do, one after the other; a part they cannot do is refused before anything runs.
     function run() {
       if (apply.getAttribute("aria-disabled") === "true" || apply.disabled) { said.textContent = apply.title; return; }
       const off = unavailable();
       if (off.length) { said.textContent = ""; note.classList.remove("hot"); void note.offsetWidth; note.classList.add("hot"); return; }  // the line under the cards says it already: the press marks it, not a second copy
       const steps = [];
       let legacy = false;
-      if (canTeam()) {
-        if (JSON.stringify(S) !== JSON.stringify(was)) steps.push(() => ACTIONS.call("/api/team", {task: ctx.task, review: S.rv, workers: S.wk, autorun: S.ar, limit: S.limit === "" ? null : Number(S.limit),
-          main_model: S.main || null, worker_model: S.work || null, compact_percent: S.comp === "" ? null : Number(S.comp)}, {act: "setting"}));  // TEAM-API: the act class may change when the back end names its own
-      } else {
-        if (S.rv !== was.rv) steps.push(() => ACTIONS.call("/api/act", {action: "review set", task: ctx.task, n: S.rv, step: "act"}, {act: "review set"}));
-        if (was.ar && !S.ar) steps.push(() => ACTIONS.raw("/api/autorun/stop", {task: ctx.task}, {act: "autorun"}).then((answer) => (answer && answer.ok === false ? Promise.reject(new Error(answer.why || answer.error || "")) : answer)));
-        legacy = S.ar && !was.ar;  // autorun's own Start window (it still asks for the code) opens with the three picks filled in
-      }
+      if (canTeam()) {  // only the fields that changed: one left out is unchanged; never autorun's (the route refuses them for now)
+        const body = {task: ctx.task};
+        if (S.rv !== was.rv) body.review = S.rv;
+        if (S.wk !== was.wk) body.workers = S.wk;
+        if (S.limit !== was.limit) body.credits = S.limit === "" ? null : Number(S.limit);
+        if (Object.keys(body).length > 1) steps.push(() => ACTIONS.call("/api/subagents", body, {act: "setting"}));  // class 2, as boardacts.PATHS lists it
+      } else if (S.rv !== was.rv) steps.push(() => ACTIONS.call("/api/act", {action: "review set", task: ctx.task, n: S.rv, step: "act"}, {act: "review set"}));
+      if (was.ar && !S.ar) steps.push(() => ACTIONS.raw("/api/autorun/stop", {task: ctx.task}, {act: "autorun"}).then((answer) => (answer && answer.ok === false ? Promise.reject(new Error(answer.why || answer.error || "")) : answer)));
+      legacy = S.ar && !was.ar;  // autorun's own Start window (it still asks for the code) opens with the three picks filled in
       if (!steps.length && !legacy) { win.close(); return; }
       apply.disabled = true; cancel.disabled = true; said.textContent = "";
       apply.replaceChildren(spinner(), " " + t("desk.rw.set.applying"));
@@ -294,14 +298,14 @@ const SUBAGENTS = (function () {
   // From a row of the board or of Super (the autorun control): the task page gives its own facts (`opener`); elsewhere they come from the row.
   let pageOpener = null;
   function openRow(row, preset) {
-    const closed = row.status === "closed", brief = row.brief || {}, chat = row.chat || null;
+    const closed = row.status === "closed", brief = row.brief || {}, chat = row.chat || null, sub = row.agents && row.agents.subagents;  // SUBAGENTS-API §2: the row's status
     const want = Object.assign({}, preset || {});
     if (typeof want.budget === "number" && want.budget > 0) want.limit = Math.round((typeof brief.aiu === "number" ? brief.aiu : 0) + want.budget);  // Super's "spend n more": the task's limit is what it used plus that
     const mine = pageOpener ? pageOpener(row, want) : null;
     if (mine) return mine;
     return open({task: row.name, title: typeof shownName === "function" ? shownName(row) : row.name, row, closed, past: false,
-      review: {n: row.checks && row.checks.n ? row.checks.n : 0, max: 3, can: SERVE.runs("review set") && row.status === "open"}, autorun: Boolean(row.autorun),
-      used: typeof brief.aiu === "number" ? brief.aiu : null, harness: Boolean(row.think && row.think.mode === "harness"),
+      review: {n: sub && typeof sub.review === "number" ? sub.review : row.checks && row.checks.n ? row.checks.n : 0, max: 3, can: SERVE.runs("review set") && row.status === "open"}, autorun: Boolean(row.autorun),
+      used: sub && typeof sub.spent === "number" ? sub.spent : typeof brief.aiu === "number" ? brief.aiu : null, harness: Boolean(row.think && row.think.mode === "harness"),
       chatModel: chat && (chat.model_name || chat.model) ? (typeof modelWords === "function" ? modelWords(chat, chat.model_name || chat.model) : chat.model_name || chat.model) : "",
       first: row.todo && row.todo.total ? Math.min(row.todo.total, (row.todo.done || 0) + 1) : 1}, want);
   }

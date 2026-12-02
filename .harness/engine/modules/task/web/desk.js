@@ -1160,7 +1160,7 @@
   }
 
   // Subagents (F42–F66): the window of subagents.js, opened from the This task window and from the autorun control. It gets what this page knows; the rest it reads itself.
-  // "Independent review" (1.6.33; 1.8.18 after the close) is its first card: the same `task review set` when the board has no /api/team.
+  // "Independent review" (1.6.33; 1.8.18 after the close) is its first card: the same `task review set` when the board has no /api/subagents.
   const AGENT_ICON = ["M2 2h5v5H2z", "M9 9h5v5H9z", "M4.5 7v3.5A1.5 1.5 0 0 0 6 12h3"];
   function openSubagents(preset) {
     if (typeof SUBAGENTS === "undefined") return null;

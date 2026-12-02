@@ -78,7 +78,7 @@ const AUTORUN = (function () {
   }
 
   // The Start button of the task page and of the board (F47): the Subagents window with Autorun switched on (subagents.js). Its Apply comes back here with `legacy` while the
-  // board has no /api/team: then the old form is made from what the server says now, with the three picks filled in (it still asks for the code; TEAM-API takes it away).
+  // back end keeps autorun on its own switch (SUBAGENTS-API draft 1): then the old form is made from what the server says now, with the three picks filled in (it still asks for the code; the autorun goal takes it away).
   function start(row, preset) {
     if (!(preset && preset.legacy) && typeof SUBAGENTS !== "undefined") return Promise.resolve(SUBAGENTS.openRow(row, Object.assign({}, preset || {}, {autorun: true})));
     return SERVE.post("/api/autorun/on", {task: row.name, step: "preview"}).then((data) => form(row, data, preset), (error) => SERVE.failed(error));
@@ -127,9 +127,28 @@ const AUTORUN = (function () {
   }
 
   // The card on Live (F55, proto/team-run.html). Running: a step bar, credits used of the limit, the questions kept for the end, one row per running worker, the next checkpoint.
-  // Ended: the questions, each with its options, and one Send answers. The fields of the new back end (TEAM-API: `steps`, `workers`, `checkpoint`, `questions`, `limit`, `used`) are drawn
+  // Ended: the questions, each with its options, and one Send answers. The fields of the new back end (autorun goal, and SUBAGENTS-API draft 1 through `merged`: `steps`, `workers`, `checkpoint`, `questions`, `limit`, `used`) are drawn
   // when present; without them the card is drawn from today's counts (done, parked, left, current, spent, budget_add, questions_open) and nothing is made up.
   const STATES = {done: "ok", running: "go", parked: "park", not_verified: "nv", todo: ""};
+  // SUBAGENTS-API draft 1 (GET /api/subagents?task=, read beside /api/autorun while a run is shown): its steps carry `done` / `parked` / `running_call` (no state word yet:
+  // not_verified and needs come with the autorun goal); its `status` has the task's `credits` and `spent`; today's card gets a `running` list of the open worker calls
+  // (`since`: the seconds are counted here). Folded into the card the server gave, so one drawing reads both.
+  function merged(card, team) {
+    const out = Object.assign({}, card);
+    const steps = team && Array.isArray(team.steps) ? team.steps : null;
+    if (!Array.isArray(out.steps) && steps && steps.length) out.steps = steps.map((step) => Object.assign({}, step, {state: step.state || (step.done ? "done" : step.parked ? "parked" : step.running_call ? "running" : "todo")}));
+    const status = team && team.status;
+    if (status && out.limit === undefined && "credits" in status) out.limit = status.credits;
+    if (status && out.used === undefined && typeof status.spent === "number") out.used = status.spent;
+    const now = Date.parse(out.as_of) || Date.now();
+    const since = (one) => (typeof one.seconds === "number" ? one.seconds : one.since && !isNaN(Date.parse(one.since)) ? Math.max(0, (now - Date.parse(one.since)) / 1000) : undefined);
+    if (!Array.isArray(out.workers) && Array.isArray(out.running)) out.workers = out.running.map((one, index, all) => Object.assign({}, one, {seconds: since(one), worker: index + 1, of: all.length > 1 ? all.length : 0}));
+    if (!Array.isArray(out.workers) && team && Array.isArray(team.calls)) {
+      const open = team.calls.filter((one) => one.result === "running");
+      if (open.length) out.workers = open.map((one, index) => { const step = (steps || []).find((item) => item.n === one.step) || {}; return {step: one.step, text: step.text || "", files: step.files || one.files || [], seconds: since({since: one.start}), worker: index + 1, of: open.length > 1 ? open.length : 0}; });
+    }
+    return out;
+  }
   function segments(card) {
     if (Array.isArray(card.steps) && card.steps.length) return card.steps.map((step) => ({state: STATES[step.state] !== undefined ? step.state : "todo", n: step.n, needs: step.needs || []}));
     const out = [];
@@ -246,7 +265,7 @@ const AUTORUN = (function () {
     for (const note of card.notes || []) out.push(h("p", {class: "ar-warn"}, plainWords(note)));
     if (!on && card.stopped) out.push(h("p", {class: "ar-why"}, h("b", null, t("desk.autorun.why", {why: plainWords(card.stopped.text)})), card.stopped.detail ? h("span", {class: "sub"}, " · " + card.stopped.detail) : null));
     out.push(...questionsNode(card));
-    if (card.questions_total && !(Array.isArray(card.questions) && card.questions.length)) out.push(h("p", {class: "ar-q sub"}, t("desk.autorun.questions", {n: card.questions_open}), " · ", h("a", {href: "#files", title: card.questions_file, class: "ar-qlink"}, t("desk.autorun.questions.file"))));
+    if (card.questions_total && !(Array.isArray(card.questions) && card.questions.length)) out.push(h("p", {class: "ar-q sub"}, h("a", {href: "#files", title: t("desk.autorun.questions", {n: card.questions_open}) + "\n" + (card.questions_file || ""), class: "ar-qlink"}, t("desk.autorun.questions.file"))));  // the count is the head's mark (RULES 6); here the way to the file
     out.push(stepsNode(card));
     return out;
   }
@@ -266,7 +285,8 @@ const AUTORUN = (function () {
   function refresh() {
     if (!watching.task || !watching.run) return Promise.resolve();
     const asked = watching.task;
-    return SERVE.read("/api/autorun?task=" + encodeURIComponent(asked)).then((data) => { if (asked === watching.task && watching.run && data.card) paint(data.card); }, (error) => { if (error && error.offline) throw error; });
+    const team = watching.noTeam ? Promise.resolve(null) : SERVE.read("/api/subagents?task=" + encodeURIComponent(asked)).catch((error) => { if (error && error.status === 404) watching.noTeam = true; return null; });  // a board without it: asked once
+    return Promise.all([SERVE.read("/api/autorun?task=" + encodeURIComponent(asked)), team]).then(([data, extra]) => { if (asked === watching.task && watching.run && data.card) paint(merged(data.card, extra)); }, (error) => { if (error && error.offline) throw error; });
   }
 
   // desk.js says, at every drawing, which task is open and whether it has a run to show. `onTrace(row)`: what a click on a step of the ledger does.

@@ -106,7 +106,8 @@ const SUBAGENTS = (function () {
       return {node, fig};
     };
     const swRv = switchOf(t("desk.sa.rv")), swWk = switchOf(t("desk.sa.wk")), swAr = switchOf(t("desk.sa.ar"));
-    const nRv = chipsOf([1, 2, 3].concat(ctx.review.n > 3 ? [ctx.review.n] : []), t("desk.sa.rv.n"))  // the design offers 1-3; a task set higher before keeps its own number, nWk = chipsOf([2, 3], t("desk.sa.wk.n"));
+    // the design offers 1-3 passes; a task set higher before keeps its own number
+    const nRv = chipsOf([1, 2, 3].concat(ctx.review.n > 3 ? [ctx.review.n] : []), t("desk.sa.rv.n")), nWk = chipsOf([2, 3], t("desk.sa.wk.n"));
     const optRv = h("div", {class: "sa-opt"}, h("span", {class: "sub", title: t("desk.sa.rv.n.tip") + "\n\n" + t("desk.rv.cost"), tabindex: "0"}, t("desk.sa.rv.n")), nRv);
     const optWk = h("div", {class: "sa-opt"}, h("span", {class: "sub", title: t("desk.sa.wk.n.tip"), tabindex: "0"}, t("desk.sa.wk.n")), nWk);
     const sel = (key) => h("select", {required: "", "aria-label": t("desk.sa.ar." + key), title: t("desk.sa.ar." + key + ".tip")}, h("option", {value: ""}, t("desk.sa.ar.choose")));

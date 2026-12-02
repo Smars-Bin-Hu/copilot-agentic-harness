@@ -16,7 +16,9 @@ Everything is told from facts, by code; nothing here asks a model, and nothing u
 
 There is no time limit and no step limit. What used to stop a run now parks and asks: `max_stalls` rounds in a row with nothing moved park the step the run is on, a checkpoint whose checks are used up is
 parked (`review.parked_at`), and a handoff parks the step it belongs to. Each writes a question in QUESTIONS.md and the run goes on. When no step can move and questions are open, the run is in the
-questions state (`to_questions`). The old words `plan`, `review`, `handoff`, `stalled`, `time` and `steps` stay in `REASONS` only to read old records.
+questions state (`to_questions`): the agent may stop, the board does not wake it, and `answer` (the board's `POST /api/autorun/answers`, `harness task autorun answer`) writes the answers, opens the parked steps again and
+puts the run back to `on` with the same picks. Steps that were done while a step they depend on was parked carry `(needs: N)` (`steps_of`); the harness clears the note once those steps are done and a checkpoint after them has
+passed (`clear_needs`). The old words `plan`, `review`, `handoff`, `stalled`, `time` and `steps` stay in `REASONS` only to read old records.
 
 Nothing is promoted on the way: at the end the agent makes the promote plan and stops; the person reads one diff and approves once.
 The state is in the task (`autorun`), so another session that picks the task up goes on with the same count.
@@ -33,13 +35,14 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from core import approval, config, messages, tasks
 from core.autorunfiles import (  # noqa: F401 - the file-level helpers live in core (the gate uses them too); kept here under the same names
     HELD_SHOWN, LEDGER_FILE, MODEL, PLACEHOLDER, QUESTION, QUESTIONS_FILE, STEP, STEP_SHOWN, TALLY_FILE,
-    append_question, call_row, ledger_append, ledger_read, one_line, open_call, open_steps_of, park_held_call, park_step, questions_of, state_dir, steps_of, tally_add, tally_name, tally_of, worker_call_of,
+    append_question, call_row, drop_needs, ledger_append, ledger_read, one_line, open_call, open_steps_of, park_held_call, park_step, questions_of, reopen_step, set_answers, state_dir, steps_of, tally_add, tally_name,
+    tally_of, worker_call_of,
 )
 from core.paths import cli_command, utc_now
 from core.state import atomic_write
 
 from . import autorun_spend, subagents, subcalls, task as task_ops, taskreview, tasksnap
-from .common import CommandError
+from .common import CommandError, StateRefused
 
 RELAY_DEFAULTS = {"grace_seconds": 15, "backoff": [60, 300, 900], "max_errors": 3}
 DEFAULTS: Dict[str, Any] = {"max_stalls": 3, "stop_cap": 8, "compact_percent": 70, "stale_minutes": subcalls.STALE_MINUTES, "relay": RELAY_DEFAULTS}
@@ -50,8 +53,7 @@ CONFIG_FILE = "autorun.json"
 AUTO = "auto"  # a pick left to the model routing: stored when Harness cost optimization is on and the person gave none
 PICKS = ("main_model", "worker_model", "compact_percent")  # the field names of AUTORUN-API section 2
 COMPACT_LOW, COMPACT_HIGH = 1, 95
-ASK_AT_ONCE = 20  # chatask.MAX_QUESTIONS: more questions than this are asked in batches
-LISTED_QUESTIONS = 20
+LIVE = ("on", "questions")  # the run states of a run that has not ended: `questions` waits for the person's answers (`to_questions`)
 
 
 def say(key: str, /, **values: Any) -> str:
@@ -90,6 +92,11 @@ def state_of(data: Dict[str, Any]) -> Dict[str, Any]:
 
 def is_on(data: Dict[str, Any]) -> bool:
     return state_of(data).get("state") == "on"
+
+
+def is_live(data: Dict[str, Any]) -> bool:
+    """A run that has not ended: on, or waiting for answers."""
+    return state_of(data).get("state") in LIVE
 
 
 def wants_promote(root: Path, task: str, data: Dict[str, Any]) -> bool:
@@ -276,15 +283,90 @@ def turn_off(root: Path, raw_task: str = "", reason: str = "", interactive: Opti
     if not by_person and not reason.strip():
         raise CommandError(say("autorun.off.reason"))
     with task_ops.locked(root, task) as data:
-        if not is_on(data):
+        if not is_live(data):
             raise CommandError(say("autorun.off.not_on", name=task_ops.name_of(task)))
         stop_in(data, "person" if by_person else "agent", reason.strip())
     return {"task": task, "autorun": "off", "next": say("autorun.off.next.person" if by_person else "autorun.off.next.agent")}
 
 
+def checked_answers(asked: List[Dict[str, Any]], answers: Any) -> List[Tuple[str, str]]:
+    """`[(id, text)]` of the answers of a request: each `{id, option}` (the number of one of the question's options, counted from 0; the text is its label) or `{id, text}`. Raises CommandError for a body that is
+    no list, an answer with no id or neither pick, an option the question does not have, an id twice. Whether the id exists and is still open is for `set_answers`."""
+    if not isinstance(answers, list) or not answers:
+        raise CommandError(say("autorun.answer.none"))
+    by_id = {item["id"]: item for item in asked}
+    picked: List[Tuple[str, str]] = []
+    for found in answers:
+        name = str(found.get("id") or "").strip() if isinstance(found, dict) else ""
+        if not name:
+            raise CommandError(say("autorun.answer.bad"))
+        if any(name == other for other, _text in picked):
+            raise CommandError(say("autorun.answer.twice", id=name))
+        option, text = found.get("option"), found.get("text")
+        if isinstance(option, int) and not isinstance(option, bool):
+            options = (by_id.get(name) or {}).get("options") or []
+            if not 0 <= option < len(options):
+                if name in by_id:
+                    raise CommandError(say("autorun.answer.option", id=name, option=option))
+                picked.append((name, ""))  # an unknown id is refused with its own words below
+                continue
+            picked.append((name, str(options[option]["label"])))
+        elif isinstance(text, str) and text.strip():
+            picked.append((name, text.strip()))
+        else:
+            raise CommandError(say("autorun.answer.bad"))
+    return picked
+
+
+def reopen_answered(root: Path, task: str) -> List[int]:
+    """The steps of TODO.md that were parked (`[?]`) and whose questions are all answered (there is at least one: a step with no question has nothing to answer) go back to `[ ]`. Returns their numbers."""
+    asked = questions_of(root, task)
+    opened: List[int] = []
+    for step in steps_of(root, task):
+        own = [item for item in asked if item["step"] == step["n"] and item["checkpoint"] is None]
+        if step["parked"] and own and not any(item["open"] for item in own) and reopen_step(root, task, step["n"]):
+            opened.append(step["n"])
+    return opened
+
+
+def answer(root: Path, raw_task: str = "", answers: Any = None, interactive: Optional[bool] = None) -> Dict[str, Any]:
+    """The person answers questions of QUESTIONS.md (AUTORUN-API section 6; the board's `POST /api/autorun/answers`, the terminal's `task autorun answer`). Some answers may be sent; the rest stay open. Under the
+    task lock, all or none of the answers are written (an unknown id is refused, a question that is answered already is `StateRefused`: the board says `not-applied`). Refused too: a task whose run is neither
+    `questions` nor `on`. When no question is left open: every parked step whose questions are all answered is open again (`[?]` to `[ ]`), a run in `questions` goes back to `on` with the same picks and no new
+    check, and `relay_wanted` is set (the board wakes the agent as it does for any run that is on). Returns `{task, autorun, answered, open, reopened}`."""
+    task_ops.person("task autorun answer", interactive, typed=False)
+    task = task_ops.resolve(root, raw_task)
+    with task_ops.locked(root, task) as data:
+        task_ops.require_open(data)
+        run = state_of(data)
+        if run.get("state") not in LIVE:
+            raise CommandError(say("autorun.answer.not_run", name=task_ops.name_of(task)))
+        picked = checked_answers(questions_of(root, task), answers)
+        states = set_answers(root, task, picked)
+        unknown = [name for name, got in states.items() if got == "unknown"]
+        if unknown:
+            raise CommandError(say("autorun.answer.unknown", id=", ".join(unknown)))
+        taken = [name for name, got in states.items() if got == "answered"]
+        if taken:
+            raise StateRefused(say("autorun.answer.taken", id=", ".join(taken)))
+        left = [item["id"] for item in questions_of(root, task) if item["open"]]
+        reopened: List[int] = []
+        if not left:
+            reopened = reopen_answered(root, task)
+            if run.get("state") == "questions" or reopened:
+                run.update(state="on", relay_wanted=utc_now(), stalls=0, progress=None, in_row=0, errors=0, pit=None)
+                if isinstance(run.get("relay"), dict):
+                    run["relay"].update(next_at="", last="")  # the grace of the relay starts again
+                data["autorun"] = run
+        task_ops.note(data, "autorun-answers", say("autorun.note.answers", ids=", ".join(name for name, _text in picked), left=len(left)))
+        word = run_word(data)
+    return {"task": task, "autorun": word, "answered": [name for name, _text in picked], "open": left, "reopened": reopened, "next": say("autorun.answer.next.on" if not left else "autorun.answer.next.left", count=len(left), steps=", ".join(str(number) for number in reopened))}
+
+
 def run_word(data: Dict[str, Any]) -> str:
-    """`autorun` of the status (AUTORUN-API section 2): "off" or "on". "questions" (the run did all it could and waits for the answers) is a third value that comes in step 6: this is the one place to return it."""
-    return "on" if is_on(data) else "off"
+    """`autorun` of the status (AUTORUN-API section 2): "off", "on", or "questions" (the run did all it could and waits for the answers)."""
+    state = state_of(data).get("state")
+    return state if state in LIVE else "off"
 
 
 def picks_shown(data: Dict[str, Any], root: Optional[Path] = None) -> Dict[str, Any]:
@@ -322,7 +404,7 @@ def status(root: Path, raw_task: str = "") -> Dict[str, Any]:
         "spent_credits": spent, "budget": budget, "task_credits": subagents.credits_of(data), "pits": run.get("pits", 0), "relay": run.get("relay"), "warnings": run.get("warnings") or [],
         "cost_readable": spent is not None, "notes": notes, "parallel": workers_for(data), "running": len(open_workers(data)),
     }
-    if not is_on(data):
+    if not is_live(data):
         result["cannot_turn_on"] = requirements(root, task, data)
     return result
 
@@ -446,10 +528,34 @@ def park_stalled(root: Path, task: str, data: Dict[str, Any], steps: List[Dict[s
     to_questions(data)
 
 
+def clear_needs(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any]) -> List[int]:
+    """A step that was done without the steps it `needs` (while they were parked or not checked) loses the note when every one of them is done (its own `needs` cleared first) and a checkpoint at or after the later of
+    the step and the steps it needed has the verdict `pass`. The `(needs: ...)` note is cut from the TODO.md line. Steps are looked at in order, so a chain clears from the first link. Returns the steps that were cleared.
+    Inside the task lock."""
+    steps = steps_of(root, task)
+    if not any(step["done"] and step["needs"] for step in steps):
+        return []
+    cps = taskreview.checkpoints(root, task, data, info.get("digest") or None, walk=bool(info.get("digest")))
+    cleared: List[int] = []
+    for step in steps:
+        if not (step["done"] and step["needs"]):
+            continue
+        needed = [next((item for item in steps if item["n"] == number), None) for number in step["needs"]]
+        if any(item is None or not item["done"] or (item["needs"] and item["n"] not in cleared) for item in needed):
+            continue  # a step that is not there (the plan changed) is no step that was done: the note stays, the person sees it
+        later = max([step["n"], *step["needs"]])
+        if any(item["after"] >= later and item["verdict"] == "pass" for item in cps) and drop_needs(root, task, step["n"]):
+            cleared.append(step["n"])
+    if cleared:
+        task_ops.note(data, "autorun-needs", say("autorun.note.needs", steps=", ".join(str(number) for number in cleared)))
+    return cleared
+
+
 def settle(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any]) -> None:
-    """The facts that used to stop a run and now park and ask: a handoff, a checkpoint with its checks used up. Inside the task lock, at the Stop hook and at a worker call."""
+    """The facts that used to stop a run and now park and ask: a handoff, a checkpoint with its checks used up; and the `needs` notes that a passed checkpoint clears. Inside the task lock, at the Stop hook and at a worker call."""
     park_handoff(root, task, data, steps_of(root, task))
     park_checkpoints(root, task, data, info)
+    clear_needs(root, task, data, info)
 
 
 def can_move(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any]) -> bool:
@@ -459,20 +565,25 @@ def can_move(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any]) 
     return taskreview.current(taskreview.checkpoints(root, task, data, info.get("digest") or None, walk=bool(info.get("digest")))) is not None
 
 
+def waiting(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any]) -> bool:
+    """Does the run wait for the person? No step can move and a question is open."""
+    return not can_move(root, task, data, info) and any(item["open"] for item in questions_of(root, task))
+
+
 def to_questions(data: Dict[str, Any]) -> None:
-    """The run did all it could and waits for the person's answers: the run state is `questions` (the Stop hook lets the agent stop, the relay does not wake it). Step 6 fills the rest in (the status word, the answers)."""
+    """The run did all it could and waits for the person's answers: the run state is `questions` (AUTORUN-API section 2; `status` and the card say `questions`). The Stop hook lets the agent stop (`on_stop` has nothing to
+    push), the board's relay does not wake it (`is_on` is false), and nothing is asked in the chat. `answer` takes it back to `on`."""
     run = state_of(data)
-    run["state"] = "questions"
+    if run.get("state") == "questions":
+        return
+    run.update(state="questions", questions_at=utc_now(), pit=None, in_row=0)
     data["autorun"] = run
-
-
-def question_list(items: List[Dict[str, Any]]) -> str:
-    return "; ".join(f"{item['id']} (step {item['step']}) {item['text'][:STEP_SHOWN]}" for item in items[:LISTED_QUESTIONS])
+    task_ops.note(data, "autorun-questions", say("autorun.note.questions"))
 
 
 def next_text(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any]) -> str:
     """What the agent is pushed on to do, or "" when there is nothing left: the run is done.
-    Order: an open step, the check, the open questions (one ask for all), a `[?]` whose questions are answered, the promote plan."""
+    Order: an open step, the check, a `[?]` whose questions are answered, the promote plan. Open questions are no push: the caller looks at `waiting` first (the run goes to `questions` and the agent is not asked in the chat)."""
     steps = steps_of(root, task)
     open_steps = open_steps_of(steps)
     cps = taskreview.checkpoints(root, task, data, info.get("digest") or None, walk=bool(info.get("digest")))
@@ -481,11 +592,8 @@ def next_text(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any])
         return say("autorun.next.checkpoint", after=here["after"], task=task, next=taskreview.checkpoint_next(root, task, data, here))  # a checkpoint is a barrier: before any step after it
     if open_steps:
         return say("autorun.next.step", step=open_steps[0]["text"][:STEP_SHOWN], left=len(open_steps), task=task)
-    if here is not None:  # the last checkpoint: today's final check (the reviewer), or a self-check when the checks are off. Before the questions: a question never holds the check back
+    if here is not None:  # the last checkpoint: today's final check (the reviewer), or a self-check when the checks are off. A question never holds the check back
         return say("autorun.next.review", next=taskreview.next_text(root, task, data) if here["kind"] == "review" else taskreview.checkpoint_next(root, task, data, here))
-    asked = [item for item in questions_of(root, task) if item["open"]]
-    if asked:
-        return say("autorun.next.questions", count=len(asked), task=task, list=question_list(asked), batch=ASK_AT_ONCE)
     parked = [step for step in steps if step["parked"]]
     if parked:
         return say("autorun.next.parked", task=task, steps=", ".join(str(step["n"]) for step in parked))
@@ -534,8 +642,8 @@ def on_stop(root: Path, task: str, stop_hook_active: bool = False) -> Optional[s
             park_stalled(root, task, data, steps_of(root, task), info)
             if not is_on(data):
                 return None
-        if not can_move(root, task, data, info) and [item for item in questions_of(root, task) if item["open"]]:
-            to_questions(data)  # nothing can move and questions are open: the run waits for the answers
+        if waiting(root, task, data, info):
+            to_questions(data)  # nothing can move and questions are open: the run waits for the answers (nothing is pushed, nothing is asked in the chat)
             return None
         text = next_text(root, task, data, info)
         if not text:

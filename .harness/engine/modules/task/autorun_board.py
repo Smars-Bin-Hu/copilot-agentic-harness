@@ -3,7 +3,7 @@
   form(...)      the open steps, the models the host lists (the scheduler list is Claude models only), the four spend choices, the defaults of the policy
   options_of()   the picks of a body (`POST /api/autorun/on` act, `POST /api/subagents` with `autorun: true`) checked again, in the shape `autorun.turn_on(options=...)` takes; a pick left out stays out
                  (`autorun.picks_of` makes it `auto` with Harness cost optimization on, and refuses it with the option off)
-  card(...)      `autorun.status` plus the run ledger paired by `call`, for `GET /api/autorun?task=`
+  card(...)      `autorun.status` plus the run ledger paired by `call`, the steps by state and the questions, for `GET /api/autorun?task=`
 
 The scheduler model is checked here, on the server: with a GPT model (Copilot Fusion may pick one) the worker cannot write files, and a page can send anything.
 """
@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from core import ahp, messages
-from core.autorunfiles import STEP_SHOWN, ledger_read, open_steps_of, questions_of, steps_of
+from core.autorunfiles import STEP_SHOWN, ledger_read, open_steps_of, question_row, questions_of, step_row, steps_of
 
 from . import autorun, autorun_spend, task as task_ops, taskreview
 from .common import CommandError
@@ -187,8 +187,10 @@ def card(root: Path, task: str) -> Dict[str, Any]:
     stopped = copy.deepcopy(run.get("stopped")) if isinstance(run.get("stopped"), dict) else None
     if stopped:
         stopped["text"] = say(f"autorun.why.{stopped.get('why') or 'done'}")
+        stopped.setdefault("detail", "")  # `text` (plain words) and `detail` stand beside `why` (AUTORUN-API section 7)
     ended = parse((stopped or {}).get("at"))
-    on = found["autorun"] == "on"
+    on = found["autorun"] in autorun.LIVE  # `questions` counts as on for the page
+    calls = {row["step"]: row["call"] for row in running}
     budget = found["budget"]
     cps = taskreview.checkpoints(root, task, data)
     here = taskreview.current(cps)
@@ -201,6 +203,7 @@ def card(root: Path, task: str) -> Dict[str, Any]:
         "spent": spent_of(root, task, data, run, found["spent_credits"]), "budget_add": budget.get("add_credits") if budget else None, "task_credits": found["task_credits"], "cost_readable": found["cost_readable"],
         "pushed": found["pushed"], "relay": (found["relay"] or {}).get("count", 0), "pits": found["pits"],
         "warnings": [str(item) for item in found["warnings"]], "start": run.get("start") if isinstance(run.get("start"), dict) else None, "notes": found["notes"],
+        "steps": [dict(step_row(step, calls.get(step["n"]) if on else None), text=step["text"][:TEXT_SHOWN]) for step in steps], "questions": [question_row(item) for item in questions],
         "checkpoint": checkpoint, "questions_open": found["questions_open"], "questions_total": len(questions), "questions_file": "QUESTIONS.md" if questions else "",
         "stopped": stopped, "rows": rows[-ROWS_SHOWN:], "rows_cut": max(0, len(rows) - ROWS_SHOWN), "as_of": now.isoformat(),
     }

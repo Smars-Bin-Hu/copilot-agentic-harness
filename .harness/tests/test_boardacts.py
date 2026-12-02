@@ -16,7 +16,7 @@ from test_boardserve import ServeCase
 from test_boardstream import FakeHub, HubCase
 
 from core import config, meter
-from modules.task import boardacts, boardserve, statehub
+from modules.task import autorun, boardacts, boardserve, statehub, task as task_ops
 
 CID = "c-0123456789abcdef"
 
@@ -440,6 +440,72 @@ class PressTests(ActsCase):
         self.assertEqual((answer["status"], answer["code"]), ("failed", 200))
         self.assertFalse(answer["body"]["ok"])
         self.assertTrue(answer["body"]["why"])
+
+
+class AutorunAnswersTests(ActsCase):
+    """`POST /api/autorun/answers` (AUTORUN-API section 6): class 4 (my decision), a person only, the answer is `{result: <run card>}`."""
+
+    QUESTIONS = "# Open questions\n\n- [ ] Q1 (step 2) Which calendar? | options: Business days / All days | why: the cut-off | took: none\n- [ ] Q2 (step 2) Which file? | took: none\n"
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.root / TASK / "TODO.md").write_text("# TODO\n\n- [x] a [check]\n- [?] b\n- [x] c (needs: 2) [check]\n", encoding="utf-8")
+        (self.root / TASK / "QUESTIONS.md").write_text(self.QUESTIONS, encoding="utf-8")
+        with task_ops.locked(self.root, TASK) as data:
+            data["autorun"] = {"state": "questions", "started_at": "2026-12-02T00:00:00+00:00", "picks": {"main_model": "auto", "worker_model": "auto", "compact_percent": "auto", "cost_optimization": True},
+                               "relay": {"count": 0, "next_at": "", "last": ""}, "relay_wanted": "", "calls": {}, "claims": {}}
+
+    def test_the_path_is_class_4_and_worked_out_behind_when_it_has_a_cid(self) -> None:
+        self.assertIn("/api/autorun/answers", boardacts.PATHS)
+        self.assertEqual(boardacts.describe("/api/autorun/answers", {}), ("autorun answers", 4))
+        board = mock.Mock()
+        board.hub = object()
+        self.assertEqual(boardacts.Acts(board).cid_for("/api/autorun/answers", {"cid": CID, "task": TASK, "answers": []}), CID)
+        self.assertNotIn("/api/autorun/answers", boardacts.RAW_PATHS, "the answer is `{result}`, as /api/subagents gives it")
+
+    def test_a_call_without_a_cid_answers_with_the_run_card(self) -> None:
+        status, data, _ = self.post("/api/autorun/answers", {"task": TASK, "answers": [{"id": "Q1", "option": 1}]})
+        self.assertEqual(status, 200, data)
+        card = data["result"]
+        self.assertEqual((card["autorun"], card["questions_open"]), ("questions", 1))
+        self.assertEqual([(item["id"], item["answered"], item["answer"]) for item in card["questions"]], [("Q1", True, "All days"), ("Q2", False, None)])
+        status, data, _ = self.post("/api/autorun/answers", {"task": TASK, "answers": [{"id": "Q2", "text": "the 2026 file"}]})
+        card = data["result"]
+        self.assertEqual((status, card["autorun"], card["questions_open"]), (200, "on", 0))
+        self.assertEqual([(step["n"], step["state"]) for step in card["steps"]], [(1, "done"), (2, "todo"), (3, "not_verified")], "the parked step is open again")
+        run = self.data()["autorun"]
+        self.assertEqual((run["state"], bool(run["relay_wanted"]), run["picks"]["worker_model"]), ("on", True, "auto"))
+
+    def test_a_call_with_a_cid_is_accepted_and_ends_by_an_event_of_class_4(self) -> None:
+        status, data, _ = self.post("/api/autorun/answers", {"task": TASK, "answers": [{"id": "Q1", "option": 0}, {"id": "Q2", "text": "x"}], "cid": CID})
+        self.assertEqual((status, data.get("accepted"), data.get("cid")), (200, True, CID))
+        line = self.outcome()
+        self.assertEqual((line["state"], line["result"]["autorun"]), ("done", "on"))
+        taken = [item for item in self.told if item.get("cid") == CID][0]
+        self.assertEqual((taken["state"], taken["task"], taken["action"], taken["class"]), ("accepted", TASK, "autorun answers", 4))
+
+    def test_the_refusals(self) -> None:
+        before = (self.root / TASK / "QUESTIONS.md").read_text(encoding="utf-8")
+        for answers in ([{"id": "Q9", "text": "x"}], [{"id": "Q1", "option": 7}], [{"id": "Q1"}], [], "nope"):
+            status, data, _ = self.post("/api/autorun/answers", {"task": TASK, "answers": answers})
+            self.assertEqual(status, 409, answers)
+            self.assertTrue(data["error"])
+        self.assertEqual((self.root / TASK / "QUESTIONS.md").read_text(encoding="utf-8"), before)
+        self.assertEqual(self.request("POST", "/api/autorun/answers", {"task": TASK, "answers": [{"id": "Q1", "option": 0}]})[0], 403, "an unpaired browser")
+        self.assertEqual((self.root / TASK / "QUESTIONS.md").read_text(encoding="utf-8"), before)
+        with task_ops.locked(self.root, TASK) as data:
+            data["autorun"]["state"] = "off"
+        status, data, _ = self.post("/api/autorun/answers", {"task": TASK, "answers": [{"id": "Q1", "option": 0}]})
+        self.assertEqual((status, data["error"]), (409, autorun.say("autorun.answer.not_run", name=task_ops.name_of(TASK))))
+
+    def test_an_answer_to_a_question_that_is_answered_already_ends_as_not_applied(self) -> None:
+        self.post("/api/autorun/answers", {"task": TASK, "answers": [{"id": "Q1", "option": 0}]})
+        status, data, _ = self.post("/api/autorun/answers", {"task": TASK, "answers": [{"id": "Q1", "option": 1}, {"id": "Q2", "text": "x"}], "cid": CID})
+        self.assertEqual((status, data.get("accepted")), (200, True))
+        line = self.outcome()
+        self.assertEqual(line["state"], "not-applied")
+        self.assertIn("Q1", line["why"])
+        self.assertIn("- [ ] Q2 (step 2) Which file? | took: none\n", (self.root / TASK / "QUESTIONS.md").read_text(encoding="utf-8"), "all or none")
 
 
 class RealHubTests(ServeCase):

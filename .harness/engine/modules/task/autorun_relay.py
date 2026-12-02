@@ -7,6 +7,7 @@ The board's link thread (`vslink`) calls `step` for every bound task whose autor
   chat waits for the person     nothing
   idle, last turn cancelled     a person pressed stop: the run ends (`person`); no relay
   idle, pit set                 send `/compact`, wait for it to end (5 minutes at most), then `pits + 1` and relay as below
+  idle, nothing can move, a question open   the run goes to `questions` (`autorun.to_questions`): no relay, the board does not wake the agent until the answers are in (`autorun.answer`)
   idle, last turn complete      after `relay.grace_seconds`, send the fixed relay text with the model of the chat (`message.model`); it counts in `steps` and `relay.count`
   idle, last turn in error      wait `relay.backoff[n]` seconds, send again; `relay.max_errors` errors in a row end the run (`error`, with the host's words). Progress or a complete turn resets the count
 
@@ -177,6 +178,10 @@ def decide(root: Path, task: str, data: Dict[str, Any], state: Dict[str, Any], s
         return {"did": "wait"}  # grace or backoff has not run out
     info = taskreview.summary(root, task, data)
     why = autorun.stop_reason(root, task, data, info)
+    if not why and autorun.waiting(root, task, data, info):
+        run["pit"] = None
+        autorun.to_questions(data)  # no step can move and questions are open: the run waits for the answers, the agent is not woken
+        return {"did": "questions"}
     if not why and not autorun.next_text(root, task, data, info):
         why = "done"
     if why:

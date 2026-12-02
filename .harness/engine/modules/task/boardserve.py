@@ -94,7 +94,7 @@ from .common import CommandError
 
 HEADER = "X-Harness-Board"
 KNOWN_POST = frozenset((
-    "/api/act", "/api/answer", "/api/archive", "/api/autorun/on", "/api/autorun/stop", "/api/batch", "/api/bgstop", "/api/board", "/api/callrecord",
+    "/api/act", "/api/answer", "/api/archive", "/api/autorun/answers", "/api/autorun/on", "/api/autorun/stop", "/api/batch", "/api/bgstop", "/api/board", "/api/callrecord",
     "/api/chatconfig", "/api/close", "/api/compact", "/api/company", "/api/confirm", "/api/connections", "/api/copilot-account", "/api/create",
     "/api/desk", "/api/doctor-again", "/api/draft", "/api/export", "/api/file", "/api/fileop", "/api/gh", "/api/guardon", "/api/hook-ack", "/api/host", "/api/inbox",
     "/api/intake", "/api/integrity", "/api/kb", "/api/language", "/api/live", "/api/machine", "/api/making", "/api/meter", "/api/pair", "/api/queue",
@@ -3162,6 +3162,14 @@ class Board:
             pass
         return {"autorun": result["autorun"], "next": result["next"], "chat_stopped": stopped}
 
+    def autorun_answers(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """`POST /api/autorun/answers {task, answers: [{id, option} | {id, text}]}` (AUTORUN-API section 6; the paired browser, a person only): `autorun.answer` writes the answers into QUESTIONS.md; when none is left open the parked
+        steps are open again, the run goes back to `on` and the link thread wakes the agent as it does for any run that is on. The result is the run card."""
+        task = task_ops.resolve(self.root, str(data.get("task", "")))
+        autorun.answer(self.root, task, data.get("answers"), interactive=True)
+        noted(self.root, task, "autorun answers")
+        return autorun_board.card(self.root, task)
+
     def subagents(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """`POST /api/subagents {task, review?, workers?, credits?, autorun?, main_model?, worker_model?, compact_percent?}` (the paired browser, no code, like `review set`): what is given is set, what is left out stays;
         `credits: null` is no limit. `autorun: true` switches autorun on with the three picks (`autorun_start_run`: the picks are checked first, then the switches are set, then the run starts); `autorun: false` is the Stop
@@ -3786,6 +3794,15 @@ def handler_for(board: Board) -> type:
                     return self.answer(200, {"ok": True, **result})
                 except Exception as error:  # noqa: BLE001 - a refusal is shown on the page, as the terminal shows it
                     return self.answer(409, {"ok": False, "error": str(error)})
+            if path == "/api/autorun/answers":  # AUTORUN-API section 6: the answers to the questions a run in autorun waits for: the paired browser, nothing else; the answer is `{result: <run card>}`
+                if not board.paired(self.token()):
+                    return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
+                try:
+                    result = board.autorun_answers(data)
+                    print(say("serve.did", action="autorun/answers", task=shown_name(board.root, data.get("task", ""))), flush=True)
+                    return self.answer(200, {"result": result})
+                except Exception as error:  # noqa: BLE001 - a refusal is shown on the page
+                    return self.answer(409, {"error": str(error)})
             if path in ("/api/send", "/api/steer", "/api/queue", "/api/unqueue", "/api/stop", "/api/resume", "/api/compact", "/api/draft", "/api/setting", "/api/think", "/api/chatconfig", "/api/undo", "/api/rewind", "/api/verdict", "/api/export", "/api/confirm", "/api/answer", "/api/title", "/api/bgstop", "/api/guardon", "/api/subagents"):  # talk to the chat, its settings, the Gate verdicts, the Subagents switches: the paired browser, nothing else
                 if not board.paired(self.token()):
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})

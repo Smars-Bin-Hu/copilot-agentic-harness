@@ -240,6 +240,7 @@ def decide(level: Any, facts: Dict[str, Any], rules: Dict[str, Any]) -> Dict[str
     fresh = bool(facts.get("fresh")) or not current_id
     history = facts.get("history") if isinstance(facts.get("history"), (int, float)) and not isinstance(facts.get("history"), bool) else None
     model, effort, reason, later, once = goal, goal_effort, "default" if level == OFF else "same_model", None, 0.0
+    avoided: Optional[float] = None  # what a change of model now would have cost and did not, because it waits (credits); None: nothing was put off, or the size or the price is not known
     short = history is not None and history - (number(rules.get("fresh_tokens")) or 0) <= rules.get("switch_tokens", 0)  # H, the history beyond the fixed start, as layer 2 counts it
     effort_now = str(facts.get("effort_now") or "")  # the level the chat's newest message named; "": not known
     if fresh:
@@ -258,7 +259,7 @@ def decide(level: Any, facts: Dict[str, Any], rules: Dict[str, Any]) -> Dict[str
         else:  # warm (or not known) and long: the chat stays on its model and its thinking until the next pause
             model = (facts.get("models") or {}).get(current_id)  # None: the host does not list it, so the message names no model and the chat keeps its own
             effort = effort_now  # "": not known, none is named and the chat keeps its own
-            reason, later = "cache_warm_wait", {"model": goal, "effort": goal_effort}
+            reason, later, avoided = "cache_warm_wait", {"model": goal, "effort": goal_effort}, rewrite
     elif facts.get("cache") != "cold" and wanted != MAX and not short and (effort_now or effort_for(goal, plain, False)) != goal_effort:
         # the same model, another thinking level: a new level makes the host write the chat again (U6, measured 2026-12-01), so it waits for the pause as a model would
         effort, reason, later = effort_now, "cache_warm_wait", {"model": goal, "effort": goal_effort}
@@ -269,7 +270,7 @@ def decide(level: Any, facts: Dict[str, Any], rules: Dict[str, Any]) -> Dict[str
         return round(cost / usual, 2) if cost is not None and usual else None
 
     size, why = window(model, fresh, current_id, facts, rules)
-    out.update(model=_named(model), effort=_effort(model, effort), context=size, context_reason=why, multiplier=times(model, effort), switch_credits=once, reason=reason)
+    out.update(model=_named(model), effort=_effort(model, effort), context=size, context_reason=why, multiplier=times(model, effort), switch_credits=once, reason=reason, avoided_credits=avoided)
     if later:
         out["later"] = {"model": _named(later["model"]), "effort": _effort(later["model"], later["effort"]), "multiplier": times(later["model"], later["effort"])}
     return out

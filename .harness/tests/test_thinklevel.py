@@ -85,6 +85,15 @@ class DecideCase(unittest.TestCase):
         self.assertEqual(self.ran(2, cache=None)["reason"], "cache_warm_wait")
         self.assertEqual(self.ran(2, cache=None, history=None)["reason"], "cache_warm_wait")  # no size either: nothing is paid on a guess
 
+    def test_a_change_of_model_that_waits_says_what_the_rewrite_would_have_cost(self) -> None:
+        now = brain.decide(2, facts(history=200000), dict(RULES, switch_tokens=10 ** 9))  # the same chat, switched at once: what it pays
+        self.assertEqual(self.ran(2, history=200000)["avoided_credits"], now["switch_credits"])
+        self.assertGreater(now["switch_credits"], 0)
+        self.assertIsNone(self.ran(2, cache=None, history=None)["avoided_credits"])  # no size: no figure
+        self.assertIsNone(self.ran(1, effort_now="medium")["avoided_credits"])  # a thinking level that waits: the model stays, no rewrite of a price we know is put off
+        self.assertIsNone(self.ran(2, history=20000)["avoided_credits"])  # switched: nothing was put off
+        self.assertIsNone(self.ran(0)["avoided_credits"])
+
     def test_max_switches_now_and_says_what_it_costs(self) -> None:
         found = self.ran(3)
         self.assertEqual((self.on(found), found["reason"], found["switch_credits"], found["later"]), ("claude-opus-5.5 high", "switch_now", 100.0, None))  # 200k at 500 a million

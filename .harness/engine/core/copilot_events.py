@@ -209,11 +209,14 @@ def compaction(start: Dict[str, Any], done: Dict[str, Any], at: float) -> Dict[s
     """One time Copilot summed up the conversation to make room. Numbers only: `summaryContent` is never taken."""
     before = whole_number(start.get("currentTokens"))
     trigger = start.get("trigger")
+    used = done.get("compactionTokensUsed") if isinstance(done.get("compactionTokensUsed"), dict) else {}
+    spent = number((used.get("copilotUsage") or {}).get("totalNanoAiu")) if isinstance(used.get("copilotUsage"), dict) else None
     return {
         "at": at, "trigger": trigger if trigger in COMPACTION_TRIGGERS else "", "ok": done.get("success") is not False,
         "before": before if before is not None else whole_number(done.get("preCompactionTokens")),
         "after": whole_number(done.get("postCompactionTokens")), "limit": whole_number(start.get("tokenLimit")),
         "messages_removed": whole_number(done.get("messagesRemoved")),
+        "aiu": spent / NANO if spent is not None else None,  # what the summing up itself cost, as Copilot counted it (`compactionTokensUsed`); None: the record does not say
     }
 
 

@@ -365,12 +365,37 @@ class ModelAndEffortTests(BoardCase):
         self.copilot_record(S1, one_prompt(times[0], 5, 1, 1000) + [spent(times[0], 5, "claude-sonnet-5.5", "medium", 10)])
         info = taskinsight.of_task(self.root, f"{BASE}/job")
         self.assertEqual((info["prompts"][0]["think"]["check"], info["prompts"][0]["think"]["place"], info["prompts"][0]["think"]["history"]), ("same", {"chat": "compact", "reason": "warm_full"}, 90000))
-        self.assertEqual(info["routing"], {"decisions": 2, "by_reason": {"failed": 1, "cache_warm_wait": 1}, "compactions": 1, "new_chats": 0, "switches": 0, "failed": 1, "differs": 0})
+        self.assertEqual(info["routing"], {"decisions": 2, "by_reason": {"failed": 1, "cache_warm_wait": 1}, "compactions": 1, "new_chats": 0, "switches": 0, "failed": 1, "differs": 0, "saved": None, "paid": None})
+        self.assertEqual((info["prompts"][0]["think"]["saved"], info["prompts"][0]["think"]["saved_how"]), (None, None))  # the record shows no summing up: nothing is guessed
         self.copilot_record(S1, one_prompt(times[0], 5, 1, 1000) + [spent(times[0], 5, "claude-haiku-5.5", "medium", 10)])  # the host ran another model than the board asked for
         info = taskinsight.of_task(self.root, f"{BASE}/job")
         self.assertEqual((info["prompts"][0]["think"]["check"], info["routing"]["differs"]), ("differs", 1))
         self.assertEqual(taskinsight.for_agent(info)["routing"]["differs"], 1)
         self.assertEqual(taskinsight.for_agent(info)["routing"]["compactions"], 1)
+
+    def test_the_report_says_what_summing_the_chat_up_first_saved(self) -> None:
+        from modules.task import thinkfacts, thinklevel
+
+        def call(start: Any, seconds: float, size: int) -> Dict[str, Any]:
+            return row("session.usage_record", start, seconds, usage={"model": "claude-sonnet-5.5", "inputTokens": size, "outputTokens": 50, "cacheReadTokens": size - 500, "cacheWriteTokens": 500,
+                                                                     "interactionType": "conversation-agent", "initiator": "agent"})
+
+        self.new()
+        times = self.prompt_times()
+        self.sent_line(times[0].timestamp() - 3, {"level": 0, "reason": "default", "model": "claude-sonnet-5.5", "effort": "medium", "multiplier": 1.0, "cache": "warm", "history": 150000, "window": 200000},
+                       {"chat": "compact", "reason": "warm_full", "history": 150000})
+        before = [row("session.compaction_start", times[0], -30, trigger="manual", currentTokens=150000, tokenLimit=200000),
+                  row("session.compaction_complete", times[0], -10, success=True, preCompactionTokens=150000, postCompactionTokens=15000, messagesRemoved=40,
+                      compactionTokensUsed={"copilotUsage": {"totalNanoAiu": 250000000}})]
+        self.copilot_record(S1, before + one_prompt(times[0], 5, 1, 1000) + [call(times[0], 5 + n, 16000 + n) for n in range(5)])
+        info = taskinsight.of_task(self.root, f"{BASE}/job")
+        think = next(item["think"] for item in info["prompts"] if item["think"])
+        cost = thinklevel.price_of("claude-sonnet-5.5", {}, thinkfacts.rules(self.root))
+        paid = 0.25  # the summing up as Copilot counted it; the first call after it wrote only its new 500 tokens, as it would have anyway
+        self.assertEqual(think["saved_how"], {"kind": "compact", "before": 150000, "after": 15000, "calls": 5, "cost": round(paid, 2)})
+        self.assertEqual(think["saved"], round(135000 * cost["read"] * 5 / 1e6 - paid, 2))
+        self.assertEqual(think["window"], 200000)
+        self.assertEqual((info["routing"]["saved"], info["routing"]["paid"]), (think["saved"] if think["saved"] > 0 else 0, -think["saved"] if think["saved"] < 0 else 0))
 
     def test_a_record_with_no_usage_gives_no_mark_and_nothing_is_guessed(self) -> None:
         info = self.report(lambda times: one_prompt(times[0], 5, 1, 1000))

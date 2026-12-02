@@ -342,6 +342,7 @@ class Connection:
         self.instance = ""
         self.arrived = 0  # (1.9.x) every message read gets the next number (`ARRIVED` in it): the order the host sent them in
         self.snapped: Dict[str, int] = {}  # (1.9.x) channel -> the arrival number of the answer that gave its last snapshot: an action numbered higher is not in that snapshot
+        self.held: Dict[str, int] = {}  # (chat-reclaim) channel -> how many subscribes the host counts for it on this connection: it lets a session go only when that is 0
 
     def upgrade(self) -> None:
         key = base64.b64encode(os.urandom(16)).decode()
@@ -550,10 +551,32 @@ class Connection:
         message = self._ask("subscribe", {"channel": channel}, timeout)
         with self._state:
             self.snapped[channel] = int(message.get(ARRIVED) or 0)
+            self.held[channel] = self.held.get(channel, 0) + 1
         return ((message.get("result") or {}).get("snapshot") or {}).get("state") or {}
 
     def unsubscribe(self, channel: str, timeout: Optional[float] = -1.0) -> None:
+        with self._state:
+            if self.held.get(channel, 0) > 1:
+                self.held[channel] -= 1
+            else:
+                self.held.pop(channel, None)
         self.call("unsubscribe", {"channel": channel}, timeout)
+
+    def let_go(self, channel: str, timeout: Optional[float] = -1.0) -> None:
+        """(chat-reclaim) Unsubscribe as often as the channel was subscribed, at least once. The host counts each subscribe of a connection and evicts an idle session (and its
+        extension process) only when the count is back to 0: one unsubscribe after a re-read left the session, and its extension, alive until the board restarted."""
+        with self._state:
+            times = max(1, self.held.get(channel, 0))
+        failed: Optional[AhpError] = None
+        for _ in range(times):
+            try:
+                self.unsubscribe(channel, timeout)
+            except ConnectionClosed:
+                raise
+            except AhpError as error:  # one that fails does not keep the others from going
+                failed = failed or error
+        if failed is not None:
+            raise failed
 
     def dispatch(self, channel: str, action: Dict[str, Any]) -> None:
         """A client action on a chat or session channel: a notification, no answer (the host pushes the state it made of it). Used for a message, a steer and a stop."""

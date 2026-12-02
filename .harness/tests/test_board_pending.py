@@ -80,7 +80,7 @@ const body = (step) => ({step, name: name.value.trim(), text: text.value});
 const ask = (path, sent) => { asked.push([path, sent]); return Promise.resolve({pending: true}); };
 const sync = () => {}, said = h("div"), view = {box: h("div"), inform() {}}, waiting = null;
 const go = h("button");
-const model = {value: ""}, sizes = {chosen: () => ""}, clearErrs = () => {};  // (forms) the model and the window ride on the row too, so Retry keeps them
+const model = {value: ""}, sizes = {chosen: () => ""}, clearErrs = () => {}, harness = () => false, slider = {level: () => 0};  // (forms) the model and the window ride on the row too, so Retry keeps them
 """
 
 BOARD_FAKES = r"""

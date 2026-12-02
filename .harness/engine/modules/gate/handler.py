@@ -143,6 +143,9 @@ def check_terminal(event: HookEvent, ctx: Context, compiled: Compiled, policy: d
     said = harnesscmd.check(event.command, compiled)  # 1.7.38 (C13 F2): the harness commands only a person may run, read as the shell reads them (a quote, a variable, `xargs`, `python -m cli` hide nothing)
     if said:
         return Decision(permission="deny", reason=said)
+    other = harnesscmd.job_task_refusal(event.command, str(ctx.state.get("active_task") or ""), ctx.root)  # 1.9 (LJ-3): a job is watched for this chat's own task only
+    if other:
+        return Decision(permission="deny", reason=rules.say("job.other_task", task=other), facts={"kind": "job-other-task"})
     said = scriptcheck.dynamic_refusal(event.command, policy, admin=bool(ctx.admin))  # hook speed round 3 (red team): a write whose target is built at run time (`d=.harness; printf x > $d/runtime/x.json`) and names a guardrail folder
     if said:
         return Decision(permission="deny", reason=said, facts={"kind": "dynamic-guardrail"})

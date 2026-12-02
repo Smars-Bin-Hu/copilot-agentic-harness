@@ -30,6 +30,7 @@ REASONS = (
     "making",         # a chat the board makes for the task is not there yet
     "unknown",        # the size or the cache is not known
     "no_chat",        # no chat is bound to the task
+    "failed",         # the placing itself failed (an error): the message went to the chat the task has; recorded so the report can count it
 )
 DEFAULTS: Dict[str, Any] = {"reread_tokens": 18000, "compact_times": 2.5, "compact_plus": 55000, "new_times": 2.0, "new_floor": 60000}
 

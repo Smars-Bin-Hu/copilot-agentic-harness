@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "version": "1.9.0-beta",
+  "version": "1.9.0",
   "released": "2026-11-30",
   "copyright": "Smars Hu",
   "contributors": [
@@ -302,6 +302,7 @@
         ".harness/tests/test_oldhooks.py",
         ".harness/tests/test_judgeguard.py",
         ".harness/tests/test_extstartup.py",
+        ".harness/tests/test_chatreclaim.py",
         ".harness/tests/test_once.py",
         ".harness/tests/test_cli_imports.py",
         ".harness/tests/test_hookequiv.py",
@@ -363,6 +364,7 @@
         ".harness/tests/test_gate_external.py",
         ".harness/tests/test_outbox.py",
         ".harness/tests/test_wait.py",
+        ".harness/tests/test_jobwatch.py",
         ".harness/tests/test_admin.py",
         ".github/skills/harness-admin/",
         ".github/instructions/workspace.instructions.md",

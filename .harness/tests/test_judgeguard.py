@@ -93,8 +93,9 @@ class LookTests(unittest.TestCase):
         self.assertEqual(kinds(acts), ["consent", "deny", "cancel"])
 
     def test_an_extension_that_went_away_during_the_turn_stops_it_as_lost_at_once(self) -> None:
+        """Once a tool call came (chat-reclaim: before one, a host refresh may be starting a new extension: test_chatreclaim.RefreshTests)."""
         gone = {"state": "gone", "since": NOW - 1, "why": "timeout"}
-        acts = judgeguard.look(chat([]), gone, NOW)
+        acts = judgeguard.look(chat([call("c0", status="completed")]), gone, NOW)
         self.assertEqual([(act["do"], act["why"], act["reason"]) for act in acts], [("cancel", "lost", "timeout")])
 
     def test_an_extension_that_went_before_the_turn_is_given_ARM_S_to_come_back(self) -> None:
@@ -303,7 +304,7 @@ class GuardLinkTests(LinkCase):
         of a bound chat waited 6 minutes. The quick lane answers it while the slow lane still waits."""
         from test_vslink import summary
         self.states[ahp.ROOT_CHANNEL]["config"]["values"]["canvasesEnabled"] = True
-        self.items[0]["modifiedAt"] = "2026-11-30T10:00:00.000Z"
+        self.items[0]["modifiedAt"] = ahp.utc_stamp()  # the newest, and used just now: the link holds it (chat-reclaim)
         self.items += [summary("ahp-session:/old%d" % n, "ahp-chat:/old%d" % n, self.folder) | {"modifiedAt": "2026-10-0%dT10:00:00.000Z" % (n + 1)} for n in range(3)]
         reading = []
         plain = self.subscribe

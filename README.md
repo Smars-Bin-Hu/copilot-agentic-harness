@@ -236,4 +236,4 @@ Copyright 2026 Smars Hu. Licensed under the [Apache License, Version 2.0](LICENS
 
 ---
 
-Version 1.9.0-beta · [Release notes](docs/07-release-notes.md) · Check your installed version with `harness --version`
+Version 1.9.0 · [Release notes](docs/07-release-notes.md) · Check your installed version with `harness --version`

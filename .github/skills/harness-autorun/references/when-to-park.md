@@ -1,6 +1,6 @@
 # When to park, and when to stop
 
-A step you cannot settle is **parked**: mark it `[?]`, write the question into `QUESTIONS.md` (`took: none`), and go on with the next step. The questions are asked together at the end. This is the normal way. Do not stop the run for it.
+A step you cannot settle is **parked**: mark it `[?]`, write the question into `QUESTIONS.md` (`took: none`; the line format is in [SKILL.md](../SKILL.md#c-park-do-not-stop)), and go on with the next step. The questions are asked together at the end, and the person answers them all at once. This is the normal way. Do not stop the run for it.
 
 ## Park the step
 
@@ -13,6 +13,10 @@ A step you cannot settle is **parked**: mark it `[?]`, write the question into `
 | The gate refuses a call | Park the step. A call the gate only held (`[held: ...]`, `took: held`) does not park it: if the worker finished the step another way, tick it |
 | A worker call is refused because autorun is off | Do not park: stop at once and tell the user |
 | A worker call fails twice | Mark `[?]` with the error as the question |
+| The checks of a checkpoint are used up | Write what is wrong as a question of that step; go on. Do not check it again |
+| You want to change `PLAN.md` | It is refused in autorun. Write the change as a question; mark the steps it touches `[?]` |
+| A step needs a run outside the harness | `harness task handoff run` parks it with a question; go on |
+| A step leans on a parked one | Do it, and end its line with `(needs: <n>)`. It is not parked |
 
 ## Stop the run
 
@@ -25,8 +29,8 @@ harness task autorun off --reason "<which step, why, what the user has to decide
 | Case | Example |
 | --- | --- |
 | Going on would damage something | The next steps would overwrite work the user made |
-| The plan itself is wrong | Following it would contradict the requirement |
-| Something out of scope has to be touched | A change to the plan, a git write command |
+| The plan itself is wrong in a way that harms | Following it would overwrite work or contradict the requirement. A plan that only needs a change is a question, not a stop |
+| Something out of scope has to be touched | A git write command, a file outside the task |
 
 Then tell the user in a sentence or two, and stop.
 

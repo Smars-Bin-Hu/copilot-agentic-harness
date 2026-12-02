@@ -117,7 +117,7 @@ There are three, all switched on by you; the agent cannot switch them on.
 - Every other subagent is refused. The board's `super` chat is not a subagent: see [the super agent view](#the-super-agent-view). A session in admin mode cannot call a subagent.
 - The platform's own semantic search is a tool and is not under this limit.
 
-The switches of a task are set in one place: `harness task subagents set` (terminal only, no code). `harness task subagents status` shows them: the independent checks, the workers, the Credits limit, the Credits spent, and whether the limit is reached. The board's Subagents window for the same switches comes with the front-end work; until then use the commands.
+The switches of a task are set in one place: `harness task subagents set` (terminal only, no code). `harness task subagents status` shows them: the independent checks, the workers, the Credits limit, the Credits spent, and whether the limit is reached. The board's Subagents window for the same switches is not built yet; until then use the commands.
 
 ### Reading in parallel chunks: `/generic-mapreduce`
 
@@ -148,50 +148,40 @@ Workers are the way files are changed in parallel. They do not need autorun.
 - **At the limit**: every subagent call is refused (the reviewer too, so raise the limit before an independent check), and the reason says how much is spent and how to raise the limit. The agent is told to wrap up and say where the work stands. Your own messages still go through. With autorun on, the run stops (reason `budget`).
 - **With an API key instead of Copilot**, Copilot records 0 Credits, so the spend reads 0 and the limit stops nothing. When the record cannot be read at all, the status says so and the limit stops nothing.
 
-### What comes next: three switches (design, not built in 1.9.0)
+### The three switches together
 
-This is the design the next versions build. In 1.9.0 the parts above and below work as they are described there.
+A task has three switches that mix freely, and one Credits limit for the whole task: independent review (off, or `[review]=n`), workers at once (1, 2 or 3), and autorun (on or off). The main agent runs the flow; workers and reviewers are its subagents. A subagent does its part and hands back a summary; the main agent reads only the summary.
 
-Today there are three separate ways to use subagents: the independent check, reading in parallel, and autorun. Each has its own switch, its own limit and its own rules about the others. The design makes them **three switches of one task that mix freely**, in one window named **Subagents**, with one Credits limit for the whole task.
+**The plan does not know the switches.** A plan always holds the steps, the files of each step, and the checkpoints: the steps after which the work is checked, marked `[check]` by the agent that writes the plan, by the size of the work. There is always a checkpoint after the last step; an older plan with none has only that one. The switches are read when work is handed out, so a switch you change in the middle counts from the next step.
 
-- **The main agent runs the flow.** Workers and reviewers are its subagents. A subagent does its part and hands back a summary; the main agent reads only the summary.
-- **Independent review**: off, or 1 to 3 passes in a row. One reviewer after the other, each one new; a fail goes back to be fixed and the count starts again. Off: the agent checks its own work at the same points.
-- **Parallel workers**: off, or at most 2 or 3 at once. The main agent hands out work by the files each plan step names: one step split among workers, or separate steps to separate workers. A worker may write, inside its own files. Two workers never write one file: the first writer keeps a file until it ends. A worker with no files only reads, which is what the mapper does today.
-- **Autorun**: off, one chat does the steps. On, every step goes to a fresh worker and the run goes to the end. No code to type.
-- **One Credits limit for the task**: a whole number, or none. The main agent, the workers and the reviewers all count.
-
-**The plan does not know the switches.** A plan always holds the steps, the files of each step, and the checkpoints: the steps after which the work is checked, placed by the agent that writes the plan by the size of the work. There is always a checkpoint after the last step; an older plan with none has only that one. The switches are read when work is handed out, so a switch you change in the middle counts from the next step and the plan is not written again.
-
-**With autorun on, finishing in one go comes first.**
-
-- The run stops for the Credits limit. It also stops when the integrity guard reports a changed guardrail file.
-- A check that fails is fixed and checked again, up to the same limit as today (n + 2 checks at each checkpoint).
-- A checkpoint that used up its checks, a step the agent cannot do, a decision a person must make, and a call the gate holds for you do not stop the run. The step is parked, its question is kept, and the run goes on.
-- A later step that leans on a parked one is still done, by reasoning, and marked *not verified · needs step N*.
-- At the end all questions are asked at once.
+**Not built yet** (the design of the next versions): the Subagents window on the board for all three switches and the Credits limit (until then: `harness task subagents set` and `harness task autorun on`); one plan step split among several workers; the self-check at a checkpoint when autorun is off (today the self-check belongs to autorun).
 
 Which models run it: [06 Saving time and money](06-cost-optimization.md#subagents-which-model-runs-what).
 
 ## autorun: working down the list (beta; only you can switch it on)
 
-After the plan is approved, what is left is doing it step by step. Autorun lets the agent work down `TODO.md` without you watching every step, and you come back to one whole diff.
+After the plan is approved, what is left is doing it step by step. Autorun lets the agent work down `TODO.md` without you watching every step, and you come back to one list of questions and one whole diff. The run goes to the end: it stops only for the Credits limit or an integrity problem, and what it cannot settle waits for you without stopping it.
 
 - **Who does what**: the default agent only schedules. For each open step it calls the subagent `worker`, which does that one step in a fresh context and hands back one line. The run does not fill up one long chat.
-- **Only you can switch it on**: on the task page press **Start autorun**, or run `harness task autorun on` in a terminal. You pick the scheduler model and the worker model, the compact percent and the minutes, then type the code. When an agent runs this command, it is refused.
-- **Which models**: the scheduling chat must use a Claude model. With a GPT model the Claude worker gets no file tools. The Start form offers Claude models only.
-- **Spend limit**: autorun has none of its own. The run stops at the task's [Credits limit](#credits-limit-one-limit-for-the-whole-task).
+- **Only you can switch it on**: in the task's Subagents window on the board, or `harness task autorun on --main-model M --worker-model W --compact N` in a terminal. **Three picks, no code**: the model of the chat that schedules, the model of the worker, and the percent of the chat window at which the board ends the turn and compacts the chat. When an agent runs this command, it is refused.
+- **Harness cost optimization**: on, a pick you leave out is `auto`, and the model routing picks it (see [06](06-cost-optimization.md#subagents-which-model-runs-what)); off, all three picks are needed and a missing one is named in the refusal.
+- **Which models**: the scheduling chat must use a Claude model. With a GPT model the Claude worker gets no file tools. The picker offers Claude models only.
+- **Needed before switching on**: an approved plan and unticked steps in `TODO.md`. Independent review may be off: the checkpoints are then self-checks. Type `/harness-autorun`, and the agent takes you through getting these ready.
+- **Spend limit**: autorun has none of its own, and no time or step limit. The run stops at the task's [Credits limit](#credits-limit-one-limit-for-the-whole-task).
 - **Parallel workers**: autorun follows the task's workers switch. With workers at 1 it runs one worker at a time; with 2 or 3, workers on steps whose files do not overlap run together, as in [Workers](#workers-changing-files-in-parallel).
-- **What Start does**: it compacts the chat if it has history, then sends `/harness-autorun` with the model you chose.
-- **Needed before switching on**: an approved plan, unticked steps in `TODO.md`, and independent checks (`[review]=n`, n at least 1). Type `/harness-autorun`, and the agent takes you through getting these ready.
-- **A step that cannot be settled is parked**: it is marked `[?]` and its question goes to `QUESTIONS.md`; the run goes on with the next step. A call the gate holds for you is listed there as `[held: ...]` and does not park the step. All questions are asked once, at the end, before the independent check.
-- **Three layers keep it going**: (1) the scheduler calls the worker step by step; (2) when the scheduler wants to stop early, the Stop hook looks at the facts and pushes it on; (3) the board relays when the chat stops (after 15 seconds, on the model the task's [thinking level](#how-hard-the-agent-thinks-the-brain-slider) gives; with **Models** set to **Me**, the same model), waits 60, 300 and 900 seconds after an error and stops after 3, and at the compact percent it has the chat end its turn and sends `/compact` (a pit stop). With no board there is no relay.
-- **The run card** (on the task page): steps done, parked and left, spend of the limit, time left, relays, pit stops, warnings and questions. The step list comes from the run ledger `.task/autorun-run.jsonl`, written by code: one start line and one end line per worker call. A click on a step opens Trace at that call. **Stop** is on the card.
-- **When it stops** (the code judges all of these): `done`; `plan` (the plan changed); `review` (the checks are used up without a pass); `handoff` (you must run something outside); `stalled` (3 calls in a row with no progress); `time`; `steps` (the cap of calls); `budget` (the task's Credits limit); `error` (3 relay errors); `person` (you stopped it); `agent` (going on would do harm). A refusal by the gate no longer stops the run.
+- **What the switch does**: the board compacts the chat if it has history, then sends `/harness-autorun` with the model of your pick.
+- **Checkpoints**: a step marked `[check]` has a checkpoint after it, and the last step always has one. A checkpoint is a barrier: no step after it starts before it has passed. With review on, it needs `n` passes in a row from new reviewers (`task review start --checkpoint N`). With review off, the agent checks its own work and records it (`task review self --verdict PASS|FAIL --note "..."`; one pass). Each checkpoint has its own count of `n` + 2 checks (a self-check: 3). When they are used up, the checkpoint is parked with a question, and the run goes on.
+- **A step that cannot be settled is parked**: it is marked `[?]` and its question goes to `QUESTIONS.md` as a line with its options and why; the run goes on with the next step. The code parks too: a step with no progress after several calls, and a handoff (something you must run outside the harness). A call the gate holds for you is listed as `[held: ...]` and does not park the step. Nobody writes `PLAN.md` in autorun: a change the agent wants becomes a question.
+- **Not verified**: a step done while a step it leans on is parked ends with `(needs: N)`. The card shows *not verified · needs step N* until step N is done and a checkpoint after both has passed.
+- **At the end, one list of questions**: when no step can move and questions are open, the run waits in the state `questions`. Nothing is asked in the chat. You answer them all at once on the board, or one by one with `harness task autorun answer Q3 "<answer>"`. With the last answer the parked steps open again and the run goes on with the same picks, up to the write-back plan.
+- **Three layers keep it going**: (1) the scheduler calls the worker step by step; (2) when the scheduler wants to stop early, the Stop hook looks at the facts and pushes it on; (3) the board relays when the chat stops (after 15 seconds; waits 60, 300 and 900 seconds after an error and stops after 3), and at the compact percent it has the chat end its turn and sends `/compact` (a pit stop). With no board there is no relay.
+- **The run card** (on the task page): the steps and their state (`done`, `running`, `parked`, `not verified`, `todo`), the checkpoints with their checks used, the questions, spend of the limit, relays, pit stops and warnings. The step list comes from the run ledger `.task/autorun-run.jsonl`, written by code: one start line and one end line per worker call. A click on a step opens Trace at that call. **Stop** is on the card.
+- **When it stops** (the code judges all of these): `done`; `budget` (the task's Credits limit); `integrity` (the integrity guard, a guardrail file that is not what you accepted, or a plan that is no longer the approved one); `error` (3 relay errors); `person` (you stopped it); `agent` (going on would do harm). The old reasons `plan`, `review`, `handoff`, `stalled`, `time` and `steps` no longer stop a run; old records keep them.
 - **The scope stays the same**: the default agent writes only `TODO.md`, `TASK.md`, `LOG.md` and `QUESTIONS.md`; the worker writes the rest of the task folder. Git and the target repositories stay out of reach as before. Nothing is written back on the way.
 - **A worker's confirmation shows on the board.** When a tool of the worker needs a yes, you can approve it on the board.
 - **When it is done**: the write-back still needs your `task approve-promote`. The reason for the stop shows on the board (`task list`).
-- **It carries on after a change of session**: the state is in the task, and after a new session picks the task up, the counts and the time go on.
-- **Why it is beta**: whether it or "a person watching to the end" is better has not been evaluated yet. The numbers of the limits are under `autorun` in `task.json`.
+- **It carries on after a change of session**: the state is in the task, and after a new session picks the task up, the counts go on.
+- **Why it is beta**: whether it or "a person watching to the end" is better has not been evaluated yet.
 - **It is not the same as Copilot's own Autopilot**: that one is "every tool call is agreed to automatically". The board does not offer it, nor Copilot's Plan: a task has its own plan and autorun. The run uses the chat's normal permission lock; the stops of autorun do not rely on "asking you", so they hold.
 
 ## Admin mode: extending and debugging the harness (optional)

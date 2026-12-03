@@ -30,7 +30,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from core import config, ghauth, launchenv, messages, meter, pace, readyitems, shortcmd, targets, tasks
+from core import config, ghauth, launchenv, messages, meter, pace, readyitems, shortcmd, targets, tasks, treewatch
 from core import connections as conn_core
 from core import reach, setup as setup_core, systems as outside
 
@@ -322,7 +322,7 @@ class Ready:
         kept = self.mark_kept
         if kept is not None and 0 <= now - kept[0] < MARK_EVERY:
             return kept[1]
-        mark = self.config_mark()
+        mark = treewatch.rested(("ready.config_mark", str(self.root)), self.config_mark)  # 1.9.2 (P3): the configuration files rest in the board's process: looked at for each generation (the start, 4 hours, a write of the harness itself)
         self.mark_kept = (now, mark)
         return mark
 
@@ -707,7 +707,8 @@ class Ready:
         now = self.clock()
         with self.lock:
             kept = self.optional_kept
-            if kept and kept[0] == mark and now - kept[1] < FOLDERS_FOR:
+            gen = treewatch.rest_gen()
+            if kept and kept[0] == mark and (now - kept[1] < FOLDERS_FOR or (gen is not None and kept[3] == gen)):  # 1.9.2 (P3): in the board's process the items rest with the rest of the files they read: the mark above is what shows a change at once
                 base = kept[2]
             else:
                 base = None
@@ -717,7 +718,7 @@ class Ready:
             except Exception as error:  # noqa: BLE001 - never an error of the request
                 base = {"items": [], "error": short(f"{type(error).__name__}: {error}")}
             with self.lock:
-                self.optional_kept = (mark, now, base)
+                self.optional_kept = (mark, now, base, gen if treewatch.rest_gen() == gen else None)
         notes = self.doctor_notes()
         listed = [dict(entry) for entry in base["items"]]
         gaps = [entry for entry in listed if entry["state"] in ("yellow", "red")]  # before the notes of doctor and the identities colour a row: those are not a thing left to set up

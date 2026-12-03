@@ -228,7 +228,7 @@ class _Rest:
 
 _rest: Optional[_Rest] = None
 _rest_lock = threading.Lock()
-counts = {"rested": 0, "worked": 0, "poked": 0, "due": 0, "marker": 0}  # what the rest did; only read by tests and measuring scripts
+counts = {"rested": 0, "worked": 0, "poked": 0, "due": 0, "marker": 0, "file_hit": 0}  # what the rest did; only read by tests and measuring scripts
 
 
 def _marker_stamp(root: str) -> Optional[Sig]:

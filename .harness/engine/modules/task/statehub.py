@@ -166,8 +166,8 @@ class Hub:
         self.dormant_after: Any = 0.0  # 1.9.2 (P3): seconds of nothing after which an open task is dormant (the board sets it from its policy, a number or a function that gives it; 0: no task is)
         self.awake: Optional[Callable[[Dict[str, Any]], Iterable[str]]] = None  # 1.9.2 (P3): from the snapshot, the names of the rows that must not rest: a turn runs, a clock is on, a held call, an ask, autorun. Supplied by the board
         self._active: Dict[str, float] = {}  # 1.9.2 (P3): task name -> when the hub last heard of it (a touch, a mark, a file that moved); memory only
-        self._all_at = clock()  # when the hub last heard of a change nobody could name (counts for every task); the start of the board is one
-        self._born = clock()
+        self._all_at: Optional[float] = None  # when the hub last heard of a change nobody could name (counts for every task); None: not since it began
+        self._born: Optional[float] = None  # the clock when the hub first looked at it (a clock the caller supplies may not be ready when the hub is made)
         self.epoch = secrets.token_hex(8)
         self._state: Optional[Tuple[Dict[str, Any], List[Dict[str, Any]]]] = None  # (snapshot, events): one reference, swapped whole
         self._cond = threading.Condition()
@@ -249,6 +249,8 @@ class Hub:
             return frozenset()
         now = self._clock()
         rows = state[0]["rows"]
+        if self._born is None:
+            self._born = now
         try:
             keep = {str(name) for name in (self.awake(state[0]) if self.awake is not None else ())}
         except Exception:  # noqa: BLE001 - what cannot be told is awake
@@ -256,7 +258,7 @@ class Hub:
         keep |= set(self._deadline_list())
         with self._mlock:
             keep |= self._pend_names | self._urg_names | self._pend_new
-            floor = self._all_at
+            floor = self._born if self._all_at is None else self._all_at
             return frozenset(name for name, row in rows.items() if row.get("status") == "open" and not row.get("paused_since") and name not in keep and now - max(self._active.get(name, self._born), floor) >= after)
 
     def wake(self, name: str) -> bool:
@@ -283,6 +285,8 @@ class Hub:
                 self._active[name] = self._clock()
             elif wake:
                 self._all_at = self._clock()
+            if self._born is None:
+                self._born = self._clock()
             first = not (self._urg_names or self._pend_new or self._pend_all)
             if name and held:
                 self._named[name] = self._named.get(name, 0) + 1
@@ -333,6 +337,8 @@ class Hub:
         1.9.x: the timers (the watch of files, the light build, the scan) run only while a page looks (`looking`). What the board was told (a touch, a mark) is built whatever."""
         with self._step_lock:
             now = self._clock()
+            if self._born is None:
+                self._born = now
             if self._state is None:
                 self._refresh(now)
                 return self._next(now)

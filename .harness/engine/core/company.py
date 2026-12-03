@@ -525,6 +525,11 @@ def _looks(kb: Path) -> Tuple[Any, ...]:
 
 
 def found_in_place(root: Path) -> List[str]:
+    """1.9.2 (P3): in the board's process the answer stands for a generation of the rest (`treewatch`: the start, 4 hours, a write of the harness itself); the knowledge base is looked at then, not at each drawing."""
+    return treewatch.rested(("found_in_place", str(root)), lambda: _found_in_place(root), deep=True)
+
+
+def _found_in_place(root: Path) -> List[str]:
     """What the board shows in green: the parts of the knowledge base in place that are right. Quick: a few file looks. Empty with no knowledge base.
     1.8.x: in the board server the answer is kept while the stamps of what `layout` looks at stay the same and for FOUND_FOR seconds at most (it was nine listings for every poll); a hook and the command line look every time."""
     for _name, path in targets.knowledge_bases(root):

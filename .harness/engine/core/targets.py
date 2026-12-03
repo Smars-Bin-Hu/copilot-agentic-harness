@@ -195,6 +195,11 @@ def company_folder(root: Path) -> Optional[Path]:
 
 
 def _company_folder(root: Path) -> Optional[Path]:
+    """1.9.2 (P3): rested with the knowledge bases (one look at the folders for a generation, not for each ask)."""
+    return treewatch.rested(("company_folder", str(root)), lambda: _company_folder_now(root))
+
+
+def _company_folder_now(root: Path) -> Optional[Path]:
     return next((path / COMPANY_DIR for _name, path in knowledge_bases(root) if (path / COMPANY_DIR).is_dir()), None)
 
 

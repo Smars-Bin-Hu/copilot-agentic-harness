@@ -115,16 +115,20 @@ function homeMark() {
     time: (a, b) => ((figures(b) || {}).active_s || 0) - ((figures(a) || {}).active_s || 0),
     credits: (a, b) => ((figures(b) || {}).aiu || 0) - ((figures(a) || {}).aiu || 0),
   };
+  // 1.9.2 (F5): "Just made": the tasks this browser made a moment ago (chat.js `CHAT.just`), first in every view, so a new task is never lost while the agent opens it (it was out of sight in Needs you for a minute or two).
+  const justNow = () => (typeof CHAT !== "undefined" && CHAT.just ? CHAT.just.all() : {});
   function grouped() {
-    const out = {needs: [], work: [], rest: [], closed: []};
-    for (const row of filtered()) out[zoneOf(row)].push(row);
+    const out = {just: [], needs: [], work: [], rest: [], closed: []};
+    const made = justNow();
+    for (const row of filtered()) { if (made[row.name] && row.status !== "closed") out.just.push(row); else out[zoneOf(row)].push(row); }
+    out.just.sort((a, b) => made[b.name].at - made[a.name].at);
     out.needs.sort((a, b) => (b.waited_s || 0) - (a.waited_s || 0));  // the longest wait on top
     if (SORTERS[view.sort]) for (const key of Object.keys(out)) out[key].sort(SORTERS[view.sort]);
     if ((hovering || keepOrder) && held) {  // rows seen before keep their place; a new one goes last (1.9.2, U16: also in the one drawing after an Off work / Back to work)
       const place = (row) => { const at = held.indexOf(row.name); return at < 0 ? held.length : at; };
       for (const key of Object.keys(out)) out[key] = out[key].map((row, index) => ({row, index})).sort((a, b) => place(a.row) - place(b.row) || a.index - b.index).map((item) => item.row);
     }
-    held = [...out.needs, ...out.work, ...out.rest, ...out.closed].map((row) => row.name);
+    held = [...out.just, ...out.needs, ...out.work, ...out.rest, ...out.closed].map((row) => row.name);
     return out;
   }
   function makingRows() {
@@ -382,6 +386,44 @@ function homeMark() {
       h("span", {class: "slot"}, got.main),
       more);
   }
+  // A row of the Just made group: the same line, a green edge, a small sliders mark when settings were changed in New task (the hover lists them), and an Open button when the row has no button of its own.
+  function justLine(row) {
+    const node = line(row), made = justNow()[row.name] || {};
+    node.classList.add("just");
+    const open = () => { if (typeof CHAT !== "undefined" && CHAT.just) CHAT.just.opened(row.name); };
+    const link = node.querySelector("a.nm");
+    if (link) link.addEventListener("click", open);
+    if (made.n && typeof TASKSET !== "undefined") {
+      const mark = h("span", {class: "br-just-n", tabindex: "0", role: "img", title: made.tip || t("br.just.changes", {n: made.n}), "aria-label": t("br.just.changes", {n: made.n})}, TASKSET.icon(TASKSET.paths.sliders, 13), h("b", null, String(made.n)));
+      const side = node.querySelector(".nmw");  // by the name: the detail line below it shows only on hover
+      if (side) side.append(mark);
+    }
+    const slot = node.querySelector(".slot");
+    if (slot && !slot.firstChild) {
+      const go = h("button", {type: "button", class: "act"}, t("br.just.open"));
+      go.addEventListener("click", (event) => { event.stopPropagation(); open(); openTask(row); });
+      slot.append(go);
+    }
+    return node;
+  }
+  // The one short toast when a task made here has just come into the list: "Created <name>: it is under Just made", with Open. It stays eight seconds, at the bottom left, away from the buttons of the list.
+  let toast = null;
+  function justToast() {
+    if (typeof CHAT === "undefined" || !CHAT.just) return;
+    const made = justNow();
+    const name = Object.keys(made).find((one) => !made[one].said && rows.some((row) => row.name === one));
+    if (!name) return;
+    CHAT.just.said(name);
+    const row = rows.find((one) => one.name === name);
+    if (toast) toast.remove();
+    const go = h("button", {type: "button", class: "act"}, t("br.just.open"));
+    go.addEventListener("click", () => { CHAT.just.opened(name); toast.remove(); toast = null; openTask(row); });
+    toast = h("div", {class: "br-toast", role: "status"}, h("span", {class: "br-toast-t", title: name}, t("br.just.toast", {name: shownName(row)})), go);
+    document.body.append(toast);
+    const mine = toast;
+    setTimeout(() => { if (toast === mine) { mine.remove(); toast = null; } }, 8000);
+  }
+
   // 1.8.5: a task being created has no page yet: a row with the robot at work, its name, the step and its clock, Retry when it was refused and x to take it away. It goes when the task appears.
   function makingLine(item) {
     const info = makingInfo(item);
@@ -401,7 +443,7 @@ function homeMark() {
   }
 
   // --- groups and the empty states ------------------------------------------------------------------------------------------
-  const GROUP_WORD = {needs: ["waits", "br.group.needs"], work: ["working", "br.group.work"], rest: ["quiet", "br.group.rest"]};
+  const GROUP_WORD = {just: ["quiet", "br.group.just"], needs: ["waits", "br.group.needs"], work: ["working", "br.group.work"], rest: ["quiet", "br.group.rest"]};
   function groupHead(key, n) {
     return h("div", {class: "gh", tabindex: "0", title: t("br.group." + key + ".tip", {n})}, h("span", {class: "sdw " + GROUP_WORD[key][0]}, t(GROUP_WORD[key][1])));
   }
@@ -727,6 +769,7 @@ function homeMark() {
   function drawList() {
     if (canArchive) DATA.serve.archive_to = archiveTo;
     paintStamp();
+    justToast();
     if (!view.f) view.f = waitsNow() ? "needs" : "all";
     if (!listAsleep) touched = new Set(rows.filter((row) => row.status === "open" && seen.has(row.name) && seen.get(row.name) !== row.updated_at).map((row) => row.name)); else touched = new Set();
     listAsleep = false;
@@ -735,11 +778,12 @@ function homeMark() {
     if (!rows.length && !making.length) {
       want.push(["empty:first", partial ? "loading" : "first", () => (partial ? empty("idle", t("board.closed.loading")) : firstTask())]);
     } else {
-      const groups = grouped(), makers = makingRows();
+      const groups = grouped(), all = makingRows(), made = justNow();
+      const justMakers = all.filter((item) => made[item.name]), makers = all.filter((item) => !made[item.name]);  // 1.9.2 (F5): a task made here is under Just made from the press, while it is still being created, in every view
       const needsOnly = view.f === "needs" && !narrowed();
-      const keys = needsOnly ? ["needs"] : ["needs", "work", "rest"];
+      const keys = needsOnly ? ["just", "needs"] : ["just", "needs", "work", "rest"];
       const workMakers = needsOnly ? makers.filter((item) => ["refused", "lost"].includes(makingInfo(item).stage)) : makers;
-      const any = keys.some((key) => groups[key].length) || workMakers.length;
+      const any = keys.some((key) => groups[key].length) || workMakers.length || justMakers.length;
       const closedShown = !needsOnly && (groups.closed.length || (partial && !view.sf));
       if (!any && !closedShown) {
         if (needsOnly && !narrowed()) {
@@ -755,12 +799,12 @@ function homeMark() {
         want.push(["empty:closed", "closed", () => empty("closed", t("br.allclosed"), newTaskButton(true))]);
       }
       for (const key of keys) {
-        const list = groups[key], extra = key === "work" ? workMakers.filter((item) => !["refused", "lost"].includes(makingInfo(item).stage)) : key === "needs" ? workMakers.filter((item) => ["refused", "lost"].includes(makingInfo(item).stage)) : [];
+        const list = groups[key], extra = key === "just" ? justMakers : key === "work" ? workMakers.filter((item) => !["refused", "lost"].includes(makingInfo(item).stage)) : key === "needs" ? workMakers.filter((item) => ["refused", "lost"].includes(makingInfo(item).stage)) : [];
         if (!list.length && !extra.length) continue;
         const n = list.length + extra.length;
         want.push(["gh:" + key, key + n, () => groupHead(key, n)]);
         for (const item of extra) want.push(["making:" + item.name, JSON.stringify(item), () => makingLine(item)]);
-        for (const row of list) want.push(["row:" + row.name, rowSig(row, key), () => line(row)]);
+        for (const row of list) want.push(["row:" + row.name, rowSig(row, key), () => (key === "just" ? justLine(row) : line(row))]);
       }
       if (closedShown) {
         want.push(["gh:closed", "closed" + groups.closed.length + "|" + view.closedOpen + view.sf + view.select + partial + hidden, () => closedHead(groups.closed.length)]);

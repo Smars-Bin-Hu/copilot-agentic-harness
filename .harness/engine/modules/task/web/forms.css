@@ -197,3 +197,87 @@ html.lite .brain .thumb,html.lite .brain .thumb::before,html.lite .brain .fill{a
 /* 1.9.2 (U17): the line of a window whose state moved on (the buttons are off): quiet, not an error. */
 .fm-foot .fm-err.fm-moved{color:var(--soft)}
 .dialog[data-moved] .fm-foot .act.is-off{opacity:.5}
+
+/* This task: the window (tasksettings.js; moved here from desk.css in 1.9.2 (N2): New task draws it too, and the board page has no desk.css) */
+.tk-dlg-scrim{position:fixed;inset:0;z-index:1300;display:grid;place-items:center;padding:16px;background:var(--scrim)}
+.tk-dlg{display:flex;flex-direction:column;width:min(540px,100%);max-height:calc(100vh - 32px);border:1px solid var(--line2);border-radius:14px;background:var(--pop);box-shadow:var(--glass-shadow);color:var(--ink)}
+.tk-dlg-top{display:flex;align-items:flex-start;gap:12px;padding:20px 22px 6px}.tk-dlg-top>div{flex:1 1 auto;min-width:0}
+.tk-dlg-top h2{margin:0;font-size:20px;letter-spacing:-.015em}.tk-dlg-top .sub{margin:2px 0 0}
+.tk-dlg-body{flex:1 1 auto;overflow-y:auto;padding:0 22px}
+.tk-dlg-sec{padding:12px 0;border-top:1px solid var(--line)}.tk-dlg-sec:first-child{border-top:0}
+.tk-dlg-h{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-size:13.5px;font-weight:600;cursor:default;width:max-content}.tk-dlg-h svg{width:15px;height:15px;color:var(--soft)}
+.tk-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:10px;min-height:38px;padding:2px 0}
+.tk-row.off{opacity:.6}
+.tk-row-n{display:flex;align-items:center;gap:8px;min-width:0}.tk-row-n b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}.tk-row-n .sub{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.tk-row-col{display:flex;flex-direction:column;align-items:stretch;gap:8px}
+.tk-envst{display:inline-grid;place-items:center;width:20px;color:var(--soft);cursor:default}.tk-envst svg{width:14px;height:14px}.tk-envst.warm{color:var(--hot-dot)}
+.tk-switch{appearance:none;-webkit-appearance:none;position:relative;width:36px;height:20px;margin:0;border-radius:999px;background:var(--track);border:1px solid var(--line2);cursor:pointer;transition:background .15s}
+.tk-switch::after{content:"";position:absolute;top:1px;left:1px;width:16px;height:16px;border-radius:50%;background:var(--card);box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .15s}
+.tk-switch:checked{background:var(--good-dot);border-color:var(--good-dot)}.tk-switch:checked::after{transform:translateX(16px)}
+.tk-switch:disabled{opacity:.45;cursor:default}
+.tk-switch:focus-visible{outline:2px solid var(--line2);outline-offset:2px}
+.tk-step{grid-column:2/4;display:inline-flex;align-items:center;border:1px solid var(--line2);border-radius:9px;overflow:hidden}
+.tk-step-b{width:32px;height:30px;border:0;background:transparent;color:var(--ink);font:inherit;font-size:16px;cursor:pointer}.tk-step-b:hover:not(:disabled){background:var(--hover)}.tk-step-b:disabled{opacity:.35;cursor:default}
+.tk-step-v{min-width:2.4em;text-align:center;font-variant-numeric:tabular-nums}
+.tk-brain-ctl{grid-column:2/4;display:inline-flex;align-items:center;gap:10px}
+.tk-brain-slide{width:130px;accent-color:#9a118f}
+.tk-brain-name{min-width:5.5em;font-size:13px;color:var(--soft)}.tk-brain-name:not(.l0){color:#9a118f}
+html[data-theme="dark"] .tk-brain-name:not(.l0){color:#f4a0ec}html[data-theme="dark"] .tk-brain-slide{accent-color:#f4a0ec}
+.tk-chips{display:flex;flex-wrap:wrap;gap:6px}.tk-chips:empty{display:none}
+.tk-chip{display:inline-flex;align-items:center;gap:6px;max-width:100%;height:28px;padding:0 4px 0 10px;border:1px solid var(--line2);border-radius:8px;font:12.5px var(--mono)}
+.tk-chip.new{border-style:dashed}
+.tk-chip a,.tk-chip>span{display:inline-flex;align-items:center;gap:4px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink);text-decoration:none}.tk-chip svg{width:11px;height:11px;flex:none}
+.tk-chip-x{width:22px;height:22px;border:0;border-radius:6px;background:transparent;color:var(--soft);font:inherit;font-size:14px;cursor:pointer}.tk-chip-x:hover:not(:disabled){background:var(--hover);color:var(--ink)}
+.tk-ticket-add{display:flex;gap:8px}.tk-ticket-in{flex:1 1 auto;min-width:0;height:34px;padding:0 10px;border:1px solid var(--line2);border-radius:9px;background:var(--card);color:var(--ink);font:13px var(--mono)}
+.tk-field-err:empty,.tk-dlg-err:empty{display:none}.tk-field-err,.tk-dlg-err{margin:0;font-size:12.5px}.tk-dlg-err{padding:0 22px}
+.tk-dlg-foot{display:flex;justify-content:flex-end;gap:8px;padding:12px 22px 18px}
+@media (max-width:560px){.tk-dlg-scrim{padding:0;place-items:stretch}.tk-dlg{width:100%;max-height:100vh;border-radius:0}.tk-row{grid-template-columns:minmax(0,1fr) auto auto}}
+
+.tk-icon{flex:none;width:30px;height:30px;padding:0;display:inline-grid;place-items:center;border:1px solid var(--line);border-radius:9px;background:transparent;color:var(--ink);cursor:pointer;text-decoration:none}
+.tk-icon:hover,.tk-icon[aria-expanded="true"]{background:var(--hover);border-color:var(--line2);text-decoration:none}
+.tk-icon svg{width:16px;height:16px;display:block}
+
+/* 1.9.2 (N2, U2): the Environments block of This task: a grid of the connection, its environment, three icons (read, write, run) and the switch. Closed: a shield that says "asks you"; open: an orange triangle, the row warm,
+   the switch orange. A connection the company closed: a ban, a grey switch. One strip under the list says what is open; the long reason is its hover. */
+.tk-envb{display:grid;gap:8px;min-width:0}
+.tk-env{display:grid;grid-template-columns:minmax(0,1fr) auto 26px 26px 26px 44px;gap:2px 8px;align-items:center;max-height:260px;overflow:auto;padding-right:2px}
+.tk-env .hd{font-size:11px;color:var(--soft);display:flex;justify-content:center;align-items:center;cursor:default;min-height:22px}.tk-env .hd.l{justify-content:flex-start}.tk-env .hd svg{width:14px;height:14px}
+.tk-env .nm{display:flex;align-items:baseline;gap:6px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px;min-height:30px;line-height:30px;padding-left:4px;border-radius:7px 0 0 7px}
+.tk-env .nm .sub{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.tk-env .c{display:flex;justify-content:center;align-items:center;min-height:30px}
+.tk-env .nm.on,.tk-env .c.on{background:var(--hot-bg)}.tk-env .c.on:last-child{border-radius:0 7px 7px 0}
+.tk-envi{display:inline-grid;place-items:center;cursor:default}.tk-envi svg{width:14px;height:14px}
+.tk-envi.ok{color:var(--good-dot)}.tk-envi.ask{color:var(--soft)}.tk-envi.risk{color:var(--hot-dot)}.tk-envi.no{color:var(--line2)}
+.envb{font-size:11.5px;line-height:1.6;padding:0 7px;border-radius:999px;border:1px solid var(--line);white-space:nowrap;color:var(--soft)}.envb.prod{border-color:#e3a5a0;color:#b03a2e}.envb.qat{border-color:#e9c98a;color:#9a6a00}
+html[data-theme="dark"] .envb.prod{color:#f08a80}html[data-theme="dark"] .envb.qat{color:#e8c070}
+.tk-switch.warm:checked{background:var(--hot-dot);border-color:var(--hot-dot)}
+.tk-envstrip{display:flex;align-items:center;gap:8px;min-width:0;font-size:12.5px;color:var(--hot);background:var(--hot-bg);border:1px solid var(--hot-line);border-radius:8px;padding:6px 10px}
+.tk-envstrip[hidden]{display:none}.tk-envstrip svg{flex:none;width:14px;height:14px;color:var(--hot-dot)}.tk-envstrip .t{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tk-envstrip .why{flex:none;margin-left:auto;text-decoration:underline;cursor:help}
+.tk-envleg{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--soft)}.tk-envleg span{display:inline-flex;gap:4px;align-items:center}.tk-envleg svg{width:13px;height:13px}
+/* New task's panel (the sliders icon beside Preview): the Subagents switches spread out, the Credits limit, the model shown and not picked */
+.tk-newdlg{width:min(520px,100%)}
+.tk-team{display:grid;gap:2px}
+.tk-row .tk-picks{display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end}.tk-row .tk-picks .chip{height:26px;padding:0 10px}.tk-row .tk-picks .chip.on{color:var(--ink);border-color:var(--ink);background:var(--hover)}
+.tk-row .tk-picks.tk-limit{grid-column:2/4}
+.tk-limit-in{width:64px;height:26px;padding:0 8px;border:1px solid var(--line2);border-radius:999px;background:var(--card);color:var(--ink);font:12.5px var(--ui)}
+.tk-modelwords{grid-column:2/4;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--soft);font-size:13px;text-align:right}
+.tk-row-n[tabindex]{cursor:help}
+.tk-set-btn{position:relative}.tk-set-btn .dot{position:absolute;top:5px;right:5px;width:7px;height:7px;border-radius:50%;background:var(--hot-dot);border:1.5px solid var(--card)}.tk-set-btn .dot[hidden]{display:none}
+.tk-set-sum{min-width:0;flex:1 1 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;color:var(--soft)}
+@media (max-width:560px){.tk-env{grid-template-columns:minmax(0,1fr) 26px 26px 26px 44px}.tk-env>.c:nth-child(6n+2),.tk-env>.hd:nth-child(2){display:none}.tk-row .tk-picks.tk-limit{grid-column:1/-1;justify-content:flex-start}}
+/* 1.9.2 (U3, N3): the name's counter and "will be used" line, the draft line at the top, and the left end of the foot (the eye, the sliders icon and its short summary) */
+.fm-hl .fm-count{margin-left:auto;font:12px var(--ui);color:var(--soft);font-variant-numeric:tabular-nums}.fm-hl .fm-count.over{color:var(--hot)}
+.fm-used{margin:0;overflow-wrap:anywhere}.fm-used .fm-link{margin-left:2px}
+.fm-draft{margin:-4px 0 0;font:12.5px/1.4 var(--ui);color:var(--soft)}.fm-draft .fm-link{font-size:12.5px}
+.fm-lead{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 auto;max-width:100%}
+.fm-lead .ibtn{flex:none}
+@media (max-width:560px){.fm-lead{flex:1 1 100%}}
+/* 1.9.2 (F5): the Just made group of the list: a green edge, the small sliders mark, and the one short toast */
+.br-row.just{box-shadow:inset 3px 0 0 var(--good-dot)}
+.br-just-n{flex:none;display:inline-flex;align-items:center;gap:3px;color:var(--soft);font-size:12px;cursor:default}.br-just-n svg{width:13px;height:13px}.br-just-n b{font-weight:600;font-variant-numeric:tabular-nums}
+.br-toast{position:fixed;left:16px;bottom:16px;z-index:1250;display:flex;align-items:center;gap:12px;max-width:min(520px,calc(100vw - 32px));padding:10px 12px 10px 16px;border-radius:12px;background:var(--ink);color:var(--card);box-shadow:var(--glass-shadow);font:13px/1.4 var(--ui)}
+.br-toast-t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.br-toast .act{flex:none;background:transparent;color:inherit;border-color:rgba(255,255,255,.35)}
+.tk-envb>.act{justify-self:start}
+@media (max-width:560px){.tk-team .tk-row{grid-template-columns:minmax(0,1fr) auto}.tk-team .tk-row>span:not(.tk-row-n):not(.tk-picks){display:none}.tk-team .tk-row>.tk-picks{grid-column:1/-1;order:3;justify-content:flex-start}.tk-team .tk-row>.tk-picks.tk-limit{grid-column:1/-1}}

@@ -31,12 +31,13 @@ from core.state import SUBAGENT_ACTIVE_TTL_SECONDS, admin_on, atomic_write, sess
 from . import autorun, commitmsg, reviewcheck, task as task_ops, taskstages
 from .common import CommandError, StateRefused
 
-NAME_LIMIT = 80
+# 1.9.2 (U3): the name of a new task is the folder name and the name in every command, so it is plain: lowercase a-z, 0-9 and single `-`, starting with a letter, 3 to 48 characters, and not a name Windows keeps
+# for a device. Old tasks keep their names (the rule is for new names only). The board's form fixes what can be fixed while typing (`fixed_name` is its twin); `clean_name` only checks.
+NAME_MIN = 3
+NAME_LIMIT = 48
+NAME_FORM = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
+RESERVED_NAMES = frozenset(["con", "prn", "aux", "nul"] + [f"com{n}" for n in range(1, 10)] + [f"lpt{n}" for n in range(1, 10)])
 ON_WINDOWS = os.name == "nt"
-WINDOWS_BAD = set('<>:"|?*')  # what Windows takes in no folder name (`/` and `\` are refused everywhere)
-# What cmd, PowerShell, bash or zsh read as a command, a quote, a variable or a wildcard when the name is typed in a command. A name
-# with one of them breaks `harness task open <name>` unless the agent quotes it right in the shell of the day. Refused when a task is made, on every system.
-SHELL_BAD = set('&^%!();,=\'"`$|<>?*:{}[]~#') | set(" \t")
 TEMPLATES = Path(".harness") / "contracts" / "templates" / "task"
 # What each tier adds to the one below it. A name that ends in `/` is a folder.
 TIER_FILES = {
@@ -55,25 +56,32 @@ def label(group: str, value: str) -> str:
     return messages.text(f"task.{group}.{value or 'none'}")
 
 
+def fixed_name(raw: str) -> str:
+    """What can be fixed of a typed name, the way the form fixes it while typing: lowercase, a space, `_` or `.` becomes `-`, a run of `-` becomes one, none at either end. What cannot be fixed (another
+    script, a character that is no letter or digit) is left in: `clean_name` then refuses it."""
+    return re.sub("-+", "-", re.sub(r"[\s_.]+", "-", str(raw or "").strip().lower())).strip("-")
+
+
 def clean_name(raw: str) -> str:
-    name = raw.strip()
+    """The name of a new task as it is, when it follows the rule above; else a CommandError that says which part and gives the name that would do (`fixed_name`)."""
+    name = str(raw or "").strip()
     if not name:
         raise CommandError(say("task.name.empty"))
-    if "/" in name or "\\" in name or name.startswith(".") or len(name) > NAME_LIMIT or name in (".", ".."):
-        raise CommandError(say("task.name.bad", name=name, limit=NAME_LIMIT))
-    if ON_WINDOWS and (set(name) & WINDOWS_BAD or name.endswith(".") or any(ord(char) < 32 for char in name)):
-        raise CommandError(say("task.name.windows", name=name))  # the name is the folder name: say so before Windows answers with WinError 123
-    risky = sorted(set(name) & SHELL_BAD, key=name.index)
-    if risky or name.startswith("-"):
-        shown = ["space" if char == " " else "tab" if char == "\t" else char for char in risky] or ["-"]
-        raise CommandError(say("task.name.shell", name=name, chars=" ".join(f"`{char}`" for char in shown), example=safe_example(name)))
+    if not NAME_FORM.fullmatch(name):
+        fixed = fixed_name(name)
+        example = fixed if NAME_FORM.fullmatch(fixed) and len(fixed) >= NAME_MIN else safe_example(name)
+        raise CommandError(say("task.name.form", name=name, example=example))
+    if len(name) < NAME_MIN or len(name) > NAME_LIMIT:
+        raise CommandError(say("task.name.length", name=name, low=NAME_MIN, limit=NAME_LIMIT))
+    if name in RESERVED_NAMES:
+        raise CommandError(say("task.name.reserved", name=name, example=name + "-task"))  # the name is the folder name: Windows keeps these for devices
     return name
 
 
 def safe_example(name: str) -> str:
-    """The name with every risky character turned into a hyphen: a name to suggest, not to take without asking."""
-    text = re.sub("-+", "-", "".join("-" if char in SHELL_BAD else char for char in name)).strip("-")
-    return text or "task"
+    """A name to suggest for one that cannot be fixed (its letters are in another script, or none is left): the letters and digits it has, else a plain word."""
+    text = fixed_name(re.sub("[^a-z0-9]+", "-", str(name or "").lower()))
+    return text if NAME_FORM.fullmatch(text) and len(text) >= NAME_MIN else "my-task"
 
 
 def files_of(tier: str) -> List[str]:
@@ -165,14 +173,121 @@ def new(root: Path, raw_name: str, kind: str, tier: str, session_id: str, surfac
     name = clean_name(raw_name)
     tier = tier or tasks.DEFAULT_TIER[kind]
     task = f"{tasks.TASKS_DIR}/{name}"
-    if tasks.task_dir(root, task).exists():
+    if tasks.task_dir(root, task).exists() or any(task_ops.name_of(folder).lower() == name for folder in tasks.folders(root)):  # 1.9.2 (U3): unique without case, whatever the file system says
         raise CommandError(say("task.exists", task=task, name=name))
     check_session(root, session_id, surface)
     tasks.task_dir(root, task).mkdir(parents=True)
     made = add_files(root, task, tier, kind)
     result = attach(root, task, session_id, surface, kind, tier)
     result["made"] = made
+    chosen = take_start(root, name)  # 1.9.2 (N2): what the person chose in the board's New task form is on the task before the agent's next call
+    if chosen:
+        result["start_settings"] = apply_start(root, task, chosen)
     return result
+
+
+# --- what the person chose in the New task form (1.9.2, N2) ----------------------------------------------------------------------------------------
+# The agent makes the task itself (`task new`, in its first turn), so the board cannot set anything on it before. The board writes the choices into a file of the runtime folder (a place only the board
+# writes: the gate refuses an agent's writes under `.harness`) named by the task; `task new` reads and removes it in the same call that makes the task, so the choices hold before the agent's next tool call.
+# The link thread applies a file that is still there when it binds the chat (`take_start` again): a task made another way (`task open`) gets them at the latest then. A file nobody took goes after START_KEEP.
+START_DIR = "newtask"
+START_KEEP = 3600.0  # seconds: as long as the board waits for the task to appear (`chatnew.KEEP_PENDING`)
+
+
+def start_file(root: Path, name: str) -> Path:
+    from core.paths import runtime_dir
+
+    return runtime_dir(root) / START_DIR / (str(name).lower() + ".json")
+
+
+def stash_start(root: Path, name: str, chosen: Optional[Dict[str, Any]]) -> None:
+    """Keep what the person chose for the task `name` until the task exists. `chosen` empty or None: nothing is kept, and a file of an earlier try with this name is removed. Old files are cleaned here."""
+    folder = start_file(root, name).parent
+    now = time.time()
+    try:
+        for old in folder.glob("*.json"):
+            if now - old.stat().st_mtime > START_KEEP:
+                old.unlink()
+    except OSError:
+        pass
+    path = start_file(root, name)
+    if not chosen:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+        return
+    folder.mkdir(parents=True, exist_ok=True)
+    atomic_write(path, {"name": str(name), "at": utc_now(), "settings": chosen})
+
+
+def take_start(root: Path, name: str) -> Optional[Dict[str, Any]]:
+    """The choices kept for `name`, once (the file is removed), or None: none kept, too old, or not readable (a file that cannot be read is dropped: nothing is opened by a guess)."""
+    path = start_file(root, name)
+    try:
+        if time.time() - path.stat().st_mtime > START_KEEP:
+            path.unlink()
+            return None
+        found = json.loads(path.read_text(encoding="utf-8"))
+        path.unlink()
+    except (OSError, ValueError):
+        try:
+            path.unlink()
+        except OSError:
+            pass
+        return None
+    chosen = found.get("settings") if isinstance(found, dict) else None
+    return chosen if isinstance(chosen, dict) and chosen else None
+
+
+def apply_start(root: Path, task: str, chosen: Dict[str, Any]) -> Dict[str, Any]:
+    """Put the choices of the New task form on the task: connections opened for writes (`allow_conn`, each one checked as `set_allow_set` checks it), the independent checks, the workers, the credits limit,
+    and autorun armed for the plan's approval. Each part is its own step: one that cannot be applied (a connection the company closed since, a value out of range) is left out and named in `failed`, and the
+    rest is kept. Returns `{applied: [..], failed: [{what, why}]}`. The choices were checked by `chatnew` when the board took them; they are checked again here."""
+    from core import config as cfg, systems as outside
+
+    from . import subagents, taskreview
+
+    applied: List[str] = []
+    failed: List[Dict[str, str]] = []
+
+    def step(what: str, run: Any) -> None:
+        try:
+            run()
+            applied.append(what)
+        except CommandError as error:
+            failed.append({"what": what, "why": str(error)})
+
+    writes = [" ".join(str(name or "").split()).lower() for name in chosen.get("writes") or [] if str(name or "").strip()]
+    if writes:
+        step("writes", lambda: set_allow_set(root, task, writes, interactive=True))
+    if isinstance(chosen.get("review"), int) and chosen["review"] > 0:
+        step("review", lambda: taskreview.set_by_person(root, task, chosen["review"], interactive=True))
+    workers = chosen.get("workers") if isinstance(chosen.get("workers"), int) and chosen.get("workers", 1) > 1 else None
+    limit = chosen["credits"] if isinstance(chosen.get("credits"), int) and not isinstance(chosen.get("credits"), bool) else subagents.KEEP
+    if workers is not None or limit is not subagents.KEEP:
+        step("subagents", lambda: subagents.set_by_person(root, task, None, workers, limit, by="board", interactive=True))
+    title = str(chosen.get("title") or "").strip()[:80]
+    if title:  # the display name typed in New task (the folder name stays the task name)
+        def name_it() -> None:
+            with task_ops.locked(root, task) as data:
+                data["title"] = title
+                task_ops.note(data, "title", title)
+        step("title", name_it)
+    if chosen.get("autorun"):
+        def arm() -> None:
+            with task_ops.locked(root, task) as data:
+                task_ops.require_open(data)
+                data[AUTORUN_PLAN_KEY] = {"at": utc_now()}
+                task_ops.note(data, "autorun-plan", "on")
+        step("autorun", arm)
+    if failed or applied:
+        try:
+            with task_ops.locked(root, task) as data:
+                task_ops.note(data, "start-settings", ", ".join(applied) or "-")
+        except CommandError:
+            pass
+    return {"applied": applied, "failed": failed}
 
 
 def open_task(root: Path, raw_name: str, session_id: str, surface: str = "vscode") -> Dict[str, Any]:
@@ -539,6 +654,7 @@ RETIRED_KEY = "allow_env"
 RETIRED_ENVS = ("dev", "ist", "qat", "prod")  # the names an environment switch had; `task allow --env` says it is gone
 LINKS = "links"  # 1.7.18: not a connection: the items the task is linked to (a work item); the agent's writes to them go through, to no other item
 LINKS_KEY = "allow_links"
+AUTORUN_PLAN_KEY = "autorun_plan"  # 1.9.2 (N2): the person chose "Autorun after the plan is approved" in New task: `{at}`; the board starts autorun when the plan is approved, and takes the mark away
 
 
 def allowed_conn(data: Dict[str, Any], name: str) -> bool:

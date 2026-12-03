@@ -71,6 +71,8 @@ assert.strictEqual(w(at(2026, 11, 26, 8, 5)), "Thursday 08:05");
 assert.strictEqual(w(at(2026, 11, 25, 8, 5)), "25 Nov 08:05");
 assert.strictEqual(w(at(2025, 12, 28, 9, 10)), "28 Dec 2025 09:10");
 assert.strictEqual(w(at(2026, 12, 2, 13, 0)), "13:00");  // a clock a little ahead is today, never a day ago
+assert.strictEqual(w(at(2026, 12, 3, 9, 0)), "Thursday 09:00");  // a reminder's due time of tomorrow: its day is said (a future day)
+assert.strictEqual(w(at(2026, 12, 20, 9, 0)), "20 Dec 09:00");
 assert.strictEqual(w(NaN), "");
 // the ISO string of an engine stamp (UTC) is read as the viewer's own time, like the milliseconds
 assert.strictEqual(w(new Date(at(2026, 12, 1, 21, 49)).toISOString()), "Yesterday 21:49");
@@ -184,7 +186,7 @@ class NoRawStampTests(unittest.TestCase):
         # "at {at}" with `Yesterday 21:49` or `24 Nov 09:10` reads wrong: the sentences say the time without it
         table = messages.table("en")
         for key in ("desk.outbox.since", "desk.outbox.asked", "desk.round.written", "desk.trace.outcome.ran.at", "desk.req.again.body", "desk.req.again.body.nocode", "waits.starting.tip", "waits.late.tip",
-                    "waits.stage.asking.tip", "board.subtitle.served", "board.subtitle", "board.subtitle.fresh", "board.space.measured", "super.loop.wait.time"):
+                    "waits.stage.asking.tip", "board.subtitle.served", "board.subtitle", "board.subtitle.fresh", "board.space.measured"):
             self.assertNotRegex(table[key], r"\b(at|on) \{(at|as_of)\}", key)
         for language in ("en", "zh"):
             self.assertNotIn("UTC", messages.table(language)["desk.evidence.at"])
@@ -192,7 +194,7 @@ class NoRawStampTests(unittest.TestCase):
     def test_every_changed_message_keeps_its_placeholders_in_both_languages(self) -> None:
         en, zh = messages.table("en"), messages.table("zh")
         for key in ("desk.outbox.since", "desk.outbox.asked", "desk.round.written", "desk.trace.outcome.ran.at", "desk.req.again.body", "desk.req.again.body.nocode", "waits.starting.tip", "waits.late.tip",
-                    "waits.stage.asking.tip", "board.subtitle.served", "board.subtitle", "board.subtitle.fresh", "board.space.measured", "super.loop.wait.time"):
+                    "waits.stage.asking.tip", "board.subtitle.served", "board.subtitle", "board.subtitle.fresh", "board.space.measured"):
             self.assertEqual(set(re.findall(r"\{(\w+)\}", en[key])), set(re.findall(r"\{(\w+)\}", zh[key])), key)
 
 

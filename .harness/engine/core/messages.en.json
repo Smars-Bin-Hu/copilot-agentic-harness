@@ -6030,7 +6030,7 @@
   "super.loop.none": "Nothing is being waited for.",
   "super.loop.wait.reply": "Waiting for its reply",
   "super.loop.wait.done": "Waiting until it is done",
-  "super.loop.wait.time": "Reminder {at}",
+  "super.loop.wait.time": "Reminder at {at}",
   "super.loop.waited": "waited {time}",
   "super.loop.drop": "Stop waiting",
   "super.loop.drop.tip": "Stop waiting for this one and stop reminding.",

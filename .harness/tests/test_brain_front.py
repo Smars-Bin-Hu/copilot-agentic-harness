@@ -276,7 +276,7 @@ const percent = (value) => Math.round(value * 100) + "%";
 const bar = (parts) => h("bar", {parts});
 const th = (text) => h("th", null, text || ""), num = (text) => h("td", {class: "num"}, text);
 const table = (head, rows) => h("table", null, h("tr", null, head), rows);
-const when = (stamp) => String(stamp), uiIcon = (name) => h("svg", {name});
+const when = (stamp) => String(stamp), timeSpan = (stamp) => h("span", null, String(stamp)), timeWords = (stamp) => String(stamp), uiIcon = (name) => h("svg", {name});
 const find = (node, test, out = []) => { if (node && node.kids) { if (test(node)) out.push(node); for (const kid of node.kids) find(kid, test, out); } return out; };
 const cls = (name) => (node) => String(node.props.class || "").split(" ").includes(name);
 """

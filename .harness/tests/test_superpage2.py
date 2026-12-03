@@ -162,6 +162,7 @@ const h = (tag, attrs, ...kids) => { const el = new El(tag, attrs); el.append(..
 const t = (key, values) => (Object.prototype.hasOwnProperty.call(TEXT, key) ? TEXT[key] : key).replace(/\{(\w+)\}/g, (w, n) => (values && n in values ? String(values[n]) : w));
 const clock = (s) => Math.round(s / 60) + " min";
 const when = (stamp, from, to) => String(stamp || "").slice(from, to).replace("T", " ");
+const timeWords = (stamp) => String(stamp || "").slice(11, 16), timeFull = (stamp) => String(stamp || ""), timeSpan = (stamp, cls) => h("span", {class: cls || null}, timeWords(stamp));
 const posts = [];
 const reply = (path, body) => new Promise((ok, no) => posts.push({path, body, ok, no}));
 const SERVE = {post: reply, call: (path, body) => reply(path, body)};
@@ -169,13 +170,13 @@ const document = {hidden: false, body: h("body"), addEventListener() {}, documen
 const settle = () => new Promise((r) => setImmediate(r));
 const uiIcon = (name, size) => h("svg", {class: "ico " + name});  // 1.9.2 (R3): the result of a row is an icon
 function load(file, name, extra) {
-  const make = new Function("h", "t", "clock", "when", "SERVE", "document", "SUPERFEED", "TEXT", "Date", "uiIcon", fs.readFileSync(W + "/" + file, "utf8") + "\nreturn " + name + ";");
-  return make(h, t, clock, when, SERVE, document, extra || {}, TEXT, Date, uiIcon);
+  const make = new Function("h", "t", "clock", "when", "SERVE", "document", "SUPERFEED", "TEXT", "Date", "uiIcon", "timeWords", "timeFull", "timeSpan", fs.readFileSync(W + "/" + file, "utf8") + "\nreturn " + name + ";");
+  return make(h, t, clock, when, SERVE, document, extra || {}, TEXT, Date, uiIcon, timeWords, timeFull, timeSpan);
 }
 function loadWith(file, name, globals) {
   const names = Object.keys(globals);
-  const make = new Function("h", "t", "clock", "when", "SERVE", "document", ...names, fs.readFileSync(W + "/" + file, "utf8") + "\nreturn " + name + ";");
-  return make(h, t, clock, when, SERVE, document, ...names.map((key) => globals[key]));
+  const make = new Function("h", "t", "clock", "when", "SERVE", "document", "timeWords", "timeFull", "timeSpan", ...names, fs.readFileSync(W + "/" + file, "utf8") + "\nreturn " + name + ";");
+  return make(h, t, clock, when, SERVE, document, timeWords, timeFull, timeSpan, ...names.map((key) => globals[key]));
 }
 """
 

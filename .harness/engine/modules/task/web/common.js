@@ -86,12 +86,16 @@ function timeWords(stamp, seconds, now) {
   const at = new Date(ms), here = new Date(now === undefined ? Date.now() : now), two = (n) => String(n).padStart(2, "0");
   const zh = /^zh/i.test(document.documentElement.lang || "en"), day = (date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
   const hm = two(at.getHours()) + ":" + two(at.getMinutes()) + (seconds ? ":" + two(at.getSeconds()) : ""), back = Math.round((day(here) - day(at)) / 86400000);
-  if (back <= 0) return hm;
+  if (back === 0) return hm;
+  if (back < 0) return back >= -6 ? at.toLocaleDateString(zh ? "zh-CN" : "en-GB", {weekday: "long"}) + " " + hm : dated(at, here, zh) + " " + hm;  // a time still to come (a reminder's due time): not "today" by its clock alone
   if (back === 1) return t("ui.stamp.yesterday") + " " + hm;
   if (back <= 6) return at.toLocaleDateString(zh ? "zh-CN" : "en-GB", {weekday: "long"}) + " " + hm;
+  return dated(at, here, zh) + " " + hm;
+}
+function dated(at, here, zh) {  // `24 Nov`, another year `28 Dec 2025`
   const year = at.getFullYear() !== here.getFullYear();
-  return (zh ? at.toLocaleDateString("zh-CN", year ? {year: "numeric", month: "long", day: "numeric"} : {month: "long", day: "numeric"})
-    : at.toLocaleDateString("en-GB", year ? {day: "numeric", month: "short", year: "numeric"} : {day: "numeric", month: "short"})) + " " + hm;
+  return zh ? at.toLocaleDateString("zh-CN", year ? {year: "numeric", month: "long", day: "numeric"} : {month: "long", day: "numeric"})
+    : at.toLocaleDateString("en-GB", year ? {day: "numeric", month: "short", year: "numeric"} : {day: "numeric", month: "short"});
 }
 // The hover of a time: `2026-12-01 21:49:03 · 15 h ago`. "" on a record page (its words are the full stamp already) and for a stamp that does not parse.
 function timeFull(stamp, now) {

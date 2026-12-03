@@ -26,9 +26,7 @@ function homeMark() {
 }
 
 (function () {
-  let raw = DATA.rows;  // what the board sent; `rows` is what is drawn: the same rows, but a row that came with an older state than the page saw carries the newer one (STATEV)
-  let rows = raw.map((row) => STATEV.take(row));
-  let shifting = "";  // 1.9.2 (U16): the name of the Off work / Back to work call that is on its way; the list is not drawn anew until it is done (releaseShift)
+  let rows = DATA.rows.map((row) => STATEV.take(row));  // what is drawn: the rows the board sent, but a row that came with an older state than the page saw carries the newer one (STATEV)
   let making = DATA.making || [];  // 1.8.5: tasks whose chat the board made and whose agent has not made the task yet: [{name, kind, since}]
   let hidden = DATA.hidden || 0;
   let partial = false;  // the hub's first picture holds the open tasks only: the closed ones are still loading (STORE.read().partial)
@@ -40,6 +38,7 @@ function homeMark() {
   let shown = JSON.stringify([hidden, vscode, making]);
   let hovering = false;  // the pointer is over the list: a refresh updates the rows but keeps their order, so no row jumps under a click
   let held = null;  // the order of the rows (their names) at the last drawing
+  let keepOrder = false;  // 1.9.2 (U16): the one drawing after Off work / Back to work keeps the order the rows had
   const app = document.getElementById("app");
   const sum = (values) => values.reduce((total, value) => total + value, 0);
   const live = Boolean(DATA.serve || DATA.refresh);
@@ -121,7 +120,7 @@ function homeMark() {
     for (const row of filtered()) out[zoneOf(row)].push(row);
     out.needs.sort((a, b) => (b.waited_s || 0) - (a.waited_s || 0));  // the longest wait on top
     if (SORTERS[view.sort]) for (const key of Object.keys(out)) out[key].sort(SORTERS[view.sort]);
-    if (hovering && held) {  // rows seen before keep their place; a new one goes last
+    if ((hovering || keepOrder) && held) {  // rows seen before keep their place; a new one goes last (1.9.2, U16: also in the one drawing after an Off work / Back to work)
       const place = (row) => { const at = held.indexOf(row.name); return at < 0 ? held.length : at; };
       for (const key of Object.keys(out)) out[key] = out[key].map((row, index) => ({row, index})).sort((a, b) => place(a.row) - place(b.row) || a.index - b.index).map((item) => item.row);
     }
@@ -475,6 +474,8 @@ function homeMark() {
   }
 
   // 1.9.x views: begin
+  let raw = rows;  // 1.9.2 (U8): what the board sent last (the identity of its rows is what `apply` compares)
+  let shifting = "";  // 1.9.2 (U16): the name of the Off work / Back to work call that is on its way; the list is not drawn anew until it is done (releaseShift)
   // The rows come from STORE in the frame they change, and nothing asks /api/board. A page with no store (a saved copy) draws what it was saved with.
   const stored = () => typeof STORE !== "undefined" && STORE.on();
   // What the board's answer holds, made from the store: the other keys keep what the page has until the stream brings them (meta.extra).
@@ -536,7 +537,8 @@ function homeMark() {
       const open = stored() && STORE.marks("", action).some((item) => STORE.live(item) && item.state !== "done");
       if (open && Date.now() - began < 4000) { setTimeout(check, 200); return; }
       shifting = "";
-      follow();
+      keepOrder = true;
+      try { follow(); } finally { keepOrder = false; }
     };
     check();
   }

@@ -258,6 +258,9 @@ class ReadinessTests(TaskCase):
         """1.8.13: one answer took more than the page's 8 s on a work computer; the page called the board down and turned Enter off with every line green."""
         check = ready.Ready(self.root, StubLink({"ready": True, "bound": 0, "unbound": 0, "why": "ok"}), lambda _root: {"errors": 0, "first": "", "failed": ""})
         settled(check)
+        pause = mock.patch.object(ready, "KEEP_EVERY", 0.05)  # 1.9.2 (P3): the pause is 10 s now; the second answer, the slow one, must come soon after the first
+        pause.start()
+        self.addCleanup(pause.stop)
         first = check.latest(True, True)
         self.assertEqual(len(first["checks"]), len(ready.Ready.REQUIRED))
         gate, inside = threading.Event(), threading.Event()

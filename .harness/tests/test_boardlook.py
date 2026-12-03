@@ -319,6 +319,7 @@ class RealHubCase(ServeCase):
         self.board = self.boards[0]
         self.hub = self.board.hub
         self.hub.stop()
+        self.hub.dormant_after = 0  # 1.9.2 (P3): these tests step the clock by hours and expect every open task to be looked at; the rule has its own tests
         for name in ("job2", "job3"):
             self.prompt("start", "sess-" + name)
             self.new(name=name, session="sess-" + name)

@@ -902,9 +902,9 @@ class Ready:
 
     def rest_between(self) -> None:
         """1.9.2 (P3): the pause between two answers of `keep_fresh`: KEEP_EVERY seconds, or less when the board itself changed something (`dirty`) or no page asks any more. Looks at memory only, twice a second."""
-        end = self.clock() + KEEP_EVERY
-        while self.clock() < end:
-            time.sleep(max(0.0, min(0.5, end - self.clock())))
+        end = time.monotonic() + KEEP_EVERY  # the real clock: the pause is a wait of this thread, whatever clock the board's checks are measured on
+        while time.monotonic() < end:
+            time.sleep(max(0.0, min(0.5, end - time.monotonic())))
             with self.lock:
                 if self.dirty or self.clock() - self.asked_at > FRESH_FOR:
                     return

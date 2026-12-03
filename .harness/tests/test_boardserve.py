@@ -21,7 +21,7 @@ from typing import Any, Dict, Optional, Tuple
 from support import confirm_requirement, counting_stats, pre_tool
 from taskcase import SESSION, TASK, TaskCase
 
-from core import messages, tasks
+from core import messages, tasks, treewatch
 from core.paths import board_serve_file
 from modules.task import boardpairs, boardserve, tasklife, task as task_ops, vslink
 from modules.task.common import CommandError
@@ -69,8 +69,14 @@ class NotGuarding:
 
 
 class ServeCase(TaskCase):
+    rest = False  # 1.9.2 (P3): a board that serves rests the files that rarely change (`treewatch.rest_on`): a test that edits a policy by hand while it serves would not see it for 4 hours. The tests of the rest set this True.
+
     def setUp(self) -> None:
         super().setUp()
+        if not self.rest:
+            quiet_rest = mock.patch.object(treewatch, "rest_on", lambda *args, **kwargs: None)
+            quiet_rest.start()
+            self.addCleanup(quiet_rest.stop)
         self.new()
         self.write_plan()
         self.port = free_port()
@@ -482,6 +488,27 @@ class ServeTests(ServeCase):
             board.act("review waive", TASK, "preview")
         self.assertIn("review waive", str(caught.exception))
 
+
+
+class RestServeTests(ServeCase):
+    """1.9.2 (P3): the board's process rests the files that rarely change while it serves, and not after."""
+
+    rest = True
+
+    def test_a_serving_board_rests_and_a_stopped_one_does_not(self) -> None:
+        end = time.monotonic() + 10
+        while not treewatch.resting() and time.monotonic() < end:  # `serve` turns it on a moment after it says it listens
+            time.sleep(0.02)
+        self.assertTrue(treewatch.resting())
+        self.stop()
+        end = time.monotonic() + 10
+        while treewatch.resting() and time.monotonic() < end:
+            time.sleep(0.02)
+        self.assertFalse(treewatch.resting())
+
+    def tearDown(self) -> None:
+        treewatch.rest_off()
+        super().tearDown()
 
 
 class IntegrityAcceptTests(ServeCase):

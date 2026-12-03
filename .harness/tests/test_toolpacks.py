@@ -17,7 +17,7 @@ from unittest import mock
 
 from support import HarnessTestCase, pre_tool, use_packs
 
-from core import company, config, filecache, toolpacks, launchenv, connections, skillcheck
+from core import approvals, company, config, filecache, toolpacks, launchenv, connections, skillcheck
 from core.toolpacks import ToolpackError
 
 SKILL = "---\nname: {name}\ndescription: 'Read a ticket of the tracker and draft a comment for the person to approve. Use when a task names a ticket.'\ntype: workflow\nspecificTo: generic\n---\n\n# Ticket\n\nRead it.\n"
@@ -755,8 +755,9 @@ class LinkedItems(TaskCase):
         waiting = outbox.pending_for(self.root, TASK)
         self.assertEqual([(item["code"], item["command"]) for item in waiting], [(code, write)], "the same card, now the short command")
         self.assertGreater(waiting[0]["created_at"], before, "asked at shows the new time (1.7.29)")
-        self.assertTrue((self.root / outbox.draft_path(TASK, code, waiting[0]["system"])).exists())
-        self.assertIn("create --title x", (self.root / outbox.draft_path(TASK, code, waiting[0]["system"])).read_text(encoding="utf-8").split("```")[1])
+        ref = approvals.ref(waiting[0])  # 1.9.2 (U12): the draft is named by the agent's handle, never the person's code
+        self.assertTrue((self.root / outbox.draft_path(TASK, ref, waiting[0]["system"])).exists())
+        self.assertIn("create --title x", (self.root / outbox.draft_path(TASK, ref, waiting[0]["system"])).read_text(encoding="utf-8").split("```")[1])
         self.term("echo a; tracker --org demo create --title y")  # another line: its own card
         self.assertEqual(len(outbox.pending_for(self.root, TASK)), 2)
         rules = [{"pattern": "^(?:--org\\s+\\S+\\s+)?create\\b", "text": "Create a new item"}]

@@ -104,6 +104,7 @@ ISO = re.compile(r"\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:?\d\d)?")
 AT = re.compile(r"@\d+\.\d+")
 HEX12 = re.compile(r"^[0-9a-f]{12}$")
 HEX6 = re.compile(r"(?<![0-9A-Za-z])[0-9A-F]{6}(?![0-9A-Za-z])")
+HANDLE = re.compile(r"(?<![0-9A-Za-z])W-[0-9A-F]{8}(?![0-9A-Za-z])")  # 1.9.2 (U12): the agent's handle for a held call (`approvals.HANDLE_PREFIX` and 4 random bytes): a random name like the code, and it is in the entry, in the draft's file name and in the text the agent reads
 SKIPPED_FILES = ("hookserve.json", "hookserve.json.part", "hookclient.jsonl")  # the service's own, and the trace of the hook process that asked it (the local path has none; it is checked apart, `trace_problem`)
 MOST_SERVED = 0.8  # of all the calls, at least this part must have been judged by the service
 # The reasons a call may not be judged by the service in this run, and why (a reason that is not here is a fault of the service or of the way the test calls it).
@@ -117,13 +118,13 @@ def norm(value: Any, key: str = "") -> Any:
     if isinstance(value, dict):
         masked: Dict[str, List[Any]] = {}
         for name, item in value.items():
-            masked.setdefault(HEX12.sub("<id>", HEX6.sub("<code>", name)), []).append(norm(item, name))
+            masked.setdefault(HEX12.sub("<id>", HEX6.sub("<code>", HANDLE.sub("W-<handle>", name))), []).append(norm(item, name))
         # keys that are the same once their random part is masked (the counts of the breaker are kept by a hash of the reason, which has an approval code in it) are compared as a set, not by the order the hashes fall in
         return {name: (items[0] if len(items) == 1 else sorted(items, key=lambda item: json.dumps(item, sort_keys=True))) for name, items in masked.items()}
     if isinstance(value, list):
         return [norm(item) for item in value]
     if isinstance(value, str):
-        return HEX6.sub("<code>", AT.sub("@<time>", ISO.sub("<iso>", value)))
+        return HEX6.sub("<code>", HANDLE.sub("W-<handle>", AT.sub("@<time>", ISO.sub("<iso>", value))))
     if isinstance(value, float) and value > 1.7e9:
         return "<epoch>"
     return value
@@ -168,7 +169,7 @@ def tree(root: Path) -> Dict[str, Any]:
             data = path.read_bytes()
         except OSError:
             continue
-        name = HEX6.sub("<code>", re.sub(r"\d{8}T\d{6}\.\d+", "<ts>", str(path.relative_to(root))))
+        name = HEX6.sub("<code>", HANDLE.sub("W-<handle>", re.sub(r"\d{8}T\d{6}\.\d+", "<ts>", str(path.relative_to(root)))))
         found.setdefault(re.sub(r"-\d+\.json$", "-<pid>.json", name), []).append(content(path, data, path.relative_to(root)))
     return {name: (items[0] if len(items) == 1 else sorted(items, key=lambda item: json.dumps(item, sort_keys=True))) for name, items in found.items()}
 

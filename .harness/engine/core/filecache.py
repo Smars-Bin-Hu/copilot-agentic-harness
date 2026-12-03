@@ -22,13 +22,32 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import os
+import sys
 import threading
 import time
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Callable, Iterator, List, Tuple, Union
 
-from . import treewatch
+
+def watching() -> Any:
+    """1.9.2 (P3): `core.treewatch` when this process has loaded it, else None. Only the board's process (and a test) turns the rest on, and it imports the module to do so: a process that has not loaded it rests
+    nothing, so the readers below work as they always did and a command does not open the file (`task list` stays under the bound of `test_cli_imports`). A write needs the module and imports it (`forget`)."""
+    return sys.modules.get((__package__ or "core") + ".treewatch")
+
+
+def rested(key: Any, make: Callable[[], Any], clean: Callable[[Any], bool] = lambda value: True, deep: bool = False) -> Any:
+    """`treewatch.rested` where the module is loaded, else `make()` (a process that does not rest)."""
+    watch = watching()
+    return make() if watch is None else watch.rested(key, make, clean, deep)
+
+
+def rest_add(folder: Any) -> None:
+    """`treewatch.rest_add` where the module is loaded (nothing rests in a process that has not loaded it)."""
+    watch = watching()
+    if watch is not None:
+        watch.rest_add(folder)
+
 
 MAX_FILES = 2000
 MAX_TOTAL = 64 * 1024 * 1024  # all the texts kept together, at most
@@ -354,6 +373,7 @@ def forget(path: Union[str, Path]) -> None:
                 _log_drop("all")
                 _held.clear()
     try:
+        from . import treewatch  # a write may be one of the files that rest: the marker for the board's process is written by whoever wrote it
         treewatch.touched(path)  # 1.9.2 (P3): a policy, a tool pack file or the registry was written by the harness: what rests of them is looked at again
         if _rested or _missing:
             tail = "\0" + os.path.abspath(os.fspath(path))
@@ -385,7 +405,8 @@ def _kept_or(target: Path, kind: str, make: Callable[[Path], Any], size_limit: i
         if seen is not None:
             counts["pass_hit"] += 1
             return seen[1]
-    gen = treewatch.rest_gen() if info is None and treewatch.rest_path(target) else None  # 1.9.2 (P3): a file that rests is checked once for each generation
+    treewatch = watching()
+    gen = treewatch.rest_gen() if treewatch is not None and info is None and treewatch.rest_path(target) else None  # 1.9.2 (P3): a file that rests is checked once for each generation
     if gen is not None:
         with _lock:
             if _missing.get(key) == gen:

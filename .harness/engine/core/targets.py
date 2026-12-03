@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import config, filecache, gitread, messages, pace, repo_paths, schema, treewatch
+from . import config, filecache, gitread, messages, pace, repo_paths, schema
 from .paths import policies_dir
 from . import once, procenv, procrun
 
@@ -196,7 +196,7 @@ def company_folder(root: Path) -> Optional[Path]:
 
 def _company_folder(root: Path) -> Optional[Path]:
     """1.9.2 (P3): rested with the knowledge bases (one look at the folders for a generation, not for each ask)."""
-    return treewatch.rested(("company_folder", str(root)), lambda: _company_folder_now(root))
+    return filecache.rested(("company_folder", str(root)), lambda: _company_folder_now(root))
 
 
 def _company_folder_now(root: Path) -> Optional[Path]:
@@ -248,9 +248,9 @@ def knowledge_bases(root: Path) -> List[Tuple[str, Path]]:
 
 def _knowledge_bases(root: Path) -> List[Tuple[str, Path]]:
     """1.9.2 (P3): in the board's process the list stands for a generation of the rest (`treewatch`): the policy that registers them is read again at the start, every 4 hours and when the harness writes it."""
-    found = treewatch.rested(("knowledge_bases", str(root)), lambda: _knowledge_bases_now(root), deep=True)
+    found = filecache.rested(("knowledge_bases", str(root)), lambda: _knowledge_bases_now(root), deep=True)
     for _name, folder in found:
-        treewatch.rest_add(folder)  # what is read from a knowledge base's folder rests with them
+        filecache.rest_add(folder)  # what is read from a knowledge base's folder rests with them
     return found
 
 

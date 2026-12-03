@@ -44,7 +44,7 @@ FRESH_S = 10.0  # the files change all the time while the agent works: the tree 
 SAME_CALL_S = 3.0  # the hook and Copilot's record see the start of one call within this
 TREES_KEPT = 20
 _found: Dict[str, Tuple[Tuple[int, int], List[Tuple[str, str, float]]]] = {}  # events file -> (size, mtime), its subagents
-_trees: Dict[str, Tuple[Any, float, Dict[str, Any]]] = {}  # task -> what its files were, when it was read, the tree
+_trees: Dict[Tuple[str, str], Tuple[Any, float, Dict[str, Any]]] = {}  # (root, task) -> what its files were, when it was read, the tree. 1.9.2: the root is in the key: two roots with a task of one name (a test run, a second harness in one process) shared a held tree
 
 
 REASON_CHARS = 1600  # (1.7.38, C13 FR 11) what the gate told the agent, kept whole enough to show the right way it ends with; the row shows the start and the rest opens
@@ -417,13 +417,14 @@ def held_tree(root: Path, task: str, data: Dict[str, Any]) -> Dict[str, Any]:
     try:
         session, surface = str(data.get("session_id") or ""), str(data.get("surface") or "vscode")
         stamp = (data.get("updated_at"), file_stamp(session_log_path(root, surface, session)), file_stamp(copilot_events.events_path(session)))
-        held = _trees.get(task)
+        key = (str(root), task)
+        held = _trees.get(key)
         if held is not None and (held[0] == stamp or time.monotonic() - held[1] < FRESH_S):
             return held[2]
         found = tree(root, task, data)
         if len(_trees) >= TREES_KEPT:
             _trees.clear()
-        _trees[task] = (stamp, time.monotonic(), found)
+        _trees[key] = (stamp, time.monotonic(), found)
         return found
     except Exception:  # noqa: BLE001 - logs and a record that are not what they should be must not take the page down
         return {}

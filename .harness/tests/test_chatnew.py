@@ -479,8 +479,11 @@ class CreateTests(CreateCase):
         self.assertEqual((line["kind"], line["text"], line["chat"], line["permission"]), ("create", text, self.new_chat, "allow-all"))
         self.assertIn("create", [item["what"] for item in self.data(fresh)["events"]])
         self.assertEqual(self.data()["chat"]["how"], "sdk")  # the other task is as it was
-        titles = [item for item in self.dispatched() if item["action"].get("type") == "session/titleChanged"]
-        self.assertEqual([(item["channel"], item["action"]["title"]) for item in titles], [(self.new_chat, "fresh-load")])  # found in VS Code by the task's name; job1's chat keeps its title
+        def titles() -> list:
+            return [(item["channel"], item["action"]["title"]) for item in self.dispatched() if item["action"].get("type") == "session/titleChanged"]
+
+        until(lambda: bool(titles()))  # the title is a notification the link sends after it let the entry go (`_adopt`): on a loaded computer the fake host has it a moment after `waiting_names()` is empty
+        self.assertEqual(titles(), [(self.new_chat, "fresh-load")])  # found in VS Code by the task's name; job1's chat keeps its title
 
     def test_a_chat_the_host_does_not_list_yet_is_tracked_at_once_and_asked_for_again_soon_not_after_the_full_relist(self) -> None:
         self.listed_new = False  # the host lists a chat only once its first turn runs

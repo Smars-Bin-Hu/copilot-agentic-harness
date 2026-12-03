@@ -80,12 +80,13 @@ def merge_into_waiting(root: Path, task: str, session_id: str, command: str, act
         parts = [approvals.collapse(part) for part in _SEPARATORS.split(old)]
         if old == text or len(parts) < 2 or text not in parts or item.get("system", "") != action.system:
             continue
-        if approvals.rewrite(root, str(item["code"]), session_id, text, minutes, extra=entry_extra(action, task, offers, cwd, holds), file=approvals.ACTIONS):
+        stored = approvals.exact(command)  # 1.9.2 (F1b): the entry keeps the text as it will run; `text` is only for finding the part
+        if approvals.rewrite(root, str(item["code"]), session_id, stored, minutes, extra=entry_extra(action, task, offers, cwd, holds), file=approvals.ACTIONS):
             try:
                 (root / draft_path(task, item["code"], action.system)).unlink()
             except OSError:
                 pass
-            write_draft(root, task, item["code"], action, text, session_id, minutes)
+            write_draft(root, task, item["code"], action, stored, session_id, minutes)
             return str(item["code"])
     return ""
 

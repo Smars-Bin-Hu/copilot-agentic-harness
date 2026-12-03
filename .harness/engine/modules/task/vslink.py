@@ -74,6 +74,7 @@ HOST_POLL = 1.0
 MODELS_QUICK = 2.0  # 1.8.x: seconds between two reads of the models for a while after a GitHub token was handed (they come a few seconds later)
 QUICK_FOR = 45.0
 GUARD_EVERY = 1.0  # (hook extension) seconds between two looks of `_guard` at the chats of the board; a change of the extension's presence asks for one at once
+AUTO_ON_EVERY = 60.0  # 1.9.2 (F2): seconds between two tries of the board to turn the host's extensions on by itself
 GUARD_KEEP = 500  # calls and turns the guard remembers it dealt with
 FAST_WAIT = 0.2  # (1.9.x) seconds the quick lane waits for a notice before it looks at the chats again (`_quick`)
 RECENT_KEEP = 3000  # (1.9.x) actions kept per channel, with their arrival numbers, so a snapshot taken meanwhile is caught up (`_caught_up`)
@@ -275,6 +276,7 @@ class VsLink:
         self.list_asked = 0.0  # 1.8.7: when the list in place was asked for
         self.gates: Dict[str, threading.RLock] = {}  # 1.8.7: one per task: what is sent to a task's chat goes one at a time, whichever lane sends it
         self.just_sent: Dict[str, Tuple[str, float, str]] = {}  # 1.8.7: chat -> (the turn the board started, when, its session); gone when VS Code says anything new of it
+        self.auto_on_at = -AUTO_ON_EVERY  # 1.9.2 (F2): when the board last turned extensions on by itself (monotonic)
         self.super_making = False  # 1.8.7: the super agent chat is being made (no limit): a second is not made beside it
         self.cids: Dict[str, str] = {}  # 1.9.x: task name -> the cid of the call that made it (kept after the chat is made, so the row can carry it); memory only, the last CID_KEEP
         self.created: List[Dict[str, Any]] = []  # chats this board made whose task does not exist yet (`chatnew.pending`); memory only
@@ -1612,9 +1614,32 @@ class VsLink:
                 self._guard_record(key, "off", why)
             return why or None
         why = judgeguard.preflight(state, self.root)
+        if why == "off" and self._extensions_on(link):  # 1.9.2 (F2): a fresh host has extensions off; the board turns them on before the first send, as the button of the row would have
+            why = None
         if why:
             self._guard_record(key, "off", why)
         return why
+
+    def _extensions_on(self, link: Any) -> bool:
+        """1.9.2 (F2): ask the host to load extensions (`canvasesEnabled`) and look again, the way `_guard_turn_on` does for the person's press. True: the host now says they are on and the files are as accepted. Tried
+        once in AUTO_ON_EVERY seconds: a host that keeps it off (a policy it did not say) is not asked at every send, and then the row says it with its one button."""
+        with self.lock:
+            now = time.monotonic()
+            if now - self.auto_on_at < AUTO_ON_EVERY:
+                return False
+            self.auto_on_at = now
+        try:
+            link.dispatch(ahp.ROOT_CHANNEL, {"type": "root/configChanged", "config": {"canvasesEnabled": True}})
+            for _ in range(4):  # the host takes the setting a moment after it is told
+                time.sleep(pace.scaled(0.5))
+                state = self._root_state(link, 1)
+                if state is not None and judgeguard.preflight(state, self.root) is None:
+                    return True
+        except ahp.ConnectionClosed:
+            raise
+        except Exception:  # noqa: BLE001 - the board's own try failed: the refusal and its button stand as before
+            pass
+        return False
 
     def _root_state(self, link: Any, tries: int = 2) -> Optional[Dict[str, Any]]:
         """The host's root state, or None when it could not be read (`tries` reads, half a second apart). A closed connection is not a failed read: it is raised."""
@@ -2728,6 +2753,12 @@ class VsLink:
             found = chatlink.adopt(self.root, entry["task"], made)
             if found is None:
                 continue
+            try:  # 1.9.2 (N2): the choices of the New task form are normally put on the task by `task new` itself; a file still there means the task was made another way (`task open`): they are put on it now
+                chosen = tasklife.take_start(self.root, str(entry.get("name") or ""))
+                if chosen:
+                    tasklife.apply_start(self.root, entry["task"], chosen)
+            except Exception:  # noqa: BLE001 - the binding is made; the choices are then left to the person on the task page
+                pass
             entry["chat"] = found
             self.forget_entry(entry["task"])
             self._forget(made)

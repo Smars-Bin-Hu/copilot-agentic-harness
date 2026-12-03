@@ -67,7 +67,7 @@ class DialogTests(unittest.TestCase):
         self.assertIn(".new-kb .kb-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}", css)
         self.assertIn("max-height:98px;overflow:auto", css)  # many domains scroll inside their box
         create = source("chat.js").split("function create(preset)")[1]
-        self.assertLess(create.index("SERVE.foot(said, [problem, back, go], eye)"), create.index("const body = (step)"))
+        self.assertLess(create.index('SERVE.foot(said, [problem, back, go], h("span", {class: "fm-lead"}, eye, setBtn, setSum))'), create.index("const body = (step)"))
 
     def test_every_literal_key_of_the_new_pieces_is_in_both_languages(self) -> None:
         en, zh = messages.table("en"), messages.table("zh")
@@ -214,6 +214,104 @@ class FormStateTests(unittest.TestCase):
         self.assertIn("clearTimeout(state.retry)", create.split("const close = ")[1].split("\n")[0])
         self.assertIn("board.serve.working", create)  # one "loading" entry in source and model until the answer
         self.assertIn("state.touched.model = true", create)
+
+
+class SettingsPanelTests(unittest.TestCase):
+    """1.9.2 (N2, N3, F5, U3, U4): New task's settings panel is the task page's This task window (one shared part), the draft, the name rules, the Just made group. The pages are checked as files; the server side is in test_chatnew."""
+
+    def test_the_shared_part_is_loaded_before_the_two_windows_that_draw_it(self) -> None:
+        html = (WEB.parent / "taskhtml.py").read_text(encoding="utf-8")
+        for page in ('build("task.html"', 'scripts = ["common.js"', 'build("desk.html"'):
+            line = html[html.index(page):].split("\n")[0]
+            self.assertIn('"tasksettings.js", "chat.js"', line, page)
+        self.assertIn('"ts."', html)  # its texts reach the page (TEXT_PREFIXES)
+
+    def test_the_task_page_window_and_new_task_draw_the_same_environments_block_and_tickets(self) -> None:
+        desk, shared, chat = source("desk.js"), source("tasksettings.js"), source("chat.js")
+        self.assertIn("TASKSET.environments({envs: every, links, can: canAllow})", desk)
+        self.assertIn("TASKSET.tickets({now,", desk)
+        self.assertIn("TASKSET.dialog({title: t(\"desk.rw.set.title\")", desk)
+        self.assertNotIn("function toggle(", desk)  # one copy of the switch, the rows and the shell
+        self.assertNotIn("const SHIELD_OK", desk)
+        for name in ("function environments(opts)", "function tickets(opts)", "function dialog(opts)", "function newTask(opts)"):
+            self.assertIn(name, shared)
+        self.assertIn("TASKSET.newTask({", chat)
+        self.assertIn("TASKSET.icon(TASKSET.paths.sliders, 16)", chat)
+        self.assertIn("\"tk-dlg\" + (opts.cls", shared)
+        css = source("forms.css")
+        for rule in (".tk-dlg-scrim{", ".tk-switch{", ".tk-env{", ".tk-envstrip{", ".tk-icon{"):
+            self.assertIn(rule, css)  # the board page has no desk.css: the window's style is in forms.css
+            self.assertNotIn("\n" + rule, source("desk.css"))  # (at the start of a line: `html.embed .tk-icon{` and the like stay there)
+
+    def test_the_environments_block_has_the_u2_look(self) -> None:
+        shared = source("tasksettings.js")
+        for part in ('t("ts.env.read.tip")', 't("ts.env.write.tip")', 't("ts.env.run.tip")', "P.ok", "P.ask", "P.risk", "P.no", 't("ts.env.strip", {names:', 't("ts.env.leg.free")', 'class: "tk-envstrip"', "toggle(item.open, t(\"ts.env.switch\""):
+            self.assertIn(part, shared)
+        self.assertIn(".tk-switch.warm:checked{background:var(--hot-dot)", source("forms.css"))  # opening is giving power: the switch is orange, not green
+        self.assertIn(".tk-env .nm.on,.tk-env .c.on{background:var(--hot-bg)}", source("forms.css"))  # an open row is warm
+
+    def test_new_task_sends_the_choices_and_the_display_name_and_keeps_a_draft(self) -> None:
+        create = source("chat.js").split("function create(preset)")[1].split("// \"Allow . deny\"")[0]
+        self.assertIn("settings: settingsBody(), title: display.value.trim()", create)
+        self.assertIn("links: linksOf()", create)  # the tickets moved from More into the panel and still go as `links`
+        self.assertNotIn("new-links", create)
+        self.assertIn('const DRAFT_KEY = "harness.newtask.draft";', source("chat.js"))
+        self.assertIn("function saveNow()", create)
+        self.assertIn("draftCleared();", create)  # cleared when Create succeeded
+        self.assertIn("state.placing = true;", create)  # the draft is not written over by the closing form
+        self.assertIn('t("ts.draft.line", {time:', create)
+        self.assertIn("const stored = state.plain ? draftStore.read() : null;", create)  # only a plain New task opens with the draft; a skill, Super or Retry fills it itself
+        self.assertNotIn("attachments", create[create.index("const draftNow"):create.index("function showDraft")])  # no file or picture is kept
+
+    def test_a_red_line_comes_only_from_a_refused_create(self) -> None:
+        create = source("chat.js").split("function create(preset)")[1].split("// \"Allow . deny\"")[0]
+        self.assertNotIn('name.addEventListener("blur"', create)
+        self.assertNotIn('text.addEventListener("blur"', create)
+        self.assertNotIn("ui.form.new.need.", create)
+        self.assertIn('class: "fm-help"', create)  # U4: the hints are on a small "?" (the name's and the description's), not on the boxes
+        self.assertNotIn('title: t("ui.form.new.name.tip")}', create.split("const nameHelp")[0])
+
+    def test_the_name_is_fixed_while_typing_the_same_way_task_new_fixes_it(self) -> None:
+        import shutil
+        import subprocess
+
+        from modules.task import tasklife
+
+        chat = source("chat.js")
+        piece = chat[chat.index("const NAME_MIN = 3"):chat.index("// R4 (the times of the board)")]
+        self.assertIn("const fixName = (raw)", piece)
+        samples = ["Orders_Dup..ids", " Reconcile Monthly Revenue ", "a--b", "-x-", "q3.Revenue_recon", "ORDERS", "a  b  c", "x" * 60]
+        for raw in samples:
+            python = tasklife.fixed_name(raw)
+            self.assertEqual(python, tasklife.fixed_name(python))  # fixed once is fixed
+        if not shutil.which("node"):
+            self.skipTest("node is not installed: the page's twin of fixed_name is not run")
+        script = piece + "\nconsole.log(JSON.stringify(" + json.dumps(samples) + ".map((raw) => [usedName(raw), autoName(raw)])));"
+        out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout
+        for raw, (used, auto) in zip(samples, json.loads(out)):
+            self.assertEqual(used, tasklife.fixed_name(raw), raw)
+            self.assertLessEqual(len(auto), 48)
+            self.assertTrue(auto == "" or re.fullmatch(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*", auto), auto)
+
+    def test_the_just_made_group_is_first_in_every_view_and_a_task_being_created_is_in_it_from_the_press(self) -> None:
+        board, chat = source("board.js"), source("chat.js")
+        self.assertIn('const keys = needsOnly ? ["just", "needs"] : ["just", "needs", "work", "rest"];', board)
+        self.assertIn("justMakers", board)  # a "Being created" row too: the Needs you view used to hide it
+        self.assertIn("CHAT.just.said(name);", board)
+        self.assertIn("JUST_NEW = 10 * 60 * 1000", chat)
+        self.assertIn("justMade(form.name);", chat)
+        for lang in ("en", "zh"):
+            table = json.loads((WEB.parents[2] / "core" / f"messages.{lang}.json").read_text(encoding="utf-8"))
+            for key in ("br.group.just", "br.group.just.tip", "br.just.toast", "br.just.open"):
+                self.assertIn(key, table, (lang, key))
+
+    def test_every_text_of_the_panel_is_in_both_languages(self) -> None:
+        keys = {}
+        for lang in ("en", "zh"):
+            table = json.loads((WEB.parents[2] / "core" / f"messages.{lang}.json").read_text(encoding="utf-8"))
+            keys[lang] = {key for key in table if key.startswith(("ts.", "br.just."))}
+        self.assertEqual(keys["en"], keys["zh"])
+        self.assertTrue(keys["en"])
 
 
 if __name__ == "__main__":

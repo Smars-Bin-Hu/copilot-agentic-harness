@@ -94,9 +94,9 @@ class NewTests(LifeCase):
         self.assertTrue(data["updated_at"])
 
     def test_the_task_file_names_the_kind_and_tier_in_words(self) -> None:
-        self.new("查订单延迟")
-        text = (self.folder("查订单延迟") / "TASK.md").read_text(encoding="utf-8")
-        self.assertIn("# TASK：查订单延迟", text)
+        self.new("cha-dingdan")
+        text = (self.folder("cha-dingdan") / "TASK.md").read_text(encoding="utf-8")
+        self.assertIn("# TASK：cha-dingdan", text)
         self.assertIn("**种类**：RCA", text)
         self.assertIn("**档位**：中", text)
         self.assertNotIn("{", text.split("## 要读的文件")[0])
@@ -119,18 +119,30 @@ class NewTests(LifeCase):
                 self.assertIn("任务名", self.refused("task", "new", name, "--kind", "qa", "--session-id", S1))
         self.assertFalse((self.root / BASE).exists())
 
-    def test_on_windows_a_name_no_folder_can_have_is_refused_in_words(self) -> None:
-        """Windows round: `task new "a<b"` answered with the raw WinError 123."""
-        with mock.patch.object(tasklife, "ON_WINDOWS", True):
-            for name in ("a<b", "a>b", "a:b", 'a"b', "a|b", "a?b", "a*b", "ab.", "a\tb"):
-                with self.subTest(name), self.assertRaises(CommandError) as caught:
-                    tasklife.clean_name(name)
-                self.assertIn("在 Windows 上不能用", str(caught.exception))
-            self.assertEqual(tasklife.clean_name("查订单-a_b.1"), "查订单-a_b.1")
-        with mock.patch.object(tasklife, "ON_WINDOWS", False):
-            with self.assertRaises(CommandError) as caught:
-                tasklife.clean_name("a<b")  # the file system takes it elsewhere, but a terminal reads `<` as a redirect: refused everywhere
-            self.assertIn("终端会把它当成命令", str(caught.exception))
+    def test_a_task_name_is_lowercase_letters_digits_and_single_hyphens_and_the_refusal_says_the_name_to_use(self) -> None:
+        """1.9.2 (U3): the name is the folder and the name in every command; the same rule as the New task form, which fixes what it can while typing."""
+        for good in ("job", "orders-dup-ids", "a1b", "x" * 48, "q3-revenue-2"):
+            with self.subTest(good):
+                self.assertEqual(tasklife.clean_name(good), good)
+        for bad in ("Job", "a_b", "a.b", "a b", "a--b", "-ab", "ab-", "1ab", "查订单", "a/b", "a<b", "a;b", "$HOME"):
+            with self.subTest(bad), self.assertRaises(CommandError) as caught:
+                tasklife.clean_name(bad)
+            self.assertIn("小写字母、数字和 `-`", str(caught.exception))
+        self.assertIn("`orders-dup-ids`", self.refused("task", "new", "Orders_Dup.ids", "--kind", "qa", "--session-id", S1))
+        self.assertEqual(tasklife.fixed_name("  Orders_Dup..ids- "), "orders-dup-ids")
+        for short in ("a", "ab", "x" * 49):
+            with self.subTest(short), self.assertRaises(CommandError) as caught:
+                tasklife.clean_name(short)
+            self.assertIn("3 到 48", str(caught.exception))
+        for name in ("con", "prn", "aux", "nul", "com1", "com9", "lpt1", "lpt9"):  # the names Windows keeps for devices
+            with self.subTest(name), self.assertRaises(CommandError) as caught:
+                tasklife.clean_name(name)
+            self.assertIn("Windows", str(caught.exception))
+        self.assertEqual(tasklife.clean_name("com10"), "com10")
+
+    def test_a_name_that_differs_only_by_case_from_an_old_task_is_taken(self) -> None:
+        (self.root / BASE / "Old-Task").mkdir(parents=True)  # a task made before the rule keeps its capitals
+        self.assertIn("已经有了", self.refused("task", "new", "old-task", "--kind", "qa", "--session-id", S1))
 
     def test_a_refused_new_leaves_no_folder(self) -> None:
         self.assertIn("没有会话", self.refused("task", "new", "job", "--kind", "qa", "--session-id", "nobody"))
@@ -311,13 +323,13 @@ class ListTests(LifeCase):
         self.assertEqual(self.listed(), {"tasks": [], "open": 0, "waiting": 0, "paused": 0, "promote_queue": []})
 
     def test_open_tasks_are_listed_and_closed_ones_only_with_all(self) -> None:
-        self.new("a", "qa")
-        self.new("b", "dev", session=S2)
-        self.cli_json("task", "close", "--task", "a")
+        self.new("aaa", "qa")
+        self.new("bbb", "dev", session=S2)
+        self.cli_json("task", "close", "--task", "aaa")
         rows = self.listed()["tasks"]
-        self.assertEqual([(row["name"], row["kind"], row["tier"], row["status"]) for row in rows], [("b", "dev", "full", "open")])
+        self.assertEqual([(row["name"], row["kind"], row["tier"], row["status"]) for row in rows], [("bbb", "dev", "full", "open")])
         everything = self.listed("--all")
-        self.assertEqual([row["name"] for row in everything["tasks"]], ["b", "a"])
+        self.assertEqual([row["name"] for row in everything["tasks"]], ["bbb", "aaa"])
         self.assertEqual((everything["open"], everything["waiting"]), (1, 0))
 
     def test_a_plan_that_waits_for_approval_comes_first(self) -> None:
@@ -581,7 +593,7 @@ class ListTests(LifeCase):
         self.assertIn("`sales-load`", self.refused("task", "new", "sales&load", "--kind", "qa", "--session-id", S1))
         self.assertIn("`a-b`", self.refused("task", "new", "a b", "--kind", "qa", "--session-id", S1))
         self.assertEqual(self.listed("--all")["tasks"], [], "nothing was made")
-        for good in ("sales-daily_load.v2", "销售日报-慢", "A1.b-c_d", "x+y@z"):
+        for good in ("sales-daily-load-v2", "q3-sales", "a1b-c-d"):
             self.new(good, "qa")
 
     def test_a_dry_run_and_a_broken_promote_are_named(self) -> None:

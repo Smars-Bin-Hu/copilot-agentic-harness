@@ -11,6 +11,8 @@ thinking level, the reply language, the knowledge base domains (folders a knowle
 from __future__ import annotations
 
 import re
+import unicodedata
+from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
 from core import ahp, domainskills, messages, tasks, toolpacks
@@ -22,6 +24,7 @@ from .common import CommandError
 MAX_TEXT = 10000  # characters of what the person asks for
 MAX_DOMAINS = 20  # domains a request may name (a knowledge base has few)
 MAX_LINKS = 10  # tickets a new task may be linked to at once
+MAX_WRITES = 50  # connections a new task may open for writes at once
 PERMISSIONS = {"allow-all": "default"}  # the page's word -> `config.autoApprove` of the host. One only. The word stays "allow-all" while the page still sends it (the front end is changed later); the value is the host's default (hook extension): no chat of the board runs on Allow all, the extension judges every call and Copilot's own lock is the backstop
 DEFAULT_PERMISSION = "allow-all"
 KEEP_PENDING = 3600.0  # seconds a made chat waits for its task to appear before the board lets go of it
@@ -46,13 +49,89 @@ def known_names(root: Any) -> List[str]:
     return [task_ops.name_of(item) for item in tasks.folders(root)]
 
 
+def archived_names(root: Any) -> List[str]:
+    """1.9.2 (U3): the names of the tasks archived to the folder the person last chose (its `archive.json`); a name stays taken after the archive. A helper: an archive that cannot be read gives none."""
+    try:
+        from . import taskarchive
+
+        folder = taskarchive.remembered(root)
+        return [str(item.get("name")) for item in taskarchive.read_index(Path(folder)) if isinstance(item, dict) and item.get("name")] if folder else []
+    except Exception:  # noqa: BLE001 - the names of the folders still count
+        return []
+
+
+TITLE_MAX = 80  # characters of the display name (1.8.5, `boardserve.TITLE_MAX`)
+
+
+def title_of(data: Dict[str, Any]) -> str:
+    """1.9.2 (U3): the optional display name of the form: one line, at most TITLE_MAX characters, no control or format characters, as `/api/title` takes it. Empty: none."""
+    raw = data.get("title")
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        raise refusal("field", field="title")
+    title = raw.strip()
+    if len(title) > TITLE_MAX:
+        raise refusal("title.long", limit=TITLE_MAX)
+    if any(ord(char) < 32 or 127 <= ord(char) < 160 or unicodedata.category(char) in ("Cf", "Zl", "Zp", "Cs", "Co") for char in title):
+        raise refusal("title.bad")
+    return title
+
+
+def settings_of(root: Any, raw: Any) -> Dict[str, Any]:
+    """1.9.2 (N2): what the person chose in the form's This task panel, checked, and only what differs from a task's defaults: `{writes: [connection names], review: n, workers: n, credits: n, autorun: True}`.
+    A connection must be one the policy lists and may be opened whole (`outside.may_open_any`: QAT and PROD only when read-only); the numbers are the ranges of the Subagents switches. The linked tickets are
+    not here: they are the form's `links`. Anything not right is refused with the reason, and nothing is made."""
+    from core import config, systems as outside
+
+    from . import subagents
+
+    if raw is None or raw == {}:
+        return {}
+    if not isinstance(raw, dict):
+        raise refusal("field", field="settings")
+    out: Dict[str, Any] = {}
+    names = raw.get("writes")
+    if names is not None:
+        if not isinstance(names, list) or len(names) > MAX_WRITES or not all(isinstance(item, str) for item in names):
+            raise refusal("field", field="settings")
+        systems = config.policy_or_empty(root, "tools").get("systems") or {}
+        wanted = sorted({" ".join(item.split()).lower() for item in names if item.strip()})
+        for name in wanted:
+            system = systems.get(name)
+            if not isinstance(system, dict):
+                raise refusal("writes.unknown", name=name[:80])
+            if outside.may_open_any(system):
+                raise refusal("writes.closed", name=name[:80])
+        if wanted:
+            out["writes"] = wanted
+    if any(key in raw for key in ("review", "workers", "credits")):
+        review, workers = raw.get("review"), raw.get("workers")
+        credits: Any = raw["credits"] if "credits" in raw else subagents.KEEP
+        for value in (review, workers, raw.get("credits")):
+            if isinstance(value, (list, dict)):
+                raise refusal("field", field="settings")
+        number, count, limit = subagents.checked_values(root, review if review not in ("", False) else None, workers if workers not in ("", False) else None, credits)  # the messages of the Subagents window
+        if number:
+            out["review"] = number
+        if count and count > 1:
+            out["workers"] = count
+        if limit is not subagents.KEEP and limit is not None:
+            out["credits"] = limit
+    if raw.get("autorun") is True:
+        out["autorun"] = True
+    elif "autorun" in raw and raw["autorun"] not in (False, None):
+        raise refusal("field", field="settings")
+    return out
+
+
 def validate(root: Any, data: Dict[str, Any], models: List[Dict[str, Any]], waiting: Iterable[str] = ()) -> Dict[str, Any]:
     """The plan of a create from the request of the page, or a CommandError that says what is wrong. `models`: what the host lists now (`ahp.models_of`); `waiting`: the names of chats made
     by this board whose task does not exist yet. The mode, the isolation and the other settings of the chat are not read from the request."""
     name = tasklife.clean_name(text_field(data, "name"))  # the rules of `task new`, with its messages
-    existing = {item.lower() for item in known_names(root)} | {item.lower() for item in waiting}
+    existing = {item.lower() for item in known_names(root)} | {item.lower() for item in waiting} | {item.lower() for item in archived_names(root)}  # closed and archived tasks keep their names; the case does not tell two apart (U3)
     if name.lower() in existing:
-        raise refusal("exists", name=name)
+        raise refusal("exists", name=name, free=free_name(name, existing))
     kind = text_field(data, "kind")
     if kind not in tasks.KINDS:
         raise refusal("kind", kinds=", ".join(tasks.KINDS))
@@ -77,9 +156,22 @@ def validate(root: Any, data: Dict[str, Any], models: List[Dict[str, Any]], wait
         raise refusal("permission")
     model = model_of(data, models)
     then = follow_up(root, skill, text, lang)
-    return {"name": name, "kind": kind, "source": source, "text": text, "skill": skill, "then": then, "lang": lang, "permission": permission, "approve": PERMISSIONS[permission], "model": model,
+    title = title_of(data)
+    start = dict(settings_of(root, data.get("settings")), **({"title": title} if title else {}))  # what `task new` puts on the task (tasklife.stash_start)
+    return {"name": name, "start": start, "title": title, "kind": kind, "source": source, "text": text, "skill": skill, "then": then, "lang": lang, "permission": permission, "approve": PERMISSIONS[permission], "model": model,
             "links": links_of(data, root), "domains": domains_of(root, data), "domain_choice": bool(intake.kb_domains(root)),
             "new_domains": [item for item in domains_of(root, data) if not domainskills.find(domainskills.domains(root), item)]}
+
+
+def free_name(name: str, existing: Iterable[str]) -> str:
+    """1.9.2 (U3): the first of `<name>-2`, `<name>-3`, ... that no task has, cut so that it still fits the 48 characters."""
+    taken = {item.lower() for item in existing}
+    for number in range(2, 1000):
+        tail = f"-{number}"
+        found = name[: tasklife.NAME_LIMIT - len(tail)].rstrip("-") + tail
+        if found.lower() not in taken:
+            return found
+    return name
 
 
 def skillsend() -> Any:

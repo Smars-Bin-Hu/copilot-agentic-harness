@@ -152,6 +152,8 @@ const CHAT = (function () {
       changed: () => s.touched && Math.min(s.level, s.max) !== s.set,
       mode: () => (s.read && s.read.mode) || "",
       kind(kind) { if (kind === s.kind) return; s.kind = kind; read().catch(() => null); },  // New task: the levels of another kind (Q&A starts lighter)
+      facts: () => itemOf(Math.min(s.level, s.max)),  // 1.9.2 (N2): what the level does now (`levels` item: model, effort, context), for the line "Model" of New task's settings panel
+      restore(level) { const next = Math.max(0, Math.min(s.max, Number(level) || 0)); s.level = next; s.touched = true; paint(); return read().catch(() => null); },  // 1.9.2 (N3): a draft's level comes back as the person's pick
       enable(on) { s.off = !on; slide.tabIndex = on ? 0 : -1; paint(); },  // Don't wake the agent: nothing is sent, the slider is grey and says so (B13)
       settled: () => keepRun,
     };
@@ -451,14 +453,55 @@ const CHAT = (function () {
 
   const KINDS = ["qa", "rca", "design", "dev", "test", "kb", "other"];  // the kinds of a task, in the engine's order (core/tasks.py KINDS; a test pins both): the Kind chips are built from this at once, the options answer never rebuilds them (F4)
   // The name a task gets from the first words of what to do (forms d2), until the person types one: four words of plain letters and digits, joined by dashes. Words in other scripts give none.
+  // 1.9.2 (U3): a task name is lowercase a-z, 0-9 and single `-`, starts with a letter, 3 to 48 characters (tasklife.clean_name says the same): the auto name follows it, and gives none when the words do not.
+  const NAME_MIN = 3, NAME_MAX = 48, TITLE_MAX = 80;
   function autoName(text) {
-    return String(text || "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).slice(0, 4).join("-").slice(0, 80);
+    const found = String(text || "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).slice(0, 4).join("-").slice(0, NAME_MAX).replace(/-+$/, "").replace(/^[^a-z]+/, "");
+    return found.length >= NAME_MIN ? found : "";
   }
+  // What can be fixed of a typed name, while typing (tasklife.fixed_name is its twin): lowercase; a space, `_` or `.` becomes `-`; a run of `-` becomes one. `used` is what Create takes: no `-` at either end.
+  const fixName = (raw) => String(raw || "").toLowerCase().replace(/[\s_.]+/g, "-").replace(/-{2,}/g, "-");
+  const usedName = (raw) => fixName(raw).replace(/^-+|-+$/g, "");
+  // R4 (the times of the board): today 14:32, yesterday, a weekday within the week, then the date, with the year when it is not this one.
+  function stampWords(ms) {
+    const at = new Date(ms), now = new Date(), two = (n) => String(n).padStart(2, "0"), clock = two(at.getHours()) + ":" + two(at.getMinutes());
+    const day = (date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime(), back = Math.round((day(now) - day(at)) / 864e5);
+    const lang = document.documentElement.lang === "zh" ? "zh-CN" : "en-GB";
+    if (back <= 0) return clock;
+    if (back === 1) return t("ts.when.yesterday") + " " + clock;
+    if (back < 7) return at.toLocaleDateString(lang, {weekday: "long"}) + " " + clock;
+    return at.toLocaleDateString(lang, {day: "numeric", month: "short", ...(at.getFullYear() !== now.getFullYear() ? {year: "numeric"} : {})}) + " " + clock;
+  }
+  // The tasks this browser just made (1.9.2, F5): the board lists them first, in a "Just made" group, in every view (Needs you too), so a new task is never lost while the agent opens it. A name stays while it is under ten minutes
+  // old, or until the person has opened it (at most an hour). `n`: how many settings were changed in New task, `tip` their lines (the row says it with a small sliders icon).
+  const JUST_KEY = "harness.board.just", JUST_NEW = 10 * 60 * 1000, JUST_MAX = 60 * 60 * 1000;
+  const just = {
+    all() {
+      let found = {};
+      try { found = JSON.parse(localStorage.getItem(JUST_KEY) || "{}") || {}; } catch (error) { found = {}; }
+      const now = Date.now();
+      return Object.entries(found).filter(([, one]) => one && now - one.at < (one.opened ? JUST_NEW : JUST_MAX)).reduce((out, [name, one]) => { out[name] = one; return out; }, {});
+    },
+    save(all) { try { localStorage.setItem(JUST_KEY, JSON.stringify(all)); } catch (error) { /* this page only */ } },
+    add(name, n, tip) { if (!name) return; const all = just.all(); all[name] = {at: Date.now(), n: n || 0, tip: tip || "", opened: false, said: false}; just.save(all); },
+    opened(name) { const all = just.all(); if (all[name] && !all[name].opened) { all[name].opened = true; all[name].said = true; just.save(all); } },
+    said(name) { const all = just.all(); if (all[name] && !all[name].said) { all[name].said = true; just.save(all); } },
+  };
+  // The draft of the form (1.9.2, N3): one, in this browser (localStorage); the name, the words, the kind, the brain level, the More options and the choices of the settings panel. No file or picture is kept.
+  const DRAFT_KEY = "harness.newtask.draft";
+  const draftStore = {
+    read() { try { const found = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null"); return found && typeof found === "object" && found.at ? found : null; } catch (error) { return null; } },
+    write(found) { try { localStorage.setItem(DRAFT_KEY, JSON.stringify(found)); return true; } catch (error) { return false; } },
+    clear() { try { localStorage.removeItem(DRAFT_KEY); } catch (error) { /* nothing was kept */ } },
+  };
   // A refusal of Create that is about one field (the host refused the model, the thinking or the window; the name is taken; the text; a ticket): the field it belongs under (F34, forms d10-d12).
   function fieldOf(message, sent) {
     const text = String(message || "").trim();
     for (const key of ["model", "thinking", "context"]) if (text === t("create.refused." + key)) return key;
-    if (sent && text === t("create.refused.exists", {name: sent.name})) return "name";
+    if (sent && text.startsWith(t("create.refused.exists", {name: sent.name, free: "\u0000"}).split("\u0000")[0])) return "name";  // the sentence up to the name it offers instead
+    if (text.startsWith(t("task.name.length", {name: "\u0000", low: NAME_MIN, limit: NAME_MAX}).split("\u0000")[0])) return "name";  // the three refusals of the name rule start alike (task.name.form, .length, .reserved)
+    if (["title.long", "title.bad"].some((key) => text === t("create.refused." + key, {limit: TITLE_MAX}))) return "display";
+    if (["writes.unknown", "writes.closed"].some((key) => text.startsWith(t("create.refused." + key, {name: "\u0000"}).split("\u0000")[0]))) return "settings";
     if (["text.empty", "text.bad"].some((key) => text === t("create.refused." + key)) || text.startsWith(t("create.refused.text.long", {limit: ""}).split(" (")[0])) return "text";
     if (["links.form", "links.long", "links.many", "links.type"].some((key) => text.startsWith(t("create.refused." + key, {ref: "", limit: "", why: ""}).split(":")[0]))) return "links";
     return "";
@@ -467,11 +510,16 @@ const CHAT = (function () {
   // fields (hidden while "Harness cost optimization" is on: the brain slider is there instead, round 3); More holds Fork, Knowledge base, Tickets, Reply language and Ask me first,
   // with a count of what is set; the first message is behind the eye. Every sentence of help is a hover card. Create is the one button; Cancel is the ✕ and Esc.
   function create(preset) {  // preset: `true` for the sample of the lesson, or {name, kind, domains, text, skill, note, thinking, back} for a skill; `back` opens the place the person came from; `text` is then only the words for the skill
-    const state = {skill: "", lang: "en", busy: false, ready: false, pending: false, seq: 0, closed: false, touched: {model: false, thinking: false}, tries: 0, retry: null, timer: null, models: [], options: null, domainList: null, domains: new Set(), linkTypes: [], named: false, problem: "", blocked: ""};
+    const state = {skill: "", lang: "en", busy: false, ready: false, pending: false, seq: 0, closed: false, touched: {model: false, thinking: false}, tries: 0, retry: null, timer: null, models: [], options: null, domainList: null, domains: new Set(), linkTypes: [], named: false, problem: "", blocked: "", plain: !preset, placing: false, saved: "", draftTimer: null, movedTitle: false, lastAuto: ""};
     const errLine = () => h("p", {class: "fm-ferr", hidden: ""});
     const field = (label, control, err, extra) => h("label", {class: "fm-field" + (extra ? " " + extra.cls : "")}, h("span", {class: "fm-label", title: extra && extra.tip ? extra.tip : null}, label), control, err || null);
-    const name = h("input", {type: "text", class: "send-body fm-in", maxlength: 80, autocomplete: "off", spellcheck: "false", placeholder: t("board.new.name"), "aria-label": t("board.new.name"), title: t("ui.form.new.name.tip") + "\n" + t("board.new.name.ph")});
+    const name = h("input", {type: "text", class: "send-body fm-in", maxlength: 120, autocomplete: "off", spellcheck: "false", placeholder: t("board.new.name.ph"), "aria-label": t("board.new.name")});
+    const nameHelp = h("span", {class: "fm-help", tabindex: "0", role: "img", "aria-label": t("ui.form.new.name.tip"), title: t("ui.form.new.name.tip")}, "?");  // 1.9.2 (U4): the hint is on the "?" only, as the description's is
     const nameErr = errLine();
+    const nameCount = h("span", {class: "fm-count", "aria-live": "off"}, "0/" + NAME_MAX);  // 1.9.2 (U3): n/48, while typing
+    const nameUsed = h("p", {class: "fm-quiet fm-used", hidden: ""});  // "will be used: orders-dup-ids"
+    const display = h("input", {type: "text", class: "send-body fm-in", maxlength: TITLE_MAX, autocomplete: "off", spellcheck: "false", placeholder: t("ts.new.display.ph"), "aria-label": t("ts.new.display")});  // optional display name, any language (1.8.5 title)
+    const displayErr = errLine();
     const kind = {value: "dev"};
     const kindChips = KINDS.map((item) => {
       const chip = h("button", {type: "button", class: "chip fm-kind", "data-kind": item, "aria-pressed": "false", title: t("task.kind." + item)}, t("ui.form.kind." + item));
@@ -482,13 +530,12 @@ const CHAT = (function () {
     paintKinds();
     const loading = () => h("option", {value: ""}, t("board.serve.working"));  // until the options answer: one entry, never an empty select
     const source = h("select", {class: "send-body", "aria-label": t("board.new.source")}, loading());
-    const links = h("input", {type: "text", class: "send-body fm-in new-links", maxlength: 400, autocomplete: "off", spellcheck: "false", placeholder: t("board.new.links.ph"), "aria-label": t("board.new.links")});  // tickets to link (1.7.20): `ado:300100`, several split by space or comma
-    const linksErr = errLine();
-    const linkKinds = h("div", {class: "chips new-link-types"});
+    // 1.9.2 (N2): the tickets to link (1.7.20: `ado:300100`) moved out of More into the settings panel (the sliders icon): `panel.state().tickets`. The form still sends them as `links`.
+    const linksOf = () => panel.state().tickets.join(" ");
     // Tickets named, a short text, Kind Dev: a small errand is lighter as Q&A (1.7.26): an amber line under the Q&A chip, the sentence in its hover card. Kind is not changed for the person.
     const qaChip = kindChips[0];
     const small = () => {
-      const on = kind.value === "dev" && links.value.trim().length > 0 && text.value.trim().length < 140;
+      const on = kind.value === "dev" && panel.state().tickets.length > 0 && text.value.trim().length < 140;
       qaChip.classList.toggle("tip-on", on);
       qaChip.title = on ? t("task.kind.qa") + "\n" + t("board.new.small") : t("task.kind.qa");
     };
@@ -504,7 +551,7 @@ const CHAT = (function () {
     const room = h("select", {class: "send-body", title: t("desk.set.context.tip")});
     const roomHolder = h("span", {hidden: ""});  // sizePick hides this when the model has one size: the field itself stays (dimmed), three fields in a row
     const sizes = sizePick(room, roomHolder);
-    const errs = {model: errLine(), thinking: errLine(), context: errLine(), name: nameErr, text: textErr, links: linksErr};
+    const errs = {model: errLine(), thinking: errLine(), context: errLine(), name: nameErr, text: textErr, display: displayErr};
     const preview = h("pre", {class: "send-preview fm-pre"}, spinner());  // 1.8.5: turns until the server has made the message
     const grill = h("input", {type: "checkbox"});  // Ask me first: the opening of the task, not a thing of its own
     grill.addEventListener("change", () => { paintMore(); refresh(); });
@@ -522,15 +569,15 @@ const CHAT = (function () {
     const moreCount = h("span", {class: "n"});
     const moreBtn = h("button", {type: "button", class: "fm-link", "aria-expanded": "false", title: t("ui.form.new.more.tip")}, t("ui.form.more"), moreCount);
     const more = h("div", {class: "fm-more", hidden: ""},
+      h("div", {class: "fm-field"}, h("span", {class: "fm-label", title: t("ts.new.display.tip")}, t("ts.new.display")), display, displayErr),
       field(t("ui.form.new.fork"), source, null, {tip: t("board.new.source.hint")}),
       h("div", {class: "fm-field"}, h("span", {class: "fm-label", title: t("board.new.kb.hint")}, t("board.new.kb")), kbBox),
-      h("div", {class: "fm-field"}, h("span", {class: "fm-label", title: t("board.new.links.hint")}, t("board.new.links")), links, linkKinds, linksErr),
       h("div", {class: "fm-field"}, h("span", {class: "fm-label"}, t("board.new.lang")), h("div", {class: "chips"}, langChips)),
       h("label", {class: "fm-check", title: t("board.new.grill")}, grill, h("span", null, t("ui.form.new.grill"))));
     const openMore = (on) => { more.hidden = !on; moreBtn.setAttribute("aria-expanded", String(on)); };
     moreBtn.addEventListener("click", () => openMore(more.hidden));
     function paintMore() {
-      const n = [source.value, state.domains.size, links.value.trim(), state.lang !== "en", grill.checked].filter(Boolean).length;
+      const n = [display.value.trim(), source.value, state.domains.size, state.lang !== "en", grill.checked].filter(Boolean).length;
       moreCount.textContent = n ? String(n) : "";
     }
     // The first message, behind the eye (forms d16): the window grows and shows it beside the fields.
@@ -538,28 +585,91 @@ const CHAT = (function () {
     const side = h("div", {class: "fm-side", hidden: ""}, h("span", {class: "fm-label", title: t("board.new.first.hint")}, t("board.new.first")), preview);
     eye.addEventListener("click", () => { const on = side.hidden; side.hidden = !on; eye.setAttribute("aria-pressed", String(on)); view.box.classList.toggle("fm-prev-on", on); });
     const filledMark = h("span", {class: "fm-mark", hidden: "", tabindex: "0", role: "img"}, uiIcon("agent", 15));
+    // 1.9.2 (N2): the settings of this task, before it exists: the sliders icon beside the eye opens the same "This task" panel as the task page (tasksettings.js); a dot on the icon when anything differs from the defaults,
+    // one short line beside it, every change in its hover. The choices go with Create (`settings`, and the tickets as `links`) and are put on the task before the agent's next call (tasklife.apply_start).
+    const setDot = h("i", {class: "dot", hidden: ""});
+    const setBtn = h("button", {type: "button", class: "ibtn line fm-eye tk-set-btn", "aria-haspopup": "dialog", "aria-label": t("ts.new.btn"), title: t("ts.new.btn")}, TASKSET.icon(TASKSET.paths.sliders, 16), setDot);
+    const setSum = h("span", {class: "tk-set-sum"});
+    const panel = TASKSET.newTask({
+      envs: () => (state.options && state.options.connections) || [], types: () => state.linkTypes,
+      review: () => ({max: state.options && state.options.review_max}), workers: () => ({max: state.options && state.options.workers_max}),
+      model: () => modelNow(), onChange: () => { paintSettings(); small(); refresh(); }, onClose: () => { paintSettings(); setBtn.focus(); },
+    });
+    setBtn.addEventListener("click", () => panel.open());
+    const settingsBody = () => { const now = panel.state(); return {writes: now.writes, review: now.review, workers: now.workers, credits: now.credits, autorun: now.autorun}; };
+    function paintSettings() {
+      const found = panel.changes();
+      setDot.hidden = !found.count;
+      setSum.textContent = found.short;
+      setSum.title = found.count ? found.tip : "";
+      setBtn.title = found.tip;
+      setBtn.setAttribute("aria-label", t("ts.new.btn") + (found.count ? ": " + found.short : ""));
+    }
+    // The model the first message will run on, shown in the panel and never picked there (the Brain level and the kind decide it, or the three fields while "Harness cost optimization" is off).
+    function modelNow() {
+      if (harness()) {
+        const found = slider.facts();
+        return {words: found && found.model ? [named(found.model), found.effort ? named(found.effort) : "", found.context ? tokens(found.context) : ""].filter(Boolean).join(" \u00b7 ") : "", tip: t("ts.new.model.tip.brain", {kind: t("ui.form.kind." + kind.value), level: brainName(slider.level())})};
+      }
+      const found = state.models.find((item) => item.id === model.value);
+      return {words: found ? [found.name, thinking.value ? thinkingLabel(thinking.value, found) : "", room.disabled || !room.selectedOptions[0] ? "" : room.selectedOptions[0].textContent].filter(Boolean).join(" \u00b7 ") : "", tip: t("ts.new.model.tip.own")};
+    }
     const top = head(t("board.new.title"), {tip: t("board.new.fixed"), mark: filledMark});
     const modelRow = h("div", {class: "fm-grid3", hidden: ""},  // shown once the read says "Harness cost optimization" is off (or the board has no brain back end); on: the brain slider takes its place
       field(t("board.new.model"), model, errs.model, {cls: "new-model", tip: t("ui.form.model.tip")}), field(t("ui.form.thinking"), thinking, errs.thinking, {tip: t("ui.form.thinking.tip")}), field(t("board.new.context"), room, errs.context, {tip: t("desk.set.context.tip")}));
     // The brain slider (Harness cost optimization on): read for the kind, before the task exists (API §2); its level goes with Create as `think` (API §4) and the three fields are not sent.
     const slider = brain({kind: kind.value, think: preset && preset !== true && typeof preset.think === "number" ? {level: preset.think} : null});
     const brainRow = h("div", {class: "fm-field fm-brainrow", hidden: ""}, h("span", {class: "fm-label", title: t("ui.brain.tip")}, t("ui.brain.label")), slider.node);
-    if (preset && preset !== true && typeof preset.think === "number") slider.read();  // Retry: the level the person had set, read again with it
+    if (preset && preset !== true && typeof preset.think === "number") slider.restore(preset.think);  // Retry: the level the person had set, read again with it
     const harness = () => slider.mode() === "harness";
     slider.loaded.then(() => { brainRow.hidden = !harness(); modelRow.hidden = harness(); });
     const back = preset && preset.back ? h("button", {type: "button", class: "act"}, t("dock.back")) : null;
-    const view = SERVE.dialog([top.node, blocked,
+    const draftLine = h("p", {class: "fm-draft", hidden: ""});  // 1.9.2 (N3): "Draft from 14:32 · Clear"; only while a draft is kept
+    const view = SERVE.dialog([top.node, draftLine, blocked,
       h("div", {class: "fm-nt"},
         h("div", {class: "fm-ntf"},
-          h("div", {class: "fm-field"}, name, nameErr),
+          h("div", {class: "fm-field"}, h("div", {class: "fm-hl"}, h("span", {class: "fm-label"}, t("board.new.name")), nameHelp, nameCount), name, nameUsed, nameErr),
           h("div", {class: "fm-field"}, h("div", {class: "fm-hl"}, h("span", {class: "fm-label"}, t("board.new.text")), textHelp), text, textErr),
           h("div", {class: "fm-line"}, files.attach, files.picker, files.tray, h("span", {class: "fm-grow"}), h("div", {class: "chips fm-kinds", role: "group", "aria-label": t("board.new.kind")}, kindChips)),
           modelRow, brainRow, moreBtn, more),
         side),
-      SERVE.foot(said, [problem, back, go], eye)], false, {cls: "fm big new-wide", focus: preset && preset !== true && preset.text ? name : text});
+      SERVE.foot(said, [problem, back, go], h("span", {class: "fm-lead"}, eye, setBtn, setSum))], false, {cls: "fm big new-wide", focus: preset && preset !== true && preset.text ? name : text});
     files.zone(view.box);
     const body = (step) => ({step, name: name.value.trim(), kind: kind.value, source: source.value, text: grill.checked ? text.value.trimEnd() + "\n\nFirst use the skill generic-grill-me: ask me what is unclear." : text.value,
-      ...(harness() ? {think: slider.level()} : {model: model.value, thinking: thinking.value, context: sizes.chosen()}), lang: state.lang, domains: Array.from(state.domains), links: links.value, skill: state.skill});
+      ...(harness() ? {think: slider.level()} : {model: model.value, thinking: thinking.value, context: sizes.chosen()}), lang: state.lang, domains: Array.from(state.domains), links: linksOf(), settings: settingsBody(), title: display.value.trim(), skill: state.skill});
+    // The draft (1.9.2, N3): what is typed and chosen, in this browser, a moment after the last change and when the dialog closes; one draft, the line at the top says since when and has Clear. A form that a skill, Super or Retry filled
+    // in is not the draft (it is neither read from nor written to it). The attachments are not kept.
+    const draftNow = () => ({name: name.value, named: state.named, display: display.value, text: text.value, kind: kind.value, source: source.value, domains: Array.from(state.domains), lang: state.lang, grill: grill.checked,
+      settings: settingsBody(), links: linksOf(), ...(harness() && slider.changed() ? {think: slider.level()} : {})});
+    function showDraft(at) {
+      const ms = Date.parse(at);
+      draftLine.hidden = false;
+      draftLine.replaceChildren(t("ts.draft.line", {time: isNaN(ms) ? "" : stampWords(ms)}), " \u00b7 ", draftClear);
+    }
+    function saveNow() {
+      if (!state.plain || state.placing) return;
+      clearTimeout(state.draftTimer);
+      const found = draftNow();
+      if (!(found.name.trim() || found.text.trim() || found.display.trim() || panel.changes().count)) { draftStore.clear(); draftLine.hidden = true; state.saved = ""; return; }
+      const sig = JSON.stringify(found);
+      if (sig === state.saved) return;
+      const at = new Date().toISOString();
+      if (draftStore.write({...found, at})) { state.saved = sig; if (!draftLine.hidden) showDraft(at); }
+    }
+    function saveDraft() {
+      if (!state.plain || state.placing || state.closed || !state.options) return;
+      clearTimeout(state.draftTimer);
+      state.draftTimer = setTimeout(saveNow, 400);
+    }
+    function draftCleared() { clearTimeout(state.draftTimer); if (state.plain) draftStore.clear(); state.saved = ""; }
+    const justMade = (made) => { const found = panel.changes(); just.add(made, found.count, found.count ? found.tip : ""); };
+    const draftClear = h("button", {type: "button", class: "fm-link"}, t("ts.draft.clear"));
+    draftClear.addEventListener("click", () => {  // the form is as empty as a new one, and nothing is kept
+      draftStore.clear(); state.saved = ""; draftLine.hidden = true;
+      name.value = ""; state.named = false; display.value = ""; text.value = ""; kind.value = "dev"; paintKinds(); source.value = ""; state.domains.clear(); drawKb(); pickLang("en"); grill.checked = false;
+      panel.set(null); paintSettings(); clearErrs(); paintName(); paintMore(); refresh();
+      text.focus();
+    });
     // The knowledge base: the domains this repository's knowledge bases have. None ticked is a valid choice. When there are no domains the box says so and the dialog goes on.
     function drawKb() {
       const list = state.domainList;
@@ -579,10 +689,34 @@ const CHAT = (function () {
     const missing = () => [!name.value.trim() ? t("ui.form.new.miss.name") : "", !(text.value.trim() || state.skill) ? t("ui.form.new.miss.text") : ""].filter(Boolean);
     const sync = () => { go.disabled = state.busy || files.reading() || !state.options || !local() || (!state.pending && !state.ready); whyDim(); };
     const whyDim = () => { const lack = missing(); go.title = go.disabled && !state.busy ? [lack.length ? t("ui.form.new.missing", {what: lack.join(", ")}) : "", state.blocked, state.problem].filter(Boolean).join("\n") : ""; };  // the dim Create says in its hover card what is missing
-    const showErr = (key, message) => { const node = errs[key]; if (!node) return false; node.textContent = message; node.hidden = !message; node.closest(".fm-field") && node.closest(".fm-field").classList.toggle("bad", Boolean(message)); if (message && key === "links") openMore(true); return true; };
-    const clearErrs = () => { for (const key of Object.keys(errs)) showErr(key, ""); };
-    name.addEventListener("blur", () => showErr("name", name.value.trim() ? "" : t("ui.form.new.need.name")));
-    text.addEventListener("blur", () => showErr("text", text.value.trim() || state.skill ? "" : t("ui.form.new.need.text")));
+    // 1.9.2 (U3): a red line comes only from a Create that was refused (not from leaving a box, More or the ✕); a refusal about the settings panel (a connection that cannot be opened, a ticket) opens the panel with its reason.
+    const showErr = (key, message) => {
+      if (key === "settings" || key === "links") { if (message) { panel.open(); panel.error(message); } else panel.error(""); return true; }
+      const node = errs[key]; if (!node) return false;
+      node.textContent = message; node.hidden = !message; node.closest(".fm-field") && node.closest(".fm-field").classList.toggle("bad", Boolean(message));
+      if (message && key === "display") openMore(true);
+      return true;
+    };
+    const clearErrs = () => { for (const key of Object.keys(errs)) showErr(key, ""); showErr("settings", ""); };
+    // The line under the name: what Create will take, and, when a task of that name is there, the first free `<name>-2` to take instead. The counter says n/48 (amber over it).
+    const taken = () => new Set(((state.options && state.options.sources) || []).map((item) => String(item.name).toLowerCase()));
+    function paintName() {
+      const used = usedName(name.value), count = Array.from(name.value).length;
+      nameCount.textContent = count + "/" + NAME_MAX;
+      nameCount.classList.toggle("over", count > NAME_MAX);
+      nameCount.title = count > NAME_MAX ? t("ts.new.name.over", {n: NAME_MAX}) : "";
+      nameUsed.hidden = !used;
+      if (!used) { nameUsed.replaceChildren(); return; }
+      const parts = [t("ts.new.name.used", {name: used})];
+      if (taken().has(used.toLowerCase())) {
+        let free = used, n = 1;
+        const room = (tail) => used.slice(0, NAME_MAX - tail.length).replace(/-+$/, "") + tail;
+        while (taken().has(free.toLowerCase()) && n < 999) { n++; free = room("-" + n); }
+        const use = h("button", {type: "button", class: "fm-link"}, t("ts.new.name.use", {name: free}));
+        use.addEventListener("click", () => { name.value = free; state.named = true; paintName(); showErr("name", ""); refresh(); name.focus(); });
+        nameUsed.replaceChildren(parts[0] + " \u00b7 " + t("ts.new.name.taken") + " ", use);
+      } else nameUsed.replaceChildren(parts[0]);
+    }
     function levels() {
       const found = state.models.find((item) => item.id === model.value);
       const list = (found && found.thinking && found.thinking.levels) || [];
@@ -599,6 +733,7 @@ const CHAT = (function () {
     function refresh() {
       small();
       paintMore();
+      saveDraft();
       clearTimeout(state.timer);
       const mine = ++state.seq;  // an answer of an older preview never overwrites a newer one
       state.pending = true;
@@ -628,16 +763,30 @@ const CHAT = (function () {
         });
       }, 250);
     }
-    const close = () => { clearTimeout(state.timer); clearTimeout(state.retry); state.closed = true; state.seq++; waiting = null; view.close(); };
+    const close = () => { saveNow(); clearTimeout(state.timer); clearTimeout(state.retry); clearTimeout(state.draftTimer); state.closed = true; state.seq++; waiting = null; view.close(); };
     top.x.addEventListener("click", close);
     if (back) back.addEventListener("click", () => { close(); preset.back(); });
-    name.addEventListener("input", () => { state.named = Boolean(name.value.trim()); showErr("name", ""); refresh(); });
+    name.addEventListener("input", () => {
+      let raw = name.value;
+      if (/[^\u0000-\u007f]/.test(raw)) {  // another script cannot be a folder name: what was typed is the display name, and the folder name is made from the words of the description (or left to type)
+        const typed = state.lastAuto ? raw.split(state.lastAuto).join("") : raw;  // the name made from the description may already be in the box: only what was just typed is the display name
+        if (!display.value.trim() || state.movedTitle) { display.value = ((state.movedTitle ? display.value : "") + typed.trim()).slice(0, TITLE_MAX); state.movedTitle = true; }  // each character typed after the first goes on after it
+        raw = autoName(text.value); state.lastAuto = raw; state.named = false; name.value = raw;
+        openMore(true); nameUsed.title = t("ts.new.name.moved");
+      } else {
+        state.lastAuto = "";
+        const at = name.selectionStart, fixed = fixName(raw);
+        if (fixed !== raw) { name.value = fixed; try { name.setSelectionRange(Math.max(0, at - (raw.length - fixed.length)), Math.max(0, at - (raw.length - fixed.length))); } catch (error) { /* the caret stays at the end */ } }
+        state.named = Boolean(name.value.trim());
+      }
+      showErr("name", ""); paintName(); paintMore(); refresh();
+    });
+    display.addEventListener("input", () => { state.movedTitle = false; showErr("display", ""); paintMore(); refresh(); });
     text.addEventListener("input", () => {
-      if (!state.named) name.value = autoName(text.value);  // the name follows the first words until the person types one
+      if (!state.named) { name.value = autoName(text.value); state.lastAuto = name.value; paintName(); }  // the name follows the first words until the person types one
       showErr("text", "");
       refresh();
     });
-    links.addEventListener("input", () => { showErr("links", ""); refresh(); });
     for (const control of [source, thinking]) control.addEventListener("change", () => { showErr("thinking", ""); refresh(); });
     model.addEventListener("change", () => { state.touched.model = true; showErr("model", ""); showErr("thinking", ""); showErr("context", ""); levels(); rooms(""); keepPick(); refresh(); });
     thinking.addEventListener("change", () => { state.touched.thinking = true; keepPick(); });
@@ -656,6 +805,8 @@ const CHAT = (function () {
       const sent = body("act");
       ask("/api/create", {...sent, attachments: files.list()}).then((found) => {
         clearTimeout(state.timer);
+        state.placing = true; draftCleared();  // 1.9.2 (N3): made: the draft is done with
+        justMade(found.name || sent.name);
         if (found.pending) { close(); SERVE.done(); return; }  // 1.8.7: VS Code makes the chat in the background; the answer is only "handed over", so nothing here says it is made. The "Being created" row says where it is.
         const done = h("button", {type: "button", class: "act primary"}, t("board.new.close"));
         done.addEventListener("click", () => { close(); SERVE.done(); });
@@ -673,10 +824,12 @@ const CHAT = (function () {
     // the form again with it. An answer that fails turns the row red with the server's reason (ACTIONS.run); one that is ok changes nothing here: the server's `making` entry or the row takes the place.
     function place() {
       const sent = {...body("act"), attachments: files.list()};
-      const form = {name: name.value.trim(), kind: kind.value, domains: Array.from(state.domains), text: text.value, skill: state.skill, thinking: thinking.value, source: source.value, links: links.value, lang: state.lang, grill: grill.checked, model: model.value, context: sizes.chosen(), ...(harness() ? {think: slider.level()} : {})};
+      const form = {name: name.value.trim(), display: display.value.trim(), settings: settingsBody(), kind: kind.value, domains: Array.from(state.domains), text: text.value, skill: state.skill, thinking: thinking.value, source: source.value, links: linksOf(), lang: state.lang, grill: grill.checked, model: model.value, context: sizes.chosen(), ...(harness() ? {think: slider.level()} : {})};
       const at = new Date().toISOString();
+      state.placing = true;  // 1.9.2 (N3): the form closes now and the draft stays until the board says the task was made; a refusal keeps it (and Retry opens the form from the row)
+      justMade(form.name);
       close();
-      ACTIONS.run({path: "/api/create", body: sent, pending: {name: form.name, kind: form.kind, act: "create", since: at, form}}).then(() => SERVE.done(), () => { /* the row says it */ });
+      ACTIONS.run({path: "/api/create", body: sent, pending: {name: form.name, kind: form.kind, act: "create", since: at, form}}).then(() => { draftCleared(); SERVE.done(); }, () => { /* the row says it */ });
     }
     // The options answer fills source, model, thinking, the knowledge base and the link types. It never resets what the person has already picked (kind, source, model, thinking), and it can come again (F4).
     function fill(found) {
@@ -697,16 +850,15 @@ const CHAT = (function () {
       if (first) {
         state.domainList = Array.isArray(found.domains) ? found.domains : [];
         state.linkTypes = Array.isArray(found.link_types) ? found.link_types : [];
-        if (state.linkTypes.length) links.placeholder = state.linkTypes.slice(0, 2).map((one) => one.type + ":" + (one.example || "id")).join(" ");  // a sample of a type that is really there (F1 L6)
-        for (const one of state.linkTypes) {  // a click puts the type in, ready for the number
-          const chip = h("button", {type: "button", class: "chip", title: (one.label || one.type) + " · " + one.toolpack}, one.type + ":");
-          chip.addEventListener("click", () => { links.value = (links.value.trim() ? links.value.trim() + " " : "") + one.type + ":"; links.focus(); refresh(); });
-          linkKinds.append(chip);
-        }
         drawKb();
-        const filled = preset === true ? (found.sample && found.sample.name ? {...found.sample, note: t("board.new.sample")} : null) : preset;
+        const stored = state.plain ? draftStore.read() : null;  // 1.9.2 (N3): a plain New task opens with the draft of this browser, when there is one
+        const filled = preset === true ? (found.sample && found.sample.name ? {...found.sample, note: t("board.new.sample")} : null) : stored || preset;
         if (filled) {
-          if (filled.name) { name.value = filled.name; state.named = true; }
+          if (filled.name) { name.value = filled.name; state.named = stored && typeof filled.named === "boolean" ? filled.named : true; }
+          if (filled.display) display.value = filled.display;
+          if (filled.settings) panel.set(filled.settings);
+          if (filled.links) panel.set({...panel.state(), tickets: String(filled.links).replace(/,/g, " ").split(/\s+/).filter(Boolean)});
+          if (typeof filled.think === "number") slider.restore(filled.think);
           if (filled.kind && KINDS.includes(filled.kind)) { kind.value = filled.kind; paintKinds(); slider.kind(filled.kind); }
           for (const domain of filled.domains || []) {  // a domain that has no folder yet is offered here too: a `kb` task may learn it
             const same = state.domainList.find((item) => item.toLowerCase() === domain.toLowerCase());
@@ -716,7 +868,6 @@ const CHAT = (function () {
           drawKb();
           text.value = filled.text || "";
           if (filled.source && [...source.options].some((option) => option.value === filled.source)) source.value = filled.source;  // 1.9.x: a form opened again by Retry
-          if (filled.links) links.value = filled.links;
           if (filled.lang) pickLang(filled.lang);
           if (filled.grill) grill.checked = true;
           state.skill = filled.skill || "";  // the server makes "Use the skill", or the /<skill> it sends once the task is open (1.8.2)
@@ -724,7 +875,9 @@ const CHAT = (function () {
           if (filled.thinking && [...thinking.options].some((option) => option.value === filled.thinking)) thinking.value = filled.thinking;  // a skill that needs it sets the thinking; the model stays the person's
           if (filled.note) { filledMark.hidden = false; filledMark.title = filled.note; filledMark.setAttribute("aria-label", filled.note); }  // super agent, a skill, the sample: a mark beside the title, its words on hover
           if (filled.failed) { const key = fieldOf(filled.failed, {name: filled.name}); if (key) showErr(key, filled.failed); said.replaceChildren(h("p", {role: "alert"}, key ? t("ui.form.new.notmade") : t("waits.pending.failed.form", {error: filled.failed}))); }  // 1.9.x: Retry of a row that was not created: why, under its field when it is about one
-          if ([filled.source, (filled.domains || []).length, filled.links, filled.lang && filled.lang !== "en", filled.grill].some(Boolean)) openMore(true);
+          if ([filled.display, filled.source, (filled.domains || []).length, filled.lang && filled.lang !== "en", filled.grill].some(Boolean)) openMore(true);
+          paintName(); paintSettings();
+          if (stored) { state.saved = JSON.stringify(draftNow()); showDraft(stored.at); }
         }
       }
       state.offline = !found.ready;
@@ -958,5 +1111,5 @@ const CHAT = (function () {
     return card;
   }
 
-  return {panel, stop, withdraw, create, seen, confirm, question, card, fileTray, modelPick, brain, brainName, decided: () => decided};
+  return {panel, stop, withdraw, create, seen, confirm, question, card, fileTray, modelPick, brain, brainName, just, decided: () => decided};
 })();

@@ -2286,6 +2286,9 @@ class Board:
             except Exception:  # noqa: BLE001 - the call is approved; a missing line must not undo it in the person's eyes
                 pass
         noted(self.root, result.get("task") or task, action)
+        armed = step == "act" and action == "approve-plan" and not no_wake and self.autorun_armed(str(result.get("task") or task))  # 1.9.2 (N2): "Autorun after the plan is approved" was chosen in New task
+        if armed:
+            no_wake = True  # the agent is not woken as for a plain approval: autorun starts it with its own order (or, when autorun cannot start, `autorun_after_plan` wakes it as before)
         if step == "act" and action == "approve-plan" and no_wake:  # 1.8: the plan is approved, the agent is not woken: the person starts autorun next. The task notes it; the "go on" mark stays
             try:
                 with task_ops.locked(self.root, task_ops.resolve(self.root, str(result.get("task") or task))) as held:
@@ -2293,6 +2296,8 @@ class Board:
             except Exception:  # noqa: BLE001 - the plan is approved; a missing line must not undo it
                 pass
             result["agent"] = "none"
+            if armed:
+                result["agent"] = self.autorun_after_plan(str(result.get("task") or task), words)
         elif step == "act" and action in WAKING:  # 1.7.38, C13 RB-2: a decision that moves the task on wakes the agent by itself, as an approved call does: no second click on "tell the agent"
             if think is not None:
                 self.think_keep(str(result.get("task") or task), think)
@@ -3013,6 +3018,8 @@ class Board:
         task, found = self.target(data)
         made = self.message(task, found, data)
         why = self.link.check(task, "send")
+        if why == "unbound" and not self.chat_in_making(task):
+            why = ""  # 1.9.2 (U14): the board makes the chat when the message goes (`placed`): nothing to refuse
         return {"text": made["text"], "kind": made["kind"], "lang": made["lang"], "reply": made["reply"], "notes": len(made["notes"]), "drafts": len(made["draft_ids"]), "blocked": self.refusal(why) if why else "", "model": chatsend.model_of(found) or {}}
 
     # --- where a message of the board goes (1.9, layer 2 of the long-task cost plan) -------------------------------------------
@@ -3032,8 +3039,10 @@ class Board:
         Returns `{done, kind, text, model, think, place}`: `kind` `new-chat` and `text` the first message for a new chat. Only a plain send of an idle chat is placed; a question's answer (`say`), and any
         failure of the placing itself, go to the chat the task has, as before 1.9. A host that refuses raises as it always did."""
         place: Optional[Dict[str, Any]] = None
+        if job == "send" and self.link.check(task, "send") == "unbound" and not self.chat_in_making(task):  # 1.9.2 (U14): no chat is linked: the message makes one (the same new chat as "go on in a new chat") and goes at once
+            place = {"chat": "new", "reason": "no_chat", "history": 0.0, "reread": 0.0, "compact_line": 0.0, "new_line": 0.0}
         try:
-            if job == "send":
+            if job == "send" and place is None:
                 held = thinkfacts.rules(self.root)
                 facts = thinkfacts.collect_live(self.root, self.link, task, found, False, held)
                 place = thinkfacts.place_of(self.root, task, found, facts, held, self.chat_in_making(task))
@@ -3229,6 +3238,8 @@ class Board:
         except CommandError:
             resolved, exists = name, False
         if not name.strip() or (not exists and not self.link.guard_of(name)):
+            if name.strip() and name in self.link.waiting_names():
+                return {"guard": "on", "made": True}  # 1.9.2 (F2): a second press (or another page's) after the first one turned it on and made the chat: nothing is refused, it is being made
             raise CommandError(self.refusal("setting"))  # no task, and no refused new task of that name
         task = resolved if exists else name
         if exists:
@@ -3330,6 +3341,32 @@ class Board:
             main = (options.get("picked") or {}).get("main_message") or {}  # the flow model when review is on; else none named: the chat keeps its own
         self.link.start_order(task, main)
         return result
+
+    def autorun_armed(self, task: str) -> bool:
+        """1.9.2 (N2): did the person choose "Autorun after the plan is approved" for this task (`tasklife.AUTORUN_PLAN_KEY`) and has autorun not started since? Never raises."""
+        try:
+            return bool((task_ops.read(self.root, task_ops.resolve(self.root, task)) or {}).get(tasklife.AUTORUN_PLAN_KEY))
+        except Exception:  # noqa: BLE001 - not known: the plain approval
+            return False
+
+    def autorun_after_plan(self, task: str, words: str = "") -> str:
+        """1.9.2 (N2): the plan was just approved on a task that had autorun armed in New task: the mark is taken away (one try), then autorun starts with the picks left to the routing (`autorun_start_run`, no
+        picks given: `auto`). When it cannot start (cost optimization is off and a pick is missing, no chat, no open step), the history says why and the agent is woken as after any approval, so the task goes on by hand.
+        Returns what the page's card says about the agent: `autorun` or `sending`."""
+        name = task_ops.resolve(self.root, task)
+        try:
+            with task_ops.locked(self.root, name) as held:
+                held.pop(tasklife.AUTORUN_PLAN_KEY, None)
+            self.autorun_start_run(name, {}, self.link.model_list(), self.autorun_can_start(name))
+            return "autorun"
+        except Exception as error:  # noqa: BLE001 - autorun is an extra: whatever stops it, the approval stands and the agent goes on
+            try:
+                with task_ops.locked(self.root, name) as held:
+                    task_ops.note(held, "autorun-plan", "not started: " + str(error)[:200])
+            except Exception:  # noqa: BLE001
+                pass
+            self.wake_soon(name, words)
+            return "sending"
 
     def autorun_can_start(self, task: str) -> bool:
         """What `autorun_start_run` would refuse, looked at before `POST /api/subagents` stores review, workers or credits: the task is open and has no live run, the chat can be set up, the agent is not in the middle of a turn (VS Code's word
@@ -3529,7 +3566,15 @@ class Board:
             sources.append({"name": task_ops.name_of(folder), "kind": str(found.get("kind") or ""), "status": str(found.get("status") or "")})
         return {"ready": bool(status["ready"]), "why": status["why"], "models": self.link.model_list(), "kinds": list(tasks.KINDS), "sources": sources,
                 "limit": chatnew.MAX_TEXT, "link_types": toolpacks.link_types(self.root),
+                "connections": self.start_connections(), "review_max": taskreview.settings(self.root)["max_n"], "workers_max": subagents_state.settings(self.root)["max_workers"],  # 1.9.2 (N2): what the settings panel of the form offers
                 "domains": intake.kb_domains(self.root)}  # the knowledge base domains a task may be about (none is a choice); empty: no knowledge base has one
+
+    def start_connections(self) -> List[Dict[str, Any]]:
+        """1.9.2 (N2): the connections the settings panel of New task lists, the same rows as the task page's Environments (`taskdesk.allow_view`: name, group, env, why it cannot be opened, access). A helper: a list that cannot be read gives none."""
+        try:
+            return list(taskdesk.allow_view(self.root, {}).get("all") or [])
+        except Exception:  # noqa: BLE001 - the panel then says there is no connection
+            return []
 
     def create(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """`step` options: what the dialog offers. `preview`: the first message, whole, and whether it can go now. `act`: make the chat in VS Code and send it. Every field is checked here again."""
@@ -3546,11 +3591,14 @@ class Board:
         thinkfacts.plan_new(self.root, self.link, plan, data.get("think"))  # (1.9) the harness picks the model of the first message from the level, unless the person picks models
         text = chatnew.first_message(plan)
         files = self.files_of(data)
+        tasklife.stash_start(self.root, plan["name"], plan.get("start"))  # 1.9.2 (N2): what the person chose in the form waits for `task new`, which puts it on the task in the call that makes it (empty: an earlier try's file goes)
         try:
             done = self.link.create(plan, text, files, cid=str(data.get("cid") or ""))  # 1.9.x: the page's cid goes into `making` and the row, a malformed one is dropped there
         except vslink.Refused as error:
+            tasklife.stash_start(self.root, plan["name"], None)
             raise CommandError(say(f"create.refused.{error.why}")) from None
         except Exception as error:  # noqa: BLE001 - the host said no: what kind of error, and the host's own words (not those of another error: they may hold a path)
+            tasklife.stash_start(self.root, plan["name"], None)
             raise CommandError(say("create.refused.host", why=host_words(error))) from None
         if done.get("pending"):  # 1.8.7: handed to VS Code; the board's "being created" shows how it goes, with no time limit
             return {"created": True, "pending": True, "name": plan["name"], "initiator": "", "warn": "", "unchecked": False, "text": text, "then": plan.get("then") or "", "model": plan["model"] or {}}

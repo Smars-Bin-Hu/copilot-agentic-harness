@@ -203,6 +203,7 @@ class GuardLinkTests(LinkCase):
         patch = mock.patch.object(judgeguard, "extension_problem", return_value="")
         patch.start()
         self.addCleanup(patch.stop)
+        self.link.auto_on_at = time.monotonic()  # 1.9.2 (F2): the board has just tried to turn extensions on by itself; the tests of the refusal and of its button start from there (the automatic try has its own test below)
 
     def presence(self, session_id: str) -> Dict[str, Any]:
         self.asked_ids.append(session_id)
@@ -226,6 +227,27 @@ class GuardLinkTests(LinkCase):
         self.link.start()
         self.assertTrue(until(lambda: self.link.status()["bound"] == 1), self.link.status())
         self.assertTrue(until(lambda: self.chat in self.link.chats))
+
+    def test_the_board_turns_the_hosts_extensions_on_by_itself_before_the_first_send_and_asks_once_a_minute(self) -> None:
+        """1.9.2 (F2): a fresh host has extensions off, and the first task was refused for it. The board now tells the host to load them (as the button of the row would) and the send goes; a host that keeps them off is asked again only after a minute."""
+        self.link.auto_on_at = -vslink.AUTO_ON_EVERY
+        self.bound()
+        self.link.dispatch("send", TASK, "hello")
+        self.assertTrue(until(lambda: [action for action in self.told() if action["type"] == "chat/turnStarted"]), self.told())
+        self.assertEqual([action["config"] for action in self.told() if action["type"] == "root/configChanged"], [{"canvasesEnabled": True}])
+        self.assertNotIn("guard", self.link.chat_of(TASK))  # nothing was refused: no row says anything
+        self.link.dispatch("send", TASK, "again") if until(lambda: self.link.check(TASK, "send") == "") else None
+        self.assertEqual(len([action for action in self.told() if action["type"] == "root/configChanged"]), 1)
+
+    def test_a_host_that_keeps_the_setting_off_is_asked_once_and_the_refusal_stands(self) -> None:
+        self.link.auto_on_at = -vslink.AUTO_ON_EVERY
+        self.accepts = False  # the host does not take it (a policy it did not say)
+        self.bound()
+        with self.assertRaises(vslink.Refused) as caught:
+            self.link.dispatch("send", TASK, "hello")
+        self.assertEqual(caught.exception.why, "unguarded")
+        self.assertEqual(len([action for action in self.told() if action["type"] == "root/configChanged"]), 1)
+        self.assertEqual(self.link.chat_of(TASK)["guard"]["why"], "off")
 
     def test_a_send_is_refused_while_extensions_are_off_and_the_reason_is_kept_for_the_task(self) -> None:
         self.bound()

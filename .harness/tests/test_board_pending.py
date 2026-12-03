@@ -82,6 +82,7 @@ const ask = (path, sent) => { asked.push([path, sent]); return Promise.resolve({
 const sync = () => {}, said = h("div"), view = {box: h("div"), inform() {}}, waiting = null;
 const go = h("button");
 const model = {value: ""}, sizes = {chosen: () => ""}, clearErrs = () => {}, harness = () => false, slider = {level: () => 0};  // (forms) the model and the window ride on the row too, so Retry keeps them
+const display = {value: " Shown name "}, settingsBody = () => ({writes: ["walk-dev"], review: 1, workers: 1, credits: null, autorun: false}), linksOf = () => links.value, justMade = () => {}, draftCleared = () => {};  // 1.9.2 (N2, N3, F5): the display name, the panel's choices, the tickets, the Just made mark and the draft ride on the press too
 """
 
 BOARD_FAKES = r"""

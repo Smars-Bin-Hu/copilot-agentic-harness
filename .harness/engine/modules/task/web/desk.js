@@ -1030,24 +1030,15 @@
 
   // "Open to the agent" (1.7.6; by connection since 1.7.38; 1.8.51: pick from every connection): since the front-end rework a section of the This task window (openTaskSettings): a switch for each
   // connection; Apply opens exactly the ones switched on (`task allow`, runner `set`, no code). QAT and PROD switch on only when declared read-only. The linked items keep their own switch.
-  const DOOR = ["M3 14V3.5A1.5 1.5 0 0 1 4.5 2h5A1.5 1.5 0 0 1 11 3.5V14", "M11 6h2.5v8H11", "M3 14h10.5", "M8 8.5h.01"];
+  const DOOR = TASKSET.paths.door;
+  const LINK = TASKSET.paths.link;
 
   // --- This task (F8): one window for what was the row of pills at the head: Environments (a switch each), Checks (a stepper), Brain & tickets. Nothing changes until Apply;
   // Apply runs each change as the old pills did (task allow, review set, task link), one after the other, and the window closes when all went through.
-  const SHIELD_OK = ["M8 1.8l4.8 1.9v3.7c0 3-2 5.5-4.8 6.8-2.8-1.3-4.8-3.8-4.8-6.8V3.7L8 1.8z", "M5.8 8l1.6 1.6 2.9-3"];
-  const SHIELD_PAUSE = ["M8 1.8l4.8 1.9v3.7c0 3-2 5.5-4.8 6.8-2.8-1.3-4.8-3.8-4.8-6.8V3.7L8 1.8z", "M6.8 6v4M9.2 6v4"];
-  const BAN = ["M8 14a6 6 0 1 0 0-12 6 6 0 0 0 0 12z", "M3.8 3.8l8.4 8.4"];
-  const ARROW_OUT = ["M6 3.5h6.5V10", "M12.5 3.5L4 12"];
-  const LINK = ["M6.5 9.5l3-3", "M7.2 4.8l1-1a2.6 2.6 0 0 1 3.7 3.7l-1 1", "M8.8 11.2l-1 1a2.6 2.6 0 0 1-3.7-3.7l1-1"];
+  // 1.9.2 (N2): the window's parts are drawn by tasksettings.js (TASKSET), which New task's sliders icon draws too: the shell, the Environments block in the U2 look, the linked tickets. What Apply does is here.
   let settingsOpen = null;
-  function toggle(on, label, disabled) {
-    const box = h("input", {type: "checkbox", role: "switch", class: "tk-switch", "aria-label": label, disabled: disabled ? "disabled" : null});
-    box.checked = Boolean(on);
-    return box;
-  }
   function openTaskSettings() {
     if (settingsOpen) return;
-    const opener = document.activeElement;
     const info = full.settings, allow = desk.allow || {}, every = Array.isArray(allow.all) ? allow.all : [], links = allow.links;
     const live = served() && !saved;
     const open = live && full.status === "open";
@@ -1055,20 +1046,8 @@
     const think = brainOf();
     const errors = h("p", {class: "bad tk-dlg-err", role: "alert"});
     // Environments
-    const boxes = new Map();
-    const stateIcon = (item) => {
-      const why = item.why ? t("desk.set.open.why." + item.why, {name: item.name}) : "";
-      const [paths, cls, word] = item.why === "locked" || item.why === "no" ? [BAN, "", t("desk.set.open.why.short." + item.why)] : item.why === "read-only" ? [SHIELD_PAUSE, "warm", t("desk.set.open.why.short.read-only")] : item.access ? [SHIELD_OK, "", t("desk.set.open.readonly")] : [null, "", ""];
-      return paths ? h("span", {class: "tk-envst " + cls, tabindex: "0", title: [word, why].filter(Boolean).join("\n")}, icon(paths, 14)) : h("span", {class: "tk-envst"});
-    };
-    const envRows = every.map((item) => {
-      const box = toggle(item.open, item.name, !canAllow || (item.why && !item.open));
-      boxes.set(item.name, {box, was: Boolean(item.open)});
-      return h("label", {class: "tk-row" + (item.why && !item.open ? " off" : ""), title: item.group || ""}, h("span", {class: "tk-row-n"}, h("b", null, item.name), item.env ? tag(item.env.toUpperCase(), item.env === "prod" ? "hot" : "") : null), stateIcon(item), box);
-    });
-    const linkBox = links ? toggle(links.open, t("desk.set.open.links"), !canAllow) : null;
-    if (links) envRows.push(h("label", {class: "tk-row", title: links.open ? t("desk.set.open.links.on.tip", {systems: links.systems.join(", ")}) : t("desk.set.open.links.off.tip", {systems: links.systems.join(", ")})},
-      h("span", {class: "tk-row-n"}, h("b", null, t("desk.set.open.links")), h("span", {class: "sub"}, links.refs.join(", "))), h("span", {class: "tk-envst"}), linkBox));
+    const envs = TASKSET.environments({envs: every, links, can: canAllow});
+    const boxes = envs.boxes, linkBox = envs.linkBox;
     // Subagents (F42): the checks, the workers and autorun are set in their own window (subagents.js); here one line says what is on, and its button opens that window
     const closed = full.status === "closed";
     const checksNow = info ? (closed ? info.after_n || 0 : info.n || 0) : 0;
@@ -1081,65 +1060,27 @@
     const range = slider ? slider.node : null;
     // Tickets: chips with x, a box and Link; added and taken away on Apply
     const now = (desk.links || []).map((item) => item.ref);
-    const keep = new Set(now), added = [];
-    const chips = h("div", {class: "tk-chips"});
-    const paintChips = () => fill(chips, [...now.filter((ref) => keep.has(ref)), ...added].map((ref) => {
-      const item = (desk.links || []).find((one) => one.ref === ref);
-      const off = h("button", {type: "button", class: "tk-chip-x", "aria-label": t("desk.links.remove") + " " + ref, title: t("desk.links.remove"), disabled: canLink ? null : "disabled"}, "×");
-      off.addEventListener("click", () => { if (keep.has(ref)) keep.delete(ref); else added.splice(added.indexOf(ref), 1); paintChips(); });
-      const body = item && item.url ? h("a", {href: item.url, target: "_blank", rel: "noopener noreferrer", title: [item.label ? item.label + " " + item.id : ref, item.url].join("\n")}, icon(ARROW_OUT, 11), ref) : h("span", {title: item ? t("desk.link.nourl") : t("desk.rw.set.tickets.new")}, ref);
-      return h("span", {class: "tk-chip" + (item ? "" : " new")}, body, off);
-    }));
-    paintChips();
-    const types = desk.link_types || [];
-    const ticketIn = h("input", {type: "text", class: "tk-ticket-in", maxlength: 80, autocomplete: "off", spellcheck: "false", placeholder: types.length ? types[0].type + ":300100" : t("desk.links.ph"), "aria-label": t("desk.links.add"), disabled: canLink ? null : "disabled"});
-    const ticketSay = h("p", {class: "bad tk-field-err"});
-    const linkGo = h("button", {type: "button", class: "act big", disabled: canLink ? null : "disabled"}, t("desk.links.go"));
-    const addTicket = () => {
-      const ref = ticketIn.value.trim(), kind = ref.split(":")[0];
-      ticketSay.textContent = "";
-      if (!ref) return;
-      if (!LINK_FORM.test(ref)) { ticketSay.textContent = /^[a-z][a-z0-9]{0,15}:[A-Za-z0-9._#/-]+$/.test(ref) ? t("desk.links.long") : t("desk.links.bad"); return; }
-      if (types.length && !types.some((one) => one.type === kind)) { ticketSay.textContent = t("desk.links.type", {type: kind, types: types.map((one) => one.type).join(", ")}); return; }
-      if (now.includes(ref)) keep.add(ref); else if (!added.includes(ref)) added.push(ref);
-      ticketIn.value = ""; paintChips();
-    };
-    linkGo.addEventListener("click", addTicket);
-    ticketIn.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); addTicket(); } });
+    const tix = TASKSET.tickets({now, items: desk.links || [], types: desk.link_types || [], can: canLink});
+    const keep = tix.keep, added = tix.added, ticketIn = tix.input, ticketSay = tix.say;
     // the window
-    const section = (paths, title, tip, rows) => h("section", {class: "tk-dlg-sec"}, h("h3", {class: "tk-dlg-h", tabindex: "0", title: tip}, icon(paths, 15), title), rows);
+    const section = TASKSET.section;
     const cancel = h("button", {type: "button", class: "act big"}, t("desk.set.open.cancel"));
     const apply = h("button", {type: "button", class: "act hot live big"}, t("desk.set.open.apply"));
-    const x = h("button", {type: "button", class: "tk-icon tk-dlg-x", "aria-label": t("board.serve.cancel")}, icon(["M4 4l8 8M12 4l-8 8"], 14));
-    const dialog = h("div", {class: "tk-dlg", role: "dialog", "aria-modal": "true", "aria-label": t("desk.rw.set.title")},
-      h("div", {class: "tk-dlg-top"}, h("div", null, h("h2", null, t("desk.rw.set.title")), h("p", {class: "sub"}, t("desk.rw.set.sub"))), x),
-      h("div", {class: "tk-dlg-body"},
-        section(DOOR, t("desk.rw.set.envs"), [t("desk.set.open.tip.pick"), t("desk.set.open.account"), canAllow ? "" : t("desk.set.open.cannot")].filter(Boolean).join("\n\n"),
-          envRows.length ? envRows : h("p", {class: "sub"}, t("desk.set.open.none.listed"))),
+    const win = TASKSET.dialog({title: t("desk.rw.set.title"), sub: t("desk.rw.set.sub"), errors, foot: [cancel, apply], onClose: () => { settingsOpen = null; },
+      body: [
+        section(DOOR, t("desk.rw.set.envs"), [t("desk.set.open.tip.pick"), t("desk.set.open.account"), canAllow ? "" : t("desk.set.open.cannot")].filter(Boolean).join("\n\n"), envs.node),
         section(AGENT_ICON, t("desk.sa.title"), [t("desk.sa.title.tip"), t(closed ? "desk.rv.after.hint" : "desk.rv.hint"), t("desk.rv.cost"), desk.past ? t("desk.rv.current", {round: full.round}) : ""].filter(Boolean).join("\n\n"),
           h("div", {class: "tk-row"}, h("span", {class: "tk-row-n"}, closed ? h("b", null, t("desk.rv.after")) : null, teamLine), teamGo)),
         section(think ? BRAIN : LINK, think ? t("desk.rw.set.brain.h") : t("desk.rw.set.tickets"), t("desk.rw.set.brain.tip"),
           [range ? h("div", {class: "tk-row"}, h("span", {class: "tk-row-n"}, h("b", null, t("desk.rw.set.brain"))), h("span", {class: "tk-brain-ctl"}, range)) : null,
-            h("div", {class: "tk-row tk-row-col"}, think ? h("b", null, t("desk.rw.set.tickets")) : null, chips, h("div", {class: "tk-ticket-add"}, ticketIn, linkGo), ticketSay)])),
-      errors, h("div", {class: "tk-dlg-foot"}, cancel, apply));
-    const scrim = h("div", {class: "tk-dlg-scrim"}, dialog);
-    const close = () => { scrim.remove(); settingsOpen = null; document.removeEventListener("keydown", onKey, true); if (opener && opener.focus) opener.focus(); };
-    const onKey = (event) => {
-      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); return; }
-      if (event.key !== "Tab") return;
-      const all = [...dialog.querySelectorAll("button:not([disabled]),a[href],input:not([disabled]),[tabindex='0']")].filter((node) => node.offsetParent !== null);
-      if (!all.length) return;
-      const first = all[0], last = all[all.length - 1];
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); } else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-    };
-    document.addEventListener("keydown", onKey, true);
-    scrim.addEventListener("mousedown", (event) => { if (event.target === scrim) close(); });
-    x.addEventListener("click", close);
+            h("div", {class: "tk-row tk-row-col"}, think ? h("b", null, t("desk.rw.set.tickets")) : null, tix.chips, h("div", {class: "tk-ticket-add"}, tix.input, tix.go), tix.say)])]});
+    const close = win.close;
+    settingsOpen = close;
     cancel.addEventListener("click", close);
     const changes = () => {
       const steps = [];
-      const wanted = [...boxes].filter(([, one]) => one.box.checked).map(([name]) => name);
-      if ([...boxes].some(([, one]) => one.box.checked !== one.was)) steps.push(() => ACTIONS.call("/api/act", {action: "task allow", task: desk.name, env: wanted.join(","), runner: "set", step: "act"}, {act: "allow"}));
+      const wanted = envs.wanted();
+      if (envs.changed()) steps.push(() => ACTIONS.call("/api/act", {action: "task allow", task: desk.name, env: wanted.join(","), runner: "set", step: "act"}, {act: "allow"}));
       if (linkBox && linkBox.checked !== Boolean(links.open)) steps.push(() => ACTIONS.call("/api/act", {action: "task allow", task: desk.name, env: "links", runner: linkBox.checked ? "on" : "off", step: "act"}, {act: "allow"}));
       if (slider && slider.changed()) steps.push(() => ACTIONS.call("/api/think", {task: desk.name, step: "set", level: slider.level()}, {act: "setting"}));  // API §2: kept on the task; the next message goes with it
       for (const ref of now.filter((one) => !keep.has(one))) steps.push(() => ACTIONS.call("/api/act", {action: "task link", task: desk.name, env: ref, runner: "off", step: "act"}, {act: "task link"}));
@@ -1147,7 +1088,7 @@
       return steps;
     };
     apply.addEventListener("click", () => {
-      if (ticketIn.value.trim()) { addTicket(); if (ticketSay.textContent) return; }
+      if (tix.pending()) { tix.add(); if (ticketSay.textContent) return; }
       const steps = changes();
       if (!steps.length) { close(); return; }
       apply.disabled = true; cancel.disabled = true; errors.textContent = "";
@@ -1159,10 +1100,6 @@
       if (changes().length) { errors.textContent = t("desk.sa.first"); return; }
       close(); openSubagents();
     });
-    document.body.append(scrim);
-    settingsOpen = close;
-    const first = dialog.querySelector("input:not([disabled]),button.tk-sa-go:not([disabled])") || apply;
-    first.focus();
   }
 
   // Subagents (F42–F66): the window of subagents.js, opened from the This task window and from the autorun control. It gets what this page knows; the rest it reads itself.

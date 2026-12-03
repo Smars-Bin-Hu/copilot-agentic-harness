@@ -622,13 +622,13 @@ class DeskTests(ServeCase):
 
     def test_the_board_asks_for_its_rows_and_they_hold_the_closed_tasks_too(self) -> None:
         self.prompt("hello", session="s-done")
-        self.new(name="done_one", kind="qa", session="s-done")
-        task_ops.close(self.root, "done_one")
+        self.new(name="done-one", kind="qa", session="s-done")
+        task_ops.close(self.root, "done-one")
         status, data, _headers = self.request("POST", "/api/board", {})
         self.assertEqual(status, 200)
         rows = {row["name"]: row for row in data["rows"]}
-        self.assertEqual((rows["job1"]["status"], rows["done_one"]["status"], data["hidden"]), ("open", "closed", 0))
-        self.assertIsNotNone(rows["done_one"]["brief"])
+        self.assertEqual((rows["job1"]["status"], rows["done-one"]["status"], data["hidden"]), ("open", "closed", 0))
+        self.assertIsNotNone(rows["done-one"]["brief"])
         self.assertEqual(self.request("POST", "/api/board", {}, header=False)[0], 403)  # as every other request: the header is needed
 
     def test_a_paired_browser_archives_closed_tasks_from_the_page_and_nothing_else_does(self) -> None:
@@ -636,24 +636,24 @@ class DeskTests(ServeCase):
         from pathlib import Path
 
         self.prompt("hello", session="s-arch")
-        self.new(name="to_shelf", kind="qa", session="s-arch")
-        task_ops.close(self.root, "to_shelf")
+        self.new(name="to-shelf", kind="qa", session="s-arch")
+        task_ops.close(self.root, "to-shelf")
         holder = tempfile.TemporaryDirectory()
         self.addCleanup(holder.cleanup)
         shelf = Path(holder.name) / "shelf"
-        asked = {"tasks": ["to_shelf"], "to": str(shelf), "step": "preview"}
+        asked = {"tasks": ["to-shelf"], "to": str(shelf), "step": "preview"}
         self.assertEqual(self.request("POST", "/api/archive", asked)[0], 403)  # not paired
         cookie = self.pair()
         status, data, _headers = self.request("POST", "/api/archive", asked, cookie=cookie)
-        self.assertEqual((status, [item["name"] for item in data["result"]["would_move"]]), (200, ["to_shelf"]))
+        self.assertEqual((status, [item["name"] for item in data["result"]["would_move"]]), (200, ["to-shelf"]))
         self.assertFalse(shelf.exists())  # a look moves nothing
         self.assertEqual(self.request("POST", "/api/archive", {"tasks": ["job1"], "to": str(shelf), "step": "act"}, cookie=cookie)[0], 409)  # an open task stays
         self.assertEqual(self.request("POST", "/api/archive", {"tasks": [], "to": str(shelf)}, cookie=cookie)[0], 409)
         status, data, _headers = self.request("POST", "/api/archive", {**asked, "step": "act", "remember": True}, cookie=cookie)
-        self.assertEqual((status, data["result"]["archived"]), (200, ["to_shelf"]))
-        self.assertTrue((shelf / "to_shelf" / ".task").is_dir())
+        self.assertEqual((status, data["result"]["archived"]), (200, ["to-shelf"]))
+        self.assertTrue((shelf / "to-shelf" / ".task").is_dir())
         rows = {row["name"] for row in self.request("POST", "/api/board", {})[1]["rows"]}
-        self.assertNotIn("to_shelf", rows)
+        self.assertNotIn("to-shelf", rows)
         self.assertEqual(self.request("POST", "/api/board", {})[1]["archive_to"], str(shelf.resolve()))
 
     def fill_req(self, req) -> None:

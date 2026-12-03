@@ -351,16 +351,17 @@ class SendTests(SendCase):
         self.assertEqual(self.post("/api/send", {"kind": "go", "step": "preview"})[1]["result"]["blocked"], said("not-idle"))
         self.assertEqual([item["text"] for item in chatsend.drafts(self.root, TASK)], ["keep me"])  # a send that failed clears nothing
 
-    def test_an_unbound_task_gets_nothing(self) -> None:
+    def test_an_unbound_task_is_not_refused_for_it_the_board_makes_the_chat(self) -> None:
+        """1.9.2 (U14): a task with no linked chat used to answer "No chat is linked ... try again" (waiting did not help). Its message makes a new chat and goes at once; nothing is sent to a chat that may be the wrong one."""
         self.go_mark()
         with task_ops.locked(self.root, TASK) as data:
             data["session_id"] = "another-session"
         self.assertTrue(until(lambda: self.vs.check(TASK, "send") == "unbound"), self.vs.check(TASK, "send"))
+        self.assertEqual(self.post("/api/send", {"kind": "go", "step": "preview"})[1]["result"]["blocked"], "")  # no red line in the window
         status, data, _ = self.post("/api/send", {"kind": "go", "step": "act"})
-        self.assertEqual(status, 409)
-        self.assertEqual(data["error"], said("unbound"))
-        self.assertTrue(data["fallback"])
-        self.assertEqual(self.dispatched(), [])
+        self.assertNotEqual(data.get("error"), said("unbound"))
+        self.assertIn("createSession", [message.get("method") for message in self.host.seen])  # the new chat was asked for (this fake host cannot make one: the refusal, if any, is the host's)
+        self.assertEqual([item for item in self.dispatched() if item["channel"] == self.chat], [])  # and the chat the task might have had was not written to
 
     def test_the_binding_is_worked_out_again_before_a_send(self) -> None:
         self.go_mark()

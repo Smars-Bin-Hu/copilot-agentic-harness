@@ -420,9 +420,9 @@ class IntakeTests(LifeCase):
             self.assertEqual(intake.init(self.root, "job", ["other"])["domains"], [])
 
     def test_the_type_of_the_task_is_in_the_goal(self) -> None:
-        self.new("t1", "test")
-        intake.init(self.root, "t1", ["none"])
-        self.assertIn(intake.type_name("test"), (self.folder("t1") / "REQ" / "INTAKE.md").read_text(encoding="utf-8"))
+        self.new("tt1", "test")
+        intake.init(self.root, "tt1", ["none"])
+        self.assertIn(intake.type_name("test"), (self.folder("tt1") / "REQ" / "INTAKE.md").read_text(encoding="utf-8"))
 
     def test_the_command_line_converts_a_file_and_says_what_to_do_next(self) -> None:
         path = self.root / "brd.docx"

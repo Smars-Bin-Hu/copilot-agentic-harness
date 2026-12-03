@@ -4,22 +4,24 @@ the binding when the agent has made the task, the fork, the refusals, and the ru
 from __future__ import annotations
 
 import json
+import os
 import re
 import tempfile
 import time
 import unittest
 from pathlib import Path
 from typing import Any, Dict, List
+from unittest import mock
 
 import support  # noqa: F401 - HARNESS_VSCODE_CLI=off
-from support import REPO
+from support import REPO, use_packs
 from taskcase import TASK, TaskCase
 from test_ahp import TOKEN
 from test_chatsend import HAIKU, ROOT_STATE, SendCase, chat_state
 from test_vslink import summary, until
 
 from core import ahp, messages, tasks
-from modules.task import chatlink, chatnew, chatsend, task as task_ops, vslink
+from modules.task import chatlink, chatnew, chatsend, subagents, task as task_ops, tasklife, taskreview, vslink
 from modules.task.common import CommandError
 
 MODELS = ahp.models_of(ROOT_STATE)
@@ -41,7 +43,7 @@ class ValidationTests(TaskCase):
     def bad(self, why: str, **change: Any) -> None:
         with self.assertRaises(CommandError) as caught:
             self.plan(**change)
-        self.assertEqual(str(caught.exception), refused(why, **{"name": change.get("name"), "kinds": ", ".join(tasks.KINDS), "source": change.get("source"), "limit": chatnew.MAX_TEXT, "field": next(iter(change), "")}), change)
+        self.assertEqual(str(caught.exception), refused(why, **{"name": change.get("name"), "kinds": ", ".join(tasks.KINDS), "source": change.get("source"), "limit": chatnew.MAX_TEXT, "field": next(iter(change), ""), "free": chatnew.free_name(str(change.get("name")), ["job1"]) if why == "exists" else ""}), change)
 
     def test_a_good_request_becomes_a_plan_with_the_defaults(self) -> None:
         found = self.plan()
@@ -59,7 +61,7 @@ class ValidationTests(TaskCase):
 
     def test_the_mode_and_the_folder_cannot_be_asked_for(self) -> None:
         found = self.plan(mode="autopilot", isolation="worktree", provider="claude", workingDirectories=["file:///etc"])
-        self.assertEqual(sorted(found), ["approve", "domain_choice", "domains", "kind", "lang", "links", "model", "name", "new_domains", "permission", "skill", "source", "text", "then"])  # nothing of them is carried
+        self.assertEqual(sorted(found), ["approve", "domain_choice", "domains", "kind", "lang", "links", "model", "name", "new_domains", "permission", "skill", "source", "start", "text", "then", "title"])  # nothing of them is carried (`start`: what the form's settings panel chose, `title`: its display name: both empty here)
 
     def test_the_name_follows_the_rules_of_task_new_and_is_not_taken(self) -> None:
         for name in ("", "  ", "a/b", "a\\b", ".hidden", "a b", "x" * 81, "..", "a;b", "$(x)", "-x"):
@@ -67,7 +69,8 @@ class ValidationTests(TaskCase):
                 with self.assertRaises(CommandError):
                     self.plan(name=name)
         self.bad("exists", name="job1")
-        self.bad("exists", name="JOB1")  # a folder that differs by case is the same folder on some systems
+        (self.root / tasks.TASKS_DIR / "Legacy-Name").mkdir(parents=True)  # an old task keeps its capitals; a new name that differs only by case is the same folder on some systems (U3)
+        self.bad("exists", name="legacy-name")
         with self.assertRaises(CommandError):
             chatnew.validate(self.root, GOOD, MODELS, waiting=["Fresh-Load"])  # a chat was made for it a moment ago, its task is not there yet
 
@@ -443,7 +446,7 @@ class CreateTests(CreateCase):
     def test_a_second_create_with_the_name_of_a_chat_just_made_is_refused(self) -> None:
         self.assertEqual(self.make()[0], 200)
         status, data, _ = self.make()
-        self.assertEqual((status, data["error"]), (409, refused("exists", name="fresh-load")))
+        self.assertEqual((status, data["error"]), (409, refused("exists", name="fresh-load", free="fresh-load-2")))
         self.assertTrue(until(lambda: len(self.made) == 1))  # 1.8.7: the first is made on a thread of its own
         time.sleep(0.3)
         self.assertEqual(len(self.made), 1)
@@ -904,6 +907,128 @@ class NewDomainTests(unittest.TestCase):
             chatnew.domains_of(Path(folder), {"kind": "dev", "domains": ["nowhere"]})
         with tempfile.TemporaryDirectory() as folder:
             self.assertEqual(chatnew.domains_of(Path(folder), {"kind": "kb", "domains": ["nowhere"]}), ["nowhere"])
+
+
+class UnboundSendTests(CreateCase):
+    """1.9.2 (U14): "Send to agent" on a task with no linked chat makes the chat and sends at once."""
+
+    def test_the_message_makes_a_new_chat_for_the_task_and_goes_at_once_with_no_red_line(self) -> None:
+        self.go_mark()  # the plan is approved: "Plan approved. Go on with TODO.md." is what the window sends
+        with task_ops.locked(self.root, TASK) as data:
+            data["session_id"] = "another-session"
+        self.assertTrue(until(lambda: self.vs.check(TASK, "send") == "unbound"), self.vs.check(TASK, "send"))
+        preview = self.request("POST", "/api/send", {"task": "job1", "kind": "go", "step": "preview", "note": "hello"}, cookie=self.cookie)[1]["result"]
+        self.assertEqual(preview["blocked"], "")
+        status, data, _ = self.request("POST", "/api/send", {"task": "job1", "kind": "go", "step": "act", "note": "hello"}, cookie=self.cookie)
+        self.assertEqual(status, 200, data)
+        self.assertTrue(until(lambda: self.made), "no chat was made")
+        self.assertEqual(len(self.made), 1)
+        self.assertTrue(until(lambda: [item for item in self.dispatched() if item["channel"] == self.new_chat]))
+        first = [item for item in self.dispatched() if item["channel"] == self.new_chat][0]["action"]["message"]["text"]
+        self.assertIn("hello", first)  # the person's words are in the first message of the new chat
+        self.assertEqual([item for item in self.dispatched() if item["channel"] == "ahp-chat:/abc"], [])
+
+
+class StartSettingsTests(CreateCase):
+    """1.9.2 (N2, N3, U3): what the New task form's settings panel chose goes with Create, is checked, is kept for `task new` and is on the task before the agent's next call; the display name; the options of the panel."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        use_packs(self.root, "sqlserver", "ado")
+        (self.root / ".harness/policies/connections.company.json").write_text(json.dumps({"connections": {
+            "walk-dev": {"type": "sqlserver", "env": "dev", "host": "localhost", "port": "14332", "auth": "sql"},
+            "walk-ist": {"type": "sqlserver", "env": "ist", "host": "localhost", "port": "14331", "auth": "sql"},
+            "orders-qat": {"type": "sqlserver", "env": "qat", "host": "localhost", "port": "14330", "auth": "sql"}}}), encoding="utf-8")
+
+    def test_the_options_list_the_connections_as_the_task_page_does_and_the_limits(self) -> None:
+        found = self.request("POST", "/api/create", {"step": "options"}, cookie=self.cookie)[1]["result"]
+        rows = {item["name"]: item for item in found["connections"]}
+        self.assertLessEqual({"orders-qat", "walk-dev", "walk-ist"}, set(rows))  # (the ado pack lists its own systems too)
+        self.assertEqual((rows["walk-dev"]["env"], rows["walk-dev"]["why"]), ("dev", ""))
+        self.assertTrue(rows["orders-qat"]["why"])  # QAT is not declared read-only: it cannot be opened (the grey switch)
+        self.assertEqual((found["review_max"], found["workers_max"]), (taskreview.settings(self.root)["max_n"], subagents.settings(self.root)["max_workers"]))
+
+    def test_the_choices_are_checked_and_only_what_differs_from_the_defaults_is_kept(self) -> None:
+        plan = chatnew.validate(self.root, {**GOOD, "settings": {"writes": ["Walk-Dev", "walk-dev"], "review": 0, "workers": 1, "credits": None, "autorun": False}}, MODELS)
+        self.assertEqual(plan["start"], {"writes": ["walk-dev"]})  # a name matches in any case, once; the defaults are not carried
+        plan = chatnew.validate(self.root, {**GOOD, "title": "  查订单重复  ", "settings": {"writes": ["walk-ist"], "review": 2, "workers": 3, "credits": 30, "autorun": True}}, MODELS)
+        self.assertEqual(plan["start"], {"writes": ["walk-ist"], "review": 2, "workers": 3, "credits": 30, "autorun": True, "title": "查订单重复"})
+        self.assertEqual(chatnew.validate(self.root, GOOD, MODELS)["start"], {})
+
+    def test_a_choice_that_cannot_be_kept_is_refused_with_its_reason_and_nothing_is_made(self) -> None:
+        for settings, why in (({"writes": ["nope"]}, "writes.unknown"), ({"writes": ["orders-qat"]}, "writes.closed"), ({"writes": "walk-dev"}, "field"), ({"review": 99}, None), ({"workers": 9}, None),
+                              ({"credits": -1}, None), ({"credits": "x"}, None), ({"autorun": "yes"}, "field"), ("on", "field")):
+            with self.subTest(settings=settings):
+                with self.assertRaises(CommandError) as caught:
+                    chatnew.validate(self.root, {**GOOD, "settings": settings}, MODELS)
+                if why:
+                    self.assertIn(refused(why, name=str(settings.get("writes", [""])[0] if isinstance(settings, dict) and isinstance(settings.get("writes"), list) else ""), field="settings"), str(caught.exception))
+        for title, why in (("x" * 81, "title.long"), ("a\nb", "title.bad"), ("a\u200bb", "title.bad")):
+            with self.subTest(title=title), self.assertRaises(CommandError) as caught:
+                chatnew.validate(self.root, {**GOOD, "title": title}, MODELS)
+            self.assertEqual(str(caught.exception), refused(why, limit=chatnew.TITLE_MAX))
+
+    def test_a_create_keeps_the_choices_for_task_new_and_task_new_puts_them_on_the_task_in_the_call_that_makes_it(self) -> None:
+        status, data, _ = self.make(settings={"writes": ["walk-dev"], "review": 1, "workers": 2, "credits": 30, "autorun": True}, title="Duplicate order ids")
+        self.assertEqual(status, 200, data)
+        kept = tasklife.start_file(self.root, "fresh-load")
+        self.assertTrue(kept.is_file())  # written before the first message is sent: the agent cannot make the task before it
+        self.assertEqual(json.loads(kept.read_text(encoding="utf-8"))["settings"], {"writes": ["walk-dev"], "review": 1, "workers": 2, "credits": 30, "autorun": True, "title": "Duplicate order ids"})
+        done = tasklife.new(self.root, "fresh-load", "dev", "", "sess-main")  # the agent's `harness task new`
+        self.assertEqual(done["start_settings"], {"applied": ["writes", "review", "subagents", "title", "autorun"], "failed": []})
+        self.assertFalse(kept.exists())  # taken once
+        data = tasks.read(self.root, done["task"])
+        self.assertEqual(sorted(data["allow_conn"]), ["walk-dev"])
+        self.assertEqual(data["allow_conn"]["walk-dev"]["env"], "dev")
+        self.assertEqual(data["review"]["n"], 1)
+        self.assertEqual((data["subagents"]["workers"], data["subagents"]["credits"]), (2, 30))
+        self.assertEqual(data["title"], "Duplicate order ids")
+        self.assertTrue(data[tasklife.AUTORUN_PLAN_KEY])
+        self.assertEqual(data["status"], "open")
+        self.assertIn("start-settings", [event["what"] for event in data["events"]])
+
+    def test_a_create_without_choices_removes_what_an_earlier_try_kept_and_task_new_changes_nothing(self) -> None:
+        self.assertEqual(self.make(settings={"writes": ["walk-dev"]})[0], 200)
+        kept = tasklife.start_file(self.root, "fresh-load")
+        self.assertTrue(kept.is_file())
+        tasklife.stash_start(self.root, "fresh-load", None)  # the same call a create with the defaults makes
+        self.assertFalse(kept.exists())
+        done = tasklife.new(self.root, "fresh-load", "dev", "", "sess-main")
+        self.assertNotIn("start_settings", done)
+        self.assertNotIn("allow_conn", tasks.read(self.root, done["task"]))
+
+    def test_a_refused_create_leaves_no_file_and_a_stale_or_broken_one_is_not_used(self) -> None:
+        status, _data, _ = self.make(settings={"writes": ["nope"]})
+        self.assertEqual(status, 409)
+        self.assertFalse(tasklife.start_file(self.root, "fresh-load").exists())
+        path = tasklife.start_file(self.root, "other-job")
+        tasklife.stash_start(self.root, "other-job", {"writes": ["walk-dev"]})
+        old = time.time() - tasklife.START_KEEP - 5
+        os.utime(path, (old, old))
+        self.assertIsNone(tasklife.take_start(self.root, "other-job"))  # too old: nothing is opened by it
+        self.assertFalse(path.exists())
+        path.write_text("{ not json", encoding="utf-8")
+        self.assertIsNone(tasklife.take_start(self.root, "other-job"))
+        self.assertFalse(path.exists())
+
+    def test_a_connection_closed_since_is_left_out_and_named_the_rest_is_kept(self) -> None:
+        tasklife.stash_start(self.root, "late-job", {"writes": ["orders-qat"], "review": 1, "credits": 10})  # the file is only the board's, but it is checked again where it is used
+        done = tasklife.new(self.root, "late-job", "dev", "", "sess-main")
+        self.assertEqual([item["what"] for item in done["start_settings"]["failed"]], ["writes"])
+        self.assertEqual(done["start_settings"]["applied"], ["review", "subagents"])
+        data = tasks.read(self.root, done["task"])
+        self.assertNotIn("allow_conn", data)
+        self.assertEqual((data["review"]["n"], data["subagents"]["credits"]), (1, 10))
+
+    def test_the_choices_wait_for_the_plan_when_autorun_is_armed_and_the_approval_takes_the_mark(self) -> None:
+        tasklife.stash_start(self.root, "plan-job", {"autorun": True})
+        done = tasklife.new(self.root, "plan-job", "dev", "", "sess-main")
+        self.assertTrue(self.served_boards[0].autorun_armed(done["task"]))
+        with mock.patch.object(self.served_boards[0], "autorun_can_start", return_value=False), mock.patch.object(self.served_boards[0], "autorun_start_run", side_effect=CommandError("no step yet")) as started, mock.patch.object(self.served_boards[0], "wake_soon") as woke:
+            self.assertEqual(self.served_boards[0].autorun_after_plan(done["task"], ""), "sending")  # autorun could not start: the agent goes on as after any approval
+        self.assertTrue(started.called and woke.called)
+        self.assertFalse(self.served_boards[0].autorun_armed(done["task"]))  # one try
+        self.assertIn("not started", json.dumps(tasks.read(self.root, done["task"])["events"]))
 
 
 if __name__ == "__main__":

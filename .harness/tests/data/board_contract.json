@@ -213,6 +213,7 @@
    "/api/verdict": 1
   },
   "taskframes.js": {},
+  "tasksettings.js": {},
   "taskwin.js": {},
   "term.js": {
    "/api/term": 1
@@ -1320,6 +1321,7 @@
   "superloop.js": {},
   "task.js": {},
   "taskframes.js": {},
+  "tasksettings.js": {},
   "taskwin.js": {},
   "term.js": {
    "inFront": {

@@ -765,9 +765,8 @@ class TicketFieldTests(English, TaskCase):
     def test_the_shipped_packs_pass_and_the_page_uses_the_sample(self) -> None:
         for name in ("ado", "demotracker"):
             self.assertEqual(toolpacks.problems(self.root, REPO / ".harness" / "toolpacks" / name), [], name)
-        text = (WEB / "chat.js").read_text(encoding="utf-8")
-        self.assertIn("links.placeholder = state.linkTypes.slice(0, 2)", text)
-        self.assertEqual(messages.table("en")["board.new.links.ph"], "type:id")
+        text = (WEB / "tasksettings.js").read_text(encoding="utf-8")  # 1.9.2 (N2): the tickets box is the settings panel's, in New task and on the task page
+        self.assertIn("types.slice(0, 2).map((one) => one.type + \":\" + (one.example || \"id\"))", text)
         both_languages(self, "task.link.id")
 
 

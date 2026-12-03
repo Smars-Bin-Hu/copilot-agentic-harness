@@ -73,7 +73,7 @@ const SUPERLOOP = (function () {
     return x;
   };
   function waitText(one) {
-    if (str(one.wait) === "time") return t("super.loop.wait.time", {at: when(str(one.due), 11, 16)});
+    if (str(one.wait) === "time") return t("super.loop.wait.time", {at: timeWords(str(one.due))});
     const since = Date.parse(str(one.opened));
     return isNaN(since) ? "" : t("super.loop.waited", {time: clock(Math.max(0, (Date.now() - since) / 1000))});
   }
@@ -123,7 +123,7 @@ const SUPERLOOP = (function () {
         const key = !said && BARE[kind] ? BARE[kind] : NOTE[kind];
         const at = Date.parse(str(note.at));
         node = h("div", {class: "sg-line " + kind, "data-task": task, "data-nid": id, title: kind === "loop-late" ? t("super.loop.late.tip") : null},
-          h("span", {class: "sg-txt"}, withTask(key, task, {said, n: said})), h("span", {class: "sg-sub"}, when(str(note.at), 11, 16)));
+          h("span", {class: "sg-txt"}, withTask(key, task, {said, n: said})), timeSpan(str(note.at), "sg-sub"));
         lines.set(id, node);
         if (ctx && typeof ctx.place === "function") { node.dataset.ms = String(isNaN(at) ? Date.now() : at); ctx.place(node, isNaN(at) ? Date.now() : at); }
       }
@@ -156,7 +156,7 @@ const SUPERLOOP = (function () {
   function awayRows(block) {
     return list(block.rows).filter((one) => one && typeof one === "object").slice(0, MAX_AWAY).map((one) => {
       const kindName = str(one.kind), kind = KIND[kindName] || ["super.away.kind.cleared", ""], task = str(one.task), words = awayWords(kindName, str(one.text), task);
-      return h("div", {class: "sg-arow"}, h("span", {class: "sg-k " + kind[1]}, t(kind[0])), h("span", {class: "sg-at"}, when(str(one.at), 11, 16)),
+      return h("div", {class: "sg-arow"}, h("span", {class: "sg-k " + kind[1]}, t(kind[0])), timeSpan(str(one.at), "sg-at"),
         h("span", {class: "sg-t", title: words.more || words.text || task}, task ? [link(task), " "] : null, words.text));
     });
   }

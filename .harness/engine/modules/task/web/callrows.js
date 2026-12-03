@@ -46,11 +46,8 @@ const CALLROWS = (function () {
     if (outcome === "unknown") return t("desk.calls.none") + ": " + whyOf(call);
     return t("desk.calls.outcome." + outcome) + (typeof call.exit === "number" ? " · " + t("desk.calls.exit", {n: call.exit}) : "");
   }
-  // The day is left out for a call of today: the list is newest first, and most of it is of one day.
-  function stamp(at) {
-    const whole = when(at, 0, 16), today = when(new Date().toISOString(), 0, 10);
-    return whole.slice(0, 10) === today ? whole.slice(11, 16) : whole.slice(5, 16);
-  }
+  // 1.9.2 (R4): a call's time in the shared words (today `12:18`, `Yesterday 21:49`, a weekday, the date); the full stamp is the hover.
+  const stamp = (at) => timeWords(at);
 
   function matches(call, name) {
     if (name === "approved") return call.how === "approved";
@@ -99,7 +96,7 @@ const CALLROWS = (function () {
     const tail = h("span", {class: "cr-tail"}, leave, (call.evidence || []).map((id) => ctx.evChip(id)), h("span", {class: "cr-dur", title: length ? t("desk.calls.took", {time: length}) : ""}, length || (outcome === "running" ? "…" : "—")));
     const line = h("summary", {class: "cr-line"}, h("i", {class: "cr-dot " + outcome, title: outcomeTip(call), role: "img", "aria-label": outcomeTip(call)}), mark, h("span", {class: "cr-sys", title: call.system}, call.system || "?"),
       call.env ? h("span", {class: "cr-env", title: call.env}, call.env) : null, h("code", {class: "cr-cmd", title: call.command.slice(0, 600)}, call.command.split("\n")[0].slice(0, 400)), tail,
-      h("time", {class: "cr-at", datetime: call.at, title: when(call.at, 0, 19)}, stamp(call.at)));
+      h("time", {class: "cr-at", datetime: call.at, title: timeFull(call.at) || when(call.at, 0, 19)}, stamp(call.at)));
     const body = h("div", {class: "cr-body"});
     const node = h("details", {class: "cr-row cr-" + outcome + (verb === "destroy" ? " cr-destroy" : ""), "data-call": call.id}, line, body);
     if (open.has(call.id)) { node.open = true; fill(body, call, ctx); }

@@ -390,7 +390,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     function closedMenuOpen(from) {
       closedMenuClose(false);
       const items = closedOnly().map((one) => {
-        const node = h("button", {type: "button", role: "menuitem", class: "sa-skin sa-cl-item", "data-closed": one.task, title: one.task + (closedTitle(one) ? "\n" + closedTitle(one) : "") + (one.closed_at ? "\n" + t("super.closed.at", {when: when(one.closed_at, 5, 16)}) : "") + (modeLine(one.reopen) ? "\n" + modeLine(one.reopen) : "")},
+        const node = h("button", {type: "button", role: "menuitem", class: "sa-skin sa-cl-item", "data-closed": one.task, title: one.task + (closedTitle(one) ? "\n" + closedTitle(one) : "") + (one.closed_at ? "\n" + t("super.closed.at", {when: timeWords(one.closed_at)}) : "") + (modeLine(one.reopen) ? "\n" + modeLine(one.reopen) : "")},
           h("span", {class: "sa-cl-top"}, h("span", {class: "sa-cl-name"}, one.task), modeTag(one.reopen)), closedTitle(one) && closedTitle(one) !== one.task ? h("span", {class: "sa-cl-title"}, closedTitle(one)) : null);
         node.addEventListener("click", () => { closedMenuClose(false); setFilter(one.task); field.focus(); });
         return node;
@@ -1161,7 +1161,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     function drawWaited(entry) {
       const seconds = entry.item.waited_s;
       entry.waited.textContent = seconds === null || seconds === undefined ? "" : shortWait(seconds);
-      entry.waited.title = seconds === null || seconds === undefined ? "" : t("super.waited", {time: clock(seconds)}) + (entry.item.since ? " \u00b7 " + when(entry.item.since, 0, 19) : "");
+      entry.waited.title = seconds === null || seconds === undefined ? "" : t("super.waited", {time: clock(seconds)}) + (entry.item.since ? " \u00b7 " + (timeFull(entry.item.since) || timeWords(entry.item.since, true)) : "");
     }
     // The reply box of a "stopped" item (the agent ended its turn with a question in text): the answer goes to the task's chat through /api/send, the item folds as answered.
     // On a refusal (409 and the like) the reasons show under the box and the words stay.
@@ -1294,7 +1294,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       openIcon.title = t("super.open.tip");
       openIcon.setAttribute("aria-label", t("super.open"));
       const what = h("div", {class: "sa-what"}, mainOf(item));
-      what.title = fullOf(item) || (item.why === "accept" && item.deliver && item.deliver.at ? t("super.accept.at", {at: when(item.deliver.at, 0, 16)}) : "");
+      what.title = fullOf(item) || (item.why === "accept" && item.deliver && item.deliver.at ? t("super.accept.at", {at: timeWords(item.deliver.at)}) : "");
       if (callsOf(item).length) what.hidden = true;  // the held calls under it show the command, with its code
       if (prose(item)) what.classList.add("prose");
       if (said(item)) {  // two lines; a click shows the whole words in the task's thread
@@ -1548,7 +1548,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const said_ = firstLine(one.note ? one.note.said : ""), receipt = one.entry && one.entry.receipt ? one.entry.receipt : "";
       const line = receipt || said_;
       const head = h("div", {class: "sa-fw"}, taskLink(one.task, undefined, undefined, mate || {task: one.task}), h("span", {class: "sa-why"}, t(KIND_WORD[one.kind])),
-        h("span", {class: "sa-when", title: one.at ? when(new Date(one.at).toISOString(), 0, 19) : ""}, agoOf(one.at)), h("span", {class: "sa-nh"}, t("super.center.handled")));
+        h("span", {class: "sa-when", title: one.at ? timeFull(one.at) || timeWords(one.at, true) : ""}, agoOf(one.at)), h("span", {class: "sa-nh"}, t("super.center.handled")));
       const bub = h("div", {class: "sa-bub nbub"}, head, line ? h("div", {class: "sa-nline", title: line}, line) : null, one.summary ? h("div", {class: "sa-nsum"}, h("b", null, t("super.center.summary") + ": "), one.summary) : null);
       return h("div", {class: "sa-row note dim nk-" + one.kind, "data-task": one.task, "data-nid": one.key}, SUPERFEED.botAvatar(), bub);
     }
@@ -1821,7 +1821,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       else {
         lineEl.append(...headMarks(status));
         const n = status.watching || 0;
-        lineEl.append(h("span", {class: "sa-tail"}, h("span", {class: "sa-sep", "aria-hidden": "true"}, "\u00b7"), t(n === 1 ? "super.line.watching.one" : "super.line.watching", {n}) + (status.as_of ? " \u00b7 " + t("super.line.updated", {time: when(status.as_of, 11, 16)}) : "")));
+        lineEl.append(h("span", {class: "sa-tail"}, h("span", {class: "sa-sep", "aria-hidden": "true"}, "\u00b7"), t(n === 1 ? "super.line.watching.one" : "super.line.watching", {n}) + (status.as_of ? " \u00b7 " + t("super.line.updated", {time: timeWords(status.as_of)}) : "")));
       }
       lineEl.title = lineEl.textContent;
       const cost = costNow();

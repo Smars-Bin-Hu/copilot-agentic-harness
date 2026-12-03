@@ -14,7 +14,7 @@ function makingSecs(stamp) { const at = Date.parse(stamp || ""); return isNaN(at
 function makingClock(secs) { return Math.floor(secs / 60) + ":" + String(secs % 60).padStart(2, "0"); }
 function makingInfo(item) {
   const stage = ["asking", "sent", "judge", "opening", "refused", "lost"].includes(item.stage) ? item.stage : "asking";
-  const kind = makingKind(item), at = when(item.since, 11, 19), secs = makingSecs(item.stage_since);
+  const kind = makingKind(item), at = timeWords(item.since, true), secs = makingSecs(item.stage_since);
   const tone = stage === "refused" ? "bad" : (stage === "lost" || item.slow) ? "warn" : "";
   const tips = [stage === "asking" ? t("waits.stage.asking.tip", {kind, at}) : stage === "lost" ? t("waits.stage.lost.tip") : stage === "refused" ? (String(item.error || "").trim() || t("waits.stage.refused.none")) : stage === "sent" ? t("waits.stage.sent.tip", {kind}) : stage === "judge" ? t("waits.stage.judge.tip") : t("waits.stage.opening.tip", {kind})];
   if (item.slow) tips.push(t("waits.stage.slow", {min: Math.max(3, Math.floor((secs || 0) / 60))}));

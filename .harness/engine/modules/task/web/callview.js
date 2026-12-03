@@ -87,7 +87,7 @@ const CALLVIEW = (function () {
     const scripts = scriptsOf(item);
     // The code, as a chip: a click copies it, puts it in the card's box and closes the window, so Approve is the next press.
     const codeChip = h("button", {type: "button", class: "ev code-chip", title: t("desk.outbox.code_tip")}, item.code);
-    const top = SERVE.head(t("desk.outbox.window"), {sub: t("desk.outbox.asked", {at: when(item.created_at, 0, 16)}), x: false});  // (forms) the window's head and foot in the new look; what it shows is unchanged
+    const top = SERVE.head(t("desk.outbox.window"), {sub: t("desk.outbox.asked", {at: timeWords(item.created_at)}), x: false});  // (forms) the window's head and foot in the new look; what it shows is unchanged
     const view = SERVE.dialog([top.node, sayLine(item), callFacts(item), h("p", {class: "sub"}, codeChip),
       h("div", {class: "win-body"},  // one scrolling body (both ways); the blocks in it scroll sideways only; the buttons stay in view
         manyWrites(item) ? null : bodyBlock(item),

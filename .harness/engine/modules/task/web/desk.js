@@ -232,7 +232,7 @@
   function evChip(id) {
     const item = evidenceOf(id);
     const chip = h("button", {type: "button", class: "ev" + (item ? (item.by === "agent" ? " agent" : "") : " missing"), "data-ev": id,
-      title: item ? t("desk.evidence.tip", {env: item.env, by: item.by === "agent" ? t("desk.evidence.by.agent") : t("desk.evidence.by.person"), at: (item.at || "").slice(0, 16).replace("T", " "), kind: item.kind === "test" ? t("desk.evidence.kind.test", {n: item.run}) : t("desk.evidence.kind.run", {n: item.run})}) : t("desk.evidence.missing", {id})}, id);
+      title: item ? t("desk.evidence.tip", {env: item.env, by: item.by === "agent" ? t("desk.evidence.by.agent") : t("desk.evidence.by.person"), at: timeWords(item.at), kind: item.kind === "test" ? t("desk.evidence.kind.test", {n: item.run}) : t("desk.evidence.kind.run", {n: item.run})}) : t("desk.evidence.missing", {id})}, id);
     chip.addEventListener("click", (event) => { event.preventDefault(); event.stopPropagation(); if (item) evidenceWindow(item); });  // inside a link too: the window, not the link
     return chip;
   }
@@ -263,7 +263,7 @@
     const cited = item.cited_in.length ? item.cited_in.map((name, index) => { const b = h("button", {type: "button", class: "chip"}, name); b.addEventListener("click", () => { view.close(); fileOpen = name; goTab("files"); draw(true); }); return [index ? " " : null, b]; }) : t("desk.evidence.uncited");
     const fact = (label, value) => h("span", {class: "tk-fact"}, h("span", {class: "k"}, label), typeof value === "string" ? h("code", null, value) : value);
     const view = SERVE.dialog([h("h2", null, item.id + " · " + item.env + " · " + (item.kind === "test" ? t("desk.evidence.kind.test", {n: item.run}) : t("desk.evidence.kind.run", {n: item.run}))),
-      h("div", {class: "tk-call-facts"}, fact(t("desk.evidence.by"), item.by === "agent" ? tag(t("desk.evidence.by.agent"), "good") : tag(t("desk.evidence.by.person"), "")), item.by === "agent" ? fact(t("desk.evidence.leave"), h("span", null, leaveTags(item))) : null, fact(t("desk.evidence.at"), (item.at || "").slice(0, 16).replace("T", " ")), fact(t("desk.evidence.file"), item.file), fact(t("desk.evidence.cited"), h("span", null, cited))),
+      h("div", {class: "tk-call-facts"}, fact(t("desk.evidence.by"), item.by === "agent" ? tag(t("desk.evidence.by.agent"), "good") : tag(t("desk.evidence.by.person"), "")), item.by === "agent" ? fact(t("desk.evidence.leave"), h("span", null, leaveTags(item))) : null, fact(t("desk.evidence.at"), timeSpan(item.at)), fact(t("desk.evidence.file"), item.file), fact(t("desk.evidence.cited"), h("span", null, cited))),
       h("div", {class: "win-body"}, item.steps && item.steps.length
         ? item.steps.map((step, index) => h("section", {class: "ev-step"}, h("h3", null, h("span", {class: "ev-step-n"}, String(index + 1)), " ", step.title), step.note ? h("p", {class: "sub"}, step.note) : null,
             stepCommand(step.command, step.layout), outputPane({...step, id: item.id + "#" + index})))  // a run recorded as steps (1.7.9): each command with its own output
@@ -890,10 +890,9 @@
   // The line under the name says little; the card says it all (the same card on the icon of the kind). An exact time belongs in the card: on the line, how long ago is what counts.
   const CLOCK = ["M8 14.5a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13z", "M8 4.5V8l2.3 1.4"];
   const fact = (label, value, tip) => h("div", {class: "tk-fact"}, h("span", {class: "sub"}, label), h("span", tip ? {title: tip} : null, value));
-  // 1.9.2 (R4): a time of the facts card in the shared words (`12:18`, `Yesterday 21:49`, `Sunday 20:27`, `24 Nov 09:10`); the full stamp and "n h ago" are its hover. A saved copy counts from the moment it was saved.
+  // 1.9.2 (R4): a time of the facts card in the shared words (`12:18`, `Yesterday 21:49`, `Sunday 20:27`, `24 Nov 09:10`); the full stamp and "n h ago" are its hover. A saved copy (a record, and it has no shared words loaded) keeps the full local stamp.
   const stampFact = (label, stamp) => {
-    const ms = Date.parse(stamp), now = saved && !isNaN(Date.parse(desk.as_of)) ? Date.parse(desk.as_of) : undefined;
-    return isNaN(ms) ? fact(label, when(stamp, 0, 16)) : fact(label, FACES.stampWords(ms, now), FACES.stampFull(ms, now));
+    return fact(label, timeWords(stamp), timeFull(stamp) || undefined);
   };
   function factsCard() {
     const known = (label, value) => fact(t("desk.fact." + label), value);
@@ -1622,7 +1621,7 @@
     if (guardStop()) {  // the board stopped the turn because a call could not be judged: its own title and reason, and Try again
       const guard = desk.chat.guard;
       ui.err.title = t("desk.guard.stopped.tip");
-      ui.err.replaceChildren(h("b", {class: "tk-err-h"}, t("desk.guard.stopped.title")), h("p", {class: "tk-err-p"}, guard.reason || "", " ", h("span", {class: "sub"}, when(guard.at, 11, 19))),
+      ui.err.replaceChildren(h("b", {class: "tk-err-h"}, t("desk.guard.stopped.title")), h("p", {class: "tk-err-p"}, guard.reason || "", " ", timeSpan(guard.at, "sub", true)),
         h("div", {class: "tk-need-go"}, guardButton()));
       return;
     }
@@ -1928,7 +1927,7 @@
     const peek = item.command.length > 110 ? item.command.slice(0, 110) + "…" : item.command;
     const words = Boolean(item.say || item.body);  // the type says it in words: the card shows that and folds the command
     const card = h("section", {class: "tk-need tk-call" + (gone ? " moved" : " strong"), "data-action": "approve-action", "data-code": item.code},
-      h("div", {class: "tk-need-h"}, tag(t(gone ? "desk.outbox.moved" : "task.waiting.outbox"), gone ? "" : "hot"), h("span", {class: "sub", title: item.draft ? t("desk.outbox.draft.tip", {file: item.draft}) : null}, t("desk.outbox.since", {at: when(item.created_at, 11, 16)}))),  // the draft's file name is on hover, not on the card (1.7.26)
+      h("div", {class: "tk-need-h"}, tag(t(gone ? "desk.outbox.moved" : "task.waiting.outbox"), gone ? "" : "hot"), h("span", {class: "sub", title: [item.draft ? t("desk.outbox.draft.tip", {file: item.draft}) : "", timeFull(item.created_at)].filter(Boolean).join("\n") || null}, t("desk.outbox.since", {at: timeWords(item.created_at)}))),  // the draft's file name is on hover, not on the card (1.7.26)
       sayLine(item),
       callFacts(item),
       manyWrites(item) ? null : bodyBlock(item),
@@ -2156,7 +2155,7 @@
     return h("section", {class: "round " + (item.verdict === "FAIL" ? "fail" : item.verdict === "PASS" ? "pass" : "")},
       h("div", {class: "round-head"}, h("strong", null, "round-" + String(item.number).padStart(3, "0")), " ", verdict, " ",
         item.dismissed ? [tag(t("desk.review.dismissed"), "hot"), " "] : item.invalid ? [tag(t(item.refunded ? "desk.review.given_back" : "desk.review.invalid"), "hot"), " "] : null,
-        h("span", {class: "sub"}, when(item.started_at, 5, 16) + " · " + (item.current ? t("desk.review.current") : t("desk.review.earlier")))),
+        h("span", {class: "sub"}, timeSpan(item.started_at), " \u00b7 " + (item.current ? t("desk.review.current") : t("desk.review.earlier")))),
       (h("article", {class: "md"}, answer, item.answer && item.answer.cut ? h("p", {class: "sub"}, t("desk.cut")) : null)),
       (item.dropped || []).length ? h("div", {class: "dropped"}, h("p", {class: "sub"}, t("desk.review.dropped")),
         h("ul", null, item.dropped.map((found) => h("li", null, h("b", null, found.why), " ", found.text)))) : null,
@@ -2531,7 +2530,7 @@
       const rows = items.map((item) => {
         const on = item.path === scriptOpen;
         const tag = mark[item.mark] ? h("span", {class: "tag fmark " + mark[item.mark]}, markText()[mark[item.mark]]) : null;
-        const stale = key === "dev" && item.runs.length && item.runs[item.runs.length - 1].script_changed ? h("span", {class: "tag", title: t("desk.scripts.stale.tip", {at: when(item.runs[item.runs.length - 1].at, 0, 16)})}, t("desk.scripts.stale")) : null;
+        const stale = key === "dev" && item.runs.length && item.runs[item.runs.length - 1].script_changed ? h("span", {class: "tag", title: t("desk.scripts.stale.tip", {at: timeWords(item.runs[item.runs.length - 1].at)})}, t("desk.scripts.stale")) : null;
         const button = h("button", {type: "button", class: "file script-row" + (on ? " on" : ""), "aria-expanded": on ? "true" : "false", title: item.path}, h("span", {class: "script-path"}, item.path), h("span", {class: "sub"}, size(item.size)), tag, key === "dev" ? [ranMark(item.runs), CALLROWS.last(item.runs), stale] : null);
         button.addEventListener("click", () => { scriptOpen = on ? "" : item.path; draw(true); });
         if (!on) return button;
@@ -2625,7 +2624,7 @@
       const cited = item.cited_in.length ? item.cited_in.map((name, index) => { const b = h("button", {type: "button", class: "chip"}, name); b.addEventListener("click", () => { fileOpen = name; if (!fileEdit.path) fileEdit.error = ""; goTab("files"); draw(true); }); return [index ? " " : null, b]; }) : t("desk.evidence.uncited");
       return h("tr", {class: item.cited_in.length ? "" : "uncited"}, h("td", null, evChip(item.id)), h("td", null, item.env), h("td", null, tag(item.by === "agent" ? t("desk.evidence.by.agent") : t("desk.evidence.by.person"), item.by === "agent" ? "good" : "")),
         h("td", null, item.by === "agent" ? leaveTags(item) : h("span", {class: "sub"}, "\u2014")),
-        h("td", {class: "sub"}, item.at ? item.at.slice(0, 16).replace("T", " ") : ""), h("td", {class: "sub"}, item.kind === "test" ? t("desk.evidence.kind.test", {n: item.run}) : t("desk.evidence.kind.run", {n: item.run})),
+        h("td", {class: "sub"}, item.at ? timeSpan(item.at) : ""), h("td", {class: "sub"}, item.kind === "test" ? t("desk.evidence.kind.test", {n: item.run}) : t("desk.evidence.kind.run", {n: item.run})),
         h("td", {class: "sub"}, cited), h("td", {class: "ev-tools"}, window_, " ", file));
     });
     const saved = h("section", {class: "cr-sec"}, h("h3", {class: "cr-h"}, t("desk.evidence.saved"), " ", h("span", {class: "tk-n"}, String(desk.evidence.length))), desk.evidence.length ? [h("p", {class: "hint top"}, t("desk.evidence.hint")),
@@ -2962,7 +2961,7 @@
     const c = desk.changes;
     const parts = desk.commit ? [h("h3", null, t("desk.changes.commit")), ...commit()] : [];  // written back: the commit is what comes next
     if (!desk.past) { const stamp = promoteStamp(); if (stamp) parts.unshift(stamp); }
-    if (desk.past && desk.past.branch) parts.push(h("p", {class: "hint top"}, t("desk.round.written", {branch: desk.past.branch, state: desk.past.promote.state, at: when(desk.past.promote.at, 0, 16)})));
+    if (desk.past && desk.past.branch) parts.push(h("p", {class: "hint top", title: timeFull(desk.past.promote.at) || null}, t("desk.round.written", {branch: desk.past.branch, state: desk.past.promote.state, at: timeWords(desk.past.promote.at)})));
     if (desk.past && !c.kept) parts.push(h("p", {class: "hint"}, t("desk.round.nodiff")));
     if (desk.past && !c.kept && c.files.length) {  // no counts to show: only the names are known
       parts.push(h("h3", null, t("desk.changes.files")), table([th(t("desk.changes.file"))], c.files.map((item) => h("tr", null, h("td", null, h("code", null, item.path))))));
@@ -3016,10 +3015,19 @@
 
   function timeline() {
     if (!desk.history.length) return h("div", {class: "empty-state"}, h("b", null, t("desk.history.none")));
-    return h("ol", {class: "timeline history"}, desk.history.map((event) => h("li", {class: "ev-" + event.what + (event.mark ? " key " + event.mark : "")},
-      h("span", {class: "when sub"}, when(event.at, 5, 16)),
-      h("div", {class: "what"}, h("b", null, event.label),  // one block: a long line wraps under its own start, not under the time
-        event.detail ? h("span", {class: "sub"}, " · " + event.detail) : null, event.via ? h("span", {class: "tag"}, t("desk.via." + event.via)) : null, event.round > 1 ? h("span", {class: "tag"}, t("desk.round", {round: event.round})) : null))));
+    // 1.9.2 (R4): on a served page the events are grouped by day under a small day tag and each says its clock (`12:18`), the full stamp in the hover; a saved copy is a record and keeps the full stamps.
+    const grouped = timeLive() && typeof FACES !== "undefined", today = grouped ? FACES.dayKey(Date.now()) : "", rows = [], hm = (ms) => { const at = new Date(ms); return String(at.getHours()).padStart(2, "0") + ":" + String(at.getMinutes()).padStart(2, "0"); };
+    let last = "";
+    for (const event of desk.history) {
+      const day = grouped ? FACES.dayKey(Date.parse(event.at)) : "";
+      if (day && day !== last) { const tag = FACES.dayTag(day, today); rows.push(h("li", {class: "tl-day"}, h("div", {class: "rd-day"}, h("b", null, tag[0]), tag[1]))); }
+      last = day || last;
+      rows.push(h("li", {class: "ev-" + event.what + (event.mark ? " key " + event.mark : "")},
+        grouped && day ? h("span", {class: "when sub", title: timeFull(event.at) || null}, hm(Date.parse(event.at))) : timeSpan(event.at, "when sub"),
+        h("div", {class: "what"}, h("b", null, event.label),  // one block: a long line wraps under its own start, not under the time
+          event.detail ? h("span", {class: "sub"}, " · " + event.detail) : null, event.via ? h("span", {class: "tag"}, t("desk.via." + event.via)) : null, event.round > 1 ? h("span", {class: "tag"}, t("desk.round", {round: event.round})) : null)));
+    }
+    return h("ol", {class: "timeline history" + (grouped ? " by-day" : "")}, rows);
   }
 
   // The Agent actions tab. Open, it asks for the tree (pull): the numbers of the whole task, what was blocked or failed, and one node per prompt with what the agent did for it, in order.
@@ -3038,7 +3046,7 @@
     if (item.what === "approved") {
       head = [h("b", null, t("desk.trace.decision.approved")), " ", code, item.batch > 1 ? [" ", tag(t("desk.trace.decision.batch", {n: item.batch}))] : null, where];
       mark = tag(t("desk.trace.outcome." + (item.outcome || "waiting")), item.outcome === "ran" ? "good" : item.outcome === "waiting" ? "" : "hot");
-      if (item.outcome === "ran" && item.ran_at) lines.push(h("div", {class: "sub"}, t("desk.trace.outcome.ran.at", {at: when(item.ran_at, 11, 19)})));
+      if (item.outcome === "ran" && item.ran_at) lines.push(h("div", {class: "sub", title: timeFull(item.ran_at) || null}, t("desk.trace.outcome.ran.at", {at: timeWords(item.ran_at, true)})));
       if (item.command) lines.push(h("pre", {class: "tr-cmd", tabindex: "0"}, item.command));
       for (const file of item.files || []) lines.push(h("div", {class: "sub tr-file", title: file.path}, t("desk.trace.decision.file", {path: file.path, sha: file.sha})));
     } else if (item.what === "dismissed") {
@@ -3063,7 +3071,7 @@
   let traceMark = null;  // {n, start, end, time, opened, scrolled}: the window of one worker call, in ms
   const inMark = (at) => { const moment = Date.parse(at); return traceMark !== null && moment >= traceMark.start - 1500 && moment <= traceMark.end + 1500; };
   function traceAt(item) {
-    traceMark = {n: item.step === null || item.step === undefined ? "-" : item.step, start: Date.parse(item.start), end: item.end ? Date.parse(item.end) : Date.now() + 3600000, time: when(item.start, 11, 19), opened: false, scrolled: false};
+    traceMark = {n: item.step === null || item.step === undefined ? "-" : item.step, start: Date.parse(item.start), end: item.end ? Date.parse(item.end) : Date.now() + 3600000, time: timeWords(item.start, true), opened: false, scrolled: false};
     if (!visible("trace")) { traceMark = null; return; }
     if (current === "trace") { draw(true); pull(); return; }
     goTab("trace");
@@ -3081,7 +3089,7 @@
     return row;
   }
   function traceRowPlain(item) {
-    const stamp = h("span", {class: "when sub"}, when(item.at, 5, 19));
+    const stamp = timeSpan(item.at, "when sub", true);
     if (item.kind === "prompt") return h("li", {class: "tr-prompt"}, stamp, h("div", {class: "what sub"}, t("desk.trace.prompt")));
     if (item.kind === "think") return h("li", {class: "tr-think"}, stamp, h("div", {class: "what sub"}, t("desk.trace.think"), " \u00b7 " + spent(item.seconds)));
     if (item.kind === "subagent") return h("li", {class: "tr-agent"}, stamp, h("div", {class: "what"}, h("b", null, item.agent), " ", tag(t("desk.trace.subagent")), h("span", {class: "sub"}, " \u00b7 " + spent(item.seconds) + " \u00b7 " + t("desk.trace.calls", {n: item.tool_calls || 0}) + (item.model ? " \u00b7 " + item.model : ""))));
@@ -3196,7 +3204,7 @@
     const chips = [
       node.seconds !== null && node.seconds !== undefined ? tag(clock(node.seconds)) : null, node.tool_calls ? tag(t("desk.trace.chip.tools", {n: node.tool_calls})) : null, node.subagents ? tag(t("desk.trace.chip.subagents", {n: node.subagents})) : null,
       node.asked ? tag(t("desk.trace.chip.asked", {n: node.asked}), "hot") : null, node.blocked ? tag(t("desk.trace.chip.blocked", {n: node.blocked}), "bad") : null, node.failed ? tag(t("desk.trace.chip.failed", {n: node.failed}), "bad") : null];
-    const head = h("summary", null, h("span", {class: "tr-n"}, "#" + node.n), h("span", {class: "when sub"}, when(node.at, 5, 19)), h("span", {class: "tr-text", title: node.text}, node.text || t("desk.trace.prompt")), h("span", {class: "tr-chips"}, chips));
+    const head = h("summary", null, h("span", {class: "tr-n"}, "#" + node.n), timeSpan(node.at, "when sub", true), h("span", {class: "tr-text", title: node.text}, node.text || t("desk.trace.prompt")), h("span", {class: "tr-chips"}, chips));
     const rows = node.turn ? node.rows.map((row) => (row.live ? Object.assign({}, row, {turn: node.turn}) : row)) : node.rows;
     const box = h("details", {class: "tr-node" + (node.blocked || node.failed ? " bad" : ""), id: "tr-p-" + node.n, open: (traceOpen.has(node.n) ? traceOpen.get(node.n) : newest) ? "" : null}, head,
       node.cut ? h("p", {class: "sub"}, t("desk.trace.cut", {count: node.cut})) : null, h("ol", {class: "timeline trace"}, rows.map(traceRow)), node.turn ? roundOf(node) : null);
@@ -3233,12 +3241,14 @@
     draw(false);
   }
 
+  // 1.9.2 (R4): the full stamps (and "n h ago") of the times a sentence names in words are the hover of that sentence.
+  const timed = (node, ...stamps) => { const tip = stamps.map((stamp) => timeFull(stamp)).filter(Boolean).join("\n"); if (tip) node.title = tip; return node; };
   // One line over the plan: when it was approved, with which code, and whether it changed since (what approve-plan stored; nothing new is kept).
   function planApproval() {
     const a = desk.plan_approval;
     if (!a) return null;
     if (!a.approved) return h("p", {class: "plan-approval"}, tag(t("desk.plan.approval.none"), "hot long"));
-    return h("p", {class: "plan-approval"}, tag(t(a.changed ? "desk.plan.approval.changed" : "desk.plan.approval.yes", {at: when(a.at, 0, 16), code: a.code}), (a.changed ? "hot" : "good") + " long"));
+    return h("p", {class: "plan-approval"}, timed(tag(t(a.changed ? "desk.plan.approval.changed" : "desk.plan.approval.yes", {at: timeWords(a.at), code: a.code}), (a.changed ? "hot" : "good") + " long"), a.at));
   }
 
   // 1.8.16: the same line over the requirement (what confirm-req stored) and over the changes once written back (what promote stored); nothing new is kept.
@@ -3246,25 +3256,25 @@
     const a = desk.req_approval;
     if (!a) return null;
     if (a.again && !desk.past) {  // 1.8.21: a new round asks for it again: what was confirmed before is told, and it does not count
-      const body = t(a.was_code ? "desk.req.again.body" : "desk.req.again.body.nocode", {was: a.was_round, at: when(a.was_at, 0, 16), code: a.was_code});
+      const body = t(a.was_code ? "desk.req.again.body" : "desk.req.again.body.nocode", {was: a.was_round, at: timeWords(a.was_at), code: a.was_code});
       return h("p", {class: "plan-approval"}, h("span", {class: "tag hot long"}, h("span", null, h("b", null, t("desk.req.again.head", {round: a.round})), " " + body)));
     }
     if (!a.approved) return h("p", {class: "plan-approval"}, tag(t("desk.req.approval.none"), "hot long"));
     const key = a.changed ? (a.code ? "desk.req.approval.changed" : "desk.req.approval.changed.nocode") : (a.code ? "desk.req.approval.yes" : "desk.req.approval.yes.nocode");
-    return h("p", {class: "plan-approval"}, tag(t(key, {at: when(a.at, 0, 16), code: a.code}), (a.changed ? "hot" : "good") + " long"));
+    return h("p", {class: "plan-approval"}, timed(tag(t(key, {at: timeWords(a.at), code: a.code}), (a.changed ? "hot" : "good") + " long"), a.at));
   }
   function promoteStamp() {
     const p = desk.promote_stamp;
     if (!p) return null;
     const key = p.state === "partial" ? "desk.changes.promoted.partial" : "desk.changes.promoted";
-    const how = p.code ? t("desk.changes.promoted.how", {at: when(p.approved_at, 0, 16), code: p.code}) : "";
-    return h("p", {class: "plan-approval"}, tag(t(key, {at: when(p.at, 0, 16), branch: p.branch || "-"}) + how, (p.state === "partial" ? "hot" : "good") + " long"));
+    const how = p.code ? t("desk.changes.promoted.how", {at: timeWords(p.approved_at), code: p.code}) : "";
+    return h("p", {class: "plan-approval"}, timed(tag(t(key, {at: timeWords(p.at), branch: p.branch || "-"}) + how, (p.state === "partial" ? "hot" : "good") + " long"), p.at, p.approved_at));
   }
   // A script of DEV/_server/ that the gate let through in a call (.task/calls.jsonl): a green mark with how many times; the hover names each run.
   function ranMark(runs) {
     if (!runs || !runs.length) return null;
     const last = runs[runs.length - 1];
-    const lines = runs.map((run) => when(run.at, 0, 16) + " \u00b7 " + [run.system, run.env].filter(Boolean).join(" ") + (run.code ? " \u00b7 " + t("desk.scripts.ran.code", {code: run.code}) : run.how ? " \u00b7 " + run.how : ""));
+    const lines = runs.map((run) => (timeFull(run.at) || timeWords(run.at)) + " \u00b7 " + [run.system, run.env].filter(Boolean).join(" ") + (run.code ? " \u00b7 " + t("desk.scripts.ran.code", {code: run.code}) : run.how ? " \u00b7 " + run.how : ""));
     return h("span", {class: "tag", title: t("desk.scripts.ran.tip") + "\n" + lines.join("\n")}, t(runs.length === 1 ? "desk.scripts.ran.one" : "desk.scripts.ran", {env: last.env || last.system || "", n: runs.length}));
   }
 

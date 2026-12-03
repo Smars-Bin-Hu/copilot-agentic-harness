@@ -25,7 +25,7 @@ const MACHINE = (function () {
       const proxied = Boolean(rec.proxy || rec.host || state.proxy);  // a company or this computer says there is a proxy: a missing bundle is worth a look
       return [dot(proxied ? "need" : "ring"), h("span", {class: "tl-sum" + (proxied ? " need" : ""), title: t("machine.ca.none.tip")}, t("machine.ca.none.long"))];
     }
-    return [dot("ok"), h("span", {class: "tl-sum ok", title: t("machine.ca.tip", {path: b.path, host: b.host || "-", proxy: b.proxy || t("machine.proxy.none"), made: b.made || "-", vars: b.vars.join(", ")})}, t(b.n === 1 ? "machine.ca.state.long.one" : "machine.ca.state.long", {n: b.n, made: (b.made || "-").slice(0, 10)}))];
+    return [dot("ok"), h("span", {class: "tl-sum ok", title: t("machine.ca.tip", {path: b.path, host: b.host || "-", proxy: b.proxy || t("machine.proxy.none"), made: b.made ? timeWords(b.made) : "-", vars: b.vars.join(", ")})}, t(b.n === 1 ? "machine.ca.state.long.one" : "machine.ca.state.long", {n: b.n, made: b.made ? timeWords(b.made) : "-"}))];
   }
 
   function made(result) {  // the answer of Make: whether a tool trusting only this bundle reached the address

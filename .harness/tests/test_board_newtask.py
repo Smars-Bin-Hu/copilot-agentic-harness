@@ -376,8 +376,8 @@ class FactsCardTimeTests(unittest.TestCase):
         self.assertNotIn("when(desk.created_at", card)
         self.assertNotIn("when(desk.updated_at", card)
         stamp = desk.split("const stampFact = ", 1)[1].split("\n  };", 1)[0]
-        self.assertIn("FACES.stampWords(ms, now), FACES.stampFull(ms, now)", stamp)
-        self.assertIn("saved && ", stamp)  # a saved copy counts from the moment it was saved, not from the day it is read
+        self.assertIn("timeWords(stamp), timeFull(stamp)", stamp)  # common.js: a saved copy has no shared words loaded and keeps the full stamp (it is a record, read on another day)
+        self.assertNotIn("FACES", stamp)  # live.js is not in a saved copy: FACES there was a ReferenceError
 
     def test_the_old_n_h_ago_helper_and_its_words_are_gone(self) -> None:
         self.assertNotIn("agoText", source("desk.js"))

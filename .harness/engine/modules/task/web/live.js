@@ -653,7 +653,7 @@ const LIVE = (function () {
     const answers = qs.map((one) => one.answer).filter(Boolean);
     const line = wait ? [h("span", {class: "ask-go"}, t("desk.live.ask.go"))] : answers.length ? [h("span", {class: "ask-a"}, "\u2192 " + answers.join(" \u00b7 "))] : [];
     rec.fx.replaceChildren(...line);
-    const at = item.t1 ? new Date(item.t1).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) : "";
+    const at = item.t1 ? timeWords(item.t1) : "";
     setText(rec.el2, wait ? "" : at);
     const can = !wait && qs.length > 0;
     rec.line.classList.toggle("tc-static", !can && !wait);
@@ -724,7 +724,7 @@ const LIVE = (function () {
       out.push(h("span", {class: item.exit === 0 ? "fx-ok" : "fx-bad", title: words, "aria-label": words}, item.exit === 0 ? "✓" : "✗"));
     }
     if (item.ok === "you") {  // B8: it waited for the person, who let it go: a record of the decision on its line
-      const at = item.okAt ? new Date(item.okAt).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) : "";
+      const at = item.okAt ? timeWords(item.okAt) : "";
       const words = at ? t("desk.live.ok.at", {time: at}) : t("desk.live.ok");
       out.push(h("span", {class: "fx-okby", title: words}, svg(ICONS.shield, 12), "\u2713 " + words));
     }
@@ -1928,7 +1928,7 @@ const LIVE = (function () {
       if (rec.el.classList.contains("is-fail")) failed += 1;
     }
     const waits = waitsNow().count;
-    const time = new Date(since.ms).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+    const time = timeWords(since.ms);
     const plus = !since.id && st.reach > 0 ? "+" : "";
     const sig = [since.fresh, time, done, failed, waits, plus].join("|");
     if (sig === since.sig) return;

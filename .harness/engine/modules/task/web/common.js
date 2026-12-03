@@ -75,6 +75,36 @@ function when(stamp, from, to) {
   return local.slice(from, to);
 }
 
+// 1.9.2 (R4, 6.3): a time the board shows to a person, in words (today `12:18`; yesterday `Yesterday 21:49`; 2 to 6 days ago the weekday `Sunday 20:27`; older the date `24 Nov 09:10`; another year adds it).
+// The full stamp and "n h ago" are the hover (`timeFull`). `stamp` is an ISO string or milliseconds; `seconds` adds `:25` (a footer); `now` is for the tests. A page that is a record (a file on disk, a saved copy: it is read on
+// another day, when "today" would be wrong) keeps the full local stamp and has no hover. A stamp that does not parse is printed as it came (cut like `when`), never "NaN".
+function timeLive() { return typeof location !== "undefined" && /^https?:$/.test(location.protocol) && !(typeof DATA !== "undefined" && DATA.snapshot); }
+function timeWords(stamp, seconds, now) {
+  const ms = typeof stamp === "number" ? stamp : Date.parse(stamp || "");
+  if (!Number.isFinite(ms)) return typeof stamp === "number" ? "" : when(stamp, 0, seconds ? 19 : 16);
+  if (!timeLive() && now === undefined) return when(ms, 0, seconds ? 19 : 16);
+  const at = new Date(ms), here = new Date(now === undefined ? Date.now() : now), two = (n) => String(n).padStart(2, "0");
+  const zh = /^zh/i.test(document.documentElement.lang || "en"), day = (date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const hm = two(at.getHours()) + ":" + two(at.getMinutes()) + (seconds ? ":" + two(at.getSeconds()) : ""), back = Math.round((day(here) - day(at)) / 86400000);
+  if (back <= 0) return hm;
+  if (back === 1) return t("ui.stamp.yesterday") + " " + hm;
+  if (back <= 6) return at.toLocaleDateString(zh ? "zh-CN" : "en-GB", {weekday: "long"}) + " " + hm;
+  const year = at.getFullYear() !== here.getFullYear();
+  return (zh ? at.toLocaleDateString("zh-CN", year ? {year: "numeric", month: "long", day: "numeric"} : {month: "long", day: "numeric"})
+    : at.toLocaleDateString("en-GB", year ? {day: "numeric", month: "short", year: "numeric"} : {day: "numeric", month: "short"})) + " " + hm;
+}
+// The hover of a time: `2026-12-01 21:49:03 · 15 h ago`. "" on a record page (its words are the full stamp already) and for a stamp that does not parse.
+function timeFull(stamp, now) {
+  const ms = typeof stamp === "number" ? stamp : Date.parse(stamp || "");
+  if (!Number.isFinite(ms) || (!timeLive() && now === undefined)) return "";
+  const at = new Date(ms), two = (n) => String(n).padStart(2, "0"), ago = Math.max(0, ((now === undefined ? Date.now() : now) - ms) / 1000);
+  return at.getFullYear() + "-" + two(at.getMonth() + 1) + "-" + two(at.getDate()) + " " + two(at.getHours()) + ":" + two(at.getMinutes()) + ":" + two(at.getSeconds()) + " · " + t("super.center.ago", {time: clock(ago)});
+}
+// A time as a small element: the words, the full stamp in the hover.
+function timeSpan(stamp, cls, seconds) {
+  return h("span", {class: cls || null, title: timeFull(stamp) || null}, timeWords(stamp, seconds));
+}
+
 function kpi(value, label) {
   // A wide character (Chinese, full-width punctuation) takes the room of two: a long value is set smaller so it stays on one line.
   const room = Array.from(String(value)).reduce((total, char) => total + (char.codePointAt(0) > 0x2e7f ? 2 : 1), 0);
@@ -215,7 +245,7 @@ function nameTip(row) { return row && (row.title || row.label) ? t("waits.title.
 // 1.8.5: `row.starting` {what, since, late} (boardserve.settle): the board sent something and the agent has not been seen to start; the hover says what and when.
 function startingTip(starting) {
   const what = Object.prototype.hasOwnProperty.call(TEXT, "waits.what." + starting.what) ? t("waits.what." + starting.what) : t("waits.what.other");
-  return t(starting.late ? "waits.late.tip" : "waits.starting.tip", {what, at: when(starting.since, 11, 19)});
+  return t(starting.late ? "waits.late.tip" : "waits.starting.tip", {what, at: timeWords(starting.since, true)});
 }
 // 1.8.50: a closed task just handed to an agent (Reopen and hand to the agent, checks after the close) and not late: no second Reopen while the first one starts.
 const handedOff = (row) => Boolean(row && row.status === "closed" && row.starting && !row.starting.late && ["reopen", "after"].includes(row.starting.what));
@@ -388,7 +418,7 @@ function checkDots(row) {
 // What the agent did last (`sub`: {at, what, text, kind}, from tasksub.py): "13:51 Edit DEV/a.sql", or "13:51 Reply <first line>". The time is the viewer's own.
 function subNodes(sub) {
   const label = sub.what || (sub.kind === "reply" ? t("board.sub.reply") : "");
-  return [sub.at ? h("span", {class: "sub-at"}, when(sub.at, 11, 16) + " ") : null, label ? h("b", null, label + " ") : null, sub.text || ""];
+  return [sub.at ? [timeSpan(sub.at, "sub-at"), " "] : null, label ? h("b", null, label + " ") : null, sub.text || ""];
 }
 
 // The name of the workspace above a page, and the notice at its foot (the NOTICE file asks for it to be kept).

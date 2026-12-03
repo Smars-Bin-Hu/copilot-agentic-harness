@@ -112,7 +112,8 @@ pre.diff span{display:block}pre.diff .add{background:rgba(31,157,99,.12);color:v
 pre.diff .hunk{color:var(--model)}pre.diff .file{color:var(--ink);font-weight:600}
 ol.timeline{list-style:none;margin:0 0 0 7px;padding:0;border-left:2px solid var(--line)}
 ol.timeline li{position:relative;padding:6px 0 10px 20px}ol.timeline li::before{content:"";position:absolute;left:-8px;top:13px;width:10px;height:10px;border-radius:50%;background:var(--card);border:2px solid var(--model);box-sizing:content-box;margin-left:-1px}
-ol.timeline li{display:grid;grid-template-columns:8.5em minmax(0,1fr);align-items:baseline}ol.timeline .what{overflow-wrap:anywhere}ol.timeline .tag{margin-left:8px}
+/* 1.9.2 (R4): the times are words ("Wednesday 21:49:03"): a wider column; a day tag between the rows */
+ol.timeline li{display:grid;grid-template-columns:11.5em minmax(0,1fr);align-items:baseline}ol.timeline .when{white-space:nowrap}ol.timeline.by-day li{grid-template-columns:4.5em minmax(0,1fr)}ol.timeline li.tl-day{display:block;padding:8px 0 2px 20px}ol.timeline li.tl-day::before{display:none}ol.timeline li.tl-day .rd-day{margin:0}ol.timeline .what{overflow-wrap:anywhere}ol.timeline .tag{margin-left:8px}
 .subtabs{display:flex;gap:4px;flex-wrap:wrap;margin:14px 0 18px;border-bottom:1px solid var(--line)}
 .subtab{font:inherit;font-size:13px;padding:6px 16px;border:1px solid transparent;border-bottom:none;border-radius:8px 8px 0 0;background:none;color:var(--soft);cursor:pointer;margin-bottom:-1px}
 .subtab:hover{color:var(--ink)}.subtab.on{background:var(--card);border-color:var(--line);color:var(--ink);font-weight:600}

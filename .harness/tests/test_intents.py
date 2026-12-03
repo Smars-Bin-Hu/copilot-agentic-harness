@@ -444,6 +444,7 @@ end(1); await settle(); await settle(); assert.strictEqual(host.children.length,
     LIST = r"""
 let rows = [], making = [], hidden = 0, partial = false, mode = "list", archiveTo = "", current = false, counts = {line: 0, making: 0, slide: 0, tops: 0};
 const selected = new Set(), canArchive = false, DATA = {serve: {}};
+const STALE = {age: () => 0, watch: () => {}};  // common.js (1.9.2, F7): the stale mark; not under test here
 const listBox = h("div", {class: "br-list"});
 let view = {f: "all", sf: "", kind: "", query: "", closedOpen: false, select: false};
 let shown = [], makers = [];

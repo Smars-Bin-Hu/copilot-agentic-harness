@@ -37,7 +37,7 @@ The **kind** decides what counts as done. The **tier** decides which files the f
 
 ## The gate: stopping dangerous writes and commands
 
-The gate is a hook module that checks before every tool call. It guards writes only, not reads; the one exception is the person's secrets (`.harness/.env` and the key of the board's hook service, `.harness/runtime/hookserve.json`), which it does not let an agent read.
+The gate is a hook module that checks before every tool call. It guards writes only, not reads; the one exception is the person's secrets (`.harness/.env`, the key of the board's hook service, `.harness/runtime/hookserve.json`, and since 1.9.2 the records of pending approvals, `.harness/runtime/action-approvals.json` and `git-approvals.json`, which hold the codes only you may type), which it does not let an agent read.
 
 | What it stops | Notes |
 | --- | --- |

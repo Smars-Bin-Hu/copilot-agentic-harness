@@ -6,14 +6,18 @@ import io
 from pathlib import Path
 import json
 import re
+import time
 import unittest
 from unittest import mock
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 from support import HarnessTestCase, payload, pre_tool
 from taskcase import NAME, SESSION, TASK, TaskCase
 
-from modules.gate import approvals, commands
+from core import messages, outbox
+from modules.gate import approvals, commands, wait
+from modules.gate.commands import CommandError
+from modules.task import taskdesk
 
 # Made-up systems: the harness ships none. A write to `tk` goes to the outbox; `cloudctl ... run` is handed to the person.
 SYSTEMS: Dict[str, Any] = {
@@ -23,13 +27,24 @@ SYSTEMS: Dict[str, Any] = {
 COMMENT = 'tk comment T-7 "PR 12 merged"'
 
 
+ROOT: list = [None]  # the root of the running test: `code_of` reads the entry the handle names (set in OutboxCase.setUp)
+
+
+def handle_of(reason: str) -> str:
+    """The agent's name of the held call, from the gate's text (1.9.2, U12): that is all the agent is told."""
+    return re.search(r"\b(W-[0-9A-F]{8})\b", reason).group(1)
+
+
 def code_of(reason: str) -> str:
-    return re.search(r"\b([0-9A-F]{6})\b", reason).group(1)
+    """The code the person types, from the entry the gate's text names by its handle: the text itself does not hold it."""
+    handle = handle_of(reason)
+    return next(str(item["code"]) for item in approvals._read(ROOT[0], approvals.ACTIONS) if item.get("handle") == handle)
 
 
 class OutboxCase(TaskCase):
     def setUp(self) -> None:
         super().setUp()
+        ROOT[0] = self.root
         (self.root / ".harness" / "policies" / "tools.override.json").write_text(json.dumps({"systems": SYSTEMS}), encoding="utf-8")
 
     def term(self, command: str, session: str = SESSION) -> Dict[str, Any]:
@@ -67,11 +82,14 @@ class OutboxTests(OutboxCase):
         refused = self.term(COMMENT)
         self.assertEqual(refused["permissionDecision"], "deny")
         reason = refused["permissionDecisionReason"]
-        code = code_of(reason)
-        for text in ("approve-action", COMMENT, f"OUTBOX/{code}-tickets.md"):
+        code, handle = code_of(reason), handle_of(reason)
+        for text in ("approve-action", COMMENT, f"OUTBOX/{handle}-tickets.md"):
             self.assertIn(text, reason)
+        self.assertNotIn(code, reason, "1.9.2 (U12): the agent is told the handle; the code the person types is not in what it reads")
         (draft,) = self.drafts()
+        self.assertEqual(draft.name, f"{handle}-tickets.md")
         body = draft.read_text(encoding="utf-8")
+        self.assertNotIn(code, body + draft.name, "nor in the draft the agent can read")
         self.assertIn(COMMENT, body)
         self.assertIn("等你批准", body)
         self.assertIn("T-7", body)
@@ -100,12 +118,13 @@ class OutboxTests(OutboxCase):
         """1.7.38 (C12 Q12): a held call tells the agent to run `harness wait --approval <code>`; the wait only reads the approval state, so the gate lets it through, in each spelling of the command."""
         self.new()
         reason = self.term(COMMENT)["permissionDecisionReason"]
-        code = code_of(reason)
-        self.assertIn(f"wait --approval {code}", reason)
+        code, handle = code_of(reason), handle_of(reason)
+        self.assertNotIn(code, reason)
+        self.assertIn(f"wait --approval {handle}", reason)
         self.assertIn("一次等几分钟", reason)  # one lap at a time (wait.lap_seconds); it said 9 minutes before, longer than the cache lives
         self.assertIn("TASK.md", reason)
-        for command in (f"harness wait --approval {code}", f"harness wait --approval {code} --timeout 540", f"harness.cmd wait --approval {code}",
-                        f".harness/bin/harness wait --approval {code}", f"python3 .harness/engine/cli.py wait --approval {code}", f"cd {self.root} && harness wait --approval {code}"):
+        for command in (f"harness wait --approval {handle}", f"harness wait --approval {handle} --timeout 540", f"harness.cmd wait --approval {handle}",
+                        f".harness/bin/harness wait --approval {handle}", f"python3 .harness/engine/cli.py wait --approval {handle}", f"cd {self.root} && harness wait --approval {handle}"):
             self.assertEqual(self.term(command), {}, command)
         self.assertEqual(self.term("harness approve-action")["permissionDecision"], "deny", "the other command is still the person's alone")
 
@@ -147,7 +166,8 @@ class OutboxTests(OutboxCase):
         self.new()
         self.assertEqual(code_of(self.term(COMMENT)["permissionDecisionReason"]), code)
         (draft,) = self.drafts()
-        self.assertIn(code, draft.name)
+        self.assertIn(handle_of(first["permissionDecisionReason"]), draft.name)
+        self.assertNotIn(code, draft.name)
         self.assertTrue(self.approve(code)["approved"])
         self.assertIn("已于", draft.read_text(encoding="utf-8"))
         self.assertEqual(self.term(COMMENT), {})
@@ -211,6 +231,174 @@ class OutboxWithoutTaskTests(HarnessTestCase):
         self.assertIn("没有打开的任务", refused["permissionDecisionReason"])
         (entry,) = approvals.pending(self.root, 10, file=approvals.ACTIONS)
         self.assertEqual((entry["system"], entry["task"]), ("tickets", ""))
+
+
+# --- 1.9.2 (U12): the code the person types never reaches the agent ---------------------------------------------------------------------------------------
+STATE_FILE = "action-approvals.json"
+
+
+def mentions(text: str, code: str) -> bool:
+    """The code as a word of its own: a hash or an id that merely holds the same six characters is not the code."""
+    return re.search(r"(?<![0-9A-Za-z])" + re.escape(code) + r"(?![0-9A-Za-z])", text, re.IGNORECASE) is not None
+
+
+class HandleTests(OutboxCase):
+    def hold(self, command: str = COMMENT) -> Dict[str, str]:
+        reason = self.term(command)["permissionDecisionReason"]
+        return {"reason": reason, "handle": handle_of(reason), "code": code_of(reason)}
+
+    def entry(self, code: str) -> Dict[str, Any]:
+        return approvals.find(self.root, code, 10, file=approvals.ACTIONS) or {}
+
+    def wait(self, name: str, timeout: int = 5) -> Dict[str, Any]:
+        now = [0.0]
+
+        def sleep(seconds: float) -> None:
+            now[0] += seconds
+
+        return wait.run_approval_wait(self.root, name, timeout, clock=lambda: now[0], sleep=sleep)
+
+    def test_the_handle_is_random_and_apart_from_the_code(self) -> None:
+        self.new()
+        first, second = self.hold(), self.hold('tk comment T-7 "another"')
+        for found in (first, second):
+            self.assertRegex(found["handle"], r"^W-[0-9A-F]{8}$")
+            self.assertEqual(self.entry(found["code"])["handle"], found["handle"])
+            self.assertNotIn(found["code"], found["handle"])
+        self.assertNotEqual(first["handle"], second["handle"])
+        again = self.hold()  # the same call asked again is the same entry: the same handle and code
+        self.assertEqual((again["handle"], again["code"]), (first["handle"], first["code"]))
+
+    def test_no_text_the_agent_can_read_holds_the_code(self) -> None:
+        self.new()
+        held = self.hold()
+        code, handle = held["code"], held["handle"]
+        self.assertIn(f"wait --approval {handle}", held["reason"])
+        self.assertFalse(mentions(held["reason"], code), "the hook's reason")
+        draft = self.drafts()[0]
+        self.assertFalse(mentions(draft.read_text(encoding="utf-8") + draft.name, code), "the draft and its name")
+        self.assertIn("approve-action", draft.read_text(encoding="utf-8"), "the person with no board is told where the code is")
+        answers: List[str] = [json.dumps(self.wait(handle, 5), ensure_ascii=False)]  # a lap with no answer, then the last laps
+        for _lap in range(3):
+            answers.append(json.dumps(self.wait(handle, 5), ensure_ascii=False))
+        answers.append(json.dumps(self.wait(handle, 5), ensure_ascii=False))  # used up
+        self.assertFalse(any(mentions(text, code) for text in answers), "the answers of the wait")
+        for lang in ("en", "zh"):  # and the card's own text no longer says the agent hands the code over
+            self.assertNotIn("agent gave you", json.loads((Path(__file__).resolve().parents[1] / "engine" / "core" / f"messages.{lang}.json").read_text(encoding="utf-8"))["desk.outbox.type_code"])
+        root = self.root.resolve()
+        for path in root.rglob("*"):
+            if not path.is_file() or ".git" in path.relative_to(root).parts or path.name == STATE_FILE:
+                continue
+            try:
+                text = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            self.assertFalse(mentions(text + path.name, code), f"{path.relative_to(root)} holds the code")
+
+    def test_the_answers_after_a_decision_do_not_hold_the_code_either(self) -> None:
+        self.new()
+        held = self.hold()
+        code, handle = held["code"], held["handle"]
+        self.assertTrue(self.approve(code)["approved"])
+        found = self.wait(handle)
+        self.assertEqual((found["approved"], found["state"], found["code"]), (True, "approved", handle))
+        self.assertFalse(mentions(json.dumps(found, ensure_ascii=False), code))
+        self.assertEqual(self.term(COMMENT), {})  # used once
+        used = self.wait(handle)
+        self.assertEqual((used["state"], used.get("used")), ("used", True))
+        second = self.hold('tk comment T-7 "second"')
+        outbox.dismiss_action(self.root, second["code"], interactive=True, reason="command", note="use the dev ticket")
+        no = self.wait(second["handle"])
+        self.assertEqual((no["dismissed"], no["reason"], no["note"]), (True, "command", "use the dev ticket"))
+        self.assertFalse(mentions(json.dumps(no, ensure_ascii=False), second["code"]))
+
+    def test_the_wait_sees_approve_dismiss_open_and_expiry_by_the_handle(self) -> None:
+        self.new()
+        held = self.hold()
+        self.assertEqual((self.wait(held["handle"]).get("waiting"), self.wait(held["handle"]).get("state")), (True, "pending"))
+        self.assertEqual(self.entry(held["code"])["wait"]["state"], "lap", "the beat and the lap are marked on the entry the handle names")
+        approvals.approve(self.root, held["code"], 10, file=approvals.ACTIONS)
+        self.assertEqual(self.wait(held["handle"])["state"], "approved")
+        other = self.hold('tk comment T-7 "other"')
+        outbox.dismiss_action(self.root, other["code"], interactive=True, reason="later")
+        self.assertEqual(self.wait(other["handle"])["state"], "dismissed")
+        opened = self.hold('tk comment T-7 "opened"')
+        approvals.rewrite(self.root, opened["code"], "s1", 'tk comment T-7 "opened"', 10, extra={"offers": [{"system": "tickets", "env": "none", "scope": "all"}]}, file=approvals.ACTIONS)
+        approvals.mark_opened(self.root, opened["code"], ["tickets"], 10, file=approvals.ACTIONS)
+        self.assertEqual(self.wait(opened["handle"])["state"], "opened")
+        stale = approvals.request(self.root, "vscode", "s9", "tk comment T-9 old", 10, now=time.time() - 25 * 3600, file=approvals.ACTIONS, extra={"system": "tickets", "task": TASK})
+        with self.assertRaises(CommandError) as raised:  # a call that ran out of its 24 hours is not there any more
+            self.wait(approvals.ref_of(self.root, stale, file=approvals.ACTIONS))
+        self.assertIn("W-", str(raised.exception))
+        self.assertFalse(mentions(str(raised.exception), stale))
+
+    def test_a_handle_is_not_an_approval_and_the_code_is_no_name_for_the_wait(self) -> None:
+        self.new()
+        held = self.hold()
+        with self.assertRaises(CommandError):
+            self.wait(held["code"])  # no way to test a guessed code against the wait
+        with self.assertRaises(CommandError):
+            self.approve(held["handle"])
+        self.assertIsNone(approvals.approve(self.root, held["handle"], 10, file=approvals.ACTIONS))
+        self.assertIsNone(approvals.dismiss(self.root, held["handle"], 10, file=approvals.ACTIONS))
+        self.assertEqual(self.entry(held["code"])["state"], "pending")
+        self.assertEqual(self.term(COMMENT)["permissionDecision"], "deny", "nothing was approved")
+
+    def test_an_entry_written_before_has_no_handle_and_is_waited_on_by_its_code(self) -> None:
+        old = approvals.request(self.root, "vscode", "s1", COMMENT, 10, file=approvals.ACTIONS, extra={"system": "tickets", "env": "none", "verb": "write", "task": TASK})
+        state = self.root / ".harness" / "runtime" / STATE_FILE
+        data = json.loads(state.read_text(encoding="utf-8"))
+        for item in data["entries"]:
+            item.pop("handle", None)  # how an earlier version wrote it
+        state.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(approvals.ref_of(self.root, old, file=approvals.ACTIONS), old)
+        self.assertEqual(outbox.draft_of(self.entry(old)), f"{TASK}/OUTBOX/{old}-tickets.md")
+        self.assertEqual(self.wait(old.lower())["state"], "pending")
+        approvals.approve(self.root, old, 10, file=approvals.ACTIONS)
+        self.assertEqual(self.wait(old)["state"], "approved")
+        self.assertEqual(approvals.resolve(self.root, "W-00000000", 10, file=approvals.ACTIONS), "")
+
+    def test_the_card_and_the_terminal_still_show_the_code(self) -> None:
+        self.new()
+        held = self.hold()
+        (card,) = [item for item in taskdesk.outbox_view(self.root, TASK)]
+        self.assertEqual(card["code"], held["code"], "View shows the code")
+        self.assertEqual(card["draft"], f"OUTBOX/{held['handle']}-tickets.md", "the card names the draft by the handle")
+        callview = (Path(__file__).resolve().parents[1] / "engine" / "modules" / "task" / "web" / "callview.js").read_text(encoding="utf-8")
+        self.assertIn("item.code", callview)
+        out = io.StringIO()
+        commands.approve_action(self.root, reader=lambda _prompt: held["code"], interactive=True, out=out)
+        self.assertIn(held["code"], out.getvalue(), "`approve-action` in the person's own terminal lists the code beside the command")
+        self.assertIn(COMMENT, out.getvalue())
+
+    def test_the_agent_cannot_make_the_terminal_print_the_code(self) -> None:
+        self.new()
+        held = self.hold()
+        out = io.StringIO()
+        with self.assertRaises(CommandError):
+            commands.approve_action(self.root, reader=lambda _prompt: "", interactive=False, out=out)
+        self.assertNotIn(held["code"], out.getvalue())
+
+    def test_a_changed_command_takes_over_the_card_and_keeps_both_names(self) -> None:
+        """A line of several commands was held whole, then its write alone: the entry keeps its code and its handle, the draft is written again under the handle."""
+        self.new()
+        whole = self.hold(f'tk show T-7; {COMMENT}')
+        short = self.hold(COMMENT)
+        self.assertEqual((short["handle"], short["code"]), (whole["handle"], whole["code"]))
+        (draft,) = self.drafts()
+        self.assertEqual(draft.name, f"{whole['handle']}-tickets.md")
+        self.assertFalse(mentions(draft.read_text(encoding="utf-8"), whole["code"]))
+
+
+class MessageTests(unittest.TestCase):
+    def test_the_texts_that_name_a_wait_take_the_handle_and_none_of_them_asks_for_a_code(self) -> None:
+        for lang in ("en", "zh"):
+            found = json.loads((Path(__file__).resolve().parents[1] / "engine" / "core" / f"messages.{lang}.json").read_text(encoding="utf-8"))
+            self.assertNotIn("{code}", found["outbox.draft.how"], lang)
+            self.assertIn("{ref}", found["outbox.draft.title"], lang)
+            self.assertNotIn("{", found["gate.external.outbox.code"], lang)
+            self.assertIn("{code}", found["gate.action.item"], lang)  # the person's terminal lists it
+        self.assertIsNotNone(messages)
 
 
 if __name__ == "__main__":
@@ -338,8 +526,8 @@ class OutboxOnThePageTests(OutboxCase):
         self.assertEqual((view[COMMENT]["named"], view['tk "$Q"']["named"]), (True, False))
         drafts = {path.name: path.read_text(encoding="utf-8") for path in self.drafts()}
         kind_line = lambda text: next(line for line in text.splitlines() if ": write" in line)  # noqa: E731 - the draft is in the user's language
-        self.assertIn("(", kind_line(drafts[f"{code_of(unnamed)}-tickets.md"]))
-        self.assertNotIn("(", kind_line(drafts[f"{code_of(named)}-tickets.md"]))
+        self.assertIn("(", kind_line(drafts[f"{handle_of(unnamed)}-tickets.md"]))
+        self.assertNotIn("(", kind_line(drafts[f"{handle_of(named)}-tickets.md"]))
 
     def test_a_call_that_goes_through_is_noted_for_the_task_with_what_let_it_through(self) -> None:
         from core import calls
@@ -394,11 +582,12 @@ class OutboxOnThePageTests(OutboxCase):
             self.assertTrue(done["approved"])
             self.assertEqual(self.term(COMMENT), {})  # runs once, as after the terminal
             self.assertEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "")
-            second = code_of(self.term(COMMENT)["permissionDecisionReason"])
+            held = self.term(COMMENT)["permissionDecisionReason"]
+            second, second_handle = code_of(held), handle_of(held)
             gone = board.act("dismiss action", NAME, "act", code=second)
             self.assertTrue(gone["dismissed"])
             self.assertEqual(self.term(COMMENT)["permissionDecision"], "deny")  # not approved: held again, with a new code
-            draft = next(path for path in self.drafts() if second in path.name)
+            draft = next(path for path in self.drafts() if second_handle in path.name)
             self.assertIn("作废", draft.read_text(encoding="utf-8"))
             self.assertEqual([event["what"] for event in self.data()["events"] if event["what"] == "board"][-2:], ["board", "board"])
 

@@ -313,7 +313,7 @@ class WordsTests(unittest.TestCase):
                     self.assertIsNone(re.search(r"[\u4e00-\u9fff] [“「]", text), text)
                 else:
                     self.assertIn(". The user can also press", text)
-                    self.assertIn(". The code ABC123", text)
+                    self.assertIn(". The name in that wait command", text)
 
     def test_no_zh_message_has_a_space_after_a_full_width_mark(self) -> None:
         import re

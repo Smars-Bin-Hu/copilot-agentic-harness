@@ -988,10 +988,11 @@ class AgentGoneTests(BatchCase):
         command = 'sqlcmd -S s -Q "SELECT 1"'
         a = self.hold(command)
         approvals.approve(self.root, a, 10, file=approvals.ACTIONS)
-        self.assertEqual(wait.run_approval_wait(self.root, a, timeout=5, sleep=lambda _s: None)["state"], "approved")
+        name = approvals.ref_of(self.root, a, file=approvals.ACTIONS)  # 1.9.2 (U12): the agent waits by the handle
+        self.assertEqual(wait.run_approval_wait(self.root, name, timeout=5, sleep=lambda _s: None)["state"], "approved")
         used = approvals.consume(self.root, SESSION, command, 10, file=approvals.ACTIONS)
         self.assertEqual(used["code"], a)
-        late = wait.run_approval_wait(self.root, a, timeout=5, sleep=lambda _s: None)
+        late = wait.run_approval_wait(self.root, name, timeout=5, sleep=lambda _s: None)
         self.assertEqual((late["state"], late["approved"]), ("used", False))
         self.assertIn(messages.text("wait.approval.used")[:6], late["next"])
         self.assertIsNone(approvals.consume(self.root, SESSION, command, 10, file=approvals.ACTIONS), "the approval is used up once")

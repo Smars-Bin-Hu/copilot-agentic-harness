@@ -1,10 +1,13 @@
 """The outbox (M43-4): a call to an outside system the policy marks `outbox` waits for a person.
 
 The gate refuses the call, records it with a code (approvals.py, file action-approvals.json) and, in a session that holds a
-task, writes a draft into the task: `OUTBOX/<code>-<system>.md`, the action and the exact command. Only the CLI writes there
+task, writes a draft into the task: `OUTBOX/<handle>-<system>.md`, the action and the exact command. Only the CLI writes there
 (gate.json, cli_owned_paths), so the draft is what the person approves. The person runs `approve-action`, reads the command
 and types the code. Then the same command, in the same session, runs once within the time limit; a changed command is a
-new draft with a new code. The state line of the draft follows: waiting, approved, sent.
+new draft with a new handle and a new code. The state line of the draft follows: waiting, approved, sent.
+
+1.9.2 (U12): one entry has two names. The code is the person's: typed on the card (View) or in `approve-action`, which lists it next to the command in the person's own terminal. The handle (`W-XXXXXXXX`) is the
+agent's: `harness wait --approval <handle>`, the draft's file name, the hook's text. Nothing the agent can read holds the code. An entry written before 1.9.2 has no handle and is called by its code (`approvals.ref`).
 """
 
 from __future__ import annotations
@@ -18,7 +21,7 @@ import sys
 from typing import Callable, List
 
 from . import approval, approvals, config, messages, pinfiles
-from .paths import utc_now
+from .paths import cli_command, utc_now
 from .systems import place, verb_word
 
 FOLDER = "OUTBOX"
@@ -30,19 +33,20 @@ def say(key: str, /, **values: Any) -> str:
     return messages.text(key, **values)
 
 
-def draft_path(task: str, code: str, system: str) -> str:
-    return f"{task}/{FOLDER}/{code}-{system}.md"
+def draft_path(task: str, ref: str, system: str) -> str:
+    return f"{task}/{FOLDER}/{ref}-{system}.md"
 
 
-def write_draft(root: Path, task: str, code: str, action: Any, command: str, session_id: str, minutes: int) -> str:
-    """The draft of one outside call in the task folder; kept as it is when the same call asks again. Returns its path."""
-    relative = draft_path(task, code, action.system)
+def write_draft(root: Path, task: str, ref: str, action: Any, command: str, session_id: str, minutes: int) -> str:
+    """The draft of one outside call in the task folder; kept as it is when the same call asks again. Returns its path. `ref`: the agent's name of the call (`approvals.ref`: its handle), for the file name and the title:
+    the agent reads this file, so the person's code is not in it (1.9.2, U12)."""
+    relative = draft_path(task, ref, action.system)
     path = root / relative
     if path.exists():
         return relative
     path.parent.mkdir(parents=True, exist_ok=True)
     lines = [
-        say("outbox.draft.title", code=code, place=place(action.system, action.env)),
+        say("outbox.draft.title", ref=ref, place=place(action.system, action.env)),
         "",
         f"- {say('outbox.draft.state')}: {say('outbox.state.waiting')} {STATE_MARK}",
         f"- {say('outbox.draft.verb')}: {action.verb}" + ("" if getattr(action, "named", True) else f" ({say('outbox.draft.unnamed')})"),
@@ -56,7 +60,7 @@ def write_draft(root: Path, task: str, code: str, action: Any, command: str, ses
         command,
         "```",
         "",
-        say("outbox.draft.how", code=code, minutes=minutes),
+        say("outbox.draft.how", command=cli_command(), minutes=minutes),
         "",
     ]
     path.write_text("\n".join(lines), encoding="utf-8")
@@ -83,10 +87,10 @@ def merge_into_waiting(root: Path, task: str, session_id: str, command: str, act
         stored = approvals.exact(command)  # 1.9.2 (F1b): the entry keeps the text as it will run; `text` is only for finding the part
         if approvals.rewrite(root, str(item["code"]), session_id, stored, minutes, extra=entry_extra(action, task, offers, cwd, holds), file=approvals.ACTIONS):
             try:
-                (root / draft_path(task, item["code"], action.system)).unlink()
+                (root / draft_path(task, approvals.ref(item), action.system)).unlink()
             except OSError:
                 pass
-            write_draft(root, task, item["code"], action, stored, session_id, minutes)
+            write_draft(root, task, approvals.ref(item), action, stored, session_id, minutes)
             return str(item["code"])
     return ""
 
@@ -140,7 +144,7 @@ def opened_words(name: str, offers: Any) -> str:
 
 def draft_of(entry: Dict[str, Any]) -> str:
     """The draft of an approval entry: only a call made in a session that held a task has one."""
-    return draft_path(entry["task"], entry["code"], entry.get("system", "")) if entry.get("task") else ""
+    return draft_path(entry["task"], approvals.ref(entry), entry.get("system", "")) if entry.get("task") else ""
 
 
 GATE_POLICY = "gate"
@@ -296,7 +300,7 @@ def approve_action(root: Any, reader: Optional[Callable[[str], str]] = None, int
     for number, item in enumerate(waiting, 1):
         draft = draft_of(item)
         print(say(
-            "gate.action.item", number=number, place=place(item.get("system", "?"), item.get("env", "?")), verb=verb_word(item.get("verb", "?")),
+            "gate.action.item", number=number, code=str(item.get("code") or ""), place=place(item.get("system", "?"), item.get("env", "?")), verb=verb_word(item.get("verb", "?")),
             target=f" {item['target']}" if item.get("target") else "", session_id=item["session_id"], created_at=item["created_at"],
             draft=f"; {draft}" if draft else "",
         ), file=out)

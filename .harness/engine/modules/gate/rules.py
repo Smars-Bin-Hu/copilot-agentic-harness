@@ -179,7 +179,7 @@ def too_many_waiting(n: object = None) -> str:
     return say("gate.approvals.too_many", n=n or approvals.MAX_PENDING)
 
 
-def external_outbox(action: Any, command: str, code: str, minutes: int, draft: str, offers: Any = None, changed: Any = None) -> str:
+def external_outbox(action: Any, command: str, handle: str, minutes: int, draft: str, offers: Any = None, changed: Any = None) -> str:
     where = say("gate.external.outbox_draft", draft=draft) if draft else say("gate.external.outbox_nodraft")
     key = {"unread": "gate.external.input_unread", "twice": "gate.external.input_twice"}.get(getattr(action, "file_why", ""))  # 1.7.38: a file the gate could not judge made this a write
     gap = messages.gap()
@@ -188,11 +188,11 @@ def external_outbox(action: Any, command: str, code: str, minutes: int, draft: s
         note = say("gate.external.broken", note=action.note) + gap
     elif not key and getattr(action, "zone", "") == "ask" and action.note:  # 1.7.38: a call of a type with lists that is on no list: it waits, and opening the connection will not pass it
         note = say("gate.external.zone_ask", statement=action.note, place=place(action.system, action.env)) + gap
-    text = note + (say("gate.external.changed_file", files=", ".join(str(one) for one in changed)) + gap if changed else "") + say("gate.external.outbox", what=_what(action, "gate.external.outbox"), call=command, code=code, minutes=minutes, where=where)
+    text = note + (say("gate.external.changed_file", files=", ".join(str(one) for one in changed)) + gap if changed else "") + say("gate.external.outbox", what=_what(action, "gate.external.outbox"), call=command, code=handle, minutes=minutes, where=where)  # 1.9.2 (U12): `handle`, the agent's name for the call, goes where the code went; the code the person types is never here
     if offers:  # 1.7.38: the card can also open the connection for the task; the agent says so, and runs the same command again if the user does
         buttons = messages.joined(say("gate.external.outbox.button", text=say("desk.outbox.open.items" if item.get("scope") == "items" else "desk.outbox.open", name=str(item["system"]))) for item in offers)  # the buttons as the card names them (C12 N12): a connection that opens only the linked items has its own words
         text += gap + say("gate.external.outbox.opens", buttons=buttons)
-    return text + gap + say("gate.external.outbox.code")  # 1.7.38, C12 TB-10: the agent wrote the code in the chat: the person may then approve without reading the card first. 1.9.2 (U12): the sentence no longer holds the code (it stays only in the wait command, which the agent must run)
+    return text + gap + say("gate.external.outbox.code")  # 1.7.38, C12 TB-10: the agent wrote the code in the chat: the person may then approve without reading the card first. 1.9.2 (U12): the wait command holds the call's handle, not the code
 
 
 def external_autorun(action: Any, command: str) -> str:

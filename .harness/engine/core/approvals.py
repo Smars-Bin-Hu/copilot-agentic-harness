@@ -8,6 +8,7 @@ command and types the code. Then the same command, in the same session, runs onc
 from __future__ import annotations
 
 import hashlib
+import secrets
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -99,6 +100,43 @@ def _code(session_id: str, command: str, at: float) -> str:
     return hashlib.sha256(f"{session_id}\n{command}\n{at}".encode("utf-8")).hexdigest()[:6].upper()
 
 
+HANDLE_PREFIX = "W-"  # 1.9.2 (U12): the agent's handle for a held call; the typed code is the person's and never appears in what the agent reads
+
+
+def _new_handle(taken: set) -> str:
+    """A random handle `W-XXXXXXXX` that no entry in `taken` has. Random, not derived from the entry: the typed code cannot be worked out from it, nor it from the code."""
+    handle = HANDLE_PREFIX + secrets.token_hex(4).upper()
+    while handle in taken:
+        handle = HANDLE_PREFIX + secrets.token_hex(4).upper()
+    return handle
+
+
+def ref(item: Dict[str, Any]) -> str:
+    """What the agent calls this entry (1.9.2, U12): its handle (`harness wait --approval <handle>`, the file name and title of its draft, the lines the hook and the reminder say). An entry written before 1.9.2
+    has no handle and is called by its code, as it always was; it ends within its own time limit."""
+    handle = str(item.get("handle") or "")
+    return handle or str(item.get("code") or "")
+
+
+def ref_of(root: Path, code: str, file: str = FILE) -> str:
+    """The `ref` of the entry that has this typed `code` (the board and the gate know the code; the agent is given this). The code itself when the entry is not found, so a caller never gets an empty name."""
+    wanted = str(code or "").strip().upper()
+    return next((ref(item) for item in _read(root, file) if item.get("code") == wanted), wanted)
+
+
+def resolve(root: Path, name: str, limit_minutes: int, now: Optional[float] = None, file: str = FILE) -> str:
+    """The typed code of the entry the agent names (1.9.2, U12), or "" when none. An entry that has a handle is found by that handle only, never by its code: `harness wait --approval` cannot be used to test a guessed
+    code. An entry with no handle (written before 1.9.2) is found by its code, as before."""
+    now = time.time() if now is None else now
+    wanted = str(name or "").strip().upper()
+    if not wanted:
+        return ""
+    for item in _read(root, file):
+        if _alive(item, limit_minutes * 60.0, now) and ref(item).upper() == wanted:
+            return str(item.get("code") or "")
+    return ""
+
+
 def _owner(item: Dict[str, Any], session_id: str) -> str:
     """Whose share of MAX_PENDING a waiting call takes: its task, or its session when it has none (a git approval) (1.7.38, R-1)."""
     task = item.get("task")
@@ -133,7 +171,7 @@ def request(
         code = _code(session_id, text, now)
         while code in taken:
             code = _code(session_id, text + code, now)
-        entries.append({**(extra or {}), "code": code, "surface": surface, "session_id": session_id, "command": text, "state": "pending", "at": now, "created_at": utc_now()})
+        entries.append({**(extra or {}), "code": code, "handle": _new_handle({str(item.get("handle")) for item in entries}), "surface": surface, "session_id": session_id, "command": text, "state": "pending", "at": now, "created_at": utc_now()})
         _write(root, entries, file)
     return code
 

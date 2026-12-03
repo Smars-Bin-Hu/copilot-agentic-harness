@@ -28,8 +28,8 @@ class StageCase(LifeCase):
 
 class ByKind(StageCase):
     def test_a_question_has_no_ribbon_and_a_task_not_started_has_none(self) -> None:
-        self.new("q", "qa")
-        self.assertIsNone(self.stages("q"))
+        self.new("qqq", "qa")
+        self.assertIsNone(self.stages("qqq"))
         (self.root / BASE / "fresh").mkdir()
         self.assertIsNone(taskstages.of(self.root, f"{BASE}/fresh"))
 
@@ -41,21 +41,21 @@ class ByKind(StageCase):
             self.assertEqual(shown(self.stages(kind)), [("doing", "done"), ("done", "done")])
 
     def test_a_test_task_has_the_guide_the_environments_and_done(self) -> None:
-        self.new("t", "test")
-        self.assertEqual(shown(self.stages("t")), [("guide", "now"), ("DEV", "todo"), ("IST", "todo"), ("UAT", "todo"), ("done", "todo")])
-        folder = self.folder("t")
+        self.new("ttt", "test")
+        self.assertEqual(shown(self.stages("ttt")), [("guide", "now"), ("DEV", "todo"), ("IST", "todo"), ("UAT", "todo"), ("done", "todo")])
+        folder = self.folder("ttt")
         (folder / "TEST-GUIDE.md").write_text("# Guide\n\n## DEV\n\n## IST\n\n## UAT\n\n## <PROD>\n", encoding="utf-8")
-        self.assertEqual(shown(self.stages("t")), [("guide", "done"), ("DEV", "now"), ("IST", "todo"), ("UAT", "todo"), ("done", "todo")], "the names come from the guide")
+        self.assertEqual(shown(self.stages("ttt")), [("guide", "done"), ("DEV", "now"), ("IST", "todo"), ("UAT", "todo"), ("done", "todo")], "the names come from the guide")
         (folder / "TEST" / "results-DEV.md").write_text("**Verdict for DEV: PASS**\n", encoding="utf-8")
-        self.assertEqual(shown(self.stages("t"))[1:3], [("DEV", "done"), ("IST", "now")])
+        self.assertEqual(shown(self.stages("ttt"))[1:3], [("DEV", "done"), ("IST", "now")])
         (folder / "TEST" / "results-IST.md").write_text("**Verdict for IST: FAIL**\n", encoding="utf-8")
-        found = self.stages("t")
+        found = self.stages("ttt")
         self.assertEqual((found["steps"][2]["state"], found["steps"][2]["flag"]), ("now", "failed"))
         (folder / "TEST" / "results-IST.md").write_text("**Verdict for IST: PASS**\n", encoding="utf-8")
         (folder / "TEST" / "results-UAT.md").write_text("Verdict for UAT: PASS\n", encoding="utf-8")
-        self.assertEqual(shown(self.stages("t"))[-1], ("done", "done"))
-        self.cli_json("task", "handoff", "tests", "--env", "UAT", "--task", "t")
-        self.assertEqual(self.stages("t")["handoff"], "UAT")
+        self.assertEqual(shown(self.stages("ttt"))[-1], ("done", "done"))
+        self.cli_json("task", "handoff", "tests", "--env", "UAT", "--task", "ttt")
+        self.assertEqual(self.stages("ttt")["handoff"], "UAT")
 
 
 class TestTab(StageCase):
@@ -139,31 +139,31 @@ class PerKind(StageCase):
     def test_a_test_task_does_not_wait_for_a_plan_it_does_not_need(self) -> None:
         from modules.task import tasklife
 
-        self.new("t", "test")
-        confirm_requirement(self.root, f"{BASE}/t", "")
-        (self.folder("t") / "PLAN.md").write_text("# plan\n", encoding="utf-8")
-        self.assertNotEqual(tasklife.waiting(self.root, f"{BASE}/t", self.data("t"))["why"], "plan")
+        self.new("ttt", "test")
+        confirm_requirement(self.root, f"{BASE}/ttt", "")
+        (self.folder("ttt") / "PLAN.md").write_text("# plan\n", encoding="utf-8")
+        self.assertNotEqual(tasklife.waiting(self.root, f"{BASE}/ttt", self.data("ttt"))["why"], "plan")
 
     def test_a_test_task_can_be_checked_once_it_has_results(self) -> None:
         from modules.task import taskreview
 
-        self.new("t", "test")
-        (self.folder("t") / "TEST-GUIDE.md").write_text("# Guide\n\n## DEV\n\nrun\n", encoding="utf-8")
-        self.assertFalse(taskreview.has_something(self.root, f"{BASE}/t", self.data("t")), "a guide is not a result")
-        (self.folder("t") / "TEST" / "results-DEV.md").write_text("**Verdict for DEV: PASS**\n", encoding="utf-8")
-        self.assertTrue(taskreview.has_something(self.root, f"{BASE}/t", self.data("t")))
+        self.new("ttt", "test")
+        (self.folder("ttt") / "TEST-GUIDE.md").write_text("# Guide\n\n## DEV\n\nrun\n", encoding="utf-8")
+        self.assertFalse(taskreview.has_something(self.root, f"{BASE}/ttt", self.data("ttt")), "a guide is not a result")
+        (self.folder("ttt") / "TEST" / "results-DEV.md").write_text("**Verdict for DEV: PASS**\n", encoding="utf-8")
+        self.assertTrue(taskreview.has_something(self.root, f"{BASE}/ttt", self.data("ttt")))
 
     def test_a_failed_environment_of_a_forked_test_task_says_where_to_go_back_to(self) -> None:
         self.new("dev1", "dev")
-        self.new("t", "test")
-        (self.folder("t") / "TEST-GUIDE.md").write_text("## DEV\n\n## IST\n", encoding="utf-8")
-        (self.folder("t") / "TEST" / "results-DEV.md").write_text("**Verdict for DEV: FAIL**\n", encoding="utf-8")
-        self.assertEqual(taskdesk.desk(self.root, "t")["test"]["reopen"], "", "not forked from a task: the person decides alone")
-        self.change("t", forked_from=f"{BASE}/dev1")
-        self.assertEqual(taskdesk.desk(self.root, "t")["test"]["reopen"], "dev1")
-        self.assertEqual(taskdesk.desk(self.root, "t")["test"]["failed"], ["DEV"], "the page names the environment")
-        (self.folder("t") / "TEST" / "results-DEV.md").write_text("**Verdict for DEV: PASS**\n", encoding="utf-8")
-        self.assertEqual(taskdesk.desk(self.root, "t")["test"]["reopen"], "")
+        self.new("ttt", "test")
+        (self.folder("ttt") / "TEST-GUIDE.md").write_text("## DEV\n\n## IST\n", encoding="utf-8")
+        (self.folder("ttt") / "TEST" / "results-DEV.md").write_text("**Verdict for DEV: FAIL**\n", encoding="utf-8")
+        self.assertEqual(taskdesk.desk(self.root, "ttt")["test"]["reopen"], "", "not forked from a task: the person decides alone")
+        self.change("ttt", forked_from=f"{BASE}/dev1")
+        self.assertEqual(taskdesk.desk(self.root, "ttt")["test"]["reopen"], "dev1")
+        self.assertEqual(taskdesk.desk(self.root, "ttt")["test"]["failed"], ["DEV"], "the page names the environment")
+        (self.folder("ttt") / "TEST" / "results-DEV.md").write_text("**Verdict for DEV: PASS**\n", encoding="utf-8")
+        self.assertEqual(taskdesk.desk(self.root, "ttt")["test"]["reopen"], "")
 
 
 class WriteBack(StageCase):

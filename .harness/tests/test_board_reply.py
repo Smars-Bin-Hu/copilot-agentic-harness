@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import time
 import re
 import unittest
 from typing import Any, Dict
@@ -220,6 +221,7 @@ class ServeTests(SendCase):
         plain.start()
         self.addCleanup(plain.stop)
         self.vs.presence_of = lambda _session: {"state": "connected", "since": 1.0}
+        self.vs.auto_on_at = time.monotonic()  # 1.9.2 (F2): the board has just tried to turn the extensions on by itself and the host kept them off: the refusal and its one button are what this tests
         turned = lambda: [item for item in self.actions() if item.get("type") == "root/configChanged"]  # noqa: E731
         fixed = [False]  # Turn on and send: the host takes the setting once told. Check again: the person turned it on in the editor
         with mock.patch.object(judgeguard, "preflight", side_effect=lambda _state, _root: (None if fixed[0] or turned() else "off")):
@@ -236,6 +238,48 @@ class ServeTests(SendCase):
             self.assertTrue(until(lambda: [item for item in self.actions() if item.get("type") == "chat/turnStarted"]), self.actions())
             self.assertIn("Look at this", [item for item in self.actions() if item.get("type") == "chat/turnStarted"][0]["message"]["text"])
         self.assertEqual(bool(turned()), not check)  # Check again does not touch the host's setting
+
+    def test_a_send_to_a_fresh_host_with_extensions_off_turns_them_on_first_and_goes(self) -> None:
+        """1.9.2 (F2): the first task on a fresh agent host was refused ("extensions are switched off"): the board turns the setting on before the send, as the button of the row would have, and the message goes."""
+        from modules.task import judgeguard
+
+        plain = mock.patch.object(vslink.VsLink, "presence_of", None, create=True)
+        plain.start()
+        self.addCleanup(plain.stop)
+        self.vs.presence_of = lambda _session: {"state": "connected", "since": 1.0}
+        turned = lambda: [item for item in self.actions() if item.get("type") == "root/configChanged"]  # noqa: E731
+        with mock.patch.object(judgeguard, "preflight", side_effect=lambda _state, _root: None if turned() else "off"):
+            status, data, _ = self.post("/api/send", {"kind": "answer", "lang": "en", "note": "", "body": "Look at this", "step": "act"})
+            self.assertEqual(status, 200, data)
+            self.assertEqual([item["config"] for item in turned()], [{"canvasesEnabled": True}])
+            self.assertTrue(until(lambda: [item for item in self.actions() if item.get("type") == "chat/turnStarted"]), self.actions())
+            self.assertNotIn("guard", self.vs.chat_of(TASK))  # nothing was refused: no row says it
+            status, data, _ = self.post("/api/send", {"kind": "answer", "lang": "en", "note": "", "body": "Again", "step": "act"})
+            self.assertEqual(len(turned()), 1)  # asked once, not at every send
+
+    def test_a_host_that_keeps_extensions_off_is_asked_once_a_minute_and_the_row_says_why(self) -> None:
+        from modules.task import judgeguard
+
+        plain = mock.patch.object(vslink.VsLink, "presence_of", None, create=True)
+        plain.start()
+        self.addCleanup(plain.stop)
+        self.vs.presence_of = lambda _session: {"state": "connected", "since": 1.0}
+        turned = lambda: [item for item in self.actions() if item.get("type") == "root/configChanged"]  # noqa: E731
+        with mock.patch.object(judgeguard, "preflight", return_value="off"):
+            for _ in range(2):
+                status, data, _ = self.post("/api/send", {"kind": "answer", "lang": "en", "note": "", "body": "Look at this", "step": "act"})
+                self.assertEqual((status, data["error"]), (409, messages.text("send.refused.unguarded")))
+            self.assertEqual(len(turned()), 1)  # the second send did not ask again
+            self.assertEqual(self.vs.chat_of(TASK)["guard"]["why"], "off")
+
+    def test_a_second_press_of_turn_on_and_send_after_the_chat_was_made_is_not_a_refusal(self) -> None:
+        """1.9.2 (F2): the double request of the first task: the second press found no refused task of that name (the first had made the chat) and answered "does not offer that setting", a false "Not done"."""
+        name = "fresh-load"
+        with mock.patch.object(self.vs, "waiting_names", return_value=[name]):
+            status, data, _ = self.post("/api/guardon", {"task": name})
+        self.assertEqual((status, data["result"]), (200, {"guard": "on", "made": True}), data)
+        status, data, _ = self.post("/api/guardon", {"task": "nobody-made-this"})
+        self.assertEqual((status, data["error"]), (409, messages.text("send.refused.setting")))
 
     def test_turn_on_and_send_sends_the_message_the_guard_refused(self) -> None:
         self.refused_then_asked_again(False)

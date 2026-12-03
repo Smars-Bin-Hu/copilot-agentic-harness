@@ -29,10 +29,12 @@ const SUPERDAY = (function () {
   };
   function bind(given) { ctx = given || null; }
 
+  // 1.9.2 (U15): an action is said in plain words (`super.day.act.<name>`, the name with spaces as hyphens), never by its internal name ("guardon"); a name the board does not know is said as "something the board does not name".
   function actWords(act) {
-    const key = "board.action." + str(act).replace(/ /g, "-");
-    const word = typeof TEXT !== "undefined" && Object.prototype.hasOwnProperty.call(TEXT, key) ? t(key).replace(/\s*(\.{3}|…)$/, "") : str(act);
-    return word.charAt(0).toUpperCase() + word.slice(1);  // all the actions start with a capital letter, as the board names them
+    const name = str(act).trim().replace(/ /g, "-");
+    const key = "super.day.act." + name;
+    const known = name && typeof TEXT !== "undefined" && Object.prototype.hasOwnProperty.call(TEXT, key);
+    return known ? t(key) : t("super.day.act.other");
   }
   const dateWords = (key) => { const at = new Date(key + "T00:00:00"); return isNaN(at.getTime()) ? key : at.toLocaleDateString(document.documentElement.lang || undefined, {month: "long", day: "numeric", weekday: "short"}); };
   function rowNode(one) {

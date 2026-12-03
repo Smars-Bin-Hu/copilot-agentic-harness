@@ -5669,7 +5669,6 @@
   "autorun.board.what.percent": "Compact at (percent)",
   "autorun.board.started": "Autorun is on. The board compacts the chat if it has history, and sends /harness-autorun with the model you chose.",
   "autorun.board.moved": "Autorun is switched on in the Subagents window now (POST /api/subagents with autorun: true), not here.",
-  "desk.autorun.start.problems": "Autorun cannot start yet:",
   "desk.autorun.start.noclaude": "The host lists no Claude model, so autorun cannot start.",
   "desk.autorun.n.done.tip": "Steps ticked in TODO.md",
   "desk.autorun.n.parked.tip": "Steps marked [?]: each waits for an answer in QUESTIONS.md",

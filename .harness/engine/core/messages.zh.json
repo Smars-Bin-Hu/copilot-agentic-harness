@@ -5669,7 +5669,6 @@
   "autorun.board.what.percent": "压缩阈值（百分比）",
   "autorun.board.started": "autorun 已开启。chat 有历史就先压缩；然后用你选的模型发 /harness-autorun。",
   "autorun.board.moved": "autorun 现在在 Subagents 窗口里开启（POST /api/subagents，autorun: true），不在这里。",
-  "desk.autorun.start.problems": "现在还不能开 autorun：",
   "desk.autorun.start.noclaude": "host 没有列出 Claude 模型，所以不能开 autorun。",
   "desk.autorun.n.done.tip": "TODO.md 里已勾的步骤",
   "desk.autorun.n.parked.tip": "标了 [?] 的步骤：每个都在 QUESTIONS.md 里等回答",

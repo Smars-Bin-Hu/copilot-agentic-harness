@@ -18,7 +18,7 @@ import support  # noqa: F401 - the engine on sys.path
 from support import REPO, payload, pre_tool, use_packs
 
 from core import approvals, messages, outbox
-from modules.task import boardserve, taskdesk
+from modules.task import boardserve, chatsend, taskdesk
 from modules.task.common import CommandError
 from taskcase import NAME, SESSION, TASK, SessionCase
 from test_accept import AcceptCase
@@ -914,7 +914,8 @@ class AgentGoneTests(BatchCase):
             done = board.batch({"step": "act", "codes": [a, b], "code": shown["code"], "seen": {}})
             board.telling.join(10)  # 1.8.55: told in the background
         self.assertEqual(wake.call_count, 1)
-        self.assertIn(a, wake.call_args[0][1])
+        self.assertNotIn(a, wake.call_args[0][1], "1.9.2 (U12): no code in a message to the chat")
+        self.assertIn("SELECT 1", wake.call_args[0][1])
         self.assertEqual(done["agent"], {a: "telling", b: "telling"}, "the page must not say it goes on by itself")
         self.assertEqual([self.told(a), self.told(b)], ["message", "message"])
 
@@ -962,12 +963,13 @@ class AgentGoneTests(BatchCase):
         board = self.board()
         with mock.patch.object(boardserve.Board, "wake", return_value=True) as wake:
             done = board.act("dismiss action", NAME, "act", code=a, reason="command", note="use the other table")
-        self.assertEqual(wake.call_count, 1)
-        text = wake.call_args[0][1]
-        self.assertIn(a, text)
+        self.assertEqual(wake.call_count, 0, "1.9.2 (U12): no paid turn for a refusal; the next message of the person carries it")
+        self.assertEqual(done["told"], "owed")
+        (kept,) = chatsend.owed(self.root, TASK)
+        text = kept["text"]
+        self.assertNotIn(a, text)
         self.assertIn("use the other table", text, "the person's line reaches the agent")
         self.assertIn(messages.text("outbox.reason.command"), text)
-        self.assertEqual(done["told"], "message")
 
     def test_a_dismissal_while_the_agent_waits_in_the_foreground_is_read_from_its_wait(self) -> None:
         self.new(kind="rca")

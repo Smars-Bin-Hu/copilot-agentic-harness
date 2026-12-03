@@ -125,6 +125,12 @@ def credits_spent(root: Path, task: str, data: Dict[str, Any]) -> Optional[float
 # --- a person turns it on, anyone turns it off ----------------------------------------------------
 
 
+NEED_WORDS = {  # the words of a need: the terminal's, the board's (no command; the round's has none in either)
+    "plan": ("autorun.need.plan", "autorun.page.need.plan"), "approval": ("autorun.need.approval", "autorun.page.need.approval"),
+    "todo": ("autorun.need.todo", "autorun.page.need.todo"), "round": ("autorun.need.round", "autorun.need.round"),
+}
+
+
 def needs(root: Path, task: str, data: Dict[str, Any]) -> List[str]:
     """What is missing before autorun can be turned on, as codes (1.9.2, F4): `plan` (none written), `approval` (not approved, or changed since), `todo` (no unticked step), `round` (promoted already). Empty when it can."""
     found = []
@@ -143,7 +149,7 @@ def requirements(root: Path, task: str, data: Dict[str, Any], page: bool = False
     """Why autorun cannot be turned on now. Empty when it can. `page` (1.9.2, F4): the words for the board, which names no command (the agent writes the plan; the person approves it on the page); without it the
     words of the terminal, which do."""
     name = task_ops.name_of(task)
-    return [say(("autorun.page.need." if page and code != "round" else "autorun.need.") + code, name=name, task=task) for code in needs(root, task, data)]
+    return [say(NEED_WORDS[code][1 if page else 0], name=name, task=task) for code in needs(root, task, data)]
 
 
 def refusal_of(root: Path, task: str, data: Dict[str, Any], page: bool = False) -> Optional[CommandError]:

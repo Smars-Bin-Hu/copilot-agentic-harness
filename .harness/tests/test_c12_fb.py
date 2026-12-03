@@ -430,8 +430,10 @@ class WordsToTheAgentTests(HarnessTestCase):
 
         text = rules.external_outbox(action, "tk comment T-1 x", "AB12CD", 10, "")
         self.assertIn("wait --approval AB12CD", text)
-        tail = text[text.index("AB12CD", text.index("wait --approval") + 20):]
+        self.assertEqual(text.count("AB12CD"), 1, "1.9.2 (U12): the code stands only in the wait command, which the agent must run; no sentence says it again")
+        tail = text[text.index("wait --approval") + 20:]
         self.assertTrue("Do not write it in the chat" in tail or "不要把它写进聊天" in tail, tail)
+        self.assertTrue("do not tell it to the user" in tail or "也不要告诉用户" in tail, tail)
         self.assertNotIn("AB12CD", messages.text("wait.approval.timeout", seconds=540, code="AB12CD"), "the end-your-turn text no longer asks for the code")
         self.assertIn("never write its code", messages.text("wait.approval.timeout", seconds=540, code="X")) if messages_language() == "en" else None
 

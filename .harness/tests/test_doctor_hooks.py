@@ -377,6 +377,8 @@ class BatchTests(Case):
         patcher = mock.patch.dict(os.environ, {"COPILOT_HOME": str(home), "HARNESS_LANGUAGE": "en"})
         patcher.start()
         self.addCleanup(patcher.stop)
+        messages.reset()  # a language an earlier test read and kept would win over HARNESS_LANGUAGE (pytest's order)
+        self.addCleanup(messages.reset)
         self.home = home
 
     def record(self, calls: List[Any], output: Any = "absent", start: bool = True, session: str = "s1") -> None:

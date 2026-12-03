@@ -105,7 +105,7 @@ class PendingTests(unittest.TestCase):
             self.skipTest("node is not installed")
         chat, reply, live, lobby, board = source("chat.js"), source("reply.js"), source("live.js"), source("lobby.js"), source("board.js")
         pieces = {
-            "go": between(chat, '    go.addEventListener("click", () => {\n      if (typeof STORE', "    // 1.9.x, with the store on: the form closes"),
+            "go": between(chat, '    go.addEventListener("click", () => {\n      if (empty().length)', "    // 1.9.x, with the store on: the form closes"),  # 1.9.2 (U1): the press first checks the required model fields
             "place": between(chat, "    function place() {", "    // The options answer fills"),
             "send": between(reply, "  function send(queue) {", "  function open() {"),
             "sends": between(live, "  const sends = new Map(), sentOk = new Set();", "  // Takes an answer into the record."),
@@ -129,7 +129,7 @@ class PendingTests(unittest.TestCase):
 
     # ---- New task ----
     SETUP = (
-        "const CHAT_PREFIX = " + json.dumps(CHAT_FAKES + BOARD_FAKES.replace("const drawn = [], created = [];", "const drawn = [];") + "\n") + ";\n"
+        "const CHAT_PREFIX = " + json.dumps("const empty = () => [], empties = () => {};  // 1.9.2 (U1): no required field is missing here\n" + CHAT_FAKES + BOARD_FAKES.replace("const drawn = [], created = [];", "const drawn = [];") + "\n") + ";\n"
         "const CHAT_SUFFIX = " + json.dumps("\nreturn {STORE, ACTIONS, press: () => { for (const fn of go.listeners.click) fn(); }, closedCount: () => closed, asked, created, drawn, getMaking: () => making, getRows: () => rows, follow, makingMarks, state, text, name};\n") + ";\n"
     )
 

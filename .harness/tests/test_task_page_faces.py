@@ -1,0 +1,274 @@
+"""1.9.2 stage 6.1 (the task page): who said it is a face (U7), the model mark, the context ring and its panel (U1, N6), the open-connections mark (U2), a working task with only its heading (U9), the foot of the page
+(U10), Back on a first page (U17), and what the report says it ran on (U1).
+
+The pure part of shell.js (`FACES`) is run in node with the real file and the real message table; the drawing of the rest is checked in the files (the lab shots are in the goal's test folder)."""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any, Dict, List
+
+import support  # noqa: F401  (puts the engine on sys.path)
+from core import messages
+from modules.task import taskinsight
+
+WEB = Path(__file__).resolve().parents[1] / "engine" / "modules" / "task" / "web"
+REGISTRY = Path(__file__).resolve().parents[1] / "registry.json"
+NODE = shutil.which("node")
+
+
+def source(name: str) -> str:
+    return (WEB / name).read_text(encoding="utf-8")
+
+
+def faces_block() -> str:
+    text = source("shell.js")
+    start = text.index("const FACES = (function () {")
+    end = text.index("})();", start) + len("})();")
+    return text[start:end]
+
+
+PRELUDE = r"""
+const assert = require("assert"), fs = require("fs");
+const TEXT = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+const t = (key, values) => (Object.prototype.hasOwnProperty.call(TEXT, key) ? TEXT[key] : key).replace(/\{(\w+)\}/g, (w, n) => (values && n in values ? String(values[n]) : w));
+const clock = (s) => Math.round(s / 60) + " min";
+const h = () => ({});
+globalThis.document = {documentElement: {lang: "en"}};
+"""
+
+
+class WordsTests(unittest.TestCase):
+    def test_every_key_the_changed_files_name_is_in_both_languages(self) -> None:
+        tables = {language: messages.table(language) for language in ("en", "zh")}
+        for name in ("desk.js", "live.js", "rounds.js", "shell.js", "task.js"):
+            for key in sorted(set(re.findall(r'\bt\("((?:desk|report|ui|super)\.[a-z0-9_.-]+)"[,)]', source(name)))):
+                for language in ("en", "zh"):
+                    self.assertIn(key, tables[language], f"{name}: {key} ({language})")
+
+    def test_the_kinds_the_page_builds_by_name_have_a_sentence_each(self) -> None:
+        for language in ("en", "zh"):
+            table = messages.table(language)
+            for kind in ("start", "go", "deliver", "compact", "relay"):
+                self.assertIn("desk.faces.kind." + kind, table)
+
+    def test_the_foot_says_what_it_is(self) -> None:
+        table = messages.table("en")
+        self.assertEqual(table["desk.footer"], "Last refreshed at {as_of} by Harness Board")
+        self.assertIn("by Harness Board", table["desk.footer.checking"])
+        self.assertIn("FACES.stampWords(Date.parse(stamp || desk.as_of), undefined, true)", source("desk.js"))  # R4 date words, with the seconds
+
+    def test_no_word_stands_for_a_person_or_the_harness_in_the_feed_or_the_rounds(self) -> None:
+        # R1: a face, never a "You" pill. The keys of those words are gone from the tables and from the files.
+        for key in ("desk.live.you", "desk.rounds.you", "desk.rounds.agent"):
+            self.assertNotIn(key, source("live.js") + source("rounds.js"))
+            self.assertNotIn(key, messages.table("en"))
+        self.assertNotIn("me-tag", source("live.js") + source("live.css"))
+
+    def test_the_test_is_registered(self) -> None:
+        self.assertIn(".harness/tests/test_task_page_faces.py", REGISTRY.read_text(encoding="utf-8"))
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class FacesTests(unittest.TestCase):
+    def run_js(self, body: str, language: str = "en") -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            words = Path(folder) / "words.json"
+            words.write_text(json.dumps(messages.table(language)), encoding="utf-8")
+            file = Path(folder) / "check.js"
+            file.write_text(PRELUDE + faces_block() + "\n" + body + "\nconsole.log('ok');\n", encoding="utf-8")
+            done = subprocess.run([NODE, str(file), str(words)], capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+
+    def test_the_time_is_said_as_a_person_says_it(self) -> None:
+        self.run_js(r"""
+const at = (y, m, d, hh, mm, ss) => new Date(y, m - 1, d, hh, mm, ss || 0).getTime(), now = at(2026, 12, 2, 12, 30);
+assert.strictEqual(FACES.stampWords(at(2026, 12, 2, 12, 18), now), "12:18");
+assert.strictEqual(FACES.stampWords(at(2026, 12, 1, 21, 49), now), "Yesterday 21:49");
+assert.strictEqual(FACES.stampWords(at(2026, 11, 29, 20, 27), now), "Sunday 20:27");
+assert.strictEqual(FACES.stampWords(at(2026, 11, 26, 8, 5), now), "Thursday 08:05");
+assert.strictEqual(FACES.stampWords(at(2026, 11, 24, 9, 10), now), "24 Nov 09:10");
+assert.strictEqual(FACES.stampWords(at(2025, 12, 28, 9, 10), now), "28 Dec 2025 09:10");
+assert.strictEqual(FACES.stampWords(at(2026, 12, 2, 12, 41, 25), now, true), "12:41:25");  // the foot has the seconds
+assert.strictEqual(FACES.stampWords(at(2026, 12, 1, 21, 49, 3), now, true), "Yesterday 21:49:03");
+assert.strictEqual(FACES.stampWords(NaN, now), "");
+assert.ok(FACES.stampFull(at(2026, 12, 1, 21, 49, 3), now).startsWith("2026-12-01 21:49:03 · "));
+assert.strictEqual(FACES.GAP_S, 300);
+""")
+
+    def test_a_day_has_a_tag(self) -> None:
+        self.run_js(r"""
+const today = "2026-12-02";
+assert.deepStrictEqual(FACES.dayTag("2026-12-02", today), ["Today", "Wed 2 Dec"]);
+assert.deepStrictEqual(FACES.dayTag("2026-12-01", today), ["Yesterday", "Tue 1 Dec"]);
+assert.deepStrictEqual(FACES.dayTag("2026-11-30", today), ["Monday", "30 Nov"]);
+assert.deepStrictEqual(FACES.dayTag("2026-11-24", today), ["24 Nov", "Tue"]);
+assert.deepStrictEqual(FACES.dayTag("2025-12-28", today), ["28 Dec 2025", "Sun"]);
+assert.deepStrictEqual(FACES.dayTag("not-a-day", today), ["not-a-day", ""]);
+assert.strictEqual(FACES.dayKey(new Date(2026, 11, 2, 23, 59).getTime()), "2026-12-02");
+assert.strictEqual(FACES.dayKey(NaN), "");
+document.documentElement.lang = "zh-CN";
+assert.ok(FACES.dayTag("2026-11-24", today)[0].includes("11月24日"), FACES.dayTag("2026-11-24", today)[0]);
+""")
+
+    def test_the_board_s_own_messages_are_told_by_their_fixed_openings(self) -> None:
+        self.run_js(r"""
+const kind = (text) => FACES.speaker(text).kind, who = (text) => FACES.speaker(text).who;
+assert.strictEqual(kind("This task is made from the board. Use the skill harness-my-task to open it now (harness task new). Do it first"), "start");
+assert.strictEqual(kind("[ZH] This task is made from the board. Use the skill harness-task-fork to start it"), "start");
+assert.strictEqual(kind("Approved: 2D89DF. Run the exact command now, in this chat. A command you have already run since is not run again."), "go");
+assert.strictEqual(kind("Requirement confirmed (REQ.md). Go on."), "go");
+assert.strictEqual(kind("Plan approved (PLAN.md). Go on with TODO.md."), "go");
+assert.strictEqual(kind("The checks are decided. Go on."), "go");
+assert.strictEqual(kind("I opened walk-dev for this task. Run the same command again now, in this chat."), "go");
+assert.strictEqual(kind("This task was delivered before, and the user went on talking in it, so it no longer shows"), "deliver");
+assert.strictEqual(kind("/compact"), "compact");
+assert.strictEqual(kind("Run this command and report the output:\n\n```\nselect 1\n```"), "relay");
+// what the person typed is theirs, whoever wrapped it
+for (const text of ["Also: how many rows does load_log have?", "Approved is a word I use", "Plan approved by me, please go on", "This task is the one I want to close"]) assert.strictEqual(who(text), "me", text);
+// the reply language's mark is the board's wrapper, not the person's words
+assert.strictEqual(FACES.speaker("[ZH] Please also check order_lines.").text, "Please also check order_lines.");
+assert.strictEqual(FACES.speaker("[EN] Keep it short").who, "me");
+assert.strictEqual(FACES.speaker("[ZH] Approved: x. Run the exact command now").who, "hx");  // wrapped, still the board's
+assert.strictEqual(FACES.speaker(undefined).who, "me");
+assert.deepStrictEqual(FACES.KINDS, ["start", "go", "deliver", "compact", "relay"]);
+""")
+
+    def test_the_chinese_openings_of_the_board_are_known_too(self) -> None:
+        self.run_js(r"""
+assert.strictEqual(FACES.speaker(TEXT_ZH.deliver).kind, "deliver");
+assert.strictEqual(FACES.speaker(TEXT_ZH.go).kind, "go");
+assert.strictEqual(FACES.speaker(TEXT_ZH.opened).kind, "go");
+assert.strictEqual(FACES.speaker("我想知道这个表有多少行").who, "me");
+""".replace("TEXT_ZH.deliver", json.dumps(messages.table("zh")["task.redeliver"].replace("{command}", "harness").replace("{name}", "x"))).replace("TEXT_ZH.go", json.dumps(messages.table("zh")["desk.outbox.tell.body"].replace("{calls}", "x"))).replace("TEXT_ZH.opened", json.dumps(messages.table("zh")["desk.outbox.opened.body"].replace("{names}", "walk-dev"))))
+
+
+class RanTests(unittest.TestCase):
+    """taskinsight.ran_of: what a task ran on, from the prompts of a report. Nothing is guessed."""
+
+    @staticmethod
+    def entry(n: int, runs: List[Dict[str, Any]], aiu: Any = None, tokens: Any = None, window: Any = None, compact: bool = False, limit: Any = None, models: Any = None) -> Dict[str, Any]:
+        return {"n": n, "model_calls": {"runs": runs, "calls": sum(run["calls"] for run in runs), "more": 0} if runs else None, "aiu": aiu, "context_tokens": tokens, "compact": compact,
+                "think": {"window": window} if window else None, "compactions": [{"limit": limit}] if limit else [], "models": models or []}
+
+    def test_each_model_counts_its_prompts_and_credits_and_the_dominant_model_of_a_prompt_wins(self) -> None:
+        small = {"model": "claude-haiku-5-5", "effort": "low", "calls": 1, "reasoning_tokens": None}
+        big = {"model": "claude-sonnet-5-5", "effort": "high", "calls": 3, "reasoning_tokens": None}
+        got = taskinsight.ran_of([self.entry(1, [small], aiu=2.1), self.entry(2, [small, big], aiu=20.0), self.entry(3, [big], aiu=16.9)])
+        self.assertEqual([(item["model"], item["prompts"], item["aiu"]) for item in got["models"]], [("claude-haiku-5-5", 1, 2.1), ("claude-sonnet-5-5", 2, 36.9)])
+        self.assertEqual(got["latest"], {"model": "claude-sonnet-5-5", "effort": "high"})  # the last run of the newest prompt
+
+    def test_a_compact_is_not_a_prompt_and_a_prompt_with_no_calls_uses_the_model_the_record_names(self) -> None:
+        run = {"model": "claude-sonnet-5-5", "effort": "", "calls": 1, "reasoning_tokens": None}
+        got = taskinsight.ran_of([self.entry(1, [run]), self.entry(2, [], compact=True, models=["claude-opus-5-5"]), self.entry(3, [], models=["claude-haiku-5-5"], aiu=1.5)])
+        self.assertEqual([(item["model"], item["prompts"]) for item in got["models"]], [("claude-sonnet-5-5", 1), ("claude-haiku-5-5", 1)])
+        self.assertIsNone(got["models"][0]["aiu"])  # no credits in the record: None, never 0
+
+    def test_the_peak_has_its_share_only_when_a_window_is_known(self) -> None:
+        got = taskinsight.ran_of([self.entry(1, [], tokens=100000), self.entry(2, [], tokens=144000, window=200000), self.entry(3, [], tokens=82000)])
+        self.assertEqual(got["peak"], {"tokens": 144000, "n": 2, "window": 200000, "percent": 72.0})
+        self.assertEqual(got["end"], {"tokens": 82000, "percent": 41.0})
+        self.assertEqual(got["window"], 200000)
+        none = taskinsight.ran_of([self.entry(1, [], tokens=90000)])
+        self.assertEqual(none["peak"], {"tokens": 90000, "n": 1, "window": None, "percent": None})  # the size is shown, the share is not made up
+        self.assertEqual(none["end"], {"tokens": 90000, "percent": None})
+
+    def test_the_limit_of_a_compaction_is_a_window_too(self) -> None:
+        got = taskinsight.ran_of([self.entry(1, [], tokens=150000, limit=200000)])
+        self.assertEqual(got["peak"]["percent"], 75.0)
+
+    def test_nothing_known_is_empty_not_zero(self) -> None:
+        self.assertEqual(taskinsight.ran_of([]), {"models": [], "latest": None, "peak": None, "end": None, "window": None})
+        self.assertEqual(taskinsight.ran_of([self.entry(1, [])])["models"], [])
+
+    def test_the_brief_of_the_board_carries_the_models_and_the_report_has_the_line(self) -> None:
+        ran = {"models": [{"model": "claude-sonnet-5-5", "prompts": 2, "aiu": 4.0}]}
+        result = {"totals": {"prompts": 2, "active_s": 1.0, "waiting_s": 0.0, "aiu": 4.0, "premium_requests": None, "reviews": 0, "review_fails": 0, "model_s": None, "tool_s": None, "subagent_s": None, "approval_s": None},
+                  "source": "events", "ran": ran}
+        self.assertEqual(taskinsight.brief(result)["models"], ran["models"])
+        self.assertEqual(taskinsight.brief(dict(result, ran=None))["models"], [])
+        self.assertIn('result["ran"] = ran_of(prompts)', (Path(taskinsight.__file__)).read_text(encoding="utf-8"))  # every report of a round has it, not only the whole task
+
+
+class PageTests(unittest.TestCase):
+    def test_the_head_has_the_three_marks_right_of_the_state_word(self) -> None:
+        desk = source("desk.js")
+        self.assertIn("ui.state.node, ui.conn.node, ui.model.node, ui.ctx.node, h(\"span\", {class: \"tk-tools\"}", desk)
+        for name in ("function paintModel(", "function paintCtx(", "function paintConn(", "function ctxPanel(", "function ctxHover(", "function modelHover(", "function togglePop("):
+            self.assertIn(name, desk)
+        self.assertNotIn("function ctxMark(", desk)  # the context is not on the head only when it fills any more
+        self.assertNotIn("function brainMark(", desk)
+        # the colours: grey under 50 %, amber from 50 %, red over 70 %
+        self.assertIn('const ctxClass = (percentNow) => (percentNow > 70 ? "hot" : percentNow >= 50 ? "warm" : "");', desk)
+        self.assertIn('class: "st-ring" + (percentNow > 70 ? " bad" : percentNow >= 50 ? " warn" : "")', desk)
+
+    def test_the_model_is_a_name_people_read_never_a_raw_id(self) -> None:
+        desk = source("desk.js")
+        self.assertIn("function readableModel(id, name, short)", desk)
+        self.assertIn('replace(/^claude\\s+/i, "")', desk)
+        self.assertIn("(\\d)[-_](\\d)", desk)  # claude-sonnet-5-5 -> Sonnet 5.5
+
+    def test_the_panel_of_the_ring_has_the_two_actions_and_follows_the_optimization(self) -> None:
+        desk = source("desk.js")
+        body = desk[desk.index("function ctxPanel() {"):desk.index("// One panel at a time")]
+        self.assertIn("compactButton(on ? \"\" : \"hot live\")", body)  # primary when Harness cost optimization is off
+        self.assertIn("newChatButton(chat, on ? \"\" : \"hot live\")", body)
+        self.assertIn('t("desk.ctx.auto")', body)  # the one line when it is on
+        self.assertIn("tuneCompact(first, chat);", body)  # greyed while the chat runs
+        self.assertIn("aria-disabled", desk[desk.index("function newChatButton"):desk.index("const canCompact")])  # a disabled button shows no hover
+        self.assertIn("items.push(compact, newChatButton(chat));", desk)  # also in the menu of the three dots
+
+    def test_the_open_connections_mark_opens_this_task(self) -> None:
+        desk = source("desk.js")
+        self.assertIn('ui.conn.node.addEventListener("click", () => openTaskSettings());', desk)
+        self.assertIn('slot("span", "tk-mark tk-conn")', desk)
+        self.assertIn(".tk-conn{border-color:var(--hot-line);background:var(--hot-bg);color:var(--hot)", source("desk.css"))
+
+    def test_a_working_task_keeps_its_heading_only(self) -> None:
+        desk = source("desk.js")
+        self.assertIn("const bare = Boolean(idle.tip);", desk)
+        self.assertIn('h("h2", {title: idle.tip || null}, idle.title), bare ? null : h("p", {class: "hint"}, idle.hint)', desk)
+        self.assertIn("waitNotes(bare)", desk)
+
+    def test_back_on_a_first_page_goes_to_the_list(self) -> None:
+        desk = source("desk.js")
+        self.assertIn("history.state.tb", desk)
+        self.assertIn('history.replaceState({tb: "base"}, ""); history.pushState({tb: "task"}, "");', desk)
+        self.assertIn('if (event.state && event.state.tb === "base") location.replace("/");', desk)
+        self.assertIn("window.top === window", desk)  # not inside the board's frames
+
+    def test_the_bottom_of_the_live_tab_is_a_row_nothing_covers(self) -> None:
+        live, css = source("live.js"), source("live.css")
+        self.assertIsNone(re.search(r"wb-l(?![a-z])", live + css))  # the sentence of what waits is its hover now, not a bar across the width
+        self.assertIn(".lv-waitbar{position:absolute;left:0;right:0;bottom:0;height:0;pointer-events:none}", css)
+        self.assertIn(".lv-waitbar>button{pointer-events:auto;position:absolute;bottom:0}", css)
+        self.assertIn(".lv-wbwrap{position:sticky;bottom:26px;", css)  # in the row of the reply buttons, not over them
+        self.assertIn("latestN.hidden = !fresh;", live)  # the count of new steps
+        self.assertIn("@media (max-width:560px){.wb-w{display:none}", css)  # narrow: icons and numbers only
+
+    def test_the_rounds_are_a_time_line(self) -> None:
+        js, css = source("rounds.js"), source("rounds.css")
+        for part in ("FACES.dayTag(key, today)", "gapNode(prev, rec)", "FACES.GAP_S", '"rd-gap is-" + kind', '"wait" : "idle"', "clockOf(ms)"):
+            self.assertIn(part, js)
+        for rule in (".rd-day{", ".rd-gap{", ".rd-gap.is-wait", ".rd-dot{", ".rd-row.hx .rd-dot{"):
+            self.assertIn(rule, css)
+        self.assertIn("finite(Date.parse(item.at))", js)  # a running time needs a start: no "NaN d NaN h"
+
+    def test_the_report_head_has_the_ran_on_line(self) -> None:
+        task = source("task.js")
+        self.assertIn("function ranLine()", task)
+        self.assertLess(task.index("      roundPicker(),\n      ranLine(),"), task.index("DATA.now &&"))
+        for key in ("report.ran", "report.ran.models", "report.ran.peak"):
+            for language in ("en", "zh"):
+                self.assertIn(key, messages.table(language))
+        self.assertIn(".ran-peak svg{", source("page.css"))  # the report page gives every svg the width of a chart: the ring has its own size
+
+
+if __name__ == "__main__":
+    unittest.main()

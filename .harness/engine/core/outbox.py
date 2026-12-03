@@ -535,7 +535,14 @@ def follow_text(reason: str) -> str:
     return text + messages.gap() + say("connections.ask") if reason == "connection" else text  # 1.7.38, C12 TB-08: the agent asked "which connection?" with PROD or the one just turned down as the default
 
 
-def wake_dismissed(entry: Dict[str, Any]) -> str:
-    """The message the board sends to an agent whose turn ended on a call the person did not approve, and gave a reason for (1.7.38)."""
+def call_words(entry: Dict[str, Any], limit: int = 80) -> str:
+    """A held call in a few words for a line the agent reads (1.9.2, U12): its command on one line, cut. The code of the call is not in it: the person types that code, the agent has no use for it in a message."""
+    flat = " ".join(str(entry.get("command") or "").split())
+    return flat if len(flat) <= limit else flat[:limit - 1].rstrip() + "…"
+
+
+def owed_dismissed(entry: Dict[str, Any]) -> str:
+    """The line that goes before the person's next message to an agent whose turn ended on a call they did not approve, and who gave a reason (1.9.2, U12; before, `wake_dismissed` woke the agent with it: one paid turn
+    for an "OK"). The command stands in the line, not the code."""
     reason, note = str(entry.get("reason") or ""), str(entry.get("note") or "")
-    return say("wake.dismissed", code=str(entry.get("code") or ""), why=reason_words(reason), note=note_text(note), follow=follow_text(reason))
+    return say("owed.dismissed", call=call_words(entry), why=reason_words(reason), note=note_text(note), follow=follow_text(reason))

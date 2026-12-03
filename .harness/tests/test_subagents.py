@@ -25,7 +25,7 @@ from test_autorun_spend import Home
 from core import copilot_events
 from core.autorunfiles import state_dir
 from core.paths import cli_command
-from modules.task import autorun, boardserve, commands, common, subagents, taskagents
+from modules.task import autorun, boardserve, commands, common, subagents, task as task_ops, taskagents
 from modules.task.common import CommandError
 
 READER = {"agent_type": "reviewer", "prompt": "check the result"}
@@ -99,14 +99,56 @@ class SetStatusTests(SubCase):
         with self.assertRaises(CommandError):
             self.set(workers=2)
 
-    def test_counting_starts_at_the_first_set_and_a_new_limit_does_not_reset_it(self) -> None:
+    def test_the_spend_is_the_tasks_own_from_its_start_and_a_new_limit_does_not_reset_it(self) -> None:
+        """1.9.2 (F9): the window said "0 used" on a task that had spent 39, because counting began at the first set."""
         self.prepare()
-        self.spend(main=5.0)  # before the first set: not the task's count
+        self.spend(main=5.0)  # before the first set: the task's own, and counted
+        self.assertAlmostEqual(self.status()["spent"], 5.0, msg="a task never set shows what it spent")
         self.set(credits=100)
         self.spend(main=2.0, sub=3.0)
-        self.assertAlmostEqual(self.status()["spent"], 5.0)
+        self.assertAlmostEqual(self.status()["spent"], 10.0)
         self.set(credits=50)
-        self.assertAlmostEqual(self.status()["spent"], 5.0)
+        self.assertAlmostEqual(self.status()["spent"], 10.0)
+
+    def test_the_limit_is_compared_with_the_spend_from_the_start(self) -> None:
+        self.prepare()
+        self.spend(main=39.0)
+        done = self.set(credits=20)
+        self.assertEqual((done["subagents"]["spent"], done["subagents"]["reached"]), (39.0, True), "a limit under what the task already spent is reached at once")
+
+    def test_what_a_checkpoint_adds_on_top_of_the_calls_is_counted_as_the_head_counts_it(self) -> None:
+        self.prepare()
+        self.spend(main=4.0)
+        self.home.add(json.dumps({"type": "session.usage_checkpoint", "timestamp": "2026-01-01T00:00:00Z", "data": {"totalNanoAiu": int(6.5e9)}}) + "\n")
+        self.assertAlmostEqual(self.status()["spent"], 6.5, msg="4 in calls, 2.5 the compaction's summing-up")
+        self.spend(main=1.0)
+        self.assertAlmostEqual(self.status()["spent"], 7.5)
+
+    def test_the_earlier_sessions_of_the_task_count_too(self) -> None:
+        self.prepare()
+        self.home.add(hooks.priced(7.0), "s-earlier")
+        with task_ops.locked(self.root, TASK) as data:
+            data["sessions"] = [{"session_id": "s-earlier"}, {"session_id": SESSION}]
+        self.spend(main=2.0)
+        self.assertAlmostEqual(self.status()["spent"], 9.0)
+
+    def test_an_older_count_is_made_again_from_the_start(self) -> None:
+        self.prepare()
+        self.spend(main=6.0)
+        self.set(credits=100)
+        with task_ops.locked(self.root, TASK) as data:  # what 1.9.1 stored: counting began at the first set (nothing counted), no `whole`
+            data["subagents"]["cost"] = {"session": SESSION, "pos": self.home.path().stat().st_size, "nano": 0}
+        self.assertAlmostEqual(self.status()["spent"], 6.0)
+
+    def test_a_row_reads_no_file_and_says_nothing_for_a_task_that_has_no_count(self) -> None:
+        self.prepare()
+        self.spend(main=3.0)
+        self.assertIsNone(subagents.row_of(self.data(), self.root, TASK)["spent"], "the page then uses the head's number")
+        self.set(credits=100)  # the set counts from the start, and the row shows that count (the hook keeps it forward)
+        self.assertEqual(subagents.row_of(self.data(), self.root, TASK)["spent"], 3.0)
+        self.spend(main=1.0)
+        self.status()  # a read saves nothing
+        self.assertEqual(subagents.row_of(self.data(), self.root, TASK)["spent"], 3.0)
 
 
 class BoardTests(test_boardacts.ActsCase):

@@ -125,20 +125,50 @@ def credits_spent(root: Path, task: str, data: Dict[str, Any]) -> Optional[float
 # --- a person turns it on, anyone turns it off ----------------------------------------------------
 
 
-def requirements(root: Path, task: str, data: Dict[str, Any]) -> List[str]:
-    """Why autorun cannot be turned on now. Empty when it can."""
-    problems = []
-    name = task_ops.name_of(task)
+NEED_WORDS = {  # the words of a need: the terminal's, the board's (no command; the round's has none in either)
+    "plan": ("autorun.need.plan", "autorun.page.need.plan"), "approval": ("autorun.need.approval", "autorun.page.need.approval"),
+    "todo": ("autorun.need.todo", "autorun.page.need.todo"), "round": ("autorun.need.round", "autorun.need.round"),
+}
+
+
+def needs(root: Path, task: str, data: Dict[str, Any]) -> List[str]:
+    """What is missing before autorun can be turned on, as codes (1.9.2, F4): `plan` (none written), `approval` (not approved, or changed since), `todo` (no unticked step), `round` (promoted already). Empty when it can."""
+    found = []
     if not tasks.plan_digest(root, task):
-        problems.append(say("autorun.need.plan", name=name))
+        found.append("plan")
     elif not tasks.plan_approved(root, task, data):
-        problems.append(say("autorun.need.approval", name=name))
-    steps = steps_of(root, task)
-    if not open_steps_of(steps):
-        problems.append(say("autorun.need.todo", task=task))
+        found.append("approval")
+    if not open_steps_of(steps_of(root, task)):
+        found.append("todo")
     if (data.get("promote") or {}).get("state") in ("done", "partial"):
-        problems.append(say("autorun.need.round"))
-    return problems
+        found.append("round")
+    return found
+
+
+def requirements(root: Path, task: str, data: Dict[str, Any], page: bool = False) -> List[str]:
+    """Why autorun cannot be turned on now. Empty when it can. `page` (1.9.2, F4): the words for the board, which names no command (the agent writes the plan; the person approves it on the page); without it the
+    words of the terminal, which do."""
+    name = task_ops.name_of(task)
+    return [say(NEED_WORDS[code][1 if page else 0], name=name, task=task) for code in needs(root, task, data)]
+
+
+def refusal_of(root: Path, task: str, data: Dict[str, Any], page: bool = False) -> Optional[CommandError]:
+    """The refusal of a switch-on that lacks something, or None. `needs` on it: the codes, for a page that offers the way (`ask_text`)."""
+    found = needs(root, task, data)
+    if not found:
+        return None
+    error = CommandError(say("autorun.cannot") + "\n" + "\n".join(f"- {text}" for text in requirements(root, task, data, page)))
+    error.needs = found  # type: ignore[attr-defined]
+    return error
+
+
+def ask_text(found: List[str]) -> str:
+    """What the board's button says to the agent when autorun lacks a plan or a step (1.9.2, F4); "" when the agent cannot supply what is missing (the approval is the person's, a promoted round is a new round)."""
+    if "plan" in found:
+        return say("autorun.page.ask.plan")
+    if "todo" in found:
+        return say("autorun.page.ask.todo")
+    return ""
 
 
 def pick_id(found: Any) -> str:
@@ -261,7 +291,7 @@ def config_for(options: Dict[str, Any], steps: List[Dict[str, Any]], limits: Dic
 
 
 def turn_on(
-    root: Path, raw_task: str = "", interactive: Optional[bool] = None, force: bool = False, options: Optional[Dict[str, Any]] = None,
+    root: Path, raw_task: str = "", interactive: Optional[bool] = None, force: bool = False, options: Optional[Dict[str, Any]] = None, page: bool = False,
 ) -> Dict[str, Any]:
     """A person switches it on: three picks, no code (AUTORUN-API section 2). `options` (the board and the terminal): `manager_model` (a model id, or the `message.model` choice dict), `worker` (`{default}`),
     `compact_percent`. A pick left out is `auto` with Harness cost optimization on, a refusal naming it with the option off (`picks_of`). The spend limit is the task's (`subagents.py`): nothing is
@@ -276,9 +306,9 @@ def turn_on(
     from . import tasklife  # it needs this module
 
     tasklife.require_idle(root, data, "task autorun on", force)
-    problems = requirements(root, task, data)
-    if problems:
-        raise CommandError(say("autorun.cannot") + "\n" + "\n".join(f"- {text}" for text in problems))
+    refused = refusal_of(root, task, data, page)  # `page`: the board asks (F4): its words name no command
+    if refused is not None:
+        raise refused
     limits = settings(root)
     steps = steps_of(root, task)
     open_steps = open_steps_of(steps)

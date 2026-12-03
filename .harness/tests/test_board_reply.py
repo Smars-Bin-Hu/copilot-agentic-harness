@@ -517,9 +517,11 @@ class ServeTests(SendCase):
         self.assertEqual(self.vs.live(task)["steering"], [])
 
     def test_a_queue_needs_a_turn_that_runs(self) -> None:
+        """A queue is for a turn that runs; one pressed in the second the turn ended goes as a message instead of being lost (1.9.2, F3)."""
         status, data, _ = self.post("/api/queue", {"text": "later", "lang": "en"})
-        self.assertEqual(status, 409, data)
+        self.assertEqual((status, data["result"]["as"]), (200, "message"), data)
         self.assertNotIn("chat/pendingMessageSet", [item["type"] for item in self.actions()])
+        self.assertIn("chat/turnStarted", [item["type"] for item in self.actions()])
 
     def test_try_again_runs_a_turn_that_ended_in_an_error_the_host_can_retry(self) -> None:
         failed = {"id": "t9", "message": {"text": "go"}, "state": "error", "responseParts": [{"kind": "error", "message": "rate limited", "resumable": False}]}

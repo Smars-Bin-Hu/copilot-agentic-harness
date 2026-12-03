@@ -388,8 +388,13 @@ class SendTests(SendCase):
 class SteerStopTests(SendCase):
     def test_a_steer_is_a_pending_steering_message_with_the_model_and_only_for_a_chat_that_works(self) -> None:
         status, data, _ = self.post("/api/steer", {"text": "also check nulls"})
-        self.assertEqual(status, 409)  # idle: a steer has nothing to steer
-        self.assertEqual(self.dispatched(), [])
+        self.assertEqual(status, 200, data)  # idle: a steer has nothing to steer, so (1.9.2, F3) the words go as a message and are not lost
+        self.assertEqual(data["result"]["as"], "message")
+        self.assertTrue(until(lambda: self.dispatched()))
+        self.assertEqual(self.dispatched()[-1]["action"]["type"], "chat/turnStarted")
+        line = json.loads((self.root / TASK / ".task" / "sent.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+        self.assertEqual((line["kind"], line["text"]), ("answer", "also check nulls"))
+        self.host.seen.clear()
         self.assertEqual(self.post("/api/setting", {"id": "claude-haiku-4.5"})[0], 200)
         self.busy()
         status, data, _ = self.post("/api/steer", {"text": "also check nulls"})

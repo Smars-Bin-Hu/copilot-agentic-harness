@@ -3,8 +3,9 @@
 `data["subagents"]` = `{"workers", "credits", "at", "by", "cost", "reached"}`:
   workers  1 is off; 2 or 3 is the most workers at once (the top is the policy's `subagents.max_workers`). Stored and shown here; the worker rules of autorun.py use it.
   credits  the limit for the whole task (the main agent and every subagent), or None: no limit.
-  cost     `{"session", "pos", "nano"}`: every `session.usage_record` of the events file of the task's session from the byte where counting began, the main agent's and the subagents'
-           (`autorun_spend.advanced`, only the new bytes are read). Changing the limit does not reset it.
+  cost     `{"session", "pos", "nano", "counted", "whole"}`: the task's own credits from the START of its session's events file (1.9.2, F9: it used to count from the first `set`, and the window said
+           "0 used" on a task that had spent 39): every `session.usage_record`, the main agent's and the subagents', and what a checkpoint adds on top of the calls (`copilot_events.Credits`: the rule the
+           task's head uses), plus what the task's earlier sessions spent. Only the new bytes are read. Changing the limit does not reset it. A `cost` without `whole` is an older count: it is made again from the start.
   reached  when a read found the spend at the limit, or None.
 The independent checks stay in `data["review"]["n"]` (`taskreview.set_by_person`); `set` only calls it, so one command or one board call sets both.
 
@@ -18,7 +19,7 @@ import copy
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from core import config, messages, tasks
+from core import config, copilot_events, messages, tasks
 from core.paths import cli_command, utc_now
 
 from . import autorun_spend, task as task_ops, taskreview
@@ -76,17 +77,69 @@ def credits_of(data: Dict[str, Any]) -> Optional[int]:
 # --- the spend ------------------------------------------------------------------------------------
 
 
+def whole_cost(data: Dict[str, Any]) -> Dict[str, Any]:
+    """The `cost` a task starts to be counted with (1.9.2, F9): from the first byte of its session's events file, with what its earlier sessions (`sessions`) spent before. The limit is on the task's own credits,
+    the number its head shows, not on what was spent since somebody set a limit."""
+    session = data.get("session_id") if isinstance(data.get("session_id"), str) else ""
+    prior = 0.0
+    seen = {session}
+    for item in data.get("sessions") or []:
+        other = str(item.get("session_id") or "") if isinstance(item, dict) else ""
+        if not other or other in seen:
+            continue
+        seen.add(other)
+        try:
+            path = copilot_events.events_path(other)
+            got = autorun_spend.lines_of(path, 0) if path is not None else None
+        except Exception:  # noqa: BLE001 - a helper: an earlier session that cannot be read is not counted
+            got = None
+        prior += counted_in(got[0], copilot_events.Credits())[0] if got else 0.0
+    return {"session": session, "pos": 0, "nano": prior * autorun_spend.NANO, "counted": 0.0, "whole": True}
+
+
+def counted_in(rows: List[Dict[str, Any]], credits: Any) -> Tuple[float, float]:
+    """(credits the rows add, the calls' sum so far) by the one rule of the head (`copilot_events.Credits`): each model call, and what a checkpoint says on top of the calls."""
+    added = 0.0
+    for row in rows:
+        kind = str(row.get("type") or "")
+        if kind not in ("session.usage_record", "session.usage_checkpoint") or not isinstance(row.get("data"), dict):
+            continue
+        got = credits.row(kind, row["data"])
+        if got is not None:
+            added += got[0]
+    return added, credits.counted
+
+
+def advanced(data: Dict[str, Any], cost: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """`cost` read forward to where the events file of the task's session ends now; None when it cannot be read (no session, no file). Another session than the one counted is read from its start and what was
+    counted stays."""
+    session = data.get("session_id")
+    path = autorun_spend.events_file(data)
+    if not isinstance(session, str) or not session or path is None:
+        return None
+    same = cost.get("session") == session
+    pos = int(cost.get("pos") or 0) if same else 0
+    credits = copilot_events.Credits()
+    credits.counted = float(cost.get("counted") or 0) if same else 0.0
+    got = autorun_spend.lines_of(path, pos)
+    if got is None:
+        return None
+    rows, end = got
+    added, counted = counted_in(rows, credits)
+    return {"session": session, "pos": end, "nano": float(cost.get("nano") or 0) + added * autorun_spend.NANO, "counted": counted, "whole": True}
+
+
 def spent_in(data: Dict[str, Any]) -> Optional[float]:
-    """Credits the task has spent (all usage rows of its session since counting began). Moves `data["subagents"]["cost"]` forward in place; the caller saves it (inside the lock), or not.
-    A task with no session has spent nothing. None: the events cannot be read. A task whose count has not begun is read from the end of the file as it is now (nothing is stored)."""
+    """Credits the task has spent, from its start (F9; the number of its head). Moves `data["subagents"]["cost"]` forward in place; the caller saves it (inside the lock), or not.
+    A task with no session has spent nothing. None: the events cannot be read. A task that has no count yet is read from the start of the file (nothing is stored); so is one whose count is an older kind."""
     found = data.get(KEY) if isinstance(data.get(KEY), dict) else None
     session = data.get("session_id")
     if not isinstance(session, str) or not session:
         return 0.0
     cost = found.get("cost") if found is not None and isinstance(found.get("cost"), dict) else None
-    if cost is None:
-        cost = autorun_spend.fresh_cost(data)
-    moved = autorun_spend.advanced(data, cost)
+    if cost is None or not cost.get("whole"):
+        cost = whole_cost(data)
+    moved = advanced(data, cost)
     if moved is None:
         return None
     if found is not None:
@@ -158,10 +211,10 @@ def status_of(data: Dict[str, Any], read: bool = True, running: Optional[List[Di
 
     state = state_of(data)
     if read:
-        spent = spent_in(copy.deepcopy({key: data.get(key) for key in (KEY, "session_id")}))  # a copy of what `spent_in` looks at: a reader saves nothing
+        spent = spent_in(copy.deepcopy({key: data.get(key) for key in (KEY, "session_id", "sessions")}))  # a copy of what `spent_in` looks at: a reader saves nothing
     else:
         cost = state["cost"]
-        spent = float(cost.get("nano") or 0) / autorun_spend.NANO  # nothing counted yet: nothing spent since counting began
+        spent = float(cost.get("nano") or 0) / autorun_spend.NANO if state["counting"] and cost.get("whole") else None  # the row reads no file: a task that has no count yet (or an older one) says nothing, and the page uses the head's number
     limit = state["credits"]
     reached = bool(limit is not None and spent is not None and spent >= limit)
     result: Dict[str, Any] = {
@@ -220,7 +273,7 @@ def checked_values(root: Path, review: Any, workers: Any, credits: Any) -> Tuple
 
 def set_by_person(root: Path, raw_task: str = "", review: Any = None, workers: Any = None, credits: Any = KEEP, by: str = "cli", interactive: Optional[bool] = None) -> Dict[str, Any]:
     """A person sets what was given (`review` n, `workers`, `credits`: a whole number, or None for no limit); what was left out stays. No code is typed: all of it can be changed back.
-    A closed task is refused. Counting of the spend begins at the first set (from where the events file ends then) and is not reset by a new limit."""
+    A closed task is refused. The spend is the task's own, from its start (1.9.2, F9); a new limit does not reset it."""
     task_ops.person("task subagents set", interactive, typed=False)
     number, count, limit = checked_values(root, review, workers, credits)
     task = task_ops.resolve(root, raw_task)
@@ -232,7 +285,7 @@ def set_by_person(root: Path, raw_task: str = "", review: Any = None, workers: A
             task_ops.require_open(data)
             found = data.get(KEY) if isinstance(data.get(KEY), dict) else None
             if found is None:
-                found = data[KEY] = {"workers": 1, "credits": None, "at": "", "by": "", "cost": autorun_spend.fresh_cost(data), "reached": None}
+                found = data[KEY] = {"workers": 1, "credits": None, "at": "", "by": "", "cost": whole_cost(data), "reached": None}
             before = state_of(data)
             if count is not None:
                 found["workers"] = count

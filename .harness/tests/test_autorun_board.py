@@ -94,14 +94,29 @@ class StartTests(BoardCase):
         self.assertEqual((self.sends(), self.config_actions()), ([], []))
 
     def test_a_start_that_is_refused_stores_no_review_workers_or_credits_and_a_stop_that_cannot_be_done_neither(self) -> None:
-        """Row 7: `POST /api/subagents` looks at what the start needs (open task, a chat to set up, an open step, an approved plan) before it stores the three switches; the answer is still `{error}` with 409."""
+        """Row 7: `POST /api/subagents` looks at what the start needs (open task, a chat to set up, an open step, an approved plan) before it stores the three switches. 1.9.2 (F4): when what is missing is a plan, its approval or a step, only autorun
+        is refused (the answer is 200 with `refused`, and the other switches are stored); any other refusal (a live run, a pick, no chat) is still `{error}` with 409 and nothing stored."""
         before = (self.data().get("review"), self.data().get("subagents"))
         switches = {"review": 2, "workers": 3, "credits": 50}
         (self.root / TASK / "TODO.md").write_text("# TODO\n\n- [x] edit a.sql\n- [x] write the test note\n", encoding="utf-8")  # no open step
         status, data, _headers = self.post("/api/subagents", {"autorun": True, **self.body(), **switches})
-        self.assertEqual((status, data["error"].splitlines()[0]), (409, autorun.say("autorun.cannot")), data)
-        self.assertIn(autorun.say("autorun.need.todo", task=TASK), data["error"])
-        self.assertEqual((self.data().get("review"), self.data().get("subagents")), before, "nothing was stored")
+        self.assertEqual(status, 200, data)  # 1.9.2 (F4): what autorun lacks refuses autorun only; the other switches the person set are stored
+        refused = data["result"]["refused"]
+        self.assertEqual(refused["needs"], ["todo"])
+        self.assertEqual(refused["autorun"].splitlines()[0], autorun.say("autorun.cannot"))
+        self.assertNotIn("harness", refused["autorun"], "no command on the board")
+        self.assertIn("TODO.md", refused["ask"], "the button asks the agent for the steps")
+        self.assertIn(autorun.say("autorun.page.need.todo"), refused["autorun"])
+        self.assertEqual((self.data()["review"]["n"], self.data()["subagents"]["workers"], self.data()["subagents"]["credits"]), (2, 3, 50), "the others were stored")
+        self.assertFalse(self.data().get("autorun"), "autorun stayed off")
+        self.assertEqual(data["result"]["subagents"]["autorun"], "off")
+        self.assertEqual(self.sends(), [])
+        with task_ops.locked(self.root, TASK) as held:  # back to what it was for the next part
+            for key, value in zip(("review", "subagents"), before):
+                if value is None:
+                    held.pop(key, None)
+                else:
+                    held[key] = value
         (self.root / TASK / "TODO.md").write_text(TODO, encoding="utf-8")
         status, data, _headers = self.post("/api/subagents", {"autorun": False, **switches})  # no run to stop
         self.assertEqual((status, data["error"]), (409, autorun.say("autorun.off.not_on", name=task_ops.name_of(TASK))))
@@ -117,6 +132,31 @@ class StartTests(BoardCase):
             status, data, _headers = self.post("/api/subagents", {"autorun": True, **self.body(), **again})
             self.assertEqual((status, data["error"]), (409, autorun.say("autorun.on.live", name=task_ops.name_of(TASK))), state)
             self.assertEqual((self.data()["review"]["n"], self.data()["subagents"]["workers"], self.data()["subagents"]["credits"]), (2, 3, 50), state)
+
+    def test_what_autorun_lacks_is_said_in_the_boards_words_and_the_terminals_words_stay_for_the_terminal(self) -> None:
+        """1.9.2 (F4): a task with no plan (a light one has none): no command on the board, a way to ask the agent; the window learns it on opening and from the refusal."""
+        (self.root / TASK / "PLAN.md").unlink()
+        data = task_ops.read(self.root, TASK)
+        self.assertEqual(autorun.needs(self.root, TASK, data), ["plan"])
+        page, terminal = autorun.requirements(self.root, TASK, data, page=True), autorun.requirements(self.root, TASK, data)
+        self.assertEqual(page, [autorun.say("autorun.page.need.plan")])
+        self.assertIn("approve-plan", terminal[0], "the terminal keeps its commands")
+        for text in page + [autorun.ask_text(["plan"]), autorun.ask_text(["todo"])]:
+            self.assertNotIn("harness", text)
+            self.assertNotRegex(text, r"approve-plan|upgrade --tier")
+        self.assertEqual((autorun.ask_text(["approval"]), autorun.ask_text(["round"])), ("", ""), "the approval is the person's, a promoted round is a new round: no button")
+        status, view, _headers = self.request("GET", "/api/subagents?task=" + TASK, cookie=self.cookie)
+        self.assertEqual(status, 200, view)
+        found = view["status"]["autorun_needs"]
+        self.assertEqual((found["needs"], found["words"], found["ask"]), (["plan"], page, autorun.ask_text(["plan"])))
+        self.assertEqual(self.post("/api/autorun/on", {"step": "preview"})[1]["problems"], page, "the Start form says it the same way")
+        status, data, _headers = self.post("/api/subagents", {"autorun": True, **self.body(), "workers": 2})
+        self.assertEqual((status, data["result"]["refused"]["needs"], self.data()["subagents"]["workers"]), (200, ["plan"], 2))
+        self.assertNotIn("approve-plan", data["result"]["refused"]["autorun"])
+
+    def test_a_plan_that_is_ready_has_no_needs_and_a_live_run_has_none_to_show(self) -> None:
+        status, view, _headers = self.request("GET", "/api/subagents?task=" + TASK, cookie=self.cookie)
+        self.assertEqual((status, view["status"].get("autorun_needs")), (200, None))
 
     def test_an_unpaired_browser_is_refused_and_a_code_is_not_looked_at(self) -> None:
         self.assertEqual(self.request("POST", "/api/autorun/on", {"task": TASK, "step": "preview"})[0], 403)

@@ -207,10 +207,27 @@ const SUBAGENTS = (function () {
       note.hidden = !lines.length; note.textContent = lines.join(" ");
       if (!off.length) note.classList.remove("hot");
     }
+    // 1.9.2 (F4): what autorun lacks (no plan, not approved, no step) is said in plain words with the way: the agent writes it, one button asks. No command is named here.
+    // `found`: {words: [..], ask: "text for the agent" or ""} (the status's `autorun_needs`, or the `refused` of an Apply). The switch goes back to off; the other switches stay as they are.
+    function showNeeds(found) {
+      const words = (found && found.words) || (found && found.autorun ? [found.autorun] : []);
+      const ask = h("button", {type: "button", class: "act primary sa-ask", hidden: found && found.ask ? null : "hidden", title: t("desk.sa.ask.tip")}, t("desk.sa.ask"));
+      const line = h("p", {class: "sa-needs"}, ...SERVE.reasons(words.join("\n")));
+      ask.addEventListener("click", () => {
+        ask.disabled = true; ask.textContent = t("board.serve.working");
+        ACTIONS.call("/api/send", {task: ctx.task, kind: "answer", body: found.ask, lang: "", note: ""}, {act: "ask"}).then(() => { ask.textContent = t("desk.sa.ask.sent"); SERVE.done(); },
+          (error) => { ask.disabled = false; ask.textContent = t("desk.sa.ask"); said.replaceChildren(...SERVE.reasons((error && error.message) || String(error))); });
+      });
+      said.replaceChildren(line, found && found.ask ? ask : "");
+    }
     // the inputs
     swRv.addEventListener("change", () => { S.rv = swRv.checked ? Math.max(1, was.rv || 1) : 0; said.textContent = ""; draw(); });
     swWk.addEventListener("change", () => { S.wk = swWk.checked ? 2 : 1; said.textContent = ""; draw(); });
-    swAr.addEventListener("change", () => { S.ar = swAr.checked; said.textContent = ""; if (S.ar) readPicks(); draw(); });
+    swAr.addEventListener("change", () => {
+      const lacks = swAr.checked && !was.ar && view.team && view.team.autorun_needs;
+      if (lacks) { S.ar = false; showNeeds(view.team.autorun_needs); draw(); return; }  // it cannot start now: the switch stays off, and the words say why and what to do
+      S.ar = swAr.checked; said.textContent = ""; if (S.ar) readPicks(); draw();
+    });
     nRv.addEventListener("click", (event) => { const b = event.target.closest(".chip"); if (b && !b.disabled) { S.rv = Number(b.dataset.v); draw(); } });
     nWk.addEventListener("click", (event) => { const b = event.target.closest(".chip"); if (b && !b.disabled) { S.wk = Number(b.dataset.v); draw(); } });
     quick.addEventListener("click", (event) => { const b = event.target.closest(".chip"); if (b && !b.disabled) { S.limit = b.dataset.v; draw(); } });
@@ -237,7 +254,7 @@ const SUBAGENTS = (function () {
         view.picks = "ok"; view.preview = data;
         if (typeof data.cost_optimization === "boolean" && data.cost_optimization !== ctx.harness) ctx.harness = data.cost_optimization;  // AUTORUN-API: the server says how it is now
         fillPicks(data.models, data.manager_models, data.compact_percent);
-        if ((data.problems || []).length) said.replaceChildren(h("b", null, t("desk.autorun.start.problems")), " ", ...SERVE.reasons(data.problems.join("\n")));
+        if ((data.problems || []).length) { S.ar = was.ar; showNeeds({words: data.problems, ask: view.team && view.team.autorun_needs ? view.team.autorun_needs.ask : ""}); }  // the board's words (F4): the switch goes back to off
         draw();
       }, (error) => { view.picks = null; said.replaceChildren(...SERVE.reasons(t("desk.sa.picks.fail", {why: (error && error.message) || String(error)}))); });
     }
@@ -254,6 +271,7 @@ const SUBAGENTS = (function () {
       // the three autorun picks and the model lists are not in draft 1 (autorun goal, model routing): read from autorun's preview below
       if (preset && preset.autorun) S.ar = true;
       prefill();
+      if (S.ar && !was.ar && team.autorun_needs) { S.ar = false; showNeeds(team.autorun_needs); }  // opened to turn autorun on, and it cannot start now (F4): said at once, the way shown
       if (S.ar) readPicks();
       draw();
     }, (error) => {
@@ -270,6 +288,7 @@ const SUBAGENTS = (function () {
       const off = unavailable();
       if (off.length) { said.textContent = ""; note.classList.remove("hot"); void note.offsetWidth; note.classList.add("hot"); return; }  // the line under the cards says it already: the press marks it, not a second copy
       const steps = [];
+      let refused = null;  // 1.9.2 (F4): the board stored the other switches and refused only autorun: {autorun: words, needs, ask}
       if (canTeam()) {  // only the fields that changed: one left out is unchanged; never autorun's (the route refuses them for now)
         const body = {task: ctx.task};
         if (S.rv !== was.rv) body.review = S.rv;
@@ -277,16 +296,22 @@ const SUBAGENTS = (function () {
         if (S.limit !== was.limit) body.credits = S.limit === "" ? null : Number(S.limit);
         if (S.ar !== was.ar) body.autorun = S.ar;  // on: the run starts with the picks below; off: the Stop of the run card
         if (S.ar && !was.ar && !ctx.harness) Object.assign(body, {main_model: S.main, worker_model: S.work, compact_percent: Number(S.comp)});  // cost optimization on: left out, the server keeps "auto"
-        if (Object.keys(body).length > 1) steps.push(() => ACTIONS.call("/api/subagents", body, {act: "subagents"}));  // class 2, as boardacts.PATHS lists it
+        if (Object.keys(body).length > 1) steps.push(() => ACTIONS.call("/api/subagents", body, {act: "subagents"}).then((data) => { refused = (data && data.result && data.result.refused) || null; }));  // class 2, as boardacts.PATHS lists it
       } else if (S.rv !== was.rv) steps.push(() => ACTIONS.call("/api/act", {action: "review set", task: ctx.task, n: S.rv, step: "act"}, {act: "review set"}));
       if (!steps.length) { win.close(); return; }
       apply.disabled = true; cancel.disabled = true; said.textContent = "";
       apply.replaceChildren(spinner(), " " + t("desk.rw.set.applying"));
       steps.reduce((chain, step) => chain.then(step), Promise.resolve()).then(() => {
+        if (refused) {  // only autorun goes back to off, with its reason; what the person set for the others is stored, and stays on the screen
+          was.rv = S.rv; was.wk = S.wk; was.limit = S.limit; S.ar = was.ar;
+          apply.disabled = false; cancel.disabled = false; apply.textContent = t("desk.sa.apply");
+          showNeeds(refused); draw(); SERVE.done();
+          return;
+        }
         win.close(); SERVE.done();
         if (S.ar !== was.ar && typeof AUTORUN !== "undefined") AUTORUN.refresh();  // the run card shows the run at once
         if (ctx.onDone) ctx.onDone();
-      }, (error) => {
+      }, (error) => {  // a refusal of the whole call (a limit out of range, the task closed): nothing was stored and S keeps what the person set, no switch is read back from the server
         apply.disabled = false; cancel.disabled = false; apply.textContent = t("desk.sa.apply");
         said.replaceChildren(...SERVE.reasons(absent(error) ? t("desk.sa.notyet", {what: t("desk.sa.title")}) : (error && error.message) || String(error)));
       });

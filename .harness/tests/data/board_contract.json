@@ -158,6 +158,7 @@
   "subagents.js": {
    "/api/act": 1,
    "/api/autorun/on": 1,
+   "/api/send": 1,
    "/api/subagents": 2
   },
   "super.js": {
@@ -940,6 +941,7 @@
      "reply.js",
      "run.js",
      "serve.js",
+     "subagents.js",
      "super.js"
     ]
    },

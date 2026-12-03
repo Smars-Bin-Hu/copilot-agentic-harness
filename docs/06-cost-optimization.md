@@ -445,7 +445,7 @@ The slowed copy charges more for a file operation than the office machine does. 
 Measured on the slowed copy with a counter of every file look, by the engine function that made it, the board still looked at files tens of thousands of times a minute: most of it at files that almost never change (the guardrail and engine files checked for tampering, the policies, the knowledge base, the tool packs, the agent host's settings), and the start screen polling them every few seconds.
 
 - **Files that rarely change are looked at at board start, every 4 hours, and when the harness itself writes them** (a setting saved on the board, `harness doctor --accept`, a pack installed), never per call or per second. A look that found something wrong is repeated after 10 seconds, so a fix by hand shows soon.
-- **The start screen looks only while it is in front**, and every 10 seconds instead of every second.
+- **The start screen looks only while it is in front**, and at most every 10 seconds.
 - **A task with nothing happening for 30 minutes rests**: a moon on its row, and the board stops looking at its files; a slow sweep every 15 minutes is the net for a hand edit. Its state and its waiting time are unchanged; only **Pause** stops the waiting time. Any call, message or press wakes it at once.
 
 | File looks a minute (slowed copy) | before | after |

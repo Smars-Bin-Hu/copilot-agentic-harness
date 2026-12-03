@@ -126,8 +126,8 @@ const BATCH = (function () {
     const dismissAll = (reason, note) => {  // each call is dismissed on its own, with the same reason: the agent of each is told as for one
       reasonBox.querySelectorAll("button").forEach((one) => { one.disabled = true; });
       no.disabled = true;
-      let chain = Promise.resolve();
-      for (const item of items) chain = chain.then(() => ACTIONS.call("/api/act", {action: "dismiss action", task: ctx.task, step: "act", code: item.code, reason, note: note || ""}, {act: "dismiss", key: item.code}));
+      // 1.9.2 (N5): every call is held on its own (the board queues them in order and an Undo of the first takes the rest back): they are sent together, not one after the other's end
+      const chain = Promise.all(items.map((item) => ACTIONS.call("/api/act", {action: "dismiss action", task: ctx.task, step: "act", code: item.code, reason, note: note || ""}, {act: "dismiss", key: item.code})));
       chain.then(() => { st.asking = null; st.line = ""; st.checked.clear(); SERVE.done(); }, (error) => { st.said = error.message; said.replaceChildren(...SERVE.reasons(error.message)); no.disabled = false; reasonBox.querySelectorAll("button").forEach((one) => { one.disabled = false; }); SERVE.done(); });
     };
     const paintReasons = () => {
@@ -162,8 +162,9 @@ const BATCH = (function () {
       h("p", {class: "hint"}, t("desk.batch.hint")),
       items.length > max ? h("p", {class: "hint bt-limit"}, t("desk.batch.limit", {max, n: items.length})) : null,
       h("ul", {class: "bt-list"}, ...rows),
-      h("div", {class: "tk-need-go tk-call-go bt-go"}, h("span", {class: "tk-code-in"}, h("span", {class: "sub"}, t("desk.batch.code.label")), chip, code, yes), no, h("span", {class: "sub"}, t("desk.batch.same_as"))),  // stays at the foot of the box, in view, whatever the list is
+      h("div", {class: "tk-need-go tk-call-go bt-go dz-slot"}, h("span", {class: "tk-code-in"}, h("span", {class: "sub"}, t("desk.batch.code.label")), chip, code, yes), no, h("span", {class: "sub"}, t("desk.batch.same_as"))),  // stays at the foot of the box, in view, whatever the list is
       reasonBox, said);
+    if (typeof INTENT !== "undefined" && INTENT.collapse) INTENT.collapse(box, ctx.task, "approve", "batch");  // 1.9.2 (N5): the batch approval is held: the box shows the stamp where its Approve was
     arm();
     return box;
   }

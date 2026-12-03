@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, List, Optional, Tuple
 
-from core import launchenv, targets
+from core import launchenv, targets, treewatch
 from core.paths import policies_dir, runtime_dir
 
 MAX_AGE = 60.0  # seconds a mark is kept when no signature moved
@@ -46,6 +46,7 @@ class Memo:
         self.kb_found: List[Path] = []
         self.env_signed: Optional[Tuple[int, int]] = None  # the .env the CA bundle's path comes from
         self.bundle_path: Optional[Path] = None
+        self.rest_in = 0  # 1.9.2 (P3): the generation of `treewatch.rest_gen` the mark was worked out or confirmed in
 
     def _policy_paths(self) -> List[Path]:
         folder = policies_dir(self.root)
@@ -86,13 +87,20 @@ class Memo:
             return None
 
     def get(self, compute: Callable[[], Any]) -> Any:
-        """The kept mark, or `compute()` when the signature moved or cannot be read, nothing is kept yet, or `max_age` has passed."""
+        """The kept mark, or `compute()` when the signature moved or cannot be read, nothing is kept yet, or `max_age` has passed.
+        1.9.2 (P3): in the board's process the host's settings are among the files that rest (`treewatch`): the mark of the last generation stands, with no look at its input files (some 190 a minute), until the start, 4 hours
+        have passed or the harness itself changed a setting (a Settings save, a connection saved, a pack installed, `doctor --accept`)."""
+        gen = treewatch.rest_gen()
+        if gen is not None and self.mark is not None and self.rest_in == gen:
+            return self.mark
         signed = self.signature()  # before the work: a file that changes while it runs shows at the next look
         now = self.clock()
         if signed is not None and self.mark is not None and signed == self.signed and now - self.at < self.max_age:
+            self.rest_in = gen if gen is not None and treewatch.rest_gen() == gen else 0
             return self.mark
         mark = compute()
         self.mark, self.signed, self.at = mark, signed, now
+        self.rest_in = gen if gen is not None and treewatch.rest_gen() == gen else 0
         return mark
 
     def forget(self) -> None:

@@ -258,6 +258,9 @@ class ReadinessTests(TaskCase):
         """1.8.13: one answer took more than the page's 8 s on a work computer; the page called the board down and turned Enter off with every line green."""
         check = ready.Ready(self.root, StubLink({"ready": True, "bound": 0, "unbound": 0, "why": "ok"}), lambda _root: {"errors": 0, "first": "", "failed": ""})
         settled(check)
+        pause = mock.patch.object(ready, "KEEP_EVERY", 0.05)  # 1.9.2 (P3): the pause is 10 s now; the second answer, the slow one, must come soon after the first
+        pause.start()
+        self.addCleanup(pause.stop)
         first = check.latest(True, True)
         self.assertEqual(len(first["checks"]), len(ready.Ready.REQUIRED))
         gate, inside = threading.Event(), threading.Event()
@@ -1085,6 +1088,20 @@ class QuietSpeedTests(TaskCase):
             check.asked_at = -1e9
             self.idle(check)
         self.assertTrue(calls[-1])  # live passes
+
+    def test_the_live_pause_is_ten_seconds_and_a_change_the_board_makes_ends_it(self) -> None:
+        """1.9.2 (P3): the Enter screen's loop worked an answer out every 2 s (20,000 file looks a minute); now every 10 s, and at once when the board itself changes something (`dirty`: Check again, a sign-in, a setting)."""
+        self.assertEqual(ready.KEEP_EVERY, 10.0)
+        check, now, calls = self.make()
+        check.latest(True, True)
+        self.assertTrue(until(lambda: len(calls) >= 1))
+        time.sleep(1.3)
+        self.assertEqual(len(calls), 1, "the pause has not run out")
+        with check.lock:
+            check.dirty = True
+        self.assertTrue(until(lambda: len(calls) >= 2))
+        check.asked_at = -1e9  # nobody asks any more: the worker stops at its next look
+        self.idle(check)
 
     def test_the_live_worker_stops_when_no_page_looks_and_the_next_live_ask_starts_it_again(self) -> None:
         """1.9.x (the hub core): the checks are kept fresh only while a page is connected and in front (`looking`, set by the board)."""

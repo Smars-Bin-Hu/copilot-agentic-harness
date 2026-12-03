@@ -28,6 +28,8 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Callable, Iterator, List, Tuple, Union
 
+from . import treewatch
+
 MAX_FILES = 2000
 MAX_TOTAL = 64 * 1024 * 1024  # all the texts kept together, at most
 FRESH_NS = 2_000_000_000  # a file younger than this is read every time
@@ -44,6 +46,8 @@ MAX_PRIMED = 256
 primed_used = [0]  # how many reads took a primed text (tests and measuring scripts)
 PRIME_S = FRESH_NS / 1e9  # a primed text is used for no longer than a read would be refused for freshness: after that the plain rule keeps the file itself
 _primed: "OrderedDict[str, Tuple[Tuple[int, int, int, int], str, float]]" = OrderedDict()
+_rested: "OrderedDict[str, int]" = OrderedDict()  # 1.9.2 (P3): (kind, path) -> the generation of `treewatch.rest_gen` in which the file was last checked: a policy, a tool pack file or a knowledge base file is not stat-ed again in the same generation
+_missing: "OrderedDict[str, int]" = OrderedDict()  # 1.9.2 (P3): (kind, path) of a file that rests and was not there when it was checked, with the generation: a file that is not there (most policy layers are not) is not asked for again in the same generation
 counts = {"stat": 0, "hit": 0, "miss": 0, "pass_hit": 0}  # stat: an os.stat made by the cache; hit: served from the kept store after a stat; miss: read from disk; pass_hit: served from the pass with no stat. Plain `+=`: a lost count under threads is fine
 
 
@@ -55,6 +59,8 @@ def enable(on: bool = True) -> None:
         with _lock:
             _listed.clear()
             _kept.clear()
+            _rested.clear()
+            _missing.clear()
             _primed.clear()
             _size = 0
 
@@ -347,6 +353,16 @@ def forget(path: Union[str, Path]) -> None:
             with _lock:
                 _log_drop("all")
                 _held.clear()
+    try:
+        treewatch.touched(path)  # 1.9.2 (P3): a policy, a tool pack file or the registry was written by the harness: what rests of them is looked at again
+        if _rested or _missing:
+            tail = "\0" + os.path.abspath(os.fspath(path))
+            with _lock:
+                for table in (_rested, _missing):
+                    for key in [key for key in table if key.endswith(tail)]:
+                        del table[key]
+    except Exception:  # noqa: BLE001 - a note to the cache must never stop a write
+        pass
     store = getattr(_pass, "kept", None)
     if not store:
         return
@@ -369,8 +385,30 @@ def _kept_or(target: Path, kind: str, make: Callable[[Path], Any], size_limit: i
         if seen is not None:
             counts["pass_hit"] += 1
             return seen[1]
+    gen = treewatch.rest_gen() if info is None and treewatch.rest_path(target) else None  # 1.9.2 (P3): a file that rests is checked once for each generation
+    if gen is not None:
+        with _lock:
+            if _missing.get(key) == gen:
+                treewatch.counts["file_hit"] += 1
+                raise FileNotFoundError(2, "No such file or directory", os.fspath(target))
+            found = _kept.get(key)
+            if found is not None and _rested.get(key) == gen:
+                _kept.move_to_end(key)
+                treewatch.counts["file_hit"] += 1
+                if in_pass is not None:
+                    in_pass[key] = (found[0], found[1])
+                return found[1]
     if info is None:
-        info = os.stat(target)
+        try:
+            info = os.stat(target)
+        except FileNotFoundError:
+            if gen is not None:
+                with _lock:
+                    _missing[key] = gen
+                    _missing.move_to_end(key)
+                    while len(_missing) > MAX_FILES:
+                        _missing.popitem(last=False)
+            raise
         counts["stat"] += 1
     stamp = (info.st_mtime_ns, info.st_size, info.st_ino, info.st_ctime_ns)
     with _lock:
@@ -378,6 +416,8 @@ def _kept_or(target: Path, kind: str, make: Callable[[Path], Any], size_limit: i
         if found is not None and found[0] == stamp:
             _kept.move_to_end(key)
             counts["hit"] += 1
+            if gen is not None:
+                _note_rested(key, gen)
             if in_pass is not None:
                 in_pass[key] = (stamp, found[1])
             return found[1]
@@ -399,10 +439,20 @@ def _kept_or(target: Path, kind: str, make: Callable[[Path], Any], size_limit: i
             _size -= len(old[1]) if old is not None else 0
             _kept[key] = (stamp, value)
             _size += len(value)
+            if gen is not None:
+                _note_rested(key, gen)
             while len(_kept) > MAX_FILES or _size > MAX_TOTAL:
                 _gone, (_stamp, dropped) = _kept.popitem(last=False)
                 _size -= len(dropped)
     return value
+
+
+def _note_rested(key: str, gen: int) -> None:
+    """(caller holds `_lock`) `key` was checked in generation `gen`."""
+    _rested[key] = gen
+    _rested.move_to_end(key)
+    while len(_rested) > MAX_FILES:
+        _rested.popitem(last=False)
 
 
 def prime(path: Union[str, Path], text: str) -> None:

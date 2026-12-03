@@ -1869,6 +1869,205 @@ class CheckerTests(unittest.TestCase):
 
 
 
+class DormantTests(unittest.TestCase):
+    """1.9.2 (P3): a task nobody touched for `dormant_after` seconds rests: the hub says so (`dormant()`), the board looks at none of its files but the sweep; whatever names the task wakes it."""
+
+    AFTER = 60.0
+
+    def setUp(self) -> None:
+        self.f = Fake()
+        self.f.rows = [{"name": "a", "status": "open"}, {"name": "b", "status": "open"}, {"name": "c", "status": "closed"}, {"name": "p", "status": "open", "paused_since": "2026-12-02T10:00:00+00:00"}]
+        self.addCleanup(meter.enable, False)
+        quiet = mock.patch.object(statehub, "trouble", lambda what: None)
+        quiet.start()
+        self.addCleanup(quiet.stop)
+        meter.enable(True)
+
+    def make(self, **kw: Any) -> Hub:
+        hub = self.f.hub(**kw)
+        hub.dormant_after = self.AFTER
+        return hub
+
+    def later(self, hub: Hub, seconds: float) -> None:
+        self.f.now += seconds
+        hub.step()
+
+    def test_no_setting_no_task_rests(self) -> None:
+        hub = self.f.hub()
+        self.f.now += 100000
+        self.assertEqual(hub.dormant(), frozenset())
+
+    def test_an_open_task_nobody_touched_rests_after_the_time_and_closed_and_paused_ones_are_not_named(self) -> None:
+        hub = self.make()
+        self.f.now += self.AFTER - 1
+        self.assertEqual(hub.dormant(), frozenset())
+        self.f.now += 2
+        self.assertEqual(hub.dormant(), frozenset({"a", "b"}))
+
+    def test_a_touch_of_one_task_wakes_that_task_only_and_it_rests_again_after_the_time(self) -> None:
+        hub = self.make()
+        self.f.now += self.AFTER + 1
+        hub.touch("a")
+        self.later(hub, statehub.COALESCE + 0.01)
+        self.assertEqual(hub.dormant(), frozenset({"b"}))
+        self.f.now += self.AFTER
+        self.assertEqual(hub.dormant(), frozenset({"a", "b"}))
+
+    def test_a_task_the_board_says_is_awake_or_has_a_deadline_does_not_rest(self) -> None:
+        hub = self.make()
+        hub.awake = lambda snap: ["a"]
+        hub.deadlines = lambda aux: {}
+        self.f.now += self.AFTER + 1
+        self.assertEqual(hub.dormant(), frozenset({"b"}))
+        hub.awake = None
+        hub._aux = {"rows": {"b": {"due": self.f.now + 5}}}  # noqa: SLF001
+        hub.deadlines = lambda aux: {n: e["due"] for n, e in aux["rows"].items() if "due" in e}
+        self.assertEqual(hub.dormant(), frozenset({"a"}))
+
+    def test_a_change_nobody_could_name_has_been_heard_by_every_task(self) -> None:
+        hub = self.make()
+        self.f.now += self.AFTER + 1
+        self.assertEqual(len(hub.dormant()), 2)
+        hub.touch()
+        self.later(hub, statehub.COALESCE + 0.01)
+        self.assertEqual(hub.dormant(), frozenset())
+
+    def test_the_boards_general_mark_wakes_nobody(self) -> None:
+        general = [1]
+        hub = self.f.hub(marks=lambda: {"": (general[0],)})
+        hub.dormant_after = self.AFTER
+        self.f.now += self.AFTER + 1
+        general[0] = 2  # the link's status or the size measure moved: nothing of a task
+        self.later(hub, 0.3)
+        self.assertEqual(hub.dormant(), frozenset({"a", "b"}))
+
+    def test_a_mark_of_one_task_wakes_it(self) -> None:
+        pulse = [0]
+        hub = self.f.hub(marks=lambda: {"": (0,), "a": pulse[0]})  # the chat of task a: the host says it is busy
+        hub.dormant_after = self.AFTER
+        self.f.now += self.AFTER + 1
+        pulse[0] = 1
+        self.later(hub, 0.3)
+        self.assertEqual(hub.dormant(), frozenset({"b"}))
+
+    def test_a_change_waiting_to_be_built_is_not_rest(self) -> None:
+        hub = self.make()
+        self.f.now += self.AFTER + 1
+        hub.touch("b", urgent=False)  # routine: gathered, not built yet
+        self.assertNotIn("b", hub.dormant())
+
+    def test_a_page_opening_a_task_reads_it_once_and_counts_as_heard_of(self) -> None:
+        hub = self.make()
+        self.f.now += self.AFTER + 1
+        calls = self.f.calls
+        self.assertTrue(hub.wake("a"))
+        self.later(hub, statehub.ROUTINE_EVERY + 0.5)
+        self.assertGreater(self.f.calls, calls)  # one read of the dormant task
+        self.assertEqual(hub.dormant(), frozenset({"b"}))
+        self.assertFalse(hub.wake("a"))  # awake already: nothing to read
+        self.assertFalse(hub.wake(""))
+        self.assertEqual(self.count("hub.dormant.woken"), 1)
+
+    def count(self, name: str) -> int:
+        for row in meter.snapshot().get("rows", []):
+            if row.get("name") == name:
+                return int(row.get("n", 0))
+        return 0
+
+    def test_the_setting_may_be_a_function_and_one_that_raises_means_no_rest(self) -> None:
+        hub = self.f.hub()
+        hub.dormant_after = lambda: 10.0
+        self.f.now += 11
+        self.assertEqual(len(hub.dormant()), 2)
+        hub.dormant_after = lambda: 1 / 0
+        self.assertEqual(hub.dormant(), frozenset())
+
+    def test_a_board_function_that_raises_leaves_everything_awake(self) -> None:
+        hub = self.make()
+        hub.awake = lambda snap: 1 / 0
+        self.f.now += self.AFTER + 1
+        self.assertEqual(hub.dormant(), frozenset())
+
+    def test_scan_info_says_how_many_rest(self) -> None:
+        hub = self.make()
+        self.f.now += self.AFTER + 1
+        self.assertEqual(hub.scan_info()["dormant"], 2)
+
+    # ---- the sweep: the net for a hand edit of a task that rests, or whose changes are told
+    def sweep_case(self) -> Any:
+        folder = tempfile.mkdtemp()
+        paths = {name: os.path.join(folder, name) for name in ("a.json", "a.md", "b.json")}
+        for path in paths.values():
+            with open(path, "w") as handle:
+                handle.write("1")
+        hub = self.make(watch=lambda: {paths["a.json"]: ("a", statehub.SWEEP), paths["a.md"]: ("a", statehub.SWEEP), paths["b.json"]: "b"})
+        return hub, paths
+
+    def test_a_sweep_path_is_looked_at_at_the_sweep_pace_and_a_fast_one_every_time(self) -> None:
+        with mock.patch.dict(os.environ, {"HARNESS_HUB_SWEEP": "20"}):
+            hub, paths = self.sweep_case()
+            stats: List[str] = []
+            real = os.stat
+
+            def spy(path: Any, *args: Any, **kw: Any) -> Any:
+                stats.append(str(path))
+                return real(path, *args, **kw)
+
+            with mock.patch.object(os, "stat", spy):
+                for _ in range(8):  # 24 s of looks, three seconds apart
+                    self.later(hub, statehub.WATCH_EVERY + 0.01)
+            self.assertEqual(len([path for path in stats if path == paths["b.json"]]), 8)
+            self.assertEqual(len([path for path in stats if path == paths["a.json"]]), 1)  # its turn came once in 24 s
+
+    def test_a_hand_edit_of_a_swept_path_is_seen_at_the_sweep_and_marks_that_task_only(self) -> None:
+        with mock.patch.dict(os.environ, {"HARNESS_HUB_SWEEP": "20"}):
+            hub, paths = self.sweep_case()
+            for _ in range(8):  # past the first turn: the baseline
+                self.later(hub, statehub.WATCH_EVERY + 0.01)
+            a, b = hub.mark("a"), hub.mark("b")
+            with open(paths["a.md"], "w") as handle:
+                handle.write("edited by hand")
+            self.later(hub, statehub.WATCH_EVERY + 0.01)
+            self.assertEqual(hub.mark("a"), a)  # not its turn yet
+            for _ in range(8):
+                self.later(hub, statehub.WATCH_EVERY + 0.01)
+            self.assertEqual((hub.mark("a"), hub.mark("b")), (a + 1, b))
+            self.assertNotIn("a", hub.dormant())  # it has been heard of
+
+    def test_a_path_that_goes_off_is_not_looked_at_and_its_leaving_the_fast_list_is_no_move(self) -> None:
+        folder = tempfile.mkdtemp()
+        log = os.path.join(folder, "a.log")
+        with open(log, "w") as handle:
+            handle.write("1")
+        tier = ["a"]
+        hub = self.make(watch=lambda: {log: tier[0] if tier[0] == "a" else ("a", statehub.OFF)})
+        a = hub.mark("a")
+        tier[0] = "off"  # the task rests: its log is kept, unlooked
+        stats: List[str] = []
+        real = os.stat
+
+        def spy(path: Any, *args: Any, **kw: Any) -> Any:
+            stats.append(str(path))
+            return real(path, *args, **kw)
+
+        with mock.patch.object(os, "stat", spy):
+            for _ in range(3):
+                self.later(hub, statehub.WATCH_EVERY + 0.01)
+        self.assertEqual((hub.mark("a"), [path for path in stats if path == log]), (a, []))
+        with open(log, "w") as handle:  # a hook process wrote it meanwhile
+            handle.write("222")
+        tier[0] = "a"  # the task woke: the log is looked at again, and the change shows
+        self.later(hub, statehub.WATCH_EVERY + 0.01)
+        self.assertEqual(hub.mark("a"), a + 1)
+
+    def test_the_sweep_pace_is_fifteen_minutes_unless_a_test_says_otherwise(self) -> None:
+        self.assertEqual(statehub.sweep_every(), 900.0)
+        with mock.patch.dict(os.environ, {"HARNESS_HUB_SWEEP": "x"}):
+            self.assertEqual(statehub.sweep_every(), 900.0)
+        with mock.patch.dict(os.environ, {"HARNESS_HUB_SWEEP": "0"}):
+            self.assertEqual(statehub.sweep_every(), 1.0)
+
+
 class SameOrderTests(unittest.TestCase):
     """1.9.x: the checker's test of the order. Two builds a second apart may put two rows whose waits are less than a second apart in either order: that is no difference."""
 

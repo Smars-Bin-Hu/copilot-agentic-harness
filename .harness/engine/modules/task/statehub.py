@@ -24,6 +24,11 @@ a difference sends it back to 15 min. A page that connects or comes to the front
 1.9.x, two tiers (step 52): a touch is urgent unless the caller says it is routine (`touch(..., urgent=False)`: a read-only call of a task already at work). An urgent change of a named task (and a task the hub does not hold yet: a
 created one) is built at once, that row only, after COALESCE and not held back by the pause after the last build; a routine one is gathered and built at most every ROUTINE_EVERY seconds with the rest. A change nobody can name
 (and the first build) waits for the pause as before. The scan builds the rows it covers SLICE at a time and lets urgent work go first between two slices; its difference count is made when the whole round has ended.
+
+1.9.2 (P3), dormant tasks. A task nobody touched for `dormant_after` seconds (the board's `chat_idle_minutes`: no turn, no hook call, no board action, no file change seen, nothing due, no held call, no autorun) is dormant: the board
+looks at none of its files except the sweep (`SWEEP`: its five key files, every 15 minutes, for a hand edit), builds none of its rows in the scan or by the clock, and holds its row as it is (a page counts a wait from `waiting_from` by itself; only
+Pause stops that count). It wakes by whatever names it: a touch (the hook service's `judged`, a board action, a `harness` command's notice), a change of its chat in the board's marks (the host says it is busy), a watched file that moved,
+the tasks folder moving (every task), `wake()` (a page opened it, once), the sweep. Dormant is the board's own looking, never a state of the task: nothing the person sees about it changes.
 """
 
 from __future__ import annotations
@@ -54,6 +59,10 @@ MARKS_EVERY = 0.25  # how often `marks` is read (memory only, so cheap)
 WATCH_EVERY = 3.0  # how often the watched files are checked
 WATCH_SLOW_EVERY = 15.0  # how often a path the watch calls slow is looked at (a stat costs on a slow disk; what changes these paths also moves a fast one)
 SLOW = "slow"
+SWEEP = "sweep"  # 1.9.2 (P3): a path looked at every WATCH_SWEEP_EVERY seconds: the net for a hand edit of a task whose changes the board is told of (the hook service is up) or that rests (dormant)
+OFF = "off"  # 1.9.2 (P3): a path kept in the list that is not looked at at all (the last signature stands): a task that rests keeps its hook log and state file here, so their leaving the fast list is no move of the task
+WATCH_SWEEP_EVERY = 900.0  # 1.9.2 (P3): `HARNESS_HUB_SWEEP` (seconds) shortens it for a test of the wake by a hand edit
+DORMANT_ENV = "HARNESS_DORMANT_SECONDS"  # 1.9.2 (P3): a lab shortens the 30 minutes of the dormant rule with it (the policy `board.chat_idle_minutes` is the setting)
 KEEP_EVENTS = 500  # events kept for `since`
 BUILD_GAP_MAX = 5.0  # after a build the next one waits as long as the last took (at least COALESCE), but never longer than this
 RETRY_EVERY = 2.0  # after a build that raised
@@ -63,6 +72,14 @@ LOOK_GAP = 2.0  # the least wait between the two looks of a check
 LOOK_MAX = 10.0  # the most it waits for the hub to build again
 TAIL = "\0tail"  # the name `part` gets when only what the answer holds besides the rows moved
 NAMED = 10  # pairs named in the log line
+
+
+def sweep_every() -> float:
+    """WATCH_SWEEP_EVERY, or `HARNESS_HUB_SWEEP` when a test sets it (at least one second)."""
+    try:
+        return max(1.0, float(os.environ.get("HARNESS_HUB_SWEEP") or WATCH_SWEEP_EVERY))
+    except ValueError:
+        return WATCH_SWEEP_EVERY
 
 
 def trouble(what: str) -> None:
@@ -147,6 +164,11 @@ class Hub:
         self._away_since: Optional[float] = None  # 1.9.x: when `step` first saw no page look; a page that comes after AWAY_MIN of that asks a scan whatever the time since the last one
         self._scan_stats: Dict[str, Any] = {"scans": 0, "diffs": 0, "wakes": 0, "last_diff": []}
         self._clock = clock
+        self.dormant_after: Any = 0.0  # 1.9.2 (P3): seconds of nothing after which an open task is dormant (the board sets it from its policy, a number or a function that gives it; 0: no task is)
+        self.awake: Optional[Callable[[Dict[str, Any]], Iterable[str]]] = None  # 1.9.2 (P3): from the snapshot, the names of the rows that must not rest: a turn runs, a clock is on, a held call, an ask, autorun. Supplied by the board
+        self._active: Dict[str, float] = {}  # 1.9.2 (P3): task name -> when the hub last heard of it (a touch, a mark, a file that moved); memory only
+        self._all_at: Optional[float] = None  # when the hub last heard of a change nobody could name (counts for every task); None: not since it began
+        self._born: Optional[float] = None  # the clock when the hub first looked at it (a clock the caller supplies may not be ready when the hub is made)
         self.epoch = secrets.token_hex(8)
         self._state: Optional[Tuple[Dict[str, Any], List[Dict[str, Any]]]] = None  # (snapshot, events): one reference, swapped whole
         self._cond = threading.Condition()
@@ -161,6 +183,7 @@ class Hub:
         self._last_try = 0.0
         self._last_watch = 0.0
         self._slow_at = -WATCH_SLOW_EVERY  # when the slow paths were last looked at
+        self._sweep_at = -1e9  # 1.9.2 (P3): when the sweep paths were last looked at
         self._time_at = 0.0
         self._sigs: Optional[Dict[str, Any]] = None
         self._wake = threading.Event()
@@ -214,13 +237,57 @@ class Hub:
         with self._mlock:
             return self._all + self._named.get(task, 0)
 
-    def _count(self, name: str, urgent: bool = True) -> str:
+    def dormant(self) -> FrozenSet[str]:
+        """1.9.2 (P3): the names of the open tasks that rest: the hub has heard nothing of them for `dormant_after` seconds, nothing of the board's says they are at work or due (`awake`, the clock deadlines), and no change of theirs
+        waits to be built. Memory only (the snapshot held, the marks, the clock): cheap enough for each look of the watch. Empty when `dormant_after` is 0."""
+        after, state = self.dormant_after, self._state
+        if callable(after):  # the board's setting, read as it is now
+            try:
+                after = after()
+            except Exception:  # noqa: BLE001 - a setting that cannot be read: no task rests
+                after = 0.0
+        if not after or state is None:
+            return frozenset()
+        now = self._clock()
+        rows = state[0]["rows"]
+        if self._born is None:
+            self._born = now
+        try:
+            keep = {str(name) for name in (self.awake(state[0]) if self.awake is not None else ())}
+        except Exception:  # noqa: BLE001 - what cannot be told is awake
+            return frozenset()
+        keep |= set(self._deadline_list())
+        with self._mlock:
+            keep |= self._pend_names | self._urg_names | self._pend_new
+            floor = self._born if self._all_at is None else self._all_at
+            return frozenset(name for name, row in rows.items() if row.get("status") == "open" and not row.get("paused_since") and name not in keep and now - max(self._active.get(name, self._born), floor) >= after)
+
+    def wake(self, name: str) -> bool:
+        """1.9.2 (P3): somebody opened this task's page: the hub has heard of it (30 minutes more before it rests), and a dormant task is built once (its files may have been edited by hand). True when it was dormant."""
+        if not name:
+            return False
+        was = name in self.dormant()
+        with self._mlock:
+            self._active[name] = self._clock()
+        if was:
+            meter.add("hub.dormant.woken")
+            self.touch(name, urgent=False)
+        return was
+
+    def _count(self, name: str, urgent: bool = True, wake: bool = True) -> str:
         """Count one change under the task's name when the hub holds that task, else under 'all'. Returns 'named' or 'all'.
         1.9.x: a name the hub does not hold counts for every task's mark as before, but with a board that can build part of the table it does not ask for a build of everything: the name is kept (`_pend_new`) for a build of that row alone
-        (a task just made); if the board cannot, that build gives nothing and all is built. An urgent name is built at once."""
+        (a task just made); if the board cannot, that build gives nothing and all is built. An urgent name is built at once.
+        1.9.2 (P3): the hub has heard of the task (`_active`); a change nobody could name has heard of every task, unless `wake` is False (the board's general mark: the link's status, the size measure: nothing of a task)."""
         state = self._state
         held = state is not None and name in state[0]["rows"]
         with self._mlock:
+            if name:
+                self._active[name] = self._clock()
+            elif wake:
+                self._all_at = self._clock()
+            if self._born is None:
+                self._born = self._clock()
             first = not (self._urg_names or self._pend_new or self._pend_all)
             if name and held:
                 self._named[name] = self._named.get(name, 0) + 1
@@ -255,6 +322,8 @@ class Hub:
             if gone:  # a task that comes back must not start below a mark a reader may still hold: every mark moves up once, past the largest count dropped
                 self._all += max(self._named.pop(name) for name in gone)
             self._pend_names = {name for name in self._pend_names if name in rows}
+            for name in [name for name in self._active if name not in rows]:
+                del self._active[name]
 
     def _tell(self, task: str) -> None:
         if self.on_touch is not None:
@@ -269,6 +338,8 @@ class Hub:
         1.9.x: the timers (the watch of files, the light build, the scan) run only while a page looks (`looking`). What the board was told (a touch, a mark) is built whatever."""
         with self._step_lock:
             now = self._clock()
+            if self._born is None:
+                self._born = now
             if self._state is None:
                 self._refresh(now)
                 return self._next(now)
@@ -365,7 +436,7 @@ class Hub:
     def scan_info(self) -> Dict[str, Any]:
         """Where the safety-net scan stands: the interval now, the step, the scans with no difference in a row at this step, and the totals. For the meter."""
         stats = self._scan_stats
-        return {"every_s": self._scan_every(), "step": self._level, "quiet": self._quiet, "scans": stats["scans"], "diffs": stats["diffs"], "wakes": stats["wakes"], "last_diff": list(stats["last_diff"]), "looking": self._looking()}
+        return {"dormant": len(self.dormant()), "every_s": self._scan_every(), "step": self._level, "quiet": self._quiet, "scans": stats["scans"], "diffs": stats["diffs"], "wakes": stats["wakes"], "last_diff": list(stats["last_diff"]), "looking": self._looking()}
 
     def _scan_done(self, found: List[str], wake: bool) -> None:
         """Count one scan: a difference sends the interval back to the first step; a scan with no difference moves it up after the step's count (a scan a page's coming asked for does not count towards that)."""
@@ -549,7 +620,7 @@ class Hub:
         for name in sorted(names):
             self._count(name)
         if every:
-            self._count("")
+            self._count("", wake=False)  # the general mark is the link's status and the like: no task heard of anything
         meter.add("hub.marks.all" if every else "hub.marks.named")
         return True
 
@@ -607,8 +678,8 @@ class Hub:
 
     def _signatures(self, now: float, before: Optional[Dict[str, Tuple[str, Any, bool]]]) -> Dict[str, Tuple[str, Any, bool]]:
         """path -> (the task it belongs to or "", (mtime, size) or None, slow). `watch` gives a list of paths (all fast, none belongs to a task) or a dict path -> value, where the value
-        is a task name (fast) or `(name, "slow")`. A slow path is stat-ed only when its turn has come (WATCH_SLOW_EVERY); between its looks the signature of the last look is kept,
-        so a change is seen at the next turn. A slow path that is new to the watch is stat-ed at once: there is nothing to compare with, so it is a baseline, never a move."""
+        is a task name (fast) or `(name, "slow")` or (1.9.2, P3) `(name, "sweep")` or `(name, "off")`. A slow path is stat-ed only when its turn has come (WATCH_SLOW_EVERY, a sweep path's is WATCH_SWEEP_EVERY); between its looks the signature
+        of the last look is kept, so a change is seen at the next turn. A slow path that is new to the watch is stat-ed at once: there is nothing to compare with, so it is a baseline, never a move."""
         sigs: Dict[str, Tuple[str, Any, bool]] = {}
         try:
             paths = self._watch() if self._watch is not None else None
@@ -616,24 +687,30 @@ class Hub:
             paths = None
         owners = paths if isinstance(paths, dict) else {path: "" for path in (paths or [])}
         slow_due = now - self._slow_at >= WATCH_SLOW_EVERY
+        sweep_due = now - self._sweep_at >= sweep_every()
         looked = 0
-        any_slow = False
+        any_slow = any_sweep = False
         for path, value in owners.items():
-            owner, slow = value if isinstance(value, tuple) and len(value) == 2 else (value, "")
-            owner, slow = str(owner or ""), slow == SLOW
+            owner, tier = value if isinstance(value, tuple) and len(value) == 2 else (value, "")
+            owner, slow, sweep = str(owner or ""), tier == SLOW, tier == SWEEP
             key = str(path)
-            any_slow = any_slow or slow
-            if slow and not slow_due and before is not None and key in before and before[key][2]:
+            if tier == OFF:
+                sigs[key] = (owner, before[key][1] if before is not None and key in before else None, True)  # not looked at: what was seen last stands, and a path new to the list is a baseline
+                continue
+            any_slow, any_sweep = any_slow or slow, any_sweep or sweep
+            if (slow or sweep) and not (slow_due if slow else sweep_due) and before is not None and key in before and before[key][2]:
                 sigs[key] = (owner, before[key][1], True)  # not its turn: what was seen last time stands
                 continue
             looked += 1
             try:
                 info = os.stat(path)
-                sigs[key] = (owner, (info.st_mtime_ns, info.st_size), slow)
+                sigs[key] = (owner, (info.st_mtime_ns, info.st_size), slow or sweep)
             except OSError:
-                sigs[key] = (owner, None, slow)
+                sigs[key] = (owner, None, slow or sweep)
         if slow_due and any_slow:
             self._slow_at = now
+        if sweep_due and any_sweep:
+            self._sweep_at = now
         if looked:
             meter.add("hub.watch.paths", n=looked)
         return sigs

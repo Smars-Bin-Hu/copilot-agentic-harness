@@ -30,7 +30,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from core import config, ghauth, launchenv, messages, meter, pace, readyitems, shortcmd, targets, tasks
+from core import config, ghauth, launchenv, messages, meter, pace, readyitems, shortcmd, targets, tasks, treewatch
 from core import connections as conn_core
 from core import reach, setup as setup_core, systems as outside
 
@@ -48,7 +48,7 @@ MARK_EVERY = 30.0  # (doctor-split) seconds the mark of the configuration files 
 FOLDERS_FOR = 10.0  # seconds the optional items are kept
 REASON_MAX = 300
 FRESH_FOR = 20.0  # 1.8.13: seconds after the page's last question that the answer is still worked out
-KEEP_EVERY = 2.0  # 1.8.13: the pause between two answers worked out
+KEEP_EVERY = 10.0  # 1.8.13: the pause between two answers worked out (2 s until 1.9.1). 1.9.2 (P3): 10 s, while an Enter screen is in front (`latest(live)`); a change the board itself makes (`dirty`: Check again, a sign-in, a setting) ends the pause at once
 FIRST_WAIT = 5.0  # 1.8.13: how long the first question waits for the first answer
 GH_KEEP = 20.0  # 1.8.x: seconds what gh said (found, signed in, as whom) is kept; a sign-in that ends, or a folder given, asks again at once
 GH_KEEP_OK = 300.0  # 1.8.x: a signed-in answer seen by a page that does not watch the checks is kept this long (it was 20 s: gh started twice every 21 s for ever on a board page); not signed in, failed or live: GH_KEEP
@@ -322,7 +322,7 @@ class Ready:
         kept = self.mark_kept
         if kept is not None and 0 <= now - kept[0] < MARK_EVERY:
             return kept[1]
-        mark = self.config_mark()
+        mark = treewatch.rested(("ready.config_mark", str(self.root)), self.config_mark)  # 1.9.2 (P3): the configuration files rest in the board's process: looked at for each generation (the start, 4 hours, a write of the harness itself)
         self.mark_kept = (now, mark)
         return mark
 
@@ -707,7 +707,8 @@ class Ready:
         now = self.clock()
         with self.lock:
             kept = self.optional_kept
-            if kept and kept[0] == mark and now - kept[1] < FOLDERS_FOR:
+            gen = treewatch.rest_gen()
+            if kept and kept[0] == mark and (now - kept[1] < FOLDERS_FOR or (gen is not None and kept[3] == gen)):  # 1.9.2 (P3): in the board's process the items rest with the rest of the files they read: the mark above is what shows a change at once
                 base = kept[2]
             else:
                 base = None
@@ -717,7 +718,7 @@ class Ready:
             except Exception as error:  # noqa: BLE001 - never an error of the request
                 base = {"items": [], "error": short(f"{type(error).__name__}: {error}")}
             with self.lock:
-                self.optional_kept = (mark, now, base)
+                self.optional_kept = (mark, now, base, gen if treewatch.rest_gen() == gen else None)
         notes = self.doctor_notes()
         listed = [dict(entry) for entry in base["items"]]
         gaps = [entry for entry in listed if entry["state"] in ("yellow", "red")]  # before the notes of doctor and the identities colour a row: those are not a thing left to set up
@@ -897,7 +898,16 @@ class Ready:
                     self.worker = None
                     return
             self.work_out(True)
-            time.sleep(KEEP_EVERY)
+            self.rest_between()
+
+    def rest_between(self) -> None:
+        """1.9.2 (P3): the pause between two answers of `keep_fresh`: KEEP_EVERY seconds, or less when the board itself changed something (`dirty`) or no page asks any more. Looks at memory only, twice a second."""
+        end = time.monotonic() + KEEP_EVERY  # the real clock: the pause is a wait of this thread, whatever clock the board's checks are measured on
+        while time.monotonic() < end:
+            time.sleep(max(0.0, min(0.5, end - time.monotonic())))
+            with self.lock:
+                if self.dirty or self.clock() - self.asked_at > FRESH_FOR:
+                    return
 
     def pass_once(self) -> None:
         """1.8.x: one pass for pages that do not watch the checks: gh is kept longer (GH_KEEP_OK)."""

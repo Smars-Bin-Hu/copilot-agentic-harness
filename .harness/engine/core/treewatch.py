@@ -10,14 +10,21 @@ memory is made again.
 Nothing is cached by time: every ask stats everything. The only use of the clock is to refuse to trust a memory when a folder or file was changed within `RACY` seconds before its walk began (a time stamp can be coarse: a change in
 the same tick as the walk would not show). Nothing is written to a file. The memory is only used after `enable()` (the board's judging service does it); a hook process of its own never calls it and walks as it always did.
 A doubt of any kind (a folder that cannot be listed, a stat that fails, an error) is a full walk. Never raises.
+
+1.9.2 (P3), the rest. Files that rarely change (the guardrail and engine code, the tool packs, the policy layers, the knowledge bases and the company folder, the host's settings) were still looked at for every hook call, every
+policy read, every ask and every second of the Enter screen: some 20,000 looks a minute on an open Enter screen, 7,000 or more for a working task. The board's process may now REST them (`rest_on`, only the board's service turns it on):
+what a check found stays the answer (`rested`, `rest_gen`) until the next generation, and a generation begins at the start of the board, every REST_S (4 hours), and at once when the harness itself changes one of them (`poke`: an
+upgrade, a Settings save, a pack install, `doctor --accept`, a connection save). A process that is not the board's (a hook process of its own, a command) never rests: it looks as it always did. A change by hand takes effect at the
+next generation or at a restart of the board. The gate's refusal of an agent's write under `.harness` is not part of this: it is made for every call, as before.
 """
 
 from __future__ import annotations
 
+import copy
 import os
 import threading
 import time
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 RACY = 2.0  # seconds: a folder or a file changed this close before a walk began is not trusted to show its next change
 Found = Dict[str, Tuple[int, int]]
@@ -192,3 +199,163 @@ class Tree:
         self.marks = marks
         self.generation += 1
         self.trusted = sound[0] and not recent
+
+
+# --- the rest (1.9.2, P3) --------------------------------------------------------------------------------------------------------------------------------
+
+REST_S = 4 * 3600.0  # seconds between two looks at the files that rarely change
+MARKER_EVERY = 5.0  # the most often the marker of another process's `poke` is looked at: one stat
+MARKER = ("runtime", "rest-poke")  # under `.harness`: a writer in another process (`harness doctor --accept`, a pack install) replaces it; the board sees the new file at its next look at the marker
+PROBLEM_S = 10.0  # an answer that says "something is wrong" is not rested for longer than this: a fix by hand shows soon (a clean answer is the one that rests)
+_AREAS = ("/.harness/policies/", "/.harness/toolpacks/")  # a file under one of these, or one of the two files below, is what a write of the harness itself tells the board of
+_FILES = ("/.harness/registry.json", "/.harness/runtime/toolpacks.json", "/.harness/.env", "/.harness/runtime/state/identities.json")
+
+
+class _Rest:
+    def __init__(self, root: str, seconds: float, clock: Callable[[], float]) -> None:
+        self.root = root
+        self.seconds = seconds
+        self.clock = clock
+        self.gen = 1
+        self.began = clock()  # when this generation began
+        self.looked = clock()  # when the marker was last looked at
+        self.marker = _marker_stamp(root)
+        self.memo: Dict[Any, Tuple[int, float, Any]] = {}
+        self.lock = threading.Lock()
+        self.prefixes: Tuple[str, ...] = tuple(os.path.normcase(os.path.join(root, ".harness", name)) + os.sep for name in ("policies", "toolpacks")) + (os.path.normcase(os.path.join(root, ".harness", "runtime", "toolpacks.json")),)  # not `registry.json`: the Enter screen says "restart" when it holds another version than the board started with, and a person who unzipped an upgrade should be told at the next look
+        self.more: List[str] = []  # folders of knowledge bases and of the company's files, added by the code that finds them (`rest_add`)
+
+
+_rest: Optional[_Rest] = None
+_rest_lock = threading.Lock()
+counts = {"rested": 0, "worked": 0, "poked": 0, "due": 0, "marker": 0, "file_hit": 0}  # what the rest did; only read by tests and measuring scripts
+
+
+def _marker_stamp(root: str) -> Optional[Sig]:
+    try:
+        return signature(os.path.join(root, ".harness", *MARKER))
+    except OSError:
+        return None
+
+
+def rest_on(root: Any, seconds: Optional[float] = None, clock: Callable[[], float] = time.monotonic) -> None:
+    """The board's process rests what rarely changes (see above). `seconds`: the length of a generation (default REST_S)."""
+    global _rest
+    with _rest_lock:
+        _rest = _Rest(os.fspath(root), float(seconds) if seconds else REST_S, clock)
+
+
+def rest_off() -> None:
+    global _rest
+    with _rest_lock:
+        _rest = None
+
+
+def resting() -> bool:
+    return _rest is not None
+
+
+def rest_gen() -> Optional[int]:
+    """The number of the generation now, or None when this process does not rest (the caller looks as it always did). It moves when REST_S has passed since the generation began, and when the marker of a `poke` by another
+    process is another file than the one seen (one stat, at most every MARKER_EVERY seconds)."""
+    rest = _rest
+    if rest is None:
+        return None
+    try:
+        now = rest.clock()
+        if now - rest.began >= rest.seconds:
+            counts["due"] += 1
+            _begin(rest, now)
+        elif now - rest.looked >= MARKER_EVERY:
+            rest.looked = now
+            seen = _marker_stamp(rest.root)
+            if seen != rest.marker:
+                rest.marker = seen
+                counts["marker"] += 1
+                _begin(rest, now)
+        return rest.gen
+    except Exception:  # noqa: BLE001 - a doubt is a look
+        return None
+
+
+def _begin(rest: _Rest, now: float) -> None:
+    with rest.lock:
+        rest.gen += 1
+        rest.began = now
+        rest.looked = now
+        rest.memo.clear()
+
+
+def rest_add(folder: Any) -> None:
+    """A folder (a knowledge base, its company files) whose files are rested too: `rest_path` says yes for what is under it."""
+    rest = _rest
+    if rest is None:
+        return
+    mark = os.path.normcase(os.fspath(folder)).rstrip("\\/") + os.sep
+    if mark not in rest.more:
+        rest.more.append(mark)
+
+
+def rest_path(path: Any) -> bool:
+    """Is `path` one of the files that rest (a policy, a tool pack, a registered knowledge base)? False when this process does not rest."""
+    rest = _rest
+    if rest is None:
+        return False
+    where = os.path.normcase(os.fspath(path))
+    return where.startswith(rest.prefixes[:2]) or where in rest.prefixes[2:] or where.startswith(tuple(rest.more))
+
+
+def rested(key: Any, make: Callable[[], Any], clean: Callable[[Any], bool] = lambda value: True, deep: bool = False) -> Any:
+    """`make()` once for each generation, under `key`. A process that does not rest: `make()` every time. What `make` raises is raised and kept for no one. `clean(value)` False: the answer is "something is wrong" and it rests only
+    PROBLEM_S. `deep`: each caller gets a copy (it may change what it gets). The generation is taken before `make` runs: a `poke` during it keeps the answer from being kept."""
+    gen = rest_gen()
+    rest = _rest
+    if gen is None or rest is None:
+        return make()
+    hit = rest.memo.get(key)
+    if hit is not None and hit[0] == gen and (clean(hit[2]) or rest.clock() - hit[1] < PROBLEM_S):
+        counts["rested"] += 1
+        return copy.deepcopy(hit[2]) if deep else hit[2]
+    value = make()
+    counts["worked"] += 1
+    if rest_gen() == gen:
+        rest.memo[key] = (gen, rest.clock(), value)
+    return copy.deepcopy(value) if deep else value
+
+
+def poke(root: Any = None) -> None:
+    """The harness itself changed a file that rests (a pack installed, a Settings save, `doctor --accept`, a connection saved): the next generation begins now, in this process at once and in the board's by the marker."""
+    counts["poked"] += 1
+    rest = _rest
+    base = os.fspath(root) if root is not None else (rest.root if rest is not None else "")
+    same = rest is not None and bool(base) and os.path.normcase(base) == os.path.normcase(rest.root)
+    if rest is not None and (same or not base):
+        _begin(rest, rest.clock())
+    if not base:
+        return
+    try:
+        folder = os.path.join(base, ".harness", MARKER[0])
+        if not os.path.isdir(folder):
+            return
+        part = os.path.join(folder, MARKER[1] + ".%d.tmp" % os.getpid())
+        with open(part, "w", encoding="utf-8") as handle:
+            handle.write("%d %d\n" % (os.getpid(), time.time_ns()))
+        os.replace(part, os.path.join(folder, MARKER[1]))  # a new file each time: its inode and time are never the ones before
+        if rest is not None and same:
+            rest.marker = _marker_stamp(rest.root)  # this process knows already
+    except OSError:
+        pass
+
+
+def touched(path: Any) -> None:
+    """A file was written (`filecache.forget`, called by every `state.atomic_write`): when it is one of the files that rest, `poke`. Cheap for any other file: one test of the text."""
+    try:
+        where = os.path.normcase(os.fspath(path)).replace("\\", "/")
+        at = where.find("/.harness/")
+        if at < 0:
+            return
+        tail = where[at:]
+        if tail.startswith(_AREAS) or tail in _FILES:
+            poke(os.fspath(path)[:at])
+    except Exception:  # noqa: BLE001 - a note must never stop a write
+        pass

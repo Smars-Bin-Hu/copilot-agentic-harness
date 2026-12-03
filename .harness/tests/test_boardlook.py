@@ -261,6 +261,13 @@ class StubBoard(unittest.TestCase):
         self.snap = {"rows": {"alpha": self.row(a), "gamma": self.row(c, status="closed")}}
         self.assertEqual(self.board.scan_names(self.snap), {"alpha"})
 
+    def test_a_task_that_rests_is_not_scanned(self) -> None:
+        a = self.make("alpha", {"status": "open"})
+        b = self.make("beta", {"status": "open"})
+        self.snap = {"rows": {"alpha": self.row(a), "beta": self.row(b)}}
+        self.board.hub = types.SimpleNamespace(peek=lambda: self.snap, dormant=lambda: frozenset({"beta"}))  # 1.9.2 (P3)
+        self.assertEqual(self.board.scan_names(self.snap), {"alpha"})
+
     def test_a_paused_task_whose_file_still_says_paused_is_left_and_one_that_is_not_any_more_is_built(self) -> None:
         still = self.make("still", {"status": "open", "paused": {"since": "2026-11-28T00:00:00+00:00"}})
         back = self.make("back", {"status": "open", "paused": None})
@@ -312,6 +319,7 @@ class RealHubCase(ServeCase):
         self.board = self.boards[0]
         self.hub = self.board.hub
         self.hub.stop()
+        self.hub.dormant_after = 0  # 1.9.2 (P3): these tests step the clock by hours and expect every open task to be looked at; the rule has its own tests
         for name in ("job2", "job3"):
             self.prompt("start", "sess-" + name)
             self.new(name=name, session="sess-" + name)

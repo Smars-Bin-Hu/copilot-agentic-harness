@@ -715,16 +715,28 @@ class WatchedTests(unittest.TestCase):
         self.assertEqual(len([path for path, who in found.items() if who == "beta"]), 1)  # task.json only
         self.assertEqual(found[str(session_state_path(self.root, "vscode", "s1"))], "alpha")  # whether the session still holds the task, and its waits: a restore or another task's open moves no log
 
-    def test_the_hook_log_and_the_state_file_are_slow_while_the_service_tells_the_hub(self) -> None:
+    def test_with_the_hook_service_up_no_per_task_watch_runs_but_the_sweep_of_the_five_key_files(self) -> None:
         folder = self.make("alpha", "s1")
         self.board.hook_touching = True
         found = self.board.watched()
-        self.assertEqual(found[str(session_log_path(self.root, "vscode", "s1"))], ("alpha", "slow"))
-        self.assertEqual(found[str(session_state_path(self.root, "vscode", "s1"))], ("alpha", "slow"))
-        self.assertEqual(found[str(self.root / folder / ".task" / "task.json")], ("alpha", "slow"))  # every writer tells the board or leaves a hook-log trace: the slow look is the net for a hand edit
+        self.assertEqual(found[str(session_log_path(self.root, "vscode", "s1"))], ("alpha", "off"))  # 1.9.2 (P3): every hook call the service judges is told (`judged`): its log and state file are in the list but never looked at
+        self.assertEqual(found[str(session_state_path(self.root, "vscode", "s1"))], ("alpha", "off"))
+        for part in (".task/task.json", "TODO.md", "REQ.md", "PLAN.md", "TASK.md"):
+            self.assertEqual(found[str(self.root / folder / part)], ("alpha", "sweep"), part)  # the net for a hand edit: one look every 15 minutes
+        self.assertEqual(found[str(approvals.path(self.root, approvals.ACTIONS))], "")
+        self.assertEqual(found[str(self.root / tasks.TASKS_DIR)], "")
         self.board.hook_touching = False
         self.assertEqual(self.board.watched()[str(session_log_path(self.root, "vscode", "s1"))], "alpha")
         self.assertEqual(self.board.watched()[str(self.root / folder / ".task" / "task.json")], "alpha", "no hook service: nobody tells of a hook's write, so the file is fast as before")
+
+    def test_a_task_that_rests_is_swept_only_whatever_the_service_does(self) -> None:
+        folder = self.make("alpha", "s1")
+        self.make("beta", "s2")
+        self.board.hub = types.SimpleNamespace(peek=lambda: self.snap, dormant=lambda: frozenset({"alpha"}))
+        found = self.board.watched()
+        self.assertEqual(found[str(self.root / folder / "TASK.md")], ("alpha", "sweep"))
+        self.assertEqual(found[str(session_log_path(self.root, "vscode", "s1"))], ("alpha", "off"))
+        self.assertEqual(found[str(session_log_path(self.root, "vscode", "s2"))], "beta", "a task that is awake keeps the watch when no service tells")
 
     def test_open_view_gives_the_open_rows_with_the_hubs_marks_and_none_before_a_snapshot(self) -> None:
         marks = {"b": 4, "a": 2}
@@ -896,6 +908,7 @@ class PartialBuildTests(ServeCase):
         self.board = self.boards[0]
         self.hub = self.board.hub
         self.hub.stop()
+        self.hub.dormant_after = 0  # 1.9.2 (P3): these tests step the clock by hours and expect every open task to be looked at; the rule has its own tests
         for name in ("job2", "job3"):
             self.prompt("start", "sess-" + name)
             self.new(name=name, session="sess-" + name)

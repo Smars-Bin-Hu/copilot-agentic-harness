@@ -63,7 +63,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 from urllib.request import Request, urlopen
 
 from core import ahp, approvals, company, config, messages, outbox, reach, registry, state, targets, tasks, toolpacks, user
-from core import agenthost, copilotacct, filecache, ghauth, launchenv, meter, notify, pace, watches
+from core import agenthost, copilotacct, filecache, ghauth, launchenv, meter, notify, pace, treewatch, watches
 from core import connections as conn_core
 from core.logs import session_log_path
 from core.state import state_path as session_state_path
@@ -789,6 +789,9 @@ class Board:
         self.ready.looking = self.looks.watching  # 1.9.x: the Enter checks are kept fresh only while a page looks
         self.link.looking = self.looks.watching  # ... and the list of models is read again only while a page looks
         self.hub.scan_set = self.scan_names
+        if hasattr(self.hub, "dormant"):  # 1.9.2 (P3): a task nobody touched for `board.chat_idle_minutes` rests: the board looks at none of its files but the sweep, and builds none of its rows in the scan
+            self.hub.dormant_after = self.dormant_seconds
+            self.hub.awake = lambda snap: self._clock_names(snap["rows"]) + self._awake_names(snap["rows"])
         self.hub.deadlines = self._deadlines  # a row that changes by the clock alone is built when its time comes
         if self.everything:  # the first build gives the open tasks first (without `everything` it has nothing less to give)
             self.hub.first_build = self._rows_first
@@ -840,15 +843,38 @@ class Board:
         out.update(self.link.pulses())
         return out
 
+    def dormant_seconds(self) -> float:
+        """1.9.2 (P3): seconds of nothing after which an open task rests: the same number as the chat's (`board.chat_idle_minutes`, 30 by default; 0 never). `HARNESS_DORMANT_SECONDS` replaces it for a lab."""
+        try:
+            word = os.environ.get("HARNESS_DORMANT_SECONDS")
+            if word:
+                return max(0.0, float(word))
+        except ValueError:
+            pass
+        idle = getattr(self.link, "idle_after", None)
+        if callable(idle):
+            try:
+                return max(0.0, float(idle()))
+            except Exception:  # noqa: BLE001 - a setting that cannot be read: the default
+                pass
+        return vslink.CHAT_IDLE_MINUTES * 60.0
+
+    @staticmethod
+    def _awake_names(rows: Dict[str, Dict[str, Any]]) -> List[str]:
+        """1.9.2 (P3): rows that do not rest besides the ones a clock can change (`_clock_names`): autorun is on, a watched job runs, the task is being made."""
+        return [name for name, row in rows.items() if row.get("status") == "open" and (row.get("autorun") or row.get("watching") or row.get("starting") or row.get("pending_checks") is not None)]
+
     def scan_names(self, snap: Dict[str, Any]) -> set:
         """The hub's `scan_set`: the rows a safety-net scan builds again, from the snapshot. Open tasks that are not paused. A paused task is not scanned, but the list must stay in sync: its task.json (only that file)
         is read, and when it is no longer paused (or no longer open) its row is built again, so it joins the watch at once. Closed tasks are not looked at."""
         names = set()
+        dormant = self.hub.dormant() if self.hub is not None and hasattr(self.hub, "dormant") else frozenset()  # 1.9.2 (P3): a task that rests is not scanned (the sweep looks at its key files)
         for name, row in snap["rows"].items():
             if row.get("status") != "open":
                 continue
             if not row.get("paused_since"):
-                names.add(name)
+                if name not in dormant:
+                    names.add(name)
                 continue
             data = tasks.read(self.root, str(row.get("task") or ""))
             if data is None or data.get("status") != "open" or not tasklife.paused_since(data):
@@ -900,11 +926,22 @@ class Board:
         and TODO, REQ, PLAN and TASK (slow: the agent's tools move the log too, a person's hand does not). The approvals file is fast and has no task here; `approvals_moved` says which
         tasks a move of it concerns. Once the hub holds a snapshot the open tasks come from its rows (memory); before that from the disk."""
         found: Dict[str, Any] = {str(approvals.path(self.root, approvals.ACTIONS)): "", str(self.root / tasks.TASKS_DIR): ""}  # the tasks folder: its mtime moves when a task folder is made, removed or renamed (by the command line, with no notice); a move of it marks every task
+        dormant = self.hub.dormant() if self.hub is not None and hasattr(self.hub, "dormant") else frozenset()
         for folder, name, session in self.open_tasks():
             base = self.root / folder
-            tier: Any = (name, "slow") if self.hook_touching else name  # the hook service tells the hub of each call it judged (`judged`), so the watch only has to catch a call a hook process judged itself
+            # 1.9.2 (P3): the per-task watch runs only for a task that is awake while the hook service is down. With the service up every change of a task is told (`judged`, the notices of the commands, the board's own touches), and a task that rests
+            # (dormant) is not looked at either: both keep one look every WATCH_SWEEP_EVERY at their five key files, for a hand edit (the hub counts a moved one for the task: it wakes).
+            if self.hook_touching or name in dormant:
+                for path in (base / tasks.STATE_DIR / tasks.STATE_NAME, *(base / part for part in self.SLOW_PARTS)):
+                    found[str(path)] = (name, "sweep")
+                if session:  # its hook log and state file stay in the list, unlooked: the board starts its watch before the hook service is up, and a task rests in the middle of the watch; leaving the fast list is no change of the task
+                    surface = self.surface_of(folder, session)
+                    found[str(session_log_path(self.root, surface, session))] = (name, "off")
+                    found[str(session_state_path(self.root, surface, session))] = (name, "off")
+                continue
             # 1.9.x: `task.json` follows the same tier. Every writer tells the board or leaves a trace the slow look finds: a `harness` command through `notify.changed` (`task_ops.locked`, `task open`), a hook the service judged through `judged`,
             # a hook process that judged itself through its hook log (slow too), the board itself through its POST touch and `told_written`; a hand edit is seen at the slow look (WATCH_SLOW_EVERY). With no hook service it stays fast, as the hook log does.
+            tier: Any = name
             found[str(base / tasks.STATE_DIR / tasks.STATE_NAME)] = tier
             if session:
                 surface = self.surface_of(folder, session)
@@ -4816,6 +4853,7 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
         if hooks is not None:
             meter.watch("hookserve.busy", lambda: int(hooks.busy))  # connections the judging service is serving now
         filecache.enable()  # 1.8.25: a file read before is read again only when it changed (a task page read some 360 files every 3 s); off again in the finally below
+        treewatch.rest_on(root)  # 1.9.2 (P3): what rarely changes (the guardrail and engine files, the policies, the tool packs, the knowledge bases, the host's settings) is looked at now, every 4 hours and when the harness itself changes it; off again below
         while serving.is_alive():
             reason = stop_wanted(root, stop_path)
             if board.stop_asked.wait(STOP_EVERY) or reason:  # a wait with a limit: Ctrl+C reaches this thread within half a second, on Windows too; the stop button and `--stop` end it here
@@ -4845,6 +4883,7 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
             board.end_host(busy, out)
         server.server_close()
         filecache.enable(False)
+        treewatch.rest_off()
         meter.enable(False)
         restore_signals()
         try:

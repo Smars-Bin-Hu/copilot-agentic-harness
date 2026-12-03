@@ -371,7 +371,8 @@ class HostRestartTests(unittest.TestCase):
         bar = source("readybar.js")
         self.assertIn('const SOFT = ["host-starting", "connecting", "models", "host-failed"], SOFT_FOR = 60000;', bar)
         self.assertIn("problem.key === \"copilot\" && SOFT.includes(problem.code)", bar)
-        self.assertIn('h("section", {class: "rd-bar rd-soft", role: "status"}', bar)  # a status, not an alert
+        self.assertIn('h("section", {class: "rd-bar rd-soft", role: "status", title: t("board.ready.restart.sub")', bar)  # a status, not an alert; 1.9.2 (R2): its second line is the hover
+        self.assertNotIn('h("div", {class: "rd-grp"}, t("board.ready.restart.sub"))', bar)
         self.assertIn("calm ? restarting() : red(required)", bar)
         # every other problem (signed out, no gh, switched off, a failed doctor) is red at once
         for code in ("signin", "refused", "no-gh", "gh-broken", "no-code", "off"):

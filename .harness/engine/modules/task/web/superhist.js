@@ -1,6 +1,6 @@
 // The history of the super agent chat (1.8.1): a panel over the messages of the super view with the earlier days (`/api/super/history`), each one read back as it was,
 // and archived (hidden from the list, restored from "Archived"), or deleted for good after a second click (`/api/super/history/act`, the paired browser only). Today is not in it:
-// the view itself shows today. Needs common.js (h, t, when), serve.js, actions.js (ACTIONS.raw) and pet.js (PET.face); super.js calls `SUPERHIST.create`.
+// the view itself shows today. Needs common.js (h, t, when), serve.js, actions.js (ACTIONS.raw) and superfeed.js (SUPERFEED: the two faces and the time words, 1.9.2); super.js calls `SUPERHIST.create`.
 "use strict";
 
 const SUPERHIST = (function () {
@@ -81,15 +81,25 @@ const SUPERHIST = (function () {
       // 1.8.43: what the tasks said when they stopped (`says`) is read back among the messages, by its time, grey (its wait is over)
       const says = (answer.says || []).filter((one) => one && one.id).map((one) => ({...one, role: "say"}));
       const all = [...(answer.messages || []), ...says].sort((x, y) => String(x.at || "").localeCompare(String(y.at || "")));
-      body.replaceChildren(...all.map((message) => (message.role === "say"
-        ? h("div", {class: "sa-row sayrow settled", "data-task": message.task}, h("span", {class: "sa-mini hot"}, PET.face("you", "", 0)),
-          h("div", {class: "sa-bub fwd"}, h("div", {class: "sa-fw"}, h("span", {class: "sa-task"}, message.task), h("span", {class: "sa-ttag"}, t(SAY_WHY[message.why] || "super.why.other")), message.at ? h("span", {class: "sa-when"}, when(message.at, 11, 16)) : null),
+      // 1.9.2 (R1, R4): the same two faces and the same time lines as today's chat: the round account avatar, the square robot mark (a task's last words sit under it too), no name and no time on a message; a centred line
+      // with the time as a person says it (superfeed.js) before the first message and wherever 5 minutes or more passed. One day is read at a time: the day never changes inside it.
+      const rowOf = (message) => (message.role === "say"
+        ? h("div", {class: "sa-row sayrow settled", "data-task": message.task}, SUPERFEED.botAvatar("hot"),
+          h("div", {class: "sa-bub fwd"}, h("div", {class: "sa-fw"}, h("span", {class: "sa-task"}, message.task), h("span", {class: "sa-ttag"}, t(SAY_WHY[message.why] || "super.why.other"))),
             h("div", {class: "sa-text"}, linked(message.text))))
         : message.role === "you"
-        ? h("div", {class: "sa-row me"}, h("div", {class: "sa-bub", title: message.at ? when(message.at, 11, 16) : null}, message.kind === "summary" ? t("super.quick.summary") : message.text))
-        : h("div", {class: "sa-row"}, h("span", {class: "sa-mini boss"}, PET.face("calm", "", 0, true)),
-          h("div", {class: "sa-bub agent"}, h("div", {class: "sa-fw"}, h("b", null, t("super.name")), message.at ? h("span", {class: "sa-when"}, when(message.at, 11, 16)) : null),
-            h("div", {class: "sa-text"}, message.text ? linked(message.text) : t("super.hist.noanswer")))))));
+        ? h("div", {class: "sa-row me"}, h("div", {class: "sa-bub"}, message.kind === "summary" ? t("super.quick.summary") : message.text), SUPERFEED.personAvatar())
+        : h("div", {class: "sa-row"}, SUPERFEED.botAvatar(),
+          h("div", {class: "sa-col"}, h("div", {class: "sa-bub agent"}, h("div", {class: "sa-text"}, message.text ? linked(message.text) : t("super.hist.noanswer"))))));
+      const rows = all.map((message) => ({message, node: rowOf(message), ms: Date.parse(String(message.at || ""))}));
+      body.replaceChildren(...rows.map((one) => one.node));
+      // The time lines go in after the rows are on the page, so a row the layout does not show (a task's last words are hidden in the centre) is never given one.
+      let before = 0;
+      for (const one of rows) {
+        if (!Number.isFinite(one.ms) || getComputedStyle(one.node).display === "none") continue;
+        if (SUPERFEED.stampDue(before, one.ms)) body.insertBefore(h("div", {class: "sa-ts", title: SUPERFEED.stampFull(one.ms)}, SUPERFEED.stampWords(one.ms)), one.node);
+        before = Math.max(before, one.ms);
+      }
       body.scrollTop = 0;
     }
 

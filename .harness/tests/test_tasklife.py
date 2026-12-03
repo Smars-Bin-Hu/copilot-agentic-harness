@@ -527,6 +527,28 @@ class ListTests(LifeCase):
             self.assertEqual(done["left_autorun"], left, state)
             self.assertEqual(bool(self.data().get("paused")), not left, state)
 
+    def test_a_row_names_the_connections_open_to_the_agent_for_the_list_triangle(self) -> None:
+        """1.9.2 (U2): the list row gets `open_conn` (the names, sorted) and `open_links` from the task.json already read: the orange triangle on the row. No key while nothing is open; none on a closed task."""
+        self.new("job", "qa")
+        self.stopped()
+        row = lambda: tasklife.task_row(self.root, f"{BASE}/job", self.data(), everything=True)  # noqa: E731
+        self.assertNotIn("open_conn", row())
+        self.assertNotIn("open_links", row())
+        with task_ops.locked(self.root, f"{BASE}/job") as data:
+            data[tasklife.ALLOW_KEY] = {"sales-ist": {"at": utc_now(), "env": "ist"}, "walkdb-dev": {"at": utc_now(), "env": "dev"}}
+            data[tasklife.LINKS_KEY] = {"at": utc_now()}
+        self.assertEqual(row()["open_conn"], ["sales-ist", "walkdb-dev"])
+        self.assertIs(row()["open_links"], True)
+        with task_ops.locked(self.root, f"{BASE}/job") as data:
+            data[tasklife.ALLOW_KEY] = {}
+            data.pop(tasklife.LINKS_KEY)
+        self.assertNotIn("open_conn", row())
+        self.assertNotIn("open_links", row())
+        with task_ops.locked(self.root, f"{BASE}/job") as data:
+            data[tasklife.ALLOW_KEY] = {"walkdb-dev": {"at": utc_now(), "env": "dev"}}
+            data["status"] = "closed"
+        self.assertNotIn("open_conn", row())  # the switch ends with the task
+
     def test_an_approval_typed_in_a_terminal_waits_while_the_agent_is_at_work(self) -> None:
         from unittest import mock
 

@@ -510,7 +510,7 @@ const CHAT = (function () {
   // fields (hidden while "Harness cost optimization" is on: the brain slider is there instead, round 3); More holds Fork, Knowledge base, Tickets, Reply language and Ask me first,
   // with a count of what is set; the first message is behind the eye. Every sentence of help is a hover card. Create is the one button; Cancel is the ✕ and Esc.
   function create(preset) {  // preset: `true` for the sample of the lesson, or {name, kind, domains, text, skill, note, thinking, back} for a skill; `back` opens the place the person came from; `text` is then only the words for the skill
-    const state = {skill: "", lang: "en", busy: false, ready: false, pending: false, seq: 0, closed: false, touched: {model: false, thinking: false}, tries: 0, retry: null, timer: null, models: [], options: null, domainList: null, domains: new Set(), linkTypes: [], named: false, problem: "", blocked: "", plain: !preset, placing: false, saved: "", draftTimer: null, movedTitle: false, lastAuto: ""};
+    const state = {skill: "", lang: "en", busy: false, ready: false, pending: false, seq: 0, closed: false, touched: {model: false, thinking: false}, tries: 0, retry: null, timer: null, models: [], options: null, domainList: null, domains: new Set(), linkTypes: [], named: false, problem: "", blocked: "", plain: !preset, placing: false, saved: "", draftTimer: null, movedTitle: false, lastAuto: "", run: false, runBase: "", runTimer: 0, composing: false};
     const errLine = () => h("p", {class: "fm-ferr", hidden: ""});
     const field = (label, control, err, extra) => h("label", {class: "fm-field" + (extra ? " " + extra.cls : "")}, h("span", {class: "fm-label", title: extra && extra.tip ? extra.tip : null}, label), control, err || null);
     const name = h("input", {type: "text", class: "send-body fm-in", maxlength: 120, autocomplete: "off", spellcheck: "false", placeholder: t("board.new.name.ph"), "aria-label": t("board.new.name")});
@@ -763,24 +763,54 @@ const CHAT = (function () {
         });
       }, 250);
     }
-    const close = () => { saveNow(); clearTimeout(state.timer); clearTimeout(state.retry); clearTimeout(state.draftTimer); state.closed = true; state.seq++; waiting = null; view.close(); };
+    const close = () => { if (state.runTimer) moveRun(); saveNow(); clearTimeout(state.timer); clearTimeout(state.retry); clearTimeout(state.draftTimer); state.closed = true; state.seq++; waiting = null; view.close(); };
     top.x.addEventListener("click", close);
     if (back) back.addEventListener("click", () => { close(); preset.back(); });
-    name.addEventListener("input", () => {
-      let raw = name.value;
-      if (/[^\u0000-\u007f]/.test(raw)) {  // another script cannot be a folder name: what was typed is the display name, and the folder name is made from the words of the description (or left to type)
-        const typed = state.lastAuto ? raw.split(state.lastAuto).join("") : raw;  // the name made from the description may already be in the box: only what was just typed is the display name
-        if (!display.value.trim() || state.movedTitle) { display.value = ((state.movedTitle ? display.value : "") + typed.trim()).slice(0, TITLE_MAX); state.movedTitle = true; }  // each character typed after the first goes on after it
-        raw = autoName(text.value); state.lastAuto = raw; state.named = false; name.value = raw;
-        openMore(true); nameUsed.title = t("ts.new.name.moved");
-      } else {
-        state.lastAuto = "";
-        const at = name.selectionStart, fixed = fixName(raw);
-        if (fixed !== raw) { name.value = fixed; try { name.setSelectionRange(Math.max(0, at - (raw.length - fixed.length)), Math.max(0, at - (raw.length - fixed.length))); } catch (error) { /* the caret stays at the end */ } }
-        state.named = Boolean(name.value.trim());
-      }
+    // 1.9.2 (U3 fix): another script cannot be a folder name, so what was typed goes to the display name. That happens once per typed run, not per key: while an input method is
+    // composing nothing is touched; a run ends on the commit of the composition, on a pause (RUN_MS), or on leaving the box. What moves is exactly what the run inserted (the box as it was
+    // when the run began against the box now, common start and end cut off), so the name made from the description that sits in the box is never taken for typing and never doubled.
+    const RUN_MS = 450;
+    const insertedBy = (before, now) => {
+      let head = 0;
+      while (head < before.length && head < now.length && before[head] === now[head]) head++;
+      let tail = 0;
+      while (tail < before.length - head && tail < now.length - head && before[before.length - 1 - tail] === now[now.length - 1 - tail]) tail++;
+      return now.slice(head, now.length - tail);
+    };
+    const moveRun = () => {
+      clearTimeout(state.runTimer); state.runTimer = 0;
+      const base = state.runBase;
+      let typed = insertedBy(base, name.value);
+      if (base && typed.includes(base)) typed = typed.split(base).join("");  // two separate insertions (before and after the suggested name): the name is cut out of what lies between
+      typed = typed.trim();
+      state.run = false;
+      if (typed && (!display.value.trim() || state.movedTitle)) { display.value = ((state.movedTitle ? display.value : "") + typed).slice(0, TITLE_MAX); state.movedTitle = true; }  // a second run goes on after the first
+      if (state.named && base) { name.value = base; } else { name.value = autoName(text.value); state.lastAuto = name.value; state.named = false; }  // a name the person typed stays; else the folder name is suggested once, from the description
+      openMore(true); nameUsed.title = t("ts.new.name.moved");
       showErr("name", ""); paintName(); paintMore(); refresh();
-    });
+    };
+    // `how`: "input" (a key or a paste), "end" (the composition was committed), "blur" (the box was left)
+    const nameChanged = (how) => {
+      if (state.composing && how !== "end") return;
+      const raw = name.value;
+      if (!state.run) { state.run = true; state.runBase = state.lastAuto && raw.includes(state.lastAuto) ? state.lastAuto : ""; }  // beforeinput did not see it (a script changed the box)
+      if (/[^\u0000-\u007f]/.test(raw)) {
+        if (how === "input") { clearTimeout(state.runTimer); state.runTimer = setTimeout(moveRun, RUN_MS); return; }  // the run is still going
+        moveRun(); return;
+      }
+      clearTimeout(state.runTimer); state.runTimer = 0; state.run = false;
+      if (how === "blur") return;  // nothing was waiting: leaving the box changes nothing
+      state.lastAuto = "";
+      const at = name.selectionStart, fixed = fixName(raw);
+      if (fixed !== raw) { name.value = fixed; try { name.setSelectionRange(Math.max(0, at - (raw.length - fixed.length)), Math.max(0, at - (raw.length - fixed.length))); } catch (error) { /* the caret stays at the end */ } }
+      state.named = Boolean(name.value.trim());
+      showErr("name", ""); paintName(); paintMore(); refresh();
+    };
+    name.addEventListener("beforeinput", () => { if (!state.run) { state.run = true; state.runBase = name.value; } });  // the box as it was when the run began
+    name.addEventListener("compositionstart", () => { state.composing = true; });
+    name.addEventListener("compositionend", () => { state.composing = false; setTimeout(() => nameChanged("end"), 0); });  // the last input event of the composition has the value by then
+    name.addEventListener("blur", () => { if (state.run) nameChanged("blur"); });
+    name.addEventListener("input", () => nameChanged("input"));
     display.addEventListener("input", () => { state.movedTitle = false; showErr("display", ""); paintMore(); refresh(); });
     text.addEventListener("input", () => {
       if (!state.named) { name.value = autoName(text.value); state.lastAuto = name.value; paintName(); }  // the name follows the first words until the person types one

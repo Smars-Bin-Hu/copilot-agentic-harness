@@ -370,7 +370,21 @@ function homeMark() {
     const bell = (row.warn && row.warn.length) || late ? tipped(h("span", {class: "badge hot", tabindex: "0", role: "img", "aria-label": t("board.warn.label")}, uiIcon("bell", 12)), () => warnCard(row)) : null;
     const tick = view.select && row.status === "closed" && canArchive ? h("input", {type: "checkbox", class: "tick", "aria-label": row.name}) : null;
     if (tick) { tick.checked = selected.has(row.name); tick.addEventListener("change", () => { tick.checked ? selected.add(row.name) : selected.delete(row.name); drawSelection(); }); }
-    return h("div", {class: "nmw"}, tick, link, bell);
+    return h("div", {class: "nmw"}, tick, link, bell, openMark(row), restMark(row));
+  }
+  // 1.9.2 (U2): a small orange triangle after the name while a connection (or the task's items) is open to the agent: writes and runs there go through without asking. The hover lists them. No number: the task page head has it.
+  function openMark(row) {
+    const names = [...(row.open_conn || []), ...(row.open_links ? [t("desk.set.open.links")] : [])];
+    if (row.status !== "open" || !names.length) return null;
+    const tip = t("ts.env.strip", {names: names.join(", ")}) + "\n" + t("ts.env.risk.tip");
+    return h("span", {class: "mk-open", tabindex: "0", role: "img", title: tip, "aria-label": tip.split("\n")[0]}, uiIcon("warn", 14));
+  }
+  // 1.9.2 (P3): a small moon after the name while the board rests from looking at the task (no turn, no hook call, nothing touched for 30 minutes). The state word and the wait count do not change: it is the board's own looking that rests.
+  function restMark(row) {
+    if (row.status !== "open" || !row.dormant) return null;
+    const at = row.dormant_since ? (typeof SUPERFEED !== "undefined" && SUPERFEED.stampWords && !isNaN(Date.parse(row.dormant_since)) ? SUPERFEED.stampWords(Date.parse(row.dormant_since)) : when(row.dormant_since, 11, 16)) : "";
+    const tip = at ? t("br.rest.tip", {at}) : t("br.rest.tip.none");
+    return h("span", {class: "mk-rest", tabindex: "0", role: "img", title: tip, "aria-label": tip}, uiIcon("moon", 13));
   }
   function line(row) {
     const zone = zoneOf(row), hot = zone === "needs";
@@ -429,7 +443,7 @@ function homeMark() {
     const info = makingInfo(item);
     const refused = info.stage === "refused" || info.stage === "lost";
     const bot = Lobby.robot(refused ? "err" : "work", item.kind || "", "0");
-    const marks = makingMarks(item, true);
+    const marks = makingMarks(item, true, true);  // 1.9.2 (F2): the row's own slots hold the guard's button and the x: the marks do not repeat them
     const slot = item.guard ? makingGuard(item) : refused && item.pending ? makingRetry(item) : null;
     if (slot) slot.classList.add("br-main");
     const x = refused || item.pending ? makingDismiss(item) : null;
@@ -723,6 +737,14 @@ function homeMark() {
   // The board in numbers as a window (U6): Today / 7 days / This month / Open tasks. The first three come from the server (`/api/numbers`, asked when the window opens or the period changes: the records and events of the
   // tasks touched in the period, closed ones too); "Open tasks" is the card's own five numbers, drawn from the rows the board holds. The account's month is the avatar menu's own (ACCT).
   const NUM_PERIODS = ["today", "week", "month", "open"];
+  // 1.9.2 (U6): a model id as a person reads it: `sonnet-5.5` and `claude-sonnet-5-5` are "Sonnet 5.5", `gpt-5.1-codex` is "GPT 5.1 Codex". The id stays in the hover.
+  const MODEL_CAPS = {gpt: "GPT", o1: "o1", o3: "o3", o4: "o4"};
+  function modelRead(id) {
+    const raw = String(id || "").trim();
+    if (!raw) return "";
+    const words = raw.replace(/^.*\//, "").replace(/-\d{8}$/, "").replace(/^claude[-_ ]/i, "").replace(/(\d)[-_](\d)/g, "$1.$2").split(/[-_\s]+/).filter(Boolean);
+    return words.map((word) => MODEL_CAPS[word.toLowerCase()] || (/^[a-z]/.test(word) ? word[0].toUpperCase() + word.slice(1) : word)).join(" ") || raw;
+  }
   function numbersWindow(start) {
     if (typeof SERVE === "undefined") return;
     let period = NUM_PERIODS.includes(start) ? start : "today", token = 0;
@@ -758,7 +780,7 @@ function homeMark() {
         const name = item.super ? h("span", {class: "nw-tn", title: t("br.num.top.super")}, "(" + t("br.num.top.super") + ")")
           : h("a", {class: "nw-tn", href: "/task/" + encodeURIComponent(item.task), title: item.name}, item.name);
         if (!item.super) name.addEventListener("click", (event) => { if (event.ctrlKey || event.metaKey || event.shiftKey) return; event.preventDefault(); box.close(); if (typeof TASKWIN !== "undefined" && TASKWIN.open) TASKWIN.open(item.task); else location.assign("/task/" + encodeURIComponent(item.task)); });
-        return h("div", {class: "nw-row"}, name, h("span", {class: "nw-tm", title: item.model || null}, String(item.model || "").replace(/^claude[- ]/i, "")), h("b", null, amount(item.credits)));
+        return h("div", {class: "nw-row"}, name, h("span", {class: "nw-tm", title: item.model || null}, modelRead(item.model)), h("b", null, amount(item.credits)));
       });
       const none = t("br.num.top.none." + period);
       body.replaceChildren(

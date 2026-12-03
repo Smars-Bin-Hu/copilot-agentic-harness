@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import datetime
 import os
 import tempfile
 import threading
@@ -2096,6 +2097,108 @@ class SameOrderTests(unittest.TestCase):
 
     def test_other_rows_are_a_difference(self) -> None:
         self.assertFalse(statehub.same_order(["a", "b"], ["a", "c"], self.rows(a=("waiting", 10), b=("waiting", 10), c=("waiting", 10))))
+
+
+class DormantMoonTests(unittest.TestCase):
+    """1.9.2 (P3, the moon): a resting task's row says so (`dormant`, `dormant_since`), from what the hub already holds in memory. The state and the wait count are not touched; the flag is no difference the scan counts."""
+
+    AFTER = 60.0
+
+    def setUp(self) -> None:
+        self.f = Fake()
+        self.f.rows = [{"name": "a", "status": "open", "state": "waiting", "waited_s": 5}, {"name": "b", "status": "open", "state": "waiting", "waited_s": 7}, {"name": "c", "status": "closed", "state": "closed"},
+                       {"name": "p", "status": "open", "state": "paused", "paused_since": "2026-12-02T10:00:00+00:00"}]
+        self.addCleanup(meter.enable, False)
+        quiet = mock.patch.object(statehub, "trouble", lambda what: None)
+        quiet.start()
+        self.addCleanup(quiet.stop)
+        meter.enable(True)
+
+    def part(self, names: Any, tick: bool, snap: Dict[str, Any], aux: Any) -> Any:
+        return dict(self.f.extra, rows=[dict(row) for row in snap["rows"].values()], _aux={"computed": len(names)})  # the rows as held (the flag is the hub's, put on at the publish)
+
+    def make(self) -> Hub:
+        hub = Hub(lambda: dict(self.f.build(), _aux={"full": True}), clock=self.f.clock)
+        hub.part = self.part
+        hub.dormant_after = self.AFTER
+        hub.step()
+        return hub
+
+    def later(self, hub: Hub, seconds: float) -> None:
+        self.f.now += seconds
+        hub.step()
+
+    def test_no_row_carries_the_flag_before_the_time_and_closed_and_paused_ones_never(self) -> None:
+        hub = self.make()
+        self.later(hub, self.AFTER - 1)
+        self.assertTrue(all("dormant" not in row and "dormant_since" not in row for row in hub.current()["rows"].values()))
+        self.later(hub, statehub.LIGHT_EVERY + 1)  # the clock's build, with the minute over
+        rows = hub.current()["rows"]
+        self.assertEqual({name for name, row in rows.items() if row.get("dormant")}, {"a", "b"})
+        self.assertNotIn("dormant", rows["c"])
+        self.assertNotIn("dormant", rows["p"])
+
+    def test_the_flag_comes_with_the_clock_build_alone_and_says_since_when(self) -> None:
+        hub = self.make()
+        before = hub.current()["seq"]
+        self.later(hub, self.AFTER + statehub.LIGHT_EVERY + 1)
+        row = hub.current()["rows"]["a"]
+        self.assertTrue(row["dormant"])
+        stamp = datetime.datetime.strptime(row["dormant_since"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+        spent = (datetime.datetime.now(datetime.timezone.utc) - stamp).total_seconds()
+        self.assertTrue(0 <= spent <= statehub.LIGHT_EVERY + 5, spent)  # it began to rest at AFTER, about a light build ago
+        self.assertGreater(hub.current()["seq"], before)
+        self.assertEqual([event for event in hub.since(before, hub.epoch) if event.get("put")][0]["put"]["a"]["dormant"], True)  # a page gets it as an ordinary row event
+
+    def test_the_state_and_the_wait_count_of_a_resting_row_are_the_ones_it_had(self) -> None:
+        hub = self.make()
+        was = {name: dict(row) for name, row in hub.current()["rows"].items()}
+        self.later(hub, self.AFTER + statehub.LIGHT_EVERY + 1)
+        now = hub.current()["rows"]["a"]
+        for field in ("state", "waited_s", "status", "name"):
+            self.assertEqual(now[field], was["a"][field], field)
+
+    def test_a_touch_takes_the_flag_off_and_it_comes_back_after_the_time(self) -> None:
+        hub = self.make()
+        self.later(hub, self.AFTER + statehub.LIGHT_EVERY + 1)
+        v = hub.current()["rows"]["a"]["v"]
+        hub.touch("a")
+        self.later(hub, statehub.COALESCE + 0.01)
+        row = hub.current()["rows"]["a"]
+        self.assertNotIn("dormant", row)
+        self.assertNotIn("dormant_since", row)
+        self.assertEqual(row["v"], v + 1)
+        self.assertTrue(hub.current()["rows"]["b"]["dormant"])  # the other one still rests
+        self.later(hub, self.AFTER + statehub.LIGHT_EVERY + 1)
+        self.assertTrue(hub.current()["rows"]["a"]["dormant"])
+
+    def test_a_row_that_keeps_resting_is_not_made_again(self) -> None:
+        hub = self.make()
+        self.later(hub, self.AFTER + statehub.LIGHT_EVERY + 1)
+        v, seq = hub.current()["rows"]["a"]["v"], hub.current()["seq"]
+        self.later(hub, statehub.LIGHT_EVERY + 1)
+        self.assertEqual(hub.current()["rows"]["a"]["v"], v)  # the stamp is the same: no new event for the row
+        self.assertEqual([event for event in (hub.since(seq, hub.epoch) or []) if "a" in (event.get("put") or {}) and event["put"]["a"].get("v") != v], [])
+
+    def test_the_flag_is_no_difference_for_the_scan_or_the_check_against_the_files(self) -> None:
+        hub = self.make()
+        self.f.now += self.AFTER + 1
+        changed, structural = hub._publish(self.f.build(), self.f.now)  # noqa: SLF001
+        self.assertEqual((changed, structural), (set(), set()))  # the flag moved the rows, and that is not what the scan counts as a difference
+        self.assertTrue(hub.current()["rows"]["a"]["dormant"])
+        self.assertEqual(hub.compare(), [])  # a build from the files has no moon, and the check does not say it differs
+
+    def test_a_board_function_that_cannot_be_asked_puts_no_flag(self) -> None:
+        hub = self.make()
+        hub.awake = lambda snap: 1 / 0
+        self.later(hub, self.AFTER + statehub.LIGHT_EVERY + 1)
+        self.assertTrue(all("dormant" not in row for row in hub.current()["rows"].values()))
+
+    def test_no_setting_no_flag(self) -> None:
+        hub = self.make()
+        hub.dormant_after = 0
+        self.later(hub, 100000)
+        self.assertTrue(all("dormant" not in row for row in hub.current()["rows"].values()))
 
 
 if __name__ == "__main__":

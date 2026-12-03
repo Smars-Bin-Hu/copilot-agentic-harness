@@ -32,7 +32,7 @@ const READYBAR = (function () {
   let softSince = 0, softTimer = 0;
   const soft = (required) => required.length > 0 && required.every((problem) => problem.key === "copilot" && SOFT.includes(problem.code));
   function restarting() {
-    return h("section", {class: "rd-bar rd-soft", role: "status"}, h("h3", null, spinner(), t("board.ready.restart.title")), h("div", {class: "rd-grp"}, t("board.ready.restart.sub")));
+    return h("section", {class: "rd-bar rd-soft", role: "status", title: t("board.ready.restart.sub"), tabindex: "0"}, h("h3", null, spinner(), t("board.ready.restart.title")));  // 1.9.2 (R2): the second line ("up to a minute, nothing to do") is the hover
   }
 
   function paint() {

@@ -2797,7 +2797,7 @@
   "desk.outbox.code": "code",
   "desk.outbox.code_tip": "Click: the code is copied and put in the card's box; then press {@desk.outbox.approve}.",
   "desk.outbox.same_as": "the approval is for this exact command only",
-  "desk.outbox.as_written": "As written by the agent, one line:",
+  "desk.outbox.as_written": "As written by the agent, with its line breaks:",
   "desk.outbox.script.note": "the file the command reads, {n} lines, as it is in the task now",
   "desk.outbox.script.note.one": "the file the command reads, 1 line, as it is in the task now",
   "desk.outbox.writes": "{n} writes",

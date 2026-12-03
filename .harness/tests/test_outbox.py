@@ -240,6 +240,23 @@ class OutboxOnThePageTests(OutboxCase):
         self.assertTrue(view[0]["draft"].startswith("OUTBOX/"))
         self.assertEqual(view[0]["facts"], {})
 
+    def test_a_held_call_with_line_breaks_keeps_them_on_the_card_and_is_approved_as_written(self) -> None:
+        """1.9.2 (F1b): `tk comment T-7 "a` newline `b"` is not `... "a b"`: the card shows the lines as they will run, the approval is for that text, and the one-line spelling is held on its own card."""
+        from modules.task import taskdesk
+
+        self.new()
+        lines, flat = 'tk comment T-7 "PR 12\nmerged"', 'tk comment T-7 "PR 12 merged"'
+        code = code_of(self.term(lines)["permissionDecisionReason"])
+        (view,) = taskdesk.outbox_view(self.root, TASK)
+        self.assertEqual(view["command"], lines)  # the payload the page draws from: line break kept
+        self.assertIn(lines, self.drafts()[0].read_text(encoding="utf-8"))
+        self.approve(code)
+        other = self.term(flat)
+        self.assertEqual(other["permissionDecision"], "deny")  # the one-line spelling is not covered by the approval
+        self.assertNotEqual(code_of(other["permissionDecisionReason"]), code)
+        self.assertEqual(self.term(lines.replace("\n", "\r\n") + " "), {})  # CRLF and a trailing space: the approved text runs
+        self.assertEqual(self.term(lines)["permissionDecision"], "deny")  # once
+
     def test_a_held_call_the_agent_does_not_wait_for_is_marked_and_is_no_wait_of_the_person(self) -> None:
         """1.7.38 (C11 Q21): "the agent went on" is decided by the wait signal, not by what it ran after the call. Its wait on the code is running, or its wait ran out and it was told to end its turn:
         it waits. It did neither (after the minute or two it has to start the wait): it went on. The card stays (the person may dismiss or approve it), but the task does not say it waits for the person."""

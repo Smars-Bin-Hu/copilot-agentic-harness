@@ -1886,7 +1886,7 @@
       callFacts(item),
       manyWrites(item) ? null : bodyBlock(item),
       typeof STMTS !== "undefined" ? STMTS.block(item.stmts) : null,  // F3 AP: the statements of a call that carries many, each judged by its type's lists
-      words ? rawFold(item) : h("div", {class: "tk-cmd-peek"}, h("code", null, peek)),
+      words ? rawFold(item) : item.command.includes("\n") ? h("div", {class: "tk-cmd-peek multi"}, h("pre", {class: "tk-cmd-lines", tabindex: "0"}, item.command)) : h("div", {class: "tk-cmd-peek"}, h("code", null, peek)),  // 1.9.2 (F1b): a command of several lines is shown with its line breaks, scrolling, never cut: a line break is not a space in a shell, and what the person reads is what runs
       gone ? h("p", {class: "hint"}, t("desk.outbox.moved.note")) : item.agent === "wait" || item.agent === "ended" ? h("p", {class: "sub tk-agent", "data-agent": item.agent}, t("desk.outbox.agent." + item.agent)) : null,  // 1.7.38: where the agent stands: it waits here, or it stopped on this call
       stuckNote(item),
       notes,

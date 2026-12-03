@@ -79,13 +79,49 @@ class ClassifyTests(unittest.TestCase):
 
 class StoreTests(HarnessTestCase):
     def test_a_command_waits_then_is_approved_once(self) -> None:
-        code = approvals.request(self.root, "vscode", "s1", "git  commit -m x", 10, now=1000)
+        code = approvals.request(self.root, "vscode", "s1", "git commit -m x\r\n", 10, now=1000)
         self.assertEqual(len(code), 6)
-        self.assertEqual(approvals.request(self.root, "vscode", "s1", "git commit -m x", 10, now=1010), code)  # same command, same code
+        self.assertEqual(approvals.request(self.root, "vscode", "s1", "  git commit -m x", 10, now=1010), code)  # same command, same code
         self.assertFalse(approvals.consume(self.root, "s1", "git commit -m x", 10, now=1020))  # not approved yet
         self.assertIsNotNone(approvals.approve(self.root, code.lower(), 10, now=1030))
-        self.assertTrue(approvals.consume(self.root, "s1", "git   commit -m x", 10, now=1040))  # white space folded
+        self.assertFalse(approvals.consume(self.root, "s1", "git   commit -m x", 10, now=1035))  # 1.9.2 (F1b): the text that was held, not a folded spelling (`'a  b'` is not `'a b'` in a shell)
+        self.assertTrue(approvals.consume(self.root, "s1", "git commit -m x \r\n", 10, now=1040))  # only the ends and CRLF are normalised
         self.assertFalse(approvals.consume(self.root, "s1", "git commit -m x", 10, now=1050))  # used up
+
+    # 1.9.2 (F1b): an approval covers the text that was held, line breaks kept. `S='sqlcmd ... -Q'` newline `$S "select ..."` runs sqlcmd; the same words on one line run nothing.
+    MULTI = "S='sqlcmd -W -Q'\n$S \"select 1\""
+    FLAT = "S='sqlcmd -W -Q' $S \"select 1\""
+
+    def test_an_approval_of_the_multi_line_spelling_does_not_cover_the_one_line_spelling_and_the_reverse(self) -> None:
+        code = approvals.request(self.root, "vscode", "s1", self.MULTI, 10, now=1000)
+        self.assertNotEqual(approvals.request(self.root, "vscode", "s1", self.FLAT, 10, now=1001), code)  # another command: its own card
+        approvals.approve(self.root, code, 10, now=1002)
+        self.assertFalse(approvals.consume(self.root, "s1", self.FLAT, 10, now=1003))
+        self.assertTrue(approvals.consume(self.root, "s1", self.MULTI, 10, now=1004))
+        flat = approvals.request(self.root, "vscode", "s1", self.FLAT, 10, now=1005)
+        approvals.approve(self.root, flat, 10, now=1006)
+        self.assertFalse(approvals.consume(self.root, "s1", self.MULTI, 10, now=1007))  # and the reverse
+        self.assertTrue(approvals.consume(self.root, "s1", self.FLAT, 10, now=1008))
+
+    def test_the_multi_line_one_approved_runs_once_and_the_entry_keeps_its_line_breaks(self) -> None:
+        code = approvals.request(self.root, "vscode", "s1", self.MULTI + "\r\n", 10, now=1000)
+        (waiting,) = approvals.pending(self.root, 10, now=1000)
+        self.assertEqual(waiting["command"], self.MULTI)  # what the card shows
+        approvals.approve(self.root, code, 10, now=1001)
+        self.assertEqual(approvals.consume(self.root, "s1", self.MULTI.replace("\n", "\r\n") + "  \n", 10, now=1002)["command"], self.MULTI)  # CRLF and trailing white space do not break the match
+        self.assertFalse(approvals.consume(self.root, "s1", self.MULTI, 10, now=1003))  # once
+
+    def test_white_space_inside_a_line_is_part_of_the_command(self) -> None:
+        code = approvals.request(self.root, "vscode", "s1", "echo 'a  b'", 10, now=1000)
+        approvals.approve(self.root, code, 10, now=1001)
+        self.assertFalse(approvals.consume(self.root, "s1", "echo 'a b'", 10, now=1002))
+        self.assertTrue(approvals.consume(self.root, "s1", "echo 'a  b'", 10, now=1003))
+
+    def test_an_entry_an_older_version_stored_collapsed_covers_no_other_spelling(self) -> None:
+        """The file may hold entries written with the white space folded: such an entry matches only a command that is that text exactly, so the multi-line spelling is held anew."""
+        approvals._write(self.root, [{"code": "AAAAAA", "surface": "vscode", "session_id": "s1", "command": approvals.collapse(self.MULTI), "state": "approved", "at": 1000.0, "created_at": "x"}])
+        self.assertFalse(approvals.consume(self.root, "s1", self.MULTI, 10, now=1001))
+        self.assertTrue(approvals.consume(self.root, "s1", approvals.collapse(self.MULTI), 10, now=1002))
 
     def test_the_approval_is_for_one_command_in_one_session(self) -> None:
         code = approvals.request(self.root, "vscode", "s1", "git commit -m x", 10, now=1000)
@@ -166,13 +202,13 @@ class GateGitCommandTests(HarnessTestCase):
         self.assertEqual(approvals.pending(self.root, 10), [])
 
     def test_a_write_is_refused_with_the_command_and_a_code_then_runs_once_after_approval(self) -> None:
-        output = self.term('git  commit -m "add column"')
+        output = self.term('git commit -m "add column"')
         self.assertEqual(self.decision(output), "deny")
         code = self.pending_code()
         for text in (code, 'git commit -m "add column"', "approve-command", "10 分钟"):
             self.assertIn(text, self.reason(output))
         self.assertEqual(self.approve(code)["approved"], True)
-        self.assertEqual(self.term('git commit  -m "add column"'), {})  # white space may differ
+        self.assertEqual(self.term('git commit -m "add column"\r\n  '), {})  # CRLF and white space at the end may differ (1.9.2, F1b: white space inside the command may not)
         again = self.term('git commit -m "add column"')
         self.assertEqual(self.decision(again), "deny")  # used up
         self.assertNotEqual(self.pending_code(), code)

@@ -4,7 +4,10 @@
 
 const CHAT = (function () {
   const head = (title, opts) => SERVE.head(title, opts);  // the parts of a window (serve.js): title, ✕, the line with the task's name
-  const ask = (path, body, mark) => (mark ? ACTIONS.call(path, body, mark) : SERVE.post(path, body)).then((data) => data.result);  // `mark`: a call of a button that is worked out behind (actions.js): the store holds it while it runs
+  // `mark`: a call of a button that is worked out behind (actions.js): the store holds it while it runs. 1.9.2 (N5): a decision the board holds (allow, answer, stop, go on) is placed when the board answers (`ACTIONS.placed`): its window closes
+  // then; a failure ten seconds later has no window, so the "Not done" window says it.
+  const lateFailure = (error) => { if (!(error && (error.notApplied || error.quiet))) SERVE.failed(error); };
+  const ask = (path, body, mark) => (mark ? ACTIONS.placed(ACTIONS.call(path, body, mark), lateFailure) : SERVE.post(path, body)).then((data) => data.result);
   const shown = (error) => (error && error.message) || String(error);
 
   // The model a message goes with (1.6.101): on every dialog that sends to an agent. A chat that works on a task (`task`): the task's own model (Task settings), else the last one picked for a task in
@@ -412,20 +415,11 @@ const CHAT = (function () {
   }
 
 
-  // "Stop": cancel the turn that runs. What the agent already wrote stays; the chat is idle at once. A small window (forms d29-d30 asks for no window and an Undo; that Undo can only
-  // tell the agent to go on, a new turn: kept as a window until the person decides, RESULT open question 1). Its focus is on Cancel.
+  // "Stop": cancel the turn that runs. What the agent already wrote stays; the chat is idle at once. 1.9.2 (N5): no window: the press is held like every decision (the stamp, its Undo ring), and the board stops the turn when
+  // the hold ends. (An Undo of a stop that already ran cannot bring the turn back: the line says so.)
   function stop(row) {
-    const go = h("button", {type: "button", class: "act primary fm-danger"}, t("desk.stop.go"));
-    const no = h("button", {type: "button", class: "act"}, t("board.serve.cancel"));
-    const said = h("div", {class: "bad"});
-    const top = head(t("ui.form.stop.title"), {sub: shownName(row), subTip: row.name, x: false});
-    const works = (now) => now.state === "working" || Boolean(now.chat && now.chat.state === "busy");  // 1.9.2 (U17): the window ends with the turn: it was made from the row at the click and the row changed since
-    const view = SERVE.dialog([top.node, h("p", {class: "fm-note"}, t("desk.stop.hint")), SERVE.foot(said, [no, go])], false, {cls: "fm small", focus: no, guard: {task: row.name, why: (now) => (works(now) ? "" : t("board.dialog.moved.stop"))}});
-    no.addEventListener("click", view.close);
-    go.addEventListener("click", () => {
-      const back = SERVE.waiting(go, t("ui.form.stopping"));
-      ask("/api/stop", {task: row.name}, {act: "stop"}).then(() => { view.close(); SERVE.done(); }, (error) => { back(); said.replaceChildren(...SERVE.reasons(shown(error))); });
-    });
+    if (ACTIONS.marked(row.name, "stop")) return;
+    ask("/api/stop", {task: row.name}, {act: "stop"}).then(() => SERVE.done(), (error) => SERVE.failed(error));
   }
 
   // "Withdraw": the last message of the person leaves the chat with all that answered it, and its words come back to the reply box. It cannot be undone, so it asks first (focus on Cancel).
@@ -777,7 +771,7 @@ const CHAT = (function () {
     const decide = (decision) => {
       allow.disabled = deny.disabled = true;
       (decision === "allow" ? allow : deny).textContent = t("board.serve.working");  // the press is drawn now; the window closes when the server says it is done
-      ask("/api/confirm", {task: row.name, id: found.id, tool_call_id: found.tool_call_id, digest: found.digest, decision}, {act: "confirm", key: found.id}).then(() => { decided = {task: row.name, kind: decision, at: Date.now()}; view.close(); SERVE.done(); },
+      ask("/api/confirm", {task: row.name, id: found.id, tool_call_id: found.tool_call_id, digest: found.digest, decision}, {act: "confirm", key: found.id, say: decision === "deny" ? "deny" : "confirm"}).then(() => { decided = {task: row.name, kind: decision, at: Date.now()}; view.close(); SERVE.done(); },
         (error) => { allow.disabled = deny.disabled = false; allow.textContent = labels[0]; deny.textContent = labels[1]; said.replaceChildren(...SERVE.reasons(shown(error))); });
     };
     allow.addEventListener("click", () => decide("allow"));
@@ -887,7 +881,7 @@ const CHAT = (function () {
     let kind, title, target, body = [], acts = [];
     const decide = (buttons, decision) => {
       buttons.forEach((button) => { button.disabled = true; });
-      ask("/api/confirm", {task: row.name, id: found.id, tool_call_id: found.tool_call_id, digest: found.digest, decision}, {act: "confirm", key: found.id}).then(() => { decided = {task: row.name, kind: decision, at: Date.now()}; SERVE.done(); },
+      ask("/api/confirm", {task: row.name, id: found.id, tool_call_id: found.tool_call_id, digest: found.digest, decision}, {act: "confirm", key: found.id, say: decision === "deny" ? "deny" : "confirm"}).then(() => { decided = {task: row.name, kind: decision, at: Date.now()}; SERVE.done(); },
         (error) => { INTENT.collapse(card, row.name, "confirm", found.id); buttons.forEach((button) => { button.disabled = false; }); said.replaceChildren(...SERVE.reasons(shown(error))); });
       INTENT.collapse(card, row.name, "confirm", found.id);  // the decision is on its way: the card is one line, "Sent: Allow", until the board confirms (intent.js)
     };
@@ -956,7 +950,7 @@ const CHAT = (function () {
     const icon = h("span", {class: "wc-ico"}); icon.append(lineSvg(WC_ICONS[kind]));
     const card = h("section", {class: "tk-need strong wc", "data-action": found.kind, "data-stage": found.stage || ""},
       h("div", {class: "wc-h"}, icon, h("span", {class: "wc-t"}, title), target ? h("span", {class: "wc-nm", title: target}, target) : null, more, opts.waited || null),
-      ...body, acts.some(Boolean) ? h("div", {class: "wc-acts"}, ...acts.filter(Boolean)) : null, said, dt, dtBody);
+      ...body, acts.some(Boolean) ? h("div", {class: "wc-acts dz-slot"}, ...acts.filter(Boolean)) : null, said, dt, dtBody);
     if (typeof INTENT !== "undefined") {  // a card drawn while its decision is on its way is the one line too
       INTENT.collapse(card, row.name, "confirm", found.id);
       INTENT.collapse(card, row.name, "answer", found.id);

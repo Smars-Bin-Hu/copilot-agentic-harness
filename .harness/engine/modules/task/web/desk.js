@@ -1612,19 +1612,15 @@
   const reasonRows = new Map();  // code -> {kind}: the "Why not?" row of a card is open, and which of the two reasons that take a line is chosen (1.7.38); the line itself is a `data-keep` field
   const reasonLines = new Map();  // code -> the line typed in the reason box, kept when the card is drawn again
   const REASONS = ["command", "connection", "later", "other_way"], LINE_REASONS = ["command", "other_way"];
-  // After the person's yes (1.8.55): the yellow card turns green where it was, at once (not at the next poll), and the APPROVED stamp pops. The board tells the agent by itself, in the background (its
-  // `harness wait` hears it, a steer goes into its turn while it works, a message wakes it when its chat is idle). Once the agent has it, the card counts COUNT_MS down from that moment (`told_at`: the same on
-  // every page and after a reload), waits while the pointer is on it, and folds away. A card stays, with the button, only when the board could not tell the agent (`failed`, and why) or the agent left the call
-  // when it delivered its work (`left`, 1.8.31). The server lists the calls that ran a moment ago (`desk.ran`): their card says so until its count is over.
+  // After the person's yes: the board tells the agent by itself, in the background (its `harness wait` hears it, a steer goes into its turn while it works, a message wakes it when its chat is idle). 1.9.2 (N5): the yes is
+  // HELD first (the card turns green with its seal and Undo ring, intent.js), and the 15 s green card that counted down after the send is gone: it looked like an Undo window and was none. What stays is the card that has
+  // something to say or press: the board is telling the agent now, or could not (`failed`, and why), or the agent left the call when it delivered its work (`left`, 1.8.31), with the button.
   const approvedCalls = new Map();  // code -> {at, how, title}: approved on this page; its green card is drawn before the server lists it
   const openedCalls = new Map();  // the same, for a call whose connection was opened from its card: {at, how, title, names}
   const TELL_MINUTES = 10;  // the approval's life (git.approval_minutes by default)
-  const COUNT_MS = 15000;
   const TOLD = ["wait", "message", "steer"];  // the agent has it
   const LOCAL_MS = 8000;  // a call decided on this page and not listed by the server this long has run, or ran out
   const stampedCodes = new Set();  // the stamp of a code pops once
-  const pausedMs = new Map();  // card key -> the time the pointer stayed on it: its count waits that long
-  const foldedCodes = new Set();  // codes whose card counted down and folded on this page
   const tellingNow = new Map();  // code -> when the card's button asked the board to tell the agent, until the server says so
   // The × of the card (1.7.42): the person does not want it, so the card goes. Only the card: the approval stands until it is used or runs out. Kept in this browser, per task,
   // so a new poll or a reload does not bring it back; a code approved later has a card again.
@@ -1669,29 +1665,21 @@
       if (asked && now - asked < LOCAL_MS && !TOLD.includes(item.told) && !item.ran) item.told = "telling";
       const since = item.ran && !TOLD.includes(item.told) ? Date.parse(item.ran_at || "") : TOLD.includes(item.told) ? Date.parse(item.told_at || "") : NaN;
       item.since = Number.isNaN(since) ? null : Math.min(since, now);  // a clock a little ahead does not shorten the count
-      if (!foldedCodes.has(item.code) && !closed.has(item.code)) items.push(item);
+      if (!closed.has(item.code)) items.push(item);
     }
     return items;
   }
   const greenGroup = (item) => (item.ran || TOLD.includes(item.told) ? "done" : item.told === "telling" ? "telling" : "stuck");
-  const countLeft = (key, since, now) => COUNT_MS - (now - since) + (pausedMs.get(key) || 0);
-  // The green cards of one kind: one for the calls the agent has (it counts down), one for those the board is telling it, one for those it could not tell (with the button).
+  // The green cards of one kind: one for the calls the board is telling the agent about now, one for those it could not tell (with the button). The calls the agent has need no card: the held look was their receipt.
   function greenCards(kind) {
     if (desk.past) return [];
     const items = greenItems(kind);
-    const now = Date.now();
     const cards = [];
-    for (const group of ["stuck", "telling", "done"]) {
+    for (const group of ["stuck", "telling"]) {
       const these = items.filter((item) => greenGroup(item) === group);
       if (!these.length) continue;
-      const key = kind + ":" + group + ":" + these.map((item) => item.code).join(",");
-      if (group === "done") {
-        const since = Math.max(...these.map((item) => item.since || now));
-        if (countLeft(key, since, now) <= 0) { these.forEach((item) => foldedCodes.add(item.code)); continue; }
-        cards.push(greenCard(kind, group, these, key, since));
-      } else cards.push(greenCard(kind, group, these, key, null));
+      cards.push(greenCard(kind, group, these, kind + ":" + group + ":" + these.map((item) => item.code).join(","), null));
     }
-    if (cards.some((card) => card.dataset.countKey)) countStart();
     return cards;
   }
   function greenCard(kind, group, items, key, since) {
@@ -1706,12 +1694,6 @@
     const names = [...new Set(items.flatMap((item) => item.shown || item.names || []))];  // the linked items of ado, not "ado": that is all that was opened
     const parts = [h("div", {class: "tk-need-h"}, h("span", {class: "tk-need-t"}, stamp, group === "stuck" ? tag(t("desk.outbox.notrun"), "hot") : null), shut), rows, kind === "opened" && names.length ? h("p", {class: "sub"}, t("desk.outbox.opened.line", {names: names.join(", ")})) : null];  // a card left to the person: approved, and the command has not run
     if (group === "telling") parts.push(h("p", {class: "tk-told"}, h("span", {class: "spin"}), t("desk.outbox.telling")));
-    if (group === "done") {
-      const how = ranAll ? "ran" : (items.find((item) => TOLD.includes(item.told)) || {}).told || "wait";
-      const left = Math.max(0, countLeft(key, since, Date.now()));
-      parts.push(h("p", {class: "tk-told"}, h("span", {class: "ok"}, "✓"), t(how === "ran" ? "desk.outbox.ran" : "desk.outbox.told." + how)),
-        h("div", {class: "tk-count", title: t("desk.outbox.closes.paused")}, h("span", {class: "sub"}, t("desk.outbox.closes", {n: Math.ceil(left / 1000)})), h("i", null, h("b", {style: "transform:scaleX(" + (left / COUNT_MS).toFixed(3) + ")"}))));
-    }
     if (group === "stuck") {
       const item = items.find((one) => one.told === "failed") || items[0];
       const why = asking ? t(kind === "opened" ? "desk.outbox.opened.asking" : "desk.outbox.tell.asking", {minutes: TELL_MINUTES}) : item.told === "left" ? t("desk.outbox.tell.left") : item.told === "failed" ? t("desk.outbox.tell.failed", {why: item.told_why || t("send.refused.timeout")}) : t("desk.outbox.tell.none");
@@ -1724,36 +1706,12 @@
         ACTIONS.call("/api/tell", {task: desk.name, codes, opened: kind === "opened"}, {act: "tell"})
           .then(() => { codes.forEach((code) => tellingNow.set(code, Date.now())); paintLive(); SERVE.done(); }, (error) => { said.replaceChildren(...SERVE.reasons(error.message)); tell.disabled = false; tell.textContent = label; });
       });
-      parts.push(h("p", {class: "sub"}, why, kind === "approved" && !asking ? " " + t("desk.outbox.tell.lasts", {minutes: TELL_MINUTES}) : ""), h("div", {class: "tk-need-go tk-call-go"}, tell, said));
+      parts.push(h("p", {class: "sub"}, why, kind === "approved" && !asking ? " " + t("desk.outbox.tell.lasts", {minutes: TELL_MINUTES}) : ""), h("div", {class: "tk-need-go tk-call-go dz-slot"}, tell, said));
     }
     const card = h("section", {class: "tk-need strong tk-call done" + (group === "stuck" ? " tk-stuck" : ""), "data-action": kind, "data-codes": codes.join(",")}, ...parts);  // a card left to the person keeps the stamp, with the edge of a wait: the button is still to press
-    if (since !== null) { card.dataset.countKey = key; card.dataset.countSince = String(since); }
     shut.addEventListener("click", () => { closeApproved(codes, null); fold(card); });
+    if (typeof INTENT !== "undefined" && INTENT.collapse && served()) INTENT.collapse(card, desk.name, "tell");  // 1.9.2 (N5): "Tell the agent" is a held decision too: the stamp stands where its button was
     return card;
-  }
-  // One clock for the cards that count down: it reads the cards on the page each time (a redraw makes new ones), and the pointer on a card holds its count.
-  let countTimer = 0, countLast = 0;
-  function countStart() { if (!countTimer) { countLast = Date.now(); countTimer = setInterval(countTick, 250); } }
-  function countTick() {
-    const now = Date.now(), step = now - countLast;
-    countLast = now;
-    const nodes = [...document.querySelectorAll(".tk-call[data-count-key]")].filter((node) => !node.dataset.folding);
-    for (const node of nodes) {
-      const key = node.dataset.countKey;
-      const held = node.matches(":hover");
-      if (held) pausedMs.set(key, (pausedMs.get(key) || 0) + step);
-      node.classList.toggle("paused", held);
-      const left = Math.max(0, countLeft(key, Number(node.dataset.countSince), now));
-      const n = node.querySelector(".tk-count .sub"), bar = node.querySelector(".tk-count b");
-      if (n) n.textContent = t("desk.outbox.closes", {n: Math.ceil(left / 1000)});
-      if (bar) bar.style.transform = "scaleX(" + (left / COUNT_MS).toFixed(3) + ")";
-      if (left <= 0) {
-        (node.dataset.codes || "").split(",").forEach((code) => foldedCodes.add(code));
-        pausedMs.delete(key);
-        fold(node);
-      }
-    }
-    if (!nodes.length) { clearInterval(countTimer); countTimer = 0; }
   }
   // The card folds away: its height and its look go to nothing (a fade alone under Lite or reduced motion), then the band is drawn again without it.
   function fold(node) {
@@ -1896,7 +1854,7 @@
       gone ? h("p", {class: "hint"}, t("desk.outbox.moved.note")) : item.agent === "wait" || item.agent === "ended" ? h("p", {class: "sub tk-agent", "data-agent": item.agent}, t("desk.outbox.agent." + item.agent)) : null,  // 1.7.38: where the agent stands: it waits here, or it stopped on this call
       stuckNote(item),
       notes,
-      h("div", {class: "tk-need-go tk-call-go"}, view, h("span", {class: "tk-code-in"}, h("span", {class: "sub"}, t("board.serve.code")), input, yes), ...opens, no, h("span", {class: "sub"}, t("desk.outbox.same_as")), reasonBox, said));  // View first in the row: the eye goes View, code, Approve
+      h("div", {class: "tk-need-go tk-call-go dz-slot"}, view, h("span", {class: "tk-code-in"}, h("span", {class: "sub"}, t("board.serve.code")), input, yes), ...opens, no, h("span", {class: "sub"}, t("desk.outbox.same_as")), reasonBox, said));  // View first in the row: the eye goes View, code, Approve
     if (can) {  // a saved copy has no store and no intent.js
       INTENT.collapse(card, desk.name, "approve", item.code);  // a decision on its way (this page's press, or a drawing made meanwhile): the card is one line, "Sent: Approve" (intent.js)
       INTENT.collapse(card, desk.name, "dismiss", item.code);
@@ -3399,7 +3357,7 @@
       let seenV = (STORE.get(desk.name) || {}).v, seenIntent = INTENT.sigOf(desk.name);
       STORE.watch(() => {
         const row = STORE.get(desk.name), mine = INTENT.sigOf(desk.name);
-        if (mine !== seenIntent) { seenIntent = mine; paintStoreState(row || {}); if (desk.status !== "open") draw(false); }  // a closed task shows the words that did not apply  // the intents on this task changed (a press here, in another tab, or by the super agent): the header says it in this frame
+        if (mine !== seenIntent) { seenIntent = mine; paintStoreState(row || {}); if (desk.status !== "open") draw(false); else paintLive(); }  // 1.9.2 (N5): an open task's cards (a held call, the requirement) take the stamp, and give the buttons back on an Undo, in this frame  // a closed task shows the words that did not apply  // the intents on this task changed (a press here, in another tab, or by the super agent): the header says it in this frame
         if (!row || row.pending || row.v === seenV) return;
         seenV = row.v;
         paintStoreState(row);

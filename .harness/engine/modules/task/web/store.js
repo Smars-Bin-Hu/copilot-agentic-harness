@@ -130,7 +130,8 @@ const STORE = (function () {
     if (!on || !item || !item.cid) return;
     intents = intents.filter((one) => one.cid !== item.cid);
     const cls = Number(item.class) >= 1 && Number(item.class) <= 6 ? Number(item.class) : 3;
-    intents.push(Object.assign({}, item, {pending: true, state: "sending", action: item.action || item.act || "", class: cls, look: LOOK[cls], by: "page", at: Date.now()}));
+    const hold = item.hold ? holdOf(Number(item.hold.seconds) || HOLD_GUESS / 1000) : null;  // 1.9.2 (N5): a decision the board will hold: drawn as held from the press, counted down from a guess until the answer says `due`
+    intents.push(Object.assign({}, item, {pending: true, state: "sending", hold, action: item.action || item.act || "", class: cls, look: LOOK[cls], by: "page", at: Date.now()}));
     changed();
   }
   // The server took the call (an `acts` event, state accepted). A call this page pressed is the same record, now "accepted"; a call of another tab or of the super agent puts one from the event's own fields:
@@ -140,6 +141,7 @@ const STORE = (function () {
     const held = intents.find((one) => one.cid === event.cid);
     if (held) {
       if (held.state === "sending") held.state = "accepted";
+      if (held.hold) held.hold.ended = true;  // 1.9.2 (N5): the hold is over, the board works it out now
       for (const key of ["task", "tasks"]) if (held[key] === undefined && event[key]) held[key] = event[key];
       changed();
       return;
@@ -178,6 +180,7 @@ const STORE = (function () {
     if (!item || !item.mark) return;  // only a mark says done: a new task or a message stays `sending` until its real row or bubble comes
     if (item.state === "failed" || item.state === "not-applied") return;
     item.state = "done";
+    if (item.hold) item.hold.ended = true;
     const timer = setTimeout(() => drop(cid), GRACE);
     if (timer && timer.unref) timer.unref();
     changed();
@@ -191,6 +194,92 @@ const STORE = (function () {
   const settle = (list) => { const cids = new Set(); for (const row of list) { if (!row) continue; if (row.cid) cids.add(row.cid); if (Array.isArray(row.cids)) for (const one of row.cids) cids.add(one); }  // `cid`: the call that made the task; `cids`: the calls that changed it
      if (cids.size) intents = intents.filter((one) => !cids.has(one.cid)); };
 
+
+  // ---- the held decisions (1.9.2, N5; HOLD-API) ---------------------------------------------------------------------------------------------------------------------------
+  // The board holds the person's decision for its Undo time and works it out at `due`. The page draws the press as held at once (`pend` with `hold`), takes `due`/`left` from the answer, follows the board's `held`
+  // events for the calls of other tabs, the Super view and the pop-out, and asks `/api/held` whenever it has a whole picture (first load, reload, a new epoch) for what is held now and what the last start expired.
+  // The record keeps its state ("sending" until the board works it out: `accepted`); `item.hold = {due, total, pausedAt, ended}` says it is held: `due` is on this page's own monotonic clock (`clock()`), so a clock that jumps cannot move a countdown; `pausedAt` is set while the pointer rests on the card (intent.js).
+  const HOLD_GUESS = 10000;  // until the answer says `left`: the board's default
+  const holdOf = (seconds, left) => {
+    const total = Math.max(1000, Math.round((Number(seconds) || HOLD_GUESS / 1000) * 1000));
+    return {due: clock() + Math.max(0, left === undefined ? total : Number(left) * 1000), total, pausedAt: 0, ended: false};
+  };
+  // The board's word on when it works the call out. A card the pointer rests on keeps its own frozen time (it asks the board to wait: `extend`), so a `held` line that comes meanwhile does not move it.
+  function setDue(item, left) {
+    if (!item.hold) { item.hold = holdOf(Math.max(HOLD_GUESS / 1000, Math.ceil(left)), left); return; }
+    if (item.hold.pausedAt) return;
+    item.hold.due = clock() + Math.max(0, left) * 1000;
+    if (item.hold.due - clock() > item.hold.total) item.hold.total = Math.ceil(item.hold.due - clock());
+  }
+  // The answer of the post of a held call: `{accepted, cid, hold, due, left}`.
+  function holdAnswer(cid, answer) {
+    const item = intents.find((one) => one.cid === cid);
+    if (!item || !answer || !(Number(answer.left) >= 0)) return;
+    if (item.hold && !item.hold.pausedAt && Number(answer.hold) > 0) item.hold.total = Math.round(Number(answer.hold) * 1000);
+    setDue(item, Number(answer.left));
+    changed();
+  }
+  // The answer had no `due`: the board did not hold it (hold 0 in the policy, too many held, no journal): the call is worked out already, the old pending look takes the place of the held one.
+  function unheld(cid) {
+    const item = intents.find((one) => one.cid === cid);
+    if (!item || !item.hold) return;
+    item.hold = null;
+    changed();
+  }
+  // A `held` event: the due time of a held call, again each time it moves. A call this page knows only moves its time; a call of another tab, the Super view or a page that was reloaded is a record made from the event.
+  function heldEvent(event) {
+    const left = Number(event.left);
+    if (!event.cid || !(left >= 0)) return;
+    const item = intents.find((one) => one.cid === event.cid);
+    if (item) {
+      if (item.state === "sending") { setDue(item, left); changed(); }
+      return;
+    }
+    const cls = Number(event.class) >= 1 && Number(event.class) <= 6 ? Number(event.class) : 4;
+    const entry = {cid: event.cid, task: String(event.task || ""), action: String(event.action || event.act || ""), act: String(event.action || event.act || ""), class: cls, look: LOOK[cls], by: event.by === "super" ? "super" : "page",
+      at: Date.now(), state: "sending", mark: true, pending: true, remote: true, hold: holdOf(Math.max(HOLD_GUESS / 1000, Math.ceil(left)), left)};
+    if (Array.isArray(event.tasks) && event.tasks.length) entry.tasks = event.tasks.slice(0, 50);
+    if (event.behind) entry.behind = String(event.behind);
+    intents.push(entry);
+    while (intents.length > 400) intents.shift();
+    const timer = setTimeout(() => drop(event.cid), REMOTE_MS + left * 1000);  // a call whose end this page never hears of does not stay
+    if (timer && timer.unref) timer.unref();
+    changed();
+  }
+  // The person pressed Undo: the record leaves at once (the card is as it was). The record is given back so a cancel that could not be sent can put it back (`restore`).
+  function undo(cid) {
+    const item = intents.find((one) => one.cid === cid);
+    if (!item) return null;
+    intents = intents.filter((one) => one.cid !== cid);
+    changed();
+    return item;
+  }
+  const intentOf = (cid) => intents.find((one) => one.cid === cid) || null;
+  const heldNow = () => intents.filter((one) => one.mark && one.hold && one.state === "sending" && !one.hold.ended && one.by !== "super");  // the person's holds on this page, a reloaded page's too, for Ctrl/Cmd+Z (the Super agent's own presses are its own)
+  function restore(item) {
+    if (!item || intents.some((one) => one.cid === item.cid)) return;
+    intents.push(item);
+    changed();
+  }
+  // The held decisions as the board lists them (`/api/held`): each entry is a record of its own, whoever pressed it; the entries a former list made are replaced. `expired`: the decisions the last start did not run.
+  let expiredText = [];
+  function holds(answer) {
+    if (!answer || answer.ok === false) return;
+    const list = Array.isArray(answer.held) ? answer.held : [];
+    const ids = new Set(list.map((one) => one && one.cid));
+    const before = intents.length;
+    intents = intents.filter((one) => !(one.hold && one.state === "sending" && one.remote && !ids.has(one.cid)));  // a hold that is not listed any more ran, or was undone: its events say how it ended
+    for (const one of list) { if (one && one.cid) heldEvent(Object.assign({}, one, {action: one.act || one.action})); }
+    expiredText = (Array.isArray(answer.expired) ? answer.expired : []).filter((one) => one && one.cid);
+    if (intents.length !== before) changed();
+    for (const fn of holdWatchers.slice()) { try { fn(expiredText); } catch (error) { /* a listener must not stop the page */ } }
+  }
+  const holdWatchers = [];
+  function syncHold() {
+    if (!on || typeof SERVE === "undefined" || typeof SERVE.call !== "function") return;
+    try { SERVE.call("/api/held", {}, 20).then(holds, () => {}); } catch (error) { /* the next whole picture asks again */ }
+  }
+
   // ---- the numbers (section 5) ---------------------------------------------------------------------------------------------------------------------------------------
   function adopt(next, snap) {
     const other = Boolean(epoch) && next.epoch !== epoch;
@@ -201,13 +290,16 @@ const STORE = (function () {
     for (const name of snap && Array.isArray(snap.order) ? snap.order : names) { const row = Array.isArray(given) ? given.find((one) => one.name === name) : given[name]; if (row) { byName[name] = row; order.push(name); } }
     meta = {};
     for (const key of ["hidden", "making", "extra"]) if (snap && snap[key] !== undefined) meta[key] = snap[key];
-    intents = intents.filter((item) => !item.remote);  // a whole picture replaces what came in lines: the end of another page's call may have been missed (a gap, a new epoch), so what this page knew of it is let go
+    intents = intents.filter((item) => !item.remote || (item.hold && item.state === "sending"));  // a whole picture replaces what came in lines (a hold of another page stays until the board's list, asked for right after, says whether it is still held): the end of another page's call may have been missed (a gap, a new epoch), so what this page knew of it is let go
     if (other) for (const item of intents) item.uncertain = true;  // another board process: what was sent may or may not have arrived; what another page was doing there is not known
     settle(Object.values(byName));
     changed();
+    syncHold();  // 1.9.2 (N5): a whole picture is a first load, a reload or a new epoch: what the board holds now comes with it
   }
   // true: taken, or harmless; false: a gap (the caller connects again)
   function apply(line) {
+    if (line.topic === "acts" && line.state === "held") heldEvent(line);  // 1.9.2 (N5): the due time of a held call, whoever pressed it
+    if (line.topic === "acts" && line.state === "cancelled") drop(line.cid);  // an Undo, from any page
     if (line.topic === "acts" && line.state === "accepted") accepted(line);  // before the listeners: a call made in another tab, or by the super agent, is on this page's rows from this frame
     if (line.topic === "acts" || (line.topic !== "rows" && line.cid)) { for (const fn of actors.slice()) { try { fn(line); } catch (error) { /* a listener must not stop the stream */ } } }
     if (line.topic === "rows") {
@@ -466,8 +558,9 @@ const STORE = (function () {
     if (data.meter === true) measure();
     if (framed) ask(); else openStream(false);
     changed();
+    syncHold();  // 1.9.2 (N5): a page that was just loaded (a reload too) asks what the board holds for the person now
   }
 
-  return {start, on: () => on, rows, get, read, live: isLive, marks, done, notApplied, accepted, watch, link: () => link, pend, fail, drop, meta: () => meta, epoch: () => epoch, seq: () => seq, onActs: (fn) => { if (typeof fn === "function") actors.push(fn); },
+  return {start, on: () => on, rows, get, read, live: isLive, marks, done, notApplied, accepted, watch, link: () => link, pend, fail, drop, holdAnswer, unheld, undo, restore, intent: intentOf, heldNow, syncHold, holds, onHolds: (fn) => { if (typeof fn === "function") holdWatchers.push(fn); }, clock, meta: () => meta, epoch: () => epoch, seq: () => seq, onActs: (fn) => { if (typeof fn === "function") actors.push(fn); },
     want, sideOk, side: (topic) => (topic === "super" || topic === "ready" || topic === "ready:live" ? sideData[topic] : null), onSide: (fn) => { if (typeof fn === "function") sideWatchers.push(fn); }};
 })();

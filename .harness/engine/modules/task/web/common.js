@@ -319,6 +319,7 @@ function actionTitle(key) {
   return t("board.action." + key).replace(/\s*(\.{3}|\u2026)$/, "");
 }
 function actionButton(row, item, extra) {
+  if (typeof INTENT !== "undefined" && INTENT.decision) { const own = INTENT.decision(row.name, item.action); if (own) return INTENT.stamp(own, {rank: 1, cls: extra});  }  // 1.9.2 (N5): this decision is held: the stamp with its Undo ring stands where the button was (intent.js)
   const label = t("board.action." + item.action.replace(" ", "-"));
   const shown = label;  // every label of the board starts with a capital, big or small (the texts are written so: `board.action.*`)
   const live = typeof SERVE !== "undefined" && SERVE.runs(item.action);  // serve.js is there only when the server sent the page

@@ -293,6 +293,7 @@ assert.strictEqual(STORE.read().live("a").length, 0);
     def test_the_table_gives_the_class_and_conflicting_state_changes_of_a_task_are_held_off(self) -> None:
         self.run_js(self.BASIC, r"""
 const {STORE, ACTIONS, INTENT} = api;
+ACTIONS.setHold(false);                                              // the board's policy is hold 0: a decision is worked out at once (a held one is the next tests')
 assert.deepStrictEqual(["create", "title", "pause", "approve", "archive", "nothing-known"].map((a) => ACTIONS.classOf(a)), [1, 2, 3, 4, 5, 3]);
 assert.deepStrictEqual([ACTIONS.classOf("draft", {op: "add"}), ACTIONS.classOf("draft", {op: "edit"}), ACTIONS.classOf("draft", {op: "delete"}), ACTIONS.classOf("file", {op: "delete"})], [1, 2, 5, 5]);
 assert.strictEqual(ACTIONS.conflicts("a", "resume"), false);
@@ -360,6 +361,7 @@ assert.strictEqual(INTENT.held("a", "resume"), true);
         self.assertNotIn("stateTag", text)  # it takes the confirmed tag it is given; it makes none
         self.run_js(self.BASIC, r"""
 const {STORE, ACTIONS, INTENT} = api;
+ACTIONS.setHold(false);                                              // hold 0: the old look of a change on its way; the held look has its own tests (test_decide_hold)
 const s = stream(calls[0]); s.feed({t: "hello", epoch: "e1", seq: 7}); await settle();
 const old = h("span", {class: "tag hot long"}, "Waits for you");
 assert.strictEqual(INTENT.wrap(old, "a"), old);                          // nothing on its way: the confirmed tag as it is

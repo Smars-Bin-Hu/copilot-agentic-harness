@@ -75,7 +75,7 @@ const REOPEN = (function () {
     const fail = (error, button) => { busy(false, button); said.replaceChildren(...SERVE.reasons(error && error.message ? error.message : String(error))); };
     only.addEventListener("click", () => {
       said.replaceChildren(); busy(true, only);
-      ACTIONS.call("/api/act", {action: "reopen", task: name, step: "act", seen: {mode: plan.mode, round: plan.round}}, {act: "reopen"}).then(() => { view.close(); SERVE.done(); }, (error) => fail(error, only));  // 1.9.x: worked out behind; the card closes when the server says done
+      ACTIONS.placed(ACTIONS.call("/api/act", {action: "reopen", task: name, step: "act", seen: {mode: plan.mode, round: plan.round}}, {act: "reopen"}), lateFailure).then(() => { view.close(); SERVE.done(); }, (error) => fail(error, only));  // 1.9.x: worked out behind; 1.9.2 (N5): held, the card closes when the board has placed it
     });
     hand.addEventListener("click", () => {
       said.replaceChildren();
@@ -102,7 +102,12 @@ const REOPEN = (function () {
   }
 
   // The pill of the task page's head, left of "Checks after the close" (the same look: `rv-btn`).
+  // 1.9.2 (N5): a late failure of a placed reopen (the board works it out after the hold) has no card left to say it in: the "Not done" window.
+  const lateFailure = (error) => { if (!(error && (error.notApplied || error.quiet))) SERVE.failed(error); };
+  const heldStamp = (name, cls) => { const own = typeof INTENT !== "undefined" && INTENT.decision ? INTENT.decision(name, "reopen") : null; return own ? INTENT.stamp(own, {rank: 1, cls}) : null; };  // the decision is held: the stamp stands where the button was
   function pill(name, plan) {
+    const stamped = heldStamp(name, "ro-pill");
+    if (stamped) return stamped;
     const button = h("button", {type: "button", class: "rv-btn ro-pill", "aria-haspopup": "dialog", title: t("desk.reopen.tip")}, icon("again", 14), h("span", {class: "rv-name"}, t("desk.reopen.button")));
     button.addEventListener("click", () => { open(name, plan); });
     return button;
@@ -134,6 +139,8 @@ const REOPEN = (function () {
 
   // The icon of a closed row in the list, next to Archive: no words in the row, the hover says which reopen it will be, a click opens the card.
   function rowButton(row) {
+    const stamped = heldStamp(row.name, "ro-ic");
+    if (stamped) return stamped;
     const info = row.reopen || {};
     const button = h("button", {type: "button", class: "act ro-ic " + kindOf(info.mode), "aria-label": t("desk.reopen.button") + " " + row.name, "aria-haspopup": "dialog"}, icon("again", 14));
     button.addEventListener("mouseenter", () => show(button, row));

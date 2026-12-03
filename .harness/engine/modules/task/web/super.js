@@ -70,15 +70,6 @@ const SUPER = (function () {
     return t("super.short.h", {h: Math.floor(total / 3600), m: Math.floor((total % 3600) / 60)});
   }
 
-  // F27 (lead rule: an unknown never passes): the Undo of a handled card is the one press of today's record (`/api/super/day` rows) that matches the card's task AND action, made by the
-  // person since the card was pressed (`since`, ms), and that the record allows to undo. Zero or more than one such press, or no known action: no Undo, and `why` says which.
-  function undoPick(rows, task, act, since) {
-    if (!task || !act) return {why: "unknown"};
-    const found = (Array.isArray(rows) ? rows : []).filter((one) => one && one.by === "you" && one.task === task && one.act === act && one.cid
-      && (!since || Date.parse(one.at || "") >= since) && one.undo && (one.undo.can === "undo" || one.undo.can === "cancel"));
-    return found.length === 1 ? {cid: String(found[0].cid)} : {why: found.length ? "many" : "none"};
-  }
-
   // The tasks that wait for the person, as the bar's badge counts them (the rows of the board: the row's state, the same as the list's).
   function waiting(rows) {
     return (rows || []).filter((row) => row.status === "open" && stateOf(row, true) === "waiting").length;  // 1.9.2 (U8): the row's own state (a go-* mark waits for the person too; a wait held back while the turn runs does not yet)
@@ -609,11 +600,11 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       if (one.action === "task link") return ACTIONS.call("/api/act", {action: "task link", task, env: one.ref, runner: "on", step: "act"}, {act: "task link"});
       const codes = heldCodes(task);
       if (!codes.length) return Promise.reject(new Error(t("super.act.dismiss.none")));
-      return codes.reduce((chain, code) => chain.then(() => ACTIONS.call("/api/act", {action: "dismiss action", task, step: "act", code, reason: "", note: ""}, {act: "dismiss", key: code})), Promise.resolve());
+      return Promise.all(codes.map((code) => ACTIONS.call("/api/act", {action: "dismiss action", task, step: "act", code, reason: "", note: ""}, {act: "dismiss", key: code})));  // 1.9.2 (N5): each call is held on its own and they go together (no reason, as the task page's "No reason"); a chain would wait for the end of each hold
     }
     // The resume of a send chain: the board's own call, then wait (15 s at most) until the row is not paused any more.
-    async function resumeStep(task) {
-      try { await ACTIONS.call("/api/act", {action: "resume", task, step: "act"}, {act: "resume"}); } catch (error) { return {ok: false, text: (error && error.message) || String(error)}; }
+    async function resumeStep(task) {  // 1.9.2 (N5): `hold: false`, a step of a chain: the next one waits for it, so it is not held
+      try { await ACTIONS.call("/api/act", {action: "resume", task, step: "act", hold: false}, {act: "resume"}); } catch (error) { return {ok: false, text: (error && error.message) || String(error)}; }
       SERVE.done(); poll();
       for (let tries = 0; tries < 30; tries++) {
         const row = (rowsOf() || []).find((one) => one.name === task || one.task === task);
@@ -662,6 +653,14 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const post = (button, call) => {
         working(button); said.replaceChildren();
         call().then(mark, (error) => { rested(button); said.replaceChildren(...actBad(error)); });
+        // 1.9.2 (N5): a held call that is undone never ends: the button is given back when the task has nothing on its way any more
+        const began = Date.now(), task = one.task;
+        const look = () => {
+          if (!button.isConnected || Date.now() - began > 120000 || typeof STORE === "undefined" || !STORE.on()) return;
+          if (Date.now() - began > 1500 && !STORE.marks(task).some((item) => STORE.live(item))) { if (button.getAttribute("aria-busy") === "true") rested(button); return; }
+          setTimeout(look, 500);
+        };
+        setTimeout(look, 1500);
       };
       if (one.kind === "new") {
         const go = h("button", {type: "button", class: "act hot live"}, t("super.act.new.go"));
@@ -795,10 +794,17 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       go.addEventListener("click", async () => {
         go.disabled = true; said.replaceChildren();
         if (found[0][0].action === "archive") { SERVE.archive(found.map(([one]) => one.task), ""); go.disabled = false; return; }  // one dialog for all names, as the board's
-        for (const [one, at] of found) {
-          try { await ACTIONS.call("/api/act", {action: one.action, task: one.task, ...(one.action === "review set" ? {n: one.n} : {}), step: "act"}, {act: one.action}); state.done.set(at, stamp()); }
-          catch (error) { said.replaceChildren(h("b", null, one.task + ": "), ...actBad(error)); go.disabled = false; actDraw(state); emit(); return; }
-        }
+        // 1.9.2 (N5): pause and resume are held: all the calls go together, each with its own stamp and Undo (a loop that waited for the end of each hold would take n x 10 s). A call is "done" when the board has done it, not
+        // when it holds it: an Undo leaves the proposal as it was.
+        const late = (one) => (error) => { if (error && (error.notApplied || error.quiet)) return; said.replaceChildren(h("b", null, one.task + ": "), ...actBad(error)); go.disabled = false; actDraw(state); emit(); };
+        const sent = found.map(([one, at]) => {
+          const call = ACTIONS.call("/api/act", {action: one.action, task: one.task, ...(one.action === "review set" ? {n: one.n} : {}), step: "act"}, {act: one.action});
+          call.then(() => { state.done.set(at, stamp()); actDraw(state); emit(); }, () => {});
+          return ACTIONS.placed(call, late(one));
+        });
+        try { await Promise.all(sent); }
+        catch (error) { late(found[0][0])(error); return; }
+        go.disabled = false;
         actDraw(state); emit();
       });
       return h("div", {class: "sa-actrow sa-actall"}, go, said);
@@ -873,7 +879,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     // One item of the board: who it comes from, what it is, its buttons. Its buttons are drawn again only when the row of the task changed what they would be.
     function sigFor(item) {
       const row = rowFor(item.task);
-      return JSON.stringify([item.why, item.actions.map((one) => one.action), row.state, row.chat ? [row.chat.bound, row.chat.why] : null, row.req_unconfirmed || false, row.todo_left || 0, callsOf(item).map((one) => one.code), item.resumable]);
+      return JSON.stringify([item.why, item.actions.map((one) => one.action), row.state, row.chat ? [row.chat.bound, row.chat.why] : null, row.req_unconfirmed || false, row.todo_left || 0, callsOf(item).map((one) => one.code), item.resumable, typeof INTENT !== "undefined" ? INTENT.sigOf(item.task) : ""]);  // 1.9.2 (N5): a held decision of the task changes the buttons into its stamp, and back
     }
     const sigOf = (entry) => sigFor(entry.item);
     // ---------- the held call (1.8.4): its command and code on the card, View, the typed code, Approve ----------
@@ -950,7 +956,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const node = h("div", {class: "sa-call", "data-code": code},
         h("div", {class: "sa-callh"}, h("span", {class: "sa-chip", title: t("desk.outbox.code")}, code), one.system ? h("span", {class: "sa-sys", title: one.verb || ""}, one.system + (one.env && one.env !== "none" ? " · " + one.env : "")) : null, lead ? null : h("span", {class: "sa-ctitle", title: one.title || ""}, one.title || ""),
           h("code", {class: "sa-cmd", title: t("super.call.cmd.tip")}, one.command || "")),
-        h("div", {class: "sa-callgo"}, view, seen, input, yes, no), said, noRow);
+        h("div", {class: "sa-callgo dz-slot"}, view, seen, input, yes, no), said, noRow);
       CTL.add({code, node, arm, born: Date.now()});
       input.addEventListener("input", () => { TYPED.set(code, input.value); arm(); });
       view.addEventListener("click", () => {
@@ -969,7 +975,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         yes.disabled = true; yes.textContent = t("board.serve.working"); said.replaceChildren();
         ACTIONS.call("/api/act", {action: "approve-action", task: item.task, step: "act", code: input.value.trim(), seen: {code, files: VIEWED.get(code) || {}}}, {act: "approve", key: code}).then(() => {  // 1.9.x: the same mark as the task page's Approve (its card shows "working" too)
           const entry = known.get(item.id);
-          if (entry) { entry.clicked = receiptFor("approve-action"); entry.clickedAct = "approve-action"; entry.clickedAt = Date.now(); }
+          if (entry) { entry.clicked = receiptFor("approve-action"); }
           TYPED.delete(code); VIEWED.delete(code);
           SERVE.done(); poll(); emit();
         }, (error) => {
@@ -1035,29 +1041,17 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const box = steerBox(item.task, (words) => send(() => mateSteer(item.task, words), "super.done.steered", t("super.mate.steered", {task: item.task}), box.go, words));
       steer.addEventListener("click", box.toggle);
       stop.addEventListener("click", () => send(() => mateStop(item.task), "super.done.stopped", t("super.mate.stopped", {task: item.task}), stop));
-      return [steer, stop, box.row, said];
+      const held = typeof INTENT !== "undefined" && INTENT.decision ? INTENT.decision(item.task, "stop") : null;  // 1.9.2 (N5): Stop is held like every decision: the stamp stands where the button was
+      return [steer, held ? INTENT.stamp(held, {rank: 1}) : stop, box.row, said];
     }
 
-    // ---------- Accept and close (1.8.4): 10 s in the page, then the accept is sent ----------
-    // The person presses Accept; nothing goes to the server until the countdown ends, so Undo (or a page that is closed) leaves the task open. A task whose held calls still wait asks its second yes at once (the board's window,
-    // which closes at once: that yes is the deliberate one). The state is kept by the item, so the view and the pop-out show the same countdown.
-    const ACCEPT_SECONDS = 10;
-    const COUNT = new Map();  // item id -> {end, timer} while counting down; "sending" once it went
+    // ---------- Accept and close (1.8.4; 1.9.2, N5: held by the board) ----------
+    // The person presses Accept: the board HOLDS the accept for its Undo time (the page-only 10 s countdown that a reload lost is gone: one behaviour everywhere, intent.js). The press is the stamp with its Undo ring where
+    // the button was; the card folds when the board has done it. A task whose held calls still wait asks its second yes at once (the board's window, which keeps its dialog: it is not held).
     const COUNT_BAD = new Map();  // item id -> why the accept was refused
-    function acceptEnd(item) {
-      const state = COUNT.get(item.id);
-      if (!state) return;
-      state.sending = true;
-      ACTIONS.call("/api/act", {action: "accept", task: item.task, step: "act"}, {act: "accept"}).then(() => {  // 1.9.x: worked out behind (actions.js); the countdown line stays ("sending") until the server says done
-        const entry = known.get(item.id);
-        if (entry) entry.clicked = receiptFor("accept");
-        SERVE.done(); poll(); emit();
-        afterSettled(() => !document.querySelector('.sa-accept[data-item="' + item.id + '"]'), () => { COUNT.delete(item.id); emit(); });  // the line stays "sending" until the card is drawn again
-      }, (error) => { COUNT.delete(item.id); COUNT_BAD.set(item.id, (error && error.message) || String(error)); emit(); });
-    }
     function acceptNode(item) {
       const row = rowFor(item.task);
-      const wrap = h("span", {class: "sa-accept", "data-item": item.id});
+      const wrap = h("span", {class: "sa-accept dz-slot", "data-item": item.id});
       const button = h("button", {type: "button", class: "act hot live", "data-act": "accept", "data-label": t("board.action.accept")}, t("board.action.accept"));
       SERVE.running(item.task, "accept", button);  // an accept that goes on behind the page (serve.js) shows "working" here too
       button.addEventListener("click", () => {
@@ -1066,25 +1060,21 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         SERVE.post("/api/act", {action: "accept", task: item.task, step: "preview"}).then((data) => {
           button.disabled = false;
           if ((((data && data.result) || {}).held || []).length) { SERVE.act(button, row, {action: "accept"}); return; }  // calls still wait: the board's window asks first
-          COUNT.set(item.id, {end: Date.now() + ACCEPT_SECONDS * 1000, timer: setTimeout(() => acceptEnd(item), ACCEPT_SECONDS * 1000)});
+          ACTIONS.call("/api/act", {action: "accept", task: item.task, step: "act"}, {act: "accept"}).then(() => {  // ends when the board has done it, after the hold
+            const entry = known.get(item.id);
+            if (entry) entry.clicked = receiptFor("accept");
+            SERVE.done(); poll(); emit();
+          }, (error) => { if (error && (error.notApplied || error.quiet)) return; COUNT_BAD.set(item.id, (error && error.message) || String(error)); draw(); emit(); });
           draw(); emit();
         }, (error) => { button.disabled = false; COUNT_BAD.set(item.id, (error && error.message) || String(error)); draw(); });
       });
-      const undo = h("button", {type: "button", class: "act", title: t("super.accept.tip")}, t("super.accept.undo"));
-      undo.addEventListener("click", () => {
-        const state = COUNT.get(item.id);
-        if (!state || state.sending) return;
-        clearTimeout(state.timer);
-        COUNT.delete(item.id);
-        draw(); emit();
-      });
+      let shown = null;
       function draw() {
-        const state = COUNT.get(item.id), bad = COUNT_BAD.get(item.id);
-        if (state) {
-          const left = Math.max(0, Math.ceil((state.end - Date.now()) / 1000));
-          undo.disabled = Boolean(state.sending);
-          wrap.replaceChildren(h("span", {class: "sa-count", role: "timer", title: t("super.accept.tip")}, t("super.accept.count", {n: left})), " · ", undo);
-        } else wrap.replaceChildren(button, ...(bad ? [h("div", {class: "bad sa-actbad"}, ...SERVE.reasons(bad))] : []));
+        const own = typeof INTENT !== "undefined" && INTENT.decision ? INTENT.decision(item.task, "accept") : null, bad = COUNT_BAD.get(item.id) || "";
+        const sig = own ? own.cid + ":" + own.state : "button:" + bad;
+        if (sig === shown) return;
+        shown = sig;
+        wrap.replaceChildren(...(own ? [INTENT.stamp(own, {rank: 1})] : [button, ...(bad ? [h("div", {class: "bad sa-actbad"}, ...SERVE.reasons(bad))] : [])]));
       }
       draw();
       let ticks = 0;
@@ -1100,7 +1090,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         mateStop(item.task).then(() => { const entry = known.get(item.id); if (entry) entry.clicked = t("super.done.stopped"); addSys(t("super.mate.stopped", {task: item.task})); poll(); emit(); restWhenSettled(button); },
           (error) => { rested(button); said.replaceChildren(...actBad(error)); });
       });
-      return [button, said];
+      const held = typeof INTENT !== "undefined" && INTENT.decision ? INTENT.decision(item.task, "stop") : null;  // 1.9.2 (N5)
+      return [held ? INTENT.stamp(held, {rank: 1}) : button, said];
     }
     // Autorun stopped: "Start autorun..." opens the board's own Start form in this page (autorun.js, as the task page does); the person types the code there, the card never does.
     function autorunStart(row, one) {
@@ -1122,7 +1113,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         const button = actionButton(row, one);
         button.dataset.act = one.action;
         button.dataset.settle = String(SETTLE_MS);
-        button.addEventListener("click", () => { const entry = known.get(item.id); if (entry) { entry.clicked = receiptFor(one.action); entry.clickedAct = one.action; entry.clickedAt = Date.now(); } holdAfterMark(button, item.task); });  // what the receipt says if this settles it (a window the person closes settles nothing: the next poll says so)
+        button.addEventListener("click", () => { const entry = known.get(item.id); if (entry) { entry.clicked = receiptFor(one.action); } holdAfterMark(button, item.task); });  // what the receipt says if this settles it (a window the person closes settles nothing: the next poll says so)
         nodes.push(button);
       }
       return nodes;
@@ -1374,38 +1365,9 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     oneBack.addEventListener("click", closeOne);
     oneName.addEventListener("click", () => { if (typeof TASKWIN !== "undefined" && TASKWIN.open) TASKWIN.open(oneTask); else if (options.front) options.front(oneTask); });
     document.addEventListener("keydown", (event) => { if (oneTask && event.key === "Escape" && !event.defaultPrevented && sv.isConnected && !sv.hidden && !document.querySelector(".shade")) { event.preventDefault(); closeOne(); } });
-    // F27: a wait the person handled shows a green word and counts down (5 s; 10 s after an action that needed a code), with Undo while the board's record allows one, then it folds into its dim line.
-    const CODE_ACTS = new Set(["approve-action", "approve-plan", "approve-promote", "confirm-req", "recover", "review extend", "review waive", "review dismiss"]);
-    const NOUNDO = {none: "super.handled.noundo", many: "super.handled.noundo.many", unknown: "super.handled.noundo.unknown"};
-    function undoFor(entry, slot) {  // the one matching press of today's record (undoPick): its Undo; else Done, and the hover says why
-      const none = (why) => slot.replaceChildren(h("span", {class: "sa-noundo", title: t(NOUNDO[why] || NOUNDO.unknown)}, t("super.handled.final")));
-      SERVE.call("/api/super/day", {}, 20).then((answer) => {
-        const pick = undoPick(answer && answer.rows, entry.item.task, entry.clickedAct || "", entry.clickedAt ? entry.clickedAt - 5000 : 0);
-        if (pick.cid) slot.replaceChildren(SUPERFEED.undoButton(pick.cid, "undo", t("super.feed.undo"), t("super.handled.undo.tip"), false));
-        else none(pick.why);
-      }, () => none("unknown"));
-    }
-    function handledNode(one) {
-      const entry = one.entry, node = entry.node, code = CODE_ACTS.has(entry.clickedAct || "");
-      const word = String(entry.receipt || "").replace(/^[\u2713\u2192]\s*/, "").replace(/\s\u00b7\s\d\d:\d\d$/, "") || t("super.center.handled");
-      node.classList.add("handled");
-      entry.why.className = "sa-why ok";
-      entry.why.replaceChildren(h("i", {class: "sa-wdot", "aria-hidden": "true"}), word);
-      entry.waited.textContent = "";
-      for (const part of node.querySelectorAll(".sa-pv, .sa-xtra, .sa-more, .sa-reply")) part.hidden = true;
-      const slot = h("span", {class: "sa-hundo"});
-      if (code) slot.append(h("span", {class: "sa-noundo", title: t("super.handled.noundo.code")}, t("super.handled.final")));
-      else undoFor(entry, slot);
-      entry.acts.replaceChildren(slot);
-      entry.acts.hidden = false;
-      const box = SUPERFOLD.wrap("handled:" + one.key, node, word, [], 0, {ms: code ? 10000 : 5000, line: () => { const dim = dimRow(one); const at = noteRows.get(one.key); if (at) at.node = box; return dim; }});
-      box.dataset.task = one.task;
-      box.dataset.nid = one.key;
-      return box;
-    }
+    // 1.9.2 (N5): the F27 fold of a handled wait (a green word that counted down 5 s, 10 s after a code, with an Undo looked up in Today's record) is gone: it looked like an Undo window and was none (the Undo was never offered:
+    // the record carried it only for the super agent's own presses). The person's press is held by the board now, the Undo is the held call's own (intent.js), and a wait that is handled goes straight to its dim line.
     function fold(entry, next) {
-      const counting = COUNT.get(entry.item.id);
-      if (counting) { clearTimeout(counting.timer); COUNT.delete(entry.item.id); }  // a card that left takes its countdown with it
       entry.done = true;
       entry.waited.textContent = "";
       // The task has another wait now (a row has one): it is not settled, it moved on. The person's own click is still the better thing to say.
@@ -1525,11 +1487,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       } else {
         const sig = JSON.stringify([one.kind, one.task, one.note && one.note.said, one.summary, one.note && one.note.handled, one.entry && one.entry.receipt, Math.floor(Date.now() / 60000)]);
         if (row.live || !row.node || row.sig !== sig) {
-          const just = row.live && one.entry && one.entry.node && typeof SUPERFOLD !== "undefined";
-          const spot = just && row.node && row.node.isConnected ? h("i", {hidden: ""}) : null;  // the card moves into its countdown box: keep its place
-          if (spot) row.node.replaceWith(spot);
-          const next = just ? handledNode(one) : dimRow(one);
-          if (spot) spot.replaceWith(next); else if (row.node && row.node.isConnected) row.node.replaceWith(next);
+          const next = dimRow(one);
+          if (row.node && row.node.isConnected) row.node.replaceWith(next);
           row.node = next;
           row.sig = sig;
           row.at = 0;
@@ -2415,6 +2374,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       teamVer = ver;
       drawTeam(mates, served);
       markBusy();
+      if (typeof cardsFollow === "function") cardsFollow();  // 1.9.2 (N5): the cards' buttons follow the held decisions in this frame
     });  // an intent came or went (this page's press, another tab's, the super agent's): the avatars show it in this frame (drawTeam does nothing when nothing changed)
     // 1.9.x: with the store on, a change of the rows asks for the queue at once; the timer stays as the fallback. Never two at a time: a change that comes meanwhile asks once more.
     if (typeof STORE !== "undefined") {
@@ -2544,5 +2504,5 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     return {node: sv, centre: setCentre, show, hide, superOnly: (on) => { if (on === undefined) return superOnly; setSuperOnly(on); return superOnly; }, heard: () => heard, note: () => (heard ? "" : failed || t("board.enter.checking")), subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }, setVscode: (status) => { vsDown = Boolean(status) && !status.ready; if (shown) { drawStatus(); drawBanner(); drawInput(); applyMood(); } emit(); }};
   }
 
-  return {create, waiting, planNotes, waitLines, undoPick};
+  return {create, waiting, planNotes, waitLines};
 })();

@@ -208,6 +208,8 @@ function homeMark() {
       else if (DATA.serve && row.status !== "new") { main = h("button", {type: "button", class: "act hot live br-main", title: [waitText(row), waitTip(row)].filter(Boolean).join("\n")}, t("br.open")); main.addEventListener("click", () => openTask(row)); }
     }
     if (main && hot && !main.getAttribute("title") && !main.disabled) main.title = [waitText(row), waitTip(row)].filter(Boolean).join("\n");  // what the button answers, on hover and on a long press
+    const own = typeof INTENT !== "undefined" && INTENT.decided ? INTENT.decided(row.name) : null;  // 1.9.2 (N5): a decision of this task is held: the row's one place for it is the stamp, whichever button (or ⋯ item) it was pressed on
+    if (own) main = INTENT.stamp(own, {rank: 1, cls: "br-main"});
     const rest = items.filter((item) => !used.has(item));
     const common = rest.filter((item) => !DANGER.includes(item.action) && CONTROLS.includes(item.action) === false);
     const controls = rest.filter((item) => CONTROLS.includes(item.action) && !DANGER.includes(item.action));
@@ -475,6 +477,8 @@ function homeMark() {
 
   // 1.9.x views: begin
   let raw = rows;  // 1.9.2 (U8): what the board sent last (the identity of its rows is what `apply` compares)
+  let shiftPressed = "";  // 1.9.2 (N5): the Off work / Back to work this page pressed: it locks the list (`shifting`) when the board starts to work it out, not while it holds it
+  if (typeof STORE !== "undefined" && STORE.onActs) STORE.onActs((event) => { if (event && event.state === "accepted" && shiftPressed && event.action === shiftPressed) { shifting = shiftPressed; shiftPressed = ""; } });
   let shifting = "";  // 1.9.2 (U16): the name of the Off work / Back to work call that is on its way; the list is not drawn anew until it is done (releaseShift)
   // The rows come from STORE in the frame they change, and nothing asks /api/board. A page with no store (a saved copy) draws what it was saved with.
   const stored = () => typeof STORE !== "undefined" && STORE.on();
@@ -536,7 +540,7 @@ function homeMark() {
     const check = () => {
       const open = stored() && STORE.marks("", action).some((item) => STORE.live(item) && item.state !== "done");
       if (open && Date.now() - began < 4000) { setTimeout(check, 200); return; }
-      shifting = "";
+      shifting = ""; shiftPressed = "";
       keepOrder = true;
       try { follow(); } finally { keepOrder = false; }
     };
@@ -549,19 +553,21 @@ function homeMark() {
     const off = rows.filter((row) => row.status === "open" && !row.paused_since && !row.autorun && (stateOf(row, live) !== "working" || realWait(row))).length;
     const on = rows.filter((row) => row.status === "open" && row.paused_by === "offwork").length;
     const button = (action, count, iconName, label, hint) => {
+      const own = typeof INTENT !== "undefined" && INTENT.decision ? INTENT.decision("", action) : null;  // 1.9.2 (N5): held: the stamp with its Undo ring stands where the button was
+      if (own) return INTENT.stamp(own, {rank: 1, cls: "shift-btn"});
       const words = t(label, {count});
       const node = h("button", {type: "button", class: "ibtn shift-btn" + (count ? "" : " zero"), title: words + "\n" + t(hint), "aria-label": words}, uiIcon(iconName, 17), count ? h("span", {class: "cnt"}, String(count)) : null);
       if (!count || (typeof STORE !== "undefined" && STORE.on() && STORE.marks("", action).some((item) => STORE.live(item) && item.state !== "done"))) node.disabled = true;
       node.addEventListener("click", () => {
         if (!canShift) { copyCommand(node, cli + " task " + action); return; }
         node.disabled = true;
-        shifting = action;  // 1.9.2 (U16): the counts and the rows keep what they show until the whole action is done; they change once, then
-        ACTIONS.call("/api/act", {action, task: "", step: "act"}, {act: action}).then((data) => {
+        shiftPressed = action;  // 1.9.2 (U16): the counts and the rows keep what they show until the whole action is done; they change once, then. 1.9.2 (N5): from the moment the board works it out, not while it holds it (the stamp is drawn meanwhile)
+        ACTIONS.call("/api/act", {action, task: "", step: "act"}, {act: action}).then((data) => {  // it ends when the board has worked it out (after the hold): the text of the answer is drawn then
           const board = (data && data.result && data.result.board) || {};
           said.textContent = board.text || (data && data.result && data.result.next) || ""; said.title = board.tip || "";
           releaseShift(action);
           return refresh();
-        }, (error) => { said.textContent = error.message || String(error); said.title = ""; node.disabled = false; releaseShift(action); });
+        }, (error) => { said.textContent = error.message || String(error); said.title = ""; node.disabled = false; releaseShift(action); });  // a cancelled one never ends: nothing was locked
       });
       return node;
     };

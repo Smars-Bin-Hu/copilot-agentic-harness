@@ -4,7 +4,10 @@
   "acct.js": {
    "/api/copilot-account": 1
   },
-  "actions.js": {},
+  "actions.js": {
+   "/api/cancel": 1,
+   "/api/extend": 1
+  },
   "autorun.js": {
    "/api/autorun": 1,
    "/api/autorun/answers": 1,
@@ -122,9 +125,9 @@
    "/api/send": 2
   },
   "serve.js": {
-   "/api/act": 5,
-   "/api/archive": 2,
-   "/api/close": 3,
+   "/api/act": 6,
+   "/api/archive": 3,
+   "/api/close": 5,
    "/api/pair": 1,
    "/api/reopen": 1,
    "/api/send": 1,
@@ -151,6 +154,7 @@
    "/api/status": 1
   },
   "store.js": {
+   "/api/held": 1,
    "/api/look": 1,
    "/api/state": 1,
    "/api/stream": 1
@@ -174,7 +178,6 @@
    "/api/stop": 1,
    "/api/super": 1,
    "/api/super/ask": 1,
-   "/api/super/day": 1,
    "/api/super/preview": 3,
    "/api/super/pulse": 1,
    "/api/super/settings": 2,
@@ -373,7 +376,7 @@
   },
   "serve.js": {
    "/api/act": {
-    "count": 2,
+    "count": 3,
     "reason": "a read or a preview that changes nothing; sent at once, the person waits for the outcome (rows: serve.act.accept, serve.act.approve-action, serve.act.approve-plan, serve.act.approve-promote and more)"
    },
    "/api/archive": {
@@ -381,7 +384,7 @@
     "reason": "a read or a preview that changes nothing; sent at once, the person waits for the outcome (rows: serve.archive.check, serve.archive.go)"
    },
    "/api/close": {
-    "count": 2,
+    "count": 3,
     "reason": "a read or a preview that changes nothing; sent at once, the person waits for the outcome (rows: serve.close.go, serve.close.preview, serve.close.steps)"
    }
   },
@@ -708,7 +711,9 @@
     ]
    },
    "/api/cancel": {
-    "no_caller": "1.9.2 (N5): the board's hold of the person's decisions (HOLD-API.md); the pages call it in step 3.2, which replaces this reason with its callers"
+    "callers": [
+     "actions.js"
+    ]
    },
    "/api/chatconfig": {
     "callers": [
@@ -774,7 +779,9 @@
     ]
    },
    "/api/extend": {
-    "no_caller": "1.9.2 (N5): the board's hold of the person's decisions (HOLD-API.md); the pages call it in step 3.2, which replaces this reason with its callers"
+    "callers": [
+     "actions.js"
+    ]
    },
    "/api/file": {
     "callers": [
@@ -802,7 +809,9 @@
     ]
    },
    "/api/held": {
-    "no_caller": "1.9.2 (N5): the board's hold of the person's decisions (HOLD-API.md); the pages call it in step 3.2, which replaces this reason with its callers"
+    "callers": [
+     "store.js"
+    ]
    },
    "/api/hook-ack": {
     "callers": [
@@ -1019,7 +1028,6 @@
    },
    "/api/super/day": {
     "callers": [
-     "super.js",
      "superday.js"
     ]
    },
@@ -1195,7 +1203,7 @@
     "reason": "while the stream carries `task:<name>` (STORE.sideOk) this asks nothing (rows: desk.pull.poll)"
    },
    "setInterval": {
-    "count": 2,
+    "count": 1,
     "reason": "setInterval 250 ms countTick: counts the green card down and folds it (display only, no request) (rows: desk.pull.starting, plumbing)"
    }
   },
@@ -1215,8 +1223,8 @@
   "highlight.js": {},
   "intent.js": {
    "setInterval": {
-    "count": 1,
-    "reason": "INTENT clockOn (intent.js:48): one 1 s interval for every clock of an intent on the page (the seconds waite... (rows: plumbing)"
+    "count": 2,
+    "reason": "INTENT clockOn (one 1 s interval for every clock of an intent on the page: the seconds waited, display only) and dzClockOn (one 100 ms interval while a stamp of a held decision is on the page: the countdown ring and edge, the card around the stamp, the pointer resting on the card, which asks the board to wait through ACTIONS.extend; it stops when no stamp is left) (rows: plumbing)."
    }
   },
   "kbatlas.js": {},

@@ -283,7 +283,12 @@ const SERVE = (function () {
   }
 
   // Archive closed tasks: the folder (the one kept, or a path to type), what would move, then the move. One way: the window says so in a red bar, and its focus is on Cancel.
+  // 1.9.2 (N5): with a kept folder the press is held at once (the Undo is the confirm); the window is the form that asks for a folder, only when there is none.
   function archive(names, keptFolder) {
+    if (keptFolder && !names.some((name) => ACTIONS.marked(name, "archive"))) {
+      ACTIONS.placed(ACTIONS.call("/api/archive", {tasks: names, to: keptFolder, remember: false, step: "act"}, {act: "archive", tasks: names, task: names[0]}), lateFailure).then(() => done(), failed);
+      return;
+    }
     const to = h("input", {type: "text", class: "code fm-in", autocomplete: "off", spellcheck: "false", placeholder: t("board.archive.to"), value: keptFolder || "", "aria-label": t("board.archive.to"), title: t("board.archive.need")});
     const remember = h("input", {type: "checkbox"});
     remember.checked = !keptFolder;
@@ -316,7 +321,7 @@ const SERVE = (function () {
     });
     go.addEventListener("click", () => {
       const back = waiting(go, t("board.serve.working"));
-      ACTIONS.call("/api/archive", body("act"), {act: "archive", tasks: names, task: names[0]}).then(() => { view.close(); done(); },  // 1.9.x: worked out behind: the window says "Working…" until the server says done; the rows of these tasks show it too
+      ACTIONS.placed(ACTIONS.call("/api/archive", body("act"), {act: "archive", tasks: names, task: names[0]}), lateFailure).then(() => { view.close(); done(); },  // 1.9.x: worked out behind: the window says "Working…" until the server says done; the rows of these tasks show it too
         (error) => { said.replaceChildren(...reasons(error.message)); back(); });
     });
   }
@@ -324,7 +329,17 @@ const SERVE = (function () {
   // Close a task. All steps ticked: one confirm. Steps left: what the person says goes to the agent, which ticks and notes them and closes the task; or the board closes it now and keeps the words in TODO.md.
   // (forms d41-d46) The long sentence is the title's hover card; a quiet agent and a missing result file are amber bars; the calls that still wait are one line with a shield and their list under it;
   // the open TODO steps are a button that lists them. The focus is on Cancel: closing is not undone here.
+  // 1.9.2 (N5): the press goes straight into the held look (the Undo is the confirm). The window stays only where the person has a choice to make: calls that still wait (the second yes, "Void them and close"), and steps
+  // left in TODO (close now, or tell the agent first).
   function close(row) {
+    if (running(row.name, "close") || ACTIONS.marked(row.name, "close")) return;
+    post("/api/close", {task: row.name, step: "preview"}).then((data) => {
+      const calls = (data.result && data.result.held) || [];
+      if (calls.length || row.todo_left) return closeWindow(row);
+      ACTIONS.placed(ACTIONS.call("/api/close", {task: row.name, reason: ""}, {act: "close"}), lateFailure).then(() => done(), failed);
+    }).catch(failed);
+  }
+  function closeWindow(row) {
     const said = h("div", {class: "bad"});
     const steps = h("ul", {class: "fm-steps"});
     const go = h("button", {class: "act primary", type: "button", title: row.todo_left ? t("ui.form.close.now.tip") : null}, t(row.todo_left ? "board.close.direct" : "board.close.go"));
@@ -366,11 +381,14 @@ const SERVE = (function () {
     }
     go.addEventListener("click", () => {
       const back = waiting(go, t("board.serve.working"));
-      ACTIONS.call("/api/close", {task: row.name, reason: words ? words.value.trim() : "", ...(listed.length ? {void: true, voids: listed} : {})}, {act: "close"}).then(() => { view.close(); done(); },  // 1.9.x: worked out behind (actions.js)
+      ACTIONS.placed(ACTIONS.call("/api/close", {task: row.name, reason: words ? words.value.trim() : "", ...(listed.length ? {void: true, voids: listed} : {})}, {act: "close"}), lateFailure).then(() => { view.close(); done(); },  // 1.9.x: worked out behind (actions.js); 1.9.2 (N5): a close without a void is held, its window closes when it is placed
         (error) => { said.replaceChildren(...reasons(error.message)); back(); });
     });
   }
 
+  // 1.9.2 (N5): a held decision is placed when the board answers (`ACTIONS.placed`): its window closes then. If it fails when the board works it out, ten seconds later, no window is left to say so: the "Not done" window does
+  // (a refusal because the state had already changed is the neutral line of the intent, as ever).
+  const lateFailure = (error) => { if (error && (error.notApplied || error.quiet)) return; failed(error); };
   // A slow approval must not block the page (1.8.25). The task+action that waits for the server is kept here, not on a button: the board, the task page and the super queue draw their buttons again every few seconds,
   // and each new button asks `running` for its state. The page itself is never held (`busy` stays false); only the button of that task+action says "working" and cannot be pressed again.
   const LATE = 700;  // a window with a Confirm button stays at most this long (ms) while the server has not answered; then it closes and the action goes on behind the page
@@ -472,7 +490,7 @@ const SERVE = (function () {
   function accept(button, row, body) {
     if (running(row.name, "accept") || ACTIONS.marked(row.name, "accept")) return;
     hold(row.name, "accept", button);
-    const close = (void_, codes) => ACTIONS.call("/api/act", {...body, step: "act", ...(void_ ? {void: true, voids: codes || []} : {})}, {act: "accept"});  // 1.9.x: worked out behind: the button is "working" now, the page changes when the server says done (actions.js)
+    const close = (void_, codes) => ACTIONS.placed(ACTIONS.call("/api/act", {...body, step: "act", ...(void_ ? {void: true, voids: codes || []} : {})}, {act: "accept"}), lateFailure);  // 1.9.2 (N5): held, and placed when the board says so  // 1.9.x: worked out behind: the button is "working" now, the page changes when the server says done (actions.js)
     post("/api/act", {...body, step: "preview"}).then((data) => {
       const calls = (data.result && data.result.held) || [];
       if (!calls.length) return close(false).then(() => { release(row.name, "accept"); done(); });
@@ -494,8 +512,9 @@ const SERVE = (function () {
     if (item.action === "accept") return accept(button, row, body);
     if (free(item.action)) {
       if (running(row.name, item.action)) return;  // 1.9.x: Pause and Resume are worked out behind too (actions.js): while the call is on its way the button says "working" and cannot be pressed again
-      hold(row.name, item.action, button);
-      ACTIONS.call("/api/act", {...body, step: "act"}, {act: item.action}).then(() => { releaseWhenSettled(row.name, item.action); done(); }, (error) => { release(row.name, item.action); failed(error); });  // the mark keeps a button drawn again "working" until the row shows it
+      // 1.9.2 (N5): held decisions are drawn by their stamp (intent.js), not painted "working" here; a call the board does not hold (hold 0) is the old look beside the state
+      if (!ACTIONS.holdable("/api/act", {...body, step: "act"})) hold(row.name, item.action, button);
+      ACTIONS.placed(ACTIONS.call("/api/act", {...body, step: "act"}, {act: item.action}), lateFailure).then(() => { releaseWhenSettled(row.name, item.action); done(); }, (error) => { release(row.name, item.action); failed(error); });  // the mark keeps a button drawn again "working" until the row shows it
       return;
     }
     // The preview works the plan out (git on every repository): it can take long. The button says so and cannot be pressed again; the page keeps working meanwhile (1.8.25).
@@ -564,7 +583,7 @@ const SERVE = (function () {
       const code = input.value.trim(), asleep = Boolean(quiet && quiet.checked);
       // The model is kept for the task first (only when it changed; a brain level instead goes with the approval itself, API §3); then the approval. The server may be slow (git): the window stays 700 ms, then the action goes on behind the page.
       const first = pick && !asleep ? pick.apply() : Promise.resolve();
-      const request = first.then((extra) => ACTIONS.call("/api/act", {...body, step: "act", code, ...(asleep ? {no_wake: true} : {}), ...(extra && typeof extra.think === "number" ? {think: extra.think} : {})}, {act: item.action}));  // 1.9.x: worked out behind (actions.js); the window still shows a refusal in itself
+      const request = first.then((extra) => ACTIONS.placed(ACTIONS.call("/api/act", {...body, step: "act", code, ...(asleep ? {no_wake: true} : {}), ...(extra && typeof extra.think === "number" ? {think: extra.think} : {})}, {act: item.action}), lateFailure));  // 1.9.2 (N5): held; the window closes when the board has placed it  // 1.9.x: worked out behind (actions.js); the window still shows a refusal in itself
       settle(view, request, row.name, item.action, button, {
         stay: (error) => { said.replaceChildren(...reasons(error.message)); back(); no.disabled = false; sync(); },
         again: (error) => codeWindow(button, row, item, body, data, code, asleep, error.message)});

@@ -37,6 +37,7 @@ const COMPANION = (function () {
     // ---------- the document of the window ----------
     for (const node of document.querySelectorAll("style, link[rel=stylesheet]")) doc.head.append(doc.importNode(node, true));
     doc.title = t("super.name");
+    if (typeof INTENT !== "undefined" && INTENT.watch) { INTENT.watch(doc); pip.addEventListener("pagehide", () => INTENT.unwatch(doc)); }  // 1.9.2 (N5): the stamps of a held decision count and fold in this window too
     const copyLook = () => { for (const name of ["data-theme", "class", "lang"]) { const value = main.getAttribute(name); if (value === null) doc.documentElement.removeAttribute(name); else doc.documentElement.setAttribute(name, value); } };
     copyLook();
     const look = new MutationObserver(copyLook);

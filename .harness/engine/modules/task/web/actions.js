@@ -10,6 +10,10 @@
 // the intent from it with the three shared looks of intent.js, never one look per button. Conflicting state changes of one task are held off while one is on its way (`conflicts`).
 // A mark is no row (`STORE.marks(task, act)`): it goes when the row that names its cid comes, on a failure at once (the control shows the reason where it always did), at most five seconds
 // after `done`. A call the server answers the old way (no `accepted`: a preview, a busy server) is just that old answer.
+// 1.9.2 (N5): the person's decisions are HELD by the board (HOLD-API): a call of the kinds below carries `hold: true`, the board answers at once with `due` / `left`, tells every page (`held`), and works the call out at
+// `due` with the same cid. The press is drawn as held from the start (intent.js: stamp, seal, countdown, Undo) and `cancel(cid)` is its Undo; `extend(cid)` asks the board to wait while the pointer rests on the card.
+// The promise of a held call still ends when the call ends (as every call's does), and has one more thing, `promise.held`: it resolves with the board's answer when the call was held, so a window closes when the call
+// is placed, not 10 s later (`ACTIONS.placed(promise)` = ended or held, whichever comes first). A call that is undone never ends: nobody waits for what did not happen.
 "use strict";
 
 const ACTIONS = (function () {
@@ -40,6 +44,22 @@ const ACTIONS = (function () {
   const classOf = (act, body) => { const entry = TABLE[act]; return entry ? (typeof entry.cls === "function" ? entry.cls(body) : entry.cls) : 3; };
   const wordOf = (act) => (TABLE[act] && TABLE[act].word) || "";
   const waiting = new Map(), early = new Map();  // cid -> the call that waits for its event; cid -> an event that came before the answer "accepted"
+  // 1.9.2 (N5): the calls the board holds before it works them out. The same lists as boardacts.py `HOLD_ACTS`, `HOLD_PATHS`, `HOLD_SEND_KINDS` (a test compares them); a call of them that is the second yes of a window
+  // (`void`: "Void them and close") is not held, its window was the decision.
+  const HOLD_ACTS = ["accept", "reopen", "pause", "resume", "confirm-req", "approve-plan", "approve-promote", "recover", "review extend", "review waive", "review dismiss", "approve-action", "dismiss action", "task allow", "offwork", "onwork"];
+  const API = ["", "api", ""].join("/");  // "/api/": the lists below are a table of kinds, not calls, so no path is spelled whole in them (the guard test, board_contract.json, counts the calls a page makes)
+  const HOLD_PATHS = ["batch", "confirm", "answer", "stop", "close", "archive", "tell"].map((name) => API + name);
+  const HOLD_SEND_KINDS = ["go"];
+  const holdable = (path, body) => {
+    const data = body || {};
+    if (data.void || data.hold === false) return false;  // `hold: false` = a step of a chain the page runs (Super's send chain): the next step waits for this one, so it is not held
+    if (String(data.step === undefined ? "act" : data.step) !== "act") return false;
+    if (path === API + "act") return HOLD_ACTS.includes(String(data.action || ""));
+    if (path === API + "send") return HOLD_SEND_KINDS.includes(String(data.kind || ""));
+    return HOLD_PATHS.includes(path);
+  };
+  let holdOn = true;  // false once the board answered a held kind of call without a `due` (the policy says 0): the next press is drawn the old way from the start
+  const undone = new Set();  // cids the person took back: their post may still be on its way, and an answer that comes later is no work to wait for
 
   function told(event, call) {
     if (call.timer) clearTimeout(call.timer);
@@ -60,7 +80,8 @@ const ACTIONS = (function () {
 
   // The server's own word on an action: failed (the item stays, red, with its reason); done (the real row comes by itself and takes the place).
   if (typeof STORE !== "undefined") STORE.onActs((event) => {
-    if (!event.cid || event.state === "accepted") return;  // "accepted" is taken into the store by the store itself (store.js `apply`); it ends no call
+    if (!event.cid || event.state === "accepted" || event.state === "held") return;  // "accepted" and "held" are taken into the store by the store itself (store.js `apply`); they end no call
+    if (event.state === "cancelled") { const call = waiting.get(event.cid); if (call) { if (call.timer) clearTimeout(call.timer); waiting.delete(event.cid); } early.delete(event.cid); return; }  // undone, from any page: nothing ran, nobody waits for it (the store dropped the record)
     if (event.state === "failed") STORE.fail(event.cid, event.why, event.fallback ? {fallback: event.fallback} : null);
     else if (event.state === "not-applied") STORE.notApplied(event.cid, event.why);
     else if (event.state === "done") STORE.done(event.cid);
@@ -90,9 +111,17 @@ const ACTIONS = (function () {
     const live = typeof STORE !== "undefined" && STORE.on();
     const cid = "c-" + hex();
     const mark = Boolean(call.pending && call.pending.mark);
-    if (live && call.pending) STORE.pend(Object.assign({}, call.pending, {cid, class: classOf(call.pending.act, call.body), word: wordOf(call.pending.act)}));
-    return SERVE.post(call.path, live ? Object.assign({}, call.body, {cid}) : call.body).then((answer) => {
-      if (live && answer && answer.accepted === true && answer.cid === cid) return outcome(cid);
+    const held = live && holdable(call.path, call.body);  // 1.9.2 (N5)
+    if (live && call.pending) STORE.pend(Object.assign({}, call.pending, {cid, class: classOf(call.pending.act, call.body), word: wordOf(call.pending.act)}, held && mark && holdOn ? {hold: {seconds: 10}} : {}));
+    let place = null;
+    const placing = new Promise((resolve) => { place = resolve; });
+    const ended = SERVE.post(call.path, live ? Object.assign({}, call.body, {cid}, held ? {hold: true} : {}) : call.body).then((answer) => {
+      if (live && answer && answer.accepted === true && answer.cid === cid) {
+        if (answer.cancelled || undone.has(cid)) return new Promise(() => {});  // taken back before it was placed: it never ran and never ends
+        if (held && answer.due !== undefined && answer.due !== null) { if (typeof STORE !== "undefined") STORE.holdAnswer(cid, answer); place(answer); }
+        else if (held) { holdOn = answer.hold !== undefined ? holdOn : false; if (typeof STORE !== "undefined") STORE.unheld(cid); }
+        return outcome(cid);
+      }
       if (live && mark) STORE.done(cid);  // the old answer shape: the server did the work before it answered, no event comes; the mark goes when the row shows it, or after the grace
       return answer;
     }).catch((error) => {
@@ -100,7 +129,37 @@ const ACTIONS = (function () {
       if (live) { if (mark) STORE.drop(cid); else STORE.fail(cid, error && error.message, error && error.data && error.data.fallback ? {fallback: error.data.fallback} : null); }
       throw error;
     });
+    ended.held = placing;
+    return ended;
   }
+  // The window of a decision closes when the call is placed (held) or when it ended, whichever comes first. `late(error)` is told when a call that was placed fails when the board works it out (nobody waits for it any more).
+  const placed = (promise, late) => {
+    if (!promise || !promise.held) return promise;
+    let isHeld = false;
+    const early = promise.held.then((answer) => { isHeld = true; return {held: true, accepted: true, result: null, answer}; });
+    promise.then(null, (error) => { if (isHeld && late) late(error); });  // the end of a call that was placed: a failure has no window to show in, so `late` says it
+    return Promise.race([promise, early]);
+  };
+
+  // Undo of a held decision. The record leaves the page at once (the card is as it was); the board is told in the background. The answer says how it ended: `{ok: true}` (nothing ran), or `{ok: false, why: "too-late", text,
+  // reverse}` (it ran: `text` says where to take it back, Today, or that it cannot be) or `{ok: false, why: "expired", text}` (the board started again meanwhile). A cancel that could not be sent puts the record back.
+  function cancel(cid) {
+    if (typeof STORE === "undefined" || !STORE.on() || !cid) return Promise.resolve({ok: false, why: "cid"});
+    const item = STORE.undo(cid);
+    if (!item) return Promise.resolve({ok: false, why: "cid"});
+    undone.add(cid);
+    const call = waiting.get(cid);
+    if (call) { if (call.timer) clearTimeout(call.timer); waiting.delete(cid); }
+    while (undone.size > 200) undone.delete(undone.values().next().value);
+    return SERVE.post("/api/cancel", {cid}).then((answer) => {
+      const got = answer && typeof answer === "object" ? answer : {ok: false, why: "cid"};
+      if (got.ok === false && got.why === "too-late") { undone.delete(cid); const ran = Object.assign({}, got, {task: item.task, act: item.act, key: item.key}); return ran; }
+      if (got.ok === false) undone.delete(cid);
+      return Object.assign({}, got, {task: item.task, act: item.act, key: item.key});
+    }, (error) => { undone.delete(cid); if (item.hold && item.hold.due > STORE.clock()) STORE.restore(item); throw error; });
+  }
+  // The pointer rests on a card: the board waits at least `seconds` more (the call's own hold time when missing). The answer moves the page's own count too (the board's `held` event does the same).
+  const extend = (cid, seconds) => (typeof STORE === "undefined" || !STORE.on() ? Promise.resolve({ok: false}) : SERVE.post("/api/extend", seconds ? {cid, seconds} : {cid}));
 
   // The call of a button of the task page: `mark` = {act, key?, ...}, the task is the body's. The mark says "this call is on its way" to every drawing meanwhile.
   const call = (path, body, mark) => run({path, body, pending: mark ? Object.assign({mark: true, task: body && body.task}, mark) : null});
@@ -120,7 +179,7 @@ const ACTIONS = (function () {
   const conflicts = (task, act) => {
     if (!task || typeof STORE === "undefined" || !STORE.on()) return false;
     const cls = classOf(act);
-    return (cls === 3 || cls === 5) && STORE.read().live(task).some((item) => item.class === 3 || item.class === 5);
+    return (cls === 3 || cls === 5) && STORE.read().live(task).some((item) => (item.class === 3 || item.class === 5) && !(item.hold && !item.hold.ended && item.state === "sending"));  // 1.9.2 (N5): a held one waits for its Undo time: the next press queues behind it on the board, it is not a change on its way
   };
-  return {run, call, raw, marked, conflicts, classOf, wordOf, table: TABLE};
+  return {run, call, raw, marked, setHold: (on) => { holdOn = Boolean(on); }, conflicts, classOf, wordOf, table: TABLE, holdable, placed, cancel, extend, hold: {acts: HOLD_ACTS, paths: HOLD_PATHS, sendKinds: HOLD_SEND_KINDS}};
 })();

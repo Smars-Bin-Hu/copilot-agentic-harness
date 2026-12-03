@@ -266,7 +266,7 @@ assert.strictEqual(waiting(rows), 2);                   // a go-* mark waits, a 
 
 class MessagesTests(unittest.TestCase):
     KEYS = ["board.state.word." + name for name in ("working", "waiting", "error", "paused", "quiet", "unheld", "closed", "new", "broken")] + [
-        "board.state.stuck.tip", "board.state.stale", "board.dialog.moved.stop", "board.dialog.moved.answer", "board.dialog.moved.approve", "board.ready.restart.title", "board.ready.restart.sub",
+        "board.state.stuck.tip", "board.state.stale", "board.dialog.moved.answer", "board.dialog.moved.approve", "board.ready.restart.title", "board.ready.restart.sub",
         "super.why.go", "super.head.paused", "super.head.paused.tip"]
 
     def test_the_new_words_are_in_both_languages_and_in_a_prefix_the_page_carries(self) -> None:
@@ -326,11 +326,9 @@ assert.strictEqual(shut.dataset.moved, undefined);
 delete rows.a; guardAll(); assert.strictEqual(box.dataset.moved, undefined);
 """)
 
-    def test_the_stop_allow_answer_and_approval_windows_are_guarded_by_what_they_ask_about(self) -> None:
+    def test_the_allow_answer_and_approval_windows_are_guarded_by_what_they_ask_about(self) -> None:  # 1.9.2 (N5): Stop has no window now (the held look is its confirm), so it needs no guard
         chat = source("chat.js")
-        stop = between(chat, "  function stop(row) {", "  // \"Withdraw\"")
-        self.assertIn("guard: {task: row.name, why: (now) => (works(now) ? \"\" : t(\"board.dialog.moved.stop\"))}", stop)
-        self.assertIn('now.state === "working" || Boolean(now.chat && now.chat.state === "busy")', stop)
+        self.assertNotIn("board.dialog.moved.stop", chat)
         confirm = between(chat, "  function confirm(row) {", "  // The answers as words for a receipt")
         self.assertIn('now.ask.kind === "confirm" && now.ask.id === found.id', confirm)
         question = between(chat, "  function question(row) {", "  function ")[:0] or chat[chat.index("  function question(row) {"):]
@@ -347,7 +345,8 @@ class OffWorkTests(unittest.TestCase):
     def test_the_counts_and_the_rows_stay_until_the_whole_action_is_done_then_change_once(self) -> None:
         board = source("board.js")
         self.assertIn("if (openMenu || shifting) { later = data; return; }", board)
-        self.assertIn("shifting = action;", board)
+        self.assertIn("shiftPressed = action;", board)                       # 1.9.2 (N5): the press is held first (its stamp is drawn meanwhile); the lock begins when the board starts to work it out
+        self.assertIn("shifting = shiftPressed;", board)
         block = between(board, "  function releaseShift(action) {", "  const said = h(")
         script = r"""
 const assert = require("assert");

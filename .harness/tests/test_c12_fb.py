@@ -50,9 +50,9 @@ def between(source: str, start: str, end: str) -> str:
 
 @unittest.skipUnless(NODE, "node is not installed")
 class ApprovedCardTests(unittest.TestCase):
-    def test_the_green_card_follows_how_far_the_board_got_in_telling_the_agent_and_counts_down_from_it(self) -> None:
-        """C12 TB-02, 1.8.55 (work PC, FD5668): the card is green at once after the click, says how the agent heard it, counts 15 s down from that moment and goes; a call that ran says so;
-        only a call the board could not tell, or that the agent left, keeps a card (with the button)."""
+    def test_the_green_card_follows_how_far_the_board_got_in_telling_the_agent_and_a_call_the_agent_has_has_none(self) -> None:
+        """C12 TB-02, 1.8.55 (work PC, FD5668), 1.9.2 (N5): a card stays only while the board is telling the agent, or when it could not (with the button) or the agent left the call. The calls the agent has (it heard, or the call ran)
+        have no card any more: the held look (the stamp, the seal, the Undo ring) was their receipt, and the 15 s count after the send, which looked like an Undo window and was none, is gone."""
         desk = (WEB / "desk.js").read_text(encoding="utf-8")
         source = between(desk, "  const approvedCalls = new Map();", "  function greenCard(")
         script = r"""
@@ -64,33 +64,25 @@ Date.now = () => now;
 const desk = {name: "task-a", approved: [], opened: [], ran: []};
 const iso = (ms) => new Date(ms).toISOString();
 """ + source + r"""
-greenCard = (kind, group, items, key, since) => ({kind, group, codes: items.map((item) => item.code), key, since, dataset: since !== null ? {countKey: key} : {}});
-countStart = () => {};
+greenCard = (kind, group, items, key, since) => ({kind, group, codes: items.map((item) => item.code), key, since, dataset: {}});
 const cards = () => greenCards("approved").map((card) => card.group + ":" + card.codes.join(","));
-// clicked: the server has not listed it yet; the answer said the agent waited
+// clicked: the server has not listed it yet; the answer said the agent waited: it has it, no card
 approvedCalls.set("AB12CD", {at: now, how: "wait", title: "x"});
-assert.deepStrictEqual(cards(), ["done:AB12CD"]);
+assert.deepStrictEqual(cards(), []);
 // the board tells it in the background
 approvedCalls.set("AB12CD", {at: now, how: "telling", title: "x"});
 desk.approved = [{code: "AB12CD", title: "x", told: "telling", told_at: "", told_why: ""}];
 assert.deepStrictEqual(cards(), ["telling:AB12CD"]);
-// steered: the count runs from told_at
+// steered: the agent has it, no card, and no count runs
 desk.approved = [{code: "AB12CD", title: "x", told: "steer", told_at: iso(now), told_why: ""}];
 now += 5000;
-let card = greenCards("approved")[0];
-assert.strictEqual(card.group, "done");
-assert.strictEqual(countLeft(card.key, card.since, now), 10000);
-pausedMs.set(card.key, 3000);  // the pointer stayed on it
-assert.strictEqual(countLeft(card.key, card.since, now), 13000);
-pausedMs.clear();
-// it ran: the server lists it as ran; the card stays until its count is over, then goes
+assert.deepStrictEqual(cards(), []);
+// it ran: the server lists it as ran: no card
 desk.approved = [];
 desk.ran = [{code: "AB12CD", ran_at: iso(now), opened: false, told: "steer", told_at: iso(now - 5000), told_why: ""}];
-card = greenCards("approved")[0];
-assert.deepStrictEqual([card.group, card.since], ["done", now - 5000]);
-now += 10001;
 assert.deepStrictEqual(cards(), []);
-assert.ok(foldedCodes.has("AB12CD"));
+assert.strictEqual(typeof countTick, "undefined"); assert.strictEqual(typeof COUNT_MS, "undefined");   // nothing counts down
+approvedCalls.delete("AB12CD");                                                                          // the click of this page is let go once the server lists the call as ran
 // the board could not tell it: the card stays, with no count
 desk.ran = [];
 desk.approved = [{code: "EF34AB", title: "y", told: "failed", told_at: "", told_why: "VS Code is closed."}];
@@ -103,17 +95,17 @@ tellingNow.set("EF34AB", now);
 assert.deepStrictEqual(cards(), ["telling:EF34AB"]);
 now += 9000;
 assert.deepStrictEqual(cards(), ["stuck:EF34AB"]);
-// the agent ran a call the board could not tell it about: it ran; the count runs from then
+// the agent ran a call the board could not tell it about: it ran: no card
 desk.approved = [];
 desk.ran = [{code: "EF34AB", ran_at: iso(now), opened: false, told: "failed", told_at: "", told_why: "x"}];
-assert.deepStrictEqual(cards(), ["done:EF34AB"]);
-// a call left at delivery; and an opened call is not an approved one
+assert.deepStrictEqual(cards(), []);
+// a call left at delivery keeps its card; and an opened call is not an approved one
 desk.ran = [];
 desk.approved = [{code: "GH56IJ", title: "z", told: "left", told_at: "", told_why: ""}];
 desk.opened = [{code: "KL78MN", title: "o", names: ["tickets"], shown: ["tickets"], told: "message", told_at: iso(now), told_why: ""}];
 assert.deepStrictEqual(cards(), ["stuck:GH56IJ"]);
-assert.deepStrictEqual(greenCards("opened").map((one) => one.group + ":" + one.codes.join(",")), ["done:KL78MN"]);
-// × closes the card; the approval stands
+assert.deepStrictEqual(greenCards("opened").map((one) => one.group + ":" + one.codes.join(",")), []);
+// x closes the card; the approval stands
 closeApproved(["GH56IJ"], null);
 assert.deepStrictEqual(cards(), []);
 // a click the server never listed: kept a moment, then dropped (it ran or ran out)
@@ -123,10 +115,9 @@ now += 7000;
 assert.deepStrictEqual(cards(), ["telling:ZZ99ZZ"]);
 now += 2000;
 assert.deepStrictEqual(cards(), []);
-// three approved together and told together: one card, counted from the last of them
+// three approved together and told together: the agent has them: no card
 desk.approved = ["A1", "B2", "C3"].map((code, i) => ({code, title: code, told: "steer", told_at: iso(now - 3000 + i * 1000), told_why: ""}));
-card = greenCards("approved")[0];
-assert.deepStrictEqual([card.codes, card.since], [["A1", "B2", "C3"], now - 1000]);
+assert.deepStrictEqual(cards(), []);
 """
         done = run_node(script)
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -156,7 +147,7 @@ assert.deepStrictEqual([...closedApproved()], ["GH56IJ"]);
 """
         done = run_node(script)
         self.assertEqual(done.returncode, 0, done.stderr)
-        card = between(desk, "  function greenCard(", "  // One clock for the cards that count down")
+        card = between(desk, "  function greenCard(", "  // The card folds away")
         self.assertIn('shut.addEventListener("click", () => { closeApproved(codes, null); fold(card); });', card)
         self.assertNotIn("/api/", card.split("shut.addEventListener", 1)[1].split("\n", 1)[0])  # the × asks the server nothing: the approval stands
 

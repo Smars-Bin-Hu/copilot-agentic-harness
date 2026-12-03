@@ -48,17 +48,29 @@
         " \u00b7 ", h("a", {href: "/snapshot/" + encodeURIComponent(info.name), download: "", title: t("desk.save.hint")}, t("report.save.task")), " \u00b7 ", askWhy()] : null);  // F10: the task page's own copy is saved from here (it left the task page's menu)
   }
 
+  // 1.9.2 (R4): the times of the head as a person says them (today `12:18`, yesterday, a weekday, the date), the full stamps in the hover. A page that is not served (a file on disk, a saved copy) keeps the full stamps: it is a
+  // record and is read on another day, when "today" would be wrong.
+  function said(stamp, from, to) {
+    const ms = Date.parse(stamp || ""), full = when(stamp, from, to);
+    if (!served() || !Number.isFinite(ms)) return full;
+    const at = new Date(ms), now = new Date(), two = (n) => String(n).padStart(2, "0"), hm = two(at.getHours()) + ":" + two(at.getMinutes());
+    const day = (date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime(), back = Math.round((day(now) - day(at)) / 864e5);
+    if (back <= 0) return hm;
+    if (back === 1) return t("ui.stamp.yesterday") + " " + hm;
+    const lang = document.documentElement.lang === "zh" ? "zh-CN" : "en-GB";
+    if (back < 7) return at.toLocaleDateString(lang, {weekday: "long"}) + " " + hm;
+    return at.toLocaleDateString(lang, {day: "numeric", month: "short", ...(at.getFullYear() !== now.getFullYear() ? {year: "numeric"} : {})}) + " " + hm;
+  }
   function header() {
+    const facts = {kind: t("task.kind." + (info.kind || "none")), tier: t("task.tier." + (info.tier || "none")), status: t("report.status." + (info.status === "open" ? "open" : "closed"))};
     return [
       brand(),
       crumbs(),
       h("h1", null, t("report.title", {name: info.name})),
-      h("div", {class: "sub"}, t("report.subtitle", {
-        kind: t("task.kind." + (info.kind || "none")), tier: t("task.tier." + (info.tier || "none")),
-        status: t("report.status." + (info.status === "open" ? "open" : "closed")),
-        start: when(info.span.from, 0, 16), end: when(info.span.to, 0, 16), as_of: when(info.as_of, 0, 19),
-      })),
+      h("div", {class: "sub", title: t("report.subtitle", {...facts, start: when(info.span.from, 0, 19), end: when(info.span.to, 0, 19), as_of: when(info.as_of, 0, 19)})},
+        t("report.subtitle", {...facts, start: said(info.span.from, 0, 16), end: said(info.span.to, 0, 16), as_of: said(info.as_of, 0, 19)})),
       roundPicker(),
+      ranLine(),
       DATA.now && (pick === "all" || pick === String(whole.current_round)) ? h("div", {class: "now"}, tag(t("report.now", {text: DATA.now.text, time: clock(DATA.now.seconds)}), "hot long")) : null,
       h("div", {class: "kpis"},
         kpi(clock(active), t("report.kpi.active")),
@@ -71,6 +83,56 @@
         whole.gate ? kpi(whole.gate.count, t("report.kpi.gate")) : null),
       served() ? SERVE.banner() : null,
     ];
+  }
+
+  // 1.9.2 (U1; R8): "Ran on": the model mark the task page's head has (a brain and its level when the board's Brain chose the model, else a person), the context peak as a ring with "peak 72%", and "2 models" when it switched (hover:
+  // the prompts and the credits of each). `info.ran` is taskinsight.ran_of; a figure the record does not give is not drawn. The words of a hover are a `title`: a saved copy of this page has no cards.
+  const bigK = (value) => (value >= 1e6 ? (Math.round(value / 1e5) / 10).toString().replace(/\.0$/, "") + "M" : value >= 1000 ? Math.round(value / 1000) + "K" : String(Math.round(value)));
+  const modelName = (id, short) => {
+    const words = String(id || "").replace(/^claude[-_ ]?/i, "").replace(/(\d)[-_](\d)/g, "$1.$2").replace(/[-_]+/g, " ").trim().replace(/(^|\s)([a-z])/g, (all, gap, letter) => gap + letter.toUpperCase());
+    return words && !short && /^claude/i.test(String(id)) ? "Claude " + words : words;
+  };
+  function ringIcon(percentNow) {
+    const radius = 6.2, length = 2 * Math.PI * radius, shown = Math.max(0, Math.min(100, percentNow || 0)), ns = "http://www.w3.org/2000/svg";
+    const node = document.createElementNS(ns, "svg");
+    for (const [name, value] of Object.entries({viewBox: "0 0 16 16", width: 18, height: 18, class: "ran-ring" + (percentNow > 70 ? " bad" : percentNow >= 50 ? " warn" : ""), "aria-hidden": "true"})) node.setAttribute(name, String(value));
+    const arc = (cls, extra) => { const part = document.createElementNS(ns, "circle"); for (const [name, value] of Object.entries({cx: 8, cy: 8, r: radius, class: cls, ...extra})) part.setAttribute(name, String(value)); node.append(part); };
+    arc("trk", {});
+    if (shown > 0) arc("arc", {"stroke-dasharray": (length * shown / 100).toFixed(2) + " " + length.toFixed(2), transform: "rotate(-90 8 8)"});
+    return node;
+  }
+  function personIcon() {
+    const ns = "http://www.w3.org/2000/svg", node = document.createElementNS(ns, "svg");
+    for (const [name, value] of Object.entries({viewBox: "0 0 16 16", width: 13, height: 13, fill: "none", stroke: "currentColor", "stroke-width": "1.5", "stroke-linecap": "round", "aria-hidden": "true"})) node.setAttribute(name, value);
+    for (const d of ["M8 8a2.7 2.7 0 1 0 0-5.4A2.7 2.7 0 0 0 8 8z", "M2.8 13.8a5.2 5.2 0 0 1 10.4 0"]) { const part = document.createElementNS(ns, "path"); part.setAttribute("d", d); node.append(part); }
+    return node;
+  }
+  function ranLine() {
+    const ran = info.ran;
+    if (!ran || (!ran.latest && !(ran.models && ran.models.length) && !ran.peak)) return null;
+    const models = ran.models || [];
+    const main = ran.latest ? ran.latest.model : models.length ? models[models.length - 1].model : "";
+    const thought = [...info.prompts].reverse().find((entry) => entry.think);
+    const brain = Boolean(thought && thought.think.level > 0);
+    const level = brain ? t("desk.rw.brain." + (["off", "deep", "smart", "max"][thought.think.level] || "off")) : "";
+    const parts = [main ? modelName(main, true) : "", ran.latest && ran.latest.effort ? ran.latest.effort : "", ran.window ? bigK(ran.window) : ""].filter(Boolean);
+    const nodes = [h("span", {class: "k"}, t("report.ran"))];
+    if (parts.length) {
+      const tip = [modelName(main), ran.latest && ran.latest.effort ? t("desk.set.thinking") + ": " + ran.latest.effort : "", ran.window ? t("desk.fact.window") + ": " + bigK(ran.window) : "",
+        brain ? t("desk.mark.by") + ": " + t("desk.mark.by.brain", {level}) : ""].filter(Boolean).join("\n");
+      nodes.push(h("span", {class: "ran-mark", title: tip}, brain ? [uiIcon("brain", 13), h("b", {class: "ran-lv"}, level)] : personIcon(), " " + parts.join(" \u00b7 ")));
+    }
+    if (ran.peak) {
+      const peak = ran.peak, line = peak.percent !== null && peak.percent !== undefined;
+      const tip = [t("report.ran.peak.tip", {tokens: amount(peak.tokens), n: peak.n}) + (line ? " " + t("report.ran.peak.of", {window: amount(peak.window), percent: Math.round(peak.percent)}) : ""),
+        ran.end && ran.end.tokens !== null ? t("report.ran.end.tip", {tokens: amount(ran.end.tokens)}) + (ran.end.percent !== null && ran.end.percent !== undefined ? " (" + Math.round(ran.end.percent) + "%)" : "") : ""].filter(Boolean).join("\n");
+      nodes.push(h("span", {class: "ran-peak" + (line && peak.percent > 70 ? " bad" : line && peak.percent >= 50 ? " warn" : ""), title: tip}, ringIcon(line ? peak.percent : 0), h("b", null, line ? t("report.ran.peak", {percent: Math.round(peak.percent)}) : t("report.ran.peak.tokens", {tokens: bigK(peak.tokens)}))));
+    }
+    if (models.length > 1) {
+      const lines = models.map((entry) => modelName(entry.model, true) + " \u00b7 " + t(entry.prompts === 1 ? "desk.mark.prompt" : "desk.mark.prompts", {n: entry.prompts}) + (typeof entry.aiu === "number" ? " \u00b7 " + t("desk.mark.credits", {n: amount(entry.aiu)}) : ""));
+      nodes.push(h("span", {class: "ran-n tag", title: lines.join("\n")}, t("report.ran.models", {n: models.length})));
+    }
+    return h("div", {class: "ran"}, nodes);
   }
 
   function roundPicker() {

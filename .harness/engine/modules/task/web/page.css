@@ -435,3 +435,12 @@ ol.md-tl::before{content:none}.md-tl-i::before{content:"";position:absolute;top:
 html[data-theme="dark"] .rt-cell.up,html[data-theme="dark"] .rt-keys .rt-line{border-top-color:#f08ae6}
 @media (max-width:640px){.rt td.when,.rt th:nth-child(2){display:none}.rt-said{width:auto;max-width:6em}.rt-ran .tag.model{display:inline-block;max-width:8.5em;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}.rt-ctx{display:none}.rt-pct{margin-left:0;min-width:0}.rt td,.rt th{padding-left:4px;padding-right:4px}}
 @media (max-width:480px){.rt td.rt-said,.rt th:nth-child(3){display:none}.rt-ran .tag.model{max-width:7em}}
+
+/* 1.9.2 (U1; R8): the "Ran on" line of the report head: the model mark, the context peak, how many models */
+.ran{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-top:10px;font-size:13px}
+.ran .k{color:var(--soft);font-size:12px}
+.ran-mark,.ran-peak,.ran-n{display:inline-flex;align-items:center;gap:6px;cursor:help;white-space:nowrap}
+.ran-mark{height:28px;padding:0 10px;box-sizing:border-box;border:1px solid var(--line);border-radius:999px}
+.ran-mark svg{flex:none;display:block;width:13px;height:13px;color:var(--soft)}.ran-peak svg{flex:none;display:block;width:18px;height:18px}.ran-mark .ran-lv{color:#7a3fb0}html[data-theme="dark"] .ran-mark .ran-lv{color:#d9a6f5}
+.ran-peak b{font-weight:600}.ran-peak.warn b{color:var(--hot)}.ran-peak.bad b{color:var(--bad)}
+.ran-ring circle{fill:none;stroke-width:2.2}.ran-ring .trk{stroke:var(--line2)}.ran-ring .arc{stroke:var(--soft)}.ran-ring.warn .arc{stroke:var(--hot-dot)}.ran-ring.bad .arc{stroke:var(--bad)}

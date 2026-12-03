@@ -1140,6 +1140,7 @@
   "doctor.extension.unchecked": "The Copilot extension files could not be checked against the accepted list: {error}",
   "doctor.extension.chats": "Board chats with their Copilot extension connected: {n}",
   "doctor.extension.gone": "The Copilot extension of the chat \"{chat}\" is gone since {when} ({why}). The board holds that chat's calls until it connects again: restart the chat, or restart the Extension Host",
+  "doctor.extension.held": "The board holds {n} Copilot extension process(es) for chats it does not want (up for over {minutes} minutes): {chats}. The host should have released them. Restart the board's agent host from the Enter screen to end them; do not end the processes by hand: a chat whose extension dies runs its calls unjudged under Allow all",
   "doctor.hookcfg.old": "{name} in .github/hooks still starts the harness hook. The Copilot extension answers the hooks now, so every call would be judged twice, and the slow way. It is removed when the board starts after an upgrade; remove it yourself if you see this",
   "doctor.hookcfg.old_changed": "{name} in .github/hooks starts the harness hook and is not as the harness shipped it, so it was not removed. The Copilot extension answers the hooks now: remove the file, or take out the harness entries",
   "doctor.hookcfg.extension": "No command hook is configured: the Copilot extension answers the hooks, and it covers the events that are needed",

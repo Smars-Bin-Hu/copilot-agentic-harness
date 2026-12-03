@@ -5,6 +5,8 @@ the chats used lately, a few at a time."""
 from __future__ import annotations
 
 import datetime
+import json
+import threading
 import time
 import unittest
 from typing import Any, Dict, List
@@ -67,7 +69,6 @@ class ReclaimTests(LinkCase):
             for item in self.link.sessions.values():
                 item["modifiedAt"] = stamp
             self.link.used_at.clear()
-            self.link.viewed_at.clear()
         self.link.dirty = True
         self.link.slow_kick.set()
 
@@ -105,17 +106,44 @@ class ReclaimTests(LinkCase):
         self.assertTrue(until(lambda: self.chat in self.link.chats), self.link.chats.keys())
         self.assertNotIn(self.chat, self.link.rested)
 
-    def test_the_task_page_keeps_the_chat_and_takes_it_back(self) -> None:
+    def test_an_open_task_page_is_not_use(self) -> None:
+        """1.9.2 (P2), the person's correction: a page reads the rested copy and the files; only real activity keeps a chat. The rows, the desk and the Live tab ask the link for the chat of
+        the task all the time, and none of that holds or takes back a chat."""
+        self.assertFalse(hasattr(self.link, "seen") or hasattr(boardserve, "seen_by_page") or hasattr(self.link, "viewed_at"))
         self.link.start()
         self.assertTrue(until(lambda: self.chat in self.link.chats))
         self.idle_since(OLD)
         self.assertTrue(until(lambda: self.chat not in self.link.chats))
-        boardserve.seen_by_page(self.link, TASK)  # the person opens the task page
-        self.assertTrue(until(lambda: self.chat in self.link.chats))
+        for _ in range(5):  # the page asks again and again
+            self.link.chat_of(TASK, "job1")
+            self.link.live(TASK)
+            self.row()
+            time.sleep(0.1)
+        self.assertNotIn(self.chat, self.link.chats)
+
+    def test_a_chat_that_waits_for_the_person_is_let_go_like_any_other_but_its_session_stays_for_the_question(self) -> None:
+        self.link.start()
+        self.assertTrue(until(lambda: self.chat in self.link.chats and self.resource in self.link.sess))
         with self.link.lock:
-            self.link.viewed_at[TASK] = time.monotonic() - 31 * 60  # left 31 minutes ago
-        self.link.dirty = True
-        self.assertTrue(until(lambda: self.chat not in self.link.chats))
+            self.items[0]["status"] = 24  # waits for the person (input)
+            self.link.sessions[self.resource]["status"] = 24
+        self.idle_since(OLD)
+        self.assertTrue(until(lambda: self.chat not in self.link.chats), self.link.chats.keys())
+        self.assertGreaterEqual(self.unsubscribed(self.chat), 1)
+        time.sleep(0.4)
+        self.assertIn(self.resource, self.link.sess)  # the question is still shown, and the host cannot release a session whose turn is open anyway
+
+    def test_a_chat_at_work_is_kept_past_the_window_and_the_waiting_one_gets_no_new_time(self) -> None:
+        now = time.monotonic()
+        binding = {"session": self.resource, "chat": self.chat}
+        with self.link.lock:
+            self.link.sessions[self.resource] = {"resource": self.resource, "status": 8, "modifiedAt": OLD}
+            self.assertTrue(self.link._in_use(TASK, binding, now, time.time(), 60.0))  # busy
+            self.link.used_at[TASK] = now - 3600
+            self.link.sessions[self.resource]["status"] = 24
+            self.assertFalse(self.link._in_use(TASK, binding, now + 100, time.time(), 60.0))  # waiting: not use, as long ago as its last work
+            self.assertLess(self.link.used_at[TASK], now)
+
 
     def test_the_window_comes_from_the_policy_and_0_keeps_every_chat(self) -> None:
         for board, want in (({}, 30 * 60.0), ({"chat_idle_minutes": 5}, 300.0), ({"chat_idle_minutes": 0}, 0.0), ({"chat_idle_minutes": "x"}, 30 * 60.0)):
@@ -137,6 +165,176 @@ class ReclaimTests(LinkCase):
         self.assertNotIn(self.chat, self.link.chats)
         subscribed = [message["params"]["channel"] for message in list(self.host.seen) if message.get("method") == "subscribe"]
         self.assertEqual(subscribed.count(self.chat), self.unsubscribed(self.chat))  # read once for its Copilot id (a first start) and let go: nothing holds its session
+
+
+class LetGoCase(LinkCase):
+    """A link whose chat was let go (`let_go_chat`), and a host that can be told to cancel or slow the next subscribes of it (`counting`)."""
+
+    def counting(self, cancel_first: int = 0, delay: float = 0.0) -> List[float]:
+        """From now on, a subscribe of the chat (it is not held) is counted; the first `cancel_first` are answered the way the host answers a cancelled one; each takes `delay` seconds."""
+        calls: List[float] = []
+        plain = self.subscribe
+
+        def subscribe(params: Dict[str, Any]) -> Dict[str, Any]:
+            if params["channel"] == self.chat:
+                calls.append(time.monotonic())
+                if len(calls) <= cancel_first:
+                    raise ahp.AhpError("Subscription cancelled: " + self.chat)
+                time.sleep(delay)
+            return plain(params)
+
+        self.host.answers["subscribe"] = subscribe
+        return calls
+
+    def let_go_chat(self) -> None:
+        self.link.start()
+        self.assertTrue(until(lambda: self.chat in self.link.chats))
+        with self.link.lock:
+            for item in self.items:
+                item["modifiedAt"] = OLD
+            for item in self.link.sessions.values():
+                item["modifiedAt"] = OLD
+            self.link.used_at.clear()
+        self.link.dirty = True
+        self.link.slow_kick.set()
+        self.assertTrue(until(lambda: self.chat not in self.link.chats))
+
+
+class TakeBackTests(LetGoCase):
+    """1.9.2 (P2b): a chat that was let go takes a message on the first try. The host keeps ONE subscription per chat and cancels an older subscribe of the same chat when a newer one arrives."""
+
+    def test_the_first_send_to_a_let_go_chat_works_when_the_host_cancels_the_first_subscribe(self) -> None:
+        self.let_go_chat()
+        calls = self.counting(cancel_first=1)
+        answer = self.link.dispatch("send", TASK, "hello")
+        self.assertEqual(answer["chat"], self.chat)
+        self.assertEqual(len(calls), 2)  # one cancelled, one that took it
+        self.assertIn(self.chat, self.link.chats)
+        self.assertTrue(until(lambda: len([m for m in list(self.host.seen) if m.get("method") == "dispatchAction"]) == 1))
+
+    def test_a_host_that_cancels_twice_is_an_error_not_a_loop(self) -> None:
+        self.let_go_chat()
+        calls = self.counting(cancel_first=5)
+        with self.assertRaises(Exception) as caught:
+            self.link.dispatch("send", TASK, "hello")
+        self.assertIn("cancelled", str(caught.exception).lower())
+        self.assertEqual(len(calls), vslink.TAKE_TRIES)
+
+    def test_two_threads_taking_the_same_chat_subscribe_it_once(self) -> None:
+        conns: List[ahp.Connection] = []
+        plain = self.open_host
+        self.link._opener = lambda: (lambda conn: (conns.append(conn), conn)[1])(plain())
+        self.let_go_chat()
+        calls = self.counting(delay=0.4)
+        link = conns[-1]
+        found: List[bool] = []
+        threads = [threading.Thread(target=lambda: found.append(self.link._take_chat(link, self.chat)[1] is not None)) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+        self.assertEqual(len(calls), 1, calls)  # the second finds it held: the host would have cancelled the older subscribe
+        self.assertEqual(sorted(found), [False, True])
+
+
+class ReclaimLookTests(LetGoCase):
+    """1.9.2 (P2): the board compares the extension processes the host holds with the chats it wants, logs one that stays for over RECLAIM_OVER, and tells `harness doctor` through a file. The doctor reads
+    what the link wrote (the writer makes the file here, not a hand-typed copy)."""
+
+    def present(self, state: str = "connected") -> Any:
+        return lambda ident: {"state": state, "pid": 777, "since": 1.0}
+
+    def look(self, **patches: Any) -> None:
+        self.link.reclaim_at = -1e9
+        self.link.reclaim_kept = None
+        with mock.patch.object(vslink, "RECLAIM_OVER", 0.0):
+            self.link._reclaim_look()
+
+    def written(self) -> Dict[str, Any]:
+        import json
+        from core.paths import runtime_dir
+        return json.loads((runtime_dir(self.root) / vslink.RECLAIM_FILE).read_text(encoding="utf-8"))
+
+    def log_lines(self) -> List[str]:
+        from core.paths import logs_dir
+        path = logs_dir(self.root) / vslink.RECLAIM_LOG
+        return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+
+    def test_an_extension_that_stays_up_for_a_let_go_chat_is_found_logged_once_and_counted_by_doctor(self) -> None:
+        import doctor
+        from core import messages
+        self.let_go_chat()
+        self.link.presence_of = self.present()
+        self.look()
+        found = self.written()
+        self.assertEqual((found["unwanted"], [(row["task"], row["pid"]) for row in found["over"]]), (1, [(TASK, "777")]))
+        self.assertEqual(len(self.log_lines()), 1)
+        self.look()
+        self.assertEqual(len(self.log_lines()), 1, "logged once")
+        report = doctor.Report()
+        doctor.check_extension_held(report, self.root)
+        self.assertEqual(report.lines, ["[WARN]  " + messages.text("doctor.extension.held", n=1, minutes=10, chats=TASK)])
+        self.link.presence_of = self.present("gone")  # the host released it
+        self.look()
+        self.assertEqual(self.written()["unwanted"], 0)
+        report = doctor.Report()
+        doctor.check_extension_held(report, self.root)
+        self.assertEqual(report.lines, [])
+
+    def test_a_chat_the_board_holds_or_whose_turn_is_open_is_not_unwanted(self) -> None:
+        self.link.start()
+        self.assertTrue(until(lambda: self.chat in self.link.chats))
+        self.link.presence_of = self.present()
+        self.look()
+        self.assertEqual(self.written()["unwanted"], 0)  # held
+        with self.link.lock:
+            self.link.sessions[self.resource]["status"] = 8
+            del self.link.chats[self.chat]
+        self.look()
+        self.assertEqual(self.written()["unwanted"], 0)  # busy: the host cannot release it
+        self.link.presence_of = None
+
+    def test_a_young_one_is_counted_but_not_yet_over(self) -> None:
+        self.let_go_chat()
+        self.link.presence_of = self.present()
+        self.link.reclaim_at = -1e9
+        self.link._reclaim_look()  # RECLAIM_OVER is ten minutes
+        found = self.written()
+        self.assertEqual((found["unwanted"], found["over"]), (1, []))
+        self.assertEqual(self.log_lines(), [])
+
+    def test_with_no_judging_service_nothing_is_looked_at(self) -> None:
+        self.let_go_chat()
+        self.link.presence_of = None
+        self.look()
+        from core.paths import runtime_dir
+        self.assertFalse((runtime_dir(self.root) / vslink.RECLAIM_FILE).exists())
+
+    def test_doctor_says_nothing_for_an_old_file_a_dead_board_or_no_file(self) -> None:
+        import json
+        import doctor
+        from core.paths import runtime_dir
+        report = doctor.Report()
+        doctor.check_extension_held(report, self.root)
+        target = runtime_dir(self.root) / vslink.RECLAIM_FILE
+        target.parent.mkdir(parents=True, exist_ok=True)
+        row = {"task": "t", "chat": "c", "pid": "1", "minutes": 20}
+        target.write_text(json.dumps({"pid": 1, "at": time.time() - 99999, "unwanted": 1, "over": [row]}), encoding="utf-8")
+        doctor.check_extension_held(report, self.root)
+        target.write_text(json.dumps({"pid": 2 ** 22 - 3, "at": time.time(), "unwanted": 1, "over": [row]}), encoding="utf-8")
+        with mock.patch("hookclient.lookup", return_value=(None, "dead")):
+            doctor.check_extension_held(report, self.root)
+        target.write_text("{not json", encoding="utf-8")
+        doctor.check_extension_held(report, self.root)
+        self.assertEqual(report.lines, [])
+
+    def test_it_is_a_records_step_and_the_messages_exist_in_both_languages(self) -> None:
+        import doctor
+        self.assertIn("extension_held", doctor.RECORD_STEPS)
+        self.assertIn("extension_held", doctor.STEPS)
+        for language in ("en", "zh"):
+            data = json.loads((support.REPO / ".harness" / "engine" / "core" / f"messages.{language}.json").read_text(encoding="utf-8"))
+            self.assertIn("doctor.extension.held", data)
 
 
 class StartSlotTests(GuardLinkTests):
@@ -193,7 +391,7 @@ class WallTests(unittest.TestCase):
 def load_tests(loader: unittest.TestLoader, tests: Any, pattern: Any) -> unittest.TestSuite:
     """Only the tests written here: the classes reuse set-ups whose own tests run in their files."""
     suite = unittest.TestSuite()
-    for case in (CountTests, ReclaimTests, StartSlotTests, RefreshTests, WallTests):
+    for case in (CountTests, ReclaimTests, TakeBackTests, ReclaimLookTests, StartSlotTests, RefreshTests, WallTests):
         for name in sorted(vars(case)):
             if name.startswith("test_"):
                 suite.addTest(case(name))

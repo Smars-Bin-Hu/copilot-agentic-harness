@@ -89,6 +89,45 @@ class Base(unittest.TestCase):
         self.fail(f"state stayed {host.status()['state']}, wanted {state}")
 
 
+class ResidencyTests(Base):
+    """1.9.2 (P2): the host keeps a session loaded (and its extension process) until it is over its residency limit, unless it had a turn; a chat only resumed was never released (measured: two
+    idle extension processes alive 38 minutes). The board starts its host with limit 0, so a chat it lets go is released at once; and an older host (no limit in its mark) is stale."""
+
+    def started_env(self, **environ: str) -> Any:
+        seen: List[Any] = []
+
+        def popen(arguments: List[str], **options: Any) -> Any:
+            seen.append(dict(options["env"]))
+            options["env"] = dict(options["env"], FAKE_MODE="ready", FAKE_ARGS=str(self.args_file), FAKE_GO=str(self.go))
+            return subprocess.Popen([sys.executable, str(self.fake)] + arguments[1:], **options)
+
+        with mock.patch.dict(os.environ, environ, clear=False):
+            if agenthost.RESIDENCY_VAR not in environ:
+                os.environ.pop(agenthost.RESIDENCY_VAR, None)
+            host = agenthost.Host(self.root, code="/fake/code", popen=popen)
+            self.hosts.append(host)
+            host.start()
+            host.wait_ready(10)
+            return seen[0], host
+
+    def test_the_host_is_started_with_the_residency_limit_0(self) -> None:
+        env, _host = self.started_env()
+        self.assertEqual(env[agenthost.RESIDENCY_VAR], "0")
+
+    def test_a_limit_the_person_set_in_their_own_environment_stays(self) -> None:
+        env, host = self.started_env(**{agenthost.RESIDENCY_VAR: "4"})
+        self.assertEqual(env[agenthost.RESIDENCY_VAR], "4")
+        self.assertIn(".r4", host.given)
+
+    def test_the_mark_has_the_limit_and_a_host_an_older_board_started_is_stale(self) -> None:
+        _env, host = self.started_env()
+        self.assertIn(".r0", host.given)
+        self.assertFalse(host.stale())
+        with host.lock:
+            host.given = agenthost.env_mark({})  # what a record of 1.9.1 holds: no limit
+        self.assertTrue(host.stale())
+
+
 class StartTest(Base):
     def test_ready_gives_a_tcp_endpoint_with_our_own_token(self) -> None:
         host = self.host()

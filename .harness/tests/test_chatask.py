@@ -444,6 +444,37 @@ class RowTests(AskCase):
         self.assertEqual(self.vs.ask_of(TASK)["tool_call_id"], "call-1")
 
 
+class LetGoQuestionTests(AskCase):
+    """1.9.2 (P2): a chat that waits for the person is let go after the window like any other; its question is still shown (the session channel stays: the host cannot release a session with an open turn),
+    and the answer takes the chat back first."""
+
+    OLD = "2026-01-01T10:00:00.000Z"
+
+    def let_go(self) -> None:
+        with self.vs.lock:
+            for item in self.items:
+                item["modifiedAt"] = self.OLD
+            for item in self.vs.sessions.values():
+                item["modifiedAt"] = self.OLD
+            self.vs.used_at.clear()
+        self.vs.dirty = True
+        self.vs.slow_kick.set()
+        self.assertTrue(until(lambda: self.chat not in self.vs.chats), self.vs.chats.keys())
+
+    def test_the_question_of_a_chat_that_was_let_go_is_shown_and_its_answer_takes_the_chat_back_first(self) -> None:
+        self.agent_at_work()
+        item = confirm_item()
+        self.wait_for(item)
+        self.let_go()
+        self.assertEqual((self.vs.ask_of(TASK) or {}).get("id"), item["id"])  # still shown
+        status, data, _ = self.asked("/api/confirm", item, decision="allow")
+        self.assertEqual((status, data["result"]["decided"]), (200, "allow"), data)
+        self.assertIn(self.chat, self.vs.chats)  # taken back for the answer
+        self.assertEqual([one["action"]["type"] for one in self.dispatched()], ["chat/toolCallConfirmed"])
+        subscribed = [m["params"]["channel"] for m in list(self.host.seen) if m.get("method") == "subscribe"]
+        self.assertGreaterEqual(subscribed.count(self.chat), 2)  # the first take and the take back
+
+
 class ConfirmTests(AskCase):
     def test_allow_sends_a_plain_yes_for_that_call_to_the_chat_and_is_kept_in_the_history(self) -> None:
         item = confirm_item(command="python3 -c \"print('token=abcdefghijklmnop')\"")

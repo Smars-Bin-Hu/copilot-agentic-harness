@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
@@ -38,6 +39,7 @@ INTERPRETER_SECONDS = 15
 RECENT_LOG_FILES = 20  # the hook self-check reads only the newest session logs
 MAX_ACK = 200  # events one acknowledgement can hold (core/hookack.py MAX_EVENTS)
 TIMEOUT_SESSIONS = 5  # the newest sessions whose Copilot record is read for hooks that timed out
+HELD_FRESH = 1800.0  # 1.9.2 (P2): seconds the board's note on extension processes it holds for chats it does not want (`chat-reclaim.json`) may be old and still be said; an older one is from a board that stopped looking
 TIMED_OUT = re.compile(r"timed out after (\d+) seconds", re.I)
 SCRIPT_SUFFIXES = (".bat", ".cmd", ".ps1")  # (1.8.58) Copilot's `exec` starts only .exe and .com programs: a `python` found as one of these is not what it starts
 LATE_START_MS = hookdeadline.LIMIT * 1000  # a hook process that began this long after Copilot started it is past saving: its row has `t.pre` of at least this
@@ -717,6 +719,26 @@ def check_extension_chats(report: Report, root: Path) -> None:
         return
 
 
+def check_extension_held(report: Report, root: Path, now: Optional[float] = None) -> None:
+    """1.9.2 (P2) The file the board's chat link writes (`.harness/runtime/chat-reclaim.json`, `vslink._reclaim_look`): how many Copilot extension processes the board's host holds for chats the board has let go (nobody is
+    subscribed, no turn is open) for over ten minutes. The host releases such a session and its process ends; one that stays is a leak (about 50 MB each). A warning with the count; nothing when the file is absent,
+    unreadable, old (the board stopped looking) or left by a board that is no longer running."""
+    try:
+        import hookclient
+        found = json.loads((root / ".harness" / "runtime" / "chat-reclaim.json").read_text(encoding="utf-8"))
+        at = found.get("at") if isinstance(found, dict) else None
+        rows = found.get("over") if isinstance(found, dict) else None
+        if not isinstance(at, (int, float)) or isinstance(at, bool) or not isinstance(rows, list) or hookclient.lookup(found.get("pid"))[1] == "dead":
+            return
+        if (time.time() if now is None else now) - at > HELD_FRESH:
+            return
+        chats = sorted({str(row.get("task") or row.get("chat") or "?") for row in rows if isinstance(row, dict)})
+        if chats:
+            report.warn(say("doctor.extension.held", n=len(rows), minutes=10, chats=", ".join(chats[:5]) + (f" (+{len(chats) - 5})" if len(chats) > 5 else "")))
+    except Exception:  # noqa: BLE001 - a helper: no file, or one that cannot be read, says nothing
+        return
+
+
 def extension_events(root: Path) -> Set[str]:
     """The events the extension answers (the `HOOKS` table of `hooks.mjs`), named as `core/state.py` names them. Empty when the file cannot be read."""
     try:
@@ -1384,11 +1406,11 @@ def check_integrity(report: Report, root: Path) -> None:
 
 PROGRESS = "HARNESS_DOCTOR_PROGRESS"  # set by the board (1.7.43): each step is told on stderr as it starts, for the Enter screen's progress bar
 PROGRESS_MARK = "harness-doctor-step"
-STEPS = ('python', 'interpreter', 'short_command', 'files', 'hook_config', 'extension', 'extension_chats', 'hook_start', 'messages', 'hook_timeouts', 'hook_python', 'hooks_ran', 'logs', 'unseen', 'overrides', 'output', 'user', 'super_home', 'targets', 'location', 'knowledge_base', 'skills', 'company', 'toolpacks', 'integrity', 'standards', 'vscode', 'systems', 'modules')
+STEPS = ('python', 'interpreter', 'short_command', 'files', 'hook_config', 'extension', 'extension_chats', 'extension_held', 'hook_start', 'messages', 'hook_timeouts', 'hook_python', 'hooks_ran', 'logs', 'unseen', 'overrides', 'output', 'user', 'super_home', 'targets', 'location', 'knowledge_base', 'skills', 'company', 'toolpacks', 'integrity', 'standards', 'vscode', 'systems', 'modules')
 
 
 PART = "HARNESS_DOCTOR_PART"  # (doctor-split) set by the board: `setup` or `records` runs only that part; anything else (a person's run) runs every step
-RECORD_STEPS = ('extension_chats', 'hook_timeouts', 'hooks_ran', 'logs', 'unseen')  # what Copilot and the hooks recorded: it changes while sessions run. The rest is the setup: it changes only when a file does
+RECORD_STEPS = ('extension_chats', 'extension_held', 'hook_timeouts', 'hooks_ran', 'logs', 'unseen')  # what Copilot and the hooks recorded: it changes while sessions run. The rest is the setup: it changes only when a file does
 
 
 _current: List["Report"] = []  # the report of the run under way, for `tick`'s marks
@@ -1481,6 +1503,8 @@ def run(root: Path, accept: bool = False, accept_hooks: bool = False) -> int:
         check_extension(report, root)
     if tick('check_extension_chats'):
         check_extension_chats(report, root)
+    if tick('check_extension_held'):
+        check_extension_held(report, root)
     if tick('check_hook_start'):
         check_hook_start(report, root)
     if tick('check_messages'):

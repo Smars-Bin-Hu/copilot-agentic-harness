@@ -61,7 +61,7 @@ const fetch_ = (path, opts) => {
 const code = fs.readFileSync(process.argv[2], "utf8");
 const make = new Function("DATA", "document", "window", "location", "history", "fetch", "Node", "h", "t", "plainWords", "isEnter", "copyCommand", "requestAnimationFrame", "setTimeout", "clearTimeout", "CHAT", "AUTORUN", "DOCK", "TERM", "ACTIONS",
   code + "\nreturn SERVE;");
-const SERVE = make({serve: {actions: ["approve-plan", "confirm-req", "accept"]}}, document, {addEventListener() {}}, {hash: "", pathname: "/", reload() {}}, {replaceState() {}}, fetch_, Node_, h, (k) => k, (s) => String(s), () => false, () => {}, (f) => f(), setTimeout_, clearTimeout_, {}, {}, {}, {}, {call: (path, body, mark) => { calls.push(mark); return SERVE.post(path, body); }, marked: (task, act) => markedNow.has(task + "|" + act)});  // ACTIONS: the store is off here, so a marked call is the plain post
+const SERVE = make({serve: {actions: ["approve-plan", "confirm-req", "accept"]}}, document, {addEventListener() {}}, {hash: "", pathname: "/", reload() {}}, {replaceState() {}}, fetch_, Node_, h, (k) => k, (s) => String(s), () => false, () => {}, (f) => f(), setTimeout_, clearTimeout_, {}, {}, {}, {}, {call: (path, body, mark) => { calls.push(mark); return SERVE.post(path, body); }, placed: (promise) => promise, holdable: () => false, marked: (task, act) => markedNow.has(task + "|" + act)});  // ACTIONS: the store is off here, so a marked call is the plain post
 let refreshed = 0; SERVE.onChange(() => { refreshed++; });
 const row = {name: "task-one"}, item = {action: "approve-plan"};
 const button = () => h("button", {class: "act", "data-label": "Approve plan"}, "Approve plan");

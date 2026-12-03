@@ -181,6 +181,7 @@
         ".harness/tests/test_superlearn.py",
         ".harness/tests/test_front_smalls_192.py",
         ".harness/tests/test_hold.py",
+        ".harness/tests/test_decide_hold.py",
         ".harness/tests/test_state_pages_192.py",
         ".harness/tests/test_superpage2.py",
         ".harness/tests/test_superflow.py",

@@ -129,6 +129,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const sv = h("section", {class: "sa", hidden: "", "aria-label": t("super.name")});
     const lineEl = h("div", {class: "sa-line"});
     const costEl = h("span", {class: "sa-cost", hidden: ""});
+    const topEl = h("span", {class: "sa-top", hidden: ""});  // 1.9.2 (N4, R8): the Super agent's model mark and context ring; drawTop fills it, the workbench moves it into its head
     // The header's own controls (step 9): Report asks for a report of all open tasks; the switch says whether a stop gets a summary sentence of the super agent (it spends Credits).
     const reportBtn = h("button", {type: "button", class: "sa-hrep", title: t("super.head.report.tip")}, t("super.head.report"));
     const sumBtn = h("button", {type: "button", class: "sa-hsum", role: "switch", "aria-checked": "false", hidden: "", title: t("super.head.sum.tip")}, h("i", {"aria-hidden": "true"}), h("span", null, t("super.head.sum")));
@@ -207,7 +208,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const hist = typeof SUPERHIST !== "undefined" ? SUPERHIST.create(streamWrap, (text) => rich(text)) : null;  // the earlier days (superhist.js)
     const robot = typeof ROBOT !== "undefined" ? ROBOT.svg({glow: true}) : null;  // the robot's own drawing (robot.js); the tray and its letters are drawn by superloop.js in CSS
     const stage = h("div", {class: "sg-stage"}, h("div", {class: "sg-bot"}, h("span", {class: "sg-robot"}, robot), SUPERLOOP.tray), SUPERGROW.button, SUPERLOOP.pop);
-    sv.append(h("div", {class: "sa-head"}, h("div", {class: "sa-who"}, h("div", {class: "sa-name"}, t("super.name")), lineEl), hbar, costEl, hist ? hist.button : null, popUp), stage, team, filterEl, banner,
+    sv.append(h("div", {class: "sa-head"}, h("div", {class: "sa-who"}, h("div", {class: "sa-name"}, t("super.name")), lineEl), topEl, hbar, costEl, hist ? hist.button : null, popUp), stage, team, filterEl, banner,
       onePane, h("div", {class: "sa-body"}, queue, streamWrap), SUPERDAY.node, quick, h("div", {class: "sa-input"}, complete, direct.tray, to, fixTag, box));
 
     foldBtn.addEventListener("click", () => setFold(!chatFolded, true));
@@ -263,6 +264,28 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     function placeLine(node, at) { const near = atBottom(); placeNote(node, at); applyFilter(); if (near) toBottom(); else if (!node.hidden) pill.hidden = false; }
     pill.addEventListener("click", toBottom);
     stream.addEventListener("scroll", () => { if (atBottom()) pill.hidden = true; });
+
+    // 1.9.2 (N4; R4): no time on a message. Between two rows of the chat a small centred grey line says the time, only when STAMP_GAP_MS or more passed since the row before, or the day changed (and before the first row): `12:08`,
+    // `Yesterday 21:49`, `Sunday 20:27`, `24 Nov 09:10` (the year when it is another). Its hover is the full stamp and "n h ago". The lines are made again, in one pass, after the rows changed (a row added, put in by its time, hidden by the filter,
+    // folded): the rows are never touched. A row counts by its `data-ms`.
+    const stampObs = typeof MutationObserver !== "undefined" ? new MutationObserver((records) => { if (records.some((one) => one.target === stream || one.target.parentNode === stream)) stampSoon(); }) : null;
+    let stampTimer = 0;
+    function stampSoon() { if (!stampTimer) stampTimer = setTimeout(stampDraw, 30); }
+    function stampDraw() {
+      stampTimer = 0;
+      if (stampObs) { stampObs.disconnect(); stampObs.takeRecords(); }
+      for (const old of Array.from(stream.children)) if (old.classList.contains("sa-ts")) old.remove();
+      let before = 0;
+      for (const node of Array.from(stream.children)) {
+        if (!node.classList.contains("sa-row") || node.hidden || node.classList.contains("sa-folded")) continue;
+        const ms = Number(node.dataset.ms);
+        if (!ms) continue;
+        if (!before || ms - before >= SUPERFEED.STAMP_GAP_MS || new Date(ms).toDateString() !== new Date(before).toDateString()) stream.insertBefore(h("div", {class: "sa-ts", title: SUPERFEED.stampFull(ms)}, SUPERFEED.stampWords(ms)), node);
+        before = Math.max(before, ms);
+      }
+      if (stampObs) stampObs.observe(stream, {childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "class", "data-ms"]});
+    }
+    if (stampObs) stampObs.observe(stream, {childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "class", "data-ms"]});
 
     // Task names in the agent's words become links to the task page.
     function linked(text) {
@@ -546,7 +569,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const FOLD_LINES = 8;
     const youWords = (text) => (/^\/redo\s+\S/.test(String(text)) ? t("super.grow.fix.said", {say: String(text).replace(/^\/redo\s+/, "")}) : text);  // a correction is shown as "Correction: <words>", never as the command
     function addYou(text, at, task) {
-      const body = h("div", {class: "sa-ytext"}, youWords(text)), bub = h("div", {class: "sa-bub", title: at ? when(at, 11, 16) : null}, body);
+      const body = h("div", {class: "sa-ytext"}, youWords(text)), bub = h("div", {class: "sa-bub"}, body);  // 1.9.2 (N4): no time on the message: the line between messages says it
       const copy = h("button", {type: "button", class: "sa-copy", title: t("super.copy"), "aria-label": t("super.copy")}, "\u29c9");  // S4: the person's own words can be selected and copied
       copy.addEventListener("click", () => {
         const done = () => { copy.textContent = "\u2713"; setTimeout(() => { copy.textContent = "\u29c9"; }, 1200); };
@@ -558,7 +581,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         more.addEventListener("click", () => { body.classList.remove("sa-clip"); more.remove(); });
         bub.append(more);
       }
-      const row = h("div", {class: "sa-row me", "data-task": task || null}, copy, bub);
+      const row = h("div", {class: "sa-row me", "data-task": task || null}, copy, bub, SUPERFEED.personAvatar());
+      if (Number.isFinite(Date.parse(at || ""))) row.dataset.ms = String(Date.parse(at));
       chatRows.push(row);
       add(row, true);
       foldChat();
@@ -571,9 +595,11 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       foldChat();
     }
     function addAgent(message) {
-      const judgment = h("span", {class: "sa-judg", title: t("super.judgment.tip"), "aria-label": t("super.judgment.tip")}, "◇");
-      const row = h("div", {class: "sa-row"}, h("span", {class: "sa-mini boss"}, PET.face("calm", "", 0, true)),
-        h("div", {class: "sa-bub agent"}, h("div", {class: "sa-fw"}, h("b", null, t("super.name")), judgment, message.at ? h("span", {class: "sa-when"}, when(message.at, 11, 16)) : null), h("div", {class: "sa-text"}, rich(message.text)), actCard(message), SUPERFEED.under(message)));
+      // 1.9.2 (N4): the square robot mark on the left, no "Super agent 12:25" line; under the bubble one small line: the judgment mark and what the answer cost (hover: model, tokens, cache).
+      const under = SUPERFEED.under(message);
+      const row = h("div", {class: "sa-row"}, SUPERFEED.botAvatar(),
+        h("div", {class: "sa-col"}, h("div", {class: "sa-bub agent"}, h("div", {class: "sa-text"}, rich(message.text)), actCard(message), under), SUPERFEED.markOf(message)));
+      if (Number.isFinite(Date.parse(message.at || ""))) row.dataset.ms = String(Date.parse(message.at));
       chatRows.push(row);
       add(row);
       foldChat();
@@ -838,7 +864,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     let typing = null;
     function typingBubble(on) {
       if (on && !typing) {
-        typing = h("div", {class: "sa-row"}, h("span", {class: "sa-mini boss"}, PET.face("calm", "", 0, true)), h("div", {class: "sa-bub agent"}, h("span", {class: "sa-dots", role: "img", "aria-label": t("super.think")}, h("i"), h("i"), h("i"))));
+        typing = h("div", {class: "sa-row"}, SUPERFEED.botAvatar(), h("div", {class: "sa-bub agent"}, h("span", {class: "sa-dots", role: "img", "aria-label": t("super.think")}, h("i"), h("i"), h("i"))));
         add(typing);
       } else if (!on && typing) { typing.remove(); typing = null; }
     }
@@ -1289,7 +1315,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const xtra = h("div", {class: "sa-xtra"});
       const more = !asksPerson(item) && !["error", "stuck", "accept"].includes(item.why) && item.detail && item.detail !== item.title ? h("details", {class: "sa-more"}, h("summary", null, t("super.details")), h("pre", null, item.detail)) : null;
       const node = h("div", {class: "sa-row item" + (item.why === "error" ? " err" : ""), "data-task": item.task, "data-id": item.id},
-        h("span", {class: "sa-mini hot"}, PET.face("you", (mates.find((mate) => mate.task === item.task) || {}).kind, 0)),
+        SUPERFEED.botAvatar("hot"),  // 1.9.2 (N4): a wait card is the Super agent's, under its square mark (the task is named in the card)
         h("div", {class: "sa-bub fwd"}, h("div", {class: "sa-fw"}, taskLink(item.task, undefined, undefined, mates.find((mate) => mate.task === item.task) || {task: item.task}), why, waited, openIcon), what, xtra, more, acts));
       // the same words are not said twice on a card: a sentence that only repeats the word of the head (or the card's title, "waits for you") is left out
       const sameAs = (text) => String(text || "").trim().toLowerCase();
@@ -1524,7 +1550,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const head = h("div", {class: "sa-fw"}, taskLink(one.task, undefined, undefined, mate || {task: one.task}), h("span", {class: "sa-why"}, t(KIND_WORD[one.kind])),
         h("span", {class: "sa-when", title: one.at ? when(new Date(one.at).toISOString(), 0, 19) : ""}, agoOf(one.at)), h("span", {class: "sa-nh"}, t("super.center.handled")));
       const bub = h("div", {class: "sa-bub nbub"}, head, line ? h("div", {class: "sa-nline", title: line}, line) : null, one.summary ? h("div", {class: "sa-nsum"}, h("b", null, t("super.center.summary") + ": "), one.summary) : null);
-      return h("div", {class: "sa-row note dim nk-" + one.kind, "data-task": one.task, "data-nid": one.key}, h("span", {class: "sa-mini"}, PET.face("calm", (mate || {}).kind, 0)), bub);
+      return h("div", {class: "sa-row note dim nk-" + one.kind, "data-task": one.task, "data-nid": one.key}, SUPERFEED.botAvatar(), bub);
     }
     // The row goes after the last row of the chat that is not later than it.
     function placeNote(node, at) {
@@ -1894,11 +1920,13 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     // The direct message: the counter, the options menu and the length limit follow the target of the words (the avatar, or "@name" in All).
     function drawDirect() {
       const typed = field.value.trim(), target = routeTarget(typed), on = Boolean(target) && !talkOff() || Boolean(filter);
-      direct.button.hidden = !on;
+      const mine = !on && !talkOff();  // 1.9.2 (N1): the words are for the Super agent itself: the same small menu (reply language, files), nothing of a task's own options
+      direct.own(mine);
+      direct.button.hidden = !(on || mine);
       if (newTask) newTask.hidden = on || !talkOff();  // S11: the board's own New task, only while the super agent cannot take the words
       counter.hidden = !on;
       to.hidden = !on;
-      direct.tray.classList.toggle("sa-off", !on);
+      direct.tray.classList.toggle("sa-off", !(on || mine));
       if (!on) { field.maxLength = 2000; sendCant = false; send.disabled = sendOff || routeBusy; return; }
       const name = target ? target.task : filter;
       const shut = isClosed(name), info = shut ? reopenOf(name) : null, n = shut ? direct.checks() : null;
@@ -1979,7 +2007,11 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     async function ask(body, text) {
       if (talkOff()) return;  // while it answers the server queues the words: superfeed.js draws them with an undo
       let typed = text || field.value.trim();
-      if (!typed) return;
+      const own = !body && !text && !filter && direct.isOwn() ? direct.values() : null;  // 1.9.2 (N1): the reply language and the files of the options menu
+      if (own && direct.reading()) return;  // a file is still being read
+      if (!typed && !(own && own.files)) return;
+      const words = typed;  // what the person typed: the server adds the line "Attached: names" itself, and the bubble here says the same
+      if (own && own.files) typed = (words ? words + "\n" : "") + t("super.ask.files", {names: own.files.map((one) => one.name).join(", ")});
       const redo = !body && !text && fixing ? fixing.change : "";  // the words correct a change of its home
       if (redo && !/^\/redo\b/.test(typed)) typed = "/redo " + typed;  // the server takes `/redo <words>`; the person's bubble says "Correction: <words>"
       if (redo) body = {text: typed, redo};
@@ -1993,7 +2025,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       localThink = Date.now();
       applyMood(); drawInput(); schedule(); emit();
       let result;
-      try { result = await SERVE.call("/api/super/ask", body || {text: typed}, 30); } catch (error) { result = (error && error.data && typeof error.data === "object" && error.data.why) ? error.data : {ok: false, why: "none"}; }
+      try { result = await SERVE.call("/api/super/ask", body || (own ? {text: words, ...own} : {text: typed}), 30); } catch (error) { result = (error && error.data && typeof error.data === "object" && error.data.why) ? error.data : {ok: false, why: "none"}; }
       if (result && result.ok !== false && result.queued && typeof result.id === "string") {  // queued: one bubble, the queued one (the talk that lists these words finds it and draws nothing more)
         if (local) SUPERFEED.rebind(local, result.id);
         else {
@@ -2006,6 +2038,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         SUPERFEED.unlocal(local);
         if (!result || result.ok !== false) { pendingYou.push(mine); addYou(typed, new Date().toISOString()); }
       }
+      if (own && result && result.ok !== false) { direct.clear(); drawInput(); }  // the files went with the words; the reply language stays as chosen
       if (redo && result && result.ok !== false) { SUPERGROW.corrected(redo); fixOff(); }
       if (result && result.ok !== false && result.answered && result.text) {  // answered by code (no turn): say it in the chat
         const at = pendingYou.indexOf(mine); if (at >= 0) pendingYou.splice(at, 1);
@@ -2015,7 +2048,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         if (redo) { field.value = typed.replace(/^\/redo\s*/, ""); }  // refused: the words stay in the box
         localThink = 0;
         const at = pendingYou.indexOf(mine); if (at >= 0) pendingYou.splice(at, 1);
-        addSys(t(OFF[result.why] || OFF.none));
+        addSys(["file-count", "file-big", "file-bad"].includes(result.why) ? t("send.refused." + result.why) : t(OFF[result.why] || OFF.none));  // 1.9.2 (N1): a refused file says why, in the words of the task page's send
         applyMood(); drawInput();
       }
       poll();
@@ -2108,7 +2141,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const typed = field.value.trim();
       if (routeBusy) return;
       const bare = Boolean(button) && !typed && Boolean(filter) && isClosed(filter);  // the Send button with an empty box on a closed task: reopen it and hand it to the agent (1.8.21; Enter never does)
-      if (!typed && !bare) return;
+      const filesOnly = !typed && !filter && direct.isOwn() && direct.count() > 0;  // 1.9.2 (N1): only files for the Super agent
+      if (!typed && !bare && !filesOnly) return;
       const target = bare ? {task: filter, text: ""} : routeTarget(typed);
       if (target && sendCant) return;  // a closed task that cannot be reopened
       if (target && direct.reading()) return;  // a file is still being read
@@ -2119,14 +2153,14 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     }
     // The ask rows: one per ask, drawn again in place when its state changes (never added twice).
     function routeBuild(item) {
-      const kind = (mates.find((mate) => mate.task === item.task) || {}).kind;
       const line = h("div", {class: "sa-askline"}), answer = h("div", {class: "sa-text sa-ans"}), more = h("button", {type: "button", class: "sa-askmore", hidden: ""}, t("super.more"));
       const entry = {ask: item, sig: "", open: false, line, answer, more};
       more.addEventListener("click", () => { entry.open = true; routeDraw(entry, entry.ask); });
       entry.node = h("div", {class: "sa-row askrow", "data-task": item.task, "data-ask": item.id},
-        h("span", {class: "sa-mini hot"}, PET.face("you", kind, 0)),
-        h("div", {class: "sa-bub fwd"}, h("div", {class: "sa-fw"}, taskLink(item.task, undefined, undefined, mates.find((mate) => mate.task === item.task)), item.at ? h("span", {class: "sa-when"}, when(item.at, 11, 16)) : null),
+        SUPERFEED.botAvatar("hot"),
+        h("div", {class: "sa-bub fwd"}, h("div", {class: "sa-fw"}, taskLink(item.task, undefined, undefined, mates.find((mate) => mate.task === item.task))),
           h("div", {class: "sa-text sa-q"}, item.text), line, answer, more));
+      if (Number.isFinite(Date.parse(item.at || ""))) entry.node.dataset.ms = String(Date.parse(item.at));
       return entry;
     }
     function routeDraw(entry, item) {
@@ -2170,12 +2204,12 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const SAYS_SHOWN = new Map();  // wait id -> {say, node, tag, waiting}
     const SAY_FOLD = 20;
     function sayBuild(item) {
-      const kind = (mates.find((mate) => mate.task === item.task) || {}).kind;
       const tag = h("span", {class: "sa-ttag"});
       const node = h("div", {class: "sa-row sayrow", "data-task": item.task, "data-say": item.id},
-        h("span", {class: "sa-mini hot"}, PET.face("you", kind, 0)),
-        h("div", {class: "sa-bub fwd"}, h("div", {class: "sa-fw"}, taskLink(item.task, undefined, undefined, mates.find((mate) => mate.task === item.task)), tag, item.at ? h("span", {class: "sa-when", title: when(item.at, 0, 19)}, when(item.at, 11, 16)) : null),
+        SUPERFEED.botAvatar("hot"),
+        h("div", {class: "sa-bub fwd"}, h("div", {class: "sa-fw"}, taskLink(item.task, undefined, undefined, mates.find((mate) => mate.task === item.task)), tag),
           h("div", {class: "sa-text"}, ...rich(item.text))));
+      if (Number.isFinite(Date.parse(item.at || ""))) node.dataset.ms = String(Date.parse(item.at));
       const entry = {say: item, node, tag, waiting: null};
       sayFold(entry);
       return entry;
@@ -2293,6 +2327,51 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     });
     if (newTask) newTask.addEventListener("click", () => { const text = field.value.trim(); CHAT.create(text ? {text} : undefined); field.value = ""; });  // the text moved into the new-task dialog
 
+    // ---------- the model and the context (1.9.2, N4; R8; the look of U1) ----------
+    // The Super agent's model as one chip (`Haiku 5.5 · low · 200K`: the thinking level and the window go when the room is short) and its context as a ring: grey under 50 %, amber from 50 % with the number, red over 70 %.
+    // `talk.top` (superbrain.top) has what the host said; a chat with no turn yet has no figure and the ring is empty. The hover says the rest, and when the Super agent leaves a long chat for a new one.
+    let topSig = "";
+    const bigNumber = (n) => (n >= 1e6 ? String(Math.round(n / 1e5) / 10).replace(/\.0$/, "") + "M" : n >= 1000 ? Math.round(n / 1000) + "K" : String(n));
+    const modelWords = (top) => {
+      const name = String(top.name || "").replace(/^claude\s+/i, "").trim();
+      return name || String(top.model || "").replace(/^claude-/i, "").replace(/(\d)-(\d)/g, "$1.$2").replace(/[-_]+/g, " ").trim();
+    };
+    function ringOf(percent) {
+      const NS = "http://www.w3.org/2000/svg", r = 6.2, length = 2 * Math.PI * r, shown = Math.max(0, Math.min(100, percent));
+      const svg = document.createElementNS(NS, "svg");
+      svg.setAttribute("viewBox", "0 0 16 16");
+      svg.setAttribute("class", "st-ring" + (percent > 70 ? " bad" : percent >= 50 ? " warn" : ""));
+      svg.setAttribute("aria-hidden", "true");
+      const track = document.createElementNS(NS, "circle");
+      for (const [key, value] of Object.entries({cx: 8, cy: 8, r, class: "st-track"})) track.setAttribute(key, String(value));
+      svg.append(track);
+      if (shown > 0) {
+        const arc = document.createElementNS(NS, "circle");
+        for (const [key, value] of Object.entries({cx: 8, cy: 8, r, class: "st-arc", "stroke-dasharray": (length * shown / 100).toFixed(2) + " " + length.toFixed(2), transform: "rotate(-90 8 8)"})) arc.setAttribute(key, String(value));
+        svg.append(arc);
+      }
+      return svg;
+    }
+    function drawTop() {
+      const top = talk && talk.top && typeof talk.top === "object" ? talk.top : null;
+      const sig = JSON.stringify(top);
+      if (sig === topSig) return;
+      topSig = sig;
+      topEl.hidden = !top || !modelWords(top);
+      if (topEl.hidden) { topEl.replaceChildren(); return; }
+      const meter = top.context && typeof top.context === "object" && Number.isFinite(top.context.percent) ? top.context : null;
+      const window_ = Number.isFinite(top.window) && top.window > 0 ? top.window : null;
+      const effort = typeof top.effort === "string" && top.effort ? top.effort : "";
+      const modelTip = [t("super.top.model", {model: String(top.name || top.model)}), effort ? t("super.top.effort", {effort}) : "", window_ ? t("super.top.window", {window: bigNumber(window_)}) : "", t("super.top.own")].filter(Boolean).join("\n");
+      const chip = h("span", {class: "sa-mchip", tabindex: "0", role: "img", title: modelTip, "aria-label": t("super.top.model.label") + ": " + modelTip.replace(/\n/g, ". ")},
+        h("span", {class: "sa-mname"}, modelWords(top)), effort ? h("span", {class: "sa-mex"}, " \u00b7 " + effort) : null, window_ ? h("span", {class: "sa-mex"}, " \u00b7 " + bigNumber(window_)) : null);
+      const rule = t("super.top.ctx.rule", {idle: Number(top.new_idle_min) || 5, turns: Number(top.new_turns) || 20, have: Number(top.turns) || 0});
+      const ctxTip = (meter ? t("super.top.ctx", {percent: Math.round(meter.percent * 10) / 10, used: amount(meter.used), window: amount(meter.window)}) : t("super.top.ctx.none")) + "\n" + rule;
+      const ring = h("span", {class: "sa-mctx" + (meter ? "" : " none"), tabindex: "0", role: "img", title: ctxTip, "aria-label": t("super.top.ctx.label") + ": " + ctxTip.replace(/\n/g, ". ")},
+        ringOf(meter ? meter.percent : 0), meter && meter.percent >= 50 ? h("b", {class: meter.percent > 70 ? "bad" : "warn"}, Math.round(meter.percent) + "%") : null, meter ? null : h("span", {class: "sa-mnone"}, "\u2014"));
+      topEl.replaceChildren(chip, ring);
+    }
+
     // ---------- asking the server ----------
     function apply(result, spoken) {
       result = settled(result);
@@ -2315,7 +2394,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       drawBacklog();
       drawOrbit();
       applyFilter();
-      drawStatus(); drawBanner(); drawInput(); applyMood(); markBusy();
+      drawStatus(); drawBanner(); drawInput(); applyMood(); markBusy(); drawTop();
       first = false;
       emit();
     }

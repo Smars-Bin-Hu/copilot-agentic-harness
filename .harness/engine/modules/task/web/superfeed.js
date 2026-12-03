@@ -23,6 +23,43 @@ const SUPERFEED = (function () {
   const obj = (value) => (value && typeof value === "object" && !Array.isArray(value) ? value : {});
   const talkNow = () => (ctx && typeof ctx.talk === "function" ? obj(ctx.talk()) : {});
 
+  // ---------- who said it, and when (1.9.2, N4; R1, R4) ----------
+  // The person is the round account avatar (the image when the account has one, else the initials: the account menu's own letters); the super agent is its square robot mark. Both are drawn here so the chat, the queued
+  // words, the quick answer and the page "Today" show the same two faces. `DATA.serve.user` is the name, `DATA.serve.avatar` an https address of the account's picture when the board knows one.
+  const personName = () => (typeof DATA !== "undefined" && DATA && DATA.serve && typeof DATA.serve.user === "string" ? DATA.serve.user.trim() : "");
+  function personAvatar(extra) {
+    const name = personName(), letters = typeof TOPMENU !== "undefined" && TOPMENU.initials ? TOPMENU.initials(name) : name.slice(0, 2).toUpperCase();
+    const picture = typeof DATA !== "undefined" && DATA && DATA.serve && typeof DATA.serve.avatar === "string" && /^https:\/\//.test(DATA.serve.avatar) ? DATA.serve.avatar : "";
+    const node = h("span", {class: "sa-av me" + (extra ? " " + extra : ""), title: name || t("menu.you"), role: "img", "aria-label": name || t("menu.you")}, picture ? h("img", {src: picture, alt: "", referrerpolicy: "no-referrer"}) : letters || uiIcon("list", 12));
+    if (!picture && !letters) node.replaceChildren(h("span", {class: "sa-av-none"}, "?"));
+    return node;
+  }
+  function botAvatar(extra) {
+    return h("span", {class: "sa-mini sa-bot" + (extra ? " " + extra : ""), title: t("super.name"), role: "img", "aria-label": t("super.name")}, typeof ROBOT !== "undefined" ? ROBOT.svg({head: true}) : null);
+  }
+  const two = (value) => String(value).padStart(2, "0");
+  const dayStart = (date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  // The time as a person says it (R4): today `12:08`; yesterday `Yesterday 21:49`; 2 to 6 days ago the weekday `Sunday 20:27`; older the date `24 Nov 09:10`; another year adds it. `now` is for the tests.
+  function stampWords(ms, now) {
+    const at = new Date(ms), here = new Date(now === undefined ? Date.now() : now);
+    if (isNaN(at.getTime())) return "";
+    const hm = two(at.getHours()) + ":" + two(at.getMinutes()), days = Math.round((dayStart(here) - dayStart(at)) / 86400000), lang = document.documentElement.lang || "en", zh = /^zh/i.test(lang);
+    if (days <= 0) return hm;
+    if (days === 1) return t("ui.stamp.yesterday") + " " + hm;
+    if (days <= 6) return at.toLocaleDateString(lang, {weekday: "long"}) + " " + hm;
+    const year = at.getFullYear() !== here.getFullYear();
+    const date = zh ? at.toLocaleDateString("zh-CN", year ? {year: "numeric", month: "long", day: "numeric"} : {month: "long", day: "numeric"}) : at.toLocaleDateString("en-GB", year ? {day: "numeric", month: "short", year: "numeric"} : {day: "numeric", month: "short"});
+    return date + " " + hm;
+  }
+  // The full stamp for the hover: `2026-12-01 21:49:03 · 15 h ago`.
+  function stampFull(ms, now) {
+    const at = new Date(ms);
+    if (isNaN(at.getTime())) return "";
+    const ago = Math.max(0, ((now === undefined ? Date.now() : now) - at.getTime()) / 1000);
+    return at.getFullYear() + "-" + two(at.getMonth() + 1) + "-" + two(at.getDate()) + " " + two(at.getHours()) + ":" + two(at.getMinutes()) + ":" + two(at.getSeconds()) + " \u00b7 " + t("super.center.ago", {time: clock(ago)});
+  }
+  const STAMP_GAP_MS = 5 * 60 * 1000;  // a centred line between two messages only when this much time passed or the day changed
+
   const HOLD_S = 10;  // the board's hold in seconds (superrun.py): the bar of a held row starts full at this
   const calling = new Map();  // cid -> ms: an undo or redo call that runs (or just ended well and waits for the talk that shows it): its buttons are off
   const failedUndo = new Map();  // cid -> {why, at}: the short reason of a refused undo or redo, shown under the row for a while
@@ -217,11 +254,22 @@ const SUPERFEED = (function () {
     });
     return buttons.length ? h("div", {class: "sf-pick"}, buttons) : null;
   }
-  // The quiet mark under an answer: who answered and what it cost (a number of Credits). Code answers and asks of a task have their own marks elsewhere.
+  // 1.9.2 (N4): the quiet line under an answer, outside its bubble: the judgment mark and the Credits it cost (an icon and a number). The hover says the model, the tokens in and out and how much came from the cache (`message.use`,
+  // the host's numbers; a part the host did not give is left out). An answer with no Credits yet shows the judgment mark only.
+  const tokens = (value) => (typeof value === "number" && isFinite(value) && value >= 0 ? Math.round(value).toLocaleString("en-US") : "");
+  function markTip(message, cost) {
+    const use = obj(message.use), lines = [cost === null ? t("super.feed.mark.tip.plain") : t("super.feed.mark.tip", {n: amount(cost)})];
+    if (str(use.model)) lines.push(t("super.feed.cost.model", {model: str(use.model)}));
+    const sent = tokens(use.in), out = tokens(use.out), cached = tokens(use.cache);
+    if (sent || out) lines.push([sent ? t("super.feed.cost.in", {n: sent}) : "", out ? t("super.feed.cost.out", {n: out}) : ""].filter(Boolean).join(" \u00b7 "));
+    if (cached && sent) lines.push(t("super.feed.cost.cache", {n: cached}));
+    return lines.join("\n");
+  }
   function markNode(message) {
     if (message.layer !== "super") return null;
     const cost = typeof message.credits === "number" && isFinite(message.credits) && message.credits >= 0 ? message.credits : null;
-    return h("div", {class: "sf-mark", title: cost === null ? t("super.feed.mark.tip.plain") : t("super.feed.mark.tip", {n: amount(cost)})}, "◆" + (cost === null ? "" : " " + amount(cost)));
+    const judgment = h("span", {class: "sf-judg", title: t("super.judgment.tip"), "aria-label": t("super.judgment.tip")}, "\u25c7");
+    return h("div", {class: "sf-mark", title: markTip(message, cost)}, judgment, cost === null ? null : h("span", {class: "sf-cost"}, uiIcon("credits", 12), String(amount(cost))));
   }
   // The rows of what a routine pressed (superlines.js): the same rows as under an answer, each with its own Undo. `items`: the results the server kept (`{n, cid, task, action, status, said, undo, ...}`).
   function stepRows(items) {
@@ -250,8 +298,6 @@ const SUPERFEED = (function () {
     out.push(...picksOut);
     const left = Number(message.more);
     if (left > 0 && isFinite(left)) out.push(h("div", {class: "sf-more"}, t("super.feed.more", {n: Math.floor(left)})));
-    const mark = markNode(message);
-    if (mark) out.push(mark);
     return {out, pickOnly: proposals.length > 0 && proposals.every((one) => one.kind === "pick")};
   }
   const sigOf = (message) => {
@@ -265,6 +311,10 @@ const SUPERFEED = (function () {
     entry.rest = made.out.length > 0;
     entry.node.classList.toggle("sf-pickonly", made.pickOnly);
     entry.node.replaceChildren(entry.slot, ...made.out);
+    const mark = markNode(message);  // 1.9.2 (N4): under the bubble, not in it; `markOf(message)` hands the node over
+    entry.mark.replaceChildren(...(mark ? [...mark.childNodes] : []));
+    entry.mark.title = mark ? mark.title : "";
+    entry.mark.hidden = !mark;
     show(entry);
   }
   const show = (entry) => { entry.node.hidden = !(entry.rest || entry.slot.firstChild); };
@@ -272,11 +322,14 @@ const SUPERFEED = (function () {
   // An agent message is drawn: the node to put under its text and its proposal card, or null. Called once per message.
   function under(message) {
     if (!message || typeof message !== "object" || message.role === "you" || typeof message.id !== "string") return null;
-    const entry = {node: h("div", {class: "sf"}), slot: h("div", {class: "sf-slot"}), message, sig: sigOf(message), rest: false};
+    const entry = {node: h("div", {class: "sf"}), slot: h("div", {class: "sf-slot"}), mark: h("div", {class: "sf-mark", hidden: ""}), message, sig: sigOf(message), rest: false};
     nodes.set(message.id, entry);
     draw(entry, message);
     return entry.node;
   }
+
+  // The line under the bubble of an answer `under` drew (null for anything else).
+  const markOf = (message) => { const entry = message && typeof message.id === "string" ? nodes.get(message.id) : null; return entry ? entry.mark : null; };
 
   // A message super.js has already drawn came again (its proposals got `auto` / `did`, a mark changed): draw it again in place. Called for every agent message of every talk.
   function refresh(message) {
@@ -314,7 +367,7 @@ const SUPERFEED = (function () {
     if (!id || !text || queuedRows.has(id) || !ctx || typeof ctx.add !== "function") return Boolean(id && queuedRows.has(id));
     const why = str(info.why), cross = h("button", {type: "button", class: "sf-x", title: t("super.feed.unqueue"), "aria-label": t("super.feed.unqueue")}, "✕");
     const line = h("div", {class: "sf-qline"}, h("span", {class: "sf-qtext"}, why ? t("super.feed.queued.held", {why}) : t("super.feed.queued")), cross);
-    const row = h("div", {class: "sa-row me sf-queued", "data-queued": id}, h("div", {class: "sa-bub", title: str(info.at) ? str(info.at) : null}, h("div", {class: "sa-ytext"}, info.redo || /^\/redo\s+\S/.test(text) ? t("super.grow.fix.said", {say: text.replace(/^\/redo\s+/, "")}) : text), line));  // a correction reads "Correction: <words>", not the command
+    const row = h("div", {class: "sa-row me sf-queued", "data-queued": id}, h("div", {class: "sa-bub"}, h("div", {class: "sa-ytext"}, info.redo || /^\/redo\s+\S/.test(text) ? t("super.grow.fix.said", {say: text.replace(/^\/redo\s+/, "")}) : text), line), personAvatar());  // a correction reads "Correction: <words>", not the command
     const entry = {row, born: Date.now(), seen: Boolean(info.seen), id, local: Boolean(info.local)};  // `local`: drawn at the keypress, before the server gave its id (`rebind`)
     if (entry.local) cross.disabled = true;  // nothing to take back until the server has it
     queuedRows.set(id, entry);
@@ -417,18 +470,17 @@ const SUPERFEED = (function () {
       .sort((a, b) => b.waited - a.waited).slice(0, MAX_WAIT_ROWS);
   }
   function agentRow(children) {
-    const face = typeof PET !== "undefined" && PET && typeof PET.face === "function" ? PET.face("calm", "", 0, true) : null;
-    return h("div", {class: "sa-row sf-local"}, h("span", {class: "sa-mini boss"}, face), h("div", {class: "sa-bub agent"}, h("div", {class: "sa-fw"}, h("b", null, t("super.name"))), children));
+    return h("div", {class: "sa-row sf-local"}, botAvatar(), h("div", {class: "sa-col"}, h("div", {class: "sa-bub agent"}, children), h("div", {class: "sf-mark", title: t("super.feed.mark.page.tip")}, h("span", {class: "sf-cost"}, uiIcon("credits", 12), "0"))));  // answered by the page: no Credits
   }
   function whoWaits() {
     if (!ctx || typeof ctx.add !== "function") return;
     const data = obj(typeof ctx.data === "function" ? ctx.data() : null), found = waiters(data.items);
-    ctx.add(h("div", {class: "sa-row me"}, h("div", {class: "sa-bub"}, h("div", {class: "sa-ytext"}, t("super.feed.quick")))), true);
+    ctx.add(h("div", {class: "sa-row me"}, h("div", {class: "sa-bub"}, h("div", {class: "sa-ytext"}, t("super.feed.quick"))), personAvatar()), true);
     const body = found.length
       ? [h("div", {class: "sa-text"}, t("super.feed.quick.head", {n: found.length})),
         h("div", {class: "sf-wlist"}, found.map((one) => h("div", {class: "sf-wrow", title: one.task}, h("span", {class: "sf-task"}, one.task), h("span", {class: "sf-wwhy"}, one.why), one.waited >= 0 ? h("span", {class: "sf-wtime"}, clock(one.waited)) : null)))]
       : [h("div", {class: "sa-text"}, t("super.feed.quick.none"))];
-    ctx.add(agentRow([...body, h("div", {class: "sf-mark", title: t("super.feed.mark.page.tip")}, "\u25cb 0")]));
+    ctx.add(agentRow(body));
   }
   // Extra quick buttons for the row above the input, made once.
   function quick() {
@@ -439,5 +491,5 @@ const SUPERFEED = (function () {
 
   // Other parts of the page draw the same buttons: `undoButton(cid, op, label, tip, main)`; `listen(fn)` is told after an Undo or Redo went through; `redraw()` draws every answer again.
   const listen = (fn) => { if (typeof fn === "function") undone.add(fn); };
-  return {bind, under, refresh, stepRows, you, queued, rebind, unlocal, settle, quick, waiters, badge, undoButton, listen, redraw: redrawAll};
+  return {bind, under, markOf, personAvatar, botAvatar, stampWords, stampFull, STAMP_GAP_MS, refresh, stepRows, you, queued, rebind, unlocal, settle, quick, waiters, badge, undoButton, listen, redraw: redrawAll};
 })();

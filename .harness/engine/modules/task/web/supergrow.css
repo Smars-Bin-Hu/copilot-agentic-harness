@@ -113,16 +113,20 @@ a.sg-task:hover{text-decoration:underline}
 .sg-num{font-size:32px;font-weight:650;line-height:1.1;font-variant-numeric:tabular-nums}
 .sg-lb{font-size:12.5px;color:var(--soft)}
 .sg-bigc.it .sg-num{color:var(--run)}.sg-bigc.me .sg-num{color:var(--hot)}
-.sg-dayl{font-size:12px;color:var(--soft);margin:0 0 6px}
-.sg-trow{display:flex;gap:4px 8px;align-items:center;padding:6px 4px;border-top:1px solid var(--line);flex-wrap:wrap;min-width:0}
+.sg-dayl{font-size:12px;color:var(--soft);margin:0 0 6px}.sg-dayl b{color:var(--ink);font-weight:650}
+.sg-trow{display:flex;gap:8px;align-items:center;padding:6px 4px;border-top:1px solid var(--line);flex-wrap:nowrap;min-width:0}  /* 1.9.2: one line at any width */
 .sg-trow:hover{background:var(--hover)}
-.sg-tm{flex:none;width:3.2em;font-family:var(--mono,ui-monospace,Menlo,Consolas,monospace);font-size:12px;color:var(--soft)}
-.sg-who{flex:none;min-width:2.2em;padding:0 6px;text-align:center;font-size:11.5px;border-radius:999px;border:1px solid var(--line2)}
-.sg-who.super{color:var(--run);border-color:var(--run-line)}.sg-who.you{color:var(--hot);border-color:var(--hot-line)}
-.sg-tk{min-width:0;max-width:100%}
-.sg-ac{flex:0 1 auto;font-size:12.5px;min-width:0;overflow-wrap:anywhere}
-.sg-rs{flex:1 1 90px;min-width:0;font-size:12.5px;color:var(--soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:help}
-.sg-rs.good{color:var(--good)}.sg-rs.bad{color:var(--bad)}
+.sg-tm{flex:none;width:3.2em;font-family:var(--mono,ui-monospace,Menlo,Consolas,monospace);font-size:12px;color:var(--soft);cursor:help}
+.sg-trow .sa-av.sm,.sg-trow .sa-mini.sa-bot.sm{width:22px;height:22px;font-size:9px;flex:none}
+.sg-trow .sa-mini.sa-bot.sm{border-radius:7px}
+.sg-trow .sa-bot.sm .robot{width:16px}
+.sg-tk{flex:0 1 34%;min-width:0}
+.sg-tk .sg-task{max-width:100%}
+.sg-ac{flex:1 1 0;font-size:12.5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sg-rs{flex:none;display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;color:var(--soft);cursor:help}
+.sg-rs svg{width:15px;height:15px}
+.sg-rs.good{color:var(--good)}.sg-rs.bad{color:var(--bad)}.sg-rs.held{color:var(--hot)}
+.sg-trow > .sf-undo,.sg-trow > button{flex:none}
 .sg-trow.undone .sg-ac,.sg-trow.undone .sg-tk{text-decoration:line-through;color:var(--soft)}
 .sg-diary{margin-top:16px;border:1px solid var(--line);background:var(--card);border-radius:12px;padding:10px 14px}
 .sg-diary h3{margin:0 0 6px;font-size:13px;display:flex;gap:8px;align-items:center}

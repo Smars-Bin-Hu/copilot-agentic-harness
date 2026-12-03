@@ -441,8 +441,8 @@ class ServeTests(SendCase):
         self.assertNotIn("back.disabled", rounds)
         self.assertIn("event.preventDefault();", rounds)  # in the summary: the click must not open the round
         self.assertIn('{task, seq: item.rewind.seq, step: "preview"}', rounds)
-        self.assertIn(".rd-rw{position:absolute;right:0;top:3px;margin:0}", css)  # a narrow window: the icon stays in the corner
-        self.assertGreater(css.index("@media (max-width:600px)"), css.index(".rd-rw{flex:none;"))  # after the plain rule, or its margin would win
+        self.assertIn("grid-template-columns:var(--rd-t) var(--rd-r) 20px minmax(0,1fr) auto 24px", css)  # 1.9.2 (U7): a narrow window drops the kind icon; the rewind icon keeps its own column at the end of the row
+        self.assertGreater(css.index("@media (max-width:600px)"), css.index(".rd-rw{flex:none;"))  # after the plain rule
 
     def test_the_rewind_tip_is_the_pages_card_on_hover_and_focus_and_says_what_goes_back_or_why_not(self) -> None:
         """Hand test 2026-11-04: the tip was a `title`, which the keyboard never shows and the browser draws late; it is the page's tip card now, as on the other marks.
@@ -472,7 +472,7 @@ class ServeTests(SendCase):
         """Hand test 2026-11-04: after a rewind the next message took the place of the first message cut away, and its line kept the old words and time with the new numbers."""
         rounds = source("rounds.js")
         self.assertIn("if (rec && rec.item.at !== item.at) {", rounds)
-        self.assertIn("if (rec.node === next) next = next.nextSibling;\n        rec.node.remove();\n        rec = null;", rounds)
+        self.assertIn("rec.node.remove();\n        rec = null;", rounds)  # 1.9.2: the rows are placed in order afterwards (a time line), so the old node only goes
 
     def test_a_chat_with_nothing_to_take_back_says_so(self) -> None:
         self.state = {**self.state, "turns": [], "activeTurn": None}
@@ -663,7 +663,7 @@ class PageTests(unittest.TestCase):
         self.assertIn("const list = st.open ? st.list : st.list.slice(-SHOWN);", rounds)
         self.assertIn('more.addEventListener("click", () => { st.open = !st.open; paint(); });', rounds)
         self.assertNotIn("IntersectionObserver", rounds)  # scrolling to the button no longer opens more
-        self.assertIn("if (!keep.has(node.dataset.n)) node.remove();", rounds)  # a folded round leaves the page; its node is kept for later
+        self.assertIn("if (!keep.has(node)) node.remove();", rounds)  # a folded round leaves the page (and its day tag and gap with it); its node is kept for later
         self.assertIn('t(st.open ? "desk.rounds.fold" : "desk.rounds.more", {n: older})', rounds)
         # the browser keeps the reading place itself; moving the page too sent it twice as far
         self.assertIn("if (above && !ANCHORS) window.scrollBy(", rounds)
@@ -775,17 +775,17 @@ class PageTests(unittest.TestCase):
 
     def test_the_context_warns_in_two_steps(self) -> None:
         desk = source("desk.js")
-        self.assertIn('meter.percent > (meter.limit || 70) ? "hot" : meter.percent > (meter.notice || 50) ? "warm" : ""', desk)
+        self.assertIn('(percentNow > 70 ? "hot" : percentNow >= 50 ? "warm" : "")', desk)  # 1.9.2 (U1): grey under 50 %, amber from 50 %, red over 70 %
         self.assertIn('t("desk.ctx.level." + level)', desk)
         self.assertIn('(over ? " bad" : finite(meter.notice) && meter.percent > meter.notice ? " warn" : "")', source("status.js"))
 
     def test_a_long_chat_can_go_on_in_a_new_chat_beside_compact(self) -> None:
         """1.6.109: the context card offers both ways out, and only while the chat is idle; the new chat is the one Go on makes, bound to the task at once."""
         desk = source("desk.js")
-        self.assertIn('box.append(h("div", {class: "tk-cx-go"}, go, newChatButton(chat)));', desk)
-        start = desk.index("function newChatButton(chat)")
+        self.assertIn('box.append(h("div", {class: "tk-cx-go"}, first, second));', desk)  # 1.9.2 (N6): in the panel of the ring, always
+        start = desk.index("function newChatButton(chat, extra)")
         button = desk[start:desk.index("\n  }\n", start)]
-        self.assertIn('disabled: idle ? null : "disabled"', button)  # two agents must not work on one task at once
+        self.assertIn('"aria-disabled": idle ? null : "true"', button)  # two agents must not work on one task at once (1.9.2: greyed, with its reason as a hover)
         self.assertIn("chatGoOn(desk.name)", button)
         for language in ("en", "zh"):
             table = messages.table(language)

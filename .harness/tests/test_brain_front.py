@@ -203,7 +203,7 @@ class PickersTest(unittest.TestCase):
         self.assertIn("CHAT.modelPick(row.name, {button: true, act: true, think: row.think})", SERVE)
         self.assertIn('...(extra && typeof extra.think === "number" ? {think: extra.think} : {})', SERVE)
         self.assertIn("modelPick(row.name, {button: true, think: row.think})", CHAT)
-        say = DESK.split("  function settingsRow() {")[1].split("\n  }\n")[0]
+        say = DESK.split("  function settingsRow(own) {")[1].split("\n  }\n")[0]
         self.assertIn('desk.think && desk.think.mode === "harness"', say)
         self.assertIn("CHAT.brain({task: desk.name, think: desk.think, save: true})", say)
         win = DESK.split("  function openTaskSettings() {")[1]

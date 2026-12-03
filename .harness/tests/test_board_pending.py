@@ -60,6 +60,7 @@ const E = {core: "hub", epoch: "e1", seq: 7, rows: [row("a", 1), row("b", 1)], s
 const par = {postMessage() {}};
 const from = (msg) => listeners.forEach((l) => l.fn({data: {harness: "store", msg}, origin: "http://board", source: par}));
 // the real store.js and actions.js, framed (the lines come from the outer page), then the code of the test; `on`: the server sent core "hub"
+globalThis.FACES = {personFace: () => h("span", {class: "fc fc-me"})};  // 1.9.2 (U7): the person is a face, not a word (live.js FACES)
 globalThis.STATEV = {take: (r) => r}; globalThis.STALE = {age: () => 0, watch: () => {}};  // common.js (1.9.2, U8): the newest state seen, the stale mark: not under test here
 function build(on, code) {
   const make = new Function("DATA", "SERVE", "window", "location", "setTimeout", "clearTimeout", "requestAnimationFrame", "addEventListener", "console", "h", "t", "TEXT", "par", "row",

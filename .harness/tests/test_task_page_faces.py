@@ -1,7 +1,7 @@
 """1.9.2 stage 6.1 (the task page): who said it is a face (U7), the model mark, the context ring and its panel (U1, N6), the open-connections mark (U2), a working task with only its heading (U9), the foot of the page
 (U10), Back on a first page (U17), and what the report says it ran on (U1).
 
-The pure part of shell.js (`FACES`) is run in node with the real file and the real message table; the drawing of the rest is checked in the files (the lab shots are in the goal's test folder)."""
+The pure part of live.js (`FACES`) is run in node with the real file and the real message table; the drawing of the rest is checked in the files (the lab shots are in the goal's test folder)."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ def source(name: str) -> str:
 
 
 def faces_block() -> str:
-    text = source("shell.js")
+    text = source("live.js")
     start = text.index("const FACES = (function () {")
     end = text.index("})();", start) + len("})();")
     return text[start:end]

@@ -130,7 +130,7 @@ const ROUNDS = (function () {
       const go = h("button", {type: "button", class: "act hot"}, t("desk.rewind.go"));
       const no = h("button", {type: "button", class: "act"}, t("board.serve.cancel"));
       const files = found.counts.back + found.counts.removed + found.counts.lost;
-      view.box.replaceChildren(...[h("h2", null, t("desk.rewind.title")), h("p", {class: "rw-said"}, h("span", {class: "sub"}, when(item.at)), " ", item.head || ""),
+      view.box.replaceChildren(...[h("h2", null, t("desk.rewind.title")), h("p", {class: "rw-said"}, timeSpan(item.at, "sub", true), " ", item.head || ""),
         h("p", null, t("desk.rewind.turns", {n: found.turns})), files ? h("div", {class: "rw-files"}, list("back"), list("removed"), list("lost")) : h("p", {class: "sub"}, t("desk.rewind.same")),
         found.req === "lost" ? h("p", {class: "rw-plan"}, t("desk.rewind.req")) : null,  // only when it is so: the confirmation of the requirement is lost
         found.plan === "lost" ? h("p", {class: "rw-plan"}, t("desk.rewind.plan")) : null,  // and the approval of the plan

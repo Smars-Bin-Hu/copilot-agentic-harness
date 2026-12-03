@@ -1662,7 +1662,7 @@
   "desk.evidence.kind.test": "第 {n} 次测试运行",
   "desk.evidence.kind.run": "第 {n} 次运行",
   "desk.evidence.run": "位置",
-  "desk.evidence.at": "时间（UTC）",
+  "desk.evidence.at": "时间",
   "desk.evidence.by.person": "你",
   "desk.evidence.by.agent": "agent 自己",
   "desk.evidence.leave": "放行依据",

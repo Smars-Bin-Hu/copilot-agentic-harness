@@ -96,7 +96,7 @@ function homeMark() {
     if (state === "working") {  // the one clock of the work (`working_since`) is in this card; it does not start again with a new turn of the same task
       return ["working", info.word, (info.stuck ? stuckTip(info) : t("board.state.working")) + (isNaN(info.since) ? "" : "\n" + t("board.status.run", {time: clock(Math.max(0, (Date.now() - info.since) / 1000))})), info.stuck ? "stuck" : ""];
     }
-    if (state === "paused") return ["paused", info.word, t("board.state.paused") + (row.paused_since ? " · " + when(row.paused_since, 0, 16) : "")];
+    if (state === "paused") return ["paused", info.word, t("board.state.paused") + (row.paused_since ? " · " + timeWords(row.paused_since) : "")];
     if (state === "unheld") return ["quiet", info.word, t("board.state.unheld") + (row.unheld_s !== null && row.unheld_s !== undefined ? " · " + clock(row.unheld_s) : "") + (row.chat && row.chat.why ? "\n" + t("board.vs.why." + row.chat.why) : "")];
     if (state === "broken") return ["failed", info.word, t("board.state.broken")];
     if (state === "new") return ["quiet", info.word, t("board.state.new")];
@@ -360,7 +360,7 @@ function homeMark() {
     if (!(row.waiting && row.waited_s !== null && row.waited_s !== undefined) || row.status === "closed") return h("span", {class: "wt"});
     const since = row.waiting_from || row.waiting_since || "";
     const node = h("span", {class: "fact wt", tabindex: "0", "aria-label": t("board.col.waited") + " " + clock(row.waited_s)}, uiIcon("hourglass", 14), h("b", null, liveClock(row.waited_s, true)));
-    return h("span", {class: "wt"}, tipped(node, () => h("div", null, cardHead(t("br.wait.tip", {time: clock(row.waited_s + 0), at: since ? when(since, 11, 16) : "-"})), waitText(row) ? mute(waitText(row)) : null)));
+    return h("span", {class: "wt"}, tipped(node, () => h("div", null, cardHead(t("br.wait.tip", {time: clock(row.waited_s + 0), at: since ? timeWords(since) : "-"})), waitText(row) ? mute(waitText(row)) : null)));
   }
   function nameCell(row) {
     const href = hrefOf(row), name = shownName(row);
@@ -382,7 +382,7 @@ function homeMark() {
   // 1.9.2 (P3): a small moon after the name while the board rests from looking at the task (no turn, no hook call, nothing touched for 30 minutes). The state word and the wait count do not change: it is the board's own looking that rests.
   function restMark(row) {
     if (row.status !== "open" || !row.dormant) return null;
-    const at = row.dormant_since ? (typeof SUPERFEED !== "undefined" && SUPERFEED.stampWords && !isNaN(Date.parse(row.dormant_since)) ? SUPERFEED.stampWords(Date.parse(row.dormant_since)) : when(row.dormant_since, 11, 16)) : "";
+    const at = row.dormant_since ? timeWords(row.dormant_since) : "";
     const tip = at ? t("br.rest.tip", {at}) : t("br.rest.tip.none");
     return h("span", {class: "mk-rest", tabindex: "0", role: "img", title: tip, "aria-label": tip}, uiIcon("moon", 13));
   }
@@ -482,10 +482,10 @@ function homeMark() {
   listBox.addEventListener("mouseleave", () => { hovering = false; });
   const pick = h("div", {class: "br-pick", hidden: ""});
   const boardName = h("span");  // the stamp and the subtitle, in the logo's hover card
-  const subtitle = () => (DATA.serve ? t("board.subtitle.served", {as_of: when(asOf, 0, 19), seconds: DATA.serve.refresh})
-    : t(DATA.refresh ? "board.subtitle.fresh" : "board.subtitle", {as_of: when(asOf, 0, 19), seconds: DATA.refresh}));
+  const subtitle = () => (DATA.serve ? t("board.subtitle.served", {as_of: timeWords(asOf, true), seconds: DATA.serve.refresh})
+    : t(DATA.refresh ? "board.subtitle.fresh" : "board.subtitle", {as_of: timeWords(asOf, true), seconds: DATA.refresh}));
   const home = homeMark();
-  const paintStamp = () => { home.title = t("br.home.tip", {stamp: t("board.stamp", {as_of: when(asOf, 0, 19)}), sub: plainWords(subtitle())}) + "\n" + t("board.copyright"); };
+  const paintStamp = () => { home.title = t("br.home.tip", {stamp: t("board.stamp", {as_of: timeWords(asOf, true)}), sub: plainWords(subtitle())}) + "\n" + t("board.copyright"); };
 
   // Calls that wait for the person and belong to no open task (1.7.38, C13 FR 25): listed here, with a way to void them. Hidden when there are none.
   const elsewhereBox = h("div", {class: "lb-elsewhere br-note", hidden: ""});
@@ -519,7 +519,7 @@ function homeMark() {
         one.addEventListener("click", () => voidThem([item.code], one));
         const row = h("li", {class: "el-row", title: item.command},
           h("b", null, item.system || "-"), item.env && item.env !== "none" ? [" ", h("span", {class: "tag hot"}, item.env)] : null, " ", h("span", {class: "tag"}, verbWords(item.verb)), " ",
-          h("span", {class: "sub"}, item.task ? t("board.held.of", {task: item.task}) : t("board.held.notask"), " · ", item.at ? item.at.slice(0, 16).replace("T", " ") : ""), " ", one,
+          h("span", {class: "sub"}, item.task ? t("board.held.of", {task: item.task}) : t("board.held.notask"), " · ", item.at ? timeSpan(item.at) : ""), " ", one,
           item.command ? h("div", null, h("code", {class: "el-cmd"}, clipped(item.command))) : null);
         rowOf.set(item.code, row);
         return row;
@@ -649,7 +649,7 @@ function homeMark() {
     const closed = space.closed.filter((item) => listed.has(item.name));
     const freed = sum(closed.map((item) => item.bytes));
     const tip = [t("board.space.over", {total: fileSize(space.total), limit: fileSize(space.limit)}), closed.length ? t("board.space.closed", {closed: fileSize(freed)}) : t("board.space.none"),
-      closed.length ? t("board.space.largest") + " " + closed.slice(0, SPACE_SHOWN).map((item) => item.name + " " + fileSize(item.bytes)).join(" · ") : "", t("board.space.measured", {at: when(space.at, 0, 16)})].filter(Boolean).join("\n");
+      closed.length ? t("board.space.largest") + " " + closed.slice(0, SPACE_SHOWN).map((item) => item.name + " " + fileSize(item.bytes)).join(" · ") : "", t("board.space.measured", {at: timeWords(space.at)})].filter(Boolean).join("\n");
     const go = canArchive && closed.length ? h("button", {type: "button", class: "act hot live"}, t("board.space.pick")) : null;
     if (go) go.addEventListener("click", () => pickToArchive(space, closed));
     const snooze = h("button", {type: "button", class: "ibtn", title: t("board.space.later"), "aria-label": t("board.space.later")}, uiIcon("x", 14));

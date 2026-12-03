@@ -48,19 +48,6 @@
         " \u00b7 ", h("a", {href: "/snapshot/" + encodeURIComponent(info.name), download: "", title: t("desk.save.hint")}, t("report.save.task")), " \u00b7 ", askWhy()] : null);  // F10: the task page's own copy is saved from here (it left the task page's menu)
   }
 
-  // 1.9.2 (R4): the times of the head as a person says them (today `12:18`, yesterday, a weekday, the date), the full stamps in the hover. A page that is not served (a file on disk, a saved copy) keeps the full stamps: it is a
-  // record and is read on another day, when "today" would be wrong.
-  function said(stamp, from, to) {
-    const ms = Date.parse(stamp || ""), full = when(stamp, from, to);
-    if (!served() || !Number.isFinite(ms)) return full;
-    const at = new Date(ms), now = new Date(), two = (n) => String(n).padStart(2, "0"), hm = two(at.getHours()) + ":" + two(at.getMinutes());
-    const day = (date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime(), back = Math.round((day(now) - day(at)) / 864e5);
-    if (back <= 0) return hm;
-    if (back === 1) return t("ui.stamp.yesterday") + " " + hm;
-    const lang = document.documentElement.lang === "zh" ? "zh-CN" : "en-GB";
-    if (back < 7) return at.toLocaleDateString(lang, {weekday: "long"}) + " " + hm;
-    return at.toLocaleDateString(lang, {day: "numeric", month: "short", ...(at.getFullYear() !== now.getFullYear() ? {year: "numeric"} : {})}) + " " + hm;
-  }
   function header() {
     const facts = {kind: t("task.kind." + (info.kind || "none")), tier: t("task.tier." + (info.tier || "none")), status: t("report.status." + (info.status === "open" ? "open" : "closed"))};
     return [
@@ -68,7 +55,7 @@
       crumbs(),
       h("h1", null, t("report.title", {name: info.name})),
       h("div", {class: "sub", title: t("report.subtitle", {...facts, start: when(info.span.from, 0, 19), end: when(info.span.to, 0, 19), as_of: when(info.as_of, 0, 19)})},
-        t("report.subtitle", {...facts, start: said(info.span.from, 0, 16), end: said(info.span.to, 0, 16), as_of: said(info.as_of, 0, 19)})),
+        t("report.subtitle", {...facts, start: timeWords(info.span.from), end: timeWords(info.span.to), as_of: timeWords(info.as_of, true)})),
       roundPicker(),
       ranLine(),
       DATA.now && (pick === "all" || pick === String(whole.current_round)) ? h("div", {class: "now"}, tag(t("report.now", {text: DATA.now.text, time: clock(DATA.now.seconds)}), "hot long")) : null,
@@ -202,7 +189,7 @@
       if (entry.compactions && entry.compactions.length) notes.push([" ", h("span", {class: "tag", title: compactedText(entry.compactions)}, t("report.tag.compacted", {n: entry.compactions.length}))]);
       const mark = modelMark(entry);
       rows.push(h("tr", null,
-        h("td", null, entry.n), h("td", {class: "when"}, when(entry.at, 5, 16)),
+        h("td", null, entry.n), h("td", {class: "when"}, timeSpan(entry.at)),
         h("td", null, tag(entry.stage_labels && entry.stage_labels.length > 1 ? entry.stage_labels.join(" \u2192 ") : entry.stage_label || entry.stage), notes, entry.text ? h("div", {class: "sub said", title: entry.text}, entry.text) : null, mark ? mark("in") : null),
         h("td", {class: "grow"}, bar(timeParts(entry), longest)), num(clock(entry.active_s)),
         hasUsage ? [h("td", {style: "width:14%"}, bar([["usage", entry.aiu || 0, "Credits " + amount(entry.aiu)]], dearest, true)), num(amount(entry.aiu))] : null,
@@ -293,7 +280,7 @@
       const figure = typeof think.saved === "number" ? think.saved : null;
       const saved = figure === null ? "" : h("span", {class: figure > 0 ? "rt-saved" : "rt-lost", tabindex: "0",
         title: [savedHow(think.saved_how), figure < 0 ? t("report.route.lost") : "", t("report.route.saved.tip")].filter(Boolean).join("\n")}, "≈" + (figure < 0 ? "−" : "") + amount(Math.abs(figure)));
-      return h("tr", null, h("td", {title: entry.text || null}, entry.n), h("td", {class: "when"}, when(entry.at, 11, 16)), h("td", {class: "rt-said", title: entry.text || null}, entry.text || ""),  // the number carries the words too: a narrow window drops the column
+      return h("tr", null, h("td", {title: entry.text || null}, entry.n), h("td", {class: "when"}, timeSpan(entry.at)), h("td", {class: "rt-said", title: entry.text || null}, entry.text || ""),  // the number carries the words too: a narrow window drops the column
         h("td", {class: "rt-ran"}, ran), h("td", {class: "rt-context"}, context), num(saved), hasUsage ? num(amount(entry.aiu)) : null);
     });
     return h("div", {class: "card rt"}, h("h2", null, t("report.route")), head, strip, keys, table(columns, rows));
@@ -344,7 +331,7 @@
       const before = order ? points[order - 1][1] : null;
       const change = before === null ? "" : t("report.context.change", {delta: (value >= before ? "+" : "-") + amount(Math.abs(value - before))});
       const squeezed = info.prompts[index].compactions || [];
-      return t("report.context.point", {n: index + 1, at: when(info.prompts[index].at, 5, 16), tokens: amount(value)}) + change +
+      return t("report.context.point", {n: index + 1, at: timeWords(info.prompts[index].at), tokens: amount(value)}) + change +
         (squeezed.length ? " · " + compactedText(squeezed) : "");
     };
     const dots = h("div", {class: "dots"}, spots.map(([x, y], order) => {
@@ -383,7 +370,7 @@
     const marks = h("div", {class: "cache-row marks"}, calls.map((call) => h("i", {class: call.state === "expired" ? "ccold" : null})));
     const hits = h("div", {class: "cache-row hits"}, calls.map((call) => h("i", {style: `height:${Math.min(100, (call.read / call.input) * 100)}%`})));
     const tip = h("div", {class: "tip", role: "tooltip", hidden: ""});
-    const words = (call) => t("report.cache.point", {n: call.n, at: when(call.at, 5, 16), state: ({first: t("report.cache.state.first"), warm: t("report.cache.state.warm"), expired: t("report.cache.state.expired")})[call.state] || call.state, read: amount(call.read), write: amount(call.write), input: amount(call.input)}) +
+    const words = (call) => t("report.cache.point", {n: call.n, at: timeWords(call.at), state: ({first: t("report.cache.state.first"), warm: t("report.cache.state.warm"), expired: t("report.cache.state.expired")})[call.state] || call.state, read: amount(call.read), write: amount(call.write), input: amount(call.input)}) +
       (call.gap_s !== null && call.life_s !== null ? t("report.cache.gap", {gap: clock(call.gap_s), life: clock(call.life_s)}) : "");
     const chart = h("div", {class: "chart cache"}, bars, marks, h("div", {class: "sub hits-label"}, t("report.cache.hit")), hits, tip);
     chart.addEventListener("mousemove", (event) => {
@@ -418,7 +405,7 @@
     if (!info.reviews.length) return null;
     const head = [th(t("report.col.check")), th(t("report.col.at")), th(t("report.col.verdict")), th(t("report.col.time"), true), th(t("report.col.tokens"), true), th(t("report.col.model"))];
     const rows = info.reviews.map((item) => h("tr", null,
-      h("td", null, "round-" + String(item.number || 0).padStart(3, "0")), h("td", {class: "when"}, when(item.started_at, 5, 16)),
+      h("td", null, "round-" + String(item.number || 0).padStart(3, "0")), h("td", {class: "when"}, timeSpan(item.started_at)),
       h("td", null, item.verdict ? tag(item.verdict, item.verdict === "PASS" ? "good" : "bad") : tag(t("report.review.none"))),
       num(clock(item.seconds)), num(amount(item.tokens)), h("td", null, item.model || "-")));
     return card(t("report.reviews"), table(head, rows));
@@ -474,7 +461,7 @@
     if (!gate.count) return card(title, [h("p", {class: "sub"}, t("report.gate.none")), heldNote]);
     const head = [th(t("report.col.at")), th(t("report.gate.col.what")), th(t("report.gate.col.rule")), th(t("report.gate.col.reason")), th(t("report.gate.col.verdict"))];
     const rows = gate.items.map((item) => h("tr", null,
-      h("td", {class: "when"}, when(item.at, 11, 16)),
+      h("td", {class: "when"}, timeSpan(item.at)),
       h("td", null, h("code", {class: "gate-what", title: item.command || item.paths.join(", ")}, item.command || item.paths.join(", ") || item.tool)),
       h("td", null, h("span", {title: item.rule}, tag(ruleWords(item.rule)))),
       h("td", null, reasonCell(item.reason)),

@@ -148,7 +148,7 @@ class ListWordTests(unittest.TestCase):
         script = COMMON_STUBS + common_state_block() + r"""
 const live = true;
 const whenCalls = [];
-const clock = (s) => "clock" + Math.round(s), when = (x) => String(x);
+const clock = (s) => "clock" + Math.round(s), when = (x) => String(x), timeWords = (x) => String(x), timeSpan = (x) => String(x);
 const waitText = (row) => "wait:" + row.waiting_why, waitTip = () => "", errorWords = () => "error words";
 """ + board + "\n" + body
         done = run_node(script)

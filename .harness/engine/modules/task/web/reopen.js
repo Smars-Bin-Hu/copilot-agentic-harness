@@ -23,7 +23,7 @@ const REOPEN = (function () {
   const code = (text) => h("code", null, text);
 
   function whoLine(plan) {
-    const at = when(plan.closed_at, 5, 16);
+    const at = timeWords(plan.closed_at);
     if (plan.mode === "new") return t(plan.branch ? "desk.reopen.who.new.branch" : "desk.reopen.who.new", {at, round: plan.round, branch: plan.branch});
     return t(plan.mode === "same" ? "desk.reopen.who.same" : "desk.reopen.who", {at});
   }

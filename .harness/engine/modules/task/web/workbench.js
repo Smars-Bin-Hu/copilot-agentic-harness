@@ -317,16 +317,17 @@ const WORKBENCH = (function () {
       return {kind: count ? "wait" : off ? "idle" : "work", tip: [t("super.name"), count ? t("board.mode.super.badge", {n: count}) : t("super.line.none"), t("super.sp.rail.tip")].join("\n")};
     }
     let moved = false;
-    function adopt() {  // the first show: the nodes of super.js come into the pane
-      if (moved) return;
-      moved = true;
-      const loop = typeof SUPERLOOP !== "undefined" ? SUPERLOOP : null, grow = typeof SUPERGROW !== "undefined" ? SUPERGROW : null;
-      if (loop) { loop.tray.prepend(h("span", {class: "sp-g sp-trayic", "aria-hidden": "true"}, icon("mail"))); left.append(loop.tray); }
-      if (grow) left.append(grow.button);
-      if (loop) head.append(loop.pop);
-      pane.append(sv);
-      pane.append(pop);
-      panels2.bind(pane);
+    function adopt() {  // a show: the nodes of super.js come into the pane (the loop, grow and head parts once; the chat each time it is somewhere else)
+      if (!moved) {
+        moved = true;
+        const loop = typeof SUPERLOOP !== "undefined" ? SUPERLOOP : null, grow = typeof SUPERGROW !== "undefined" ? SUPERGROW : null;
+        if (loop) { loop.tray.prepend(h("span", {class: "sp-g sp-trayic", "aria-hidden": "true"}, icon("mail"))); left.append(loop.tray); }
+        if (grow) left.append(grow.button);
+        if (loop) head.append(loop.pop);
+        pane.append(pop);
+        panels2.bind(pane);
+      }
+      if (sv.parentNode !== pane) pane.insertBefore(sv, pop.parentNode === pane ? pop : null);  // 1.9.2 (P1): not a one-time flag: anything that put the chat back in the board's column (a redraw, a restore order) is undone at the next show
     }
     function onShow() {
       if (open) return;

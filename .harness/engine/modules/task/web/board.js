@@ -839,7 +839,7 @@ function homeMark() {
   const pairing = typeof SERVE !== "undefined" ? SERVE.banner(true) : null;  // "Not paired" and its button (serve.js), under the notices
   if (typeof SERVE !== "undefined") new MutationObserver(paintSystems).observe(pairNode, {attributes: true, attributeFilter: ["class", "hidden"]});  // the plug follows the pairing
   app.replaceChildren(top, ...(typeof READYBAR !== "undefined" ? [READYBAR.node()] : []), SHELL.banner(), ...[pairing].filter(Boolean), said, elsewhereBox, spaceBar,
-    filterLine, pick, listBox, ...(superView ? [superView.node] : []),
+    filterLine, pick, listBox, ...(superView && !workbench ? [superView.node] : []),  // 1.9.2 (P1): with a workbench the node lives in its pane (the window shows Super again after a reload and has already moved it in): placing it here put the chat back under the list
     h("footer", {class: "br-foot"}, copyright()));
   app.classList.add("br-main");
   document.querySelector("main").classList.add("wide", "br-main");

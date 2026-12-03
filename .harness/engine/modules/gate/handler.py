@@ -435,7 +435,7 @@ def check_external(event: HookEvent, ctx: Context, judged: Optional[Dict[str, An
     if not judged or judged["passes"]:
         return None
     action, decision = judged["action"], judged["decision"]
-    command = gitcmd.collapse(event.command)
+    command = event.command.replace("\r\n", "\n").strip()  # as it was written, with its line breaks (1.9.2, F1): the agent is told to run exactly this again, and `S='...'` then `$S ...` on the next line is not `S='...' $S ...` on one (the approval compares the collapsed text; what runs is what was approved only when it is sent as it was)
     data = _open_task(ctx)
     facts = {"kind": "external", **external_facts(judged)}
     if judged.get("subagent"):  # no code, no draft: the person is not asked for a subagent's write
@@ -466,8 +466,8 @@ def check_external(event: HookEvent, ctx: Context, judged: Optional[Dict[str, An
         return Decision(permission="deny", reason=rules.external_blocked(action, command), facts=dict(facts, kind="external-blocked"))
     if judged.get("unseen"):
         named = action.target if action.unseen else ""
-        key = {"file": "gate.external.unreadable_file", "encoded": "gate.external.encoded"}.get(action.why) or ("gate.external.unreadable" if named else "gate.external.unseen")
-        return Decision(permission="deny", reason=rules.say(key, call=command, program=named, path=named), facts=dict(facts, kind="external-unseen"))
+        key = {"file": "gate.external.unreadable_file", "encoded": "gate.external.encoded", "prefix": "gate.external.unseen_prefix"}.get(action.why) or ("gate.external.unreadable" if named else "gate.external.unseen")
+        return Decision(permission="deny", reason=rules.say(key, call=command, program=named, path=named, name=named), facts=dict(facts, kind="external-unseen"))
     if judged.get("unknown"):
         program = (action.call.split(" ", 1)[0] if action.call else "") or action.system
         return Decision(permission="deny", reason=rules.say("gate.external.unknown_command", program=program, word=judged["unknown"], call=command), facts=dict(facts, kind="external-unknown"))

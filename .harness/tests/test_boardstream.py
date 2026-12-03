@@ -719,8 +719,8 @@ class WatchedTests(unittest.TestCase):
         folder = self.make("alpha", "s1")
         self.board.hook_touching = True
         found = self.board.watched()
-        self.assertNotIn(str(session_log_path(self.root, "vscode", "s1")), found)  # 1.9.2 (P3): every hook call the service judges is told (`judged`): its log and state file are not looked at
-        self.assertNotIn(str(session_state_path(self.root, "vscode", "s1")), found)
+        self.assertEqual(found[str(session_log_path(self.root, "vscode", "s1"))], ("alpha", "off"))  # 1.9.2 (P3): every hook call the service judges is told (`judged`): its log and state file are in the list but never looked at
+        self.assertEqual(found[str(session_state_path(self.root, "vscode", "s1"))], ("alpha", "off"))
         for part in (".task/task.json", "TODO.md", "REQ.md", "PLAN.md", "TASK.md"):
             self.assertEqual(found[str(self.root / folder / part)], ("alpha", "sweep"), part)  # the net for a hand edit: one look every 15 minutes
         self.assertEqual(found[str(approvals.path(self.root, approvals.ACTIONS))], "")
@@ -735,7 +735,7 @@ class WatchedTests(unittest.TestCase):
         self.board.hub = types.SimpleNamespace(peek=lambda: self.snap, dormant=lambda: frozenset({"alpha"}))
         found = self.board.watched()
         self.assertEqual(found[str(self.root / folder / "TASK.md")], ("alpha", "sweep"))
-        self.assertNotIn(str(session_log_path(self.root, "vscode", "s1")), found)
+        self.assertEqual(found[str(session_log_path(self.root, "vscode", "s1"))], ("alpha", "off"))
         self.assertEqual(found[str(session_log_path(self.root, "vscode", "s2"))], "beta", "a task that is awake keeps the watch when no service tells")
 
     def test_open_view_gives_the_open_rows_with_the_hubs_marks_and_none_before_a_snapshot(self) -> None:

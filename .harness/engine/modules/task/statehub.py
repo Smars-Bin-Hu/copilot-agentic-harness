@@ -60,6 +60,7 @@ WATCH_EVERY = 3.0  # how often the watched files are checked
 WATCH_SLOW_EVERY = 15.0  # how often a path the watch calls slow is looked at (a stat costs on a slow disk; what changes these paths also moves a fast one)
 SLOW = "slow"
 SWEEP = "sweep"  # 1.9.2 (P3): a path looked at every WATCH_SWEEP_EVERY seconds: the net for a hand edit of a task whose changes the board is told of (the hook service is up) or that rests (dormant)
+OFF = "off"  # 1.9.2 (P3): a path kept in the list that is not looked at at all (the last signature stands): a task that rests keeps its hook log and state file here, so their leaving the fast list is no move of the task
 WATCH_SWEEP_EVERY = 900.0  # 1.9.2 (P3): `HARNESS_HUB_SWEEP` (seconds) shortens it for a test of the wake by a hand edit
 DORMANT_ENV = "HARNESS_DORMANT_SECONDS"  # 1.9.2 (P3): a lab shortens the 30 minutes of the dormant rule with it (the policy `board.chat_idle_minutes` is the setting)
 KEEP_EVENTS = 500  # events kept for `since`
@@ -677,7 +678,7 @@ class Hub:
 
     def _signatures(self, now: float, before: Optional[Dict[str, Tuple[str, Any, bool]]]) -> Dict[str, Tuple[str, Any, bool]]:
         """path -> (the task it belongs to or "", (mtime, size) or None, slow). `watch` gives a list of paths (all fast, none belongs to a task) or a dict path -> value, where the value
-        is a task name (fast) or `(name, "slow")` or (1.9.2, P3) `(name, "sweep")`. A slow path is stat-ed only when its turn has come (WATCH_SLOW_EVERY, a sweep path's is WATCH_SWEEP_EVERY); between its looks the signature
+        is a task name (fast) or `(name, "slow")` or (1.9.2, P3) `(name, "sweep")` or `(name, "off")`. A slow path is stat-ed only when its turn has come (WATCH_SLOW_EVERY, a sweep path's is WATCH_SWEEP_EVERY); between its looks the signature
         of the last look is kept, so a change is seen at the next turn. A slow path that is new to the watch is stat-ed at once: there is nothing to compare with, so it is a baseline, never a move."""
         sigs: Dict[str, Tuple[str, Any, bool]] = {}
         try:
@@ -693,6 +694,9 @@ class Hub:
             owner, tier = value if isinstance(value, tuple) and len(value) == 2 else (value, "")
             owner, slow, sweep = str(owner or ""), tier == SLOW, tier == SWEEP
             key = str(path)
+            if tier == OFF:
+                sigs[key] = (owner, before[key][1] if before is not None and key in before else None, True)  # not looked at: what was seen last stands, and a path new to the list is a baseline
+                continue
             any_slow, any_sweep = any_slow or slow, any_sweep or sweep
             if (slow or sweep) and not (slow_due if slow else sweep_due) and before is not None and key in before and before[key][2]:
                 sigs[key] = (owner, before[key][1], True)  # not its turn: what was seen last time stands

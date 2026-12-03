@@ -863,6 +863,10 @@ class Board:
             if self.hook_touching or name in dormant:
                 for path in (base / tasks.STATE_DIR / tasks.STATE_NAME, *(base / part for part in self.SLOW_PARTS)):
                     found[str(path)] = (name, "sweep")
+                if session:  # its hook log and state file stay in the list, unlooked: the board starts its watch before the hook service is up, and a task rests in the middle of the watch; leaving the fast list is no change of the task
+                    surface = self.surface_of(folder, session)
+                    found[str(session_log_path(self.root, surface, session))] = (name, "off")
+                    found[str(session_state_path(self.root, surface, session))] = (name, "off")
                 continue
             # 1.9.x: `task.json` follows the same tier. Every writer tells the board or leaves a trace the slow look finds: a `harness` command through `notify.changed` (`task_ops.locked`, `task open`), a hook the service judged through `judged`,
             # a hook process that judged itself through its hook log (slow too), the board itself through its POST touch and `told_written`; a hand edit is seen at the slow look (WATCH_SLOW_EVERY). With no hook service it stays fast, as the hook log does.

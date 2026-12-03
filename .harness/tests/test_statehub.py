@@ -2034,6 +2034,32 @@ class DormantTests(unittest.TestCase):
             self.assertEqual((hub.mark("a"), hub.mark("b")), (a + 1, b))
             self.assertNotIn("a", hub.dormant())  # it has been heard of
 
+    def test_a_path_that_goes_off_is_not_looked_at_and_its_leaving_the_fast_list_is_no_move(self) -> None:
+        folder = tempfile.mkdtemp()
+        log = os.path.join(folder, "a.log")
+        with open(log, "w") as handle:
+            handle.write("1")
+        tier = ["a"]
+        hub = self.make(watch=lambda: {log: tier[0] if tier[0] == "a" else ("a", statehub.OFF)})
+        a = hub.mark("a")
+        tier[0] = "off"  # the task rests: its log is kept, unlooked
+        stats: List[str] = []
+        real = os.stat
+
+        def spy(path: Any, *args: Any, **kw: Any) -> Any:
+            stats.append(str(path))
+            return real(path, *args, **kw)
+
+        with mock.patch.object(os, "stat", spy):
+            for _ in range(3):
+                self.later(hub, statehub.WATCH_EVERY + 0.01)
+        self.assertEqual((hub.mark("a"), [path for path in stats if path == log]), (a, []))
+        with open(log, "w") as handle:  # a hook process wrote it meanwhile
+            handle.write("222")
+        tier[0] = "a"  # the task woke: the log is looked at again, and the change shows
+        self.later(hub, statehub.WATCH_EVERY + 0.01)
+        self.assertEqual(hub.mark("a"), a + 1)
+
     def test_the_sweep_pace_is_fifteen_minutes_unless_a_test_says_otherwise(self) -> None:
         self.assertEqual(statehub.sweep_every(), 900.0)
         with mock.patch.dict(os.environ, {"HARNESS_HUB_SWEEP": "x"}):

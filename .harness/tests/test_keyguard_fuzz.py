@@ -83,6 +83,16 @@ class KeyguardTimeTests(unittest.TestCase):
             self.quick(f"path_kind {name} (an address)", keyguard.path_kind, self.root, "file://" + word)
             self.quick(f"url_kind {name}", keyguard.url_kind, self.root, {"url": "file:///" + word, "prompt": word})
 
+    def test_the_approval_records_take_no_longer_to_judge_than_the_key(self) -> None:
+        """1.9.2 (U12): a word is matched against three names of the runtime folder now (the key and the two records): still a fixed time for every word of the attack."""
+        for name, word in words().items():
+            for record in (".harness/runtime/action-approvals.json", ".harness/runtime/git-approvals.json"):
+                parts = tuple(record.split("/"))
+                self.quick(f"glob_reaches {name} {parts[-1]}", keyguard.glob_reaches, word, parts)
+                self.quick(f"command_kind {name} {parts[-1]}", keyguard.command_kind, "cat .harness/runtime/" + word + " " + word)
+            self.quick(f"spelled_kind {name}", keyguard.spelled_kind, word)
+            self.quick(f"search_kind {name} (a record)", keyguard.search_kind, self.root, "Grep", {"pattern": "code", "path": ".harness/runtime", "glob": word})
+
     def test_a_search_with_a_million_globs_or_a_deep_object_does_not_pass_and_is_quick(self) -> None:
         started = time.monotonic()
         self.assertTrue(keyguard.search_kind(self.root, "Grep", {"pattern": "k", "glob": ["*.py"] * 300000}))

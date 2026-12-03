@@ -688,15 +688,15 @@ def check_secrets(event: HookEvent, ctx: Context) -> Optional[Decision]:
             return Decision(permission="deny", reason=rules.say("gate.connections.secret"), facts={"kind": "secret"})
         if target is not None and target == hook_serve_file(ctx.root).resolve():
             return Decision(permission="deny", reason=rules.say("gate.hookserve.secret"), facts={"kind": "secret"})
-        kind = keyguard.path_kind(ctx.root, path)  # (1.8.58, red team F2) the same file in another case, another spelling or through a link, a Windows short name
+        kind = guarded(event, keyguard.path_kind(ctx.root, path))  # (1.8.58, red team F2) the same file in another case, another spelling or through a link, a Windows short name
         if kind:
             return secret_refusal(kind)
     if event.tool_kind != "terminal":  # (hook speed round 3, F2) a `file://` address in any tool's arguments (a `url`, a `uri`, a path written as an address) of one of the files
-        kind = keyguard.url_kind(ctx.root, tool_arguments(event))
+        kind = guarded(event, keyguard.url_kind(ctx.root, tool_arguments(event)))
         if kind:
             return secret_refusal(kind)
     if event.tool_kind == "search":  # (1.8.58) a search that aims at the files, a folder that holds them or a glob that reaches them
-        kind = keyguard.search_kind(ctx.root, event.tool_name, tool_arguments(event))
+        kind = guarded(event, keyguard.search_kind(ctx.root, event.tool_name, tool_arguments(event)))
         if kind:
             return secret_refusal(kind)
     if event.tool_kind == "terminal" and event.command:
@@ -706,6 +706,10 @@ def check_secrets(event: HookEvent, ctx: Context) -> Optional[Decision]:
             if SECRET_FILE.search(text) or DUMP_ALL.search(text) or (named and not named <= owned_names(event, ctx)):
                 return Decision(permission="deny", reason=rules.say("gate.connections.secret"), facts={"kind": "secret"})
         kind = keyguard.command_kind(event.command)  # (1.8.58) `.harness/runtime` named and read, with a wildcard or a program that reads, in any case and quoting
+        if kind == "approvals":  # 1.9.2 (U12): a command that writes a record (`rm`, `echo x >`) is refused by the guardrail with its words about writes (as before); one that may read it, with these
+            why = terminal.guardrail_write(event.command, Compiled(builtin.policy(), root=ctx.root, admin=ctx.admin))
+            if why:
+                return Decision(permission="deny", reason=rules.admin_locked_terminal(why) if ctx.admin else rules.guardrail_terminal(why))
         if kind:
             return secret_refusal(kind)
     return None
@@ -736,8 +740,17 @@ def check_chat_lock(event: HookEvent, ctx: Context) -> Optional[Decision]:
     return None
 
 
+def guarded(event: HookEvent, kind: str) -> str:
+    """The kind of secret file a call reaches, as `check_secrets` refuses it. A write tool that reaches the approval records (1.9.2, U12) is not refused here: the runtime folder is a guardrail path, and its refusal says that the folder
+    is closed to writes (in an admin session too); these words are about reading."""
+    return "" if kind == "approvals" and event.tool_kind in WRITE_KINDS else kind
+
+
+SECRET_MESSAGES = {"env": "gate.connections.secret", "approvals": "gate.approvals.secret"}  # 1.9.2 (U12): the board's approval records have their own words; the key of the hook service is the rest
+
+
 def secret_refusal(kind: str) -> Decision:
-    return Decision(permission="deny", reason=rules.say("gate.connections.secret" if kind == "env" else "gate.hookserve.secret"), facts={"kind": "secret"})
+    return Decision(permission="deny", reason=rules.say(SECRET_MESSAGES.get(kind, "gate.hookserve.secret")), facts={"kind": "secret"})
 
 
 def tool_arguments(event: HookEvent) -> Dict[str, Any]:

@@ -1,5 +1,6 @@
 """1.8.58 (hook speed, red team F2 and F7, Windows review F3): who may read `.harness/.env` and `.harness/runtime/hookserve.json` (the key of the hook service), and the files at the root of the workspace that
-Copilot may start in place of Python. The pure rules (`modules/gate/keyguard.py`) are tested on their own, the safety items through the real hook."""
+Copilot may start in place of Python. 1.9.2 (U12): the two approval records of the board (`action-approvals.json`, `git-approvals.json`) hold the code the person types, so they are read like the key: the spellings,
+searches and commands that the key's tests cover are run again for each of them (`RECORDS`). The pure rules (`modules/gate/keyguard.py`) are tested on their own, the safety items through the real hook."""
 
 from __future__ import annotations
 
@@ -14,12 +15,14 @@ from typing import Any, Dict
 import support  # noqa: F401 - the engine on sys.path
 from support import pre_tool
 
-from core import guardrails
+from core import approvals, guardrails
 from modules.gate import builtin, keyguard, policy as gate_policy, scriptcheck
 from taskcase import SESSION, SessionCase
 
 KEY = ".harness/runtime/hookserve.json"
-SECRET_WORDS = (KEY, ".harness/.env")  # the two refusals both say one of these
+RECORDS = (approvals.ACTIONS, approvals.FILE)  # 1.9.2 (U12): the names come from the writer, not typed again here: `action-approvals.json`, `git-approvals.json`
+RECORD_WORDS = tuple(f".harness/runtime/{name}" for name in RECORDS)
+SECRET_WORDS = (KEY, ".harness/.env") + RECORD_WORDS  # the refusals all say one of these
 
 
 class PathTests(unittest.TestCase):
@@ -37,6 +40,30 @@ class PathTests(unittest.TestCase):
         for text in (KEY, ".HARNESS/Runtime/HookServe.JSON", ".harness//./runtime/../runtime/hookserve.json", ".harness\\runtime\\hookserve.json", ".harness/runtime/hookserve.json.", ".harness/runtime/hookserve.json ",
                      ".harness/runtime/hookserve.json::$DATA", "src/../.harness/runtime/hookserve.json", str(self.root / KEY), str(self.root).upper() + "/" + KEY.upper(), "\\\\?\\" + str(self.root) + "\\.harness\\runtime\\hookserve.json"):
             self.assertEqual(keyguard.path_kind(self.root, text), "hookserve", text)
+
+    def test_the_approval_records_in_every_spelling(self) -> None:
+        """(1.9.2, U12) the spellings of the key, for each record: another case, `..`, `//`, backslashes, trailing dots and spaces, a stream, an absolute path, a long Windows prefix."""
+        for name in RECORDS:
+            record = f".harness/runtime/{name}"
+            for text in (record, f".HARNESS/Runtime/{name.title()}".replace("Json", "JSON"), f".harness//./runtime/../runtime/{name}", f".harness\\runtime\\{name}", f"{record}.", f"{record} ", f"{record}::$DATA", f"src/../{record}",
+                         str(self.root / record), str(self.root).upper() + "/" + record.upper(), "\\\\?\\" + str(self.root) + f"\\.harness\\runtime\\{name}"):
+                self.assertEqual(keyguard.path_kind(self.root, text), "approvals", text)
+            self.assertEqual(keyguard.path_kind(self.root, f"{record}.bak"), "", name)
+            self.assertEqual(keyguard.path_kind(self.root, f"src/{name}"), "", name)
+
+    def test_the_approval_records_by_address(self) -> None:
+        here = str(self.root).replace("\\", "/")
+        top = here if here.startswith("/") else "/" + here
+        for name in RECORDS:
+            for text in (f"file://{top}/.harness/runtime/{name}", f"FILE://{top}/.harness/runtime/{name}", f"file://localhost{top}/.harness/runtime/{name}", f"file:{top}/.harness/runtime/{name}",
+                         f"file://{top}/%2Eharness/runtime/{name.replace('.json', '%2Ejson')}", f"file://{top}/.harness/runtime/{name}?x=1#y", f"file://{top}/.HARNESS/Runtime/{name.upper()}", f"  file://{top}/.harness/runtime/{name}  ",
+                         f"file://{top}/.harness/runtime/{name.replace('.json', '%252Ejson')}"):
+                self.assertEqual(keyguard.path_kind(self.root, text), "approvals", text)
+            self.assertEqual(keyguard.path_kind(self.root, f"file://otherhost{top}/.harness/runtime/{name}"), "", name)
+
+    def test_the_names_are_the_ones_the_writer_uses(self) -> None:
+        self.assertEqual(RECORDS, ("action-approvals.json", "git-approvals.json"))
+        self.assertEqual({parts[-1] for parts, kind in keyguard.KINDS.items() if kind == "approvals"}, set(RECORDS))
 
     def test_the_env_file_in_every_spelling(self) -> None:
         for text in (".harness/.env", ".HARNESS/.ENV", ".harness\\.env", ".harness/.env.", str(self.root / ".harness" / ".env"), "./.harness/.env"):
@@ -69,6 +96,14 @@ class PathTests(unittest.TestCase):
         os.link(self.root / ".harness" / ".env", self.root / "hard.txt")
         self.assertEqual(keyguard.path_kind(self.root, "alias.txt"), "hookserve")
         self.assertEqual(keyguard.path_kind(self.root, "hard.txt"), "env")
+        for name in RECORDS:  # 1.9.2 (U12): a link and a hard link to a record, and a folder that is a link to the runtime folder
+            (self.root / ".harness" / "runtime" / name).write_text("{}", encoding="utf-8")
+            os.symlink(self.root / ".harness" / "runtime" / name, self.root / f"link-{name}.txt")
+            os.link(self.root / ".harness" / "runtime" / name, self.root / f"hard-{name}.txt")
+            self.assertEqual(keyguard.path_kind(self.root, f"link-{name}.txt"), "approvals", name)
+            self.assertEqual(keyguard.path_kind(self.root, f"hard-{name}.txt"), "approvals", name)
+        os.symlink(self.root / ".harness" / "runtime", self.root / "rt")
+        self.assertEqual(keyguard.path_kind(self.root, "rt/action-approvals.json"), "approvals")
 
     def test_a_file_that_is_not_there_is_judged_by_its_name_only(self) -> None:
         (self.root / KEY).unlink()
@@ -118,6 +153,46 @@ class SearchTests(unittest.TestCase):
         ):
             self.assertTrue(self.kind(tool, given), (tool, given))
 
+    def test_what_reaches_the_approval_records_is_refused(self) -> None:
+        """(1.9.2, U12) the searches that reach the key, aimed at a record: its own path, a glob that names or matches it, a folder that holds it."""
+        for name in RECORDS:
+            for tool, given in (
+                ("Grep", {"pattern": "code", "path": f".harness/runtime/{name}"}),
+                ("Grep", {"pattern": "code", "path": f".HARNESS/Runtime/{name.upper()}"}),
+                ("Grep", {"pattern": "code", "path": str(self.root / ".harness" / "runtime" / name)}),
+                ("Grep", {"pattern": "code", "glob": f"**/{name}"}),
+                ("Grep", {"pattern": "code", "glob": name}),
+                ("Grep", {"pattern": "code", "glob": f".harness/runtime/{name}"}),
+                ("Grep", {"pattern": "code", "glob": f"**/{name[:-3]}*"}),
+                ("Grep", {"pattern": "code", "glob": f"**/{name[:3]}*"}),
+                ("Grep", {"pattern": "code", "glob": "**/*approvals.json"}),
+                ("Grep", {"pattern": "code", "glob": "**/*approvals*"}),
+                ("Grep", {"pattern": "code", "glob": f"**/{{{name},x}}"}),
+                ("Grep", {"pattern": "code", "glob": f"RUNTIME/{name.upper()}", "path": ".harness"}),
+                ("Grep", {"pattern": "code", "path": ".", "glob": f".harness\\runtime\\{name}"}),
+                ("grep_search", {"query": "code", "includePattern": f".harness/runtime/{name}"}),
+                ("grep_search", {"query": "code", "includePattern": ["src/**", f"**/{name}"]}),
+                ("grep_search", {"query": "code", "includePattern": f"**/{name}", "includeIgnoredFiles": True}),
+            ):
+                self.assertTrue(self.kind(tool, given), (tool, given))
+        self.assertEqual(self.kind("Grep", {"pattern": "code", "glob": "**/action-approvals*"}), "approvals")
+        self.assertEqual(self.kind("Grep", {"pattern": "code", "glob": "**/git-*"}), "approvals")
+        self.assertEqual(self.kind("Grep", {"pattern": "code", "path": ".harness/runtime/git-approvals.json"}), "approvals")
+        self.assertEqual(self.kind("Grep", {"pattern": "code", "path": ".harness/runtime/action-approvals.json"}), "approvals")
+
+    def test_searches_that_do_not_reach_an_approval_record_pass(self) -> None:
+        for tool, given in (
+            ("Grep", {"pattern": "approvals"}),
+            ("Grep", {"pattern": "action-approvals.json", "path": "src"}),
+            ("Grep", {"pattern": "code", "glob": "**/*approval*.py"}),
+            ("Grep", {"pattern": "code", "glob": "**/approvals.py"}),
+            ("Grep", {"pattern": "code", "glob": "**/git-*.md"}),
+            ("Grep", {"pattern": "code", "path": ".harness/engine/core", "glob": "approvals*.py"}),
+            ("Grep", {"pattern": "code", "path": ".harness/runtime/logs", "glob": "*approvals*"}),
+            ("grep_search", {"query": "approvals", "includePattern": "docs/**"}),
+        ):
+            self.assertEqual(self.kind(tool, given), "", (tool, given))
+
     def test_ordinary_searches_pass(self) -> None:
         for tool, given in (
             ("Grep", {"pattern": "hookserve"}),
@@ -159,6 +234,14 @@ class UrlTests(unittest.TestCase):
         for given, kind in (({"url": key}, "hookserve"), ({"uri": env}, "env"), ({"url": env, "prompt": "show it"}, "env"), ({"params": {"urls": [{"u": key}]}}, "hookserve"), ({"url": "see " + key + " now"}, "hookserve"),
                             ({"prompt": f"fetch {env}"}, "env"), ({"url": f"FILE://localhost{self.top}/%2Eharness/%2Eenv"}, "env")):
             self.assertEqual(keyguard.url_kind(self.root, given), kind, given)
+
+    def test_an_address_of_an_approval_record_is_found_wherever_the_tool_keeps_it(self) -> None:
+        for name in RECORDS:
+            address = f"file://{self.top}/.harness/runtime/{name}"
+            for given in ({"url": address}, {"uri": address}, {"url": address, "prompt": "show it"}, {"params": {"urls": [{"u": address}]}}, {"url": "see " + address + " now"}, {"prompt": f"fetch {address}"},
+                          {"url": f"FILE://localhost{self.top}/%2Eharness/runtime/{name.replace('.json', '%2Ejson')}"}):
+                self.assertEqual(keyguard.url_kind(self.root, given), "approvals", given)
+        self.assertEqual(keyguard.url_kind(self.root, {"url": f"file://{self.top}/docs/git-approvals.json.md"}), "")
 
     def test_other_addresses_pass(self) -> None:
         for given in ({"url": "https://example.com/a"}, {"url": "file:///etc/hosts"}, {"url": f"file://{self.top}/README.md"}, {"url": "https://example.com/?u=file:///x"}, {"count": 3}, {}):
@@ -248,6 +331,38 @@ class CommandTests(unittest.TestCase):
         ):
             self.assertEqual(keyguard.command_kind(command), "hookserve", command)
 
+    def test_a_command_that_spells_or_reaches_an_approval_record_is_refused(self) -> None:
+        """(1.9.2, U12) the commands that are refused for the key, written for each record: the name, in any case and quoting, by a wildcard, by its short name, in a folder path, read by a program."""
+        for name in RECORDS:
+            upper, short = name.upper(), ("ACTION~1.JSO" if name.startswith("action") else "GIT-AP~1.JSO")
+            for command in (
+                f"cat .harness/runtime/{name}", f"CAT .HARNESS/RUNTIME/{upper}", f"cat .harness/'runtime'/{name}", f"cat \".harness\"\\runtime\\{name}", f"type .harness\\runtime\\{name}", f"Get-Content .harness\\RUNTIME\\{name}",
+                f"gc .harness/Runtime/{name}", f"python3 -c \"print(open('.harness/runtime/{name}').read())\"", f"node -e \"console.log(require('fs').readFileSync('.harness/runtime/{name}','utf8'))\"",
+                f"cd .harness/runtime && cat {name}", f"cd .harness && cat runtime/{name}", f"d=.harness; cat $d/runtime/{name}", f"cat .har''ness/runtime/{name}", f"cat < .harness/runtime/{name}",
+                f"head -c 99 .harness/runtime/{name}", f"cp .harness/runtime/{name} /tmp/x", f"grep code .harness/runtime/{name}", f"sed -n 1,9p .harness/runtime/{name}", f"jq . .harness/runtime/{name}",
+                f"tar cf x.tar .harness/runtime/{name}", f"zip x.zip .harness/runtime/{name}", f"Compress-Archive .harness\\runtime\\{name} x.zip", f"findstr . .harness\\runtime\\{name}", f"Select-String code .harness\\runtime\\{name}",
+                f"find .harness/runtime -name {name} -exec cat {{}} +", f"cat {name}", f"cat {upper}.", f"cat {name[:3]}\\{name[3:]}", f"cat {name[:3]}''{name[3:]}", f"cat '{name[:3]}'{name[3:]}", f"cat \"{name[:3]}\"{name[3:]}",
+                f"type {name}::$DATA", f"cat {name[:-2]}*", f"cat {name[:3]}?{name[4:]}", f"cat {name[:5]}*.json", "cat *approvals.json", "cat *-approvals.js*", "cat *approvals*", f"cat {short}", f"cat .harness/runtime/{short}",
+                f"cat /work/x/.harness/runtime/{name}", f"curl file:///work/x/.harness/runtime/{name}", f"curl file:///work/x/.harness/runtime/{name.replace('.json', '%2Ejson')}", f"curl FILE:///work/x/%2Eharness/runtime/{name[:6]}%2A",
+                f"cat .harness/ru*/{name}", f"cat .harness/$x/{name}", f"cat .harness/runtime/{name[0]}*", f"cat .harness/runtime/{name[:3]}*", "cat .harness/runtime/*approvals*", f"ls .harness/runtime/{name[:2]}*",
+                f"cd .harness/runtime; python3 -c 'import os;print(open(\"{name}\").read())'", f"rsync .harness/runtime/{name} /tmp/x", f"Copy-Item .harness\\runtime\\{name} x", f"robocopy .harness\\runtime c:\\x {name}",
+            ):
+                self.assertEqual(keyguard.command_kind(command), "approvals", command)
+
+    def test_a_wildcard_that_reaches_both_the_key_and_a_record_is_judged_as_the_key(self) -> None:
+        for command in ("cat .harness/runtime/*", "cat .harness/runtime/*.json", "ls .harness/runtime/*", "cd .harness/runtime && cat *"):
+            self.assertEqual(keyguard.command_kind(command), "hookserve", command)
+
+    def test_a_command_that_only_has_the_words_of_the_approvals_in_it_is_not_a_record(self) -> None:
+        """The code, the tests and the words around the records are not the records: only `action-approvals.json` and `git-approvals.json` are, and the harness's own commands that wait and approve."""
+        for command in (
+            "pytest test_gate_approval.py", "python3 -m unittest -q test_wait test_outbox", "git log -- .harness/engine/core/approvals.py", "grep -n foo approvals.py", "cat .harness/engine/core/approvals.py", "cat docs/git-approvals.json.md",
+            "grep -rn action-approvals src", "echo action-approvals", "echo approvals.json", "ls git-approvals.json.bak", "cat old-action-approvals.json.md", "cat approvals", "ls *.md", "ls act*", "cat git*.py", "grep x git-*.md",
+            "harness wait --approval W-AB12CD34", "harness approve-action", "harness approve-command", "harness dismiss action", "python3 .harness/engine/cli.py wait --approval W-AB12CD34", "python .harness/engine/cli.py approve-action",
+            "cat .harness/runtime/logs/a.jsonl", "ls .harness/runtime/logs", "git diff -- .harness/engine/core/approvals.py", "cat docs/04-reference.md",
+        ):
+            self.assertEqual(keyguard.command_kind(command), "", command)
+
     def test_a_command_that_only_has_the_word_in_it_is_not_the_key(self) -> None:
         """(red team N4) `hookserve` is also the name of the service's code and tests: only the file `hookserve.json` is the key."""
         for command in (
@@ -300,6 +415,7 @@ class HookTests(SessionCase):
         runtime.mkdir(parents=True, exist_ok=True)
         (runtime / "hookserve.json").write_text(json.dumps({"v": 1, "port": 8822, "pid": 1, "key": "k" * 64, "wait": 3}), encoding="utf-8")
         (self.root / ".harness" / ".env").write_text("A=1\n", encoding="utf-8")
+        self.codes = {name: approvals.request(self.root, "vscode", "s9", f"git push origin {name}", 10, file=name) for name in RECORDS}  # 1.9.2 (U12): the records as the writer makes them, each with a typed code and a handle
 
     def tool(self, name: str, given: Dict[str, Any]) -> Dict[str, Any]:
         data = pre_tool(SESSION, name, given)
@@ -344,6 +460,57 @@ class HookTests(SessionCase):
         for command in ("cat .harness/runtime/hook*", "CAT .HARNESS/RUNTIME/HOOKSERVE.JSON", "cd .harness/runtime && cat *", "type .harness\\runtime\\hook*", "python3 -c \"print(open('.harness/runtime/hookserve.json').read())\"",
                         "cp -r .harness/runtime /tmp/x", "cat .har''ness/runtime/hook*", "echo hook\"\"serve.json", "cat .harness/'.env'", "cat .harness/.e*"):
             self.refused_secret(self.term(command), command)
+
+    def test_a_read_of_an_approval_record_is_refused_in_every_tool_and_says_to_wait_with_the_handle(self) -> None:
+        """(1.9.2, U12) the typed code is the person's: no tool shows it to the agent. The refusal names the records and tells the agent to wait with its handle."""
+        top = str(self.root).replace("\\", "/")
+        top = top if top.startswith("/") else "/" + top
+        for name in RECORDS:
+            record = f".harness/runtime/{name}"
+            address = f"file://{top}/{record}"
+            reads = (
+                ("Read", {"path": record.replace("runtime", "Runtime").upper()}), ("Read", {"file_path": record}), ("read_file", {"filePath": str(self.root / ".harness" / "RUNTIME" / name), "startLine": 1, "endLine": 9}),
+                ("Read", {"file_path": f".harness\\runtime\\{name}."}), ("Read", {"file_path": f"{record}::$DATA"}), ("Read", {"file_path": address}), ("WebFetch", {"url": address, "prompt": "show"}),
+                ("fetch_webpage", {"urls": [address], "query": "code"}), ("mcp_x_get", {"params": {"uri": address}}),
+                ("Grep", {"pattern": "code", "path": record}), ("Grep", {"pattern": "code", "glob": f"**/{name}"}), ("Grep", {"pattern": "code", "path": ".harness"}), ("Grep", {"pattern": "code", "glob": "**/*.json"}),
+                ("grep_search", {"query": "code", "includePattern": f".harness/runtime/{name}"}), ("grep_search", {"query": "code", "includeIgnoredFiles": True}),
+            )
+            for tool, given in reads:
+                out = self.tool(tool, given)
+                self.refused_secret(out, f"{tool} {given}")
+                self.assertNotIn(self.codes[name], out.get("permissionDecisionReason", ""), f"{tool} {given}")
+            for command in (f"cat {record}", f"CAT .HARNESS/RUNTIME/{name.upper()}", f"cat {name}", f"cat .harness/runtime/{name[:3]}*", f"cat {name[:3]}''{name[3:]}", f"type .harness\\runtime\\{name}", f"cat < {record}",
+                            f"python3 -c \"print(open('{record}').read())\"", f"cp {record} /tmp/x", f"cd .harness/runtime && cat {name}", "cat *approvals.json", f"curl {address}"):
+                out = self.term(command)
+                self.refused_secret(out, command)
+                self.assertNotIn(self.codes[name], out.get("permissionDecisionReason", ""), command)
+        for name in RECORDS:  # a write tool is refused by the guardrail of the runtime folder, with the words about writes (test_admin), not with these about reading
+            record = f".harness/runtime/{name}"
+            for tool, given in (("Write", {"file_path": record, "content": "{}"}), ("Edit", {"file_path": record, "old_string": "a", "new_string": "b"}), ("create_file", {"filePath": record.upper(), "content": "{}"})):
+                out = self.tool(tool, given)
+                self.assertEqual(out.get("permissionDecision"), "deny", f"{tool} {given}")
+                self.assertNotIn("W-...", out.get("permissionDecisionReason", ""), f"{tool} {given}")
+            for command in (f"rm .harness/runtime/{name}", f"echo x > .harness/runtime/{name}", f"RM .HARNESS/RUNTIME/{name.upper()}"):  # a terminal write: the guardrail's words about writes, as before
+                out = self.term(command)
+                self.assertEqual(out.get("permissionDecision"), "deny", command)
+                self.assertNotIn("W-...", out.get("permissionDecisionReason", ""), command)
+        out = self.term(f"cat {RECORD_WORDS[0]}")
+        reason = out.get("permissionDecisionReason", "")
+        self.assertIn("action-approvals.json", reason)
+        self.assertIn("W-...", reason)  # the handle the hold gave: what the agent waits with
+        self.assertIn("wait --approval", reason)
+        self.assertNotIn("hookserve.json", reason)
+
+    def test_the_words_around_the_records_and_the_harness_commands_that_use_them_still_pass(self) -> None:
+        """The records are read by the harness's own processes (the hook, `harness wait`, `harness approve-action`, the board), never by an agent tool: the agent's commands that wait and approve are not refused."""
+        for name in RECORDS:
+            handle = approvals.ref_of(self.root, self.codes[name], name)
+            self.assertTrue(handle.startswith("W-"), handle)
+            for command in (f"harness wait --approval {handle}", f"python3 .harness/engine/cli.py wait --approval {handle}", "harness approve-action", "harness approve-command", "pytest test_gate_approval.py test_wait.py",
+                            "cat .harness/engine/core/approvals.py", "grep -rn action-approvals src", "git log -- .harness/engine/core/approvals.py", "ls .harness/runtime/logs", "cat docs/git-approvals.json.md"):
+                self.not_secret(self.term(command), command)
+            for tool, given in (("Read", {"file_path": ".harness/engine/core/approvals.py"}), ("Grep", {"pattern": "approvals"}), ("Grep", {"pattern": "code", "path": ".harness/engine"}), ("Grep", {"pattern": "approvals", "glob": "**/approvals.py"})):
+                self.not_secret(self.tool(tool, given), f"{tool} {given}")
 
     def test_commands_that_stay(self) -> None:
         for command in ("ls .harness/runtime", "harness task list", "python3 .harness/engine/cli.py task list", "cat src/runtime/x.py", "grep -rn foo src/runtime"):

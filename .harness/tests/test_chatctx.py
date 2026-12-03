@@ -264,7 +264,7 @@ class PagesTests(unittest.TestCase):
         from pathlib import Path
         web = Path(__file__).resolve().parent.parent / "engine" / "modules" / "task" / "web"
         desk, serve = (web / "desk.js").read_text(encoding="utf-8"), (web / "serve.js").read_text(encoding="utf-8")
-        for needle in ("/api/compact", "ctxBar", "ctxCard", "copyTitleButton"):
+        for needle in ("/api/compact", "ctxPanel", "ctxHover", "copyTitleButton"):  # 1.9.2 (U1, N6): the context ring and its panel replaced ctxBar / ctxCard
             self.assertIn(needle, desk)
         self.assertIn("function failed(error, title)", serve)  # a failed action offers to copy the chat title
         for key in ("desk.ctx.label", "desk.compact.go", "desk.chat.copy", "desk.chat.copy.hint"):

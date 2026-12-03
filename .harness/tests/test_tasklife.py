@@ -679,7 +679,8 @@ class HeldCallStopTests(LifeCase):
         code = self.hold()
         first = self.stop()
         self.assertEqual(first["decision"], "block")
-        self.assertIn(f"wait --approval {code}", first["reason"])
+        self.assertIn(f"wait --approval {self.approvals.ref_of(self.root, code, file=self.approvals.ACTIONS)}", first["reason"])  # 1.9.2 (U12): the handle of the call
+        self.assertNotIn(code, first["reason"], "the code the person types is not in what the agent reads")
         self.assertIn("tk comment T-7", first["reason"])
         self.assertEqual(self.stop(active=True), {}, "the second Stop of the block goes through")
         self.assertEqual(self.stop(), {}, "said once for this prompt, not in a loop")

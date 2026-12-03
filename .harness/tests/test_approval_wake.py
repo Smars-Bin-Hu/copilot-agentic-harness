@@ -222,7 +222,7 @@ class ApproveTests(WakeCase):
         def check(task: str, kind: str) -> str:
             looked.append(kind)
             if len(looked) == 2:
-                wait.run_approval_wait(self.root, code, timeout=5)  # the agent starts its wait now: it returns at once with the approval
+                wait.run_approval_wait(self.root, approvals.ref_of(self.root, code, file=approvals.ACTIONS), timeout=5)  # the agent starts its wait now: it returns at once with the approval
             return FakeLink.check(self.link, task, kind)
 
         with mock.patch.object(boardserve, "TELL_LOOK_S", 0.01), mock.patch.object(self.link, "check", side_effect=check):
@@ -249,7 +249,7 @@ class ApproveTests(WakeCase):
             data.pop("waiting", None)
         self.act("approve-action", code)
         self.assertEqual(self.entry(code)["told"], "steer")
-        wait.run_approval_wait(self.root, code, timeout=5)
+        wait.run_approval_wait(self.root, approvals.ref_of(self.root, code, file=approvals.ACTIONS), timeout=5)
         self.assertEqual(self.entry(code)["told"], "steer", "told already: the wait does not change it")
 
 

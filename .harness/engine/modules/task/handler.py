@@ -645,7 +645,7 @@ def wait_stop(ctx: Context, data: Dict[str, Any]) -> Optional[Decision]:
         return None
     state["wait_reminded"] = True
     first = open_calls[0]
-    return Decision(block=True, reason=say("task.wait.reminder", count=len(open_calls), call=one_line(first.get("command"), 200), code=first["code"]), facts={"kind": "held_call_not_waited"})
+    return Decision(block=True, reason=say("task.wait.reminder", count=len(open_calls), call=one_line(first.get("command"), 200), code=approvals.ref(first)), facts={"kind": "held_call_not_waited"})  # 1.9.2 (U12): the handle of the call, not the code the person types
 
 
 def watched_news(ctx: Context, data: Dict[str, Any], how: str) -> str:

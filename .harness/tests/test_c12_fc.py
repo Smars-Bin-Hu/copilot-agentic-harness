@@ -312,9 +312,11 @@ class SmallThingsTests(unittest.TestCase):
             self.assertNotIn("approve-plan", (root / relative).read_text(encoding="utf-8"), relative)
         self.assertIn("Do not tell the user to run a command for it", (root / ".github" / "copilot-instructions.md").read_text(encoding="utf-8"))
 
-    def test_the_words_of_the_wait_that_ran_out_say_the_confirmation_code(self) -> None:
+    def test_the_words_of_the_wait_that_ran_out_say_the_wait_name_not_a_code(self) -> None:
+        """1.9.2 (U12): the agent holds the call's handle, not the code the person types: the text says "wait name"."""
         en = json.loads((ENGINE / "core" / "messages.en.json").read_text(encoding="utf-8"))
-        self.assertIn("confirmation code", en["wait.approval.timeout"])
+        self.assertIn("wait name", en["wait.approval.timeout"])
+        self.assertNotIn("confirmation code", en["wait.approval.timeout"])
         self.assertNotIn("its code", en["wait.approval.timeout"])
 
 

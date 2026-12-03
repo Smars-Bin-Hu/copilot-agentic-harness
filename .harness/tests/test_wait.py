@@ -149,6 +149,7 @@ class ApprovalWaitTests(HarnessTestCase):
         self.addCleanup(messages.reset)
         self.minutes = 10
         self.code = approvals.request(self.root, "vscode", "s1", self.COMMAND, self.minutes, file=approvals.ACTIONS, extra={"system": "tickets", "env": "none", "verb": "write", "task": "t/job", "offers": [{"system": "tickets", "env": "none", "scope": "all"}]})
+        self.handle = approvals.ref_of(self.root, self.code, file=approvals.ACTIONS)  # 1.9.2 (U12): what the agent types and is told; `self.code` is the person's
         self.now = [0.0]
         self.slept: List[float] = []
         self.after: Dict[int, Any] = {}  # poll number -> what the person does at that moment
@@ -163,7 +164,7 @@ class ApprovalWaitTests(HarnessTestCase):
     def wait(self, **extra: Any) -> Dict[str, Any]:
         options = {"timeout": 60}
         options.update(extra)
-        return wait.run_approval_wait(self.root, self.code, clock=lambda: self.now[0], sleep=self.sleep, **options)
+        return wait.run_approval_wait(self.root, self.handle, clock=lambda: self.now[0], sleep=self.sleep, **options)
 
     def entry(self) -> Dict[str, Any]:
         return approvals.find(self.root, self.code, self.minutes, file=approvals.ACTIONS) or {}
@@ -171,7 +172,7 @@ class ApprovalWaitTests(HarnessTestCase):
     def test_it_returns_at_once_when_the_person_approves_and_costs_no_model_call(self) -> None:
         self.after[3] = lambda: approvals.approve(self.root, self.code, self.minutes, file=approvals.ACTIONS)
         found = self.wait()
-        self.assertEqual((found["approved"], found["state"], found["code"]), (True, "approved", self.code))
+        self.assertEqual((found["approved"], found["state"], found["code"]), (True, "approved", self.handle))
         self.assertEqual(len(self.slept), 3, "it looked once a second and stopped when the person had decided")
         self.assertIn("same command once more", found["next"])
         self.assertNotIn("exit_code", found)
@@ -235,7 +236,7 @@ class ApprovalWaitTests(HarnessTestCase):
         self.assertEqual((found["approved"], found["waiting"], found["state"]), (False, True, "pending"))
         self.assertNotIn("exit_code", found, "not an error")
         self.assertEqual((found["lap"], found["laps"], found.get("again")), (1, 4, True))
-        self.assertIn(f"wait --approval {self.code}", found["next"])
+        self.assertIn(f"wait --approval {self.handle}", found["next"])
         self.assertIn("once more", found["next"])
         self.assertNotIn("end your turn", found["next"].lower().replace("no end of turn", ""))
         self.assertEqual(found["seconds"], 30)
@@ -250,7 +251,8 @@ class ApprovalWaitTests(HarnessTestCase):
         self.assertIn("TASK.md", last)
         self.assertIn("end your turn", last)
         self.assertIn("last of the 4 waits", last)
-        self.assertNotIn(self.code, last, "the agent is not asked to say the code (1.7.38, C12 TB-10)")
+        self.assertNotIn(self.handle, last, "the agent is not asked to say the name of the call (1.7.38, C12 TB-10)")
+        self.assertNotIn(self.code, last)
         self.assertEqual((self.entry()["wait"]["state"], self.entry()["wait"]["laps"]), ("timeout", 4))
         self.assertEqual(outbox.agent_place(self.entry()), "ended", "the board knows: its turn ended on this card")
         self.assertEqual(self.now[0], 120.0)
@@ -264,11 +266,12 @@ class ApprovalWaitTests(HarnessTestCase):
             self.assertEqual((found["seconds"], found["waiting"], found["lap"]), (0, True, 4))
             self.assertIn("used up", found["next"])
             self.assertIn("TASK.md", found["next"])
+            self.assertNotIn(self.handle, found["next"])
             self.assertNotIn(self.code, found["next"])
         self.assertEqual(self.slept, [], "no second of waiting")
         self.assertEqual(self.entry()["wait"]["laps"], 4, "and no count past the limit")
-        done = self.cli("wait", "--approval", self.code.lower(), "--timeout", "9")
-        self.assertEqual(json.loads(done.stdout)["seconds"], 0, "the command line too, with the code in small letters")
+        done = self.cli("wait", "--approval", self.handle.lower(), "--timeout", "9")
+        self.assertEqual(json.loads(done.stdout)["seconds"], 0, "the command line too, with the handle in small letters")
 
     def test_a_decision_is_still_heard_after_the_last_lap(self) -> None:
         for _lap in range(4):
@@ -279,8 +282,8 @@ class ApprovalWaitTests(HarnessTestCase):
     def test_the_same_command_held_again_keeps_its_code_and_its_count(self) -> None:
         for _lap in range(4):
             self.wait(timeout=5)
-        again = approvals.request(self.root, "vscode", "s1", "tk   comment T-7 \"PR 12 merged\"", self.minutes, file=approvals.ACTIONS, extra={"task": "t/job"})
-        self.assertEqual(again, self.code, "the same call, typed with other spaces, is the same held call")
+        again = approvals.request(self.root, "vscode", "s1", self.COMMAND + "  \r\n", self.minutes, file=approvals.ACTIONS, extra={"task": "t/job"})
+        self.assertEqual(again, self.code, "the same call with a CRLF and trailing spaces is the same held call (1.9.2, F1b: spaces inside a command now count, line ends do not)")
         self.assertEqual(self.wait()["seconds"], 0)
 
     def test_the_persons_next_message_starts_the_count_again_for_the_task_only(self) -> None:
@@ -339,7 +342,7 @@ class ApprovalWaitTests(HarnessTestCase):
     def test_the_held_call_text_names_no_minutes_and_sends_the_agent_to_what_the_wait_says(self) -> None:
         from modules.gate import rules
 
-        text = rules.external_outbox(external.Action("tickets", "none", "write", "", self.COMMAND), self.COMMAND, self.code, 10, "")
+        text = rules.external_outbox(external.Action("tickets", "none", "write", "", self.COMMAND), self.COMMAND, self.handle, 10, "")
         self.assertNotIn("9 minutes", text)
         self.assertIn("do what it says", text)
         self.assertIn("TASK.md", text)
@@ -395,7 +398,7 @@ class ApprovalWaitTests(HarnessTestCase):
         from modules.gate import commands
 
         approvals.approve(self.root, self.code, self.minutes, file=approvals.ACTIONS)
-        done = self.cli("wait", "--approval", self.code, "--timeout", "9999")
+        done = self.cli("wait", "--approval", self.handle, "--timeout", "9999")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(json.loads(done.stdout)["state"], "approved")
         neither = self.cli("wait")

@@ -599,12 +599,12 @@ a.sa-task:hover{text-decoration:underline}
 .sa-col > .sa-bub{max-width:100%}
 .sa-ts{text-align:center;font-size:11.5px;color:var(--soft);padding:2px 0 8px;font-variant-numeric:tabular-nums;cursor:default}
 .sa-ts:first-child{padding-top:0}
-@media (max-width:560px){.sa-mini.sa-bot,.sa-av{width:24px;height:24px;font-size:10px}.sa-bot .robot{width:17px}.sa-row{gap:6px}}
+@media (max-width:560px){.sa-mini.sa-bot,.sa-av{width:24px;height:24px;font-size:10px}.sa-mini.sa-bot{display:grid}.sa-bot .robot{width:17px}.sa-row{gap:6px}}  /* the round task faces go at this width, the two faces of the chat stay */
 
 /* 1.9.2 (N4, R8): the model chip and the context ring at the top of the Super view (the look of the task page's U1 marks). */
 .sa-top{display:inline-flex;align-items:center;gap:6px;flex:none;min-width:0;margin-top:9px}
 .sa-top[hidden]{display:none}
-.sp-hr > .sa-top{margin:0 4px 0 0}
+.sp-hbar > .sa-top{margin:0 4px 0 0}
 .sa-mchip{display:inline-block;box-sizing:border-box;height:24px;line-height:22px;padding:0 9px;border:1px solid var(--line2);border-radius:999px;font-size:12px;color:var(--ink);white-space:nowrap;cursor:help}
 .sa-mex{color:var(--soft)}
 .sa-mctx{display:inline-flex;align-items:center;gap:4px;font-size:12px;cursor:help;font-variant-numeric:tabular-nums}

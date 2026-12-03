@@ -99,7 +99,7 @@ class FeedWordsTests(unittest.TestCase):
         for key in ("super.top.model", "super.top.effort", "super.top.window", "super.top.own", "super.top.ctx", "super.top.ctx.none", "super.top.ctx.rule"):
             self.assertIn(f'"{key}"', page)
         self.assertIn("const topMark = sv.querySelector(\".sa-top\");", source("workbench.js"))
-        self.assertIn("right.prepend(topMark)", source("workbench.js"))
+        self.assertIn("bar.insertBefore(topMark, right)", source("workbench.js"))
         self.assertIn("460 + (marks && !marks.hidden ? marks.offsetWidth : 0)", source("workbench.js"))  # the Super node rises only when the pane has room for the marks too
 
     def test_the_test_is_registered(self) -> None:

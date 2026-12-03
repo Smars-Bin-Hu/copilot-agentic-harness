@@ -17,6 +17,9 @@ A held press can be cancelled after midnight: the cancel looks in `holds` first 
 Follow-ups (step 21): a `send`, `steer` or `reopen` with text that ends `done` and was pressed by the super agent opens a `reply` loop in the follow-up book (`superloops`); one that was taken back while held never reaches `go`, so it opens none.
 A `follow` is code only: its call (`super:loop`) is not a board call, `go` runs it against the book (`local`), and its undo (`super:loop/off`) takes the loop away. `owns(cid)` says that a `cid` is a press of this runner (the board's own record of what the person pressed leaves those out).
 At most MAX_PRESSES calls in one run. `run` never raises, starts no thread and holds no lock of the chat; it may take up to a minute. A pairing token is never written anywhere.
+The person's own decisions (1.9.2, N5): `hold_call` keeps a decision a paired page posted with a `cid` (the board's `hold`, see `boardacts.hold_for`) for its hold time in the same `holds`, with the same `held` line (`by: person`), the same gate and the same `release()`;
+`cancel_held` (the page's Undo while it is held) and `extend_held` (the pointer rests on the card) work on it, `held_list` says what is held now and `expired` what the last start expired. Two held calls of one task queue: the later one's `due` is never before the earlier one's,
+and cancelling the earlier one cancels the ones behind it. The board's events (`held`, `cancelled`, `failed` when nothing could be pressed) go through `on_event`. A call that ran has a `did` line chain like any press, so Today can offer its Undo (`superday`).
 """
 
 from __future__ import annotations
@@ -32,7 +35,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from core import tasks
 
-from . import superact, superexec, superhome, superjournal, superlearn, superloops, superprompt, superundo, taskarchive, taskreview
+from . import superact, superexec, superhome, superjournal, superlearn, superloops, superprompt, superundo, taskarchive, taskreview, vslink
 
 MAX_PRESSES = 12
 LOOK = 0.5  # seconds between two looks at the rows
@@ -43,6 +46,17 @@ FILE_MAX = 300  # characters of a `file` of a result
 ENDS = ("done", "failed", "not-applied")
 HOLD = 10.0  # seconds a `send`, `steer`, `reopen` with text and `archive` wait before the board presses them: the person can take them back (design section 15)
 TEXT_ACTS = ("send", "reopen", "steer")  # their calls carry the text the person's words made; the start line holds it
+MAX_HELD = 60  # 1.9.2 (N5): held calls of the person at most (one more is not held: it is pressed at once, as before the hold)
+LIFE = 120.0  # 1.9.2 (N5): the longest `extend` may keep one held call, seconds from the press (the page asks while the pointer rests on the card)
+EXTEND_MAX = 30.0  # and the most one `extend` adds, seconds from now
+TOMBS = 400  # cancelled cids remembered, so a post that arrives after its own cancel is not held
+EXPIRED_KEEP = 100  # cids the last start expired, for the page's line "Not sent"
+JOURNAL_FAILED = "the journal could not be written"
+
+
+def vslink_ok(cid: Any) -> bool:
+    """A well-formed `cid` (the same rule as the page's calls: `vslink.clean_cid`)."""
+    return isinstance(cid, str) and bool(vslink.clean_cid(cid))
 
 
 def one_line(text: Any) -> str:
@@ -84,6 +98,14 @@ class Runner:
         self.gate = threading.Lock()  # the timer's press and a cancel never both take the same held press
         self.busy: Set[str] = set()  # the press an undo or a redo is working on now: a second call for it is refused (`busy`)
         self.kept: Dict[str, Dict[str, Any]] = {}  # cid -> the exact calls, text and old value of a press, as it was made, of today: the journal redacts and cuts, so a redo or an undo uses this when it has it
+        self.releasing = threading.Lock()  # 1.9.2: one `release` at a time (the board's hold thread and the chat's thread both call it): the held calls of one task run in order, one after the other
+        self.pressing: Dict[str, Dict[str, Any]] = {}  # cid -> the job `release` took out of `holds` and is pressing now (a cancel for it is too late: `running`)
+        self.tombs: "OrderedDict[str, bool]" = OrderedDict()  # cids cancelled (bounded): a post of one that comes after its cancel is not held and not pressed
+        self.count = 0  # the order the holds were made in (`n`): the tie-break of two holds due together
+        self.expired: List[Dict[str, Any]] = []  # what the last `expire` expired: `{cid, task, act, by}`
+        self.on_event: Optional[Callable[..., Any]] = None  # `on_event(state, job, **more)`: the board tells every page (`held`, `cancelled`, `failed`); a helper, never raises into the press
+        self.state_of: Optional[Callable[[str], str]] = None  # `state_of(cid)`: how the board's acts layer knows a call (`running`, `done`, `failed`, `not-applied`, or "" when unknown)
+        self.wake: Optional[Callable[[], Any]] = None  # `wake()`: the board's hold thread looks again (a hold was made, moved or taken back)
 
     # ---- what is read
     def board(self) -> List[Dict[str, Any]]:
@@ -345,8 +367,7 @@ class Runner:
         line["due"] = due.strftime("%Y-%m-%dT%H:%M:%SZ")
         if not self.log(**line):
             return self.result(entry, "failed", "the journal could not be written")  # no line, no hold
-        with self.gate:
-            self.holds[job["cid"]] = {"job": job, "token": token, "due": due, "day": superhome.local_day(self.now())}
+        self.put_hold(job, token, due)
         self.presses += len(job["calls"])
         found = self.result(entry, "held")
         if isinstance(job.get("text"), str):
@@ -437,22 +458,71 @@ class Runner:
         with self.gate:
             return bool(self.holds)
 
+    def put_hold(self, job: Dict[str, Any], token: str, due: datetime, **more: Any) -> None:
+        """Keep a held press in memory (the `held` line is written first by the caller). `n` is the order of the holds: two due together run in it."""
+        with self.gate:
+            self.count += 1
+            self.holds[job["cid"]] = dict({"job": job, "token": token, "due": due, "day": superhome.local_day(self.now()), "n": self.count, "at": self.now().astimezone(timezone.utc)}, **more)
+        self.nudge()
+
+    def nudge(self) -> None:
+        """Tell the board's hold thread to look again (a helper)."""
+        if callable(self.wake):
+            try:
+                self.wake()
+            except Exception:  # noqa: BLE001 - a helper
+                pass
+
+    def tell(self, state: str, job: Dict[str, Any], **more: Any) -> None:
+        """One event to every page about a press of the person (`held`, `cancelled`, `failed`); never for the super agent's own presses, which the pages learn from the journal. A helper."""
+        if job.get("by") != "person" or not callable(self.on_event):
+            return
+        try:
+            self.on_event(state, job, **more)
+        except Exception:  # noqa: BLE001 - the page's own timers and the next look find out
+            pass
+
+    def next_in(self, now: Optional[datetime] = None) -> Optional[float]:
+        """Seconds until the earliest held press is due (0 when it is), or None when nothing is held."""
+        moment = (now or self.now()).astimezone(timezone.utc)
+        with self.gate:
+            if not self.holds:
+                return None
+            return max(0.0, min((held["due"] - moment).total_seconds() for held in self.holds.values()))
+
     def release(self, now: Optional[datetime] = None) -> int:
-        """Press every held press that is due; gives how many. Never raises. The press itself runs outside the gate, one after the other."""
+        """Press every held press that is due, the earliest first (the order they were made in when due together); gives how many. Never raises. The press itself runs outside the gate, one after the other, and one `release` at a time:
+        a second caller leaves what is due to the first (it looks again until nothing is due), so the held calls of one task never run side by side."""
+        if not self.releasing.acquire(False):
+            return 0
+        try:
+            return self.release_all(now)
+        finally:
+            self.releasing.release()
+
+    def release_all(self, now: Optional[datetime]) -> int:
         moment = (now or self.now()).astimezone(timezone.utc)
         count = 0
         while True:
             with self.gate:
-                due = [(held["due"], cid) for cid, held in self.holds.items() if held["due"] <= moment]
+                due = [(held["due"], held.get("n", 0), cid) for cid, held in self.holds.items() if held["due"] <= moment]
                 if not due:
                     return count
-                cid = min(due)[1]
+                cid = min(due)[2]
                 held = self.holds.pop(cid)
+                self.pressing[cid] = held["job"]  # in the same gate as the pop: a cancel that comes now finds the press neither held nor unknown, it is running
             count += 1
+            job = held["job"]
             try:
-                self.go(held["job"], held["token"])
+                state, said, _wrote = self.go(job, held["token"])
+                if job["by"] == "person" and (state in ("unpaired", "busy") or said == JOURNAL_FAILED):  # the board never took it: no `acts` event will come, so the page is told here
+                    self.tell("failed", job, why="unpaired" if state == "unpaired" else "busy" if state == "busy" else "journal")
             except Exception:  # noqa: BLE001 - a press that cannot be worked is a line less, never a thread less
-                self.log(**dict(self.fields(held["job"]), state="failed", why="error"))
+                self.log(**dict(self.fields(job), state="failed", why="error"))
+                self.tell("failed", job, why="error")
+            finally:
+                with self.gate:
+                    self.pressing.pop(cid, None)
 
     def expire(self) -> int:
         """At the board's start: every `held` line of today that has no end is `expired` (`why: "board restarted"`); nothing is pressed. Gives how many."""
@@ -469,6 +539,7 @@ class Runner:
                 extra = {name: line[name] for name in ("undo_of", "redo_of") if isinstance(line.get(name), str)}
                 if self.log(state="expired", by=str(line.get("by") or "super"), task=str(line.get("task") or ""), act=str(line.get("act") or ""), cid=cid, why="board restarted", **extra):
                     count += 1
+                    self.expired = (self.expired + [{"cid": cid, "task": str(line.get("task") or ""), "act": str(line.get("act") or ""), "by": str(line.get("by") or "super")}])[-EXPIRED_KEEP:]  # 1.9.2: what a page that was waiting for it is told ("Not sent")
         return count
 
     @staticmethod
@@ -550,23 +621,53 @@ class Runner:
             line["due"] = due.strftime("%Y-%m-%dT%H:%M:%SZ")
             if not self.log(**line):
                 return {"ok": False, "why": "the journal cannot be written"}
-            with self.gate:
-                self.holds[job["cid"]] = {"job": job, "token": token, "due": due, "day": superhome.local_day(self.now())}
+            self.put_hold(job, token, due)
             return {"ok": True, "state": "held", "due": line["due"]}
         return self.person_press(job, token, "done", info)
 
     def cancel(self, name: str) -> Dict[str, Any]:
-        """Take back a held press (`name`: its key in `holds`): nothing is pressed. A press the timer took already is not held any more. A press held on an earlier day is written to the journal of today, with its calls and text, so that it can be redone."""
+        """Take back a held press (`name`: its key in `holds`): nothing is pressed. A press the timer took already is not held any more. A press held on an earlier day is written to the journal of today, with its calls and text, so that it can be redone.
+        The held calls of the same task that were queued behind it (`behind`, and those behind them) are taken back with it, each with its own line and event; `queued` lists them (only when there are some)."""
         with self.gate:
             held = self.holds.pop(name, None)
+            behind = self.pull_behind(name) if held is not None else []
         if held is None:
             return {"ok": False, "why": "already pressed"}
+        self.untake(held, "")
+        for one in behind:
+            self.untake(one, name)
+        self.nudge()
+        out: Dict[str, Any] = {"ok": True, "state": "undone"}
+        if behind:
+            out["queued"] = [one["job"]["cid"] for one in behind]
+        return out
+
+    def pull_behind(self, name: str) -> List[Dict[str, Any]]:
+        """(Inside the gate.) Take out of `holds` every call queued behind `name`, and every call behind those, in the order they were made."""
+        gone, out = {name}, []
+        found = True
+        while found:
+            found = False
+            for cid, held in list(self.holds.items()):
+                if held.get("behind") in gone:
+                    gone.add(cid)
+                    out.append(self.holds.pop(cid))
+                    found = True
+        return sorted(out, key=lambda one: one.get("n", 0))
+
+    def untake(self, held: Dict[str, Any], queue_of: str) -> None:
+        """The journal line and the event of a held press that was taken back (`queue_of`: the cid whose cancel took it, for one queued behind it)."""
         job = held["job"]
+        extra = {"why": "queue"} if queue_of else {}
         if held.get("day") not in (None, superhome.local_day(self.now())):
-            self.log(**dict(self.start_fields(job, "undone"), by="person"))
+            self.log(**dict(self.start_fields(job, "undone"), by="person", **extra))
         else:
-            self.log(**dict(self.fields(job), state="undone", by="person"))
-        return {"ok": True, "state": "undone"}
+            self.log(**dict(self.fields(job), state="undone", by="person", **extra))
+        with self.gate:
+            self.tombs[job["cid"]] = True
+            while len(self.tombs) > TOMBS:
+                self.tombs.popitem(last=False)
+        self.tell("cancelled", job, **({"queue_of": queue_of} if queue_of else {}))
 
     def person_press(self, job: Dict[str, Any], token: str, state: str, info: Dict[str, Any]) -> Dict[str, Any]:
         """Press the reverse or the repeat of a done press as the person's own: `{ok: true, state}` when it ended `done`, else the board's reason."""
@@ -574,6 +675,134 @@ class Runner:
         if end == "done":
             return {"ok": True, "state": state}
         return {"ok": False, "why": said or ("unpaired" if end == "unpaired" else end)}
+
+    # ---- the person's own decisions, held (1.9.2, N5)
+    @staticmethod
+    def stamp_of(moment: datetime) -> str:
+        return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def view_of(self, held: Dict[str, Any], now: Optional[datetime] = None) -> Dict[str, Any]:
+        """What a page needs to draw the countdown of a held call: `due` (UTC, as the journal writes it) and `left` (seconds from now, so a page counts on its own clock)."""
+        moment = (now or self.now()).astimezone(timezone.utc)
+        out: Dict[str, Any] = {"due": self.stamp_of(held["due"]), "left": round(max(0.0, (held["due"] - moment).total_seconds()), 1)}
+        if held.get("behind"):
+            out["behind"] = held["behind"]
+        return out
+
+    def repeat(self, cid: str) -> Optional[Dict[str, Any]]:
+        """A post of a `cid` this runner knows already (a page that sent it twice, or a cancel that arrived before its post): the answer the first one got, or None when it is new."""
+        with self.gate:
+            held = self.holds.get(cid)
+            if held is not None:
+                return dict({"accepted": True, "cid": cid}, **self.view_of(held))
+            if cid in self.tombs:
+                return {"accepted": True, "cid": cid, "cancelled": True}
+            if cid in self.pressing:
+                return {"accepted": True, "cid": cid}
+        return None
+
+    def hold_call(self, token: Any, key: str, path: str, body: Dict[str, Any], cid: str, seconds: float) -> Optional[Dict[str, Any]]:
+        """Keep a decision of the person for `seconds` before it is pressed. `{accepted, cid, due, left, behind?}` when it is held (a `held` line in the journal, the call in memory, an event to every page), None when it is not: the caller then
+        presses it at once, as before (no token, `seconds` 0, too many held, the journal cannot be written: never a refusal of the person's own press for that). The call keeps its `cid`, so the `acts` events that follow are the ones it always had."""
+        if not isinstance(token, str) or not token or seconds <= 0 or not vslink_ok(cid):
+            return None
+        task = str(body.get("task") or "") if isinstance(body.get("task"), str) else ""
+        call = {"path": path, "body": {name: value for name, value in body.items() if name not in ("cid", "hold")}}
+        job: Dict[str, Any] = {"task": task, "cid": cid, "key": key, "calls": [call], "by": "person", "extra": {}, "ids": [cid]}
+        with self.gate:
+            if len(self.holds) >= MAX_HELD:
+                return None
+        if key in superundo.REDO_ACTS:
+            self.was_before(job)
+            self.keep(job)
+        moment = self.now().astimezone(timezone.utc)
+        due = moment + timedelta(seconds=seconds)
+        behind = ""
+        with self.gate:
+            ahead = [(held["due"], held.get("n", 0), name) for name, held in self.holds.items() if task and held["job"]["by"] == "person" and held["job"]["task"] == task]
+            if ahead:
+                latest = max(ahead)
+                due, behind = max(due, latest[0]), latest[2]  # queued behind the last held call of the task: never earlier than it
+        line = self.start_fields(job, "held")
+        line["due"] = self.stamp_of(due)
+        if not self.log(**line):
+            return None
+        self.put_hold(job, token, due, **({"behind": behind} if behind else {}), seconds=seconds)
+        found = {"accepted": True, "cid": cid, "hold": seconds, **self.view_of(self.holds.get(cid) or {"due": due, "behind": behind}, moment)}
+        self.tell("held", job, **{name: found[name] for name in ("due", "left", "behind") if name in found})
+        return found
+
+    def cancel_held(self, cid: Any) -> Dict[str, Any]:
+        """The page's Undo of a held decision. `{ok: true, state: "cancelled", queued?}` when it was held (nothing ran). Else `{ok: false, why: "too-late", state, reverse, via}`: it ran or is running (`state`: running, done, failed, not-applied;
+        `reverse`: the press has a reverse the person finds in Today, `via` names it), or `{ok: false, why: "expired" | "cid"}`. A `cid` nothing knows is remembered as cancelled, so that a post that comes after it is not run."""
+        if not isinstance(cid, str) or not vslink_ok(cid):
+            return {"ok": False, "why": "cid"}
+        found = self.cancel(cid)
+        if found.get("ok"):
+            return dict(found, state="cancelled", cid=cid)
+        with self.gate:
+            running = cid in self.pressing
+            again = cid in self.tombs
+        if again:
+            return {"ok": True, "state": "cancelled", "cid": cid, "again": True}
+        state = "running" if running else (self.state_of(cid) if callable(self.state_of) else "")
+        info = None
+        try:
+            journal = superjournal.read(self.root, superhome.local_day(self.now()))
+            if journal.get("problem") in ("", "missing"):
+                info = superundo.trace(journal["lines"], cid)
+        except Exception:  # noqa: BLE001 - not read: no reverse is offered
+            info = None
+        if info is not None:
+            self.recalled(info)
+        if not state and info is not None:
+            state = {"start": "running", "undone": "cancelled", "expired": "expired", "failed": info.get("end") or "failed"}.get(info["state"], info["state"])
+        if state == "expired":
+            return {"ok": False, "why": "expired", "cid": cid}
+        if state == "cancelled":
+            return {"ok": True, "state": "cancelled", "cid": cid, "again": True}
+        if not state:
+            with self.gate:  # nothing has this call yet: its post is on the way (or lost); it will not be run
+                self.tombs[cid] = True
+                while len(self.tombs) > TOMBS:
+                    self.tombs.popitem(last=False)
+            return {"ok": True, "state": "cancelled", "cid": cid, "early": True}
+        can = superundo.can_of(info) if info is not None else {"can": "none", "via": ""}
+        return {"ok": False, "why": "too-late", "cid": cid, "state": state, "reverse": can["can"] == "undo", "via": can.get("via", ""), "task": str(info.get("task") or "") if info else ""}
+
+    def extend_held(self, cid: Any, seconds: Any = None) -> Dict[str, Any]:
+        """The pointer rests on the card: move the due time of a held call to `seconds` from now (at most EXTEND_MAX; the call's own hold time when missing), never earlier than it was and never later than LIFE seconds after the press. The calls queued behind it
+        keep their order (their due is raised to this one's). `{ok: true, cid, due, left}`, or `{ok: false, why: "too-late"}` when it is not held (it ran, or was taken back), `cid` when the id is no id."""
+        if not isinstance(cid, str) or not vslink_ok(cid):
+            return {"ok": False, "why": "cid"}
+        moment = self.now().astimezone(timezone.utc)
+        with self.gate:
+            held = self.holds.get(cid)
+            if held is None or held["job"]["by"] != "person":
+                return {"ok": False, "why": "too-late", "cid": cid}
+            asked = float(held.get("seconds") or HOLD)
+            if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and 0 < seconds < float("inf"):
+                asked = float(seconds)
+            wanted = min(moment + timedelta(seconds=min(asked, EXTEND_MAX)), held["at"] + timedelta(seconds=LIFE))
+            if wanted > held["due"]:
+                held["due"] = wanted
+            moved = [held]  # this call, then the ones queued behind it (and behind those), each never earlier than the one it waits for
+            for other in sorted(self.holds.values(), key=lambda one: one.get("n", 0)):
+                if other is not held and other.get("behind") in {one["job"]["cid"] for one in moved}:
+                    other["due"] = max(other["due"], self.holds[other["behind"]]["due"])
+                    moved.append(other)
+            told = [(one["job"], self.view_of(one, moment)) for one in moved]
+        self.nudge()
+        for job, shown in told:
+            self.tell("held", job, **shown)
+        return dict({"ok": True, "cid": cid}, **told[0][1])
+
+    def held_list(self) -> List[Dict[str, Any]]:
+        """What the person has held now, oldest first: `{cid, task, act, due, left, behind?}` (a page that was reloaded draws its cards from it)."""
+        moment = self.now().astimezone(timezone.utc)
+        with self.gate:
+            found = sorted((one for one in self.holds.values() if one["job"]["by"] == "person"), key=lambda one: one.get("n", 0))
+            return [dict({"cid": one["job"]["cid"], "task": one["job"]["task"], "act": one["job"]["key"]}, **self.view_of(one, moment)) for one in found]
 
     def unpaused(self, task: str) -> bool:
         """Wait (at most WAIT_UNPAUSED seconds) until the task's row says it is no longer paused."""

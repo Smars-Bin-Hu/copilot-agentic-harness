@@ -706,6 +706,9 @@
      "callrows.js"
     ]
    },
+   "/api/cancel": {
+    "no_caller": "1.9.2 (N5): the board's hold of the person's decisions (HOLD-API.md); the pages call it in step 3.2, which replaces this reason with its callers"
+   },
    "/api/chatconfig": {
     "callers": [
      "desk.js"
@@ -769,6 +772,9 @@
      "task.js"
     ]
    },
+   "/api/extend": {
+    "no_caller": "1.9.2 (N5): the board's hold of the person's decisions (HOLD-API.md); the pages call it in step 3.2, which replaces this reason with its callers"
+   },
    "/api/file": {
     "callers": [
      "desk.js"
@@ -793,6 +799,9 @@
      "lobby.js",
      "super.js"
     ]
+   },
+   "/api/held": {
+    "no_caller": "1.9.2 (N5): the board's hold of the person's decisions (HOLD-API.md); the pages call it in step 3.2, which replaces this reason with its callers"
    },
    "/api/hook-ack": {
     "callers": [

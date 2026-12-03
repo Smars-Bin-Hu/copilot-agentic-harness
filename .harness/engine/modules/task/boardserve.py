@@ -94,9 +94,9 @@ from .common import CommandError
 
 HEADER = "X-Harness-Board"
 KNOWN_POST = frozenset((
-    "/api/act", "/api/answer", "/api/archive", "/api/autorun/answers", "/api/autorun/on", "/api/autorun/stop", "/api/batch", "/api/bgstop", "/api/board", "/api/callrecord",
+    "/api/act", "/api/answer", "/api/archive", "/api/autorun/answers", "/api/autorun/on", "/api/autorun/stop", "/api/batch", "/api/bgstop", "/api/board", "/api/callrecord", "/api/cancel",
     "/api/chatconfig", "/api/close", "/api/compact", "/api/company", "/api/confirm", "/api/connections", "/api/copilot-account", "/api/create",
-    "/api/desk", "/api/doctor-again", "/api/draft", "/api/export", "/api/file", "/api/fileop", "/api/gh", "/api/guardon", "/api/hook-ack", "/api/host", "/api/inbox",
+    "/api/desk", "/api/doctor-again", "/api/draft", "/api/export", "/api/extend", "/api/file", "/api/fileop", "/api/gh", "/api/guardon", "/api/held", "/api/hook-ack", "/api/host", "/api/inbox",
     "/api/intake", "/api/integrity", "/api/kb", "/api/language", "/api/live", "/api/machine", "/api/making", "/api/meter", "/api/pair", "/api/queue",
     "/api/reach", "/api/ready", "/api/reboard", "/api/reopen", "/api/report/save", "/api/resume", "/api/rewind", "/api/rounds", "/api/run", "/api/send", "/api/setting",
     "/api/setup", "/api/shutdown", "/api/skill", "/api/status", "/api/steer", "/api/stop", "/api/subagents", "/api/super", "/api/super/ask", "/api/super/history",
@@ -105,7 +105,7 @@ KNOWN_POST = frozenset((
     "/api/wallfolder", "/api/wallpick", "/api/stream", "/api/state", "/api/notice", "/api/part", "/api/look",
 ))  # 1.9.x: the POST paths the handler answers; the meter names any other path `http POST other` (test_meter checks this list against the handler)
 READ_ONLY = frozenset((
-    "/api/board", "/api/callrecord", "/api/company", "/api/connections", "/api/copilot-account", "/api/desk", "/api/doctor-again", "/api/file", "/api/gh", "/api/kb", "/api/live", "/api/machine", "/api/meter",
+    "/api/board", "/api/callrecord", "/api/cancel", "/api/company", "/api/connections", "/api/copilot-account", "/api/desk", "/api/doctor-again", "/api/extend", "/api/file", "/api/gh", "/api/held", "/api/kb", "/api/live", "/api/machine", "/api/meter",
     "/api/look", "/api/notice", "/api/pair", "/api/part", "/api/reach", "/api/ready", "/api/reopen", "/api/rounds", "/api/shutdown", "/api/state", "/api/status", "/api/stream", "/api/super", "/api/super/history", "/api/super/preview",
     "/api/super/pulse", "/api/super/talk", "/api/super/seen", "/api/super/day", "/api/term", "/api/wall", "/api/wallfolder", "/api/wallpick",
 ))  # 1.9.x: the POST paths that change no task file, approval, queue or chat (they read, or change a setting of the person): the board calls `hub.touch()` after every other POST.
@@ -510,6 +510,10 @@ class Board:
         self.super_run = superrun.Runner(root, self.press, self.rows, lambda: self.served, loops=self.loops)  # 1.9: when a turn the person typed ends, the board presses what the words asked (`superexec` decides, `press` is the page's own path)
         self.brain.run = self.super_run.run
         self.acts.pressed = self.journal_pressed
+        self.hold_lock = threading.Lock()  # 1.9.2 (N5): the thread that presses the person's held decisions when they are due (started by the first hold, ends when nothing is held)
+        self.hold_thread: Optional[threading.Thread] = None
+        self.hold_wake = threading.Event()
+        self.super_run.on_event, self.super_run.state_of, self.super_run.wake = self.hold_event, self.acts.state_of, self.hold_watch
         self.brain.release, self.brain.holding = self.super_run.release, self.super_run.waiting  # the brain's thread presses what was held and is due (a `send` is held 10 s so that the person can take it back)
         try:
             self.super_run.expire()  # a press that was held when the last board stopped is never pressed now
@@ -694,6 +698,73 @@ class Board:
         superjournal.append(self.root, "pressed", by="you", task=task, act=act, result=state, cid=cid)
         if path == "/api/super/send" and state == "done" and data.get("typed") is True:  # only words typed in the direct input: a card's text is the agent's (breaker, delivery 2-3)
             self.learn_sentence(data)
+
+    # ---- 1.9.2 (N5): the person's decisions are held for a few seconds, and the page can take them back
+    def hold(self, token: str, path: str, data: Dict[str, Any], cid: str) -> Optional[Dict[str, Any]]:
+        """A call of a paired page with a `cid`: when it is a decision the page asked to have held (`boardacts.hold_seconds`) the board keeps it and answers `{accepted, cid, due, left}` (a `held` event goes to every page); a repeat of a post gets the answer the
+        first one got. None: the call is not held (not a decision, no `hold`, the policy says 0, the journal cannot be written, too many held): the caller works it out at once, as before."""
+        found = self.super_run.repeat(cid)
+        if found is not None:
+            return found
+        seconds = self.acts.hold_for(path, data)
+        if seconds <= 0 or self.acts.state_of(cid):
+            return None
+        action, _cls = boardacts.describe(path, data)
+        held = self.super_run.hold_call(token, action, path, data, cid, seconds)
+        return held
+
+    def hold_event(self, state: str, job: Dict[str, Any], **more: Any) -> None:
+        """The runner tells the pages about a decision of the person (`held`, `cancelled`, `failed`): one `acts` event, built as the `accepted` one is. A `failed` one is a call the board never took (no pairing, too busy)."""
+        call = job["calls"][0]
+        if state == "failed":
+            why = {"unpaired": say("serve.pair.needed"), "busy": say("hold.failed.busy"), "journal": say("hold.failed.journal")}.get(str(more.pop("why", "")), say("hold.failed.busy"))
+            self.acts.tell("failed", job["cid"], call["path"], call["body"], "page", why=why)
+            return
+        self.acts.tell(state, job["cid"], call["path"], call["body"], "page", **more)
+
+    def hold_watch(self) -> None:
+        """Make sure the thread that releases the held decisions runs, and let it look again. It presses what is due, then waits for the next due time; it ends when nothing is held (a hold made after that starts it again)."""
+        with self.hold_lock:
+            if self.hold_thread is None:
+                self.hold_thread = threading.Thread(target=self.hold_loop, name="board-hold", daemon=True)
+                self.hold_thread.start()
+        self.hold_wake.set()
+
+    def hold_loop(self) -> None:
+        while True:
+            try:
+                self.super_run.release()
+            except Exception:  # noqa: BLE001 - a helper: the next look presses what is still due
+                pass
+            with self.hold_lock:
+                if self.sweeping.is_set() or self.stop_asked.is_set() or not self.super_run.waiting():
+                    self.hold_thread = None  # decided under the lock `hold_watch` takes: a hold made after this starts a new thread
+                    return
+            left = self.super_run.next_in()
+            self.hold_wake.clear()
+            self.hold_wake.wait(0.05 if left is None else min(max(left, 0.02), 0.5))
+
+    def hold_cancel(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """`/api/cancel {cid}`: the page's Undo of a held decision (see `superrun.Runner.cancel_held`), with the words a page shows for each answer."""
+        found = self.super_run.cancel_held(data.get("cid"))
+        if found.get("ok"):
+            if found.get("queued"):
+                found["text"] = say("hold.cancelled.queue", n=len(found["queued"]))
+            return found
+        why = found.get("why")
+        if why == "too-late":
+            found["text"] = say("hold.too_late.reverse" if found.get("reverse") else "hold.too_late.running" if found.get("state") == "running" else "hold.too_late.final")
+        elif why == "expired":
+            found["text"] = say("hold.expired")
+        return found
+
+    def hold_extend(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """`/api/extend {cid, seconds?}`: the pointer rests on the card, so its due time moves (see `superrun.Runner.extend_held`)."""
+        return self.super_run.extend_held(data.get("cid"), data.get("seconds"))
+
+    def hold_held(self) -> Dict[str, Any]:
+        """`/api/held`: what the person has held now (`held`), and what the board's last start expired (`expired`, each with the words a page shows): a page that was reloaded, or that sees the board start again, reconciles from it."""
+        return {"ok": True, "held": self.super_run.held_list(), "expired": [dict(one, text=say("hold.expired")) for one in self.super_run.expired if one.get("by") == "person"]}
 
     def learn_sentence(self, data: Dict[str, Any]) -> None:
         """Delivery 3: the person's direct message to a task is counted (`superlearn.note_direct`); the third time of one sentence to tasks of one kind becomes a house rule, with one line in the chat. A helper."""
@@ -3822,6 +3893,9 @@ def handler_for(board: Board) -> type:
                     Handler.route(echo, path, data)
                     return echo.status, echo.body, list(echo.told), bool(echo.handled and not echo.quiet and not echo.refused and path not in boardacts.QUIET_PATHS)
 
+                held = board.hold(token, path, data, cid)  # 1.9.2 (N5): a decision the page asked to hold is kept for its hold time and worked out at its due time, with this `cid`
+                if held is not None:
+                    return self.answer(200, held)
                 if board.acts.start(cid, data, work, raw=path in boardacts.RAW_PATHS, path=path):
                     return self.answer(200, {"accepted": True, "cid": cid})
             return self.route(path, data)
@@ -4199,6 +4273,16 @@ def handler_for(board: Board) -> type:
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
                 try:
                     return self.answer(200, board.brain.unqueue(data.get("id")))
+                except Exception as error:  # noqa: BLE001 - the page shows the refusal
+                    return self.answer(500, {"error": str(error)})
+            if path in ("/api/cancel", "/api/extend", "/api/held"):  # 1.9.2 (N5): the person's held decisions: take one back ({cid}), move its due time while the pointer rests on its card ({cid, seconds?}), list what is held and what the last start expired. The paired browser only
+                if not board.paired(self.token()):
+                    return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
+                try:
+                    result = board.hold_cancel(data) if path == "/api/cancel" else board.hold_extend(data) if path == "/api/extend" else board.hold_held()
+                    if path == "/api/cancel" and result.get("ok") and not result.get("again"):
+                        print(say("serve.did", action="cancel", task=str(data.get("cid"))), flush=True)
+                    return self.answer(200, result)
                 except Exception as error:  # noqa: BLE001 - the page shows the refusal
                     return self.answer(500, {"error": str(error)})
             if path == "/api/super/undo":  # 1.9: take back or repeat what the super agent pressed ({cid, op: undo | redo}): cancels a held press, presses the reverse of a done one, or presses it again. {ok: true, state: undone | done | held, due?} or {ok: false, why}. The paired browser only, as /api/super/history/act is

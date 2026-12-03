@@ -10,7 +10,10 @@ act), `class` (one of six: 1 make something new, 2 change my own thing, 3 ask a 
 holds a `cid` no page has). Another tab draws the same intent from it. A refusal because the state had already changed (`common.StateRefused`) ends as `not-applied`, not `failed`.
 
 What is here is the board's own bookkeeping, in memory: nothing here decides whether a call is allowed (the endpoints do that, as before), and hooks, the gate and the command line never read it.
-A call that cannot be taken (too many at once, a repeat of a `cid` is no new work) is answered the old way, with the request held."""
+A call that cannot be taken (too many at once, a repeat of a `cid` is no new work) is answered the old way, with the request held.
+
+1.9.2 (N5): a decision of the person (`HOLD_ACTS`, `HOLD_PATHS`, a `go` send) that carries `hold` is not worked out at once: the board keeps it for its hold time (`hold_for`: the page's `hold`, at most the policy `board.decision_hold_seconds`, default 10, 0 = off), tells every
+page with an `acts` event `state: "held"` (`due`, `left`), and works it out at `due` with the same `cid` (`superrun.Runner`: the same journal, gate and release as the super agent's held presses). `cancelled` follows a cancel. `tell` builds those lines."""
 
 from __future__ import annotations
 
@@ -20,7 +23,7 @@ import time
 from collections import OrderedDict
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from core import meter
+from core import config, meter
 
 from . import common, vslink
 
@@ -63,6 +66,45 @@ def describe(path: str, data: Dict[str, Any]) -> Tuple[str, int]:
     if path == "/api/fileop":
         return "file", CLASS_OF_FILEOP.get(str(data.get("op", "")), 2)
     return CLASS_OF_PATH.get(path) or (path.rsplit("/", 1)[-1] or "act", 3)
+
+# 1.9.2 (N5): the decisions that are held before they are worked out (the table of N5-ARCH, "Which actions hold"). Reply, steer and queue have their own way back (Withdraw, Take back); a rename or a setting comes back with the control; Withdraw and
+# "Void them and close" keep their confirm dialogs and are never held. `task allow` is "Open to the agent"; `send` of kind `go` is "Send to agent / Go on"; `tell` is "Tell the agent".
+HOLD_ACTS = ("accept", "reopen", "pause", "resume", "confirm-req", "approve-plan", "approve-promote", "recover", "review extend", "review waive", "review dismiss", "approve-action", "dismiss action", "task allow", "offwork", "onwork")  # the `action` of `/api/act`
+HOLD_PATHS = ("/api/batch", "/api/confirm", "/api/answer", "/api/stop", "/api/close", "/api/archive", "/api/tell")
+HOLD_SEND_KINDS = ("go",)  # the `kind` of `/api/send` that is held: the others are messages (Withdraw)
+HOLD_KEY = "decision_hold_seconds"  # `board.decision_hold_seconds` in task.json
+HOLD_DEFAULT = 10
+HOLD_MAX = 60
+
+
+def hold_policy(root: Any) -> int:
+    """`board.decision_hold_seconds`: the most seconds a decision is held, and the default (a whole number 0 to HOLD_MAX; 0 = no decision is held; anything else is the default)."""
+    value = config.whole((config.policy_or_empty(root, "task").get("board") or {}).get(HOLD_KEY), HOLD_DEFAULT)
+    return value if 0 <= value <= HOLD_MAX else HOLD_DEFAULT
+
+
+def holdable(path: str, data: Dict[str, Any]) -> bool:
+    """Is this call a decision that is held when the page asks for it?"""
+    if path == "/api/act":
+        return str(data.get("action", "")) in HOLD_ACTS and str(data.get("step", "act")) == "act"
+    if path == "/api/send":
+        return str(data.get("kind", "")) in HOLD_SEND_KINDS and str(data.get("step", "act")) == "act"
+    return path in HOLD_PATHS and str(data.get("step", "act")) == "act"
+
+
+def hold_seconds(root: Any, path: str, data: Dict[str, Any]) -> float:
+    """How long the board holds this call: 0 when it is not held. The page's `hold` is `true` (the policy's seconds) or a number of seconds (at most the policy's); missing, false, 0, or anything else: not held (a page that does not ask, a call of the
+    super agent, a test: the call is worked out at once as before)."""
+    wanted = data.get("hold")
+    if not holdable(path, data) or wanted is None or wanted is False:
+        return 0.0
+    limit = float(hold_policy(root))
+    if wanted is True:
+        return limit
+    if isinstance(wanted, (int, float)) and not isinstance(wanted, bool) and wanted == wanted and wanted > 0:
+        return min(float(wanted), limit)
+    return 0.0
+
 
 RESULT_MAX = 12000  # the biggest `result` an event carries (as JSON text); a bigger one is left out and the page asks for what it needs
 RUNNING_MAX = 12  # calls worked out at once; one more is answered the old way
@@ -144,19 +186,38 @@ class Acts:
 
     def accepted(self, cid: str, path: str, data: Dict[str, Any], by: str = "page") -> None:
         """Tell every page, as one numbered `acts` event, that the call is taken and what it is (memory only: no file is read)."""
+        self.tell("accepted", cid, path, data, by)
+
+    def tell(self, state: str, cid: str, path: str, data: Dict[str, Any], by: str = "page", **more: Any) -> None:
+        """One numbered `acts` event about a call: the page's name of the act, its class, its task(s), and what the state adds (`due` and `left` of a `held` one; `queue_of` of a `cancelled` one behind another)."""
         hub = getattr(self.board, "hub", None)
         if hub is None:
             return
         action, cls = describe(path, data)
         task = str(data.get("task") or "")[:200] if isinstance(data.get("task"), str) else ""
         tasks = [str(one)[:200] for one in data.get("tasks", [])[:50] if isinstance(one, str)] if isinstance(data.get("tasks"), list) else []
-        line: Dict[str, Any] = {"state": "accepted", "cid": cid, "task": task, "action": action, "class": cls, "by": "super" if by == "super" else "page"}
+        line: Dict[str, Any] = {"state": state, "cid": cid, "task": task, "action": action, "class": cls, "by": "super" if by == "super" else "page"}
         if tasks:
             line["tasks"] = tasks
+        line.update(more)
         try:
             hub.announce(line)
         except Exception:  # noqa: BLE001 - the page's own press already drew the intent; the outcome still comes
             pass
+
+    def hold_for(self, path: str, data: Dict[str, Any]) -> float:
+        """Seconds the call is held (see `hold_seconds`); 0 with no hub (no `cid` is taken then either)."""
+        if not self.on or getattr(self.board, "hub", None) is None:
+            return 0.0
+        return hold_seconds(getattr(self.board, "root", None), path, data)
+
+    def state_of(self, cid: str) -> str:
+        """How this layer knows a call: `running`, how it ended (`done`, `failed`, `not-applied`), or "" when it never saw the `cid`."""
+        with self.lock:
+            found = self.ended.get(cid)
+            if found is not None:
+                return str(found.get("state") or "done")
+            return "running" if cid in self.seen else ""
 
     # ---- the work
     def _gate(self, name: str) -> threading.Lock:

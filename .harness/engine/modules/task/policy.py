@@ -60,6 +60,7 @@ POLICY_SCHEMA = {
                 "port": {"type": "integer", "minimum": 1024, "maximum": 65535},
                 "closed_shown": {"type": "integer", "minimum": 0},
                 "active_seconds": {"type": "integer", "minimum": 10},
+                "decision_hold_seconds": {"type": "integer", "minimum": 0, "maximum": 60},
                 "rewind": {"type": "object", "properties": {"points": {"type": "integer", "minimum": 0}, "max_file_mb": {"type": "integer", "minimum": 0}}},
                 "actions": {"type": "array", "items": {"type": "string", "enum": ["pause", "resume", "confirm-req", "approve-plan", "approve-promote", "review extend", "review waive", "review dismiss", "review set", "test runner", "task allow", "task link", "approve-action", "dismiss action", "autorun on", "recover", "archive", "close", "accept", "reopen"]}},
             },

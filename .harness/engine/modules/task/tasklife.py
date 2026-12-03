@@ -387,7 +387,7 @@ def sort_rows(rows: List[Dict[str, Any]]) -> None:
 
 def row_key(row: Dict[str, Any]) -> Tuple[int, int]:
     """The key of the order of the list: the state, then the longest wait first (the same key `list_tasks` sorts by)."""
-    return (STATES.index(row["state"]), -(row["waited_s"] or 0))
+    return (STATES.index(row["state"]), -(row.get("waited_s") or 0))  # 1.9.2: `.get`, a row the board's last step gave a state (`Shown.decide`) may be a hand-made one with no wait field
 
 
 def dismiss_of(data: Dict[str, Any]) -> str:

@@ -31,7 +31,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Callable, Deque, Dict, List, Optional
 
-from . import ahp, paths, procrun
+from . import ahp, paths, procenv, procrun
 
 SERVER_MB = 620  # the size of the server package once unpacked (VS Code 1.147, macOS 624 MB): what a first start downloads
 IDLE_TIMEOUT = 900  # seconds with no client and no running chat before a host left behind ends itself
@@ -492,7 +492,7 @@ class Host:
 
     def _mark(self, given: Dict[str, str], held: Dict[str, Any]) -> str:
         """The mark of what a host is started with. 1.9.2 (P2): the residency limit is in it (a suffix, so the hash of `given` alone stays readable in the record): a host an older board started has none, is stale, and is restarted once no chat works."""
-        limit = os.environ.get(RESIDENCY_VAR) or RESIDENCY_LIMIT
+        limit = procenv.getenv(RESIDENCY_VAR) or RESIDENCY_LIMIT  # through `procenv`: the hook path reads no variable itself
         return env_mark(given) + ".r" + limit + (":" + hashlib.sha256(str(held.get("mark") or "").encode("utf-8")).hexdigest()[:16] if held.get("mark") else "")
 
     def _fresh_path(self, env: Dict[str, str]) -> None:

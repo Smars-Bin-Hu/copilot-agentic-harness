@@ -417,7 +417,7 @@ A missed change only makes the screen late. The hooks, the gate and the `harness
 - **One rebuild when a page connects or comes back to the foreground**, so what you look at is fresh when you look.
 - **No refresh button.** There is nothing to press and nothing to wonder about.
 
-What you may notice: the five files a task is steered by (`TASK.md`, `REQ.md`, `PLAN.md`, `TODO.md` and the state file) are watched, and a hand edit of one shows within 15 s while a page is open. A hand edit of any other file of a task shows when the agent is told of it (the message itself tells the board), when you come back to the page, or at the next scan. Editing task files by hand is not what the harness expects of you anyway.
+What you may notice: the five files a task is steered by (`TASK.md`, `REQ.md`, `PLAN.md`, `TODO.md` and the state file) are watched, and a hand edit of one shows within 15 s while a page is open. Since 1.9.2 they are watched this way only while the hook judging service is down; with the service up, a hand edit shows at the next look of a slow sweep (every 15 minutes) or when the agent is told of it. A hand edit of any other file of a task shows when the agent is told of it (the message itself tells the board), when you come back to the page, or at the next scan. Editing task files by hand is not what the harness expects of you anyway.
 
 ### Second step: the screen moves at the press, urgent changes first
 
@@ -439,6 +439,23 @@ Measured the same way, old and new code back to back on the same machine (10 tas
 | Right after a busy stretch: rounds where the board's memory differed from a fresh computation | 8 of 13 | 0 of 15 |
 
 The slowed copy charges more for a file operation than the office machine does. Measured there later (one run): reading a small file takes about 0.2 ms, a write about 1 ms, a rename about 1 ms, but starting a Python process 0.4 s at the median, over 5 s for one start in ten, and much more when several start at once. So on that machine the board's file work weighs far less than these tables suggest, and the hooks' own process starts weigh more.
+
+### Third step (1.9.2): files that rarely change, and tasks that rest
+
+Measured on the slowed copy with a counter of every file look, by the engine function that made it, the board still looked at files tens of thousands of times a minute: most of it at files that almost never change (the guardrail and engine files checked for tampering, the policies, the knowledge base, the tool packs, the agent host's settings), and the start screen polling them every few seconds.
+
+- **Files that rarely change are looked at at board start, every 4 hours, and when the harness itself writes them** (a setting saved on the board, `harness doctor --accept`, a pack installed), never per call or per second. A look that found something wrong is repeated after 10 seconds, so a fix by hand shows soon.
+- **The start screen looks only while it is in front**, and every 10 seconds instead of every second.
+- **A task with nothing happening for 30 minutes rests**: a moon on its row, and the board stops looking at its files; a slow sweep every 15 minutes is the net for a hand edit. Its state and its waiting time are unchanged; only **Pause** stops the waiting time. Any call, message or press wakes it at once.
+
+| File looks a minute (slowed copy) | before | after |
+| --- | ---: | ---: |
+| Start screen open | 19,929 | 561 |
+| Past the start screen, nothing working | 1,015 | 248 |
+| 80 hook calls in 2.5 minutes | 42,832 | 2,049 |
+| One real turn | 21,540 | 1,146 |
+
+A hand edit was seen in 16 to 29 s with a sweep shortened to 30 s for the test; a chat message in 0.1 s; a held call in 0.2 s.
 
 ### What is not solved yet
 

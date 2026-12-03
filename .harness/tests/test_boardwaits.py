@@ -398,7 +398,10 @@ class OneStateTests(TaskCase):
             rows[NAME] = dict(rows[NAME], state="waiting", state_why="stopped", state_v=8, working_since="")  # the row changed, the chat did not
             again = board.live_answer(TASK, first["rev"], 5)
             self.assertEqual((again["rev"], again["row"]["state"], again["row"]["v"], again.get("same")), ("c1:3:busy|8", "waiting", 8, None))
-            self.assertEqual(calls[-1][1], "")  # the chat was asked whole, so the page gets its items as stubs and the state
+            self.assertEqual(calls[-1], (TASK, "c1:3:busy~", 5))  # the chat was asked again with a rev that never matches, and `have` kept: the page gets its items as stubs and the state
+            self.assertEqual(board.live_answer(TASK, "c1:3:busy", 5), {"rev": "c1:3:busy", "same": True})  # a page that has no suffix yet is asked plainly: nothing changed in the chat, nothing sent
+            self.assertEqual(calls[-1][1], "c1:3:busy")
+            self.assertEqual(board.live_answer(TASK, "c1:3:old", 5)["rev"], "c1:3:busy|8")  # a changed chat: the answer, with the suffix and the row
         with mock.patch.object(board, "peek_row", return_value=None), mock.patch.object(board.link, "live", side_effect=live):
             self.assertEqual(board.live_answer(TASK, "c1:3:busy|7", 1), {"rev": "c1:3:busy", "same": True})  # no row: the plain answer, the suffix taken off
 

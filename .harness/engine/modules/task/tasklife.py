@@ -1125,12 +1125,15 @@ def ended_with_turn(row: Dict[str, Any], chat: Dict[str, Any]) -> bool:
     return began is not None and mark is not None and mark >= began
 
 
-def quiet_of(root: Path, data: Dict[str, Any], started_at: Any, known: bool = False) -> Optional[Tuple[int, str]]:
-    """`(seconds, time)` the agent has been quiet: since the later of the last write to the session log and the start of the turn that runs (S1: a task resumed after hours was "stuck" for its first minutes because the
-    log was hours old). `known`: only when the turn's start is known (else None, never a guess)."""
+def quiet_of(root: Path, data: Dict[str, Any], started_at: Any, known: bool = False, floor: float = 0.0) -> Optional[Tuple[int, str]]:
+    """`(seconds, time)` the agent has been quiet: since the later of the last write to the session log, the start of the turn that runs (S1: a task resumed after hours was "stuck" for its first minutes because the
+    log was hours old) and `floor` (seconds since the epoch: when the last wait for the person ended; the agent could not write to the log while it waited for an approval). `known`: only when the turn's start is known
+    (else None, never a guess)."""
     began = stamp_seconds(started_at)
     if known and began is None:
         return None
+    if floor and (began is None or floor > began):
+        began = floor
     age = log_age(root, data)
     if began is None:
         return age
@@ -1140,7 +1143,7 @@ def quiet_of(root: Path, data: Dict[str, Any], started_at: Any, known: bool = Fa
     return age
 
 
-def stuck_of(root: Path, row: Dict[str, Any], limit: int, known: bool = True) -> Optional[Tuple[int, str]]:
+def stuck_of(root: Path, row: Dict[str, Any], limit: int, known: bool = True, floor: float = 0.0) -> Optional[Tuple[int, str]]:
     """`(quiet seconds, since)` when the chat of this row runs a turn that has been quiet for `limit` seconds and the row waits for nothing: stuck. Not while the agent sits in `harness wait` or a subagent runs, and not
     while the task is put aside. The cheap checks come first: a turn that began less than `limit` seconds ago cannot be stuck, and nothing is read for it."""
     chat = row.get("chat") or {}
@@ -1149,12 +1152,12 @@ def stuck_of(root: Path, row: Dict[str, Any], limit: int, known: bool = True) ->
     if row.get("paused_since") or not chat.get("bound") or chat.get("state") != "busy" or (why and not why.startswith("go-")) or (starting and not starting.get("late")):
         return None
     began = stamp_seconds(chat.get("started_at"))
-    if known and (began is None or time.time() - began < limit):
+    if known and (began is None or time.time() - max(began, floor) < limit):
         return None
     data = tasks.read(root, str(row.get("task") or ""))
     if not data:
         return None
-    found = quiet_of(root, data, chat.get("started_at"), known)
+    found = quiet_of(root, data, chat.get("started_at"), known, floor)
     if found is None or found[0] < limit or waits_quietly(root, data):
         return None
     return found
@@ -1214,8 +1217,8 @@ class Shown:
         with self.lock:
             mem = self.tasks.setdefault(key, {})
             prev, held = mem.get("state"), False
-            if (is_open and prev == "working" and state in ("waiting", "quiet", "unheld") and why not in BLOCKING_WAITS and not row.get("starting")
-                    and (busy or (bound and chat.get("state") in CHAT_STILL)) and a_work != busy):  # the two sources disagree about whether the turn runs
+            if (is_open and prev == "working" and mem.get("busy") and state in ("waiting", "quiet", "unheld") and why not in BLOCKING_WAITS and not row.get("starting")
+                    and (busy or (bound and chat.get("state") in CHAT_STILL)) and a_work != busy):  # a turn the board saw running (`busy`) ends and the two sources disagree about it for a moment; a chat that was idle from the start, or a row only the files call working, is not held (1.6.105: an idle chat wins at once)
                 began = mem.get("dis")
                 if began is None:
                     began = mem["dis"] = now
@@ -1227,10 +1230,12 @@ class Shown:
                         row["idle_s"], row["idle_at"] = mem["idle"]
             else:
                 mem["dis"] = None
+            if prev == "waiting" and state != "waiting":  # a wait for the person ended (an approval, an answer): the agent could not write to its log meanwhile, so the quiet starts again now
+                mem["resumed"] = self.wall()
             if state in ("working", "quiet") and not held:
                 if state == "working":
                     why = "starting" if row.get("starting") else "turn" if busy else "log"
-                stuck = stuck_of(root, row, limit) if busy and not row.get("starting") and root is not None and limit > 0 else None
+                stuck = stuck_of(root, row, limit, True, float(mem.get("resumed") or 0.0)) if busy and not row.get("starting") and root is not None and limit > 0 else None
                 if stuck:  # a turn that runs and has been quiet for the limit: working, and stuck (a chat whose hook log went quiet reads "quiet" from the files; the host says the turn runs)
                     state, why = "working", "stuck"
                     row["state"] = "working"
@@ -1250,6 +1255,8 @@ class Shown:
                     mem["turn"] = turn
                     if (stamp_seconds(turn) or 1e18) < (stamp_seconds(mem["since"]) or 0.0):
                         mem["since"] = turn
+            if mem.get("dis") is None:
+                mem["busy"] = busy  # what the host said when both sources were not in disagreement: during a hold it keeps the turn the board saw
             row["working_since"] = str(mem.get("since") or "") if state == "working" else ""
             row["state"], row["state_why"], row["state_v"] = state, why, mem["v"]
             if state != "working" and isinstance(row.get("active"), bool):

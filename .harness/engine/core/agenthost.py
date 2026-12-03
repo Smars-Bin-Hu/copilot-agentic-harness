@@ -45,6 +45,8 @@ READY = re.compile(r"ws://([A-Za-z0-9.\-]+|\[[0-9A-Fa-f:]+\]):(\d+)")
 DOWNLOADING = re.compile(r"Downloading server ([0-9a-f]{7,40})")
 VERSION = re.compile(r"Agent Host\s+v(\d+\.\d+\.\d+)")
 TOKEN_IN = re.compile(r"(tkn=)[^\s&\"']+")
+RESIDENCY_VAR = "VSCODE_AGENT_HOST_SESSION_RESIDENCY_LIMIT"  # 1.9.2 (P2): how many sessions the host keeps loaded (each with its extension process) once nobody is subscribed to them
+RESIDENCY_LIMIT = "0"  # the board decides what stays loaded by what it subscribes to: a chat it lets go is released at once. The host's own limit is 10, and a session that was only resumed (never sent a turn in this host) is never released below it: measured 2026-12-02, two idle extension processes alive for 38 minutes (host 1.147)
 BOARD_VAR = "HARNESS_BOARD_HOST"  # (hook extension) in the environment of the board's own host: every extension process it starts has it and sends it with each call it asks the judging service about
 
 
@@ -358,6 +360,7 @@ class Host:
         env = {key: value for key, value in os.environ.items() if not key.startswith("VSCODE_IPC") and key != "ELECTRON_RUN_AS_NODE"}
         given = dict(self.extra() or {})
         env.update(given)
+        env.setdefault(RESIDENCY_VAR, RESIDENCY_LIMIT)  # 1.9.2 (P2): a value the person set in their own environment stays
         self._fresh_path(env)
         held = self._held()
         env.update(held.get("env") or {})  # H5b: the variables of the identities the host holds; never in the record, never in the output kept
@@ -488,7 +491,9 @@ class Host:
                 pass
 
     def _mark(self, given: Dict[str, str], held: Dict[str, Any]) -> str:
-        return env_mark(given) + (":" + hashlib.sha256(str(held.get("mark") or "").encode("utf-8")).hexdigest()[:16] if held.get("mark") else "")
+        """The mark of what a host is started with. 1.9.2 (P2): the residency limit is in it (a suffix, so the hash of `given` alone stays readable in the record): a host an older board started has none, is stale, and is restarted once no chat works."""
+        limit = os.environ.get(RESIDENCY_VAR) or RESIDENCY_LIMIT
+        return env_mark(given) + ".r" + limit + (":" + hashlib.sha256(str(held.get("mark") or "").encode("utf-8")).hexdigest()[:16] if held.get("mark") else "")
 
     def _fresh_path(self, env: Dict[str, str]) -> None:
         """Add to the PATH of `env` the folders a new terminal has and this process does not (H6). Never raises: a PATH that cannot be told adds nothing."""

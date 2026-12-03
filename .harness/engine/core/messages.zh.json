@@ -1140,6 +1140,7 @@
   "doctor.extension.unchecked": "无法对照已接受的列表检查 Copilot extension 文件：{error}",
   "doctor.extension.chats": "Copilot extension 已连上的看板聊天：{n} 个",
   "doctor.extension.gone": "聊天“{chat}”的 Copilot extension 自 {when} 起已断开（{why}）。看板会拦住这个聊天的调用，直到它重新连上：重开聊天，或重启 Extension Host",
+  "doctor.extension.held": "看板的 agent host 里有 {n} 个 Copilot extension 进程属于看板不再需要的聊天（已超过 {minutes} 分钟）：{chats}。host 本应释放它们。请在 Enter 页面重启看板的 agent host 来结束它们；不要手动结束进程：extension 被杀的聊天在 Allow all 下会不经 judge 直接执行调用",
   "doctor.hookcfg.old": "{name}（在 .github/hooks 里）还在启动 harness 的 hook。现在由 Copilot 扩展回答 hook，每个调用会被判断两次，而且走慢的那条路。升级后看板启动时会把它删掉；看到这条就请自己删掉",
   "doctor.hookcfg.old_changed": "{name}（在 .github/hooks 里）启动 harness 的 hook，但和 harness 发出的不一样，所以没有删。现在由 Copilot 扩展回答 hook：请删掉这个文件，或去掉里面 harness 的条目",
   "doctor.hookcfg.extension": "没有配置命令 hook：由 Copilot 扩展回答 hook，需要的事件它都覆盖了",

@@ -541,7 +541,7 @@ const SERVE = (function () {
     view = dialog([top.node,
       read ? h("p", {class: "fm-readline"}, readLink(t(read[1]), row.name, read[0], screen.join("\n"), () => view)) : screen.length ? [disclose(t("ui.form.code.what"), list), list] : null,
       h("label", {class: "fm-field"}, h("span", {class: "fm-label"}, asked ? t("ui.form.code.type", {code: asked}) : data.result.ask || t("board.serve.code")), input, wrong),
-      pick ? pick.node : null, quietRow, foot(said, [no, yes])], false, {cls: "fm mid", focus: input, guard: WAIT_OF[item.action] ? {task: row.name, why: (now) => (now.waiting_why === WAIT_OF[item.action] ? "" : t("dialog.moved.approve"))} : undefined});  // 1.9.2 (U17): decided in another tab, or the state moved on: the window says so
+      pick ? pick.node : null, quietRow, foot(said, [no, yes])], false, {cls: "fm mid", focus: input, guard: WAIT_OF[item.action] ? {task: row.name, why: (now) => (now.waiting_why === WAIT_OF[item.action] ? "" : t("board.dialog.moved.approve"))} : undefined});  // 1.9.2 (U17): decided in another tab, or the state moved on: the window says so
     const right = () => !asked || input.value.trim().toUpperCase() === asked.toUpperCase();
     const sync = () => {
       const ok = Boolean(input.value.trim()) && right();

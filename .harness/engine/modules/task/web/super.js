@@ -41,7 +41,7 @@ const SUPER = (function () {
   function mateWords(mate, kind) {
     const row = mate && mate.row_state ? STATEV.take({name: mate.task, state: mate.row_state, state_why: mate.state_why, state_v: mate.state_v, working_since: mate.working_since}) : null;
     const word = row ? stateWord(row.state) : t(MATE[kind] || MATE.idle);
-    return kind === "stuck" ? word + "\n" + t("state.stuck.tip", {n: Math.max(1, Math.floor((Number(mate.idle_s) || 0) / 60))}) : kind === "start" ? word + "\n" + t(MATE.start) : word;
+    return kind === "stuck" ? word + "\n" + t("board.state.stuck.tip", {n: Math.max(1, Math.floor((Number(mate.idle_s) || 0) / 60))}) : kind === "start" ? word + "\n" + t(MATE.start) : word;
   }
   // The result of the Super view with every avatar of the state the page holds, and the header's counts counted from those avatars, so the avatars and the numbers cannot disagree (a result that came late is not painted over a newer one).
   function settled(result) {

@@ -70,7 +70,7 @@ const LIVE = (function () {
   const stale = h("p", {class: "sub lv-stale", hidden: "", role: "status"}, uiIcon("clock", 13), h("span", null));
   const showStale = () => {
     const age = Math.max(STALE.age(), st.okAt ? Math.round((Date.now() - st.okAt) / 1000) : 0, 1);
-    stale.lastChild.textContent = t("state.stale", {n: age});
+    stale.lastChild.textContent = t("board.state.stale", {n: age});
     stale.hidden = false;
   };
   const lifeMark = h("span", {class: "lt-mark", hidden: "", "aria-hidden": "true"}, uiIcon("warn", 12));  // 1.9.2 (U8): stuck is a mark on Working, its hover on the word says how long the agent has been quiet

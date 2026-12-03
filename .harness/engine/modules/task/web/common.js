@@ -107,9 +107,9 @@ const tag = (text, kind) => h("span", {class: "tag" + (kind ? " " + kind : "")},
 function stateOf(row, live) { return row.state === "working" && !live ? "quiet" : row.state || "quiet"; }
 // 1.9.2 (U8): ONE state per task. The server decides it once per row build (tasklife.Shown: `state`, `state_why`, `state_v`, `working_since`); every place of the board draws these and nothing else: the list, the filters and
 // their counts, the badges, the head of the task page, its bottom line, the "This round" bar, Super, the graph, the pop-out. A page never works a state out of the chat's status or the marks.
-const STATE_WORDS = {working: "state.word.working", waiting: "state.word.waiting", error: "state.word.error", paused: "state.word.paused", quiet: "state.word.quiet", unheld: "state.word.unheld", closed: "state.word.closed", new: "state.word.new", broken: "state.word.broken"};
+const STATE_WORDS = {working: "board.state.word.working", waiting: "board.state.word.waiting", error: "board.state.word.error", paused: "board.state.word.paused", quiet: "board.state.word.quiet", unheld: "board.state.word.unheld", closed: "board.state.word.closed", new: "board.state.word.new", broken: "board.state.word.broken"};
 // The one word of a state (R5). The reason is the hover or a small second word, never another word for the state.
-const stateWord = (state) => (STATE_WORDS[state] ? t(STATE_WORDS[state]) : t("state.word.quiet"));
+const stateWord = (state) => (STATE_WORDS[state] ? t(STATE_WORDS[state]) : t("board.state.word.quiet"));
 // What a row says of its state: `{state, why, word, working, starting, stuck, since, idle_s}`. A page that is not kept fresh cannot say "working" (stateOf).
 function stateInfo(row, live) {
   const state = stateOf(row, live), why = String((row && row.state_why) || "");
@@ -120,7 +120,7 @@ function stateInfo(row, live) {
   return {state, why, word: stateWord(state), working, starting, stuck, since, idle_s: Number(row && row.idle_s) || 0};
 }
 // Stuck is a mark on Working: its hover says for how long the agent has been quiet.
-const stuckTip = (info) => t("state.stuck.tip", {n: Math.max(1, Math.floor(info.idle_s / 60))});
+const stuckTip = (info) => t("board.state.stuck.tip", {n: Math.max(1, Math.floor(info.idle_s / 60))});
 // The reason a task waits, as a small second word (the hover has the long sentence): the `super.why.*` words, one table for the Super card and the pages.
 const WHY_WORDS = {confirm: "super.why.confirm", question: "super.why.question", asking: "super.why.asking", outbox: "super.why.outbox", autorun: "super.why.autorun", req: "super.why.req", plan: "super.why.plan", promote: "super.why.promote",
   review: "super.why.review", recover: "super.why.recover", accept: "super.why.accept", commit: "super.why.commit", stopped: "", cancelled: "super.why.cancelled", error: "super.why.error",

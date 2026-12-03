@@ -770,7 +770,7 @@
     if (info.state === "broken" && kind === "quiet") kind = "failed";
     const word = info.state === "broken" && kind === "failed" ? info.word : stateWord(KIND_STATE[kind]);
     const stale = STALE.age();
-    const node = h("span", {class: "tk-st k-" + kind + (stale ? " is-stale" : ""), tabindex: "0", title: [word === long ? "" : long, why, info.stuck ? stuckTip(info) : "", stale ? t("state.stale", {n: stale}) : ""].filter(Boolean).join("\n") || word},
+    const node = h("span", {class: "tk-st k-" + kind + (stale ? " is-stale" : ""), tabindex: "0", title: [word === long ? "" : long, why, info.stuck ? stuckTip(info) : "", stale ? t("board.state.stale", {n: stale}) : ""].filter(Boolean).join("\n") || word},
       kind === "done" ? icon(CHECK, 13) : kind === "starting" ? spinner() : h("i", {class: "tk-st-d"}), h("span", {class: "tk-st-w"}, word),
       info.stuck ? h("span", {class: "tk-st-mark", "aria-hidden": "true"}, uiIcon("warn", 12)) : null, stale ? h("span", {class: "tk-st-stale", "aria-hidden": "true"}, uiIcon("clock", 11)) : null);
     return typeof INTENT !== "undefined" && row && row.name ? INTENT.wrap(node, row.name) : node;

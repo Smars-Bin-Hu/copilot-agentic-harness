@@ -187,3 +187,6 @@ html.lite .brain .thumb,html.lite .brain .thumb::before,html.lite .brain .fill{a
 .brain.is-off{opacity:.4}.brain.is-off .brain-slide{cursor:default}
 .fm-brainrow{display:grid;gap:6px}
 @media (max-width:420px){.brain-slide{width:112px}}
+/* 1.9.2 (U13): a tall window scrolls inside and its button row stays at the bottom, for every window drawn with SERVE.dialog that ends in a button row (the .fm windows have their own, above; the Settings window, the wide
+   windows and the connection form have theirs). The row carries the window's bottom padding (20 px of .card), so it sticks flush with the edge and nothing scrolls into view under it. */
+.dialog.card:not(.fm):not(.st-win):not(.wide):not(.sv-formwin):not(.tl-win):not(.kb-window)>.row:last-child,.dialog.card:not(.fm):not(.st-win):not(.wide):not(.sv-formwin):not(.tl-win):not(.kb-window)>.win-foot:last-child{position:sticky;bottom:-20px;z-index:2;background:var(--card);margin-left:-22px;margin-right:-22px;margin-bottom:-20px;padding:10px 22px 20px}

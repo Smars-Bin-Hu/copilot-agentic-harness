@@ -6,7 +6,8 @@
 Every EVERY seconds it reads a few cheap sources, applies fixed diagnosis rules and redraws one screen (at most 40 lines, 100 columns).
 Sources: the board's meter (`POST /api/meter`, one request a round, waited for up to 10 s; `/api/status` only until the board is identified), the
 hook log (`.harness/runtime/logs/<surface>/<session>.jsonl`, new bytes only), Copilot's `events.jsonl` under `$COPILOT_HOME` or `~/.copilot` (new
-bytes only), machine numbers by system calls (no process started), and one timed `python -S -c pass` at most every 5 minutes. The two log folders
+bytes only), machine numbers by system calls (no process started), the extension processes (E1: `presence.json`, `chat-reclaim.json`, `agent-host/host.json`, each parsed only
+when it changed, and the process table of the machine sample, read once a round), and one timed `python -S -c pass` at most every 5 minutes. The two log folders
 are listed only once a minute; between listings only the files known to be active are looked at. It never writes into the harness folder; its
 record file (numbers only) is in the system temp folder.
 
@@ -97,6 +98,16 @@ OPEN_EVERY_S = 60.0  # how often the task folders are looked at to count the ope
 TASKS_DIR = (".workspace", "sandbox", "tasks")  # where the harness keeps its tasks (core/tasks.py TASKS_DIR); each has .task/task.json with "status"
 START_SHARE = 0.8  # a minute that holds this share of all the file checks since the board started is the board's first read of every task (closed ones too)
 MACHINE_SAMPLE_S = 2.0
+RUNTIME_DIR = (".harness", "runtime")
+EXT_OVER_S = 600.0  # a chat the board let go whose extension is still alive after this long: a leak (`harness doctor` and the board's own log use the same 10 minutes)
+EXT_STALE_S = 1800.0  # chat-reclaim.json older than this is from a board that stopped looking (doctor's HELD_FRESH)
+EXT_LINES = 5  # chats listed on the main screen; the rest are in --detail E1
+EXT_HOPS = 12  # how far up the process tree one walk goes
+EXT_NAME_COLS = 34
+FS_SHORT = {"guard": "完整性", "hookcode": "hook", "rest": "少变", "cache": "缓存", "tasks": "任务", "enter": "Enter", "request": "请求", "other": "其他"}  # the column titles of --detail B9
+# The buckets of the board's file-check count (meter rows `fs.<bucket>`, 1.9.2) and how the screen calls them, in this order; a bucket not listed shows under its own name.
+FS_BUCKETS = (("guard", "完整性"), ("hookcode", "hook 查代码"), ("rest", "很少变的文件"), ("cache", "文件缓存"), ("tasks", "任务文件"), ("enter", "Enter 页"),
+              ("request", "每次请求"), ("other", "其他"))
 MAX_LINES = 40
 MAX_COLS = 100
 MIN_COLS = 20
@@ -108,7 +119,7 @@ BROWSER_EXACT = frozenset((
 ))
 BROWSER_HELPER_BASES = ("google chrome helper", "microsoft edge helper", "brave browser helper", "arc helper", "vivaldi helper", "opera helper", "firefox helper")
 # Root causes before their symptoms (bottleneck pick); a finding with evidence about the harness comes before "the machine is full" at the same severity.
-PRIORITY = ("R3", "R5", "R2", "R1", "R0", "R16", "R8", "R12", "R13", "R15", "R6", "R7", "R4", "R11", "R10", "R9", "R14")
+PRIORITY = ("R3", "R5", "R2", "R1", "R0", "R16", "R8", "R12", "R17", "R13", "R15", "R6", "R7", "R4", "R11", "R10", "R9", "R14")
 
 SEV_RANK = {"!!": 2, "!": 1}
 
@@ -341,19 +352,20 @@ class OpenTasks:
     def __init__(self, root: Path, cost: Cost) -> None:
         self.base = root.joinpath(*TASKS_DIR)
         self.cost = cost
-        self.seen: Dict[str, Tuple[Tuple[int, int], str]] = {}  # path -> (time and size, "watched" / "paused" / "")
+        self.seen: Dict[str, Tuple[Tuple[int, int], str, str, str]] = {}  # path -> (time and size, "watched" / "paused" / "", session id, name)
         self.next = 0.0
         self.value: Optional[int] = None
         self.paused: Optional[int] = None
+        self.names: Dict[str, str] = {}  # Copilot session id -> task name (from the same task.json reads: the extension lines name their chat with it)
 
     def poll(self, now: float) -> Optional[int]:
         if now < self.next:
             return self.value
         self.next = now + OPEN_EVERY_S
         if not self.base.is_dir():
-            self.value, self.paused, self.seen = None, None, {}
+            self.value, self.paused, self.seen, self.names = None, None, {}, {}
             return None
-        kept: Dict[str, Tuple[Tuple[int, int], str]] = {}
+        kept: Dict[str, Tuple[Tuple[int, int], str, str, str]] = {}
         try:
             files = list(self.base.glob("*/.task/task.json"))
         except OSError:
@@ -378,11 +390,155 @@ class OpenTasks:
             if isinstance(data, dict) and data.get("status") == "open":
                 mark_p = data.get("paused")
                 kind = "paused" if isinstance(mark_p, dict) and mark_p.get("since") else "watched"  # tasklife.paused_since
-            kept[key] = (mark, kind)
+            session = data.get("session_id") if isinstance(data, dict) else None
+            name = data.get("name") if isinstance(data, dict) else None
+            kept[key] = (mark, kind, session if isinstance(session, str) else "", str(name) if name else path.parent.parent.name)
         self.seen = kept
-        self.value = sum(1 for _mark, kind in kept.values() if kind == "watched")
-        self.paused = sum(1 for _mark, kind in kept.values() if kind == "paused")
+        self.value = sum(1 for item in kept.values() if item[1] == "watched")
+        self.paused = sum(1 for item in kept.values() if item[1] == "paused")
+        self.names = {item[2]: item[3] for item in kept.values() if item[2]}
         return self.value
+
+
+# --- E1: the extension processes -----------------------------------------------------------------------------------------------------------------------
+def as_pid(x: Any) -> Optional[int]:
+    if isinstance(x, bool):
+        return None
+    if isinstance(x, int):
+        return x if x > 0 else None
+    if isinstance(x, str) and x.isdigit():
+        return int(x) or None
+    return None
+
+
+class JsonFile:
+    """A small JSON object file, parsed again only when its time or size changed (one stat a round, a read only after a change). None: no such file or not an object."""
+
+    def __init__(self, path: Path, cost: Cost) -> None:
+        self.path = path
+        self.cost = cost
+        self.mark: Optional[Tuple[int, int]] = None
+        self.value: Optional[Dict[str, Any]] = None
+        self.parses = 0
+
+    def get(self) -> Optional[Dict[str, Any]]:
+        try:
+            info = self.path.stat()
+        except OSError:
+            self.mark, self.value = None, None
+            return None
+        mark = (info.st_mtime_ns, info.st_size)
+        if mark != self.mark:
+            self.mark = mark
+            self.parses += 1
+            try:
+                data = json.loads(self.path.read_text(encoding="utf-8"))
+                self.cost.bytes += info.st_size
+            except (OSError, ValueError):
+                data = None
+            self.value = data if isinstance(data, dict) else None
+        return self.value
+
+
+class Extensions:
+    """E1: the Copilot extension processes (one per chat, a Node process under `copilot-runtime`), from three small files and the shared process table.
+    `presence.json` (the board's hook service): chat session -> {state connected / gone, pid}; `chat-reclaim.json` (the board's chat link, 1.9.2): `over` = the extensions it holds
+    for chats it let go for over 10 minutes, with their pid and minutes; `agent-host/host.json`: the host's pid, from which a walk down finds extensions neither file names.
+    A file left by a board that is no longer running (its `pid` is not in the table) is ignored, as `harness doctor` does; chat-reclaim.json also when it is older than EXT_STALE_S.
+    Nothing is written, no process is started; a pid's memory is one call (Mac: the scan's resident size, Windows: GetProcessMemoryInfo)."""
+
+    def __init__(self, root: Path, cost: Cost) -> None:
+        run = root.joinpath(*RUNTIME_DIR)
+        self.presence = JsonFile(run / "presence.json", cost)
+        self.reclaim = JsonFile(run / "chat-reclaim.json", cost)
+        self.host = JsonFile(run / "agent-host" / "host.json", cost)
+        self.parents: Dict[int, int] = {}  # pid -> parent pid, kept from round to round (the pids that left the table are dropped each round)
+
+    @staticmethod
+    def _board_gone(file: Dict[str, Any], view: Optional[ProcView]) -> bool:
+        pid = as_pid(file.get("pid"))
+        return view is not None and pid is not None and not view.alive(pid)
+
+    @staticmethod
+    def _under(view: ProcView, pid: int, top: int) -> bool:
+        """Whether `top` is above `pid` in the tree (a few hops up)."""
+        here: Optional[int] = pid
+        for _ in range(EXT_HOPS):
+            here = view.parent(here) if here is not None else None
+            if here is None or here <= 1:
+                return False
+            if here == top:
+                return True
+        return False
+
+    def poll(self, now: float, view: Optional[ProcView], names: Dict[str, str]) -> Dict[str, Any]:
+        presence, reclaim, host = self.presence.get(), self.reclaim.get(), self.host.get()
+        if view is not None:
+            for pid in [pid for pid in self.parents if pid not in view.names]:
+                del self.parents[pid]
+            view._parents = self.parents  # the same table in every round
+        out: Dict[str, Any] = {"state": "ok", "rows": [], "n": 0, "mb": 0.0, "wanted": 0, "letgo": 0, "stray": 0, "young": 0, "over": 0, "over_max": 0}
+        if presence is None and reclaim is None:
+            out["state"] = "old"  # a board before 1.9.2 writes neither file (or none runs here)
+            return out
+        if presence is not None and self._board_gone(presence, view):
+            presence = None
+        if reclaim is not None and (self._board_gone(reclaim, view) or not isinstance(reclaim.get("at"), (int, float)) or now - float(reclaim["at"]) > EXT_STALE_S):
+            reclaim = None
+        if presence is None and reclaim is None:
+            out["state"] = "off"  # the files are there, left by a board that is no longer running
+            return out
+        rows: Dict[int, Dict[str, Any]] = {}
+        sessions = presence.get("sessions") if presence else None
+        for session, record in (sessions.items() if isinstance(sessions, dict) else []):
+            pid = as_pid(record.get("pid")) if isinstance(record, dict) else None
+            if pid and record.get("state") == "connected" and (view is None or view.alive(pid)):
+                rows[pid] = {"pid": pid, "name": names.get(str(session)) or str(session)[:8], "kind": "wanted", "minutes": None}
+        over = reclaim.get("over") if reclaim else None
+        listed = 0
+        for item in (over if isinstance(over, list) else []):
+            pid = as_pid(item.get("pid")) if isinstance(item, dict) else None
+            if not pid:
+                continue
+            listed += 1
+            if view is not None and not view.alive(pid):
+                continue  # it ended: the line is gone in this round
+            minutes = item.get("minutes")
+            base = float(minutes) * 60.0 if isinstance(minutes, (int, float)) and not isinstance(minutes, bool) else 0.0
+            rows[pid] = {"pid": pid, "name": str(item.get("name") or item.get("task") or item.get("chat") or pid), "kind": "letgo",
+                         "minutes": int((base + max(0.0, now - float(reclaim["at"]))) // 60)}  # type: ignore[index]
+        unwanted = reclaim.get("unwanted") if reclaim else None
+        if isinstance(unwanted, int) and not isinstance(unwanted, bool):
+            out["young"] = max(0, unwanted - listed)  # let go for less than 10 minutes: the file counts them, does not name them; presence shows them as connected
+        host_pid = as_pid(host.get("pid")) if host else None
+        if view is not None and host_pid and view.alive(host_pid):
+            nodes: List[int] = []
+            runtimes: List[int] = []
+            for pid, name in view.names.items():  # one pass over the table
+                low = name.lower()
+                if low in ("node", "node.exe"):
+                    nodes.append(pid)
+                elif low.startswith("copilot-runtime"):
+                    runtimes.append(pid)
+            runtimes = [pid for pid in runtimes if self._under(view, pid, host_pid)]
+            if runtimes:
+                for pid in nodes:
+                    if pid not in rows and view.parent(pid) in runtimes:
+                        rows[pid] = {"pid": pid, "name": "", "kind": "stray", "minutes": None}
+        total = 0
+        for row in rows.values():
+            row["mem"] = view.rss(row["pid"]) if view is not None else None
+            total += row["mem"] or 0
+        order = {"letgo": 0, "stray": 1, "wanted": 2}
+        out["rows"] = sorted(rows.values(), key=lambda r: (order[r["kind"]], -(r["minutes"] or 0), r["name"], r["pid"]))
+        out["n"], out["mb"] = len(rows), total / 1048576.0
+        for kind in ("wanted", "letgo", "stray"):
+            out[kind] = sum(1 for r in rows.values() if r["kind"] == kind)
+        out["young"] = min(out["young"], out["wanted"])
+        out["wanted"] -= out["young"]
+        out["over"] = sum(1 for r in rows.values() if r["kind"] == "letgo" and (r["minutes"] or 0) * 60 >= EXT_OVER_S)
+        out["over_max"] = max([r["minutes"] or 0 for r in rows.values() if r["kind"] == "letgo"], default=0)
+        return out
 
 
 # --- which files are active -------------------------------------------------------------------------------------------------------------------------------
@@ -613,7 +769,15 @@ class _Win:
                         ("cntThreads", dword), ("th32ParentProcessID", dword), ("pcPriClassBase", ctypes.c_long), ("dwFlags", dword),
                         ("szExeFile", ctypes.c_wchar * 260)]
 
-        self.FILETIME, self.MEMSTATUS, self.PROCENTRY = FILETIME, MEMSTATUS, PROCENTRY
+        class MEMCOUNTERS(ctypes.Structure):  # PROCESS_MEMORY_COUNTERS (psapi)
+            _fields_ = [("cb", dword), ("PageFaultCount", dword), ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
+                        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t), ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                        ("QuotaNonPagedPoolUsage", ctypes.c_size_t), ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t)]
+
+        self.FILETIME, self.MEMSTATUS, self.PROCENTRY, self.MEMCOUNTERS = FILETIME, MEMSTATUS, PROCENTRY, MEMCOUNTERS
+        self.ppids: Dict[int, int] = {}  # pid -> parent pid, every entry of the last snapshot (Toolhelp has it for free)
+        self.last_names: Dict[int, str] = {}  # pid -> exe name, every entry of the last snapshot (also those whose times cannot be read)
+        self.psapi = None
         pft = ctypes.POINTER(FILETIME)
         k.GetSystemTimes.argtypes, k.GetSystemTimes.restype = [pft, pft, pft], wintypes.BOOL
         k.GlobalMemoryStatusEx.argtypes, k.GlobalMemoryStatusEx.restype = [ctypes.POINTER(MEMSTATUS)], wintypes.BOOL
@@ -641,8 +805,31 @@ class _Win:
             raise OSError("GlobalMemoryStatusEx")
         return int(status.ullTotalPhys), int(status.ullAvailPhys)
 
+    def parent(self, pid: int) -> Optional[int]:
+        return self.ppids.get(pid)
+
+    def rss(self, pid: int) -> Optional[int]:
+        """Working set of one process: one OpenProcess + GetProcessMemoryInfo (psapi) + CloseHandle."""
+        if self.psapi is None:
+            self.psapi = self.c.WinDLL("psapi", use_last_error=True)
+            self.psapi.GetProcessMemoryInfo.argtypes = [self.c.c_void_p, self.c.POINTER(self.MEMCOUNTERS), self.w.DWORD]
+            self.psapi.GetProcessMemoryInfo.restype = self.w.BOOL
+        handle = self.k.OpenProcess(0x1000, False, pid) or self.k.OpenProcess(0x0410, False, pid)  # QUERY_LIMITED_INFORMATION, else QUERY_INFORMATION | VM_READ
+        if not handle:
+            return None
+        try:
+            counters = self.MEMCOUNTERS()
+            counters.cb = self.c.sizeof(self.MEMCOUNTERS)
+            if self.psapi.GetProcessMemoryInfo(handle, self.c.byref(counters), counters.cb):
+                return int(counters.WorkingSetSize)
+            return None
+        finally:
+            self.k.CloseHandle(handle)
+
     def procs(self) -> Dict[int, Tuple[str, float]]:
         found: Dict[int, Tuple[str, float]] = {}
+        ppids: Dict[int, int] = {}
+        names: Dict[int, str] = {}
         snap = self.k.CreateToolhelp32Snapshot(0x2, 0)
         if not snap or snap == self.c.c_void_p(-1).value:
             raise OSError("snapshot")
@@ -653,6 +840,8 @@ class _Win:
             while ok:
                 pid = int(entry.th32ProcessID)
                 if pid:
+                    ppids[pid] = int(entry.th32ParentProcessID)
+                    names[pid] = entry.szExeFile
                     handle = self.k.OpenProcess(0x1000, False, pid)
                     if handle:
                         try:
@@ -664,6 +853,7 @@ class _Win:
                 ok = self.k.Process32NextW(snap, self.c.byref(entry))
         finally:
             self.k.CloseHandle(snap)
+        self.ppids, self.last_names = ppids, names
         return found
 
 
@@ -679,6 +869,8 @@ class _Mac:
         self.lib.proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
         self.lib.proc_name.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
         self.lib.proc_listallpids.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        self.rsses: Dict[int, int] = {}  # pid -> resident bytes from the scan below (PROC_PIDTASKINFO's pti_resident_size: the call `procs` makes anyway)
+        self.last_names: Dict[int, str] = {}
         info = (ctypes.c_uint32 * 2)()
         self.scale = info[0] / info[1] if self.lib.mach_timebase_info(info) == 0 and info[1] else 1.0
 
@@ -704,20 +896,45 @@ class _Mac:
             raise OSError("host_statistics64")
         return total, min((buf[0] + buf[2] + buf[23]) * page, total)  # free + inactive + speculative pages
 
+    def parent(self, pid: int) -> Optional[int]:
+        """The parent of one process: PROC_PIDTBSDINFO (flavor 3, `struct proc_bsdinfo`, 136 bytes; pbi_ppid is its fifth 32-bit field). One call per pid asked, only for the few the walk needs."""
+        info = (self.c.c_uint32 * 34)()
+        if self.lib.proc_pidinfo(pid, 3, 0, info, self.c.sizeof(info)) != self.c.sizeof(info):
+            return None
+        return int(info[4])
+
+    def rss(self, pid: int) -> Optional[int]:
+        return self.rsses.get(pid)
+
     def procs(self) -> Dict[int, Tuple[str, float]]:
         pids = (self.c.c_int * 8192)()
         got = self.lib.proc_listallpids(pids, self.c.sizeof(pids))
         found: Dict[int, Tuple[str, float]] = {}
+        rsses: Dict[int, int] = {}
         info = (self.c.c_uint64 * 12)()
         name = self.c.create_string_buffer(256)
         for pid in list(pids)[: max(got, 0)]:
             if pid <= 0 or self.lib.proc_pidinfo(pid, 4, 0, info, self.c.sizeof(info)) != self.c.sizeof(info) or self.lib.proc_name(pid, name, 256) <= 0:
                 continue
             found[pid] = (name.value.decode("utf-8", "replace"), (info[2] + info[3]) * self.scale / 1e9)
+            rsses[pid] = int(info[1])
+        self.rsses = rsses
+        self.last_names = {pid: item[0] for pid, item in found.items()}
         return found
 
 
 class _Linux:
+    def __init__(self) -> None:
+        self.ppids: Dict[int, int] = {}
+        self.rsses: Dict[int, int] = {}
+        self.last_names: Dict[int, str] = {}
+
+    def parent(self, pid: int) -> Optional[int]:
+        return self.ppids.get(pid)
+
+    def rss(self, pid: int) -> Optional[int]:
+        return self.rsses.get(pid)
+
     def cpu(self) -> Tuple[float, float]:
         with open("/proc/stat", "r", encoding="utf-8") as handle:
             f = [float(x) for x in handle.readline().split()[1:]]
@@ -735,7 +952,10 @@ class _Linux:
 
     def procs(self) -> Dict[int, Tuple[str, float]]:
         hertz = float(os.sysconf("SC_CLK_TCK") or 100)
+        page = float(os.sysconf("SC_PAGE_SIZE") or 4096)
         found: Dict[int, Tuple[str, float]] = {}
+        ppids: Dict[int, int] = {}
+        rsses: Dict[int, int] = {}
         for entry in os.listdir("/proc"):
             if not entry.isdigit():
                 continue
@@ -744,8 +964,12 @@ class _Linux:
                     head, _, tail = handle.read().rpartition(")")
                 rest = tail.split()
                 found[int(entry)] = (head.partition("(")[2], (float(rest[11]) + float(rest[12])) / hertz)
+                ppids[int(entry)] = int(rest[1])
+                rsses[int(entry)] = int(float(rest[21]) * page)
             except (OSError, ValueError, IndexError):
                 continue
+        self.ppids, self.rsses = ppids, rsses
+        self.last_names = {pid: item[0] for pid, item in found.items()}
         return found
 
 
@@ -793,9 +1017,50 @@ def is_gpu_like(name: str) -> bool:
     return is_browser(name)
 
 
+class ProcView:
+    """One round's process table, read once and shared by M4 (busiest) and E1 (extension processes). `names`: pid -> name of every entry the reader could list.
+    `parent` and `rss` ask the reader per pid (Windows: the snapshot's parent field and one GetProcessMemoryInfo; Mac: the resident size from the same scan, the parent by one
+    proc_pidinfo call); each answer is kept for the round, so a pid is asked once. A parent is also kept from round to round in `memo` (owned by the caller, which drops the pids that
+    left the table): a process keeps its parent, so in the steady state no parent is asked at all."""
+
+    def __init__(self, names: Dict[int, str], parent: Callable[[int], Optional[int]], rss: Callable[[int], Optional[int]], memo: Optional[Dict[int, int]] = None) -> None:
+        self.names = names
+        self._parent, self._rss = parent, rss
+        self._parents: Dict[int, int] = memo if memo is not None else {}
+        self._missed: set = set()  # asked and not answered: not asked again in this round
+        self._rsses: Dict[int, Optional[int]] = {}
+        self.calls = 0  # system calls made for parents and sizes in this round (a number to look at in tests and in EVIDENCE)
+
+    def alive(self, pid: int) -> bool:
+        return pid in self.names
+
+    def name(self, pid: int) -> str:
+        return self.names.get(pid, "")
+
+    def parent(self, pid: int) -> Optional[int]:
+        if pid in self._parents:
+            return self._parents[pid]
+        if pid in self._missed:
+            return None
+        self.calls += 1
+        found = _try(lambda: self._parent(pid))
+        if found is None:
+            self._missed.add(pid)
+            return None
+        self._parents[pid] = found
+        return found
+
+    def rss(self, pid: int) -> Optional[int]:
+        if pid not in self._rsses:
+            self.calls += 1
+            self._rsses[pid] = _try(lambda: self._rss(pid))
+        return self._rsses[pid]
+
+
 class Machine:
     def __init__(self) -> None:
         self.reader: Any = None
+        self.view: Optional[ProcView] = None  # the process table of the last sample: E1 uses it, it is not read a second time
         try:
             self.reader = _Win() if sys.platform == "win32" else _Mac() if sys.platform == "darwin" else _Linux()
         except Exception:  # noqa: BLE001 - the machine part is a helper
@@ -810,6 +1075,13 @@ class Machine:
         procs = _try(self.reader.procs)
         return time.monotonic(), cpu, procs
 
+    def view_of(self, procs: Any) -> Optional[ProcView]:
+        """The table just read, as E1 asks it questions (no second read)."""
+        if self.reader is None or procs is None:
+            return None
+        names = getattr(self.reader, "last_names", None) or {pid: item[0] for pid, item in procs.items()}
+        return ProcView(names, self.reader.parent, self.reader.rss)
+
     def prime(self) -> None:
         self.prev = self._take()
 
@@ -822,6 +1094,8 @@ class Machine:
             out["mem"] = round((mem[0] - mem[1]) / mem[0] * 100.0, 1)
         now = self._take()
         prev, self.prev = self.prev, now
+        self.view = None
+        self.view = self.view_of(now[2]) if now else None
         if not prev or not now:
             return out
         if prev[1] and now[1]:
@@ -1016,6 +1290,15 @@ class MeterView:
 
 
 # --- metrics ---------------------------------------------------------------------------------------------------------------------------------------------
+def dormant_of(hub: Optional[Dict[str, Any]], mv: "MeterView") -> Optional[float]:
+    """How many open tasks rest (their chat let go, their files watched rarely). The engine reports it from a later step on: a number `dormant` in the hub block, or the `last` of a
+    meter row `hub.dormant`. Until then None."""
+    for value in (hub.get("dormant") if hub else None, (mv.r.get("hub.dormant") or {}).get("last")):
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0:
+            return float(value)
+    return None
+
+
 class Snap:
     """Everything one round read."""
 
@@ -1033,6 +1316,7 @@ class Snap:
         self.open_tasks: Optional[int] = None  # open and not paused: the tasks the board watches
         self.paused_tasks: Optional[int] = None
         self.worst: Dict[str, float] = {}
+        self.ext: Optional[Dict[str, Any]] = None  # E1: the extension processes (None: not looked at, e.g. a made-up snapshot)
 
 
 def compute(s: Snap) -> Tuple[Dict[str, Optional[float]], Dict[str, str], Dict[str, Any]]:
@@ -1160,6 +1444,15 @@ def compute(s: Snap) -> Tuple[Dict[str, Optional[float]], Dict[str, str], Dict[s
         tasks = float(s.open_tasks) if s.open_tasks is not None else rows_all  # open and not paused, from the task folders; the rows when there is no tasks folder
         v["tasks_paused"] = float(s.paused_tasks) if s.paused_tasks is not None else None
         v["tasks"] = tasks
+        v["tasks_dormant"] = dormant_of(hub, mv)  # None until the engine reports it (a later step): the header leaves the part out
+        # B9: who is checking files, the meter's `fs.<bucket>` rows (1.9.2; an older board has none)
+        buckets = {name[3:]: min1(row)[0] for name, row in mv.r.items() if name.startswith("fs.")}
+        if buckets:
+            order = [key for key, _ in FS_BUCKETS if key in buckets] + sorted(k for k in buckets if k not in dict(FS_BUCKETS))
+            ex["fs"] = [(key, buckets[key]) for key in order]
+            v["B9"] = float(sum(buckets.values()))
+            for key, n in buckets.items():
+                v[f"B9_{key}"] = n
         # B5, B6
         v["B5"] = (mv.n1(ROWS["missed"]) or 0.0) if (hub or mv.has("hub.touch")) else None
         if v["B5"] is None:
@@ -1200,6 +1493,12 @@ def compute(s: Snap) -> Tuple[Dict[str, Optional[float]], Dict[str, str], Dict[s
                 v["F5"] = 0.0
         else:
             un["F5"] = "ver"
+    ex["fs"] = ex.get("fs")  # None: no `fs.` rows (the screen says so by the board's state)
+    ext = s.ext
+    ex["ext"] = ext
+    if ext is not None and ext["state"] == "ok":
+        v["E1_n"], v["E1_mb"] = float(ext["n"]), round(ext["mb"], 1)
+        v["E1_letgo"], v["E1_stray"], v["E1_over"], v["E1_over_max"] = float(ext["letgo"]), float(ext["stray"]), float(ext["over"]), float(ext["over_max"])
     if tasks is None:
         tasks = float(max(s.sessions_hour, 0))
     v["tasks_used"] = tasks
@@ -1385,6 +1684,13 @@ def r14(v: Dict[str, Any], c: Dict[str, Any]) -> Optional[Tuple[str, str, str]]:
     return None
 
 
+def r17(v: Dict[str, Any], c: Dict[str, Any]) -> Optional[Tuple[str, str, str]]:
+    """An extension the board let go (nobody wants its chat) still alive after 10 minutes: the host should have released it (about 50 MB each)."""
+    if _gt(v.get("E1_over"), 0.0):
+        return "!", f"{v['E1_over']:.0f} 个已放掉的扩展活过 {EXT_OVER_S / 60:.0f} 分钟（最久 {v.get('E1_over_max') or 0:.0f} 分）", "正常 0 个"
+    return None
+
+
 def r15(v: Dict[str, Any], c: Dict[str, Any]) -> Optional[Tuple[str, str, str]]:
     """Never for a busy board: busy is not absent."""
     state = c.get("state")
@@ -1416,6 +1722,8 @@ RULES: List[Rule] = [
     Rule("R12", "动作慢", "A1", r12, "点了以后 Working... 很久", "动作自己的活慢（git、文件），或同任务的在排", "1.9 步骤 13", "--detail A1"),
     Rule("R13", "机器满", "M1+M2", r13, "什么都慢", "机器本身；看谁占", "不是 harness 的", "看 M4 前三名"),
     Rule("R14", "模型慢", "C1", r14, "agent 想得慢", "Copilot 服务或网络", "不是 harness 的", "harness speed 的网络部分"),
+    Rule("R17", "扩展没回收", "E1", r17, "没人要的扩展进程还占着内存（每个约 50 MB）", "看板已放掉这个聊天，主机还没放掉它的会话，扩展进程没退", "1.9.2 P2 的回收（放掉的聊天主机释放会话）；harness doctor 同样会提醒",
+         "--detail E1 看是哪几个、活了多久；harness doctor"),
     Rule("R15", "看板没有/旧核心", "B0", r15, "后端的数都没有", "看板没开、没用新核心", "无", "开看板；board.core 设为 hub"),
 ]
 
@@ -1543,9 +1851,10 @@ def header_lines(s: Snap, v: Dict[str, Optional[float]], un: Dict[str, str], fir
     else:
         pages = "页面 这一版没有"
     working = f"，{v['H7']:.0f} 个在干活" if v.get("H7") is not None and "H7" not in un else ""
+    dormant = f"（休眠 {v['tasks_dormant']:.0f}）" if v.get("tasks_dormant") is not None else ""  # only once the engine reports it
     paused = f"、{v['tasks_paused']:.0f} 个暂停" if v.get("tasks_paused") else ""
     of_all = f"（共 {v['tasks_all']:.0f} 个）" if v.get("tasks_all") is not None and v.get("tasks_all") != v.get("tasks") else ""
-    tasks = f"任务 {v['tasks']:.0f} 个开着{paused}{of_all}{working}" if v.get("tasks") is not None else f"会话 {s.sessions_hour} 个（1 小时内有动静）{working}"
+    tasks = f"任务 {v['tasks']:.0f} 个开着{dormant}{paused}{of_all}{working}" if v.get("tasks") is not None else f"会话 {s.sessions_hour} 个（1 小时内有动静）{working}"
     restart = "  看板重启过" if s.board.get("restarted") else ""
     lines = wrap_segments([f"harness 监测 {clock} 每 {every} s", f"看板 {board}", tasks, pages, restart.strip()], cols)
     if fired:
@@ -1570,6 +1879,46 @@ def finding_block(rule: Rule, sev: str, data: str, norm: str, v: Dict[str, Any],
     return out
 
 
+def ext_row(row: Dict[str, Any], cols: int) -> str:
+    name = row["name"] or "（看板不认识）"
+    if row["kind"] == "letgo":
+        status = f"已放掉 {row['minutes']} 分" + (" !" if (row["minutes"] or 0) * 60 >= EXT_OVER_S else "")
+    elif row["kind"] == "stray":
+        status = "没人认"
+    else:
+        status = "连着"
+    mem = f"{row['mem'] / 1048576.0:.0f} MB" if isinstance(row.get("mem"), (int, float)) else "? MB"
+    nw = max(6, min(EXT_NAME_COLS, cols - 40))
+    return cut("  " + pad(cut(name, nw), nw) + "  " + f"pid {row['pid']:<7}" + rjust(mem, 7) + "  " + status, cols)
+
+
+def ext_lines(ext: Optional[Dict[str, Any]], cols: int, limit: int = EXT_LINES, hint: bool = True) -> List[str]:
+    """E1 on the main screen: a head with the count, the memory and the split, then one line a chat (let-go ones first, at most `limit`)."""
+    if ext is None:
+        return []
+    if ext["state"] == "old":
+        return ["扩展进程 旧版没有（1.9.2 起）"]
+    if ext["state"] == "off":
+        return ["扩展进程 看板没开（留下的文件是旧的）"]
+    if not ext["n"]:
+        return ["扩展进程 0 个"]
+    let_go = ext["letgo"] + ext["young"]
+    parts = [f"看板要的 {ext['wanted']}"] + ([f"已放掉还活着 {let_go}"] if let_go else []) + ([f"没人认 {ext['stray']}"] if ext["stray"] else [])
+    head = f"扩展进程 {ext['n']} 个，共 {ext['mb']:.0f} MB（{'，'.join(parts)}）" + (f"  只列 {limit} 个，其余 --detail E1" if hint and ext["n"] > limit else "")
+    return wrap_indent(head, cols, "  ") + [ext_row(row, cols) for row in ext["rows"][:limit]]
+
+
+def fs_lines(fs: Optional[List[Tuple[str, float]]], state: str, cols: int) -> List[str]:
+    """B9 on the main screen: who is checking files, by the meter's `fs.` buckets; a board without them says so."""
+    if not fs:
+        why = "看板没开" if state in ("absent", "other") else "看板忙" if state == "busy" else "旧版没有（1.9.2 起）"
+        return [f"谁在查文件 {why}"]
+    names = dict(FS_BUCKETS)
+    total = sum(n for _, n in fs)
+    items = [f"{names.get(key, key)} {n:,.0f}" for key, n in fs]
+    return [cut(f"谁在查文件 每分 {total:,.0f}", cols)] + pack(items, cols, 2, "  ")
+
+
 def cost_lines(cost: Cost, record_path: Path, cols: int) -> List[str]:
     procs = f"{cost.procs}（本轮量了一次起进程，每 5 分钟一次）" if cost.procs else "0"
     text = f"监测自己：每轮 {cost.requests} 个请求、读 {cost.bytes / 1024:.1f} KB、新进程 {procs}、CPU {cost.last_cpu:.2f} s、耗时 {cost.last_wall:.2f} s  记录：{short_path(record_path)}"
@@ -1592,14 +1941,26 @@ def render(s: Snap, v: Dict[str, Optional[float]], un: Dict[str, str], ex: Dict[
     items = [t for _, t in normal_items(v, un, ex, flagged)]
     blocks = [finding_block(rule, sev, data, norm, v, ex, cols) for rule, sev, data, norm in fired]
     foot = cost_lines(cost, record_path, cols)
+    extras_full: List[str] = []
+    if "ext" in ex and ex["ext"] is not None:
+        extras_full += ext_lines(ex["ext"], cols)
+    if "fs" in ex:
+        extras_full += fs_lines(ex["fs"], ex["state"], cols)
+    extras_heads: List[str] = []
+    if "ext" in ex and ex["ext"] is not None:
+        extras_heads += ext_lines(ex["ext"], cols)[:1]
+    if "fs" in ex:
+        extras_heads += fs_lines(ex["fs"], ex["state"], cols)[:1]
     miss_all = []
     for code, text in REASONS:
         codes = sorted(k for k, r in un.items() if r == code)
         if codes:
             miss_all.append(f"{text}：" + " ".join(codes))
     bare = False
+    extras = extras_full
     for norm_budget, merge, small, bare in ((5, False, False, False), (3, False, False, False), (2, True, False, False), (1, True, True, False), (1, True, True, True)):
-        # the "正常" and missing lines give way first, so the worst finding stays whole; the last step also drops the rules between the parts and the missing lines
+        # the extension and file-check blocks, then the "正常" and missing lines give way first, so the worst finding stays whole; the last step also drops the rules between the parts and the missing lines
+        extras = extras_full if norm_budget >= 3 else extras_heads if norm_budget == 2 else []
         if small:
             head = tiny
         if bare:
@@ -1611,8 +1972,8 @@ def render(s: Snap, v: Dict[str, Optional[float]], un: Dict[str, str], ex: Dict[
             miss = [line for text in miss_all for line in wrap_indent(text, cols, "  ")]
         if bare:
             miss = []
-        seps = 0 if bare else (3 if blocks else 2)
-        fixed = len(head) + seps + len(foot) + len(normal) + len(miss)
+        seps = 0 if bare else (3 if blocks else 2) + (1 if extras else 0)
+        fixed = len(head) + seps + len(foot) + len(normal) + len(miss) + (len(extras) if not bare else 0)
         room = max_lines - fixed
         need = (len(blocks[0]) + (1 if len(blocks) > 1 else 0)) if blocks else 0
         if room >= need:
@@ -1639,7 +2000,7 @@ def render(s: Snap, v: Dict[str, Optional[float]], un: Dict[str, str], ex: Dict[
     if bare:
         lines = head + body + normal + foot
     else:
-        lines = head + [sep] + body + ([sep] if blocks else []) + normal + miss + [sep] + foot
+        lines = head + [sep] + body + ([sep] if blocks else []) + extras + ([sep] if extras else []) + normal + miss + [sep] + foot
     if len(lines) > max_lines:  # a window too small for everything: the foot stays, the rest is cut from the end
         lines = lines[:max_lines - 1] + [cut(foot[-1], cols)]
     return [cut(line, cols) for line in lines]
@@ -1718,6 +2079,11 @@ DEFS: Dict[str, Tuple[str, str, str, str, Tuple[str, ...]]] = {
     "B6": ("后台循环", "bg.link_look、bg.sweep、bg.ready、bg.models 每分钟次数和耗时。", "每个 < 30 / 分", "哪个循环次数多、每次长", ("bg.",)),
     "B7": ("页面", "hub 的 looks：连着的页面数、在前台的数。本脚本不算页面（它带探测头，不碰 stream、state、look）。", "无", "页面多会让兜底扫描和文件监看一直开着", ("hub.look",)),
     "B8": ("任务页备忘", "part.same.memo / (part.same.memo + part.computed) 1 分钟内：问一块，答没变的比例。", "> 80%", "低：块总被重算，看 B3、B2", ("part.",)),
+    "B9": ("谁在查文件", "计量里 fs.<类> 每分钟的次数，按「谁在查」分账：guard 完整性、hookcode hook 查代码、rest 很少变的文件、cache 文件缓存、tasks 任务文件、enter Enter 页、request 每次请求、other 其他（1.9.2 起；旧版看板没有这些行，屏上写「旧版没有」）。",
+           "无（看哪一类占大头；和 B2 的总数对）", "大头是哪一类：完整性、hook 查代码多是 hook 在判断；Enter 页多是还停在 Enter 页；很少变的文件应该很小", ("fs.",)),
+    "E1": ("扩展进程", "每个聊天一个 Node 扩展进程（copilot-runtime 的子进程）。个数和内存来自进程表（每轮只读一次，和 M4 共用）；每行：任务名（presence.json 的会话 id 对任务的 session_id）、pid、内存、连着 / 已放掉 n 分"
+           "（chat-reclaim.json 的 over：看板已放掉这个聊天，扩展还活着）/ 没人认（从 agent host 往下找到、两个文件都没提的）。两个文件都是看板的：看板进程已经没了，就不用它们。已放掉的扩展活过 10 分钟：规则 R17。",
+           "已放掉的 0 个", "已放掉还活着：主机该释放会话却没放（P2）；没人认：看板重启后留下的，或不是扩展的 Node 进程（先看 pid）", ()),
     "F1": ("页面卡顿", "页面报的长任务（> 50 ms）1 分钟次数，和最长一次。", "0-2 次/分，最长 < 200 ms", "看是哪个视图开着；B1 不慢而它多，是前端自己画得慢", ("page.",)),
     "F2": ("推送晚到", "页面收到一条变更比看板发出晚多少（page.lag 的 1 分钟平均）。", "< 1 s", "看 B3 每次秒数；F3 断流", ("page.", "stream.")),
     "F3": ("断流", "改用长轮询的次数（stream.poll）；重新连流的次数（stream.open）。", "0", "连接挤或看板重启", ("stream.",)),
@@ -1754,6 +2120,8 @@ def detail_rows(code: str) -> List[Tuple[str, str, Limit]]:
         "B4": [("档(分)", "B4_every_min", None), ("差异", "B4_diffs", 0.0)],
         "B5": [("次/分", "B5", B5_PER_MIN)], "B6": [("最多/分", "B6_max", B6_PER_MIN)], "B7": [("页面", "B7_pages", None), ("前台", "B7_front", None)],
         "B8": [("%", "B8", (B8_MIN_RATIO * 100.0, "<"))],
+        "B9": [("总", "B9", None)] + [(FS_SHORT.get(key, key), f"B9_{key}", None) for key, _ in FS_BUCKETS],
+        "E1": [("个", "E1_n", None), ("内存MB", "E1_mb", None), ("已放掉", "E1_letgo", None), ("没人认", "E1_stray", None), ("超10分", "E1_over", 0.0)],
         "F1": [("次", "F1_n", F1_PER_MIN), ("最长ms", "F1_max", F1_MAX_MS)], "F2": [("ms", "F2", F2_MS)], "F3": [("轮询", "F3", 0.0), ("连流", "F3_open", None)],
         "F4": [("%", "F4", F4_PCT)], "F5": [("请求", "F5", 0.0)],
         "H1": [("中位ms", "H1_med", H1_MED_MS), ("最坏ms", "H1_max", H1_MAX_MS), ("次数", "H1_n", None), ("起进程", "Hs_start", None), ("到判断前", "Hs_before", None),
@@ -1806,7 +2174,8 @@ def over_limit(value: Optional[float], limit: Limit, row_v: Dict[str, Any]) -> b
     return isinstance(lim, (int, float)) and value > lim
 
 
-def render_detail(code: str, now: float, rows: List[Dict[str, Any]], live: Optional[List[Dict[str, Any]]], cols: int, max_lines: int = MAX_LINES) -> List[str]:
+def render_detail(code: str, now: float, rows: List[Dict[str, Any]], live: Optional[List[Dict[str, Any]]], cols: int, max_lines: int = MAX_LINES,
+                  extra: Optional[List[str]] = None) -> List[str]:
     cols = max(MIN_COLS, min(cols, MAX_COLS))
     max_lines = max(8, min(max_lines, MAX_LINES))
     code = code.upper()
@@ -1827,15 +2196,15 @@ def render_detail(code: str, now: float, rows: List[Dict[str, Any]], live: Optio
     if len(by_min) < 20:
         out.append(f"只有 {len(by_min)} 分钟的数（最多看 20 分钟）")
     out.append("时间      " + ("".join(rjust(t, 10) for t, _, _ in cols_def)) + ("  规则" if is_rule else ""))
-    live_lines: List[str] = []
+    live_lines: List[str] = list(extra or [])  # lines read for this call only (E1: the whole table of extension processes)
     if live:
         live_lines.append("看板此刻的相关行（1 分钟）：")
-        for row in live[:6]:
+        for row in live[:8]:
             n, wall = min1(row)
             peak = row.get("max_ms")
             peak = float(peak) if isinstance(peak, (int, float)) and not isinstance(peak, bool) else 0.0
             live_lines.append(cut(f"  {row.get('name')}  {n:.0f} 次 共 {wall:,.0f} ms，最长 {peak:,.0f} ms", cols))
-        note = gloss_line([str(r.get("name")) for r in live[:6]])
+        note = gloss_line([str(r.get("name")) for r in live[:8]])
         if note:
             live_lines += wrap_indent(note, cols, "  ")
     tail = [sep] + wrap_indent(f"检查：{check}", cols, "  ")
@@ -1869,6 +2238,7 @@ class Watch:
         self.machine = Machine()
         self.probe = Probe(self.cost)
         self.open = OpenTasks(root, self.cost)
+        self.ext = Extensions(root, self.cost)
         self.track = MaxTrack()
         self.last_clean = -1e12
 
@@ -1898,6 +2268,7 @@ class Watch:
         s.sessions_hour = self.hooks.sessions_hour
         s.open_tasks = self.open.poll(s.now)
         s.paused_tasks = self.open.paused
+        s.ext = self.ext.poll(s.now, self.machine.view, self.open.names)  # the process table of this round's machine sample: not read again
         s.cop = self.cop.exists
         for kind in ("model", "first", "tool"):
             s.cop_vals[kind] = self.cop.values(s.now, kind)
@@ -2010,12 +2381,18 @@ def main(argv: Optional[List[str]] = None) -> int:
         prefixes = DEFS.get(code, ("", "", "", "", ()))[4]
         if not prefixes and code.startswith("R"):
             prefixes = tuple(p for part in next((r.codes for r in RULES if r.id == code), "").split("+") for p in DEFS.get(part, ("",) * 5)[4])
+        table: Optional[List[str]] = None
+        if code == "E1":  # the whole table, read now (one look at the process table, the three files)
+            taken = watch.machine._take()
+            watch.open.poll(now)
+            ext = watch.ext.poll(now, watch.machine.view_of(taken[2]) if taken else None, watch.open.names)
+            table = ext_lines(ext, cols, 20, False)
         if prefixes:
             snap = watch.board.poll()
             if snap["state"] == "ok":
                 live = sorted([r for r in snap["rows"] if str(r.get("name", "")).startswith(prefixes) and r.get("name") not in OWN_REQUESTS],
                               key=lambda r: -min1(r)[1])
-        print("\n".join(render_detail(detail, now, read_record(now), live, cols)))
+        print("\n".join(render_detail(detail, now, read_record(now), live, cols, extra=table)))
         return 0
     watch = Watch(root)
     vt = sys.stdout.isatty() and enable_vt()

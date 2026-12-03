@@ -701,7 +701,7 @@ function homeMark() {
     const SPLIT = [["tasks", "br.num.s.tasks", "#4a6fa5"], ["super", "br.num.s.super", "#8e6bbf"], ["subs", "br.num.s.subs", "#d68910"]];
     function drawOpen() {  // the old card's five numbers, for the open tasks
       const sumUp = totals();
-      body.replaceChildren(h("div", {class: "nw-kpis"}, kpi("list", t("br.numbers.open"), String(sumUp.open)), kpi("bell", t("br.numbers.need"), String(sumUp.need)), kpi("history", t("br.numbers.longest"), sumUp.longest ? clock(sumUp.longest) : "\u2013"),
+      body.replaceChildren(h("div", {class: "nw-kpis n5"}, kpi("list", t("br.numbers.open"), String(sumUp.open)), kpi("bell", t("br.numbers.need"), String(sumUp.need)), kpi("history", t("br.numbers.longest"), sumUp.longest ? clock(sumUp.longest) : "\u2013"),
         kpi("clock", t("br.numbers.work"), sumUp.work ? clock(sumUp.work) : "\u2013"), kpi("credits", t("br.numbers.credits"), sumUp.credits === null ? "\u2013" : amount(sumUp.credits))), mute(t(current ? "br.numbers.rounds.current" : "br.numbers.rounds.all")));
     }
     function drawPeriod(found) {

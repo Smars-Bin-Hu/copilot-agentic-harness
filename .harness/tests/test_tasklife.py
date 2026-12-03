@@ -1211,6 +1211,7 @@ class MessageTests(unittest.TestCase):
             "acct.plan.", "acct.sw.", "menu.copilot.",  # 1.8.38, 1.8.39 (topmenu.js: the state of the Copilot check): acct.js builds the key from the plan and the switch's name (copilotacct.SWITCHES)
             "desk.calls.filter.", "desk.calls.why.", "desk.calls.outcome.", "desk.calls.verb.", "desk.scripts.last.",  # callrows.js builds the key from a filter, why no output was kept, how a call ended, its verb
             "super.day.act.",  # 1.9.2 (U15): superday.js builds the key from the action's name (spaces as hyphens); an unknown name is `super.day.act.other`
+            "br.num.p.", "br.num.top.",  # 1.9.2 (U6): board.js builds the key of the window from the period (today, week, month, open)
             "waits.what.",  # 1.8.5: common.js startingTip builds the key from what the board sent (`starting.what`)
             "waits.intent.",  # 1.9.x step 51: intent.js builds the key from the in-progress word of the action table (actions.js `TABLE`: pausing, resuming ...)
             "waits.decide.word.",  # 1.9.2 (N5): intent.js builds the key from the page's name of a held act (`accept`, `approve`, `close`, `review-extend` ...) or the variant a mark says (`deny`)

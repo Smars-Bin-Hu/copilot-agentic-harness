@@ -195,6 +195,7 @@ html.br-board main.br-main{padding-bottom:132px}
 .dialog.nw-win{width:min(620px,calc(100vw - 24px));display:grid;gap:14px;align-content:start}
 .nw-win .nw-seg{justify-self:start;margin-top:0}
 .nw-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.nw-kpis.n5{grid-template-columns:repeat(3,minmax(0,1fr))}  /* the old card's five numbers: three and two, none cut */
 .nw-kpi{border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-width:0}
 .nw-kpi b{display:block;font-size:17px;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nw-kpi span{display:inline-flex;gap:4px;align-items:center;font-size:12px;color:var(--soft);max-width:100%}
@@ -216,4 +217,4 @@ a.nw-tn{text-decoration:underline}
 .nw-acl > span{display:inline-flex;gap:4px;align-items:center}
 .nw-wait{color:var(--soft);font-size:13px;padding:18px 0}
 .nw-wait.bad{color:var(--bad)}
-@media (max-width:560px){.nw-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.nw-row{grid-template-columns:minmax(0,1fr) auto}.nw-tm{display:none}}
+@media (max-width:560px){.nw-kpis,.nw-kpis.n5{grid-template-columns:repeat(2,minmax(0,1fr))}.nw-row{grid-template-columns:minmax(0,1fr) auto}.nw-tm{display:none}}

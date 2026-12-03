@@ -79,7 +79,7 @@ html.br-board main.br-main{max-width:1180px;margin:0 auto;padding:0 28px 56px}
 .br-av svg.lb-bot{width:100%;height:auto;display:block;overflow:visible}
 .br-av .lb-shadow{display:none}
 .br-av .intent-badge{position:absolute;right:-2px;bottom:2px}
-.br-row .main{min-width:0;display:grid;gap:2px}
+.br-row .main{min-width:0;display:grid;grid-template-columns:minmax(0,1fr);gap:2px}  /* 1.9.2 (U5): an implicit column is as wide as its content (a long name pushed over the hourglass and the button): the column is the cell, the name inside it is cut */
 .br-row .nmw{display:flex;align-items:center;gap:8px;min-width:0}
 .br-row .nm{flex:0 1 auto;min-width:0;font:600 18px/1.3 var(--serif);letter-spacing:-.005em;color:var(--ink);text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .br-row a.nm:hover{text-decoration:underline;text-underline-offset:3px}

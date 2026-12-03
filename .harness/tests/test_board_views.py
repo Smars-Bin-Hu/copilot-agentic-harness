@@ -44,6 +44,7 @@ function fakeStore(on, list, extra) {
   S.ping = () => S.watchers.forEach((fn) => fn(S.rows()));
   return S;
 }
+globalThis.STATEV = {take: (r) => r}; globalThis.STALE = {age: () => 0, watch: () => {}};  // common.js (1.9.2, U8): the newest state seen; the stale mark
 globalThis.INTENT = {sigOf: () => "", wrap: (node) => node, badge: () => null, collapse: () => {}, held: () => false};  // intent.js, not under test here
 const row = (name, v, more) => Object.assign({name, v, status: "open", state: "quiet"}, more || {});
 // a node enough for the link mark

@@ -85,6 +85,7 @@ const t = (key, values) => (Object.prototype.hasOwnProperty.call(TEXT, key) ? TE
 const row = (name, v, more) => Object.assign({name, v, status: "open", state: "quiet"}, more || {});
 const E = {core: "hub", epoch: "e1", seq: 7, rows: [row("a", 1), row("b", 1)]};
 // the real store.js, actions.js and intent.js, framed, with the page's own fakes around them
+globalThis.STATEV = {take: (r) => r}; globalThis.STALE = {age: () => 0, watch: () => {}};  // common.js (1.9.2, U8): the newest state seen, the stale mark: not under test here
 function boot(code) {
   const make = new Function("DATA", "SERVE", "window", "location", "setTimeout", "clearTimeout", "setInterval", "requestAnimationFrame", "addEventListener", "console", "h", "t", "TEXT", "spinner", "document", "row", "makingMarks", "assert", "parts",
     read("store.js") + "\n" + read("actions.js") + "\n" + read("intent.js") + "\nSTORE.start(DATA);\n" + code);
@@ -443,6 +444,7 @@ end(1); await settle(); await settle(); assert.strictEqual(host.children.length,
     LIST = r"""
 let rows = [], making = [], hidden = 0, partial = false, mode = "list", archiveTo = "", current = false, counts = {line: 0, making: 0, slide: 0, tops: 0};
 const selected = new Set(), canArchive = false, DATA = {serve: {}};
+const STALE = {age: () => 0, watch: () => {}};  // common.js (1.9.2, F7): the stale mark; not under test here
 const listBox = h("div", {class: "br-list"});
 let view = {f: "all", sf: "", kind: "", query: "", closedOpen: false, select: false};
 let shown = [], makers = [];

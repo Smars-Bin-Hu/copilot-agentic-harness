@@ -1227,7 +1227,7 @@ class PageTests(BoardCase):
     def test_a_long_reason_wraps_inside_its_cell(self) -> None:
         css = (taskhtml.WEB / "page.css").read_text(encoding="utf-8")
         self.assertRegex(css, r"\.tag\.long\{[^}]*white-space:normal[^}]*overflow-wrap:anywhere")
-        self.assertIn('tag(waitText(row), "hot long")', (taskhtml.WEB / "common.js").read_text(encoding="utf-8"))
+        self.assertIn('node.title = [waitText(row), waitTip(row)].filter(Boolean).join("\\n")', (taskhtml.WEB / "common.js").read_text(encoding="utf-8"))  # 1.9.2 (U8): the tag is the state's one word; the long reason is its hover
 
     def test_the_buttons_of_a_row_scroll_sideways_and_only_what_it_waits_for_is_marked(self) -> None:
         css = (taskhtml.WEB / "page.css").read_text(encoding="utf-8")

@@ -174,10 +174,9 @@ const Status = (function () {
     return marked(h("span", {class: "st-ctx"}, ring), key, () => text, text.replace("\n", ". "), focusable);
   }
 
-  function runMark(chat, key, focusable) {
-    if (!chat || chat.state !== "busy" || !chat.started_at) return null;
-    const since = Date.parse(chat.started_at);
-    if (isNaN(since)) return null;
+  // 1.9.2 (U8): the one clock of the work: `since` is the row's `working_since` (the server's start of the current stretch of work); a redraw or a new turn of the same task does not move it.
+  function runMark(since, key, focusable) {
+    if (!since || isNaN(since)) return null;
     const node = h("span", {class: "st-run", "data-since": String(since)}, h("i", {class: "st-live"}), h("span", {class: "st-time"}, ""));
     paintRun(node);
     marked(node, key, () => t("board.status.run", {time: paintRun(node)}), "", focusable);
@@ -393,7 +392,7 @@ const Status = (function () {
     const make = {
       model: (data, key, focus) => modelMark(data.chat, key, focus),
       context: (data, key, focus) => contextMark(data.chat, key, focus),
-      run: (data, key, focus) => (stateOf(data, live) === "waiting" ? null : runMark(data.chat, key, focus)),  // a task that waits for the person does not turn (1.7.22): VS Code may still call the chat busy
+      run: (data, key, focus) => runMark(stateInfo(data, live).since, key, focus),  // the row's state decides (1.9.2): only a task whose state is Working turns, never the chat's status
       stage: (data, key) => stageMark(data, live, key),
       todo: (data, key, focus) => todoMark(data.todo, key, focus),
       open: (data, key, focus) => openMark(data.open_conns, key, focus),
@@ -401,7 +400,7 @@ const Status = (function () {
     const sigs = {
       model: (data) => data.chat && data.chat.model || "",
       context: (data) => JSON.stringify(data.chat && data.chat.context || null),
-      run: (data) => (stateOf(data, live) === "waiting" ? "" : data.chat && data.chat.state === "busy" ? data.chat.started_at || "" : ""),
+      run: (data) => String(stateInfo(data, live).since || ""),
       stage: (data) => JSON.stringify([data.stages, data.status, stateOf(data, live), data.waiting_why, live]),
       todo: (data) => JSON.stringify(data.todo || null),
       open: (data) => JSON.stringify(data.open_conns || null),

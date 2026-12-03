@@ -285,3 +285,10 @@ html[data-theme="dark"] .badge.brain{background:rgba(240,138,230,.14);color:#f4a
 .kpi{min-width:0}
 .kpi b,.kpi b.long,.pf-kpis .kpi b{white-space:normal;overflow-wrap:anywhere}
 @media (max-width:560px){.kpi b,.kpi b.long,.pf-kpis .kpi b{font-size:22px;line-height:1.25}}
+/* 1.9.2 (U8): the one state word. Starting is Working with a turning circle in place of the dot; a stuck turn is a mark on Working; a down live link is a small clock and a softer word (F7). */
+.sdw.starting::before{display:none}
+.sdw .spin{width:10px;height:10px;margin:0;flex:none}
+.sdw-mark,.tk-st-mark,.lt-mark{display:inline-flex;align-items:center;color:var(--hot)}
+.sdw-stale,.tk-st-stale{display:inline-flex;align-items:center;color:var(--soft)}
+.sdw.is-stale,.tk-st.is-stale{opacity:.72}
+.sdw svg,.tk-st-mark svg,.tk-st-stale svg,.lt-mark svg{flex:none}

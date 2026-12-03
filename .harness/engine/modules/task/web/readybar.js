@@ -26,13 +26,26 @@ const READYBAR = (function () {
     return h("section", {class: "rd-bar rd-red", role: "alert"}, h("h3", null, dot("red"), t("board.ready.red.title")), h("div", {class: "rd-grp"}, t("board.enter.g.required") + " · " + t("board.enter.tag.required")), ...rows);
   }
 
+  // 1.9.2 (F7): the agent host restarts after a connection is saved, and starts again after an update; for its first minute that is not an error. When every line that is not ok is Copilot's own and says the host is starting,
+  // connecting, listing the models or starting again, the block is a neutral note with a turning circle ("restarting"), no alarm and no button; after SOFT_FOR ms of the same, it is the red block it was.
+  const SOFT = ["host-starting", "connecting", "models", "host-failed"], SOFT_FOR = 60000;
+  let softSince = 0, softTimer = 0;
+  const soft = (required) => required.length > 0 && required.every((problem) => problem.key === "copilot" && SOFT.includes(problem.code));
+  function restarting() {
+    return h("section", {class: "rd-bar rd-soft", role: "status"}, h("h3", null, spinner(), t("board.ready.restart.title")), h("div", {class: "rd-grp"}, t("board.ready.restart.sub")));
+  }
+
   function paint() {
     if (!last) { wrap.hidden = true; return; }
     const required = (last.problems && last.problems.required) || [];
-    const sig = JSON.stringify([required, root.lang]);
+    const quiet = soft(required);
+    if (!quiet) softSince = 0; else if (!softSince) softSince = Date.now();
+    const calm = quiet && Date.now() - softSince < SOFT_FOR;
+    if (calm && !softTimer) softTimer = setTimeout(() => { softTimer = 0; paint(); }, Math.max(200, SOFT_FOR - (Date.now() - softSince) + 50));  // the minute is over: the red block, though no new answer came
+    const sig = JSON.stringify([required, root.lang, calm]);
     if (sig === shownKey) return;
     shownKey = sig;
-    wrap.replaceChildren(...(required.length ? [red(required)] : []));
+    wrap.replaceChildren(...(required.length ? [calm ? restarting() : red(required)] : []));
     wrap.hidden = !required.length;
     document.documentElement.classList.toggle("rd-red", required.some((problem) => problem.key === "copilot"));  // the red block says it: the VS Code banner of shell.js would say the same twice
   }

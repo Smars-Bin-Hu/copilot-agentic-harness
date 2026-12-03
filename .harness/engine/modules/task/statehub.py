@@ -33,6 +33,7 @@ the tasks folder moving (every task), `wake()` (a page opened it, once), the swe
 
 from __future__ import annotations
 
+import datetime
 import os
 import secrets
 import sys
@@ -166,6 +167,7 @@ class Hub:
         self._clock = clock
         self.dormant_after: Any = 0.0  # 1.9.2 (P3): seconds of nothing after which an open task is dormant (the board sets it from its policy, a number or a function that gives it; 0: no task is)
         self.awake: Optional[Callable[[Dict[str, Any]], Iterable[str]]] = None  # 1.9.2 (P3): from the snapshot, the names of the rows that must not rest: a turn runs, a clock is on, a held call, an ask, autorun. Supplied by the board
+        self._moon: Dict[str, str] = {}  # 1.9.2 (P3 moon): resting task name -> the stamp its row carries (`_dormant_flags`); memory only
         self._active: Dict[str, float] = {}  # 1.9.2 (P3): task name -> when the hub last heard of it (a touch, a mark, a file that moved); memory only
         self._all_at: Optional[float] = None  # when the hub last heard of a change nobody could name (counts for every task); None: not since it began
         self._born: Optional[float] = None  # the clock when the hub first looked at it (a clock the caller supplies may not be ready when the hub is made)
@@ -240,6 +242,10 @@ class Hub:
     def dormant(self) -> FrozenSet[str]:
         """1.9.2 (P3): the names of the open tasks that rest: the hub has heard nothing of them for `dormant_after` seconds, nothing of the board's says they are at work or due (`awake`, the clock deadlines), and no change of theirs
         waits to be built. Memory only (the snapshot held, the marks, the clock): cheap enough for each look of the watch. Empty when `dormant_after` is 0."""
+        return frozenset(self._dormant_map())
+
+    def _dormant_map(self) -> Dict[str, float]:
+        """`dormant()` with the moment each task began to rest, on the hub's clock (the last time it was heard of plus `dormant_after`)."""
         after, state = self.dormant_after, self._state
         if callable(after):  # the board's setting, read as it is now
             try:
@@ -247,7 +253,7 @@ class Hub:
             except Exception:  # noqa: BLE001 - a setting that cannot be read: no task rests
                 after = 0.0
         if not after or state is None:
-            return frozenset()
+            return {}
         now = self._clock()
         rows = state[0]["rows"]
         if self._born is None:
@@ -255,12 +261,31 @@ class Hub:
         try:
             keep = {str(name) for name in (self.awake(state[0]) if self.awake is not None else ())}
         except Exception:  # noqa: BLE001 - what cannot be told is awake
-            return frozenset()
+            return {}
         keep |= set(self._deadline_list())
         with self._mlock:
             keep |= self._pend_names | self._urg_names | self._pend_new
             floor = self._born if self._all_at is None else self._all_at
-            return frozenset(name for name, row in rows.items() if row.get("status") == "open" and not row.get("paused_since") and name not in keep and now - max(self._active.get(name, self._born), floor) >= after)
+            heard = {name: max(self._active.get(name, self._born), floor) for name in rows}
+        return {name: heard[name] + after for name, row in rows.items() if row.get("status") == "open" and not row.get("paused_since") and name not in keep and now - heard[name] >= after}
+
+    def _dormant_flags(self) -> Dict[str, str]:
+        """1.9.2 (P3 moon): what the rows say of resting: task name -> the time it began to rest (ISO, UTC). Worked out outside the publish lock, from memory only (no file is read). A helper: any failure is no flag.
+        The stamp is worked out once, when the task begins to rest, and kept until it wakes: the row does not change at every look."""
+        try:
+            found = self._dormant_map()
+            with self._mlock:
+                for name in [name for name in self._moon if name not in found]:
+                    del self._moon[name]
+                if not found:
+                    return {}
+                now_mono, now_wall = self._clock(), self._wall()
+                for name, at in found.items():
+                    if name not in self._moon:
+                        self._moon[name] = datetime.datetime.fromtimestamp(now_wall - max(0.0, now_mono - at), datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                return dict(self._moon)
+        except Exception:  # noqa: BLE001 - the moon is a help
+            return {}
 
     def wake(self, name: str) -> bool:
         """1.9.2 (P3): somebody opened this task's page: the hub has heard of it (30 minutes more before it rests), and a dormant task is built once (its files may have been edited by hand). True when it was dormant."""
@@ -929,11 +954,17 @@ class Hub:
     # ---- diff and publish
     def _publish(self, data: Dict[str, Any], now: float) -> Tuple[Set[str], Set[str]]:
         """Publish what differs from the snapshot held. Returns (the rows that differ in a field that is not a time field, the rows that appeared or went): what the scan counts as a difference."""
+        resting = self._dormant_flags()  # 1.9.2 (P3 moon): worked out before the lock: `awake` is the board's
         with self._pub_lock:
-            return self._publish_locked(data, now)
+            return self._publish_locked(data, now, resting)
 
-    def _publish_locked(self, data: Dict[str, Any], now: float) -> Tuple[Set[str], Set[str]]:
+    def _publish_locked(self, data: Dict[str, Any], now: float, resting: Optional[Dict[str, str]] = None) -> Tuple[Set[str], Set[str]]:
         new_rows = [dict(row) for row in (data.get("rows") or []) if isinstance(row, dict) and row.get("name") is not None]
+        for row in new_rows:  # 1.9.2 (P3 moon): a resting task's row says so (`dormant`, `dormant_since`); the state and the wait count are not touched. A row that does not rest carries neither key
+            since = (resting or {}).get(str(row["name"]), "")
+            row.pop("dormant", None); row.pop("dormant_since", None)
+            if since:
+                row["dormant"], row["dormant_since"] = True, since
         new_order = [str(row["name"]) for row in new_rows]
         new_extra = {key: value for key, value in data.items() if key != "rows"}
         if self._incomplete:
@@ -961,7 +992,8 @@ class Hub:
                 structural.add(name)
             elif not _same(before, row, ("v",)):
                 rows[name] = put[name] = dict(row, v=int(before.get("v", 0)) + 1)
-                raised.add(name)
+                if not _same(before, row, ("v", "dormant", "dormant_since")):  # a task that began to rest or woke is no difference the scan counts
+                    raised.add(name)
             elif time_due and not _same_exact(before, row):
                 rows[name] = put[name] = dict(row, v=before.get("v", 1))
                 timed = True
@@ -1094,7 +1126,7 @@ class Hub:
             if before is None:
                 found.append({"task": name, "field": "(missing)"})
                 continue
-            for field in _paths(before, row, "", ("v",)):
+            for field in _paths(before, row, "", ("v", "dormant", "dormant_since")):  # the moon is the hub's own mark: a build from the files does not carry it
                 found.append({"task": name, "field": field})
         for name in snap["rows"]:
             if name not in fresh:

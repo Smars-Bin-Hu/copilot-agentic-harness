@@ -1166,6 +1166,12 @@ def task_row(root: Path, task: str, data: Optional[Dict[str, Any]], everything: 
         "held": is_held, "active": working, "dismiss": dismiss_of(data) if is_open and not aside else "", "checks": checks_of(data, root, task),
         "state": state_of(data.get("status", ""), aside, found["why"], is_held, working),
     }
+    if is_open:  # 1.9.2 (U2): the list row shows the orange triangle while a connection (or the task's items) is open to the agent; from the task.json already read, no new look
+        opened = sorted(str(name) for name in (data.get(ALLOW_KEY) or {})) if isinstance(data.get(ALLOW_KEY), dict) else []
+        if opened:
+            row["open_conn"] = opened
+        if data.get(LINKS_KEY):
+            row["open_links"] = True
     if row["state"] == "unheld":
         left = seconds_since(data.get("updated_at", ""))
         row["unheld_s"] = round(left) if left is not None else None  # how long nobody has touched it

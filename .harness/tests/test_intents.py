@@ -451,7 +451,8 @@ const listBox = h("div", {class: "br-list"});
 let view = {f: "all", sf: "", kind: "", query: "", closedOpen: false, select: false};
 let shown = [], makers = [];
 const paintStamp = () => {}, firstTask = () => h("div", {class: "first-task"}), makingRows = () => makers, figures = () => null;
-const grouped = () => ({needs: [], work: shown, rest: [], closed: []}), narrowed = () => false, waitsNow = () => false, makingInfo = (item) => ({stage: item.stage || "asking"});
+const justToast = () => {}, justNow = () => ({}), justLine = (row) => line(row);  // 1.9.2 (F5): the Just made group and its toast; not under test here (the stage 5 merge left the fake without them)
+const grouped = () => ({just: [], needs: [], work: shown, rest: [], closed: []}), narrowed = () => false, waitsNow = () => false, makingInfo = (item) => ({stage: item.stage || "asking"});
 const empty = () => h("div", {class: "br-empty"}), newTaskButton = () => null, clearAll = () => {}, drawControls = () => {};
 const groupHead = (key, n) => h("div", {class: "gh"}, key), closedHead = (n) => h("div", {class: "gh closed-h"});
 const line = (row) => { counts.line++; return h("div", {class: "r-" + row.name, "data-name": row.name}, row.name + ":" + row.v); };

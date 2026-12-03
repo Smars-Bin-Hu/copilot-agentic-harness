@@ -46,18 +46,28 @@ function makingRetry(item) {
 }
 // (hook extension) The one button of a new task whose chat the board did not make because the harness could not judge its calls: Turn on and send (extensions are off in the agent host), else Check again.
 // Either way the board looks again and, when it may, makes the chat with what was typed.
+// 1.9.2 (F2): one button on the row, and it is off at once when pressed and stays off while the call runs: the row is drawn again many times a minute, and each drawing asks `guardBusy`, so a new button
+// is never pressable while the old one's call is still out (it was a second send). It comes back only when the call failed, or a few seconds after it went through and the row is still there.
+const guardBusy = new Set();
+const GUARD_SHORT = {off: "waits.guard.short.off", policy: "waits.guard.short.policy", missing: "waits.guard.short.missing", changed: "waits.guard.short.changed", noservice: "waits.guard.short.noservice", unread: "waits.guard.short.unread", nostart: "waits.guard.short.nostart", other: "waits.guard.short.other"};  // written out: a search for a key finds its place
+function guardWhy(item) { return t(GUARD_SHORT[item.guard] || GUARD_SHORT.other); }  // one short line for the row; the whole reason (`item.error`) is its hover
 function makingGuard(item) {
   const turnOn = item.guard === "off", again = item.guard === "nostart";  // ext-startup: nostart: its first turn was stopped, the extension did not start: Try again makes the chat anew
   const label = t(turnOn ? "desk.guard.turnon" : again ? "desk.waits.retry" : "desk.guard.check");
-  const go = h("button", {type: "button", class: "act mk-retry", title: t(turnOn ? "desk.guard.turnon.tip" : again ? "desk.guard.stopped.tip" : "desk.guard.check.tip")}, label);
+  const go = h("button", {type: "button", class: "act mk-retry mk-guard", title: t(turnOn ? "desk.guard.turnon.tip" : again ? "desk.guard.stopped.tip" : "desk.guard.check.tip")}, label);
+  const rest = () => { go.disabled = false; go.textContent = label; };
+  const work = () => { go.disabled = true; go.textContent = t("board.serve.working"); };
+  if (guardBusy.has(item.name)) work();
   go.addEventListener("click", (event) => {
-    event.stopPropagation(); go.disabled = true; go.textContent = t("board.serve.working");
-    ACTIONS.call("/api/guardon", Object.assign({task: item.name}, turnOn ? {} : {check: true}, again ? {again: true} : {}), {act: "guardon"}).then(() => SERVE.done(), (error) => { go.disabled = false; go.textContent = label; SERVE.failed(error); });
+    event.stopPropagation();
+    if (guardBusy.has(item.name)) return;
+    guardBusy.add(item.name); work();
+    ACTIONS.call("/api/guardon", Object.assign({task: item.name}, turnOn ? {} : {check: true}, again ? {again: true} : {}), {act: "guardon"}).then(() => { SERVE.done(); setTimeout(() => guardBusy.delete(item.name), 4000); }, (error) => { guardBusy.delete(item.name); rest(); SERVE.failed(error); });
   });
   return go;
 }
 // The marks of a being-created item as one inline node: [circle or red dot] [words] [m:ss] [yellow mark] [note mark] [x].
-function makingMarks(item, short) {
+function makingMarks(item, short, ownSlots) {
   const info = makingInfo(item);
   const node = h("span", {class: "mk-st " + info.tone + (short ? " short" : ""), "data-stage": info.stage, title: info.tips.join("\n")});
   if (info.stage === "refused" || info.stage === "lost") node.append(h("span", {class: "mk-dot", "aria-hidden": "true"}));
@@ -70,9 +80,11 @@ function makingMarks(item, short) {
   if (item.warn) node.append(h("span", {class: "mk-note", "aria-hidden": "true"}, "i"));
   const mine = Boolean(item.pending) && info.stage === "refused";  // 1.9.x: the person's own row that failed: the reason first, then Retry and the x (a x in front of the reason read as its icon)
   if (mine && !short && item.error) node.append(h("span", {class: "mk-err"}, item.error));
-  if (mine && item.form) node.append(makingRetry(item));
-  if (!mine && info.stage === "refused" && item.guard && typeof ACTIONS !== "undefined") node.append(makingGuard(item));
-  if ((info.stage === "refused" || info.stage === "lost") && typeof SERVE !== "undefined" && SERVE.post) { node.append(makingDismiss(item)); if (!mine && !short && info.stage === "refused" && item.error) node.append(h("span", {class: "mk-err"}, item.error)); }
+  if (mine && item.form && !ownSlots) node.append(makingRetry(item));
+  const guarded = !mine && info.stage === "refused" && Boolean(item.guard);
+  if (guarded) node.append(h("span", {class: "mk-err mk-why", title: item.error || null}, guardWhy(item)));  // 1.9.2 (F2, R2): one short line in the row, the whole reason in its hover
+  if (guarded && !ownSlots && typeof ACTIONS !== "undefined") node.append(makingGuard(item));  // `ownSlots`: the row has its own slots for the button and the x (board.js makingLine): never two
+  if ((info.stage === "refused" || info.stage === "lost") && !ownSlots && typeof SERVE !== "undefined" && SERVE.post) { node.append(makingDismiss(item)); if (!mine && !short && !guarded && info.stage === "refused" && item.error) node.append(h("span", {class: "mk-err"}, item.error)); }
   return node;
 }
 Status.every(() => { const nodes = document.querySelectorAll(".mk-time[data-since]"); for (const node of nodes) { const secs = makingSecs(node.dataset.since); if (secs !== null) node.textContent = makingClock(secs); } return nodes.length > 0; });  // the one timer of status.js (1.8.9)

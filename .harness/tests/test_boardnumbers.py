@@ -323,7 +323,7 @@ const bar = node.byClass("nw-split")[0];
 assert.deepStrictEqual(bar.children.map((i) => i.title), ["Tasks: 9.1 credits", "Super agent: 0.8 credits", "Subagents: 2.5 credits"]);
 assert.ok(node.byClass("nw-legend")[0].textContent.includes("Tasks 9.1") && node.textContent.includes("Most credits today"));
 const rows = node.byClass("nw-row");
-assert.deepStrictEqual(rows.map((r) => r.textContent), ["orders-dup-ids" + "sonnet-5.5" + "7.2", "(Super agent)" + "haiku-5.5" + "0.8"]);  // up to five, the model beside each, the Super agent one of them
+assert.deepStrictEqual(rows.map((r) => r.textContent), ["orders-dup-ids" + "Sonnet 5.5" + "7.2", "(Super agent)" + "Haiku 5.5" + "0.8"]);  // up to five, the model beside each, written as people read it (1.9.2, U6), the Super agent one of them
 assert.strictEqual(rows[0].byClass("nw-tn")[0].href, "/task/orders-dup-ids");
 rows[0].byClass("nw-tn")[0].click();
 assert.deepStrictEqual(opened, ["orders-dup-ids"]);  // a name opens its task in the window

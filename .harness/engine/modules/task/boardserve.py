@@ -1754,19 +1754,19 @@ class Board:
 
     def live_answer(self, task: str, rev: str, have: int) -> Dict[str, Any]:
         """1.9.2 (U8): `VsLink.live` for the task folder `task`, with its state as the board's rows say it (`row`: `{state, why, v, since}` from the hub's last row, from memory: no build, no file). The `rev` of the answer ends in `|<state_v>`
-        (the page sends it back as it got it): when the row's state changed and the chat did not, the question is answered whole (items the page has are stubs) so the new state reaches the page; otherwise `same`. The chat's own
+        (the page sends it back as it got it): when the row's state changed (the suffix the page sends is older) and the chat did not, the chat is answered again (items the page has stay stubs) so the new state reaches the page; otherwise `same`. A rev with no suffix gets the plain answer with the suffix and `row` added. The chat's own
         `state` stays in the answer: the feed needs it. A task the hub does not hold has no `row` and the plain answer."""
         row = self.peek_row(self.row_name(task))
         base, _, seen = rev.rpartition("|") if "|" in rev and rev.rpartition("|")[2].isdigit() else (rev, "", "")
         if row is None or not row.get("state_why"):
             return self.link.live(task, base, have)
         version = int(row.get("state_v") or 0)
-        answer = self.link.live(task, base if seen == str(version) else "", have)
-        if answer.get("same") and seen == str(version):
+        moved = bool(seen) and seen != str(version)  # the page holds an older state of this row than the board has
+        answer = self.link.live(task, (base + "~" if base else "") if moved else base, have)  # "~": a rev that never matches, so the chat is answered again, but `have` still counts (a rev of this chat), so the items the page holds stay stubs
+        if answer.get("same"):
             return {"rev": rev, "same": True}
         out = dict(answer)
         out["rev"] = f"{answer.get('rev', '')}|{version}"
-        out.pop("same", None)
         out["row"] = {"state": row["state"], "why": row["state_why"], "v": version, "since": str(row.get("working_since") or "")}
         return out
 

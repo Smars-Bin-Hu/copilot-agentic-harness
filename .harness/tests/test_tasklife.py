@@ -966,6 +966,21 @@ class ShownTests(unittest.TestCase):
         self.clock.tick(0.6)  # 2 s of B alone: the row follows it
         self.assertEqual(self.pair(self.decide(shown_row("quiet", "", IDLE), True)), ("quiet", "quiet"))
 
+    def test_a_chat_idle_from_the_start_or_a_row_only_the_files_call_working_is_not_held(self) -> None:
+        """1.6.105: an idle chat wins over the hook log at once; the hold is for a turn the board saw running."""
+        shown = tasklife.Shown(clock=self.clock, wall=self.clock)
+        shown.decide(shown_row("working", "", {"bound": False}), True)  # only the log said working (no chat yet)
+        row = shown_row("quiet", "", IDLE)
+        shown.decide(row, True)
+        self.assertEqual((row["state"], row["active"]), ("quiet", False))
+        idle_first = tasklife.Shown(clock=self.clock, wall=self.clock)
+        idle_first.decide(shown_row("working", "", IDLE), True)
+        row = shown_row("quiet", "", IDLE)
+        idle_first.decide(row, True)
+        self.assertEqual((row["state"], row["active"]), ("quiet", False))
+        self.decide(shown_row("working", "", BUSY), True)  # a turn the board saw: held
+        self.assertEqual(self.decide(shown_row("quiet", "", IDLE), True)["state"], "working")
+
     def test_both_sources_agreeing_end_the_turn_at_once(self) -> None:
         self.decide(shown_row("working", "", BUSY), True)
         self.clock.tick(0.1)
@@ -1114,6 +1129,19 @@ class StuckStateTests(LifeCase):
             shown = tasklife.Shown()
             shown.decide(self.row, True, self.root, 600)
         self.assertEqual((self.row["state"], self.row["state_why"]), ("working", "turn"))
+
+    def test_the_quiet_starts_again_when_a_wait_for_the_person_ends(self) -> None:
+        """After an Allow on a held call the agent had no way to write to its log: the task is not stuck for the time it waited."""
+        self.age_log(5000)
+        self.started(700)
+        shown = tasklife.Shown()
+        waiting = shown_row("waiting", "outbox", dict(self.row["chat"]), task=f"{BASE}/job")
+        shown.decide(waiting, True, self.root, 600)
+        self.assertEqual(waiting["state"], "waiting")
+        shown.decide(self.row, True, self.root, 600)  # the approval is given: the turn goes on
+        self.assertEqual((self.row["state"], self.row["state_why"]), ("working", "turn"))
+        self.assertIsNone(tasklife.stuck_of(self.root, self.row, 600, True, time.time()))
+        self.assertTrue(tasklife.stuck_of(self.root, self.row, 600, True, time.time() - 650))  # 650 s after the wait ended: stuck again
 
     def test_decide_says_stuck_with_the_quiet_on_the_row(self) -> None:
         self.age_log(5000)

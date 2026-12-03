@@ -107,6 +107,7 @@ const SETTINGS = (function () {
     const side = h("div", {class: "st-side"}, h("h2", {class: "st-h"}, t("dock.setup")), nav);
     const view = SERVE.dialog([side, pane]);
     view.box.classList.add("st-win");
+    view.holds = () => false;  // 1.9.2 (U17): Esc closes Settings as it closes every window, also with a field filled in (a part saves what it holds on its own button; a window over this one answers its own Esc first)
     const shade = view.box.parentNode;
     const vanish = grow(view.box, shade, gearOf());
     let closing = false;

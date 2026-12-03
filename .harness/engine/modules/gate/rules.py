@@ -192,7 +192,7 @@ def external_outbox(action: Any, command: str, code: str, minutes: int, draft: s
     if offers:  # 1.7.38: the card can also open the connection for the task; the agent says so, and runs the same command again if the user does
         buttons = messages.joined(say("gate.external.outbox.button", text=say("desk.outbox.open.items" if item.get("scope") == "items" else "desk.outbox.open", name=str(item["system"]))) for item in offers)  # the buttons as the card names them (C12 N12): a connection that opens only the linked items has its own words
         text += gap + say("gate.external.outbox.opens", buttons=buttons)
-    return text + gap + say("gate.external.outbox.code", code=code)  # 1.7.38, C12 TB-10: the agent wrote the code in the chat: the person may then approve without reading the card first
+    return text + gap + say("gate.external.outbox.code")  # 1.7.38, C12 TB-10: the agent wrote the code in the chat: the person may then approve without reading the card first. 1.9.2 (U12): the sentence no longer holds the code (it stays only in the wait command, which the agent must run)
 
 
 def external_autorun(action: Any, command: str) -> str:

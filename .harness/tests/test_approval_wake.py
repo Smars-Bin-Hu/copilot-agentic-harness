@@ -5,6 +5,7 @@ Without a reason a dismissal is only written in the task."""
 from __future__ import annotations
 
 import json
+import re
 import time
 from typing import Any, Dict, List
 from unittest import mock
@@ -13,12 +14,19 @@ from support import pre_tool
 from taskcase import NAME, SESSION, TASK, TaskCase
 
 from core import approvals, messages, outbox
-from modules.task import boardserve, task as task_ops, taskdesk, tasklife, vslink
+from modules.task import boardserve, chatsend, task as task_ops, taskdesk, tasklife, vslink
 from modules.task.common import CommandError
 
 SYSTEMS = {
     "tickets": {"reach": {"cli": "tk"}, "env": "none", "open": "all", "verbs": [{"pattern": r"^(?:show|search)\b", "verb": "read"}], "target": r"^\w+\s+(\S+)"},
 }
+
+
+def owed_mark() -> str:
+    """The start of the line a refusal leaves for the next message, in the language the test runs in."""
+    return re.split("[:：]", messages.text("owed.dismissed", call="", why="", note="", follow=""))[0]
+
+
 COMMENT = 'tk comment T-7 "PR 12 merged"'
 OTHER = 'tk comment T-8 "another"'
 
@@ -116,7 +124,8 @@ class ApproveTests(WakeCase):
         self.act("approve-action", code)
         (sent,) = self.link.sent
         self.assertEqual((sent["kind"], sent["task"]), ("send", TASK))
-        self.assertIn(code, sent["text"])
+        self.assertNotIn(code, sent["text"], "1.9.2 (U12): the code is the person's to type; no message to the chat holds it")
+        self.assertIn(COMMENT, sent["text"], "the call is named by its command")
         self.assertEqual(self.entry(code)["told"], "message")
         sent_log = [json.loads(line) for line in (self.task / ".task" / "sent.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertEqual((sent_log[-1]["kind"], sent_log[-1]["by"]), ("answer", "board"))
@@ -141,7 +150,8 @@ class ApproveTests(WakeCase):
         self.assertEqual(self.entry(code)["state"], "approved")
         (sent,) = self.link.sent
         self.assertEqual(sent["kind"], "steer")
-        self.assertIn(code, sent["text"])
+        self.assertNotIn(code, sent["text"])
+        self.assertIn(COMMENT, sent["text"])
         self.assertEqual(self.entry(code)["told"], "steer")
         self.assertTrue(self.entry(code)["told_at"])
         shown = taskdesk.approved_view(self.root, TASK)[0]
@@ -315,16 +325,66 @@ class DismissTests(WakeCase):
         self.assertEqual(self.link.sent, [])
         self.assertEqual(outbox.decided(self.entry(code))["reason"], "command")
 
-    def test_an_agent_whose_turn_ended_is_woken_with_the_reason(self) -> None:
+    def sends(self, words: str = "go on") -> Dict[str, Any]:
+        """The person's own send from the reply panel."""
+        return self.board.send({"task": NAME, "kind": "answer", "lang": "", "body": words, "note": ""})
+
+    def test_an_agent_whose_turn_ended_is_not_woken_and_the_next_message_carries_the_reason(self) -> None:
+        """1.9.2 (U12): a wake for a refusal was one paid turn for an "OK". The reason is kept, and goes before the person's next words, once."""
         code = self.held()
         self.stand(code, "ended")
         done = self.act("dismiss action", code, reason="other_way", note="write it in the ticket page")
-        self.assertEqual(done["told"], "message")
+        self.assertEqual(done["told"], "owed")
+        self.assertEqual(self.link.sent, [], "no turn was started")
+        self.sends("thanks, go on")
         (sent,) = self.link.sent
-        self.assertIn(code, sent["text"])
-        self.assertIn("write it in the ticket page", sent["text"])
-        self.assertIn("换个做法", sent["text"])
-        self.assertIn("不要重试", sent["text"], "the rule for the agent: do as the reason says, do not retry this command")
+        text = sent["text"]
+        self.assertTrue(text.index(owed_mark()) < text.index("thanks, go on"), "one line before the person's words")
+        self.assertIn(COMMENT, text)
+        self.assertIn("write it in the ticket page", text)
+        self.assertIn("换个做法", text)
+        self.assertIn("不要重试", text, "the rule for the agent: do as the reason says, do not retry this command")
+        self.assertNotIn(code, text, "the code is not in it")
+        self.sends("and one more thing")
+        self.assertNotIn(owed_mark(), self.link.sent[1]["text"], "once")
+
+    def test_the_reason_goes_with_a_steer_and_stays_when_the_steer_is_refused_for_good(self) -> None:
+        code = self.held()
+        self.stand(code, "ended")
+        self.act("dismiss action", code, reason="later")
+        self.link.state = "busy"
+        self.link.refuse = True
+        with self.assertRaises(boardserve.Fallback):
+            self.board.steer({"task": NAME, "text": "stop that", "lang": ""})
+        self.assertEqual(len(chatsend.owed(self.root, TASK)), 1, "a message that did not go keeps what it would have carried")
+        self.link.refuse = False
+        self.board.steer({"task": NAME, "text": "stop that", "lang": ""})
+        self.assertEqual(self.link.sent[0]["kind"], "steer")
+        self.assertIn(owed_mark(), self.link.sent[0]["text"])
+        self.assertEqual(chatsend.owed(self.root, TASK), [])
+
+    def test_a_reason_in_chinese_keeps_the_mark_first(self) -> None:
+        code = self.held()
+        self.stand(code, "ended")
+        self.act("dismiss action", code, reason="later")
+        self.sends("继续")
+        self.assertEqual(self.link.sent[0]["text"].count(owed_mark()), 1)
+        text, ids = chatsend.carry(self.root, TASK, "[ZH] hello")
+        self.assertEqual((text, ids), ("[ZH] hello", []), "nothing owed: the text is not touched")
+        chatsend.owe(self.root, TASK, "one line")
+        text, ids = chatsend.carry(self.root, TASK, "[ZH] hello")
+        self.assertTrue(text.startswith("[ZH] one line\n\nhello"))
+        self.assertEqual(len(ids), 1)
+
+    def test_what_is_owed_is_bounded(self) -> None:
+        for number in range(chatsend.MAX_OWED + 5):
+            chatsend.owe(self.root, TASK, f"line {number}")
+        kept = chatsend.owed(self.root, TASK)
+        self.assertEqual((len(kept), kept[-1]["text"]), (chatsend.MAX_OWED, f"line {chatsend.MAX_OWED + 4}"))
+        chatsend.owe(self.root, TASK, "x" * 5000)
+        self.assertLessEqual(len(chatsend.owed(self.root, TASK)[-1]["text"]), chatsend.OWED_CHARS)
+        with self.assertRaises(ValueError):
+            chatsend.owe(self.root, TASK, "  \n ")
 
     def test_without_a_reason_it_is_only_written_in_the_task(self) -> None:
         code = self.held()
@@ -345,15 +405,16 @@ class DismissTests(WakeCase):
         code = self.held()
         self.stand(code, "gone")
         done = self.act("dismiss action", code, reason="later")
-        self.assertEqual(done["told"], "message")
-        self.assertEqual(len(self.link.sent), 1)
+        self.assertEqual((done["told"], self.link.sent), ("owed", []))
+        self.assertEqual(len(chatsend.owed(self.root, TASK)), 1)
 
-    def test_a_wake_that_cannot_go_is_written_in_the_task(self) -> None:
+    def test_the_refusal_is_written_in_the_task_whether_or_not_the_chat_can_be_reached(self) -> None:
         code = self.held()
         self.stand(code, "ended")
-        self.link.refuse = True
-        self.assertEqual(self.act("dismiss action", code, reason="connection")["told"], "logged")
+        self.link.refuse = True  # no message is tried any more: the chat being unreachable changes nothing
+        self.assertEqual(self.act("dismiss action", code, reason="connection")["told"], "owed")
         self.assertTrue([event for event in self.data()["events"] if event["what"] == "outbox-dismiss"])
+        self.assertEqual(self.link.looks, 0)
 
     def test_a_reason_that_is_not_one_of_the_four_is_refused(self) -> None:
         code = self.held()
@@ -421,3 +482,40 @@ class PageTests(WakeCase):
         self.assertEqual(taskdesk.outbox_view(self.root, TASK)[0]["agent"], "ended")
         self.stand(code, "gone")
         self.assertEqual(taskdesk.outbox_view(self.root, TASK)[0]["agent"], "away")
+
+
+class LateSteerTests(WakeCase):
+    """1.9.2 (F3): "Say something" pressed in the second the turn ended."""
+
+    def test_a_steer_refused_not_busy_goes_as_a_message(self) -> None:
+        self.link.state = "idle"  # the page still thought the agent works: the link says not-busy
+        done = self.board.steer({"task": NAME, "text": "use the other table", "lang": ""})
+        self.assertEqual(done["as"], "message")
+        self.assertTrue(done["sent"])
+        (sent,) = self.link.sent
+        self.assertEqual((sent["kind"], sent["text"]), ("send", "use the other table"))
+        log = [json.loads(line) for line in (self.task / ".task" / "sent.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual((log[-1]["kind"], log[-1]["text"], log[-1]["late"]), ("answer", "use the other table", True))
+
+    def test_the_chinese_mark_and_the_saved_drafts_are_kept_right(self) -> None:
+        chatsend.add_draft(self.root, TASK, "a draft")
+        self.board.steer({"task": NAME, "text": "换一个表", "lang": "zh"})
+        self.assertTrue(self.link.sent[0]["text"].startswith("[ZH] 换一个表"))
+        self.assertNotIn("a draft", self.link.sent[0]["text"], "a steer never asked for the drafts")
+        self.assertEqual(len(chatsend.drafts(self.root, TASK)), 1)
+
+    def test_a_queue_that_finds_the_chat_idle_goes_as_a_message_too(self) -> None:
+        self.board.queue({"task": NAME, "text": "after that, tidy up", "lang": ""})
+        self.assertEqual([item["kind"] for item in self.link.sent], ["send"])
+
+    def test_a_refusal_of_the_message_as_well_keeps_the_words_for_the_page(self) -> None:
+        self.link.refuse = True
+        with self.assertRaises(boardserve.Fallback) as caught:
+            self.board.steer({"task": NAME, "text": "do not lose me", "lang": ""})
+        self.assertEqual(caught.exception.text, "do not lose me")
+
+    def test_a_steer_of_a_working_agent_is_still_a_steer(self) -> None:
+        self.link.state = "busy"
+        done = self.board.steer({"task": NAME, "text": "now", "lang": ""})
+        self.assertNotIn("as", done)
+        self.assertEqual([item["kind"] for item in self.link.sent], ["steer"])

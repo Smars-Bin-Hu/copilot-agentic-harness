@@ -2011,7 +2011,7 @@ class Board:
                     task_ops.note(held, "approve-call", str(call["code"]), code=call["code"], batch=result["count"], files={key: str(value)[:12] for key, value in (call.get("files") or {}).items()}, system=call.get("system", ""), env=call.get("env", ""))
             noted(self.root, task, "approve-action")
             stood = [(code, self.place_of(before[code])) for code in (call["code"] for call in calls) if code in before]
-            result["agent"] = self.after_decision(task, stood, messages.text("desk.outbox.tell.body", codes=", ".join(code for code, _place in stood)))
+            result["agent"] = self.after_decision(task, stood, messages.text("desk.outbox.tell.body", calls=self.calls_words([code for code, _place in stood])))
         return result
 
     def act(self, action: str, task: str, step: str, code: str = "", n: Any = None, env_name: str = "", who: str = "", reason: str = "", note: str = "", seen: Any = None, void: bool = False, voids: Any = None, no_wake: bool = False, words: str = "", think: Any = None) -> Dict[str, Any]:
@@ -2146,7 +2146,7 @@ class Board:
             result["agent"] = "sending"  # work computer). A message that does not go leaves the "go on" card, as before
         if stood and stood.get("task"):
             place = self.place_of(stood)
-            how = self.after_decision(str(stood["task"]), [(str(stood["code"]), place)], messages.text("desk.outbox.tell.body", codes=str(stood["code"])))
+            how = self.after_decision(str(stood["task"]), [(str(stood["code"]), place)], messages.text("desk.outbox.tell.body", calls=self.calls_words([str(stood["code"])])))
             result["agent"] = how.get(str(stood["code"]), "")  # wait, telling or left: the page says so on the green card at once, before its next poll (1.7.38, C12 TB-02; 1.8.55)
         return result
 
@@ -2348,6 +2348,11 @@ class Board:
                 approvals.told(self.root, code, how, minutes, file=approvals.ACTIONS, why=why)
         return how
 
+    def calls_words(self, codes: List[str]) -> str:
+        """The calls a message of the board names, by their commands (1.9.2, U12: the code of a call is the person's to type, so no message to the chat holds it). A call that is not found is `a held call`."""
+        words = [outbox.call_words(self.entry(str(code)) or {}) or say("desk.outbox.tell.call") for code in codes]
+        return ", ".join(dict.fromkeys(words))
+
     def tell_chat(self, task: str, text: str) -> Tuple[str, str]:
         """Send `text` to the chat of `task` the way it can take it now (1.8.55): `message` (idle: `wake`, which starts a turn) or `steer` (at work: into the running turn). ("failed", why) when neither."""
         if self.link.check(task, "steer"):  # not at work
@@ -2389,13 +2394,14 @@ class Board:
             approvals.told(self.root, code, "telling", minutes, file=approvals.ACTIONS)
         key = "desk.outbox.opened.body" if state == "opened" else "desk.outbox.tell.body"
         names = list(dict.fromkeys(outbox.opened_words(str(name), entry.get("opened_offers")) for entry in entries if str(entry.get("code")) in codes for name in entry.get("opened_for") or []))
-        text = messages.text(key, names=", ".join(names)) if state == "opened" else messages.text(key, codes=", ".join(codes))
+        text = messages.text(key, names=", ".join(names)) if state == "opened" else messages.text(key, calls=self.calls_words(codes))
         self.tell_soon(task, codes, text)
         return {"codes": codes, "told": "telling"}
 
     def after_dismiss(self, done: Dict[str, Any]) -> str:
-        """The person did not approve a held call. The agent that waits has the reason from its wait. One whose turn ended on the call is woken with the reason, when there is one; without a reason, or when the
-        agent went on, it is only written in the task. Returns what happened: `wait`, `message` or `logged`. The record of the task says it in every case (F3 AP): the code, the reason and the person's line."""
+        """The person did not approve a held call. The agent that waits has the reason from its wait. 1.9.2 (U12): one whose turn ended on the call is NOT woken (a paid turn for an "OK"): the refusal and its
+        reason are kept (`chatsend.owe`) and the next message the person sends to that chat carries them, once, before their words. Without a reason, or when the agent went on, it is only written in the task.
+        Returns what happened: `wait`, `owed` or `logged`. The record of the task says it in every case (F3 AP): the code, the reason and the person's line."""
         try:
             task = str(done.get("task") or "")
             entry = self.entry(str(done.get("code") or "")) or {}
@@ -2407,8 +2413,9 @@ class Board:
                 place = "ended"
             if place == "wait":
                 return "wait"
-            if done.get("reason") and place == "ended" and task and self.wake(task, outbox.wake_dismissed(entry)):
-                return "message"
+            if done.get("reason") and place == "ended" and task:
+                chatsend.owe(self.root, task, outbox.owed_dismissed(entry))
+                return "owed"
         except Exception:  # noqa: BLE001 - the call is dismissed; a missing line must not undo it in the person's eyes
             pass
         return "logged"
@@ -2927,6 +2934,7 @@ class Board:
         except Exception as error:  # noqa: BLE001 - the host said no: the person copies the text
             raise Fallback(ahp_scrub(error), made["text"]) from None
         chatsend.drop_drafts(self.root, task, made["draft_ids"])
+        chatsend.drop_owed(self.root, task, made.get("owed_ids") or [])  # they went with the message (1.9.2, U12)
         try:
             tasklife.set_waiting(self.root, task, None)  # the person answered: the card goes now, not when the hook of the new turn has run
         except Exception:  # noqa: BLE001 - the message went; that hook takes the mark away too
@@ -2962,6 +2970,7 @@ class Board:
         if problem:
             raise CommandError(self.refusal("text." + problem))
         text = chatsend.with_english(self.root, task, str(data.get("lang", "")), text)
+        text, owed_ids = chatsend.carry(self.root, task, text)  # what the board owes this chat (a call the person did not approve, 1.9.2 U12) goes before their words, once
         model, think = thinkfacts.pick(self.root, self.link, task, found)
         files = self.files_of(data)
         job = self.say_or(task, kind) if kind == "queue" else kind
@@ -2970,6 +2979,8 @@ class Board:
         try:
             done = self.link.dispatch(job, task, text, model, files)
         except vslink.Refused as error:
+            if error.why == "not-busy" and job in ("steer", "queue"):  # the turn ended in the second the person pressed Send: their words go as a message, as `tell_chat` does (1.9.2, F3)
+                return self.steered_late(task, found, text, owed_ids, files, str(data.get("lang", "")), pre)
             raise Fallback(self.refusal(error.why), text) from None
         except Exception as error:  # noqa: BLE001
             raise Fallback(ahp_scrub(error), text) from None
@@ -2980,6 +2991,7 @@ class Board:
             took.pop("wait", None)
         log_slow("steer.slow", time.monotonic() - began, took, kind=job)
         extra = {"model": model or {}, "files": chatsend.listed(files), **({"think": think} if think else {})}
+        chatsend.drop_owed(self.root, task, owed_ids)
         if job == "say":
             extra["skipped"] = done.get("skipped") or []
             try:
@@ -2988,6 +3000,30 @@ class Board:
                 pass
             self.begin(task, "say", pre)
         return self.sent(task, found, job, text, done, extra)
+
+    def steered_late(self, task: str, found: Dict[str, Any], text: str, owed_ids: List[str], files: List[Dict[str, Any]], lang: str, pre: Any) -> Dict[str, Any]:
+        """1.9.2 (F3): "Say something" pressed in the second the agent's turn ended: the link refused the steer as `not-busy`, and the words used to be lost ("Not applied, try again", gone on reload). They go now as a
+        plain message of the idle chat (placed as any send is: that chat, compacted first, or a new one), without the person's saved drafts: they did not ask for them in a steer. `as: "message"` tells the page
+        what happened. A refusal of that send is a `Fallback` with the words, as for any send."""
+        made = {"text": text, "lang": lang if lang in chatsend.LANGS else "en"}
+        try:
+            went = self.placed(task, found, made, files, "send")
+        except vslink.Refused as error:
+            raise Fallback(self.refusal(error.why), text) from None
+        except Exception as error:  # noqa: BLE001 - the host said no: the person copies the text
+            raise Fallback(ahp_scrub(error), text) from None
+        done, model, think = went["done"], went["model"], went["think"]
+        chatsend.drop_owed(self.root, task, owed_ids)
+        try:
+            tasklife.set_waiting(self.root, task, None)  # the person answered: the card goes now
+        except Exception:  # noqa: BLE001
+            pass
+        extra = {"why": "", "lang": made["lang"], "model": model or {}, "files": chatsend.listed(files), "late": True, **({"think": think} if think else {}), **({"place": went["place"]} if went["place"] else {})}
+        if went["kind"] == "new-chat":
+            self.begin(task, "newchat", pre)
+            return {**self.sent(task, found, "new-chat", went["text"], done, extra), "as": "message"}
+        self.begin(task, "answer", pre)
+        return {**self.sent(task, found, "answer", text, done, extra), "as": "message"}
 
     def queue(self, data: Dict[str, Any]) -> Dict[str, Any]:
         return self.steer(data, "queue")
@@ -3132,7 +3168,7 @@ class Board:
             picked = thinkfacts.subagent_picks(self.root, self.link, task, task_ops.read(self.root, task) or {})  # the routing's picks (`subpick`): None when the host's list is not known
             if picked is not None:
                 options = dict(options, picked=picked)
-        result = autorun.turn_on(self.root, task, interactive=True, force=still, options=options)
+        result = autorun.turn_on(self.root, task, interactive=True, force=still, options=options, page=True)
         noted(self.root, task, "autorun on")
         made = autorun.config_of(self.root, task)
         main = made.get("manager_model") if isinstance(made.get("manager_model"), dict) else {}
@@ -3153,14 +3189,15 @@ class Board:
             raise CommandError(self.refusal(why))
         still = self.idle("autorun on", task)
         tasklife.require_idle(self.root, found, "task autorun on", still)
-        problems = autorun.requirements(self.root, task, found)
-        if problems:
-            raise CommandError(say("autorun.cannot") + "\n" + "\n".join(f"- {text}" for text in problems))
+        refused = autorun.refusal_of(self.root, task, found, page=True)  # the board's words name no command (1.9.2, F4); `needs` on it says what is missing
+        if refused is not None:
+            raise refused
         return still
 
     def autorun_form(self, task: str, models: List[Dict[str, Any]], still: bool) -> Dict[str, Any]:
         found = autorun_board.form(self.root, task, models)
         found["screen"], found["ask"] = [], ""  # the code screen is gone: there is nothing to read before the picks
+        found["problems"] = autorun.requirements(self.root, task, task_ops.read(self.root, task) or {}, page=True)  # the board's words, no command (1.9.2, F4)
         found["blocked"] = self.refusal(self.link.check(task, "config")) if self.link.check(task, "config") else ""
         if not found["problems"]:
             try:
@@ -3205,9 +3242,15 @@ class Board:
             raise CommandError(say("serve.action.off", action="autorun on"))
         models = self.link.model_list() if want is True else []
         still = False
+        refused: Optional[CommandError] = None
         if want is True:
-            autorun.picks_of(self.root, autorun_board.options_of(self.root, data, models))  # the picks are looked at before anything is changed
-            still = self.autorun_can_start(task)
+            try:
+                autorun.picks_of(self.root, autorun_board.options_of(self.root, data, models))  # the picks are looked at before anything is changed
+                still = self.autorun_can_start(task)
+            except CommandError as error:
+                if not getattr(error, "needs", None):
+                    raise  # a pick that is wrong, a run that is live, a chat that cannot be set up, an agent at work: the whole Apply is refused and nothing is stored, as before
+                refused, want = error, None  # 1.9.2 (F4): what autorun lacks (a plan, its approval, a step) refuses autorun, not the whole Apply: the other switches the person set are stored, and only autorun stays off, with its reason
         elif want is False and not autorun.is_live(task_ops.read(self.root, task) or {}):
             raise CommandError(say("autorun.off.not_on", name=task_ops.name_of(task)))  # a stop that cannot be done stores no switch either
         result = subagents_state.set_by_person(
@@ -3221,14 +3264,25 @@ class Board:
         elif want is False:
             stopped = self.autorun_stop(data)
             result["next"], result["chat_stopped"] = stopped["next"], stopped["chat_stopped"]
-        if want is not None:  # the switches were read before the run started or stopped: the status is read again
+        if refused is not None:
+            needs = list(getattr(refused, "needs", None) or [])
+            result["refused"] = {"autorun": str(refused), "needs": needs, "ask": autorun.ask_text(needs)}  # what the window shows: the reason in plain words, and the text its button sends to the agent ("" without a button)
+        if want is not None or refused is not None:  # the switches were read before the run started or stopped: the status is read again
             now = task_ops.read(self.root, task)
             result["subagents"] = subagents_state.status_of(now, running=autorun.open_workers(now), root=self.root, task=task)
         return result
 
     def subagents_view(self, task: str) -> Dict[str, Any]:
         """`GET /api/subagents?task=T`: the steps of the plan with their files, the worker calls of the run ledger with their summaries, and the status (SUBAGENTS-API section 4). A read."""
-        return subagents_state.view(self.root, task_ops.resolve(self.root, task))
+        found = subagents_state.view(self.root, task_ops.resolve(self.root, task))
+        try:  # 1.9.2 (F4): what autorun lacks, in the board's words, so that the window can say it when the switch is turned on, and offer the way
+            now = task_ops.read(self.root, task_ops.resolve(self.root, task)) or {}
+            if not autorun.is_live(now):
+                needs = autorun.needs(self.root, task_ops.resolve(self.root, task), now)
+                found["status"]["autorun_needs"] = {"needs": needs, "words": autorun.requirements(self.root, task_ops.resolve(self.root, task), now, page=True), "ask": autorun.ask_text(needs)} if needs else None
+        except Exception:  # noqa: BLE001 - a helper: the window then learns it from the refusal of Apply
+            pass
+        return found
 
     def autorun_card(self, task: str) -> Dict[str, Any]:
         """The run card of the task page: `autorun_board.card`. A read; the paired browser only, as the other two."""

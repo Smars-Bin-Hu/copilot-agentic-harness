@@ -408,13 +408,13 @@ class WordsToTheAgentTests(HarnessTestCase):
         import re
 
         for note in self.NOTES:
-            for text in (outbox.decided(self.entry("command", note))["next"], outbox.wake_dismissed(self.entry("command", note))):
+            for text in (outbox.decided(self.entry("command", note))["next"], outbox.owed_dismissed(self.entry("command", note))):
                 self.assertIn(note, text)
                 rest = text.replace(note, "")
                 self.assertNotRegex(rest, r"[.。]\s*[.。]", (note, text))
                 self.assertNotRegex(rest, r"[.。]['\"”]\s*[.。]", (note, text))
                 self.assertIn(f'"{note}"' if messages_language() == "en" else f"“{note}”", text)
-        for text in (outbox.decided(self.entry("later", ""))["next"], outbox.wake_dismissed(self.entry("", ""))):
+        for text in (outbox.decided(self.entry("later", ""))["next"], outbox.owed_dismissed(self.entry("", ""))):
             self.assertNotIn("..", text)
             self.assertNotIn("。。", text)
             self.assertNotIn("The user wrote", text)

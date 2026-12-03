@@ -39,6 +39,9 @@ ZH_MARK = "[ZH]"
 EN_MARK = "[EN]"
 DRAFTS_NAME = "drafts.json"
 SENT_NAME = "sent.jsonl"
+OWED_NAME = "owed.json"
+MAX_OWED = 10  # lines a task keeps for the person's next message (the oldest go first)
+OWED_CHARS = 1200  # characters of one of them: the line of a refused call is a short command, a reason and the rule for the agent
 
 TEMPLATES = {
     "go-req": "Requirement confirmed (REQ.md). Go on.",
@@ -86,6 +89,10 @@ def drafts_file(root: Path, task: str) -> Path:
 
 def sent_file(root: Path, task: str) -> Path:
     return tasks.task_dir(root, task) / tasks.STATE_DIR / SENT_NAME
+
+
+def owed_file(root: Path, task: str) -> Path:
+    return tasks.task_dir(root, task) / tasks.STATE_DIR / OWED_NAME
 
 
 def drafts(root: Path, task: str) -> List[Dict[str, str]]:
@@ -145,6 +152,57 @@ def drop_drafts(root: Path, task: str, ids: List[str]) -> None:
         atomic_write(path, {"items": left})
 
 
+# --- what the board owes the agent until the person writes (1.9.2, U12) ------------------------------------------------------------
+# "Do not approve" on a call whose agent has ended its turn must not start a paid turn for one line. The refusal and its reason are kept here, and the next message the person sends to that chat
+# carries them, once, before their words (`carry`). An agent that still waits in its turn gets the answer from its wait at once: nothing is kept for it.
+
+def owed(root: Path, task: str) -> List[Dict[str, str]]:
+    """The lines that wait for the next message of the person, oldest first: {id, at, text}. A file that cannot be read holds none."""
+    try:
+        found = json.loads(owed_file(root, task).read_text(encoding="utf-8-sig")).get("items")
+    except (OSError, ValueError, AttributeError):
+        return []
+    return [{"id": str(item["id"]), "at": str(item.get("at") or ""), "text": str(item["text"])} for item in found or [] if isinstance(item, dict) and item.get("id") and str(item.get("text") or "").strip()]
+
+
+def owe(root: Path, task: str, text: str) -> Dict[str, str]:
+    """Keep one line for the person's next message to this chat (the line may have several short lines of its own; the total is cut at OWED_CHARS). ValueError("empty") for nothing to keep."""
+    line = "\n".join(part for part in (one_line(raw, OWED_CHARS) for raw in str(text or "").splitlines()) if part)[:OWED_CHARS]
+    if not line:
+        raise ValueError("empty")
+    path = owed_file(root, task)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with state_lock(path):
+        entry = {"id": secrets.token_hex(4), "at": utc_now(), "text": line}
+        atomic_write(path, {"items": (owed(root, task) + [entry])[-MAX_OWED:]})
+    return entry
+
+
+def drop_owed(root: Path, task: str, ids: List[str]) -> None:
+    """Take the lines that went with a message out of the file (the ones kept meanwhile stay)."""
+    if not ids:
+        return
+    path = owed_file(root, task)
+    with state_lock(path):
+        atomic_write(path, {"items": [item for item in owed(root, task) if item["id"] not in ids]})
+
+
+def carry(root: Path, task: str, text: str) -> Tuple[str, List[str]]:
+    """`text` with the lines the board owes this chat put before the person's words, and their ids (for `drop_owed` once the message went). A `[ZH]` or `[EN]` mark stays first: the hook reads it there.
+    Never raises: a file that cannot be read owes nothing."""
+    try:
+        held = owed(root, task)
+    except Exception:  # noqa: BLE001 - a helper fails open: the person's words go as they are
+        held = []
+    if not held:
+        return text, []
+    head = "\n".join(item["text"] for item in held)
+    for mark in (ZH_MARK, EN_MARK):
+        if text.startswith(mark):
+            return f"{mark} {head}\n\n{text[len(mark):].lstrip()}", [item["id"] for item in held]
+    return f"{head}\n\n{text}", [item["id"] for item in held]
+
+
 def record(root: Path, task: str, entry: Dict[str, Any]) -> None:
     """One line of `.task/sent.jsonl`: the whole message and where it went."""
     path = sent_file(root, task)
@@ -193,9 +251,12 @@ def prepare(root: Path, task: str, kind: str, why: str, lang: str, body: str, no
     saved = [item for item in drafts(root, task) if item["use"]] if with_drafts else []
     notes = [item["text"] for item in saved] + lines_of(note)
     text = with_english(root, task, chosen, compose(head, lang, notes))
+    owed_ids: List[str] = []
+    if with_drafts:  # the person's own send (not a message the board makes by itself): it carries what the board owes the chat (1.9.2, U12)
+        text, owed_ids = carry(root, task, text)
     if len(text) > MAX_TEXT:
         raise ValueError("long")
-    return {"text": text, "notes": notes, "draft_ids": [item["id"] for item in saved], "lang": lang, "reply": reply_of(root, task)}
+    return {"text": text, "notes": notes, "draft_ids": [item["id"] for item in saved], "owed_ids": owed_ids, "lang": lang, "reply": reply_of(root, task)}
 
 
 def steer_text(body: str, lang: str = "en") -> Tuple[str, str]:

@@ -732,7 +732,7 @@ def check_extension_held(report: Report, root: Path, now: Optional[float] = None
             return
         if (time.time() if now is None else now) - at > HELD_FRESH:
             return
-        chats = sorted({str(row.get("task") or row.get("chat") or "?") for row in rows if isinstance(row, dict)})
+        chats = sorted({str(row.get("name") or row.get("task") or row.get("chat") or "?") for row in rows if isinstance(row, dict)})
         if chats:
             report.warn(say("doctor.extension.held", n=len(rows), minutes=10, chats=", ".join(chats[:5]) + (f" (+{len(chats) - 5})" if len(chats) > 5 else "")))
     except Exception:  # noqa: BLE001 - a helper: no file, or one that cannot be read, says nothing

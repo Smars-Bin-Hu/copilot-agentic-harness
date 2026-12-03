@@ -3054,7 +3054,7 @@ class VsLink:
                     for ident in sorted(self._ids_of(session, chat)):
                         present = self.presence_of(ident)
                         if isinstance(present, dict) and present.get("state") == "connected":
-                            found[str(present.get("pid") or ident)] = {"task": task, "chat": chat}
+                            found[str(present.get("pid") or ident)] = {"task": task, "name": task_ops.name_of(task), "chat": chat}
                 for key in list(self.unwanted):
                     if key not in found:
                         self.unwanted.pop(key)
@@ -3064,7 +3064,7 @@ class VsLink:
                 fresh = [(key, item) for key, item in over if not item["logged"]]
                 for _key, item in fresh:
                     item["logged"] = True
-                rows = [{"task": item["task"], "chat": item["chat"], "pid": key, "minutes": int((now - item["since"]) / 60)} for key, item in over]
+                rows = [{"task": item["task"], "name": item["name"], "chat": item["chat"], "pid": key, "minutes": int((now - item["since"]) / 60)} for key, item in over]
                 total = len(self.unwanted)
             if fresh:
                 from core.paths import logs_dir
@@ -3072,7 +3072,7 @@ class VsLink:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 with path.open("a", encoding="utf-8") as handle:
                     for key, item in fresh:
-                        handle.write(json.dumps({"at": utc_now(), "event": "extension-held", "pid": key, "task": item["task"], "chat": item["chat"], "after_minutes": int(RECLAIM_OVER / 60)}, sort_keys=True) + "\n")
+                        handle.write(json.dumps({"at": utc_now(), "event": "extension-held", "pid": key, "task": item["task"], "name": item["name"], "chat": item["chat"], "after_minutes": int(RECLAIM_OVER / 60)}, sort_keys=True) + "\n")
             kept = (total, len(rows))
             if kept != self.reclaim_kept or now - self.reclaim_kept_at >= 5 * RECLAIM_EVERY:
                 self.reclaim_kept, self.reclaim_kept_at = kept, now

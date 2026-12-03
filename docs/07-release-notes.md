@@ -8,7 +8,7 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
-## 1.9.2 (1.9.0 – 1.9.2, 2026-11-30 – 2026-12-03; 1.9.0-beta was the build to try out)
+## 1.9.2-beta (1.9.0 – 1.9.2-beta, 2026-11-30 – 2026-12-03; 1.9.2-beta is a build to try out, 1.9.2 follows)
 
 ### Added
 

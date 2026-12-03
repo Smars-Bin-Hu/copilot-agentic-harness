@@ -352,20 +352,21 @@ class OpenTasks:
     def __init__(self, root: Path, cost: Cost) -> None:
         self.base = root.joinpath(*TASKS_DIR)
         self.cost = cost
-        self.seen: Dict[str, Tuple[Tuple[int, int], str, str, str]] = {}  # path -> (time and size, "watched" / "paused" / "", session id, name)
+        self.seen: Dict[str, Tuple[Tuple[int, int], str, str, str, Dict[str, Any]]] = {}  # path -> (time and size, "watched" / "paused" / "", session id, name, start info)
         self.next = 0.0
         self.value: Optional[int] = None
         self.paused: Optional[int] = None
         self.names: Dict[str, str] = {}  # Copilot session id -> task name (from the same task.json reads: the extension lines name their chat with it)
+        self.info: List[Dict[str, Any]] = []  # S1: per task the fields a start needs (name, folder, created, chat session, Copilot sessions), from the same reads
 
     def poll(self, now: float) -> Optional[int]:
         if now < self.next:
             return self.value
         self.next = now + OPEN_EVERY_S
         if not self.base.is_dir():
-            self.value, self.paused, self.seen, self.names = None, None, {}, {}
+            self.value, self.paused, self.seen, self.names, self.info = None, None, {}, {}, []
             return None
-        kept: Dict[str, Tuple[Tuple[int, int], str, str, str]] = {}
+        kept: Dict[str, Tuple[Tuple[int, int], str, str, str, Dict[str, Any]]] = {}
         try:
             files = list(self.base.glob("*/.task/task.json"))
         except OSError:
@@ -392,8 +393,9 @@ class OpenTasks:
                 kind = "paused" if isinstance(mark_p, dict) and mark_p.get("since") else "watched"  # tasklife.paused_since
             session = data.get("session_id") if isinstance(data, dict) else None
             name = data.get("name") if isinstance(data, dict) else None
-            kept[key] = (mark, kind, session if isinstance(session, str) else "", str(name) if name else path.parent.parent.name)
+            kept[key] = (mark, kind, session if isinstance(session, str) else "", str(name) if name else path.parent.parent.name, start_info(data, path.parent.parent.name))
         self.seen = kept
+        self.info = [item[4] for item in kept.values()]
         self.value = sum(1 for item in kept.values() if item[1] == "watched")
         self.paused = sum(1 for item in kept.values() if item[1] == "paused")
         self.names = {item[2]: item[3] for item in kept.values() if item[2]}
@@ -539,6 +541,462 @@ class Extensions:
         out["over"] = sum(1 for r in rows.values() if r["kind"] == "letgo" and (r["minutes"] or 0) * 60 >= EXT_OVER_S)
         out["over_max"] = max([r["minutes"] or 0 for r in rows.values() if r["kind"] == "letgo"], default=0)
         return out
+
+
+# --- S1: new tasks that never start ---------------------------------------------------------------------------------------------------------------------
+START_HOURS = 3.0  # tasks made in this many hours are looked at (`--since-hours`)
+HOSTLOG_DIR = (".harness", "runtime", "agent-host", "server", "data", "logs")  # one folder per host start, <yyyymmddThhmmss>/agenthost.log
+HOSTLOG_FOLDERS = 3  # the newest host-log folders read: a host started again after the chat was made keeps that chat in the folder before
+HOSTLOG_FIRST = 2 * 1024 * 1024  # first sight of a host log or of board.log: its last 2 MB at most
+START_BOARD_EVERY = 60.0  # `/api/board` is asked at most this often, and only while a task waits to start
+START_NOTES = 1500  # host-log lines kept for the lines next to a stuck step (warnings, errors, lines that name a chat)
+START_LINE_COLS = 240
+START_STEPS = (("made", "任务建好", "建好"), ("chat", "host 建了会话", "会话"), ("sent", "首条消息发出", "发出"), ("back", "host 答复已发出", "答复"),
+               ("ext", "扩展进程起来", "扩展"), ("hook", "第一次 hook 调用", "hook"), ("model", "第一次模型调用", "模型"))
+START_MAIN = 2  # tasks on the main screen; all of them in --detail S1
+BOARD_MADE = "This task is made from the board"  # the start of the first message of a chat the board makes for a new task (the host log cuts it at 100 characters, before the name)
+_HL_HEAD = re.compile(r"^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)(\.\d+)? \[(\w+)\] (.*)$")
+_HL_CREATING = re.compile(r"\[Copilot\] Creating chat (ahp-chat:/[\w-]+)")
+_HL_CREATED = re.compile(r"\[Copilot\] Chat created;.*?(ahp-session:/[\w-]+)")
+_HL_PREPARE = re.compile(r"\[Copilot:([\w-]+)\] Preparing SDK session: kind=create, configuration=(ahp-session:/[\w-]+), chat=(ahp-chat:/[\w-]+)")
+_HL_SEND = re.compile(r'\[Copilot:([\w-]+)\] sendMessage called: "(.*)')
+_HL_BACK = re.compile(r"\[Copilot:([\w-]+)\] session\.send\(\) returned")
+_HL_NOISE = ("Syncing permission mode", "Managed settings resolved", "Enabled SDK experimental mode", "Resolved system message", "Granting the runtime", "Applied SDK sandboxConfig",
+             "MCP server 'github-mcp-server'", "Session opened in permission mode")
+_HL_ROUTINE = ("[AgentHostTurnTiming]", "[AgentHostFirstProgress]", "[AgentHostPullRequestOperationContribution]")  # routine lines that name a chat: not shown next to a stuck step
+HL_GIT = "git rev-parse --show-toplevel failed"  # a warning at every chat made in a folder that is no git repository: not shown next to a stuck step
+START_NEAR_S = 120.0  # warnings and errors this soon after the last step reached are shown next to the stuck step
+_TASK_IN_TEXT = re.compile(r"\bthe task ([A-Za-z0-9][\w.-]*[A-Za-z0-9])")  # "Go on with the task <name>." (a chat for a task that exists)
+_BOARD_CREATE = re.compile(r"^From the board: create (\S+)\s*$")
+
+
+def start_info(data: Any, folder: str) -> Dict[str, Any]:
+    """What a task.json says about its start: name, folder, created (epoch), the chat session the board bound (`chat.session`), the Copilot sessions (`session_id`, `sessions[]`)."""
+    if not isinstance(data, dict):
+        return {"name": folder, "folder": folder, "created": None, "ahp": "", "sids": [], "open": False}
+    chat = data.get("chat") if isinstance(data.get("chat"), dict) else {}
+    sids = [data.get("session_id")] + [item.get("session_id") for item in (data.get("sessions") if isinstance(data.get("sessions"), list) else []) if isinstance(item, dict)]
+    return {"name": str(data.get("name") or folder), "folder": folder, "created": parse_ts(data.get("created_at")), "ahp": str(chat.get("session") or ""),
+            "sids": [x for x in dict.fromkeys(sids) if isinstance(x, str) and x], "open": data.get("status") == "open"}
+
+
+def host_time(m: "re.Match[str]") -> float:
+    """A host-log stamp is the machine's local time without a zone."""
+    frac = float(m.group(7)) if m.group(7) else 0.0
+    return time.mktime((int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4)), int(m.group(5)), int(m.group(6)), 0, 0, -1)) + frac
+
+
+class HostLog:
+    """The agent host's own log, new bytes only: the chats it made (`Creating chat` / `Chat created` / `Preparing SDK session: kind=create` / `sendMessage called` /
+    `session.send() returned`), and the warnings, errors and lines that name a chat, for the lines next to a stuck step. The folder is listed every LIST_EVERY_S."""
+
+    def __init__(self, root: Path, cost: Cost) -> None:
+        self.dir = root.joinpath(*HOSTLOG_DIR)
+        self.tail = Tail(cost)
+        self.files: List[Path] = []
+        self.next_list = 0.0
+        self.chats: Dict[str, Dict[str, Any]] = {}  # ahp-session -> {session, chat, sid, made, sent, back, msg}
+        self.by_sid: Dict[str, str] = {}
+        self.notes: Deque[Tuple[float, str, str]] = deque(maxlen=START_NOTES)  # (time, level, text)
+        self.last_creating: Optional[Tuple[float, str]] = None
+        self.last: Optional[Dict[str, Any]] = None  # where a continuation line (no stamp) goes: a message or a note
+        self.exists = False
+
+    def poll(self, now: float, keep_s: float) -> None:
+        if now >= self.next_list:
+            self.next_list = now + LIST_EVERY_S
+            try:
+                folders = sorted(p for p in self.dir.iterdir() if p.is_dir() and re.match(r"^\d{8}T\d{6}$", p.name))
+            except OSError:
+                folders = []
+            self.files = [p / "agenthost.log" for p in folders[-HOSTLOG_FOLDERS:]]
+            self.exists = bool(folders)
+        live = []
+        for path in self.files:
+            try:
+                info = path.stat()
+            except OSError:
+                continue
+            if info.st_mtime < now - keep_s and path != self.files[-1]:
+                continue  # an older host's log that did not change in the window
+            live.append(str(path))
+            self.last = None
+            for line in self.tail.read(path, info.st_size, HOSTLOG_FIRST, HOSTLOG_FIRST):
+                self.feed(line)
+        self.tail.forget_except(live)
+        for key in [k for k, c in self.chats.items() if now - c["made"] > keep_s + 3600.0]:
+            self.by_sid.pop(self.chats[key].get("sid") or "", None)
+            del self.chats[key]
+
+    def feed(self, line: str) -> None:
+        m = _HL_HEAD.match(line)
+        if m is None:  # a continuation: the rest of a message or of a warning
+            if self.last is not None and line.strip():
+                if "msg" in self.last and len(self.last["msg"]) < 300:
+                    self.last["msg"] += " " + line.strip()
+                elif "note" in self.last and len(self.notes) and len(self.notes[-1][2]) < START_LINE_COLS:
+                    at, level, text = self.notes.pop()
+                    self.notes.append((at, level, (text + " " + line.strip())[:START_LINE_COLS]))
+            return
+        at, level, text = host_time(m), m.group(8), m.group(9)
+        self.last = None
+        c = _HL_CREATING.search(text)
+        if c:
+            self.last_creating = (at, c.group(1))
+            return
+        c = _HL_CREATED.search(text)
+        if c:
+            chat = self.last_creating[1] if self.last_creating and at - self.last_creating[0] < 60 else ""
+            made = self.last_creating[0] if chat else at
+            self.chats[c.group(1)] = {"session": c.group(1), "chat": chat, "sid": "", "made": made, "sent": None, "back": None, "msg": ""}
+            return
+        c = _HL_PREPARE.search(text)
+        if c:
+            rec = self.chats.get(c.group(2))
+            if rec is None:  # its `Chat created` line was before the part read
+                rec = self.chats[c.group(2)] = {"session": c.group(2), "chat": c.group(3), "sid": "", "made": at, "sent": None, "back": None, "msg": "", "early": True}
+            rec["sid"] = c.group(1)
+            self.by_sid[c.group(1)] = c.group(2)
+            return
+        c = _HL_SEND.search(text)
+        if c:
+            rec = self.chats.get(self.by_sid.get(c.group(1), ""))
+            if rec is not None and rec["sent"] is None:
+                rec["sent"], rec["msg"] = at, c.group(2)[:300]
+                self.last = rec
+            return
+        c = _HL_BACK.search(text)
+        if c:
+            rec = self.chats.get(self.by_sid.get(c.group(1), ""))
+            if rec is not None and rec["sent"] is not None and rec["back"] is None:
+                rec["back"] = at
+            return
+        if level in ("warning", "error") or (("[Copilot:" in text or "ahp-session:/" in text or "ahp-chat:/" in text) and not any(x in text for x in _HL_NOISE)):
+            self.notes.append((at, level, text[:START_LINE_COLS]))
+            self.last = {"note": True}
+
+
+class BoardLog:
+    """`.harness/runtime/board.log` (the board started by Start Harness writes its output there; one file a board run), new bytes only: `From the board: create <name>` and the last lines,
+    for the lines that name a task. The lines have no time: a create read in a later round is timed by that round; one in the first read has no time."""
+
+    def __init__(self, root: Path, cost: Cost) -> None:
+        self.path = root.joinpath(*RUNTIME_DIR) / "board.log"
+        self.tail = Tail(cost)
+        self.lines: Deque[str] = deque(maxlen=400)
+        self.creates: List[Tuple[str, Optional[float]]] = []  # (task, when read; None: in the first read)
+        self.read_once = False
+
+    def poll(self, now: float) -> None:
+        try:
+            size = self.path.stat().st_size
+        except OSError:
+            self.read_once = True
+            return
+        if size < self.tail.pos.get(str(self.path), 0):
+            self.creates, self.read_once = [], False  # a new board run: a new file
+        first = not self.read_once
+        for line in self.tail.read(self.path, size, HOSTLOG_FIRST, HOSTLOG_FIRST):
+            line = line.rstrip("\r")
+            if not line.strip():
+                continue
+            self.lines.append(line[:START_LINE_COLS])
+            m = _BOARD_CREATE.match(line.strip())
+            if m:
+                self.creates.append((m.group(1), None if first else now))
+        del self.creates[:-200]
+        self.read_once = True
+
+    def naming(self, name: str, count: int) -> List[str]:
+        pattern = re.compile(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])")
+        return [line for line in self.lines if pattern.search(line)][-count:]
+
+
+class Starts:
+    """S1: the tasks made in the last `hours` that have not started (no hook call from their chat yet), with how far each got. Costs per round: one stat and the new bytes of
+    the host log and of board.log; the hook-log, Copilot and board look only while such a task is there (`/api/board` at most once a minute, never after it answered "unpaired")."""
+
+    def __init__(self, root: Path, cost: Cost, home: Optional[Path] = None, hours: float = START_HOURS) -> None:
+        self.root = root
+        self.cost = cost
+        self.hours = hours
+        self.host = HostLog(root, cost)
+        self.blog = BoardLog(root, cost)
+        self.hook_dir = root.joinpath(*RUNTIME_DIR) / "logs"
+        self.cop_base = (home or copilot_home()) / "session-state"
+        self.surfaces: List[Path] = []
+        self.next_surfaces = 0.0
+        self.started: Dict[str, float] = {}  # Copilot session -> first hook call (once seen, never looked at again)
+        self.model: Dict[str, Tuple[int, Optional[float]]] = {}  # Copilot session -> (events.jsonl size read, first model call)
+        self.making: Optional[List[Dict[str, Any]]] = None  # the board's `making`, None: not known (old board, unpaired, not asked)
+        self.board_said = ""  # ok / unpaired / old / busy / ""
+        self.board_next = 0.0
+        self.board_skip: Optional[Tuple[int, float]] = None  # the board (ident) that answered unpaired or has no /api/board: never asked again
+        self.asked_once = False
+
+    def _hook_first(self, sid: str, now: float) -> Optional[float]:
+        if sid in self.started:
+            return self.started[sid]
+        if now >= self.next_surfaces:
+            self.next_surfaces = now + LIST_EVERY_S
+            try:
+                self.surfaces = [p for p in self.hook_dir.iterdir() if p.is_dir()]
+            except OSError:
+                self.surfaces = []
+        for folder in self.surfaces:
+            path = folder / f"{sid}.jsonl"
+            try:
+                with open(path, "rb") as handle:
+                    head = handle.read(4096)
+            except OSError:
+                continue
+            self.cost.bytes += len(head)
+            line = head.split(b"\n", 1)[0].decode("utf-8", "replace")
+            try:
+                at = parse_ts(json.loads(line).get("at"))
+            except (ValueError, AttributeError):
+                at = None
+            self.started[sid] = at if at is not None else now
+            return self.started[sid]
+        return None
+
+    def _model_first(self, sid: str) -> Tuple[str, Optional[float]]:
+        """("ok", time) / ("no", None) / ("na", None): Copilot's folder is not here."""
+        path = self.cop_base / sid / "events.jsonl"
+        try:
+            size = path.stat().st_size
+        except OSError:
+            return ("no", None) if self.cop_base.is_dir() else ("na", None)
+        have = self.model.get(sid)
+        if have is not None and (have[1] is not None or have[0] == size):
+            return ("ok", have[1]) if have[1] is not None else ("no", None)
+        found: Optional[float] = None
+        try:
+            with open(path, "rb") as handle:
+                chunk = handle.read(256 * 1024)
+        except OSError:
+            return "no", None
+        self.cost.bytes += len(chunk)
+        for raw in chunk.split(b"\n"):
+            if b'"type":"assistant.' in raw or b'"type":"session.usage_record"' in raw:
+                try:
+                    found = parse_ts(json.loads(raw.decode("utf-8", "replace")).get("timestamp"))
+                except (ValueError, AttributeError):
+                    found = None
+                if found is not None:
+                    break
+        self.model[sid] = (size, found)
+        return ("ok", found) if found is not None else ("no", None)
+
+    def _ask_board(self, now: float, board: Optional["Board"]) -> None:
+        if board is None or not board.mine or board.ident is None or now < self.board_next or self.board_skip == board.ident:
+            return
+        self.board_next = now + START_BOARD_EVERY
+        try:
+            found = board._ask(board.ident[0], "/api/board")
+        except urllib.error.HTTPError as error:
+            self.board_said, self.making, self.board_skip = ("unpaired" if error.code == 403 else "old"), None, board.ident  # never pair: not asked again until the board starts again
+            return
+        except (OSError, ValueError):
+            self.board_said, self.making = "busy", None
+            return
+        making = found.get("making") if isinstance(found, dict) else None
+        self.making = [m for m in making if isinstance(m, dict) and m.get("name")] if isinstance(making, list) else None
+        self.board_said = "ok" if self.making is not None else "old"
+
+    def poll(self, now: float, tasks: Optional["OpenTasks"], presence: Optional[Dict[str, Any]], board: Optional["Board"] = None) -> Dict[str, Any]:
+        keep_s = self.hours * 3600.0
+        cutoff = now - keep_s
+        self.host.poll(now, keep_s)
+        self.blog.poll(now)
+        infos = tasks.info if tasks is not None else []
+        by_name = {i["name"]: i for i in infos}
+        by_name.update({i["folder"]: i for i in infos})
+        # the chats the host made in the window that have no hook call yet
+        chats = [c for c in self.host.chats.values() if c["made"] >= cutoff and not (c["sid"] and self._hook_first(c["sid"], now) is not None)]
+        # tasks made in the window (task.json) with no hook call from any of their sessions
+        fresh = [i for i in infos if i["open"] and i["created"] is not None and i["created"] >= cutoff and not any(self._hook_first(sid, now) is not None for sid in i["sids"])]
+        live_creates = [(n, t) for n, t in self.blog.creates if t is not None and t >= cutoff and n not in by_name]
+        making_wait = [m for m in (self.making or []) if not (str(m["name"]) in by_name and self._started_task(by_name[str(m["name"])], now))]
+        waiting = bool(chats or fresh or live_creates or making_wait)
+        unnamed = not self.asked_once and any(n not in by_name for n, _ in self.blog.creates[-5:])  # the first read found creates with no task yet: ask the board once
+        if waiting or unnamed:
+            self.asked_once = True
+            self._ask_board(now, board)
+            making_wait = [m for m in (self.making or []) if not (str(m["name"]) in by_name and self._started_task(by_name[str(m["name"])], now))]
+            waiting = waiting or bool(making_wait)
+        out: Dict[str, Any] = {"rows": [], "hours": self.hours, "board": self.board_said, "host": self.host.exists, "presence": presence is not None}
+        if not waiting:
+            return out
+        rows: Dict[str, Dict[str, Any]] = {}  # key -> {name, task, chat, making, create}
+
+        def row_for(name: str) -> Dict[str, Any]:
+            return rows.setdefault("t:" + name, {"name": name, "task": by_name.get(name), "chat": None, "making": None, "create": None, "guess": False})
+
+        tied: set = set()
+        for info in fresh:
+            row = row_for(info["name"])
+            for c in self.host.chats.values():
+                if (info["ahp"] and c["session"] == info["ahp"]) or (c["sid"] and c["sid"] in info["sids"]):
+                    row["chat"] = c
+                    tied.add(c["session"])
+        for c in chats:
+            if c["session"] in tied:
+                continue
+            owner = next((i for i in infos if (i["ahp"] and i["ahp"] == c["session"]) or (c["sid"] and c["sid"] in i["sids"])), None)
+            named = _TASK_IN_TEXT.search(c["msg"] or "")
+            name = owner["name"] if owner else named.group(1) if named else ""
+            if name:
+                if owner is not None and self._started_task(owner, now):
+                    continue
+                row_for(name)["chat"] = c
+                tied.add(c["session"])
+        for m in making_wait:
+            name = str(m["name"])
+            row = row_for(name)
+            row["making"] = m
+            since = parse_ts(m.get("since"))
+            if row["chat"] is None and since is not None:
+                near = [c for c in chats if c["session"] not in tied and since - 10 <= c["made"] <= since + 300]
+                if near:
+                    row["chat"] = min(near, key=lambda c: c["made"])
+                    tied.add(row["chat"]["session"])
+        for name, at in live_creates:
+            row_for(name)["create"] = at
+        # the board-made chats nobody named: paired with the creates of board.log whose task has no folder yet, from the end (the newest with the newest)
+        loose = sorted((c for c in chats if c["session"] not in tied and (c["msg"] or "").startswith(BOARD_MADE) or not c["msg"]), key=lambda c: c["made"])
+        names = [n for n, _ in self.blog.creates if n not in by_name and not (self.root.joinpath(*TASKS_DIR) / n).is_dir()]
+        names = [n for n in dict.fromkeys(reversed(names))]
+        for c, name in zip(reversed(loose), names):
+            row = row_for(name)
+            if row["chat"] is None:
+                row["chat"], row["guess"] = c, True
+                tied.add(c["session"])
+        for c in chats:
+            if c["session"] not in tied:
+                msg = (c["msg"] or "").strip()
+                label = "Super 聊天" if msg.startswith("/harness-super") else ""
+                rows["c:" + c["session"]] = {"name": label, "task": None, "chat": c, "making": None, "create": None, "guess": False, "msg": msg}
+        for row in rows.values():
+            made = [t for t in ((row["task"] or {}).get("created"), parse_ts((row["making"] or {}).get("since")), row["create"], (row["chat"] or {}).get("made")) if t is not None]
+            if made and min(made) < cutoff:
+                continue
+            out["rows"].append(self._steps(row, now, presence))
+        out["rows"].sort(key=lambda r: r["since"] or now)
+        return out
+
+    def _started_task(self, info: Dict[str, Any], now: float) -> bool:
+        return any(self._hook_first(sid, now) is not None for sid in info["sids"])
+
+    def _steps(self, row: Dict[str, Any], now: float, presence: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        chat, task, making = row["chat"], row["task"], row["making"]
+        sid = (chat or {}).get("sid") or next(iter((task or {}).get("sids") or []), "")
+        steps: Dict[str, Tuple[str, Optional[float], str]] = {}  # key -> (ok / no / na, time, where it was seen)
+        if task is not None and task.get("created") is not None:
+            steps["made"] = ("ok", task["created"], "task.json")
+        elif making is not None:
+            steps["made"] = ("ok", parse_ts(making.get("since")), "看板（正在建）")
+        elif row["create"] is not None or row["guess"] or (row["name"] and row["name"] in [n for n, _ in self.blog.creates]):
+            steps["made"] = ("ok", row["create"], "board.log")
+        else:
+            steps["made"] = ("na", None, "")
+        host = "no" if self.host.exists else "na"
+        steps["chat"] = ("ok", chat["made"], chat["session"]) if chat else (host, None, "")
+        steps["sent"] = ("ok", chat["sent"], "") if chat and chat["sent"] is not None else (host, None, "")
+        steps["back"] = ("ok", chat["back"], "") if chat and chat["back"] is not None else (host, None, "")
+        sessions = presence.get("sessions") if isinstance(presence, dict) else None
+        if not isinstance(sessions, dict):
+            steps["ext"] = ("na", None, "")
+        else:
+            rec = sessions.get(sid) if sid else None
+            steps["ext"] = ("ok", parse_ts(rec.get("since")), str(rec.get("state") or "")) if isinstance(rec, dict) and rec.get("state") in ("connected", "gone") else ("no", None, "")
+        steps["hook"] = ("no", None, "")
+        steps["model"] = self._model_first(sid) + ("",) if sid else (("no", None, "") if self.cop_base.is_dir() else ("na", None, ""))
+        order = [key for key, _, _ in START_STEPS]
+        last_ok = max([i for i, key in enumerate(order) if steps[key][0] == "ok"], default=-1)
+        stuck = next((i for i, key in enumerate(order) if i > last_ok and steps[key][0] == "no"), None)
+        if stuck is None and steps["hook"][0] == "no":
+            stuck = order.index("hook")  # the model answered but no hook ran
+        if stuck is None:
+            stuck = next((i for i, key in enumerate(order) if i > last_ok), len(order) - 1)
+        times = [t for _, t, _ in steps.values() if t is not None]
+        last_t = max([steps[order[i]][1] for i in range(len(order)) if steps[order[i]][0] == "ok" and steps[order[i]][1] is not None], default=None)
+        name = row["name"] or "（没对上任务）"
+        return {"name": name, "guess": row["guess"], "stage": str((making or {}).get("stage") or ""), "error": str((making or {}).get("error") or ""), "sid": sid,
+                "session": (chat or {}).get("session") or "", "msg": (chat or {}).get("msg") or "", "steps": steps, "stuck": stuck, "since": min(times) if times else None,
+                "last": last_t, "near": self._near(row["name"], chat, sid, last_t, now)}
+
+    def _near(self, name: str, chat: Optional[Dict[str, Any]], sid: str, last_t: Optional[float], now: float) -> List[str]:
+        """Up to 3 lines next to the stuck step: host-log lines naming this chat after its last step, else warnings and errors from then on; then board.log lines naming the task."""
+        out: List[str] = []
+        keys = [k for k in (sid, (chat or {}).get("session"), (chat or {}).get("chat")) if k]
+        since = last_t if last_t is not None else now - 600.0
+        named = [n for n in self.host.notes if n[0] >= since and any(k in n[2] for k in keys) and not n[2].startswith(_HL_ROUTINE)]
+        warned = [n for n in self.host.notes if since <= n[0] <= since + START_NEAR_S and n[1] in ("warning", "error") and n not in named and HL_GIT not in n[2]]
+        for at, level, text in (named[:2] + warned)[:3]:
+            out.append(f"host {time.strftime('%H:%M:%S', time.localtime(at))} [{level}] {text}")
+        if not out and self.host.exists:
+            out.append(f"host 日志在 {clock(last_t)} 之后没有提到这个聊天的行，2 分钟内也没有警告或错误" if last_t is not None else "host 日志里没有这个聊天")
+        if name and len(out) < 3:
+            out += [f"board.log {line.strip()}" for line in self.blog.naming(name, 3 - len(out))]
+        return out
+
+
+def clock(at: Optional[float]) -> str:
+    return time.strftime("%H:%M:%S", time.localtime(at)) if at is not None else "?"
+
+
+def start_head(row: Dict[str, Any], now: float) -> str:
+    key, label, _ = START_STEPS[row["stuck"]]
+    stage = f"  看板 {row['stage']}" + (f"（{row['error']}）" if row["error"] else "") if row["stage"] else ""
+    waited = f"  等了 {int((now - row['since']) // 60)} 分" if row["since"] is not None else ""
+    guess = "（按 board.log 的顺序对上）" if row["guess"] else ""
+    return f"  {row['name']}{guess}{stage}{waited}  卡在 {row['stuck'] + 1} {label}"
+
+
+def start_lines(starts: Optional[Dict[str, Any]], cols: int, limit: int = START_MAIN, near: int = 2) -> List[str]:
+    """S1 on the main screen: nothing when no task waits; else a head, and per task (at most `limit`) its line, its steps with times and up to `near` lines next to the stuck step."""
+    if not starts or not starts["rows"]:
+        return []
+    rows = starts["rows"]
+    now = time.time()
+    hours = starts["hours"]
+    head = f"新任务起步 S1：{len(rows)} 个没起来（{hours:g} 小时内建的，还没有 hook 调用）" + (f"  只列 {limit} 个，全部 --detail S1" if len(rows) > limit else "")
+    out = wrap_indent(head, cols, "  ")
+    for row in rows[:limit]:
+        out += wrap_indent(start_head(row, now), cols, "    ")
+        items = []
+        for i, (key, _, short) in enumerate(START_STEPS):
+            state, at, _ = row["steps"][key]
+            mark = "卡" if i == row["stuck"] else "--" if state == "no" else "?" if state == "na" or at is None else clock(at)
+            items.append(f"{i + 1}{short} {mark}")
+        out += pack(items, cols, 2, "    ")
+        out += [cut("      " + line, cols) for line in row["near"][:near]]
+    return out
+
+
+def start_detail(starts: Optional[Dict[str, Any]], cols: int) -> List[str]:
+    """--detail S1: every waiting task, its seven steps one a line with where each was seen, and up to 3 lines next to the stuck step."""
+    if starts is None:
+        return []
+    said = {"unpaired": "看板没配对，没读它的“正在建”（不去配对）", "old": "看板没有 /api/board 的“正在建”", "busy": "看板忙，这一轮没读到“正在建”", "ok": "看板的“正在建”已读"}.get(starts["board"], "")
+    out = wrap_indent(f"新任务起步：{len(starts['rows'])} 个没起来（{starts['hours']:g} 小时内建的）"
+                      + ("" if starts["host"] else "；没有 agent host 的日志（旧版或 host 没起过）") + (f"；{said}" if said else "")
+                      + ("" if starts["presence"] else "；没有 presence.json（旧版看板）：第 5 步看不到"), cols, "  ")
+    now = time.time()
+    for row in starts["rows"]:
+        out.append("")
+        out += wrap_indent(start_head(row, now).strip() + (f"  会话 {row['sid'][:8]}" if row["sid"] else ""), cols, "  ")
+        if row["msg"]:
+            out.append(cut(f"  首条消息：{row['msg']}", cols))
+        for i, (key, label, _) in enumerate(START_STEPS):
+            state, at, where = row["steps"][key]
+            text = clock(at) if state == "ok" else "不详" if state == "na" else "没有"
+            mark = "  <- 卡在这一步" if i == row["stuck"] else ""
+            out.append(cut(f"  {i + 1} {pad(label, 16)} {pad(text, 8)}  {where}{mark}", cols))
+            if i == row["stuck"]:
+                out += [cut("       " + line, cols) for line in row["near"][:3]]
+    return out
 
 
 # --- which files are active -------------------------------------------------------------------------------------------------------------------------------
@@ -1317,6 +1775,7 @@ class Snap:
         self.paused_tasks: Optional[int] = None
         self.worst: Dict[str, float] = {}
         self.ext: Optional[Dict[str, Any]] = None  # E1: the extension processes (None: not looked at, e.g. a made-up snapshot)
+        self.starts: Optional[Dict[str, Any]] = None  # S1: the new tasks that have not started (None: not looked at)
 
 
 def compute(s: Snap) -> Tuple[Dict[str, Optional[float]], Dict[str, str], Dict[str, Any]]:
@@ -1499,6 +1958,9 @@ def compute(s: Snap) -> Tuple[Dict[str, Optional[float]], Dict[str, str], Dict[s
     if ext is not None and ext["state"] == "ok":
         v["E1_n"], v["E1_mb"] = float(ext["n"]), round(ext["mb"], 1)
         v["E1_letgo"], v["E1_stray"], v["E1_over"], v["E1_over_max"] = float(ext["letgo"]), float(ext["stray"]), float(ext["over"]), float(ext["over_max"])
+    ex["starts"] = s.starts
+    if s.starts is not None:
+        v["S1"] = float(len(s.starts["rows"]))
     if tasks is None:
         tasks = float(max(s.sessions_hour, 0))
     v["tasks_used"] = tasks
@@ -1941,12 +2403,12 @@ def render(s: Snap, v: Dict[str, Optional[float]], un: Dict[str, str], ex: Dict[
     items = [t for _, t in normal_items(v, un, ex, flagged)]
     blocks = [finding_block(rule, sev, data, norm, v, ex, cols) for rule, sev, data, norm in fired]
     foot = cost_lines(cost, record_path, cols)
-    extras_full: List[str] = []
+    extras_full: List[str] = start_lines(ex.get("starts"), cols)
     if "ext" in ex and ex["ext"] is not None:
         extras_full += ext_lines(ex["ext"], cols)
     if "fs" in ex:
         extras_full += fs_lines(ex["fs"], ex["state"], cols)
-    extras_heads: List[str] = []
+    extras_heads: List[str] = start_lines(ex.get("starts"), cols)[:1]
     if "ext" in ex and ex["ext"] is not None:
         extras_heads += ext_lines(ex["ext"], cols)[:1]
     if "fs" in ex:
@@ -2081,6 +2543,11 @@ DEFS: Dict[str, Tuple[str, str, str, str, Tuple[str, ...]]] = {
     "B8": ("任务页备忘", "part.same.memo / (part.same.memo + part.computed) 1 分钟内：问一块，答没变的比例。", "> 80%", "低：块总被重算，看 B3、B2", ("part.",)),
     "B9": ("谁在查文件", "计量里 fs.<类> 每分钟的次数，按「谁在查」分账：guard 完整性、hookcode hook 查代码、rest 很少变的文件、cache 文件缓存、tasks 任务文件、enter Enter 页、request 每次请求、other 其他（1.9.2 起；旧版看板没有这些行，屏上写「旧版没有」）。",
            "无（看哪一类占大头；和 B2 的总数对）", "大头是哪一类：完整性、hook 查代码多是 hook 在判断；Enter 页多是还停在 Enter 页；很少变的文件应该很小", ("fs.",)),
+    "S1": ("新任务起步", "最近 3 小时（--since-hours）建的任务，它的聊天还没有第一次 hook 调用。每个任务七步，各带时间：1 任务建好（看板的“正在建”、board.log 的 create、或 task.json）；"
+           "2 host 建了会话、3 首条消息发出、4 host 答复已发出（agent host 日志 agenthost.log：Chat created、sendMessage called、session.send() returned）；5 扩展进程起来（presence.json）；"
+           "6 第一次 hook 调用（hook 日志）；7 第一次模型调用（Copilot 的 events.jsonl）。只在有这样的任务时显示；卡住那一步旁边是 host 日志和 board.log 里相关的行。"
+           "看板的“正在建”要配对才读得到：没配对就不读（不去配对）。",
+           "没有没起来的任务", "卡在 2：VS Code 没建聊天；卡在 4：host 收了消息没回（看 host 日志）；卡在 5：扩展没连上看板；卡在 6：hook 没跑；有 7 没 6：hook 没接上", ()),
     "E1": ("扩展进程", "每个聊天一个 Node 扩展进程（copilot-runtime 的子进程）。个数和内存来自进程表（每轮只读一次，和 M4 共用）；每行：任务名（presence.json 的会话 id 对任务的 session_id）、pid、内存、连着 / 已放掉 n 分"
            "（chat-reclaim.json 的 over：看板已放掉这个聊天，扩展还活着）/ 没人认（从 agent host 往下找到、两个文件都没提的）。两个文件都是看板的：看板进程已经没了，就不用它们。已放掉的扩展活过 10 分钟：规则 R17。",
            "已放掉的 0 个", "已放掉还活着：主机该释放会话却没放（P2）；没人认：看板重启后留下的，或不是扩展的 Node 进程（先看 pid）", ()),
@@ -2121,6 +2588,7 @@ def detail_rows(code: str) -> List[Tuple[str, str, Limit]]:
         "B5": [("次/分", "B5", B5_PER_MIN)], "B6": [("最多/分", "B6_max", B6_PER_MIN)], "B7": [("页面", "B7_pages", None), ("前台", "B7_front", None)],
         "B8": [("%", "B8", (B8_MIN_RATIO * 100.0, "<"))],
         "B9": [("总", "B9", None)] + [(FS_SHORT.get(key, key), f"B9_{key}", None) for key, _ in FS_BUCKETS],
+        "S1": [("没起来", "S1", 0.0)],
         "E1": [("个", "E1_n", None), ("内存MB", "E1_mb", None), ("已放掉", "E1_letgo", None), ("没人认", "E1_stray", None), ("超10分", "E1_over", 0.0)],
         "F1": [("次", "F1_n", F1_PER_MIN), ("最长ms", "F1_max", F1_MAX_MS)], "F2": [("ms", "F2", F2_MS)], "F3": [("轮询", "F3", 0.0), ("连流", "F3_open", None)],
         "F4": [("%", "F4", F4_PCT)], "F5": [("请求", "F5", 0.0)],
@@ -2229,7 +2697,7 @@ def render_detail(code: str, now: float, rows: List[Dict[str, Any]], live: Optio
 
 # --- the loop --------------------------------------------------------------------------------------------------------------------------------------------
 class Watch:
-    def __init__(self, root: Path, copilot_home: Optional[Path] = None) -> None:
+    def __init__(self, root: Path, copilot_home: Optional[Path] = None, since_hours: float = START_HOURS) -> None:
         self.root = root
         self.cost = Cost()
         self.board = Board(root, self.cost)
@@ -2239,6 +2707,7 @@ class Watch:
         self.probe = Probe(self.cost)
         self.open = OpenTasks(root, self.cost)
         self.ext = Extensions(root, self.cost)
+        self.starts = Starts(root, self.cost, copilot_home, since_hours)
         self.track = MaxTrack()
         self.last_clean = -1e12
 
@@ -2269,6 +2738,7 @@ class Watch:
         s.open_tasks = self.open.poll(s.now)
         s.paused_tasks = self.open.paused
         s.ext = self.ext.poll(s.now, self.machine.view, self.open.names)  # the process table of this round's machine sample: not read again
+        s.starts = self.starts.poll(s.now, self.open, self.ext.presence.get(), self.board)  # presence.json and task.json: the reads E1 and B2 made (parsed only when changed)
         s.cop = self.cop.exists
         for kind in ("model", "first", "tool"):
             s.cop_vals[kind] = self.cop.values(s.now, kind)
@@ -2319,12 +2789,12 @@ def term_size() -> Tuple[int, int]:
     return size.columns, size.lines
 
 
-USAGE = "用法：harness-watch.py [文件夹] [--every 秒数（整数，不小于 5）] [--once] [--detail 代号]"
+USAGE = "用法：harness-watch.py [文件夹] [--every 秒数（整数，不小于 5）] [--once] [--detail 代号] [--since-hours 小时数（S1 看多久内建的任务，默认 3）]"
 
 
 def parse_args(args: List[str]) -> Tuple[Optional[Dict[str, Any]], str]:
     """(options, error). A wrong argument is one clear line, never a traceback."""
-    opts: Dict[str, Any] = {"every": 15, "once": False, "detail": None, "folder": None, "help": False}
+    opts: Dict[str, Any] = {"every": 15, "once": False, "detail": None, "folder": None, "help": False, "hours": START_HOURS}
     i = 0
     while i < len(args):
         a = args[i]
@@ -2338,6 +2808,15 @@ def parse_args(args: List[str]) -> Tuple[Optional[Dict[str, Any]], str]:
             if every < 5:
                 return None, f"--every 不能小于 5 秒（收到 {every}）：每一轮要读文件，太密会拖慢被看的机器"
             opts["every"] = every
+            i += 1
+        elif a == "--since-hours":
+            try:
+                hours = float(args[i + 1]) if i + 1 < len(args) else -1.0
+            except ValueError:
+                hours = -1.0
+            if not 0 < hours <= 24 * 365:
+                return None, "--since-hours 后面要一个正数（小时），例如 --since-hours 3"
+            opts["hours"] = hours
             i += 1
         elif a == "--once":
             opts["once"] = True
@@ -2375,7 +2854,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     now = time.time()
     if detail:
         clean_old(now)
-        watch = Watch(root)
+        watch = Watch(root, since_hours=opts["hours"])
         live: Optional[List[Dict[str, Any]]] = None
         code = detail.upper()
         prefixes = DEFS.get(code, ("", "", "", "", ()))[4]
@@ -2387,6 +2866,13 @@ def main(argv: Optional[List[str]] = None) -> int:
             watch.open.poll(now)
             ext = watch.ext.poll(now, watch.machine.view_of(taken[2]) if taken else None, watch.open.names)
             table = ext_lines(ext, cols, 20, False)
+        if code == "S1":  # every waiting task, read now; printed whole (one print, not a redraw)
+            watch.board.poll()
+            watch.open.poll(now)
+            found = watch.starts.poll(now, watch.open, watch.ext.presence.get(), watch.board)
+            lines = start_detail(found, max(MIN_COLS, min(cols, MAX_COLS))) or ["新任务起步：没有没起来的任务"]
+            print("\n".join(lines + [""] + render_detail(detail, now, read_record(now), None, cols)))
+            return 0
         if prefixes:
             snap = watch.board.poll()
             if snap["state"] == "ok":
@@ -2394,7 +2880,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                               key=lambda r: -min1(r)[1])
         print("\n".join(render_detail(detail, now, read_record(now), live, cols, extra=table)))
         return 0
-    watch = Watch(root)
+    watch = Watch(root, since_hours=opts["hours"])
     vt = sys.stdout.isatty() and enable_vt()
     watch.machine.prime()
     time.sleep(MACHINE_SAMPLE_S)

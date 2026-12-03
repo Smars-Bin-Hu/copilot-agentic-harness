@@ -583,3 +583,4 @@ a.sa-task:hover{text-decoration:underline}
 .sa-row.handled .sa-bub{border-color:var(--good-line)}
 .sa-row.handled .sa-what,.sa-row.handled .sa-nwords{opacity:.75}
 .sa-noundo{font-size:12px;color:var(--soft);cursor:help}
+.sa-help{align-self:center}

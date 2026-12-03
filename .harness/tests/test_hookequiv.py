@@ -55,6 +55,7 @@ HOOK_TESTS = (
 )
 # Not run by default, and why. `HOOKEQUIV_FILES=all` runs the routed ones of these too (about two hours with 5 at once).
 EXCLUDED: Dict[str, str] = {
+    "test_boardnumbers": "1.9.2 (U6): it writes Copilot session records and hook logs as fixtures for the numbers window; no call is judged, so there is nothing to compare",
     # time: minutes alone, with the service and the hook process both judging every call
     "test_c13_fr2": "30 minutes (850 calls); some of its tests send the call by a `hook` method of their own, with a language",
     "test_c13_f2": "over 25 minutes of calls (the SQL pack's cases)",

@@ -243,8 +243,8 @@ class WorkbenchPanelsLogicTests(unittest.TestCase):
         script = r"""
 const fs = require("fs"), assert = require("assert");
 const code = fs.readFileSync(process.argv[2], "utf8");
-const make = new Function("window", "document", "TEXT", "t", "h", "stateOf", "shownName", "clock", code + "\nreturn WBPANELS;");
-const W = make({matchMedia: null}, {documentElement: {classList: {contains: () => false}}}, {}, (k) => k, () => null, (row) => row.state, (row) => row.name, (s) => String(s));
+const make = new Function("window", "document", "TEXT", "t", "h", "stateOf", "shownName", "clock", "stateWord", code + "\nreturn WBPANELS;");
+const W = make({matchMedia: null}, {documentElement: {classList: {contains: () => false}}}, {}, (k) => k, () => null, (row) => row.state, (row) => row.name, (s) => String(s), (state) => "word." + state);
 """ + body
         with tempfile.TemporaryDirectory() as folder:
             file = Path(folder) / "check.js"

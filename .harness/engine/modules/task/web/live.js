@@ -65,14 +65,22 @@ const LIVE = (function () {
   const needLi = h("li", {class: "fi fi-need", hidden: ""}, h("i", {class: "dot hot"}), h("div", {class: "lv-need"}));
   const feed = h("ol", {class: "lv-feed"}, needLi);
   const calm = h("div", {class: "lv-empty", hidden: ""});
-  const stale = h("p", {class: "sub lv-stale", hidden: ""}, t("desk.live.stale"));
+  // 1.9.2 (F7): a small grey mark with a clock, not a red line, and only when the board really did not answer: a request that got no answer twice in a row, or the live link down for over 10 s (STALE, common.js).
+  // A slow answer is not stale. The words are in its hover; it goes at the next answer.
+  const stale = h("p", {class: "sub lv-stale", hidden: "", role: "status"}, uiIcon("clock", 13), h("span", null));
+  const showStale = () => {
+    const age = Math.max(STALE.age(), st.okAt ? Math.round((Date.now() - st.okAt) / 1000) : 0, 1);
+    stale.lastChild.textContent = t("state.stale", {n: age});
+    stale.hidden = false;
+  };
+  const lifeMark = h("span", {class: "lt-mark", hidden: "", "aria-hidden": "true"}, uiIcon("warn", 12));  // 1.9.2 (U8): stuck is a mark on Working, its hover on the word says how long the agent has been quiet
   const lifeLabel = h("span", {class: "lt-l"}), lifeSep = h("span", {class: "lt-s"}, " \u00b7 "), lifeRun = h("b", {class: "lt-r"}, h("span", {class: "st-time"}));
   const lifeDoing = h("span", {class: "lt-doing", hidden: ""});  // B15: what it does now, in a few words
   const lifeBack = h("button", {type: "button", class: "lt-back", hidden: "", "aria-expanded": "false"});  // B16: what runs on in the background; it opens to the list, a shell with Stop
   const backList = h("ul", {class: "lt-blist", hidden: ""});
   lifeBack.addEventListener("click", () => { backList.hidden = !backList.hidden; lifeBack.setAttribute("aria-expanded", String(!backList.hidden)); });
   document.addEventListener("keydown", (event) => { if (event.key === "Escape" && !backList.hidden) { backList.hidden = true; lifeBack.setAttribute("aria-expanded", "false"); lifeBack.focus({preventScroll: true}); } });
-  const life = h("div", {class: "lv-life calm"}, robot(), h("span", {class: "eq", "aria-hidden": "true"}, h("i"), h("i"), h("i"), h("i")), h("span", {class: "lt"}, lifeLabel, lifeSep, lifeRun), lifeDoing, lifeBack, backList);
+  const life = h("div", {class: "lv-life calm"}, robot(), h("span", {class: "eq", "aria-hidden": "true"}, h("i"), h("i"), h("i"), h("i")), h("span", {class: "lt"}, lifeLabel, lifeMark, lifeSep, lifeRun), lifeDoing, lifeBack, backList);
   // B9: the title of the round stays at the top once its start is scrolled away: the first sentence of the person's words, the time, credits and calls as they go. A click goes back to the start.
   const barText = h("span", {class: "rb-t"});
   const barStats = h("span", {class: "rb-s"});
@@ -1100,9 +1108,10 @@ const LIVE = (function () {
   function paintBar(data) {
     const me = st.head ? st.full.get(st.head) : null;
     const facts = data && data.round ? data.round : null;
-    const runningSince = data && data.started ? Date.parse(data.started) : NaN;
+    const state = data && data.bound ? stateNow() : null, work = state ? stateInfo(state, true) : null;
+    const runningSince = work ? (work.working && !isNaN(work.since) ? work.since + st.skew : NaN) : data && data.started ? Date.parse(data.started) : NaN;  // 1.9.2 (U8): the round runs on the one work clock, never on the turn that began last
     const took = rc.data && typeof rc.data.ms === "number" ? rc.data.ms : null;
-    const sig = JSON.stringify([me && me.text, facts, data && data.started, took, st.filter]);
+    const sig = JSON.stringify([me && me.text, facts, runningSince, took, st.filter]);
     if (sig !== barSig) {
       barSig = sig;
       setText(barText, me ? firstSentence(me.text) : "");
@@ -1267,20 +1276,48 @@ const LIVE = (function () {
   }
   earlier.addEventListener("click", loadOlder);
 
+  // 1.9.2 (U8): the task's one state, the same the list and the head draw: the store's row (the hub's, in the same frame the list gets it) or the live answer's `row`, whichever is newer (STATEV keeps the highest `state_v`).
+  // Null while neither is here (an older board, a saved page): the line then says what the chat says, as before.
+  function stateNow() {
+    const name = st.task ? st.task.split("/").pop() : "";
+    const stored = typeof STORE !== "undefined" && STORE.on() && name ? STORE.get(name) : null;
+    const rows = [stored && !stored.pending && stored.state_why !== undefined ? stored : null, st.row].filter(Boolean);
+    if (!rows.length) return null;
+    const taken = rows.map((row) => STATEV.take(row, name));
+    return taken[taken.length - 1];
+  }
+  const rowOfAnswer = (task, one) => ({name: task, state: one.state, state_why: one.why, state_v: one.v, working_since: one.since});
   function paintLife(data) {
     const bound = Boolean(data && data.bound);
-    const state = bound ? (st.starting ? "starting" : data.state) : "";
+    const row = bound ? stateNow() : null, info = row ? stateInfo(row, true) : null;
     life.hidden = !bound;
-    root.classList.toggle("is-busy", state === "busy" && !st.answer);  // the robot of the footer works only when the agent does
-    const asked = state === "busy" && st.answer;  // busy in the chat, but the agent waits for the person's answer on a held call: not "Working"
-    const waits = asked || state === "input" || (state === "idle" && st.needs.length > 0);  // the chat is idle, the task is not: a card above says what it waits for
-    setClass(life, "lv-life " + (state === "starting" ? "paused" : state === "error" ? "err" : state === "busy" && !asked ? "run" : waits ? "paused" : "calm"));
-    const when = state === "busy" && !asked && data.started ? Date.parse(data.started) : NaN;
-    setText(lifeLabel, asked ? t("desk.live.approval") : state === "starting" ? t("waits.starting") : state === "busy" ? t("desk.live.working") : waits ? t("desk.live.input") : state === "error" ? t("waits.error") : t("desk.live.idle"));
+    let asked, waits, state, when, doing, label, kind;
+    if (info) {  // the row's own state: Working (its first second included), Waits, Error, Paused, Quiet, No session
+      asked = info.state === "waiting" && st.answer;
+      kind = info.working ? "run" : info.state === "waiting" ? "paused" : info.state === "error" ? "err" : "calm";
+      label = info.word;
+      when = info.working && !isNaN(info.since) ? info.since + st.skew : NaN;  // the one clock: `working_since`, not the turn that began last (running() takes the server's clock to this page's)
+      doing = info.working ? (info.starting ? t("waits.starting") : data.activity || doingNow()) : info.state === "waiting" ? whyWord(info.why) : "";
+      root.classList.toggle("is-busy", info.working && !st.answer);
+      lifeMark.hidden = !info.stuck;
+      lifeLabel.title = info.stuck ? stuckTip(info) : "";
+    } else {
+      state = bound ? (st.starting ? "starting" : data.state) : "";
+      root.classList.toggle("is-busy", state === "busy" && !st.answer);  // the robot of the footer works only when the agent does
+      asked = state === "busy" && st.answer;  // busy in the chat, but the agent waits for the person's answer on a held call: not "Working"
+      waits = asked || state === "input" || (state === "idle" && st.needs.length > 0);  // the chat is idle, the task is not: a card above says what it waits for
+      kind = state === "starting" ? "paused" : state === "error" ? "err" : state === "busy" && !asked ? "run" : waits ? "paused" : "calm";
+      when = state === "busy" && !asked && data.started ? Date.parse(data.started) : NaN;
+      label = asked ? t("desk.live.approval") : state === "starting" ? t("waits.starting") : state === "busy" ? stateWord("working") : waits ? stateWord("waiting") : state === "error" ? stateWord("error") : stateWord("quiet");
+      doing = state === "busy" && !asked ? (data.activity || doingNow()) : "";
+      lifeMark.hidden = true;
+      lifeLabel.title = "";
+    }
+    setClass(life, "lv-life " + kind);
+    setText(lifeLabel, label);
     lifeSep.hidden = lifeRun.hidden = isNaN(when);
     if (!isNaN(when)) running(lifeRun, when); else stopped(lifeRun);
     // B15: while it works, what it does now: the host's own words when it gives some (loading plugins, settings), else the step that runs, else that it waits for the model
-    const doing = state === "busy" && !asked ? (data.activity || doingNow()) : "";
     lifeDoing.hidden = !doing;
     setText(lifeDoing, doing ? "\u00b7 " + doing : "");
     // B16: shells and subagents that run on after their call, after the round too
@@ -1335,12 +1372,14 @@ const LIVE = (function () {
   function onData(data) {
     if (!data) return;
     if (typeof data.now === "number") st.skew = data.now - Date.now();
-    if (data.same) { st.fails = 0; stale.hidden = true; return; }
+    st.okAt = Date.now();
+    if (data.same) { st.fails = 0; if (!STALE.age()) stale.hidden = true; return; }
     const changed = absorb(data);
     if (changed === null) return;  // a stub of an item the page does not have: the next question is for everything, at once
     st.rev = data.rev || "";
     st.data = data;
-    stale.hidden = true;
+    if (data.row && typeof data.row === "object" && st.task) st.row = rowOfAnswer(st.task.split("/").pop(), data.row);  // 1.9.2 (U8): the answer carries the task's state as the board's rows say it
+    if (!STALE.age()) stale.hidden = true;
     const keep = new Set(order());
     const same = !changed.size && st.nodes.size === keep.size && [...keep].every((id) => st.nodes.has(id));
     if (same) show(data, changed); else view(() => show(data, changed), (node) => node !== earlierLi && keep.has(node.dataset.id));
@@ -1372,12 +1411,13 @@ const LIVE = (function () {
       if (task !== st.task) return;  // another task was opened meanwhile
       st.fails = 0;
       try { onData(answer.live); } catch (error) { console.error("live:", error); throw error; }  // a fault of the drawing is said, not taken for a lost answer
-    }, () => { st.fails += 1; if (st.fails >= 2) stale.hidden = false; }).then(() => {
+    }, (error) => { if (error && error.offline) st.fails += 1; if (st.fails >= 2) showStale(); }).then(() => {  // 1.9.2 (F7): only a request that got no answer counts, not a refusal or a slow answer
       st.busy = false;
       const hurry = st.hurry; st.hurry = false;
       if (wanted() && !document.hidden && !st.timer) st.timer = setTimeout(loop, hurry ? 0 : st.fails ? SLOW : EVERY);
     });
   }
+  STALE.watch((on) => { if (on) { if (wanted()) showStale(); } else if (st.fails < 2) stale.hidden = true; });  // the live link is down (or back): the mark follows
   function kick() { syncWant(); if (wanted() && !document.hidden && !st.timer && !st.busy) st.timer = setTimeout(loop, 0); }
   document.addEventListener("visibilitychange", () => { syncWant(); if (document.hidden) { clearTimeout(st.timer); st.timer = 0; } else { st.arriveDue = true; kick(); } });
   if (typeof STORE !== "undefined") {
@@ -1392,7 +1432,8 @@ const LIVE = (function () {
     STORE.watch(() => {
       if (!STORE.on() || !st.task) return;
       const name = st.task.split("/").pop(), row = STORE.get(name);
-      if (st.storeName !== name) { st.storeName = name; st.storeV = row ? row.v : undefined; return; }
+      if (st.storeName !== name) { st.storeName = name; st.storeV = row ? row.v : undefined; st.storeSV = row ? row.state_v : undefined; return; }
+      if (row && !row.pending && row.state_v !== st.storeSV) { st.storeSV = row.state_v; if (st.data) { paintLife(st.data); paintBar(st.data); } }  // 1.9.2 (U8): the line and the bar follow the row in the frame the list does
       if (!row || row.pending || row.v === st.storeV) return;
       st.storeV = row.v;
       if (!wanted() || document.hidden || unseen()) return;

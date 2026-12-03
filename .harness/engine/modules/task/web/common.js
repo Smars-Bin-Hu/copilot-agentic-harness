@@ -105,6 +105,70 @@ const tag = (text, kind) => h("span", {class: "tag" + (kind ? " " + kind : "")},
 // The one state of a task is told by the server (tasklife.state_of): new, closed, paused, waiting, working, quiet, unheld.
 // A page that is not kept fresh cannot say "working" (the last five minutes it looked at are gone), so it says "quiet".
 function stateOf(row, live) { return row.state === "working" && !live ? "quiet" : row.state || "quiet"; }
+// 1.9.2 (U8): ONE state per task. The server decides it once per row build (tasklife.Shown: `state`, `state_why`, `state_v`, `working_since`); every place of the board draws these and nothing else: the list, the filters and
+// their counts, the badges, the head of the task page, its bottom line, the "This round" bar, Super, the graph, the pop-out. A page never works a state out of the chat's status or the marks.
+const STATE_WORDS = {working: "state.word.working", waiting: "state.word.waiting", error: "state.word.error", paused: "state.word.paused", quiet: "state.word.quiet", unheld: "state.word.unheld", closed: "state.word.closed", new: "state.word.new", broken: "state.word.broken"};
+// The one word of a state (R5). The reason is the hover or a small second word, never another word for the state.
+const stateWord = (state) => (STATE_WORDS[state] ? t(STATE_WORDS[state]) : t("state.word.quiet"));
+// What a row says of its state: `{state, why, word, working, starting, stuck, since, idle_s}`. A page that is not kept fresh cannot say "working" (stateOf).
+function stateInfo(row, live) {
+  const state = stateOf(row, live), why = String((row && row.state_why) || "");
+  const working = state === "working";
+  const since = working && row.working_since ? Date.parse(row.working_since) : NaN;  // the one clock of the work: from the server, never from a redraw
+  const starting = working && (why === "starting" || (!why && Boolean(row.starting && !row.starting.late)));
+  const stuck = working && why === "stuck";
+  return {state, why, word: stateWord(state), working, starting, stuck, since, idle_s: Number(row && row.idle_s) || 0};
+}
+// Stuck is a mark on Working: its hover says for how long the agent has been quiet.
+const stuckTip = (info) => t("state.stuck.tip", {n: Math.max(1, Math.floor(info.idle_s / 60))});
+// The reason a task waits, as a small second word (the hover has the long sentence): the `super.why.*` words, one table for the Super card and the pages.
+const WHY_WORDS = {confirm: "super.why.confirm", question: "super.why.question", asking: "super.why.asking", outbox: "super.why.outbox", autorun: "super.why.autorun", req: "super.why.req", plan: "super.why.plan", promote: "super.why.promote",
+  review: "super.why.review", recover: "super.why.recover", accept: "super.why.accept", commit: "super.why.commit", stopped: "", cancelled: "super.why.cancelled", error: "super.why.error",
+  "go-req": "super.why.go", "go-plan": "super.why.go", "go-promote": "super.why.go", "go-recover": "super.why.go", "go-review": "super.why.go"};
+const whyWord = (why) => (WHY_WORDS[why] ? t(WHY_WORDS[why]) : "");
+// A page keeps the highest `state_v` it saw for a task and never paints a lower one (a head and a bottom line that arrive out of order). `take(row)` gives the row to draw: the row itself, or, when it came late, a copy of it that
+// carries the state fields of the newest row seen (one copy for one row, so a list that compares rows by identity still can). A row with no `state_v` (a saved page, an older board) is drawn as it is.
+const STATEV = (function () {
+  const FIELDS = ["state", "state_why", "state_v", "working_since", "idle_s", "idle_at", "waiting", "waiting_why", "waiting_from", "waiting_since", "waited_s", "waiting_tip", "ask", "starting", "unheld_s", "paused_since"];
+  const seen = new Map(), copies = new WeakMap();
+  function take(row, name) {
+    const key = name || (row && (row.name || row.task)), v = row ? Number(row.state_v) : NaN;
+    if (!key || !isFinite(v)) return row;
+    const held = seen.get(key);
+    if (!held || v >= held.v) {
+      const fields = {};
+      for (const field of FIELDS) if (field in row) fields[field] = row[field];
+      seen.set(key, {v, fields});
+      return row;
+    }
+    let copy = copies.get(row);
+    if (!copy || copy.state_v !== held.v) { copy = Object.assign({}, row, held.fields); copies.set(row, copy); }
+    return copy;
+  }
+  return {take, seen: (name) => (seen.has(name) ? seen.get(name).v : NaN), forget: (name) => seen.delete(name)};
+})();
+// "Stale" (F7): not a red line when the board is slow, but a small mark when what a page shows is older than 10 s because the live link is down (`STORE.link()` is not "stream"): no news at all, or only the slow poll. A slow answer
+// is not stale. `STALE.age()` is the seconds (0: fresh); `STALE.watch(fn)` is told when it turns on or off (one timer of the page, only while there is something to watch).
+const STALE = (function () {
+  const LIMIT = 10;
+  let since = 0, timer = 0, was = 0;
+  const listeners = [];
+  const linked = () => typeof STORE !== "undefined" && STORE.on() && STORE.link() === "stream";
+  function age() {
+    if (typeof STORE === "undefined" || !STORE.on() || linked()) { since = 0; return 0; }
+    if (!since) since = Date.now();
+    const down = (Date.now() - since) / 1000;
+    const meta = typeof STORE.meta === "function" ? STORE.meta() : null, stamp = meta && meta.extra && meta.extra.as_of ? Date.parse(meta.extra.as_of) : NaN;
+    const old = isNaN(stamp) ? 0 : (Date.now() - stamp) / 1000;
+    return down >= LIMIT ? Math.round(Math.max(down, old)) : 0;
+  }
+  function tick() {
+    const now = age() > 0 ? 1 : 0;
+    if (now !== was) { was = now; for (const fn of listeners) { try { fn(now === 1); } catch (error) { /* a listener must not stop the others */ } } }
+  }
+  function watch(fn) { listeners.push(fn); if (!timer && typeof setInterval === "function") timer = setInterval(tick, 1000); }
+  return {age, watch, limit: LIMIT};
+})();
 // What a task waits for, in the language of the page. The server words it too (`row.waiting`), but a board that runs while the language is changed may still send the
 // old language for a while; the page's own table is always the one it shows. Waits with a detail in them (a command, a question, an environment) keep the server's words.
 const PLAIN_WAITS = ["plan", "promote", "recover", "review", "req", "commit", "stopped", "cancelled", "go-req", "go-plan", "go-promote", "go-recover", "go-review", "outbox", "asking", "accept"];
@@ -163,17 +227,17 @@ function stateTag(row, live) {
   return typeof INTENT !== "undefined" && row && row.name ? INTENT.wrap(node, row.name) : node;
 }
 function confirmedTag(row, live) {
-  const state = stateOf(row, live);
-  if (row.starting && !row.starting.late && live !== false) { const node = tag("", "run starting"); node.append(spinner(), t("waits.starting")); node.title = startingTip(row.starting); return node; }
+  const info = stateInfo(row, live);
+  if (info.starting && live !== false && row.status !== "closed") { const node = tag("", "run starting"); node.append(spinner(), info.word); node.title = row.starting ? startingTip(row.starting) : t("waits.starting"); return node; }  // 1.9.2 (U8): Working, from its first second; the spinner says it is starting
   const guard = live !== false && row.status === "open" && row.chat && row.chat.guard;  // (hook extension) the board did not send, or stopped the turn: the harness could not judge the calls
   if (guard && ["off", "nostart"].includes(guard.state)) { const node = tag(t("waits.notsent"), "hot"); node.title = guard.reason || ""; return node; }  // B1, B2: the yellow card of the task page
   if (guard && ["lost", "unjudged"].includes(guard.state)) { const node = tag(t("waits.error"), "bad"); node.title = guard.reason || ""; return node; }
-  if (state === "error") { const node = tag(t("waits.error"), "bad"); node.title = errorWords(row); return node; }
-  if (state === "waiting") { const node = tag(waitText(row), "hot long"); const tip = waitTip(row); if (tip) node.title = tip; return node; }
-  if (state === "working") return tag(t("board.state.working"), "good run");
-  if (state === "quiet") return tag(t("board.state.quiet"), "idle");
-  if (state === "unheld") { const node = tag(t("board.state.unheld"), "lost"); if (row.unheld_s !== null && row.unheld_s !== undefined) node.append(" \u00b7 ", liveClock(row.unheld_s)); return node; }
-  return tag(t("board.state." + state));
+  if (info.state === "error") { const node = tag(info.word, "bad"); node.title = errorWords(row); return node; }
+  if (info.state === "waiting") { const node = tag(info.word, "hot"); node.title = [waitText(row), waitTip(row)].filter(Boolean).join("\n"); return node; }
+  if (info.state === "working") { const node = tag(info.word, "good run"); if (info.stuck) node.title = stuckTip(info); return node; }
+  if (info.state === "quiet") return tag(info.word, "idle");
+  if (info.state === "unheld") { const node = tag(info.word, "lost"); if (row.unheld_s !== null && row.unheld_s !== undefined) node.append(" \u00b7 ", liveClock(row.unheld_s)); return node; }
+  return tag(info.word);
 }
 const card = (title, ...children) => h("div", {class: "card"}, title ? h("h2", null, title) : null, children);
 const reviewsText = (checks, fails) => t("report.kpi.reviews.value", {checks, fails});
@@ -342,6 +406,7 @@ function copyright() {
 // brain, chevron-down, info. An unknown name draws three dots. The size is set inline: page.css gives every <svg> the width of a chart.
 const UI_ICONS = {
   clock: [16, ["M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2z", "M8 4.8V8l2.2 1.4"]],
+  warn: [16, ["M8 2.2l6 10.6H2z", "M8 6.6v3M8 11.2h.01"]],  // 1.9.2 (U8): the mark of a stuck turn
   credits: [16, ["M3 4.6v6.8c0 1.1 2.2 2 5 2s5-.9 5-2V4.6M3 8c0 1.1 2.2 2 5 2s5-.9 5-2", "M13 4.6c0 1.1-2.2 2-5 2s-5-.9-5-2 2.2-2 5-2 5 .9 5 2z"]],
   hourglass: [16, ["M4 2h8M4 14h8", "M5 2c0 3.2 3 4.2 3 6s-3 2.8-3 6M11 2c0 3.2-3 4.2-3 6s3 2.8 3 6"]],
   plug: [16, ["M5.8 2v3M10.2 2v3M4 5h8v2.4a4 4 0 0 1-8 0z", "M8 11.4V14"]],

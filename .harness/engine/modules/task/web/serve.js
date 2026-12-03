@@ -127,6 +127,31 @@ const SERVE = (function () {
   // `opts` (front-end rework, forms): `cls` more classes of the window ("fm small|mid|big"), `focus` the node that gets the focus (a destructive window: Cancel).
   // The focus (RULES 14): `opts.focus`, else the first field, else the window itself; never the main button by itself (Enter must not act by surprise).
   // Every focus the window moves goes through HOVER.quietly: a window opened from the keyboard pops no hover card over its first field.
+  // 1.9.2 (U17): no decision window outlives its state. A window that asks something of one task ("Stop the agent?", Answer, Allow, Approve) is opened with `opts.guard = {task, why(row)}`. `why` gets the task's row of the store each time
+  // that row changes and answers "" while the window's action still applies, else the one line that says why it does not. The window then turns its buttons off and says the line where an error stands; the person closes it (Cancel, Esc).
+  // The cause of the walk test's Stop window that stayed open after the turn ended: the window was made from the row at the click and nothing watched the row after that; only the buttons of the page were redrawn with it.
+  const guards = new Set();
+  let guardWatch = false;
+  function guardAll() {
+    for (const one of [...guards]) {
+      if (!stack.includes(one.box)) { guards.delete(one); continue; }  // closed meanwhile
+      const row = STORE.get(one.task);
+      if (!row || row.pending) continue;
+      let line = "";
+      try { line = String(one.why(row) || ""); } catch (error) { line = ""; }
+      if (!line) continue;
+      guards.delete(one);
+      for (const button of one.box.querySelectorAll("button.primary, button.hot, button.fm-danger, button.live")) { button.disabled = true; button.classList.add("is-off"); button.title = line; }
+      const said = one.box.querySelector(".fm-foot .fm-err");
+      if (said) { said.classList.add("fm-moved"); said.setAttribute("role", "status"); said.replaceChildren(line); }
+      one.box.dataset.moved = "1";
+    }
+  }
+  function startGuard() {
+    if (guardWatch || typeof STORE === "undefined" || !STORE.on()) return;
+    guardWatch = true;
+    STORE.watch(guardAll);
+  }
   function dialog(children, informs, opts) {
     opts = opts || {};
     const box = h("div", {class: "dialog card" + (opts.cls ? " " + opts.cls : ""), tabindex: "-1", role: "dialog", "aria-modal": "true"}, children);
@@ -170,8 +195,10 @@ const SERVE = (function () {
       const typed = view.holds ? view.holds() : [...box.querySelectorAll("textarea, input:not([type=file]):not([type=checkbox]):not([type=radio])")].some((node) => node.value.trim());
       if (!typed) close();
     });
+    if (opts.guard && opts.guard.task && typeof opts.guard.why === "function") guards.add({box, task: opts.guard.task, why: opts.guard.why});  // 1.9.2 (U17): the window ends with the state it asks about
     const first = opts.focus || box.querySelector("input:not([type=checkbox]):not([type=radio]):not([type=file]):not([disabled]), textarea:not([disabled])") || box;
     quietly(() => first.focus({preventScroll: true}));
+    if (opts.guard) startGuard();
     const view = {box, close, holds: null, inform: () => { quiet.add(box); settle(); }, focus: (node) => quietly(() => node.focus({preventScroll: true}))};  // inform: a form that turned into a plain notice (New task, once sent)
     return view;
   }
@@ -486,6 +513,7 @@ const SERVE = (function () {
   // that names the choice and opens Model / Thinking effort / Context window (CHAT.modelPick), saved for the task before the approval goes (`/api/setting`).
   // `typed`, `nowake` and `why` are what a window that comes back after a late refusal starts with.
   const CODE_TITLES = {"approve-plan": "ui.form.code.plan", "confirm-req": "ui.form.code.req", "approve-promote": "ui.form.code.promote"};
+  const WAIT_OF = {"approve-plan": "plan", "confirm-req": "req", "approve-promote": "promote"};  // the wait each of these approvals answers (tasklife `waiting_why`)
   const READ = {"approve-plan": ["plan", "ui.form.code.read.plan"], "confirm-req": ["req", "ui.form.code.read.req"]};
   const WAKES = ["approve-plan", "confirm-req", "approve-promote"];  // the approvals after which the board wakes the agent with a message
   function codeOf(ask) {  // the code the server asks for, read from its question ("…, type K7QD (anything else cancels): "): the last word of capitals and digits
@@ -513,12 +541,13 @@ const SERVE = (function () {
     view = dialog([top.node,
       read ? h("p", {class: "fm-readline"}, readLink(t(read[1]), row.name, read[0], screen.join("\n"), () => view)) : screen.length ? [disclose(t("ui.form.code.what"), list), list] : null,
       h("label", {class: "fm-field"}, h("span", {class: "fm-label"}, asked ? t("ui.form.code.type", {code: asked}) : data.result.ask || t("board.serve.code")), input, wrong),
-      pick ? pick.node : null, quietRow, foot(said, [no, yes])], false, {cls: "fm mid", focus: input});
+      pick ? pick.node : null, quietRow, foot(said, [no, yes])], false, {cls: "fm mid", focus: input, guard: WAIT_OF[item.action] ? {task: row.name, why: (now) => (now.waiting_why === WAIT_OF[item.action] ? "" : t("dialog.moved.approve"))} : undefined});  // 1.9.2 (U17): decided in another tab, or the state moved on: the window says so
     const right = () => !asked || input.value.trim().toUpperCase() === asked.toUpperCase();
     const sync = () => {
       const ok = Boolean(input.value.trim()) && right();
-      yes.disabled = !ok || yes.classList.contains("fm-wait");
-      yes.title = ok ? "" : t(input.value.trim() ? "ui.form.code.wrong" : "ui.form.code.missing");
+      const moved = Boolean(view && view.box.dataset.moved);  // 1.9.2 (U17): the state moved on: the button stays off
+      yes.disabled = !ok || moved || yes.classList.contains("fm-wait");
+      if (!moved) yes.title = ok ? "" : t(input.value.trim() ? "ui.form.code.wrong" : "ui.form.code.missing");
       if (right()) wrong.hidden = true;
       if (pick) pick.enable(!(quiet && quiet.checked));
     };

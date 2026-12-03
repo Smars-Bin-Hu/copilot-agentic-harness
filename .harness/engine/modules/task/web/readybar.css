@@ -15,3 +15,7 @@ html[lang="zh"] .rd-grp{letter-spacing:.06em;text-transform:none;font-size:12px}
 .rd-fix{flex:none;margin:0}
 html.rd-red .vs-banner{display:none}  /* the red block says it already */
 @media (max-width:640px){.rd-bar{padding:12px 14px}.rd-li{display:grid;grid-template-columns:8px minmax(0,1fr);align-items:start;gap:6px 12px}.rd-li .rd-dot{margin-top:7px}.rd-fix{grid-column:2;justify-self:start}}
+/* 1.9.2 (F7): the host is restarting: a neutral note with a turning circle, not the red alarm. */
+.rd-soft{background:var(--flat);border:1px solid var(--line)}
+.rd-soft h3 .spin{margin:0;flex:none}
+.rd-soft .rd-grp{color:var(--soft)}

@@ -463,3 +463,9 @@ button.lt-back{background:none;font:12px var(--sans);cursor:pointer}
 .rp-skill-s .rp-skill-find{-webkit-appearance:none;appearance:none;padding:0;border:0;border-radius:0;box-shadow:none}
 .rp-skill-s:focus-within{border-color:var(--soft)}
 .lv-tools-static{margin:6px 0 8px}
+/* 1.9.2 (U8, F7): the stuck mark of the bottom line, and the stale mark: a grey line with a clock, not a red alarm. */
+.lt-mark{margin-left:4px;vertical-align:-2px}
+.lt-mark[hidden]{display:none}
+.lv-stale{display:flex;align-items:center;gap:6px;color:var(--soft);font-size:12px}
+.lv-stale[hidden]{display:none}
+.lv-stale svg{flex:none}

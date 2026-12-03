@@ -100,15 +100,13 @@ const TASKWIN = (function () {
     const rows = rowsOf ? rowsOf() || [] : [];
     return rows.find((row) => row && (row.name === name || row.task === name)) || null;
   }
-  function lookOf(row) {  // {kind: wait | work | err | idle, word, waits: seconds or null}
-    if (!row) return {kind: "idle", word: t("board.state.quiet"), waits: null};
-    const state = stateOf(row, true);
-    if (state === "error" || state === "broken") return {kind: "err", word: t("waits.error"), waits: null};
-    if (row.status === "open" && row.waiting_why && !String(row.waiting_why).startsWith("go-") && !row.paused_since) return {kind: "wait", word: t("super.wb.st.wait"), waits: typeof row.waited_s === "number" ? row.waited_s : null};
-    if (state === "working") return {kind: "work", word: t("board.state.working"), waits: null};
-    if (row.status === "closed") return {kind: "idle", word: t("board.state.closed"), waits: null};
-    const WORDS = {paused: "board.state.paused", new: "board.state.new", unheld: "board.state.unheld", closed: "board.state.closed"};  // written out: a search for a key finds its place
-    return {kind: "idle", word: t(WORDS[row.paused_since ? "paused" : state] || "board.state.quiet"), waits: null};
+  function lookOf(row) {  // {kind: wait | work | err | idle, word, waits: seconds or null}; 1.9.2 (U8): the row's own state and its one word (common.js stateInfo), as the list says it
+    if (!row) return {kind: "idle", word: stateWord("quiet"), waits: null};
+    const info = stateInfo(STATEV.take(row), true);
+    if (info.state === "error" || info.state === "broken") return {kind: "err", word: info.word, waits: null};
+    if (row.status === "open" && info.state === "waiting") return {kind: "wait", word: info.word, waits: typeof row.waited_s === "number" ? row.waited_s : null};
+    if (info.state === "working") return {kind: "work", word: info.word, waits: null};
+    return {kind: "idle", word: info.word, waits: null};
   }
   // The hover card of a task's avatar (common.js reads the title): the full name, its state (how long it waits), how to close it.
   function tipOf(name, look) {

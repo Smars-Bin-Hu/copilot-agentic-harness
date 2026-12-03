@@ -64,9 +64,9 @@ const WBPANELS = (function () {
   // The look of a task's state: wait (amber), work (green), err (red), idle (grey).
   function kindOf(row) {
     if (handedOff(row)) return "work";  // 1.8.50: a closed task just handed to an agent: it is on its way
-    const state = stateOf(row, true);
+    const state = stateOf(row, true);  // 1.9.2 (U8): the row's own state, as the list says it (a go-* mark waits too; a paused task rests)
     if (state === "error" || state === "broken") return "err";
-    if (row.status === "open" && row.waiting_why && !String(row.waiting_why).startsWith("go-") && !row.paused_since) return "wait";
+    if (state === "waiting") return "wait";
     if (state === "working") return "work";
     return "idle";
   }
@@ -187,11 +187,10 @@ const WBPANELS = (function () {
     };
   }
   function wordOf(info) {  // the state as a word (no time: the time is a cell that runs)
-    const state = info.row.state;
-    if (info.kind === "err") return t("waits.error");
-    if (info.kind === "wait") return t("super.wb.st.wait");
-    if (info.kind === "work") return t(startingOf(info.row) ? "waits.starting" : "board.state.working");  // 1.8.50: sent, the agent not seen to start yet
-    return has("board.state." + state) ? t("board.state." + state) : t("board.state.quiet");
+    if (info.kind === "err") return stateWord("error");  // 1.9.2 (U8): one word per state, the list's
+    if (info.kind === "wait") return stateWord("waiting");
+    if (info.kind === "work") return stateWord("working");  // starting and stuck are marks on it, not other words
+    return stateWord(stateOf(info.row, true));
   }
   // The reasons to look at a task, the worst first: [{sev, text}]. Error 0, stuck 1, a full context 1.5, the gate 2, a context from 70% 3, repeat 4, cost 5, idle 6.
   function looksOf(info) {
@@ -277,7 +276,8 @@ const WBPANELS = (function () {
         const group = byKind(list, kind);
         if (!group.length) continue;
         const open = fold[kind];
-        kids.append(h("button", {type: "button", class: "wbp-grp " + KC(kind), "data-wbp-fold": kind, "aria-expanded": open ? "true" : "false"}, h("span", null, (open ? "▾ " : "▸ ") + t(GRP[kind])), h("b", null, String(group.length))));
+        const put = kind === "idle" ? group.filter((info) => stateOf(info.row, true) === "paused").length : 0;  // 1.9.2 (U8): the Resting group holds the paused ones too; its hover says how many are put aside (the list's Paused filter)
+        kids.append(h("button", {type: "button", class: "wbp-grp " + KC(kind), "data-wbp-fold": kind, "aria-expanded": open ? "true" : "false", title: put ? t("super.head.paused", {n: put}) : null}, h("span", null, (open ? "▾ " : "▸ ") + t(GRP[kind])), h("b", null, String(group.length))));
         if (open) for (const info of group) kids.append(...taskRow(info));  // a folded group is not drawn
       }
       const head = h("div", {class: "wbp-root"}, h("span", {class: "wbp-bot", "aria-hidden": "true"}), h("b", null, t("super.name")), h("span", {class: "wbp-w"}, t("super.wb.tree.watches", {n: list.length})));

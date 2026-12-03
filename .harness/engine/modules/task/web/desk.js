@@ -759,14 +759,20 @@
   const BRAIN = ["M6 2.8a2 2 0 0 0-2 2 2.2 2.2 0 0 0-1.4 3.4A2.2 2.2 0 0 0 4.4 12a2 2 0 0 0 3.1 1V3.6A2 2 0 0 0 6 2.8z", "M10 2.8a2 2 0 0 1 2 2 2.2 2.2 0 0 1 1.4 3.4 2.2 2.2 0 0 1-1.8 3.8 2 2 0 0 1-3.1 1V3.6A2 2 0 0 1 10 2.8z"];
   const CHECK = ["M3.5 8.5l3 3 6-7"];
   // The state: a dot and one word (RULES 3). The long words of the state and their reason are the hover card; a press on its way still shows beside it (INTENT).
+  // 1.9.2 (U8): the word is the state's one word (common.js `stateWord`, the same on the list, Super and the bottom line); a stuck turn is a mark on Working, a down live link a small clock (F7).
   const STATE_KINDS = [["starting", "starting"], ["bad", "failed"], ["hot", "waits"], ["run", "working"], ["idle", "quiet"], ["lost", "nosession"]];
+  const KIND_STATE = {done: "closed", new: "new", paused: "paused", starting: "working", failed: "error", waits: "waiting", working: "working", quiet: "quiet", nosession: "unheld"};
   function stateMark(row, live) {
-    const plain = confirmedTag(row, live);
+    const plain = confirmedTag(row, live), info = stateInfo(row, live);
     const long = plain.textContent.trim(), why = plain.title && plain.title !== long ? plain.title : "";
-    let kind = row.status === "closed" ? "done" : row.status === "new" ? "new" : row.paused_since ? "paused" : "";
+    let kind = row.status === "closed" ? "done" : row.status === "new" ? "new" : row.paused_since || info.state === "paused" ? "paused" : "";
     if (!kind) { const hit = STATE_KINDS.find(([cls]) => plain.classList.contains(cls)); kind = hit ? hit[1] : "quiet"; }
-    const node = h("span", {class: "tk-st k-" + kind, tabindex: "0", title: [long, why].filter(Boolean).join("\n")},
-      kind === "done" ? icon(CHECK, 13) : kind === "starting" ? spinner() : h("i", {class: "tk-st-d"}), h("span", {class: "tk-st-w"}, t("desk.rw.state." + kind)));
+    if (info.state === "broken" && kind === "quiet") kind = "failed";
+    const word = info.state === "broken" && kind === "failed" ? info.word : stateWord(KIND_STATE[kind]);
+    const stale = STALE.age();
+    const node = h("span", {class: "tk-st k-" + kind + (stale ? " is-stale" : ""), tabindex: "0", title: [word === long ? "" : long, why, info.stuck ? stuckTip(info) : "", stale ? t("state.stale", {n: stale}) : ""].filter(Boolean).join("\n") || word},
+      kind === "done" ? icon(CHECK, 13) : kind === "starting" ? spinner() : h("i", {class: "tk-st-d"}), h("span", {class: "tk-st-w"}, word),
+      info.stuck ? h("span", {class: "tk-st-mark", "aria-hidden": "true"}, uiIcon("warn", 12)) : null, stale ? h("span", {class: "tk-st-stale", "aria-hidden": "true"}, uiIcon("clock", 11)) : null);
     return typeof INTENT !== "undefined" && row && row.name ? INTENT.wrap(node, row.name) : node;
   }
   // The context, only when it fills: a gauge and the percent; the card is the one of the old bar.
@@ -892,7 +898,7 @@
       ui.nameEdit.hidden = !(served() && !desk.past && !saved);
       document.title = t("desk.title", {name: shown});
     }
-    const state = stateMark(desk, live);
+    const state = stateMark(STATEV.take(desk), live);  // 1.9.2 (U8): never an older state than the page saw (the store's row may have been newer)
     ui.state.set(state.className + "|" + state.textContent + "|" + state.title, () => state);
 
     const found = desk.stages && desk.status !== "new" ? Status.stages(desk, live) : null;
@@ -3309,12 +3315,12 @@
   draw(false);
   // 1.9.x views: begin
   // The state in the header, drawn from the store's row of this task in the frame the row changes, before /api/desk answers. The next drawing of the page puts the server's own state back.
-  const STATE_KEYS = ["state", "waiting", "waiting_why", "waiting_tip", "ask", "waited_s", "starting", "unheld_s"];
+  const STATE_KEYS = ["state", "state_why", "state_v", "working_since", "idle_s", "waiting", "waiting_why", "waiting_from", "waiting_tip", "ask", "waited_s", "starting", "unheld_s", "paused_since"];  // 1.9.2 (U8): the server's one state travels with its version and its clock
   function paintStoreState(row) {
     if (desk.past || !ui.state) return;
     const over = {};
     for (const key of STATE_KEYS) if (key in row) over[key] = row[key];
-    const state = stateMark(Object.assign({}, desk, over), served());
+    const state = stateMark(STATEV.take(Object.assign({}, desk, over)), served());
     ui.state.set(state.className + "|" + state.textContent + "|" + state.title, () => state);
   }
   // 1.9.x views: end

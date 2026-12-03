@@ -26,7 +26,9 @@ function homeMark() {
 }
 
 (function () {
-  let rows = DATA.rows;
+  let raw = DATA.rows;  // what the board sent; `rows` is what is drawn: the same rows, but a row that came with an older state than the page saw carries the newer one (STATEV)
+  let rows = raw.map((row) => STATEV.take(row));
+  let shifting = "";  // 1.9.2 (U16): the name of the Off work / Back to work call that is on its way; the list is not drawn anew until it is done (releaseShift)
   let making = DATA.making || [];  // 1.8.5: tasks whose chat the board made and whose agent has not made the task yet: [{name, kind, since}]
   let hidden = DATA.hidden || 0;
   let partial = false;  // the hub's first picture holds the open tasks only: the closed ones are still loading (STORE.read().partial)
@@ -69,7 +71,7 @@ function homeMark() {
     if (row.status === "closed") return "closed";
     if (needs(row)) return "needs";
     const state = stateOf(row, live);
-    if (state === "working" || (row.starting && !row.starting.late && live)) return "work";
+    if (state === "working") return "work";
     return "rest";
   }
   // The pose of the robot (lobby.js): it says the state, the word beside it says it too (for a person who cannot tell poses apart).
@@ -80,27 +82,26 @@ function homeMark() {
     if (errored(row)) return "err";
     if (state === "waiting") return row.waiting_why === "tests" ? "tests" : "you";
     if (state === "unheld") return "lost";
-    return state === "working" || (row.starting && !row.starting.late && live) ? "work" : "idle";
+    return state === "working" ? "work" : "idle";
   }
-  // The one dot and one word of a row (RULES 3). The long sentence is the hover card of the word.
+  // The one dot and one word of a row (RULES 3), from the row's one state (1.9.2, U8: common.js `stateInfo`, the same word on every page). The reason is the hover; a stuck turn is a mark on Working. [class, word, hover, mark]
   function wordOf(row) {
-    const state = stateOf(row, live);
-    if (row.starting && !row.starting.late && live && row.status !== "closed") return ["running", t("br.word.starting"), startingTip(row.starting)];
+    const info = stateInfo(row, live), state = info.state;
+    if (row.status !== "closed" && info.starting) return ["working", info.word, row.starting ? startingTip(row.starting) : t("waits.starting"), "spin"];
     const guard = live && row.status === "open" && row.chat && row.chat.guard;
     if (guard && ["off", "nostart"].includes(guard.state)) return ["waits", t("waits.notsent"), guard.reason || ""];
-    if (guard && ["lost", "unjudged"].includes(guard.state)) return ["failed", t("br.word.error"), guard.reason || ""];
-    if (state === "error") return ["failed", t("br.word.error"), errorWords(row)];
-    if (state === "waiting") return ["waits", t("br.word.waits"), [waitText(row), waitTip(row)].filter(Boolean).join("\n")];
-    if (row.status === "closed") return ["done", t("br.word.closed"), t("board.state.closed")];
-    if (state === "working") {  // the run clock of the latest turn (status.js runMark) is in this card
-      const since = row.chat && row.chat.state === "busy" && row.chat.started_at ? Date.parse(row.chat.started_at) : NaN;
-      return ["working", t("br.word.working"), t("board.state.working") + (isNaN(since) ? "" : "\n" + t("board.status.run", {time: clock(Math.max(0, (Date.now() - since) / 1000))}))];
+    if (guard && ["lost", "unjudged"].includes(guard.state)) return ["failed", stateWord("error"), guard.reason || ""];
+    if (state === "error") return ["failed", info.word, errorWords(row)];
+    if (state === "waiting") return ["waits", info.word, [whyWord(row.waiting_why), waitText(row), waitTip(row)].filter(Boolean).join("\n")];
+    if (row.status === "closed") return ["done", stateWord("closed"), t("board.state.closed")];
+    if (state === "working") {  // the one clock of the work (`working_since`) is in this card; it does not start again with a new turn of the same task
+      return ["working", info.word, (info.stuck ? stuckTip(info) : t("board.state.working")) + (isNaN(info.since) ? "" : "\n" + t("board.status.run", {time: clock(Math.max(0, (Date.now() - info.since) / 1000))})), info.stuck ? "stuck" : ""];
     }
-    if (state === "paused") return ["paused", t("br.word.paused"), t("board.state.paused") + (row.paused_since ? " · " + when(row.paused_since, 0, 16) : "")];
-    if (state === "unheld") return ["quiet", t("br.word.unheld"), t("board.state.unheld") + (row.unheld_s !== null && row.unheld_s !== undefined ? " · " + clock(row.unheld_s) : "") + (row.chat && row.chat.why ? "\n" + t("board.vs.why." + row.chat.why) : "")];
-    if (state === "broken") return ["failed", t("br.word.broken"), t("board.state.broken")];
-    if (state === "new") return ["quiet", t("br.word.new"), t("board.state.new")];
-    return ["quiet", t("br.word.quiet"), t("board.state.quiet")];
+    if (state === "paused") return ["paused", info.word, t("board.state.paused") + (row.paused_since ? " · " + when(row.paused_since, 0, 16) : "")];
+    if (state === "unheld") return ["quiet", info.word, t("board.state.unheld") + (row.unheld_s !== null && row.unheld_s !== undefined ? " · " + clock(row.unheld_s) : "") + (row.chat && row.chat.why ? "\n" + t("board.vs.why." + row.chat.why) : "")];
+    if (state === "broken") return ["failed", info.word, t("board.state.broken")];
+    if (state === "new") return ["quiet", info.word, t("board.state.new")];
+    return ["quiet", info.word, t("board.state.quiet")];
   }
 
   // --- the list: what is shown, in which order ----------------------------------------------------------------------------
@@ -344,7 +345,10 @@ function homeMark() {
   }
   function stateCell(row, inNeeds) {
     const word = wordOf(row);
-    const node = h("span", {class: "sdw " + word[0], tabindex: "0", title: word[2] || word[1]}, word[0] === "done" ? uiIcon("check", 13) : null, inNeeds && word[0] === "waits" ? h("span", {class: "sr-only"}, word[1]) : word[1]);
+    const stale = STALE.age();  // 1.9.2 (F7): the live link is down: the word is the last the board gave, with a small mark instead of a red line
+    const node = h("span", {class: "sdw " + word[0] + (word[3] === "spin" ? " starting" : "") + (stale ? " is-stale" : ""), tabindex: "0", title: [word[2] || word[1], stale ? t("state.stale", {n: stale}) : ""].filter(Boolean).join("\n")},
+      word[0] === "done" ? uiIcon("check", 13) : word[3] === "spin" ? spinner() : null, inNeeds && word[0] === "waits" ? h("span", {class: "sr-only"}, word[1]) : word[1],
+      word[3] === "stuck" ? h("span", {class: "sdw-mark", "aria-hidden": "true"}, uiIcon("warn", 12)) : null, stale ? h("span", {class: "sdw-stale", "aria-hidden": "true"}, uiIcon("clock", 11)) : null);
     return typeof INTENT !== "undefined" && row.name ? INTENT.wrap(node, row.name) : node;
   }
   function waitCell(row) {
@@ -481,7 +485,7 @@ function homeMark() {
   }
   function follow() {
     const data = storeData();
-    if (openMenu) { later = data; return; }
+    if (openMenu || shifting) { later = data; return; }
     later = null;
     apply(data);
   }
@@ -524,6 +528,18 @@ function homeMark() {
   // --- Off work and back to work (M38-2): one icon button that flips. Every open task that waits for the person, or is not at work, is paused at once, and later only those are taken back.
   // A task under autorun, and one really at work, is left. Served, the button acts; a page on disk copies the command. Both show when both have something to do.
   const shift = h("span", {class: "shift"});
+  // 1.9.2 (U16): while one Off work / Back to work is on its way (`shifting` holds its name) the board draws nothing new (`follow`): the counts of the two buttons and the order of the rows stay as they were when it was pressed.
+  // When the call is done and the store holds no live mark of it (4 s at most), the list is drawn once with the final rows and counts.
+  function releaseShift(action) {
+    const began = Date.now();
+    const check = () => {
+      const open = stored() && STORE.marks("", action).some((item) => STORE.live(item) && item.state !== "done");
+      if (open && Date.now() - began < 4000) { setTimeout(check, 200); return; }
+      shifting = "";
+      follow();
+    };
+    check();
+  }
   const said = h("div", {class: "sub shift-said"});
   const canShift = typeof SERVE !== "undefined" && SERVE.runs("pause");
   const realWait = (row) => !!row.waiting_why && !String(row.waiting_why).startsWith("go-") && !(row.starting && !row.starting.late);  // the rule of Python's `tasklife.waits_for_person`
@@ -537,11 +553,13 @@ function homeMark() {
       node.addEventListener("click", () => {
         if (!canShift) { copyCommand(node, cli + " task " + action); return; }
         node.disabled = true;
+        shifting = action;  // 1.9.2 (U16): the counts and the rows keep what they show until the whole action is done; they change once, then
         ACTIONS.call("/api/act", {action, task: "", step: "act"}, {act: action}).then((data) => {
           const board = (data && data.result && data.result.board) || {};
           said.textContent = board.text || (data && data.result && data.result.next) || ""; said.title = board.tip || "";
+          releaseShift(action);
           return refresh();
-        }, (error) => { said.textContent = error.message || String(error); said.title = ""; node.disabled = false; });
+        }, (error) => { said.textContent = error.message || String(error); said.title = ""; node.disabled = false; releaseShift(action); });
       });
       return node;
     };
@@ -697,7 +715,7 @@ function homeMark() {
   const ids = new WeakMap();
   let nextId = 0, listAsleep = false, seen = new Map(), touched = new Set();
   const identity = (row) => { let id = ids.get(row); if (!id) { id = ++nextId; ids.set(row, id); } return id; };
-  const rowSig = (row, zone) => [stored() ? identity(row) : JSON.stringify(row), typeof INTENT !== "undefined" ? INTENT.sigOf(row.name) : "", touched.has(row.name) ? 1 : 0, selected.has(row.name) ? 1 : 0, view.select ? 1 : 0, zone, canArchive ? 1 : 0, archiveTo, current ? 1 : 0].join("|");
+  const rowSig = (row, zone) => [stored() ? identity(row) : JSON.stringify(row), STALE.age() ? 1 : 0, typeof INTENT !== "undefined" ? INTENT.sigOf(row.name) : "", touched.has(row.name) ? 1 : 0, selected.has(row.name) ? 1 : 0, view.select ? 1 : 0, zone, canArchive ? 1 : 0, archiveTo, current ? 1 : 0].join("|");
   function drawList() {
     if (canArchive) DATA.serve.archive_to = archiveTo;
     paintStamp();
@@ -824,6 +842,7 @@ function homeMark() {
   }
   let listOld = true;
   function draw() { listOld = true; drawView(); drawShift(); drawBadge(); }
+  STALE.watch(() => draw());  // 1.9.2 (F7): the live link went down for 10 s (or came back): the words of the rows get (or lose) the stale mark
   function drawView() {
     if (mode !== "list" || !listOld) return;
     listOld = false;
@@ -882,8 +901,8 @@ function homeMark() {
     if (superView) (workbench || superView).setVscode(data.vscode);
     if (DATA.serve) { DATA.serve.kb_found = data.kb_found; DATA.serve.space = data.space; }
     const text = JSON.stringify([data.hidden, data.vscode || null, data.making || [], Boolean(data.partial), data.kb_found || null]) + "|" + (data.intents || "");
-    const sameRows = data.rows === rows || (data.rows.length === rows.length && (stored() ? data.rows.every((row, at) => row === rows[at]) : JSON.stringify(data.rows) === JSON.stringify(rows)));
-    if (text !== shown || !sameRows) { partial = Boolean(data.partial); rows = data.rows; making = data.making || []; hidden = data.hidden; vscode = data.vscode || null; shown = text; draw(); } else { paintStamp(); paintSpace(data.space); paintSystems(); }
+    const sameRows = data.rows === raw || (data.rows.length === raw.length && (stored() ? data.rows.every((row, at) => row === raw[at]) : JSON.stringify(data.rows) === JSON.stringify(raw)));
+    if (text !== shown || !sameRows) { partial = Boolean(data.partial); raw = data.rows; rows = raw.map((row) => STATEV.take(row)); making = data.making || []; hidden = data.hidden; vscode = data.vscode || null; shown = text; draw(); } else { paintStamp(); paintSpace(data.space); paintSystems(); }
   }
   if (typeof SERVE !== "undefined") {
     SERVE.start(app);

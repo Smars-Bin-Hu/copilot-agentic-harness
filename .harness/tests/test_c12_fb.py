@@ -587,24 +587,29 @@ class BoardClosesByItselfTests(AcceptCase):
 class FooterOfTheLiveTabTests(unittest.TestCase):
     def test_a_busy_chat_whose_agent_waits_on_a_held_call_does_not_say_working(self) -> None:
         """C12 TB-15: the header said "an outside call waits for your approval" and the foot said "Working . 54 s"."""
-        source = between((WEB / "live.js").read_text(encoding="utf-8"), "  function paintLife(data) {", "  // The calm states")
+        source = between((WEB / "live.js").read_text(encoding="utf-8"), "  // 1.9.2 (U8): the task's one state, the same the list and the head draw", "  // The calm states")
         script = r"""
 const assert = require("assert");
 const t = (key) => key;
 const st = {needs: [], answer: false};
 const classes = new Set();
 const root = {classList: {toggle(name, on) { if (on) classes.add(name); else classes.delete(name); }}};
-const life = {hidden: false}, lifeLabel = {}, lifeSep = {hidden: false}, lifeRun = {hidden: false};
+const life = {hidden: false}, lifeLabel = {}, lifeSep = {hidden: false}, lifeRun = {hidden: false}, lifeMark = {hidden: true};
+const stateWord = (state) => "word." + state;  // common.js: the one word of a state (here its key)
+const whyWord = (why) => (why ? "why." + why : "");
+const stuckTip = () => "stuck";
+const STATEV = {take: (row) => row};
+const stateInfo = (row) => ({state: row.state, why: row.state_why || "", word: stateWord(row.state), working: row.state === "working", starting: row.state_why === "starting", stuck: row.state_why === "stuck", since: row.working_since ? Date.parse(row.working_since) : NaN});
 let kind = "", label = "", clock = "";
 const setClass = (node, value) => { kind = value; }, setText = (node, value) => { if (node === lifeLabel) label = value; };  // lifeDoing and lifeBack (B15/B16) are set too
 const running = () => { clock = "run"; }, stopped = () => { clock = "stop"; };
 const lifeDoing = {hidden: false}, lifeBack = {hidden: false}, backList = {hidden: false, dataset: {}, replaceChildren() {}};  // B15/B16: what it does now, shells that run on
 const order = () => [], wordOf = () => "";
-st.full = new Map();
+st.full = new Map(); st.skew = 0; st.task = "t/a";
 """ + source + r"""
 const busy = {bound: true, state: "busy", started: "2026-11-08T10:00:00Z"};
 paintLife(busy);
-assert.strictEqual(label, "desk.live.working");
+assert.strictEqual(label, "word.working");
 assert.ok(kind.includes("run") && classes.has("is-busy") && clock === "run");
 st.answer = true;  // the agent sits in `harness wait --approval`
 paintLife(busy);
@@ -612,10 +617,24 @@ assert.strictEqual(label, "desk.live.approval");
 assert.ok(kind.includes("paused") && !classes.has("is-busy") && clock === "stop" && lifeRun.hidden);
 st.answer = false;
 paintLife({bound: true, state: "idle"});
-assert.strictEqual(label, "desk.live.idle");
+assert.strictEqual(label, "word.quiet");
 st.answer = true;  // a wait without a busy chat changes nothing
 paintLife({bound: true, state: "idle"});
-assert.strictEqual(label, "desk.live.idle");
+assert.strictEqual(label, "word.quiet");
+// 1.9.2 (U8): with the row's own state the line says that state and nothing else, whatever the chat says
+st.answer = false;
+st.row = {name: "a", state: "waiting", state_why: "accept", state_v: 5, working_since: ""};
+paintLife(busy);  // the chat is busy (the turn is still writing), the task waits: the line says Waits, with its reason as the second word, and no running clock
+assert.strictEqual(label, "word.waiting");
+assert.ok(kind.includes("paused") && !classes.has("is-busy") && clock === "stop" && lifeRun.hidden && lifeMark.hidden);
+st.row = {name: "a", state: "working", state_why: "turn", state_v: 6, working_since: "2026-11-08T10:00:00Z"};
+paintLife({bound: true, state: "idle"});  // the chat says idle, the row says Working: the row wins; the clock runs from `working_since`
+assert.strictEqual(label, "word.working");
+assert.ok(kind.includes("run") && classes.has("is-busy") && clock === "run" && !lifeRun.hidden);
+st.row = {name: "a", state: "working", state_why: "stuck", state_v: 7, working_since: "2026-11-08T10:00:00Z"};
+paintLife(busy);
+assert.strictEqual(label, "word.working");  // stuck is a mark on Working, not another word
+assert.strictEqual(lifeMark.hidden, false);
 """
         done = run_node(script)
         self.assertEqual(done.returncode, 0, done.stderr)

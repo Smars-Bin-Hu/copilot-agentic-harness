@@ -20,14 +20,38 @@
 const SUPER = (function () {
   // The names of the messages are written out, so a search for a key finds its place.
   const WHY = {confirm: "super.why.confirm", question: "super.why.question", asking: "super.why.asking", outbox: "super.why.outbox", autorun: "super.why.autorun", req: "super.why.req", plan: "super.why.plan",
-    promote: "super.why.promote", review: "super.why.review", recover: "super.why.recover", accept: "super.why.accept", commit: "super.why.commit", stopped: "super.why.stopped", cancelled: "super.why.cancelled", error: "super.why.error"};
+    promote: "super.why.promote", review: "super.why.review", recover: "super.why.recover", accept: "super.why.accept", commit: "super.why.commit", stopped: "super.why.stopped", cancelled: "super.why.cancelled", error: "super.why.error",
+    "go-req": "super.why.go", "go-plan": "super.why.go", "go-promote": "super.why.go", "go-recover": "super.why.go", "go-review": "super.why.go"};  // 1.9.2 (U8): a go-* mark is a wait of the list too: its card has its word and its `send` button
   // What the person did, as a receipt says it (the action of the button that was pressed); an action not here is said with the name of its button.
   const RECEIPT = {"approve-action": "super.done.approved", "approve-plan": "super.done.approved", "approve-promote": "super.done.approved", "confirm-req": "super.done.confirmed", accept: "super.done.accepted", send: "super.done.sent",
     recover: "super.done.recovered", "review extend": "super.done.extended", "review waive": "super.done.waived", "review dismiss": "super.done.dismissed", "autorun on": "super.done.autorun", steer: "super.done.steered", stop: "super.done.stopped"};
   const receiptFor = (action) => (RECEIPT[action] ? t(RECEIPT[action]) : plain(t("board.action." + String(action).replace(" ", "-"))));
   const idleMin = (item) => Math.max(1, Math.floor((Number(item.idle_s) || 0) / 60));
   const whyText = (item) => (item.why === "stuck" ? t("super.why.stuck", {n: idleMin(item)}) : t(WHY[item.why] || "super.why.other"));  // "Stuck · N min" says how long
-  const MATE = {you: "super.mate.you", work: "super.mate.work", idle: "super.mate.idle", stuck: "super.mate.stuck", error: "super.mate.error", start: "super.waits.start"};
+  const MATE = {you: "super.mate.you", work: "super.mate.work", idle: "super.mate.idle", stuck: "super.mate.stuck", error: "super.mate.error", start: "super.waits.start"};  // the kinds of an avatar (its look); the WORDS are the row's state (`mateWords`)
+  // 1.9.2 (U8): the kind of an avatar comes from the row's own state (`row_state`, `state_why`), as the list says it: waiting = you, error, working (starting and stuck are marks on it), everything else rests.
+  // A page that holds a newer state of the task (STATEV) never draws an older one. A server with no `row_state` (an older board) keeps its own `state`.
+  function mateKind(mate) {
+    if (!mate || !mate.row_state) return mate ? mate.state : "idle";
+    const row = STATEV.take({name: mate.task, state: mate.row_state, state_why: mate.state_why, state_v: mate.state_v, working_since: mate.working_since});
+    const state = row.state, why = row.state_why;
+    return state === "waiting" ? "you" : state === "error" ? "error" : state === "working" ? (why === "stuck" ? "stuck" : why === "starting" ? "start" : "work") : "idle";
+  }
+  // The one word of an avatar: the state's word, and (hover only) its reason: how long a stuck task has been quiet, that a start is on its way.
+  function mateWords(mate, kind) {
+    const row = mate && mate.row_state ? STATEV.take({name: mate.task, state: mate.row_state, state_why: mate.state_why, state_v: mate.state_v, working_since: mate.working_since}) : null;
+    const word = row ? stateWord(row.state) : t(MATE[kind] || MATE.idle);
+    return kind === "stuck" ? word + "\n" + t("state.stuck.tip", {n: Math.max(1, Math.floor((Number(mate.idle_s) || 0) / 60))}) : kind === "start" ? word + "\n" + t(MATE.start) : word;
+  }
+  // The result of the Super view with every avatar of the state the page holds, and the header's counts counted from those avatars, so the avatars and the numbers cannot disagree (a result that came late is not painted over a newer one).
+  function settled(result) {
+    if (!result || !Array.isArray(result.mates)) return result;
+    const mates = result.mates.map((mate) => { const kind = mateKind(mate); return kind === mate.state ? mate : Object.assign({}, mate, {state: kind}); });
+    const tally = (test) => mates.filter(test).length, rest = (mate) => mate.state === "idle";
+    const status = Object.assign({}, result.status, {working: tally((mate) => ["work", "start", "stuck"].includes(mate.state)), waiting: tally((mate) => mate.state === "you"), stuck: tally((mate) => mate.state === "stuck"), error: tally((mate) => mate.state === "error"),
+      resting: tally(rest), idle: tally(rest), paused: tally((mate) => rest(mate) && mate.row_state === "paused"), quiet: tally((mate) => rest(mate) && mate.row_state === "quiet"), unheld: tally((mate) => rest(mate) && mate.row_state === "unheld")});
+    return Object.assign({}, result, {mates, status});
+  }
   const BLOCKS = new Set(["confirm", "question", "auth", "asking", "outbox", "autorun"]);  // superview.py: these stop running work; their dot on the pet is red
   const OFF = {asleep: "super.off.asleep", limit: "super.off.limit", busy: "super.off.busy", off: "super.off.off", none: "super.off.none"};
   const query = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
@@ -55,9 +79,9 @@ const SUPER = (function () {
     return found.length === 1 ? {cid: String(found[0].cid)} : {why: found.length ? "many" : "none"};
   }
 
-  // The tasks that wait for the person, as the bar's badge counts them (the rows of the board; the same rule as superview.py).
+  // The tasks that wait for the person, as the bar's badge counts them (the rows of the board: the row's state, the same as the list's).
   function waiting(rows) {
-    return (rows || []).filter((row) => row.status === "open" && row.waiting_why && !String(row.waiting_why).startsWith("go-") && !row.paused_since).length;
+    return (rows || []).filter((row) => row.status === "open" && stateOf(row, true) === "waiting").length;  // 1.9.2 (U8): the row's own state (a go-* mark waits for the person too; a wait held back while the turn runs does not yet)
   }
 
   // A link to the task page, in a new tab: the person's place in the messages stays.
@@ -305,7 +329,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         const state = MATE[mate.state] ? mate.state : "idle";
         const ring = h("span", {class: "sa-ring"}, state === "start" ? spinner("sa-spin") : PET.face(state === "you" || state === "error" ? "you" : state === "work" || state === "stuck" ? "work" : "idle", mate.kind, ((at * .37) % 3).toFixed(2)));
         const late = Boolean(mate.starting && mate.starting.late);  // 1.8.5: the board sent something and has not seen the agent start
-        const tip = t("super.mate.tip", {task: mate.task, state: t(MATE[state])}) + (nameTip(mate) ? "\n" + nameTip(mate) : "") + (mate.starting ? "\n" + startingTip(mate.starting) : "");
+        const tip = t("super.mate.tip", {task: mate.task, state: mateWords(mate, state)}) + (nameTip(mate) ? "\n" + nameTip(mate) : "") + (mate.starting ? "\n" + startingTip(mate.starting) : "");
         const avatar = h("button", {type: "button", class: "sa-mate " + state + (late ? " late" : "") + (filter === mate.task ? " on" : ""), "data-task": mate.task, "data-state": state, title: tip},
           ring, mate.count ? h("span", {class: "sa-cnt"}, mate.count) : null, late ? h("span", {class: "sa-late", "aria-hidden": "true"}) : null, h("span", {class: "sa-nm"}, shownName(mate)));
         SUPERFEED.badge(avatar, mate.task);  // the board holds a press for this task: "Sending in N s…" on hover
@@ -371,7 +395,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     }
     // ---------- the menu of an avatar (1.8.2): right click or the menu key. Steer and Stop, only while the task works ----------
     let mateMenuNode = null, mateMenuFrom = null;
-    const mateMenuWorks = (task) => Boolean(["work", "stuck"].includes((mates.find((mate) => mate.task === task) || {}).state) || rowFor(task).state === "working");
+    const mateMenuWorks = (task) => Boolean(["work", "start", "stuck"].includes((mates.find((mate) => mate.task === task) || {}).state) || rowFor(task).state === "working");  // 1.9.2 (U8): the row's state decides; a start that is on its way is work
     // 1.9.x (batch b): the calls of this view are worked out behind the page (actions.js: the server answers at once, the outcome comes as an `acts` event) and leave a mark for the task in the store, so the task page, the
     // list and the other copy of this card (the pop-out) show it as on its way too. A button that was pressed says "Working…" (the board's own word) until the call ends, and gets its words back on a refusal.
     const mateSteer = (task, text) => ACTIONS.call("/api/steer", {task, text, lang: ""}, {act: "steer"});  // the menu's and the pop-out's
@@ -425,7 +449,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         const node = h("button", {type: "button", role: "menuitem", class: "sa-skin sa-mateitem"}, t(key));
         const held = Boolean(act) && ACTIONS.conflicts(task, act);  // another state change of this task is on its way (step 51)
         node.disabled = !works || held;
-        node.title = held ? t("waits.intent.conflict") : works ? "" : t(MATE.idle);
+        node.title = held ? t("waits.intent.conflict") : works ? "" : stateWord(rowFor(task).state || "quiet");
         node.addEventListener("click", onClick);
         return node;
       };
@@ -1786,11 +1810,13 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       if (error) list.push(mark("sa-st-error", "\u2715", t(error === 1 ? "super.head.error.one" : "super.head.error", {n: error}), t("super.head.error.tip", {n: error})));
       return list;
     }
+    // 1.9.2 (U8): the tasks put aside, counted as the list's Paused filter counts them (the Resting group of the graph also holds the quiet ones and those with no session).
+    const pausedMark = (status) => (count(status.paused) ? [mark("sa-st-paused", "", t("super.head.paused", {n: count(status.paused)}), t("super.head.paused.tip", {n: count(status.paused)}))] : []);
     function headMarks(status) {
       const waiting = count(status.waiting), oldest = Number(status.oldest_s);
       const list = [waiting ? mark("sa-w", "", t("super.head.wait", {n: waiting}), t("super.line.waiting", {n: waiting})) : mark("sa-st-none", "", t("super.line.none"), t("super.line.none"))];
       if (Number.isFinite(oldest) && oldest > 0 && status.oldest_s !== null) list.push(mark("sa-st-old", "\u25f7", clock(oldest), t("super.head.oldest.tip", {time: clock(oldest)})));
-      list.push(...alertMarks(status));
+      list.push(...alertMarks(status), ...pausedMark(status));
       return list.flatMap((node, at) => (at ? [h("span", {class: "sa-sep", "aria-hidden": "true"}, "\u00b7"), node] : [node]));
     }
     // The header of the workbench: `N wait for you · longest Xm · K errors` (stuck too, as the line has it); each part is left out when it is zero.
@@ -1798,7 +1824,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const waiting = count(status.waiting), oldest = Number(status.oldest_s);
       const list = [waiting ? mark("sa-w", "", t("super.head.waitfor", {n: waiting}), t("super.line.waiting", {n: waiting})) : mark("sa-st-none", "", t("super.line.none"), t("super.line.none"))];
       if (Number.isFinite(oldest) && oldest > 0 && status.oldest_s !== null) list.push(mark("sa-st-old", "", t("super.head.longest", {time: clock(oldest)}), t("super.head.oldest.tip", {time: clock(oldest)})));
-      list.push(...alertMarks(status));
+      list.push(...alertMarks(status), ...pausedMark(status));
       return list.flatMap((node, at) => (at ? [h("span", {class: "sa-sep", "aria-hidden": "true"}, "\u00b7"), node] : [node]));
     }
     function drawStatus() {
@@ -2310,6 +2336,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
 
     // ---------- asking the server ----------
     function apply(result, spoken) {
+      result = settled(result);
       failed = "";
       if (shown) fit();  // the board's banner above the view may have gone (hidden by the person): the view takes the room it left
       data = result;
@@ -2454,7 +2481,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     // What the pop-out window reads (companion.js): the data this view already holds, and a call when it changes. It never asks the server itself.
     function snapshot() {
       const status = (data && data.status) || {};
-      return {items: (data && data.items) || [], done: doneLog.slice(), working: mates.filter((mate) => mate.state === "work" || mate.state === "start").length, making: making.slice(), closed: closedOnly(), watching: status.watching || 0, stuck: count(status.stuck), error: count(status.error), failed,
+      return {items: (data && data.items) || [], done: doneLog.slice(), working: mates.filter((mate) => mate.state === "work" || mate.state === "start" || mate.state === "stuck").length, making: making.slice(), closed: closedOnly(), watching: status.watching || 0, stuck: count(status.stuck), error: count(status.error), failed,
         mood: moodNow(), thinking: thinkingNow(), off: talkOff(), cost: costNow(),
         quiet: quietCount(), mates, loaded: data !== null};
     }

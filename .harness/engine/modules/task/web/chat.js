@@ -419,7 +419,8 @@ const CHAT = (function () {
     const no = h("button", {type: "button", class: "act"}, t("board.serve.cancel"));
     const said = h("div", {class: "bad"});
     const top = head(t("ui.form.stop.title"), {sub: shownName(row), subTip: row.name, x: false});
-    const view = SERVE.dialog([top.node, h("p", {class: "fm-note"}, t("desk.stop.hint")), SERVE.foot(said, [no, go])], false, {cls: "fm small", focus: no});
+    const works = (now) => now.state === "working" || Boolean(now.chat && now.chat.state === "busy");  // 1.9.2 (U17): the window ends with the turn: it was made from the row at the click and the row changed since
+    const view = SERVE.dialog([top.node, h("p", {class: "fm-note"}, t("desk.stop.hint")), SERVE.foot(said, [no, go])], false, {cls: "fm small", focus: no, guard: {task: row.name, why: (now) => (works(now) ? "" : t("dialog.moved.stop"))}});
     no.addEventListener("click", view.close);
     go.addEventListener("click", () => {
       const back = SERVE.waiting(go, t("ui.form.stopping"));
@@ -771,7 +772,7 @@ const CHAT = (function () {
       result ? h("pre", {class: "send-preview wc-out fm-pre" + (found.failed ? " is-fail" : "")}, (found.result_cut ? t("board.ask.result.cut") + "\n" : "") + (found.result || t("board.ask.result.none"))) : null,
       h("pre", {class: "send-preview fm-pre", title: facts}, found.command || "-"),
       h("p", {class: "fm-quiet", title: facts}, found.count > 1 ? t("board.ask.more", {count: found.count - 1}) : t("board.ask.call", {tool: found.tool || "-", id: found.tool_call_id})),
-      SERVE.foot(said, [no, deny, allow])], false, {cls: "fm mid", focus: no});  // Enter does not allow anything by accident
+      SERVE.foot(said, [no, deny, allow])], false, {cls: "fm mid", focus: no, guard: {task: row.name, why: (now) => (now.ask && now.ask.kind === "confirm" && now.ask.id === found.id ? "" : t("dialog.moved.approve"))}});  // Enter does not allow anything by accident  // 1.9.2 (U17): the call is gone or decided elsewhere: the window says so
     const labels = [allow.textContent, deny.textContent];
     const decide = (decision) => {
       allow.disabled = deny.disabled = true;
@@ -852,9 +853,9 @@ const CHAT = (function () {
     const words = found.text || found.message;  // all the agent said, with its line breaks (1.6.102); `message` is the one line of a card
     const top = head(t("ui.form.answer.title"), {sub: shownName(row), subTip: row.name, x: false});
     const view = SERVE.dialog([top.node, words ? h("div", {class: "ask-text ask-lead fm-said"}, words) : null, ...fields,
-      found.count > 1 ? h("p", {class: "fm-quiet"}, t("board.ask.more", {count: found.count - 1})) : null, SERVE.foot(said, [no, send])], false, {cls: "fm mid"});
+      found.count > 1 ? h("p", {class: "fm-quiet"}, t("board.ask.more", {count: found.count - 1})) : null, SERVE.foot(said, [no, send])], false, {cls: "fm mid", guard: {task: row.name, why: (now) => (now.ask && now.ask.kind === "question" && now.ask.id === found.id ? "" : t("dialog.moved.answer"))}});  // 1.9.2 (U17): the question is gone: the window says so and its button stays off
     const plainReady = ready;
-    ready = () => { plainReady(); const lack = found.questions.filter((item) => item.required && !(typed[item.id] || "").trim() && (values[item.id] === undefined || values[item.id] === "" || (Array.isArray(values[item.id]) && !values[item.id].length))); send.title = lack.length ? t("ui.form.answer.missing", {what: lack.map((item) => item.title).join(", ")}) : ""; };
+    ready = () => { plainReady(); if (view.box.dataset.moved) send.disabled = true; const lack = found.questions.filter((item) => item.required && !(typed[item.id] || "").trim() && (values[item.id] === undefined || values[item.id] === "" || (Array.isArray(values[item.id]) && !values[item.id].length))); send.title = lack.length ? t("ui.form.answer.missing", {what: lack.map((item) => item.title).join(", ")}) : ""; };
     ready();
     send.addEventListener("click", () => {
       send.disabled = true; send.textContent = t("board.serve.working");

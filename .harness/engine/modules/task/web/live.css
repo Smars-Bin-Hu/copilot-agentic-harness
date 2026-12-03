@@ -43,11 +43,17 @@
 /* inline `code` in what the agent wrote: a violet chip (--code-*), so a name, a path or a hash is told from the words around it; the same as `article.md code` (ui.css). 1.8.41: the grey chip of 1.8.32 was too faint to see on a work screen */
 .tx.md code{font-family:var(--mono);font-size:.88em;color:var(--code-ink);background:var(--code-bg);border:1px solid var(--code-line);border-radius:5px;padding:1px 5px;overflow-wrap:anywhere}
 .tx.md pre code{color:inherit;background:none;border:0;padding:0;font-size:inherit}
-/* what the person said: a small mark; the words are in its card */
-.fi-me{padding:3px 0}
-.fi-me .dot{width:7px;height:7px;margin:7px 0 0 1px;background:var(--bg);border-color:var(--soft)}
-.me-tag{display:inline-block;font-size:12px;line-height:20px;color:var(--soft);cursor:default}
-.me-tag:hover,.me-tag:focus-visible{color:var(--ink)}
+/* who said it (1.9.2, U7; R1): faces, not words. The person: a round avatar at the right, a solid dark bubble. The harness: its own mark at the left, a dashed bubble with no fill, one line until it is clicked. The agent: its robot at the left,
+   a light bubble. The faces sit on the vertical line of the feed (the line is behind them). */
+.lv,.rd-body,.tr-lv{--bub:color-mix(in srgb,var(--ink) 5.5%,var(--card))}
+.fi-you,.fi-hx,.fi-text{padding-top:6px;padding-bottom:6px}
+.fi-you .dot,.fi-hx .dot,.fi-text .dot{display:none}
+.fi-hx>.fc,.fi-text>.fc{position:absolute;left:-9px;top:6px;z-index:1}
+.fi-you>.fc{position:absolute;right:0;top:6px}
+.fi-hx .fb,.fi-text .fb{margin-left:27px}
+.fi-you .fb{margin-right:36px;display:flex;justify-content:flex-end}
+.sa-panel .fi-text>.fc,.sa-panel .fi-text .dot{display:none}
+
 .tk-said{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
 .tk-said-t{max-height:40vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13.5px;line-height:1.5}
 .cutm{display:block;margin-top:2px;font-size:12px;color:var(--soft)}
@@ -335,8 +341,21 @@ html.lite .fi.is-run .in{background:none;-webkit-text-fill-color:currentColor}
 .tc-gate svg{flex:none;color:var(--hot)}
 /* B9: the person's words at the start of the round, three lines until opened; the title of the round that stays at the top once its start is scrolled away */
 .fi-me .fb{display:grid;gap:4px;min-width:0}
-.me-box{max-width:760px;padding:9px 13px;border:1px solid var(--line);border-radius:12px;background:var(--hover);min-width:0}
-.me-tx{font-size:14px;line-height:1.55;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
+.me-box{max-width:min(760px,100%);padding:8px 13px;border:1px solid var(--btn);border-radius:12px 12px 4px 12px;background:var(--btn);color:var(--btn-ink);min-width:0}  /* 1.9.2 (U7): the person's bubble is solid dark */
+.me-tx{font-size:14px;line-height:1.55;color:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
+.me-box .lv-unfold{background:transparent;border-color:rgba(255,255,255,.35);color:inherit}
+.fi-pending .me-box{opacity:.75}
+/* the agent's bubble: light, the robot beside it */
+.fi-text .fb{flex:0 1 auto;max-width:min(100%,86ch);padding:7px 13px;border-radius:4px 12px 12px 12px;background:var(--bub)}
+.fi-text .tx.lv-fold::after{background:linear-gradient(transparent,var(--bub))}
+/* the harness's bubble: dashed, no fill, a little smaller, one line until it is clicked */
+.hx-bub{display:flex;align-items:center;gap:7px;max-width:100%;min-width:0;padding:4px 11px;border:1.5px dashed #b9c7ea;border-radius:12px;background:transparent;color:var(--soft);font:12.5px/1.45 var(--sans);text-align:left;cursor:pointer}
+html[data-theme="dark"] .hx-bub{border-color:#42507a}
+.hx-bub:hover,.hx-bub:focus-visible{border-color:#7f97d6}
+.hx-k{flex:none;display:inline-flex;color:#3557b7}.hx-k svg{width:14px;height:14px}html[data-theme="dark"] .hx-k{color:#8fa8ee}
+.hx-t{min-width:0;overflow:hidden}.hx-t .me-tx{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12.5px;color:inherit}
+.fi-hx.is-open .hx-bub{align-items:flex-start}.fi-hx.is-open .hx-t .me-tx{white-space:pre-wrap;overflow:visible;text-overflow:clip}
+.fi-hx .fb{display:flex;justify-content:flex-start;min-width:0}
 .me-tx.me-clamp{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 .me-files{margin-top:4px}
 .fi-pending .me-tx{color:var(--soft)}
@@ -349,13 +368,20 @@ html.lite .fi.is-run .in{background:none;-webkit-text-fill-color:currentColor}
 .lv-roundbar .rb-t{flex:1 1 12em;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
 .lv-roundbar .rb-s{display:inline-flex;gap:12px;flex:none}
 .rb-st{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}.rb-st svg{width:14px;height:14px}.rb-st b{font-weight:550;color:var(--ink);font-variant-numeric:tabular-nums}
-/* B10: at the bottom of the window, above the reply buttons: how many wait for you and what, and Latest */
-.lv-wbwrap{position:sticky;bottom:78px;z-index:16;height:0}
-.lv-waitbar{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;gap:10px;min-width:0;padding:7px 10px;border:1px solid var(--line);border-radius:12px;background:var(--card);box-shadow:0 8px 22px rgba(0,0,0,.3)}
-.wb-go{flex:none;display:inline-flex;align-items:center;gap:6px;padding:4px 12px;border:1px solid var(--hot-line);border-radius:999px;background:var(--hot-bg);color:var(--hot);font:600 13px var(--sans);cursor:pointer}
-.wb-l{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;color:var(--soft)}
-.wb-latest{flex:none;margin-left:auto;padding:4px 12px;border:1px solid var(--line2);border-radius:999px;background:none;color:var(--ink);font:12.5px var(--sans);cursor:pointer}
-.wb-go[hidden],.wb-l[hidden],.wb-latest[hidden]{display:none}
+/* B10, 1.9.2 (U10; R9): in the row of the reply buttons, never over them: a small amber pill at the left while a card that waits for you is out of sight, a round "down" button at the right (with the count of new steps)
+   after you scrolled up. The wrapper is sticky and of no height; its two buttons are the only things that take clicks. */
+.lv-wbwrap{position:sticky;bottom:26px;z-index:16;height:0}
+.lv-waitbar{position:absolute;left:0;right:0;bottom:0;height:0;pointer-events:none}
+.lv-waitbar>button{pointer-events:auto;position:absolute;bottom:0}
+.wb-go{left:0;display:inline-flex;align-items:center;gap:5px;height:32px;padding:0 12px;border:1px solid var(--hot-line);border-radius:999px;background:color-mix(in srgb,var(--hot-dot) 14%,var(--card));color:var(--hot);font:600 12.5px var(--sans);cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.14);backdrop-filter:none}
+.wb-go:hover,.wb-go:focus-visible{border-color:var(--hot-dot)}
+.wb-go svg{flex:none;display:block;width:14px;height:14px}
+.wb-latest{right:0;width:36px;height:36px;display:grid;place-items:center;padding:0;border:1px solid var(--line2);border-radius:50%;background:var(--card);color:var(--ink);cursor:pointer;box-shadow:0 2px 10px rgba(0,0,0,.18)}
+.wb-latest svg{display:block;width:16px;height:16px}
+.wb-latest:hover,.wb-latest:focus-visible{border-color:var(--soft)}
+.wb-n{position:absolute;top:-6px;right:-6px;min-width:18px;height:18px;padding:0 4px;box-sizing:border-box;border-radius:999px;background:var(--btn);color:var(--btn-ink);font:600 10.5px/18px var(--sans);text-align:center;font-variant-numeric:tabular-nums}
+.wb-n[hidden]{display:none}
+.wb-go[hidden],.wb-latest[hidden]{display:none}
 /* B11: the buttons under a long reply, and the reading view (the side panel of the subagents) */
 .lv-folds{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .lv-folds:empty,.lv-folds:not(:has(:not([hidden]))){display:none}
@@ -381,7 +407,7 @@ button.lt-back{background:none;font:12px var(--sans);cursor:pointer}
 /* after UX round 3: the card a line took you to glows once; narrow, the bar keeps its button and Latest */
 @keyframes lvflash{0%{box-shadow:0 0 0 0 var(--hot)}30%{box-shadow:0 0 0 4px var(--hot)}100%{box-shadow:0 0 0 0 transparent}}
 .lv-flash{animation:lvflash 1.5s ease-out;border-radius:12px}
-@media (max-width:560px){.wb-l{display:none!important}.lv-waitbar{gap:6px;padding:6px 8px}}
+@media (max-width:560px){.wb-w{display:none}.wb-go{padding:0 10px}}  /* narrow: icons and numbers only */
 /* B19, B20: the row over the round: show only some steps, and search the whole round */
 .lv-toolswrap{margin:2px 0 8px}
 .lv-tools{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}

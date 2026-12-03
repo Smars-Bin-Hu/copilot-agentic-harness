@@ -8,6 +8,100 @@
 // Common helpers (h, t, stateTag) come from common.js; board.js and desk.js hand over what they can open with SHELL.provide().
 "use strict";
 
+// ---------- who said it, and when (1.9.2, U7; R1, R4) ----------
+// Pure helpers and small faces the task page shares (Live, the earlier rounds, the footer): the time as a person says it, the day tag, the speaker of a message by its fixed opening, and the three faces
+// (the person: a round avatar; the harness: its own mark; the agent: the robot). Defined first and on their own so a test can run this block alone (test_board_faces.py).
+const FACES = (function () {
+  const two = (value) => String(value).padStart(2, "0");
+  const dayStart = (date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const isZh = () => /^zh/i.test((typeof document !== "undefined" && document.documentElement && document.documentElement.lang) || "en");
+  const dateWords = (at, here) => {
+    const zh = isZh(), year = at.getFullYear() !== here.getFullYear();
+    return zh ? at.toLocaleDateString("zh-CN", year ? {year: "numeric", month: "long", day: "numeric"} : {month: "long", day: "numeric"})
+      : at.toLocaleDateString("en-GB", year ? {day: "numeric", month: "short", year: "numeric"} : {day: "numeric", month: "short"});
+  };
+  // R4: today `12:18`; yesterday `Yesterday 21:49`; 2 to 6 days ago the weekday `Sunday 20:27`; older the date `24 Nov 09:10`; another year adds it. `seconds`: `12:41:25` (the footer). `now` is for the tests.
+  function stampWords(ms, now, seconds) {
+    const at = new Date(ms), here = new Date(now === undefined ? Date.now() : now);
+    if (isNaN(at.getTime())) return "";
+    const hm = two(at.getHours()) + ":" + two(at.getMinutes()) + (seconds ? ":" + two(at.getSeconds()) : ""), days = Math.round((dayStart(here) - dayStart(at)) / 86400000);
+    if (days <= 0) return hm;
+    if (days === 1) return t("ui.stamp.yesterday") + " " + hm;
+    if (days <= 6) return at.toLocaleDateString(isZh() ? "zh-CN" : "en-GB", {weekday: "long"}) + " " + hm;
+    return dateWords(at, here) + " " + hm;
+  }
+  // The full stamp for a hover: `2026-12-01 21:49:03 · 15 h ago`.
+  function stampFull(ms, now) {
+    const at = new Date(ms);
+    if (isNaN(at.getTime())) return "";
+    const ago = Math.max(0, ((now === undefined ? Date.now() : now) - at.getTime()) / 1000);
+    return at.getFullYear() + "-" + two(at.getMonth() + 1) + "-" + two(at.getDate()) + " " + two(at.getHours()) + ":" + two(at.getMinutes()) + ":" + two(at.getSeconds()) + " · " + t("super.center.ago", {time: clock(ago)});
+  }
+  // The key of a day as the list groups by it (`2026-12-02`, the viewer's own day).
+  const dayKey = (ms) => { const at = new Date(ms); return isNaN(at.getTime()) ? "" : at.getFullYear() + "-" + two(at.getMonth() + 1) + "-" + two(at.getDate()); };
+  // The small tag over a day of rows: `Today · Wed 2 Dec`, `Yesterday · Tue 1 Dec`, 2 to 6 days ago `Monday · 30 Nov`, older `24 Nov · Tue`, another year `28 Dec 2025 · Sun`. [word, grey date].
+  function dayTag(key, todayKey) {
+    const at = new Date(key + "T00:00:00"), here = new Date((todayKey || key) + "T00:00:00");
+    if (isNaN(at.getTime())) return [key, ""];
+    const zh = isZh(), days = Math.round((here.getTime() - at.getTime()) / 86400000), short = dateWords(at, here);
+    const weekday = (style) => at.toLocaleDateString(zh ? "zh-CN" : "en-GB", {weekday: style});
+    if (days <= 0) return [t("super.day.tag.today"), weekday("short") + " " + short];
+    if (days === 1) return [t("ui.stamp.yesterday"), weekday("short") + " " + short];
+    if (days <= 6) return [weekday("long"), short];
+    return [short, weekday("short")];
+  }
+  // A gap between two rounds that is worth a line: 5 minutes or more (R4's chat rule, kept for the time line).
+  const GAP_S = 300;
+
+  // Who a message of the chat is from, by what the board itself sends: those openings are fixed (chatnew.first_message, chatsend TEMPLATES and PLAIN, the Stop hook's delivery reminder, the approval and the
+  // opened-connection messages of boardserve, the compact button's `/compact`, "Ask agent" on a code block). Everything else is the person's own words; the wrapper the board puts round them (the `[ZH]` / `[EN]`
+  // mark of the reply language) is taken off. Returns {who: "me" | "hx", kind, text}; `kind` is start | go | deliver | compact | relay for the harness, "" for the person.
+  const HARNESS = [
+    ["start", /^This task is made from the board\./],
+    ["deliver", /^This task was delivered before, and the user went on talking/],
+    ["deliver", /^\u8fd9\u4e2a\u4efb\u52a1\u4e4b\u524d\u4ea4\u4ed8\u8fc7/],
+    ["go", /^(Requirement confirmed \(REQ\.md\)\. Go on\.|Plan approved \(PLAN\.md\)\.|Promote \(write-back repo\) approved\.|The repositories are put back\.|The checks are decided\. Go on\.)/],
+    ["go", /^Approved: .*Run the exact command now/],
+    ["go", /^\u5df2\u6279\u51c6\uff1a/],
+    ["go", /^I opened .* for this task\. Run the same command again now/],
+    ["go", /^\u6211\u5df2\u4e3a\u8fd9\u4e2a\u4efb\u52a1\u6253\u5f00/],
+    ["compact", /^\/compact\s*$/],
+    ["relay", /^Run this command and report the output:/],
+  ];
+  function speaker(raw) {
+    const text = String(raw === undefined || raw === null ? "" : raw), bare = text.replace(/^\s*\[(ZH|EN)\]\s*/, "");
+    for (const [kind, pattern] of HARNESS) if (pattern.test(bare)) return {who: "hx", kind, text: bare.trim()};
+    return {who: "me", kind: "", text: bare};
+  }
+  const KIND_PATHS = {
+    start: ["M5 3.5l7 4.5-7 4.5z"],
+    go: ["M3.5 8.5l3 3 6-7"],
+    deliver: ["M2.5 5L8 2.5 13.5 5v6L8 13.5 2.5 11z", "M2.5 5L8 7.5 13.5 5M8 7.5v6"],  // a parcel
+    compact: ["M3 5h10M5 8h6M7 11h2"],
+    relay: ["M2.5 8h9M8.5 4.5L12 8l-3.5 3.5"],
+  };
+  const KINDS = Object.keys(KIND_PATHS);
+  function svgOf(paths, size) {
+    const NS_ = "http://www.w3.org/2000/svg", node = document.createElementNS(NS_, "svg");
+    for (const [name, value] of Object.entries({viewBox: "0 0 16 16", width: size, height: size, fill: "none", stroke: "currentColor", "stroke-width": "1.6", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true"})) node.setAttribute(name, String(value));
+    for (const d of paths) { const part = document.createElementNS(NS_, "path"); part.setAttribute("d", d); node.append(part); }
+    return node;
+  }
+  const kindIcon = (kind, size) => svgOf(KIND_PATHS[kind] || KIND_PATHS.relay, size || 14);
+  const personName = () => (typeof DATA !== "undefined" && DATA && DATA.serve && typeof DATA.serve.user === "string" ? DATA.serve.user.trim() : "");
+  // The person: a round dark avatar with the account's initials (as the account menu draws them), or a picture when the board knows one.
+  function personFace(extra) {
+    const name = personName(), letters = typeof TOPMENU !== "undefined" && TOPMENU.initials ? TOPMENU.initials(name) : name.slice(0, 2).toUpperCase();
+    const picture = typeof DATA !== "undefined" && DATA && DATA.serve && typeof DATA.serve.avatar === "string" && /^https:\/\//.test(DATA.serve.avatar) ? DATA.serve.avatar : "";
+    return h("span", {class: "fc fc-me" + (extra ? " " + extra : ""), role: "img", "aria-label": name || t("menu.you"), title: name || t("menu.you")}, picture ? h("img", {src: picture, alt: "", referrerpolicy: "no-referrer"}) : letters || "?");
+  }
+  // The harness: the board's own logo in a rounded square, blue-outlined (never a word).
+  const boardFace = (extra) => h("span", {class: "fc fc-hx" + (extra ? " " + extra : ""), role: "img", "aria-label": t("desk.faces.hx"), title: t("desk.faces.hx")}, h("i", {class: "fc-logo", "aria-hidden": "true"}));
+  // The agent: its robot.
+  const agentFace = (extra) => h("span", {class: "fc fc-bot" + (extra ? " " + extra : ""), role: "img", "aria-label": t("desk.faces.agent"), title: t("desk.faces.agent")}, typeof ROBOT !== "undefined" && ROBOT.svg ? ROBOT.svg({head: true}) : null);
+  return {stampWords, stampFull, dayKey, dayTag, speaker, kindIcon, KINDS, personFace, boardFace, agentFace, GAP_S, svgOf};
+})();
+
 const SHELL = (function () {
   const served = typeof SERVE !== "undefined";
   const root = document.documentElement;

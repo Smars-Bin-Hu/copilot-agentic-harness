@@ -86,11 +86,12 @@ const LIVE = (function () {
   const barStats = h("span", {class: "rb-s"});
   const bar = h("button", {type: "button", class: "lv-roundbar", hidden: "", title: t("desk.live.bar.top")}, h("span", {class: "rb-n"}, t("desk.live.receipt.title")), barText, barStats);
   const barWrap = h("div", {class: "lv-rbwrap"}, bar);  // sticky and of no height: the title floats over the feed and moves nothing when it shows
-  // B10: at the bottom, while what waits for the person is out of sight: how many wait and what, one click to their card; and Latest, back to the newest step
+  // B10, 1.9.2 (U10; R9): at the foot of the window, in the row of the reply buttons but never over them: a small amber pill on the left while a card that waits for the person is out of sight (one click to it), and a
+  // round "down" button on the right, with how many new steps came, only after the person scrolled up. (Before: one bar across the whole width that covered Say something.)
   const waitGo = h("button", {type: "button", class: "wb-go"});
-  const waitList = h("span", {class: "wb-l"});
-  const latestBtn = h("button", {type: "button", class: "wb-latest"}, h("span", {"aria-hidden": "true"}, "\u2193 "), t("desk.live.latest"));
-  const waitBar = h("div", {class: "lv-waitbar", hidden: ""}, waitGo, waitList, latestBtn);
+  const latestN = h("b", {class: "wb-n", hidden: ""});
+  const latestBtn = h("button", {type: "button", class: "wb-latest"}, svg(["M8 3v10", "M4 9l4 4 4-4"], 16), latestN);
+  const waitBar = h("div", {class: "lv-waitbar", hidden: ""}, waitGo, latestBtn);
   const waitWrap = h("div", {class: "lv-wbwrap"}, waitBar);
   // B19, B20: one row over the round: show only the failed steps, the changes, the commands or what waits; and a search of the whole round, opened with / (Ctrl+F while the Live tab is shown)
   const FILTERS = ["all", "fail", "change", "run", "wait"];
@@ -176,16 +177,36 @@ const LIVE = (function () {
     const body = h("div", {class: "fb"});
     li.append(body);
     const rec = {el: li, body, kind: item.k, sig: "", text: "", pieces: 0, fixed: Boolean(fixed), open: false, turn: String(turn || ""), subCall: String(subCall || ""), detail: null, dsig: "", loading: false, again: false, err: "", tab: "out", all: false, fetched: ""};
-    if (item.k === "me") {  // what the person said: a small mark; the words are in its card
-      rec.tag = h("span", {class: "me-tag", role: "button"}, t("desk.live.you"));
-      Status.card(rec.tag, () => saidCard(rec), t("desk.live.you"));
-      // B9: the words themselves, three lines at most until the person asks for all of them
+    if (item.k === "me") {
+      // 1.9.2 (U7; R1): who said it is a face, never a word. The person: a round avatar on the right and a solid dark bubble. The harness (the board's own messages: the start, go on after an approval, a delivery reminder,
+      // a compaction, a relay): its own mark on the left and a dashed bubble with no fill, one line until it is clicked, a small kind icon in front. The words the board wrapped round the person's own ([ZH]) are not shown.
+      const said = FACES.speaker(item.text);
+      rec.hx = said.who === "hx" ? said.kind : "";
+      li.classList.add(rec.hx ? "fi-hx" : "fi-you");
       rec.mtx = h("div", {class: "me-tx"});
-      rec.mfiles = h("div", {class: "sub me-files", hidden: ""});
-      rec.mall = h("button", {type: "button", class: "lv-unfold me-all", hidden: "", "aria-expanded": "false"}, t("desk.live.fold.all"));
-      rec.mall.addEventListener("click", () => { rec.mopen = !rec.mopen; paintMe(rec); });
-      body.append(rec.tag, h("div", {class: "me-box"}, rec.mtx, rec.mfiles, rec.mall));
+      if (rec.hx) {
+        rec.face = FACES.boardFace();
+        Status.card(rec.face, () => ({sig: rec.hx, build: () => h("div", {class: "tk-said"}, h("div", {class: "st-head"}, t("desk.faces.hx")), h("div", {class: "sub"}, t("desk.faces.kind." + rec.hx)))}), t("desk.faces.hx"));
+        rec.face.removeAttribute("title");
+        rec.bub = h("button", {type: "button", class: "hx-bub", "aria-expanded": "false"}, h("span", {class: "hx-k"}, FACES.kindIcon(rec.hx, 14)), h("span", {class: "hx-t"}, rec.mtx));
+        Status.card(rec.bub, () => ({sig: rec.hx, build: () => h("div", {class: "tk-said"}, h("div", {class: "st-head"}, t("desk.faces.hx")), h("div", {class: "sub"}, t("desk.faces.kind." + rec.hx)), h("div", {class: "sub"}, t("desk.faces.open")))}), "");
+        rec.bub.addEventListener("click", () => { rec.mopen = !rec.mopen; paintMe(rec); });
+        rec.mfiles = h("div", {hidden: ""}); rec.mall = h("span", {hidden: ""});  // the person's bubble has these; here they stay empty
+        body.append(rec.bub);
+        li.prepend(rec.face);
+      } else {
+        rec.face = FACES.personFace();
+        Status.card(rec.face, () => saidCard(rec), t("menu.you"));
+        rec.face.removeAttribute("title");
+        // B9: the words themselves, three lines at most until the person asks for all of them
+        rec.mfiles = h("div", {class: "sub me-files", hidden: ""});
+        rec.mall = h("button", {type: "button", class: "lv-unfold me-all", hidden: "", "aria-expanded": "false"}, t("desk.live.fold.all"));
+        rec.mall.addEventListener("click", () => { rec.mopen = !rec.mopen; paintMe(rec); });
+        body.append(h("div", {class: "me-box"}, rec.mtx, rec.mfiles, rec.mall));
+        li.append(rec.face);
+      }
     } else if (item.k === "text") {
+      li.prepend(FACES.agentFace());  // 1.9.2 (U7): the agent's words: its robot and a light bubble
       rec.tx = h("div", {class: "tx md"});
       rec.cutm = h("span", {class: "cutm", hidden: ""}, t("desk.live.cut"));
       rec.caret = h("span", {class: "caret", hidden: ""});
@@ -253,6 +274,7 @@ const LIVE = (function () {
     rec.tx.replaceChildren(...[st.draw && item.blocks ? st.draw(item.blocks) : item.text].flat(Infinity).filter(Boolean));
   }
 
+  const personNameOf = () => (typeof DATA !== "undefined" && DATA && DATA.serve && typeof DATA.serve.user === "string" ? DATA.serve.user.trim() : "");
   // The card of a message of the person. The newest can be taken back; a turn that runs is stopped first (1.6.99).
   function saidCard(rec) {
     const item = rec.item;
@@ -261,7 +283,7 @@ const LIVE = (function () {
     return {sig: JSON.stringify([item, last]), build: () => {
       const undo = last ? h("button", {type: "button", class: "act"}, t("desk.undo.title")) : null;
       if (undo) undo.addEventListener("click", () => { CHAT.withdraw({name: st.task.split("/").pop()}, (found) => { REPLY.restore(found); kick(); }); });
-      return h("div", {class: "tk-said"}, h("div", {class: "st-head"}, t("desk.live.you")), h("div", {class: "tk-said-t"}, item.text + (item.cut ? " …" : "")),
+      return h("div", {class: "tk-said"}, h("div", {class: "st-head"}, personNameOf() || t("menu.you")), h("div", {class: "tk-said-t"}, FACES.speaker(item.text).text + (item.cut ? " …" : "")),
         item.files ? h("div", {class: "sub"}, t("desk.live.files", {names: item.files.join(", ")})) : null, undo);
     }};
   }
@@ -454,8 +476,10 @@ const LIVE = (function () {
     rec.sig = sig;
     rec.item = item;
     if (item.k === "me") {
-      rec.tag.setAttribute("aria-label", t("desk.live.you") + ": " + item.text.slice(0, 200));
-      setText(rec.mtx, item.text + (item.cut ? " \u2026" : ""));
+      const said = FACES.speaker(item.text);  // the words without the wrapper the board put round them
+      rec.face.setAttribute("aria-label", rec.hx ? t("desk.faces.hx") + ": " + said.text.slice(0, 200) : t("menu.you") + ": " + said.text.slice(0, 200));
+      setText(rec.mtx, said.text + (item.cut ? " \u2026" : ""));
+      if (rec.hx) rec.bub.title = "";
       rec.mfiles.hidden = !item.files;
       setText(rec.mfiles, item.files ? t("desk.live.files", {names: item.files.join(", ")}) : "");
       paintMe(rec);
@@ -511,6 +535,11 @@ const LIVE = (function () {
   }
 
   function paintMe(rec) {  // three lines, or all of them; the button only when there is more than three lines
+    if (rec.hx) {  // the harness's bubble: one line until it is clicked
+      rec.el.classList.toggle("is-open", Boolean(rec.mopen));
+      rec.bub.setAttribute("aria-expanded", String(Boolean(rec.mopen)));
+      return;
+    }
     rec.mtx.classList.toggle("me-clamp", !rec.mopen);
     requestAnimationFrame(() => {
       const more = rec.mopen || rec.mtx.scrollHeight > rec.mtx.clientHeight + 2;
@@ -823,8 +852,8 @@ const LIVE = (function () {
     for (const one of now) {
       let li = pending.get(one.id);
       if (!li) {
-        li = h("li", {class: "fi fi-me fi-pending", "data-id": "pending." + one.id}, h("i", {class: "dot"}),
-          h("div", {class: "fb"}, h("span", {class: "me-tag"}, t("desk.live.you")), h("div", {class: "me-box"}, h("div", {class: "me-tx me-clamp"}), h("div", {class: "sub me-pend"}, t("desk.live.pending.steer")))));
+        li = h("li", {class: "fi fi-me fi-you fi-pending", "data-id": "pending." + one.id}, h("i", {class: "dot"}),
+          h("div", {class: "fb"}, h("div", {class: "me-box"}, h("div", {class: "me-tx me-clamp"}), h("div", {class: "sub me-pend"}, t("desk.live.pending.steer")))), FACES.personFace());
         li.querySelector(".me-tx").textContent = one.text;
         pending.set(one.id, li);
       }
@@ -846,7 +875,7 @@ const LIVE = (function () {
       if (!one) {
         const tx = h("div", {class: "me-tx me-clamp"}), line = h("div", {class: "sub me-pend"});
         tx.textContent = item.text;
-        one = {li: h("li", {class: "fi fi-me fi-pending", "data-id": "sending." + item.cid}, h("i", {class: "dot"}), h("div", {class: "fb"}, h("span", {class: "me-tag"}, t("desk.live.you")), h("div", {class: "me-box"}, tx, line))), line, sig: "", known: new Set(heard)};
+        one = {li: h("li", {class: "fi fi-me fi-you fi-pending", "data-id": "sending." + item.cid}, h("i", {class: "dot"}), h("div", {class: "fb"}, h("div", {class: "me-box"}, tx, line)), FACES.personFace()), line, sig: "", known: new Set(heard)};
         sends.set(item.cid, one);
       }
       const failed = item.state === "failed", ok = sentOk.has(item.uid) && !failed;
@@ -1078,14 +1107,24 @@ const LIVE = (function () {
     const end = life.getBoundingClientRect();
     const far = end.top > view + 160;  // the newest step is well below the window
     const showWaits = count > 0 && !cardSeen && Boolean(card);
-    waitGo.hidden = waitList.hidden = !showWaits;
+    waitGo.hidden = !showWaits;
     latestBtn.hidden = !far;
     waitBar.hidden = !(showWaits || far);
+    const total = feed.querySelectorAll(":scope > li.fi").length;
+    if (!far) st.atEnd = total;  // what the person had seen when they were at the end: what came after it is "new"
+    const fresh = far ? Math.max(0, total - (st.atEnd === undefined ? total : st.atEnd)) : 0;
+    latestN.hidden = !fresh;
+    setText(latestN, fresh > 99 ? "99+" : String(fresh));
+    const latestWords = t("desk.live.latest.tip") + (fresh ? " (" + t("desk.live.latest.new", {n: fresh}) + ")" : "");
+    latestBtn.title = latestWords;
+    latestBtn.setAttribute("aria-label", latestWords);
     if (showWaits) {
-      const label = t("desk.live.waits", {n: count});
-      setText(waitGo, (card.top > view ? "↓ " : "↑ ") + label);
-      setText(waitList, words.filter(Boolean).join(" · "));
-      waitList.title = words.filter(Boolean).join("\n");
+      const label = t("desk.live.waits", {n: count}), list = words.filter(Boolean).join("\n");
+      waitGo.replaceChildren(svg(["M8 13V3", "M4 7l4-4 4 4"], 14), h("b", null, String(count)), h("span", {class: "wb-w"}, " " + t("desk.live.wb.waits")));
+      waitGo.dataset.dir = card.top > view ? "down" : "up";
+      if (card.top > view) waitGo.firstChild.style.transform = "rotate(180deg)";
+      waitGo.title = label + (list ? "\n" + list : "");
+      waitGo.setAttribute("aria-label", label);
     }
   }
   const queueWaits = () => { if (!waitFrame) waitFrame = requestAnimationFrame(placeWaits); };

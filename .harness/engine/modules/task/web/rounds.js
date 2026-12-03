@@ -4,7 +4,10 @@
 // A /compact the person asked for is a line too (1.6.113): Copilot writes no message for it; it cannot be rewound to.
 // Each line also has the rewind icon (1.6.109): back to before that message, the chat and the task's files; its tip says what it does or why it cannot. A click shows what changes first.
 // The icons' words are in the page's tip card (status.js: `data-tip`), on hover and on keyboard focus, not in a `title` the keyboard never shows.
-// Needs common.js (h, t, when, clock, amount, lineSvg), serve.js (SERVE), live.js (LIVE), status.js (Status: the one clock of the page), reply.js (REPLY). Drawn with DOM nodes and textContent only.
+// 1.9.2 (U7; R1, R4): the list is a time line. Rounds are grouped by day under a small day tag, a row shows `HH:MM`, a rail on the left has a dot for each round (solid dark: yours; a blue-outlined square: the harness's own),
+// a gap of 5 minutes or more between two rounds is a dashed rail with its length (an amber hourglass: the agent had stopped and waited for you; grey: nothing happened), and the row keeps its time, credits, tool
+// calls and rewind with their icons. Who a round is from is a face (shell.js FACES), never a word.
+// Needs common.js (h, t, when, clock, amount, lineSvg), serve.js (SERVE), live.js (LIVE), status.js (Status: the one clock of the page), reply.js (REPLY), shell.js (FACES). Drawn with DOM nodes and textContent only.
 const ROUNDS = (function () {
   const SHOWN = 5;
   const ICONS = {
@@ -12,13 +15,16 @@ const ROUNDS = (function () {
     credits: [["ellipse", {cx: 8, cy: 4.6, rx: 5, ry: 2}], ["path", {d: "M3 4.6v6.8c0 1.1 2.2 2 5 2s5-.9 5-2V4.6M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"}]],  // a stack of coins
     tools: [["path", {d: "M9.8 2.4a3.3 3.3 0 0 0-3.9 4.3L2.4 10.2a1.3 1.3 0 0 0 1.8 1.8l3.5-3.5a3.3 3.3 0 0 0 4.3-3.9l-2 2-1.6-.4-.4-1.6z"}]],  // wrench
     rewind: [["path", {d: "M3.6 7.2A4.8 4.8 0 1 1 4.4 11"}], ["path", {d: "M3.4 3.4v3.9h3.9"}]],  // an arrow that turns back
+    hourglass: [["path", {d: "M4.5 2.5h7M4.5 13.5h7"}], ["path", {d: "M5 2.5c0 3 6 3 6 5.5s-6 2.5-6 5.5M11 2.5c0 3-6 3-6 5.5s6 2.5 6 5.5"}]],  // the agent waited for you
   };
+  const finite = (value) => typeof value === "number" && Number.isFinite(value);
   const tipped = (node, key, tip) => { node._tip = tip; node.setAttribute("data-tip", key); return node; };
-  const stat = (kind, n, tip, value) => tipped(h("span", {class: "rd-stat", "aria-label": tip}, lineSvg(ICONS[kind]), value), "rd-" + n + "-" + kind, () => tip);
+  const stat = (kind, n, tip, value) => tipped(h("span", {class: "rd-stat rd-" + kind, "aria-label": tip}, lineSvg(ICONS[kind]), value), "rd-" + n + "-" + kind, () => tip);
   function stats(item, running) {
     const parts = [];
-    if (running) parts.push(stat("time", item.n, t("desk.rounds.time.now"), h("span", {class: "st-run", "data-since": String(Date.parse(item.at))}, h("span", {class: "st-time"}, clock(item.seconds)))));
-    else if (item.seconds !== null && item.seconds !== undefined) parts.push(stat("time", item.n, t("desk.rounds.time", {time: clock(item.seconds)}), clock(item.seconds)));
+    // 1.9.2: a running time is counted from the round's own start: with no valid start there is nothing to count from ("NaN d NaN h" was drawn then); a time that is not a number is not drawn
+    if (running && finite(Date.parse(item.at))) parts.push(stat("time", item.n, t("desk.rounds.time.now"), h("span", {class: "st-run", "data-since": String(Date.parse(item.at))}, h("span", {class: "st-time"}, finite(item.seconds) ? clock(item.seconds) : ""))));
+    else if (finite(item.seconds)) parts.push(stat("time", item.n, t("desk.rounds.time", {time: clock(item.seconds)}), clock(item.seconds)));
     if (item.aiu !== null && item.aiu !== undefined) parts.push(stat("credits", item.n, t("desk.rounds.credits", {n: amount(item.aiu)}), amount(item.aiu)));
     if (item.tools) parts.push(stat("tools", item.n, t("desk.rounds.count", {n: item.tools}), String(item.tools)));
     return parts;
@@ -28,6 +34,11 @@ const ROUNDS = (function () {
   const rows = h("div", {class: "rd-rows"});
   const box = h("section", {class: "rd", hidden: "", "aria-label": t("desk.rounds.title")}, h("h3", {class: "rd-title"}, t("desk.rounds.title")), more, rows);
 
+  // 1.9.2 (U7; R1): the prompt of a round with its face: the person's on the right in a solid dark bubble, the harness's on the left in a dashed one; the words the board wrapped round the person's own are not shown.
+  function said(prompt) {
+    const found = FACES.speaker(prompt), hx = found.who === "hx";
+    return h("div", {class: "rd-line " + found.who}, hx ? FACES.boardFace("sm") : FACES.personFace("sm"), h("div", {class: "rd-prompt " + found.who}, found.text));
+  }
   async function fill(body, n) {
     body.replaceChildren(h("p", {class: "sub"}, spinner()));
     try {
@@ -35,20 +46,19 @@ const ROUNDS = (function () {
       const tools = Object.entries(found.tools).map(([name, count]) => (count > 1 ? name + " × " + count : name)).join(", ");
       if (found.compact) {  // a /compact (1.6.113): no message and no answer, only what Copilot did
         const removed = found.compact.removed;
-        body.replaceChildren(h("div", {class: "rd-who sub"}, t("desk.rounds.you")), h("div", {class: "rd-prompt"}, found.prompt),
-          h("p", {class: "sub"}, removed ? t("desk.rounds.compact", {n: removed}) : t("desk.rounds.compact.some")));
+        body.replaceChildren(said(found.prompt), h("p", {class: "sub"}, removed ? t("desk.rounds.compact", {n: removed}) : t("desk.rounds.compact.some")));
         return;
       }
       const whole = Array.isArray(found.items) && found.items.some((item) => item.k !== "me") ? LIVE.draw(found.items, found.turn) : null;  // the whole round as the Live feed draws it: every text, thought and call, in order
-      body.replaceChildren(...[h("div", {class: "rd-who sub"}, t("desk.rounds.you")), h("div", {class: "rd-prompt"}, found.prompt),
-        h("div", {class: "rd-who sub"}, t("desk.rounds.agent")),
-        whole ? whole : found.texts.length ? h("div", {class: "rd-text"}, found.texts.map((blocks) => h("div", {class: "rd-part"}, st.draw ? st.draw(blocks) : null))) : h("p", {class: "sub"}, t("desk.rounds.none")),
+      body.replaceChildren(...[said(found.prompt),
+        whole ? whole : h("div", {class: "rd-line"}, FACES.agentFace("sm"), found.texts.length ? h("div", {class: "rd-text"}, found.texts.map((blocks) => h("div", {class: "rd-part"}, st.draw ? st.draw(blocks) : null))) : h("p", {class: "sub"}, t("desk.rounds.none"))),
         tools && !whole ? h("p", {class: "sub rd-tools"}, t("desk.rounds.tools", {tools})) : null, found.cut ? h("p", {class: "sub"}, t("desk.rounds.cut")) : null].filter(Boolean));
     } catch (error) {
       body.replaceChildren(h("p", {class: "bad"}, (error && error.message) || String(error)));
     }
   }
 
+  // The row of one round: the time, the rail with its dot, the face (and the kind icon of a round the harness started), the words, then the numbers and the rewind icon.
   function make(item) {
     const count = h("span", {class: "sub rd-stats"});
     const body = h("div", {class: "rd-body"});
@@ -59,10 +69,33 @@ const ROUNDS = (function () {
       event.stopPropagation();
       if (!back.classList.contains("off")) rewindAsk(rec.item);
     });
-    const node = h("details", {class: "rd-row", "data-n": String(item.n)}, h("summary", null, h("span", {class: "sub rd-at"}, when(item.at)), h("span", {class: "rd-head"}, item.head || t("desk.rounds.empty")), count, back), body);
+    const said = FACES.speaker(item.head || "");
+    const hx = said.who === "hx";
+    const ms = Date.parse(item.at);
+    const at = h("span", {class: "rd-at", title: finite(ms) ? FACES.stampFull(ms) : null}, finite(ms) ? clockOf(ms) : "\u2013");
+    const dot = h("span", {class: "rd-rail"}, h("i", {class: "rd-dot"}));
+    const face = hx ? FACES.boardFace("sm") : FACES.personFace("sm");
+    face.removeAttribute("title");
+    tipped(face, "rd-" + item.n + "-face", () => (hx ? h("div", null, h("div", {class: "st-head"}, t("desk.faces.hx")), h("div", {class: "st-tx"}, t("desk.faces.kind." + said.kind))) : h("div", null, h("div", {class: "st-head"}, personNameOf() || t("menu.you")))));
+    const kind = h("span", {class: "rd-kind"}, hx ? FACES.kindIcon(said.kind, 14) : null);
+    const head = h("span", {class: "rd-head"}, said.text || t("desk.rounds.empty"));
+    const node = h("details", {class: "rd-row" + (hx ? " hx" : ""), "data-n": String(item.n)}, h("summary", null, at, dot, face, kind, head, count, back), body);
     node.addEventListener("toggle", () => { if (node.open) fill(body, item.n); });
-    rec.node = node;
+    rec.node = node; rec.hx = hx; rec.ms = ms;
     return rec;
+  }
+  const personNameOf = () => (typeof DATA !== "undefined" && DATA && DATA.serve && typeof DATA.serve.user === "string" ? DATA.serve.user.trim() : "");
+  const clockOf = (ms) => { const at = new Date(ms); return String(at.getHours()).padStart(2, "0") + ":" + String(at.getMinutes()).padStart(2, "0"); };
+
+  // The gap before a round (5 minutes or more after the one before it ended): amber with an hourglass when the agent had stopped and waited for you (the next round is yours, an approval's go-on or a compaction you asked
+  // for); grey when nothing happened (the harness started something by itself). Its length in the words of the page. Not drawn when the one before has no length (an unknown end is not guessed).
+  function gapNode(before, after) {
+    if (!before || !after || !finite(before.ms) || !finite(after.ms) || !finite(before.item.seconds)) return null;
+    const gap = (after.ms - before.ms) / 1000 - before.item.seconds;
+    if (!(gap >= FACES.GAP_S)) return null;
+    const kind = !after.hx || ["go", "compact", "relay"].includes(FACES.speaker(after.item.head || "").kind) ? "wait" : "idle";
+    const node = h("div", {class: "rd-gap is-" + kind, "data-gap": String(after.item.n)}, h("span", {class: "rd-rail"}), h("span", {class: "rd-gw", title: t(kind === "wait" ? "desk.rounds.gap.wait" : "desk.rounds.gap.idle")}, kind === "wait" ? lineSvg(ICONS.hourglass) : null, clock(gap)));
+    return node;
   }
 
   // Why the chat cannot go back now, whatever the round: VS Code not linked, the agent at work, a question waiting. Empty: the chat is idle.
@@ -120,13 +153,17 @@ const ROUNDS = (function () {
   // Rounds go in or out above what is being read, and the reading place stays: the browser keeps it itself (scroll anchoring, 1.6.108: moving the page too sent it twice as far);
   // one that cannot is moved here by the same height. A folded round keeps its node, open or not, for when it is shown again.
   const ANCHORS = typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("overflow-anchor", "auto");
+  const extras = new Map(), used = new Set();  // key (`day:2026-12-02`, `gap:7`) -> {node, sig}: the day tags and the gaps between rounds; made again only when what they say changed
+  function extra(key, sig, make) {
+    used.add(key);
+    let one = extras.get(key);
+    if (!one || one.sig !== sig) { one = {node: make(), sig}; extras.set(key, one); }
+    return one.node;
+  }
   function paint() {
     const list = st.open ? st.list : st.list.slice(-SHOWN);
     const before = document.documentElement.scrollHeight;
     const above = rows.firstChild ? rows.firstChild.getBoundingClientRect().top < 0 : false;
-    const keep = new Set(list.map((item) => String(item.n)));
-    for (const node of [...rows.children]) if (!keep.has(node.dataset.n)) node.remove();
-    let next = rows.firstChild;
     const newest = st.list.length ? st.list[st.list.length - 1] : null;
     const began = Date.parse((LIVE.data() || {}).started || "");
     // the newest round still runs: its time is counted here, its credits come with the next list. Only the round of the running turn (Copilot may not have written its prompt yet)
@@ -139,10 +176,13 @@ const ROUNDS = (function () {
       if (!(st.list[i].rewind && st.list[i].rewind.why === "harness")) count++;
       leave.set(st.list[i].n, count);
     }
+    // the rows in order, with a day tag where the day changes and a gap line where 5 minutes or more passed between two rounds
+    const order = [], today = FACES.dayKey(Date.now());
+    let prev = null, day = null;
+    used.clear();
     for (const item of list) {
       let rec = st.nodes.get(item.n);
       if (rec && rec.item.at !== item.at) {  // the chat was cut back (rewind, withdraw) and another message has this place now: a line of its own, not the old one's words
-        if (rec.node === next) next = next.nextSibling;
         rec.node.remove();
         rec = null;
       }
@@ -151,8 +191,24 @@ const ROUNDS = (function () {
       if (rec.count.dataset.sig !== sig) { rec.count.dataset.sig = sig; rec.count.replaceChildren(...stats(item, busy && item.n === last)); }
       rec.item = item;
       paintBack(rec, item, leave.get(item.n));
-      if (rec.node === next) next = next.nextSibling;
-      else rows.insertBefore(rec.node, next);
+      const key = finite(rec.ms) ? FACES.dayKey(rec.ms) : "";
+      // the gap after the round before: it closes the earlier day when the day changes (a night's quiet is the last line of that day)
+      const gap = prev ? extra("gap:" + item.n, [prev.item.n, prev.item.seconds, prev.item.at, item.at].join(), () => gapNode(prev, rec) || h("span", {class: "rd-nogap"})) : null;
+      if (gap && !gap.classList.contains("rd-nogap")) order.push(gap);
+      if (key !== day) {
+        day = key;
+        if (key) { const tag = FACES.dayTag(key, today); order.push(extra("day:" + key, key + "|" + today + "|" + document.documentElement.lang, () => h("div", {class: "rd-day"}, h("b", null, tag[0]), tag[1]))); }
+      }
+      order.push(rec.node);
+      prev = rec;
+    }
+    for (const key of [...extras.keys()]) if (!used.has(key)) extras.delete(key);
+    const keep = new Set(order);
+    for (const node of [...rows.children]) if (!keep.has(node)) node.remove();
+    let next = rows.firstChild;
+    for (const node of order) {
+      if (node === next) next = next.nextSibling;
+      else rows.insertBefore(node, next);
     }
     const older = Math.max(0, st.list.length - SHOWN);
     more.hidden = !older;

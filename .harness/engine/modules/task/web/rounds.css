@@ -1,17 +1,44 @@
-/* The earlier rounds at the top of the Live tab (rounds.js). */
-.rd{margin:0 0 18px}.rd-title{margin:0 0 8px;font-size:13px;font-weight:600;color:var(--soft)}
+/* The earlier rounds at the top of the Live tab (rounds.js): a time line (1.9.2, U7). */
+.rd{margin:0 0 18px;--rd-t:42px;--rd-r:18px}.rd-title{margin:0 0 8px;font-size:13px;font-weight:600;color:var(--soft)}
 .rd-more{display:flex;align-items:center;justify-content:center;gap:6px;width:100%;margin:0 0 6px;padding:6px;border:0;border-radius:8px;background:none;color:var(--soft);font:inherit;font-size:12px;cursor:pointer}
 .rd-more::after{content:"";width:5px;height:5px;margin-top:-3px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}.rd-more.is-open::after{margin-top:3px;transform:rotate(-135deg)}
 .rd-more:hover{background:var(--hover);color:var(--ink)}.rd-more[hidden]{display:none}
-.rd-row{border-top:1px solid var(--line)}.rd-row:last-child{border-bottom:1px solid var(--line)}
-.rd-row>summary{display:flex;align-items:baseline;gap:10px;min-width:0;padding:7px 2px;cursor:pointer;list-style:none}.rd-row>summary::-webkit-details-marker{display:none}
-.rd-at{flex:none;font-size:12px}.rd-head{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rd-stats{flex:none;display:inline-flex;align-items:center;gap:12px;font-size:12px;font-variant-numeric:tabular-nums}.rd-stats:empty{display:none}
+/* the day tag: a small pill with the day's word in bold and its date in grey, a hairline to the right */
+.rd-day{display:flex;align-items:center;gap:8px;margin:12px 0 4px;font-size:12px;color:var(--soft)}
+.rd-day b{font-weight:600;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:999px;padding:1px 10px}
+.rd-day::after{content:"";flex:1;border-top:1px solid var(--line)}
+.rd-rows>.rd-day:first-child{margin-top:0}
+/* a row: time | rail with a dot | face | kind icon | words | numbers | rewind. The rail is the left border of the row and of the gaps: it is one line down a day */
+.rd-row{position:relative}
+.rd-row>summary{display:grid;grid-template-columns:var(--rd-t) var(--rd-r) 20px 16px minmax(0,1fr) auto 24px;align-items:center;gap:0 8px;min-width:0;min-height:34px;padding:0;cursor:pointer;list-style:none}.rd-row>summary::-webkit-details-marker{display:none}
+.rd-row::before{content:"";position:absolute;top:0;bottom:0;left:calc(var(--rd-t) + 8px + var(--rd-r) / 2 - 1px);width:2px;background:var(--line)}
+.rd-row>summary:hover .rd-head{color:var(--ink)}
+.rd-at{text-align:right;font-size:12px;color:var(--soft);font-variant-numeric:tabular-nums;white-space:nowrap;cursor:default}
+.rd-rail{position:relative;align-self:stretch;display:flex;justify-content:center;align-items:center}
+.rd-dot{position:relative;z-index:1;width:10px;height:10px;border-radius:50%;background:var(--btn);border:2px solid var(--card);box-sizing:content-box}
+.rd-row.hx .rd-dot{width:8px;height:8px;background:var(--card);border:2px solid #7f97d6;border-radius:3px}
+.rd-kind{display:inline-flex;align-items:center;justify-content:center;color:#3557b7}.rd-kind svg{width:14px;height:14px}html[data-theme="dark"] .rd-kind{color:#8fa8ee}
+.rd-head{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rd-row.hx .rd-head{color:var(--soft)}
+.rd-stats{display:inline-flex;align-items:center;gap:12px;font-size:12px;font-variant-numeric:tabular-nums}.rd-stats:empty{display:none}
 .rd-stat{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;cursor:default}.rd-stat svg{flex:none;width:13px;height:13px}
 .rd-row[open]>summary .rd-head{font-weight:600}
-.rd-body{padding:2px 2px 14px;min-width:0}.rd-who{margin:10px 0 4px;font-size:12px}.rd-prompt{white-space:pre-wrap;overflow-wrap:anywhere;padding:9px 11px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.rd-row[open]>summary{align-items:center}
+.rd-row .rd-body{margin-left:calc(var(--rd-t) + 8px + var(--rd-r) + 8px)}
+.rd-body{padding:2px 2px 14px;min-width:0}.rd-line{display:flex;align-items:flex-start;gap:8px;margin:10px 0 4px;min-width:0}.rd-line.me{flex-direction:row-reverse}
+.rd-prompt{min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;padding:8px 12px;border-radius:12px}
+.rd-prompt.me{background:var(--btn);color:var(--btn-ink);border-radius:12px 12px 4px 12px}
+.rd-prompt.hx{border:1.5px dashed #b9c7ea;background:transparent;color:var(--soft);font-size:12.5px}html[data-theme="dark"] .rd-prompt.hx{border-color:#42507a}
 .rd-text{min-width:0;overflow-wrap:anywhere}.rd-part+.rd-part{margin-top:10px;padding-top:10px;border-top:1px dashed var(--line)}.rd-tools{margin-top:10px;overflow-wrap:anywhere}
-.rd-rw{flex:none;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;margin:-4px 0;padding:0;border:1px solid transparent;border-radius:6px;background:none;color:var(--soft);cursor:pointer;align-self:center}.rd-rw svg{width:14px;height:14px}.rd-rw:hover:not(.off),.rd-rw:focus-visible{border-color:var(--line2);color:var(--ink)}.rd-rw.off{opacity:.35;cursor:default}  /* rewind (1.6.109) */
+.rd-rw{flex:none;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;margin:0;padding:0;border:1px solid transparent;border-radius:6px;background:none;color:var(--ink);cursor:pointer;align-self:center}.rd-rw svg{width:14px;height:14px}.rd-rw:hover:not(.off),.rd-rw:focus-visible{border-color:var(--line2)}.rd-rw.off{color:var(--soft);opacity:.45;cursor:default}  /* rewind (1.6.109): dark where it works, grey where not */
+/* a gap of 5 minutes or more: the rail goes dashed and says how long; amber with an hourglass when the agent waited for you, grey when nothing happened */
+.rd-gap{position:relative;display:grid;grid-template-columns:var(--rd-t) var(--rd-r) minmax(0,1fr);align-items:center;gap:0 8px;height:26px;font-size:11.5px;color:var(--soft)}
+.rd-gap .rd-rail{height:100%;align-self:stretch;grid-column:2;grid-row:1}
+.rd-gap .rd-rail::before{content:"";position:absolute;top:0;bottom:0;left:calc(50% - 1px);width:0;border-left:2px dashed #cfd3d8}
+.rd-gap.is-wait .rd-rail::before{border-left-color:#e0b860}
+.rd-gw{grid-column:3;display:inline-flex;align-items:center;gap:4px;cursor:default;font-variant-numeric:tabular-nums}.rd-gw svg{width:12px;height:12px}
+.rd-gap.is-wait{color:var(--hot)}
 .rw-said{margin:4px 0 10px;overflow-wrap:anywhere}.rw-files{display:grid;gap:4px;margin:6px 0 10px}.rw-list ul{margin:4px 0 0;padding-left:18px;max-height:30vh;overflow:auto}.rw-list code{overflow-wrap:anywhere}
 .rw-plan{margin:0 0 10px;color:var(--hot);overflow-wrap:anywhere}
-/* a narrow window: the icon stays in the top right corner of its row. After the rules above, so its margin wins */
-@media (max-width:600px){.rd-row>summary{flex-wrap:wrap;position:relative;padding-right:30px}.rd-head{flex-basis:100%;order:3;white-space:normal}.rd-rw{position:absolute;right:0;top:3px;margin:0}}
+/* narrow: the tool calls and the kind icon go (their words are in the row's cards); the credits stay */
+@media (max-width:600px){.rd{--rd-t:38px}.rd-row>summary{grid-template-columns:var(--rd-t) var(--rd-r) 20px minmax(0,1fr) auto 24px}.rd-kind,.rd-stat.rd-tools{display:none}.rd-row .rd-body{margin-left:0}}

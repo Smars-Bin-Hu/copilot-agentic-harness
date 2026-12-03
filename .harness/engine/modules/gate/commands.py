@@ -380,7 +380,7 @@ def register(subparsers: Any) -> None:
     connections_parser("servers", "renamed: use `harness connections`. This old name says so, then does the same", lambda found: dict(found, renamed=say("connections.renamed")))  # 1.7.20
 
     waiting = subparsers.add_parser("wait", help="wait in one call, with no model call: for an outside system to reach a state (--run, --until: a read of a listed system every N seconds until its output matches, or a timeout; the last output goes to a file of the task), or for the person to decide on a held call (--approval <code>)")
-    waiting.add_argument("--approval", default="", metavar="HANDLE", help="wait for the person to approve the held call with this handle (W-…, 1.9.2; an entry from before 1.9.2: its code), open its connection for the task, or dismiss it: returns at once when they do, after one lap (4 minutes; wait.lap_seconds in gate.json) when nobody has")
+    waiting.add_argument("--approval", default="", metavar="HANDLE", help="wait for the person to approve the held call with this handle (W-..., 1.9.2; an entry from before 1.9.2: its code), open its connection for the task, or dismiss it: returns at once when they do, after one lap (4 minutes; wait.lap_seconds in gate.json) when nobody has")
     waiting.add_argument("--run", default="", help="the read-only command of a listed system to run each round, whole, in quotes")
     waiting.add_argument("--until", default="", help="a pattern (regular expression) the output must match to end the wait")
     waiting.add_argument("--every", type=int, default=30, help="seconds between rounds (5 to 600; default 30)")

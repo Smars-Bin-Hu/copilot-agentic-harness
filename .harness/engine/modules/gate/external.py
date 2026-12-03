@@ -51,7 +51,7 @@ class Action:
     text: str  # the command it came from, one command of the line
     named: bool = True  # False: no verbs rule matched, the verb is the write floor (a query in a shell variable or a file the gate cannot read)
     call: str = ""  # this one command from the program on (the program as its plain name): what a system's `item` pattern is matched against (1.7.21)
-    why: str = ""  # an unseen call that is not an unreadable program name: "file" (a script the gate cannot read), "encoded" (an encoded PowerShell command); "command" (1.7.38): a word the system's own program does not have, its `target`
+    why: str = ""  # an unseen call that is not an unreadable program name: "file" (a script the gate cannot read), "encoded" (an encoded PowerShell command); "prefix" (1.9.2: `S=... $S ...` on one line, `target` is the variable); "command" (1.7.38): a word the system's own program does not have, its `target`
     unseen: bool = False  # a segment the gate cannot read (a program in a variable it cannot expand): held, never guessed (1.7.21)
     file: str = ""  # (1.7.38, C12 RC-G1) a file the call names as its input (`sqlcmd -i`): the one whose text made the call a destroy, or the first one the gate could not judge
     file_why: str = ""  # "destroy" (the file holds a destroy of the `verbs`, a type with no lists: refused), "refuse" (the file holds a statement of the refuse list), "unread" (missing, too big, not text: asks the person), "twice" (the line names the file again and may change it: asks the person)
@@ -503,6 +503,14 @@ def _file_state(path: str, names: List[str], ctx: _Ctx, folders: Optional[List[s
 
 _VARIABLE = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
 _DECLARE = frozenset(["export", "declare", "typeset", "local", "readonly"])
+
+
+def _settings(variables: Dict[str, str], raw: List[str]) -> List[str]:
+    """The `NAME=value` words of the variables the line set before this call that are settings of it, as environment (`export SQLCMDINI=...;`). A variable the call itself uses (`S='sqlcmd ... -Q'` on one line, `$S "..."` on the next) is
+    no setting: its value was put into the words of the call already, and read there as what it is. Read again as an environment word, the `-Q` at the end of its value was read as sqlcmd's `-q`, and a plain SELECT was a write
+    that waited for the person, which the same line could not use the approval of (1.9.2, F1)."""
+    used = {match.group(1) or match.group(2) for token in raw for match in _VARIABLE.finditer(token)}
+    return [f"{key}={value}" for key, value in variables.items() if key not in used]
 
 
 def _setting_words(tokens: List[str]) -> List[str]:
@@ -959,7 +967,7 @@ def _scan(text: str, systems: Dict[str, Any], programs: Dict[str, List[str]], de
                 continue
             call = " ".join([_program(tokens[start])] + tokens[start + 1:])
             if system.get("reads"):  # 1.7.38: a type with lists: the statements are cut and judged by the lists, `verbs` only label the call
-                found.append(_by_lists(system, name, environment(system, line), target, " ".join(tokens), call, tokens[start + 1:], ctx, tokens[:start] + [f"{key}={value}" for key, value in variables.items()]))  # a variable the line set before (`export SQLCMDINI=...;`) is a setting of this call too
+                found.append(_by_lists(system, name, environment(system, line), target, " ".join(tokens), call, tokens[start + 1:], ctx, tokens[:start] + _settings(variables, raw)))  # a variable the line set before (`export SQLCMDINI=...;`) is a setting of this call too, unless the call itself uses it (1.9.2, F1)
                 continue
             verb = verb_named(system, " ".join(tokens[start + 1:]))
             file, file_why = "", ""
@@ -985,7 +993,10 @@ def _scan(text: str, systems: Dict[str, Any], programs: Dict[str, List[str]], de
             continue
         head = _head(tokens)
         if head is not None and (head.startswith("$") or re.match(r"%\w+%", head)):  # a program the gate cannot read the name of: it may be a listed one (`%P%cmd` is `cmd`'s variable)
-            found.append(Action("", "none", WRITE, "", " ".join(tokens), named=False, call=" ".join(tokens), unseen=True))
+            word = _VARIABLE.match(head)
+            name = (word.group(1) or word.group(2)) if word else ""
+            prefixed = bool(name) and any(item.partition("=")[0] == name and _is_environment(item) for item in raw)  # `S='sqlcmd ...' $S "..."` on one line: the shell fills in `$S` before the assignment takes effect, so it is empty there (1.9.2, F1)
+            found.append(Action("", "none", WRITE, name if prefixed else "", " ".join(tokens), named=False, call=" ".join(tokens), unseen=True, why="prefix" if prefixed else ""))
             continue
         waited = _wait_run(tokens)
         if waited is not None and depth < MAX_DEPTH:  # `harness wait --run "<command>"` (1.7.5): the command inside is the call

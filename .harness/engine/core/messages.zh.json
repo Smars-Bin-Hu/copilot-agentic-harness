@@ -2792,7 +2792,7 @@
   "desk.outbox.code": "确认码",
   "desk.outbox.code_tip": "点一下：确认码复制并填进卡片的输入框，然后按“{@desk.outbox.approve}”。",
   "desk.outbox.same_as": "批准只对这一条命令有效",
-  "desk.outbox.as_written": "agent 写的原样，一行：",
+  "desk.outbox.as_written": "agent 写的原样，换行保留：",
   "desk.outbox.script.note": "命令要读的文件，{n} 行，任务里现在的内容",
   "desk.outbox.script.note.one": "命令要读的文件，1 行，任务里现在的内容",
   "desk.outbox.writes": "{n} 个写",

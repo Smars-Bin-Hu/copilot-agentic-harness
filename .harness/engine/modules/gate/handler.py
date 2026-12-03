@@ -180,7 +180,7 @@ def check_terminal(event: HookEvent, ctx: Context, compiled: Compiled, policy: d
             code = approvals.request(ctx.root, event.surface, event.session_id, event.command, minutes)
         except approvals.TooManyWaiting as full:
             return Decision(permission="deny", reason=rules.too_many_waiting(str(full)), facts={"kind": "git-too-many"})
-        return Decision(permission="deny", reason=rules.git_needs_approval(git.why, gitcmd.collapse(event.command), code, minutes), facts={"kind": "git-approval"})
+        return Decision(permission="deny", reason=rules.git_needs_approval(git.why, approvals.exact(event.command), code, minutes), facts={"kind": "git-approval"})
     if verdict is None:
         return None
     permission, why = verdict
@@ -486,7 +486,7 @@ def _changed_files(ctx: Context, event: HookEvent, minutes: int) -> List[str]:
     when it was approved with no files kept (before 1.7.38), or when all are the same. Never raises. A read of the files that fails (1.7.38, C13 F2) says they changed: the approval is for the files as the person saw them,
     and a gate that cannot tell does not let the call through on it; the card is asked again."""
     try:
-        text = approvals.collapse(event.command)
+        text = approvals.exact(event.command)  # the entry holds the command as it was held, line breaks kept (1.9.2, F1b): the collapsed text would find none, and the file check would be skipped
         entry = next((item for item in approvals.approved(ctx.root, event.session_id, minutes, file=approvals.ACTIONS) if item.get("command") == text), None)
         if entry is None or entry.get("files") is None:
             return []

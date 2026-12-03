@@ -84,8 +84,15 @@ def _write(root: Path, entries: List[Dict[str, Any]], name: str = FILE) -> None:
 
 
 def collapse(command: str) -> str:
-    """One spelling of a command for comparing: runs of white space become one space (the same as the gate's gitcmd.collapse)."""
+    """One spelling of a command for comparing: runs of white space become one space (the same as the gate's gitcmd.collapse). An approval does not use it (see `exact`): it is for finding a line in a log."""
     return " ".join(command.split())
+
+
+def exact(command: str) -> str:
+    """The command as it was held, for storing and matching an approval (1.9.2, F1b). Line breaks stay: in a shell a newline and a space are not the same (`S='sqlcmd ... -Q'` then `$S "select ..."` on the next line runs
+    sqlcmd; the same words on one line run nothing), so an approval of one spelling must not cover the other, and the card shows what runs. Only what cannot change a command is normalised: CRLF becomes LF and the ends are trimmed.
+    An entry that an earlier version stored collapsed keeps its text, so it matches only a command that is that text exactly (a one-line command); the multi-line spelling is held anew: strict, never a different command through."""
+    return command.replace("\r\n", "\n").strip()
 
 
 def _code(session_id: str, command: str, at: float) -> str:
@@ -106,7 +113,7 @@ def request(
 
     `extra`: what the person should see besides the command (for an outside call: system, environment, verb, task, draft). Raises TooManyWaiting when MAX_PENDING calls wait already."""
     now = time.time() if now is None else now
-    text, limit = collapse(command), limit_minutes * 60.0
+    text, limit = exact(command), limit_minutes * 60.0
     with state_lock(path(root, file)):
         entries = [item for item in _read(root, file) if _alive(item, limit, now)]
         for item in entries:
@@ -139,7 +146,7 @@ def rewrite(root: Path, code: str, session_id: str, command: str, limit_minutes:
         entries = [item for item in _read(root, file) if _alive(item, limit, now)]
         for item in entries:
             if item.get("code") == code and item.get("state") == "pending":
-                item.update({**(extra or {}), "session_id": session_id, "command": collapse(command), "created_at": utc_now()})  # "asked at" shows the new time, as the draft does; "at" (the time limit) stays
+                item.update({**(extra or {}), "session_id": session_id, "command": exact(command), "created_at": utc_now()})  # "asked at" shows the new time, as the draft does; "at" (the time limit) stays
                 _write(root, entries, file)
                 return True
     return False
@@ -148,7 +155,7 @@ def rewrite(root: Path, code: str, session_id: str, command: str, limit_minutes:
 def consume(root: Path, session_id: str, command: str, limit_minutes: int, now: Optional[float] = None, file: str = FILE) -> Optional[Dict[str, Any]]:
     """The approval for exactly this command in this session, used up; None when there is none. (An entry is truthy.)"""
     now = time.time() if now is None else now
-    text, limit = collapse(command), limit_minutes * 60.0
+    text, limit = exact(command), limit_minutes * 60.0
     if not path(root, file).exists():
         return None
     with state_lock(path(root, file)):
@@ -190,7 +197,7 @@ def approve(root: Path, code: str, limit_minutes: int, now: Optional[float] = No
         entries = [item for item in _read(root, file) if _alive(item, limit_minutes * 60.0, now)]
         for item in entries:
             if item["state"] == "pending" and item["code"] == code.strip().upper():
-                if command is not None and item["command"] != collapse(command):
+                if command is not None and item["command"] != exact(command):
                     break
                 item.update(state="approved", at=now, approved_at=utc_now())
                 if files is not None:
@@ -341,7 +348,7 @@ def mark_opened(root: Path, code: str, names: List[str], limit_minutes: int, now
 def settle(root: Path, task: str, command: str, limit_minutes: int, now: Optional[float] = None, file: str = FILE) -> int:
     """The agent ran the command of an `opened` entry again (it went through, or it is held anew): the entry has done its work (1.7.38) and is left as a `used` stub (1.8.55). How many."""
     now = time.time() if now is None else now
-    text = collapse(command)
+    text = exact(command)
     if not path(root, file).exists():
         return 0
     with state_lock(path(root, file)):

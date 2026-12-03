@@ -23,3 +23,5 @@
 .tk-call-body.missing{padding:6px 10px}.tk-call-body.missing p{margin:0}
 .tk-raw{margin:0 0 8px;font-size:12.5px;min-width:0}.tk-raw summary{cursor:pointer;color:var(--soft)}.tk-raw pre{margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;min-width:0;max-height:8em;overflow:auto}
 .tk-fact code.tk-path{max-width:100%;text-overflow:clip}  /* a script path is cut from the left by the page (it keeps the file name), never again by the box (1.7.38, F1 M3) */
+/* 1.9.2 (F1b): the card's peek of a command with line breaks: the lines as written, scrolling both ways, never cut */
+.tk-cmd-peek.multi{display:block}.tk-cmd-lines{margin:0;max-height:6em;overflow:auto;overscroll-behavior:contain;white-space:pre;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:1.5;color:var(--soft);border:1px solid var(--line);border-radius:8px;background:var(--track);padding:6px 10px}

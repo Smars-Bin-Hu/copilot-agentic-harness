@@ -55,6 +55,18 @@ class CallViewTests(unittest.TestCase):
         self.assertIn(".cmd-fmt,.cmd-script{", desk)
         self.assertNotIn(".cmd-fmt,.cmd-script{", source("desk.css"))  # moved, not copied
 
+    def test_a_command_with_line_breaks_is_shown_with_them_on_the_card_and_in_the_window(self) -> None:
+        """1.9.2 (F1b): the card's peek of a command that has a line break is a scrolling block of the lines as written (not one clipped line), and the window says "with its line breaks"."""
+        desk = source("desk.js")
+        self.assertRegex(desk, r'item\.command\.includes\("\\n"\) \? h\("div", \{class: "tk-cmd-peek multi"\}, h\("pre", \{class: "tk-cmd-lines"[^)]*item\.command\)\)')
+        self.assertIn('h("pre", {class: "cmd-script"}, item.command)', source("callview.js"))  # the window: the stored text, as written
+        css = source("callview.css")
+        self.assertRegex(css, r"\.tk-cmd-lines\{[^}]*overflow:auto[^}]*white-space:pre")
+        for lang in ("en", "zh"):
+            found = json.loads((CORE / f"messages.{lang}.json").read_text(encoding="utf-8"))
+            self.assertNotIn("one line", found["desk.outbox.as_written"], lang)
+            self.assertNotIn("一行", found["desk.outbox.as_written"], lang)
+
     def test_the_super_item_view_gets_the_layout_from_the_task_pages_function(self) -> None:
         preview = (Path(__file__).resolve().parents[1] / "engine" / "modules" / "task" / "superpreview.py").read_text(encoding="utf-8")
         self.assertIn("taskdesk.outbox_view(root, task)", preview)

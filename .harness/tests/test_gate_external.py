@@ -110,6 +110,33 @@ SHARED: Dict[str, Any] = {
 }
 
 
+class PowerAssignmentTests(unittest.TestCase):
+    """1.9.2-beta.1: `$e = "job:x"` in PowerShell sets a variable. Before, its `$e` was read as a program the gate could not name (an unseen write of no system), so with autorun on a read-only `harness kb order`
+    line was refused. Only under PowerShell: a POSIX shell runs the program in `$e`."""
+
+    LINE = 'cd tasks/t1; $e = "job:Deploy_X"; harness kb order --entry "job:Deploy_X" --stop table:S.Dim.A'
+
+    def judged(self, command: str, power: bool = True) -> List[tuple]:
+        return [(item.system, item.verb, item.unseen, decision) for item, decision in external.classify(command, SYSTEMS, unseen=True, power=power)]
+
+    def test_a_literal_assignment_is_no_call_in_powershell_and_stays_held_elsewhere(self) -> None:
+        self.assertEqual(self.judged(self.LINE), [])
+        self.assertEqual(self.judged("$e='a b'; cloudctl --sub dev list"), [("cloud", READ, False, ALLOW)])
+        self.assertEqual(self.judged(self.LINE, power=False), [("", WRITE, True, HUMAN)])  # bash: `$e` is a program the gate cannot name
+
+    def test_a_value_that_is_a_command_is_judged_as_that_call(self) -> None:
+        self.assertEqual(self.judged("$e = cloudctl delete --name x"), [("cloud", DESTROY, False, DENY)])
+        self.assertIn(("cloud", DESTROY, False, DENY), self.judged("$e = $(cloudctl delete --name x)"))
+
+    def test_the_remembered_value_is_put_into_a_later_call(self) -> None:
+        self.assertEqual(self.judged('$e = "dev"; cloudctl --sub $e delete --name x'), [("cloud", DESTROY, False, DENY)])
+
+    def test_what_the_gate_cannot_see_through_stays_held(self) -> None:
+        for command in ('$e = "cloudctl delete"', "$e = $f", "$e += 1", "$e = `cloudctl", "$e ="):
+            with self.subTest(command):
+                self.assertIn(("", WRITE, True, HUMAN), self.judged(command))  # held; a stricter reading may add more
+
+
 class SharedProgramTests(unittest.TestCase):
     """One program, several systems: `reach.when` picks the system from the arguments (one tool hosts a ticket board and a cloud)."""
 
@@ -253,6 +280,18 @@ class GateExternalTests(HarnessTestCase):
         self.assertEqual(handed["permissionDecision"], "deny")
         for text in ("cloud", "task handoff run", "cloudctl --sub dev run job"):
             self.assertIn(text, handed["permissionDecisionReason"])
+
+    def test_a_powershell_assignment_before_a_harness_read_is_not_held(self) -> None:
+        """1.9.2-beta.1: the hook's terminal tool named PowerShell makes `$e = "..."` a variable; the same line from a POSIX terminal tool stays held (its `$e` is a program)."""
+        self.configure(SYSTEMS)
+        line = 'cd tasks/t1; $e = "job:Deploy_X"; harness kb order --entry "job:Deploy_X"'
+        for tool in ("powershell", "PowerShell"):
+            data = pre_tool("ext", tool, {"command": line})
+            data["cwd"] = str(self.root)
+            with self.subTest(tool):
+                self.assertEqual(self.hook(data), {})
+        held = self.term(line)  # run_in_terminal on a Mac or Linux: a POSIX shell
+        self.assertEqual(held["permissionDecision"], "deny")
 
     def test_the_refusal_shows_the_command_as_it_was_written_quotes_included(self) -> None:
         self.configure(SYSTEMS)

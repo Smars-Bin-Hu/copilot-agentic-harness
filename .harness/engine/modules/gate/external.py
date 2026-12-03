@@ -461,6 +461,7 @@ class _Ctx:
         self.as_alias = ""  # the connection of the `harness as <alias> --` whose command is being read (1.7.38, C13 FR 5)
         self.type_lists: Optional[Dict[str, Dict[str, Any]]] = None  # (1.7.38, C13 FR 2) the lists of the types that can be read, for a call of a faulty pack: read when the first such call comes
         self.code: List[Tuple[Any, str]] = []  # (pattern of the words, system) of the systems that name `reach.code`: words a one-liner interpreter must not run (1.7.38, C13 F2)
+        self.power = False  # 1.9.2-beta.1: the line is run by PowerShell (the hook's terminal tool says so): `$e = "..."` sets a variable there, while a POSIX shell runs the program in `$e`
 
 
 def _file_state(path: str, names: List[str], ctx: _Ctx, folders: Optional[List[str]] = None) -> Tuple[str, str]:
@@ -530,6 +531,31 @@ def _setting_words(tokens: List[str]) -> List[str]:
         if len(tokens) >= 2 and tokens[1].startswith("="):
             return [found.group(1) + "=" + (tokens[1][1:] if len(tokens[1]) > 1 else (tokens[2] if len(tokens) > 2 else ""))] + tokens[3 if len(tokens[1]) == 1 else 2:]
     return tokens
+
+
+_POWER_SET = re.compile(r"^\$([A-Za-z_]\w*)(?:=(.*))?$", re.DOTALL)
+
+
+def _power_assignment(tokens: List[str], names: List[str]) -> Optional[Tuple[str, List[str]]]:
+    """1.9.2-beta.1: a PowerShell assignment `$e = <value>` (or `$e=<value>`) as `(name, the words of the value)`, else None. `$env:` is a setting (`_setting_words`), not this. PowerShell runs a value that is a
+    command (`$e = sqlcmd -Q "..."` runs sqlcmd and keeps its output), so the caller judges the value's words as a call of their own; only a value of one word is remembered as the variable's text. A value the gate
+    cannot see through (`$(`, a backtick, another variable at its head) or one that names a program a system lists is left to the old reading: a program it cannot name, held for the person."""
+    found = _POWER_SET.match(tokens[0]) if tokens else None
+    if not found or tokens[0].lower().startswith("$env:"):
+        return None
+    if found.group(2) is not None:
+        value = ([found.group(2)] if found.group(2) else []) + tokens[1:]
+    elif len(tokens) >= 2 and tokens[1] == "=":
+        value = tokens[2:]
+    else:
+        return None
+    if not value:
+        return None
+    if len(value) == 1:
+        text = value[0]
+        if "$(" in text or "`" in text or text.startswith("$") or any(re.search(r"(?<![\w.-])" + re.escape(name) + r"(?![\w-])", text, re.IGNORECASE) for name in names):
+            return None
+    return found.group(1), value
 
 
 def _expand(tokens: List[str], variables: Dict[str, str]) -> List[str]:
@@ -904,6 +930,13 @@ def _scan(text: str, systems: Dict[str, Any], programs: Dict[str, List[str]], de
             found.append(Action("", "none", WRITE, hit, body[:200], named=False, call=body[:200], unseen=True))
     for tokens in segments:
         tokens = _setting_words(tokens)
+        assigned = _power_assignment(tokens, list(programs)) if ctx.power else None
+        if assigned is not None:  # 1.9.2-beta.1: `$e = "job:x"` in PowerShell sets a variable; a value that is a command is judged below as the call it is
+            name_set, value = assigned
+            if len(value) == 1:
+                variables[name_set] = value[0]
+                continue
+            tokens = value
         if tokens and all(_is_environment(item) for item in tokens):  # `A=ado`, `export A=ado`: remembered, not a call
             for item in tokens:
                 key, _, value = item.partition("=")
@@ -1534,7 +1567,7 @@ def _wait_run(tokens: List[str]) -> Optional[str]:
     return "\n".join(values) if values else None
 
 
-def classify(command: str, systems: Dict[str, Any], unseen: bool = False, root: Optional[Any] = None, cwd: str = "", folder: Optional[Any] = None) -> List[Tuple[Action, str]]:
+def classify(command: str, systems: Dict[str, Any], unseen: bool = False, root: Optional[Any] = None, cwd: str = "", folder: Optional[Any] = None, power: bool = False) -> List[Tuple[Action, str]]:
     """Each call to a listed system in a command line, with what the policy decides for it. Empty when there is none.
     With `unseen` (the gate), a segment whose program the gate cannot read comes too, as a held call of no system (1.7.21).
     With `root` (the gate, 1.7.38), the files a call names as its input are read and judged too (`input` of the system); `folder` is the task's folder, a place a relative path is looked for."""
@@ -1554,6 +1587,7 @@ def classify(command: str, systems: Dict[str, Any], unseen: bool = False, root: 
     context = _Ctx(root, cwd, hold=unseen, folder=folder, line=command)
     context.quiet = quiet
     context.direct = direct
+    context.power = power  # 1.9.2-beta.1: PowerShell's own assignment `$e = "..."` (the hook's terminal tool is PowerShell)
     for name, system in systems.items():  # words a one-liner interpreter must not run (1.7.38, C13 F2)
         words = [str(one) for one in (system.get("reach") or {}).get("code") or []]
         if words and system.get("blocked"):
@@ -1563,7 +1597,7 @@ def classify(command: str, systems: Dict[str, Any], unseen: bool = False, root: 
     plain = shellwords.dialect(command, "power")  # 1.7.38 (C13 FR3): a line with a PowerShell escape in it (`` s`qlcmd ``) is also read with the escape taken away: that is what PowerShell runs. The strictest answer stands
     if plain:
         again = _Ctx(root, cwd, hold=unseen, folder=folder, line=plain)
-        again.quiet, again.direct, again.code, again.reasons = context.quiet, context.direct, context.code, context.reasons
+        again.quiet, again.direct, again.code, again.reasons, again.power = context.quiet, context.direct, context.code, context.reasons, context.power
         _scan(plain, systems, programs, 0, found, ctx=again)
     return [(action, HUMAN if action.unseen else DENY if action.why == "command" or action.zone in ("refuse", "unpinned", "blocked") else decide(systems[action.system], action.env, action.verb)) for action in found if unseen or not action.unseen]
 

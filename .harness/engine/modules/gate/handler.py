@@ -18,6 +18,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Tuple
 
 import json
+import os
 import re
 
 from core import autorunfiles, calls, govern, messages, pinfiles, procenv, reach, repo_paths, connections, targets, tasks, unseen
@@ -231,6 +232,13 @@ def network_judged(ctx: Context) -> Optional[Any]:
     return judged
 
 
+def power_shell(event: HookEvent) -> bool:
+    """1.9.2-beta.1: is the line run by PowerShell? The terminal tool of a Copilot session on Windows is named for it (`powershell`, `PowerShell`); VS Code's own terminal tool runs PowerShell there by default. Read
+    only to know that `$e = "..."` sets a variable (`external._power_assignment`); a POSIX shell runs the program in `$e`, so anything else keeps the strict reading."""
+    name = (event.tool_name or "").lower()
+    return name == "powershell" or (os.name == "nt" and name == "run_in_terminal")
+
+
 def judge_external(event: HookEvent, ctx: Context) -> Optional[Dict[str, Any]]:
     """A call to a system the company listed under `systems` (tools.override.json), or None.
 
@@ -253,7 +261,7 @@ def judge_external(event: HookEvent, ctx: Context) -> Optional[Dict[str, Any]]:
             return None
         task = ctx.state.get("active_task")
         scanned = bool(systems) or any(not item.get("direct_only") for item in bare.values())  # 1.7.38 (C13 F2c): the names in scripts and words of the line are read only when a system the gate reads is there; the programs of a pack that is off and that no connection uses are refused when called directly, nothing more
-        every = external.classify(event.command, {**systems, **bare}, unseen=scanned, root=ctx.root, cwd=event.cwd or "", folder=(ctx.root / str(task)) if task else None)
+        every = external.classify(event.command, {**systems, **bare}, unseen=scanned, root=ctx.root, cwd=event.cwd or "", folder=(ctx.root / str(task)) if task else None, power=power_shell(event))
         results = [_judge_one(event, ctx, {**systems, **bare}, action, decision) for action, decision in every]
     except Exception as error:  # noqa: BLE001 - 1.7.38 (C13 F2): the gate failed on this line: refused when the line names a program a tool pack governs, as before (no opinion) when it names none
         return failclosed.refusal(ctx.root, event.command, error)

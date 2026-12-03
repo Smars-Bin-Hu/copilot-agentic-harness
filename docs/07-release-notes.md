@@ -8,7 +8,7 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
-## 1.9.2-beta (1.9.0 – 1.9.2-beta, 2026-11-30 – 2026-12-03; 1.9.2-beta is a build to try out, 1.9.2 follows)
+## 1.9.2-beta.1 (1.9.0 – 1.9.2-beta.1, 2026-11-30 – 2026-12-03; 1.9.2-beta.1 is a build to try out, 1.9.2 follows)
 
 ### Added
 
@@ -55,6 +55,7 @@ To see which version you have: `harness --version`.
 
 ### Fixed
 
+- **A PowerShell variable before a read was taken for an unknown write** (1.9.2-beta.1): in PowerShell, `$e = "..."; harness kb order ...` set a variable, but the gate read `$e` as a program it could not name and held the whole line for you; with autorun on, the read was refused. The gate now reads `$e = <value>` as an assignment when the terminal is PowerShell: a plain value is remembered, a value that is a command (`$e = sqlcmd ...`) is judged as that call, and what it cannot see through is still held. In bash nothing changed.
 - **A held command could be judged twice two ways** (1.9.2): the same `sqlcmd` call was held, approved and then refused as unseen; output flags such as `-W -s"|"` made a read look like a write. One call is now judged one way, an approval covers the exact text with its line breaks, and the card shows the command as it will run.
 - **Your approval code never reaches the agent** (1.9.2): the agent waits on its own handle (`W-…`) and cannot read the file of pending codes; you type the code on the card or in your own terminal.
 - **"Do not approve" no longer starts a paid turn** (1.9.2): the refusal and its reason are kept and go with your next message to that chat.

@@ -10,7 +10,7 @@
   day(root, day=None, lang=None, now=None)
       `{ok, day, days, counts: {super, you}, rows, more, diary}` for a day that has a journal file (today when `day` is None), `{ok: false, why: day | read}` otherwise.
       `rows`: `{at, by: super | you, task, act, result, cid?, undo?}` one for each press: what the board pressed (a `did` line chain; `result` is how it ended, `undone` when it was taken back), what the person pressed in the board (`pressed` lines, from the board's `acts` events with `by: page`),
-      and the person's own undo and redo of a press (`undo_of`, `redo_of`). `undo` (only for a press of the super agent that can still be taken back or repeated): `{can, due, via}` as `superundo.can_of` gives it. `counts` count the rows that ended `done`.
+      and the person's own undo and redo of a press (`undo_of`, `redo_of`). `undo` (only for a press that can still be taken back, cancelled while it is held, or repeated: the super agent's, and since 1.9.2 (F10) the person's own decisions, which the board holds and journals as `did` lines with `by: person`): `{can, due, via}` as `superundo.can_of` gives it. `counts` count the rows that ended `done`.
       `diary`: a few sentences from fixed templates (`super.diary.*` of the message tables, English or Chinese by `lang`, else the board's language).
 
 The journal is read, never written, here (the `Away` file `seen.json` of the home keeps the last sign across a restart; it is written at most every SEEN_KEEP seconds).
@@ -253,7 +253,7 @@ def day(root: Path, key: Any = None, lang: Optional[str] = None, now: Optional[d
     rows = press_rows(lines)
     counts = {"super": sum(1 for row in rows if row["by"] == "super" and row["result"] == "done"), "you": sum(1 for row in rows if row["by"] == "you" and row["result"] == "done")}
     for row in rows[-MAX_UNDO:]:
-        if row["by"] == "super" and "undo_of" not in row and "redo_of" not in row and row["result"] in ("done", "held", "undone"):
+        if row["by"] in ("super", "you") and row.get("cid") and "undo_of" not in row and "redo_of" not in row and row["result"] in ("done", "held", "undone"):  # 1.9.2 (F10): a decision the person pressed is held and journaled like the agent's (`did` lines), so Today offers its cancel or Undo too
             can = superundo.can_of(superundo.trace(lines, row["cid"]))
             if can.get("can") != "none":
                 row["undo"] = can

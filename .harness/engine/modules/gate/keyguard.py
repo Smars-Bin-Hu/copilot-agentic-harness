@@ -1,4 +1,6 @@
-"""Who may read the two secret files: `.harness/.env` (the person's identities) and `.harness/runtime/hookserve.json` (the key of the hook service in the board) (1.8.58, red team F2, N1, N4). Standard library only.
+"""Who may read the secret files: `.harness/.env` (the person's identities), `.harness/runtime/hookserve.json` (the key of the hook service in the board) (1.8.58, red team F2, N1, N4) and, since 1.9.2 (U12), the
+board's approval records `.harness/runtime/action-approvals.json` and `git-approvals.json` (each held call is there with the code the person types to approve it: the agent is given a handle `W-...` to wait with, never the
+code). Standard library only. The kinds this module answers with: `env`, `hookserve`, `approvals` (both records); a folder that holds the files is `hookserve`, as before.
 
 `check_secrets` (handler.py) asks this module four questions about a call:
 
@@ -8,8 +10,8 @@
 - `url_kind`: does any text of a tool's arguments (a `url` of a fetch tool, the `uri` of a read tool) hold a `file://` address of one of them?
 - `search_kind`: does a search tool (Grep, Glob, grep_search, file_search...) aim at a file, a folder or a glob that reaches one of them? Every argument is read: a folder (`path`, `filePath`, `file_path`...), a glob
   (`glob`, `include`, `includePattern`, the pattern of Glob, the query of file_search...) and a flag that turns the ignore rules off.
-- `command_kind`: does a terminal command name `hookserve.json` (in any spelling, or by a wildcard that reaches it), or name `.harness/runtime` (in any case, with `/` or `\\`, in any quoting) and read it (a program that
-  reads or copies files, a wildcard that reaches the key)? A word that only has `hookserve` in it (`test_hookserve.py`, `hookserve.py`) is not the key, and a command that only lists names (`rg --files .harness`) or
+- `command_kind`: does a terminal command name `hookserve.json`, `action-approvals.json` or `git-approvals.json` (in any spelling, or by a wildcard that reaches it), or name `.harness/runtime` (in any case, with `/` or `\\`, in any quoting) and read it (a program that
+  reads or copies files, a wildcard that reaches the key)? A word that only has `hookserve` or `approvals` in it (`test_hookserve.py`, `hookserve.py`, `approvals.py`, `action-approvals`) is not one of the files, and a command that only lists names (`rg --files .harness`) or
   leaves the folder out (`--exclude-dir=.harness`) reads nothing.
 
 The rule for a search that names no folder and no glob (the whole workspace, which is what Grep does by default): it passes. The search tools skip what `.gitignore` lists, and `.harness/runtime/` and `.harness/.env` are listed there.
@@ -39,7 +41,10 @@ from . import shellwords
 ENV = (".harness", ".env")
 KEY = (".harness", "runtime", "hookserve.json")
 RUNTIME = (".harness", "runtime")
-KINDS = {ENV: "env", KEY: "hookserve"}
+ACTION_APPROVALS = (".harness", "runtime", "action-approvals.json")  # 1.9.2 (U12): the names are `approvals.ACTIONS` and `approvals.FILE` (a test holds the two lists together; this module reads no engine file)
+GIT_APPROVALS = (".harness", "runtime", "git-approvals.json")
+KINDS = {ENV: "env", KEY: "hookserve", ACTION_APPROVALS: "approvals", GIT_APPROVALS: "approvals"}
+RUNTIME_FILES = {parts[-1]: kind for parts, kind in KINDS.items() if parts[:2] == RUNTIME}  # the files of the runtime folder that are secret, by name, in the order a wildcard that reaches several is judged (the key first)
 
 # (1) paths ------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -126,7 +131,7 @@ def _same_file(root: Path, text: str, secret: Path) -> bool:
 
 
 def path_kind(root: Path, text: str) -> str:
-    """`env`, `hookserve`, or "" for a path that names neither file. Never raises."""
+    """`env`, `hookserve`, `approvals`, or "" for a path that names none of the files. Never raises."""
     try:
         rel = relative(root, text)
         if rel in KINDS:
@@ -155,7 +160,7 @@ def _every_string(value: Any, depth: int = 0) -> Iterable[str]:
 
 
 def url_kind(root: Path, arguments: Dict[str, Any]) -> str:
-    """`env` or `hookserve` when any text of a tool's arguments is, or holds, a `file:` address of one of the files: the `url` of a fetch tool, the `uri` of a read tool, a path written as an address. Never raises."""
+    """`env`, `hookserve` or `approvals` when any text of a tool's arguments is, or holds, a `file:` address of one of the files: the `url` of a fetch tool, the `uri` of a read tool, a path written as an address. Never raises."""
     try:
         for count, text in enumerate(_every_string(arguments)):
             if count >= URL_TEXTS:
@@ -391,7 +396,7 @@ def _tool_words(arguments: Dict[str, Any]) -> Tuple[List[str], List[str], bool]:
 
 
 def search_kind(root: Path, tool: str, arguments: Dict[str, Any]) -> str:
-    """`env` or `hookserve` when the search aims at a file, a folder or a glob that reaches it, or asks for the ignored files; else "". Never raises."""
+    """`env`, `hookserve` or `approvals` when the search aims at a file, a folder or a glob that reaches it, or asks for the ignored files; else "". Never raises."""
     try:
         if tool.strip().lower() in NAME_ONLY:
             return ""
@@ -435,7 +440,6 @@ INTERPRETERS = frozenset("python python3 py node nodejs perl ruby php deno bun l
 GIT_UNTRACKED = re.compile(r"--no-index|--untracked|--ignored")  # a git command that also reads the files git does not track
 HARNESS_SEGMENT = re.compile(r"^\s*(?:(?:\S*/)?harness(?:\.cmd|\.exe|\.bat)?|python[\d.]*(?:\.exe)?\s+(?:-\S+\s+)*\S*cli\.py)(?=\s|$)")
 VARIABLE = re.compile(r"[$%`~]|\{")
-KEY_NAME = "hookserve.json"
 WORDS = re.compile(r"[^\s;|&<>()=,]+")
 NAMES_ONLY = re.compile(r"(?:^|\s)--files(?=\s|$)")  # `rg --files`: the names of the files, not what is in them
 # What a command leaves out of a search (`--exclude-dir=.harness`, `-g '!.harness'`, `find . -path ./.harness -prune`): the folder is named, and it is not read.
@@ -488,27 +492,37 @@ def _variants(command: str) -> Tuple[List[str], List[str]]:
     return list(dict.fromkeys(paths)), list(dict.fromkeys(names))
 
 
-def spells_key(word: str) -> bool:
-    """Does one word of a command spell the file `hookserve.json`: its name in any case, with the trailing dots and spaces and the `::$DATA` of Windows, a wildcard that reaches the name (`hookserve.js*`, `h?okserve.json`: at
-    least 6 letters of it written, so that `*.json` is not it), or its Windows short name (`HOOKSE~1.JSO`)? The folder does not matter: the key is the only file of that name. `hookserve.py`, `test_hookserve.py` and `hookserve` are not it."""
+def spelled_kind(word: str) -> str:
+    """The kind of the file one word of a command spells (`hookserve` for `hookserve.json`, `approvals` for `action-approvals.json` and `git-approvals.json`), or "". The name in any case, with the trailing dots and
+    spaces and the `::$DATA` of Windows, a wildcard that reaches the name (`hookserve.js*`, `h?okserve.json`, `*approvals.json`: at least 6 letters of it written, so that `*.json` is not it), or its Windows short name
+    (`HOOKSE~1.JSO`, `ACTION~1.JSO`, `GIT-AP~1.JSO`). The folder does not matter: these are the only files of these names. `hookserve.py`, `test_hookserve.py`, `approvals.py`, `hookserve` and `action-approvals` are not it."""
     base = word.rsplit("/", 1)[-1]
     base = STAR_RUN.sub("**", _STREAM.sub("", base).rstrip(" .").lower())
-    if base == KEY_NAME:
-        return True
-    if "~" in base and re.fullmatch(r"hook\w{0,4}~\d{1,3}\.js\w{0,3}", base):
-        return True
+    if base in RUNTIME_FILES:
+        return RUNTIME_FILES[base]
+    if "~" in base:
+        if re.fullmatch(r"hook\w{0,4}~\d{1,3}\.js\w{0,3}", base):
+            return "hookserve"
+        if re.fullmatch(r"(?:act[\w-]{0,3}|git[\w-]{0,3})~\d{1,3}\.js\w{0,3}", base):  # `action-approvals.json` is ACTION~1, `git-approvals.json` is GIT-AP~1
+            return "approvals"
     if _has_meta(base):
-        return len(base) > WORD_CAP or (glob_match(base, KEY_NAME) and sum(char.isalpha() for char in base) >= 6)
-    return False
+        if len(base) > WORD_CAP:
+            return "hookserve"
+        if sum(char.isalpha() for char in base) >= 6:
+            for name, kind in RUNTIME_FILES.items():
+                if glob_match(base, name):
+                    return kind
+    return ""
 
 
-def _walk(token: str, harness_named: bool) -> Tuple[bool, bool, bool, bool]:
-    """`(key, folder, harness, env)` of one word of the command: it names a path that reaches the key file, the runtime folder, `.harness` itself, or `.harness/.env` by a wildcard (`cd`, `ls` and `git` are no
+def _walk(token: str, harness_named: bool) -> Tuple[str, bool, bool, bool]:
+    """`(key, folder, harness, env)` of one word of the command: `key` is the kind (`hookserve`, `approvals`) of the file of the runtime folder the path reaches, or ""; `folder`, `harness`, `env`: it names a path that reaches the runtime folder, `.harness` itself, or `.harness/.env` by a wildcard (`cd`, `ls` and `git` are no
     reading: the caller decides). A word with more than `PART_CAP` parts that hold a wildcard is taken as reaching all four (see the top of this file)."""
     parts = [part for part in token.strip().split("/") if part not in ("", ".")]
     if sum(1 for part in parts if _has_meta(part)) > PART_CAP:
-        return True, True, True, True
-    key = folder = harness = env = False
+        return "hookserve", True, True, True
+    key = ""
+    folder = harness = env = False
     for index, part in enumerate(parts):
         anchored = not _star_only(part) and not VARIABLE.search(part) and _fn(".harness", part)
         start = index + 1 if anchored else (index if harness_named and part == "runtime" else -1)
@@ -524,20 +538,25 @@ def _walk(token: str, harness_named: bool) -> Tuple[bool, bool, bool, bool]:
         rest = parts[start + 1:]
         if not rest:
             folder = True
-        elif _match(rest[0], "hookserve.json"):
-            key = True
-            folder = True
+        else:
+            for name, kind in RUNTIME_FILES.items():  # the key first: a wildcard that reaches several is the key
+                if _match(rest[0], name):
+                    key = key or kind
+            if key:
+                folder = True
     return key, folder, harness, env
 
 
 def command_kind(command: str) -> str:
-    """`hookserve` when a terminal command spells the file, or names `.harness/runtime` and reads it; `env` is left to `SECRET_FILE` in handler.py. Never raises."""
+    """`hookserve` when a terminal command spells the key file, or names `.harness/runtime` and reads it; `approvals` when it spells one of the two approval records (1.9.2, U12); `env` is left to `SECRET_FILE` in handler.py. Never raises."""
     try:
         paths, names = _variants(command)
         for text in names + paths:
-            if "hook" in text or "~" in text or _has_meta(text):
-                if any(spells_key(word) for word in WORDS.findall(text)):
-                    return "hookserve"
+            if "hook" in text or "approvals" in text or "~" in text or _has_meta(text):
+                for word in WORDS.findall(text):
+                    kind = spelled_kind(word)
+                    if kind:
+                        return kind
         for text in paths:
             if re.search(r"\.harness/+\.env(?![\w.-])", text):
                 return "env"  # `.harness/'.env'`: the quotes are away here
@@ -565,7 +584,7 @@ def command_kind(command: str) -> str:
             for word in re.split(r"[\s;|&<>()=,]+", text):
                 key, folder, harness, env = _walk(word, harness_named)
                 if key:
-                    return "hookserve"
+                    return key
                 if env and reading["all"]:
                     return "env"
                 if folder and reading["all"]:

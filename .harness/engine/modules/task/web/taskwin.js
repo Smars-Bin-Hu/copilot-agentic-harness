@@ -26,6 +26,25 @@ const TASKWIN = (function () {
   };
   const narrow = () => innerWidth < 700;
   const superOn = () => Boolean(pinned && state.sup);
+  // 1.9.2 (U17): the window is one step of the browser's history, so Back from an open window folds it (the list is there again) instead of leaving the board. One entry (`{tw: 1}`) while the window is shown:
+  // pushed when it shows, taken back by `history.back()` when the person folds or closes it some other way (`swallow`: that popstate is ours). A reload keeps the entry (the state stays), it is not pushed twice.
+  let pushed = false, swallow = false;
+  const stepIn = () => {
+    if (pushed || typeof history === "undefined" || !history.pushState) return;
+    pushed = true;
+    if (!(history.state && history.state.tw)) { try { history.pushState({tw: 1}, ""); } catch (error) { pushed = false; } }
+  };
+  const stepOut = () => {
+    if (!pushed) return;
+    pushed = false;
+    if (history.state && history.state.tw) { swallow = true; try { history.back(); } catch (error) { swallow = false; } }
+  };
+  if (typeof window !== "undefined" && window.addEventListener) window.addEventListener("popstate", () => {
+    if (swallow) { swallow = false; return; }
+    if (!pushed || !ui || ui.win.hidden) { pushed = false; return; }
+    pushed = false;  // the entry is gone: the window folds without going back once more
+    minimize();
+  });
   // A window that fills the screen (maximized, or a narrow screen) hides the board's fixed controls, as the workbench did (taskwin.css `html.tw-full`): the account pill would cover its buttons.
   // Split (1.8.36, the default): the window takes one side of the screen and the board keeps the other (taskwin.css `html.tw-split`): the right half of a wide window,
   // the bottom half of a tall one. The divider sets the share (state.ratio, kept); the board keeps BOARD_MIN at least. Float makes it a floating window, split again (state.mode, kept).
@@ -290,6 +309,7 @@ const TASKWIN = (function () {
     setMax(state.max);
     ui.strip.hidden = true;
     ui.win.hidden = false;
+    stepIn();
     full();
     frames.setShown(true);  // with Super on no task tab is active, so nothing loads; a task tab picked later loads at once
     syncSuper();
@@ -300,6 +320,7 @@ const TASKWIN = (function () {
     state.min = true;
     ui.win.hidden = true;
     ui.strip.hidden = false;
+    stepOut();
     full();
     frames.setShown(false);
     syncSuper();
@@ -310,6 +331,7 @@ const TASKWIN = (function () {
     frames.closeAll();
     ui.win.hidden = true;
     ui.strip.hidden = true;
+    stepOut();
     state.min = false;
     state.max = false;
     state.sup = false;

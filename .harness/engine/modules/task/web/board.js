@@ -839,13 +839,21 @@ function homeMark() {
   const pairing = typeof SERVE !== "undefined" ? SERVE.banner(true) : null;  // "Not paired" and its button (serve.js), under the notices
   if (typeof SERVE !== "undefined") new MutationObserver(paintSystems).observe(pairNode, {attributes: true, attributeFilter: ["class", "hidden"]});  // the plug follows the pairing
   app.replaceChildren(top, ...(typeof READYBAR !== "undefined" ? [READYBAR.node()] : []), SHELL.banner(), ...[pairing].filter(Boolean), said, elsewhereBox, spaceBar,
-    filterLine, pick, listBox, ...(superView ? [superView.node] : []),
+    filterLine, pick, listBox, ...(superView && !workbench ? [superView.node] : []),  // 1.9.2 (P1): with a workbench the node lives in its pane (the window shows Super again after a reload and has already moved it in): placing it here put the chat back under the list
     h("footer", {class: "br-foot"}, copyright()));
   app.classList.add("br-main");
   document.querySelector("main").classList.add("wide", "br-main");
   document.documentElement.classList.add("br-board");
   draw();
   drawMode();
+  // 1.9.2 (U17): the board is the first page of its tab (nothing came from a page of ours, and only the empty page before it in the history): Back would leave it for a blank page. It keeps one entry under
+  // itself instead and puts the list back when Back reaches it; the task window (taskwin.js) steps on top of these. A board reached from another page (a referrer) or deeper in a history is left alone.
+  if (typeof history !== "undefined" && history.pushState && !document.referrer && history.length === 2 && !(history.state && (history.state.hb || history.state.tw))) {
+    try { history.replaceState({hb: "base"}, ""); history.pushState({hb: "list"}, ""); } catch (error) { /* a convenience only */ }
+  }
+  window.addEventListener("popstate", (event) => {
+    if (event.state && event.state.hb === "base") { try { history.pushState({hb: "list"}, ""); } catch (error) { /* a convenience only */ } }
+  });
   SHELL.vs(vscode);
   if (superView) (workbench || superView).setVscode(vscode);
   // What Cmd+K can open on the board: its tasks, the views, the filters, the board in numbers (it only changes what is shown; it never acts on a task).

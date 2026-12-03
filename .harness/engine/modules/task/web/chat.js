@@ -497,7 +497,9 @@ const CHAT = (function () {
       qaChip.classList.toggle("tip-on", on);
       qaChip.title = on ? t("task.kind.qa") + "\n" + t("board.new.small") : t("task.kind.qa");
     };
-    const text = h("textarea", {rows: 6, class: "send-body fm-in fm-big", placeholder: t("ui.form.new.text.ph"), maxlength: 10000, "aria-label": t("board.new.text"), title: t("ui.form.new.text.tip")});
+    // 1.9.2 (U4): the hint is not on the box (a card on its hover or focus covered the kind chips while typing): a label line over it with a small "?" that shows the hint on its own hover or focus.
+    const text = h("textarea", {rows: 6, class: "send-body fm-in fm-big", placeholder: t("ui.form.new.text.ph"), maxlength: 10000, "aria-label": t("board.new.text")});
+    const textHelp = h("span", {class: "fm-help", tabindex: "0", role: "img", "aria-label": t("ui.form.new.text.tip"), title: t("ui.form.new.text.tip")}, "?");
     const textErr = errLine();
     const said = h("div", {class: "bad"});
     const files = fileTray(text, said, () => sync());
@@ -555,7 +557,7 @@ const CHAT = (function () {
       h("div", {class: "fm-nt"},
         h("div", {class: "fm-ntf"},
           h("div", {class: "fm-field"}, name, nameErr),
-          h("div", {class: "fm-field"}, text, textErr),
+          h("div", {class: "fm-field"}, h("div", {class: "fm-hl"}, h("span", {class: "fm-label"}, t("board.new.text")), textHelp), text, textErr),
           h("div", {class: "fm-line"}, files.attach, files.picker, files.tray, h("span", {class: "fm-grow"}), h("div", {class: "chips fm-kinds", role: "group", "aria-label": t("board.new.kind")}, kindChips)),
           modelRow, brainRow, moreBtn, more),
         side),

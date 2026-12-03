@@ -38,7 +38,26 @@ class PageWordsTests(unittest.TestCase):
             used = set(re.findall(r'"(super\.(?:grow|lines|loop|away|day)\.[a-z0-9.\-]+)"', source(name)))
             for table in tables():
                 for key in used:
-                    self.assertIn(key, table, f"{name}: {key}")
+                    if key.endswith("."):  # a prefix the code completes (`super.day.act.` + the action): a key of it must exist
+                        self.assertTrue(any(one.startswith(key) for one in table), f"{name}: {key}")
+                    else:
+                        self.assertIn(key, table, f"{name}: {key}")
+
+    def test_every_action_the_board_can_press_has_plain_words_in_the_diary_1_9_2(self) -> None:
+        """U15: the rows of Today say what happened in words, never the name of the action ("guardon"). Every act of the page's table (actions.js), of `/api/act` and of the paths has a key in both languages."""
+        from modules.task import boardacts
+        names = set(re.findall(r'(?:^|[ ,{])"?([a-z][a-z \-]*)"?: \{cls:', source("actions.js").split("const TABLE = {", 1)[1].split("};", 1)[0]))
+        names |= set(boardacts.ACT_ACTIONS) | {act for act, _cls in boardacts.CLASS_OF_ACT.values()} | {act for act, _cls in boardacts.CLASS_OF_PATH.values()}
+        self.assertGreater(len(names), 40)  # the table was read
+        for table in tables():
+            for name in sorted(names):
+                key = "super.day.act." + name.strip().replace(" ", "-")
+                self.assertIn(key, table, name)
+                self.assertNotRegex(table[key], r"^[a-z]+$", f"{key} reads like an internal name")
+            self.assertIn("super.day.act.other", table)
+        code = source("superday.js")
+        self.assertNotIn("board.action.", code)  # the button words ("Approve plan") are not the words of what happened
+        self.assertIn('t("super.day.act.other")', code)
 
     def test_the_two_tables_keep_the_same_keys_and_placeholders(self) -> None:
         en, zh = tables()
@@ -462,19 +481,26 @@ assert.deepStrictEqual(env.modes, [true]);
 assert.deepStrictEqual(posts.map((p) => [p.path, p.body]), [["/api/super/day", {}]]);
 const answer = {ok: true, day: "2026-11-30", days: ["2026-11-29", "2026-11-30"], counts: {super: 12, you: 5}, more: 2, rows: [
   {at: "2026-11-30T08:52:00Z", by: "super", task: "beta-build", act: "pause", result: "done", cid: "c1", undo: {can: "undo", due: "", via: "resume"}},
-  {at: "2026-11-30T09:11:00Z", by: "you", task: "orders-load", act: "restart", result: "done"},
+  {at: "2026-11-30T09:11:00Z", by: "you", task: "orders-load", act: "guardon", result: "not-applied", why: "The agent host is off."},
   {at: "2026-11-30T09:30:00Z", by: "super", task: "docs-lint", act: "send", result: "failed", cid: "c2", undo: {can: "none", due: "", via: ""}},
   {at: "2026-11-30T10:05:00Z", by: "super", task: "cache-warm", act: "pause", result: "undone", cid: "c3", undo: {can: "redo", due: "", via: "pause"}}],
   diary: ["Today the board pressed 12 for you; you pressed 5.", "Delivered: beta-build."]};
 posts[0].ok(answer);
 await settle(); await settle();
 const text = D.node.textContent;
-for (const part of ["12", "5", "times the super agent pressed", "times you pressed", "Today ·", "Super agent", "You", "Restart", "Done", "Failed", "Taken back", "2 earlier rows are not shown", "Diary", "Today the board pressed 12 for you; you pressed 5. Delivered: beta-build."]) assert.ok(text.includes(part), part + " in " + text);
+for (const part of ["12", "5", "times the super agent pressed", "times you pressed", "Today ·", "Super agent", "You", "Turned the extension check on", "Paused a task", "Sent a message to the agent", "Not done", "Done", "Failed", "Taken back", "2 earlier rows are not shown", "Diary", "Today the board pressed 12 for you; you pressed 5. Delivered: beta-build."]) assert.ok(text.includes(part), part + " in " + text);
 assert.deepStrictEqual(undoButtons, [["c3", "redo"], ["c1", "undo"]]);  // newest first; a row the board cannot take back has no button
 const rows = D.node.byClass("sg-trow");
 assert.strictEqual(rows.length, 4);
 assert.ok(rows[0].className.includes("undone"));
 assert.ok(rows[3].title.toLowerCase().includes("pause") && rows[3].title.includes("Done"));  // the reason on hover
+assert.ok(!text.toLowerCase().includes("guardon"));  // 1.9.2 (U15): the name of the action is never on the page, its words are
+assert.ok(rows[2].title.includes("Turned the extension check on") && rows[2].title.includes("Not done") && rows[2].title.includes("The agent host is off."));  // a row "Not done" carries its reason in the hover
+const unknown = load("superday.js", "SUPERDAY", SF);  // an action the board does not know is said as one thing, never by its name
+unknown.open();
+posts[posts.length - 1].ok({ok: true, day: "2026-11-30", days: ["2026-11-30"], counts: {super: 0, you: 1}, more: 0, rows: [{at: "2026-11-30T09:11:00Z", by: "you", task: "t", act: "some-new-act", result: "done"}], diary: []});
+await settle(); await settle();
+assert.ok(unknown.node.textContent.includes("Did something the board does not name") && !unknown.node.textContent.includes("some-new-act"));
 // the day before: a read of that day, and a way back
 const prev = D.node.byClass("sg-nav")[0];
 assert.ok(!prev.disabled && D.node.byClass("sg-nav")[1].disabled);

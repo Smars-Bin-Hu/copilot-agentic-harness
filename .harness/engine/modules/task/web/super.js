@@ -145,7 +145,8 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const TALL_KEY = "harness.super-input-height";
     const tallBtn = h("button", {type: "button", class: "sa-tall", "aria-pressed": "false"});
     const grip = h("div", {class: "sa-grip", role: "separator", "aria-orientation": "horizontal", title: t("super.input.drag")});
-    const box = h("div", {class: "sa-box"}, grip, field, newTask, counter, direct.button, tallBtn, send);
+    const help = h("span", {class: "fm-help sa-help", tabindex: "0", role: "img"}, "?");  // 1.9.2 (U4): the hint (the placeholder in full) shows on this mark only, not on the box: its card covered the quick buttons above
+    const box = h("div", {class: "sa-box"}, grip, field, help, newTask, counter, direct.button, tallBtn, send);
     const to = h("div", {class: "sa-to", hidden: "", title: t("super.direct.to.tip")});  // "To: <task>": where the words go while a task is targeted
     const complete = h("div", {class: "sa-comp", role: "listbox", hidden: "", "aria-label": t("super.route.pick")});
     // The pop-out (companion.js): a small window that stays on top of every other window. Only where the browser can open one (Document Picture-in-Picture: Chrome, Edge).
@@ -1885,7 +1886,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       if (off === undefined) { routing = Boolean(filter); off = routing ? "" : talkOff(); }
       const after = routing && isClosed(filter) && direct.checks() > 0;
       field.placeholder = fixing && !off ? t("super.grow.fix.hint") : off ? t(OFF[off]) : routing ? t(isClosed(filter) ? (after ? "super.direct.after.ph" : "super.direct.reopen.ph") : "super.direct.ph", {task: filter}) : t("super.input.ph");
-      field.title = field.placeholder;
+      help.title = field.placeholder; help.setAttribute("aria-label", field.placeholder);  // 1.9.2 (U4): not on the box
     }
     let routeBusy = false;  // a direct message is on its way: its words stay in the box (disabled) with Send saying "Working…" until the outcome
     let sendOff = false, sendCant = false, toSig = "", reopening = "";  // sendCant: the target is a closed task that cannot be reopened (and no checks after the close are asked): Send waits

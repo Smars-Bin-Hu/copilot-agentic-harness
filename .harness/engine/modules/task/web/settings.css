@@ -402,6 +402,11 @@ body.st-open .sh-pill,body.st-open .hd-menu,body.st-open .dock-btn{opacity:0;poi
 .sv-diff b{font-weight:600}
 .sv-outcome:empty{display:none}
 .sv-ffoot{display:flex;align-items:center;gap:8px;margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}
+/* 1.9.2 (U13): a tall form scrolls inside the window; the button row stays at the bottom (the window's padding is carried by the row, so it sticks flush with the edge) and the Test result stays right above it
+   (its own scroll when it is long). `--sv-foot` is the part of the row that shows above the window's bottom padding (measured: 12 px of padding, 1 px of border, the 30 px buttons). */
+.dialog.sv-formwin{--sv-foot:43px}
+.dialog.sv-formwin>.sv-ffoot{position:sticky;bottom:-18px;z-index:3;background:var(--card);margin:16px -24px -18px;padding:12px 24px 18px}
+.dialog.sv-formwin .sv-outcome{position:sticky;bottom:var(--sv-foot);z-index:2;max-height:34vh;overflow:auto;overscroll-behavior:contain;background:var(--card);padding:6px 0 10px;margin-bottom:-10px}
 .sv-ffoot .act{margin:0}
 .dialog.sv-confirm{width:min(440px,calc(100vw - 32px))}
 .sv-dtitle{margin:0 0 6px;overflow-wrap:anywhere}

@@ -2007,7 +2007,7 @@
   "ts.new.name.taken": "已被占用",
   "ts.new.name.moved": "任务名只能是 a-z、0-9 和 -。你打的字已经成了显示名；任务名由下面的描述生成，或自己输入。",
   "ts.sum.writes": "写：{names}",
-  "ts.sum.credits": "Credits {n}",
+  "ts.sum.credits": "Credits 上限 {n}",
   "ts.sum.tickets": "Ticket：{refs}",
   "ts.hover.head": "和默认值不同的地方",
   "ts.hover.same": "没有改动：用的是默认值。",

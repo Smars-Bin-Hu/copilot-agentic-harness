@@ -687,7 +687,7 @@ const CHAT = (function () {
     }
     // Create waits only for what the fields say now (F3): a name, a kind, words (or a skill). The server's preview adds its own reason (a name that exists, a host not linked) once its answer for these fields is in; the server checks everything again on Create.
     const local = () => Boolean(name.value.trim() && kind.value && (text.value.trim() || state.skill));
-    const missing = () => [!name.value.trim() ? t("ui.form.new.miss.name") : "", !(text.value.trim() || state.skill) ? t("ui.form.new.miss.text") : "", ...empty().map((key) => t("ui.form.new.miss." + key))].filter(Boolean);
+    const missing = () => [!name.value.trim() ? t("ui.form.new.miss.name") : "", !(text.value.trim() || state.skill) ? t("ui.form.new.miss.text") : "", ...empty().map((key) => ({model: t("ui.form.new.miss.model"), thinking: t("ui.form.new.miss.thinking"), context: t("ui.form.new.miss.context")})[key])].filter(Boolean);
     const sync = () => { go.disabled = state.busy || files.reading() || !state.options || !local() || empty().length > 0 || (!state.pending && !state.ready); whyDim(); };
     // 1.9.2 (U1): with Harness cost optimization off the three model fields are required (the row shows, the labels carry a red star). Each one that is empty is marked at once, with its sentence, and Create stays dim.
     // They hold a value from the start (the last picked, else Fusion at its own level), so an empty one is rare: the host lists no model yet, or a stored choice that no longer fits.
@@ -705,7 +705,7 @@ const CHAT = (function () {
     function empties() {
       const lack = empty();
       for (const key of ["model", "thinking", "context"]) {
-        const words = t("ui.form.new.req." + key);
+        const words = {model: t("ui.form.new.req.model"), thinking: t("ui.form.new.req.thinking"), context: t("ui.form.new.req.context")}[key];
         if (lack.includes(key)) showErr(key, words);
         else if (errs[key].textContent === words) showErr(key, "");
       }

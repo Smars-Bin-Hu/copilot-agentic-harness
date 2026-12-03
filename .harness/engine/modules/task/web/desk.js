@@ -889,18 +889,17 @@
 
   // The line under the name says little; the card says it all (the same card on the icon of the kind). An exact time belongs in the card: on the line, how long ago is what counts.
   const CLOCK = ["M8 14.5a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13z", "M8 4.5V8l2.3 1.4"];
-  function agoText(stamp) {
-    const minutes = Math.floor((Date.now() - Date.parse(stamp)) / 60000);
-    if (!(minutes >= 1)) return t("desk.ago.now");
-    if (minutes < 60) return t("desk.ago.min", {n: minutes});
-    return minutes < 1440 ? t("desk.ago.hour", {n: Math.floor(minutes / 60)}) : t("desk.ago.day", {n: Math.floor(minutes / 1440)});
-  }
-  const fact = (label, value) => h("div", {class: "tk-fact"}, h("span", {class: "sub"}, label), h("span", null, value));
+  const fact = (label, value, tip) => h("div", {class: "tk-fact"}, h("span", {class: "sub"}, label), h("span", tip ? {title: tip} : null, value));
+  // 1.9.2 (R4): a time of the facts card in the shared words (`12:18`, `Yesterday 21:49`, `Sunday 20:27`, `24 Nov 09:10`); the full stamp and "n h ago" are its hover. A saved copy counts from the moment it was saved.
+  const stampFact = (label, stamp) => {
+    const ms = Date.parse(stamp), now = saved && !isNaN(Date.parse(desk.as_of)) ? Date.parse(desk.as_of) : undefined;
+    return isNaN(ms) ? fact(label, when(stamp, 0, 16)) : fact(label, FACES.stampWords(ms, now), FACES.stampFull(ms, now));
+  };
   function factsCard() {
     const known = (label, value) => fact(t("desk.fact." + label), value);
     return {sig: JSON.stringify([desk.name, desk.title, desk.kind, desk.tier, desk.round, desk.created_at, desk.updated_at, desk.domains, desk.autorun, desk.forked_from, desk.forked_to]), build: () => h("div", {class: "tk-facts"},
       fact(t("desk.rw.name.task"), desk.name), desk.title ? fact(t("desk.rw.name.shown"), desk.title) : null,
-      desk.status === "new" ? null : [known("kind", t("task.kind." + (desk.kind || "none"))), known("tier", t("task.tier." + (desk.tier || "none"))), known("round", String(desk.round)), known("opened", when(desk.created_at, 0, 16)), known("changed", when(desk.updated_at, 0, 16) + " \u00b7 " + agoText(desk.updated_at))],
+      desk.status === "new" ? null : [known("kind", t("task.kind." + (desk.kind || "none"))), known("tier", t("task.tier." + (desk.tier || "none"))), known("round", String(desk.round)), stampFact(t("desk.fact.opened"), desk.created_at), stampFact(t("desk.fact.changed"), desk.updated_at)],
       desk.domains.length ? known("domains", desk.domains.join(", ")) : null, desk.autorun ? known("autorun", t("desk.autorun")) : null,
       desk.forked_from ? fact(t("desk.forked.from"), desk.forked_from) : null, desk.forked_to.length ? fact(t("desk.forked.to"), desk.forked_to.join(", ")) : null)};
   }

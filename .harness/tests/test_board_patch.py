@@ -633,7 +633,7 @@ class WalkThroughTests(unittest.TestCase):
         # front-end rework (F2): the line under the name is the stages, the TODO, the time and the credits; the model, thinking and window are the credits' card, the kind, tier, round and last change the name's card
         self.assertIn("return [found ? stageBar(found) : null, desk.todo && desk.todo.total ? todoBar(desk.todo) : null, timeMark(brief), creditsMark(brief, chat, room),", desk)
         self.assertIn('fact(t("desk.set.model"), modelWords(model, model.model_name || model.model)), level ? fact(t("desk.set.thinking"), level) : null,', desk)  # the card has the words
-        self.assertIn('known("changed", when(desk.updated_at, 0, 16) + " \\u00b7 " + agoText(desk.updated_at))', desk)  # the last change, in the card of the name
+        self.assertIn('stampFact(t("desk.fact.changed"), desk.updated_at)', desk)  # the last change, in the card of the name (1.9.2, R4: in the shared time words, the full stamp in the hover)
         self.assertIn("Status.card(ui.name, factsCard", desk)
         self.assertNotIn("infoItem(", desk)
         for key in ("desk.fact.tier.short", "desk.fact.round.short", "desk.info.window.tip", "desk.info.model"):

@@ -463,6 +463,28 @@ class CreateTests(CreateCase):
         self.assertTrue(found[1]["result"]["problem"])
         self.assertEqual(self.made, [])
 
+    def test_the_three_model_fields_of_new_task_reach_the_first_message_and_the_task(self) -> None:
+        """1.9.2 (U1): with Harness cost optimization off the form always sends a model, a thinking effort and a context window (all required). All three are on the first message and, once the agent opens the task,
+        on the task's chat (the next sends carry them): the model, `thinkingLevel` and `contextSize`."""
+        sized = dict(HAIKU, configSchema={"properties": {**HAIKU["configSchema"]["properties"], "contextSize": {"enum": [200000, 1000000], "enumLabels": ["200K", "1M"], "default": 200000}}})
+        self.vs.models = ahp.models_of({"agents": [{"provider": ROOT_STATE["agents"][0]["provider"], "models": [sized, ROOT_STATE["agents"][0]["models"][1]]}]})
+        want = {"id": HAIKU["id"], "config": {"thinkingLevel": "low", "contextSize": 1000000}}
+        status, data, _ = self.make(model=HAIKU["id"], thinking="low", context="1000000")
+        self.assertEqual(status, 200, data)
+        self.assertTrue(until(lambda: [item for item in self.dispatched() if item["channel"] == self.new_chat]))
+        action = [item for item in self.dispatched() if item["channel"] == self.new_chat][0]["action"]
+        self.assertEqual(action["message"]["model"], want)  # the first message runs on what the form said
+        self.assertEqual(data["result"]["model"], want)
+        self.prompt("start", session="sess-fresh")
+        self.new(name="fresh-load", session="sess-fresh")
+        fresh = f"{tasks.TASKS_DIR}/fresh-load"
+        self.assertTrue(until(lambda: (self.data(fresh).get("chat") or {}).get("how") == "board"), self.data(fresh))
+        self.assertEqual(self.data(fresh)["chat"]["model"], want)  # the task keeps it: its page head and the next sends read it
+        self.assertEqual(chatsend.model_of(self.data(fresh)), want)
+        for body in ({"thinking": "low", "context": "1000000", "model": ""}, {"model": HAIKU["id"], "thinking": "nope", "context": "1000000"}, {"model": HAIKU["id"], "thinking": "low", "context": "7"}):
+            with self.subTest(body=body):  # what the page never sends (a required field empty or not the model's) is still refused by the server
+                self.assertEqual(self.make(name="other-load", **body)[0], 409)
+
     def test_the_task_the_agent_opens_is_bound_to_the_chat_and_keeps_the_model(self) -> None:
         text = self.make()[1]["result"]["text"]
         self.assertTrue(until(lambda: self.vs.waiting_names() == ["fresh-load"]))

@@ -455,6 +455,7 @@ const CHAT = (function () {
   // The name a task gets from the first words of what to do (forms d2), until the person types one: four words of plain letters and digits, joined by dashes. Words in other scripts give none.
   // 1.9.2 (U3): a task name is lowercase a-z, 0-9 and single `-`, starts with a letter, 3 to 48 characters (tasklife.clean_name says the same): the auto name follows it, and gives none when the words do not.
   const NAME_MIN = 3, NAME_MAX = 48, TITLE_MAX = 80;
+  const FUSION = "auto";  // Copilot Fusion (core/ahp.py FUSION_ID): the model a New task starts on when none was picked before
   function autoName(text) {
     const found = String(text || "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).slice(0, 4).join("-").slice(0, NAME_MAX).replace(/-+$/, "").replace(/^[^a-z]+/, "");
     return found.length >= NAME_MIN ? found : "";
@@ -512,7 +513,7 @@ const CHAT = (function () {
   function create(preset) {  // preset: `true` for the sample of the lesson, or {name, kind, domains, text, skill, note, thinking, back} for a skill; `back` opens the place the person came from; `text` is then only the words for the skill
     const state = {skill: "", lang: "en", busy: false, ready: false, pending: false, seq: 0, closed: false, touched: {model: false, thinking: false}, tries: 0, retry: null, timer: null, models: [], options: null, domainList: null, domains: new Set(), linkTypes: [], named: false, problem: "", blocked: "", plain: !preset, placing: false, saved: "", draftTimer: null, movedTitle: false, lastAuto: "", run: false, runBase: "", runTimer: 0, composing: false};
     const errLine = () => h("p", {class: "fm-ferr", hidden: ""});
-    const field = (label, control, err, extra) => h("label", {class: "fm-field" + (extra ? " " + extra.cls : "")}, h("span", {class: "fm-label", title: extra && extra.tip ? extra.tip : null}, label), control, err || null);
+    const field = (label, control, err, extra) => h("label", {class: "fm-field" + (extra && extra.cls ? " " + extra.cls : "")}, h("span", {class: "fm-label", title: extra && extra.tip ? extra.tip : null}, label, extra && extra.req ? h("span", {class: "fm-req", "aria-hidden": "true"}, "*") : null), control, err || null);  // 1.9.2 (U1): `req` marks the label with a red star (the hover of the label says it is required)
     const name = h("input", {type: "text", class: "send-body fm-in", maxlength: 120, autocomplete: "off", spellcheck: "false", placeholder: t("board.new.name.ph"), "aria-label": t("board.new.name")});
     const nameHelp = h("span", {class: "fm-help", tabindex: "0", role: "img", "aria-label": t("ui.form.new.name.tip"), title: t("ui.form.new.name.tip")}, "?");  // 1.9.2 (U4): the hint is on the "?" only, as the description's is
     const nameErr = errLine();
@@ -616,13 +617,13 @@ const CHAT = (function () {
     }
     const top = head(t("board.new.title"), {tip: t("board.new.fixed"), mark: filledMark});
     const modelRow = h("div", {class: "fm-grid3", hidden: ""},  // shown once the read says "Harness cost optimization" is off (or the board has no brain back end); on: the brain slider takes its place
-      field(t("board.new.model"), model, errs.model, {cls: "new-model", tip: t("ui.form.model.tip")}), field(t("ui.form.thinking"), thinking, errs.thinking, {tip: t("ui.form.thinking.tip")}), field(t("board.new.context"), room, errs.context, {tip: t("desk.set.context.tip")}));
+      field(t("board.new.model"), model, errs.model, {cls: "new-model", req: true, tip: t("ui.form.model.tip") + "\n" + t("ui.form.required")}), field(t("ui.form.thinking"), thinking, errs.thinking, {req: true, tip: t("ui.form.thinking.tip") + "\n" + t("ui.form.required")}), field(t("board.new.context"), room, errs.context, {req: true, tip: t("desk.set.context.tip") + "\n" + t("ui.form.required")}));
     // The brain slider (Harness cost optimization on): read for the kind, before the task exists (API §2); its level goes with Create as `think` (API §4) and the three fields are not sent.
     const slider = brain({kind: kind.value, think: preset && preset !== true && typeof preset.think === "number" ? {level: preset.think} : null});
     const brainRow = h("div", {class: "fm-field fm-brainrow", hidden: ""}, h("span", {class: "fm-label", title: t("ui.brain.tip")}, t("ui.brain.label")), slider.node);
     if (preset && preset !== true && typeof preset.think === "number") slider.restore(preset.think);  // Retry: the level the person had set, read again with it
     const harness = () => slider.mode() === "harness";
-    slider.loaded.then(() => { brainRow.hidden = !harness(); modelRow.hidden = harness(); });
+    slider.loaded.then(() => { brainRow.hidden = !harness(); modelRow.hidden = harness(); if (state.options) { empties(); sync(); } });
     const back = preset && preset.back ? h("button", {type: "button", class: "act"}, t("dock.back")) : null;
     const draftLine = h("p", {class: "fm-draft", hidden: ""});  // 1.9.2 (N3): "Draft from 14:32 · Clear"; only while a draft is kept
     const view = SERVE.dialog([top.node, draftLine, blocked,
@@ -686,8 +687,29 @@ const CHAT = (function () {
     }
     // Create waits only for what the fields say now (F3): a name, a kind, words (or a skill). The server's preview adds its own reason (a name that exists, a host not linked) once its answer for these fields is in; the server checks everything again on Create.
     const local = () => Boolean(name.value.trim() && kind.value && (text.value.trim() || state.skill));
-    const missing = () => [!name.value.trim() ? t("ui.form.new.miss.name") : "", !(text.value.trim() || state.skill) ? t("ui.form.new.miss.text") : ""].filter(Boolean);
-    const sync = () => { go.disabled = state.busy || files.reading() || !state.options || !local() || (!state.pending && !state.ready); whyDim(); };
+    const missing = () => [!name.value.trim() ? t("ui.form.new.miss.name") : "", !(text.value.trim() || state.skill) ? t("ui.form.new.miss.text") : "", ...empty().map((key) => t("ui.form.new.miss." + key))].filter(Boolean);
+    const sync = () => { go.disabled = state.busy || files.reading() || !state.options || !local() || empty().length > 0 || (!state.pending && !state.ready); whyDim(); };
+    // 1.9.2 (U1): with Harness cost optimization off the three model fields are required (the row shows, the labels carry a red star). Each one that is empty is marked at once, with its sentence, and Create stays dim.
+    // They hold a value from the start (the last picked, else Fusion at its own level), so an empty one is rare: the host lists no model yet, or a stored choice that no longer fits.
+    function empty() {
+      if (modelRow.hidden || !state.options || !state.models.length) return [];  // the host lists no model yet: the blocked bar says so, and the old "host's own choice" stays possible
+      const found = state.models.find((item) => item.id === model.value);
+      const out = [];
+      if (!model.value) out.push("model");
+      else {
+        if (found && found.thinking && found.thinking.levels.length && !thinking.value) out.push("thinking");
+        if (found && found.context && found.context.sizes.length > 1 && !room.value) out.push("context");
+      }
+      return out;
+    }
+    function empties() {
+      const lack = empty();
+      for (const key of ["model", "thinking", "context"]) {
+        const words = t("ui.form.new.req." + key);
+        if (lack.includes(key)) showErr(key, words);
+        else if (errs[key].textContent === words) showErr(key, "");
+      }
+    }
     const whyDim = () => { const lack = missing(); go.title = go.disabled && !state.busy ? [lack.length ? t("ui.form.new.missing", {what: lack.join(", ")}) : "", state.blocked, state.problem].filter(Boolean).join("\n") : ""; };  // the dim Create says in its hover card what is missing
     // 1.9.2 (U3): a red line comes only from a Create that was refused (not from leaving a box, More or the ✕); a refusal about the settings panel (a connection that cannot be opened, a ticket) opens the panel with its reason.
     const showErr = (key, message) => {
@@ -717,11 +739,15 @@ const CHAT = (function () {
         nameUsed.replaceChildren(parts[0] + " \u00b7 " + t("ts.new.name.taken") + " ", use);
       } else nameUsed.replaceChildren(parts[0]);
     }
+    // 1.9.2 (U1): Thinking effort is never empty while the model has levels: no "default" entry, the model's own default level is chosen (else its first). A model with no levels has nothing to pick: one dimmed "default".
     function levels() {
       const found = state.models.find((item) => item.id === model.value);
       const list = (found && found.thinking && found.thinking.levels) || [];
-      thinking.replaceChildren(h("option", {value: ""}, t("board.new.thinking.default")), ...list.map((level) => h("option", {value: level}, thinkingLabel(level, found))));
-      thinking.disabled = !list.length;
+      if (!list.length) { thinking.replaceChildren(h("option", {value: ""}, t("board.new.thinking.default"))); thinking.disabled = true; return; }
+      const own = found.thinking.default;
+      thinking.replaceChildren(...list.map((level) => h("option", {value: level}, thinkingLabel(level, found))));
+      thinking.value = list.includes(own) ? own : list[0];
+      thinking.disabled = false;
     }
     function rooms(keep) {  // the window sizes of the model; one size or none: the field says so, dimmed
       const found = state.models.find((item) => item.id === model.value);
@@ -732,6 +758,7 @@ const CHAT = (function () {
     const keepPick = () => remember({id: model.value, thinking: thinking.value, context: sizes.chosen()});
     function refresh() {
       small();
+      empties();
       paintMore();
       saveDraft();
       clearTimeout(state.timer);
@@ -829,6 +856,7 @@ const CHAT = (function () {
       showErr(key, message);
     };
     go.addEventListener("click", () => {
+      if (empty().length) { empties(); return; }  // 1.9.2 (U1): the dim button cannot be pressed; this is for a key or a script
       if (typeof STORE !== "undefined" && STORE.on() && typeof ACTIONS !== "undefined") { place(); return; }
       clearErrs();
       state.busy = true; const backWords = SERVE.waiting(go, t("board.new.working")); sync(); said.replaceChildren();
@@ -868,15 +896,19 @@ const CHAT = (function () {
       const had = {source: source.value, model: model.value, thinking: thinking.value};
       source.replaceChildren(h("option", {value: ""}, t("board.new.source.none")), ...found.sources.map((item) => h("option", {value: item.name}, item.name + (item.kind ? " · " + t("task.kind." + item.kind) : "") + (item.status === "closed" ? " · " + t("board.filter.closed") : ""))));
       if (had.source && [...source.options].some((option) => option.value === had.source)) source.value = had.source;
-      model.replaceChildren(h("option", {value: ""}, t("board.new.model.chat")), ...state.models.map((item) => h("option", {value: item.id}, item.name)));
+      // 1.9.2 (U1): the model is never empty once the host lists some: the entry "the agent host's own choice" is gone and the field starts on the model last picked for a task, else Copilot Fusion, else the first listed.
+      model.replaceChildren(...(state.models.length ? [] : [h("option", {value: ""}, t("board.new.model.chat"))]), ...state.models.map((item) => h("option", {value: item.id}, item.name)));
       const last = remembered();  // a task's chat starts on the model last picked for a task, not on Copilot Fusion (1.6.101)
-      if (state.touched.model && [...model.options].some((option) => option.value === had.model)) model.value = had.model;
-      else if (!state.touched.model && last && state.models.some((item) => item.id === last.id)) model.value = last.id;
+      const listed = (id) => state.models.some((item) => item.id === id);
+      if (state.touched.model && listed(had.model)) model.value = had.model;
+      else if (last && listed(last.id)) model.value = last.id;
+      else if (state.models.length) model.value = listed(FUSION) ? FUSION : state.models[0].id;
       const mine = state.touched.model && model.value === had.model;  // the person's own model: its thinking and room stay theirs too
       levels();
       if (state.touched.thinking && mine && [...thinking.options].some((option) => option.value === had.thinking)) thinking.value = had.thinking;
-      else if (!state.touched.model && last && model.value === last.id && [...thinking.options].some((option) => option.value === last.thinking)) thinking.value = last.thinking;
+      else if (!state.touched.model && last && model.value === last.id && last.thinking && [...thinking.options].some((option) => option.value === last.thinking)) thinking.value = last.thinking;
       if (first || !state.touched.model) rooms(last && model.value === last.id ? last.context : "");
+      empties();
       if (first) {
         state.domainList = Array.isArray(found.domains) ? found.domains : [];
         state.linkTypes = Array.isArray(found.link_types) ? found.link_types : [];

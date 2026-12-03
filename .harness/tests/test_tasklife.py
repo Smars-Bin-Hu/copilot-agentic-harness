@@ -9,6 +9,7 @@ import os
 import re
 import time
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict
 from unittest import mock
@@ -870,6 +871,257 @@ class PromptRuleTests(LifeCase):
         self.assertIn(f"任务：{BASE}/hand，第 1 轮", context)
         self.assertNotIn("TASK.md，再按", context)
         self.assertNotIn("直接下的指令", context)  # no REQ.md there
+
+
+class Clock:
+    """A clock the test moves."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def tick(self, seconds: float) -> None:
+        self.now += seconds
+
+
+STOP_MARK = "2026-12-02T10:00:00+00:00"
+
+
+def shown_row(state: str = "quiet", why: str = "", chat: Any = None, **more: Any) -> Dict[str, Any]:
+    """A row as the board's steps leave it, before `Shown.decide` (the chat already brought in)."""
+    found: Dict[str, Any] = {"task": f"{BASE}/job", "name": "job", "status": "open", "kind": "dev", "state": state, "waiting_why": why, "waiting_since": STOP_MARK if why else "", "waiting_from": STOP_MARK if why else "",
+                             "waiting": "text" if why else "", "waited_s": 5 if why else None, "paused_since": "", "active": state == "working", "chat": chat if chat is not None else {"bound": False}, "actions": []}
+    found.update(more)
+    return found
+
+
+BUSY = {"bound": True, "state": "busy", "started_at": "2026-12-02T10:05:00+00:00"}
+IDLE = {"bound": True, "state": "idle"}
+
+
+class ShownTests(unittest.TestCase):
+    """1.9.2 (U8): one display state per task, from the two sources, once; the fields every place draws."""
+
+    def setUp(self) -> None:
+        self.clock = Clock()
+        self.shown = tasklife.Shown(clock=self.clock, wall=self.clock)
+
+    def decide(self, row: Dict[str, Any], files: bool = False, **more: Any) -> Dict[str, Any]:
+        self.shown.decide(row, files, **more)
+        return row
+
+    def pair(self, row: Dict[str, Any]) -> Any:
+        return (row["state"], row["state_why"])
+
+    def test_the_states_and_their_reasons(self) -> None:
+        cases = [
+            (shown_row("quiet"), ("quiet", "quiet")),
+            (shown_row("unheld"), ("unheld", "no-session")),
+            (shown_row("paused", paused_since=STOP_MARK), ("paused", "paused")),
+            (shown_row("waiting", "stopped", IDLE), ("waiting", "stopped")),
+            (shown_row("waiting", "accept", IDLE), ("waiting", "accept")),
+            (shown_row("waiting", "go-plan"), ("waiting", "go-plan")),  # a go mark nobody sent on is a wait, as the list says
+            (shown_row("waiting", "asking", IDLE), ("waiting", "asking")),
+            (shown_row("working", "", BUSY), ("working", "turn")),
+            (shown_row("working", "", {"bound": False}), ("working", "log")),
+            (shown_row("working", "", BUSY, starting={"what": "go", "since": STOP_MARK, "late": False}), ("working", "starting")),
+            (shown_row("error", "", {"bound": True, "state": "error"}), ("error", "error")),
+            (shown_row("closed", status="closed"), ("closed", "closed")),
+        ]
+        for row, want in cases:
+            self.assertEqual(self.pair(self.decide(row)), want, row["state"] + "/" + row["waiting_why"])
+
+    def test_a_busy_chat_with_a_blocking_wait_is_waiting_for_every_reader(self) -> None:
+        """Mismatch 4: a held call, a question or a confirmation holds the agent: the person has something to do, the row says waiting, not working."""
+        for why in tasklife.BLOCKING_WAITS:
+            row = self.decide(shown_row("working", why, BUSY))
+            self.assertEqual((self.pair(row), row["active"], row["working_since"], tasklife.view_state(row)), ((("waiting", why)), False, "", ("waiting", why)), why)
+
+    def test_a_row_the_board_did_not_decide_is_read_the_same_way(self) -> None:
+        for row in (shown_row("working", "outbox", BUSY), shown_row("quiet"), shown_row("working", "", BUSY), shown_row("waiting", "plan", IDLE)):
+            plain = tasklife.view_state(dict(row))
+            self.assertEqual(plain, self.pair(self.decide(row)))
+
+    def test_the_version_grows_only_when_the_state_or_its_reason_changes(self) -> None:
+        first = self.decide(shown_row("working", "", BUSY))
+        again = self.decide(shown_row("working", "", BUSY))
+        self.assertEqual(first["state_v"], again["state_v"])
+        self.clock.tick(30)
+        self.assertEqual(self.decide(shown_row("working", "", BUSY))["state_v"], first["state_v"])  # time alone changes nothing
+        other = self.decide(shown_row("waiting", "stopped", IDLE))
+        self.assertGreater(other["state_v"], first["state_v"])
+        why = self.decide(shown_row("waiting", "accept", IDLE))
+        self.assertGreater(why["state_v"], other["state_v"])  # the reason is part of the state
+        self.assertGreater(tasklife.Shown().seq, int(time.time() * 1000) - 5000)  # a version of this run starts from the time: a restart never goes back
+
+    def test_the_end_of_a_turn_is_held_while_only_one_source_says_so_and_never_flashes(self) -> None:
+        shown = self.decide(shown_row("working", "", BUSY), True)
+        # B says idle first (the Stop hook's mark is not there yet; the hook log still says at work)
+        for step in (0.0, 0.6, 0.9):
+            self.clock.tick(step)
+            row = self.decide(shown_row("quiet", "", IDLE), True)
+            self.assertEqual((self.pair(row), row["state_v"], row["active"]), (("working", "turn"), shown["state_v"], True), step)
+        self.clock.tick(0.6)  # 2 s of B alone: the row follows it
+        self.assertEqual(self.pair(self.decide(shown_row("quiet", "", IDLE), True)), ("quiet", "quiet"))
+
+    def test_both_sources_agreeing_end_the_turn_at_once(self) -> None:
+        self.decide(shown_row("working", "", BUSY), True)
+        self.clock.tick(0.1)
+        row = self.decide(shown_row("waiting", "stopped", IDLE), False)  # B idle and the Stop mark is there
+        self.assertEqual(self.pair(row), ("waiting", "stopped"))
+
+    def test_the_stop_mark_first_waits_for_the_chat_for_two_seconds(self) -> None:
+        self.decide(shown_row("working", "", BUSY), True)
+        self.clock.tick(0.2)
+        row = self.decide(shown_row("waiting", "stopped", BUSY, waiting_since="2026-12-02T10:05:01+00:00", actions=[{"action": "approve-plan"}, {"action": "steer"}]), False)
+        self.assertEqual((self.pair(row), row["waiting_why"], row["waiting"], row["after_turn"], [item["action"] for item in row["actions"]]), (("working", "turn"), "", "", "stopped", ["steer"]))
+        self.clock.tick(1.0)
+        self.assertEqual(self.pair(self.decide(shown_row("waiting", "stopped", BUSY, waiting_since="2026-12-02T10:05:01+00:00"), False)), ("working", "turn"))
+        self.clock.tick(1.0)  # two seconds of the mark alone
+        row = self.decide(shown_row("waiting", "stopped", BUSY, waiting_since="2026-12-02T10:05:01+00:00"), False)
+        self.assertEqual((self.pair(row), row["waiting_why"]), (("waiting", "stopped"), "stopped"))
+
+    def test_a_flip_back_inside_the_window_changes_nothing(self) -> None:
+        shown = self.decide(shown_row("working", "", BUSY), True)
+        self.clock.tick(0.5)
+        self.decide(shown_row("quiet", "", IDLE), True)  # one source says over
+        self.clock.tick(0.5)
+        back = self.decide(shown_row("working", "", BUSY), True)  # and it was not
+        self.assertEqual((self.pair(back), back["state_v"]), (("working", "turn"), shown["state_v"]))
+        self.clock.tick(5)  # the window starts again at the next disagreement, not from the first one
+        self.decide(shown_row("working", "", BUSY), True)
+        self.clock.tick(0.5)
+        held = self.decide(shown_row("quiet", "", IDLE), True)
+        self.assertEqual((self.pair(held), held["state_v"]), (("working", "turn"), shown["state_v"]))
+
+    def test_pending_tells_when_a_held_end_is_let_go(self) -> None:
+        self.decide(shown_row("working", "", BUSY), True)
+        row = shown_row("quiet", "", IDLE)
+        self.assertIsNone(self.shown.pending(row))
+        self.clock.tick(0.5)
+        self.decide(row, True)
+        self.assertAlmostEqual(self.shown.pending(row) or 0, tasklife.HOLD_SECONDS, places=1)
+        self.clock.tick(0.5)
+        self.assertAlmostEqual(self.shown.pending(row) or 0, tasklife.HOLD_SECONDS - 0.5, places=1)
+
+    def test_what_is_not_the_end_of_a_working_turn_is_not_held(self) -> None:
+        for later in (shown_row("waiting", "outbox", BUSY), shown_row("waiting", "confirm", {"bound": True, "state": "input"}), shown_row("error", "", {"bound": True, "state": "error"}),
+                      shown_row("paused", paused_since=STOP_MARK, chat=IDLE), shown_row("waiting", "stopped", {"bound": False})):
+            shown = tasklife.Shown(clock=self.clock, wall=self.clock)
+            shown.decide(shown_row("working", "", BUSY), True)
+            shown.decide(later, True)
+            self.assertNotEqual(later["state"], "working", later["waiting_why"] or later["state"])
+
+    def test_working_since_is_the_start_of_the_stretch_and_a_new_turn_does_not_move_it(self) -> None:
+        first = self.decide(shown_row("working", "", BUSY))
+        self.assertEqual(first["working_since"], BUSY["started_at"])
+        queued = dict(BUSY, started_at="2026-12-02T10:09:00+00:00")  # a queued message: a new turn while the task stays working
+        self.clock.tick(5)
+        self.assertEqual(self.decide(shown_row("working", "", queued))["working_since"], BUSY["started_at"])
+        row = self.decide(shown_row("waiting", "stopped", IDLE))  # after the turn ends the stretch is over
+        self.assertEqual(row["working_since"], "")
+        self.clock.tick(60)
+        again = dict(BUSY, started_at="2026-12-02T11:00:00+00:00")
+        self.assertEqual(self.decide(shown_row("working", "", again))["working_since"], "2026-12-02T11:00:00+00:00")
+
+    def test_a_question_answered_mid_turn_does_not_restart_the_clock(self) -> None:
+        self.decide(shown_row("working", "", BUSY))
+        self.decide(shown_row("waiting", "confirm", dict(BUSY, state="input")))
+        self.clock.tick(20)
+        self.assertEqual(self.decide(shown_row("working", "", BUSY))["working_since"], BUSY["started_at"])
+
+    def test_a_start_the_board_sent_is_the_clock_until_the_host_tells_a_turn(self) -> None:
+        sent = {"what": "go", "since": "2026-12-02T10:04:58+00:00", "late": False}
+        self.assertEqual(self.decide(shown_row("working", "", IDLE, starting=sent))["working_since"], sent["since"])
+        self.clock.tick(1)
+        self.assertEqual(self.decide(shown_row("working", "", BUSY))["working_since"], sent["since"])  # the host's turn begins a moment later: the earlier start stays
+        fresh = tasklife.Shown(clock=self.clock, wall=self.clock)
+        found = shown_row("working", "", {"bound": False})
+        fresh.decide(found, True)
+        self.assertTrue(found["working_since"])  # only the log says so: now
+        began = found["working_since"]
+        later = shown_row("working", "", dict(BUSY, started_at="2026-01-01T00:00:00+00:00"))  # the host then says the turn began long before: its start is the true one
+        fresh.decide(later, True)
+        self.assertEqual((later["working_since"], began > later["working_since"]), ("2026-01-01T00:00:00+00:00", True))
+
+    def test_the_stop_mark_of_the_running_turn_is_not_answered_by_it(self) -> None:
+        busy = dict(BUSY)
+        self.assertFalse(tasklife.ended_with_turn(shown_row("waiting", "stopped", busy, waiting_since="2026-12-02T10:04:00+00:00"), busy))  # a mark of the turn before
+        self.assertTrue(tasklife.ended_with_turn(shown_row("waiting", "stopped", busy, waiting_since="2026-12-02T10:05:30+00:00"), busy))
+        self.assertTrue(tasklife.ended_with_turn(shown_row("waiting", "accept", busy, waiting_since="2026-12-02T10:05:30+00:00"), busy))
+        self.assertFalse(tasklife.ended_with_turn(shown_row("waiting", "go-plan", busy, waiting_since="2026-12-02T10:05:30+00:00"), busy))  # an approval is answered by the turn it starts
+        self.assertFalse(tasklife.ended_with_turn(shown_row("waiting", "stopped", {"bound": True, "state": "busy"}, waiting_since="2026-12-02T10:05:30+00:00"), {"bound": True, "state": "busy"}))  # no start known: the chat's word wins
+
+    def test_forget_drops_the_tasks_that_are_gone(self) -> None:
+        self.decide(shown_row("working", "", BUSY))
+        self.shown.forget({"other"})
+        self.assertEqual(self.shown.tasks, {})
+
+
+class StuckStateTests(LifeCase):
+    """1.9.2 (U8, S1): `stuck` counts the quiet from the start of the turn, not from the last write to the session log."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.new("job")
+        self.hook(payload("UserPromptSubmit", S1, prompt="go"))  # a hook call: the session log exists
+        self.data = tasks.read(self.root, f"{BASE}/job")
+        self.row = shown_row("working", "", dict(BUSY), task=f"{BASE}/job")
+
+    def age_log(self, seconds: int) -> None:
+        from core.logs import session_log_path
+
+        path = session_log_path(self.root, str(self.data.get("surface") or "vscode"), str(self.data.get("session_id") or ""))
+        os.utime(path, (time.time() - seconds, time.time() - seconds))
+
+    def started(self, seconds_ago: int) -> None:
+        self.row["chat"]["started_at"] = datetime.fromtimestamp(time.time() - seconds_ago, timezone.utc).isoformat()
+
+    def test_a_turn_that_just_began_after_hours_of_quiet_is_not_stuck(self) -> None:
+        self.age_log(5000)
+        self.started(5)
+        self.assertIsNone(tasklife.stuck_of(self.root, self.row, 600))
+
+    def test_a_turn_with_no_sign_for_the_limit_is_stuck_and_its_quiet_counts_from_its_start(self) -> None:
+        self.age_log(5000)
+        self.started(700)
+        found = tasklife.stuck_of(self.root, self.row, 600)
+        self.assertIsNotNone(found)
+        self.assertTrue(700 <= found[0] <= 703, found)
+        self.age_log(10)  # the agent made a call a moment ago
+        self.assertIsNone(tasklife.stuck_of(self.root, self.row, 600))
+        self.age_log(650)  # a call 650 s ago, in a turn that began 700 s ago: 650 s of quiet
+        self.assertTrue(650 <= tasklife.stuck_of(self.root, self.row, 600)[0] <= 653)
+
+    def test_no_stuck_without_a_start_nothing_to_wait_for_and_no_good_reason_for_the_quiet(self) -> None:
+        self.age_log(5000)
+        self.started(700)
+        self.row["chat"].pop("started_at")
+        self.assertIsNone(tasklife.stuck_of(self.root, self.row, 600))  # never a guess
+        self.started(700)
+        for change in ({"waiting_why": "plan"}, {"paused_since": STOP_MARK}, {"starting": {"what": "go", "late": False}}, {"chat": {"bound": True, "state": "idle", "started_at": self.row["chat"]["started_at"]}}):
+            self.assertIsNone(tasklife.stuck_of(self.root, dict(self.row, **change), 600), change)
+        with mock.patch.object(tasklife, "subagent_running", return_value=True):
+            self.assertIsNone(tasklife.stuck_of(self.root, self.row, 600))
+
+    def test_a_turn_younger_than_the_limit_reads_nothing(self) -> None:
+        self.age_log(5000)
+        self.started(30)
+        with mock.patch.object(tasks, "read", side_effect=AssertionError("a file was read")), mock.patch.object(tasklife, "log_age", side_effect=AssertionError("the log was looked at")):
+            self.assertIsNone(tasklife.stuck_of(self.root, self.row, 600))
+            shown = tasklife.Shown()
+            shown.decide(self.row, True, self.root, 600)
+        self.assertEqual((self.row["state"], self.row["state_why"]), ("working", "turn"))
+
+    def test_decide_says_stuck_with_the_quiet_on_the_row(self) -> None:
+        self.age_log(5000)
+        self.started(700)
+        shown = tasklife.Shown()
+        shown.decide(self.row, True, self.root, 600)
+        self.assertEqual((self.row["state"], self.row["state_why"], self.row["idle_s"] >= 700), ("working", "stuck", True))
+        self.assertTrue(self.row["idle_at"])
 
 
 class MessageTests(unittest.TestCase):

@@ -48,6 +48,20 @@ class StuckTests(StuckCase):
         old_log(self, 500)
         self.assertEqual(self.facts(row_of({"bound": True, "state": "busy"})), {})  # the default limit is 600
 
+    def test_the_quiet_counts_from_the_start_of_the_turn_and_a_decided_row_gives_its_own(self) -> None:
+        """1.9.2 (U8, S1): a turn that began a minute ago is not stuck for a log that is hours old; a row the board decided says stuck itself, with the quiet it measured."""
+        from datetime import datetime, timezone
+
+        old_log(self, 5000)
+        ago = lambda seconds: datetime.fromtimestamp(time.time() - seconds, timezone.utc).isoformat()  # noqa: E731
+        self.assertEqual(self.facts(row_of({"bound": True, "state": "busy", "started_at": ago(60)})), {})
+        found = self.facts(row_of({"bound": True, "state": "busy", "started_at": ago(700)}))
+        self.assertEqual((found["kind"], 700 <= found["idle_s"] <= 703), ("stuck", True))
+        decided = row_of({"bound": True, "state": "busy"}, state_why="stuck", idle_s=900, idle_at="2026-12-02T10:00:00+00:00")
+        found = self.facts(decided)
+        self.assertEqual((found["kind"], found["idle_s"], found["idle_at"], found["title"]), ("stuck", 900, "2026-12-02T10:00:00+00:00", messages.text("super.stuck.title", minutes=15)))
+        self.assertEqual(self.facts(row_of({"bound": True, "state": "busy"}, state_why="turn")), {})  # the row says it is not stuck: the log is not looked at again
+
     def test_the_limit_is_board_stuck_seconds_of_the_task_policy(self) -> None:
         self.assertEqual(tasklife.stuck_limit(self.root), 600)
         (self.root / ".harness" / "policies" / "task.override.json").write_text('{"board": {"stuck_seconds": 60}}', encoding="utf-8")

@@ -5,8 +5,9 @@
   asking  `question`: `{message, options}`, from the `asking` mark the hook left (`handler.ask_mark`); a mark of an older version has none.
   accept  `deliver`: `{summary, at, todo_open}` from the delivery, the summary cut to `SUMMARY_CHARS`.
   a chat that failed or runs: `idle_s` and `idle_at`, the seconds and the time since the session log was last written (the same clock `tasklife.active_now` reads); `error` `{message, resumable}` from the link; `kind` `error` or `stuck` with its `title` and `detail` when the chat says so.
-Error: the chat's last turn ended in an error and the row waits for the person (`stopped`) or for nothing. Stuck: the chat runs a turn (`busy`), the log has been quiet for `board.stuck_seconds` (default 600), the row waits for nothing, and the quiet is not a good one:
-the agent sits in `harness wait`, a subagent runs, or the task is paused. Nothing here fails a look: a fact that cannot be read is left out.
+Error: the chat's last turn ended in an error and the row waits for the person (`stopped`) or for nothing. Stuck: the chat runs a turn (`busy`), the agent has been quiet for `board.stuck_seconds` (default 600), the row waits for nothing, and the quiet is not a good one:
+the agent sits in `harness wait`, a subagent runs, or the task is paused. 1.9.2 (U8, S1): the quiet is counted from the later of the last log write and the start of the turn, so a task resumed after hours is not stuck in its first minutes; a row the board built says so itself
+(`state_why` "stuck", with `idle_s` and `idle_at`: `tasklife.Shown.decide`), and this file only adds the words; a row with no `state_why` (a hand-made row) is judged here with the same rule. Nothing here fails a look: a fact that cannot be read is left out.
 """
 
 from __future__ import annotations
@@ -72,7 +73,14 @@ def chat_facts(root: Path, row: Dict[str, Any], data: Dict[str, Any], limit: int
     starting = row.get("starting") if isinstance(row.get("starting"), dict) else None
     if row.get("paused_since") or not chat.get("bound") or state not in ("busy", "error") or (starting and not starting.get("late")):  # 1.8.5: the board just sent something (Try again): not an error or stuck yet
         return {}
-    age = tasklife.log_age(root, data)
+    if row.get("state_why"):  # the row's own state decided (U8): stuck is what it says, with the quiet it measured
+        if row["state_why"] == "stuck" and row.get("idle_s") is not None:
+            minutes = int(row["idle_s"]) // 60
+            return {"kind": "stuck", "idle_s": row["idle_s"], "idle_at": str(row.get("idle_at") or ""), "title": say("super.stuck.title", minutes=minutes), "detail": say("super.stuck.detail", minutes=minutes)}
+        if row["state_why"] != "error":
+            return {}  # not stuck, and no error: nothing to add
+        state = "error"
+    age = tasklife.quiet_of(root, data, chat.get("started_at")) if state == "busy" else tasklife.log_age(root, data)
     if state == "error" and why in ("", "stopped"):
         found = chat.get("error") if isinstance(chat.get("error"), dict) else {}
         out: Dict[str, Any] = {"kind": "error", "title": say("super.error.title"), "detail": str(found.get("message") or "") or say("super.error.detail"), "resumable": bool(found.get("resumable"))}

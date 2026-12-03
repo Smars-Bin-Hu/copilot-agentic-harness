@@ -38,7 +38,7 @@ from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Set
 
 from core import meter
 
-TIME_FIELDS = ("as_of", "waited_s", "waiting_s", "unheld_s")  # change with the clock: sent now and then, never raise `v`
+TIME_FIELDS = ("as_of", "waited_s", "waiting_s", "unheld_s", "idle_s")  # change with the clock: sent now and then, never raise `v`
 TIME_EVERY = 30.0  # the most often a change in time fields only is sent
 COALESCE = 0.2  # touches inside this time make one build
 ROUTINE_EVERY = 5.0  # 1.9.x: the most often the routine touches (a read-only call of a task at work) are built

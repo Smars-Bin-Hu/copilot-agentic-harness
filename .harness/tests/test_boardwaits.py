@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 import unittest
+from unittest import mock
 from types import SimpleNamespace
 from typing import Any, Dict, Tuple
 
@@ -14,8 +16,8 @@ from test_chatsend import SendCase
 from test_vslink import until
 
 from core import ahp, messages, tasks
-from modules.task import boardserve, chatlive, superview, vslink
-from taskcase import TASK
+from modules.task import boardserve, chatlive, superbrain, superview, task as task_ops, tasklife, vslink
+from taskcase import NAME, TASK, TaskCase
 
 
 class FakeLink:
@@ -120,7 +122,7 @@ class StartingTests(unittest.TestCase):
         """1.8.49: while the agent works, a requirement, a plan or a delivery waits for nobody yet; what holds the agent still does. A chat that runs no turn is not at work."""
         fake = board()
         fake.link.chat = {"bound": True, "state": "busy"}
-        for why in ("req", "plan", "promote", "accept", "review"):
+        for why in ("req", "plan", "promote", "review"):  # 1.9.2: `accept` is answered by a running turn (below), unless the mark is the turn's own
             found = row(fake.link, state="working", active=True, waiting_why=why, actions=[{"action": "confirm-req"}, {"action": "approve-plan"}, {"action": "steer"}])
             settle(fake, found)
             self.assertEqual((why, found["state"], found["waiting_why"], found["waiting"], found["waited_s"], found["after_turn"]), (why, "working", "", "", None, why))
@@ -257,6 +259,168 @@ class StartingTests(unittest.TestCase):
         settle(fake, found)
         self.assertNotIn("starting", found)
         self.assertEqual((found["state"], found["error"]["message"]), ("error", "rate limit"))
+
+
+class OneStateTests(TaskCase):
+    """1.9.2 (U8): the rows, Super's view, the digest of the Super agent, the task page and the Live topic say the same state for the same task, from one decision per row build."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.new()
+        self.board = boardserve.Board(self.root, False, 0, ["steer", "stop", "send"])
+        self.chat: Dict[str, Any] = {"bound": True, "state": "idle"}
+        patch = mock.patch.object(self.board.link, "chat_of", side_effect=lambda _task, _name="": dict(self.chat))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def agent_at_work(self) -> None:
+        with task_ops.locked(self.root, TASK) as data:
+            data["waiting"] = None
+
+    def mark(self, why: str, since: str) -> None:
+        with task_ops.locked(self.root, TASK) as data:
+            data["waiting"] = {"why": why, "since": since}
+
+    def every_place(self) -> Dict[str, Any]:
+        """The state of the task in each place on the server that draws it."""
+        result = self.board.rows()
+        row = next(item for item in result["rows"] if item["name"] == NAME)
+        view = superview.build(result)
+        mate = next(item for item in view["mates"] if item["task"] == NAME)
+        text = superbrain.digest(view, rows=result["rows"])
+        page = self.board._desk(NAME)
+        return {"row": (row["state"], row["state_why"], row["state_v"], row["working_since"]), "mate": (mate["row_state"], mate["state_why"], mate["state_v"], mate["working_since"]), "page": (page["state"], page["state_why"], page["state_v"], page["working_since"]),
+                "digest": next(line for line in text.splitlines() if line.startswith(f"- {NAME}")), "view": view, "text": text}
+
+    def agree(self) -> Dict[str, Any]:
+        found = self.every_place()
+        self.assertEqual(found["row"], found["mate"], found)
+        self.assertEqual(found["row"], found["page"], found)
+        return found
+
+    def test_a_delivered_task_with_a_busy_chat_is_working_in_every_place(self) -> None:
+        """Mismatch 2: the accept mark of the turn before must not beat a busy chat."""
+        self.mark("accept", "2020-01-01T00:00:00+00:00")
+        self.chat = {"bound": True, "state": "busy", "started_at": utc_stamp_ago(30)}
+        found = self.agree()
+        self.assertEqual(found["row"][:2], ("working", "turn"))
+        self.assertEqual(found["row"][3], self.chat["started_at"])
+        self.assertIn("working", found["digest"])
+        self.assertEqual(found["view"]["items"], [])
+
+    def test_the_stop_mark_and_an_idle_chat_wait_for_the_person_in_every_place(self) -> None:
+        self.mark("stopped", utc_stamp_ago(1))
+        found = self.agree()
+        self.assertEqual(found["row"][:2], ("waiting", "stopped"))
+        self.assertEqual([(item["task"], item["why"]) for item in found["view"]["items"]], [(NAME, "stopped")])
+        self.assertIn("needs the person", found["digest"])
+
+    def test_a_question_before_the_status_flips_is_a_wait_in_every_place(self) -> None:
+        """Mismatch 3: the host lists a question while the session still says busy."""
+        self.chat = {"bound": True, "state": "busy", "started_at": utc_stamp_ago(30)}
+        ask = {"kind": "question", "supported": True, "message": "Which one?", "since": utc_stamp_ago(1), "options": [], "id": "i1"}
+        with mock.patch.object(self.board.link, "ask_of", return_value=ask):
+            found = self.agree()
+        self.assertEqual(found["row"][:2], ("waiting", "question"))
+        self.assertEqual([item["why"] for item in found["view"]["items"]], ["question"])
+
+    def test_a_stuck_turn_is_stuck_in_the_view_and_the_digest_alike(self) -> None:
+        """Mismatch 8: the digest has the stuck fact the cards have, without `row["super"]`."""
+        from core.logs import session_log_path
+
+        data = tasks.read(self.root, TASK)
+        path = session_log_path(self.root, str(data.get("surface") or "vscode"), str(data.get("session_id") or ""))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+        old = time.time() - 5000
+        os.utime(path, (old, old))
+        self.agent_at_work()
+        self.chat = {"bound": True, "state": "busy", "started_at": utc_stamp_ago(5)}
+        self.assertEqual(self.agree()["row"][:2], ("working", "turn"))  # S1: the turn began 5 s ago, the log is hours old: not stuck
+        self.chat = {"bound": True, "state": "busy", "started_at": utc_stamp_ago(700)}
+        self.board.shown.forget(set())
+        found = self.agree()
+        self.assertEqual(found["row"][:2], ("working", "stuck"))
+        self.assertEqual((found["view"]["status"]["stuck"], found["view"]["mates"][0]["state"], found["view"]["items"][0]["why"]), (1, "stuck", "stuck"))
+        self.assertIn("stuck", found["digest"])
+        self.assertIn("1 stuck", found["text"].splitlines()[0])
+
+    def test_a_paused_task_is_paused_not_idle_and_counts_agree_with_the_lists_filter(self) -> None:
+        with task_ops.locked(self.root, TASK) as data:
+            data["paused"] = {"since": "2026-12-02T10:00:00+00:00", "by": "person"}
+            data["events"] = (data.get("events") or []) + [{"what": "pause", "at": "2026-12-02T10:00:00+00:00"}]
+        found = self.agree()
+        self.assertEqual(found["row"][:2], ("paused", "paused"))
+        status = found["view"]["status"]
+        self.assertEqual((status["paused"], status["resting"], status["idle"], found["view"]["items"]), (1, 1, 1, []))
+
+    def test_the_end_of_a_turn_is_not_shown_until_both_agree_or_two_seconds_passed(self) -> None:
+        self.chat = {"bound": True, "state": "busy", "started_at": utc_stamp_ago(30)}
+        self.agent_at_work()
+        self.assertEqual(self.agree()["row"][:2], ("working", "turn"))
+        clock = [time.monotonic()]
+        self.board.shown.clock = lambda: clock[0]
+        self.chat = {"bound": True, "state": "idle"}  # the host says the turn ended; the Stop hook has not written its mark yet
+        self.assertEqual(self.agree()["row"][:2], ("working", "turn"))
+        clock[0] += 1.0
+        self.assertEqual(self.agree()["row"][:2], ("working", "turn"))
+        self.mark("stopped", utc_stamp_ago(0))  # the mark arrives: both agree at once
+        self.assertEqual(self.agree()["row"][:2], ("waiting", "stopped"))
+
+    def test_the_end_held_by_one_source_is_let_go_after_two_seconds_and_built_again_then(self) -> None:
+        self.chat = {"bound": True, "state": "busy", "started_at": utc_stamp_ago(30)}
+        self.agent_at_work()
+        self.agree()
+        clock = [time.monotonic()]
+        self.board.shown.clock = lambda: clock[0]
+        self.chat = {"bound": True, "state": "idle"}
+        row = next(item for item in self.board.rows()["rows"] if item["name"] == NAME)
+        self.assertEqual(row["state"], "working")
+        due = self.board._clock_due(row)
+        self.assertIsNotNone(due)
+        self.assertLess(due - time.time(), tasklife.HOLD_SECONDS + 0.5)  # the hub builds the row again then
+        clock[0] += 2.5
+        self.assertEqual(next(item for item in self.board.rows()["rows"] if item["name"] == NAME)["state"], "quiet")
+
+    def test_the_live_topic_carries_the_rows_state_and_asks_again_when_only_it_changed(self) -> None:
+        board = self.board
+        rows = {NAME: {"task": TASK, "name": NAME, "state": "working", "state_why": "turn", "state_v": 7, "working_since": "2026-12-02T10:05:00+00:00"}}
+        calls = []
+
+        def live(task: str, last: str = "", have: int = -1) -> Dict[str, Any]:
+            calls.append((task, last, have))
+            return {"rev": "c1:3:busy"} if last != "c1:3:busy" else {"rev": last, "same": True}
+
+        with mock.patch.object(board, "peek_row", side_effect=lambda name: rows.get(name)), mock.patch.object(board.link, "live", side_effect=live):
+            first = board.live_answer(TASK, "", -1)
+            self.assertEqual((first["rev"], first["row"]), ("c1:3:busy|7", {"state": "working", "why": "turn", "v": 7, "since": "2026-12-02T10:05:00+00:00"}))
+            self.assertEqual(board.live_answer(TASK, first["rev"], 5), {"rev": first["rev"], "same": True})  # nothing changed
+            rows[NAME] = dict(rows[NAME], state="waiting", state_why="stopped", state_v=8, working_since="")  # the row changed, the chat did not
+            again = board.live_answer(TASK, first["rev"], 5)
+            self.assertEqual((again["rev"], again["row"]["state"], again["row"]["v"], again.get("same")), ("c1:3:busy|8", "waiting", 8, None))
+            self.assertEqual(calls[-1][1], "")  # the chat was asked whole, so the page gets its items as stubs and the state
+        with mock.patch.object(board, "peek_row", return_value=None), mock.patch.object(board.link, "live", side_effect=live):
+            self.assertEqual(board.live_answer(TASK, "c1:3:busy|7", 1), {"rev": "c1:3:busy", "same": True})  # no row: the plain answer, the suffix taken off
+
+
+def utc_stamp_ago(seconds: float) -> str:
+    return (boardserve.datetime.datetime.now(boardserve.datetime.timezone.utc) - boardserve.datetime.timedelta(seconds=seconds)).isoformat()
+
+
+class FreshMarkTests(unittest.TestCase):
+    """1.9.2 (U8): a Stop mark the running turn left itself is not answered by it; one of the turn before is."""
+
+    def test_a_mark_older_than_the_turn_is_answered_and_a_newer_one_is_left_for_the_hold(self) -> None:
+        fake = board()
+        started = "2026-12-02T10:05:00+00:00"
+        fake.link.chat = {"bound": True, "state": "busy", "started_at": started}
+        for why in ("stopped", "accept", "autorun", "cancelled"):
+            old = row(fake.link, waiting_why=why, waiting_since="2026-12-02T10:00:00+00:00")
+            settle(fake, old)
+            self.assertEqual((why, old["state"], old["waiting_why"]), (why, "working", ""))
+            own = row(fake.link, waiting_why=why, waiting_since="2026-12-02T10:05:20+00:00")
+            settle(fake, own)
+            self.assertEqual((why, own["state"], own["waiting_why"]), (why, "waiting", why))
 
 
 class WakeTests(unittest.TestCase):

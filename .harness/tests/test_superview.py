@@ -59,18 +59,18 @@ class ClosedListTests(unittest.TestCase):
 class BuildTests(unittest.TestCase):
     def test_an_empty_board(self) -> None:
         out = superview.build(result())
-        self.assertEqual(out, {"status": {"watching": 0, "working": 0, "waiting": 0, "idle": 0, "as_of": "2026-11-17T00:00:00+00:00", "oldest_s": None, "stuck": 0, "error": 0}, "mates": [], "items": []})
+        self.assertEqual(out, {"status": {"watching": 0, "working": 0, "waiting": 0, "idle": 0, "as_of": "2026-11-17T00:00:00+00:00", "oldest_s": None, "stuck": 0, "error": 0, "resting": 0, "paused": 0, "quiet": 0, "unheld": 0}, "mates": [], "items": []})
 
     def test_a_closed_task_is_left_out_and_a_paused_one_waits_for_nothing(self) -> None:
         out = superview.build(result(row("a", "plan", 5, status="closed"), row("b", "plan", 5, paused_since="2026-11-01T00:00:00+00:00", state="paused"), row("c")))
         self.assertEqual([mate["task"] for mate in out["mates"]], ["b", "c"])
         self.assertEqual(out["items"], [])
-        self.assertEqual(out["status"]["idle"], 2)
+        self.assertEqual((out["status"]["idle"], out["status"]["resting"], out["status"]["paused"], out["status"]["quiet"]), (2, 2, 1, 1))  # 1.9.2: `resting` is what `idle` was; `paused` is the list's Paused filter alone
 
     def test_counts_and_mate_states(self) -> None:
         out = superview.build(result(row("a", state="working"), row("b", "plan", 9), row("c"), row("d", "confirm", 1, actions=[{"action": "confirm", "command": ""}] + STOP)))
         self.assertEqual([(mate["task"], mate["state"], mate["count"]) for mate in out["mates"]], [("a", "work", 0), ("b", "you", 1), ("c", "idle", 0), ("d", "you", 1)])
-        self.assertEqual(out["status"], {"watching": 4, "working": 1, "waiting": 2, "idle": 1, "as_of": "2026-11-17T00:00:00+00:00", "oldest_s": 9, "stuck": 0, "error": 0})
+        self.assertEqual(out["status"], {"watching": 4, "working": 1, "waiting": 2, "idle": 1, "as_of": "2026-11-17T00:00:00+00:00", "oldest_s": 9, "stuck": 0, "error": 0, "resting": 1, "paused": 0, "quiet": 1, "unheld": 0})
 
     def test_a_working_task_calls_the_person_only_for_what_holds_the_agent(self) -> None:
         for why, mate, items in (("req", "work", 0), ("plan", "work", 0), ("promote", "work", 0), ("accept", "work", 0), ("confirm", "you", 1), ("question", "you", 1), ("asking", "you", 1), ("outbox", "you", 1)):
@@ -84,19 +84,39 @@ class BuildTests(unittest.TestCase):
         self.assertFalse(tasklife.hold_while_working(ended))
         self.assertEqual(superview.build(result(ended))["mates"][0]["state"], "you")
 
+    def test_the_state_of_a_row_decides_stuck_and_error_and_the_mate_carries_the_rows_words(self) -> None:
+        """1.9.2 (U8): no `row["super"]` is needed: a row the board decided says `stuck` or `error` itself, and Super, the digest and the list read the same fields."""
+        stuck = row("s", state="working", state_why="stuck", state_v=5, working_since="2026-12-02T10:00:00+00:00", idle_s=700, idle_at="2026-12-02T10:01:00+00:00", chat={"bound": True, "state": "busy"})
+        failed = row("e", state="error", state_why="error", state_v=6, chat={"bound": True, "state": "error"})
+        asked = row("q", "question", 4, state="waiting", state_why="question", state_v=7)
+        rest = [row("a", state="quiet", state_why="quiet", state_v=1), row("b", state="unheld", state_why="no-session", state_v=2), row("c", state="paused", state_why="paused", state_v=3, paused_since="2026-12-02T10:00:00+00:00")]
+        out = superview.build(result(stuck, failed, asked, *rest))
+        self.assertEqual([(mate["task"], mate["state"], mate["row_state"], mate["state_why"], mate["state_v"]) for mate in out["mates"]],
+                         [("s", "stuck", "working", "stuck", 5), ("e", "error", "error", "error", 6), ("q", "you", "waiting", "question", 7), ("a", "idle", "quiet", "quiet", 1), ("b", "idle", "unheld", "no-session", 2), ("c", "idle", "paused", "paused", 3)])
+        self.assertEqual(out["mates"][0]["working_since"], "2026-12-02T10:00:00+00:00")
+        self.assertEqual({item["task"]: (item["why"], item.get("idle_s")) for item in out["items"]}, {"s": ("stuck", 700), "e": ("error", None), "q": ("question", None)})
+        self.assertEqual({key: out["status"][key] for key in ("stuck", "error", "waiting", "resting", "paused", "quiet", "unheld", "idle")}, {"stuck": 1, "error": 1, "waiting": 1, "resting": 3, "paused": 1, "quiet": 1, "unheld": 1, "idle": 3})
+
+    def test_a_chat_in_error_that_waits_for_something_else_keeps_that_wait_as_its_item(self) -> None:
+        out = superview.build(result(row("e", "plan", 5, state="error", state_why="error", chat={"bound": True, "state": "error"})))
+        self.assertEqual(([item["why"] for item in out["items"]], out["mates"][0]["state"], out["status"]["error"]), (["plan"], "error", 1))
+
     def test_the_short_name_not_the_folder_path(self) -> None:
         out = superview.build(result(row(".workspace/sandbox/tasks/fix-a", "plan", 3, name="fix-a")))
         self.assertEqual((out["mates"][0]["task"], out["items"][0]["task"], out["items"][0]["id"].split("|")[0]), ("fix-a", "fix-a", "fix-a"))
 
-    def test_a_go_mark_waits_for_nobody(self) -> None:
+    def test_a_go_mark_is_an_item_when_the_row_waits_and_not_when_it_works(self) -> None:
+        """1.9.2 (U8, mismatch 5): the list says "Waits" for a `go-*` mark that nobody sent on, so Super does too (group 3, its button is `send`); a row that works has the turn to answer it."""
         out = superview.build(result(row("a", "go-plan", 3, state="working")))
         self.assertEqual((out["mates"][0]["state"], out["items"]), ("work", []))
+        out = superview.build(result(row("a", "go-plan", 3, actions=[{"action": "send", "command": ""}] + STOP)))
+        self.assertEqual((out["mates"][0]["state"], [(item["why"], [action["action"] for action in item["actions"]]) for item in out["items"]], out["status"]["waiting"]), ("you", [("go-plan", ["send"])], 1))
 
     def test_every_why_is_an_item_and_the_three_groups_come_in_order(self) -> None:
         whys = ["commit", "accept", "req", "stopped", "outbox", "plan", "confirm", "go-plan", "recover", "autorun", "promote", "review", "tests", "question", "asking", "cancelled", "run"]
         out = superview.build(result(*[row(f"t{index}", why, 100) for index, why in enumerate(whys)]))
         order = [item["why"] for item in out["items"]]
-        self.assertEqual(sorted(order), sorted(why for why in whys if not why.startswith("go-")))
+        self.assertEqual(sorted(order), sorted(whys))
         groups = [superview.group_of(why) for why in order]
         self.assertEqual(groups, sorted(groups))
         self.assertEqual(set(order[:5]), {"confirm", "question", "asking", "outbox", "autorun"})

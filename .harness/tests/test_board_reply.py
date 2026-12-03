@@ -759,7 +759,7 @@ class PageTests(unittest.TestCase):
         self.assertNotIn("desk.subtitle", desk)
         # front-end rework (F2): the line is the stages, the TODO, the time and the credits; the kind, tier, round and last change are the card of the name
         self.assertIn('Status.card(h("span", {class: "tk-num"}, icon(CLOCK, 13), h("b", null, known ? clock(brief.active_s) : "-")), card, t("desk.rw.time.title"))', desk)
-        self.assertIn('known("changed", when(desk.updated_at, 0, 16) + " \\u00b7 " + agoText(desk.updated_at))', desk)
+        self.assertIn('stampFact(t("desk.fact.changed"), desk.updated_at)', desk)
         self.assertIn(".tk-num svg{width:13px;height:13px", source("desk.css"))  # an icon with no size in the style fills its box
 
     def test_the_costs_are_said_where_they_are_chosen(self) -> None:

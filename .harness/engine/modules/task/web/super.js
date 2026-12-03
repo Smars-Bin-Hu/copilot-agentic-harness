@@ -280,7 +280,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         if (!node.classList.contains("sa-row") || node.hidden || node.classList.contains("sa-folded")) continue;
         const ms = Number(node.dataset.ms);
         if (!ms) continue;
-        if (!before || ms - before >= SUPERFEED.STAMP_GAP_MS || new Date(ms).toDateString() !== new Date(before).toDateString()) stream.insertBefore(h("div", {class: "sa-ts", title: SUPERFEED.stampFull(ms)}, SUPERFEED.stampWords(ms)), node);
+        if (SUPERFEED.stampDue(before, ms)) stream.insertBefore(h("div", {class: "sa-ts", title: SUPERFEED.stampFull(ms)}, SUPERFEED.stampWords(ms)), node);
         before = Math.max(before, ms);
       }
       if (stampObs) stampObs.observe(stream, {childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "class", "data-ms"]});

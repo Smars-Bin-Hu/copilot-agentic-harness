@@ -59,6 +59,8 @@ const SUPERFEED = (function () {
     return at.getFullYear() + "-" + two(at.getMonth() + 1) + "-" + two(at.getDate()) + " " + two(at.getHours()) + ":" + two(at.getMinutes()) + ":" + two(at.getSeconds()) + " \u00b7 " + t("super.center.ago", {time: clock(ago)});
   }
   const STAMP_GAP_MS = 5 * 60 * 1000;  // a centred line between two messages only when this much time passed or the day changed
+  // Does a row at `ms` get a time line above it, when the row before it was at `before` (0: none before: the first row always does)? The rows are in time order; one a little out of order never does.
+  const stampDue = (before, ms) => !before || ms - before >= STAMP_GAP_MS || new Date(ms).toDateString() !== new Date(before).toDateString();
 
   const HOLD_S = 10;  // the board's hold in seconds (superrun.py): the bar of a held row starts full at this
   const calling = new Map();  // cid -> ms: an undo or redo call that runs (or just ended well and waits for the talk that shows it): its buttons are off
@@ -265,11 +267,11 @@ const SUPERFEED = (function () {
     if (cached && sent) lines.push(t("super.feed.cost.cache", {n: cached}));
     return lines.join("\n");
   }
-  function markNode(message) {
+  function markParts(message) {  // `{title, nodes}` or null (not an answer of the super agent)
     if (message.layer !== "super") return null;
     const cost = typeof message.credits === "number" && isFinite(message.credits) && message.credits >= 0 ? message.credits : null;
     const judgment = h("span", {class: "sf-judg", title: t("super.judgment.tip"), "aria-label": t("super.judgment.tip")}, "\u25c7");
-    return h("div", {class: "sf-mark", title: markTip(message, cost)}, judgment, cost === null ? null : h("span", {class: "sf-cost"}, uiIcon("credits", 12), String(amount(cost))));
+    return {title: markTip(message, cost), nodes: [judgment, ...(cost === null ? [] : [h("span", {class: "sf-cost"}, uiIcon("credits", 12), String(amount(cost)))])]};
   }
   // The rows of what a routine pressed (superlines.js): the same rows as under an answer, each with its own Undo. `items`: the results the server kept (`{n, cid, task, action, status, said, undo, ...}`).
   function stepRows(items) {
@@ -311,8 +313,8 @@ const SUPERFEED = (function () {
     entry.rest = made.out.length > 0;
     entry.node.classList.toggle("sf-pickonly", made.pickOnly);
     entry.node.replaceChildren(entry.slot, ...made.out);
-    const mark = markNode(message);  // 1.9.2 (N4): under the bubble, not in it; `markOf(message)` hands the node over
-    entry.mark.replaceChildren(...(mark ? [...mark.childNodes] : []));
+    const mark = markParts(message);  // 1.9.2 (N4): under the bubble, not in it; `markOf(message)` hands the node over
+    entry.mark.replaceChildren(...(mark ? mark.nodes : []));
     entry.mark.title = mark ? mark.title : "";
     entry.mark.hidden = !mark;
     show(entry);
@@ -491,5 +493,5 @@ const SUPERFEED = (function () {
 
   // Other parts of the page draw the same buttons: `undoButton(cid, op, label, tip, main)`; `listen(fn)` is told after an Undo or Redo went through; `redraw()` draws every answer again.
   const listen = (fn) => { if (typeof fn === "function") undone.add(fn); };
-  return {bind, under, markOf, personAvatar, botAvatar, stampWords, stampFull, STAMP_GAP_MS, refresh, stepRows, you, queued, rebind, unlocal, settle, quick, waiters, badge, undoButton, listen, redraw: redrawAll};
+  return {bind, under, markOf, personAvatar, botAvatar, stampWords, stampFull, stampDue, STAMP_GAP_MS, refresh, stepRows, you, queued, rebind, unlocal, settle, quick, waiters, badge, undoButton, listen, redraw: redrawAll};
 })();

@@ -69,6 +69,39 @@ class FeedWordsTests(unittest.TestCase):
         self.assertIn(".sf-cant{", source("superfeed.css"))
         self.assertIn(".hold-badge{", source("superfeed.css"))
 
+    def test_the_chat_is_a_minimal_chat_app_no_name_no_time_on_a_message_two_faces_and_a_line_under_an_answer(self) -> None:
+        # 1.9.2 (N4; R1, R4): the person is the round account avatar on the right, the Super agent its square mark on the left; the "Super agent 12:25" line and the time on each message are gone
+        page = source("super.js")
+        you = page.split("    function addYou(text, at, task) {")[1].split("    function dropYou(row) {")[0]
+        self.assertIn("SUPERFEED.personAvatar()", you)
+        self.assertNotIn("when(at", you)  # no time on a message
+        agent = page.split("    function addAgent(message) {")[1].split("    // The proposal card (1.8.3)")[0]
+        self.assertIn("SUPERFEED.botAvatar()", agent)
+        self.assertIn("SUPERFEED.markOf(message)", agent)  # the credits line is under the bubble, not in it
+        for old in ('class: "sa-fw"', "sa-when", 'h("b", null, t("super.name"))', "PET.face"):
+            self.assertNotIn(old, agent)
+        self.assertIn("SUPERFEED.botAvatar()", page.split("    function typingBubble(on) {")[1][:400])
+        for old in ('h("span", {class: "sa-when"}, when(item.at', 'h("span", {class: "sa-when", title: when(item.at'):
+            self.assertNotIn(old, page)  # the cards of the chat carry no time of their own either; their waiting time stays
+        self.assertEqual(page.count('SUPERFEED.botAvatar("hot")'), 3)  # the wait card, the ask row and the say row: under the Super agent's mark
+        self.assertIn("SUPERFEED.stampDue(before, ms)", page)
+        self.assertIn('h("div", {class: "sa-ts", title: SUPERFEED.stampFull(ms)}, SUPERFEED.stampWords(ms))', page)
+        css = source("super.css")
+        for rule in (".sa-ts{", ".sa-av{", ".sa-mini.sa-bot{", ".sa-col{"):
+            self.assertIn(rule, css)
+        self.assertIn(".sf-mark{", source("superfeed.css"))
+
+    def test_the_top_has_the_model_and_a_ring_with_the_thresholds_of_the_task_page(self) -> None:
+        # R8: grey under 50 %, amber from 50 % with the number, red over 70 %; the same ring look as the task page's (status.css `st-ring`)
+        page = source("super.js")
+        self.assertIn('svg.setAttribute("class", "st-ring" + (percent > 70 ? " bad" : percent >= 50 ? " warn" : ""));', page)
+        self.assertIn('meter && meter.percent >= 50 ? h("b", {class: meter.percent > 70 ? "bad" : "warn"}', page)
+        for key in ("super.top.model", "super.top.effort", "super.top.window", "super.top.own", "super.top.ctx", "super.top.ctx.none", "super.top.ctx.rule"):
+            self.assertIn(f'"{key}"', page)
+        self.assertIn("const topMark = sv.querySelector(\".sa-top\");", source("workbench.js"))
+        self.assertIn("right.prepend(topMark)", source("workbench.js"))
+        self.assertIn("460 + (marks && !marks.hidden ? marks.offsetWidth : 0)", source("workbench.js"))  # the Super node rises only when the pane has room for the marks too
+
     def test_the_test_is_registered(self) -> None:
         self.assertIn(".harness/tests/test_superfeed.py", REGISTRY.read_text(encoding="utf-8"))
 
@@ -110,12 +143,13 @@ const h = (tag, attrs, ...kids) => { const el = new El(tag, attrs); el.append(..
 const t = (key, values) => (Object.prototype.hasOwnProperty.call(TEXT, key) ? TEXT[key] : key).replace(/\{(\w+)\}/g, (w, n) => (values && n in values ? String(values[n]) : w));
 const amount = (v) => (Math.abs(v - Math.round(v)) < 0.05 ? String(Math.round(v)) : v.toFixed(1));
 const clock = (s) => Math.round(s / 60) + " min";
+const uiIcon = (name, size) => h("svg", {class: "ico " + name});
 const posts = [];
 const SERVE = {post: (path, body) => new Promise((ok, no) => posts.push({path, body, ok, no}))};
 const settle = () => new Promise((r) => setImmediate(r));
 function boot() {
-  const make = new Function("h", "t", "amount", "clock", "SERVE", "PET", "Date", fs.readFileSync(W + "/superfeed.js", "utf8") + "\nreturn SUPERFEED;");
-  const SF = make(h, t, amount, clock, SERVE, undefined, Date);
+  const make = new Function("h", "t", "amount", "clock", "SERVE", "PET", "Date", "uiIcon", fs.readFileSync(W + "/superfeed.js", "utf8") + "\nreturn SUPERFEED;");
+  const SF = make(h, t, amount, clock, SERVE, undefined, Date, uiIcon);
   const env = {added: [], asked: [], fronted: [], forms: [], refreshes: 0, talk: {messages: [], acting: false}, data: {items: []}};
   SF.bind({refresh: () => { env.refreshes += 1; }, form: (task) => env.forms.push(task), rich: (x) => x, ask: (body, label) => env.asked.push({body, label}), add: (node, mine) => env.added.push({node, mine}), data: () => env.data, talk: () => env.talk, front: (task) => env.fronted.push(task)});
   return {SF, env};
@@ -134,6 +168,52 @@ class FeedDrawingTests(unittest.TestCase):
             done = subprocess.run([NODE, str(file), str(WEB), str(words)], capture_output=True, text=True, check=False)
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
 
+    def test_the_time_is_said_as_a_person_says_it_and_the_two_faces_are_drawn(self) -> None:
+        # 1.9.2 (N4; R1, R4): `12:08` today, `Yesterday 21:49`, the weekday for 2 to 6 days, `24 Nov 09:10` after that, the year when it is another; the person is the account avatar (a picture when the account has one, else its initials), the Super agent its square mark
+        self.run_js(r"""
+globalThis.document = {documentElement: {lang: "en"}};
+const {SF} = boot();
+const at = (y, m, d, hh, mm, ss) => new Date(y, m - 1, d, hh, mm, ss || 0).getTime(), now = at(2026, 12, 2, 12, 30);
+assert.strictEqual(SF.stampWords(at(2026, 12, 2, 12, 8), now), "12:08");
+assert.strictEqual(SF.stampWords(at(2026, 12, 1, 21, 49), now), "Yesterday 21:49");
+assert.strictEqual(SF.stampWords(at(2026, 11, 29, 20, 27), now), "Sunday 20:27");  // 3 days ago
+assert.strictEqual(SF.stampWords(at(2026, 11, 26, 8, 5), now), "Thursday 08:05");  // 6 days ago: still a weekday
+assert.strictEqual(SF.stampWords(at(2026, 11, 25, 8, 5), now), "25 Nov 08:05");  // 7 days: the date
+assert.strictEqual(SF.stampWords(at(2026, 11, 24, 9, 10), now), "24 Nov 09:10");
+assert.strictEqual(SF.stampWords(at(2025, 12, 28, 9, 10), now), "28 Dec 2025 09:10");  // another year
+assert.strictEqual(SF.stampWords(at(2026, 12, 2, 12, 40), now), "12:40");  // a clock a little ahead is today, never a day ago
+assert.strictEqual(SF.stampWords(NaN, now), "");
+assert.ok(SF.stampFull(at(2026, 12, 1, 21, 49, 3), now).startsWith("2026-12-01 21:49:03 \u00b7 "));
+document.documentElement.lang = "zh-CN";
+assert.ok(SF.stampWords(at(2026, 11, 24, 9, 10), now).includes("11\u670824\u65e5"), SF.stampWords(at(2026, 11, 24, 9, 10), now));
+document.documentElement.lang = "en";
+assert.strictEqual(SF.STAMP_GAP_MS, 300000);
+// a line between two rows only after 5 minutes or on a new day (and before the first row)
+const m = (d, hh, mm) => at(2026, 12, d, hh, mm);
+assert.strictEqual(SF.stampDue(0, m(2, 12, 8)), true);
+assert.strictEqual(SF.stampDue(m(2, 12, 8), m(2, 12, 12)), false);  // 4 minutes
+assert.strictEqual(SF.stampDue(m(2, 12, 8), m(2, 12, 13)), true);  // 5 minutes
+assert.strictEqual(SF.stampDue(m(2, 23, 58), m(3, 0, 1)), true);  // the day changed, 3 minutes apart
+assert.strictEqual(SF.stampDue(m(2, 12, 8), m(2, 12, 7)), false);  // a row a little out of order
+globalThis.DATA = {serve: {user: "Ada Lovelace"}};
+globalThis.TOPMENU = {initials: (name) => name.split(" ").map((w) => w[0]).join("")};
+let me = SF.personAvatar();
+assert.strictEqual(me.textContent, "AL");
+assert.strictEqual(me.title, "Ada Lovelace");
+assert.ok(me.className.split(" ").includes("sa-av") && me.className.split(" ").includes("me"));
+DATA.serve.avatar = "https://avatars.example/ada.png";
+me = SF.personAvatar();
+assert.strictEqual(me.all((n) => n.tag === "img").length, 1);
+assert.strictEqual(me.all((n) => n.tag === "img")[0].attrs.src, "https://avatars.example/ada.png");
+DATA.serve.avatar = "javascript:alert(1)";  // only an https address is a picture
+assert.strictEqual(SF.personAvatar().all((n) => n.tag === "img").length, 0);
+DATA.serve.user = "";
+assert.strictEqual(SF.personAvatar().title, "You");
+const bot = SF.botAvatar("hot");
+assert.ok(bot.className.includes("sa-bot") && bot.className.includes("sa-mini") && bot.className.includes("hot"));
+assert.strictEqual(bot.title, "Super agent");
+""")
+
     def test_under_draws_the_rows_of_what_the_board_did(self) -> None:
         self.run_js(r"""
 const {SF, env} = boot();
@@ -147,12 +227,25 @@ const message = {id: "t1:agent", role: "agent", text: "ok", layer: "super", cred
 ]};
 const node = SF.under(message);
 const text = node.textContent;
-for (const part of ["✓", "✗", "–", "?", "Open task", "Failed: one held call waits for you", "report-2026-11-29.html", "Not pressed: an earlier step of this task did not end done", "12 more tasks were not in this report", "◆ 0.4", "Not done: it would start a new chat.", "The full text that was sent"]) assert.ok(text.includes(part), part + " in " + text);
+for (const part of ["✓", "✗", "–", "?", "Open task", "Failed: one held call waits for you", "report-2026-11-29.html", "Not pressed: an earlier step of this task did not end done", "12 more tasks were not in this report", "Not done: it would start a new chat.", "The full text that was sent"]) assert.ok(text.includes(part), part + " in " + text);
 assert.strictEqual(node.byClass("sf-full").length, 1);
 assert.ok(node.byClass("sf-full")[0].textContent.includes("Goal: fix the column names."));
 assert.ok(node.byClass("sf-out").some((n) => n.title.endsWith("report-2026-11-29.html")));  // the full path on hover
 assert.ok(node.byClass("sf-chip")[0].title.includes("Starting a new one"));
-assert.strictEqual(node.byClass("sf-mark")[0].title, "The super agent answered this. It cost 0.4 Credits.");
+// 1.9.2 (N4): the line with what the answer cost is under the bubble, not in it: the judgment mark and the Credits (an icon and the number); the hover adds what the host said of the turn
+assert.strictEqual(node.byClass("sf-mark").length, 0);
+const mark = SF.markOf(message);
+assert.strictEqual(mark.textContent, "\u25c70.4");
+assert.strictEqual(mark.title, "The super agent answered this. It cost 0.4 Credits.");
+assert.strictEqual(mark.byClass("sf-judg")[0].title, "This is its judgment, not a fact read by the board. It can be wrong.");
+const used = Object.assign({}, message, {id: "t2:agent", use: {model: "claude-haiku-5.5", in: 3100, out: 180, cache: 2600}});
+SF.under(used);
+assert.strictEqual(SF.markOf(used).title, "The super agent answered this. It cost 0.4 Credits.\nModel: claude-haiku-5.5\n3,100 tokens in \u00b7 180 out\n2,600 of the input came from the cache");
+const bare = Object.assign({}, message, {id: "t3:agent", credits: null, use: {out: 5}});
+SF.under(bare);
+assert.strictEqual(SF.markOf(bare).textContent, "\u25c7");  // no Credits yet: the judgment mark only
+assert.strictEqual(SF.markOf(bare).title, "The super agent answered this.\n5 out");  // a part the host did not give is left out, never a 0
+assert.strictEqual(SF.markOf({id: "nobody"}), null);
 node.byClass("sf-open")[0].click();
 assert.deepStrictEqual(env.fronted, ["report-columns-cleanup"]);
 """)
@@ -363,7 +456,7 @@ assert.strictEqual(env.added.length, 2); assert.strictEqual(env.added[0].mine, t
 const answer = env.added[1].node;
 assert.deepStrictEqual(answer.byClass("sf-task").map((n) => n.textContent), ["fix-login-timeout", "daily-load-check", "report-columns-cleanup"]);
 assert.ok(answer.textContent.includes("3 waiting for you"));
-assert.strictEqual(answer.byClass("sf-mark")[0].textContent, "○ 0");
+assert.strictEqual(answer.byClass("sf-mark")[0].textContent, "0");
 assert.strictEqual(answer.byClass("sf-mark")[0].title, "Answered by the page, no Credits.");
 env.data = {items: []}; buttons[0].click();
 assert.ok(env.added[3].node.textContent.includes("Nothing waits for you now."));

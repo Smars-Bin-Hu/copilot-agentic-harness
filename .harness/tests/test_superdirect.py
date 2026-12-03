@@ -6,6 +6,9 @@ from __future__ import annotations
 import base64
 import json
 import re
+import shutil
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -539,9 +542,101 @@ class PageWords(unittest.TestCase):
     def test_the_closed_list_shows_the_mode_and_the_page_never_sends_nothing_to_an_open_task(self) -> None:
         page = self.source("super.js")
         self.assertIn('h("span", {class: "sa-cl-top"}, h("span", {class: "sa-cl-name"}, one.task), modeTag(one.reopen))', page)
-        self.assertIn("if (!typed && !bare) return;", page)  # Enter on an empty box sends nothing; only the Send button of a closed task does
+        self.assertIn("if (!typed && !bare && !filesOnly) return;", page)  # Enter on an empty box sends nothing; only the Send button of a closed task does (1.9.2, N1: and a box of files for the Super agent itself)
         self.assertIn("submit(true)", page)
         self.assertEqual(superdirect.MAX_TEXT, 10000)
+
+
+OWN_PRELUDE = r"""
+const assert = require("assert"), fs = require("fs");
+const TEXT = JSON.parse(fs.readFileSync(process.argv[2], "utf8")), CODE = fs.readFileSync(process.argv[3], "utf8");
+class El { constructor(tag, attrs) { this.tag = tag; this.attrs = attrs || {}; this.children = []; this.listeners = {}; this.hidden = Boolean(this.attrs.hidden === "" || this.attrs.hidden === true); this.className = this.attrs.class || ""; this.style = {}; this.value = this.attrs.value || ""; }
+  get title() { return this.attrs.title || ""; } set title(v) { this.attrs.title = v; }
+  get isConnected() { return true; } get scrollHeight() { return 100; }
+  append(...kids) { for (const kid of kids.flat(Infinity)) if (kid !== null && kid !== undefined && kid !== false) this.children.push(typeof kid === "object" ? kid : String(kid)); }
+  replaceChildren(...kids) { this.children = []; this.append(...kids); }
+  addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
+  setAttribute(k, v) { this.attrs[k] = v; } getAttribute(k) { return this.attrs[k] === undefined ? null : this.attrs[k]; }
+  focus() {} remove() {} getBoundingClientRect() { return {left: 0, right: 300, top: 400, bottom: 430, width: 300}; }
+  get textContent() { return this.children.map((k) => (typeof k === "string" ? k : k.textContent)).join(""); }
+  all(test, out) { out = out || []; if (test(this)) out.push(this); for (const kid of this.children) if (typeof kid === "object") kid.all(test, out); return out; }
+  querySelector(sel) { return this.all((el) => el !== this && sel.split(",").map((x) => x.trim()).some((one) => (one.startsWith(".") ? el.className.split(" ").includes(one.slice(1)) : el.tag === one)))[0] || null; }
+  querySelectorAll(sel) { return this.all((el) => el.tag === sel); }
+  fire(type, event) { for (const fn of this.listeners[type] || []) fn(event || {}); } }
+const h = (tag, attrs, ...kids) => { const el = new El(tag, attrs); el.append(...kids); return el; };
+const t = (key, values) => (Object.prototype.hasOwnProperty.call(TEXT, key) ? TEXT[key] : key).replace(/\{(\w+)\}/g, (w, n) => (values && n in values ? String(values[n]) : w));
+const document = {body: h("body"), activeElement: null, addEventListener() {}, removeEventListener() {}};
+const store = {};
+const localStorage = {getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = v; }};
+let attached = [];
+const CHAT = {fileTray: (box, said, changed) => ({tray: h("div"), attach: h("button", {class: "act rp-attach"}, "Attach"), picker: h("input"), zone() {}, reading: () => false, list: () => attached, clear() { attached = []; changed(); }})};
+const SERVE = {post: () => new Promise(() => {})}, ACTIONS = {raw: () => Promise.resolve({ok: true})};
+function boot() {
+  const make = new Function("h", "t", "document", "localStorage", "CHAT", "SERVE", "ACTIONS", "innerHeight", "addEventListener", "removeEventListener", "HOVER", CODE + "\nreturn SUPERDIRECT;");
+  return make(h, t, document, localStorage, CHAT, SERVE, ACTIONS, 900, () => {}, () => {}, undefined);
+}
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class OwnMenuTests(unittest.TestCase):
+    """1.9.2 (N1): the options menu of the words for the Super agent itself: the reply language first, then files; the choices of a task (model, thinking, checks...) are not there."""
+
+    def run_js(self, body: str) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            words, code, file = Path(folder) / "words.json", Path(folder) / "code.js", Path(folder) / "check.js"
+            from core import messages
+
+            words.write_text(json.dumps(messages.table("en")), encoding="utf-8")
+            code.write_text((Path(__file__).resolve().parents[1] / "engine" / "modules" / "task" / "web" / "superdirect.js").read_text(encoding="utf-8"), encoding="utf-8")
+            file.write_text(OWN_PRELUDE + "\n(async () => {\n" + body + "\n})().then(() => console.log('ok'), (e) => { console.error(e); process.exit(1); });\n", encoding="utf-8")
+            done = subprocess.run([shutil.which("node"), str(file), str(words), str(code)], capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+
+    def test_the_menu_for_the_super_agent_has_the_reply_language_and_the_files_and_nothing_of_a_task(self) -> None:
+        self.run_js(r"""
+const D = boot(), field = h("textarea"), view = h("section");
+const menu = D.menu(field, view, () => false);
+menu.own(true);
+assert.strictEqual(menu.isOwn(), true);
+assert.strictEqual(menu.button.title, "Options for this message to the Super agent");
+assert.deepStrictEqual(menu.values(), {});  // nothing chosen: nothing sent
+menu.button.fire("click");
+const pop = document.body.children[0];
+const selects = pop.all((n) => n.tag === "select");
+assert.strictEqual(selects.length, 1);  // the reply language, first and alone
+assert.ok(selects[0].attrs["aria-label"] === "Reply language");
+assert.deepStrictEqual(selects[0].children.map((o) => o.attrs.value), ["", "en", "zh"]);
+assert.ok(pop.all((n) => n.tag === "button").some((b) => b.className.includes("rp-attach")));  // and the attach button
+assert.ok(!pop.textContent.includes("Independent checks") && !pop.textContent.includes("New chat"));
+selects[0].value = "zh"; selects[0].fire("change");
+assert.deepStrictEqual(menu.values(), {lang: "zh"});
+assert.ok(menu.button.title.startsWith("Options for this message to the Super agent: "));  // what was chosen is in the hover
+assert.strictEqual(menu.button.querySelector(".sa-ddot").hidden, false);  // and a dot on the icon
+attached = [{name: "shot.png", type: "image/png", data: "aGk="}];
+assert.deepStrictEqual(menu.values(), {lang: "zh", files: attached});
+assert.strictEqual(menu.count(), 1);
+menu.clear();
+assert.deepStrictEqual(menu.values(), {lang: "zh"});  // the files went with the words; the language stays as chosen
+menu.own(false);  // the words go to a task: its own full menu, and the same choice of language
+assert.strictEqual(menu.isOwn(), false);
+assert.strictEqual(menu.values().lang, "zh");
+assert.strictEqual(menu.button.title.startsWith("Send options"), true);
+""")
+
+    def test_the_choice_of_language_is_kept_in_the_browser_and_the_reset_clears_it(self) -> None:
+        self.run_js(r"""
+const D = boot(), menu = D.menu(h("textarea"), h("section"), () => false);
+menu.own(true);
+menu.button.fire("click");
+const pop = document.body.children[0];
+const select = pop.all((n) => n.tag === "select")[0];
+select.value = "en"; select.fire("change");
+assert.strictEqual(JSON.parse(store["super.direct"]).lang, "en");
+pop.all((n) => n.tag === "button" && n.className === "sa-dreset")[0].fire("click");
+assert.deepStrictEqual(menu.values(), {});
+assert.strictEqual(JSON.parse(store["super.direct"]).lang, "");
+""")
 
 
 if __name__ == "__main__":

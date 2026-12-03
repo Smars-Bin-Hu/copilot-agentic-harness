@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import tempfile
@@ -604,7 +605,7 @@ class TalkTests(BrainCase):
         self.assertEqual([(item["role"], item["text"]) for item in growing], [("you", "what waits?"), ("agent", "Plan of task-001")])
         self.link.finish("Plan of task-001 first.")
         talk = self.brain.talk()
-        self.assertEqual(set(talk), {"state", "spent", "limit", "base", "extra", "acting", "messages", "asks", "says", "accounts", "lines", "loops", "routines"})
+        self.assertEqual(set(talk), {"state", "spent", "limit", "base", "extra", "acting", "messages", "asks", "says", "accounts", "lines", "loops", "routines", "top"})
         self.assertEqual([(item["id"], item["role"], item["text"]) for item in talk["messages"]], [("turn-1:you", "you", "what waits?"), ("turn-1:agent", "agent", "Plan of task-001 first.")])
         self.assertTrue(all(item["at"] for item in talk["messages"]))
         self.assertEqual((talk["state"], talk["limit"]), ("idle", 50.0))
@@ -628,6 +629,136 @@ class TalkTests(BrainCase):
         path.write_text("{not json", encoding="utf-8")
         self.assertEqual(self.brain.talk()["messages"], [])
         self.assertEqual(self.brain.ask("one"), {"ok": True})
+
+
+class OptionsTests(BrainCase):
+    """1.9.2 (N1): the options menu of the words for the Super agent itself: the reply language, and files that are kept in the runtime folder and named to the agent by path."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        patch = mock.patch.dict(os.environ, {messages.ENVIRONMENT: "en"})  # the names line is the board's words: English here
+        patch.start()
+        messages.reset()
+        self.addCleanup(messages.reset)
+        self.addCleanup(patch.stop)
+
+    def file(self, name: str = "shot.png", content: bytes = b"png-bytes", kind: str = "image/png") -> Dict[str, Any]:
+        return {"name": name, "type": kind, "data": base64.b64encode(content).decode()}
+
+    def test_the_reply_language_is_one_fixed_line_after_the_words_and_the_chat_shows_the_words_as_typed(self) -> None:
+        self.assertEqual(self.brain.ask("what waits?", lang="zh"), {"ok": True})
+        text = self.link.sent[-1]["text"]
+        self.assertTrue(text.endswith("Person asks: what waits?\n" + superbrain.LANG_LINES["zh"]), text)
+        self.assertEqual(self.brain.talk()["messages"][0]["text"], "what waits?")
+        self.assertEqual(self.brain.ask("and now?", lang="en")["queued"], True)  # a turn runs: the line waits with its sentence
+        self.assertEqual(self.brain.load()["queued"][0]["extra"], "\n" + superbrain.LANG_LINES["en"])
+        self.link.finish("a")
+        self.brain.tick()
+        self.assertTrue(self.link.sent[-1]["text"].endswith("Person asks: and now?\n" + superbrain.LANG_LINES["en"]))
+
+    def test_no_language_means_no_line_and_an_unknown_one_is_refused_before_anything_is_sent(self) -> None:
+        self.assertEqual(self.brain.ask("one", lang=""), {"ok": True})
+        self.assertTrue(self.link.sent[-1]["text"].endswith("Person asks: one"))
+        self.link.finish("a")
+        before = len(self.link.sent)
+        self.assertEqual(self.brain.ask("two", lang="fr"), {"ok": False, "why": "request"})
+        self.assertEqual(len(self.link.sent), before)
+
+    def test_files_are_kept_under_the_runtime_folder_and_named_to_the_agent(self) -> None:
+        self.assertEqual(self.brain.ask("what is this?", files=[self.file(), self.file("notes.txt", b"hello", "text/plain")]), {"ok": True})
+        text = self.link.sent[-1]["text"]
+        paths = [line for line in text.splitlines() if line.startswith("The person attached these files")]
+        self.assertEqual(len(paths), 1)
+        found = [part.split(" (")[0] for part in paths[0].split(": ", 1)[1].split("; ")]
+        self.assertEqual(len(found), 2)
+        self.assertTrue(all(path.startswith(".harness/runtime/super-files/20261117/") for path in found), found)  # a path from the board's folder, one folder a day
+        self.assertEqual([(self.root / path).read_bytes() for path in found], [b"png-bytes", b"hello"])
+        self.assertIn("(image/png)", paths[0])
+        self.assertEqual(self.brain.talk()["messages"][0]["text"], "what is this?\nAttached: shot.png, notes.txt")  # what the chat shows: the words, then the names
+
+    def test_only_files_are_an_ask_and_nothing_at_all_is_not(self) -> None:
+        self.assertEqual(self.brain.ask("", files=[self.file()]), {"ok": True})
+        self.assertEqual(self.brain.talk()["messages"][0]["text"], "Attached: shot.png")
+        self.assertEqual(self.brain.ask("", files=[]), {"ok": False, "why": "empty"})
+        self.assertEqual(self.brain.ask("  "), {"ok": False, "why": "empty"})
+
+    def test_a_bad_file_is_refused_with_the_task_pages_reasons_and_nothing_is_written(self) -> None:
+        many = [self.file(f"f{n}.txt", b"x", "text/plain") for n in range(11)]
+        self.assertEqual(self.brain.ask("hi", files=many), {"ok": False, "why": "file-count"})
+        self.assertEqual(self.brain.ask("hi", files=[{"name": "a", "data": "!!not base64!!"}]), {"ok": False, "why": "file-bad"})
+        self.assertEqual(self.brain.ask("hi", files=[{"type": "text/plain", "data": "aGk="}]), {"ok": False, "why": "file-bad"})  # no name
+        self.assertEqual(self.link.sent, [])
+        self.assertFalse((self.root / ".harness" / "runtime" / superbrain.FILES_DIR).exists())
+
+    def test_old_day_folders_go_and_a_folder_that_cannot_be_made_still_lets_the_words_go(self) -> None:
+        old = self.root / ".harness" / "runtime" / superbrain.FILES_DIR / "20261101"
+        old.mkdir(parents=True)
+        (old / "x.txt").write_text("old")
+        self.assertEqual(self.brain.ask("one", files=[self.file()]), {"ok": True})
+        self.assertFalse(old.exists())  # more than a week old
+        self.link.finish("a")
+        with mock.patch.object(superbrain.Path, "mkdir", side_effect=OSError("read only")):
+            self.assertEqual(self.brain.ask("two", files=[self.file()]), {"ok": True})
+        self.assertNotIn("attached these files", self.link.sent[-1]["text"])  # no path to name: the words and the names still go
+
+    def test_the_board_server_passes_the_language_and_the_files_on_and_takes_a_big_body(self) -> None:
+        source = (REPO / ".harness" / "engine" / "modules" / "task" / "boardserve.py").read_text(encoding="utf-8")
+        self.assertIn('board.brain.ask(data.get("text"), self.token(), data.get("picked"), data.get("redo"), data.get("lang"), data.get("files"))', source)
+        self.assertIn('"/api/super/send", "/api/super/ask") else MAX_EDIT_BODY', source)
+
+
+class TopAndUseTests(BrainCase):
+    """1.9.2 (N4, R8): what each answer used, and the model and the context of the super agent's own chat for the top of its view."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.link.models = [{"id": superbrain.MODEL_ID, "name": "Claude Haiku 5.5"}]
+        self.link.limits = {superbrain.MODEL_ID: {"window": 200000, "size": 200000, "output": 8000}}
+
+    def finish_with(self, usage: Dict[str, Any], reply: str = "ok") -> None:
+        self.link.finish(reply)
+        self.link.state["turns"][-1]["usage"].update(usage)
+
+    def test_an_answer_carries_what_the_turn_used_and_a_number_the_host_did_not_give_is_left_out(self) -> None:
+        self.brain.ask("one")
+        self.finish_with({"inputTokens": 3100, "outputTokens": 180, "cacheReadTokens": 2600})
+        answer = self.brain.talk()["messages"][1]
+        self.assertEqual(answer["use"], {"in": 3100, "out": 180, "cache": 2600, "model": "claude-haiku-5.5"})
+        self.assertEqual(answer["credits"], 0.24)
+        self.brain.ask("two")
+        self.finish_with({"outputTokens": 5})
+        self.assertEqual(self.brain.talk()["messages"][3]["use"], {"out": 5, "model": "claude-haiku-5.5"})
+        self.brain.ask("three")
+        self.link.finish("plain")
+        self.link.state["turns"][-1]["usage"] = {"inputTokens": -4, "outputTokens": "x"}
+        self.assertNotIn("use", self.brain.talk()["messages"][5])  # nothing usable: no field, never a 0
+
+    def test_the_top_has_the_model_the_window_and_the_context_of_the_chat(self) -> None:
+        self.assertEqual(self.brain.talk()["top"], {"model": superbrain.MODEL_ID, "name": "Claude Haiku 5.5", "effort": None, "window": None, "context": None, "turns": 0, "new_turns": 20, "new_idle_min": 5})  # no chat yet: an empty ring
+        self.brain.ask("one")
+        self.finish_with({"inputTokens": 127000, "outputTokens": 1000})
+        top = self.brain.talk()["top"]
+        self.assertEqual((top["model"], top["name"], top["window"], top["turns"]), (superbrain.MODEL_ID, "Claude Haiku 5.5", 200000, 1))
+        self.assertEqual(top["context"], {"used": 128000, "window": 200000, "percent": 64.0})
+        self.link.state["turns"][-1]["usage"]["contextUsage"] = {"tokenLimit": 1000000}  # the host's own window wins
+        self.assertEqual(self.brain.talk()["top"]["context"]["window"], 1000000)
+
+    def test_the_thinking_level_the_chat_was_asked_for_is_said_and_a_missing_window_is_an_empty_ring(self) -> None:
+        self.brain.ask("one")
+        self.finish_with({"inputTokens": 10, "outputTokens": 5})
+        self.link.state["turns"][-1]["message"] = {"text": "x", "model": {"id": superbrain.MODEL_ID, "config": {"thinkingLevel": "low"}}}
+        self.assertEqual(self.brain.talk()["top"]["effort"], "low")
+        self.link.limits = {}
+        self.link.state["turns"][-1]["usage"].pop("contextUsage", None)
+        top = self.brain.talk()["top"]
+        self.assertEqual((top["context"], top["window"]), (None, None))  # unknown, shown empty, never 0
+
+    def test_a_link_without_models_or_limits_gives_the_model_id_and_never_raises(self) -> None:
+        del self.link.models, self.link.limits
+        self.brain.ask("one")
+        self.link.finish("ok")
+        top = self.brain.talk()["top"]
+        self.assertEqual((top["model"], top["name"], top["context"]), (superbrain.MODEL_ID, "", None))
 
 
 class HistoryTests(BrainCase):
@@ -1019,7 +1150,7 @@ class RouteTests(ServeCase):
             self.assertEqual(self.request("POST", "/api/super/ask", {"text": "hi", "picked": pick}, cookie=cookie)[1]["ok"], True)
             self.assertEqual(self.request("POST", "/api/super/ask", {"text": "hi"})[0], 403)  # no cookie: not asked
         self.assertEqual(spy.call_count, 1)
-        self.assertEqual(spy.call_args[0], ("hi", cookie.split("=", 1)[1], pick, None))
+        self.assertEqual(spy.call_args[0], ("hi", cookie.split("=", 1)[1], pick, None, None, None))  # 1.9.2 (N1): the reply language and the files of the options menu follow
 
     def test_guardon_for_the_super_chat_turns_the_extension_on_and_sends_the_words_that_wait(self) -> None:
         cookie = self.pair()

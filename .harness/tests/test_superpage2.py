@@ -167,9 +167,10 @@ const reply = (path, body) => new Promise((ok, no) => posts.push({path, body, ok
 const SERVE = {post: reply, call: (path, body) => reply(path, body)};
 const document = {hidden: false, body: h("body"), addEventListener() {}, documentElement: {lang: "en"}};
 const settle = () => new Promise((r) => setImmediate(r));
+const uiIcon = (name, size) => h("svg", {class: "ico " + name});  // 1.9.2 (R3): the result of a row is an icon
 function load(file, name, extra) {
-  const make = new Function("h", "t", "clock", "when", "SERVE", "document", "SUPERFEED", "TEXT", "Date", fs.readFileSync(W + "/" + file, "utf8") + "\nreturn " + name + ";");
-  return make(h, t, clock, when, SERVE, document, extra || {}, TEXT, Date);
+  const make = new Function("h", "t", "clock", "when", "SERVE", "document", "SUPERFEED", "TEXT", "Date", "uiIcon", fs.readFileSync(W + "/" + file, "utf8") + "\nreturn " + name + ";");
+  return make(h, t, clock, when, SERVE, document, extra || {}, TEXT, Date, uiIcon);
 }
 function loadWith(file, name, globals) {
   const names = Object.keys(globals);
@@ -472,7 +473,8 @@ assert.strictEqual(env.tops.length, 1);  // a block the person closed does not c
     def test_today_draws_the_counts_the_rows_and_the_diary_and_reads_again_after_an_undo(self) -> None:
         self.run_js(r"""
 const undoButtons = [];
-const SF = {undoButton: (cid, op, label, tip) => { const b = h("button", {class: "sf-undo", title: tip}, label); undoButtons.push([cid, op]); return b; }};
+const SF = {undoButton: (cid, op, label, tip) => { const b = h("button", {class: "sf-undo", title: tip}, label); undoButtons.push([cid, op]); return b; },
+  personAvatar: (c) => h("span", {class: "sa-av me " + (c || ""), title: "You"}), botAvatar: (c) => h("span", {class: "sa-mini sa-bot " + (c || ""), title: "Super agent"}), stampFull: (ms) => "full stamp " + ms};  // the faces and the stamp are superfeed.js's
 const D = load("superday.js", "SUPERDAY", SF);
 const env = {fronted: [], modes: []};
 D.bind({front: (task) => env.fronted.push(task), mode: (on) => env.modes.push(on)});
@@ -488,11 +490,20 @@ const answer = {ok: true, day: "2026-11-30", days: ["2026-11-29", "2026-11-30"],
 posts[0].ok(answer);
 await settle(); await settle();
 const text = D.node.textContent;
-for (const part of ["12", "5", "times the super agent pressed", "times you pressed", "Today ·", "Super agent", "You", "Turned the extension check on", "Paused a task", "Sent a message to the agent", "Not done", "Done", "Failed", "Taken back", "2 earlier rows are not shown", "Diary", "Today the board pressed 12 for you; you pressed 5. Delivered: beta-build."]) assert.ok(text.includes(part), part + " in " + text);
+for (const part of ["12", "5", "times the super agent pressed", "times you pressed", "Today", "Turned the extension check on", "Paused a task", "Sent a message to the agent", "2 earlier rows are not shown", "Diary", "Today the board pressed 12 for you; you pressed 5. Delivered: beta-build."]) assert.ok(text.includes(part), part + " in " + text);
+for (const word of ["Not done", "Done", "Failed", "Taken back"]) assert.ok(!text.includes(word), "R3: the result is an icon, not the word " + word);  // 1.9.2 (R3): the words are the icon's hover
+assert.ok(!/(^|[^a-z])(You|Super agent)([^a-z]|$)/.test(text.replace("times the super agent pressed", "").replace("times you pressed", "")), "R1: who is a face, not a word");
 assert.deepStrictEqual(undoButtons, [["c3", "redo"], ["c1", "undo"]]);  // newest first; a row the board cannot take back has no button
 const rows = D.node.byClass("sg-trow");
 assert.strictEqual(rows.length, 4);
 assert.ok(rows[0].className.includes("undone"));
+// who is a face (R1) and how it ended is an icon with its words on hover (R3); the day is a bold word and a date (R4); the time on a row is HH:MM with the full stamp on hover
+assert.deepStrictEqual(rows.map((r) => r.byClass("sa-av").length + "/" + r.byClass("sa-bot").length), ["0/1", "0/1", "1/0", "0/1"]);
+assert.deepStrictEqual(rows.map((r) => r.byClass("sg-rs")[0].title), ["Taken back", "Failed", "Not done: The agent host is off.", "Done"]);
+assert.deepStrictEqual(rows.map((r) => r.byClass("sg-rs")[0].className.replace("sg-rs", "").trim()), ["", "bad", "bad", "good"]);
+assert.ok(rows.every((r) => r.byClass("sg-tm")[0].title.startsWith("full stamp ")));
+assert.ok(D.node.byClass("sg-dayl")[0].textContent.startsWith("Today"));
+assert.ok(rows.every((r) => !r.className.includes("wrap")));
 assert.ok(rows[3].title.toLowerCase().includes("pause") && rows[3].title.includes("Done"));  // the reason on hover
 assert.ok(!text.toLowerCase().includes("guardon"));  // 1.9.2 (U15): the name of the action is never on the page, its words are
 assert.ok(rows[2].title.includes("Turned the extension check on") && rows[2].title.includes("Not done") && rows[2].title.includes("The agent host is off."));  // a row "Not done" carries its reason in the hover
@@ -510,7 +521,7 @@ assert.deepStrictEqual(posts.map((p) => p.body), [{day: "2026-11-29"}]);
 posts[0].ok({ok: true, day: "2026-11-29", days: ["2026-11-29", "2026-11-30"], counts: {super: 1, you: 0}, more: 0, rows: [], diary: []});
 await settle(); await settle();
 assert.ok(D.node.textContent.includes("Nothing was pressed on this day."));
-assert.ok(!D.node.textContent.includes("Today ·"));
+assert.ok(!D.node.textContent.includes("Today"));
 posts.length = 0;
 D.node.byClass("sg-nav")[1].click();
 assert.deepStrictEqual(posts.map((p) => p.body), [{}]);  // back to today: no day in the call

@@ -39,18 +39,17 @@ const SUPERDAY = (function () {
     const known = name && typeof TEXT !== "undefined" && Object.prototype.hasOwnProperty.call(TEXT, key);
     return known ? t(key) : t("super.day.act.other");
   }
-  // R4 for a list: a small day tag over the rows. `Today · Thu 3 Dec`, `Yesterday · Wed 2 Dec`, 2 to 6 days ago `Monday · 30 Nov`, older `24 Nov · Tue`, another year `28 Dec 2025 · Sun` (zh: 今天 / 昨天 / 周一 · 11月30日 / 11月24日 · 周二).
+  // R4 for a list: a small day tag over the rows. `Today · Thu 3 Dec`, `Yesterday · Wed 2 Dec`, 2 to 6 days ago `Monday · 30 Nov`, older `24 Nov · Tue`, another year `28 Dec 2025 · Sun`.  The Chinese table says the same with its own words and the locale's month and weekday names.
   function dayTag(key, today) {
     const at = new Date(key + "T00:00:00"), here = new Date((today || key) + "T00:00:00");
     if (isNaN(at.getTime())) return [key, ""];
-    const lang = document.documentElement.lang || "en", zh = /^zh/i.test(lang), days = Math.round((here.getTime() - at.getTime()) / 86400000);
-    const short = at.toLocaleDateString(zh ? "zh-CN" : "en-GB", zh ? {month: "long", day: "numeric"} : {day: "numeric", month: "short"});
-    const year = at.getFullYear() !== here.getFullYear() ? (zh ? at.getFullYear() + "年" : " " + at.getFullYear()) : "";
+    const lang = document.documentElement.lang || "en", zh = /^zh/i.test(lang), days = Math.round((here.getTime() - at.getTime()) / 86400000), other = at.getFullYear() !== here.getFullYear();
+    const short = at.toLocaleDateString(zh ? "zh-CN" : "en-GB", zh ? (other ? {year: "numeric", month: "long", day: "numeric"} : {month: "long", day: "numeric"}) : (other ? {day: "numeric", month: "short", year: "numeric"} : {day: "numeric", month: "short"}));
     const weekday = (style) => at.toLocaleDateString(zh ? "zh-CN" : "en-GB", {weekday: style});
     if (days === 0) return [t("super.day.tag.today"), weekday("short") + " " + short];
     if (days === 1) return [t("ui.stamp.yesterday"), weekday("short") + " " + short];
     if (days >= 2 && days <= 6) return [weekday("long"), short];
-    return [zh ? year + short : short + year, weekday("short")];
+    return [short, weekday("short")];
   }
   function rowNode(one) {
     const row = obj(one), by = str(row.by) === "you" ? "you" : "super", result = str(row.result), undo = obj(row.undo), cid = str(row.cid);

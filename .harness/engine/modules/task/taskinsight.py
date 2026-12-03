@@ -765,7 +765,57 @@ def assemble(task: str, data: Dict[str, Any], items: List[Dict[str, Any]], revie
     result["totals"]["think_extra_aiu"] = thinkfacts.extra_credits(prompts)  # (1.9) what the raised thinking levels cost over the default: an estimate from each prompt's credits and the multiplier the board worked out; None: no such prompt
     result["totals"]["review_fails"] = len([item for item in reviews if item["verdict"] and item["verdict"] != "PASS"])
     result["findings"] = findings(result)
+    result["ran"] = ran_of(prompts)
     return result
+
+
+def ran_of(prompts: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """(1.9.2, U1) What the task ran on, from the prompts of one report: `{models, latest, peak, end}`. Nothing is guessed: a figure the record does not give is None.
+
+    `models`: each model a prompt ran on, in the order it first ran, with its prompts and the credits of those prompts. A prompt counts for the model that made most of its calls (the first one on a tie), the way the
+    mark of a prompt says it; a prompt with no record of its calls counts for the model the record names for it, if it names one. A /compact the person asked for is not a prompt. `latest`: the model and the effort of the newest
+    prompt that has one. `peak`: the largest context the record gives (`tokens`), the round of that prompt, and what share of the window it was (`percent`: None when no window is known: the board's decision of a prompt
+    carries the window of its chat, a compaction carries the limit of the model). `end`: the context of the newest prompt that has one."""
+    order: List[str] = []
+    seen: Dict[str, Dict[str, Any]] = {}
+    latest: Optional[Dict[str, Any]] = None
+    window: Optional[int] = None
+    peak: Optional[Dict[str, Any]] = None
+    end: Optional[int] = None
+    for entry in prompts:
+        if entry.get("compact"):
+            continue
+        runs = list((entry.get("model_calls") or {}).get("runs") or [])
+        if runs:
+            totals: Dict[str, int] = {}
+            for run in runs:
+                totals[run["model"]] = totals.get(run["model"], 0) + int(run.get("calls") or 0)
+            model = max(totals, key=lambda name: (totals[name], -[run["model"] for run in runs].index(name)))
+            latest = {"model": runs[-1]["model"], "effort": runs[-1].get("effort") or ""}
+        else:
+            named = [name for name in entry.get("models") or [] if name]
+            model = named[-1] if named else ""
+        if model:
+            if model not in seen:
+                order.append(model)
+                seen[model] = {"model": model, "prompts": 0, "aiu": None}
+            seen[model]["prompts"] += 1
+            if entry.get("aiu") is not None:
+                seen[model]["aiu"] = round((seen[model]["aiu"] or 0.0) + float(entry["aiu"]), 2)
+        think = entry.get("think") or {}
+        for found in [think.get("window")] + [item.get("limit") for item in entry.get("compactions") or []]:
+            if isinstance(found, int) and not isinstance(found, bool) and found > 0:
+                window = found
+        tokens = entry.get("context_tokens")
+        if isinstance(tokens, int) and not isinstance(tokens, bool):
+            end = tokens
+            if peak is None or tokens > peak["tokens"]:
+                peak = {"tokens": tokens, "n": entry["n"], "window": window, "percent": None}
+    if peak is not None and window:
+        peak["window"] = window if peak["window"] is None else peak["window"]
+        peak["percent"] = round(peak["tokens"] * 100.0 / peak["window"], 1)
+    return {"models": [seen[name] for name in order], "latest": latest, "peak": peak,
+            "end": {"tokens": end, "percent": round(end * 100.0 / window, 1) if end is not None and window else None} if end is not None else None, "window": window}
 
 
 # What the task waits for now (tasklife.waiting) -> the reason of a wait (insight.wait.*). Anything else: the agent stopped.
@@ -917,6 +967,7 @@ def brief(result: Dict[str, Any]) -> Dict[str, Any]:
         "model_s": totals["model_s"] if known else None, "tool_s": totals["tool_s"] if known else None, "subagent_s": totals["subagent_s"] if known else None,
         "approval_s": totals["approval_s"] if known else None, "waiting_s": totals["waiting_s"] if known else None, "known": known,
     }
+    found["models"] = (result.get("ran") or {}).get("models") or []  # (1.9.2, U1) the models the task ran on: the hover of the model mark on the task page's head
     if result.get("by_round"):
         found["current"] = brief(result["by_round"][str(result["current_round"])])
     return found

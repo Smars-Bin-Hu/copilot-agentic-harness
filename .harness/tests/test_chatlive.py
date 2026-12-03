@@ -981,7 +981,7 @@ class PageFilesTests(unittest.TestCase):
         self.assertIn("LIVE.needs(into ? cards : null)", desk)  # the cards of a wait are the same ones, moved into the stream
         self.assertIn("fill(ui.wait, into ? null : cards);", desk)
         self.assertIn("SERVE.onChange(() => pull());", desk)  # a change made from the panel redraws in place: a reload would close it
-        for kept in ("function settingsRow()", "function draftsBox()", "function resultForm()"):
+        for kept in ("function settingsRow(own)", "function draftsBox()", "function resultForm()"):
             self.assertIn(kept, desk)
         live_pane = desk.split("function livePane() {")[1].split("\n  }\n")[0]
         for gone in ("settingsRow()", "draftsBox()", "TALK", "tk-talk", "tk-recent"):

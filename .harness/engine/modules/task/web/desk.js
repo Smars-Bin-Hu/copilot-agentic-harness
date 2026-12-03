@@ -50,7 +50,8 @@
   const notLoaded = (part) => Boolean(loader) && !desk.past && !loader.loaded(part);
   // A tab whose part has not come: it is there when `hints` says so (the strip shows it with a spinner where the count will be). undefined: no waiting, the page decides as before.
   const hubWait = (tab) => (loader && !desk.past && PARTS.hinted(tab) && !loader.ready(PARTS.strip(tab)) ? Boolean((full.hints || {})[tab]) : undefined);
-  const footText = (stamp) => t(saved ? "desk.snapshot.footer" : checking ? "desk.footer.checking" : "desk.footer", {as_of: when(stamp || desk.as_of, 0, 19)});
+  // 1.9.2 (U9; R4, R10): the footer says what it is: "Last refreshed at 12:41:25 by Harness Board" (the day when it is not today). A saved copy keeps the full stamp: it is a record.
+  const footText = (stamp) => t(saved ? "desk.snapshot.footer" : checking ? "desk.footer.checking" : "desk.footer", {as_of: saved ? when(stamp || desk.as_of, 0, 19) : FACES.stampWords(Date.parse(stamp || desk.as_of), undefined, true) || when(stamp || desk.as_of, 0, 19)});
   const loadingBody = () => {  // not here yet; or its ask failed: said, with the reason, not a spinner for ever
     const failed = !routeWait && loader.failed(current, false);
     return failed ? h("p", {class: "hint bad tk-part-failed", role: "alert"}, t("desk.part.failed", {why: failed.why})) : h("p", {class: "tk-loading", role: "status"}, spinner(), t("desk.loading"));
@@ -563,21 +564,23 @@
 
   function compactButton(extra) {
     const button = h("button", {type: "button", class: "act chat-act" + (extra ? " " + extra : "")}, t("desk.compact.go"));
-    button.addEventListener("click", askCompact);
+    button.addEventListener("click", () => { if (button.getAttribute("aria-disabled") !== "true") askCompact(); });
     return button;
   }
   // Go on in a new chat (1.6.109): the other way out of a long chat. A new chat in VS Code picks the task up from its files (`harness-my-task`); the board binds it at once and the old chat
   // stays in VS Code. Only while the chat is idle: two agents must not work on one task at once. What was said only in the old chat and is in no task file does not come along.
-  function newChatButton(chat) {
+  // 1.9.2 (N6): greyed while the chat runs, with its reason as a hover: `aria-disabled`, not `disabled` (a disabled button shows no hover and takes no focus); the click does nothing then.
+  function newChatButton(chat, extra) {
     const idle = chat && chat.state === "idle";
-    const button = h("button", {type: "button", class: "act chat-act", disabled: idle ? null : "disabled", title: t(idle ? "desk.newchat.tip" : "desk.newchat.busy")}, t("desk.newchat.go"));
-    button.addEventListener("click", () => chatGoOn(desk.name));
+    const button = h("button", {type: "button", class: "act chat-act" + (extra ? " " + extra : "") + (idle ? "" : " is-off"), "aria-disabled": idle ? null : "true", title: t(idle ? "desk.newchat.tip" : "desk.newchat.busy")}, t("desk.newchat.go"));
+    button.addEventListener("click", () => { if (button.getAttribute("aria-disabled") !== "true") chatGoOn(desk.name); });
     return button;
   }
   const canCompact = (chat) => Boolean(served() && chat && chat.bound && SERVE.runs("send"));
   function tuneCompact(button, chat) {
     const idle = chat && chat.state === "idle";
-    button.disabled = !idle;
+    button.classList.toggle("is-off", !idle);
+    if (idle) button.removeAttribute("aria-disabled"); else button.setAttribute("aria-disabled", "true");
     button.title = t(idle ? "desk.compact.tip" : "desk.compact.busy");
   }
 
@@ -599,45 +602,176 @@
   const hintOf = (item) => (offersChat(item) ? t("desk.hint.newchat") : item.action === "approve-promote" && desk.promote_direct ? t("desk.hint.approve-promote.kb") : t("desk.hint." + item.action.replace(" ", "-")));
   const canAct = () => desk.status === "open" && !desk.past && !saved;
 
-  // How full the context is: a label, a thin bar, the percent. Unknown is "-" and no bar, never 0.
-  // How full the context is: over `notice`, a note; over `limit`, time to compact, and the warning tag on the board (`health`).
-  const ctxLevel = (meter) => (meter.percent > (meter.limit || 70) ? "hot" : meter.percent > (meter.notice || 50) ? "warm" : "");
-  function ctxBar(percentNow, meter) {
-    if (percentNow === null) return [h("span", {class: "tk-cl"}, t("desk.ctx.label")), h("b", {class: "tk-cv"}, "-")];
-    const level = ctxLevel(meter);
-    return [h("span", {class: "tk-cl"}, t("desk.ctx.label")), h("span", {class: "tk-cb" + (level ? " " + level : "")}, h("i", {style: "width:" + Math.max(0, Math.min(100, percentNow)) + "%"})),
-      h("b", {class: "tk-cv" + (level ? " " + level : "")}, Math.round(percentNow * 10) / 10 + "%")];
+  // --- the model mark, the context ring and the open-connections mark of the head (1.9.2: U1, N6, U2; R8) ----------------------------------------------------------------------
+  // The three sit right of the state word and are always there while the task is open (before: the context only over 50 %, the model nowhere). Each is one persistent node of the head (a slot's node, with a
+  // hover card and a click); what it holds is drawn again only when its data changed. A click opens a small panel (`togglePop`) that follows the data while it is open.
+  const bigK = (value) => (value >= 1e6 ? (Math.round(value / 1e5) / 10).toString().replace(/\.0$/, "") + "M" : value >= 1000 ? Math.round(value / 1000) + "K" : String(Math.round(value)));
+  const optimizing = () => Boolean(desk.think && desk.think.mode === "harness");  // "Harness cost optimization" is on: the Brain picks the model; off: the person does
+  // A model id as a person reads it ("claude-sonnet-5-5" -> "Claude Sonnet 5.5"); the name the host lists is used when there is one. `short`: without the vendor word.
+  function readableModel(id, name, short) {
+    let words = String(name || "").trim();
+    if (!words) words = String(id || "").replace(/^claude[-_ ]?/i, "").replace(/(\d)[-_](\d)/g, "$1.$2").replace(/[-_]+/g, " ").trim().replace(/(^|\s)([a-z])/g, (all, gap, letter) => gap + letter.toUpperCase()), words = words && /^claude/i.test(String(id || "")) ? "Claude " + words : words;
+    return short ? words.replace(/^claude\s+/i, "") : words;
+  }
+  // The ring: grey under 50 %, amber from 50 % (the number shows), red over 70 %. An empty one (no figure yet) is the track only.
+  function ringOf(percentNow) {
+    const radius = 6.2, length = 2 * Math.PI * radius, shown = Math.max(0, Math.min(100, percentNow || 0));
+    const node = document.createElementNS(SVG, "svg");
+    for (const [name, value] of Object.entries({viewBox: "0 0 16 16", width: 18, height: 18, class: "st-ring" + (percentNow > 70 ? " bad" : percentNow >= 50 ? " warn" : ""), "aria-hidden": "true"})) node.setAttribute(name, String(value));
+    const arc = (cls, extra) => { const part = document.createElementNS(SVG, "circle"); for (const [name, value] of Object.entries({cx: 8, cy: 8, r: radius, class: cls, ...extra})) part.setAttribute(name, String(value)); node.append(part); };
+    arc("st-track", {});
+    if (shown > 0) arc("st-arc", {"stroke-dasharray": (length * shown / 100).toFixed(2) + " " + length.toFixed(2), transform: "rotate(-90 8 8)"});
+    return node;
+  }
+  const ctxClass = (percentNow) => (percentNow > 70 ? "hot" : percentNow >= 50 ? "warm" : "");
+  const meterOf = (chat) => (chat && chat.bound && chat.context && typeof chat.context.percent === "number" ? chat.context : null);
+  const keptTokens = (meter) => (meter && meter.reserved > 0 ? Math.round(meter.window * meter.reserved / 100) : 0);
+
+  // What the ring says on hover: used of the window, what is kept for the answer, and who moves the chat on (and at what point).
+  function ctxHover() {
+    const chat = view.chat, meter = meterOf(chat), on = optimizing();
+    return {sig: JSON.stringify([meter, on, Boolean(chat && chat.bound)]), build: () => h("div", {class: "tk-facts"},
+      h("div", {class: "st-head"}, meter ? t("desk.ctx.big", {percent: Math.round(meter.percent)}) : t("desk.ctx.label")),
+      meter ? [fact(t("desk.ctx.used"), t("desk.ctx.of", {used: bigK(meter.used), window: bigK(meter.window)})), keptTokens(meter) ? fact(t("desk.ctx.reserved"), bigK(keptTokens(meter))) : null] : h("p", {class: "set-tip"}, t("desk.ctx.none")),
+      h("p", {class: "set-tip"}, t(on ? "desk.ctx.when.on" : "desk.ctx.when.off")), meter || chat && chat.bound ? h("p", {class: "set-tip"}, t("desk.ctx.click")) : null)};
+  }
+  // N6: the panel the ring opens. Big percent, a bar, the tokens; Compact and New chat (primary when Harness cost optimization is off, secondary with one line when it is on; grey with a hover while the chat runs).
+  // What the old card held (the session's cost, the parts of the context) stays under "Details".
+  function ctxPanel() {
+    const chat = view.chat, meter = meterOf(chat), on = optimizing(), parts = chat && Array.isArray(chat.parts) && chat.parts.length ? chat.parts : null;
+    const level = meter ? ctxClass(meter.percent) : "";
+    const box = h("div", {class: "tk-cx tk-pop-ctx"},
+      h("div", {class: "tk-cx-big" + (level ? " " + level : "")}, meter ? t("desk.ctx.big", {percent: Math.round(meter.percent)}) : t("desk.ctx.label") + " —"),
+      meter ? h("span", {class: "tk-cb wide" + (level ? " " + level : "")}, h("i", {style: "width:" + Math.max(0, Math.min(100, meter.percent)) + "%"}), meter.reserved > 0 ? h("b", {class: "tk-cr", style: "width:" + Math.min(Math.max(0, 100 - meter.percent), meter.reserved) + "%"}) : null) : null,
+      h("div", {class: "sub"}, meter ? [t("desk.ctx.of", {used: bigK(meter.used), window: bigK(meter.window)}), keptTokens(meter) ? " · " + t("desk.ctx.kept", {n: bigK(keptTokens(meter))}) : ""].join("") : t("desk.ctx.none")));
+    if (level) box.append(h("div", {class: "set-warn"}, t("desk.ctx.level." + level)));
+    if (canCompact(chat)) {
+      const first = compactButton(on ? "" : "hot live"), second = newChatButton(chat, on ? "" : "hot live");
+      tuneCompact(first, chat);
+      box.append(h("div", {class: "tk-cx-go"}, first, second));
+      if (on) box.append(h("div", {class: "sub"}, t("desk.ctx.auto")));
+    }
+    const rows = ["system", "user", "other"].map((group) => [group, (parts || []).filter((row) => row.group === group)]).filter(([, list]) => list.length);
+    if (typeof chat.cost === "number" || rows.length) {
+      const more = h("details", {class: "tk-cx-more"}, h("summary", null, t("desk.ctx.details")));
+      if (typeof chat.cost === "number") more.append(h("div", {class: "tk-part"}, h("span", {class: "tk-pn"}, t("desk.ctx.cost")), h("b", null, t("desk.ctx.cost.v", {n: chat.cost}))));
+      for (const [group, list] of rows) {
+        more.append(h("div", {class: "st-head tk-cx-h"}, t("desk.ctx.group." + group)));
+        for (const row of list) more.append(h("div", {class: "tk-part"}, h("span", {class: "tk-pn"}, row.key ? t("desk.ctx.part." + row.key) : row.label), h("span", {class: "tk-pv"}, row.percent.toFixed(1) + "%")));
+      }
+      box.append(more);
+    }
+    return box;
   }
 
-  // The card over the context bar: the figure, what the context holds when Copilot gave real counts, and the compact action.
-  function ctxCard() {
-    const chat = view.chat;
-    if (!chat || !chat.bound) return null;
-    const meter = chat.context && typeof chat.context.percent === "number" ? chat.context : null;
-    const parts = Array.isArray(chat.parts) && chat.parts.length ? chat.parts : null;
-    const can = canCompact(chat);
-    return {sig: JSON.stringify([meter, parts, chat.cost, can, chat.state]), build: () => {
-      const box = h("div", {class: "tk-cx"});
-      if (typeof chat.cost === "number") box.append(h("div", {class: "st-head"}, t("desk.ctx.session")), h("div", {class: "tk-part"}, h("span", {class: "tk-pn"}, t("desk.ctx.cost")), h("b", null, t("desk.ctx.cost.v", {n: chat.cost}))));
-      box.append(h("div", {class: "st-head" + (typeof chat.cost === "number" ? " tk-cx-h" : "")}, t("desk.ctx.label")));
-      if (meter) {
-        const level = ctxLevel(meter);
-        box.append(h("div", {class: "tk-cx-big" + (level ? " " + level : "")}, t("desk.ctx.card.used", {percent: Math.round(meter.percent * 10) / 10, used: amount(meter.used), window: amount(meter.window)})),
-          h("span", {class: "tk-cb wide" + (level ? " " + level : "")}, h("i", {style: "width:" + Math.max(0, Math.min(100, meter.percent)) + "%"}), meter.reserved > 0 ? h("b", {class: "tk-cr", style: "width:" + Math.min(Math.max(0, 100 - meter.percent), meter.reserved) + "%"}) : null));
-        if (meter.reserved > 0) box.append(h("div", {class: "sub tk-cr-l"}, h("i", {class: "tk-cr"}), t("desk.ctx.reserved")));
-        if (level) box.append(h("div", {class: "set-warn"}, t("desk.ctx.level." + level)));
-        box.append(h("div", {class: "sub"}, t("desk.ctx.card.note")));
-      } else {
-        box.append(h("div", {class: "sub"}, t("desk.ctx.unknown")));
-      }
-      for (const group of ["system", "user", "other"]) {
-        const rows = (parts || []).filter((row) => row.group === group);
-        if (rows.length) box.append(h("div", {class: "st-head tk-cx-h"}, t("desk.ctx.group." + group)));
-        for (const row of rows) box.append(h("div", {class: "tk-part"}, h("span", {class: "tk-pn"}, row.key ? t("desk.ctx.part." + row.key) : row.label), h("span", {class: "tk-pv"}, row.percent.toFixed(1) + "%")));
-      }
-      if (can) { const go = compactButton(); tuneCompact(go, chat); box.append(h("div", {class: "tk-cx-go"}, go, newChatButton(chat))); }
-      return box;
-    }};
+  // One panel at a time, under the mark that opened it (the node is in <body>, placed by the mark's box). A click outside, Esc or the same mark again closes it.
+  const pop = {kind: "", anchor: null, node: null, build: null, sigOf: null, sig: ""};  // `sigOf`: what the panel shows, as a string: it is drawn again only when that changed (a slider made again at every poll would lose the hand on it)
+  function placePop() {
+    if (!pop.node || !pop.anchor) return;
+    const at = pop.anchor.getBoundingClientRect(), width = pop.node.offsetWidth;
+    pop.node.style.top = Math.round(at.bottom + 8) + "px";
+    pop.node.style.left = Math.round(Math.max(8, Math.min(window.innerWidth - width - 8, at.right - width))) + "px";
+  }
+  function closePop() {
+    if (!pop.node) return;
+    pop.node.remove();
+    if (pop.anchor) pop.anchor.setAttribute("aria-expanded", "false");
+    pop.kind = ""; pop.node = null; pop.build = null; pop.sigOf = null;
+  }
+  function redrawPop() {
+    if (!pop.node) return;
+    if (!pop.anchor.isConnected || pop.anchor.hidden) { closePop(); return; }
+    const typing = pop.node.contains(document.activeElement) && ["SELECT", "INPUT", "TEXTAREA"].includes(document.activeElement.tagName);
+    if (typing || (pop.node.querySelector("select:focus,input:focus"))) return;  // the person is choosing in it: not drawn from under their hand
+    const sig = pop.sigOf ? pop.sigOf() : "";
+    if (sig && sig === pop.sig) return;
+    pop.sig = sig;
+    fill(pop.node, pop.build());
+    placePop();
+  }
+  function togglePop(kind, anchor, build, sigOf) {
+    if (pop.kind === kind) { closePop(); return; }
+    closePop();
+    document.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}));  // the hover card of this mark goes (status.js closes its card on Esc) before the panel takes its place
+    pop.kind = kind; pop.anchor = anchor; pop.build = build; pop.sigOf = sigOf || null; pop.sig = sigOf ? sigOf() : "";
+    pop.node = h("div", {class: "tk-pop", role: "dialog", "aria-label": anchor.getAttribute("aria-label") || ""});
+    document.body.append(pop.node);
+    anchor.setAttribute("aria-expanded", "true");
+    fill(pop.node, build());
+    placePop();
+  }
+  document.addEventListener("click", (event) => { if (pop.node && !pop.node.contains(event.target) && !(pop.anchor && pop.anchor.contains(event.target)) && !event.target.closest(".tk-dlg-scrim,.shade")) closePop(); });
+  document.addEventListener("keydown", (event) => { if (event.key === "Escape" && pop.node) { const back = pop.anchor; closePop(); if (back) back.focus(); } });
+  window.addEventListener("resize", () => { if (pop.node) placePop(); });
+
+  // The model mark: "Sonnet 5.5 · high · 200K", a brain and the level in front when Harness cost optimization is on, a person when it is off. Under 560 px: the model's name only (CSS). Nothing known (no chat yet): a dash.
+  function modelFacts(chat, room) {
+    const info = desk.settings || null, listed = (info && info.models) || [];
+    const bound = Boolean(chat && chat.bound && chat.model);
+    const id = bound ? chat.model : info && info.model || "";
+    const found = listed.find((item) => item.id === id) || null;
+    const name = bound ? readableModel(chat.model, chat.model_name) : found ? readableModel(found.id, found.name) : "";
+    const effort = bound ? chat.effort || "" : info && info.thinking || "";
+    const level = effort ? (found && found.thinking && found.thinking.labels && found.thinking.labels[effort]) || effort : "";
+    const windowSize = bound && room ? room : 0;
+    return {id, name, level, windowSize, bound, fusion: bound && fusionChat(chat)};
+  }
+  const ranOn = () => (desk.brief && Array.isArray(desk.brief.models) ? desk.brief.models : []);
+  function modelWordsOf(entry) {
+    const listed = ((desk.settings && desk.settings.models) || []).find((item) => item.id === entry.model);
+    return readableModel(entry.model, listed && listed.name) + " · " + t(entry.prompts === 1 ? "desk.mark.prompt" : "desk.mark.prompts", {n: entry.prompts}) + (typeof entry.aiu === "number" ? " · " + t("desk.mark.credits", {n: amount(entry.aiu)}) : "");
+  }
+  function modelHover() {
+    const chat = view.chat, think = brainOf(), on = optimizing(), room = chat && chat.bound && chat.window ? chat.window : (meterOf(chat) || {}).window || 0, now = modelFacts(chat, room), ran = ranOn();
+    return {sig: JSON.stringify([now, think, on, room, ran]), build: () => h("div", {class: "tk-facts"},
+      h("div", {class: "st-head"}, now.name ? modelWords(chat && chat.bound ? chat : null, now.name) : t("desk.mark.nomodel")),
+      now.level ? fact(t("desk.set.thinking"), now.level) : null, room ? fact(t("desk.fact.window"), bigK(room) + " · " + room.toLocaleString("en-US")) : null,
+      fact(t("desk.mark.by"), on ? t("desk.mark.by.brain", {level: think ? brainName(think.level) : t("desk.rw.brain.off")}) : t("desk.mark.by.me")),
+      ran.length ? [h("div", {class: "st-head tk-cx-h"}, t("desk.mark.ran", {n: ran.length})), ...ran.map((entry) => h("div", {class: "tk-part"}, h("span", {class: "tk-pn"}, modelWordsOf(entry))))] : null,
+      now.fusion ? h("p", {class: "set-tip"}, modelTip(chat, "")) : null,
+      pickable() ? h("p", {class: "set-tip"}, t(on ? "desk.mark.click.on" : "desk.mark.click.off")) : null)};
+  }
+  const pickable = () => Boolean(served() && !desk.past && !saved && desk.status === "open" && desk.settings);
+  function paintModel(chat, room) {
+    const open = served() && !desk.past && !saved && desk.status === "open";
+    const now = modelFacts(chat, room), think = brainOf(), on = optimizing();
+    const sig = open ? JSON.stringify([now, think && think.level, on, pickable()]) : "";
+    ui.model.set(sig, () => {
+      if (!open) return null;
+      const lead = on ? [icon(BRAIN, 13), think && think.level ? h("b", {class: "tk-mlv"}, brainName(think.level)) : null] : [icon(PERSON, 13)];  // the brain alone when its level is Off
+      const text = now.name ? [h("span", {class: "tk-mname"}, modelWords(now.fusion ? chat : null, readableModel(now.id, now.name, true))),
+        now.level ? [h("span", {class: "tk-msep"}, "·"), h("span", {class: "tk-mef"}, now.level)] : null, now.windowSize ? [h("span", {class: "tk-msep tk-mwin"}, "·"), h("span", {class: "tk-mwin"}, bigK(now.windowSize))] : null] : h("span", {class: "tk-mname"}, "—");
+      return [lead, text];
+    });
+    ui.model.node.hidden = !open;
+    ui.model.node.classList.toggle("is-click", pickable());
+    ui.model.node.classList.toggle("me", !on);
+    ui.model.node.setAttribute("role", pickable() ? "button" : "img");
+    ui.model.node.setAttribute("aria-label", t("desk.mark.label") + ": " + (now.name || "—"));
+  }
+  // The panel a click on the model mark opens: the Brain slider (optimization on) or the three pickers (off), the ones Say something has.
+  function modelPanel() {
+    return () => h("div", {class: "tk-pop-set"}, h("div", {class: "st-head"}, t(optimizing() ? "desk.mark.pop.on" : "desk.mark.pop.off")), settingsRow(true) || h("p", {class: "sub"}, t("desk.mark.nomodel")));
+  }
+  function paintCtx(chat) {
+    const open = served() && !desk.past && !saved && desk.status === "open";
+    const meter = meterOf(chat), percentNow = meter ? meter.percent : -1;
+    ui.ctx.set(open ? JSON.stringify([meter && [meter.percent, meter.used, meter.window], Boolean(chat && chat.bound)]) : "", () => (open ? [ringOf(Math.max(0, percentNow)), meter && percentNow >= 50 ? h("b", {class: "tk-cpct"}, Math.round(percentNow) + "%") : meter ? null : h("span", {class: "tk-cnone"}, "—")] : null));
+    ui.ctx.node.hidden = !open;
+    ui.ctx.node.className = "tk-ctx" + (meter ? " " + ctxClass(percentNow) : " none");
+    ui.ctx.node.setAttribute("aria-label", meter ? t("board.status.context", {percent: Math.round(meter.percent * 10) / 10, used: amount(meter.used), window: amount(meter.window)}) : t("desk.ctx.label") + ": " + t("desk.ctx.none"));
+  }
+  // U2: while any connection is open to the agent (writes and runs stop asking you), an orange mark with how many; its hover lists them, a click opens This task.
+  const openedNames = () => { const allow = desk.allow || {}; return [...(allow.open || []).map((item) => item.name), ...(allow.links && allow.links.open ? [t("desk.set.open.links")] : [])]; };
+  function connHover() {
+    const names = openedNames();
+    return {sig: JSON.stringify(names), build: () => h("div", {class: "tk-facts"}, h("div", {class: "st-head"}, t("desk.conn.head")), h("ul", {class: "tk-conn-l"}, names.map((name) => h("li", null, name))), h("p", {class: "set-tip"}, t("desk.conn.tip")), h("p", {class: "set-tip"}, t("desk.conn.click")))};
+  }
+  function paintConn() {
+    const names = served() && !desk.past && !saved && desk.status === "open" ? openedNames() : [];
+    ui.conn.set(JSON.stringify(names), () => (names.length ? [uiIcon("warn", 13), h("b", null, String(names.length))] : null));
+    ui.conn.node.hidden = !names.length;
+    ui.conn.node.setAttribute("aria-label", t("desk.conn.label", {n: names.length}));
   }
 
   // The card over the stage strip.
@@ -656,6 +790,11 @@
     const chat = view.chat;
     // the report is the icon of the head, and Save as HTML is on top of the report page (F10)
     if (chat && chat.bound && chat.title) items.push(copyTitleButton(chat));
+    if (canCompact(chat)) {  // 1.9.2 (N6): compact the chat, or go on in a new one, are also here
+      const compact = compactButton();
+      tuneCompact(compact, chat);
+      items.push(compact, newChatButton(chat));
+    }
     if (canAct()) {
       const row = actionRow();
       for (const item of desk.actions.filter(isOptional)) items.push(h("div", {class: "tk-mi-act"}, actionButton(row, item), h("span", {class: "hint"}, hintOf(item))));
@@ -664,7 +803,7 @@
   }
   function paintMenu(force) {
     const chat = view.chat;
-    const sig = JSON.stringify([desk.report, served(), saved, desk.past && desk.past.round, desk.actions, desk.state, desk.waiting, desk.status, chat && [chat.bound, chat.title]]);
+    const sig = JSON.stringify([desk.report, served(), saved, desk.past && desk.past.round, desk.actions, desk.state, desk.waiting, desk.status, chat && [chat.bound, chat.title, chat.state]]);
     const items = menuItems();
     ui.more.hidden = items.length === 0;
     if (sig === menuSig && !force) return;
@@ -697,7 +836,11 @@
     ui.nameBox = h("span", {class: "tk-namebox"}, ui.name, ui.nameEdit);
     ui.state = slot("span", "tk-state");
     ui.ctx = slot("span", "tk-ctx");
-    Status.card(ui.ctx.node, ctxCard);
+    Status.card(ui.ctx.node, ctxHover);  // 1.9.2 (U1, N6): the ring: a hover card; a click opens the panel (Compact, New chat)
+    ui.ctx.node.setAttribute("role", "button"); ui.ctx.node.setAttribute("aria-haspopup", "dialog"); ui.ctx.node.setAttribute("aria-expanded", "false");
+    const openCtx = () => togglePop("ctx", ui.ctx.node, ctxPanel, () => JSON.stringify([meterOf(view.chat), view.chat && [view.chat.state, view.chat.cost, view.chat.parts, view.chat.bound], optimizing(), canCompact(view.chat)]));
+    ui.ctx.node.addEventListener("click", () => { if (!ui.ctx.node.hidden) openCtx(); });
+    ui.ctx.node.addEventListener("keydown", (event) => { if ((event.key === "Enter" || event.key === " ") && !ui.ctx.node.hidden) { event.preventDefault(); openCtx(); } });
     ui.moreBtn = h("button", {type: "button", class: "tk-icon tk-morebtn", "aria-haspopup": "menu", "aria-expanded": "false", title: t("desk.menu.more"), "aria-label": t("desk.menu.more")}, icon(["M3 8h.01M8 8h.01M13 8h.01"], 16));
     ui.menu = h("div", {class: "tk-menu", role: "menu", hidden: ""});
     ui.more = h("span", {class: "tk-more"}, ui.moreBtn, ui.menu);
@@ -708,14 +851,24 @@
     // The head (front-end rework, F2/F10): the name, then one line with the stages, the TODO, the time and the credits of all rounds. Right: the state as a dot and a word, the brain level when the
     // board has one, the context only when it fills, and three icons: the report, This task (its settings) and the menu. What the old info line said is in the hover cards of these marks.
     Status.card(ui.name, factsCard, "");
-    ui.brain = slot("span", "tk-brain-slot");
+    ui.model = slot("span", "tk-mark tk-model-slot");  // 1.9.2 (U1): the model mark; hover card, click: the Brain slider or the three pickers
+    Status.card(ui.model.node, modelHover);
+    ui.model.node.setAttribute("aria-haspopup", "dialog"); ui.model.node.setAttribute("aria-expanded", "false");
+    const openModel = () => { if (!ui.model.node.hidden && pickable()) togglePop("model", ui.model.node, modelPanel(), () => JSON.stringify([desk.think, desk.settings && [desk.settings.model, desk.settings.thinking, desk.settings.context, desk.settings.ready], optimizing(), view.chat && [view.chat.model, view.chat.effort]])); };
+    ui.model.node.addEventListener("click", openModel);
+    ui.model.node.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openModel(); } });
+    ui.conn = slot("span", "tk-mark tk-conn");  // 1.9.2 (U2): while a connection is open to the agent: orange, with how many; a click opens This task
+    Status.card(ui.conn.node, connHover);
+    ui.conn.node.setAttribute("role", "button");
+    ui.conn.node.addEventListener("click", () => openTaskSettings());
+    ui.conn.node.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openTaskSettings(); } });
     ui.report = slot("span", "tk-report-slot");
     ui.setBtn = h("button", {type: "button", class: "tk-icon tk-setbtn", "aria-haspopup": "dialog", "aria-label": t("desk.rw.set.title")}, icon(SLIDERS, 16));
     ui.setBtn.addEventListener("click", () => openTaskSettings());
     Status.card(ui.setBtn, settingsCard, t("desk.rw.set.title"));
     ui.setDot = h("i", {class: "tk-setdot", hidden: ""});
     ui.setBtn.append(ui.setDot);
-    ui.head = h("header", {class: "tk-head"}, ui.back, ui.nameBox, h("span", {class: "tk-sp"}), h("span", {class: "tk-right"}, ui.state.node, ui.brain.node, ui.ctx.node, h("span", {class: "tk-tools"}, ui.report.node, ui.setBtn, ui.more)));
+    ui.head = h("header", {class: "tk-head"}, ui.back, ui.nameBox, h("span", {class: "tk-sp"}), h("span", {class: "tk-right"}, ui.state.node, ui.conn.node, ui.model.node, ui.ctx.node, h("span", {class: "tk-tools"}, ui.report.node, ui.setBtn, ui.more)));
     ui.infoL = slot("div", "tk-info-l");
     ui.rounds = slot("span", "tk-rounds");
     ui.pill = slot("span", "tk-pill");
@@ -758,6 +911,7 @@
   const COINS = ["M3 4.6c0 1.1 2.2 2 5 2s5-.9 5-2-2.2-2-5-2-5 .9-5 2z", "M3 4.6v6.8c0 1.1 2.2 2 5 2s5-.9 5-2V4.6M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"];
   const BRAIN = ["M6 2.8a2 2 0 0 0-2 2 2.2 2.2 0 0 0-1.4 3.4A2.2 2.2 0 0 0 4.4 12a2 2 0 0 0 3.1 1V3.6A2 2 0 0 0 6 2.8z", "M10 2.8a2 2 0 0 1 2 2 2.2 2.2 0 0 1 1.4 3.4 2.2 2.2 0 0 1-1.8 3.8 2 2 0 0 1-3.1 1V3.6A2 2 0 0 1 10 2.8z"];
   const CHECK = ["M3.5 8.5l3 3 6-7"];
+  const PERSON = ["M8 8a2.7 2.7 0 1 0 0-5.4A2.7 2.7 0 0 0 8 8z", "M2.8 13.8a5.2 5.2 0 0 1 10.4 0"];  // 1.9.2 (U1): the mark of a model the person picked
   // The state: a dot and one word (RULES 3). The long words of the state and their reason are the hover card; a press on its way still shows beside it (INTENT).
   // 1.9.2 (U8): the word is the state's one word (common.js `stateWord`, the same on the list, Super and the bottom line); a stuck turn is a mark on Working, a down live link a small clock (F7).
   const STATE_KINDS = [["starting", "starting"], ["bad", "failed"], ["hot", "waits"], ["run", "working"], ["idle", "quiet"], ["lost", "nosession"]];
@@ -775,21 +929,11 @@
       info.stuck ? h("span", {class: "tk-st-mark", "aria-hidden": "true"}, uiIcon("warn", 12)) : null, stale ? h("span", {class: "tk-st-stale", "aria-hidden": "true"}, uiIcon("clock", 11)) : null);
     return typeof INTENT !== "undefined" && row && row.name ? INTENT.wrap(node, row.name) : node;
   }
-  // The context, only when it fills: a gauge and the percent; the card is the one of the old bar.
-  function ctxMark(meter) {
-    const level = ctxLevel(meter);
-    return h("span", {class: "tk-ctxm " + level}, icon(["M2.5 11a5.5 5.5 0 1 1 11 0", "M8 11l2.6-3"], 14), h("b", null, Math.round(meter.percent) + "%"));
-  }
   // The brain level (brain-route API: row `think` {mode, level, max_level, max_reason, multiplier}): a magenta mark only when the board chooses the model and the level is on.
   const BRAIN_NAMES = ["off", "deep", "smart", "max"];
   const brainOf = () => { const found = desk.think; return found && found.mode === "harness" && typeof found.level === "number" && !desk.past ? found : null; };
   const brainName = (level) => t("desk.rw.brain." + (BRAIN_NAMES[level] || "off"));
   const times = (value) => (typeof value === "number" && isFinite(value) ? "\u00d7" + (Math.round(value * 10) / 10) : "");
-  function brainMark(think) {
-    if (!think.level) return null;
-    const tip = [t("desk.rw.brain.tip", {level: brainName(think.level)}), think.multiplier ? t("desk.rw.brain.tip.times", {times: times(think.multiplier)}) : "", think.max_reason ? t("desk.rw.brain.max." + think.max_reason) : ""].filter(Boolean).join("\n");
-    return h("span", {class: "tk-brain l" + think.level, tabindex: "0", title: tip}, icon(BRAIN, 13), h("span", null, brainName(think.level)), think.multiplier ? h("span", {class: "tk-brain-x"}, times(think.multiplier)) : null);
-  }
   // The report of the task (time and usage): an icon of the head; Save as HTML is at the top of that page.
   function reportIcon() {
     if (saved || !desk.report) return null;
@@ -907,17 +1051,15 @@
 
     const bound = Boolean(chat && chat.bound);
     const meter = bound && chat.context && typeof chat.context.percent === "number" ? chat.context : null;
-    const ctxShown = Boolean(meter && ctxLevel(meter));  // the context is on the head only when it fills (over its notice); else it is a line of the This task card
-    ui.ctx.set(ctxShown ? JSON.stringify([meter.percent, meter.limit, meter.notice]) : "", () => (ctxShown ? ctxMark(meter) : null));
-    if (ctxShown) ui.ctx.node.setAttribute("aria-label", t("board.status.context", {percent: Math.round(meter.percent * 10) / 10, used: amount(meter.used), window: amount(meter.window)}));
-    ui.ctx.node.hidden = !ctxShown;
+    const room = bound && chat.window ? chat.window : meter ? meter.window : 0;
+    paintCtx(chat);  // 1.9.2 (U1): the model mark and the context ring are always on the head of an open task, the open-connections mark only while one is open (U2)
+    paintModel(chat, room);
+    paintConn();
     paintMenu(false);
-    const think = brainOf();
-    ui.brain.set(think ? JSON.stringify(think) : "", () => (think ? brainMark(think) : null));
+    redrawPop();
     ui.report.set(JSON.stringify([desk.report, saved]), () => reportIcon());
     ui.setDot.hidden = !(live && desk.vscode && !desk.vscode.ready);  // the host is not linked: a red dot on This task (its card says why); the banner of the page says it too
 
-    const room = bound && chat.window ? chat.window : meter ? meter.window : 0;
     const brief = desk.brief || null;
     ui.infoL.set(JSON.stringify([desk.status, found, desk.todo, brief, desk.autorun, bound && [chat.model, chat.model_name, chat.effort, chat.fusion, room]]), () => {
       if (desk.status === "new") return null;  // a task not started has no stages, no steps, no time
@@ -946,11 +1088,16 @@
   const defectSync = () => { const go = h("button", {type: "button", class: "act kb-mini"}, t("desk.test.defects.sync")); go.addEventListener("click", () => TERM.run("harness task defects sync --task " + desk.name)); return go; };
   // "Task settings" (1.6, B72): the independent checks (0 to the cap), the model and the thinking level of the messages the board sends. Only the person changes them, from a served page;
   // a change is written in the history and holds from the next message. The model goes on every message the board sends and stays in the chat, also for what is typed in VS Code, until it is changed.
-  function settingsRow() {
+  // 1.9.2 (U1): `own` is the row for the panel of the model mark (its own nodes, the three fields open); Say something's row is made without it.
+  function settingsRow(own) {
     const info = desk.settings;
     if (!served() || desk.past || !info || desk.status !== "open") return null;
     // "Harness cost optimization" on (the row's `think.mode`, API §1): the brain slider instead of Model / Thinking effort / Context window. A move is kept for the task at once
     // (`/api/think` set), so the next Send goes with it; the slider is made once and read again when the level the board holds changed (the This task window, another page).
+    if (desk.think && desk.think.mode === "harness" && typeof CHAT !== "undefined" && CHAT.brain && own) {
+      const mine = CHAT.brain({task: desk.name, think: desk.think, save: true});
+      return h("section", {class: "chatbar settings fm-own fm-brainrow", "aria-label": t("desk.set.label")}, h("span", {class: "fm-label", title: t("ui.brain.tip")}, t("ui.brain.label")), mine.node);
+    }
     if (desk.think && desk.think.mode === "harness" && typeof CHAT !== "undefined" && CHAT.brain) {
       const sign = JSON.stringify([desk.think.level, desk.think.max_level, desk.think.max_reason]);
       if (!sayBrain || sayBrain.task !== desk.name) sayBrain = {task: desk.name, sign, slider: CHAT.brain({task: desk.name, think: desk.think, save: true})};
@@ -1021,9 +1168,9 @@
       h("label", {class: "fm-field"}, h("span", {class: "fm-label", title: t("desk.set.context.tip")}, t("desk.set.context")), room));
     open.addEventListener("click", () => { grid.hidden = !grid.hidden; open.setAttribute("aria-expanded", String(!grid.hidden)); });
     for (const control of [pick, think, room]) control.addEventListener("change", () => { sum.textContent = words(); });
-    if (settingsOpenGrid) { grid.hidden = false; open.setAttribute("aria-expanded", "true"); }  // drawn again after a change: the fields stay open
-    open.addEventListener("click", () => { settingsOpenGrid = !grid.hidden; });
-    return h("section", {class: "chatbar settings fm-own", "aria-label": t("desk.set.label")}, open, grid, switching, otherMode());
+    if (settingsOpenGrid || own) { grid.hidden = false; open.setAttribute("aria-expanded", "true"); }  // drawn again after a change: the fields stay open
+    if (!own) open.addEventListener("click", () => { settingsOpenGrid = !grid.hidden; });
+    return h("section", {class: "chatbar settings fm-own", "aria-label": t("desk.set.label")}, own ? null : open, grid, switching, otherMode());  // the panel of the model mark shows the three fields at once: no button to open them
   }
   let settingsOpenGrid = false;
   let sayBrain = null;  // the brain slider of Say something: {task, sign, slider}
@@ -1197,7 +1344,7 @@
     if (desk.state === "unheld") return {title: t("desk.actions.unheld"), hint: t("desk.actions.unheld.hint"), prompt: t("desk.unheld.prompt", {name: desk.name})};
     if (stateOf(desk, served()) === "quiet") return {title: t("desk.actions.quiet"), hint: t("desk.actions.quiet.hint")};
     if (desk.waiting) return {title: desk.waiting.charAt(0).toUpperCase() + desk.waiting.slice(1), hint: ""};  // a reason with no card of its own: never "nothing waits" (B62)
-    return {title: t("desk.actions.none"), hint: t("desk.actions.none.hint")};
+    return {title: t("desk.actions.none"), hint: t("desk.actions.none.hint"), tip: desk.state === "working" && served() ? t("desk.actions.none.hint") + "\n" + t(desk.chat && desk.chat.bound ? "desk.busy.note" : "desk.busy.note.nochat") : ""};  // 1.9.2 (U9): a working task shows the heading only; the sentences are its hover
   }
 
   // Give the results of a run here (1.5.42): the output and the commands as text, screenshots as pictures. The server saves them under INBOX/ in the task; the person
@@ -1288,14 +1435,14 @@
 
   const askNote = () => (desk.waiting_why === "asking" && (desk.outbox || []).length ? h("p", {class: "hint"}, t("desk.wait.asking")) : null);  // a held call's card is up; the question is the other thing the person owes. Every held card says it (1.7.24)
 
-  function waitNotes() {
+  function waitNotes(without) {
     return [
       askNote(),
       desk.req_changed ? h("p", {class: "hint bad"}, t("desk.req.changed")) : null,
       desk.req_unconfirmed && desk.req_sections.length ? h("p", {class: "hint bad"}, t("desk.req.unfinished", {sections: desk.req_sections.join(", ")})) : null,
       desk.plan_after_req && desk.waiting_why === "req" ? h("p", {class: "hint"}, t("desk.plan.after_req")) : null,
       desk.test && desk.test.reopen ? h("p", {class: "hint bad"}, t("desk.test.reopen", {dev: desk.test.reopen, envs: desk.test.failed.join(", ")})) : null,
-      desk.state === "working" && served() ? h("p", {class: "hint"}, t(desk.chat && desk.chat.bound ? "desk.busy.note" : "desk.busy.note.nochat")) : null,
+      desk.state === "working" && served() && !without ? h("p", {class: "hint"}, t(desk.chat && desk.chat.bound ? "desk.busy.note" : "desk.busy.note.nochat")) : null,
       desk.state === "waiting" && !desk.held && !chatNew(actionRow()) ? h("p", {class: "hint"}, t("desk.unheld.note")) : null,
     ];
   }
@@ -1387,9 +1534,9 @@
     const idle = items.length ? null : quiet();
     const jump = served() && ["tests", "run"].includes(desk.waiting_why) ? jumpButton("live", t("desk.jump.live")) : null;  // the form for the results is on the Live tab
     return h("section", {class: "tk-need"},
-      h("div", {class: "tk-need-h"}, h("div", {class: "tk-need-t"}, h("h2", null, idle ? idle.title : t("desk.actions.title")), askBubble()), items.length || desk.waiting ? waitedLine() : null),
+      h("div", {class: "tk-need-h"}, h("div", {class: "tk-need-t"}, h("h2", {title: idle && idle.tip || null}, idle ? idle.title : t("desk.actions.title")), askBubble()), items.length || desk.waiting ? waitedLine() : null),
       notes,
-      idle ? [h("p", {class: "hint"}, idle.hint), resumeButton(), idle.prompt ? promptLine(idle.prompt) : null, jump]
+      idle ? [idle.tip ? null : h("p", {class: "hint"}, idle.hint), resumeButton(), idle.prompt ? promptLine(idle.prompt) : null, jump]
         : h("div", {class: "tk-acts"}, items.map((item) => h("div", {class: "tk-act"}, talkButtons(row, item), h("p", {class: "hint"}, hintOf(item)), ["question", "confirm"].includes(item.action) && desk.ask && served() ? h("div", {class: "tk-asked"}, askCard().build()) : null))));  // what the chat asks is on the card, not only behind the bubble (1.7.38, C11 T2-13)
   }
 
@@ -1820,7 +1967,8 @@
     if (desk.status !== "open") return h("div", null, unsentNotes(), h("p", {class: "hint top"}, t(desk.status === "new" ? (desk.state === "broken" ? "desk.actions.broken" : "desk.actions.new") : "desk.actions.closed")), typeof ROUNDS !== "undefined" ? ROUNDS.node : null);  // the stream is hidden here; the rounds can still be read
     if (needsCard() || startingNow() || errorNow()) return null;  // the card of the start, or the red bar, says it
     const idle = quiet();
-    return h("section", {class: "tk-quiet"}, h("h2", null, idle.title), h("p", {class: "hint"}, idle.hint), resumeButton(), idle.prompt ? promptLine(idle.prompt) : null, waitNotes());
+    const bare = Boolean(idle.tip);  // 1.9.2 (U9): working: "Nothing waits for you" and nothing under it (the busy note is the heading's hover too)
+    return h("section", {class: "tk-quiet"}, h("h2", {title: idle.tip || null}, idle.title), bare ? null : h("p", {class: "hint"}, idle.hint), resumeButton(), idle.prompt ? promptLine(idle.prompt) : null, waitNotes(bare));
   }
 
   // --- the Live tab --------------------------------------------------------------------------------------------------------
@@ -3202,6 +3350,12 @@
   });
 
   document.querySelector("main").classList.add("wide");
+  // 1.9.2 (U17): a full task page that is the first page of its tab (nothing came from a page of ours, only the empty page before it in the history, not inside the board's frames): Back would leave it for a blank
+  // page. It keeps one entry under itself instead, and when Back reaches that entry the board list opens. A page reached from another page (a referrer) or deeper in a history is left alone; a reload keeps the state.
+  if (served() && !saved && window.top === window && typeof history !== "undefined" && history.pushState && !document.referrer && history.length === 2 && !(history.state && (history.state.tb || history.state.hb || history.state.tw))) {
+    try { history.replaceState({tb: "base"}, ""); history.pushState({tb: "task"}, ""); } catch (error) { /* a convenience only */ }
+  }
+  window.addEventListener("popstate", (event) => { if (event.state && event.state.tb === "base") location.replace("/"); });
   SHELL.vs(desk.vscode);
   SHELL.visit(desk.name);
   // What Cmd+K can open on a task page: every tab this task has, and (shell.js) the other tasks, the board views and filters.

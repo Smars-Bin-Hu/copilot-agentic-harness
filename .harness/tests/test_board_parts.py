@@ -408,7 +408,7 @@ assert.deepStrictEqual(PARTS.overlay([{name: "a", v: 1}], [{name: "a", v: 2}, {n
             "const looks = {hidden: false}, pulled = [], reloads = [], pull = () => { pulled.push(1); return Promise.resolve(); }; global.location = {reload: () => reloads.push(1)};\n"
             "const unseen = () => looks.hidden, pastView = (f, n) => Object.assign({}, f, {past: {round: n}}), SHELL = {vs: (x) => shell.push(x)};\n"
             "const away = new Set(), visible = (tab) => !away.has(tab), firstTab = () => 'overview', draw = (keep, chrome) => drawn.push([keep, Boolean(chrome)]), pullFailed = (e) => { throw e; };\n"
-            "const when = (s) => String(s), t = (k, v) => k + JSON.stringify(v || {}), h = (tag, a, ...k) => ({tag, a, k}), spinner = () => ({spin: true}), clock = (s) => String(s);\n"
+            "const FACES = {stampWords: () => \"\"}, when = (s) => String(s), t = (k, v) => k + JSON.stringify(v || {}), h = (tag, a, ...k) => ({tag, a, k}), spinner = () => ({spin: true}), clock = (s) => String(s);\n"
             "const api = (function () {\n" + block + "\n"
             "  return {loader, partArrived, partSame, flushLate, pullParts, pullIfSeen, reshownPage, setPoller: (v) => { poller = v; }, setRouteWait: (v) => { routeWait = v; }, footText, hubWait, setFoot, loadingBody, state: () => ({checking, late, checkedAt, routeWait}), get desk() { return desk; }, get current() { return current; }, setChecking: (v) => { checking = v; }, type: (v) => { document.activeElement = v ? {tagName: 'TEXTAREA'} : null; }};\n"
             "})();\n" + body + "\nif (api.loader) api.loader.stop();\n"

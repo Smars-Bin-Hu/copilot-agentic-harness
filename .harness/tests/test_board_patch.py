@@ -610,7 +610,7 @@ class WalkThroughTests(unittest.TestCase):
 
     def test_the_bubble_of_a_wait_shows_the_command_or_the_question_and_outlives_a_redraw(self) -> None:
         desk = (WEB / "desk.js").read_text(encoding="utf-8")
-        self.assertIn('h("div", {class: "tk-need-t"}, h("h2", null, idle ? idle.title : t("desk.actions.title")), askBubble())', desk)
+        self.assertIn('h("div", {class: "tk-need-t"}, h("h2", {title: idle && idle.tip || null}, idle ? idle.title : t("desk.actions.title")), askBubble())', desk)
         self.assertIn("if (!bubbleNode) bubbleNode = Status.card(", desk)  # one node: the 3-second redraw must not close the card
         self.assertIn('h("pre", {class: "send-preview"}, found.command || "-")', between(desk, "function askCard()", "function askBubble()"))
         self.assertIn("found.questions", between(desk, "function askCard()", "function askBubble()"))

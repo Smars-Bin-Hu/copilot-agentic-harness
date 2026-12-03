@@ -7,6 +7,100 @@
 // Needs common.js (h, t, clock), serve.js (SERVE), status.js (Status). Drawn with DOM nodes and textContent only.
 "use strict";
 
+// ---------- who said it, and when (1.9.2, U7; R1, R4) ----------
+// Pure helpers and small faces the task page shares (they are here, in the first file of the Live tab, so the palette's file stays a file that only navigates) (Live, the earlier rounds, the footer): the time as a person says it, the day tag, the speaker of a message by its fixed opening, and the three faces
+// (the person: a round avatar; the harness: its own mark; the agent: the robot). Defined first and on their own so a test can run this block alone (test_task_page_faces.py).
+const FACES = (function () {
+  const two = (value) => String(value).padStart(2, "0");
+  const dayStart = (date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const isZh = () => /^zh/i.test((typeof document !== "undefined" && document.documentElement && document.documentElement.lang) || "en");
+  const dateWords = (at, here) => {
+    const zh = isZh(), year = at.getFullYear() !== here.getFullYear();
+    return zh ? at.toLocaleDateString("zh-CN", year ? {year: "numeric", month: "long", day: "numeric"} : {month: "long", day: "numeric"})
+      : at.toLocaleDateString("en-GB", year ? {day: "numeric", month: "short", year: "numeric"} : {day: "numeric", month: "short"});
+  };
+  // R4: today `12:18`; yesterday `Yesterday 21:49`; 2 to 6 days ago the weekday `Sunday 20:27`; older the date `24 Nov 09:10`; another year adds it. `seconds`: `12:41:25` (the footer). `now` is for the tests.
+  function stampWords(ms, now, seconds) {
+    const at = new Date(ms), here = new Date(now === undefined ? Date.now() : now);
+    if (isNaN(at.getTime())) return "";
+    const hm = two(at.getHours()) + ":" + two(at.getMinutes()) + (seconds ? ":" + two(at.getSeconds()) : ""), days = Math.round((dayStart(here) - dayStart(at)) / 86400000);
+    if (days <= 0) return hm;
+    if (days === 1) return t("ui.stamp.yesterday") + " " + hm;
+    if (days <= 6) return at.toLocaleDateString(isZh() ? "zh-CN" : "en-GB", {weekday: "long"}) + " " + hm;
+    return dateWords(at, here) + " " + hm;
+  }
+  // The full stamp for a hover: `2026-12-01 21:49:03 · 15 h ago`.
+  function stampFull(ms, now) {
+    const at = new Date(ms);
+    if (isNaN(at.getTime())) return "";
+    const ago = Math.max(0, ((now === undefined ? Date.now() : now) - at.getTime()) / 1000);
+    return at.getFullYear() + "-" + two(at.getMonth() + 1) + "-" + two(at.getDate()) + " " + two(at.getHours()) + ":" + two(at.getMinutes()) + ":" + two(at.getSeconds()) + " · " + t("super.center.ago", {time: clock(ago)});
+  }
+  // The key of a day as the list groups by it (`2026-12-02`, the viewer's own day).
+  const dayKey = (ms) => { const at = new Date(ms); return isNaN(at.getTime()) ? "" : at.getFullYear() + "-" + two(at.getMonth() + 1) + "-" + two(at.getDate()); };
+  // The small tag over a day of rows: `Today · Wed 2 Dec`, `Yesterday · Tue 1 Dec`, 2 to 6 days ago `Monday · 30 Nov`, older `24 Nov · Tue`, another year `28 Dec 2025 · Sun`. [word, grey date].
+  function dayTag(key, todayKey) {
+    const at = new Date(key + "T00:00:00"), here = new Date((todayKey || key) + "T00:00:00");
+    if (isNaN(at.getTime())) return [key, ""];
+    const zh = isZh(), days = Math.round((here.getTime() - at.getTime()) / 86400000), short = dateWords(at, here);
+    const weekday = (style) => at.toLocaleDateString(zh ? "zh-CN" : "en-GB", {weekday: style});
+    if (days <= 0) return [t("super.day.tag.today"), weekday("short") + " " + short];
+    if (days === 1) return [t("ui.stamp.yesterday"), weekday("short") + " " + short];
+    if (days <= 6) return [weekday("long"), short];
+    return [short, weekday("short")];
+  }
+  // A gap between two rounds that is worth a line: 5 minutes or more (R4's chat rule, kept for the time line).
+  const GAP_S = 300;
+
+  // Who a message of the chat is from, by what the board itself sends: those openings are fixed (chatnew.first_message, chatsend TEMPLATES and PLAIN, the Stop hook's delivery reminder, the approval and the
+  // opened-connection messages of boardserve, the compact button's `/compact`, "Ask agent" on a code block). Everything else is the person's own words; the wrapper the board puts round them (the `[ZH]` / `[EN]`
+  // mark of the reply language) is taken off. Returns {who: "me" | "hx", kind, text}; `kind` is start | go | deliver | compact | relay for the harness, "" for the person.
+  const HARNESS = [
+    ["start", /^This task is made from the board\./],
+    ["deliver", /^This task was delivered before, and the user went on talking/],
+    ["deliver", /^\u8fd9\u4e2a\u4efb\u52a1\u4e4b\u524d\u4ea4\u4ed8\u8fc7/],
+    ["go", /^(Requirement confirmed \(REQ\.md\)\. Go on\.|Plan approved \(PLAN\.md\)\.|Promote \(write-back repo\) approved\.|The repositories are put back\.|The checks are decided\. Go on\.)/],
+    ["go", /^Approved: .*Run the exact command now/],
+    ["go", /^\u5df2\u6279\u51c6\uff1a/],
+    ["go", /^I opened .* for this task\. Run the same command again now/],
+    ["go", /^\u6211\u5df2\u4e3a\u8fd9\u4e2a\u4efb\u52a1\u6253\u5f00/],
+    ["compact", /^\/compact\s*$/],
+    ["relay", /^Run this command and report the output:/],
+  ];
+  function speaker(raw) {
+    const text = String(raw === undefined || raw === null ? "" : raw), bare = text.replace(/^\s*\[(ZH|EN)\]\s*/, "");
+    for (const [kind, pattern] of HARNESS) if (pattern.test(bare)) return {who: "hx", kind, text: bare.trim()};
+    return {who: "me", kind: "", text: bare};
+  }
+  const KIND_PATHS = {
+    start: ["M5 3.5l7 4.5-7 4.5z"],
+    go: ["M3.5 8.5l3 3 6-7"],
+    deliver: ["M2.5 5L8 2.5 13.5 5v6L8 13.5 2.5 11z", "M2.5 5L8 7.5 13.5 5M8 7.5v6"],  // a parcel
+    compact: ["M3 5h10M5 8h6M7 11h2"],
+    relay: ["M2.5 8h9M8.5 4.5L12 8l-3.5 3.5"],
+  };
+  const KINDS = Object.keys(KIND_PATHS);
+  function svgOf(paths, size) {
+    const NS_ = "http://www.w3.org/2000/svg", node = document.createElementNS(NS_, "svg");
+    for (const [name, value] of Object.entries({viewBox: "0 0 16 16", width: size, height: size, fill: "none", stroke: "currentColor", "stroke-width": "1.6", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true"})) node.setAttribute(name, String(value));
+    for (const d of paths) { const part = document.createElementNS(NS_, "path"); part.setAttribute("d", d); node.append(part); }
+    return node;
+  }
+  const kindIcon = (kind, size) => svgOf(KIND_PATHS[kind] || KIND_PATHS.relay, size || 14);
+  const personName = () => (typeof DATA !== "undefined" && DATA && DATA.serve && typeof DATA.serve.user === "string" ? DATA.serve.user.trim() : "");
+  // The person: a round dark avatar with the account's initials (as the account menu draws them), or a picture when the board knows one.
+  function personFace(extra) {
+    const name = personName(), letters = typeof TOPMENU !== "undefined" && TOPMENU.initials ? TOPMENU.initials(name) : name.slice(0, 2).toUpperCase();
+    const picture = typeof DATA !== "undefined" && DATA && DATA.serve && typeof DATA.serve.avatar === "string" && /^https:\/\//.test(DATA.serve.avatar) ? DATA.serve.avatar : "";
+    return h("span", {class: "fc fc-me" + (extra ? " " + extra : ""), role: "img", "aria-label": name || t("menu.you"), title: name || t("menu.you")}, picture ? h("img", {src: picture, alt: "", referrerpolicy: "no-referrer"}) : letters || "?");
+  }
+  // The harness: the board's own logo in a rounded square, blue-outlined (never a word).
+  const boardFace = (extra) => h("span", {class: "fc fc-hx" + (extra ? " " + extra : ""), role: "img", "aria-label": t("desk.faces.hx"), title: t("desk.faces.hx")}, h("i", {class: "fc-logo", "aria-hidden": "true"}));
+  // The agent: its robot.
+  const agentFace = (extra) => h("span", {class: "fc fc-bot" + (extra ? " " + extra : ""), role: "img", "aria-label": t("desk.faces.agent"), title: t("desk.faces.agent")}, typeof ROBOT !== "undefined" && ROBOT.svg ? ROBOT.svg({head: true}) : null);
+  return {stampWords, stampFull, dayKey, dayTag, speaker, kindIcon, KINDS, personFace, boardFace, agentFace, GAP_S, svgOf};
+})();
+
 const LIVE = (function () {
   const NS = "http://www.w3.org/2000/svg";
   const EVERY = 1000;  // ms between two answers and the next question
@@ -86,11 +180,12 @@ const LIVE = (function () {
   const barStats = h("span", {class: "rb-s"});
   const bar = h("button", {type: "button", class: "lv-roundbar", hidden: "", title: t("desk.live.bar.top")}, h("span", {class: "rb-n"}, t("desk.live.receipt.title")), barText, barStats);
   const barWrap = h("div", {class: "lv-rbwrap"}, bar);  // sticky and of no height: the title floats over the feed and moves nothing when it shows
-  // B10: at the bottom, while what waits for the person is out of sight: how many wait and what, one click to their card; and Latest, back to the newest step
+  // B10, 1.9.2 (U10; R9): at the foot of the window, in the row of the reply buttons but never over them: a small amber pill on the left while a card that waits for the person is out of sight (one click to it), and a
+  // round "down" button on the right, with how many new steps came, only after the person scrolled up. (Before: one bar across the whole width that covered Say something.)
   const waitGo = h("button", {type: "button", class: "wb-go"});
-  const waitList = h("span", {class: "wb-l"});
-  const latestBtn = h("button", {type: "button", class: "wb-latest"}, h("span", {"aria-hidden": "true"}, "\u2193 "), t("desk.live.latest"));
-  const waitBar = h("div", {class: "lv-waitbar", hidden: ""}, waitGo, waitList, latestBtn);
+  const latestN = h("b", {class: "wb-n", hidden: ""});
+  const latestBtn = h("button", {type: "button", class: "wb-latest"}, svg(["M8 3v10", "M4 9l4 4 4-4"], 16), latestN);
+  const waitBar = h("div", {class: "lv-waitbar", hidden: ""}, waitGo, latestBtn);
   const waitWrap = h("div", {class: "lv-wbwrap"}, waitBar);
   // B19, B20: one row over the round: show only the failed steps, the changes, the commands or what waits; and a search of the whole round, opened with / (Ctrl+F while the Live tab is shown)
   const FILTERS = ["all", "fail", "change", "run", "wait"];
@@ -176,16 +271,36 @@ const LIVE = (function () {
     const body = h("div", {class: "fb"});
     li.append(body);
     const rec = {el: li, body, kind: item.k, sig: "", text: "", pieces: 0, fixed: Boolean(fixed), open: false, turn: String(turn || ""), subCall: String(subCall || ""), detail: null, dsig: "", loading: false, again: false, err: "", tab: "out", all: false, fetched: ""};
-    if (item.k === "me") {  // what the person said: a small mark; the words are in its card
-      rec.tag = h("span", {class: "me-tag", role: "button"}, t("desk.live.you"));
-      Status.card(rec.tag, () => saidCard(rec), t("desk.live.you"));
-      // B9: the words themselves, three lines at most until the person asks for all of them
+    if (item.k === "me") {
+      // 1.9.2 (U7; R1): who said it is a face, never a word. The person: a round avatar on the right and a solid dark bubble. The harness (the board's own messages: the start, go on after an approval, a delivery reminder,
+      // a compaction, a relay): its own mark on the left and a dashed bubble with no fill, one line until it is clicked, a small kind icon in front. The words the board wrapped round the person's own ([ZH]) are not shown.
+      const said = FACES.speaker(item.text);
+      rec.hx = said.who === "hx" ? said.kind : "";
+      li.classList.add(rec.hx ? "fi-hx" : "fi-you");
       rec.mtx = h("div", {class: "me-tx"});
-      rec.mfiles = h("div", {class: "sub me-files", hidden: ""});
-      rec.mall = h("button", {type: "button", class: "lv-unfold me-all", hidden: "", "aria-expanded": "false"}, t("desk.live.fold.all"));
-      rec.mall.addEventListener("click", () => { rec.mopen = !rec.mopen; paintMe(rec); });
-      body.append(rec.tag, h("div", {class: "me-box"}, rec.mtx, rec.mfiles, rec.mall));
+      if (rec.hx) {
+        rec.face = FACES.boardFace();
+        Status.card(rec.face, () => ({sig: rec.hx, build: () => h("div", {class: "tk-said"}, h("div", {class: "st-head"}, t("desk.faces.hx")), h("div", {class: "sub"}, t("desk.faces.kind." + rec.hx)))}), t("desk.faces.hx"));
+        rec.face.removeAttribute("title");
+        rec.bub = h("button", {type: "button", class: "hx-bub", "aria-expanded": "false"}, h("span", {class: "hx-k"}, FACES.kindIcon(rec.hx, 14)), h("span", {class: "hx-t"}, rec.mtx));
+        Status.card(rec.bub, () => ({sig: rec.hx, build: () => h("div", {class: "tk-said"}, h("div", {class: "st-head"}, t("desk.faces.hx")), h("div", {class: "sub"}, t("desk.faces.kind." + rec.hx)), h("div", {class: "sub"}, t("desk.faces.open")))}), "");
+        rec.bub.addEventListener("click", () => { rec.mopen = !rec.mopen; paintMe(rec); });
+        rec.mfiles = h("div", {hidden: ""}); rec.mall = h("span", {hidden: ""});  // the person's bubble has these; here they stay empty
+        body.append(rec.bub);
+        li.prepend(rec.face);
+      } else {
+        rec.face = FACES.personFace();
+        Status.card(rec.face, () => saidCard(rec), t("menu.you"));
+        rec.face.removeAttribute("title");
+        // B9: the words themselves, three lines at most until the person asks for all of them
+        rec.mfiles = h("div", {class: "sub me-files", hidden: ""});
+        rec.mall = h("button", {type: "button", class: "lv-unfold me-all", hidden: "", "aria-expanded": "false"}, t("desk.live.fold.all"));
+        rec.mall.addEventListener("click", () => { rec.mopen = !rec.mopen; paintMe(rec); });
+        body.append(h("div", {class: "me-box"}, rec.mtx, rec.mfiles, rec.mall));
+        li.append(rec.face);
+      }
     } else if (item.k === "text") {
+      li.prepend(FACES.agentFace());  // 1.9.2 (U7): the agent's words: its robot and a light bubble
       rec.tx = h("div", {class: "tx md"});
       rec.cutm = h("span", {class: "cutm", hidden: ""}, t("desk.live.cut"));
       rec.caret = h("span", {class: "caret", hidden: ""});
@@ -253,6 +368,7 @@ const LIVE = (function () {
     rec.tx.replaceChildren(...[st.draw && item.blocks ? st.draw(item.blocks) : item.text].flat(Infinity).filter(Boolean));
   }
 
+  const personNameOf = () => (typeof DATA !== "undefined" && DATA && DATA.serve && typeof DATA.serve.user === "string" ? DATA.serve.user.trim() : "");
   // The card of a message of the person. The newest can be taken back; a turn that runs is stopped first (1.6.99).
   function saidCard(rec) {
     const item = rec.item;
@@ -261,7 +377,7 @@ const LIVE = (function () {
     return {sig: JSON.stringify([item, last]), build: () => {
       const undo = last ? h("button", {type: "button", class: "act"}, t("desk.undo.title")) : null;
       if (undo) undo.addEventListener("click", () => { CHAT.withdraw({name: st.task.split("/").pop()}, (found) => { REPLY.restore(found); kick(); }); });
-      return h("div", {class: "tk-said"}, h("div", {class: "st-head"}, t("desk.live.you")), h("div", {class: "tk-said-t"}, item.text + (item.cut ? " …" : "")),
+      return h("div", {class: "tk-said"}, h("div", {class: "st-head"}, personNameOf() || t("menu.you")), h("div", {class: "tk-said-t"}, FACES.speaker(item.text).text + (item.cut ? " …" : "")),
         item.files ? h("div", {class: "sub"}, t("desk.live.files", {names: item.files.join(", ")})) : null, undo);
     }};
   }
@@ -454,8 +570,10 @@ const LIVE = (function () {
     rec.sig = sig;
     rec.item = item;
     if (item.k === "me") {
-      rec.tag.setAttribute("aria-label", t("desk.live.you") + ": " + item.text.slice(0, 200));
-      setText(rec.mtx, item.text + (item.cut ? " \u2026" : ""));
+      const said = FACES.speaker(item.text);  // the words without the wrapper the board put round them
+      rec.face.setAttribute("aria-label", rec.hx ? t("desk.faces.hx") + ": " + said.text.slice(0, 200) : t("menu.you") + ": " + said.text.slice(0, 200));
+      setText(rec.mtx, said.text + (item.cut ? " \u2026" : ""));
+      if (rec.hx) rec.bub.title = "";
       rec.mfiles.hidden = !item.files;
       setText(rec.mfiles, item.files ? t("desk.live.files", {names: item.files.join(", ")}) : "");
       paintMe(rec);
@@ -511,6 +629,11 @@ const LIVE = (function () {
   }
 
   function paintMe(rec) {  // three lines, or all of them; the button only when there is more than three lines
+    if (rec.hx) {  // the harness's bubble: one line until it is clicked
+      rec.el.classList.toggle("is-open", Boolean(rec.mopen));
+      rec.bub.setAttribute("aria-expanded", String(Boolean(rec.mopen)));
+      return;
+    }
     rec.mtx.classList.toggle("me-clamp", !rec.mopen);
     requestAnimationFrame(() => {
       const more = rec.mopen || rec.mtx.scrollHeight > rec.mtx.clientHeight + 2;
@@ -823,8 +946,8 @@ const LIVE = (function () {
     for (const one of now) {
       let li = pending.get(one.id);
       if (!li) {
-        li = h("li", {class: "fi fi-me fi-pending", "data-id": "pending." + one.id}, h("i", {class: "dot"}),
-          h("div", {class: "fb"}, h("span", {class: "me-tag"}, t("desk.live.you")), h("div", {class: "me-box"}, h("div", {class: "me-tx me-clamp"}), h("div", {class: "sub me-pend"}, t("desk.live.pending.steer")))));
+        li = h("li", {class: "fi fi-me fi-you fi-pending", "data-id": "pending." + one.id}, h("i", {class: "dot"}),
+          h("div", {class: "fb"}, h("div", {class: "me-box"}, h("div", {class: "me-tx me-clamp"}), h("div", {class: "sub me-pend"}, t("desk.live.pending.steer")))), FACES.personFace());
         li.querySelector(".me-tx").textContent = one.text;
         pending.set(one.id, li);
       }
@@ -846,7 +969,7 @@ const LIVE = (function () {
       if (!one) {
         const tx = h("div", {class: "me-tx me-clamp"}), line = h("div", {class: "sub me-pend"});
         tx.textContent = item.text;
-        one = {li: h("li", {class: "fi fi-me fi-pending", "data-id": "sending." + item.cid}, h("i", {class: "dot"}), h("div", {class: "fb"}, h("span", {class: "me-tag"}, t("desk.live.you")), h("div", {class: "me-box"}, tx, line))), line, sig: "", known: new Set(heard)};
+        one = {li: h("li", {class: "fi fi-me fi-you fi-pending", "data-id": "sending." + item.cid}, h("i", {class: "dot"}), h("div", {class: "fb"}, h("div", {class: "me-box"}, tx, line)), FACES.personFace()), line, sig: "", known: new Set(heard)};
         sends.set(item.cid, one);
       }
       const failed = item.state === "failed", ok = sentOk.has(item.uid) && !failed;
@@ -1078,14 +1201,24 @@ const LIVE = (function () {
     const end = life.getBoundingClientRect();
     const far = end.top > view + 160;  // the newest step is well below the window
     const showWaits = count > 0 && !cardSeen && Boolean(card);
-    waitGo.hidden = waitList.hidden = !showWaits;
+    waitGo.hidden = !showWaits;
     latestBtn.hidden = !far;
     waitBar.hidden = !(showWaits || far);
+    const total = feed.querySelectorAll(":scope > li.fi").length;
+    if (!far || st.atEnd === undefined) st.atEnd = total;  // what the person had seen when they were at the end (or when the page began, far from it): what came after it is "new"
+    const fresh = far ? Math.max(0, total - st.atEnd) : 0;
+    latestN.hidden = !fresh;
+    setText(latestN, fresh > 99 ? "99+" : String(fresh));
+    const latestWords = t("desk.live.latest.tip") + (fresh ? " (" + t("desk.live.latest.new", {n: fresh}) + ")" : "");
+    latestBtn.title = latestWords;
+    latestBtn.setAttribute("aria-label", latestWords);
     if (showWaits) {
-      const label = t("desk.live.waits", {n: count});
-      setText(waitGo, (card.top > view ? "↓ " : "↑ ") + label);
-      setText(waitList, words.filter(Boolean).join(" · "));
-      waitList.title = words.filter(Boolean).join("\n");
+      const label = t("desk.live.waits", {n: count}), list = words.filter(Boolean).join("\n");
+      waitGo.replaceChildren(svg(["M8 13V3", "M4 7l4-4 4 4"], 14), h("b", null, String(count)), h("span", {class: "wb-w"}, " " + t("desk.live.wb.waits")));
+      waitGo.dataset.dir = card.top > view ? "down" : "up";
+      if (card.top > view) waitGo.firstChild.style.transform = "rotate(180deg)";
+      waitGo.title = label + (list ? "\n" + list : "");
+      waitGo.setAttribute("aria-label", label);
     }
   }
   const queueWaits = () => { if (!waitFrame) waitFrame = requestAnimationFrame(placeWaits); };
@@ -1869,7 +2002,7 @@ const LIVE = (function () {
     // `task`: the folder name of the task; `off`: why nothing is followed ("" when it is: a closed task or a task not started has no chat to follow); `chat`: desk.chat (its title for the copy button).
     config(info) {
       if (info.task !== st.task) {  // another task: nothing of the first one is kept
-        st.task = info.task; st.rev = ""; st.data = null; st.fails = 0; st.turn = "";
+        st.task = info.task; st.atEnd = undefined; st.rev = ""; st.data = null; st.fails = 0; st.turn = "";
         forget();
         st.arriveDue = true; shutFind();
         PANEL.reset();

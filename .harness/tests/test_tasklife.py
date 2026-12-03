@@ -929,6 +929,7 @@ class MessageTests(unittest.TestCase):
             "board.ask.auth.reason.",  # 1.8.x B5: chat.js builds the key from why a tool waits for a sign-in (required, expired, insufficientScope)
             "acct.plan.", "acct.sw.", "menu.copilot.",  # 1.8.38, 1.8.39 (topmenu.js: the state of the Copilot check): acct.js builds the key from the plan and the switch's name (copilotacct.SWITCHES)
             "desk.calls.filter.", "desk.calls.why.", "desk.calls.outcome.", "desk.calls.verb.", "desk.scripts.last.",  # callrows.js builds the key from a filter, why no output was kept, how a call ended, its verb
+            "super.day.act.",  # 1.9.2 (U15): superday.js builds the key from the action's name (spaces as hyphens); an unknown name is `super.day.act.other`
             "waits.what.",  # 1.8.5: common.js startingTip builds the key from what the board sent (`starting.what`)
             "waits.intent.",  # 1.9.x step 51: intent.js builds the key from the in-progress word of the action table (actions.js `TABLE`: pausing, resuming ...)
             "desk.set.open.why.",  # 1.8.51: desk.js builds the key from `systems.may_open`'s word (read-only, locked, no)

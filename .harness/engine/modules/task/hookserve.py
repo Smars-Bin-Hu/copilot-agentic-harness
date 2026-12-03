@@ -210,6 +210,7 @@ class HookService:
         self.port = 0
         self.loaded: Stamp = {}
         self.tree: Optional[treewatch.Tree] = None  # the memory of what `snapshot` lists: a call that finds no folder changed does not list them again
+        self.same_in = 0  # 1.9.2 (P3): the generation of `treewatch.rest_gen` in which the code on disk was found to be the code this process loaded: the next calls of that generation do not look again
         self.server: Optional[Listener] = None
         self.thread: Optional[threading.Thread] = None
         self.windows: Dict[str, List[Any]] = {}  # (hook concurrency) session key -> [lock, calls using it]: one entry for each session that has a call in the service right now, read and written under `counting` only
@@ -775,9 +776,13 @@ class HookService:
         return got[0] if got is not None else snapshot(self.root, self.engine)
 
     def differs(self, request: Dict[str, Any]) -> str:
-        """"" when this process would judge as a hook process of the asker would; else why not."""
-        if self.current() != self.loaded:
-            return "stale"
+        """"" when this process would judge as a hook process of the asker would; else why not. 1.9.2 (P3): the code on disk is looked at once for each generation of the rest (the start, every 4 hours, a write of the harness itself),
+        not for every call: ~350 stats a call were the largest cost of a working task. A "stale" answer is never rested (it is looked at again for the next call)."""
+        gen = treewatch.rest_gen()
+        if gen is None or self.same_in != gen:
+            if self.current() != self.loaded:
+                return "stale"
+            self.same_in = gen if gen is not None else 0
         env = request.get("env") or {}
         for name in ("TMPDIR", "TEMP", "TMP"):  # where the session locks are made: the board and the hook process must find the same ones
             theirs, ours = env.get(name), os.environ.get(name)

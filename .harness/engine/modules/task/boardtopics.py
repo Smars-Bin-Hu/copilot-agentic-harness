@@ -391,6 +391,8 @@ class Conn:
             return None
         held["at"] = now
         hub = self.board.hub
+        if held["sig"] is None and hasattr(hub, "wake"):
+            hub.wake(name)  # 1.9.2 (P3): the page opened this task: a task that rests is read once, and counts as heard of (it is no keep-alive: a page that stays open does nothing more)
         snap = hub.peek() if hasattr(hub, "peek") else hub.current()
         row = ((snap or {}).get("rows") or {}).get(name)
         row = row if isinstance(row, dict) else {}
@@ -401,7 +403,8 @@ class Conn:
             if view is not None:
                 link = taskparts.digest(view(task, name))[:16]
             moved = [str(getattr(hub, "epoch", "")), hub.mark(name), row.get("v"), link, hub.mark("")]
-            if held.get("moved") == moved and held["sig"] is not None and now - held.get("stat_at", -1e9) < STREAM_EVERY:
+            resting = held["sig"] is not None and hasattr(hub, "dormant") and name in hub.dormant()  # 1.9.2 (P3): a task that rests writes nothing to its stream file (a turn, a hook call, a message would wake it first): the last stat stands
+            if held["sig"] is not None and (resting or (held.get("moved") == moved and now - held.get("stat_at", -1e9) < STREAM_EVERY)):
                 stream = held["sig"][3]  # nothing the board knows of moved and the stat was taken lately: the last one stands
                 meter.add("topic.task.stat.kept")
             else:

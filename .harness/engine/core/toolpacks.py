@@ -39,7 +39,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import filecache, messages, procenv, skillcheck, targets
+from . import filecache, messages, procenv, skillcheck, targets, treewatch
 from .paths import runtime_dir, utc_now
 from .registry import harness_version
 
@@ -214,6 +214,7 @@ def _write_ledger(root: Path, found: Dict[str, Any]) -> None:
     target = runtime_dir(root) / LEDGER
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps({"packs": found.get("packs") or {}, "paths": found.get("paths") or []}, indent=2, sort_keys=True), encoding="utf-8")
+    treewatch.poke(root)  # 1.9.2 (P3): the board rests what it knows of the packs; this writer tells it
 
 
 def use_list(root: Path) -> List[str]:
@@ -1048,11 +1049,13 @@ def share(root: Path, company: Path, name: str) -> bool:
             return False
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(json.dumps(dict(found, use=use + [name]), indent=2) + "\n", encoding="utf-8")
+        treewatch.poke(root)  # 1.9.2 (P3)
         return True
     target = company / COMPANY_PACKS / name
     if target.exists():
         return False
     shutil.copytree(here["folder"], target, ignore=shutil.ignore_patterns("__pycache__", ".DS_Store", ".git"))
+    treewatch.poke(root)  # 1.9.2 (P3)
     return True
 
 
@@ -1075,6 +1078,7 @@ def set_use(root: Path, name: str, on: bool) -> Dict[str, Any]:
     if new != use or not file.is_file():
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(json.dumps(dict(found, use=new), indent=2) + "\n", encoding="utf-8")
+        treewatch.poke(root)  # 1.9.2 (P3)
     done = sync_skills(root)
     apply_mcp(root)
     return {"name": name, "on": bool(on), "use": new, "put": done["put"], "removed": done["removed"]}

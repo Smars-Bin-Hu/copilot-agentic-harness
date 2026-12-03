@@ -30,7 +30,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import approval, filecache, gitread, kbstd, messages, skillcheck, standards, targets
+from . import approval, filecache, gitread, kbstd, messages, skillcheck, standards, targets, treewatch
 from .paths import runtime_dir
 from .registry import harness_version
 from . import procrun
@@ -303,6 +303,8 @@ def sync(root: Path, remove: bool = False) -> Dict[str, Any]:
                  [Path(name).name for name, _source, _target in plan["pairs"] if name.startswith(INSTRUCTIONS_DIR + "/") and Path(name).name != MAIN_INSTRUCTION] + kept_files)
     packs = toolpacks.sync_skills(root)  # the skills of the active tool packs: put, renamed with the company's word, taken back, put again when the version changed
     done += [f"{SKILLS_DIR}/{name}" for name in packs["put"] + packs["removed"]]
+    if done:
+        treewatch.poke(root)  # 1.9.2 (P3): the board rests what it knows of the company's files; a sync that put or took back something tells it
     plan["refused"] += [{"skill": item["skill"], "why": item["why"]} for item in packs["refused"]]
     return {"found": True, "company": str(folder), "copied": done, "taken_back": taken_back, "toolpacks": packs, "already_same": same_now, "refused": plan["refused"], "only_here": plan["only_here"], "files_gone": plan["files_gone"],
             "next": " ".join([say("company.sync.problems" if plan["refused"] else "company.sync.done"), *([say("company.sync.only_here", names=", ".join(plan["only_here"] + plan["files_gone"]))] if plan["only_here"] or plan["files_gone"] else [])]), "exit_code": 1 if plan["refused"] else 0}
@@ -842,6 +844,7 @@ def folder_update(root: Path, raw: str, apply: bool = False) -> Dict[str, Any]:
     merged = git(kb, "merge", "--ff-only", "--quiet", "FETCH_HEAD")
     if merged.returncode != 0:
         raise CompanyError(say("company.folder.error", error=_git_say(merged)))
+    treewatch.poke(root)  # 1.9.2 (P3)
     return dict(out, state="updated", text=say("company.folder.done", commits=say("company.commits.one") if behind == 1 else say("company.commits", n=behind), files=say("ready.files.one") if len(changes) == 1 else say("ready.files", n=len(changes))))
 
 
@@ -862,5 +865,6 @@ def update(root: Path, raw: str, apply: bool = False, interactive: Optional[bool
         result.update(next=say("company.update.dry"), _next_person=say("company.update.person"))
         return result
     backup = apply_package(root, kb, path, manifest, change)
+    treewatch.poke(root)  # 1.9.2 (P3): the board rests what it knows of the company's files
     result.update(backup=str(backup) if backup else "", committed=commit(kb, str(manifest["version"])), synced=sync_after(root), next=say("company.update.done"))
     return result

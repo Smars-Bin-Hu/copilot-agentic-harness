@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
+from . import treewatch
 from .paths import policies_dir
 
 OVERRIDE_SUFFIX = ".override.json"
@@ -127,6 +128,12 @@ def _layer_here(path: Path) -> bool:
 
 
 def _merged(root: Path, name: str) -> Dict[str, Any]:
+    """The policy with every layer. 1.9.2 (P3): in the board's process (`treewatch.rest_on`) the merge stands for a generation of the rest (the start, every 4 hours, a write of the harness itself: a Settings save, a pack
+    install, a connection save, `doctor --accept`): every layer, the tool packs' and connections' systems and the knowledge bases are looked at then and not at each ask. A policy that cannot be read raises and is tried again."""
+    return treewatch.rested(("policy", str(root), name), lambda: _merged_now(root, name), deep=True)
+
+
+def _merged_now(root: Path, name: str) -> Dict[str, Any]:
     found = read_json(policies_dir(root) / f"{name}.json")
     for suffix in LAYERS:
         if name == "tools" and suffix == OVERRIDE_SUFFIX:  # the installed tool packs' systems: after the company pack's, before the person's own (1.7.12)

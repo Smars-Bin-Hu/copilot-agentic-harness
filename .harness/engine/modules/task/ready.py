@@ -48,7 +48,7 @@ MARK_EVERY = 30.0  # (doctor-split) seconds the mark of the configuration files 
 FOLDERS_FOR = 10.0  # seconds the optional items are kept
 REASON_MAX = 300
 FRESH_FOR = 20.0  # 1.8.13: seconds after the page's last question that the answer is still worked out
-KEEP_EVERY = 2.0  # 1.8.13: the pause between two answers worked out
+KEEP_EVERY = 10.0  # 1.8.13: the pause between two answers worked out (2 s until 1.9.1). 1.9.2 (P3): 10 s, while an Enter screen is in front (`latest(live)`); a change the board itself makes (`dirty`: Check again, a sign-in, a setting) ends the pause at once
 FIRST_WAIT = 5.0  # 1.8.13: how long the first question waits for the first answer
 GH_KEEP = 20.0  # 1.8.x: seconds what gh said (found, signed in, as whom) is kept; a sign-in that ends, or a folder given, asks again at once
 GH_KEEP_OK = 300.0  # 1.8.x: a signed-in answer seen by a page that does not watch the checks is kept this long (it was 20 s: gh started twice every 21 s for ever on a board page); not signed in, failed or live: GH_KEEP
@@ -897,7 +897,16 @@ class Ready:
                     self.worker = None
                     return
             self.work_out(True)
-            time.sleep(KEEP_EVERY)
+            self.rest_between()
+
+    def rest_between(self) -> None:
+        """1.9.2 (P3): the pause between two answers of `keep_fresh`: KEEP_EVERY seconds, or less when the board itself changed something (`dirty`) or no page asks any more. Looks at memory only, twice a second."""
+        end = self.clock() + KEEP_EVERY
+        while self.clock() < end:
+            time.sleep(max(0.0, min(0.5, end - self.clock())))
+            with self.lock:
+                if self.dirty or self.clock() - self.asked_at > FRESH_FOR:
+                    return
 
     def pass_once(self) -> None:
         """1.8.x: one pass for pages that do not watch the checks: gh is kept longer (GH_KEEP_OK)."""

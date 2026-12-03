@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import config, filecache, gitread, messages, pace, repo_paths, schema
+from . import config, filecache, gitread, messages, pace, repo_paths, schema, treewatch
 from .paths import policies_dir
 from . import once, procenv, procrun
 
@@ -242,6 +242,14 @@ def knowledge_bases(root: Path) -> List[Tuple[str, Path]]:
 
 
 def _knowledge_bases(root: Path) -> List[Tuple[str, Path]]:
+    """1.9.2 (P3): in the board's process the list stands for a generation of the rest (`treewatch`): the policy that registers them is read again at the start, every 4 hours and when the harness writes it."""
+    found = treewatch.rested(("knowledge_bases", str(root)), lambda: _knowledge_bases_now(root), deep=True)
+    for _name, folder in found:
+        treewatch.rest_add(folder)  # what is read from a knowledge base's folder rests with them
+    return found
+
+
+def _knowledge_bases_now(root: Path) -> List[Tuple[str, Path]]:
     try:
         found = _registered(root)
     except Exception:  # noqa: BLE001 - a broken policy must not stop a hook; `kb_fault` reports it

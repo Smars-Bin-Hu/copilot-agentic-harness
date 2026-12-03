@@ -184,14 +184,21 @@ def accept(root: Path) -> Dict[str, Any]:
     with handle:
         json.dump(data, handle, indent=0, sort_keys=True)
     os.replace(handle.name, str(path))
+    treewatch.poke(root)  # 1.9.2 (P3): the board rests its look at these files: it looks again now (`doctor --accept` is another process: the marker tells the board)
     return {"files": len(files), "path": str(path)}
 
 
 def changes(root: Path, listed: Optional[Dict[str, Any]] = None) -> List[str]:
-    """The files that are not as accepted: `<path> (changed | new | gone)`, in path order. Empty when all are, or when there is no list. Size and time first: only a file whose size or time differs is hashed."""
-    token = None
-    if listed is None:
-        listed, token = _listed(root)
+    """The files that are not as accepted: `<path> (changed | new | gone)`, in path order. Empty when all are, or when there is no list. Size and time first: only a file whose size or time differs is hashed.
+    1.9.2 (P3): in the board's process (`treewatch.rest_on`) the answer of the last check stands until the next generation (start, every 4 hours, a write of the harness itself: `accept` pokes); a clean answer rests, a
+    problem is looked at again after `treewatch.PROBLEM_S`. A caller that hands over its own list is asking about that list: it is looked at as always."""
+    if listed is not None:
+        return _changes(root, listed, None)
+    return list(treewatch.rested(("integrity.changes", str(root)), lambda: _fresh_changes(root), clean=lambda value: not value))
+
+
+def _fresh_changes(root: Path) -> List[str]:
+    listed, token = _listed(root)
     return _changes(root, listed, token)
 
 
@@ -245,10 +252,14 @@ def status(root: Path) -> Tuple[str, str]:
     board has not been started since: starting it accepts the new version), `changed` when it is the same version (a file was changed by hand or a repackaged copy was put over it: the person accepts or puts it back). `("", "")` when
     all is as accepted (or nothing was accepted yet)."""
     try:
-        listed, token = _listed(root)
-        found = _changes(root, listed, token)
+        return treewatch.rested(("integrity.status", str(root)), lambda: _fresh_status(root), clean=lambda value: not value[0])  # 1.9.2 (P3): see `changes`; an error is not kept (`rested` keeps what `make` gives)
     except Exception:  # noqa: BLE001 - a check that fails itself says nothing
         return "", ""
+
+
+def _fresh_status(root: Path) -> Tuple[str, str]:
+    listed, token = _listed(root)
+    found = _changes(root, listed, token)
     if not found:
         return "", ""
     words = ", ".join(found[:SHOWN]) + (f" (+{len(found) - SHOWN} more)" if len(found) > SHOWN else "")

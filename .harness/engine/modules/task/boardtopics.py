@@ -375,7 +375,8 @@ class Conn:
         now = self.clock()
         if now - held["at"] < LIVE_GAP:
             return None
-        answer = self.board.link.live(live_key(self.board, name), held["rev"], held["have"])
+        ask = getattr(self.board, "live_answer", None) or self.board.link.live  # 1.9.2 (U8): with the task's state as the rows say it (`Board.live_answer`)
+        answer = ask(live_key(self.board, name), held["rev"], held["have"])
         if not isinstance(answer, dict) or answer.get("same") or "rev" not in answer:
             return None
         held["at"] = now

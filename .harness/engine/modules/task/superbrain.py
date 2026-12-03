@@ -63,7 +63,7 @@ REPORT_SHOWN = "Progress report"
 REPORT_HOW = "How to report:"
 REPORT_BRIEFS = 8  # briefs in one report
 REPORT_SKILL_CHARS = 1500  # of the skill text `report/SKILL.md`
-STATES = {"you": "needs the person", "work": "working", "idle": "idle"}
+STATES = {"you": "needs the person", "work": "working", "idle": "idle", "start": "starting", "stuck": "stuck", "error": "error"}  # 1.9.2 (U8): the mate states of `superview.build`, all worded, so the digest says what the Super view shows (stuck and error too)
 
 
 def file_of(root: Path) -> Path:
@@ -220,7 +220,8 @@ def digest(view: Dict[str, Any], at: str = "", closed: Optional[List[str]] = Non
     by_task = {item["task"]: item for item in items}
     order = [mate for item in items for mate in mates if mate["task"] == item["task"]]
     order += [mate for mate in mates if mate["task"] not in by_task]
-    head = f"Open tasks: {len(mates)} ({status.get('waiting', 0)} wait for the person, {status.get('working', 0)} working, {status.get('idle', 0)} idle)." + (f" As of {at}." if at else "")
+    extra = "".join(f", {status[key]} {word}" for key, word in (("stuck", "stuck"), ("error", "in error")) if status.get(key))  # 1.9.2 (U8): the Super view's header counts them, so the digest does
+    head = f"Open tasks: {len(mates)} ({status.get('waiting', 0)} wait for the person, {status.get('working', 0)} working, {status.get('idle', 0)} idle{extra})." + (f" As of {at}." if at else "")
     tail = closed_line(closed or [])
     lines: List[str] = []
     size = len(head) + (len(tail) + 1 if tail else 0)

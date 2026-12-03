@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -1084,3 +1085,185 @@ def list_tasks(root: Path, everything: bool = False, hold: bool = False) -> Dict
         "paused": len([row for row in rows if row.get("paused_since")]),
         "promote_queue": promote_queue(root),
     }
+
+
+# --- 1.9.2 (U8): one display state per task, from the two sources -------------------------------------------------
+#
+# A (files and hooks): `task_row`'s `state`, `waiting_why`, `waiting_since`. B (the host chat): `row["chat"]` (`state` busy / idle / input / error, `started_at` of the running turn) and `row["starting"]`.
+# The board's steps (`Board.settle`, `with_ask`) bring B into the row; `Shown.decide` then looks at the result once, in one place, and puts on the row the four fields every place draws:
+#   `state`          one of STATES (the order of the list), the same word in the list, the task page, Super and the digest
+#   `state_why`      the reason, one of WHYS or a waiting reason (`waiting_why`): what the state says in one more word
+#   `state_v`        a number that grows only when `state` or `state_why` changes (and is never lower after a restart: it starts from the time), so a page never paints an older state over a newer one
+#   `working_since`  the start of the current stretch of work (the host's turn start when a turn runs), empty when the task does not work; a new turn that follows while the task stays working does not move it
+# The sources can disagree for a moment at the end of a turn (the host says idle, the Stop hook's mark is not written yet, or the other way round; seconds on a slow computer). Leaving "working" is then held for HOLD_SECONDS
+# unless both agree, so the state never flashes "waits" and back.
+
+HOLD_SECONDS = 2.0  # how long one source alone may say "the turn is over" before the row follows it
+CHAT_STILL = ("idle", "error", "input")  # the host says the chat runs no turn: it waits for the person, or its last turn failed
+TURN_END_MARKS = ("stopped", "accept", "autorun", "cancelled")  # the marks the Stop hook leaves when a turn ends; a new turn takes them away (slowly on a busy computer)
+WHYS_WORKING = ("starting", "turn", "log", "stuck")  # the reasons of the state "working": the board sent something and the agent is not seen yet / the host runs a turn / only the hook log says so / a turn that left no trace for the quiet limit
+WHY_NO_SESSION = "no-session"
+
+
+def stamp_seconds(stamp: Any) -> Optional[float]:
+    """An ISO time (`Z` or an offset; no offset is UTC) as seconds since the epoch, or None when it cannot be read."""
+    if not isinstance(stamp, str) or not stamp or len(stamp) > 64:
+        return None
+    try:
+        when = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        return (when if when.tzinfo else when.replace(tzinfo=timezone.utc)).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def ended_with_turn(row: Dict[str, Any], chat: Dict[str, Any]) -> bool:
+    """Is the row's wait a mark the Stop hook left when the turn that runs now has ended (the mark is not older than the turn)? Then the chat is about to say so, and the row does not call it answered by a turn.
+    False when the turn's start is not known: the mark is then taken for one of an earlier turn (the chat's word wins, as before)."""
+    if str(row.get("waiting_why") or "") not in TURN_END_MARKS:
+        return False
+    began, mark = stamp_seconds(chat.get("started_at")), stamp_seconds(row.get("waiting_since"))
+    return began is not None and mark is not None and mark >= began
+
+
+def quiet_of(root: Path, data: Dict[str, Any], started_at: Any, known: bool = False) -> Optional[Tuple[int, str]]:
+    """`(seconds, time)` the agent has been quiet: since the later of the last write to the session log and the start of the turn that runs (S1: a task resumed after hours was "stuck" for its first minutes because the
+    log was hours old). `known`: only when the turn's start is known (else None, never a guess)."""
+    began = stamp_seconds(started_at)
+    if known and began is None:
+        return None
+    age = log_age(root, data)
+    if began is None:
+        return age
+    now = time.time()
+    if age is None or now - age[0] < began:
+        return max(0, int(now - began)), datetime.fromtimestamp(began, timezone.utc).isoformat()
+    return age
+
+
+def stuck_of(root: Path, row: Dict[str, Any], limit: int, known: bool = True) -> Optional[Tuple[int, str]]:
+    """`(quiet seconds, since)` when the chat of this row runs a turn that has been quiet for `limit` seconds and the row waits for nothing: stuck. Not while the agent sits in `harness wait` or a subagent runs, and not
+    while the task is put aside. The cheap checks come first: a turn that began less than `limit` seconds ago cannot be stuck, and nothing is read for it."""
+    chat = row.get("chat") or {}
+    why = str(row.get("waiting_why") or "")
+    starting = row.get("starting") if isinstance(row.get("starting"), dict) else None
+    if row.get("paused_since") or not chat.get("bound") or chat.get("state") != "busy" or (why and not why.startswith("go-")) or (starting and not starting.get("late")):
+        return None
+    began = stamp_seconds(chat.get("started_at"))
+    if known and (began is None or time.time() - began < limit):
+        return None
+    data = tasks.read(root, str(row.get("task") or ""))
+    if not data:
+        return None
+    found = quiet_of(root, data, chat.get("started_at"), known)
+    if found is None or found[0] < limit or waits_quietly(root, data):
+        return None
+    return found
+
+
+def derive_state(row: Dict[str, Any]) -> Tuple[str, str]:
+    """`(state, why)` worked out from the row's `state`, `waiting_why`, `starting`, `paused_since` and `chat`, whatever `state_why` says. A blocking wait (BLOCKING_WAITS) beats "working": the agent is held
+    and the person has something to do (U8, mismatch 4)."""
+    state, why = str(row.get("state") or ""), str(row.get("waiting_why") or "")
+    if row.get("status") != "open" or state in ("closed", "new", "broken"):
+        return state or str(row.get("status") or "new"), state or str(row.get("status") or "new")
+    if row.get("paused_since") or state == "paused":
+        return "paused", "paused"
+    if state == "error":
+        return "error", "error"
+    if state == "working" and why in BLOCKING_WAITS:
+        state = "waiting"
+    if state == "working":
+        chat = row.get("chat") or {}
+        return "working", "starting" if row.get("starting") else "turn" if chat.get("bound") and chat.get("state") == "busy" else "log"
+    if state == "waiting":
+        return "waiting", why or "stopped"
+    if state == "unheld":
+        return "unheld", WHY_NO_SESSION
+    return state or "quiet", "quiet"
+
+
+def view_state(row: Dict[str, Any]) -> Tuple[str, str]:
+    """`(state, why)` of a row: what `Shown.decide` put on it (`state_why`), or, for a row it has not seen (a row of `task list`, a hand-made row), `derive_state`. Every reader on the server (Super's view, the digest,
+    the task page, the live topic) asks this, so they cannot differ."""
+    if row.get("state_why") and row.get("state"):
+        return str(row["state"]), str(row["state_why"])
+    return derive_state(row)
+
+
+class Shown:
+    """What the board has shown for each task (memory only): the state, its reason, its version, the start of its work, and, while the sources disagree at the end of a turn, since when. One per board; every build of a row
+    (the hub's, the task page's) goes through `decide`, so they all end on the same state. Thread safe."""
+
+    def __init__(self, hold: float = HOLD_SECONDS, clock: Any = time.monotonic, wall: Any = time.time) -> None:
+        self.lock = threading.Lock()
+        self.hold, self.clock, self.wall = hold, clock, wall
+        self.seq = int(wall() * 1000)  # a version of this run is never one of the run before
+        self.tasks: Dict[str, Dict[str, Any]] = {}
+
+    def decide(self, row: Dict[str, Any], a_work: bool, root: Optional[Path] = None, limit: int = 0) -> bool:
+        """Put `state`, `state_why`, `state_v` and `working_since` on the row, after the steps that bring the chat in. `a_work`: the files and hooks said "working" before the chat was asked. `root` and `limit`: for the
+        stuck check (a turn quiet for `limit` seconds). True when the row's `state` changed here. No file is read unless a turn has run `limit` seconds."""
+        before = row.get("state")
+        key = str(row.get("task") or "")
+        state, why = derive_state(row)
+        is_open = row.get("status") == "open" and not row.get("paused_since")
+        chat = row.get("chat") or {}
+        bound = bool(chat.get("bound"))
+        busy = bound and chat.get("state") == "busy"
+        now = self.clock()
+        with self.lock:
+            mem = self.tasks.setdefault(key, {})
+            prev, held = mem.get("state"), False
+            if (is_open and prev == "working" and state in ("waiting", "quiet", "unheld") and why not in BLOCKING_WAITS and not row.get("starting")
+                    and (busy or (bound and chat.get("state") in CHAT_STILL)) and a_work != busy):  # the two sources disagree about whether the turn runs
+                began = mem.get("dis")
+                if began is None:
+                    began = mem["dis"] = now
+                if now - began < self.hold:  # the end of the turn is held until both say so, or one of them has said so for HOLD_SECONDS: the row stays exactly as it was shown
+                    held, state, why = True, "working", str(mem.get("why") or "turn")
+                    row["state"], row["active"] = "working", True
+                    hold_while_working(row)
+                    if why == "stuck" and mem.get("idle"):
+                        row["idle_s"], row["idle_at"] = mem["idle"]
+            else:
+                mem["dis"] = None
+            if state in ("working", "quiet") and not held:
+                if state == "working":
+                    why = "starting" if row.get("starting") else "turn" if busy else "log"
+                stuck = stuck_of(root, row, limit) if busy and not row.get("starting") and root is not None and limit > 0 else None
+                if stuck:  # a turn that runs and has been quiet for the limit: working, and stuck (a chat whose hook log went quiet reads "quiet" from the files; the host says the turn runs)
+                    state, why = "working", "stuck"
+                    row["state"] = "working"
+                    row["idle_s"], row["idle_at"] = mem["idle"] = stuck
+            if state != "working" and row.get("state") == "working":  # a held call or a question while a turn runs: the person has to act
+                row["state"] = state
+            if (state, why) != (prev, mem.get("why")):
+                self.seq += 1
+                mem.update(state=state, why=why, v=self.seq)
+            if state == "working":
+                turn = str(chat.get("started_at") or "") if busy else ""
+                if prev != "working" or not mem.get("since"):  # a new stretch of work; the same turn after a wait that held it goes on from its start
+                    kept = bool(turn) and turn == mem.get("turn") and bool(mem.get("since"))
+                    mem["since"] = mem["since"] if kept else turn or str((row.get("starting") or {}).get("since") or "") or utc_now()
+                    mem["turn"] = turn
+                elif turn and not mem.get("turn"):  # first told by the host later than the board said: the host's start is the true one if it is earlier
+                    mem["turn"] = turn
+                    if (stamp_seconds(turn) or 1e18) < (stamp_seconds(mem["since"]) or 0.0):
+                        mem["since"] = turn
+            row["working_since"] = str(mem.get("since") or "") if state == "working" else ""
+            row["state"], row["state_why"], row["state_v"] = state, why, mem["v"]
+            if state != "working" and isinstance(row.get("active"), bool):
+                row["active"] = False
+            return row["state"] != before
+
+    def pending(self, row: Dict[str, Any]) -> Optional[float]:
+        """Seconds until a held end of turn is let go (None: nothing is held for this row), so the board builds the row again then."""
+        with self.lock:
+            began = (self.tasks.get(str(row.get("task") or "")) or {}).get("dis")
+            return max(0.0, self.hold - (self.clock() - began)) if began is not None else None
+
+    def forget(self, keep: Any) -> None:
+        """Drop what is held of tasks that are not in `keep` (the full build's set of folders), so a deleted task leaves no memory."""
+        with self.lock:
+            for key in [name for name in self.tasks if name not in keep]:
+                del self.tasks[key]

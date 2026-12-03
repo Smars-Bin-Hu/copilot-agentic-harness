@@ -285,6 +285,7 @@ RESTART_CODE = "HARNESS_BOARD_RESTART"  # the pairing code of the next process: 
 
 
 SLOW_CALL = 2.0  # seconds: a message to the chat or a task page slower than this gets a line in the board's log, with the time of each part (F5, F8)
+STUCK_KEEP = 30.0  # 1.9.2 (U8): seconds a build keeps the stuck limit it read
 START_LATE = 120.0  # 1.8.5: seconds after the board sent something before "starting" says the agent was not seen to start
 START_FORGET = 600.0  # and seconds after that before the board lets go of the mark
 NEW_CHAT_MARKS = {"newchat": ("asking", "sent"), "reopen": ("asking", "sent", "opening"), "after": ("asking", "sent")}  # 1.8.50: a mark whose message goes in a new chat, and the stages of that chat that are never late
@@ -292,8 +293,8 @@ CLOSED_MARKS = ("reopen", "after")  # 1.8.50: marks that hold while the task is 
 GO_ON = "Go on."  # (hook extension) what Try again says to a chat whose turn the board stopped
 TITLE_MAX = 80  # characters of a task's display name (1.8.5)
 WAIT_FIELDS = tasklife.WAIT_FIELDS
-ANSWERED_BY_A_TURN = ("go-req", "go-plan", "go-promote", "go-recover", "go-review", "asking", "stopped", "cancelled")  # marks a running turn has answered; the hooks take them away later (slowly on a busy computer)
-CHAT_STILL = ("idle", "error", "input")  # VS Code says the chat runs no turn: it waits for the person (`input`: a question or a command to allow, 1.7.20), or its last turn failed
+ANSWERED_BY_A_TURN = ("go-req", "go-plan", "go-promote", "go-recover", "go-review", "asking", "stopped", "cancelled", "accept", "autorun")  # marks a running turn has answered; the hooks take them away later (slowly on a busy computer). 1.9.2 (U8): `accept` and `autorun` too, a delivered task's mark of the turn before must not beat a busy chat (`tasklife.ended_with_turn`: a mark the running turn itself left is not answered by it)
+CHAT_STILL = tasklife.CHAT_STILL  # VS Code says the chat runs no turn: it waits for the person (`input`: a question or a command to allow, 1.7.20), or its last turn failed
 
 
 def starting_now(row: Dict[str, Any]) -> bool:
@@ -464,6 +465,8 @@ class Board:
         self.next_code = ""
         self.started: Dict[str, Dict[str, Any]] = {}  # 1.8.5: task -> what the board sent and how the chat stood then, until the agent is seen to start (`settle`). Memory only
         self.started_lock = threading.Lock()
+        self.shown = tasklife.Shown()  # 1.9.2 (U8): what each task's state was last shown as (state, reason, version, start of work, a held end of turn); every row build ends in `show_row`. Memory only
+        self._stuck_held: Optional[Tuple[float, int]] = None  # (when, seconds) of the last read of `board.stuck_seconds`
         self.server: Any = None
         self.hub_check: Any = None  # 1.9.x: the checker thread, only with HARNESS_HUB_COMPARE
         self.looks: Any = None  # 1.9.x: which pages look (`boardlook.Looks`), only with the hub: its timers run only while one is connected and in front
@@ -1057,6 +1060,7 @@ class Board:
             self._cid_row(row)
             info[id(row)] = {"k0": self._kw(row)}
         moved = False
+        files = {id(row): row.get("state") == "working" for row in rows}  # 1.9.2 (U8): what the files and hooks said, before the chat was asked
         for row in rows:
             did = self._settle_row(row)
             info[id(row)].update(k1=self._kw(row), moved=did)
@@ -1070,9 +1074,31 @@ class Board:
             asked = did or asked
         if asked and sort:  # the chat waits for a person to allow a command or answer a question: that wait comes first in the order
             tasklife.sort_rows(rows)
+        shown = False
+        for row in rows:  # 1.9.2 (U8): the one state of the row, from both sources, once
+            did = self.show_row(row, files.get(id(row), False))
+            info[id(row)].update(k3=self._kw(row), shown=did)
+            shown = did or shown
+        if shown and sort:
+            tasklife.sort_rows(rows)
         for row in rows:
             self._steer_row(row)
         return info
+
+    def _stuck_limit(self) -> int:
+        """`board.stuck_seconds`, kept for STUCK_KEEP seconds: a build of rows asks for it for each working row, and it is a policy file."""
+        held, now = self._stuck_held, time.monotonic()
+        if held is None or now - held[0] >= STUCK_KEEP:
+            held = self._stuck_held = (now, tasklife.stuck_limit(self.root))
+        return held[1]
+
+    def show_row(self, row: Dict[str, Any], files_say_working: bool) -> bool:
+        """1.9.2 (U8): the last step of a row (the hub's and the task page's): `state`, `state_why`, `state_v` and `working_since` from what the files and the chat said (`tasklife.Shown.decide`). True when `state` changed.
+        A fault here leaves the row as the steps made it: every reader then works the state out from its fields (`tasklife.view_state`)."""
+        try:
+            return self.shown.decide(row, files_say_working, self.root, self._stuck_limit())
+        except Exception:  # noqa: BLE001 - a state that cannot be decided must not fail a page
+            return False
 
     KB_EVERY = 30.0  # seconds a partial build keeps what it was told of the knowledge base being in place (a build of everything asks again; the answer changes with a setting or a command, which touch every task)
 
@@ -1104,7 +1130,7 @@ class Board:
 
     def _entry(self, row: Dict[str, Any], info: Dict[str, Any], began: float) -> Dict[str, Any]:
         """What the hub keeps with a row for a partial build (`_aux`): where it stands in the folder list's order, its keys, and the wait and idle time as they were at `began`; and `due`, when the row next changes by the clock alone."""
-        found = {"task": str(row.get("task") or ""), "upd": row.get("updated_at", ""), "k": [info["k0"], info["k1"], info["k2"]], "moved": bool(info["moved"]), "asked": bool(info["asked"]),
+        found = {"task": str(row.get("task") or ""), "upd": row.get("updated_at", ""), "k": [info["k0"], info["k1"], info["k2"], info["k3"]], "moved": bool(info["moved"]), "asked": bool(info["asked"]), "shown": bool(info["shown"]),
                  "at": began, "waited": row.get("waited_s"), "unheld": row.get("unheld_s")}
         due = self._clock_due(row)
         if due is not None:
@@ -1125,6 +1151,14 @@ class Board:
                 limit = tasklife.active_limit(self.root)
                 if age is not None and age[0] < limit:  # still inside the time: it stops at its end (a row that works for another reason, or is past it, has no time to wait for)
                     found.append(now + (limit - age[0]) + 1.0)
+            held = self.shown.pending(row)  # 1.9.2 (U8): an end of turn that one source alone has said is let go after HOLD_SECONDS: the row is built again then
+            if held is not None:
+                found.append(now + held + 0.1)
+            chat = row.get("chat") or {}
+            if row.get("state_why") == "turn" and chat.get("state") == "busy":  # the turn is stuck when it has run `stuck_seconds` with no write to the log: built again at that time
+                began = tasklife.stamp_seconds(chat.get("started_at"))
+                if began is not None and began + self._stuck_limit() > now:
+                    found.append(began + self._stuck_limit() + 1.0)
             if ((row.get("agents") or {}).get("gate") or {}).get("n"):
                 oldest = taskagents.gate_oldest(self.root, data)
                 if oldest is not None:
@@ -1157,6 +1191,7 @@ class Board:
         rows = result["tasks"]
         info = self._stages(rows, True)
         out = self._tail(rows, result["closed_hidden"])
+        self.shown.forget({str(row.get("task") or "") for row in rows})  # a task that is gone leaves no memory
         names = [str(row.get("name") or "") for row in rows]
         out["_aux"] = {"everything": self.everything, "computed": len(rows), "dup": len(set(names)) != len(names), "rows": {name: self._entry(row, info[id(row)], began) for name, row in zip(names, rows)},
                        "folders": list(tasks.folders(self.root))}  # the folder list: a partial build takes the order of the folders from here instead of listing them again
@@ -1285,7 +1320,7 @@ class Board:
                 listing = list(rows)  # the order `list_tasks` and `_rows` make: the folders' order, the newest first, the key of the list; and, as `_rows` does it, once more by each later key when any row moved or waits for an ask
                 listing.sort(key=lambda name: index[str(entries[name]["task"])])
                 listing.sort(key=lambda name: entries[name]["upd"], reverse=True)
-                for step, flag in ((0, None), (1, "moved"), (2, "asked")):
+                for step, flag in ((0, None), (1, "moved"), (2, "asked"), (3, "shown")):
                     if flag is None or any(entries[name][flag] for name in listing):
                         listing.sort(key=lambda name, step=step: self._shifted(entries[name]["k"][step], delta.get(name, 0)))
                 ordered = [rows[name] for name in listing]
@@ -1638,12 +1673,14 @@ class Board:
         if chat.get("bound"):
             chat.update(self.link.context_card(found["task"]))
         found["chat"], found["sub"], found["recent"], found["vscode"] = chat, sub, recent, self.link.status()
+        files = found.get("state") == "working"  # 1.9.2 (U8): what the files and hooks said, before the chat was asked
         self.settle(found)
         health.with_context(self.root, found, chat)
         if found["status"] == "open" and not starting_now(found) and (chat.get("guard") or {}).get("state") != "unjudged":  # (hook extension) a call nobody judged is denied by the board: Copilot's own question about it is not shown
             taskboard.with_ask(found, self.link.ask_of(found["task"]), tuple(self.served), self.root)
         if chat.get("state") == "busy" and found["status"] == "open" and "steer" in self.served:
             found["actions"] = [item for item in found["actions"] if item["action"] not in ("steer", "stop")] + [{"action": "steer", "command": ""}, {"action": "stop", "command": ""}]
+        self.show_row(found, files)  # 1.9.2 (U8): the same last step as the list's rows: the head of the page and the list never differ
         found["settings"] = self.settings_of(found["task"])
         found["reply_lang"] = chatsend.reply_of(self.root, found["task"])
         row = self.peek_row(found["name"])  # the head of the task page: time and credits of all rounds, and the brain level when the board has one (memory only, never a build)
@@ -1651,6 +1688,24 @@ class Board:
         if isinstance((row or {}).get("think"), dict):
             found["think"] = row["think"]
         return found
+
+    def live_answer(self, task: str, rev: str, have: int) -> Dict[str, Any]:
+        """1.9.2 (U8): `VsLink.live` for the task folder `task`, with its state as the board's rows say it (`row`: `{state, why, v, since}` from the hub's last row, from memory: no build, no file). The `rev` of the answer ends in `|<state_v>`
+        (the page sends it back as it got it): when the row's state changed and the chat did not, the question is answered whole (items the page has are stubs) so the new state reaches the page; otherwise `same`. The chat's own
+        `state` stays in the answer: the feed needs it. A task the hub does not hold has no `row` and the plain answer."""
+        row = self.peek_row(self.row_name(task))
+        base, _, seen = rev.rpartition("|") if "|" in rev and rev.rpartition("|")[2].isdigit() else (rev, "", "")
+        if row is None or not row.get("state_why"):
+            return self.link.live(task, base, have)
+        version = int(row.get("state_v") or 0)
+        answer = self.link.live(task, base if seen == str(version) else "", have)
+        if answer.get("same") and seen == str(version):
+            return {"rev": rev, "same": True}
+        out = dict(answer)
+        out["rev"] = f"{answer.get('rev', '')}|{version}"
+        out.pop("same", None)
+        out["row"] = {"state": row["state"], "why": row["state_why"], "v": version, "since": str(row.get("working_since") or "")}
+        return out
 
     def peek_row(self, name: str) -> Optional[Dict[str, Any]]:
         """The row of the task in the hub's last snapshot, from memory (`peek` never builds); None without one."""
@@ -2212,7 +2267,7 @@ class Board:
                 return row["state"] != old
             else:
                 row["starting"] = {"what": mark["what"], "since": mark["since"], "late": True, "stage": stage}
-        if live and state == "busy" and row.get("waiting_why") in ANSWERED_BY_A_TURN:  # the chat runs a turn: the agent works, whatever mark the hooks have not taken away yet
+        if live and state == "busy" and row.get("waiting_why") in ANSWERED_BY_A_TURN and not tasklife.ended_with_turn(row, chat):  # the chat runs a turn: the agent works, whatever mark the hooks have not taken away yet (not the Stop mark of this very turn: `Shown.decide` holds that end for a moment)
             row["state"] = "working"
             for key in WAIT_FIELDS:
                 if key in row:
@@ -3850,7 +3905,7 @@ def handler_for(board: Board) -> type:
                         return self.answer(200, {"call": board.link.call(task_name, asked_call["turn"], asked_call["id"], under if isinstance(under, str) and len(under) <= 200 else "")})
                     return self.answer(200, {"call": {}})
                 have = data.get("have")
-                return self.answer(200, {"live": board.link.live(task_name, str(data.get("rev", ""))[:300], have if isinstance(have, int) and not isinstance(have, bool) else -1)})
+                return self.answer(200, {"live": board.live_answer(task_name, str(data.get("rev", ""))[:300], have if isinstance(have, int) and not isinstance(have, bool) else -1)})
             if path == "/api/reach":  # the Check button of the outside systems line: the board checks the connections now (the paired browser only)
                 if not board.paired(self.token()):
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})

@@ -5,13 +5,14 @@ Order of `items`: three groups, then the longest wait first inside a group (`wai
 2. decisions: `req`, `plan`, `promote`, `review`, `recover`, `accept`;
 3. the rest (hand-offs, `commit`, `stopped`, `cancelled`).
 Aging (1.8.4): `build(result, age_up)` moves an item that has waited `age_up` seconds or more up one group (group 1 joins group 0, group 2 joins group 1), so held calls cannot starve the decisions; the item says `aged: true`. The order inside a group stays the longest wait first. `age_up=None` is no aging (the order above).
-`go-*` marks are left out: the person approved and the board tells the agent; nothing waits for the person. The rows come held (`tasklife.hold_while_working`, 1.8.49): while the agent works, only what holds it (a tool to allow, a question, a held call) is a wait.
+`go-*` marks (1.9.2, U8): an item of group 3 like the list's "Waits": the board sends the go-on itself, and the mark is still there only when that did not work, so its button (`send`) is the person's. The rows come held (`tasklife.hold_while_working`, 1.8.49): while the agent works, only what holds it (a tool to allow, a question, a held call) is a wait.
 A row has one `waiting_why`, so a task has at most one item. A closed task is left out; a task put aside waits for nothing.
 
 1.8.4: two items that are not waits of the task's own. `error` (group 0): the chat's last turn ended in an error and the row waits as `stopped` or for nothing; it takes the place of that wait; `resumable` says whether Try again can run it. `stuck` (group 0): the chat runs a turn and the session log
 has been quiet for `board.stuck_seconds`; `idle_s` is the quiet, and its actions are `steer` and `stop`, the actions of the mate menu. A task that waits for the person for another reason is not stuck: its item is that wait.
 The more an item says (`calls` of `outbox`, `question` of `asking`, `deliver` of `accept`) and the two above are facts the caller puts on the rows before `build`: `row["super"]` (`superfacts.put`, which reads the task folders and the logs). `build` stays a pure function of the rows; with no `row["super"]` it gives
 the items of 1.8.3 and no more.
+1.9.2 (U8): the state of a task is the row's own (`state`, `state_why`, `state_v`, `working_since`, put by `Board.show_row`; `tasklife.view_state` for a row that has none), never worked out again here. `stuck` and `error` come from it (a stuck turn is `state_why` "stuck"), so a list of rows with no `row["super"]` gives them too (the digest of the Super agent builds from such rows). A mate says `row_state`, `state_why`, `state_v` and `working_since` of its row; its old `state` (`you`, `work`, `start`, `idle`, `error`, `stuck`) stays until the page reads the new fields. `status` says `resting` (quiet, no session, paused: what the old "idle" group held), `paused` (only those put aside: the list's Paused filter counts the same), `quiet` and `unheld`; `idle` is kept as `resting`.
 `status` also says `oldest_s` (the longest wait among the items, or None), `stuck` and `error` (how many items are of that kind). A mate is `stuck` or `error` when it has such an item, else `you` (it has another), `work` or `idle`; `status.waiting` counts the `you` mates.
 """
 
@@ -19,7 +20,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import taskboard
+from . import taskboard, tasklife
 
 BLOCKS = ("confirm", "question", "auth", "asking", "outbox", "autorun", "error", "stuck")
 DECISIONS = ("req", "plan", "promote", "review", "recover", "accept")
@@ -38,22 +39,35 @@ def name_of(row: Dict[str, Any]) -> str:
 CHAT_ACTIONS = ("steer", "stop")  # what a person may do to a chat that runs: the mate menu's two calls
 
 
+def kind_of(row: Dict[str, Any]) -> str:
+    """`stuck` or `error` when the row's state says so (U8: the state decides, `row["super"]` only adds words), else the kind `row["super"]` names (a hand-made row), else empty. An error takes the place of a wait only when
+    the row waits for nothing or for `stopped`; a chat in error that waits for something else keeps that wait as its item (its mate is red all the same)."""
+    state, why = tasklife.view_state(row)
+    if why == "stuck":
+        return "stuck"
+    if state == "error" and str(row.get("waiting_why") or "") in ("", "stopped"):
+        return "error"
+    facts = row.get("super") if isinstance(row.get("super"), dict) else {}
+    return str(facts.get("kind") or "") if facts.get("kind") in ("error", "stuck") and "state_why" not in row else ""
+
+
 def item_of(row: Dict[str, Any]) -> Dict[str, Any]:
-    """The item of the row's wait, or, when `row["super"]` says the chat failed or is stuck, that item (an `error` takes the place of `stopped`)."""
+    """The item of the row's wait, or, when the row's state says the chat failed or is stuck, that item (an `error` takes the place of `stopped`)."""
     facts = row.get("super") if isinstance(row.get("super"), dict) else {}
     why, since = str(row.get("waiting_why") or ""), str(row.get("waiting_since") or "")
-    kind = str(facts.get("kind") or "")
+    kind = kind_of(row)
     if kind in ("error", "stuck"):
         why = kind
-        since = str(facts.get("idle_at") or since) if kind == "stuck" or not since else since  # an error keeps the time the row waits since; with none, the time of the last hook call
+        idle_at, idle_s = facts.get("idle_at") or row.get("idle_at"), facts.get("idle_s") if facts.get("idle_s") is not None else row.get("idle_s")  # the stuck turn's quiet: the row's own (the same for every reader), else the facts'
+        since = str(idle_at or since) if kind == "stuck" or not since else since  # an error keeps the time the row waits since; with none, the time of the last hook call
         wanted = CHAT_ACTIONS if kind == "stuck" else None
-        waited = facts.get("idle_s") if kind == "stuck" or row.get("waited_s") is None else row.get("waited_s")
+        waited = idle_s if kind == "stuck" or row.get("waited_s") is None else row.get("waited_s")
         item = {"id": f"{name_of(row)}|{why}|{since}", "task": name_of(row), "label": str(row.get("title") or ""), "why": why, "since": since, "waited_s": waited, "title": facts.get("title") or "", "detail": facts.get("detail") or "",
                 "actions": [dict(action) for action in row.get("actions") or [] if action.get("action") in (wanted or ANSWERS)]}
         if kind == "error":
             item["resumable"] = bool(facts.get("resumable"))
         else:
-            item["idle_s"] = facts.get("idle_s")
+            item["idle_s"] = idle_s
         return item
     item = {
         "id": f"{name_of(row)}|{why}|{since}", "task": name_of(row), "label": str(row.get("title") or ""), "why": why, "since": since, "waited_s": row.get("waited_s"),
@@ -70,12 +84,11 @@ def item_of(row: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def counts(row: Dict[str, Any]) -> bool:
-    """Does this row have an item? A wait of its own (not a `go-*` mark, not put aside), or an error or stuck chat."""
+    """Does this row have an item? A wait of its own (a `go-*` mark too: its button is the person's, U8), not put aside, or an error or stuck chat."""
     if row.get("paused_since"):
         return False
-    facts = row.get("super") if isinstance(row.get("super"), dict) else {}
     why = str(row.get("waiting_why") or "")
-    return facts.get("kind") in ("error", "stuck") or bool(why and not why.startswith("go-"))
+    return bool(kind_of(row) or (why and (not why.startswith("go-") or tasklife.view_state(row)[0] == "waiting")))  # a `go-*` mark of a row that works is the turn's to answer
 
 
 def is_aged(item: Dict[str, Any], age_up: Optional[int]) -> bool:
@@ -108,15 +121,19 @@ def build(result: Dict[str, Any], age_up: Optional[int] = None) -> Dict[str, Any
     for row in open_rows:
         count = per_task.get(name_of(row), 0)
         starting = row.get("starting") if isinstance(row.get("starting"), dict) else None
-        state = kinds.get(name_of(row)) or ("error" if row.get("state") == "error" else "you" if count else "start" if starting and not starting.get("late") else "work" if row.get("state") == "working" else "idle")  # error (1.8.5): the chat failed while the task waited for something: red, not "you"  # start (1.8.5): the board sent something, the agent is not seen to work yet
-        mate = {"task": name_of(row), "label": str(row.get("title") or ""), "kind": row.get("kind") or "", "state": state, "count": count}
+        row_state, state_why = tasklife.view_state(row)
+        state = kinds.get(name_of(row)) or ("error" if row_state == "error" else "you" if count else "start" if starting and not starting.get("late") else "work" if row_state == "working" else "idle")  # error (1.8.5): the chat failed while the task waited for something: red, not "you"  # start (1.8.5): the board sent something, the agent is not seen to work yet
+        mate = {"task": name_of(row), "label": str(row.get("title") or ""), "kind": row.get("kind") or "", "state": state, "count": count,
+                "row_state": row_state, "state_why": state_why, "state_v": row.get("state_v"), "working_since": str(row.get("working_since") or "")}  # 1.9.2 (U8): the row's own words; `state` is the old name, kept until the page reads these
         if starting:
             mate["starting"] = dict(starting)
         mates.append(mate)
     tally = [mate["state"] for mate in mates]
+    kept = [mate["row_state"] for mate in mates]
     waited = [item["waited_s"] for item in items if isinstance(item["waited_s"], (int, float))]
     status = {"watching": len(mates), "working": tally.count("work") + tally.count("start"), "waiting": tally.count("you"), "idle": tally.count("idle"), "as_of": result.get("as_of") or "",
-              "oldest_s": max(waited) if waited else None, "stuck": sum(1 for item in items if item["why"] == "stuck"), "error": tally.count("error")}  # an avatar in error counts, also one whose card waits for something else (real run 2026-11-29: a chat in error with an `asking` card made the header say "nothing waits")
+              "oldest_s": max(waited) if waited else None, "stuck": sum(1 for item in items if item["why"] == "stuck"), "error": tally.count("error"),
+              "resting": tally.count("idle"), "paused": kept.count("paused"), "quiet": sum(1 for mate in mates if mate["state"] == "idle" and mate["row_state"] == "quiet"), "unheld": sum(1 for mate in mates if mate["state"] == "idle" and mate["row_state"] == "unheld")}  # 1.9.2 (U8): `resting` is what the "idle" group held (quiet, no session, paused); `paused` alone is what the list's Paused filter counts  # an avatar in error counts, also one whose card waits for something else (real run 2026-11-29: a chat in error with an `asking` card made the header say "nothing waits")
     return {"status": status, "mates": mates, "items": items}
 
 

@@ -295,6 +295,17 @@ def write_env(root: Path, changes: Dict[str, Optional[str]]) -> None:
     if os.name != "nt":
         os.chmod(temp, 0o600)
     os.replace(temp, path)
+    _poke(root)  # 1.9.2 (P3): the board's rested settings read this file: tell it at once
+
+
+def _poke(root: Path) -> None:
+    """1.9.2 (P3): the harness changed a file the board keeps at rest between its 4-hour checks: the next generation begins now. A helper: never in the way of the write."""
+    try:
+        from . import treewatch
+
+        treewatch.poke(root)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 # --- servers ----------------------------------------------------------------------------------------------------------------------------------------------
@@ -1162,6 +1173,7 @@ def share(root: Path, aliases: List[str]) -> Dict[str, Any]:
             packs_added.append(pack)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(found, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    _poke(root)  # 1.9.2 (P3): a company file the board rests on changed
     synced = company.sync_after(root) or {}
     return {"shared": added, "file": str(path), "toolpacks": packs_added, "sync_error": synced.get("error", ""), "next": say("connections.share.done")}
 

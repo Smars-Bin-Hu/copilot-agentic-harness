@@ -2,6 +2,7 @@
 // proposal card use, so the two never differ: the send call with the words for its refusals, the small options menu (an icon next to Send), and the receipt words.
 // The menu: model, thinking, context, when the task works (queue or steer), the reply language, files and "New chat". Every choice is remembered in this browser (`localStorage`), except the files and New chat: New chat is for one message only (kept on, every later message would make one more chat).
 // A choice that is not the default puts a dot on the icon; its hover lists the choices in short form ("Fusion · high · new chat"). The default model is the task's own: nothing is sent for it.
+// 1.9.2 (N1): the same menu is the options of the words for the Super agent itself (`own(true)`): only what a message to the Super agent can use, the reply language first, then the files (pasted, dropped or attached). The choice of language is the same one a message to a task uses.
 // Needs common.js, serve.js, actions.js (ACTIONS.raw: the call is worked out behind the page), chat.js (CHAT.fileTray). Loaded before super.js.
 "use strict";
 
@@ -68,7 +69,7 @@ const SUPERDIRECT = (function () {
   const effective = (task) => (state.model === HOST ? "" : state.model || (own.get(task) || {}).id || "");
   const levelsOf = (found) => (found && found.thinking && found.thinking.levels) || [];
   const sizesOf = (found) => (found && found.context && found.context.sizes) || [];
-  const different = (checks) => Boolean(state.model || state.thinking || state.context || state.busy === "steer" || state.lang || state.newChat || (checks === undefined ? state.checks : checks) !== "");
+  const different = (checks, own) => (own ? Boolean(state.lang) : Boolean(state.model || state.thinking || state.context || state.busy === "steer" || state.lang || state.newChat || (checks === undefined ? state.checks : checks) !== ""));
 
   // The options as the server takes them. A choice of thinking or context with no model goes with the task's own model (the call names the model whenever it names one of the others).
   function values(task, checks) {
@@ -88,8 +89,9 @@ const SUPERDIRECT = (function () {
     return out;
   }
   // The hover: the choices in short form.
-  function brief(files, checks) {
+  function brief(files, checks, own) {
     const parts = [];
+    if (own) { if (state.lang) parts.push(t("desk.send.lang.name." + state.lang)); if (files) parts.push(t("super.direct.short.files", {n: files})); return parts.join(" \u00b7 "); }
     const found = modelOf(state.model);
     if (state.model) parts.push(state.model === HOST ? t("board.new.model.chat") : found ? found.name : state.model);
     if (state.thinking) parts.push(thinkingLabel(state.thinking, found || null));
@@ -107,7 +109,7 @@ const SUPERDIRECT = (function () {
   // `box`: the textarea the words are typed in (a pasted picture becomes a file); `fit`: the node the menu keeps inside of (the view); `closed` (1.8.21): task -> true when the task is closed (its checks are then "Checks after the close").
   // Gives {button, tray, values, checks, reading, clear, bind, close, onchange}; `onchange` (set by the owner) runs whenever the choices are painted.
   function menu(box, fit, closed) {
-    let task = "", opened = false, pop = null, mine = null;  // mine: the checks of a card ("" none, "0".."9"); null: the page's
+    let task = "", opened = false, pop = null, mine = null, own = false;  // mine: the checks of a card ("" none, "0".."9"); null: the page's; own: the words are for the Super agent itself (1.9.2, N1)
     const said = h("div", {class: "bad sa-dmsg"});
     const redraw = () => { if (!opened && !button.isConnected) { menus.delete(self); return; } paint(); if (opened) fill(); };
     const files = CHAT.fileTray(box, said, redraw);
@@ -115,14 +117,24 @@ const SUPERDIRECT = (function () {
     const count = () => files.list().length;
     function paint() {
       const level = mine === null ? undefined : mine;
-      const note = brief(count(), level);
-      button.querySelector(".sa-ddot").hidden = !different(level) && !count();
-      button.title = t("super.direct.opts") + (note ? ": " + note : "");
+      const note = brief(count(), level, own);
+      button.querySelector(".sa-ddot").hidden = !different(level, own) && !count();
+      button.title = t(own ? "super.opts.own" : "super.direct.opts") + (note ? ": " + note : "");
       button.setAttribute("aria-label", button.title);
       if (self.onchange) self.onchange();
     }
     const choose = (label, select) => h("label", {class: "sa-dfield"}, h("span", {class: "sa-dlabel"}, label), select);
+    function fillOwn() {  // the words for the Super agent: the reply language, then the files
+      const lang = h("select", {"aria-label": t("desk.send.lang")}, h("option", {value: ""}, t("board.new.thinking.default")), h("option", {value: "en"}, t("desk.send.lang.en")), h("option", {value: "zh"}, t("desk.send.lang.zh")));
+      lang.value = state.lang;
+      lang.addEventListener("change", () => { state.lang = lang.value; keep(); for (const other of menus) other.redraw(); });
+      const reset = h("button", {type: "button", class: "sa-dreset", title: t("super.direct.reset.tip")}, t("super.direct.reset"));
+      reset.addEventListener("click", () => { state = {...DEFAULT}; keep(); for (const other of menus) other.redraw(); });
+      pop.replaceChildren(choose(t("desk.send.lang"), lang), h("div", {class: "sa-dfoot"}, files.attach, reset), files.picker, said);
+      place();
+    }
     function fill() {
+      if (own) { fillOwn(); return; }
       const model = h("select", {"aria-label": t("board.new.model")});
       model.append(h("option", {value: ""}, t("super.direct.model.own")), h("option", {value: HOST}, t("board.new.model.chat")), ...(models || []).map((item) => h("option", {value: item.id}, item.name)));
       if (state.model !== HOST && !(models || []).some((item) => item.id === state.model)) state.model = models ? "" : state.model;
@@ -208,11 +220,13 @@ const SUPERDIRECT = (function () {
     button.addEventListener("click", () => (opened ? close(true) : open()));
     const self = {
       button, tray: files.tray, zone: files.zone, redraw, close, reading: files.reading,
-      values: () => ({...values(task, mine === null ? undefined : mine), ...(count() ? {files: files.list()} : {})}),
+      values: () => ({...(own ? (state.lang ? {lang: state.lang} : {}) : values(task, mine === null ? undefined : mine)), ...(count() ? {files: files.list()} : {})}),
+      own(on) { const next = Boolean(on); if (next === own) return; own = next; if (opened) close(false); paint(); },  // 1.9.2 (N1): the menu of the words for the Super agent itself
+      count, isOwn: () => own,
       checks() { const level = mine === null ? state.checks : mine; return level === "" ? null : Number(level); },  // the number of checks this box will send, or null (no change)
       presetChecks(level) { mine = level === undefined || level === null ? "" : String(level); paint(); },
       clear: () => files.clear(),
-      bind(next) { if (next === task) return; task = next || ""; load(task).then(redraw, redraw); redraw(); },
+      bind(next) { if (next === task) return; task = next || ""; if (!own) load(task).then(redraw, redraw); redraw(); },
     };
     menus.add(self);
     paint();

@@ -9,6 +9,10 @@
 .sp-graph{height:150px;min-width:0}
 .sp-head.sp-wide .sp-graph{margin-top:-40px}  /* wide: the Super node rises between the two groups of marks */
 .sp-head.sp-wide .sp-hsp{min-width:90px}
+.sp-head.sp-tight .sp-hbar{flex-wrap:wrap;height:auto;min-height:40px;row-gap:0}  /* 1.9.2 (N4): a narrow pane: Follow-ups and Learned on a row, the model, the context, Credits and the menu on the next */
+.sp-head.sp-tight .sp-hl{flex:1 0 100%}
+.sp-head.sp-tight .sp-hsp{display:none}
+.sp-head.sp-tight .sp-hbar > .sa-top{margin-left:auto}
 .sp-graph .wbp-bridge{width:100%;height:100%}
 .sp-graph .wbp-closed{display:none}  /* the closed tasks are in the ⋯ menu */
 .sp-hl,.sp-hr{display:flex;align-items:center;gap:2px;min-width:0;flex:0 1 auto}

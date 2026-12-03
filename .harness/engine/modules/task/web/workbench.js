@@ -107,7 +107,10 @@ const WORKBENCH = (function () {
     // Super node rise between the two groups (`sp-wide`), a narrow one keeps them in their own row. The "Closed N" chip of the graph is in the ⋯ menu.
     const bar = h("div", {class: "sp-hbar"}, left, h("span", {class: "sp-hsp"}), right);
     const head = h("div", {class: "sp-head"}, bar, graph);
-    if (typeof ResizeObserver === "function") new ResizeObserver(() => { const width = head.getBoundingClientRect().width; head.classList.toggle("sp-wide", width >= 460); }).observe(head);
+    // 1.9.2 (N4, R9): the model chip and the context ring (the first marks of the right group, below) are wider than the room beside the Super node: the node rises only when the pane is wide enough for them as well, else it stays under the row.
+    const fitWide = () => { const width = head.getBoundingClientRect().width, marks = head.querySelector(".sa-top"); head.classList.toggle("sp-wide", width >= 460 + (marks && !marks.hidden ? marks.offsetWidth : 0)); head.classList.toggle("sp-tight", width < 440); };  // tight: the marks of the left group take a row of their own, so none is cut to a few letters
+    const wideWatch = typeof ResizeObserver === "function" ? new ResizeObserver(fitWide) : null;
+    if (wideWatch) wideWatch.observe(head);
     const pane = h("section", {class: "sp", "aria-label": t("super.name")}, head);
 
     // The battery of the super agent's Credits today; the numbers are read from the one super.js draws (see `readCost`). A click: the bill of the day and a recharge.
@@ -121,6 +124,8 @@ const WORKBENCH = (function () {
     // The menu (F15): History, Pop out, a line, Archive this chat.
     const moreBtn = h("button", {type: "button", class: "sp-ib sp-more", "aria-haspopup": "menu", "aria-expanded": "false", title: t("super.sp.more.tip"), "aria-label": t("super.sp.more")}, icon("dots"));
     right.append(batt, runtimeBtn, moreBtn);
+    const topMark = sv.querySelector(".sa-top");  // 1.9.2 (N4, R8): the Super agent's model and context ring (super.js draws it) stand just before the right group
+    if (topMark) { bar.insertBefore(topMark, right); if (wideWatch) wideWatch.observe(topMark); }
     const pop = h("div", {class: "wb-pop", role: "dialog", "aria-label": t("super.wb.batt.head"), hidden: ""});
 
     let cost = null, fresh = null, costObserver = null;  // cost: what super.js draws; fresh: the talk answer asked for the popover (replaces it until super.js draws again)

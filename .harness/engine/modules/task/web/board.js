@@ -642,7 +642,7 @@ function homeMark() {
   const search = searchBox.querySelector("input");
   const searchBtn = h("button", {type: "button", class: "ibtn line", "aria-label": t("br.search"), title: t("br.search.tip")}, uiIcon("search", 16));
   const filterBtn = h("button", {type: "button", class: "ibtn line", "aria-haspopup": "menu", "aria-expanded": "false", "aria-label": t("br.filters"), title: t("br.filters.tip")}, uiIcon("dots", 16));
-  const numbersMark = h("span", {class: "lt-stat", tabindex: "0", role: "img", "aria-label": t("br.numbers")}, uiIcon("chart", 16));
+  const numbersMark = h("span", {class: "lt-stat", tabindex: "0", role: "button", "aria-label": t("br.numbers")}, uiIcon("chart", 16));  // 1.9.2 (U6): the icon stays as it is; it is clickable (pointer, Enter, Space) and opens the window
   const chips = h("span", {class: "br-chips"});
   const filterLine = h("div", {class: "lt"}, newSlot, seg, searchBtn, searchBox, filterBtn, numbersMark, chips);
   searchBtn.addEventListener("click", () => { searchBox.hidden = false; searchBtn.hidden = true; HOVER.close(); search.focus(); });
@@ -659,21 +659,97 @@ function homeMark() {
     const usage = briefs.filter((brief) => brief.aiu !== null && brief.aiu !== undefined).map((brief) => brief.aiu);
     return {open: open.length, need: waiting.length, longest: waiting.length ? Math.max(...waiting.map((row) => row.waited_s || 0)) : 0, work: sum(briefs.map((brief) => brief.active_s || 0)), credits: usage.length ? sum(usage) : null};
   }
+  // 1.9.2 (U6): the card's first line is what today cost, closed tasks included (`/api/numbers`, asked when the card opens, kept for a minute); the five lines under it are the old ones and count open tasks only.
+  let todayKept = null;  // {credits, at}: the last answer for today
   function numbersCard() {
     const sumUp = totals();
     const one = (iconName, word, value, hot) => h("div", {class: "mn" + (hot ? " hot" : "")}, uiIcon(iconName, 14), h("span", null, word), h("b", null, value));
-    return h("div", {class: "minicard"}, cardHead(t("br.numbers")), one("list", t("br.numbers.open"), String(sumUp.open)), one("bell", t("br.numbers.need"), String(sumUp.need), sumUp.need > 0),
+    const first = h("span", null, todayKept ? t("br.num.today", {n: amount(todayKept.credits)}) : t("br.num.today", {n: "\u2026"}));
+    if (typeof SERVE !== "undefined" && (!todayKept || Date.now() - todayKept.at > 60000)) {
+      SERVE.call("/api/numbers", {period: "today"}, 30).then((answer) => {
+        if (!answer || answer.ok === false || typeof answer.credits !== "number") return;
+        todayKept = {credits: answer.credits, at: Date.now()};
+        first.textContent = t("br.num.today", {n: amount(answer.credits)});  // the card holds this node: it shows the number when it comes
+      }, () => { /* the line keeps what it had */ });
+    }
+    return h("div", {class: "minicard"}, cardHead(t("br.numbers")), h("div", {class: "mn nw-today"}, uiIcon("credits", 14), first), h("div", {class: "nw-rule"}),
+      one("list", t("br.numbers.open"), String(sumUp.open)), one("bell", t("br.numbers.need"), String(sumUp.need), sumUp.need > 0),
       one("history", t("br.numbers.longest"), sumUp.longest ? clock(sumUp.longest) : "–", sumUp.longest > 0), one("clock", t("br.numbers.work"), sumUp.work ? clock(sumUp.work) : "–"),
-      one("credits", t("br.numbers.credits"), sumUp.credits === null ? "–" : amount(sumUp.credits)), mute(t(current ? "br.numbers.rounds.current" : "br.numbers.rounds.all")));
+      one("credits", t("br.numbers.credits"), sumUp.credits === null ? "–" : amount(sumUp.credits)), mute(t(current ? "br.numbers.rounds.current" : "br.numbers.rounds.all")), mute(t("br.num.more")));
   }
   tipped(numbersMark, numbersCard);
-  // The board in numbers as a small window: from Cmd+K (the numbers mark is information only, not a button).
-  function numbersWindow() {
+  // The board in numbers as a window (U6): Today / 7 days / This month / Open tasks. The first three come from the server (`/api/numbers`, asked when the window opens or the period changes: the records and events of the
+  // tasks touched in the period, closed ones too); "Open tasks" is the card's own five numbers, drawn from the rows the board holds. The account's month is the avatar menu's own (ACCT).
+  const NUM_PERIODS = ["today", "week", "month", "open"];
+  function numbersWindow(start) {
     if (typeof SERVE === "undefined") return;
+    let period = NUM_PERIODS.includes(start) ? start : "today", token = 0;
+    const seg = h("div", {class: "lb-seg br-seg nw-seg", role: "group"});
+    const body = h("div", {class: "nw-body"});
+    const account = h("div", {class: "nw-acct", title: t("br.num.acct.tip"), hidden: ""});
     const close = h("button", {type: "button", class: "act"}, t("connections.close"));
-    const box = SERVE.dialog([h("h2", null, t("br.numbers")), numbersCard(), h("div", {class: "row win-foot"}, close)]);
+    const box = SERVE.dialog([h("h2", null, t("br.numbers")), seg, body, account, h("div", {class: "row win-foot"}, close)], false, {cls: "nw-win"});
     close.addEventListener("click", box.close);
+    const kpi = (iconName, word, value, tip) => h("div", {class: "nw-kpi", title: tip || value}, h("b", null, value), h("span", null, uiIcon(iconName, 13), word));
+    function drawSeg() {
+      seg.replaceChildren(...NUM_PERIODS.map((key) => {
+        const node = h("button", {type: "button", class: period === key ? "on" : "", "aria-pressed": String(period === key), title: key === "open" ? t("br.num.p.open.tip") : null}, t("br.num.p." + key));
+        node.addEventListener("click", () => { period = key; drawSeg(); load(); });
+        return node;
+      }));
+    }
+    const SPLIT = [["tasks", "br.num.s.tasks", "#4a6fa5"], ["super", "br.num.s.super", "#8e6bbf"], ["subs", "br.num.s.subs", "#d68910"]];
+    function drawOpen() {  // the old card's five numbers, for the open tasks
+      const sumUp = totals();
+      body.replaceChildren(h("div", {class: "nw-kpis n5"}, kpi("list", t("br.numbers.open"), String(sumUp.open)), kpi("bell", t("br.numbers.need"), String(sumUp.need)), kpi("history", t("br.numbers.longest"), sumUp.longest ? clock(sumUp.longest) : "\u2013"),
+        kpi("clock", t("br.numbers.work"), sumUp.work ? clock(sumUp.work) : "\u2013"), kpi("credits", t("br.numbers.credits"), sumUp.credits === null ? "\u2013" : amount(sumUp.credits))), mute(t(current ? "br.numbers.rounds.current" : "br.numbers.rounds.all")));
+    }
+    function drawPeriod(found) {
+      const split = found.split || {}, sum = (split.tasks || 0) + (split.super || 0) + (split.subagents || 0);
+      const parts = [["tasks", split.tasks || 0], ["super", split.super || 0], ["subs", split.subagents || 0]];
+      const bar = h("div", {class: "nw-split", role: "img", "aria-label": parts.map(([key, value], at) => t(SPLIT[at][1]) + " " + amount(value)).join(", ")}, ...parts.filter(([, value]) => value > 0).map(([key, value], at) => {
+        const meta = SPLIT.find((item) => item[0] === key);
+        return h("i", {style: "width:" + (100 * value / (sum || 1)).toFixed(2) + "%;background:" + meta[2], title: t("br.num.s.tip", {name: t(meta[1]), n: amount(value)})});
+      }));
+      const legend = h("div", {class: "nw-legend"}, ...parts.map(([key, value]) => { const meta = SPLIT.find((item) => item[0] === key); return h("span", null, h("i", {style: "background:" + meta[2]}), t(meta[1]) + " " + amount(value)); }));
+      const rows = (found.top || []).map((item) => {
+        const name = item.super ? h("span", {class: "nw-tn", title: t("br.num.top.super")}, "(" + t("br.num.top.super") + ")")
+          : h("a", {class: "nw-tn", href: "/task/" + encodeURIComponent(item.task), title: item.name}, item.name);
+        if (!item.super) name.addEventListener("click", (event) => { if (event.ctrlKey || event.metaKey || event.shiftKey) return; event.preventDefault(); box.close(); if (typeof TASKWIN !== "undefined" && TASKWIN.open) TASKWIN.open(item.task); else location.assign("/task/" + encodeURIComponent(item.task)); });
+        return h("div", {class: "nw-row"}, name, h("span", {class: "nw-tm", title: item.model || null}, String(item.model || "").replace(/^claude[- ]/i, "")), h("b", null, amount(item.credits)));
+      });
+      const none = t("br.num.top.none." + period);
+      body.replaceChildren(
+        h("div", {class: "nw-kpis"}, kpi("credits", t("br.num.k.credits"), amount(found.credits || 0)), kpi("clock", t("br.num.k.agent"), found.agent_s ? clock(found.agent_s) : "0"), kpi("hourglass", t("br.num.k.wait"), found.waited_s ? clock(found.waited_s) : "0"),
+          kpi("list", t("br.num.k.tasks"), String(found.tasks || 0), t("br.num.k.tasks.tip", {n: found.delivered || 0}))),
+        h("div", {class: "nw-sp"}, bar, legend),
+        h("div", {class: "nw-top"}, h("div", {class: "nw-toph"}, rows.length ? t("br.num.top." + period) : none), ...rows, found.more > 0 ? mute(t("br.num.top.more", {n: found.more})) : null),
+        ...(found.skipped > 0 ? [mute(t("br.num.skipped", {n: found.skipped}))] : []));  // (the native replaceChildren would write "null" for a part that is not there)
+    }
+    function load() {
+      const mine = ++token;
+      if (period === "open") { drawOpen(); return; }
+      body.replaceChildren(h("div", {class: "nw-wait"}, t("br.num.loading")));
+      SERVE.call("/api/numbers", {period}, 60).then((found) => {
+        if (mine !== token) return;
+        if (!found || found.ok === false) { body.replaceChildren(h("div", {class: "nw-wait bad"}, t("br.num.error"))); return; }
+        if (period === "today" && typeof found.credits === "number") todayKept = {credits: found.credits, at: Date.now()};
+        drawPeriod(found);
+      }, () => { if (mine === token) body.replaceChildren(h("div", {class: "nw-wait bad"}, t("br.num.error"))); });
+    }
+    function drawAccount() {  // the account's month, as the avatar menu shows it: it counts every use of the account, not only this board
+      if (typeof ACCT === "undefined") return;
+      ACCT.get(false).then((found) => {
+        const credits = found && found.state === "ok" && found.account ? found.account.credits : null;
+        if (!credits || !account.isConnected) return;
+        account.hidden = false;
+        account.replaceChildren(h("div", {class: "nw-acl"}, h("span", null, uiIcon("credits", 13), t("br.num.acct")), h("span", null, ...ACCT.line(found.account))), ACCT.bar(credits));
+      }, () => { /* no account line */ });
+    }
+    drawSeg(); load(); drawAccount();
   }
+  numbersMark.addEventListener("click", () => { HOVER.close(); numbersWindow("today"); });
+  numbersMark.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); HOVER.close(); numbersWindow("today"); } });
 
   function filterItems() {
     const count = (name) => rows.filter((row) => (name === "closed" ? row.status === "closed" : row.status !== "closed" && stateOf(row, live) === name)).length;

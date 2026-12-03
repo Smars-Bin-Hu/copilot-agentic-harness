@@ -23,21 +23,24 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
+import shutil
 import threading
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from core import ahp, config, copilot_events
+from core import messages as core_messages
 from core.paths import runtime_dir, utc_now
 from core.state import atomic_write
 
-from . import autorun_spend, superaccounts, supercontext, superhome, superact, superbrief, supercand, superexec, superjournal, superlearn, supermemory, supernames, superprompt, superroute, superskills, superstops, superundo, superview, taskreview, vslink
+from . import autorun_spend, chatctx, chatsend, superaccounts, supercontext, superhome, superact, superbrief, supercand, superexec, superjournal, superlearn, supermemory, supernames, superprompt, superroute, superskills, superstops, superundo, superview, taskreview, vslink
 
 MARKER = "/harness-super"  # the same as `modules/gate/superagent.MARKER`: the gate knows the chat by its first message
 AGENT_FILE = ".github/agents/super.agent.md"
@@ -45,6 +48,7 @@ MODEL_ID = "claude-haiku-5.5"
 APPROVE = "default"  # `config.autoApprove` of the host: the host's default (hook extension: no chat of the board runs on Allow all; the extension judges its calls)
 DIGEST_CHARS = 2000
 MAX_TEXT = 1000  # characters of what the person types
+MAX_EXTRA = 3000  # characters of what a queued sentence carries for the agent only (the reply-language line, the paths of attached files)
 MAX_QUEUED = 5  # sentences the person can type while a turn runs; more are refused (`queue-full`)
 MAX_QUEUE_CHARS = 3000  # and all of them together
 GUARDED = "unguarded"  # (hook extension) the link's refusal of a turn nobody could judge (`vslink._unguarded`): the person's words wait, and the page shows the guard's reason with its button
@@ -56,6 +60,10 @@ RECHARGES = (25, 50)  # the Credits one press of the recharge button adds
 EXTRA_MAX = 200.0  # the most a person can add in one day
 LOST_AFTER = 180.0  # seconds after which a turn that the chat does not show and that does not run is given up
 NANO = copilot_events.NANO
+LANG_LINES = {"en": "The person chose English for this reply: answer in English.", "zh": "The person chose Chinese for this reply: answer in Chinese."}  # 1.9.2 (N1): a fixed line after the words, only when the person picked a reply language in the options menu
+FILES_DIR = "super-files"  # in `.harness/runtime/`: the files the person attached to words for the super agent, one folder a day; the words name them by path
+FILES_KEEP_DAYS = 7
+FILES_ONLY = "Please look at the attached files."
 SUMMARY_ASK = "Give a short summary of what waits for me now, most urgent first."
 SUMMARY_SHOWN = "Summary of what waits"
 REPORT_ASK = "Give a progress report of the tasks that have a brief above."
@@ -247,6 +255,20 @@ def turn_text(turn: Dict[str, Any]) -> str:
     return "\n".join(str(part.get("content") or "").strip() for part in turn.get("responseParts") or [] if isinstance(part, dict) and part.get("kind") == "markdown" and str(part.get("content") or "").strip())
 
 
+def turn_use(turn: Dict[str, Any]) -> Dict[str, Any]:
+    """1.9.2 (N4): what a turn used, for the hover under its answer: `{model, in, out, cache}`, each only when the host gave it (a missing number is left out, never 0). `cache` is the part of `in` read from the cache."""
+    usage = turn.get("usage") if isinstance(turn.get("usage"), dict) else {}
+    out: Dict[str, Any] = {}
+    for key, name in (("inputTokens", "in"), ("outputTokens", "out"), ("cacheReadTokens", "cache")):
+        found = copilot_events.whole_number(usage.get(key))
+        if found is not None and found >= 0:
+            out[name] = found
+    model = usage.get("model")
+    if isinstance(model, str) and model.strip():
+        out["model"] = model.strip()[:80]
+    return out
+
+
 def turn_nano(turn: Dict[str, Any]) -> Optional[float]:
     usage = turn.get("usage") if isinstance(turn.get("usage"), dict) else {}
     meta = usage.get("_meta") if isinstance(usage.get("_meta"), dict) else {}
@@ -310,7 +332,7 @@ class Brain:
         base.update({key: found[key] for key in base if key in found})
         base["asks"] = [item for item in base["asks"] if superroute.valid(item)] if isinstance(base["asks"], list) else []
         base["says"] = [item for item in base["says"] if superroute.valid_say(item)] if isinstance(base["says"], list) else []
-        base["queued"] = [{"id": item["id"], "text": item["text"], "at": str(item.get("at") or ""), **({"picked": picked_of(item.get("picked"))} if picked_of(item.get("picked")) else {}), **({"redo": item["redo"]} if isinstance(item.get("redo"), str) and supermemory.CHANGE_ID.match(item["redo"]) else {})} for item in base["queued"] if isinstance(item, dict) and isinstance(item.get("id"), str) and isinstance(item.get("text"), str) and item["text"].strip()][:MAX_QUEUED] if isinstance(base["queued"], list) else []
+        base["queued"] = [{"id": item["id"], "text": item["text"], "at": str(item.get("at") or ""), **({"picked": picked_of(item.get("picked"))} if picked_of(item.get("picked")) else {}), **({"redo": item["redo"]} if isinstance(item.get("redo"), str) and supermemory.CHANGE_ID.match(item["redo"]) else {}), **({"extra": item["extra"][:MAX_EXTRA]} if isinstance(item.get("extra"), str) and item["extra"] else {})} for item in base["queued"] if isinstance(item, dict) and isinstance(item.get("id"), str) and isinstance(item.get("text"), str) and item["text"].strip()][:MAX_QUEUED] if isinstance(base["queued"], list) else []
         self.sent &= {item["id"] for item in base["queued"]}  # dropped from the file: nothing to remember any more
         base["queued"] = [item for item in base["queued"] if item["id"] not in self.sent]  # sent, and the file could not be written: not waiting, and never sent twice by this board
         base["extra"] = self.extra_of(base)
@@ -392,6 +414,9 @@ class Brain:
                     nano = turn_nano(turn)
                     if nano is not None:
                         rec["turn_nano"][item["turn"]] = nano
+                    use = turn_use(turn)
+                    if use:
+                        item["use"] = use  # 1.9.2 (N4): the hover under the answer says what the turn used
                     if not item.get("logged"):
                         item["logged"] = True  # the journal line of the turn is written once: the record remembers, also when the line could not be written
                         self.journal_turn(item, nano)
@@ -436,7 +461,8 @@ class Brain:
         else:
             queued = [item for item in queued[:next((place for place, item in enumerate(queued) if item.get("redo")), len(queued))]]  # the words before the first correction go together
         texts = [item["text"] for item in queued]
-        request = "Person asks: " + texts[0] if len(texts) == 1 else SEVERAL + "\n" + "\n".join(f"{index}) {text}" for index, text in enumerate(texts, 1))
+        extras = [str(item.get("extra") or "") for item in queued]  # 1.9.2 (N1): a sentence's reply-language line and file paths go to the agent with it
+        request = "Person asks: " + texts[0] + extras[0] if len(texts) == 1 else SEVERAL + "\n" + "\n".join(f"{index}) {text}{extra}" for index, (text, extra) in enumerate(zip(texts, extras), 1))
         if save:
             self.save(rec)  # what `sync` found is kept before `launch` loads the record again
         picks = [item["picked"] for item in queued if item.get("picked")]
@@ -505,9 +531,12 @@ class Brain:
                                   {item["turn"]: str(item.get("you") or "") for item in rec["exchanges"]})
             homes = {item["turn"]: item["home"] for item in rec["exchanges"] if isinstance(item.get("home"), dict)}
             fixes = supermemory.corrections(self.root) if homes else {}
+            uses = {item["turn"]: item["use"] for item in rec["exchanges"] if isinstance(item.get("use"), dict)}
             for message in messages:
                 if message["role"] == "agent":  # who gave it, and what it cost (None while not known)
                     message.update(layer="super", credits=superaccounts.credits_of(rec["turn_nano"].get(message["id"][:-len(":agent")])))
+                    if message["id"][:-len(":agent")] in uses:
+                        message["use"] = uses[message["id"][:-len(":agent")]]  # 1.9.2 (N4): model, tokens in / out, cache: the hover of the credits line
                     if message["id"][:-len(":agent")] in homes:  # what the answer changed in the home: counted by code from what was written, state read from the change now
                         message["home"] = supermemory.public(self.root, homes[message["id"][:-len(":agent")]], fixes)
             messages += [{"id": item["id"], "role": "you", "text": item["text"], "at": item["at"], "queued": True, **({"why": self.held} if self.held else {})} for item in rec["queued"]]  # waiting, after the exchanges
@@ -515,6 +544,7 @@ class Brain:
             state = "asleep" if not ready else "thinking" if self.running(rec) else "tired" if spent >= limit else "idle"
             self.poke(rec)
             out = {"state": state, "spent": round(spent, 3), "limit": limit, "base": base, "extra": extra, "acting": self.acting, "messages": messages, "asks": [superroute.public(item) for item in rec["asks"]], "says": list(rec["says"]), "accounts": superaccounts.totals(rec, 0)}
+            out["top"] = self.top(rec)  # 1.9.2 (N4): the model and the context of the super agent's own chat, for the top of its view
             out["lines"] = supercontext.shown_lines(self.root, rec["lines"], self.now().date().isoformat())  # step 17: lines made by code (a file edited outside, a name noted, a rule due for a look); the page puts them among the messages by `at`
             out["routines"] = superlearn.shown(self.root, self.now().date().isoformat())  # delivery 3: the routines the agent named (quick buttons); the page uses one with `{op: routine, name, task}` on `/api/super/learned`
             out["loops"] = self.loops.summary() if self.loops is not None else {"open": 0, "overdue": 0, "items": []}  # step 21: what the person waits for (code only)
@@ -526,6 +556,35 @@ class Brain:
             if away is not None:
                 out["away"] = away  # step 21: the block of the last return, until the person has read it
             return out
+
+    def top(self, rec: Dict[str, Any]) -> Dict[str, Any]:
+        """1.9.2 (N4, R8): what the top of the super view shows: `{model, name, effort, window, context, turns, new_turns, new_idle_min}`. `context` is `{used, window, percent}` as `chatctx.meter` gives it for the chat of a task (None until the chat
+        has a turn with usage, or when its window is not known: the page then shows an empty ring, never 0). The super agent leaves a chat after NEW_CHAT_IDLE seconds without a turn once it has NEW_CHAT_TURNS turns (`supercontext.new_chat_due`):
+        `turns` counts this chat's, so the hover can say how near that is. A helper: whatever fails leaves the fields empty."""
+        out: Dict[str, Any] = {"model": MODEL_ID, "name": "", "effort": None, "window": None, "context": None,
+                               "turns": sum(1 for item in rec.get("exchanges") or [] if isinstance(item, dict) and item.get("chat", rec.get("chat")) == rec.get("chat")),
+                               "new_turns": supercontext.NEW_CHAT_TURNS, "new_idle_min": supercontext.NEW_CHAT_IDLE // 60}
+        try:
+            models = list(getattr(self.link, "models", None) or [])
+            out["name"] = next((str(item.get("name") or "") for item in models if isinstance(item, dict) and item.get("id") == MODEL_ID), "")
+            view = self.link.super_view() if rec.get("chat") else None
+            state = view.get("state") if view else None
+            if isinstance(state, dict):
+                limits = dict(getattr(self.link, "limits", None) or {})
+                usage = chatctx.newest_usage(state)
+                model = str((usage or {}).get("model") or MODEL_ID)
+                out["model"] = model
+                if model != MODEL_ID:
+                    out["name"] = next((str(item.get("name") or "") for item in models if isinstance(item, dict) and item.get("id") == model), "")
+                out["effort"] = chatctx.effort(state, model)
+                out["window"] = chatctx.capacity(model, limits, chatctx.chosen_size(state, model))
+                found = chatctx.meter(state, limits)
+                if found:
+                    out["context"] = {"used": found["used"], "window": found["window"], "percent": found["percent"]}
+                    out["window"] = found["window"]
+        except Exception:  # noqa: BLE001 - the top is a helper: no fields, an empty ring
+            pass
+        return out
 
     def undoable(self, did: Dict[str, List[Dict[str, Any]]]) -> Dict[str, List[Dict[str, Any]]]:
         """The results of the turns with `undo` (and the state the journal says now: held, how it ended, undone), worked out from today's journal each time, so a page that was reloaded shows the right state.
@@ -695,7 +754,29 @@ class Brain:
                 return {"ok": False, "why": "error"}
             return {"ok": True}
 
-    def ask(self, text: Any, token: Any = None, picked: Any = None, redo: Any = None) -> Dict[str, Any]:
+    def keep_files(self, files: List[Dict[str, Any]]) -> List[Dict[str, str]]:
+        """1.9.2 (N1): write the attached files (checked by `chatsend.attachments`) under `.harness/runtime/super-files/<day>/` and answer `[{name, path, type}]` (`path` from the board's folder). Folders older than FILES_KEEP_DAYS go.
+        The super agent's turn is words only (the queue holds words), so the agent is told where to read each file. An OSError leaves the files out: the words still go."""
+        out: List[Dict[str, str]] = []
+        day = self.now().strftime("%Y%m%d")
+        base = runtime_dir(self.root) / FILES_DIR
+        folder = base / day
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            cutoff = (self.now() - timedelta(days=FILES_KEEP_DAYS)).strftime("%Y%m%d")
+            for old in base.iterdir():
+                if old.is_dir() and old.name.isdigit() and old.name < cutoff:
+                    shutil.rmtree(old, ignore_errors=True)
+            for item in files:
+                name = re.sub(r"[^A-Za-z0-9._ -]", "_", str(item["label"]))[-80:].strip(" .") or "file"
+                target = folder / f"{uuid.uuid4().hex[:6]}-{name}"
+                target.write_bytes(base64.b64decode(item["data"]))
+                out.append({"name": str(item["label"])[:80], "path": os.path.relpath(str(target), str(self.root)).replace(os.sep, "/"), "type": str(item["contentType"])})
+        except OSError:
+            return out
+        return out
+
+    def ask(self, text: Any, token: Any = None, picked: Any = None, redo: Any = None, lang: Any = None, files: Any = None) -> Dict[str, Any]:
         """The person's words go to the agent with the digest. `{ok: true}` or `{ok: false, why}`. Words the link refused because nobody could judge the turn (GUARDED) wait in the queue:
         `{ok: true, queued: true, id, why: unguarded, guard}`; `/api/guardon` sends them.
         `token`: the pairing token of the browser that typed; the newest is kept in memory only (`self.pairing`) for `run`. `picked`: `{ref, task}` when the person pressed a candidate button; anything else is dropped.
@@ -703,12 +784,28 @@ class Brain:
         words = str(text or "").strip()
         if redo or words.split(None, 1)[:1] == ["/redo"]:
             return self.correct(words, redo, token)
-        if not words:
+        try:
+            attached = chatsend.attachments(files)  # 1.9.2 (N1): the options menu's files; ValueError: file-count | file-big | file-bad
+        except ValueError as error:
+            return {"ok": False, "why": str(error)}
+        if lang not in (None, "") and lang not in LANG_LINES:
+            return {"ok": False, "why": "request"}
+        if not words and not attached:
             return {"ok": False, "why": "empty"}
         if len(words) > MAX_TEXT:
             return {"ok": False, "why": "long"}
         if isinstance(token, str) and token:
             self.pairing = token
+        extra, shown = "", words
+        if attached:
+            kept = self.keep_files(attached)
+            names = ", ".join(item["name"] for item in kept) or ", ".join(str(item["label"])[:80] for item in attached)
+            shown = (words + "\n" if words else "") + core_messages.text("super.ask.files", names=names)
+            if kept:
+                extra += "\n" + "The person attached these files (read them from the board's folder): " + "; ".join(f"{item['path']} ({item['type']})" for item in kept)
+        if lang in LANG_LINES:
+            extra += "\n" + LANG_LINES[lang]
+        extra = extra[:MAX_EXTRA]
         pick = picked_of(picked)
         with self.lock:
             rec = self.load()
@@ -719,7 +816,7 @@ class Brain:
             waiting = bool(rec["queued"])  # words already wait (they could not go out): these come after them
         guarded = False
         if not waiting:
-            done = self.turn("ask", "Person asks: " + words, words, words, pick)
+            done = self.turn("ask", "Person asks: " + (shown or words) + extra, shown, words, pick)
             guarded = done.get("why") == GUARDED  # nobody could judge the turn: the words wait (`/api/guardon` sends them once the person turned the extension on)
             if done.get("why") != "busy" and not guarded:
                 if done.get("ok"):
@@ -727,9 +824,9 @@ class Brain:
                 return done
         with self.lock:
             rec = self.load()
-            if len(rec["queued"]) >= MAX_QUEUED or sum(len(item["text"]) for item in rec["queued"]) + len(words) > MAX_QUEUE_CHARS:
+            if len(rec["queued"]) >= MAX_QUEUED or sum(len(item["text"]) for item in rec["queued"]) + len(shown) > MAX_QUEUE_CHARS:
                 return {"ok": False, "why": "queue-full"}
-            item = {"id": "q-" + uuid.uuid4().hex[:10], "text": words, "at": utc_now(), **({"picked": pick} if pick else {})}
+            item = {"id": "q-" + uuid.uuid4().hex[:10], "text": shown, "at": utc_now(), **({"picked": pick} if pick else {}), **({"extra": extra} if extra else {})}
             rec["queued"].append(item)
             self.save(rec)
             if guarded:

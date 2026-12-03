@@ -74,7 +74,7 @@ from core import company, programs as core_programs, reinstall, setup as core_se
 
 from . import chatrounds, testrecord
 from . import boardlook, boardstream, boardtopics, hookserve, judgeguard, taskparts
-from . import kbview
+from . import boardnumbers, kbview
 from . import thinkfacts, thinklevel
 from . import bundlejob, setupjob
 from . import taskfileedit
@@ -102,11 +102,11 @@ KNOWN_POST = frozenset((
     "/api/setup", "/api/shutdown", "/api/skill", "/api/status", "/api/steer", "/api/stop", "/api/subagents", "/api/super", "/api/super/ask", "/api/super/history",
     "/api/super/history/act", "/api/think", "/api/super/learned", "/api/super/loops", "/api/super/preview", "/api/super/pulse", "/api/super/recharge", "/api/super/route", "/api/super/seen", "/api/super/send",
     "/api/super/settings", "/api/super/day", "/api/super/talk", "/api/super/undo", "/api/super/unqueue", "/api/tell", "/api/term", "/api/title", "/api/undo", "/api/unqueue", "/api/verdict", "/api/void", "/api/wall",
-    "/api/wallfolder", "/api/wallpick", "/api/stream", "/api/state", "/api/notice", "/api/part", "/api/look",
+    "/api/wallfolder", "/api/wallpick", "/api/stream", "/api/state", "/api/notice", "/api/numbers", "/api/part", "/api/look",
 ))  # 1.9.x: the POST paths the handler answers; the meter names any other path `http POST other` (test_meter checks this list against the handler)
 READ_ONLY = frozenset((
     "/api/board", "/api/callrecord", "/api/cancel", "/api/company", "/api/connections", "/api/copilot-account", "/api/desk", "/api/doctor-again", "/api/extend", "/api/file", "/api/gh", "/api/held", "/api/kb", "/api/live", "/api/machine", "/api/meter",
-    "/api/look", "/api/notice", "/api/pair", "/api/part", "/api/reach", "/api/ready", "/api/reopen", "/api/rounds", "/api/shutdown", "/api/state", "/api/status", "/api/stream", "/api/super", "/api/super/history", "/api/super/preview",
+    "/api/look", "/api/notice", "/api/numbers", "/api/pair", "/api/part", "/api/reach", "/api/ready", "/api/reopen", "/api/rounds", "/api/shutdown", "/api/state", "/api/status", "/api/stream", "/api/super", "/api/super/history", "/api/super/preview",
     "/api/super/pulse", "/api/super/talk", "/api/super/seen", "/api/super/day", "/api/term", "/api/wall", "/api/wallfolder", "/api/wallpick",
 ))  # 1.9.x: the POST paths that change no task file, approval, queue or chat (they read, or change a setting of the person): the board calls `hub.touch()` after every other POST.
 # A path missing here costs a rebuild of every task each time it is called, so a path the pages poll (/api/desk, /api/super, /api/super/talk, /api/super/pulse) must never be missing.
@@ -3903,7 +3903,7 @@ def handler_for(board: Board) -> type:
             origin = self.headers.get("Origin", "")
             if not self.host_ok() or (origin and origin not in allowed_origins) or self.headers.get(HEADER) != "1":
                 return self.answer(403, {"error": say("serve.refused.request")})
-            limit = MAX_INBOX_BODY if urlparse(self.path).path in ("/api/inbox", "/api/intake") else MAX_FILES_BODY if urlparse(self.path).path in ("/api/send", "/api/steer", "/api/queue", "/api/create", "/api/super/send") else MAX_EDIT_BODY if urlparse(self.path).path == "/api/fileop" else MAX_SEND_BODY if urlparse(self.path).path == "/api/answer" else MAX_BODY
+            limit = MAX_INBOX_BODY if urlparse(self.path).path in ("/api/inbox", "/api/intake") else MAX_FILES_BODY if urlparse(self.path).path in ("/api/send", "/api/steer", "/api/queue", "/api/create", "/api/super/send", "/api/super/ask") else MAX_EDIT_BODY if urlparse(self.path).path == "/api/fileop" else MAX_SEND_BODY if urlparse(self.path).path == "/api/answer" else MAX_BODY
             try:
                 size = int(self.headers.get("Content-Length", "0"))
                 data = json.loads(self.rfile.read(min(size, limit)).decode("utf-8") or "{}") if 0 <= size <= limit else None
@@ -4271,7 +4271,7 @@ def handler_for(board: Board) -> type:
                 if not board.paired(self.token()):
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
                 try:
-                    return self.answer(200, board.brain.summary() if data.get("kind") == "summary" else board.brain.report(data.get("tasks") if isinstance(data.get("tasks"), list) and len(data["tasks"]) <= 8 and all(isinstance(one, str) for one in data["tasks"]) else None) if data.get("kind") == "report" else board.brain.ask(data.get("text"), self.token(), data.get("picked"), data.get("redo")))
+                    return self.answer(200, board.brain.summary() if data.get("kind") == "summary" else board.brain.report(data.get("tasks") if isinstance(data.get("tasks"), list) and len(data["tasks"]) <= 8 and all(isinstance(one, str) for one in data["tasks"]) else None) if data.get("kind") == "report" else board.brain.ask(data.get("text"), self.token(), data.get("picked"), data.get("redo"), data.get("lang"), data.get("files")))
                 except Exception as error:  # noqa: BLE001 - the page shows the refusal
                     return self.answer(500, {"error": str(error)})
             if path == "/api/super/learned":  # 2026-11-30: what the super agent has learned (its house rules, facts and skills): {op: list} reads; {op: undo | redo, change: "H<n>"} takes back or repeats one change it made to its home; {op: restore, item, version} puts an old version back; {op: delete, item} takes one item away; {op: restore-written, file} puts a file of the home back to what the board last wrote after an outside edit; {op: keep, item} pushes the review date of a rule or fact 90 days on; {op: unname, ref} removes a name noted; {op: trust-names} takes the names file as it is; {op: routine, name, task} uses a routine the agent learned (a card in trial, the steps at once when it is on) and {op: routine-go, name, task, card} presses the card. No model is called. {ok: true, ...} or {ok: false, why, reason}. It changes files of the home: the paired browser only, as /api/super/history/act is
@@ -4404,6 +4404,13 @@ def handler_for(board: Board) -> type:
                 try:
                     return self.answer(200, superday.day(board.root, data.get("day"), data.get("lang") if isinstance(data.get("lang"), str) else None))
                 except Exception as error:  # noqa: BLE001 - the page shows it could not read
+                    return self.answer(500, {"error": str(error)})
+            if path == "/api/numbers":  # 1.9.2 (U6): the board in numbers over a period ({period: today | week | month}): {ok: true, credits, agent_s, waited_s, tasks, delivered, split, top, ...} or {ok: false, why: period}. It reads the records and events files of the tasks touched in the period, closed ones too: asked by the window only. The paired browser only
+                if not board.paired(self.token()):
+                    return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
+                try:
+                    return self.answer(200, boardnumbers.window(board.root, data.get("period"), board.brain))
+                except Exception as error:  # noqa: BLE001 - the window says it could not read
                     return self.answer(500, {"error": str(error)})
             if path == "/api/super/pulse":  # 1.8.47: a mark of the bound chats from memory, asked often; the page runs its full /api/super poll when the mark changes
                 try:

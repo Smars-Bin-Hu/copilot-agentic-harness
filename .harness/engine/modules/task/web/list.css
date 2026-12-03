@@ -37,7 +37,7 @@ html.br-board main.br-main{max-width:1180px;margin:0 auto;padding:0 28px 56px}
 .lt .br-srch{position:relative;display:inline-flex;align-items:center}
 .lt .br-srch svg{position:absolute;left:11px;color:var(--soft);pointer-events:none}
 .lt .br-srch input{width:220px;height:34px;padding-left:32px;font-size:14px}
-.lt-stat{display:inline-grid;place-items:center;width:34px;height:34px;color:var(--soft);cursor:default;border-radius:12px}
+.lt-stat{display:inline-grid;place-items:center;width:34px;height:34px;color:var(--soft);cursor:pointer;border-radius:12px}
 .lt-stat:hover,.lt-stat:focus-visible{color:var(--ink)}
 .br-chips{display:inline-flex;gap:6px;flex-wrap:wrap}.br-chips .chip svg{margin-left:2px}
 .br-pick{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0 0;padding:7px 12px;border:1px solid var(--line2);border-radius:14px;background:var(--card)}
@@ -188,3 +188,33 @@ html.br-board main.br-main{padding-bottom:132px}
 @container brl (max-width:560px){.br-sub{flex-wrap:wrap}}
 .br-menu .br-mi{color:var(--soft)}
 .sysi.ok{color:var(--good)}
+
+/* 1.9.2 (U6): the board in numbers: the first line of the hover card (what today cost), and the window the chart icon opens. */
+.minicard .nw-today{grid-template-columns:16px 1fr}
+.minicard .nw-rule{border-top:1px solid var(--line);margin:0}
+.dialog.nw-win{width:min(620px,calc(100vw - 24px));display:grid;gap:14px;align-content:start}
+.nw-win .nw-seg{justify-self:start;margin-top:0}
+.nw-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.nw-kpis.n5{grid-template-columns:repeat(3,minmax(0,1fr))}  /* the old card's five numbers: three and two, none cut */
+.nw-kpi{border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-width:0}
+.nw-kpi b{display:block;font-size:17px;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nw-kpi span{display:inline-flex;gap:4px;align-items:center;font-size:12px;color:var(--soft);max-width:100%}
+.nw-sp{display:grid;gap:6px}
+.nw-split{display:flex;height:10px;border-radius:999px;overflow:hidden;background:var(--track)}
+.nw-split i{display:block;min-width:2px}
+.nw-legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--soft)}
+.nw-legend span{display:inline-flex;align-items:center;gap:5px}
+.nw-legend i{width:9px;height:9px;border-radius:2px;display:inline-block}
+.nw-top{display:grid;gap:6px}
+.nw-toph{font-size:12px;color:var(--soft)}
+.nw-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px 12px;align-items:center;font-size:13px}
+.nw-tn{color:inherit;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+a.nw-tn{text-decoration:underline}
+.nw-tm{font-size:12px;color:var(--soft);white-space:nowrap}
+.nw-row b{text-align:right;font-variant-numeric:tabular-nums}
+.nw-acct{display:grid;gap:4px;font-size:12.5px}
+.nw-acl{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.nw-acl > span{display:inline-flex;gap:4px;align-items:center}
+.nw-wait{color:var(--soft);font-size:13px;padding:18px 0}
+.nw-wait.bad{color:var(--bad)}
+@media (max-width:560px){.nw-kpis,.nw-kpis.n5{grid-template-columns:repeat(2,minmax(0,1fr))}.nw-row{grid-template-columns:minmax(0,1fr) auto}.nw-tm{display:none}}

@@ -20,6 +20,7 @@
   },
   "board.js": {
    "/api/act": 1,
+   "/api/numbers": 2,
    "/api/void": 1
   },
   "bot3d.js": {},
@@ -879,6 +880,11 @@
    },
    "/api/notice": {
     "no_caller": "sent by the `harness` command (no pairing on purpose), not by a page"
+   },
+   "/api/numbers": {
+    "callers": [
+     "board.js"
+    ]
    },
    "/api/pair": {
     "callers": [

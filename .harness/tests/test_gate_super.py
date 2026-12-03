@@ -49,6 +49,20 @@ class MarkTests(SuperCase):
             self.assertFalse(self.refused(self.call(name, "create_file", filePath="x.txt")))
 
 
+class AttachedFilesTests(SuperCase):
+    """1.9.2 (N1): the person attaches files to words for the Super agent; the board keeps them in `.harness/runtime/super-files/<day>/` and names the paths to the agent. The agent must be able to READ them (the gate lets a marked
+    session read), and nothing next to them: the pending approval codes and the service file of the hooks stay secret to it."""
+
+    def test_the_agent_reads_a_file_it_was_told_about_and_cannot_write_there(self) -> None:
+        for tool, given in (("read_file", {"filePath": ".harness/runtime/super-files/20261203/ab12cd-shot.png"}), ("Read", {"file_path": ".harness/runtime/super-files/20261203/ab12cd-notes.txt"})):
+            self.assertFalse(self.refused(self.call(SUPER, tool, **given)), tool)
+        self.assertTrue(self.refused(self.call(SUPER, "create_file", filePath=".harness/runtime/super-files/20261203/new.txt")))
+
+    def test_the_secret_files_next_to_it_are_still_secret(self) -> None:
+        out = self.call(SUPER, "read_file", filePath=".harness/runtime/action-approvals.json")
+        self.assertEqual(self.decision(out), "deny")
+
+
 class RefusedTests(SuperCase):
     def test_writes_are_refused(self) -> None:
         for tool, given in (("create_file", {"filePath": "a.txt"}), ("replace_string_in_file", {"filePath": "a.txt"}), ("Write", {"path": "a.txt"}), ("Edit", {"path": "a.txt"})):

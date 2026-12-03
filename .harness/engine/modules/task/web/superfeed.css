@@ -60,3 +60,11 @@
 .hold-badge{position:absolute;display:inline-flex;align-items:center;justify-content:center;bottom:0;right:0;width:12px;height:12px;border-radius:50%;background:var(--card);border:1px solid var(--line2);color:var(--soft);cursor:help}
 .hold-badge .spin{margin:0;width:8px;height:8px}
 .sa-mate>.hold-badge{top:2px;bottom:auto;right:2px;width:14px;height:14px}
+
+/* 1.9.2 (N4): the line under an answer, outside its bubble: the judgment mark and the Credits it cost (icon and number); the hover is the model, the tokens and the cache. */
+.sf-mark{align-self:auto;display:flex;align-items:center;gap:8px;margin:3px 0 0 4px;font-size:11.5px;color:var(--soft);cursor:help}
+.sf-mark[hidden]{display:none}
+.sf-cost{display:inline-flex;align-items:center;gap:3px}
+.sf-cost svg{flex:none}
+.sf-judg{font-size:11.5px;line-height:1}
+.sf-local .sf-mark{display:flex;margin-top:3px;text-align:left}

@@ -585,3 +585,31 @@ a.sa-task:hover{text-decoration:underline}
 .sa-row.handled .sa-what,.sa-row.handled .sa-nwords{opacity:.75}
 .sa-noundo{font-size:12px;color:var(--soft);cursor:help}
 .sa-help{align-self:center}
+
+/* 1.9.2 (N4; R1, R4, R8): the Super chat as a minimal chat app. The person is the round account avatar on the right, the Super agent its square robot mark on the left (the rail's own dark square),
+   no name or time on a message; a centred grey line says the time between two messages only after 5 minutes or a new day; one small line under an answer says what it cost. */
+.sa-row{align-items:flex-start}
+.sa-row.me > .sa-bub{align-self:flex-start}
+.sa-av{width:30px;height:30px;border-radius:50%;flex:none;display:grid;place-items:center;overflow:hidden;background:var(--btn);color:var(--btn-ink);font:700 11px/1 var(--sans);letter-spacing:.02em;cursor:default}
+.sa-av img{width:100%;height:100%;object-fit:cover;display:block}
+.sa-mini.sa-bot{width:30px;height:30px;border-radius:9px;border:1px solid var(--line2);background:var(--robot-visor);overflow:hidden}
+.sa-mini.sa-bot.hot{border-color:var(--hot-dot)}
+.sa-bot .robot{width:22px;height:auto}
+.sa-col{display:grid;min-width:0;max-width:min(540px,100%);gap:0}
+.sa-col > .sa-bub{max-width:100%}
+.sa-ts{text-align:center;font-size:11.5px;color:var(--soft);padding:2px 0 8px;font-variant-numeric:tabular-nums;cursor:default}
+.sa-ts:first-child{padding-top:0}
+@media (max-width:560px){.sa-mini.sa-bot,.sa-av{width:24px;height:24px;font-size:10px}.sa-mini.sa-bot{display:grid}.sa-bot .robot{width:17px}.sa-row{gap:6px}}  /* the round task faces go at this width, the two faces of the chat stay */
+
+/* 1.9.2 (N4, R8): the model chip and the context ring at the top of the Super view (the look of the task page's U1 marks). */
+.sa-top{display:inline-flex;align-items:center;gap:6px;flex:none;min-width:0;margin-top:9px}
+.sa-top[hidden]{display:none}
+.sp-hbar > .sa-top{margin:0 4px 0 0}
+.sa-mchip{display:inline-block;box-sizing:border-box;height:24px;line-height:22px;padding:0 9px;border:1px solid var(--line2);border-radius:999px;font-size:12px;color:var(--ink);white-space:nowrap;cursor:help}
+.sa-mex{color:var(--soft)}
+.sa-mctx{display:inline-flex;align-items:center;gap:4px;font-size:12px;cursor:help;font-variant-numeric:tabular-nums}
+.sa-mctx .st-ring{width:18px;height:18px}
+.sa-mctx b{font-weight:600}.sa-mctx b.warn{color:var(--hot)}.sa-mctx b.bad{color:var(--bad)}
+.sa-mctx.none .st-track{stroke-dasharray:none}
+.sa-mnone{color:var(--soft)}
+@media (max-width:900px){.sa-mex{display:none}}

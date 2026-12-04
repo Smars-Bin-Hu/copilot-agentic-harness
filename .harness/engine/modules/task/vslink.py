@@ -197,6 +197,14 @@ def _clock_of(stamp: Any) -> str:
         return "-"
 
 
+def _stamp(value: Any) -> Optional[float]:
+    """An ISO time as epoch seconds, or None (not a time)."""
+    try:
+        return datetime.datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
 def guard_view(guard: Dict[str, Any]) -> Dict[str, Any]:
     """What the page is given of a guard record: the record and `reason`, the sentence for it (the board's words, in the language of the board). `state` is `off` for a send that was not made (`why`: off, policy, missing,
     changed) and the stop (nostart, lost, unjudged) otherwise."""
@@ -348,7 +356,7 @@ class VsLink:
         self.reclaim_kept: Optional[Tuple[int, int, int]] = None  # what the file says now: (unwanted, over, spare)
         self.reclaim_kept_at = 0.0
         self.ext_starting: Dict[str, Tuple[float, str]] = {}  # ext-startup: session of a new chat -> (monotonic start, chat): its extension may still be starting (`_ext_slot`)
-        self.guards: Dict[str, Dict[str, Any]] = {}  # (hook extension) task (or SUPER_KEY) -> {state: off|nostart|lost|unjudged, why, at, call}: why the board refused or stopped; cleared by the next send that goes out; memory only
+        self.guards: Dict[str, Dict[str, Any]] = {}  # (hook extension) task (or SUPER_KEY) -> {state: off|nostart|lost|unjudged, why, at, call, chat}: why the board refused or stopped; cleared by the next send that goes out, and read only through `_guard_live` (dropped when a later turn started or another chat is bound); memory only
         self.guard_at = 0.0
         self.guard_poke = False  # the presence changed: look at once
         self.recent: Dict[str, Any] = {}  # (1.9.x) channel -> deque of (arrival number, action): what the quick lane applied lately, for `_caught_up`
@@ -398,14 +406,16 @@ class VsLink:
                 if task in self.shown and time.monotonic() - self.lost_at < KEEP_SHOWN:
                     return dict(self.shown[task], kept=True)
                 gone: Dict[str, Any] = {"bound": False, "why": self.unbound.get(task, "") if self.ready else self.why}
-                if task in self.guards:
-                    gone["guard"] = guard_view(self.guards[task])
+                guard = self._guard_live(task)
+                if guard:
+                    gone["guard"] = guard_view(guard)
                 return gone
             summary = self.sessions.get(binding["session"]) or {}
             cached = self.chats.get(binding["chat"]) or self.rested.get(binding["chat"]) or {}
             out: Dict[str, Any] = {"bound": True, "how": binding.get("how", ""), "title": str(summary.get("title") or binding.get("title") or ""), "state": chat_state(summary, cached)}
-            if task in self.guards:
-                out["guard"] = guard_view(self.guards[task])  # (hook extension) why the board refused to send or stopped the turn, until the next send goes out
+            guard = self._guard_live(task)
+            if guard:
+                out["guard"] = guard_view(guard)  # (hook extension) why the board refused to send or stopped the turn, until the chat moves on (a send of the board, a turn of anyone, another chat bound)
             if cached.get("state"):
                 if out["state"] == "error":
                     out["error"] = ahp.last_error(cached["state"])  # 1.8.4: what the last turn failed with, and whether Try again can run it (the super view)
@@ -1000,7 +1010,7 @@ class VsLink:
     def guard_of(self, key: str) -> Dict[str, Any]:
         """What the guard says of a chat or a task being made (`state`, `why`, ...), or {}."""
         with self.lock:
-            return dict(self.guards.get(key) or {})
+            return dict(self._guard_live(key) or {})
 
     def take_refused(self, task: str) -> Optional[Dict[str, Any]]:
         """The message of the send the guard refused for `task` (once), or None."""
@@ -1023,7 +1033,7 @@ class VsLink:
 
     def _guard_mark(self, task: str) -> str:
         """(under the lock) the part of a pulse that says the guard has something to say about the task, so the rows and the page are built again when it changes."""
-        guard = self.guards.get(task)
+        guard = self._guard_live(task)
         return ":g" + str(guard["state"]) + str(guard["why"])[:12] if guard else ""
 
     def pulses(self) -> Dict[str, str]:
@@ -1623,13 +1633,42 @@ class VsLink:
         self.guard_poke = True
         self.wake.set()
 
+    def _chat_id_of(self, key: str) -> str:
+        """(under the lock) the chat the task (or SUPER_KEY, or a task being made) is bound to now, or ''."""
+        if key == SUPER_KEY:
+            return str((self.super_chat or {}).get("chat") or "")
+        binding = self.bound.get(key)
+        if binding:
+            return str(binding.get("chat") or "")
+        return next((str(made.get("chat") or "") for made in self.created if made.get("name") == key and made.get("chat")), "")
+
+    def _guard_live(self, key: str) -> Optional[Dict[str, Any]]:
+        """1.9.3: (under the lock) the guard record of the key if it is still true, else None (and it is dropped). What the board said of a refusal or a stop holds until the chat moves on: whoever sent it
+        (the person in VS Code, the agent going on, a send path that does not clear), a turn that started after the record's `at`, or another chat bound to the task, ends it. The one place every reader goes
+        through (the row and the page by `chat_of`, `_guard_mark` for the pulse, `guard_of` for the Super cards and the new-task rows). Nothing newer: the record stays, the person must see why the turn stopped."""
+        guard = self.guards.get(key)
+        if not guard:
+            return None
+        chat = self._chat_id_of(key)
+        moved = bool(chat) and "chat" in guard and guard["chat"] != chat  # another chat than the one the mark was made for (a new chat, or one bound some other way)
+        state = (self.chats.get(chat) or {}).get("state") if chat and not moved else None
+        if isinstance(state, dict):
+            at = _stamp(guard.get("at"))
+            turns = [turn for turn in [(state.get("turns") or [None])[-1], state.get("activeTurn")] if isinstance(turn, dict)]
+            moved = at is not None and any((_stamp(turn.get("startedAt")) or 0.0) > at for turn in turns)
+        if moved:
+            del self.guards[key]
+            self.dirty = True
+            return None
+        return guard
+
     def _guard_record(self, key: str, state: str, why: str, call: str = "", **more: Any) -> None:
         with self.lock:
-            self.guards[key] = {"state": state, "why": why, "at": utc_now(), "call": call, **more}
+            self.guards[key] = {"state": state, "why": why, "at": utc_now(), "call": call, "chat": self._chat_id_of(key), **more}
             self.dirty = True
 
     def _guard_clear(self, key: str) -> None:
-        """A send went out: what the board said about the last refusal or stop of this chat is no longer true."""
+        """A send went out: what the board said about the last refusal or stop of this chat is no longer true (a turn the board did not send ends it in `_guard_live`)."""
         with self.lock:
             if self.guards.pop(key, None) is not None:
                 self.dirty = True

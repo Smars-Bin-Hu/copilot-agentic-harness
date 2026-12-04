@@ -66,7 +66,7 @@
       "verb": "destroy"
     },
     {
-      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*pr\\s+(?:list|show)\\b",
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*pr\\s+(?:list|show|defaults|reviewers)\\b",
       "verb": "read"
     },
     {
@@ -110,8 +110,9 @@
     "source": "\\bpr\\s+create\\b.*?(?<![\\w-])--source[\\s=]+[\\\"']?((?<=\\\")[^\\\"]*|(?<=')[^']*|[^\\s\\\"']+)",
     "target": "\\bpr\\s+(?:create|complete)\\b.*?(?<![\\w-])--target[\\s=]+[\\\"']?((?<=\\\")[^\\\"]*|(?<=')[^']*|[^\\s\\\"']+)",
     "repo": "\\bpr\\s+(?:create|list)\\b.*?(?<![\\w-])--repo[\\s=]+[\\\"']?((?<=\\\")[^\\\"]*|(?<=')[^']*|[^\\s\\\"']+)",
-    "work item": "\\bpr\\s+(?:create|link)\\b.*?(?<![\\w-])--work-item[\\s=]+[\\\"']?(\\d+)",
-    "merge": "\\bpr\\s+complete\\b.*?(?<![\\w-])--merge-type[\\s=]+[\\\"']?((?<=\\\")[^\\\"]*|(?<=')[^']*|[^\\s\\\"']+)"
+    "work item": "(?<![\\w-])--work-item[\\s=]+[\\\"']?(\\d+)",
+    "merge": "\\bpr\\s+complete\\b.*?(?<![\\w-])--merge-type[\\s=]+[\\\"']?((?<=\\\")[^\\\"]*|(?<=')[^']*|[^\\s\\\"']+)",
+    "reviewers": "(?<![\\w-])--reviewer[\\s=]+[\\\"']?((?<=\\\")[^\\\"]*|(?<=')[^']*|[^\\s\\\"']+)"
   },
   "rules": {
     "none": {

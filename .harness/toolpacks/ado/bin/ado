@@ -8,7 +8,7 @@ VS Code was started with.
 
 Reads    me, item, items, comments, history, links, attachments, queries, query, tags, types, states, fields, areas, iterations,
          pipelines, pipeline, runs, run, why, log, artifacts, tests, changes, releases, release
-         pr list, pr show
+         pr list, pr show, pr defaults, pr reviewers
 Writes   comment, update, create, link, unlink, attach     (the gate holds them; a write to an item the task is not linked to is refused)
          pr create, pr update, pr comment, pr link, pr complete   (held the same way; `pr complete` has no option that skips the branch policies)
 Exec     queue, cancel, retry, deploy                       (the gate holds them like a write: the person approves each on the task page)
@@ -32,6 +32,7 @@ import urllib.request
 from datetime import date, datetime
 from pathlib import Path
 
+PR_REVIEWERS_FILE = ("tools", "ado", "pr-reviewers.json")  # in `company/` of the knowledge base: the approvers of pull requests, as Azure DevOps names them
 RESOURCE = "499b84ac-1321-427f-aa17-267ca6975798"  # Azure DevOps itself
 CLOUD = "https://dev.azure.com"
 API = "7.1"
@@ -137,6 +138,7 @@ class Ado:
         # the cloud keeps releases on another host; a server has them beside the rest
         self.rm = f"https://vsrm.dev.azure.com/{org}/{project}/_apis/" if base == CLOUD else self.api
         self.web = f"{base}/{org}/{project}"
+        self.ids = f"https://vssps.dev.azure.com/{org}/_apis/" if base == CLOUD else f"{base}/{org}/_apis/"  # identities: the cloud keeps them on another host
         self._header = ""
 
     def header(self) -> str:
@@ -1026,6 +1028,194 @@ def pr_line(found: dict) -> str:
     return f"{short_branch(found.get('sourceRefName'))} -> {short_branch(found.get('targetRefName'))}"
 
 
+GUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+POLICY_TYPES = {"fd2167ab-b0be-447a-8ec8-39368250530e": "required reviewers", "fa4e907d-c16b-4a4c-9dfa-4906e5d171dd": "minimum reviewers", "40e92b44-2fe1-4dd6-b3d8-74a9c21d0c6e": "work item linking"}
+
+
+def identity_of(ado: Ado, who_text: str) -> dict:
+    """A person for a reviewer: an identity id as it is, else a name or an email looked up in the identities of the organization. Refuses when nobody or more than one person fits."""
+    text = who_text.strip()
+    if GUID.match(text):
+        return {"id": text, "name": text}
+    rows = ado.call("GET", ado.ids + "identities", {"searchFilter": "General", "filterValue": text, "queryMembership": "None", "api-version": API}).get("value") or []
+    people = [row for row in rows if not row.get("isContainer") and row.get("isActive", True)]
+
+    def account(row):
+        return str(((row.get("properties") or {}).get("Account") or {}).get("$value") or row.get("customDisplayName") or "")
+
+    def name(row):
+        return str(row.get("providerDisplayName") or row.get("customDisplayName") or account(row))
+
+    exact = [row for row in people if text.lower() in (account(row).lower(), name(row).lower())]
+    found = exact or (people if len(people) == 1 else [])
+    if len(found) == 1:
+        return {"id": str(found[0]["id"]), "name": name(found[0])}
+    if not people:
+        raise Stop(f"no person named {text} in {ado.conn['org']}: ask the person for the reviewer's name or email as Azure DevOps has it (never make one up)")
+    raise Stop(f"{text} fits more than one person ({'; '.join(name(row) + ' <' + account(row) + '>' for row in (exact or people)[:8])}): pass the email of the one the person means")
+
+
+EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def kb_file(ado: Ado):
+    """The file of the approvers in the knowledge base (`company/tools/ado/pr-reviewers.json`), or None when there is none."""
+    try:
+        root = ado.conn.get("root") or harness_root()
+    except Stop:
+        return None
+    sys.path.insert(0, str(root / ".harness" / "engine"))
+    try:
+        from core import targets  # noqa: PLC0415 - the harness's own knowledge base lookup
+
+        folder = targets.company_folder(root)
+    except Exception:  # noqa: BLE001 - no knowledge base is "not set"
+        return None
+    path = folder.joinpath(*PR_REVIEWERS_FILE) if folder else None
+    return path if path and path.is_file() else None
+
+
+def checked_entry(name: str, entry, where: str) -> dict:
+    """One entry of the file (`default` or a repository), strictly: any unknown key, a reviewer without a `uniqueName` or with a bad email, a wrong type is an error that names the file and the entry."""
+    if not isinstance(entry, dict):
+        raise Stop(f"{name}: {where} must be an object")
+    unknown = sorted(set(entry) - {"reviewers", "workItemRequired"})
+    if unknown:
+        raise Stop(f"{name}: {where} has unknown key(s) {', '.join(unknown)} (it takes reviewers and workItemRequired)")
+    if "workItemRequired" in entry and not isinstance(entry["workItemRequired"], bool):
+        raise Stop(f"{name}: {where}.workItemRequired must be true or false")
+    rows = entry.get("reviewers", [])
+    if not isinstance(rows, list):
+        raise Stop(f"{name}: {where}.reviewers must be a list")
+    out = []
+    for at, row in enumerate(rows):
+        here = f"{where}.reviewers[{at}]"
+        if not isinstance(row, dict):
+            raise Stop(f"{name}: {here} must be an object")
+        bad = sorted(set(row) - {"displayName", "uniqueName", "isRequired"})
+        if bad:
+            raise Stop(f"{name}: {here} has unknown key(s) {', '.join(bad)} (it takes displayName, uniqueName, isRequired)")
+        unique = row.get("uniqueName")
+        if not isinstance(unique, str) or not unique.strip():
+            raise Stop(f"{name}: {here} has no uniqueName (the email as Azure DevOps shows it)")
+        if not EMAIL.match(unique.strip()):
+            raise Stop(f"{name}: {here}.uniqueName {unique!r} is not an email")
+        if "displayName" in row and not (isinstance(row["displayName"], str) and row["displayName"].strip()):
+            raise Stop(f"{name}: {here}.displayName must be text")
+        if "isRequired" in row and not isinstance(row["isRequired"], bool):
+            raise Stop(f"{name}: {here}.isRequired must be true or false")
+        out.append({"displayName": str(row.get("displayName") or unique).strip(), "uniqueName": unique.strip(), "isRequired": bool(row.get("isRequired", False))})
+    return {"reviewers": out, "workItemRequired": entry.get("workItemRequired")}
+
+
+def kb_reviewers(ado: Ado, repo: dict) -> dict:
+    """The approvers for a repository from the knowledge base file: `{reviewers: [{displayName, uniqueName, isRequired}], work_item_required: bool or None, source: path or ""}`. A repository entry replaces `default`.
+    A file with anything wrong in it is refused as a whole: nothing of it is used."""
+    path = kb_file(ado)
+    if not path:
+        return {"reviewers": [], "work_item_required": None, "source": ""}
+    name = str(path)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise Stop(f"{name} cannot be read: {error}") from None
+    if not isinstance(data, dict):
+        raise Stop(f"{name}: the file must be a JSON object")
+    unknown = sorted(set(data) - {"schema_version", "default", "repos"})
+    if unknown:
+        raise Stop(f"{name}: unknown key(s) {', '.join(unknown)} (it takes schema_version, default and repos)")
+    if data.get("schema_version") != 1:
+        raise Stop(f"{name}: schema_version must be 1")
+    default = checked_entry(name, data.get("default", {}), "default")
+    repos = data.get("repos", {})
+    if not isinstance(repos, dict):
+        raise Stop(f"{name}: repos must be an object")
+    checked = {str(key).lower(): checked_entry(name, value, f"repos.{key}") for key, value in repos.items()}  # every entry is checked, the one used or not
+    mine = next((checked[key] for key in (str(repo.get("name", "")).lower(), str(repo.get("id", "")).lower()) if key in checked), None)
+    use = mine if mine is not None else default
+    return {"reviewers": use["reviewers"], "work_item_required": use["workItemRequired"], "source": name, "entry": "repos." + str(repo.get("name")) if mine is not None else "default"}
+
+
+def reviewers_of(ado: Ado, args, kb: list = None) -> list:
+    """The reviewers a command names, as `[{id, name, isRequired}]` (each person once). A name or an email that is one of the knowledge base file's takes that entry (its `uniqueName`, its `isRequired`)."""
+    out = {}
+    known = {}
+    for row in kb or []:
+        known[row["displayName"].lower()] = row
+        known[row["uniqueName"].lower()] = row
+    for text in args.reviewer or []:
+        entry = known.get(text.strip().lower())
+        one = identity_of(ado, entry["uniqueName"] if entry else text)
+        out[one["id"]] = {"id": one["id"], "name": entry["displayName"] if entry else one["name"], "isRequired": bool(args.required) or bool(entry and entry["isRequired"])}
+    return list(out.values())
+
+
+def pr_defaults_of(ado: Ado, repo: dict, target: str) -> dict:
+    """What a pull request into `target` of this repository needs. `reviewers` and `source`: the approvers in the knowledge base file (`kb_reviewers`). `needs_reviewer` and `needs_work_item`: from the branch policies when
+    they can be read (`from_policy`); else the work item is needed unless the file says `workItemRequired: false`, and a reviewer is not asked for before sending (the server's refusal is shown)."""
+    kb = kb_reviewers(ado, repo)
+    result = {"reviewers": kb["reviewers"], "source": kb["source"], "entry": kb.get("entry", ""), "needs_reviewer": False, "needs_work_item": kb["work_item_required"] is not False, "from_policy": False, "policies": []}
+    try:
+        rows = ado.call("GET", ado.api + "policy/configurations", {"repositoryId": repo.get("id"), "refName": branch_ref(target), "api-version": API}).get("value")
+    except Stop:
+        rows = None
+    if rows is None:
+        return result
+    wanted = branch_ref(target)
+    applying = []
+    for row in rows:
+        kind = POLICY_TYPES.get(str((row.get("type") or {}).get("id", "")).lower())
+        if not kind or not row.get("isEnabled", True) or not row.get("isBlocking", True):
+            continue
+        for scope in (row.get("settings") or {}).get("scope") or []:
+            same_repo = not scope.get("repositoryId") or str(scope.get("repositoryId")).lower() == str(repo.get("id", "")).lower()
+            ref = scope.get("refName")
+            same_ref = not ref or ref == wanted or (scope.get("matchKind") == "Prefix" and wanted.startswith(str(ref).rstrip("/*")))
+            if same_repo and same_ref:
+                applying.append((kind, row))
+                break
+    kinds = {kind for kind, _row in applying}
+    auto = any(kind == "required reviewers" and (row.get("settings") or {}).get("requiredReviewerIds") for kind, row in applying)  # the server adds those reviewers itself
+    result.update(from_policy=True, policies=sorted(kinds), needs_work_item="work item linking" in kinds, needs_reviewer=bool(kinds & {"required reviewers", "minimum reviewers"}) and not auto)
+    return result
+
+
+def pr_reviewers(ado: Ado, args) -> str:
+    repo = repo_record(ado, args.repo)
+    kb = kb_reviewers(ado, repo)
+    if args.json:
+        return json.dumps({"repository": repo.get("name"), **kb}, indent=2)
+    if not kb["source"]:
+        return f"repository  {repo.get('name')}\nreviewers   not set: there is no company/tools/ado/pr-reviewers.json in the knowledge base. Never invent an approver: ask the person who should approve (the ask_user tool)\nwork item   needed unless the repository's branch policies say otherwise (`ado pr defaults --target <branch>`)"
+    rows = [f"  {one['displayName']} <{one['uniqueName']}>" + (" (required)" if one["isRequired"] else "") for one in kb["reviewers"]]
+    need = kb["work_item_required"]
+    return "\n".join([f"repository  {repo.get('name')}", f"from        {kb['source']} ({kb['entry']})",
+                      "reviewers   " + ("" if rows else "none listed: ask the person who should approve (the ask_user tool)"), *rows,
+                      "work item   " + ("not required by the file" if need is False else "required" + (" by the file" if need else " (the file says nothing: the default)"))])
+
+
+def pr_defaults(ado: Ado, args) -> str:
+    repo = repo_record(ado, args.repo)
+    found = pr_defaults_of(ado, repo, args.target)
+    if args.json:
+        return json.dumps(found, indent=2)
+    return "\n".join([f"repository  {repo.get('name')}   into {short_branch(branch_ref(args.target))}",
+                      "reviewers   " + (", ".join(one["displayName"] for one in found["reviewers"]) if found["reviewers"] else "none set (`ado pr reviewers` says where they live)"),
+                      f"needs a reviewer   {'yes' if found['needs_reviewer'] else 'no'}",
+                      f"needs a work item  {'yes' if found['needs_work_item'] else 'no'}",
+                      "decided by  " + ("the branch policies (" + (", ".join(found["policies"]) or "none apply") + ")" if found["from_policy"] else "the knowledge base file and the defaults: the policies could not be read")])
+
+
+def repo_record(ado: Ado, name: str) -> dict:
+    """The repository as the server has it ({id, name, ...}): the one named (a name or an id), else the only one of the project."""
+    if name:
+        return ado.call("GET", ado.api + f"git/repositories/{urllib.parse.quote(name, safe='')}", {"api-version": API})
+    rows = ado.call("GET", ado.api + "git/repositories", {"api-version": API}).get("value") or []
+    if len(rows) == 1:
+        return rows[0]
+    raise Stop("say which repository with --repo <name>" + (f"; the repositories: {', '.join(str(row.get('name')) for row in rows)}" if rows else ""))
+
+
 def pr_list(ado: Ado, args) -> str:
     params = {"searchCriteria.status": args.status, "searchCriteria.targetRefName": branch_ref(args.target), "$top": args.top, "api-version": API}
     where = f"git/repositories/{urllib.parse.quote(args.repo, safe='')}/pullrequests" if args.repo else "git/pullrequests"
@@ -1093,16 +1283,33 @@ def pr_create(ado: Ado, args) -> str:
         raise Stop("a pull request needs --title")
     text = description_text(args)
     check_description(text)
-    repo = repo_of(ado, args.repo)
+    repo = repo_record(ado, args.repo)
     near = titles(ado, args.work_item or [])  # a clear error before the request when a work item is not there
     missing = [number for number in args.work_item or [] if number not in near]
     if missing:
         raise Stop("no work item " + ", ".join(missing))
+    need = pr_defaults_of(ado, repo, args.target)
+    if not args.reviewer and need["reviewers"]:
+        args.reviewer = [one["uniqueName"] for one in need["reviewers"]]
+    reviewers = reviewers_of(ado, args, need["reviewers"])
+    where = "the branch policies" if need["from_policy"] else "the knowledge base file or the defaults"
+    if need["needs_work_item"] and not args.work_item:
+        raise Stop(f"{repo.get('name')} needs a work item on a pull request into {short_branch(target)} ({where}): pass the task's linked work item with --work-item <id>")
+    if need["needs_reviewer"] and not reviewers:
+        raise Stop(f"{repo.get('name')} needs an approver on a pull request into {short_branch(target)} ({where}) and none is given. Do not make one up: ask the person who should approve (the ask_user tool), then pass --reviewer <name or email> (--required to make it required). The approvers of the team live in the knowledge base file company/tools/ado/pr-reviewers.json (`ado pr reviewers` shows them)")
     body = {"sourceRefName": source, "targetRefName": target, "title": args.title, "description": text, "isDraft": bool(args.draft)}
     if args.work_item:
         body["workItemRefs"] = [{"id": number} for number in dict.fromkeys(args.work_item)]
-    made = ado.call("POST", ado.api + f"git/repositories/{urllib.parse.quote(repo, safe='')}/pullrequests", {"api-version": API}, body)
-    return json.dumps(made, indent=2) if args.json else f"PR {made.get('pullRequestId')} created ({pr_line(made)}{', draft' if made.get('isDraft') else ''}): {pr_web(ado, made)}"
+    if reviewers:
+        body["reviewers"] = [{"id": one["id"], "isRequired": one["isRequired"]} for one in reviewers]
+    try:
+        made = ado.call("POST", ado.api + f"git/repositories/{urllib.parse.quote(str(repo.get('id')), safe='')}/pullrequests", {"api-version": API}, body)
+    except Stop as error:
+        hint = " (this repository seems to want an approver and a linked work item: pass --reviewer <name or email> and --work-item <id>; ask the person who should approve; the team's list is company/tools/ado/pr-reviewers.json in the knowledge base)" if re.search(r"review|approv|work ?item", str(error), re.IGNORECASE) else ""
+        raise Stop(str(error) + hint) from None
+    if args.json:
+        return json.dumps(made, indent=2)
+    return f"PR {made.get('pullRequestId')} created ({pr_line(made)}{', draft' if made.get('isDraft') else ''}" + (f", reviewers: {', '.join(one['name'] for one in reviewers)}" if reviewers else "") + f"): {pr_web(ado, made)}"
 
 
 def pr_update(ado: Ado, args) -> str:
@@ -1120,15 +1327,16 @@ def pr_update(ado: Ado, args) -> str:
     if args.ready:
         body["isDraft"] = False
     if not body and not args.reviewer:
-        raise Stop("nothing to change: give --title, --description, --description-file, --draft, --ready or --reviewer <id>")
+        raise Stop("nothing to change: give --title, --description, --description-file, --draft, --ready or --reviewer <name, email or id>")
     found = pr_head(ado, args.id)
     if found.get("status") != "active":
         raise Stop(f"PR {args.id} is {found.get('status')}; only an active pull request can be changed")
+    people = reviewers_of(ado, args, kb_reviewers(ado, found.get("repository") or {})["reviewers"] if args.reviewer else [])
     repo = (found.get("repository") or {}).get("id", "")
     if body:
         found = ado.call("PATCH", ado.api + f"git/repositories/{repo}/pullrequests/{args.id}", {"api-version": API}, body)
-    for reviewer in args.reviewer or []:
-        ado.call("PUT", ado.api + f"git/repositories/{repo}/pullrequests/{args.id}/reviewers/{urllib.parse.quote(reviewer, safe='')}", {"api-version": API}, {"vote": 0, "isRequired": False})
+    for reviewer in people:
+        ado.call("PUT", ado.api + f"git/repositories/{repo}/pullrequests/{args.id}/reviewers/{urllib.parse.quote(reviewer['id'], safe='')}", {"api-version": API}, {"vote": 0, "isRequired": reviewer["isRequired"]})
     changed = list(body) + (["reviewers"] if args.reviewer else [])
     return json.dumps(found, indent=2) if args.json else f"PR {args.id} updated ({', '.join(changed)}): {pr_web(ado, found)}"
 
@@ -1186,7 +1394,7 @@ def pr_complete(ado: Ado, args) -> str:
     return f"PR {args.id} is {done.get('status')} (merging {pr_line(found)}); a merge into {target} starts the pipelines that build {target} (`ado runs <pipeline> --branch {target}` shows them): {pr_web(ado, found)}"
 
 
-PR_COMMANDS = {"list": pr_list, "show": pr_show, "create": pr_create, "update": pr_update, "comment": pr_comment, "link": pr_link, "complete": pr_complete}
+PR_COMMANDS = {"reviewers": pr_reviewers, "defaults": pr_defaults, "list": pr_list, "show": pr_show, "create": pr_create, "update": pr_update, "comment": pr_comment, "link": pr_link, "complete": pr_complete}
 
 
 def pr(ado: Ado, args) -> str:
@@ -1274,7 +1482,7 @@ def parser() -> argparse.ArgumentParser:
     one.add_argument("--file", required=True)
     one.add_argument("--name", default="", help="the name it shows (the file's own by default)")
     one.add_argument("--comment", default="")
-    one = add("pr", "pull requests: list, show (reads); create, update, comment, link, complete (held for the person's approval)")
+    one = add("pr", "pull requests: list, show, defaults, reviewers (reads); create, update, comment, link, complete (held for the person's approval)")
     prs = one.add_subparsers(dest="pr_command", required=True)
 
     def padd(name, text, *positional):
@@ -1291,6 +1499,11 @@ def parser() -> argparse.ArgumentParser:
     one.add_argument("--status", default="active", choices=["active", "abandoned", "completed", "all"])
     one.add_argument("--target", default="", help="only those into this branch")
     one.add_argument("--top", type=int, default=30)
+    one = padd("reviewers", "the approvers of pull requests in the knowledge base file (company/tools/ado/pr-reviewers.json) and whether a work item is needed")
+    one.add_argument("--repo", default="")
+    one = padd("defaults", "what a pull request into a branch needs here: the reviewers set for the repository, and whether it needs a reviewer and a work item")
+    one.add_argument("--repo", default="")
+    one.add_argument("--target", required=True)
     padd("show", "one pull request: branches, reviewers and their votes, work items, the latest comments", "id")
     one = padd("create", "open a pull request (a write)")
     one.add_argument("--repo", default="", help="a repository name or id (the project's only repository when left out)")
@@ -1299,7 +1512,9 @@ def parser() -> argparse.ArgumentParser:
     one.add_argument("--title", required=True)
     one.add_argument("--description", default="", help="Markdown; a literal \\n is a line break")
     one.add_argument("--description-file", default="", help="or a file that holds it")
-    one.add_argument("--work-item", action="append", type=number, help="a work item to link, more than once")
+    one.add_argument("--work-item", action="append", type=number, help="a work item to link, more than once (a repository may refuse a pull request without one)")
+    one.add_argument("--reviewer", action="append", help="an approver: a name, an email or an identity id, more than once (the knowledge base file's approvers when left out; a repository may refuse a pull request without one)")
+    one.add_argument("--required", action="store_true", help="make the reviewers required")
     one.add_argument("--draft", action="store_true", help="open it as a draft")
     one = padd("update", "change the title, description, draft state or reviewers of an active pull request (a write)", "id")
     one.add_argument("--title", default="")
@@ -1307,7 +1522,8 @@ def parser() -> argparse.ArgumentParser:
     one.add_argument("--description-file", default="")
     one.add_argument("--draft", action="store_true", help="make it a draft")
     one.add_argument("--ready", action="store_true", help="publish a draft")
-    one.add_argument("--reviewer", action="append", help="a reviewer's identity id, more than once")
+    one.add_argument("--reviewer", action="append", help="a reviewer: a name, an email or an identity id, more than once")
+    one.add_argument("--required", action="store_true", help="make the reviewers required")
     one = padd("comment", "comment on a pull request (a write)", "id")
     one.add_argument("--text", default="")
     one.add_argument("--file", default="")

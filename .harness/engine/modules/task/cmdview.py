@@ -242,6 +242,20 @@ def say_of(args: str, rules: Optional[List[Dict[str, Any]]]) -> str:
     return ""
 
 
+def note_of(args: str, rules: Optional[List[Dict[str, Any]]]) -> str:
+    """The warning line of the card (1.9.4): the `note` of the first rule whose `pattern` matches (the rule that gave the title), with `{1}`, `{2}`, ... filled from its groups, as `say_of` fills the title. Empty when that rule has none:
+    a type puts what must be seen before the person approves (a merge runs the pipeline of its target) here, not in the title."""
+    for rule in rules or []:
+        try:
+            found = re.search(str(rule.get("pattern")), args, re.IGNORECASE)
+        except (re.error, AttributeError):
+            continue
+        if found:
+            groups = found.groups()
+            return re.sub(r"\{(\d+)\}", lambda part: (groups[int(part.group(1)) - 1] or "") if 0 < int(part.group(1)) <= len(groups) else "", _in_language(rule.get("note")))[:SAY_CHARS].strip() if rule.get("note") else ""
+    return ""
+
+
 def why_of(args: str, rules: Optional[List[Dict[str, Any]]]) -> str:
     """Why the call waits, in the words of the first `say` rule that matches and has a `why` (1.7.38, F3 U2): a type may say, next to a card's title, what is wrong with the statement (it has no WHERE).
     Empty when the type says none. The language is the one set now, as for `text`."""

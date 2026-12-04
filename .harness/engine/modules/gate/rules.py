@@ -102,8 +102,9 @@ def git_never(why: str, command: str) -> str:
     return say("gate.git.never", why=why, git_command=command)
 
 
-def git_needs_approval(why: str, command: str, code: str, minutes: int) -> str:
-    return say("gate.git.needs_approval", why=why, git_command=command, code=code, minutes=minutes)
+def git_needs_approval(why: str, command: str, handle: str, minutes: int) -> str:
+    """1.9.4: a git change waits for a person on the task page; the agent is told the handle, never the code, and no terminal."""
+    return say("gate.git.needs_approval", why=why, git_command=command, code=handle, minutes=minutes)
 
 
 def word(verb: str) -> str:

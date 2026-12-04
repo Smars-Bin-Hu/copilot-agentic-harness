@@ -22,12 +22,13 @@ import os
 import re
 
 from core import autorunfiles, calls, govern, messages, pinfiles, procenv, reach, repo_paths, connections, targets, tasks, unseen
+from core import gitcard as gitcard_core
 from core import systems as systems_mod
 from core.paths import board_serve_port, hook_serve_file, hook_serve_port
 from core.context import Context
 from core.events import Decision, HookEvent, merge
 
-from . import approvals, askturn, builtin, external, failclosed, fallback, gitcmd, harnesscmd, keyguard, outbox, rules, scriptcheck, shellwords, superagent, targetfault, terminal
+from . import approvals, askturn, builtin, external, failclosed, fallback, gitcard, gitcmd, harnesscmd, keyguard, outbox, rules, scriptcheck, shellwords, superagent, targetfault, terminal
 from . import policy as gate_policy
 from .policy import POLICY_NAME, Compiled, validate_policy
 
@@ -127,7 +128,7 @@ def _within(relative: str, folder: str) -> bool:
     return relative == folder or relative.startswith(folder + "/")
 
 
-def check_terminal(event: HookEvent, ctx: Context, compiled: Compiled, policy: dict, found: Optional[targets.Targets] = None, judged: Optional[Dict[str, Any]] = None) -> Optional[Decision]:
+def check_terminal(event: HookEvent, ctx: Context, compiled: Compiled, policy: dict, found: Optional[targets.Targets] = None, judged: Optional[Dict[str, Any]] = None, unreadable: Optional[BaseException] = None) -> Optional[Decision]:
     why = terminal.guardrail_write(event.command, compiled)
     if why:
         return Decision(permission="deny", reason=rules.admin_locked_terminal(why) if ctx.admin else rules.guardrail_terminal(why))
@@ -176,19 +177,56 @@ def check_terminal(event: HookEvent, ctx: Context, compiled: Compiled, policy: d
     if outside:
         return outside
     if git.kind == gitcmd.APPROVE:
-        minutes = approvals.minutes(policy)
-        if approvals.consume(ctx.root, event.session_id, event.command, minutes):
-            return None  # the person read this command and approved it
-        try:
-            code = approvals.request(ctx.root, event.surface, event.session_id, event.command, minutes)
-        except approvals.TooManyWaiting as full:
-            return Decision(permission="deny", reason=rules.too_many_waiting(str(full)), facts={"kind": "git-too-many"})
-        return Decision(permission="deny", reason=rules.git_needs_approval(git.why, approvals.exact(event.command), code, minutes), facts={"kind": "git-approval"})
+        return check_git(event, ctx, policy, found, git, unreadable)
     if verdict is None:
         return None
     permission, why = verdict
     reason = rules.terminal_denied(why) if permission == "deny" else rules.terminal_ask(why)
     return Decision(permission=permission, reason=reason)
+
+
+def check_git(event: HookEvent, ctx: Context, policy: dict, found: Optional[targets.Targets], git: Any, unreadable: Optional[BaseException] = None) -> Decision:
+    """A git command that changes a repository waits for a person (1.9.4, step 3): the same card as an outside call. The call is an entry of the action approvals with `system: "git"` (`core.gitcard`); the agent is told the handle only,
+    runs `harness wait --approval <handle>` and, once the person approved on the board, the same command once more. An approval that is there is used up and the call goes through (`kind: git-approved`: the run is noted at the end of the
+    judgement, `note_git_run`). A call that the target policy being unreadable would refuse is refused here, before anything is stored (a request for a call that ends refused would be a card nobody can answer)."""
+    minutes = approvals.minutes(policy)
+    used = approvals.consume(ctx.root, event.session_id, event.command, minutes, file=approvals.ACTIONS)
+    if used:
+        return Decision(facts={"kind": "git-approved", "git_handle": approvals.ref(used), "git_verb": str(used.get("verb") or "")})  # no permission: the call goes on; the facts are logged
+    if unreadable is not None:
+        refused = target_refusal(event, ctx, policy, unreadable)
+        if refused:
+            return refused
+    data = _open_task(ctx)
+    task = data["task"] if data else None
+    extra = gitcard.entry_extra(event, git, found, task, targets.protected_for(found, event.cwd or None))
+    try:
+        code = approvals.request(ctx.root, event.surface, event.session_id, event.command, minutes, file=approvals.ACTIONS, extra=extra)
+    except approvals.TooManyWaiting as full:
+        return Decision(permission="deny", reason=rules.too_many_waiting(str(full)), facts={"kind": "git-too-many"})
+    handle = approvals.ref_of(ctx.root, code, file=approvals.ACTIONS)  # the agent is told the handle; the code the person types stays in the entry
+    return Decision(permission="deny", reason=rules.git_needs_approval(git.why, approvals.exact(event.command), handle, minutes), facts={"kind": "git-approval"})
+
+
+def target_refusal(event: HookEvent, ctx: Context, policy: dict, unreadable: BaseException) -> Optional[Decision]:
+    """The refusal of a call that may reach a target repository while the target policy cannot be read (1.7.38, C13 F2b), or None."""
+    try:
+        file, problem = targets.diagnose(ctx.root, unreadable)
+    except Exception:  # noqa: BLE001 - a name for the text
+        file, problem = f"{targets.POLICY_NAME}.json", str(unreadable)[:200]
+    return targetfault.check(event, ctx, policy, WRITE_KINDS, file, problem)
+
+
+def note_git_run(event: HookEvent, ctx: Context, decided: Optional[Decision]) -> None:
+    """A git command the person approved went through: the task keeps the line (`calls.jsonl`, `how: approved`, the handle, the command), as for an outside call. Never in the way of the call."""
+    try:
+        if decided is None or decided.permission or (decided.facts or {}).get("kind") != "git-approved":
+            return
+        data = _open_task(ctx)
+        if data:
+            calls.note(ctx.root, data["task"], event.command, gitcard_core.SYSTEM, "", str((decided.facts or {}).get("git_verb") or "git"), "approved", str((decided.facts or {}).get("git_handle") or ""), floor=False)
+    except Exception:  # noqa: BLE001 - a note must not stop the call
+        return
 
 
 FILE_OPTIONS = re.compile(r"(?:^|\s)(?:-[A-Za-z]*[oODK]|--(?:output|remote-name|remote-header-name|dump-header|trace|trace-ascii|stderr|config|create-dirs|libcurl)\b)")
@@ -922,23 +960,20 @@ def _handle(event: HookEvent, ctx: Context) -> Optional[Decision]:
         broken = error
         policy = builtin.policy()
         compiled = Compiled(policy, repos, admin=ctx.admin, root=ctx.root)
-    decided = _handle_call(event, ctx, policy, compiled, found)
+    decided = _handle_call(event, ctx, policy, compiled, found, unreadable)
     if broken is not None:
         file, problem = gate_policy.diagnose(ctx.root, broken)
         decided = fallback.refine(event, ctx, decided, file, problem, WRITE_KINDS)
     held = bool(decided and decided.permission == "deny" and (decided.facts or {}).get("kind") == "git-approval")  # 1.9.4: a git write that waits for a person is not an answer yet: while the target policy cannot be read, a git write elsewhere is refused, not approvable
     if unreadable is not None and not (decided and decided.permission == "deny" and not held):  # 1.7.38 (C13 F2b): the target policy cannot be read, so the gate does not know where the target repositories are: a call that may write into one does not pass
-        try:
-            file, problem = targets.diagnose(ctx.root, unreadable)
-        except Exception:  # noqa: BLE001 - a name for the text
-            file, problem = f"{targets.POLICY_NAME}.json", str(unreadable)[:200]
-        refused = targetfault.check(event, ctx, policy, WRITE_KINDS, file, problem)
+        refused = target_refusal(event, ctx, policy, unreadable)
         if refused:
             return refused
+    note_git_run(event, ctx, decided)  # the call goes through: a git command the person approved is noted for its task
     return decided
 
 
-def _handle_call(event: HookEvent, ctx: Context, policy: dict, compiled: Compiled, found: Optional[targets.Targets]) -> Optional[Decision]:
+def _handle_call(event: HookEvent, ctx: Context, policy: dict, compiled: Compiled, found: Optional[targets.Targets], unreadable: Optional[BaseException] = None) -> Optional[Decision]:
     if event.tool_kind == "terminal":
         judged = judge_external(event, ctx)
         if judged:
@@ -946,7 +981,7 @@ def _handle_call(event: HookEvent, ctx: Context, policy: dict, compiled: Compile
         wrong = check_wrapped(event, ctx, judged)
         if wrong:
             return wrong
-        decided = check_terminal(event, ctx, compiled, policy, found=found, judged=judged)
+        decided = check_terminal(event, ctx, compiled, policy, found=found, judged=judged, unreadable=unreadable)
         facts = external_facts(judged)  # after check_terminal: an approved outbox call is marked there
         if facts:  # every call to a listed system leaves its line, whatever rule decided it and also when it went through
             decided = decided or Decision()

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from core import systems as outside
-from core import approval, calls, config, messages, outbox, pinfiles, tasks
+from core import approval, calls, config, gitcard, messages, outbox, pinfiles, tasks
 from core.paths import cli_command, utc_now
 
 from . import accept, autorun, callrecord, cmdview, common, evidence, health, mdtree, stmtview, task as task_ops, taskboard, taskinsight, taskreopen, commitmsg, tasklife, taskfiles, taskreview, tasksnap, taskstages, testdefects, testrecord, tasktrace
@@ -190,7 +190,7 @@ def call_words(command: str, system: Dict[str, Any], folder: Path, root: Optiona
         said = cmdview.say_of(args, rules)
         body = cmdview.body_of(args, system.get("body"), folder, root)
         if said:
-            parts.append({"say": said, "why": cmdview.why_of(args, rules), "facts": cmdview.facts(text, system.get("show")), "body": body, "at": text})  # by command, not by the word `ado` (a `--conn ado` is no second write)
+            parts.append({"say": said, "why": cmdview.why_of(args, rules), "note": cmdview.note_of(args, rules), "facts": cmdview.facts(text, system.get("show")), "body": body, "at": text})  # by command, not by the word `ado` (a `--conn ado` is no second write)
         if body:
             texts.append({"say": said, "facts": cmdview.facts(text, system.get("show")), "body": body, "at": text})
     if len(texts) > 1 and len(texts) > len(parts):
@@ -205,18 +205,25 @@ def call_words(command: str, system: Dict[str, Any], folder: Path, root: Optiona
     for part in parts:
         part.pop("at", None)
     if parts:
-        return {"say": parts[0]["say"], "why": parts[0].get("why", "") if len(parts) == 1 else "", "says": [part["say"] for part in parts if part["say"]], "writes": len(parts), "facts": parts[0]["facts"] if len(parts) == 1 else {}, "body": parts[0]["body"], **({"parts": parts} if len(parts) > 1 else {})}
+        return {"say": parts[0]["say"], "why": parts[0].get("why", "") if len(parts) == 1 else "", "note": parts[0].get("note", "") if len(parts) == 1 else "", "says": [part["say"] for part in parts if part["say"]], "writes": len(parts), "facts": parts[0]["facts"] if len(parts) == 1 else {}, "body": parts[0]["body"], **({"parts": parts} if len(parts) > 1 else {})}
     args = cmdview.args_of(command, programs)
     body = cmdview.body_of(args, system.get("body"), folder, root)
     if body and len(texts) == 1:
         body = _whose(texts[0]["body"], texts[0]["at"], command, listed)
-    return {"say": "", "why": "", "says": [], "writes": 0, "facts": cmdview.facts(command, system.get("show")), "body": body}
+    return {"say": "", "why": "", "note": "", "says": [], "writes": 0, "facts": cmdview.facts(command, system.get("show")), "body": body}
 
 
 def tools_systems(root: Path) -> Dict[str, Any]:
     """The systems of the tools policy (tool packs, connections and the .env merged in): read once per page and given to each view (1.8.25: each view read them again, some 60 files a time)."""
     found = config.policy_or_empty(root, "tools").get("systems")
     return found if isinstance(found, dict) else {}
+
+
+def git_words(item: Dict[str, Any]) -> Dict[str, Any]:
+    """What a held git change says of itself (1.9.4): the same keys `call_words` gives an outside call, so the card is drawn by the same code: the title in words, why it waits, no facts of a pack and no text it writes; `git` has the rest
+    (repository, branch, remote, the commits a push sends, the protected list), read by the gate when it held the call (`core.gitcard`)."""
+    shown = gitcard.view(item)
+    return {"say": shown["title"], "why": shown["why"], "note": "", "says": [shown["title"]], "writes": 1, "facts": {}, "body": None, "git": shown}
 
 
 def outbox_view(root: Path, task: str, systems: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
@@ -244,7 +251,7 @@ def outbox_view(root: Path, task: str, systems: Optional[Dict[str, Any]] = None)
                 "layout": cmdview.layout(item["command"], folder, root, str(item.get("cwd") or "")),
                 "reaches": there if len(there) > 1 else [],  # 1.7.38: a line on more than one system names each (the head of the card shows them all)
                 "seen": pinned, "stmts": listing if listing and listing["total"] > 1 else None,  # the files the line names, as they are as this card is drawn: what View shows and Approve is held to (RB-N5)
-                **call_words(item["command"], system, folder, root, systems),
+                **(git_words(item) if gitcard.is_git(item) else call_words(item["command"], system, folder, root, systems)),
             })
         return out
     except Exception:  # noqa: BLE001 - a page must not fail over the outbox of one task
@@ -272,7 +279,7 @@ def approved_view(root: Path, task: str, systems: Optional[Dict[str, Any]] = Non
         for item in outbox.approved_for(root, task):
             said = ""
             try:
-                said = " \u00b7 ".join(call_words(item["command"], systems.get(item.get("system", "")) or {}, tasks.task_dir(root, task), root)["says"])
+                said = gitcard.title(item) if gitcard.is_git(item) else " \u00b7 ".join(call_words(item["command"], systems.get(item.get("system", "")) or {}, tasks.task_dir(root, task), root)["says"])
             except Exception:  # noqa: BLE001 - a title is a help; the card has the command anyway
                 said = ""
             out.append({"code": item["code"], "system": item.get("system", ""), "env": item.get("env", ""), "verb": item.get("verb", ""), "target": item.get("target", ""), "command": item["command"],

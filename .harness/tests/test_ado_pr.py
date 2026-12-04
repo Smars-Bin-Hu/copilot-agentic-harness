@@ -1,4 +1,4 @@
-"""ado 0.4.16: pull request commands. The gate judges each one (reads pass, writes are held on the board, a bypass of the branch policies is refused), the held card names what it needs,
+"""ado 0.4.17: pull request commands. The gate judges each one (reads pass, writes are held on the board, a bypass of the branch policies is refused), the held card names what it needs,
 and the program sends the right requests to a stand-in server."""
 
 from __future__ import annotations

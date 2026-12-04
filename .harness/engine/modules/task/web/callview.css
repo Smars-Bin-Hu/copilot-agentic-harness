@@ -25,3 +25,13 @@
 .tk-fact code.tk-path{max-width:100%;text-overflow:clip}  /* a script path is cut from the left by the page (it keeps the file name), never again by the box (1.7.38, F1 M3) */
 /* 1.9.2 (F1b): the card's peek of a command with line breaks: the lines as written, scrolling both ways, never cut */
 .tk-cmd-peek.multi{display:block}.tk-cmd-lines{margin:0;max-height:6em;overflow:auto;overscroll-behavior:contain;white-space:pre;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:1.5;color:var(--soft);border:1px solid var(--line);border-radius:8px;background:var(--track);padding:6px 10px}
+/* 1.9.4: a git change's card and the warning line under the facts of a call (a merge runs the pipeline of its target) */
+.tk-call-note{margin:2px 0 8px;padding:6px 10px;border-left:3px solid var(--approval);background:var(--hot-bg);border-radius:0 6px 6px 0;font-size:13px;line-height:1.4;overflow-wrap:anywhere}
+.tk-safe{color:var(--good);font-size:12px;font-weight:600;cursor:help;white-space:nowrap}
+.tk-git-why{margin:0 0 8px;font-size:13px;line-height:1.4;overflow-wrap:anywhere}
+.tk-commits{list-style:none;margin:0;padding:4px 10px 8px;font-size:13px}.tk-commits li{display:flex;gap:8px;align-items:baseline;min-width:0;padding:1px 0}
+.tk-commits .sha{flex:none;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;background:var(--track);padding:0 5px;border-radius:4px}.tk-commits .subject{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tk-goes .tk-raw{padding:0 10px 8px;margin:0}.tk-goes-none{margin:0;padding:4px 10px 8px}
+.tk-git-note{margin:0 0 8px}
+.tk-git-cmd .tk-body-text{max-height:6em;white-space:pre-wrap}
+@media (max-width:560px){.tk-commits li{flex-wrap:wrap}.tk-commits .subject{white-space:normal;overflow-wrap:anywhere}}

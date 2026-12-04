@@ -981,7 +981,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       // 1.9.4 (D6): before View the row says only what the call does and where (the title, the system and place); the code and the command are in View, as on the task page's card.
       const lead = !one.title || String(one.command || "").startsWith(plain(one.title));  // a title that is only the start of the command says nothing more: the row then names only the system
       const node = h("div", {class: "sa-call", "data-code": code},
-        h("div", {class: "sa-callh"}, lead ? null : h("span", {class: "sa-ctitle", title: one.title || ""}, one.title || ""), one.system || one.verb ? h("span", {class: "sa-sys", title: one.verb || ""}, [one.verb && lead ? one.verb : "", one.system ? one.system + (one.env && one.env !== "none" ? " · " + one.env : "") : ""].filter(Boolean).join(" · ")) : null),
+        h("div", {class: "sa-callh"}, lead ? null : h("span", {class: "sa-ctitle", title: one.title || ""}, one.title || ""), (one.system && one.system !== "git") || (one.verb && lead) ? h("span", {class: "sa-sys", title: one.verb || ""}, [one.verb && lead ? one.verb : "", one.system && one.system !== "git" ? one.system + (one.env && one.env !== "none" ? " · " + one.env : "") : ""].filter(Boolean).join(" · ")) : null),
         h("div", {class: "sa-callgo dz-slot"}, view, seen, input, yes, no), said, noRow);
       CTL.add({code, node, arm, born: Date.now()});
       input.addEventListener("input", () => { TYPED.set(code, input.value); input.classList.remove("wrong"); input.removeAttribute("aria-invalid"); arm(); });

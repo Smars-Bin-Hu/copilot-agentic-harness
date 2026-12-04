@@ -139,6 +139,9 @@ def type_problems(kind: Dict[str, Any]) -> List[str]:
             if key == "say" and not _say_text_ok(rule.get("text")):
                 out.append(f"types.{name}.say[{index}]: `text` is a string, or an object with `en` (and `zh`) as strings")
                 continue
+            if key == "say" and rule.get("note") is not None and not _say_text_ok(rule.get("note")):
+                out.append(f"types.{name}.say[{index}]: `note` (the warning line of the card) is a string, or an object with `en` (and `zh`) as strings")
+                continue
             try:
                 re.compile(str(rule["pattern"]))
             except re.error as error:

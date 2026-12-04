@@ -1,4 +1,4 @@
-# ado: an Azure DevOps tool pack (0.4.16)
+# ado: an Azure DevOps tool pack (0.4.17)
 
 The agent works with Azure DevOps through this pack's own program, `ado` (`bin/ado`, Python's standard library only; on Windows `bin/ado.cmd`): one plain command per thing to do, so it never builds an `az rest` call. `ado` reads the server, org and project from the harness connection, signs in with the Azure CLI (`az login`, once) or a personal access token, and sends its requests with the proxy and the CA bundle VS Code was started with.
 
@@ -22,7 +22,7 @@ There is no delete. A write to a work item the task is not linked to is refused;
 3. Each person, once: Settings, **Programs** (the az `bin` folder) and **Network** (the CA bundle behind a proxy that inspects TLS), then **Connections**, `ado`: **Sign in** (`signin`) or paste the token (`token`; kept in `.harness/.env`, never in a file that is shared), **Test**, **Save**. The board's agent host gets the folder, the bundle and the sign-in at its next start.
 4. Try: "read ado:<id>", then "comment on it: checked" - the comment waits on the task page.
 
-## Pull requests (0.4.16)
+## Pull requests (0.4.17)
 
 ```
 ado pr list [--repo R] [--status active|abandoned|completed|all] [--target BRANCH]     read
@@ -37,7 +37,7 @@ ado pr complete 12 --target main [--merge-type squash|merge|rebase|rebase-merge]
 `pr list` and `pr show` run. The other five wait for the person's approval on the task page, like `comment` and `update`. `--repo` is the repository's name or id; it may be left out when the project has only one.
 
 - **No bypass.** `pr complete` has no option that skips the branch policies and never sends one: the target branch's policies (reviewers, build validation) decide, and a refusal of the server is shown as it is. The gate also refuses a `--bypass...` option of `ado pr`, `az repos pr ... --bypass-policy`, and a `bypassPolicy` anywhere in an `az rest`, `curl` or web call to Azure DevOps.
-- **The card.** `pr create` shows `source`, `target`, `title`, `work item` (and `repo`); the card says "Open a pull request: <source> -> <target>". `pr complete` needs `--target <branch>`, which `ado` checks against the pull request (a different target is refused before anything is sent), so the card can say "Merge pull request 12 into main. Merging into main runs main's pipeline".
+- **The card.** `pr create` shows `source`, `target`, `title`, `workitem` (and `repo`); the card says "Open a pull request: <source> -> <target>". `pr complete` needs `--target <branch>`, which `ado` checks against the pull request (a different target is refused before anything is sent), so the card can say "Merge pull request 12 into main" and, as a warning line of its own (the rule's `note`), "Merging into main runs main's pipeline".
 - **Work items.** `--work-item` of `pr create` and `pr link` is judged like `ado link`: each work item must be linked to the task, or the call is refused. The pull request is linked to the work item with an `ArtifactLink` relation (what the Azure DevOps web page does); `pr create --work-item` sets the same through `workItemRefs`.
 - `az repos pr list` and `show` run; `az repos pr create`, `update`, `set-vote`, `work-item add` ... are held, and the agent is told to use `ado pr`.
 - Skill: `ado-pr`.

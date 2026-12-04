@@ -47,7 +47,7 @@ def approve(
     if not interactive:
         raise CommandError(say("gate.approve.terminal_only"))
     minutes = approvals.minutes(config.load_policy(root, policy.POLICY_NAME))
-    waiting = approvals.pending(root, minutes)
+    waiting = [item for item in approvals.pending(root, minutes, file=approvals.ACTIONS) if str(item.get("system") or "") == "git"]  # 1.9.4: a git change is a card of the board like an outside call; this lists them for a person in a terminal
     if not waiting:
         raise CommandError(say("gate.approve.none", minutes=minutes))
     print(say("gate.approve.header", minutes=minutes), file=out)
@@ -55,9 +55,11 @@ def approve(
         print(say("gate.approve.item", number=number, session_id=item["session_id"], surface=item["surface"], created_at=item["created_at"]), file=out)
         print(f"      {item['command']}", file=out)
     answer = (reader or input)(say("gate.approve.prompt")).strip()
-    done = approvals.approve(root, answer, minutes) if answer else None
+    chosen = next((item for item in waiting if str(item.get("code")) == answer.upper()), None) if answer else None  # only a git change: this command does not approve an outside call
+    done = approvals.approve(root, answer, minutes, file=approvals.ACTIONS) if chosen else None
     if done is None:
         raise CommandError(say("gate.approve.refused"))
+    outbox.mark(root, outbox.draft_of(done), "approved")
     return {"approved": True, "command": done["command"], "valid_minutes": minutes, "next": say("gate.approve.next")}
 
 

@@ -80,6 +80,19 @@ def read(root: Path, task: str) -> Dict[str, Any]:
     return data
 
 
+def clear_waiting(data: Dict[str, Any]) -> bool:
+    """The one way a wait mark ends because the person (or a new session of theirs) came back: the mark goes, and a stopped autorun run is stamped `answered`, so the next turn end is a plain wait from its own time
+    (`tasklife.waiting`). `set_waiting(None)`, `attach` and a reopen all use it. True when something changed."""
+    changed = data.get("waiting") is not None
+    data["waiting"] = None
+    run = data.get("autorun")
+    ended = run.get("stopped") if isinstance(run, dict) else None
+    if isinstance(ended, dict) and not ended.get("answered"):
+        ended["answered"] = utc_now()
+        changed = True
+    return changed
+
+
 @contextmanager
 def locked(root: Path, task: str) -> Iterator[Dict[str, Any]]:
     """Lock task.json, yield its data, write it back if the block ends without an exception."""
@@ -191,7 +204,7 @@ def attach(root: Path, raw_task: str, session_id: str, surface: str = "vscode", 
             # Every pick-up, for the report: which sessions' logs hold this task's time.
             data.setdefault("sessions", []).append({"session_id": session_id, "surface": surface, "at": utc_now()})
             del data["sessions"][:-SESSIONS_KEPT]
-            data["waiting"] = None
+            clear_waiting(data)  # a session picks it up: the person is back, in this chat or a new one
             if data.get("paused"):  # a session picks it up: it is no longer put aside
                 data["paused"] = None
                 note(data, "unpause", say("task.note.session", session_id=session_id))

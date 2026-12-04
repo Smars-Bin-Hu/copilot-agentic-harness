@@ -376,7 +376,7 @@ def _next_step(root: Path, task: str, data: Dict[str, Any]) -> str:
     from . import commitmsg  # it needs this module's neighbours
 
     if (data.get("promote") or {}).get("state") == "done" and commitmsg.to_commit(data):
-        return say("promote.done.person").strip()  # written back and not committed: closing now would take the wait off the board
+        return say("promote.done.person").strip()  # a promote from before 1.9.4 (written, not committed): the person commits; closing now would take the wait off the board
     return text + say("task.step.close", finish=finish)
 
 

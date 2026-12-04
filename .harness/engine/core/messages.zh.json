@@ -944,7 +944,7 @@
   "promote.write.not_deleted": "`{relative}` 没有被删掉",
   "promote.write.mismatch": "写入后 `{relative}` 的内容和成果不一致",
   "promote.partial.head": "promote 中途出错，已经停下，没有自动还原。出错的仓库：{repo}。原因：{error}",
-  "promote.partial.done": "- 已经写好的仓库（在新分支 {branch} 上，文件没有提交）：{done}",
+  "promote.partial.done": "- 已经写好的仓库（在新分支 {branch} 上，已提交）：{done}",
   "promote.partial.failed": "- 出错的仓库：{repo}（可能写了一部分）",
   "promote.partial.untouched": "- 没有动过的仓库：{untouched}",
   "promote.partial.backup": "- 成果和补丁已经备份在 {dev}。",

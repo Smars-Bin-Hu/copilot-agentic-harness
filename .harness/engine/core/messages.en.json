@@ -944,7 +944,7 @@
   "promote.write.not_deleted": "`{relative}` was not deleted",
   "promote.write.mismatch": "After the write, `{relative}` does not hold what the work holds",
   "promote.partial.head": "The promote failed halfway and has stopped; nothing was recovered automatically. Failed repository: {repo}. Why: {error}",
-  "promote.partial.done": "- Repositories already written (on the new branch {branch}, files not committed): {done}",
+  "promote.partial.done": "- Repositories already written (on the new branch {branch}, committed): {done}",
   "promote.partial.failed": "- Failed repository: {repo} (it may be partly written)",
   "promote.partial.untouched": "- Repositories not touched: {untouched}",
   "promote.partial.backup": "- The work and the patch are backed up in {dev}.",

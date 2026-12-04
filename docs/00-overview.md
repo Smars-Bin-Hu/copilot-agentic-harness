@@ -67,7 +67,7 @@ flowchart LR
     F --> G[Independent checks<br/>when you asked for them]
     G --> H[Dry-run write-back<br/>PROMOTE-PLAN.diff]
     H --> I{You approve<br/>the write-back}
-    I --> J[New branch in the repository<br/>not committed]
+    I --> J[New branch in the repository<br/>committed and pushed]
     J --> K([Committed and pushed to a branch; nothing merged.<br/>You press Accept: the board closes the task, the report is written])
 ```
 
@@ -146,7 +146,7 @@ flowchart TB
     CP -- reads and writes --> TF[(Task folder<br/>TASK, REQ, PLAN, TODO, LOG, DEV)]
     CLI --> TF
     KB[(Knowledge base<br/>and domain skills)] -- read --> CP
-    TF -- write-back you approve --> REPO[(Target repositories<br/>new branch, not committed)]
+    TF -- write-back you approve --> REPO[(Target repositories<br/>new branch, committed and pushed)]
     HK --> LOG[(Logs)]
     LOG --> CLI
 ```

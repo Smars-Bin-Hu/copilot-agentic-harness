@@ -143,6 +143,42 @@ class ReclaimTests(NoSpare):
         time.sleep(0.4)
         self.assertIn(self.resource, self.link.sess)  # the question is still shown, and the host cannot release a session whose turn is open anyway
 
+    def subscribed_to(self, channel: str) -> int:
+        return sum(1 for message in list(self.host.seen) if message.get("method") == "subscribe" and (message.get("params") or {}).get("channel") == channel)
+
+    def test_a_let_go_chat_that_waits_is_not_taken_back_by_the_board_on_its_own(self) -> None:
+        """1.9.3 (D10): a board start, a host that lists the idle chat's session as waiting for the person (`input`). The board subscribes no session of a chat it let go: the host would resume it (an
+        extension starts) for a read the person did not ask for. The row still shows the chat as it was; no look in the next seconds changes that."""
+        for item in self.items:
+            item["modifiedAt"] = OLD
+        self.items[0]["status"] = 24
+        self.link.start()
+        self.assertTrue(until(lambda: self.link.status()["bound"] == 1), self.link.status())
+        for _ in range(4):
+            self.link.dirty = True
+            self.link.slow_kick.set()
+            time.sleep(0.3)
+        self.assertEqual(self.subscribed_to(self.resource), 0)
+        self.assertNotIn(self.resource, self.link.sess)
+        self.assertNotIn(self.chat, self.link.chats)
+        self.assertEqual(self.subscribed_to(self.chat), self.unsubscribed(self.chat))  # read once for its Copilot id at most, and let go again
+
+    def test_a_let_go_chat_that_waits_keeps_the_session_it_held(self) -> None:
+        self.link.start()
+        self.assertTrue(until(lambda: self.chat in self.link.chats and self.resource in self.link.sess))
+        with self.link.lock:
+            self.items[0]["status"] = 24
+            self.link.sessions[self.resource]["status"] = 24
+        self.idle_since(OLD)
+        self.assertTrue(until(lambda: self.chat not in self.link.chats), self.link.chats.keys())
+        for _ in range(4):
+            self.link.dirty = True
+            self.link.slow_kick.set()
+            time.sleep(0.3)
+        self.assertIn(self.resource, self.link.sess)
+        self.assertEqual(self.unsubscribed(self.resource), 0)  # the one it holds stays (a read of a held channel cannot resume a session: it is attached); `_reread_waiting` reads only what is held
+        self.assertNotIn(self.chat, self.link.chats)
+
     def test_a_chat_at_work_is_kept_past_the_window_and_the_waiting_one_gets_no_new_time(self) -> None:
         now = time.monotonic()
         binding = {"session": self.resource, "chat": self.chat}

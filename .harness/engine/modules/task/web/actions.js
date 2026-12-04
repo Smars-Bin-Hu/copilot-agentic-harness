@@ -35,7 +35,7 @@ const ACTIONS = (function () {
     draft: {cls: (body) => ({add: 1, delete: 5}[body && body.op] || 2), word: "removing"}, file: {cls: (body) => ({write: 1, file: 1, folder: 1, rename: 2, delete: 5}[body && body.op] || 2), word: "removing"},
     title: {cls: 2}, setting: {cls: 2}, subagents: {cls: 2}, chatconfig: {cls: 2}, allow: {cls: 2}, "review set": {cls: 2}, "task link": {cls: 2}, "test runner": {cls: 2}, setup: {cls: 2},
     pause: {cls: 3, word: "pausing"}, resume: {cls: 3, word: "resuming"}, stop: {cls: 3, word: "stopping"}, close: {cls: 3, word: "closing"}, reopen: {cls: 3, word: "reopening"}, accept: {cls: 3, word: "accepting"},
-    autorun: {cls: 3, word: "autorun"}, compact: {cls: 3, word: "compacting"}, retry: {cls: 3, word: "retrying"}, offwork: {cls: 3, word: "pausing"}, onwork: {cls: 3, word: "resuming"}, bgstop: {cls: 3, word: "stopping"}, guardon: {cls: 3, word: "retrying"}, run: {cls: 3, word: "stopping"},
+    autorun: {cls: 3, word: "autorun"}, compact: {cls: 3, word: "compacting"}, retry: {cls: 3, word: "retrying"}, offwork: {cls: 3, word: "pausing"}, onwork: {cls: 3, word: "resuming"}, bgstop: {cls: 3, word: "stopping"}, guardon: {cls: 3, word: "retrying"}, retake: {cls: 3, word: "retrying"}, run: {cls: 3, word: "stopping"},
     approve: {cls: 4}, dismiss: {cls: 4}, confirm: {cls: 4}, answer: {cls: 4}, "confirm-req": {cls: 4}, "approve-plan": {cls: 4}, "approve-promote": {cls: 4}, recover: {cls: 4}, "review extend": {cls: 4}, "review waive": {cls: 4},
     "review dismiss": {cls: 4}, "autorun answers": {cls: 4}, tell: {cls: 4}, "hook-ack": {cls: 4}, integrity: {cls: 4},
     archive: {cls: 5, word: "archiving"}, void: {cls: 5, word: "removing"}, making: {cls: 5, word: "removing"}, history: {cls: 5, word: "removing"},

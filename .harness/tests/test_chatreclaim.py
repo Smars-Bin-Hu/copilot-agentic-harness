@@ -164,6 +164,34 @@ class ReclaimTests(NoSpare):
         self.assertNotIn(self.chat, self.link.chats)
         self.assertEqual(self.subscribed_to(self.chat), self.unsubscribed(self.chat))  # read once for its Copilot id at most, and let go again
 
+    def test_the_person_can_take_back_a_waiting_chat_the_board_did_not_take_on_its_own(self) -> None:
+        """1.9.3: the other half of D10. After a board start the waiting chat is not held, so its question is not shown. The person's own act (`retake`, the row's Answer button) holds the chat and its session, and the
+        next look keeps them (the session waits for the person)."""
+        for item in self.items:
+            item["modifiedAt"] = OLD
+        self.items[0]["status"] = 24
+        self.link.start()
+        self.assertTrue(until(lambda: self.link.status()["bound"] == 1), self.link.status())
+        time.sleep(0.5)
+        self.assertNotIn(self.resource, self.link.sess)
+        self.assertIsNone(self.link.ask_of(TASK))
+        done = self.link.dispatch("retake", TASK)
+        self.assertEqual(done["chat"], self.chat)
+        self.assertIn(self.chat, self.link.chats)
+        self.assertIn(self.resource, self.link.sess)
+        for _ in range(3):  # the looks after it keep what the person took back
+            self.link.dirty = True
+            self.link.slow_kick.set()
+            time.sleep(0.3)
+        self.assertIn(self.chat, self.link.chats)
+        self.assertIn(self.resource, self.link.sess)
+
+    def test_a_retake_of_a_chat_that_does_not_wait_is_refused(self) -> None:
+        self.link.start()
+        self.assertTrue(until(lambda: self.link.status()["bound"] == 1), self.link.status())
+        with self.assertRaises(vslink.Refused):
+            self.link.dispatch("retake", TASK)  # the session says idle: nothing to take back for
+
     def test_a_let_go_chat_that_waits_keeps_the_session_it_held(self) -> None:
         self.link.start()
         self.assertTrue(until(lambda: self.chat in self.link.chats and self.resource in self.link.sess))
@@ -837,6 +865,36 @@ class RestartLoopTests(unittest.TestCase):
         link.sessions[self.SESSION]["modifiedAt"] = self.stamp(5000.0 + vslink.HOST_BORN_AFTER + 60)  # a turn ended after the start
         with link.lock:
             self.assertTrue(link._in_use("t", link.bound["t"], time.monotonic(), 5000.0 + vslink.HOST_BORN_AFTER + 70, self.IDLE))
+
+    def test_a_reconnect_20_minutes_after_the_hosts_start_keeps_its_start_time(self) -> None:
+        """1.9.3: the host record (written by the host's own writer) is read at the first link (young: its start is known) and again at a reconnect 20 minutes later (older than 600 s): the restore stamps stay no use."""
+        import tempfile
+        from core import agenthost
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / ".harness" / "runtime").mkdir(parents=True)
+            agenthost.folder(root).mkdir(parents=True)
+            born = 1796409000.0
+            host = agenthost.Host.__new__(agenthost.Host)
+            host.root, host.pid, host.port, host.version, host.given = root, 1, 2, "x", ""
+            with mock.patch.object(agenthost.paths, "utc_now", return_value=self.stamp(born)):
+                host._write_record()
+            link = self.link(root, persist=True)
+            with mock.patch.object(vslink.time, "time", return_value=born + 60):
+                link._load_host_born()
+            self.assertEqual(link.host_born, born)
+            link.chats.clear()  # the link was lost and comes back: its holds are cleared, the time is read again
+            link.let_go_log[self.CHAT] = {"ids": [], "at": born + 100, "back": 0.0, "before": 0.0, "chat": self.CHAT}
+            with mock.patch.object(vslink.time, "time", return_value=born + 1200):
+                link._load_host_born()
+            self.assertEqual(link.host_born, born)
+            link.let_go_log.clear()
+            link.sessions[self.SESSION]["modifiedAt"] = self.stamp(born - 1.0)  # the host's restore stamp
+            self.assertEqual(self.run_looks(link, born + 1200, 120), 0)
+            other = self.link(root, persist=True)  # a board started 20 minutes after the host start never saw it young: 0
+            with mock.patch.object(vslink.time, "time", return_value=born + 1200):
+                other._load_host_born()
+            self.assertEqual(other.host_born, 0.0)
 
     def test_a_log_of_let_go_chats_with_wrong_rows_is_read_as_far_as_it_is_right(self) -> None:
         import tempfile

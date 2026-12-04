@@ -117,6 +117,24 @@ def _wall_of(stamp: Any) -> Optional[float]:
         return None
 
 
+def carry_marks(old: Any, new: Dict[str, Any]) -> Dict[str, Any]:
+    """1.9.3: a session state that replaces a held one (`ahp.trimmed_session` of a new read) keeps what only the board's own reading knew of the old one: `ready_at` (`session/ready` came, the guard counts ARM_S from there),
+    `creating_at` (when the board first saw it creating) and `lifecycle` when the new snapshot says none. A session that was ready does not go back to creating. Returns `new`."""
+    if not isinstance(old, dict):
+        return new
+    ready = old.get("ready_at")
+    if isinstance(ready, (int, float)) and ready and not new.get("ready_at"):
+        new["ready_at"] = ready
+        if new.get("lifecycle") in ("", "creating", None):
+            new["lifecycle"], new["creating_at"] = "ready", 0.0
+    if not new.get("lifecycle") and isinstance(old.get("lifecycle"), str):
+        new["lifecycle"] = old["lifecycle"]
+    since = old.get("creating_at")
+    if new.get("lifecycle") == "creating" and isinstance(since, (int, float)) and since:
+        new["creating_at"] = since
+    return new
+
+
 def enabled_by_policy(root: Path) -> bool:
     return (config.policy_or_empty(root, "task").get("board") or {}).get("vscode", True) is not False
 
@@ -245,7 +263,7 @@ class Job:
 
 
 # "": any state: a setting of the chat holds from its next turn; a Withdraw stops a running turn first (1.6.99); Try again and taking back a queued message are checked by the thread
-NEEDS = {"send": "idle", "steer": "busy", "queue": "busy", "stop": "busy", "confirm": "input", "answer": "input", "say": "input", "config": "", "undo": "", "resume": "", "unqueue": "", "rewind": "idle", "relay": "", "super": "", "bgstop": "", "guard-on": ""}  # bgstop (B16): stop a shell that runs in the background; relay (1.8, autorun): the board wakes the agent or sends `/compact`; the chat must be idle or in error, which `_do` checks
+NEEDS = {"send": "idle", "steer": "busy", "queue": "busy", "stop": "busy", "confirm": "input", "answer": "input", "say": "input", "retake": "input", "config": "", "undo": "", "resume": "", "unqueue": "", "rewind": "idle", "relay": "", "super": "", "bgstop": "", "guard-on": ""}  # bgstop (B16): stop a shell that runs in the background; relay (1.8, autorun): the board wakes the agent or sends `/compact`; the chat must be idle or in error, which `_do` checks
 
 
 class VsLink:
@@ -321,6 +339,8 @@ class VsLink:
         self.unwanted: Dict[str, Dict[str, Any]] = {}  # 1.9.2 (P2): extension pid (or session id) -> {since, task, chat, logged}: an extension connected for a bound chat the board does not hold (`_reclaim_look`)
         self.reclaim_at = -1e9
         self.let_go_log: Dict[str, Dict[str, Any]] = {}  # 1.9.2 (final): chat -> {ids, at, back}: a bound chat the board let go (the Copilot ids its extension is known by, epoch seconds of the let-go, of the take back or 0): the exit of its extension is no error (`_guard`, `harness doctor`)
+        self.marks: Dict[str, Dict[str, Any]] = {}  # 1.9.3: `ready_at` / `creating_at` of the held sessions at the loss of the link, for the read after it (`carry_marks`)
+        self.host_born_seen = 0.0  # 1.9.3: the `started` of the host record when a load saw it young; a later load of the same record keeps `host_born` (a reconnect 10 to 30 minutes after the start)
         self.host_born = 0.0  # 1.9.3 (D2): epoch seconds the agent host started, when it started just before this link (its record says so; `_load_host_born`): the stamps it puts on the sessions it restores are no use of their chats
         self.reclaim_doc: Dict[str, Any] = {}  # the last thing `_reclaim_look` wrote (unwanted, over, spare), so a let-go can write the file again with its own part
         self.spare_held = 0  # idle chats the board kept subscribed at the last look (`_subscribe`)
@@ -1279,6 +1299,7 @@ class VsLink:
                     self.losses += 1 if self.ready else 0
                     self.ready, self.why = False, "lost"
                     self.chats.clear()
+                    self.marks = {res: dict(held["state"]) for res, held in self.sess.items() if isinstance(held.get("state"), dict) and (held["state"].get("ready_at") or held["state"].get("creating_at"))}
                     self.sess.clear()
                     self.sessions.clear()
                     self.bound.clear()
@@ -2390,6 +2411,10 @@ class VsLink:
                 with self.lock:
                     if ahp.status_name((self.sessions.get(binding["session"]) or {}).get("status")) not in ("idle", "error"):
                         raise Refused("not-idle")
+            if job.kind == "retake":  # 1.9.3: the person's own act on a chat that waits for them and that the board does not hold (after a start of the board it never takes one by itself): hold it again, so its question shows
+                self._retake(link, job.task, binding)
+                job.result = {"chat": binding["chat"], "session": binding["session"]}
+                return
             if job.kind in ("confirm", "answer", "say"):
                 self._retake(link, job.task, binding)  # 1.9.2 (P2): the chat of a question may have been let go
             if job.kind in ("confirm", "answer"):
@@ -2590,6 +2615,7 @@ class VsLink:
             pass
         fresh = ahp.trimmed_session(link.subscribe(channel))
         with self.lock:
+            carry_marks(held.get("state"), fresh)
             held["state"] = fresh
             self._caught_up(link, channel, fresh, session=True)
             self._stamp(held)
@@ -2633,6 +2659,7 @@ class VsLink:
             pass
         fresh = ahp.trimmed_session(link.subscribe(channel))
         with self.lock:
+            carry_marks(held.get("state"), fresh)
             held["state"] = fresh
             self._caught_up(link, channel, fresh, session=True)
             self._stamp(held)
@@ -3192,7 +3219,12 @@ class VsLink:
             born = _wall_of(record.get("started")) if isinstance(record, dict) else None
         except Exception:  # noqa: BLE001 - a help for the stamps; without it the stamps are taken as they were
             born = None
-        self.host_born = born if born is not None and 0 <= time.time() - born <= 600.0 else 0.0
+        if born is not None and 0 <= time.time() - born <= 600.0:
+            self.host_born = self.host_born_seen = born
+        elif born is not None and born == self.host_born_seen:
+            self.host_born = born  # the same host start as seen young at the first load: a reconnect later keeps it (its restore stamps stay no use)
+        else:
+            self.host_born = 0.0
 
     def _take_lock(self, chat: str) -> threading.Lock:
         with self.lock:
@@ -3329,6 +3361,7 @@ class VsLink:
             with self.lock:
                 held = self.sess.get(resource)
                 if held is not None and state.get("inputNeeded"):
+                    carry_marks(held.get("state"), state)
                     held["state"] = state
                     self._caught_up(link, channel, state, session=True)
                     self._stamp(held)
@@ -3361,6 +3394,7 @@ class VsLink:
                 except ahp.AhpError:
                     continue
             with self.lock:
+                carry_marks(self.marks.pop(resource, None), held["state"])  # a read after a lost link: what the board knew before it
                 self.sess[resource] = held
                 if held["channel"]:
                     self._caught_up(link, held["channel"], held["state"], session=True)

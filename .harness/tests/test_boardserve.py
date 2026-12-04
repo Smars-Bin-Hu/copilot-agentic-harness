@@ -644,6 +644,39 @@ class StopWatchTests(unittest.TestCase):
         time.sleep(0.6)
         self.assertEqual(calls, [], "a stop that finished cancels the deadline")
 
+    def test_a_signal_inside_arm_or_cancel_does_not_deadlock(self) -> None:
+        """The handler runs on the thread that holds the lock (the `finally` of `serve`): the same thread asks again."""
+        watch = boardserve.StopWatch(30.0, lambda: None)
+        done = threading.Event()
+
+        def run() -> None:
+            with watch.lock:  # as if the signal came inside `cancel`
+                watch.arm()
+            watch.cancel()
+            done.set()
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        self.assertTrue(done.wait(5), "arm inside the lock of the same thread did not wait for itself")
+        watch.cancel()
+
+    def test_a_forced_exit_relaunches_when_a_restart_was_asked(self) -> None:
+        board = boardserve.Board.__new__(boardserve.Board)
+        board.serve_path = None
+        board.next_code = "abc"
+        with mock.patch.object(boardserve, "relaunch") as launched, mock.patch.object(boardserve.os, "_exit") as ended:
+            board.hard_exit()
+        launched.assert_called_once_with("abc", detach=True)
+        ended.assert_called_once_with(0)
+        board.next_code = ""
+        with mock.patch.object(boardserve, "relaunch") as launched, mock.patch.object(boardserve.os, "_exit") as ended:
+            board.hard_exit()  # a plain stop starts nothing
+        launched.assert_not_called()
+        ended.assert_called_once_with(0)
+        board.next_code = "abc"
+        with mock.patch.object(boardserve, "relaunch", side_effect=SystemExit(0)), mock.patch.object(boardserve.os, "_exit") as ended:
+            board.hard_exit()  # a relaunch that raises still ends the process
+        ended.assert_called_once_with(0)
+
     def test_sigterm_ends_a_process_whose_main_thread_is_stuck(self) -> None:
         """A real process: the main thread waits on a lock nobody releases (the stuck `serve`); SIGTERM goes through `stop_on_signal` and the deadline ends the process with the code the watch gives."""
         import signal
@@ -681,6 +714,36 @@ class StopWatchTests(unittest.TestCase):
                 process.kill()
             process.wait()
             process.stdout.close()  # type: ignore[union-attr]
+
+
+class RetakeTests(unittest.TestCase):
+    """1.9.3: `POST /api/retake`, the person's own act on a waiting chat the board does not hold."""
+
+    def board(self, link: Any) -> Any:
+        board = boardserve.Board.__new__(boardserve.Board)
+        board.link = link
+        board.target = lambda data: ("t", {})  # type: ignore[method-assign]
+        return board
+
+    def test_it_asks_the_link_to_take_the_chat_back_and_says_whether_a_question_shows(self) -> None:
+        link = mock.Mock()
+        link.dispatch.return_value = {"chat": "ahp-chat:/a"}
+        link.ask_of.return_value = {"kind": "question"}
+        self.assertEqual(self.board(link).retake({"task": "x"}), {"taken": True, "asked": True, "chat": "ahp-chat:/a"})
+        link.dispatch.assert_called_once_with("retake", "t")
+
+    def test_a_refusal_is_said_in_words(self) -> None:
+        link = mock.Mock()
+        link.dispatch.side_effect = boardserve.vslink.Refused("not-input")
+        board = self.board(link)
+        board.refusal = lambda why: "refused " + why  # type: ignore[method-assign]
+        with self.assertRaises(boardserve.CommandError):
+            board.retake({"task": "x"})
+
+    def test_the_path_is_a_known_post_and_needs_the_pairing(self) -> None:
+        self.assertIn("/api/retake", boardserve.KNOWN_POST)
+        source = Path(boardserve.__file__).read_text(encoding="utf-8")
+        self.assertIn('"/api/guardon", "/api/retake", "/api/subagents"):', source)  # the group of the paired browser's calls
 
 
 class StopDeadlineServeTests(ServeCase):

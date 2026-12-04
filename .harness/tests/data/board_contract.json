@@ -21,6 +21,7 @@
   "board.js": {
    "/api/act": 1,
    "/api/numbers": 2,
+   "/api/retake": 1,
    "/api/void": 1
   },
   "bot3d.js": {},
@@ -518,6 +519,7 @@
    "/api/queue",
    "/api/report/save",
    "/api/resume",
+   "/api/retake",
    "/api/run",
    "/api/send",
    "/api/setting",
@@ -933,6 +935,11 @@
      "desk.js",
      "reply.js",
      "super.js"
+    ]
+   },
+   "/api/retake": {
+    "callers": [
+     "board.js"
     ]
    },
    "/api/rewind": {

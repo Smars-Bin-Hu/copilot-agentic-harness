@@ -267,6 +267,18 @@ class PageTests(unittest.TestCase):
             self.assertIn(rule, css)
         self.assertIn("finite(Date.parse(item.at))", js)  # a running time needs a start: no "NaN d NaN h"
 
+    def test_a_subagent_call_is_a_card_inside_the_round_that_called_it(self) -> None:
+        js, css = source("rounds.js"), source("rounds.css")
+        for part in ("function subCard(sub, key)", "FACES.agentFace(\"sm\")", "found.subs.map((sub, i) => subCard(sub, n + \"-s\" + i))", "LIVE.draw(sub.items, sub.turn)",
+                     'item.subs ? h("span", {class: "rd-badge"}', "sub.effort", "desk.rounds.sub.none"):
+            self.assertIn(part, js)
+        for rule in (".rd-sub{", ".rd-sub>summary{", ".rd-mod,.rd-subname{", ".rd-subin{", ".rd-badge{"):
+            self.assertIn(rule, css)
+        for language in ("en", "zh"):  # the three short labels are in both languages
+            for key in ("desk.rounds.sub.one", "desk.rounds.sub.many", "desk.rounds.sub.none"):
+                self.assertIn(key, messages.table(language))
+        self.assertNotIn("Task folder", js)  # no row of the list is made for a worker's message: the server nests it
+
     def test_the_report_head_has_the_ran_on_line(self) -> None:
         task = source("task.js")
         self.assertIn("function ranLine()", task)

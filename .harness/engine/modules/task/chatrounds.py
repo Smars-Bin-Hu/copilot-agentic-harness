@@ -3,7 +3,10 @@
 The record is Copilot's own `events.jsonl` (`core/copilot_events.py`). It has every model call's text, also what the chat window folds away, and it can be read with VS Code closed.
 Kept: the prompt, the agent's text, the names of the tools, when the round's last step ended and the credits it cost (`copilot_events` CREDITS, the same rule as the
 task report: each model call's credits, a subagent's too, go to the round they ran in). Left out: thinking, tool results, hooks and
-the other usage numbers (they are in VS Code), and all a subagent says.
+the other usage numbers (they are in VS Code).
+1.9.3: a subagent's (worker, reviewer, mapper) own events carry the envelope field `agentId`. They are not a round of the task and not text of the main round: they make an entry of `subs` of the main
+round that called them (the round holding the `task` call that `subagent.started` names, else the round running then): its agent id, the call id, the name, model and effort, the time, the credits of its own model
+calls, the number of calls, the words of its prompt and its last text. Its thoughts, calls and results are the stream's (`with_subs`).
 
 When a task closes the rounds are saved in `.task/transcript.jsonl`, because Copilot's file is not ours to rely on. A closed task reads that file. `taskarchive.prune_transcripts` deletes
 it `transcript.keep_days` after the archive; the task's audit files stay. Copilot's own files are never touched.
@@ -34,10 +37,53 @@ def transcript(root: Path, task: str) -> Path:
     return tasks.state_file(root, task).parent / FILE_NAME
 
 
+SUB_SAID = 2000  # characters of a subagent's last text kept in its entry (the whole chat of it is the stream's)
+
+
+def _sub_event(rounds: List[Dict[str, Any]], subs: Dict[str, Dict[str, Any]], call_round: Dict[str, Dict[str, Any]], agent: str, kind: str, data: Dict[str, Any], at: str) -> bool:
+    """Take one event of a subagent (envelope `agentId`) into its entry of `subs` of the round that called it. True: taken (the caller goes on to the next line). False: not ours to take, the caller
+    reads it as before: only a subagent's message with no main round before it (Copilot's record that starts inside a subagent): it stays a round, no message of a person is dropped."""
+    call = str(data.get("toolCallId") or "") if kind.startswith("subagent.") else ""
+    one = subs.get(agent)
+    if one is None:
+        if not rounds:
+            return False
+        home = call_round.get(call) or rounds[-1]
+        one = subs[agent] = {"id": agent, "call": call, "name": "", "model": "", "effort": "", "at": at, "end": at, "prompt": "", "said": "", "calls": 0, "aiu": None, "ms": None}
+        home.setdefault("subs", []).append(one)
+    elif call and not one["call"]:
+        one["call"] = call
+    if at:
+        one["end"] = at
+    if kind == "subagent.started":
+        one["name"] = str(data.get("agentDisplayName") or data.get("agentName") or one["name"])[:80]
+        one["model"] = str(data.get("model") or one["model"])[:80]
+    elif kind == "subagent.configured":
+        one["model"] = str(data.get("model") or one["model"])[:80]
+        one["effort"] = str(data.get("reasoningEffort") or one["effort"])[:20]
+    elif kind == "subagent.completed":
+        count = copilot_events.whole_number(data.get("totalToolCalls"))
+        one["calls"] = count if count is not None else one["calls"]
+        one["ms"] = copilot_events.number(data.get("durationMs"))
+        one["model"] = str(data.get("model") or one["model"])[:80]
+    elif kind == "user.message":
+        one["prompt"] = str(data.get("content") or "")[:MAX_CHARS]
+        one["at"] = at or one["at"]  # the time of its own prompt: the stream's turn of it is found by that time
+    elif kind == "tool.execution_start":
+        one["calls"] += 1
+    elif kind == "assistant.message":
+        text = str(data.get("content") or "").strip()
+        if text:
+            one["said"] = text[:SUB_SAID]
+    return True
+
+
 def read_events(path: Path) -> List[Dict[str, Any]]:
     """The rounds of one events file, oldest first. A line it cannot read is skipped: the file is not ours."""
     rounds: List[Dict[str, Any]] = []
     credits = copilot_events.Credits()
+    subs: Dict[str, Dict[str, Any]] = {}  # agent id -> the subagent, in the round that called it
+    call_round: Dict[str, Dict[str, Any]] = {}  # tool call id of a main `task` call -> the round it ran in
     in_turn = False  # the main agent is in a turn: a compaction then is Copilot's own, not a /compact of the person
     with open(path, encoding="utf-8", errors="replace") as handle:
         for line in handle:
@@ -53,7 +99,14 @@ def read_events(path: Path) -> List[Dict[str, Any]]:
             if added is not None:
                 if rounds:
                     rounds[-1]["aiu"] = (rounds[-1]["aiu"] or 0.0) + added[0]
+                    own = subs.get(str(event.get("agentId") or ""))
+                    if own is not None and added[1] == "call":  # and the subagent's own share of it
+                        own["aiu"] = (own["aiu"] or 0.0) + added[0]
                 continue
+            agent = event.get("agentId")
+            if agent:  # 1.9.3: a subagent's event: never a round, never the main round's text
+                if _sub_event(rounds, subs, call_round, str(agent), kind, found, str(event.get("timestamp") or "")):
+                    continue
             if not event.get("agentId") and kind in ("user.message", "assistant.turn_start", "assistant.turn_end"):
                 in_turn = kind != "assistant.turn_end"  # from the message to the end of the turn (copilot_events.asked_compact)
             if not event.get("agentId") and kind == "session.compaction_start" and copilot_events.asked_compact(found, in_turn):
@@ -68,10 +121,12 @@ def read_events(path: Path) -> List[Dict[str, Any]]:
                 rounds[-1]["end"] = str(event["timestamp"])
             if kind not in ("user.message", "assistant.message", "tool.execution_start"):
                 continue
+            if kind == "tool.execution_start" and rounds and not agent and found.get("toolName") == "task" and found.get("toolCallId"):
+                call_round[str(found["toolCallId"])] = rounds[-1]
             if kind == "user.message":
                 at = str(event.get("timestamp") or "")
                 rounds.append({"at": at, "prompt": str(found.get("content") or ""), "texts": [], "tools": [], "cut": False, "end": at, "aiu": None})
-            elif rounds and not found.get("parentToolCallId"):  # a subagent's own work is not this conversation
+            elif rounds and not agent and not found.get("parentToolCallId"):  # a subagent's own work is not this conversation
                 last = rounds[-1]
                 if kind == "tool.execution_start":
                     last["tools"].append(str(found.get("toolName") or "?")[:80])
@@ -222,10 +277,48 @@ def listing(root: Path, task: str) -> List[Dict[str, Any]]:
         except Exception:  # noqa: BLE001 - a cache: the file is read as before
             pass
         found = of_stream(root, task)
-    return [{"n": number, "at": item["at"], "head": head_of(item["prompt"]), "tools": len(item["tools"]), "replies": len(item["texts"]),
-             "seconds": took(item), "aiu": round(item["aiu"], 1) if isinstance(item.get("aiu"), (int, float)) else None, "compact": bool(item.get("compact")),
-             "source": promptsource.source_of(item["prompt"])}
+    return [dict({"n": number, "at": item["at"], "head": head_of(item["prompt"]), "tools": len(item["tools"]), "replies": len(item["texts"]),
+                  "seconds": took(item), "aiu": round(item["aiu"], 1) if isinstance(item.get("aiu"), (int, float)) else None, "compact": bool(item.get("compact")),
+                  "source": promptsource.source_of(item["prompt"])}, **({"subs": len(item["subs"])} if item.get("subs") else {}))  # `subs`: how many subagent calls it holds, only when it holds some
             for number, item in enumerate(found)]
+
+
+def _sub_out(one: Dict[str, Any]) -> Dict[str, Any]:
+    """A subagent call of a round for the page (1.9.3): who, what it was asked (one line), its model and effort when known, its time, credits and calls, and its last text as blocks (the page shows it when the
+    stream has none of its steps). `ms`: from Copilot's own `durationMs`, else the span of its events."""
+    ms = one.get("ms")
+    began, ended = copilot_events.seconds(one.get("at")), copilot_events.seconds(one.get("end"))
+    seconds = round(ms / 1000.0) if isinstance(ms, (int, float)) and not isinstance(ms, bool) and ms >= 0 else (round(max(0.0, ended - began)) if began is not None and ended is not None else None)
+    prompt = str(one.get("prompt") or "")
+    said = str(one.get("said") or "")
+    return {"id": str(one.get("id") or ""), "call": str(one.get("call") or ""), "name": str(one.get("name") or ""), "model": str(one.get("model") or ""), "effort": str(one.get("effort") or ""),
+            "at": str(one.get("at") or ""), "seconds": seconds, "aiu": round(one["aiu"], 1) if isinstance(one.get("aiu"), (int, float)) else None, "calls": int(one.get("calls") or 0),
+            "head": head_of(prompt), "prompt": prompt, "texts": [mdtree.parse(said)["blocks"]] if said else []}
+
+
+def sub_steps(root: Path, task: str, subs: List[Dict[str, Any]]) -> None:
+    """Put the steps of each subagent call (`_sub_out`) on it: `items` (its thoughts, calls and results as Live items, in order) and `turn` (its turn's id), from the stream's turns whose `sub.call` is the call's
+    tool call id. A call may have several copies of its turn (the stream is written by more than one reader): the one that began nearest to the time of its prompt. Nothing is changed when the stream
+    cannot be read or has no turn of the call: the page shows what Copilot's record kept. Never raises."""
+    if not any(one.get("call") for one in subs):
+        return
+    try:
+        turns = chatstream.read(root, task)["turns"]
+        by_call: Dict[str, List[Dict[str, Any]]] = {}
+        for turn in turns:
+            link = turn.get("sub") if isinstance(turn, dict) else None
+            if isinstance(link, dict) and link.get("call"):
+                by_call.setdefault(str(link["call"]), []).append(turn)
+        for one in subs:
+            found = by_call.get(one.get("call") or "")
+            if not found:
+                continue
+            when = copilot_events.seconds(one.get("at"))
+            turn = min(found, key=lambda each: abs((copilot_events.seconds(each.get("at")) or 0.0) - (when or 0.0)))
+            one["items"] = [item for item in chatlive.items_of(turn, False, {}, root) if item.get("k") != "me"]
+            one["turn"] = str(turn.get("id") or "")
+    except Exception:  # noqa: BLE001 - an extra the page can do without
+        return
 
 
 def _whole(number: int, item: Dict[str, Any]) -> Dict[str, Any]:
@@ -233,7 +326,8 @@ def _whole(number: int, item: Dict[str, Any]) -> Dict[str, Any]:
     for name in item["tools"]:
         tools[name] = tools.get(name, 0) + 1
     return {"n": number, "at": item["at"], "prompt": item["prompt"], "texts": [mdtree.parse(text)["blocks"] for text in item["texts"]], "tools": tools, "cut": bool(item.get("cut")),
-            "compact": item.get("compact"), "source": promptsource.source_of(item["prompt"])}  # {removed}: the messages Copilot summed up; None for a message
+            "compact": item.get("compact"), "source": promptsource.source_of(item["prompt"]),
+            "subs": [_sub_out(one) for one in item.get("subs") or [] if isinstance(one, dict)]}  # {removed}: the messages Copilot summed up; None for a message
 
 
 def one(root: Path, task: str, number: Any) -> Optional[Dict[str, Any]]:
@@ -255,7 +349,9 @@ def one(root: Path, task: str, number: Any) -> Optional[Dict[str, Any]]:
         found = of_stream(root, task)
     if number >= len(found):
         return None
-    return _whole(number, found[number])
+    whole = _whole(number, found[number])
+    sub_steps(root, task, whole["subs"])
+    return whole
 
 
 def _turn_of(root: Path, task: str, found: Dict[str, Any]) -> Optional[Dict[str, Any]]:

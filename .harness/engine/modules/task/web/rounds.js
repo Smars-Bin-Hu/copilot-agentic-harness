@@ -39,6 +39,22 @@ const ROUNDS = (function () {
     const found = FACES.speaker(prompt, source), hx = found.who === "hx", ag = found.who === "ag";
     return h("div", {class: "rd-line " + (ag ? "hx" : found.who)}, ag ? FACES.agentFace("sm") : hx ? FACES.boardFace("sm") : FACES.personFace("sm"), h("div", {class: "rd-prompt " + (ag ? "hx" : found.who)}, found.text));
   }
+  // 1.9.3: a subagent's call (worker, reviewer, mapper) inside the round that called it: one card, closed. Its robot, the words it was given, its model and effort, then its time, credits and calls; opened, its own thoughts,
+  // calls and results in order (the stream's, drawn as the Live feed draws them), else the last thing it said, as Copilot's record kept it.
+  function subCard(sub, key) {
+    const inner = h("div", {class: "rd-subin"});
+    const model = sub.model ? (Status.shortModel ? Status.shortModel(sub.model) : sub.model) + (sub.effort ? " \u00b7 " + sub.effort : "") : "";
+    const head = h("span", {class: "rd-subtx"}, model ? h("span", {class: "rd-mod"}, model) : null, sub.name ? h("span", {class: "rd-subname"}, sub.name) : null, sub.head || t("desk.rounds.empty"));
+    const stat = h("span", {class: "sub rd-stats"}, ...stats({n: key, seconds: sub.seconds, aiu: sub.aiu, tools: sub.calls, at: sub.at}, false));
+    const node = h("details", {class: "rd-sub", "data-call": sub.call || ""}, h("summary", null, FACES.agentFace("sm"), head, stat), inner);
+    node.addEventListener("toggle", () => {
+      if (!node.open || inner.dataset.done) return;
+      inner.dataset.done = "1";
+      const steps = Array.isArray(sub.items) && sub.items.length ? LIVE.draw(sub.items, sub.turn) : null;
+      inner.replaceChildren(steps || (sub.texts && sub.texts.length ? h("div", {class: "rd-text"}, sub.texts.map((blocks) => h("div", {class: "rd-part"}, st.draw ? st.draw(blocks) : null))) : h("p", {class: "sub"}, t("desk.rounds.sub.none"))));
+    });
+    return node;
+  }
   async function fill(body, n) {
     body.replaceChildren(h("p", {class: "sub"}, spinner()));
     try {
@@ -52,6 +68,7 @@ const ROUNDS = (function () {
       const whole = Array.isArray(found.items) && found.items.some((item) => item.k !== "me") ? LIVE.draw(found.items, found.turn) : null;  // the whole round as the Live feed draws it: every text, thought and call, in order
       body.replaceChildren(...[said(found.prompt, found.source),
         whole ? whole : h("div", {class: "rd-line"}, FACES.agentFace("sm"), found.texts.length ? h("div", {class: "rd-text"}, found.texts.map((blocks) => h("div", {class: "rd-part"}, st.draw ? st.draw(blocks) : null))) : h("p", {class: "sub"}, t("desk.rounds.none"))),
+        ...(Array.isArray(found.subs) ? found.subs.map((sub, i) => subCard(sub, n + "-s" + i)) : []),
         tools && !whole ? h("p", {class: "sub rd-tools"}, t("desk.rounds.tools", {tools})) : null, found.cut ? h("p", {class: "sub"}, t("desk.rounds.cut")) : null].filter(Boolean));
     } catch (error) {
       body.replaceChildren(h("p", {class: "bad"}, (error && error.message) || String(error)));
@@ -78,7 +95,7 @@ const ROUNDS = (function () {
     face.removeAttribute("title");
     tipped(face, "rd-" + item.n + "-face", () => (hx ? h("div", null, h("div", {class: "st-head"}, t(ag ? "desk.faces.agent" : "desk.faces.hx")), h("div", {class: "st-tx"}, t("desk.faces.kind." + said.kind))) : h("div", null, h("div", {class: "st-head"}, personNameOf() || t("menu.you")))));
     const kind = h("span", {class: "rd-kind"}, hx ? FACES.kindIcon(said.kind, 14) : null);
-    const head = h("span", {class: "rd-head"}, said.text || t("desk.rounds.empty"));
+    const head = h("span", {class: "rd-head"}, said.text || t("desk.rounds.empty"), item.subs ? h("span", {class: "rd-badge"}, t(item.subs === 1 ? "desk.rounds.sub.one" : "desk.rounds.sub.many", {n: item.subs})) : null);
     const node = h("details", {class: "rd-row" + (hx ? " hx" : ""), "data-n": String(item.n)}, h("summary", null, at, dot, face, kind, head, count, back), body);
     node.addEventListener("toggle", () => { if (node.open) fill(body, item.n); });
     rec.node = node; rec.hx = hx; rec.ag = ag; rec.ms = ms;

@@ -396,6 +396,7 @@
         ".harness/tests/test_c13_d4.py",
         ".harness/tests/test_c13_f1.py",
         ".harness/tests/test_c13_f2.py",
+        ".harness/tests/test_no_person_runs.py",
         ".harness/tests/test_c13_f3.py",
         ".harness/tests/test_c13_fr.py",
         ".harness/tests/test_c13_fr2.py",

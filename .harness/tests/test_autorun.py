@@ -74,7 +74,7 @@ class AutorunCase(TaskCase):
 class TurnOnTests(AutorunCase):
     def test_it_is_the_persons_and_the_agent_cannot_run_it(self) -> None:
         self.prepare()
-        self.assertIn("只能由用户", self.refused("task", "autorun", "on"))
+        self.assertIn("不由 agent 运行", self.refused("task", "autorun", "on"))
         output = self.hook(pre_tool(SESSION, "Bash", {"command": "harness task autorun on"}))
         self.assertEqual(self.decision(output), "deny")
         self.assertFalse(self.data().get("autorun"))
@@ -1587,7 +1587,7 @@ class AnswerTests(QuestionsStateTests):
         from modules.task import commands
 
         self.wait()
-        self.assertIn("只能由用户", self.refused("task", "autorun", "answer", "Q1", "x"))
+        self.assertIn("不由 agent 运行", self.refused("task", "autorun", "answer", "Q1", "x"))
         self.assertEqual(self.lines(), self.QUESTIONS)
         parser = argparse.ArgumentParser()
         commands.register_task(parser.add_subparsers(dest="top"))

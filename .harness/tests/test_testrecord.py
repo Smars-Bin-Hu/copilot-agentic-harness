@@ -299,7 +299,7 @@ class RunnerTests(RecordCase):
     def test_a_run_by_the_agent_needs_the_grant_and_is_marked_as_its_own(self) -> None:
         with self.assertRaises(CommandError) as refused:
             self.record("DEV", run_by="agent")
-        self.assertIn("task test runner --env DEV --agent", str(refused.exception))
+        self.assertIn("让 agent 跑 DEV", str(refused.exception))
         testrecord.set_runner(self.root, "job", "DEV", True, interactive=True)
         found = self.record("DEV", run_by="Agent")
         self.assertEqual((found["run_by"], found["verdict"]), ("agent", "PASS"))

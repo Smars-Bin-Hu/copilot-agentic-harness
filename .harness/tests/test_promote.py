@@ -451,7 +451,7 @@ class FailureTests(FailureBase):
             with self.assertRaises(CommandError):
                 task_ops.run_promote(self.root, request_id, False)
         self.assertIn("中途出错", self.refused("task", "promote", "--task", request_id))
-        self.assertIn("task recover", self.refused("task", "promote", "--task", request_id, "--dry-run"))  # not recovered yet
+        self.assertIn("还原仓库", self.refused("task", "promote", "--task", request_id, "--dry-run"))  # not recovered yet
         self.assertIn("中途出错", self.refused("task", "close", "--task", request_id))
         plan = self.request(request_id)["promote"]["plan_sha256"]
         task_ops.recover(self.root, request_id, reader=lambda _prompt: plan[:6], interactive=True, out=io.StringIO())
@@ -529,7 +529,7 @@ class RecoverTests(FailureBase):
         with self.fail_on(self.repo_b / "src" / "a.sql"):
             with self.assertRaises(CommandError) as raised:
                 task_ops.run_promote(self.root, request_id, False)
-        self.assertIn(f"task recover --task {request_id}", str(raised.exception))
+        self.assertIn("还原仓库", str(raised.exception))
         record = self.request(request_id)["promote"]
         self.assertEqual(len(record["recovery_steps"]), len(record["recovery"]))
         self.assertEqual({key: value for key, value in record["recovery_steps"][0].items() if key != "wrote"}, {"repo": str(self.repo_a), "git": ["restore", "--", "a.sql"]})
@@ -613,7 +613,7 @@ class RecoverTests(FailureBase):
 
     def test_only_a_person_at_a_terminal_can_recover(self) -> None:
         request_id = self.partial_request()
-        self.assertIn("只能由用户在自己的终端", self.refused("task", "recover", "--task", request_id))
+        self.assertIn("不由 agent 运行", self.refused("task", "recover", "--task", request_id))
         self.assertEqual(run_git(self.repo_a, "symbolic-ref", "--short", "HEAD"), BRANCH)  # nothing was done
 
     def test_a_wrong_code_does_nothing(self) -> None:

@@ -510,7 +510,7 @@ class PauseTests(BoardCase):
         for command in ("pause", "resume"):
             result = self.cli("task", command, "--task", "job")
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn("只能由用户", result.stdout + result.stderr)
+            self.assertIn("不由 agent 运行", result.stdout + result.stderr)
         self.assertFalse(self.data().get("paused"))
         with self.assertRaises(CommandError):
             tasklife.resume(self.root, "job", interactive=True)

@@ -173,8 +173,8 @@ class PlanApprovalTests(TaskCase):
     def test_only_a_person_at_a_terminal_approves(self) -> None:
         self.new()
         self.write_plan()
-        self.assertIn("只能由用户在自己的终端里手动运行", self.run_cli("task", "approve-plan", ok=False)["stderr"])
-        self.assertIn("只能由用户在自己的终端里手动运行", self.run_cli("task", "confirm-req", ok=False)["stderr"])
+        self.assertIn("不由 agent 运行", self.run_cli("task", "approve-plan", ok=False)["stderr"])
+        self.assertIn("不由 agent 运行", self.run_cli("task", "confirm-req", ok=False)["stderr"])
         for command in ("harness task confirm-req --task x", "python3 .harness/engine/cli.py task approve-plan", f"harness task approve-promote --task {TASK}", "python .harness/engine/cli.py task recover"):
             data = pre_tool(SESSION, "run_in_terminal", {"command": command})
             self.assertEqual(self.decision(self.hook(data)), "deny", command)
@@ -472,10 +472,10 @@ class PromoteTests(TaskCase):
         with mock.patch.object(promote_target, "write_repo", failing):
             with self.assertRaises(CommandError) as caught:
                 task_ops.run_promote(self.root, TASK, False)
-        self.assertIn("task recover --task", str(caught.exception))
+        self.assertIn("还原仓库", str(caught.exception))
         self.assertEqual(self.data()["promote"]["state"], "partial")
         self.assertIn("中途出错", self.run_cli("task", "close", ok=False)["stderr"])
-        self.assertIn("task recover", self.run_cli("task", "promote", "--dry-run", ok=False)["stderr"])
+        self.assertIn("还原仓库", self.run_cli("task", "promote", "--dry-run", ok=False)["stderr"])
         code = self.data()["promote"]["plan_sha256"][:6]
         screen = io.StringIO()
         result = task_ops.recover(self.root, TASK, reader=lambda _p: code, interactive=True, out=screen)

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from core import messages
+from core import messages, personcmds
 from core.systems import place, verb_word
 from core.paths import cli_command
 
@@ -78,8 +78,8 @@ def task_person_files(relative: str, task: str) -> str:
     return say("gate.task.person_files", relative=relative, task=task)
 
 
-def terminal_denied(why: str) -> str:
-    return say("gate.terminal.denied", why=why)
+def terminal_denied(why: str, command: str = "") -> str:
+    return say("gate.terminal.denied", why=why, next=personcmds.refused(why, command))
 
 
 def board_request(port: int) -> str:

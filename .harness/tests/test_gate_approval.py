@@ -252,7 +252,7 @@ class GateGitCommandTests(HarnessTestCase):
             commands.approve(self.root, reader=lambda _p: self.pending_code(), interactive=False, out=_Sink())
         completed = self.cli("approve-command")
         self.assertEqual(completed.returncode, 1)
-        self.assertIn("终端", completed.stderr)
+        self.assertIn("不由 agent 运行", completed.stderr)
         self.assertEqual(self.decision(self.term("git add .")), "deny")
 
     def test_nothing_waiting_is_said_clearly(self) -> None:
@@ -264,7 +264,7 @@ class GateGitCommandTests(HarnessTestCase):
         for command in ("python3 .harness/engine/cli.py approve-command", "python .harness\\engine\\cli.py approve-command", "py .harness/engine/cli.py approve-command"):
             output = self.term(command)
             self.assertEqual(self.decision(output), "deny", command)
-            self.assertIn("approve-command", self.reason(output))
+            self.assertIn("agent 不运行", self.reason(output))
 
     def test_the_approvals_file_is_a_guardrail(self) -> None:
         data = pre_tool(self.session, "create_file", {"filePath": f"{self.base}/.harness/runtime/git-approvals.json", "content": "{}"})

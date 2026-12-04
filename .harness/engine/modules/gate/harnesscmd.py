@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from typing import Any, List, Optional, Tuple
 
-from core import messages
+from core import messages, personcmds
 
 from . import external, shellwords
 from .gitcmd import _name, join_lines, split_segments
@@ -168,5 +168,5 @@ def check(command: str, compiled: Any) -> Optional[str]:
     for line in made:
         for regex, why in compiled.deny:
             if regex.search(line):
-                return messages.text("gate.terminal.denied", why=why)
+                return messages.text("gate.terminal.denied", why=why, next=personcmds.refused(why, line))
     return None

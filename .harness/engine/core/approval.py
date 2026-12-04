@@ -12,7 +12,7 @@ from __future__ import annotations
 import sys
 from typing import Any, Callable, Optional
 
-from . import messages
+from . import messages, personcmds
 
 CODE_LENGTH = 6  # as long as the code of a held outside call, and written the same way: capitals (C12 N13: the code of a requirement was 8 small letters and digits, the others 6 capitals)
 
@@ -39,7 +39,7 @@ def require_person(command: str, interactive: Optional[bool] = None, typed: bool
     if interactive is None:
         interactive = terminal_person()
     if not interactive:
-        raise Refused(messages.text("approval.person_only.typed" if typed else "approval.person_only", name=command))
+        raise Refused(messages.text("approval.person_only.typed" if typed else "approval.person_only", name=command, next=personcmds.note(command)))
 
 
 def is_person(interactive: Optional[bool] = None) -> bool:

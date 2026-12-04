@@ -439,7 +439,7 @@ class IntegrityTests(unittest.TestCase):
             out = self.call(name, given)
             self.assertEqual(out.get("permissionDecision"), "deny", name)
             self.assertIn("modules/gate/pin.py (changed)", out["permissionDecisionReason"])
-            self.assertIn("harness doctor --accept", out["permissionDecisionReason"])
+            self.assertIn("Accept these files", out["permissionDecisionReason"])
             self.assertIn("not what the user accepted", out["permissionDecisionReason"])
         for name, given in (("Read", {"path": "a.txt"}), ("grep_search", {"query": "x"}), ("ask_user", {"question": "ok?"})):
             self.assertEqual(self.call(name, given), {}, name)

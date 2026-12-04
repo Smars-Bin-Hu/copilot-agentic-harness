@@ -1658,6 +1658,7 @@ class VsLink:
             moved = at is not None and any((_stamp(turn.get("startedAt")) or 0.0) > at for turn in turns)
         if moved:
             del self.guards[key]
+            self.refused_send.pop(key, None)  # the message that was refused for it must not go later by a stale Turn on and send or Check again
             self.dirty = True
             return None
         return guard

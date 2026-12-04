@@ -78,6 +78,10 @@ class RejoinTests(GuardLinkTests):
     def test_a_turn_the_board_did_not_send_ends_the_stop_on_the_page_the_row_and_the_pulse(self) -> None:
         """Work PC, 2026-12-04: the person went on in VS Code and the chat worked, 42 minutes after, the card still said the harness could not start."""
         self.stopped()
+        self.states[ahp.ROOT_CHANNEL]["config"]["values"]["canvasesEnabled"] = False
+        with self.assertRaises(vslink.Refused):  # a real refused send: the board keeps its message for Turn on and send
+            self.link.dispatch("send", TASK, "old words")
+        self.assertIn(TASK, self.link.refused_send)
         before = self.link.pulse()
         time.sleep(0.05)
         self.push_to(self.chat, {"type": "chat/turnStarted", "turnId": "t77", "startedAt": ahp.utc_stamp(), "message": {"text": "/harness-my-task Go on with the task"}})
@@ -87,6 +91,8 @@ class RejoinTests(GuardLinkTests):
         self.assertNotEqual(self.link.pulse(), before)
         self.assertEqual(self.link.guard_of(TASK), {})
         self.assertNotIn(TASK, self.link.guards)
+        self.assertNotIn(TASK, self.link.refused_send)  # a stale Turn on and send or Check again has nothing old to send
+        self.assertIsNone(self.link.take_refused(TASK))
 
     def test_a_new_chat_bound_to_the_task_ends_the_stop(self) -> None:
         self.stopped()

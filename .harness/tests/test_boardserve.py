@@ -716,6 +716,36 @@ class StopWatchTests(unittest.TestCase):
             process.stdout.close()  # type: ignore[union-attr]
 
 
+class RetakeTests(unittest.TestCase):
+    """1.9.3: `POST /api/retake`, the person's own act on a waiting chat the board does not hold."""
+
+    def board(self, link: Any) -> Any:
+        board = boardserve.Board.__new__(boardserve.Board)
+        board.link = link
+        board.target = lambda data: ("t", {})  # type: ignore[method-assign]
+        return board
+
+    def test_it_asks_the_link_to_take_the_chat_back_and_says_whether_a_question_shows(self) -> None:
+        link = mock.Mock()
+        link.dispatch.return_value = {"chat": "ahp-chat:/a"}
+        link.ask_of.return_value = {"kind": "question"}
+        self.assertEqual(self.board(link).retake({"task": "x"}), {"taken": True, "asked": True, "chat": "ahp-chat:/a"})
+        link.dispatch.assert_called_once_with("retake", "t")
+
+    def test_a_refusal_is_said_in_words(self) -> None:
+        link = mock.Mock()
+        link.dispatch.side_effect = boardserve.vslink.Refused("not-input")
+        board = self.board(link)
+        board.refusal = lambda why: "refused " + why  # type: ignore[method-assign]
+        with self.assertRaises(boardserve.CommandError):
+            board.retake({"task": "x"})
+
+    def test_the_path_is_a_known_post_and_needs_the_pairing(self) -> None:
+        self.assertIn("/api/retake", boardserve.KNOWN_POST)
+        source = Path(boardserve.__file__).read_text(encoding="utf-8")
+        self.assertIn('"/api/guardon", "/api/retake", "/api/subagents"):', source)  # the group of the paired browser's calls
+
+
 class StopDeadlineServeTests(ServeCase):
     def test_a_stop_that_sticks_in_the_clean_up_ends_the_board_at_the_deadline(self) -> None:
         board = self.served_boards[0]

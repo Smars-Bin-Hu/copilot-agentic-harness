@@ -98,7 +98,7 @@ KNOWN_POST = frozenset((
     "/api/chatconfig", "/api/close", "/api/compact", "/api/company", "/api/confirm", "/api/connections", "/api/copilot-account", "/api/create",
     "/api/desk", "/api/doctor-again", "/api/draft", "/api/export", "/api/extend", "/api/file", "/api/fileop", "/api/gh", "/api/guardon", "/api/held", "/api/hook-ack", "/api/host", "/api/inbox",
     "/api/intake", "/api/integrity", "/api/kb", "/api/language", "/api/live", "/api/machine", "/api/making", "/api/meter", "/api/pair", "/api/queue",
-    "/api/reach", "/api/ready", "/api/reboard", "/api/reopen", "/api/report/save", "/api/resume", "/api/rewind", "/api/rounds", "/api/run", "/api/send", "/api/setting",
+    "/api/reach", "/api/ready", "/api/reboard", "/api/reopen", "/api/report/save", "/api/resume", "/api/retake", "/api/rewind", "/api/rounds", "/api/run", "/api/send", "/api/setting",
     "/api/setup", "/api/shutdown", "/api/skill", "/api/status", "/api/steer", "/api/stop", "/api/subagents", "/api/super", "/api/super/ask", "/api/super/history",
     "/api/super/history/act", "/api/think", "/api/super/learned", "/api/super/loops", "/api/super/preview", "/api/super/pulse", "/api/super/recharge", "/api/super/route", "/api/super/seen", "/api/super/send",
     "/api/super/settings", "/api/super/day", "/api/super/talk", "/api/super/undo", "/api/super/unqueue", "/api/tell", "/api/term", "/api/title", "/api/undo", "/api/unqueue", "/api/verdict", "/api/void", "/api/wall",
@@ -3317,6 +3317,18 @@ class Board:
         self.sent(task, found, "send", kept["text"], done, {"why": "", "lang": "", "model": kept["model"] or {}, "drafts": 0, "files": chatsend.listed(kept["attachments"] or [])})
         return {"guard": "on", "sent": True}
 
+    def retake(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """1.9.3: the person asks for the question of a chat the board does not hold (it waits for them, and the board never takes such a chat back by itself after a start): the board holds the chat and its session again,
+        so the question is read and the page shows its buttons. Only the paired browser."""
+        task, _found = self.target(data)
+        try:
+            done = self.link.dispatch("retake", task)
+        except vslink.Refused as error:
+            raise CommandError(self.refusal(error.why)) from None
+        except Exception as error:  # noqa: BLE001
+            raise CommandError(ahp_scrub(error)) from None
+        return {"taken": True, "asked": self.link.ask_of(task) is not None, "chat": done.get("chat", "")}
+
     def bgstop(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """B16: stop one shell the chat of the task runs in the background (`id`, as the Live tab lists it)."""
         task, _found = self.target(data)
@@ -4131,7 +4143,7 @@ def handler_for(board: Board) -> type:
                     return self.answer(200, {"result": result})
                 except Exception as error:  # noqa: BLE001 - a refusal is shown on the page
                     return self.answer(409, {"error": str(error)})
-            if path in ("/api/send", "/api/steer", "/api/queue", "/api/unqueue", "/api/stop", "/api/resume", "/api/compact", "/api/draft", "/api/setting", "/api/think", "/api/chatconfig", "/api/undo", "/api/rewind", "/api/verdict", "/api/export", "/api/confirm", "/api/answer", "/api/title", "/api/bgstop", "/api/guardon", "/api/subagents"):  # talk to the chat, its settings, the Gate verdicts, the Subagents switches: the paired browser, nothing else
+            if path in ("/api/send", "/api/steer", "/api/queue", "/api/unqueue", "/api/stop", "/api/resume", "/api/compact", "/api/draft", "/api/setting", "/api/think", "/api/chatconfig", "/api/undo", "/api/rewind", "/api/verdict", "/api/export", "/api/confirm", "/api/answer", "/api/title", "/api/bgstop", "/api/guardon", "/api/retake", "/api/subagents"):  # talk to the chat, its settings, the Gate verdicts, the Subagents switches: the paired browser, nothing else
                 if not board.paired(self.token()):
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
                 try:

@@ -164,6 +164,34 @@ class ReclaimTests(NoSpare):
         self.assertNotIn(self.chat, self.link.chats)
         self.assertEqual(self.subscribed_to(self.chat), self.unsubscribed(self.chat))  # read once for its Copilot id at most, and let go again
 
+    def test_the_person_can_take_back_a_waiting_chat_the_board_did_not_take_on_its_own(self) -> None:
+        """1.9.3: the other half of D10. After a board start the waiting chat is not held, so its question is not shown. The person's own act (`retake`, the row's Answer button) holds the chat and its session, and the
+        next look keeps them (the session waits for the person)."""
+        for item in self.items:
+            item["modifiedAt"] = OLD
+        self.items[0]["status"] = 24
+        self.link.start()
+        self.assertTrue(until(lambda: self.link.status()["bound"] == 1), self.link.status())
+        time.sleep(0.5)
+        self.assertNotIn(self.resource, self.link.sess)
+        self.assertIsNone(self.link.ask_of(TASK))
+        done = self.link.dispatch("retake", TASK)
+        self.assertEqual(done["chat"], self.chat)
+        self.assertIn(self.chat, self.link.chats)
+        self.assertIn(self.resource, self.link.sess)
+        for _ in range(3):  # the looks after it keep what the person took back
+            self.link.dirty = True
+            self.link.slow_kick.set()
+            time.sleep(0.3)
+        self.assertIn(self.chat, self.link.chats)
+        self.assertIn(self.resource, self.link.sess)
+
+    def test_a_retake_of_a_chat_that_does_not_wait_is_refused(self) -> None:
+        self.link.start()
+        self.assertTrue(until(lambda: self.link.status()["bound"] == 1), self.link.status())
+        with self.assertRaises(vslink.Refused):
+            self.link.dispatch("retake", TASK)  # the session says idle: nothing to take back for
+
     def test_a_let_go_chat_that_waits_keeps_the_session_it_held(self) -> None:
         self.link.start()
         self.assertTrue(until(lambda: self.chat in self.link.chats and self.resource in self.link.sess))

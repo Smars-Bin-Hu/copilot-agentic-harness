@@ -263,7 +263,7 @@ class Job:
 
 
 # "": any state: a setting of the chat holds from its next turn; a Withdraw stops a running turn first (1.6.99); Try again and taking back a queued message are checked by the thread
-NEEDS = {"send": "idle", "steer": "busy", "queue": "busy", "stop": "busy", "confirm": "input", "answer": "input", "say": "input", "config": "", "undo": "", "resume": "", "unqueue": "", "rewind": "idle", "relay": "", "super": "", "bgstop": "", "guard-on": ""}  # bgstop (B16): stop a shell that runs in the background; relay (1.8, autorun): the board wakes the agent or sends `/compact`; the chat must be idle or in error, which `_do` checks
+NEEDS = {"send": "idle", "steer": "busy", "queue": "busy", "stop": "busy", "confirm": "input", "answer": "input", "say": "input", "retake": "input", "config": "", "undo": "", "resume": "", "unqueue": "", "rewind": "idle", "relay": "", "super": "", "bgstop": "", "guard-on": ""}  # bgstop (B16): stop a shell that runs in the background; relay (1.8, autorun): the board wakes the agent or sends `/compact`; the chat must be idle or in error, which `_do` checks
 
 
 class VsLink:
@@ -2411,6 +2411,10 @@ class VsLink:
                 with self.lock:
                     if ahp.status_name((self.sessions.get(binding["session"]) or {}).get("status")) not in ("idle", "error"):
                         raise Refused("not-idle")
+            if job.kind == "retake":  # 1.9.3: the person's own act on a chat that waits for them and that the board does not hold (after a start of the board it never takes one by itself): hold it again, so its question shows
+                self._retake(link, job.task, binding)
+                job.result = {"chat": binding["chat"], "session": binding["session"]}
+                return
             if job.kind in ("confirm", "answer", "say"):
                 self._retake(link, job.task, binding)  # 1.9.2 (P2): the chat of a question may have been let go
             if job.kind in ("confirm", "answer"):

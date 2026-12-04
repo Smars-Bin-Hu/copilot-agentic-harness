@@ -208,7 +208,14 @@ function homeMark() {
     }
     if (main && main.classList.contains("act") && !main.classList.contains("ro-ic")) main.classList.add("br-main");
     if (!main && needs(row) && row.status === "open") {  // it waits for the person and the board has no button for it: the main slot still says what to do (RULES 3)
-      if (row.waiting_why === "asking") { main = h("button", {type: "button", class: "act hot br-main is-off", "aria-disabled": "true", title: [waitTip(row), t("desk.wait.asking")].filter(Boolean).filter((line, at, all) => all.indexOf(line) === at).join("\n")}, t("board.action.answer")); }
+      if (row.waiting_why === "asking" && DATA.serve && !row.ask) {  // 1.9.3: the question is not held (after a start of the board it takes no chat back by itself): the person's click takes it back, and the row then shows its own buttons
+        main = h("button", {type: "button", class: "act hot br-main", title: [waitTip(row), t("board.answer.retake")].filter(Boolean).filter((line, at, all) => all.indexOf(line) === at).join("\n")}, t("board.action.answer"));
+        main.addEventListener("click", () => {
+          main.disabled = true;
+          ACTIONS.call("/api/retake", {task: row.name}, {act: "retake"}).then(() => SERVE.done(), (error) => { main.disabled = false; SERVE.failed(error); });
+        });
+      }
+      else if (row.waiting_why === "asking") { main = h("button", {type: "button", class: "act hot br-main is-off", "aria-disabled": "true", title: [waitTip(row), t("desk.wait.asking")].filter(Boolean).filter((line, at, all) => all.indexOf(line) === at).join("\n")}, t("board.action.answer")); }
       else if (DATA.serve && row.status !== "new") { main = h("button", {type: "button", class: "act hot live br-main", title: [waitText(row), waitTip(row)].filter(Boolean).join("\n")}, t("br.open")); main.addEventListener("click", () => openTask(row)); }
     }
     if (main && hot && !main.getAttribute("title") && !main.disabled) main.title = [waitText(row), waitTip(row)].filter(Boolean).join("\n");  // what the button answers, on hover and on a long press

@@ -2872,9 +2872,15 @@ class VsLink:
             with self.lock:
                 self.sdk[resource] = ids
                 self.scanned[resource] = str(item.get("modifiedAt") or "")
+                self.let_go_log.pop(chat, None)  # the read resumed the session and its unsubscribe released it again: the exit of that extension is the board's doing, like a let-go (`_note_let_go`)
+                self.let_go_log[chat] = {"ids": sorted({self._tail(resource)} | ids), "at": time.time(), "back": 0.0, "before": _wall_of(item.get("modifiedAt")) or 0.0}
+                while len(self.let_go_log) > LETGO_KEEP:
+                    self.let_go_log.pop(next(iter(self.let_go_log)))
             self.dirty = True
         if todo:
             self._save_scanned(sessions)
+            if self.persist:
+                self._reclaim_save()
 
     def _respond_sub(self, link: ahp.Connection, job: Job, binding: Dict[str, Any]) -> None:
         """Allow or deny a tool call that waits in the chat of a running subagent (1.8). The chat is read again from the host; the call must still be pending there, the call of the subagent must still run
@@ -3017,8 +3023,8 @@ class VsLink:
             return True
         changed = _wall_of(summary.get("modifiedAt"))
         gone = self.let_go_log.get(str(binding.get("chat") or ""))
-        if gone is not None and changed is not None and changed <= gone["at"] + LETGO_QUIET:
-            return False  # 1.9.2 (final): the host stamped the session when it evicted it after our let-go: that is no use
+        if gone is not None and changed is not None and gone["at"] - 1.0 <= changed <= gone["at"] + LETGO_QUIET:
+            changed = gone.get("before") or 0.0  # 1.9.2 (final): the host stamped the session when it evicted it after our let-go or read: that is no use; the stamp it had before is the last use
         return changed is None or wall - changed < idle  # a session the host gives no time for is kept: its age is not known
 
     def _waiting_tasks(self) -> Set[str]:
@@ -3104,7 +3110,8 @@ class VsLink:
         if found:
             self.sdk.setdefault(binding["session"], set()).update(found)
         self.let_go_log.pop(chat, None)
-        self.let_go_log[chat] = {"ids": sorted(self._ids_of(binding["session"], chat)), "at": time.time(), "back": 0.0}
+        self.let_go_log[chat] = {"ids": sorted(self._ids_of(binding["session"], chat)), "at": time.time(), "back": 0.0,
+                                 "before": _wall_of((self.sessions.get(binding["session"]) or {}).get("modifiedAt")) or 0.0}
         while len(self.let_go_log) > LETGO_KEEP:
             self.let_go_log.pop(next(iter(self.let_go_log)))
 

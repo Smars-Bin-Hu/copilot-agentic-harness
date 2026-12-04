@@ -555,12 +555,12 @@ class SpareTests(SpareCase):
         self.settle({4, 5, 6})
         with self.link.lock:
             noted = {chat: dict(item) for chat, item in self.link.let_go_log.items()}
-        self.assertEqual(sorted(noted), sorted(self.of[n]["chat"] for n in (1, 2, 3)))
+        self.assertTrue({self.of[n]["chat"] for n in (1, 2, 3)} <= set(noted), sorted(noted))  # the first read of each chat (the start) is noted too: it resumed and released the session
         one = noted[self.of[2]["chat"]]
         self.assertEqual((one["back"], "sess-2" in one["ids"], "s2" in one["ids"]), (0.0, True, True))
         from core.paths import runtime_dir
         written = json.loads((runtime_dir(self.root) / vslink.RECLAIM_FILE).read_text(encoding="utf-8"))
-        self.assertEqual((len(written["let_go"]), written["spare"]), (3, 3))
+        self.assertEqual((len(written["let_go"]), written["spare"]), (len(noted), 3))
         for text in ("hello", "/harness-my-task Open it again."):
             number = 2 if text == "hello" else 3
             answer = self.link.dispatch("send", self.of[number]["folder"], text)
@@ -590,6 +590,24 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(asked, ["ahp-chat:/b", "-ahp-chat:/b"])
         self.assertEqual(link.scanned["ahp-session:/a"], "2026-01-01T10:00:00.000Z")
         self.assertEqual(link.sdk["ahp-session:/a"], {"S1"})
+        self.assertEqual(sorted(link.let_go_log), ["ahp-chat:/b"])  # the read resumed that session and released it: the exit of its extension is the board's doing
+        self.assertEqual((link.let_go_log["ahp-chat:/b"]["ids"], link.let_go_log["ahp-chat:/b"]["back"]), (["b"], 0.0))
+
+
+class StampTests(unittest.TestCase):
+    """The host stamps a session's `modifiedAt` when it evicts it. Right after a let-go or a read of the chat the stamp is no use: the one it had before counts."""
+
+    def test_the_stamp_of_an_eviction_gives_the_stamp_before_it_back(self) -> None:
+        link = vslink.VsLink(support.REPO, enabled=False, persist=False)
+        stamp = lambda wall: datetime.datetime.fromtimestamp(wall, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")  # noqa: E731
+        at = time.time() - 30
+        binding = {"session": "ahp-session:/a", "chat": "ahp-chat:/a"}
+        for before, want in ((at - 60, True), (at - 7200, False), (0.0, False)):  # used a minute before the read: in use; used two hours before, or never known: not
+            link.sessions["ahp-session:/a"] = {"resource": "ahp-session:/a", "status": 1, "modifiedAt": stamp(at + 0.4)}
+            link.let_go_log["ahp-chat:/a"] = {"ids": [], "at": at, "back": 0.0, "before": before}
+            self.assertEqual(link._in_use("t", binding, time.monotonic(), time.time(), 1800.0), want, before)
+        link.sessions["ahp-session:/a"]["modifiedAt"] = stamp(at + 25)  # a turn that ended well after: use
+        self.assertTrue(link._in_use("t", binding, time.monotonic(), time.time(), 1800.0))
 
 
 class LetGoGuardTests(GuardLinkTests):
@@ -695,7 +713,7 @@ class DoctorLetGoTests(LetGoCase):
 def load_tests(loader: unittest.TestLoader, tests: Any, pattern: Any) -> unittest.TestSuite:
     """Only the tests written here: the classes reuse set-ups whose own tests run in their files."""
     suite = unittest.TestSuite()
-    for case in (CountTests, ReclaimTests, TakeBackTests, ReclaimLookTests, StartSlotTests, RefreshTests, WallTests, SpareSettingTests, SpareTests, ScanTests, LetGoGuardTests, DoctorLetGoTests):
+    for case in (CountTests, ReclaimTests, TakeBackTests, ReclaimLookTests, StartSlotTests, RefreshTests, WallTests, SpareSettingTests, SpareTests, ScanTests, StampTests, LetGoGuardTests, DoctorLetGoTests):
         for name in sorted(vars(case)):
             if name.startswith("test_"):
                 suite.addTest(case(name))

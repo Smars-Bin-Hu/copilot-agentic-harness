@@ -82,8 +82,8 @@ def _calls(state: Any) -> List[Dict[str, Any]]:
 
 
 def synthetic(call: Dict[str, Any]) -> bool:
-    """1.9.2 (hotfix): the host's synthetic "Skill invoked" call, made at once for a message that starts with `/skill` (the board's reopen, go-on and Super messages): it ran nothing, so
-    nothing was left unjudged. Both signs are needed (the tool name and the id the host gives it): a skill call the model makes itself has an id of its own and counts."""
+    """1.9.2 (hotfix): the host's synthetic "Skill invoked" call: the host makes it for a message that starts with `/skill` (the board's reopen, go-on and Super messages) at once, and also when
+    the model reads a skill itself (lab copy, 2026-12-04: `synth-skill-…` at the "Skill invoked" line either way). It ran nothing, so nothing was left unjudged. Both signs are needed (the tool name and the id the host gives it)."""
     return call.get("toolName") == SKILL_TOOL and str(call.get("toolCallId") or "").startswith(SYNTH_SKILL)
 
 

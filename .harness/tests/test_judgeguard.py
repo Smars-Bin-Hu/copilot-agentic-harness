@@ -137,7 +137,7 @@ class LookTests(unittest.TestCase):
         both = chat([skill_note(), call("c1", status="running")])
         self.assertTrue(judgeguard.called(both))
         self.assertEqual([(act["do"], act["why"]) for act in judgeguard.look(both, NEVER, NOW, turn_started=late)], [("cancel", "nostart")])
-        # a skill call the model made itself (an id of its own, or a note under another tool name) is a call
+        # only the host's own note is left out: a "skill" call with an id the host did not make, or a note id under another tool name, is a call
         own = chat([skill_note(ident="call_abc")])
         self.assertTrue(judgeguard.called(own))
         self.assertTrue(judgeguard.called(chat([call("synth-skill-1", status="running")])))

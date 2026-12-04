@@ -63,7 +63,7 @@ class RejoinTests(GuardLinkTests):
         desk = (Path(__file__).resolve().parents[1] / "engine" / "modules" / "task" / "web" / "desk.js").read_text(encoding="utf-8")
         self.assertIn('if (code === "nostart" && desk.chat && desk.chat.bound && SERVE.runs("send"))', desk)
         self.assertIn('button.addEventListener("click", () => chatGoOn(desk.name));', desk)
-        self.assertIn("new chat", messages.text("guard.reason.nostart", seconds=30))
+        self.assertIn("new chat", messages.table("en")["guard.reason.nostart"])  # the English table, not the process language: test_judgeguard leaves zh behind when it runs first (also on e4d5a904)
 
 
 class NewTaskStoppedTests(GuardLinkTests):

@@ -339,8 +339,9 @@ def model_pair(model: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     return {"id": model["id"], "thinking": str(found.get("thinkingLevel") or found.get("tier") or ""), "context": found.get("contextSize", 0)}
 
 
-def relaunch(code: str) -> None:
-    """The same command again, so new code and new texts are read. No exec replaces a process on Windows: it runs it and leaves with its answer, as `pinpython` does."""
+def relaunch(code: str, detach: bool = False) -> None:
+    """The same command again, so new code and new texts are read. No exec replaces a process on Windows: it runs it and leaves with its answer, as `pinpython` does.
+    `detach` (1.9.3, the forced exit of a stop that ran out of time, from a timer thread): on Windows the new process is started and this call returns, the caller ends the process."""
     words = [sys.executable, *sys.argv]
     env = {**os.environ, RESTART_CODE: code}
     background = os.environ.get(BACKGROUND_ENV) == "1"
@@ -357,7 +358,12 @@ def relaunch(code: str) -> None:
             from . import boardbg
 
             subprocess.Popen(words, env=env, stdin=subprocess.DEVNULL, stdout=sys.stdout, stderr=subprocess.STDOUT, close_fds=True, creationflags=boardbg.HIDE)
+            if detach:
+                return
             sys.exit(0)
+        if detach:
+            subprocess.Popen(words, env=env, close_fds=True)
+            return
         sys.exit(subprocess.call(words, env=env))
     os.execve(sys.executable, words, env)
 
@@ -1710,6 +1716,11 @@ class Board:
                 self.serve_path.unlink()
         except Exception:  # noqa: BLE001
             pass
+        if self.next_code:  # a Restart board (or update) asked: the new board starts as it does after a clean stop; no exec is a start that failed, the process ends below either way
+            try:
+                relaunch(self.next_code, detach=True)
+            except BaseException:  # noqa: BLE001 - SystemExit included: the exit below is what matters
+                pass
         os._exit(0)
 
     def host_busy(self) -> List[str]:
@@ -4820,7 +4831,7 @@ class StopWatch:
     def __init__(self, seconds: float, exit: Callable[[], Any]) -> None:  # noqa: A002 - the word of the call
         self.seconds = seconds
         self.exit = exit
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()  # the SIGTERM handler runs `arm` on the main thread, which may be inside `arm` or `cancel` (the `finally` of `serve`): a plain lock would deadlock
         self.timer: Optional[threading.Timer] = None
         self.armed = False
 

@@ -98,6 +98,7 @@ def _hook_facts(path: Path) -> Dict[str, Any]:
 def _events_facts(path: Path) -> Dict[str, Any]:
     """From the tail of Copilot's record: is a turn open, when the last tool began, and the start of each model turn since the user's last message. Times and names only."""
     opened = False
+    began: Optional[float] = None
     last_tool: Optional[float] = None
     last_event: Optional[float] = None
     turns: List[float] = []
@@ -110,7 +111,7 @@ def _events_facts(path: Path) -> Dict[str, Any]:
             continue
         last_event = at
         if kind == "user.message":
-            turns, opened = [], True
+            turns, opened, began = [], True, at
         elif kind == "assistant.turn_start":
             turns.append(at)
             opened = True
@@ -118,7 +119,7 @@ def _events_facts(path: Path) -> Dict[str, Any]:
             opened = False
         elif kind in ("tool.execution_start", "tool.execution_complete"):
             last_tool = at
-    return {"open": opened, "last_tool": last_tool, "last_event": last_event, "turns": turns}
+    return {"open": opened, "began": began, "last_tool": last_tool, "last_event": last_event, "turns": turns}
 
 
 def _events_file(data: Dict[str, Any]) -> Optional[Path]:
@@ -191,6 +192,20 @@ def check(root: Path, row: Dict[str, Any], data: Dict[str, Any], peers: Optional
         return []
 
 
+def _turn_floors(row: Dict[str, Any], events: Optional[Dict[str, Any]]) -> List[float]:
+    """1.9.3: when the turn that runs began, as far as the row and Copilot's record say: the user's message that opened it, the time the board sent the message (`starting.since`), the start of the stretch of work (`working_since`).
+    A message sent after hours opens a turn at once and the log of the turn before is that old: without this the stuck rule fired seconds after a send. Nothing readable gives none."""
+    found: List[float] = []
+    if events and events.get("open") and events.get("began") is not None:
+        found.append(float(events["began"]))
+    starting = row.get("starting") if isinstance(row.get("starting"), dict) else {}
+    for value in (starting.get("since"), row.get("working_since")):
+        at = copilot_events.seconds(value) if isinstance(value, str) and value else None
+        if at is not None:
+            found.append(at)
+    return found
+
+
 def _check(root: Path, row: Dict[str, Any], data: Dict[str, Any], peers: List[float], now: float) -> List[Dict[str, Any]]:
     if row.get("status") != "open":
         return []
@@ -202,8 +217,10 @@ def _check(root: Path, row: Dict[str, Any], data: Dict[str, Any], peers: List[fl
         session = str(data.get("session_id") or "")
         hooks = _kept(session_log_path(root, str(data.get("surface") or "vscode"), session), _hook_facts) if session else None
         times = [value for value in ((hooks or {}).get("last_call"), (events or {}).get("last_tool")) if value is not None]
-        if times and now - max(times) >= limits["stuck_minutes"] * 60:
-            found.append({"rule": "stuck", "n": int((now - max(times)) // 60)})
+        if times:
+            quiet_from = max(times + _turn_floors(row, events))  # 1.9.3: the quiet counts from the later of the last call and the start of the turn that runs; the last call of an earlier turn says nothing of this one
+            if now - quiet_from >= limits["stuck_minutes"] * 60:
+                found.append({"rule": "stuck", "n": int((now - quiet_from) // 60)})
         if hooks and hooks["run_count"] >= limits["repeat_commands"]:
             found.append({"rule": "repeat", "n": hooks["run_count"]})
         if events and _meant_to_change_files(row, data):

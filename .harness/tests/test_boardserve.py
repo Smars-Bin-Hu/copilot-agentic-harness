@@ -628,6 +628,97 @@ class ServeLifeTests(TaskCase):
         self.assertFalse(thread.is_alive())
 
 
+class StopWatchTests(unittest.TestCase):
+    """1.9.3: a board whose main thread is stuck ignored SIGTERM and the stop button (only SIGKILL ended it). A stop now has a deadline after which the process ends."""
+
+    def test_it_fires_once_when_the_time_is_up_and_not_after_a_cancel(self) -> None:
+        fired = threading.Event()
+        watch = boardserve.StopWatch(0.2, fired.set)
+        watch.arm()
+        watch.arm()  # a second ask does not start a second timer
+        self.assertTrue(fired.wait(5))
+        calls: list = []
+        quiet = boardserve.StopWatch(0.3, lambda: calls.append(1))
+        quiet.arm()
+        quiet.cancel()
+        time.sleep(0.6)
+        self.assertEqual(calls, [], "a stop that finished cancels the deadline")
+
+    def test_sigterm_ends_a_process_whose_main_thread_is_stuck(self) -> None:
+        """A real process: the main thread waits on a lock nobody releases (the stuck `serve`); SIGTERM goes through `stop_on_signal` and the deadline ends the process with the code the watch gives."""
+        import signal
+        import subprocess
+        import sys
+
+        if not hasattr(signal, "SIGTERM") or os.name == "nt":
+            self.skipTest("no SIGTERM")
+        code = (
+            "import os, sys, threading\n"
+            f"sys.path.insert(0, {str(Path(boardserve.__file__).resolve().parents[2])!r})\n"
+            "from modules.task import boardserve\n"
+            "class B:\n"
+            "    def __init__(self):\n"
+            "        self.stop_asked = threading.Event()\n"
+            "        self.stop_watch = boardserve.StopWatch(1.0, lambda: os._exit(7))\n"
+            "    def ask_stop(self):\n"
+            "        self.stop_asked.set()\n"
+            "        self.stop_watch.arm()\n"
+            "boardserve.stop_on_signal(B())\n"
+            "print('ready', flush=True)\n"
+            "stuck = threading.Lock()\n"
+            "stuck.acquire()\n"
+            "stuck.acquire()\n"
+        )
+        process = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(process.stdout.readline().strip(), "ready")  # type: ignore[union-attr]
+            began = time.monotonic()
+            process.send_signal(signal.SIGTERM)
+            self.assertEqual(process.wait(15), 7)
+            self.assertLess(time.monotonic() - began, 8)
+        finally:
+            if process.poll() is None:
+                process.kill()
+            process.wait()
+            process.stdout.close()  # type: ignore[union-attr]
+
+
+class StopDeadlineServeTests(ServeCase):
+    def test_a_stop_that_sticks_in_the_clean_up_ends_the_board_at_the_deadline(self) -> None:
+        board = self.served_boards[0]
+        fired = threading.Event()
+        release = threading.Event()
+        board.stop_watch.seconds = 0.3
+        board.stop_watch.exit = fired.set
+        with mock.patch.object(board.link, "stop", lambda: release.wait(30)):  # the clean-up sticks in the link, as a main thread stuck in a call does
+            board.ask_stop()  # what SIGTERM and POST /api/shutdown do
+            self.assertTrue(fired.wait(10), "the deadline ended the stop")
+            release.set()
+            self.thread.join(10)
+        self.assertFalse(self.thread.is_alive())
+
+    def test_a_clean_stop_cancels_the_deadline(self) -> None:
+        board = self.served_boards[0]
+        fired = threading.Event()
+        board.stop_watch.seconds = 5.0
+        board.stop_watch.exit = fired.set
+        board.ask_stop()
+        self.thread.join(15)
+        self.assertFalse(self.thread.is_alive())
+        self.assertFalse(board.stop_watch.armed, "serve cancelled it when the clean-up was done")
+        self.assertFalse(fired.is_set())
+
+    def test_the_stop_button_asks_the_same_way(self) -> None:
+        board = self.served_boards[0]
+        board.stop_watch.seconds = 60.0
+        with mock.patch.object(board, "ask_stop", wraps=board.ask_stop) as asked:
+            status, _data, _headers = self.request("POST", "/api/shutdown", {}, cookie=self.pair())
+            self.assertEqual(status, 200)
+            self.thread.join(15)
+        asked.assert_called_once()
+        self.assertFalse(self.thread.is_alive())
+
+
 class StopFileTickTests(TaskCase):
     """1.9.x (step 36): the main loop works the path of the stop file out once; a tick is one look at that file."""
 

@@ -1317,6 +1317,7 @@
   "serve.splash.log": "Log: {log}",
   "serve.splash.close": "Close",
   "serve.stop.none": "No board runs for this copy.",
+  "serve.stop.forced": "The stop did not finish in {seconds} s; the board ends now. The agent host is left to end itself.",
   "serve.host.stopped": "The agent host of this copy stopped too.",
   "serve.host.left": "The agent host keeps running: {names} still work. It stops by itself {minutes} minutes after the last chat ends; `harness task board --stop` stops it then.",
   "serve.stop.host": "No board was running. The agent host it left was stopped.",

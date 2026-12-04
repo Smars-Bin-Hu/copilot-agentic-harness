@@ -589,11 +589,10 @@ class ListTests(LifeCase):
         from modules.task import autorun
 
         self.new("job", "rca")
-        old = "2026-12-01T10:00:00+00:00"
         with task_ops.locked(self.root, f"{BASE}/job") as data:
             data["autorun"] = {"state": "on"}
-            with mock.patch.object(autorun, "utc_now", return_value=old):
-                autorun.stop_in(data, "agent", "the order did not start")
+            autorun.stop_in(data, "agent", "the order did not start")  # after the task's own session pick-up, as in life
+            old = data["autorun"]["stopped"]["at"]
         self.hook(payload("Stop", S1))  # the turn the run stopped in ends
         first = self.data("job")
         self.assertEqual((first["waiting"]["why"], first["autorun"]["stopped"]["at"]), ("stopped", old))
@@ -609,6 +608,54 @@ class ListTests(LifeCase):
         self.assertGreater(again["waiting"]["since"], old)
         self.assertLess(row["waited_s"], 120, "the wait counts from the turn end, not from the stop of the run")
         self.assertNotIn("autorun", row["waiting"].lower())
+
+    def stopped_run(self, name: str = "job") -> str:
+        from modules.task import autorun
+
+        self.new(name, "rca")
+        with task_ops.locked(self.root, f"{BASE}/{name}") as data:
+            data["autorun"] = {"state": "on"}
+            autorun.stop_in(data, "agent", "the order did not start")
+            at = data["autorun"]["stopped"]["at"]
+        self.hook(payload("Stop", S1))  # the turn the run stopped in ends
+        self.assertEqual(self.listed()["tasks"][0]["waiting_why"], "autorun")
+        return at
+
+    def test_a_stopped_runs_wait_is_answered_too_when_the_person_goes_on_in_a_new_chat(self) -> None:
+        """1.9.3 (acceptance 2b): the person's message goes into a NEW chat; its prompt hook has no task yet and the agent runs `task open`. That pick-up clears the mark: it answers the stop as the prompt hook does."""
+        old = self.stopped_run()
+        self.hook(payload("UserPromptSubmit", S2, prompt="go on in this new chat"))
+        self.open("job", S2)
+        self.assertTrue(self.data("job")["autorun"]["stopped"]["answered"])
+        self.hook(payload("Stop", S2))
+        row = self.listed()["tasks"][0]
+        self.assertEqual((row["waiting_why"], row["waiting_since"]), ("stopped", self.data("job")["waiting"]["since"]))
+        self.assertGreater(row["waiting_since"], old)
+        self.assertNotIn("autorun", row["waiting"].lower())
+
+    def test_a_record_from_before_1_9_3_with_a_later_pick_up_is_read_as_answered(self) -> None:
+        """1.9.3 (acceptance 2c): no `answered` stamp, but a session picked the task up after the stop: the person came back. A record with no such fact (the same chat; the prompt hook keeps no time in the task) stays the run's wait."""
+        old = self.stopped_run()
+        self.open("job", S2)
+        with task_ops.locked(self.root, f"{BASE}/job") as data:
+            data["autorun"]["stopped"].pop("answered")  # as 1.9.2 wrote it
+        self.hook(payload("Stop", S2))
+        again = self.data("job")
+        self.assertNotIn("answered", again["autorun"]["stopped"])
+        row = self.listed()["tasks"][0]
+        self.assertEqual(row["waiting_why"], "stopped")
+        self.assertEqual(row["waiting_since"], again["waiting"]["since"])
+        with task_ops.locked(self.root, f"{BASE}/job") as data:
+            data["sessions"] = [item for item in data["sessions"] if item["at"] <= old]  # no pick-up after the stop
+        self.assertEqual(self.listed()["tasks"][0]["waiting_why"], "autorun")
+
+    def test_a_reopened_task_answers_a_stopped_run_too(self) -> None:
+        from modules.task import taskreopen  # noqa: F401 - the shared helper is `task_ops.clear_waiting`
+
+        data = {"waiting": {"since": "x", "why": "stopped"}, "autorun": {"state": "off", "stopped": {"why": "done", "at": "a"}}}
+        self.assertTrue(task_ops.clear_waiting(data))
+        self.assertIsNone(data["waiting"])
+        self.assertIn("answered", data["autorun"]["stopped"])
 
     def test_a_stop_of_a_run_nobody_has_answered_keeps_its_wait_through_a_second_stop_mark(self) -> None:
         """The mark of the same turn written twice (the second Stop of a block) is still the first turn end: the run's wait stays."""

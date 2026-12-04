@@ -453,13 +453,20 @@ def waiting(root: Path, task: str, data: Dict[str, Any]) -> Dict[str, str]:
             return {"why": "accept", "since": str(mark["since"])}  # the agent delivered and stopped: the person accepts the work, or says not yet (1.7.38)
         run = data.get("autorun") if isinstance(data.get("autorun"), dict) else {}
         ended = run.get("stopped") if run.get("state") == "off" else None
-        if isinstance(ended, dict) and not ended.get("answered") and str(ended.get("at", "")) <= str(mark["since"]) and ended.get("why") not in ("person",):  # 1.9.3: only the first turn end after the stop; once the person has written (`answered`), the later turn ends are plain waits from their own time
+        if isinstance(ended, dict) and not ended.get("answered") and not came_back_after(data, ended) and str(ended.get("at", "")) <= str(mark["since"]) and ended.get("why") not in ("person",):  # 1.9.3: only the first turn end after the stop; once the person has written (`answered`), the later turn ends are plain waits from their own time
             return {"why": "autorun", "since": str(ended.get("at") or mark["since"])}  # the run ended and nobody has answered yet
         return {"why": "stopped", "since": str(mark["since"])}
     cancelled = cancelled_at(data)
     if cancelled:
         return {"why": "cancelled", "since": cancelled}
     return {"why": "", "since": ""}
+
+
+def came_back_after(data: Dict[str, Any], ended: Dict[str, Any]) -> bool:
+    """A record from before 1.9.3 has no `answered` stamp. A session that picked the task up after the run stopped (`sessions[].at`, written by `task open`) is a fact that the person came back: treat the stop as answered.
+    A person who wrote in the same chat leaves no such fact in the record (the prompt hook keeps no time in the task), so that case stays as it was."""
+    stopped = str(ended.get("at") or "")
+    return bool(stopped) and any(isinstance(item, dict) and str(item.get("at") or "") > stopped for item in data.get("sessions") or [])
 
 
 def left_by_cancel(held: List[Dict[str, Any]], data: Dict[str, Any], mark: Any) -> List[Dict[str, Any]]:
@@ -620,12 +627,10 @@ def set_waiting(root: Path, task: str, mark: Optional[Dict[str, Any]]) -> None:
         if data is None:
             return
         changed = data.get("waiting") != mark
-        data["waiting"] = mark
         if mark is None:  # 1.9.3: the person wrote (or answered): a stopped run's wait is theirs to have answered, so the next turn end is a plain wait from that turn end (`waiting`)
-            ended = (data.get("autorun") or {}).get("stopped") if isinstance(data.get("autorun"), dict) else None
-            if isinstance(ended, dict) and not ended.get("answered"):
-                ended["answered"] = utc_now()
-                changed = True
+            changed = task_ops.clear_waiting(data) or changed
+        else:
+            data["waiting"] = mark
         if mark is None and data.pop("deliver", None) is not None:  # the person answered: the work they were asked to accept is not delivered any more (1.7.38)
             changed = True
         if changed:

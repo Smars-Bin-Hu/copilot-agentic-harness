@@ -116,7 +116,8 @@ def reopen(root: Path, raw_task: str, seen: Any = None) -> Dict[str, Any]:
         new_round = found["mode"] == "new"
         if new_round:
             task_ops.archive_round(root, task, data)
-        data["status"], data["waiting"] = "open", None
+        data["status"] = "open"
+        task_ops.clear_waiting(data)
         task_ops.note(data, "reopen", say("task.note.reopen", round=data["round"]))
         if data.get("tier") == "full":
             tasks.dev_dir(root, task).mkdir(parents=True, exist_ok=True)

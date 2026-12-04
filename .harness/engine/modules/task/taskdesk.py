@@ -227,10 +227,13 @@ def outbox_view(root: Path, task: str, systems: Optional[Dict[str, Any]] = None)
         folder = tasks.task_dir(root, task)
         out = []
         waiting = outbox.pending_for(root, task)
+        task_data = tasks.read(root, task) or {}
         gone = outbox.moved_on(root, waiting)  # 1.7.38: the agent does not wait for these (its wait on the code is not running, and it did not end its turn on it)
         for item in waiting:
             system = systems.get(item.get("system", "")) or {}
             place = outbox.agent_place(item)
+            if place == "wait" and not tasklife.left_by_cancel([item], task_data, task_data.get("waiting")):
+                place = "away"  # 1.9.3 (D12): the person pressed Stop: the agent's wait died with the turn, so the card does not say it waits (the head says cancelled)
             there = reached(item["command"], systems)
             pinned = pinfiles.pins(str(item["command"]), root, str(item.get("task") or ""), str(item.get("cwd") or ""))
             listing = stmtview.of_call(root, task, str(item["command"]), systems, pinned, str(item.get("cwd") or ""))  # F3 AP: each statement of a call that carries many, judged by the lists of its type

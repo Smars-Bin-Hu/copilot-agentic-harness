@@ -483,6 +483,18 @@ class PageTests(WakeCase):
         self.stand(code, "gone")
         self.assertEqual(taskdesk.outbox_view(self.root, TASK)[0]["agent"], "away")
 
+    def test_the_card_does_not_say_the_agent_waits_after_the_person_pressed_stop(self) -> None:
+        """1.9.3 (D12): the wait of the agent died with the cancelled turn; the card follows the head (cancelled) and says nothing of a wait."""
+        from datetime import datetime, timedelta, timezone
+
+        from modules.task import tasklife
+
+        code = self.held()
+        self.stand(code, "wait")
+        self.assertEqual(taskdesk.outbox_view(self.root, TASK)[0]["agent"], "wait")
+        tasklife.set_waiting(self.root, TASK, {"since": (datetime.now(timezone.utc) + timedelta(seconds=5)).isoformat(), "why": "cancelled"})
+        self.assertEqual(taskdesk.outbox_view(self.root, TASK)[0]["agent"], "away")
+
 
 class LateSteerTests(WakeCase):
     """1.9.2 (F3): "Say something" pressed in the second the turn ended."""

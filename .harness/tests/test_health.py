@@ -83,6 +83,36 @@ class StuckTests(Logs):
         found = health.check(self.root, row(), self.data, None, now=NOW.timestamp())
         self.assertEqual([(item["rule"], item["n"]) for item in found], [("stuck", 11)])
 
+    def sent(self, seconds_ago: float) -> Dict[str, Any]:
+        """A user message as Copilot writes it (its keys and shapes, copied from a real `events.jsonl` of a task chat)."""
+        return {"type": "user.message", "data": {"content": "Go on.", "transformedContent": "Go on.", "attachments": [], "interactionId": "7b1e2c52-0a41-4d0d-9f55-2f6f5f0f3a11"},
+                "id": "3d2f0c7e-5b0e-4c52-8a55-0d9a8f6a1c01", "timestamp": zulu(NOW - timedelta(seconds=seconds_ago)), "parentId": "ece09cc0-6b7c-41d5-ac92-d44250643bac"}
+
+    def old_call(self, minutes: float) -> None:
+        """A call in the hook log, written by the engine's own writer (`logs.log_call`) at a time `minutes` ago."""
+        with mock.patch.object(logs, "utc_now", return_value=ago(minutes).isoformat()):
+            logs.log_call(self.root, {"surface": "vscode", "session_id": SESSION, "event": "PostToolUse", "tool_name": "Read", "tool_kind": "read", "decision": "none"})
+
+    def test_a_message_sent_two_seconds_ago_after_hours_is_not_stuck(self) -> None:
+        """1.9.3: the message opens a turn in Copilot's record at once, and the last call of the turn before is hours old: that was taken for ten quiet minutes."""
+        self.old_call(300)
+        self.events([self.user(310), self.turn(309), {"type": "assistant.turn_end", "timestamp": zulu(ago(301)), "data": {}}, self.sent(2)])
+        self.assertEqual(self.check(), [])
+        self.assertEqual(self.check(row(state="quiet")), [])  # the record alone holds the task at work too
+        self.assertEqual(self.check(row(starting={"since": zulu(NOW - timedelta(seconds=2)), "late": False})), [])
+        self.assertEqual(self.check(row(working_since=zulu(NOW - timedelta(seconds=2)))), [])
+
+    def test_a_turn_that_has_run_quiet_for_the_limit_is_still_stuck_from_its_start(self) -> None:
+        self.old_call(300)
+        self.events([self.user(310), self.turn(309), {"type": "assistant.turn_end", "timestamp": zulu(ago(301)), "data": {}}, self.sent(11 * 60)])
+        found = health.check(self.root, row(), self.data, None, now=NOW.timestamp())
+        self.assertEqual([(item["rule"], item["n"]) for item in found], [("stuck", 11)], "counted from the message, not from the call hours before")
+
+    def test_the_start_that_the_row_gives_counts_without_the_record(self) -> None:
+        self.old_call(300)
+        self.assertEqual(self.check(row(working_since=zulu(ago(11)))), ["stuck"])
+        self.assertEqual(self.check(row(working_since=zulu(ago(3)))), [])
+
     def test_a_call_five_minutes_ago_does_not(self) -> None:
         self.hook_rows([self.call(11), self.call(5)])
         self.assertEqual(self.check(), [])

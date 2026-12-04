@@ -1409,7 +1409,8 @@ def trimmed_session(state: Dict[str, Any]) -> Dict[str, Any]:
     return {"inputNeeded": [need_slim(item) for item in items if isinstance(item, dict)] if isinstance(items, list) else [],
             "config": {"values": {key: values.get(key) for key in CHAT_SETTINGS}, "choices": {key: named(schema.get(key)) for key in CHAT_SETTINGS}},
             "subchats": [found for found in (sub_chat(item) for item in chats) if found][-SUB_CHATS_KEPT:],
-            "lifecycle": state.get("lifecycle") if isinstance(state.get("lifecycle"), str) else ""}  # 1.9.3: `creating` until the host has prepared the session (the snapshot of a new chat, spike a1); `session/ready` ends it
+            "lifecycle": state.get("lifecycle") if isinstance(state.get("lifecycle"), str) else "",
+            "creating_at": time.time() if state.get("lifecycle") == "creating" else 0.0}  # `creating_at`: when the board first saw it creating (the guard stops waiting for `session/ready` after a limit); 1.9.3: `creating` until the host has prepared the session (the snapshot of a new chat, spike a1); `session/ready` ends it
 
 
 def reduce_session(state: Dict[str, Any], action: Dict[str, Any]) -> None:

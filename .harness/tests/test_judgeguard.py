@@ -501,6 +501,17 @@ class GuardLinkTests(LinkCase):
             self.assertTrue(until(lambda: (setattr(self.link, "guard_poke", True), self.cancelled())[1], 6), self.told())
         self.assertEqual(self.link.chat_of(TASK)["guard"]["state"], "nostart")
 
+    def test_a_session_stuck_in_creating_is_stopped_as_nostart_after_the_limit_and_ARM_S(self) -> None:
+        """1.9.3: a missed `session/ready` must not turn `nostart` off for good: after CREATING_MAX the session counts as ready, and ARM_S counts from there."""
+        self.prepared_session("creating")
+        with mock.patch.object(judgeguard, "ARM_S", 1.5), mock.patch.object(vslink, "CREATING_MAX", 2.0):
+            self.bound()
+            self.link.guard_poke = True
+            time.sleep(1.0)
+            self.assertEqual(self.cancelled(), [])  # inside the limit
+            self.assertTrue(until(lambda: (setattr(self.link, "guard_poke", True), self.cancelled())[1], 8), self.told())
+        self.assertEqual(self.link.chat_of(TASK)["guard"]["state"], "nostart")
+
     def test_a_new_chat_that_connects_after_a_long_preparation_runs_on(self) -> None:
         resource = self.prepared_session("creating")
         self.present = dict(CONNECTED, since=time.time())

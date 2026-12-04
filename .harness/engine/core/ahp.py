@@ -1408,13 +1408,17 @@ def trimmed_session(state: Dict[str, Any]) -> Dict[str, Any]:
     chats = state.get("chats") if isinstance(state.get("chats"), list) else []
     return {"inputNeeded": [need_slim(item) for item in items if isinstance(item, dict)] if isinstance(items, list) else [],
             "config": {"values": {key: values.get(key) for key in CHAT_SETTINGS}, "choices": {key: named(schema.get(key)) for key in CHAT_SETTINGS}},
-            "subchats": [found for found in (sub_chat(item) for item in chats) if found][-SUB_CHATS_KEPT:]}
+            "subchats": [found for found in (sub_chat(item) for item in chats) if found][-SUB_CHATS_KEPT:],
+            "lifecycle": state.get("lifecycle") if isinstance(state.get("lifecycle"), str) else ""}  # 1.9.3: `creating` until the host has prepared the session (the snapshot of a new chat, spike a1); `session/ready` ends it
 
 
 def reduce_session(state: Dict[str, Any], action: Dict[str, Any]) -> None:
     """Apply `session/inputNeededSet` (an item came, or changed: same `id`) and `session/inputNeededRemoved` to a trimmed session state, and the chats of subagents that come, change and go."""
     kind = str(action.get("type") or "")
     items = state.setdefault("inputNeeded", [])
+    if kind == "session/ready":  # 1.9.3: the host's session is prepared (about 0.1 s after "SDK session attached"): the extension of its chats can start from now (`judgeguard.look`)
+        state["lifecycle"], state["ready_at"] = "ready", time.time()
+        return
     if kind == "session/chatAdded":
         found = sub_chat(action.get("summary"))
         if found:

@@ -136,7 +136,7 @@ def _asked(asked: Callable[[str], bool], ident: str) -> bool:
         return False
 
 
-def look(state: Any, presence: Dict[str, Any], now: float, turn_started: Optional[float] = None, approve: Any = None, main: bool = True, asked: Optional[Callable[[str], bool]] = None) -> List[Dict[str, Any]]:
+def look(state: Any, presence: Dict[str, Any], now: float, turn_started: Optional[float] = None, approve: Any = None, main: bool = True, asked: Optional[Callable[[str], bool]] = None, preparing: bool = False) -> List[Dict[str, Any]]:
     """What to do about one chat, from its cached state and the extension's presence (`hookserve.present`: `{state: connected|gone|never, since, why}`, or `unknown` while the board knows no Copilot
     session id of the chat) at `now` (epoch seconds), in this order:
       {"do": "consent", "call", "action"}   the extension's own load question: allow always when offered
@@ -146,7 +146,8 @@ def look(state: Any, presence: Dict[str, Any], now: float, turn_started: Optiona
     `turn_started`: when the running turn began (default: read from the state); the board gives the time it answered the extension's load question when that is later. A turn is stopped as
     `nostart` only once it has a tool call, ARM_S after that time, while no load question is open. `approve`: the `autoApprove` value of the chat, or None when not known. `main`: false for the chat of a subagent: its presence is the
     one of its parent, so only the calls are looked at (a deny there is for the caller to turn into a stop of the parent's turn). `asked`: whether the gate answered a call id with `ask` (`hookserve.was_asked`):
-    Copilot's confirmation of such a call is the gate's question for the person, so it is left to the person (the task page shows it as before)."""
+    Copilot's confirmation of such a call is the gate's question for the person, so it is left to the person (the task page shows it as before). `preparing` (1.9.3): the host's session of the chat is still `creating`
+    (no `session/ready` yet; the work PC takes 35 to 45 s): no extension can have started, so `nostart` is never decided meanwhile. The caller also counts ARM_S from the later of the turn start and that `session/ready`."""
     acts: List[Dict[str, Any]] = []
     active = state.get("activeTurn") if isinstance(state, dict) and isinstance(state.get("activeTurn"), dict) else None
     turn = str(active.get("id") or "") if active else ""
@@ -168,9 +169,9 @@ def look(state: Any, presence: Dict[str, Any], now: float, turn_started: Optiona
             stop = {"why": "lost", "reason": str(presence.get("why") or ""), "gone": since}  # it was there for this turn, and went
             # chat-reclaim, measured 2026-12-01: the first message to a chat the host restored (after a board start, or after the board let the chat go) makes the host refresh the
             # session: it stops that extension and starts a new one, which joins within Copilot's 30 s. Before a tool call came, ARM_S is left for it; a call, or no new one by then, stops the turn
-        elif presence.get("state") != "connected" and began is not None and now - began > ARM_S and called(state) and not loading(state):
+        elif presence.get("state") != "connected" and began is not None and now - began > ARM_S and called(state) and not loading(state) and not preparing:
             stop = {"why": "nostart", "reason": str(presence.get("why") or presence.get("state") or "never")}  # a tool call came and no extension judges it (`unknown`: no Copilot session id of the chat is known)
-        elif any(act["do"] == "deny" for act in acts) and presence.get("state") in ("never", "gone") and not loading(state):
+        elif any(act["do"] == "deny" for act in acts) and presence.get("state") in ("never", "gone") and not loading(state) and not preparing:
             stop = {"why": "nostart", "reason": "absent", "command": next(act["command"] for act in acts if act["do"] == "deny")}  # ext-startup: no extension in this chat at all (Copilot gave up on it, 30 s): the cause is that, not the call
         elif any(act["do"] == "deny" for act in acts):
             stop = {"why": "unjudged", "command": next(act["command"] for act in acts if act["do"] == "deny")}

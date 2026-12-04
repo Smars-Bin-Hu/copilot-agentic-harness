@@ -65,6 +65,6 @@ def view(entry: Dict[str, Any]) -> Dict[str, Any]:
     commits = [{"sha": str(one.get("sha") or "")[:12], "subject": str(one.get("subject") or "")[:SUBJECT_CHARS]} for one in entry.get("commits") or [] if isinstance(one, dict)]
     total = entry.get("total") if isinstance(entry.get("total"), int) else len(commits)
     return {"title": title(entry), "line": line(entry), "verb": str(entry.get("verb") or ""), "repo": str(entry.get("repo") or ""), "branch": str(entry.get("branch") or ""), "remote": str(entry.get("remote") or ""),
-            "from": str(entry.get("from") or ""), "why": str(entry.get("why") or ""), "base": str(entry.get("base") or ""), "push": str(entry.get("verb") or "") == "push",
+            "from": str(entry.get("from") or ""), "why": str(entry.get("why") or "").replace("`", ""), "base": str(entry.get("base") or ""), "push": str(entry.get("verb") or "") == "push",
             "commits": commits[:SHOWN], "more": max(0, total - min(len(commits), SHOWN)), "folded": commits[SHOWN:], "total": total, "capped": bool(entry.get("capped")),
             "patterns": [str(one) for one in entry.get("protected") or []], "protected": entry.get("protected") is not None and str(entry.get("verb") or "") == "push"}

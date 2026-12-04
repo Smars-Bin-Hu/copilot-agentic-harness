@@ -15,9 +15,9 @@ from unittest import mock
 import support  # noqa: F401 - HARNESS_VSCODE_CLI=off
 from taskcase import TASK
 from test_judgeguard import CONNECTED, NOW, GuardLinkTests, call, chat, kinds
-from test_vslink import LinkCase, until
+from test_vslink import LinkCase, chat_state, summary, until
 
-from core import ahp
+from core import ahp, tasks
 from modules.task import boardserve, judgeguard, vslink
 
 OLD = "2026-01-01T10:00:00.000Z"  # long before any idle window
@@ -58,7 +58,17 @@ class CountTests(unittest.TestCase):
         self.assertEqual(link.sent, ["unsubscribe ahp-chat:/x"])  # type: ignore[attr-defined]
 
 
-class ReclaimTests(LinkCase):
+class NoSpare(LinkCase):
+    """The tests of this file that let one chat go: with the spare chats at 0 (`board.chat_spare`), the one idle chat goes as it did before they were kept (`SpareTests` has the spare ones)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        patch = mock.patch.object(self.link, "spare_count", return_value=0)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+
+class ReclaimTests(NoSpare):
     def unsubscribed(self, channel: str) -> int:
         return sum(1 for message in list(self.host.seen) if message.get("method") == "unsubscribe" and (message.get("params") or {}).get("channel") == channel)
 
@@ -167,7 +177,7 @@ class ReclaimTests(LinkCase):
         self.assertEqual(subscribed.count(self.chat), self.unsubscribed(self.chat))  # read once for its Copilot id (a first start) and let go: nothing holds its session
 
 
-class LetGoCase(LinkCase):
+class LetGoCase(NoSpare):
     """A link whose chat was let go (`let_go_chat`), and a host that can be told to cancel or slow the next subscribes of it (`counting`)."""
 
     def counting(self, cancel_first: int = 0, delay: float = 0.0) -> List[float]:
@@ -307,8 +317,9 @@ class ReclaimLookTests(LetGoCase):
         self.let_go_chat()
         self.link.presence_of = None
         self.look()
-        from core.paths import runtime_dir
-        self.assertFalse((runtime_dir(self.root) / vslink.RECLAIM_FILE).exists())
+        found = self.written()  # 1.9.2 (final): the let-go itself writes the file (its `let_go` part); the look found nothing
+        self.assertEqual((found["unwanted"], found["over"], len(found["let_go"])), (0, [], 1))
+        self.assertEqual(self.log_lines(), [])
 
     def test_doctor_says_nothing_for_an_old_file_a_dead_board_or_no_file(self) -> None:
         import json
@@ -388,10 +399,277 @@ class WallTests(unittest.TestCase):
             self.assertIsNone(vslink._wall_of(bad))
 
 
+class SpareSettingTests(unittest.TestCase):
+    """1.9.2 (final): `board.chat_spare`, read like `chat_idle_minutes`: 3 by default, 0 to 20, anything else is the default."""
+
+    def test_the_default_the_bounds_and_what_is_not_a_number(self) -> None:
+        link = vslink.VsLink(support.REPO, enabled=False)
+        for board, want in (({}, 3), ({"chat_spare": 0}, 0), ({"chat_spare": 1}, 1), ({"chat_spare": 20}, 20), ({"chat_spare": 21}, 3), ({"chat_spare": -1}, 3), ({"chat_spare": "5"}, 5),
+                            ({"chat_spare": "x"}, 3), ({"chat_spare": 2.5}, 3), ({"chat_spare": True}, 3), ({"chat_spare": None}, 3)):
+            with mock.patch.object(vslink.config, "policy_or_empty", return_value={"board": board}):
+                self.assertEqual(link.spare_count(), want, board)
+        with mock.patch.object(vslink.config, "policy_or_empty", side_effect=OSError("no policy")):
+            self.assertEqual(link.spare_count(), vslink.CHAT_SPARE)
+
+
+class SpareCase(LinkCase):
+    """Six tasks (`job1` .. `job6`, the first is the one of `LinkCase`), each with its own session and chat in the fake host. Job N was last used on the N-th of January 2026: all are long idle, job 6 is the newest."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        for number in range(2, 7):
+            self.prompt("start", session="sess-%d" % number)  # a session that has had a hook call has a state: a task can be made for it
+            self.new(name="job%d" % number, session="sess-%d" % number)
+        folders = {str(tasks.read(self.root, folder).get("session_id")): folder for folder in tasks.folders(self.root)}
+        self.of: Dict[int, Dict[str, str]] = {1: {"session": self.resource, "chat": self.chat, "folder": TASK, "sdk": "sess-1"}}
+        self.of[1]["sdk"] = tasks.read(self.root, TASK)["session_id"]
+        for number in range(2, 7):
+            session, chat = "ahp-session:/s%d" % number, "ahp-chat:/s%d" % number
+            self.items.append(summary(session, chat, self.folder))
+            self.states[chat] = chat_state("sess-%d" % number)
+            self.of[number] = {"session": session, "chat": chat, "folder": folders["sess-%d" % number], "sdk": "sess-%d" % number}
+        self.states[self.chat] = chat_state(self.of[1]["sdk"])
+
+    def held(self) -> set:
+        with self.link.lock:
+            return {number for number, one in self.of.items() if one["chat"] in self.link.chats}
+
+    def start_all(self) -> None:
+        self.link.start()
+        self.assertTrue(until(lambda: self.link.status()["bound"] == 6 and self.held() == {1, 2, 3, 4, 5, 6}, 20), (self.link.status(), self.held()))
+
+    def age(self, **status: int) -> None:
+        """Every job is idle since its own day of January 2026; `status` (job3=24) sets the host's status of a job."""
+        with self.link.lock:
+            for item in list(self.items) + list(self.link.sessions.values()):
+                for number, one in self.of.items():
+                    if item["resource"] == one["session"]:
+                        item["modifiedAt"] = "2026-01-0%dT10:00:00.000Z" % number
+                        if "job%d" % number in status:
+                            item["status"] = status["job%d" % number]
+            self.link.used_at.clear()
+        self.link.dirty = True
+        self.link.slow_kick.set()
+
+    def subscribed(self, chat: str) -> int:
+        return sum(1 for message in list(self.host.seen) if message.get("method") == "subscribe" and (message.get("params") or {}).get("channel") == chat)
+
+    def settle(self, want: set) -> None:
+        self.assertTrue(until(lambda: self.held() == want, 15), (self.held(), want))
+        time.sleep(0.3)
+        self.assertEqual(self.held(), want)
+
+
+class SpareTests(SpareCase):
+    def test_the_idle_chats_past_the_spare_ones_are_let_go_the_least_recently_used_first(self) -> None:
+        self.start_all()
+        self.age()
+        self.settle({4, 5, 6})
+        self.assertEqual(self.link.spare_held, 3)
+        self.assertEqual(sorted(self.link.rested), sorted(self.of[n]["chat"] for n in (1, 2, 3)))  # their rows still show what they were
+
+    def test_the_spare_count_is_the_setting_and_0_keeps_no_idle_chat(self) -> None:
+        self.start_all()
+        with mock.patch.object(self.link, "spare_count", return_value=1):
+            self.age()
+            self.settle({6})
+        with mock.patch.object(self.link, "spare_count", return_value=0):
+            self.link.dirty = True
+            self.link.slow_kick.set()
+            self.settle(set())
+
+    def test_a_chat_in_use_does_not_take_a_place_from_the_spare_ones(self) -> None:
+        self.start_all()
+        self.age(job1=8)  # job 1 runs a turn
+        self.settle({1, 4, 5, 6})
+        self.assertEqual(self.link.spare_held, 3)
+
+    def test_a_chat_that_waits_for_the_person_is_kept_before_the_others(self) -> None:
+        self.start_all()
+        self.age(job2=24)  # a question: the host says input
+        self.settle({2, 5, 6})
+
+    def test_a_task_the_board_says_waits_for_the_person_is_kept_before_the_others(self) -> None:
+        self.start_all()
+        self.link.waits_of = lambda: {self.of[1]["folder"], "no-such-task"}
+        self.age()
+        self.settle({1, 5, 6})
+
+    def test_a_hub_that_cannot_say_which_tasks_wait_leaves_the_order_to_the_use(self) -> None:
+        self.start_all()
+        self.link.waits_of = lambda: (_ for _ in ()).throw(RuntimeError("hub"))
+        self.age()
+        self.settle({4, 5, 6})
+
+    def test_waiting_ones_past_the_spare_count_are_let_go_oldest_first(self) -> None:
+        self.start_all()
+        self.age(job1=24, job2=24, job3=24, job4=24)
+        self.settle({2, 3, 4})  # four wait, three places: the oldest waiting one goes, and no chat that does not wait stays
+
+    def test_a_chat_that_was_let_go_is_not_taken_for_a_place_and_its_id_is_not_read_again(self) -> None:
+        """1.9.2 (final), work PC 2026-12-03: every read of an old chat resumed its session and started an extension. A chat the board let go has its Copilot id (it was in the cache that went), so nothing reads it."""
+        self.start_all()
+        self.age()
+        self.settle({4, 5, 6})
+        first = self.of[1]
+        self.assertIn(first["sdk"], self.link.sdk[first["session"]])
+        before = {number: self.subscribed(self.of[number]["chat"]) for number in (1, 2, 3)}
+        with self.link.lock:
+            self.link.scanned.clear()  # as after a start with no file of what was read
+        for _ in range(4):
+            self.link.dirty = True
+            self.link.slow_kick.set()
+            time.sleep(0.4)
+        self.assertEqual({number: self.subscribed(self.of[number]["chat"]) for number in (1, 2, 3)}, before)
+        self.assertEqual(self.held(), {4, 5, 6})
+
+    def test_a_let_go_is_noted_for_the_guard_and_the_doctor_and_a_send_takes_the_chat_back_first_try(self) -> None:
+        self.start_all()
+        self.age()
+        self.settle({4, 5, 6})
+        with self.link.lock:
+            noted = {chat: dict(item) for chat, item in self.link.let_go_log.items()}
+        self.assertEqual(sorted(noted), sorted(self.of[n]["chat"] for n in (1, 2, 3)))
+        one = noted[self.of[2]["chat"]]
+        self.assertEqual((one["back"], "sess-2" in one["ids"], "s2" in one["ids"]), (0.0, True, True))
+        from core.paths import runtime_dir
+        written = json.loads((runtime_dir(self.root) / vslink.RECLAIM_FILE).read_text(encoding="utf-8"))
+        self.assertEqual((len(written["let_go"]), written["spare"]), (3, 3))
+        for text in ("hello", "/harness-my-task Open it again."):
+            number = 2 if text == "hello" else 3
+            answer = self.link.dispatch("send", self.of[number]["folder"], text)
+            self.assertEqual(answer["chat"], self.of[number]["chat"])
+            self.assertIn(self.of[number]["chat"], self.link.chats)
+            self.assertGreater(self.link.let_go_log[self.of[number]["chat"]]["back"], one["at"])
+
+
+class ScanTests(unittest.TestCase):
+    """1.9.2 (final): `_scan` reads a chat only to learn its Copilot id; the read is a subscribe, and the host resumes the whole session for it."""
+
+    def test_a_chat_with_a_known_id_is_never_subscribed_and_one_without_is(self) -> None:
+        link = vslink.VsLink(support.REPO, enabled=False, persist=False)
+        asked: List[str] = []
+
+        class Host:
+            def subscribe(self, channel: str) -> Dict[str, Any]:
+                asked.append(channel)
+                return {"turns": []}
+
+            def unsubscribe(self, channel: str) -> None:
+                asked.append("-" + channel)
+
+        sessions = {name: {"resource": name, "defaultChat": "ahp-chat:/" + name[-1], "modifiedAt": "2026-01-01T10:00:00.000Z", "status": 1} for name in ("ahp-session:/a", "ahp-session:/b")}
+        link.sdk["ahp-session:/a"] = {"S1"}
+        link._scan(Host(), sessions)  # type: ignore[arg-type]
+        self.assertEqual(asked, ["ahp-chat:/b", "-ahp-chat:/b"])
+        self.assertEqual(link.scanned["ahp-session:/a"], "2026-01-01T10:00:00.000Z")
+        self.assertEqual(link.sdk["ahp-session:/a"], {"S1"})
+
+
+class LetGoGuardTests(GuardLinkTests):
+    """1.9.2 (final): the extension of a chat ends because the board let the chat go (the host releases the session): no loss. The same exit of a chat the board holds is."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        patch = mock.patch.object(self.link, "spare_count", return_value=0)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.conns: List[ahp.Connection] = []
+        plain = self.open_host
+        self.link._opener = lambda: (lambda conn: (self.conns.append(conn), conn)[1])(plain())  # the link's own connection, for a take back the test makes itself
+
+    def let_go(self) -> Dict[str, Any]:
+        self.bound()
+        with self.link.lock:
+            for item in self.items:
+                item["modifiedAt"] = OLD
+            for item in self.link.sessions.values():
+                item["modifiedAt"] = OLD
+            self.link.used_at.clear()
+        self.link.dirty = True
+        self.link.slow_kick.set()
+        self.assertTrue(until(lambda: self.chat not in self.link.chats and self.chat in self.link.let_go_log))
+        return dict(self.link.let_go_log[self.chat])
+
+    def cancelled(self) -> List[Dict[str, Any]]:
+        return [action for action in self.told() if action["type"] == "chat/turnCancelled"]
+
+    def test_the_exit_after_the_let_go_is_no_error_when_the_person_answers_but_one_after_the_take_back_is(self) -> None:
+        entry = self.let_go()
+        started = datetime.datetime.fromtimestamp(time.time() - 3600, datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+        self.states[self.chat] = chat([call("c0", status="completed")], started=started)  # a turn that has been open an hour: it waits for the person
+        self.present = {"state": "gone", "since": entry["at"] + 0.01, "why": "timeout"}  # the host released the session, its extension ended
+        binding = dict(self.link.bound[TASK])
+        self.link._retake(self.conns[-1], TASK, binding)  # the person answers: the chat is taken back
+        self.assertIn(self.chat, self.link.chats)
+        self.assertGreater(self.link.let_go_log[self.chat]["back"], entry["at"])
+        self.link.guard_poke = True
+        self.link.wake.set()
+        time.sleep(1.5)
+        self.assertEqual(self.cancelled(), [])
+        self.assertNotIn(TASK, self.link.guards)
+        self.assertNotIn("guard", self.link.chat_of(TASK))  # the row says nothing
+        self.present = {"state": "gone", "since": time.time(), "why": "timeout"}  # now it dies while the board holds the chat
+        self.link.guard_poke = True
+        self.link.wake.set()
+        self.assertTrue(until(lambda: self.link.guards.get(TASK, {}).get("state") == "lost"), self.link.guards)
+        self.assertEqual(len(self.cancelled()), 1)
+
+
+class DoctorLetGoTests(LetGoCase):
+    """`harness doctor` reads the table of the extensions (`presence.json`) and what the link wrote of its let-gos (`chat-reclaim.json`, made here by the link)."""
+
+    def put_presence(self, session: str, since: float) -> None:
+        import os
+        path = self.root / ".harness" / "runtime" / "presence.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"at": 1.0, "pid": os.getpid(), "sessions": {session: {"state": "gone", "since": since, "pid": 5, "why": "end"}}}), encoding="utf-8")
+
+    def lines(self) -> List[str]:
+        import doctor
+        report = doctor.Report()
+        doctor.check_extension_chats(report, self.root)
+        return [line for line in report.lines if line.startswith("[WARN]")]
+
+    def test_a_gone_extension_of_a_chat_the_board_let_go_is_no_warning_and_any_other_is(self) -> None:
+        self.let_go_chat()
+        entry = dict(self.link.let_go_log[self.chat])
+        sdk = next(one for one in entry["ids"] if one != "abc")
+        self.put_presence(sdk, entry["at"] + 12)
+        self.assertEqual(self.lines(), [])
+        self.put_presence(sdk, entry["at"] - 600)  # it ended while the board held the chat
+        self.assertEqual(len(self.lines()), 1)
+        self.put_presence("a-chat-nobody-let-go", entry["at"] + 12)
+        self.assertEqual(len(self.lines()), 1)
+        with self.link.lock:
+            self.link.let_go_log[self.chat]["back"] = entry["at"] + 20  # taken back at +20
+        self.link._reclaim_save()
+        self.put_presence(sdk, entry["at"] + 12)
+        self.assertEqual(self.lines(), [])
+        self.put_presence(sdk, entry["at"] + 40)  # ended after the take back
+        self.assertEqual(len(self.lines()), 1)
+
+    def test_no_file_or_a_bad_one_says_nothing_and_the_window_runs_from_the_let_go_to_the_take_back(self) -> None:
+        import doctor
+        self.assertEqual(doctor.let_go_chats(self.root), [])
+        from core.paths import runtime_dir
+        target = runtime_dir(self.root) / vslink.RECLAIM_FILE
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("{not json", encoding="utf-8")
+        self.assertEqual(doctor.let_go_chats(self.root), [])
+        target.write_text(json.dumps({"let_go": [1, {"ids": "x"}, {"ids": ["a"], "at": 500.0, "back": 0.0}]}), encoding="utf-8")
+        self.assertEqual([row["ids"] for row in doctor.let_go_chats(self.root)], [["a"]])
+        rows = doctor.let_go_chats(self.root)
+        self.assertTrue(doctor.let_go_exit(rows, "a", 600.0))
+        self.assertFalse(doctor.let_go_exit(rows, "a", 100.0))
+        self.assertFalse(doctor.let_go_exit(rows, "b", 600.0))
+        self.assertFalse(doctor.let_go_exit(rows, "a", "later"))
+
+
 def load_tests(loader: unittest.TestLoader, tests: Any, pattern: Any) -> unittest.TestSuite:
     """Only the tests written here: the classes reuse set-ups whose own tests run in their files."""
     suite = unittest.TestSuite()
-    for case in (CountTests, ReclaimTests, TakeBackTests, ReclaimLookTests, StartSlotTests, RefreshTests, WallTests):
+    for case in (CountTests, ReclaimTests, TakeBackTests, ReclaimLookTests, StartSlotTests, RefreshTests, WallTests, SpareSettingTests, SpareTests, ScanTests, LetGoGuardTests, DoctorLetGoTests):
         for name in sorted(vars(case)):
             if name.startswith("test_"):
                 suite.addTest(case(name))

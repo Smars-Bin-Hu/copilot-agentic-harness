@@ -749,6 +749,22 @@ class WatchedTests(unittest.TestCase):
         self.board.hub = None
         self.assertIsNone(view())
 
+    def test_the_tasks_that_wait_for_the_person_are_the_open_rows_whose_wait_is_a_real_one(self) -> None:
+        """1.9.2 (final): the connection keeps the chats of these before the other idle ones (`board.chat_spare`)."""
+        self.snap = None
+        self.board.hub = types.SimpleNamespace(peek=lambda: self.snap)
+        waiting = boardserve.Board.waiting_folders.__get__(self.board)
+        self.assertEqual(waiting(), set())
+        self.snap = {"rows": {"a": {"task": "t/a", "status": "open", "state": "waiting", "waiting_why": "question"},
+                              "b": {"task": "t/b", "status": "open", "state": "waiting", "after_turn": "stopped"},
+                              "c": {"task": "t/c", "status": "open", "state": "working", "waiting_why": "question"},
+                              "d": {"task": "t/d", "status": "open", "state": "waiting", "waiting_why": "go-confirm"},
+                              "e": {"task": "t/e", "status": "open", "state": "idle"},
+                              "f": {"task": "t/f", "status": "done", "state": "waiting", "waiting_why": "question"}}}
+        self.assertEqual(waiting(), {"t/a", "t/b"})
+        self.board.hub = None
+        self.assertEqual(waiting(), set())
+
     def test_the_binding_the_look_wrote_touches_the_hub(self) -> None:
         touched: List[str] = []
         self.board.hub = types.SimpleNamespace(touch=touched.append)

@@ -448,6 +448,7 @@ class Board:
         self.refresh = refresh
         self.link = link or vslink.VsLink(root, enabled=False)  # a board made without a link (the tests) has none
         self.link.open_view = self.open_view  # 1.9.x: with the hub, the connection's look takes the open tasks from the hub's rows and reads a task.json only when the hub's mark of that task moved
+        self.link.waits_of = self.waiting_folders  # 1.9.2 (final): the chats of tasks that wait for the person are kept first among the idle ones
         self.link.on_written = self.told_written  # 1.9.x: the look wrote a task.json: the hub is told at once
         self.link.open_hint = self.open_folders  # 1.9.x: with the hub, the connection's look reads the files of the open tasks only (None: no hub yet, every task is read)
         self.everything = everything
@@ -1016,6 +1017,16 @@ class Board:
                 found.append({"task": str(row["task"]), "name": name, "session_id": str(row.get("session_id") or ""), "mark": hub.mark(name)})
         found.sort(key=lambda item: item["task"])
         return found
+
+    def waiting_folders(self) -> Set[str]:
+        """1.9.2 (final): the folders of the open tasks whose rows say they wait for the person (the hub's last snapshot, memory only; `peek` never builds). The connection keeps the chats of these before the other idle ones
+        (`board.chat_spare`). Empty without a hub."""
+        hub = self.hub
+        snap = hub.peek() if hub is not None and hasattr(hub, "peek") else None
+        if snap is None:
+            return set()
+        return {str(row["task"]) for row in snap["rows"].values()
+                if row.get("status") == "open" and row.get("task") and row.get("state") != "working" and tasklife.waits_for_person(str(row.get("waiting_why") or row.get("after_turn") or ""))}
 
     def told_written(self, task: str) -> None:
         """The connection's look wrote the binding into a task.json: the hub looks at that task again at once (never raises into the look)."""

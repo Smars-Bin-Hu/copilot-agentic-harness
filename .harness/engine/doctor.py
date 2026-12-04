@@ -704,6 +704,7 @@ def check_extension_chats(report: Report, root: Path) -> None:
         except Exception:  # noqa: BLE001 - a name is a help: the session id is shown instead
             pass
         connected = 0
+        let_go = let_go_chats(root)
         for session in sorted(sessions):
             record = sessions[session]
             if not isinstance(record, dict):
@@ -712,11 +713,36 @@ def check_extension_chats(report: Report, root: Path) -> None:
                 connected += 1
             elif record.get("state") == "gone":
                 since = record.get("since")
+                if let_go_exit(let_go, session, since):
+                    continue  # 1.9.2 (final): the board let that chat go and its extension ended with the session: nothing is lost, and it starts again when the chat is used
                 when = datetime.fromtimestamp(since, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC") if isinstance(since, (int, float)) and not isinstance(since, bool) else "?"
                 report.warn(say("doctor.extension.gone", chat=names.get(session) or session, when=when, why=str(record.get("why") or "?")))
         report.ok(say("doctor.extension.chats", n=connected))
     except Exception:  # noqa: BLE001 - a helper: no file, or one that cannot be read, says nothing
         return
+
+
+def let_go_chats(root: Path) -> List[Dict[str, Any]]:
+    """1.9.2 (final): the chats the board let go (`.harness/runtime/chat-reclaim.json`, key `let_go`, written by `vslink._reclaim_save`): `{ids, at, back}` each (the Copilot ids the chat's extension is known by, when it was let go,
+    when it was taken back or 0). Empty when the file says nothing or cannot be read."""
+    try:
+        found = json.loads((root / ".harness" / "runtime" / "chat-reclaim.json").read_text(encoding="utf-8"))
+        rows = found.get("let_go") if isinstance(found, dict) else None
+        return [row for row in rows if isinstance(row, dict) and isinstance(row.get("ids"), list)] if isinstance(rows, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def let_go_exit(rows: List[Dict[str, Any]], session: str, since: Any) -> bool:
+    """1.9.2 (final): did the extension of `session` end at `since` (epoch seconds) after the board let its chat go and before the chat was taken back? Then it is no loss. A gone extension of a chat the board held
+    (it ended before the let-go, or after the take back) is one."""
+    if not isinstance(since, (int, float)) or isinstance(since, bool):
+        return False
+    for row in rows:
+        at, back = row.get("at"), row.get("back")
+        if session in row["ids"] and isinstance(at, (int, float)) and not isinstance(at, bool) and since >= at - 5.0 and not (isinstance(back, (int, float)) and not isinstance(back, bool) and back and since > back):
+            return True
+    return False
 
 
 def check_extension_held(report: Report, root: Path, now: Optional[float] = None) -> None:

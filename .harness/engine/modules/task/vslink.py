@@ -84,7 +84,11 @@ RECENT_FOR = 120.0  # (1.9.x) seconds a channel with no new action keeps its rec
 EXT_SLOTS = 3  # ext-startup: at most this many new chats start their harness extension at once (policy task.json board.extension_slots; 0: no limit). Copilot gives an extension 30 s to start
 EXT_START_MAX = 35.0  # ext-startup: seconds a new chat counts as starting its extension, unless it connects sooner (Copilot gives up on it after 30 s)
 EXT_QUEUE_MAX = 90.0  # ext-startup: at most this long a new chat waits for a slot; then it goes anyway
-CHAT_IDLE_MINUTES = 30  # chat-reclaim: a bound chat not used for this long is let go (policy task.json board.chat_idle_minutes; 0: never). 1.9.2 (P2): only a turn that runs, a send of the board and the host's own record of the last turn count as use: an open task page does not, and a chat that waits for the person is let go like any other. The host releases a session nobody is subscribed to at once and its extension process ends (`agenthost.RESIDENCY_VAR`)
+CHAT_IDLE_MINUTES = 30  # chat-reclaim: a bound chat not used for this long is let go (policy task.json board.chat_idle_minutes; 0: never). 1.9.2 (P2): only a turn that runs, a send of the board and the host's own record of the last turn count as use: an open task page does not. A chat that is not in use is let go once more than `CHAT_SPARE` idle chats are held (`_spare`: the ones that wait for the person stay first, then the most recently used). The host releases a session nobody is subscribed to at once and its extension process ends (`agenthost.RESIDENCY_VAR`)
+CHAT_SPARE = 3  # 1.9.2 (final): besides the chats in use, the board keeps this many idle chats subscribed, the most recently used (a chat that waits for the person first): policy task.json board.chat_spare, 0 to 20. The host's own residency limit stays 0, so what the board subscribes alone decides which extension processes stay up
+CHAT_SPARE_MAX = 20
+LETGO_KEEP = 100  # 1.9.2 (final): chats the board remembers it let go (`let_go_log`), newest; an extension that ends after its chat was let go is no error
+LETGO_SLACK = 5.0  # seconds: a "gone" this much before the let-go still belongs to it (clocks of two processes)
 RECLAIM_EVERY = 60.0  # 1.9.2 (P2): seconds between two looks at which extension processes the board holds for chats it does not want (`_reclaim_look`)
 RECLAIM_OVER = 600.0  # 1.9.2 (P2): an extension that stays up this long for a chat the board does not want is logged and counted by `harness doctor`
 RECLAIM_FILE = "chat-reclaim.json"  # 1.9.2 (P2): in the runtime folder: what the last look found (doctor reads it)
@@ -313,7 +317,11 @@ class VsLink:
         self.take_locks: Dict[str, threading.Lock] = {}  # 1.9.2 (P2b): chat -> the lock of the one thread that subscribes it now (`_take_chat`): the host keeps one subscription per chat and cancels the older of two at once
         self.unwanted: Dict[str, Dict[str, Any]] = {}  # 1.9.2 (P2): extension pid (or session id) -> {since, task, chat, logged}: an extension connected for a bound chat the board does not hold (`_reclaim_look`)
         self.reclaim_at = -1e9
-        self.reclaim_kept: Optional[Tuple[int, int]] = None  # what the file says now: (unwanted, over)
+        self.let_go_log: Dict[str, Dict[str, Any]] = {}  # 1.9.2 (final): chat -> {ids, at, back}: a bound chat the board let go (the Copilot ids its extension is known by, epoch seconds of the let-go, of the take back or 0): the exit of its extension is no error (`_guard`, `harness doctor`)
+        self.reclaim_doc: Dict[str, Any] = {}  # the last thing `_reclaim_look` wrote (unwanted, over, spare), so a let-go can write the file again with its own part
+        self.spare_held = 0  # idle chats the board kept subscribed at the last look (`_subscribe`)
+        self.waits_of: Optional[Callable[[], Set[str]]] = None  # 1.9.2 (final): the board gives the folders of the tasks that wait for the person (the hub's rows, memory only): such a chat is kept first among the idle ones
+        self.reclaim_kept: Optional[Tuple[int, int, int]] = None  # what the file says now: (unwanted, over, spare)
         self.reclaim_kept_at = 0.0
         self.ext_starting: Dict[str, Tuple[float, str]] = {}  # ext-startup: session of a new chat -> (monotonic start, chat): its extension may still be starting (`_ext_slot`)
         self.guards: Dict[str, Dict[str, Any]] = {}  # (hook extension) task (or SUPER_KEY) -> {state: off|nostart|lost|unjudged, why, at, call}: why the board refused or stopped; cleared by the next send that goes out; memory only
@@ -1774,6 +1782,10 @@ class VsLink:
                 answered = self.consented.get(str((state.get("activeTurn") or {}).get("id") or ""))
                 if answered is not None and (began is None or answered > began):
                     began = answered
+                with self.lock:
+                    back = (self.let_go_log.get(chat) or {}).get("back") or 0.0
+                if back and (began is None or back > began):
+                    began = back  # 1.9.2 (final): a chat the board let go and took back (the person answers a question that waited an hour): its extension ended with the let-go, which is no loss; the turn counts from the take back, when the host starts the extension again and Copilot gives it its 30 s (`judgeguard.look`: `lost` only for an exit after `began`)
                 todo = [(chat, act) for act in judgeguard.look(state, presence, wall, turn_started=began, approve=approve, asked=self.asked_of)]
                 for sub_chat, sub_state in subs:
                     todo = [(sub_chat, act) for act in judgeguard.look(sub_state, presence, wall, main=False, asked=self.asked_of)] + todo
@@ -2825,7 +2837,8 @@ class VsLink:
 
     def _scan(self, link: ahp.Connection, sessions: Dict[str, Dict[str, Any]]) -> None:
         """Read chats for their Copilot ids, when a task needs one (`chatlink.wants_scan`). A chat with no id is read again when it changed, or every `RESCAN_BUSY` while it is at work:
-        a chat read before its first model call has no id yet, and the host may change its `modifiedAt` only when the turn ends (1.6.111)."""
+        a chat read before its first model call has no id yet, and the host may change its `modifiedAt` only when the turn ends (1.6.111). 1.9.2 (final): a chat whose id is known is never read here (see below); AHP has no
+        read-only call, so every read is a subscribe, and the subscribe of a chat the board let go makes the host resume its session."""
         now = time.monotonic()
         wanted = sorted(sessions.values(), key=lambda item: str(item.get("modifiedAt") or ""), reverse=True)[:SCAN_MAX]
         todo = []
@@ -2834,6 +2847,9 @@ class VsLink:
             if item.get("defaultChat") in self.chats or not item.get("defaultChat"):
                 continue  # a chat held here is left alone: the unsubscribe below would end its updates, and nothing would subscribe it again
             if resource not in self.scanned:
+                if self.sdk.get(resource):
+                    self.scanned[resource] = str(item.get("modifiedAt") or "")  # 1.9.2 (final): its Copilot id is known (a chat the board let go, or one an earlier start read): reading it would only make the host resume its whole session and start an extension, and the unsubscribe would end it again
+                    continue
                 todo.append(item)
             elif not self.sdk.get(resource) and (self.scanned[resource] != item.get("modifiedAt")
                                                  or (ahp.status_name(item.get("status")) in ("busy", "input") and resource in self.read_at and now - self.read_at[resource] >= RESCAN_BUSY)):
@@ -2948,11 +2964,48 @@ class VsLink:
         except Exception:  # noqa: BLE001 - a setting that cannot be read is the default
             return CHAT_IDLE_MINUTES * 60.0
 
+    def spare_count(self) -> int:
+        """1.9.2 (final): how many idle chats the board keeps subscribed besides the chats in use (policy task.json board.chat_spare, `CHAT_SPARE` by default, 0 to 20). A value that is not a whole number in range is the default."""
+        try:
+            value = (config.policy_or_empty(self.root, "task").get("board") or {}).get("chat_spare", CHAT_SPARE)
+            if isinstance(value, bool) or (isinstance(value, float) and value != int(value)):
+                return CHAT_SPARE
+            number = int(value)
+            return number if 0 <= number <= CHAT_SPARE_MAX else CHAT_SPARE
+        except Exception:  # noqa: BLE001 - a setting that cannot be read is the default
+            return CHAT_SPARE
+
+    def _last_use(self, task: str, binding: Dict[str, Any], now: float, wall: float) -> float:
+        """(under the lock) 1.9.2 (final): epoch seconds the bound chat of `task` was last in use: the board's last sight of it at work or a send, or the host's record of its last turn (`modifiedAt`); 0 when neither is known."""
+        seen = 0.0
+        if task in self.used_at:
+            seen = wall - (now - self.used_at[task])
+        changed = _wall_of((self.sessions.get(binding.get("session", "")) or {}).get("modifiedAt"))
+        return max(seen, changed or 0.0)
+
+    def _spare(self, live: Dict[str, Dict[str, Any]], waiting: Set[str], now: float, wall: float, keep: Set[str]) -> Dict[str, Dict[str, Any]]:
+        """(under the lock) 1.9.2 (final): of the bound chats that are idle (not in `live`) and held here now, those the board keeps subscribed: `spare_count()` of them, the ones that wait for the person first (the host's list says
+        `input`, or the board's rows say the task waits: `waiting`, folders), then the most recently used. The rest is let go, the least recently used first. A chat that is not held is not taken for this: it is taken back when it is used, not
+        for a place in the list (that would start its extension for nothing). `keep`: chats the board holds for another reason (a chat just made, the super chat): not counted."""
+        room = self.spare_count()
+        if not room:
+            return {}
+        idle = [(task, binding) for task, binding in self.bound.items()
+                if binding.get("chat") and task not in live and binding["chat"] in self.chats and binding["chat"] not in keep]
+
+        def order(item: Tuple[str, Dict[str, Any]]) -> Tuple[int, float]:
+            task, binding = item
+            waits = task in waiting or ahp.status_name((self.sessions.get(binding.get("session", "")) or {}).get("status")) == "input"
+            return (0 if waits else 1, -self._last_use(task, binding, now, wall))
+
+        idle.sort(key=order)
+        return {task: binding for task, binding in idle[:room]}
+
     def _in_use(self, task: str, binding: Dict[str, Any], now: float, wall: float, idle: float) -> bool:
         """(under the lock) chat-reclaim: whether the bound chat of `task` is in use: its session runs a turn (the host says so in the list, with no subscription), the board just sent to it,
         or its last turn (the session's `modifiedAt`, which the host sets when a turn ends) or the board's last sight of it in use is younger than `idle`. After a board start nothing but the
         host's own record counts, so only the chats used lately come back. 1.9.2 (P2): an open task page is not use (the page reads the rested copy and the files), and a chat that waits for
-        the person is not kept either: it is let go after `idle` like any other, and taken back when the person answers (`_retake`); the board keeps its session's subscription while the
+        the person is not use either: when it is not one of the `CHAT_SPARE` kept (`_spare`) it is let go, and taken back when the person answers (`_retake`); the board keeps its session's subscription while the
         list says it waits (`_subscribe`), so the question is still shown."""
         if not idle:
             return True
@@ -2965,7 +3018,18 @@ class VsLink:
         changed = _wall_of(summary.get("modifiedAt"))
         return changed is None or wall - changed < idle  # a session the host gives no time for is kept: its age is not known
 
+    def _waiting_tasks(self) -> Set[str]:
+        """1.9.2 (final): the folders of the tasks the board's rows say wait for the person (the board gives `waits_of`); empty without it. Asked outside the lock: it reads the hub."""
+        found = self.waits_of
+        if found is None:
+            return set()
+        try:
+            return {str(task) for task in found()}
+        except Exception:  # noqa: BLE001 - a help for the order of the spare chats
+            return set()
+
     def _subscribe(self, link: ahp.Connection) -> None:
+        waits = self._waiting_tasks()
         with self.lock:
             now, wall, idle = time.monotonic(), time.time(), self.idle_after()
             live = {task: binding for task, binding in self.bound.items() if binding.get("chat") and self._in_use(task, binding, now, wall, idle)}
@@ -2973,6 +3037,11 @@ class VsLink:
             wanted.update({item["chat"]: item["session"] for item in self.created if item.get("chat")})  # a chat the board just made stays subscribed until its task is bound
             if self.super_chat:
                 wanted[self.super_chat["chat"]] = self.super_chat["session"]  # 1.8.1: the super agent chat, so its replies are read from the cache
+            kept_for_other = set(wanted)
+            spare = self._spare(live, waits, now, wall, kept_for_other) if idle else {}  # 1.9.2 (final): the idle chats held now that stay: the newest few, the ones that wait for the person first
+            wanted.update({binding["chat"]: binding["session"] for binding in spare.values()})
+            self.spare_held = len(spare)
+            live = {**live, **spare}  # the subagents of a kept chat are followed as before
             wanted.update({sub["chat"]: binding["session"] for binding in live.values() for sub in self._subs_of(binding)})  # what its subagents do (1.6.105)
             wanted.update({target["chat"]: binding["session"] for binding in live.values() for target in self._sub_targets(binding)})  # 1.8: the chat of a subagent whose call runs: for its confirmations
             resting = {binding["chat"] for binding in self.bound.values() if binding.get("chat")} - set(wanted)  # bound but idle: let go, the rows still show what it was
@@ -2991,7 +3060,10 @@ class VsLink:
                 kept = self.chats.pop(chat, None)
                 if chat in resting and kept is not None:
                     self.rested[chat] = kept
+                    self._note_let_go(chat, kept)
                 self.sub_seen = {key: when for key, when in self.sub_seen.items() if key.split("|")[1:2] != [chat]}
+        if self.persist and have - set(wanted):
+            self._reclaim_save()
         room = self._resume_room(set(resumed.values()))
         for chat in set(wanted) - have:
             if chat in resumed and resumed[chat] not in room:
@@ -3018,6 +3090,33 @@ class VsLink:
         self._subscribe_sessions(link, sessions)
         self._reread_waiting(link, sessions)
         self._reclaim_look()
+
+    def _note_let_go(self, chat: str, kept: Dict[str, Any]) -> None:
+        """(under the lock) 1.9.2 (final): the board let this bound chat go. Its Copilot ids are kept in `sdk` (the cache that held them is gone: without them a read of old chats (`_scan`) would subscribe the chat again, only to find its id,
+        and the host would resume its whole session for that) and in `let_go_log`: the host releases the session soon, its extension process ends, and that exit is no error."""
+        binding = next((item for item in self.bound.values() if item.get("chat") == chat), None)
+        if binding is None:
+            return
+        found = ahp.sdk_ids(kept["state"]) if isinstance(kept.get("state"), dict) else set()
+        if found:
+            self.sdk.setdefault(binding["session"], set()).update(found)
+        self.let_go_log.pop(chat, None)
+        self.let_go_log[chat] = {"ids": sorted(self._ids_of(binding["session"], chat)), "at": time.time(), "back": 0.0}
+        while len(self.let_go_log) > LETGO_KEEP:
+            self.let_go_log.pop(next(iter(self.let_go_log)))
+
+    def _reclaim_save(self) -> None:
+        """1.9.2 (final): `RECLAIM_FILE`, as the last look of `_reclaim_look` found it, with what the board let go (`let_go`: the Copilot ids of the chat, when it was let go, when it was taken back or 0), for `harness doctor`: the exit of an
+        extension after its chat was let go is no warning there either. Never raises."""
+        try:
+            from core.paths import runtime_dir
+            from core.state import atomic_write
+            with self.lock:
+                doc = {"unwanted": 0, "over": [], **self.reclaim_doc, "pid": os.getpid(), "at": time.time(),
+                       "let_go": [dict(item) for item in self.let_go_log.values()], "spare": self.spare_held}
+            atomic_write(runtime_dir(self.root) / RECLAIM_FILE, doc, compact=True)
+        except Exception:  # noqa: BLE001 - a help for `harness doctor`; never in the way of the link
+            pass
 
     def _take_lock(self, chat: str) -> threading.Lock:
         with self.lock:
@@ -3048,6 +3147,9 @@ class VsLink:
             with self.lock:
                 self.chats[chat] = held
                 self.rested.pop(chat, None)
+                gone = self.let_go_log.get(chat)
+                if gone is not None and not gone["back"]:
+                    gone["back"] = time.time()  # the chat is taken back: an extension that ends from now on is the chat's own
                 self._caught_up(link, chat, state)
             return held, full
 
@@ -3067,7 +3169,7 @@ class VsLink:
     def _reclaim_look(self) -> None:
         """1.9.2 (P2): which extension processes does the board hold for a bound chat it does not want? The host releases a session nobody is subscribed to, and its extension process ends; one that stays
         up is a leak (the P2 finding: two idle extensions alive 38 minutes). The extension's presence says which bound chats have one connected (`presence_of`; no judging service, no look). A session whose turn
-        is open (the host's list says busy or waiting for the person) is left out: the host cannot release it. One that stays for RECLAIM_OVER is logged once (`RECLAIM_LOG`); the file `RECLAIM_FILE` says
+        is open (the host's list says busy or waiting for the person) is left out: the host cannot release it. A chat the board holds (the spare idle chats, `_spare`) is not looked at: it is wanted. One that stays for RECLAIM_OVER is logged once (`RECLAIM_LOG`); the file `RECLAIM_FILE` says
         what is found now, for `harness doctor`. At most every RECLAIM_EVERY seconds. Never raises."""
         if self.presence_of is None:
             return
@@ -3104,12 +3206,12 @@ class VsLink:
                 with path.open("a", encoding="utf-8") as handle:
                     for key, item in fresh:
                         handle.write(json.dumps({"at": utc_now(), "event": "extension-held", "pid": key, "task": item["task"], "name": item["name"], "chat": item["chat"], "after_minutes": int(RECLAIM_OVER / 60)}, sort_keys=True) + "\n")
-            kept = (total, len(rows))
+            kept = (total, len(rows), self.spare_held)
             if kept != self.reclaim_kept or now - self.reclaim_kept_at >= 5 * RECLAIM_EVERY:
                 self.reclaim_kept, self.reclaim_kept_at = kept, now
-                from core.paths import runtime_dir
-                from core.state import atomic_write
-                atomic_write(runtime_dir(self.root) / RECLAIM_FILE, {"pid": os.getpid(), "at": time.time(), "unwanted": total, "over": rows}, compact=True)
+                with self.lock:
+                    self.reclaim_doc = {"unwanted": total, "over": rows}
+                self._reclaim_save()
         except Exception:  # noqa: BLE001 - a look that helps the person; never in the way of the link
             pass
 

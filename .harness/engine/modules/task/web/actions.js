@@ -107,7 +107,24 @@ const ACTIONS = (function () {
     });
   }
 
+  // 1.9.4 (D7): an Approve that the board would hold (one call, or a batch) first asks the board to look at the typed code, which uses nothing up: a wrong code is refused at once, with no stamp, no seal and no hold.
+  const checks = (call) => {
+    const body = call.body || {};
+    return holdable(call.path, body) && ((call.path === API + "act" && body.action === "approve-action") || call.path === API + "batch");
+  };
   function run(call) {
+    if (!checks(call) || typeof STORE === "undefined" || !STORE.on()) return go(call);
+    let place = null;
+    const placing = new Promise((resolve) => { place = resolve; });
+    const ended = SERVE.post(call.path, Object.assign({}, call.body, {step: "check"})).then(() => {
+      const inner = go(call);
+      if (inner.held) inner.held.then(place);
+      return inner;
+    });
+    ended.held = placing;
+    return ended;
+  }
+  function go(call) {
     const live = typeof STORE !== "undefined" && STORE.on();
     const cid = "c-" + hex();
     const mark = Boolean(call.pending && call.pending.mark);

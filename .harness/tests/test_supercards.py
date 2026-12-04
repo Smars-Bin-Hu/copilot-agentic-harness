@@ -103,6 +103,26 @@ class HeldCallTests(unittest.TestCase):
         self.assertIn('words && !NO_LINE.includes(open.kind) ? "other_way"', call)  # a line with no reason is not dropped by the server
         self.assertIn("Confirm", ' '.join(v for k, v in tables()[0].items() if k == "super.call.no.go"))
 
+    def test_the_row_shows_what_the_call_does_and_not_the_code_or_the_command_before_view(self) -> None:  # 1.9.4 (D6)
+        call = body_of(source("super.js"), "function callRow(item, one)")
+        self.assertNotIn("sa-chip", call)  # the code chip is gone: the code is in View, as on the task page's card
+        self.assertNotIn("sa-cmd", call)
+        self.assertNotIn("one.command || \"\"", call.split('const node = h("div", {class: "sa-call"')[1].split("sa-callgo")[0])  # the raw command is not drawn in the head of the row
+        head = call.split('const node = h("div", {class: "sa-call"')[1].split("sa-callgo")[0]
+        self.assertIn("sa-ctitle", head)  # what the call does
+        self.assertIn("sa-sys", head)  # and where
+        self.assertIn('SERVE.post("/api/super/preview", {task: item.task, kind: "call", code})', call)  # View is how the code reaches the person
+        self.assertNotIn("super.call.cmd.tip", source("super.js"))
+
+    def test_a_wrong_code_marks_the_box_and_the_press_is_checked_before_it_is_held(self) -> None:  # 1.9.4 (D7)
+        call = body_of(source("super.js"), "function callRow(item, one)")
+        self.assertIn('input.classList.toggle("wrong"', call)
+        actions = source("actions.js")
+        self.assertIn('Object.assign({}, call.body, {step: "check"})', actions)  # asked first, so no stamp is drawn for a wrong code
+        self.assertIn('call.path === API + "batch"', actions)
+        self.assertIn('Boolean(error.data && error.data.wrong)', source("desk.js"))
+        self.assertIn('Boolean(error.data && error.data.wrong)', source("batch.js"))
+
     def test_none_chosen_is_fine_and_the_row_keeps_its_state_when_the_card_is_drawn_again(self) -> None:
         call = body_of(source("super.js"), "function callRow(item, one)")
         self.assertIn('open.kind || ""', call)

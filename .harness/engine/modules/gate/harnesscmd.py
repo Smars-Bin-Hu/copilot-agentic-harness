@@ -146,6 +146,18 @@ def job_task_refusal(command: str, bound: str, root: Any = None) -> Optional[str
     return None
 
 
+def runs_wait(command: str) -> bool:
+    """1.9.4 (D4): does the line run `harness wait ...` (the program spelled any way `call_words` reads, in bash or pwsh)? Only `wait`; the other harness commands are not asked about here."""
+    if not re.search(r"wait", command, re.IGNORECASE):
+        return False
+    found, _lost = call_words(command)
+    for args in found:
+        positional = [item for item in args if not item.startswith("-")]
+        if positional and positional[0].lower() == "wait":
+            return True
+    return False
+
+
 def check(command: str, compiled: Any) -> Optional[str]:
     """The text of a refusal when the line runs a harness command that only a person may run, or one the gate cannot read; None when it does not. `compiled.deny` is the deny list of `gate.json`."""
     if not re.search(r"harness|cli|\bpython|\bnode|perl|ruby|xargs", command, re.IGNORECASE):

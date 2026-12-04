@@ -102,7 +102,7 @@ const BATCH = (function () {
       for (const row of box.querySelectorAll(".bt-row")) row.querySelector(".bt-tick").checked = false;
       preview();
     });
-    code.addEventListener("input", () => { st.code = code.value; arm(); });
+    code.addEventListener("input", () => { st.code = code.value; code.classList.remove("wrong"); arm(); });
     chip.addEventListener("click", () => { navigator.clipboard.writeText(st.shown.code).then(() => {}, () => {}); code.value = st.shown.code; st.code = code.value; arm(); yes.focus(); });
     const send = () => {
       if (yes.disabled) return;
@@ -117,7 +117,7 @@ const BATCH = (function () {
         SERVE.done();
       }, (error) => {
         for (const one of (error.data && error.data.changed) || []) ctx.unview(one);  // a file changed since View, or was never viewed: View pulses again
-        st.said = error.message; said.replaceChildren(...SERVE.reasons(error.message)); arm(); if ((error.data && error.data.changed || []).length) ctx.redraw();
+        st.said = error.message; said.replaceChildren(...SERVE.reasons(error.message)); code.classList.toggle("wrong", Boolean(error.data && error.data.wrong)); arm(); if ((error.data && error.data.changed || []).length) ctx.redraw();
       });
     };
     yes.addEventListener("click", send);

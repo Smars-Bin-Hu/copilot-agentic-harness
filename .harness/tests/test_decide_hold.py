@@ -233,6 +233,7 @@ assert.strictEqual(ACTIONS.conflicts("a", "close"), false);
     def test_a_card_with_an_action_row_takes_the_stamp_and_a_card_without_one_keeps_the_old_line(self) -> None:
         self.run_js(r"""
 ACTIONS.call("/api/act", {action: "approve-action", task: "a", step: "act", code: "X1"}, {act: "approve", key: "X1"});
+posts[0].ok({ok: true}); await settle();                                          // 1.9.4 (D7): the board looks at the code first; the mark stands after it says yes
 const plain = h("section", null, h("div", null, "the call")); INTENT.collapse(plain, "a", "approve", "X1");
 assert.ok(plain.classList.contains("is-sent")); assert.strictEqual(plain.firstChild.querySelector("intent-word").textContent, "Sent: Approve");   // no `.dz-slot`: as before
 const card = h("section", null, h("div", {class: "dz-slot"}, h("button", null, "Approve"), h("button", null, "No")));

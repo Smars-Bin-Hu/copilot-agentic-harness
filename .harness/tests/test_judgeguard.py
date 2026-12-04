@@ -501,6 +501,29 @@ class GuardLinkTests(LinkCase):
             self.assertTrue(until(lambda: (setattr(self.link, "guard_poke", True), self.cancelled())[1], 6), self.told())
         self.assertEqual(self.link.chat_of(TASK)["guard"]["state"], "nostart")
 
+    def test_a_re_read_of_the_session_between_ready_and_the_extension_keeps_ARM_S_counting_from_ready(self) -> None:
+        """1.9.3: a held session state replaced by a read (an answer, a re-read of a waiting chat) keeps `ready_at`: the guard does not count from the turn start again."""
+        resource = self.prepared_session("creating")
+        with mock.patch.object(judgeguard, "ARM_S", 3.0):
+            self.bound()
+            self.host.push({"jsonrpc": "2.0", "method": "action", "params": {"channel": resource, "action": {"type": "session/ready"}, "serverSeq": 30}})
+            self.assertTrue(until(lambda: self.link.sess[resource]["state"].get("ready_at"), 5))
+            with self.link.lock:  # the read: the host's snapshot of the session now says ready and has no board marks
+                held = self.link.sess[resource]
+                fresh = ahp.trimmed_session({"lifecycle": "ready", "inputNeeded": []})
+                vslink.carry_marks(held["state"], fresh)
+                held["state"] = fresh
+            self.assertTrue(fresh["ready_at"])
+            self.link.guard_poke = True
+            time.sleep(1.0)
+            self.assertEqual(self.cancelled(), [])  # 45 s since the turn began, 1 s since ready, ARM_S 3 s
+        old = {"ready_at": 5.0, "lifecycle": "ready", "creating_at": 0.0}
+        self.assertEqual(vslink.carry_marks(old, ahp.trimmed_session({"inputNeeded": []}))["lifecycle"], "ready")  # a snapshot that says none
+        self.assertEqual(vslink.carry_marks(old, ahp.trimmed_session({"lifecycle": "creating"}))["lifecycle"], "ready")  # a session that was ready does not go back
+        again = vslink.carry_marks({"creating_at": 7.0, "lifecycle": "creating"}, ahp.trimmed_session({"lifecycle": "creating"}))
+        self.assertEqual(again["creating_at"], 7.0)
+        self.assertEqual(vslink.carry_marks(None, {"x": 1}), {"x": 1})
+
     def test_a_session_stuck_in_creating_is_stopped_as_nostart_after_the_limit_and_ARM_S(self) -> None:
         """1.9.3: a missed `session/ready` must not turn `nostart` off for good: after CREATING_MAX the session counts as ready, and ARM_S counts from there."""
         self.prepared_session("creating")

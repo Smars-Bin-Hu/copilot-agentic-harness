@@ -283,6 +283,19 @@ class FileChanged(ValueError):
         self.files = files
 
 
+def check_code(root: Any, typed: str) -> None:
+    """1.9.4 (D7): is the code the person typed the code of a call that waits? Looked at when Approve is pressed, before the board holds the press: nothing is used up, nothing is approved. A wrong or empty code raises
+    ValueError with the words the page shows under the box (`approve_action` checks it again at the end of the hold, which is the check that counts)."""
+    minutes = approvals.minutes(config.load_policy(root, GATE_POLICY))
+    wanted = str(typed or "").strip().upper()
+    if not wanted or not any(str(item.get("code")) == wanted for item in approvals.pending(root, minutes, file=approvals.ACTIONS)):
+        raise WrongCode(say("desk.outbox.wrong_code"))
+
+
+class WrongCode(ValueError):
+    """The typed code is not the code of a held call (1.9.4, D7): the page draws it under the code box and marks the box."""
+
+
 def approve_action(root: Any, reader: Optional[Callable[[str], str]] = None, interactive: Optional[bool] = None, out: Any = None, seen: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Show the outside calls waiting in the outbox, then approve the one whose code is typed. Terminal only, like `approve-command`; the board calls it with `interactive=True` and the code
     typed on the page (1.7.7). The draft of the entry is marked approved. `seen` (the board, 1.7.38): `{code, files}`, the files the card named and their digests when the person pressed View; when the files are not those
@@ -384,6 +397,15 @@ def batch_preview(root: Path, codes: List[str], salt: str) -> Dict[str, Any]:
     """The code of the batch the person ticked, for the board to show. The same refusals as `approve_batch` that do not need the code or the files."""
     found = batch_entries(root, codes)
     return {"code": batch_code(found, salt), "count": len(found), "task": str(found[0].get("task") or "")}
+
+
+def check_batch_code(root: Path, codes: List[str], typed: str, salt: str) -> None:
+    """1.9.4 (D7): the code of a batch is the one of the list ticked, checked when the person presses Approve, before the hold; nothing is used up. The refusals of `batch_entries` are raised as they are."""
+    found = batch_entries(root, codes)
+    if not str(typed or "").strip() or str(typed).strip().upper() != batch_code(found, salt):
+        refused = BatchRefused(say("gate.batch.code"))
+        refused.wrong = True  # type: ignore[attr-defined] - the page marks the code box
+        raise refused
 
 
 def approve_batch(root: Path, codes: List[str], typed: str, salt: str, seen: Optional[Dict[str, Any]] = None, interactive: bool = False) -> Dict[str, Any]:

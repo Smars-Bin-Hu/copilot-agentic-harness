@@ -1851,7 +1851,7 @@
       view.classList.toggle("pulse", can && !gone && !viewedCalls.has(item.code));
       input.classList.toggle("pulse", can && !gone && viewedCalls.has(item.code) && !input.value.trim());
     };
-    input.addEventListener("input", arm);
+    input.addEventListener("input", () => { input.classList.remove("wrong"); input.removeAttribute("aria-invalid"); arm(); });
     const no = h("button", {type: "button", class: "act" + (gone ? " hot big" : ""), disabled: can && !ACTIONS.marked(desk.name, "dismiss", item.code) ? null : "disabled", "aria-expanded": reasonRows.has(item.code) ? "true" : "false"}, t("desk.outbox.dismiss"));
     const view = h("button", {type: "button", class: "act big tk-view"}, t("desk.outbox.view"));
     const said = h("div", {class: "bad"}, !viewedCalls.has(item.code) && changedCalls.has(item.code) ? changedCalls.get(item.code) : null);
@@ -1862,7 +1862,7 @@
       if (!ready_()) return;
       yes.disabled = true; yes.textContent = t("board.serve.working");
       said.replaceChildren();  // the reason of the call before is not the answer to this one
-      ACTIONS.call("/api/act", {action: "approve-action", task: desk.name, step: "act", code: input.value.trim(), seen: {code: item.code, files: viewedCalls.get(item.code) || {}}}, {act: "approve", key: item.code}).then((data) => { approvedCalls.set(String(item.code).toUpperCase(), {at: Date.now(), how: agentWord(data && data.result && data.result.agent), title: shortTitle(item), command: item.command}); landed([item.code]); SERVE.done(); }, (error) => { INTENT.collapse(card, desk.name, "approve", item.code); if (error.data && error.data.changed) { viewedCalls.delete(item.code); changedCalls.set(item.code, error.message); } said.replaceChildren(...SERVE.reasons(error.message)); arm(); yes.textContent = t("desk.outbox.approve"); });  // a file changed since View: View pulses again
+      ACTIONS.call("/api/act", {action: "approve-action", task: desk.name, step: "act", code: input.value.trim(), seen: {code: item.code, files: viewedCalls.get(item.code) || {}}}, {act: "approve", key: item.code}).then((data) => { approvedCalls.set(String(item.code).toUpperCase(), {at: Date.now(), how: agentWord(data && data.result && data.result.agent), title: shortTitle(item), command: item.command}); landed([item.code]); SERVE.done(); }, (error) => { INTENT.collapse(card, desk.name, "approve", item.code); if (error.data && error.data.changed) { viewedCalls.delete(item.code); changedCalls.set(item.code, error.message); } said.replaceChildren(...SERVE.reasons(error.message)); input.classList.toggle("wrong", Boolean(error.data && error.data.wrong)); input.setAttribute("aria-invalid", error.data && error.data.wrong ? "true" : "false"); arm(); yes.textContent = t("desk.outbox.approve"); });  // 1.9.4 (D7): a wrong code marks the box; a file changed since View: View pulses again
       INTENT.collapse(card, desk.name, "approve", item.code);  // the press is a decision on its way: the card shrinks to "Sent: Approve" at once; a refusal opens it again (above)
     };
     yes.addEventListener("click", send);

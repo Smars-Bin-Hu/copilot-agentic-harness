@@ -374,23 +374,45 @@ delete globalThis.document;
 const api = boot(E);
 const s = stream(calls[0]); s.feed({t: "hello", epoch: "e1", seq: 7}); await settle();
 const call = api.ACTIONS.call("/api/batch", {task: "a", codes: ["X1"]}, {act: "approve", key: "batch", codes: ["X1", "X2"]});
-const p = posts[0]; p.ok({accepted: true, cid: p.body.cid}); const caught = call.then(() => null, (e) => e);
+assert.strictEqual(posts[0].body.step, "check"); assert.strictEqual(api.STORE.marks("a").length, 0);   // 1.9.4 (D7): the board looks at the code first; nothing is drawn until it says yes
+posts[0].ok({ok: true}); await settle();
+const p = posts[1]; p.ok({accepted: true, cid: p.body.cid}); const caught = call.then(() => null, (e) => e);
 assert.ok(api.ACTIONS.marked("a", "approve", "X2"));                              // a batch marks every code in it
 s.feed({t: "ev", seq: 8, topic: "acts", cid: p.body.cid, state: "failed", why: "a file changed", changed: ["X1"], fallback: "copy"}); await settle();
 const error = await caught;
 assert.strictEqual(error.message, "a file changed"); assert.deepStrictEqual(error.data, {fallback: "copy", changed: ["X1"]});
 assert.strictEqual(api.STORE.marks("a").length, 0);                               // the control shows the reason where it always did; nothing red is left in the store
 // an event that came before the answer "accepted" is not lost
-const early = api.ACTIONS.call("/api/stop", {task: "a"}, {act: "stop"}); const q = posts[1]; early.catch(() => {});
+const early = api.ACTIONS.call("/api/stop", {task: "a"}, {act: "stop"}); const q = posts[2]; early.catch(() => {});
 s.feed({t: "ev", seq: 9, topic: "acts", cid: q.body.cid, state: "done", result: {stopped: true}}); await settle();
 q.ok({accepted: true, cid: q.body.cid});
 assert.deepStrictEqual((await early).result, {stopped: true});
 // the old answer shape (no `accepted`: a preview, a busy server) is the answer as it was
-const old = api.ACTIONS.call("/api/stop", {task: "a"}, {act: "stop"}); posts[2].ok({result: {x: 1}});
+const old = api.ACTIONS.call("/api/stop", {task: "a"}, {act: "stop"}); posts[3].ok({result: {x: 1}});
 assert.deepStrictEqual(await old, {result: {x: 1}}); assert.strictEqual(api.STORE.marks("a")[0].state, "done"); await advance(5100); assert.strictEqual(api.STORE.marks("a").length, 0);
 // a rejected post (HTTP error) drops the mark too
-const bad = api.ACTIONS.call("/api/stop", {task: "a"}, {act: "stop"}); const badOne = assert.rejects(bad, /not paired/); posts[3].no("not paired", {unpaired: true});
+const bad = api.ACTIONS.call("/api/stop", {task: "a"}, {act: "stop"}); const badOne = assert.rejects(bad, /not paired/); posts[4].no("not paired", {unpaired: true});
 await badOne; assert.strictEqual(api.STORE.marks("a").length, 0);
+""")
+
+    def test_a_wrong_code_is_refused_by_the_look_before_anything_is_drawn_or_held(self) -> None:  # 1.9.4 (D7)
+        self.run_js(r"""
+const api = boot(E);
+const s = stream(calls[0]); s.feed({t: "hello", epoch: "e1", seq: 7}); await settle();
+const one = api.ACTIONS.call("/api/act", {action: "approve-action", task: "a", step: "act", code: "ZZZZZZ"}, {act: "approve", key: "X1"});
+const caught = one.then(() => null, (e) => e);
+assert.strictEqual(posts.length, 1); assert.strictEqual(posts[0].body.step, "check"); assert.strictEqual(posts[0].body.hold, undefined);  // the look is no held call
+assert.strictEqual(api.STORE.marks("a").length, 0);
+posts[0].no("Wrong code.", {wrong: true}); const error = await caught;
+assert.strictEqual(error.message, "Wrong code."); assert.strictEqual(error.data.wrong, true);
+assert.strictEqual(api.STORE.marks("a").length, 0); assert.strictEqual(posts.length, 1);   // nothing was sent to be held, nothing is on the page
+// a right code: the look, then the held call, as before
+const two = api.ACTIONS.call("/api/act", {action: "approve-action", task: "a", step: "act", code: "ABC123"}, {act: "approve", key: "X1"}); two.catch(() => {});
+posts[1].ok({ok: true}); await settle();
+assert.strictEqual(posts.length, 3); assert.strictEqual(posts[2].body.step, "act"); assert.strictEqual(posts[2].body.hold, true);
+assert.ok(api.ACTIONS.marked("a", "approve", "X1"));
+// other acts are not looked at
+api.ACTIONS.call("/api/stop", {task: "a"}, {act: "stop"}); assert.strictEqual(posts[3].body.step, undefined);
 """)
 
     def test_a_call_of_the_super_view_gives_its_own_answer_an_ok_false_is_an_answer_not_an_error(self) -> None:

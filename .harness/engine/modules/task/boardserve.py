@@ -2192,11 +2192,15 @@ class Board:
         try:
             if str(data.get("step", "act")) == "preview":
                 return outbox.batch_preview(self.root, codes, self.batch_salt)
+            if str(data.get("step", "act")) == "check":  # 1.9.4 (D7): the code is looked at when Approve is pressed, before the board holds the press; nothing is used up
+                outbox.check_batch_code(self.root, codes, str(data.get("code", "")), self.batch_salt)
+                return {"ok": True}
             before = {str(item.get("code")): item for item in (self.entry(code) for code in codes) if item}  # as for one call, no wait for the agent to stop (1.8.31: CALL_DECISIONS)
             result = outbox.approve_batch(self.root, codes, str(data.get("code", "")), self.batch_salt, data.get("seen") if isinstance(data.get("seen"), dict) else {}, interactive=True)
         except outbox.BatchRefused as error:
             refusal = CommandError(str(error))
             refusal.changed = list(error.files)
+            refusal.wrong = bool(getattr(error, "wrong", False))
             raise refusal from None
         except ValueError as error:
             raise CommandError(str(error)) from None
@@ -2210,6 +2214,30 @@ class Board:
             stood = [(code, self.place_of(before[code])) for code in (call["code"] for call in calls) if code in before]
             result["agent"] = self.after_decision(task, stood, messages.text("desk.outbox.tell.body", calls=self.calls_words([code for code, _place in stood])))
         return result
+
+    def check_typed(self, code: str) -> None:
+        """1.9.4 (D7): CommandError (with `wrong`) when `code` is not the code of a call that waits."""
+        try:
+            outbox.check_code(self.root, str(code or ""))
+        except ValueError as error:
+            refusal = CommandError(str(error))
+            refusal.wrong = True
+            raise refusal from None
+
+    def check_before_hold(self, path: str, data: Dict[str, Any]) -> None:
+        """1.9.4 (D7): an Approve the board is about to hold (`/api/act` approve-action, `/api/batch`) is checked first: a wrong code is refused now and nothing is held. The page asks first with `step: check`; this is the same
+        look for a call that comes without it."""
+        if path == "/api/act" and str(data.get("action", "")) == "approve-action":
+            self.check_typed(str(data.get("code", "")))
+        elif path.endswith("/batch"):  # `/api/batch`
+            codes = [str(one) for one in data.get("codes") or []] if isinstance(data.get("codes"), list) else []
+            try:
+                outbox.check_batch_code(self.root, codes, str(data.get("code", "")), self.batch_salt)
+            except ValueError as error:
+                refusal = CommandError(str(error))
+                refusal.changed = list(getattr(error, "files", []) or [])
+                refusal.wrong = bool(getattr(error, "wrong", False))
+                raise refusal from None
 
     def act(self, action: str, task: str, step: str, code: str = "", n: Any = None, env_name: str = "", who: str = "", reason: str = "", note: str = "", seen: Any = None, void: bool = False, voids: Any = None, no_wake: bool = False, words: str = "", think: Any = None) -> Dict[str, Any]:
         """Run one action. `no_wake` (approve-plan only, 1.8): the person will switch autorun on next, so the board sends the agent nothing. `words` and `think` (1.9, an approval that wakes the agent): what the person
@@ -2235,6 +2263,9 @@ class Board:
             return dict(result, board=tasklife.board_said(action, result))  # 1.8.25: the board's answer has no command in it
         if action not in self.actions:
             raise CommandError(say("serve.action.off", action=action))
+        if action == "approve-action" and step == "check":  # 1.9.4 (D7): the typed code is looked at when Approve is pressed, before the board holds the press; nothing is used up and nothing is approved
+            self.check_typed(code)
+            return {"ok": True}
         still = False if action in SETTINGS or action in CALL_DECISIONS else self.idle(action, task)
         if action == "accept" and step == "preview":  # the calls of the task that still wait for the person: the page lists them and asks before it closes the task (1.7.38, C13 FB-4)
             return {"held": accept.held(self.root, task)}
@@ -2321,6 +2352,7 @@ class Board:
         except ValueError as error:  # core.outbox says no with a plain error; the page shows it as a refusal
             refusal = CommandError(str(error))
             refusal.changed = list(getattr(error, "files", []) or [])  # a file of the call changed after View: the page asks to press View again
+            refusal.wrong = isinstance(error, outbox.WrongCode)
             raise refusal from None
         if action == "approve-action" and step == "act" and result.get("code"):  # the record of the task: this call was approved, alone, with the files it was approved with (F3 AP)
             try:
@@ -4024,6 +4056,11 @@ def handler_for(board: Board) -> type:
                     Handler.route(echo, path, data)
                     return echo.status, echo.body, list(echo.told), bool(echo.handled and not echo.quiet and not echo.refused and path not in boardacts.QUIET_PATHS)
 
+                if board.acts.hold_for(path, data) > 0 and (path == "/api/batch" or str(data.get("action", "")) == "approve-action"):
+                    try:
+                        board.check_before_hold(path, data)  # 1.9.4 (D7): a wrong code is refused now, before anything is held or drawn as held
+                    except CommandError as error:
+                        return self.answer(409, {"error": str(error), **({"changed": error.changed} if getattr(error, "changed", None) else {}), **({"wrong": True} if getattr(error, "wrong", False) else {})})
                 held = board.hold(token, path, data, cid)  # 1.9.2 (N5): a decision the page asked to hold is kept for its hold time and worked out at its due time, with this `cid`
                 if held is not None:
                     return self.answer(200, held)
@@ -4033,7 +4070,7 @@ def handler_for(board: Board) -> type:
 
         def route(self, path: str, data: Dict[str, Any]) -> None:
             """What the POST of `path` does, once its body is read and the front checks passed (split from `do_POST` in 1.9.x so that a call with a `cid` can be worked out on another thread by `Echo`)."""
-            self.quiet = path in READ_ONLY or (path in PREVIEWS and data.get("step") in ("preview", "steps"))  # 1.9.x: no touch of the hub after this request (see `touching`)
+            self.quiet = path in READ_ONLY or (path in PREVIEWS and data.get("step") in ("preview", "steps", "check"))  # 1.9.x: no touch of the hub after this request (see `touching`)
             if path in ("/api/stream", "/api/state", "/api/part", "/api/look") and not board.paired(self.token()):  # 1.9.x: like /api/board
                 return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
             self.handled = True  # 1.9.x: past the front checks, a handler has it; what it may have changed is what the body names
@@ -4642,7 +4679,7 @@ def handler_for(board: Board) -> type:
                 try:
                     result = board.batch(data)
                 except Exception as error:  # noqa: BLE001 - a refusal is shown on the page, as for one call
-                    return self.answer(409, {"error": str(error), **({"changed": error.changed} if getattr(error, "changed", None) else {})})
+                    return self.answer(409, {"error": str(error), **({"changed": error.changed} if getattr(error, "changed", None) else {}), **({"wrong": True} if getattr(error, "wrong", False) else {})})
                 if str(data.get("step", "act")) != "preview":
                     print(say("serve.did", action="approve-batch", task="-"), flush=True)
                 return self.answer(200, {"result": result})
@@ -4662,7 +4699,7 @@ def handler_for(board: Board) -> type:
             try:
                 result = board.act(action, task, step, str(data.get("code", "")), data.get("n"), str(data.get("env", "")), str(data.get("runner", "")), str(data.get("reason", "")), str(data.get("note", "")), data.get("seen"), bool(data.get("void")), data.get("voids"), bool(data.get("no_wake")), str(data.get("words") or ""), data.get("think"))
             except Exception as error:  # noqa: BLE001 - a refusal is shown on the page, as the terminal shows it
-                return self.answer(409, {"error": str(error), **({"changed": error.changed} if getattr(error, "changed", None) else {})})
+                return self.answer(409, {"error": str(error), **({"changed": error.changed} if getattr(error, "changed", None) else {}), **({"wrong": True} if getattr(error, "wrong", False) else {})})
             print(say("serve.did", action=action, task=task_ops.name_of(task) if task else "-"), flush=True)
             return self.answer(200, {"result": result})
 

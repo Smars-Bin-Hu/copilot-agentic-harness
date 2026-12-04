@@ -146,6 +146,8 @@ def check_terminal(event: HookEvent, ctx: Context, compiled: Compiled, policy: d
     said = harnesscmd.check(event.command, compiled)  # 1.7.38 (C13 F2): the harness commands only a person may run, read as the shell reads them (a quote, a variable, `xargs`, `python -m cli` hide nothing)
     if said:
         return Decision(permission="deny", reason=said)
+    if harnesscmd.runs_wait(event.command) and str(tool_arguments(event).get("mode") or "sync").strip().lower() != "sync":  # 1.9.4 (D4): a `harness wait` in the background ends the turn's sleep with a new turn when the person answers; only the foreground lap is allowed (`async`, or a mode this gate does not know, is refused)
+        return Decision(permission="deny", reason=rules.say("gate.wait.background"), facts={"kind": "wait-background"})
     other = harnesscmd.job_task_refusal(event.command, str(ctx.state.get("active_task") or ""), ctx.root)  # 1.9 (LJ-3): a job is watched for this chat's own task only
     if other:
         return Decision(permission="deny", reason=rules.say("job.other_task", task=other), facts={"kind": "job-other-task"})

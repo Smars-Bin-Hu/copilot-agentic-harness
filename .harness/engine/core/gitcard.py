@@ -25,8 +25,11 @@ def is_git(entry: Dict[str, Any]) -> bool:
     return str((entry or {}).get("system") or "") == SYSTEM
 
 
+_ONE = {"desk.git.title.pull": "desk.git.title.pull.one", "desk.git.title.push": "desk.git.title.push.one"}  # literal keys: the unused-message test reads the source
+
+
 def _count(key: str, n: int, **values: Any) -> str:
-    return messages.text(key + (".one" if n == 1 else ""), n=n, **values)
+    return messages.text(_ONE[key] if n == 1 else key, n=n, **values)
 
 
 def title(entry: Dict[str, Any]) -> str:

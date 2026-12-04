@@ -759,7 +759,14 @@ class ServeLiveTests(base.BoardCase):
     def test_the_route_reads_have_and_answers_a_before_with_older(self) -> None:
         self.assertTrue(base.until(lambda: self.request("POST", "/api/status", {})[1]["vscode"]["bound"] == 1))
         task = self.request("POST", "/api/desk", {"task": "job1"})[1]["desk"]["task"]
-        live = self.request("POST", "/api/live", {"task": task, "rev": ""})[1]["live"]
+        found = {}
+
+        def full() -> bool:  # under load the chat's state may not be read yet: the answer then says `loading` and has no `n` (vslink.live)
+            found["live"] = self.request("POST", "/api/live", {"task": task, "rev": ""})[1]["live"]
+            return "n" in found["live"]
+
+        self.assertTrue(base.until(full))
+        live = found["live"]
         self.assertIn("before", live)
         self.assertIsInstance(live["n"], int)
         stale = live["rev"].rsplit(":", 1)[0] + ":earlier"  # a rev of this chat that is not the one it has now: the answer is built again

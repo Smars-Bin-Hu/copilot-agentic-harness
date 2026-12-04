@@ -132,6 +132,7 @@ BACKGROUND_ENV = "HARNESS_BOARD_BACKGROUND"  # 1.8.11: set in the child of `task
 WINDOWS = os.name == "nt"
 STATUS_WAIT = 10.0  # seconds `running_board` waits for the answer of /api/status (a slow computer; 3 until 1.8.10)
 STOP_EVERY = 0.5  # seconds between two looks of the main loop at the stop file
+STOP_DEADLINE = 15.0  # 1.9.3: seconds a stop (SIGTERM, the stop button, the end of the main loop) may take before the process ends anyway (`StopWatch`); a clean stop takes about 1 s, at the worst the link's 5 s and the host's 5 s together
 WHEEL = "|/-\\"
 WHEEL_EVERY = 0.15
 FREE = ("pause", "resume", "offwork", "onwork")  # no pairing: they guard nothing
@@ -480,6 +481,8 @@ class Board:
         self.press_with: Optional[Tuple[Any, Any]] = None  # (Handler, Echo) of the served board, set by `handler_for`: `press` works a call out with them
         self.acts = boardacts.Acts(self)  # 1.9.x: calls with a `cid` are answered "accepted" and worked out behind (boardacts); with no hub nothing is taken
         self.stop_asked = threading.Event()  # 1.8.11: set by POST /api/shutdown; the main loop of `serve` then ends as after Ctrl+C
+        self.serve_path: Optional[Path] = None  # the file that tells where this board listens (`serve` sets it); `hard_exit` takes it away
+        self.stop_watch = StopWatch(STOP_DEADLINE, self.hard_exit)  # 1.9.3: a stop that the main thread does not finish (it is stuck in a call, or a thread keeps the process) ends the process after STOP_DEADLINE
         self.page_served = False  # the page (/) was sent since the launch or the last reopen ...
         self.page_seen = self.restarted  # ... and a page asked /api/status after that (`page_seen`), and a paired page did (`page_paired`): the launcher of `--background` waits for them (a restart: the page is there already)
         self.page_paired = self.restarted
@@ -1690,6 +1693,24 @@ class Board:
         self.link.restart_host()
         print(say("serve.did", action="agent host restart (button)", task="-"), flush=True)
         return {"state": "restarted", "busy": []}
+
+    def ask_stop(self) -> None:
+        """1.9.3: the one way to ask this board to stop: SIGTERM, POST /api/shutdown. The main loop of `serve` ends and cleans up; if it does not finish in STOP_DEADLINE seconds the process ends anyway."""
+        self.stop_asked.set()
+        self.stop_watch.arm()
+
+    def hard_exit(self) -> None:
+        """The stop did not finish in time: say so, take the board file away (so a next start does not find a board that is gone), and end the process with no more waiting. The agent host stays (it ends itself when idle). Never raises."""
+        try:
+            print(say("serve.stop.forced", seconds=int(STOP_DEADLINE)), flush=True)
+        except Exception:  # noqa: BLE001 - the exit below is what matters
+            pass
+        try:
+            if self.serve_path is not None:
+                self.serve_path.unlink()
+        except Exception:  # noqa: BLE001
+            pass
+        os._exit(0)
 
     def host_busy(self) -> List[str]:
         """The tasks and chats that work now (a stop of the agent host would stop them). Never raises: a board that stops must stop."""
@@ -4021,7 +4042,7 @@ def handler_for(board: Board) -> type:
                 if not board.paired(self.token()):
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
                 self.answer(200, {"stopping": True})
-                board.stop_asked.set()
+                board.ask_stop()
                 return None
             if path == "/api/ready":  # the Enter screen: what is in place, one line each. A read, as /api/board is: the last answer of `Ready.keep_fresh`; it waits for nothing
                 try:
@@ -4792,6 +4813,34 @@ def sync_on_start(root: Path) -> None:
         pass
 
 
+class StopWatch:
+    """1.9.3: ends the process when a stop takes too long. `arm` starts a daemon timer once; `cancel` (the end of `serve`) stops it. Before this, a main thread stuck in any call left a board that ignored SIGTERM
+    and the stop button, and only SIGKILL ended it. `exit` is what runs when the time is up (a test gives its own)."""
+
+    def __init__(self, seconds: float, exit: Callable[[], Any]) -> None:  # noqa: A002 - the word of the call
+        self.seconds = seconds
+        self.exit = exit
+        self.lock = threading.Lock()
+        self.timer: Optional[threading.Timer] = None
+        self.armed = False
+
+    def arm(self) -> None:
+        with self.lock:
+            if self.armed:
+                return
+            self.armed = True
+            self.timer = threading.Timer(self.seconds, self.exit)
+            self.timer.daemon = True
+            self.timer.start()
+
+    def cancel(self) -> None:
+        with self.lock:
+            if self.timer is not None:
+                self.timer.cancel()
+            self.timer = None
+            self.armed = False
+
+
 class Server(http.server.ThreadingHTTPServer):
     # 1.8.11: on Windows SO_REUSEADDR lets a second process take a port that one listens on, so two boards could run and answer in turns. Without it a second bind
     # fails, as on other systems. Not SO_EXCLUSIVEADDRUSE: that one keeps the port for minutes after a stop (connections in TIME_WAIT), and a start right after a stop would fail (review 1)
@@ -4815,7 +4864,7 @@ def stop_on_signal(board: Board) -> Callable[[], None]:
         for name in names:
             number = getattr(signal, name, None)
             if number is not None:
-                old[number] = signal.signal(number, lambda _number, _frame: board.stop_asked.set())
+                old[number] = signal.signal(number, lambda _number, _frame: getattr(board, "ask_stop", board.stop_asked.set)())
     except (ValueError, OSError):
         pass
 
@@ -4866,6 +4915,7 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
     board.start_watcher()  # 1.9: the watched jobs of the tasks (`harness job watch`) are looked at and their chats woken, with no page open
     hooks = hookserve.HookService(root) if found["hook_service"] else None  # 1.8.58: the judging service for hook calls; started below, with the board listening, and stopped with it
     path = board_serve_file(root)
+    board.serve_path = path
     path.parent.mkdir(parents=True, exist_ok=True)
     notices_out(False)  # 1.9.x: the board never sends a notice to itself (with the hub its listener is called directly)
     path.write_text(json.dumps({"port": board.port, "pid": os.getpid(), "started": utc_now(), "core": "hub"}), encoding="utf-8")  # `core` says the board has a hub: a command tells it of a change (`notify`); a file with no `core` (a board of an older version) is told nothing
@@ -4927,6 +4977,7 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
     except KeyboardInterrupt:
         pass
     finally:
+        board.stop_watch.arm()  # 1.9.3: whatever ended the loop, the clean-up below has STOP_DEADLINE seconds
         if hooks is not None:
             board.hook_touching = False
             hooks.on_judged = None
@@ -4956,6 +5007,7 @@ def serve(root: Path, everything: bool = True, port: Optional[int] = None, out: 
             path.unlink()
         except OSError:
             pass
+        board.stop_watch.cancel()
     if board.next_code:
         relaunch(board.next_code)
     return {"served": address, "stopped": True}

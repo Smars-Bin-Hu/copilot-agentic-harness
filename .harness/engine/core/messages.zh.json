@@ -1317,6 +1317,7 @@
   "serve.splash.log": "日志：{log}",
   "serve.splash.close": "关闭",
   "serve.stop.none": "这份副本没有在运行的看板。",
+  "serve.stop.forced": "停止没有在 {seconds} 秒内完成，看板现在直接结束。agent host 留给它自己结束。",
   "serve.host.stopped": "这份副本的 agent host 也停了。",
   "serve.host.left": "agent host 还在运行：{names} 还在干活。最后一个 chat 结束 {minutes} 分钟后它会自己停；到时也可以用 `harness task board --stop` 停掉它。",
   "serve.stop.host": "没有在运行的看板。它留下的 agent host 已停掉。",

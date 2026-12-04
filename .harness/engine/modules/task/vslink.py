@@ -3022,7 +3022,7 @@ class VsLink:
         or its last turn (the session's `modifiedAt`, which the host sets when a turn ends) or the board's last sight of it in use is younger than `idle`. After a board start nothing but the
         host's own record counts, so only the chats used lately come back. 1.9.2 (P2): an open task page is not use (the page reads the rested copy and the files), and a chat that waits for
         the person is not use either: when it is not one of the `CHAT_SPARE` kept (`_spare`) it is let go, and taken back when the person answers (`_retake`); the board keeps its session's subscription while the
-        list says it waits (`_subscribe`), so the question is still shown."""
+        list says it waits (`_subscribe`), so the question is still shown. 1.9.3 (D10): it keeps the one it holds, and never subscribes the session of a let-go chat by itself."""
         if not idle:
             return True
         summary = self.sessions.get(binding.get("session", "")) or {}
@@ -3064,7 +3064,7 @@ class VsLink:
             wanted.update({sub["chat"]: binding["session"] for binding in live.values() for sub in self._subs_of(binding)})  # what its subagents do (1.6.105)
             wanted.update({target["chat"]: binding["session"] for binding in live.values() for target in self._sub_targets(binding)})  # 1.8: the chat of a subagent whose call runs: for its confirmations
             resting = {binding["chat"] for binding in self.bound.values() if binding.get("chat")} - set(wanted)  # bound but idle: let go, the rows still show what it was
-            waiting = {binding["session"] for binding in self.bound.values() if binding.get("chat") in resting and ahp.status_name((self.sessions.get(binding["session"]) or {}).get("status")) == "input"}  # 1.9.2 (P2): a let-go chat whose session waits for the person keeps its session channel (its question is shown); the host cannot release a session with an open turn anyway
+            waiting = {binding["session"] for binding in self.bound.values() if binding.get("chat") in resting and binding["session"] in self.sess and ahp.status_name((self.sessions.get(binding["session"]) or {}).get("status")) == "input"}  # 1.9.2 (P2): a let-go chat whose session waits for the person keeps the session channel it holds (its question is shown); the host cannot release a session with an open turn anyway. 1.9.3 (D10): only one the board holds already: a subscribe of a session the host released (its list may say `input` a while after the turn ended) makes the host resume it and start its extension, and the unsubscribe after it ends it again; the person's answer takes it back (`_retake`)
             have = set(self.chats)
             resumed = {binding["chat"]: binding["session"] for binding in live.values()} if idle else {}  # bound chats taken back; a chat the board just made, the super chat and subagents go at once
             resumed = {chat: session for chat, session in resumed.items() if chat not in have and chat not in {item.get("chat") for item in self.created}}

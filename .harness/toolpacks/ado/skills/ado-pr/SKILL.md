@@ -1,0 +1,52 @@
+---
+name: ado-pr
+description: 'Open, read, update, comment on, link and merge Azure DevOps pull requests with the ado program: list the pull requests of a repository, read one with its reviewers and comments, open one after a promote pushed a feature branch, link it to the work item, ask to merge it. Use when the user asks to open a pull request, to see the state of one, or to merge one. Keywords: pull request, PR, merge, feature branch, promote, reviewer, complete, target branch.'
+type: unit
+specificTo: generic
+---
+
+# Azure DevOps pull requests with `ado pr`
+
+Find the connection first: `harness connections find <words>` (system and environment). If two fit, ask the user which; never guess.
+
+**Do not use `az repos pr`, `az rest` or `curl` for a pull request**: use `ado pr`. It knows the addresses and the versions, and it has no option that skips the branch policies.
+
+## When to Use This Skill
+
+- A promote pushed a feature branch and the user wants the pull request.
+- The user asks which pull requests are open, what a pull request says, who reviewed it, or whether it can merge.
+- The user asks to merge one.
+
+## Step-by-Step Workflows
+
+**Read** (runs without asking):
+
+```
+ado pr list --repo orders [--status all] [--target main]     the pull requests (active by default)
+ado pr show 12                                               branches, reviewers and votes, work items, the latest comments
+```
+
+**Open a pull request after a promote.** The branch is on the server (the promote pushed it). Have a task with the work item linked (`harness task link add --task <task> ado:<id>`): `--work-item` of a write is refused when the task is not linked to it.
+
+1. `ado pr list --repo <repo> --target <target>`: if one from the same branch is open, tell the user and stop; the server refuses a second one.
+2. Write the description in a file of the task folder, `OUT/ado/pr/<yyyymmdd-hhmmss>-description.md` (the time from `date +%Y%m%d-%H%M%S`; one new file per pull request): what changed, why, how it was tested (the evidence ids), the work item. The path is from the repository root: `.workspace/sandbox/tasks/<task>/OUT/ado/pr/<name>`.
+3. `ado pr create --repo orders --source feature/late-files --target main --title "<what it does>" --description-file <that file> --work-item <id>`. Add `--draft` when the user wants a look first. The target is the branch the user named, never one you pick.
+4. The gate holds it: do as the hold says (tell the user which branches and title wait, wait for the answer, and run the same command again once it is approved).
+
+**Other writes** (each is held the same way):
+
+```
+ado pr update 12 --title "..." --description-file <file> --ready      (--draft makes it a draft; --reviewer <identity id>)
+ado pr comment 12 --text "line one\nline two"                         or --file <file>; --thread N replies in a thread
+ado pr link 12 --work-item 300105                                     the pull request shows on the work item
+```
+
+**Merge.** `ado pr complete 12 --target main [--merge-type squash] [--delete-source]`. Only when the user asked for the merge in this task. The person approves it on the board: the card names the target branch and says that merging into it runs its pipeline. `--target` must be the branch the pull request merges into (`ado pr show 12` says); `ado` refuses a different one. After the approval, run the same command again, then `ado runs <pipeline> --branch <target>` to watch the pipeline the merge started.
+
+## Gotchas
+
+- **There is no way around the branch policies.** If the merge is refused (reviewers, build validation, conflicts), say what the server said and stop: the policies are the team's. Do not look for another route (`az repos pr update`, `az rest`, `curl`): they are held or refused too.
+- A draft cannot be completed: `ado pr update 12 --ready` first (also held).
+- Merging into the main branch runs its pipeline, which may deploy: never ask for a merge the user did not ask for, and never batch it with other writes.
+- `--text` and `--description`: `\n` is a line break, `\\` one backslash, any other backslash stays; a long text, a path or a pattern goes in a file.
+- `ado: … 401 …`: ask the user to press **Sign in** (or set the token) for the connection in Get ready, Tools, Connections. Do not run `az login` yourself.

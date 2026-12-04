@@ -14,6 +14,10 @@
       "env": "none",
       "verbs": [
         {
+          "pattern": "bypass-?policy",
+          "verb": "destroy"
+        },
+        {
           "pattern": "(?:^|\\s)(?:--m(?:e(?:t(?:h(?:o(?:d)?)?)?)?)?(?:\\s+|=)|-m(?:\\s+|=|(?=[A-Za-z])))['\\\"]?delete\\b|x-http-method-override['\\\"]*\\s*(?:[:=]|=>)\\s*['\\\"]*delete\\b",
           "verb": "destroy"
         },
@@ -65,6 +69,14 @@
           "verb": "destroy"
         },
         {
+          "pattern": "^\\s*(?:-{1,2}[A-Za-z][\\w-]*(?:[\\s=]+[^\\s-]\\S*)?\\s+)*repos\\s+pr\\b.*(?<![\\w-])--bypass",
+          "verb": "destroy"
+        },
+        {
+          "pattern": "^\\s*(?:-{1,2}[A-Za-z][\\w-]*(?:[\\s=]+[^\\s-]\\S*)?\\s+)*repos\\s+pr(?:\\s+[a-z][a-z-]*){0,2}\\s+(?:create|update|set-vote|add|remove|checkout|abandon|complete|reactivate|queue)(?=\\s|$)",
+          "verb": "write"
+        },
+        {
           "pattern": "^\\s*(?:-{1,2}[A-Za-z][\\w-]*(?:[\\s=]+[^\\s-]\\S*)?\\s+)*devops\\s+invoke\\b.*(?:^|\\s)(?:--ht(?:t(?:p(?:-(?:m(?:e(?:t(?:h(?:o(?:d)?)?)?)?)?)?)?)?)?(?:\\s+|=)|-m(?:\\s+|=|(?=[A-Za-z])))['\\\"]?(?!(?:get|head|options)\\b)\\S",
           "verb": "write"
         },
@@ -82,6 +94,13 @@
         }
       ],
       "say": [
+        {
+          "pattern": "^\\s*(?:-{1,2}[A-Za-z][\\w-]*(?:[\\s=]+[^\\s-]\\S*)?\\s+)*repos\\s+pr\\b",
+          "text": {
+            "en": "Change a pull request with az (use `ado pr` instead)",
+            "zh": "用 az 修改 pull request（请改用 `ado pr`）"
+          }
+        },
         {
           "pattern": "^\\s*(?:-{1,2}[A-Za-z][\\w-]*(?:[\\s=]+[^\\s-]\\S*)?\\s+)*(?:devops|boards|pipelines|repos|artifacts)\\b",
           "text": {
@@ -117,6 +136,10 @@
       },
       "env": "none",
       "verbs": [
+        {
+          "pattern": "bypass-?policy",
+          "verb": "destroy"
+        },
         {
           "pattern": "(?:^|\\s)(?:(?-i:-[A-Za-z]*X)|--request)[\\s=]*['\\\"]?(?i:delete)\\b|(?:^|\\s)(?:-(?:me(?:t(?:h(?:o(?:d)?)?)?)?|cu(?:s(?:t(?:o(?:m(?:m(?:e(?:t(?:h(?:o(?:d)?)?)?)?)?)?)?)?)?)?))[\\s:=]+['\\\"]?delete\\b|x-http-method-override['\\\"]*\\s*(?:[:=]|=>)\\s*['\\\"]*delete\\b",
           "verb": "destroy"
@@ -198,6 +221,10 @@
       },
       "env": "none",
       "verbs": [
+        {
+          "pattern": "bypass-?policy",
+          "verb": "destroy"
+        },
         {
           "pattern": "(?:^|\\s)(?:--meth(?:o(?:d)?)?|-(?:m(?:e(?:t(?:h(?:o(?:d)?)?)?)?)?|cu(?:s(?:t(?:o(?:m(?:m(?:e(?:t(?:h(?:o(?:d)?)?)?)?)?)?)?)?)?)?))[\\s:=]+['\\\"]?delete\\b|x-http-method-override['\\\"]*\\s*(?:[:=]|=>)\\s*['\\\"]*delete\\b",
           "verb": "destroy"

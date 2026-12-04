@@ -1,4 +1,4 @@
-# ado: an Azure DevOps tool pack (0.4.15)
+# ado: an Azure DevOps tool pack (0.4.16)
 
 The agent works with Azure DevOps through this pack's own program, `ado` (`bin/ado`, Python's standard library only; on Windows `bin/ado.cmd`): one plain command per thing to do, so it never builds an `az rest` call. `ado` reads the server, org and project from the harness connection, signs in with the Azure CLI (`az login`, once) or a personal access token, and sends its requests with the proxy and the CA bundle VS Code was started with.
 
@@ -7,6 +7,7 @@ The agent works with Azure DevOps through this pack's own program, `ado` (`bin/a
 | `item`, `items`, `comments`, `history`, `links`, `attachments`, `queries`, `query`, `tags`, `types`, `states`, `fields`, `areas`, `iterations`, `me` | `comment`, `update` (`--tag`, `--untag`), `create`, `link`, `unlink`, `attach` | `queue`, `cancel`, `retry` (pipelines) |
 | `pipelines`, `pipeline`, `runs`, `run` (stage, job, task), `why`, `log`, `artifacts`, `tests`, `changes` | | `deploy` (a release) |
 | `releases`, `release` | | |
+| `pr list`, `pr show` | `pr create`, `pr update`, `pr comment`, `pr link`, `pr complete` | |
 
 There is no delete. A write to a work item the task is not linked to is refused; when you open **linked items** for a task (the button **Open ado for this task** on the card of a held write to a linked item, or the pop **Open to the agent**; the type says `"open": "items"`), its writes to those items run without asking you each time. A new item, a pipeline run and a deployment always wait for you: approve each once on the task page. `ado --help` and `ado <command> --help` are reads. A word that is not one of its commands (`ado workitem`) is refused with one line and shows no card (0.4.10).
 
@@ -21,6 +22,26 @@ There is no delete. A write to a work item the task is not linked to is refused;
 3. Each person, once: Settings, **Programs** (the az `bin` folder) and **Network** (the CA bundle behind a proxy that inspects TLS), then **Connections**, `ado`: **Sign in** (`signin`) or paste the token (`token`; kept in `.harness/.env`, never in a file that is shared), **Test**, **Save**. The board's agent host gets the folder, the bundle and the sign-in at its next start.
 4. Try: "read ado:<id>", then "comment on it: checked" - the comment waits on the task page.
 
+## Pull requests (0.4.16)
+
+```
+ado pr list [--repo R] [--status active|abandoned|completed|all] [--target BRANCH]     read
+ado pr show 12                                                                          read: branches, reviewers and votes, work items, latest comments
+ado pr create --repo R --source feature/late-files --target main --title "..." [--description "..." | --description-file F] [--work-item 300105 ...] [--draft]
+ado pr update 12 [--title ..] [--description ..|--description-file F] [--draft|--ready] [--reviewer <identity id> ...]
+ado pr comment 12 --text "..." | --file F [--thread N]                                  a new thread, or a reply in thread N
+ado pr link 12 --work-item 300105                                                       the pull request shows on that work item
+ado pr complete 12 --target main [--merge-type squash|merge|rebase|rebase-merge] [--delete-source]
+```
+
+`pr list` and `pr show` run. The other five wait for the person's approval on the task page, like `comment` and `update`. `--repo` is the repository's name or id; it may be left out when the project has only one.
+
+- **No bypass.** `pr complete` has no option that skips the branch policies and never sends one: the target branch's policies (reviewers, build validation) decide, and a refusal of the server is shown as it is. The gate also refuses a `--bypass...` option of `ado pr`, `az repos pr ... --bypass-policy`, and a `bypassPolicy` anywhere in an `az rest`, `curl` or web call to Azure DevOps.
+- **The card.** `pr create` shows `source`, `target`, `title`, `work item` (and `repo`); the card says "Open a pull request: <source> -> <target>". `pr complete` needs `--target <branch>`, which `ado` checks against the pull request (a different target is refused before anything is sent), so the card can say "Merge pull request 12 into main. Merging into main runs main's pipeline".
+- **Work items.** `--work-item` of `pr create` and `pr link` is judged like `ado link`: each work item must be linked to the task, or the call is refused. The pull request is linked to the work item with an `ArtifactLink` relation (what the Azure DevOps web page does); `pr create --work-item` sets the same through `workItemRefs`.
+- `az repos pr list` and `show` run; `az repos pr create`, `update`, `set-vote`, `work-item add` ... are held, and the agent is told to use `ado pr`.
+- Skill: `ado-pr`.
+
 `rules.json` holds (0.4.12: every `=` spelling of the method is read, `--method=delete`, `-m=delete`, `--http-method=delete`; `az repos` and `az artifacts` are judged like `az devops`; the header `X-HTTP-Method-Override` counts as the method for `az rest`, `curl`, `wget` and the PowerShell programs; `az rest --output-file` asks like `curl -o`; a `pwsh -Command` text is judged as the same text written alone) `ado-web` (0.4.11: `wget`, `Invoke-WebRequest`, `Invoke-RestMethod`, `iwr` and `irm` to the same addresses: a read runs, `-Method` or `--method` other than get, a body or a file to send is held, a delete is refused and the agent is told to use `ado`; one that saves to a file, or `wget` that does not print with `-O -`, asks), `ado-curl` (0.4.9: a `curl` to the same addresses is judged like `az rest`: a read runs, a post, put, patch or a body is held, a delete is refused; a `curl` to any other address, or one that saves to a file with `-o`, asks as before; 0.4.10: the held card shows what `-d`, `--data*`, `-F` and `--json` send), `ado-any` (an `az rest` call to any Azure DevOps address: `dev.azure.com`, `*.visualstudio.com`, and the `url` of each connection of this type; a delete is refused, a post or put is held) and `ado-az` (`az devops`, `az boards`, `az pipelines`, `az repos`, `az artifacts`: `show`, `list`, `query` and a GET `invoke` run; anything else is held; a delete is refused), for the day the agent reaches for `az` anyway.
 
 0.4.15: `ado comment` sends the text as Markdown (`format=markdown`), as written: headings, lists, code and tables show on the item. It went as HTML before, so the Markdown the skill writes showed its `#` and `*`. `ado comments` shows a Markdown comment as written and turns an HTML one to text as before. `update --description` still sends HTML.
@@ -29,7 +50,7 @@ There is no delete. A write to a work item the task is not linked to is refused;
 
 0.4.13: an option `ado` does not have before the command (an agent that read the connection's `url` wrote `--url`) is named in one line, with the options there are, instead of argparse's `invalid choice`.
 
-Skills: `ado-workitem`, `ado-pipeline-triage`, `ado-release`. To name them with your company's skill prefix, rename the folders and their `name:` to `<prefix>-ado-...`.
+Skills: `ado-workitem`, `ado-pr`, `ado-pipeline-triage`, `ado-release`. To name them with your company's skill prefix, rename the folders and their `name:` to `<prefix>-ado-...`.
 
 ## Notes
 

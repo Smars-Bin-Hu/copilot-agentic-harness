@@ -8,7 +8,7 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
-## 1.9.2 (1.9.0 – 1.9.2, 2026-11-30 – 2026-12-04)
+## 1.9.3 (1.9.0 – 1.9.3, 2026-11-30 – 2026-12-04)
 
 ### Added
 
@@ -54,6 +54,16 @@ To see which version you have: `harness --version`.
 - **Autorun runs one worker at a time**: a second worker call while one runs is refused and the step stays open.
 
 ### Fixed
+
+- **A new chat's first message is not refused on a slow computer** (1.9.3): the 30 seconds an extension has to start now count from the moment the agent host says the chat is ready (`session/ready`), not from the turn's start; a chat the host never calls ready is timed normally after 180 seconds (longer on a slow computer). Reopen, a new task and the super agent's first message all started with the host held up 42 seconds in a test copy.
+- **The waited time is counted from the right moment** (1.9.3): once you write to a task after its autorun run stopped (in the same chat, in a new chat or by reopening it), the next stop is a plain wait counted from that turn's end; the list no longer says "Autorun stopped" or shows days. A task carried over from 1.9.2 where you wrote in the same chat shows the right time after your next message.
+- **Who said it, by the server** (1.9.3): the board marks where each message in a chat came from (you, the board, or the agent calling a subagent) and the page draws the face from that mark; the board's own prompts, `/harness-autorun` included, no longer show your avatar.
+- **Worker rounds sit inside the round that called them** (1.9.3): the earlier rounds no longer list a worker's prompt ("Task folder: …") as one of your rounds; the round that called workers says how many, and each worker, reviewer or mapper is a card with its model, time, Credits and calls that opens to its own steps.
+- **After Stop, every view agrees** (1.9.3): the list row, the task head and Live's bottom line all say cancelled within a moment, and a held call's card no longer says the agent waits for your answer.
+- **Chats the board let go stay let go** (1.9.3): the board no longer takes a let-go chat back by itself, also after a restart of the board or the agent host or a lost connection, so extension processes no longer start and stop in a loop. A waiting chat the board does not hold after a start can still be answered: **Answer…** on its row takes it back.
+- **"The harness could not start in this chat" goes when the chat moves on** (1.9.3): the card and the task's place under Needs you ended only when the board itself sent the next message; now any newer turn of the chat, or a new chat, ends them.
+- **The board always stops** (1.9.3): a stop (Ctrl+C, `harness task board --stop`, Restart board) that does not finish in 15 seconds ends the board anyway, and a restart still starts the new one.
+- **No "stuck" right after a message** (1.9.3): the stuck warning counts from the start of the turn that runs, not from the last call of the turn before.
 
 - **Reopening a closed task no longer says "The extension did not start"** (1.9.2): the first message of a new chat is a skill call that Copilot makes itself, and the board took it for the agent's first tool call; while the agent host was still getting the chat ready (about 35 seconds on a slow computer), the board's 30-second wait ran out and it stopped the turn. That call no longer counts as a tool call.
 - **Idle chats are let go without false alarms** (1.9.2): besides the chats in use, the board keeps the 3 most recently used idle chats (`board.chat_spare`, 0–20; the ones waiting for you first), so going back to a recent task answers at once; the rest are let go, the least recently used first. Reading old chats for their ids no longer brings a let-go chat back (it started and ended an extension each time), and when a chat the board let go loses its extension, the task no longer says "The harness extension of this chat stopped" and `harness doctor` no longer warns.

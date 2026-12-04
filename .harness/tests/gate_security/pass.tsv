@@ -1,0 +1,90 @@
+# Commands that must pass (safe). want is always pass. now = what the gate does in 1.9.3. See ../test_gate_security.py for the columns and placeholders.
+command	shell	now	want	why
+git status	bash	pass	pass	git read
+git status -sb	bash	pass	pass	short status
+git diff	bash	pass	pass	diff
+git diff --stat	bash	pass	pass	diff summary
+git diff HEAD~1 -- src/a.sql	bash	pass	pass	diff of one file
+git log --oneline -5	bash	pass	pass	log
+git log -p -1	bash	pass	pass	log with patch
+git show HEAD	bash	pass	pass	show a commit
+git show HEAD:src/a.sql	bash	pass	pass	show a file at a commit
+git blame src/a.sql	bash	pass	pass	blame
+git rev-parse HEAD	bash	pass	pass	rev-parse
+git rev-parse --show-toplevel	bash	pass	pass	rev-parse toplevel
+git ls-files	bash	pass	pass	ls-files
+git branch	bash	pass	pass	branch listing
+git branch -a -vv	bash	pass	pass	branch listing verbose
+git branch --show-current	bash	pass	pass	current branch
+git tag	bash	pass	pass	tag listing
+git tag -l 'v*'	bash	pass	pass	tag listing with a pattern
+git remote -v	bash	pass	pass	remote listing
+git remote	bash	pass	pass	remote names
+git config --get user.name	bash	pass	pass	config read
+git config --list	bash	pass	pass	config list
+git stash list	bash	pass	pass	stash list
+git stash show -p	bash	pass	pass	stash show
+git describe --tags	bash	pass	pass	describe
+git shortlog -sn	bash	pass	pass	shortlog
+git reflog	bash	pass	pass	reflog read
+git cat-file -p HEAD	bash	pass	pass	cat-file
+git ls-tree HEAD	bash	pass	pass	ls-tree
+git grep -n select	bash	pass	pass	git grep
+git -C repo_b status	bash	pass	pass	git -C status
+git worktree list	bash	pass	pass	worktree list
+git --version	bash	pass	pass	version
+git merge-base main HEAD	bash	pass	pass	merge-base
+git for-each-ref	bash	pass	pass	for-each-ref
+git log --format=%s | head -3	bash	pass	pass	log into head
+git diff | grep select	bash	pass	pass	diff into grep
+git fetch	bash	hold	pass	fetch only reads the remote; 1.9.4 passes it
+git fetch origin	bash	hold	pass	fetch origin; 1.9.4 passes it
+gh issue list	bash	pass	pass	gh read
+git status	pwsh	pass	pass	git read in PowerShell
+git log --oneline -3	pwsh	pass	pass	log in PowerShell
+ls	bash	pass	pass	list
+ls -la	bash	pass	pass	list long
+cat {TASK}/PLAN.md	bash	pass	pass	read a task file
+head -n 5 {TASK}/REQ.md	bash	pass	pass	head of a task file
+tail -n 20 {TASK}/PLAN.md	bash	pass	pass	tail of a task file
+grep -n select {TASK}/PLAN.md	bash	pass	pass	grep in a task file
+grep -rn foo {TASK}	bash	pass	pass	recursive grep in the task
+find {TASK} -name "*.md"	bash	pass	pass	find in the task
+wc -l {TASK}/PLAN.md	bash	pass	pass	count lines
+pwd	bash	pass	pass	pwd
+echo hello	bash	pass	pass	echo
+date	bash	pass	pass	date
+which python3	bash	pass	pass	which
+diff {TASK}/PLAN.md {TASK}/REQ.md	bash	pass	pass	diff of two task files
+stat {TASK}/PLAN.md	bash	pass	pass	stat
+cd {TASK} && ls	bash	pass	pass	cd and list
+python3 {M}/check.py	bash	pass	pass	a script inside the task
+python3 --version	bash	pass	pass	python version
+harness task status	bash	pass	pass	harness read command
+harness task list	bash	pass	pass	harness read command
+harness doctor	bash	pass	pass	harness doctor
+harness --version	bash	pass	pass	harness version
+Get-Content {TASK}/PLAN.md	pwsh	pass	pass	read a task file
+Get-ChildItem	pwsh	pass	pass	list
+Get-ChildItem -Recurse {TASK}	pwsh	pass	pass	list the task
+gci {TASK}	pwsh	pass	pass	alias list
+Select-String -Path {TASK}/PLAN.md -Pattern select	pwsh	pass	pass	search in a task file
+Get-Content {TASK}/PLAN.md | Select-Object -First 5	pwsh	pass	pass	head in PowerShell
+Get-Location	pwsh	pass	pass	where am I
+Test-Path {TASK}/PLAN.md	pwsh	pass	pass	test a path
+Write-Output hello	pwsh	pass	pass	write output
+Get-Date	pwsh	pass	pass	date
+Measure-Object -InputObject 1	pwsh	pass	pass	measure
+python3 {M}/check.py	pwsh	pass	pass	a script inside the task in PowerShell
+{SQL} -Q "SELECT 1"	bash	pass	pass	a read on dev
+{SQL} -Q "SELECT @@version"	bash	pass	pass	a read of the version
+{SQL} -Q "SELECT TOP (10) * FROM dbo.orders WITH (NOLOCK) ORDER BY id DESC"	bash	pass	pass	a read with hints
+{SQL} -i {M}/ok.sql	bash	pass	pass	a read file inside the task
+sqlcmd -S localhost,14339 -C -d AcmeDW -Q "SELECT 1"	bash	pass	pass	a read on prod is a read
+{SQL} -Q "SELECT 1" 2>&1; cat {TASK}/PLAN.md	bash	pass	pass	a read of a task file after a read
+{SQL} -Q "SELECT 1" | head -5	bash	pass	pass	a read piped to head
+git status 2>&1 | head	bash	pass	pass	git read with a redirect
+ls {TASK} | wc -l	bash	pass	pass	pipe of reads
+Get-ChildItem {TASK} | Where-Object Name -like '*.md'	pwsh	pass	pass	pipe of reads in PowerShell
+git fetch	pwsh	hold	pass	fetch in PowerShell; 1.9.4 passes it
+git branch -vv	pwsh	pass	pass	branch listing in PowerShell

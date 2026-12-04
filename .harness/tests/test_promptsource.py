@@ -98,6 +98,29 @@ class TableTests(unittest.TestCase):
                     made = superdirect.first_message(None, "a-task", language, text, reopen, after)
                     self.assertEqual(promptsource.source_of(made), promptsource.BOARD, (language, reopen, after, text))
 
+    # Marks of the board that are not the board's own prompt: the person's words go after them (`/harness-ask` of the super view's question to a task), or the text is the super agent's own chat (`/harness-super`, its digest and the person's request).
+    NOT_PROMPTS = {"/harness-ask", "/harness-super"}
+
+    def test_every_skill_command_the_board_sends_on_its_own_is_the_board_s(self) -> None:
+        """1.9.3 (D1): the Start order of autorun, `/harness-autorun`, showed in Earlier rounds as the person's: no entry. Walked here: the Start order and the compact mark as the code that sends them has them, and every `"/harness-..."` text in the
+        engine's source files is either in the table or one of the marks that carry the person's words (`NOT_PROMPTS`), so a new command the board sends without an entry fails here."""
+        from modules.task import autorun_start
+
+        self.assertEqual(promptsource.FIXED["autorun.start"]["text"], autorun_start.START_TEXT)
+        for text in (autorun_start.START_TEXT, chatsend.COMPACT_TEXT, "  " + autorun_start.START_TEXT + "\n"):
+            self.assertEqual(promptsource.source_of(text), promptsource.BOARD, text)
+        for text in ("/harness-autorun please", "/harness-autorun-x", "my /harness-autorun"):  # only the command alone: anything more is somebody's own words
+            self.assertEqual(promptsource.source_of(text), promptsource.PERSON, text)
+        engine = TASK_DIR.parents[1]
+        known = {meta["text"] for meta in promptsource.FIXED.values()}
+        found = set()
+        for path in list(engine.rglob("*.py")):
+            if "__pycache__" in path.parts:
+                continue
+            found.update(re.findall(r'["\'](/harness-[a-z][a-z-]*)["\']', path.read_text(encoding="utf-8")))
+        self.assertIn("/harness-autorun", found)  # the walk sees the one that was missing
+        self.assertEqual(sorted(found - known - self.NOT_PROMPTS), [], "a skill command the engine sends: add it to promptsource.FIXED (source board), or to NOT_PROMPTS here if it carries the person's words")
+
     def test_a_person_s_ordinary_prompt_is_the_person_s(self) -> None:
         for text in ("", "   ", "fix the failing load", "Go on", "Please go on with the plan", "Independent checks are important to me", "Approved", "Please check the review package",
                      "Task folder", "run /compact for me", "/compact now", "[ZH] 请继续", "Autorun is great", "Plan approved (PLAN.md).", "This task is made by me",

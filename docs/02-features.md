@@ -226,9 +226,9 @@ When a job is big and spans many days or several sessions, type `/generic-goal-d
 
 With a target repository set up, when the agent runs git in the terminal:
 
-- **Reads** (`status`, `diff`, `log`, `show`, a `branch` that only lists ...): pass directly.
-- **Writes** (`add`, `commit`, `switch`, `merge` ...): are refused, and the reason has the whole command and a code. You run `approve-command`, read the command as written, and type the code. The same command is let through once in the same session within `git.approval_minutes` minutes of `gate.json`.
-- **Can never be approved**: `push`, `gh pr`, `reset --hard`, `clean`, `branch -D`, any force option (`--force`, `-f`) and the like. The agent has to stop and tell you, and you run them yourself.
+- **Reads** (`status`, `diff`, `log`, `show`, a `branch` that only lists ..., and `fetch` of a remote or one branch, which only updates the remote-tracking refs): pass directly. The git guard is always on, with or without a target repository.
+- **Writes** (`add`, `commit`, `switch`, `merge` ..., and `push` of a named branch that is not protected): are refused, and the reason has the whole command and a code. You run `approve-command`, read the command as written, and type the code. The same command is let through once in the same session within `git.approval_minutes` minutes of `gate.json`.
+- **Can never be approved**: a push to a protected branch (`protected_branches` in `target.json`: `main`, `master`, `develop`, `release/*` by default), a force push, a push of tags, a delete or mirror push, a push whose branch the gate cannot read with certainty (`git push` with no branch named), `gh pr`, `reset --hard`, `clean`, `branch -D`, any force option (`--force`, `-f`) and the like. The refusal tells the agent what to do instead (push its own branch and open a pull request).
 
 ## The knowledge base: built from the code, kept true
 

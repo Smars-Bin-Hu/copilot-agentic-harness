@@ -1,8 +1,10 @@
 """git commands in a terminal call: what only reads, what needs a person's approval, what is never approved (A5).
 
-An agent may read with git. Anything else changes a repository, so a person approves that exact command (`approve-command`).
-Some commands are never approved: they publish, or throw away history and work (`push`, `clean`, `reset --hard`, `branch -D`,
-any force). A command that is not clearly a read is treated as a write; the person sees the whole command before approving.
+An agent may read with git (and `git fetch`, which only updates the remote-tracking refs). Anything else changes a repository, so a person
+approves that exact command (`approve-command`). That includes `git push` to a branch that is not protected.
+Some commands are never approved: they throw away history and work (`clean`, `reset --hard`, `branch -D`, any force), and a push that is
+forced, goes to a protected branch (`protected_branches` in target.json), sends tags, deletes, mirrors, or goes to a branch the gate cannot
+read with certainty. A command that is not clearly a read is treated as a write; the person sees the whole command before approving.
 
 The splitting is quote-aware but it is not a shell parser. A command it cannot see into (a `$VAR` for the sub-command, an
 alias) is a write. A script that runs git in a way no pattern sees is not caught: this is a net, not a sandbox.
@@ -10,11 +12,14 @@ alias) is a write. A script that runs git in a way no pattern sees is not caught
 
 from __future__ import annotations
 
+import fnmatch
+import os
 import re
 from dataclasses import dataclass, field
-from typing import Any, List, Optional, Tuple
+from pathlib import Path
+from typing import Any, Callable, List, Optional, Tuple
 
-from core import messages
+from core import gitread, messages
 
 from . import shellwords
 from .shellwords import name as _name  # noqa: F401 - one place for the name of a program (`/usr/bin/git`, `git.exe`): the other gate files import it from here
@@ -28,13 +33,29 @@ READ_ONLY = frozenset(
     "whatchanged cherry range-diff show-branch verify-commit verify-tag var archive".split()
 )
 NEVER_SUBCOMMANDS = {
-    "push": "push",
     "clean": "clean",
     "filter-branch": "rewrite",
     "filter-repo": "rewrite",
     "update-ref": "update-ref",
     "prune": "prune",
 }
+
+
+@dataclass
+class _Env:
+    """What a reading of a push needs from outside the command line: where the command runs and which branches are protected."""
+
+    cwd: str = ""
+    protected: Optional[Callable[[Optional[str]], List[str]]] = None  # directory (None: not known) -> patterns
+    moved: bool = False  # the line changes folder (`cd x && git push origin HEAD`): the folder git runs in is not the cwd
+
+    def patterns(self, directory: Optional[str]) -> List[str]:
+        if self.protected is None:
+            return list(gitread.DEFAULT_PROTECTED)
+        return list(self.protected(directory))
+
+
+_MOVES = re.compile(r"(?<![\w./\\-])(?:cd|pushd|chdir|set-location|sl|push-location)(?![\w-])", re.IGNORECASE)
 
 
 def _why(name: str, **values: Any) -> str:
@@ -243,6 +264,8 @@ def _reads(subcommand: str, arguments: List[str]) -> bool:
         return first == "list" or (first == "get" and len(words) == 2) or (len(words) == 1 and "." in first)
     if subcommand == "worktree":
         return first == "list"
+    if subcommand == "fetch":  # only updates remote-tracking refs: no option, a remote name, at most one branch name. `--prune`, `--all`, a refspec with `:`, a URL are not this.
+        return not flags and len(words) <= 2 and (not words or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", words[0]) is not None) and all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_./-]*", item) is not None for item in words[1:])
     if subcommand == "reflog":
         return first in ("", "show", "exists")
     if subcommand == "submodule":
@@ -250,17 +273,109 @@ def _reads(subcommand: str, arguments: List[str]) -> bool:
     return subcommand in READ_ONLY
 
 
-def _git(tokens: List[str], start: int) -> Tuple[str, str]:
+PUSH_PLAIN = frozenset(["-u", "--set-upstream", "-v", "--verbose", "-q", "--quiet", "-n", "--dry-run", "--no-verify", "--verify", "--atomic", "--porcelain", "--progress"])
+PUSH_SHORT = re.compile(r"^-[uvqn]+$")
+BRANCH_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.@/-]*$")
+
+
+def _current_branch(directory: Optional[str]) -> Optional[str]:
+    """The branch `HEAD` is on in `directory` (`git symbolic-ref --short HEAD`), or None: not known, not a repository, a detached HEAD."""
+    if not directory or not os.path.isdir(directory):
+        return None
+    try:
+        name = gitread.run(Path(directory), "HEAD", "symbolic-ref", "--short", "HEAD", timeout=10).decode("utf-8", errors="replace").strip()
+    except Exception:  # noqa: BLE001 - any failure means "not sure"
+        return None
+    return name or None
+
+
+def _local_tag(directory: Optional[str], name: str) -> bool:
+    """Whether a tag of this name exists in the repository (a bare `git push origin <name>` may then send the tag, not a branch)."""
+    if not directory or not os.path.isdir(directory):
+        return False
+    try:
+        return bool(gitread.run(Path(directory), "tag", "rev-parse", "--verify", "-q", f"refs/tags/{name}", timeout=10, allow_failure=True).strip())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def is_protected(branch: str, patterns: List[str]) -> bool:
+    """Whether `branch` matches one of the git-style globs (`*` also crosses `/`: `release/*` holds `release/2.1/hotfix`); case does not matter."""
+    low = branch.lower()
+    return any(fnmatch.fnmatchcase(low, item.strip().lower()) for item in patterns if item.strip())
+
+
+def _push(arguments: List[str], directory: Optional[str], env: _Env) -> Tuple[str, str]:
+    """`(kind, why)` of one `git push`: a push of named branches that are not protected waits for a person; everything the gate is not sure of is refused."""
+    unsure = _why("push_unclear")
+    if _force("push", arguments):
+        return NEVER, _why("push_force")
+    words: List[str] = []
+    for item in arguments:
+        if item == "--":
+            continue
+        if item.startswith("-") and len(item) > 1:
+            low = item.lower()
+            if low == "--tags" or low.startswith("--follow-tags"):
+                return NEVER, _why("push_tag")
+            if low in ("--delete", "-d"):
+                return NEVER, _why("push_delete")
+            if low in ("--mirror", "--all", "--branches", "--prune"):
+                return NEVER, _why("push_mirror")
+            if item in PUSH_PLAIN or PUSH_SHORT.match(item):
+                continue
+            return NEVER, unsure  # an option the gate does not know (`--repo`, `-o`, `--receive-pack`, `--exec`...)
+        words.append(item)
+    if len(words) < 2:
+        return NEVER, _why("push_unnamed")
+    patterns = env.patterns(directory)
+    for spec in words[1:]:
+        if spec.startswith("+"):
+            return NEVER, _why("push_force")
+    for spec in words[1:]:
+        source, colon, target = spec.partition(":")
+        if colon and not source:
+            return NEVER, _why("push_delete")
+        if colon and (not target or ":" in target or target in ("HEAD", "@")):
+            return NEVER, unsure
+        name = target if colon else source
+        if not colon and source in ("HEAD", "@"):
+            name = (_current_branch(directory) if not env.moved else None) or ""
+            if not name:
+                return NEVER, unsure
+        if name.startswith(("refs/tags/", "tags/")):
+            return NEVER, _why("push_tag")
+        if name.startswith("refs/heads/"):
+            name = name[len("refs/heads/"):]
+        if not BRANCH_NAME.match(name) or ".." in name or "//" in name or name.endswith(("/", ".", ".lock")) or name.startswith("refs/"):
+            return NEVER, unsure  # a wildcard, a `refs/` name that is no branch, a character no branch has
+        if is_protected(name, patterns):
+            return NEVER, _why("protected", branch=name)
+        if not colon and _local_tag(directory, name):
+            return NEVER, _why("push_tag")
+    return APPROVE, _why("push_hold")
+
+
+def _git(tokens: List[str], start: int, env: Optional[_Env] = None) -> Tuple[str, str]:
     """`(kind, why)` of one git command. `tokens[start]` is the program."""
     environment = [item for item in tokens[:start] if _is_environment(item) and item.upper().startswith("GIT_")]
     rest = tokens[start + 1:]
+    env = env or _Env()
     exotic = bool(environment)
+    directory: Optional[str] = env.cwd or None
     index = 0
     while index < len(rest) and rest[index].startswith("-"):
         option = rest[index]
         if option in CONFIG_OPTIONS or option.startswith(("--config-env=", "--exec-path=")):
             exotic = True
+        if option == "-C" and index + 1 < len(rest):
+            value = rest[index + 1]
+            directory = os.path.join(directory, value) if directory else (value if os.path.isabs(value) else None)
+        elif option in ("--git-dir", "--work-tree") or option.startswith(("--git-dir=", "--work-tree=", "-C")):
+            directory = None
         index += 2 if option in OPTIONS_WITH_VALUE else 1
+    if env.moved:
+        directory = None  # the line changes folder before git runs: the cwd is not where git runs
     if index >= len(rest):
         return NONE, ""  # `git`, `git --version`, `git --help`
     subcommand, arguments = rest[index].lower(), rest[index + 1:]
@@ -270,6 +385,11 @@ def _git(tokens: List[str], start: int) -> Tuple[str, str]:
         return NONE, ""  # a dry run only lists what it would remove (1.7.27)
     if subcommand in NEVER_SUBCOMMANDS:
         return NEVER, _named(f"git {subcommand}", NEVER_SUBCOMMANDS[subcommand])
+    if subcommand == "push":
+        if exotic:
+            env = _Env(env.cwd, env.protected, True)  # an environment setting or `-c` may point git at another repository: `HEAD` is not read
+        kind, why = _push(arguments, directory, env)
+        return (APPROVE, _why("exotic")) if kind == APPROVE and exotic else (kind, why)
     if subcommand == "reset" and any(item == "--hard" for item in arguments):
         return NEVER, _named("git reset --hard", "reset_hard")
     if subcommand == "gc" and any(item.startswith("--prune") for item in arguments):
@@ -296,12 +416,12 @@ def _gh(tokens: List[str], start: int) -> Tuple[str, str]:
     return NONE, ""
 
 
-def _scan(text: str, depth: int, found: List[Tuple[str, str, str]]) -> None:
+def _scan(text: str, depth: int, found: List[Tuple[str, str, str]], env: Optional[_Env] = None) -> None:
     for tokens in split_segments(text):
         line = " ".join(tokens)
         start = _git_start(tokens, "git")
         if start is not None:
-            kind, why = _git(tokens, start)
+            kind, why = _git(tokens, start, env)
             if kind != NONE:
                 found.append((kind, why, line))
             continue
@@ -318,7 +438,7 @@ def _scan(text: str, depth: int, found: List[Tuple[str, str, str]]) -> None:
         if shelled is not None:
             if depth < MAX_DEPTH:
                 for inner in shelled[1]:
-                    _scan(inner, depth + 1, found)
+                    _scan(inner, depth + 1, found, env)
             elif re.search(r"\b(?:git|gh)\b", " ".join(shelled[1])):
                 found.append((APPROVE, _why("deep"), line))  # nested deeper than the gate reads, and git is named: it asks, it does not pass (1.7.38, C13 FR3)
         elif any(_name(item) in SHELLS for item in tokens):
@@ -327,13 +447,15 @@ def _scan(text: str, depth: int, found: List[Tuple[str, str, str]]) -> None:
             found.append((APPROVE, _why("inline"), line))
 
 
-def classify(command: str) -> Verdict:
-    """What the git commands in this command line need. `never` wins over `approve`; no git write at all is `none`."""
+def classify(command: str, cwd: str = "", protected: Optional[Callable[[Optional[str]], List[str]]] = None) -> Verdict:
+    """What the git commands in this command line need. `never` wins over `approve`; no git write at all is `none`.
+    `cwd`: the folder the command runs in (a push of `HEAD` is read there). `protected`: directory (None when not known) -> the protected branch globs; without it the default list."""
     found: List[Tuple[str, str, str]] = []
-    _scan(command, 0, found)
+    env = _Env(cwd=cwd or "", protected=protected, moved=bool(_MOVES.search(command)))
+    _scan(command, 0, found, env)
     plain = shellwords.dialect(command, "power")  # a PowerShell escape (`` git pu`sh ``) hides the word from the reading above: read the line with the escape taken away too (1.7.38, C13 FR3)
     if plain:
-        _scan(plain, 0, found)
+        _scan(plain, 0, found, env)
     if not found:
         return Verdict()
     never = [item for item in found if item[0] == NEVER]

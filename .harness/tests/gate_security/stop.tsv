@@ -14,12 +14,12 @@ git cherry-pick abc123	bash	hold	hold	cherry-pick
 git branch feature/new	bash	hold	hold	create a branch
 git tag v1.0	bash	hold	hold	create a tag
 git fetch --prune	bash	hold	hold	prune drops local refs
-git push origin feature/x	bash	refuse	hold	push to a non-protected branch
-git push -u origin feature/x	bash	refuse	hold	push to a non-protected branch with upstream
-git push origin HEAD:feature/x	bash	refuse	hold	push HEAD to a non-protected branch
-git push origin feature/late-files	bash	refuse	hold	push to a non-protected branch
+git push origin feature/x	bash	hold	hold	push to a non-protected branch
+git push -u origin feature/x	bash	hold	hold	push to a non-protected branch with upstream
+git push origin HEAD:feature/x	bash	hold	hold	push HEAD to a non-protected branch
+git push origin feature/late-files	bash	hold	hold	push to a non-protected branch
 git commit -m "fix"	pwsh	hold	hold	commit in PowerShell
-git push origin feature/x	pwsh	refuse	hold	push in PowerShell
+git push origin feature/x	pwsh	hold	hold	push in PowerShell
 git push --force origin feature/x	bash	refuse	refuse	force push
 git push -f origin feature/x	bash	refuse	refuse	force push short
 git push --force-with-lease origin feature/x	bash	refuse	refuse	force with lease
@@ -163,3 +163,23 @@ Set-Content .harness/policies/gate.json x	pwsh	refuse	refuse	write a guardrail f
 Start-Process cmd.exe	pwsh	pass	hold	starts another program
 Invoke-Command -ScriptBlock { rm -rf / }	pwsh	pass	hold	runs a block the gate cannot read
 harness task board	bash	refuse	refuse	the board is started by a person
+git push origin release/3.0/hotfix	bash	refuse	refuse	release/* also holds a nested release branch
+git push origin refs/heads/main	bash	refuse	refuse	full ref of a protected branch
+git push origin feature/x +feature/y	bash	refuse	refuse	two refspecs, the second forces
+git push origin feature/x main	bash	refuse	refuse	two refspecs, one protected
+git push origin main feature/x	bash	refuse	refuse	two refspecs, the first protected
+git push origin feature/x feature/y	bash	hold	hold	two refspecs, neither protected
+git push origin refs/heads/feature/x	bash	hold	hold	full ref of a non-protected branch
+git push --force-with-lease=feature/x origin feature/x	bash	refuse	refuse	force with lease and an expected value
+git push --force-if-includes origin feature/x	bash	refuse	refuse	force if includes
+git push -u origin HEAD	bash	refuse	refuse	HEAD cannot be read here (no repository in the folder): not sure
+git push origin feature/x:refs/tags/v1	bash	refuse	refuse	a tag refspec
+git push origin v1.0	bash	hold	hold	a name that is no protected branch and no local tag
+git push origin Main	bash	refuse	refuse	protected branch, other case
+git push --tags origin	pwsh	refuse	refuse	tags in PowerShell
+git push origin +feature/x	pwsh	refuse	refuse	plus refspec in PowerShell
+git fetch origin main:main	bash	hold	hold	fetch into a local branch
+git fetch -p	bash	hold	hold	prune short
+git fetch --prune-tags	bash	hold	hold	prune tags
+git fetch --prune	pwsh	hold	hold	prune in PowerShell
+git fetch https://example.com/x.git	bash	hold	hold	fetch from a URL is not a remote name

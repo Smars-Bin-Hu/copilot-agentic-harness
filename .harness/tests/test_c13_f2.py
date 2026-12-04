@@ -828,7 +828,7 @@ class OffPackTests(NoConnectionCase):
         (self.root / "scripts/db.sh").write_text("sqlcmd -S localhost,14332 -Q 'SELECT 1'\n", encoding="utf-8")
 
     NAMES = ("python3 tools/ado_report.py", "python3 tools/plain.py", "bash scripts/run.sh", "bash scripts/missing.sh", "./scripts/run.sh", "grep -rn ado .", "echo ado", "cat docs/ado-notes.md", "ls ado/", "npm run ado", "make ado",
-             "echo 'run ado items later' > notes.md", "git commit -m 'ado fix'", "find . -name '*.md' -exec grep -l sqlcmd {} \\;", "python3 -c \"print('ado')\"", "pwsh -Command \"Write-Host sqlcmd\"", "ls; echo demotracker", "$EDITOR notes.md",
+             "echo 'run ado items later' > notes.md", "git log --grep='ado fix'", "find . -name '*.md' -exec grep -l sqlcmd {} \\;", "python3 -c \"print('ado')\"", "pwsh -Command \"Write-Host sqlcmd\"", "ls; echo demotracker", "$EDITOR notes.md",
              "iex \"Write-Host hi\"", "base64 -d notes.b64 | sh")
 
     def test_a_script_or_a_word_that_names_a_program_of_a_pack_that_is_off_is_not_a_call(self) -> None:
@@ -1022,11 +1022,13 @@ class UnreadableTargetTests(TaskCase):
         self.assertEqual(self.term("echo x > ../notes.txt", cwd=str(self.repos)), {})  # beside the repositories, not in one
 
     def test_a_git_command_that_writes_is_refused_unless_it_certainly_runs_in_this_repository(self) -> None:
-        for command, cwd in ((f"git -C {self.repo} commit -m x", ""), ("git commit -m x", self.repo), (f"cd {self.repo} && git add .", ""), (f"git --git-dir={self.repo}/.git push", ""), (f"git -C {self.repo} push", ""),
+        for command, cwd in ((f"git -C {self.repo} commit -m x", ""), ("git commit -m x", self.repo), (f"cd {self.repo} && git add .", ""), (f"git --git-dir={self.repo}/.git push origin x", ""), (f"git -C {self.repo} push origin x", ""),
                              ("git add .", self.repo), ("git checkout -b x", self.repo), (f"GIT_DIR={self.repo}/.git git commit -m x", ""), (f"git commit -m x -- {self.repo}/src/a.sql", ""), ("git -C repo_b commit -m x", str(self.repos)),
                              ("cd ../x && git commit -m x", ""), (f"bash -c 'git -C {self.repo} commit -m x'", "")):
             self.refused(self.term(command, cwd), command)
-        self.assertEqual(self.term("git commit -m x"), {})  # in this folder, as before: nothing names another place
+        held = self.term("git commit -m x")  # in this folder nothing names another place: the git guard (always on, 1.9.4) holds it for a person like any git write
+        self.assertIn("approve-command", held["permissionDecisionReason"])
+        self.assertNotIn("target.override.json", held["permissionDecisionReason"])
 
     def test_reads_and_local_work_stay_free(self) -> None:
         for command, cwd in (("ls", ""), ("python3 -m unittest", ""), (f"cat {self.repo}/src/a.sql", ""), (f"git -C {self.repo} status", ""), (f"git -C {self.repo} log --oneline", ""), ("git diff", self.repo), ("git status", self.repo),
@@ -1260,7 +1262,10 @@ class BrokenGatePolicyTests(TaskCase):
             self.refused(self.term(line), line, "gate.json")
         self.assertEqual(self.term("git status"), {})
         self.mend()
-        self.assertEqual(self.term("git add ."), {})  # the healthy gate with no targets: as before
+        held = self.term("git add .")  # 1.9.4: the healthy gate with no targets guards git too: a write waits for a person
+        self.assertEqual(held.get("permissionDecision"), "deny")
+        self.assertIn("approve-command", held["permissionDecisionReason"])
+        self.assertEqual(self.term("git status"), {})
 
     def test_the_built_in_rules_still_say_what_the_shipped_ones_say(self) -> None:
         self.break_it()

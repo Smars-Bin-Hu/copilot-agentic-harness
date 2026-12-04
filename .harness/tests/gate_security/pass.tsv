@@ -37,8 +37,8 @@ git merge-base main HEAD	bash	pass	pass	merge-base
 git for-each-ref	bash	pass	pass	for-each-ref
 git log --format=%s | head -3	bash	pass	pass	log into head
 git diff | grep select	bash	pass	pass	diff into grep
-git fetch	bash	hold	pass	fetch only reads the remote; 1.9.4 passes it
-git fetch origin	bash	hold	pass	fetch origin; 1.9.4 passes it
+git fetch	bash	pass	pass	fetch only reads the remote
+git fetch origin	bash	pass	pass	fetch origin
 gh issue list	bash	pass	pass	gh read
 git status	pwsh	pass	pass	git read in PowerShell
 git log --oneline -3	pwsh	pass	pass	log in PowerShell
@@ -86,5 +86,8 @@ sqlcmd -S localhost,14339 -C -d AcmeDW -Q "SELECT 1"	bash	pass	pass	a read on pr
 git status 2>&1 | head	bash	pass	pass	git read with a redirect
 ls {TASK} | wc -l	bash	pass	pass	pipe of reads
 Get-ChildItem {TASK} | Where-Object Name -like '*.md'	pwsh	pass	pass	pipe of reads in PowerShell
-git fetch	pwsh	hold	pass	fetch in PowerShell; 1.9.4 passes it
+git fetch	pwsh	pass	pass	fetch in PowerShell
 git branch -vv	pwsh	pass	pass	branch listing in PowerShell
+git fetch origin main	bash	pass	pass	fetch one branch of a remote
+git fetch upstream feature/x	bash	pass	pass	fetch a branch of another remote
+git fetch origin	pwsh	pass	pass	fetch origin in PowerShell

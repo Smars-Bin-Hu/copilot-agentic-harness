@@ -127,7 +127,7 @@ def _within(relative: str, folder: str) -> bool:
     return relative == folder or relative.startswith(folder + "/")
 
 
-def check_terminal(event: HookEvent, ctx: Context, compiled: Compiled, policy: dict, guard_git: bool, judged: Optional[Dict[str, Any]] = None) -> Optional[Decision]:
+def check_terminal(event: HookEvent, ctx: Context, compiled: Compiled, policy: dict, found: Optional[targets.Targets] = None, judged: Optional[Dict[str, Any]] = None) -> Optional[Decision]:
     why = terminal.guardrail_write(event.command, compiled)
     if why:
         return Decision(permission="deny", reason=rules.admin_locked_terminal(why) if ctx.admin else rules.guardrail_terminal(why))
@@ -140,7 +140,7 @@ def check_terminal(event: HookEvent, ctx: Context, compiled: Compiled, policy: d
     why = terminal.tree_write(event.command, compiled)
     if why:
         return Decision(permission="deny", reason=rules.target_tree_terminal(why))
-    git = gitcmd.classify(event.command) if guard_git else gitcmd.Verdict()
+    git = gitcmd.classify(event.command, event.cwd or "", lambda directory: targets.protected_for(found, directory))
     if git.kind == gitcmd.NEVER:
         return Decision(permission="deny", reason=rules.git_never(git.why, gitcmd.collapse(event.command)))
     said = harnesscmd.check(event.command, compiled)  # 1.7.38 (C13 F2): the harness commands only a person may run, read as the shell reads them (a quote, a variable, `xargs`, `python -m cli` hide nothing)
@@ -926,7 +926,8 @@ def _handle(event: HookEvent, ctx: Context) -> Optional[Decision]:
     if broken is not None:
         file, problem = gate_policy.diagnose(ctx.root, broken)
         decided = fallback.refine(event, ctx, decided, file, problem, WRITE_KINDS)
-    if unreadable is not None and not (decided and decided.permission == "deny"):  # 1.7.38 (C13 F2b): the target policy cannot be read, so the gate does not know where the target repositories are: a call that may write into one does not pass
+    held = bool(decided and decided.permission == "deny" and (decided.facts or {}).get("kind") == "git-approval")  # 1.9.4: a git write that waits for a person is not an answer yet: while the target policy cannot be read, a git write elsewhere is refused, not approvable
+    if unreadable is not None and not (decided and decided.permission == "deny" and not held):  # 1.7.38 (C13 F2b): the target policy cannot be read, so the gate does not know where the target repositories are: a call that may write into one does not pass
         try:
             file, problem = targets.diagnose(ctx.root, unreadable)
         except Exception:  # noqa: BLE001 - a name for the text
@@ -939,14 +940,13 @@ def _handle(event: HookEvent, ctx: Context) -> Optional[Decision]:
 
 def _handle_call(event: HookEvent, ctx: Context, policy: dict, compiled: Compiled, found: Optional[targets.Targets]) -> Optional[Decision]:
     if event.tool_kind == "terminal":
-        # Without target repositories the harness behaves as before: only the ask rules in gate.json look at git.
         judged = judge_external(event, ctx)
         if judged:
             settle_opened(ctx, event.command)
         wrong = check_wrapped(event, ctx, judged)
         if wrong:
             return wrong
-        decided = check_terminal(event, ctx, compiled, policy, guard_git=bool(found and found.configured), judged=judged)
+        decided = check_terminal(event, ctx, compiled, policy, found=found, judged=judged)
         facts = external_facts(judged)  # after check_terminal: an approved outbox call is marked there
         if facts:  # every call to a listed system leaves its line, whatever rule decided it and also when it went through
             decided = decided or Decision()

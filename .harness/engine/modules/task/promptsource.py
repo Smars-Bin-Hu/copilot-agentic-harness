@@ -67,6 +67,7 @@ FIXED: Dict[str, Dict[str, Any]] = {
     "chatsend.go-recover": {"source": BOARD, "text": chatsend.PLAIN["go-recover"]},
     "chatsend.go-review": {"source": BOARD, "text": chatsend.PLAIN["go-review"]},
     "chatsend.compact": {"source": BOARD, "text": chatsend.COMPACT_TEXT, "exact": True},
+    "autorun.start": {"source": BOARD, "text": "/harness-autorun", "exact": True},  # `autorun_start.START_TEXT`: the Start order the board sends when autorun is switched on (1.9.3, D1: it showed as the person's); a test keeps the two equal
     "chatsend.command": {"source": BOARD, "text": "Run this command and report the output:"},
     "chatnew.first": {"source": BOARD, "text": "This task is made from the board."},
     # the agent's call messages to the worker (the skill tells the agent to start one with the task folder and the step) and to the reviewer

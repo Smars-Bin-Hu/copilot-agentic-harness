@@ -7,7 +7,7 @@ The agent works with Azure DevOps through this pack's own program, `ado` (`bin/a
 | `item`, `items`, `comments`, `history`, `links`, `attachments`, `queries`, `query`, `tags`, `types`, `states`, `fields`, `areas`, `iterations`, `me` | `comment`, `update` (`--tag`, `--untag`), `create`, `link`, `unlink`, `attach` | `queue`, `cancel`, `retry` (pipelines) |
 | `pipelines`, `pipeline`, `runs`, `run` (stage, job, task), `why`, `log`, `artifacts`, `tests`, `changes` | | `deploy` (a release) |
 | `releases`, `release` | | |
-| `pr list`, `pr show` | `pr create`, `pr update`, `pr comment`, `pr link`, `pr complete` | |
+| `pr list`, `pr show`, `pr reviewers`, `pr defaults` | `pr create`, `pr update`, `pr comment`, `pr link`, `pr complete` | |
 
 There is no delete. A write to a work item the task is not linked to is refused; when you open **linked items** for a task (the button **Open ado for this task** on the card of a held write to a linked item, or the pop **Open to the agent**; the type says `"open": "items"`), its writes to those items run without asking you each time. A new item, a pipeline run and a deployment always wait for you: approve each once on the task page. `ado --help` and `ado <command> --help` are reads. A word that is not one of its commands (`ado workitem`) is refused with one line and shows no card (0.4.10).
 
@@ -27,17 +27,27 @@ There is no delete. A write to a work item the task is not linked to is refused;
 ```
 ado pr list [--repo R] [--status active|abandoned|completed|all] [--target BRANCH]     read
 ado pr show 12                                                                          read: branches, reviewers and votes, work items, latest comments
-ado pr create --repo R --source feature/late-files --target main --title "..." [--description "..." | --description-file F] [--work-item 300105 ...] [--draft]
-ado pr update 12 [--title ..] [--description ..|--description-file F] [--draft|--ready] [--reviewer <identity id> ...]
+ado pr reviewers [--repo R]                                                             read: the approvers in the knowledge base file, and whether a work item is needed
+ado pr defaults --target main [--repo R]                                                read: what a pull request into that branch needs (branch policies, else the file)
+ado pr create --repo R --source feature/late-files --target main --title "..." [--description "..." | --description-file F] --work-item 300105 [--work-item ...] [--reviewer "Ortiz, Sam" ...] [--required-reviewer "Lee, Morgan" ...] [--draft]
+ado pr update 12 [--title ..] [--description ..|--description-file F] [--draft|--ready] [--reviewer <name, email or id> ...] [--required-reviewer ...]
 ado pr comment 12 --text "..." | --file F [--thread N]                                  a new thread, or a reply in thread N
 ado pr link 12 --work-item 300105                                                       the pull request shows on that work item
 ado pr complete 12 --target main [--merge-type squash|merge|rebase|rebase-merge] [--delete-source]
 ```
 
-`pr list` and `pr show` run. The other five wait for the person's approval on the task page, like `comment` and `update`. `--repo` is the repository's name or id; it may be left out when the project has only one.
+`pr list`, `pr show`, `pr reviewers` and `pr defaults` run. The other five wait for the person's approval on the task page, like `comment` and `update`. `--repo` is the repository's name or id; it may be left out when the project has only one.
 
+- **Approvers live in one place: the knowledge base.** `company/tools/ado/pr-reviewers.json` of the knowledge base (the folder convention of `company/tools/`; read where it lies, never copied), in Azure DevOps' own field names so a person can copy them from Azure DevOps:
+  ```json
+  {"schema_version": 1,
+   "default": {"reviewers": [{"displayName": "Lee, Morgan", "uniqueName": "morgan.lee@example.com", "isRequired": true}], "workItemRequired": true},
+   "repos": {"orders-etl": {"reviewers": [{"displayName": "Lee, Morgan", "uniqueName": "morgan.lee@example.com", "isRequired": true}, {"displayName": "Ortiz, Sam", "uniqueName": "sam.ortiz@example.com"}], "workItemRequired": true}}}
+  ```
+  `uniqueName` (the email as Azure DevOps shows it) is what `ado` looks up in the identities of the organization; `displayName` is for people and the approval card; `isRequired` makes the reviewer a required one. An entry of `repos` replaces `default` for that repository. The file is checked strictly (unknown keys, a reviewer without `uniqueName`, a bad email, a wrong type): a fault is one error naming the file and the entry, and nothing of the file is used. `ado pr reviewers` shows what applies and where it came from (the file's path, or "not set").
+- **`pr create` and reviewers.** The approval card shows exactly the reviewers on the command, so none is ever added behind it. `--reviewer` (optional) and `--required-reviewer` (required) are repeatable and take a displayName or uniqueName of the file, or a name, an email or an identity id; a name that matches nobody, or more than one person, is refused before anything is sent. When the file lists approvers for the repository, a create without any `--reviewer` is refused, and the agent is told to run `ado pr reviewers --repo R` and pass each one (`--required-reviewer` for one the file marks required; `--reviewer` for such a person is refused). Some repositories refuse a pull request without an approver and a linked work item: when the branch policies (`_apis/policy/configurations`: required reviewers, minimum reviewers, work item linking) can be read they decide, else the file (`workItemRequired`, default true). When a reviewer is needed by the policies and the file lists none, `ado` refuses before sending and says to ask the person who should approve (never invent one); when a work item is missing it says to pass the task's linked work item. When nothing lists or needs a reviewer, a create without one goes as written. A refusal of the server is printed as it is, with the way to fix it.
 - **No bypass.** `pr complete` has no option that skips the branch policies and never sends one: the target branch's policies (reviewers, build validation) decide, and a refusal of the server is shown as it is. The gate also refuses a `--bypass...` option of `ado pr`, `az repos pr ... --bypass-policy`, and a `bypassPolicy` anywhere in an `az rest`, `curl` or web call to Azure DevOps.
-- **The card.** `pr create` shows `source`, `target`, `title`, `work item` (and `repo`); the card says "Open a pull request: <source> -> <target>". `pr complete` needs `--target <branch>`, which `ado` checks against the pull request (a different target is refused before anything is sent), so the card can say "Merge pull request 12 into main. Merging into main runs main's pipeline".
+- **The card.** `pr create` shows `source`, `target`, `title`, `work item`, `reviewers` and `required reviewers` (and `repo`); the card says "Open a pull request: <source> -> <target>". The reviewers are on the command by displayName (from `ado pr reviewers`), so the card names every person and which are required. `pr complete` needs `--target <branch>`, which `ado` checks against the pull request (a different target is refused before anything is sent), so the card can say "Merge pull request 12 into main. Merging into main runs main's pipeline".
 - **Work items.** `--work-item` of `pr create` and `pr link` is judged like `ado link`: each work item must be linked to the task, or the call is refused. The pull request is linked to the work item with an `ArtifactLink` relation (what the Azure DevOps web page does); `pr create --work-item` sets the same through `workItemRefs`.
 - `az repos pr list` and `show` run; `az repos pr create`, `update`, `set-vote`, `work-item add` ... are held, and the agent is told to use `ado pr`.
 - Skill: `ado-pr`.

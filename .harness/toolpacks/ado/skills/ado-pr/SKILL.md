@@ -24,19 +24,21 @@ Find the connection first: `harness connections find <words>` (system and enviro
 ```
 ado pr list --repo orders [--status all] [--target main]     the pull requests (active by default)
 ado pr show 12                                               branches, reviewers and votes, work items, the latest comments
+ado pr reviewers --repo orders                               the team's approvers (knowledge base file company/tools/ado/pr-reviewers.json) and whether a work item is needed
+ado pr defaults --repo orders --target main                  what a pull request into that branch needs: from the branch policies when they can be read
 ```
 
 **Open a pull request after a promote.** The branch is on the server (the promote pushed it). Have a task with the work item linked (`harness task link add --task <task> ado:<id>`): `--work-item` of a write is refused when the task is not linked to it.
 
-1. `ado pr list --repo <repo> --target <target>`: if one from the same branch is open, tell the user and stop; the server refuses a second one.
+1. `ado pr list --repo <repo> --target <target>`: if one from the same branch is open, tell the user and stop; the server refuses a second one. Then `ado pr reviewers --repo <repo>` and `ado pr defaults --repo <repo> --target <target>`.
 2. Write the description in a file of the task folder, `OUT/ado/pr/<yyyymmdd-hhmmss>-description.md` (the time from `date +%Y%m%d-%H%M%S`; one new file per pull request): what changed, why, how it was tested (the evidence ids), the work item. The path is from the repository root: `.workspace/sandbox/tasks/<task>/OUT/ado/pr/<name>`.
-3. `ado pr create --repo orders --source feature/late-files --target main --title "<what it does>" --description-file <that file> --work-item <id>`. Add `--draft` when the user wants a look first. The target is the branch the user named, never one you pick.
+3. `ado pr create --repo orders --source feature/late-files --target main --title "<what it does>" --description-file <that file> --work-item <id> --required-reviewer "Lee, Morgan" --reviewer "Ortiz, Sam"`. **Always link the task's work item** (`--work-item`): many repositories refuse a pull request without one. **Never invent an approver, and none is added for you**: the approval card shows exactly the reviewers on the command. When `ado pr reviewers --repo <repo>` lists approvers (the knowledge base file `company/tools/ado/pr-reviewers.json`), pass every one with `--reviewer "<displayName>"`, or `--required-reviewer "<displayName>"` for one it marks required; a create without them is refused before anything is sent. When no approver is listed and the repository needs one (`ado pr defaults`), ask the person who should approve with the ask_user tool, and pass their answer with `--reviewer <name or email>`; do not edit the file. When nothing lists or needs a reviewer, leave `--reviewer` out. Add `--draft` when the user wants a look first. The target is the branch the user named, never one you pick.
 4. The gate holds it: do as the hold says (tell the user which branches and title wait, wait for the answer, and run the same command again once it is approved).
 
 **Other writes** (each is held the same way):
 
 ```
-ado pr update 12 --title "..." --description-file <file> --ready      (--draft makes it a draft; --reviewer <identity id>)
+ado pr update 12 --title "..." --description-file <file> --ready      (--draft makes it a draft; --reviewer / --required-reviewer <name or email>)
 ado pr comment 12 --text "line one\nline two"                         or --file <file>; --thread N replies in a thread
 ado pr link 12 --work-item 300105                                     the pull request shows on the work item
 ```

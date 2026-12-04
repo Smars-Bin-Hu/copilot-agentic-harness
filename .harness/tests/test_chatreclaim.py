@@ -228,7 +228,9 @@ class TakeBackTests(LetGoCase):
         with self.assertRaises(Exception) as caught:
             self.link.dispatch("send", TASK, "hello")
         self.assertIn("cancelled", str(caught.exception).lower())
-        self.assertEqual(len(calls), vslink.TAKE_TRIES)
+        # the send tries TAKE_TRIES times and stops; the board's own loop may try the chat once more meanwhile (the send marked it in use), but never to the end of the 5 cancels
+        self.assertGreaterEqual(len(calls), vslink.TAKE_TRIES)
+        self.assertLess(len(calls), 5)
 
     def test_two_threads_taking_the_same_chat_subscribe_it_once(self) -> None:
         conns: List[ahp.Connection] = []

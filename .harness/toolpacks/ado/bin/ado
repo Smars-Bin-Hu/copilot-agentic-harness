@@ -8,7 +8,9 @@ VS Code was started with.
 
 Reads    me, item, items, comments, history, links, attachments, queries, query, tags, types, states, fields, areas, iterations,
          pipelines, pipeline, runs, run, why, log, artifacts, tests, changes, releases, release
+         pr list, pr show
 Writes   comment, update, create, link, unlink, attach     (the gate holds them; a write to an item the task is not linked to is refused)
+         pr create, pr update, pr comment, pr link, pr complete   (held the same way; `pr complete` has no option that skips the branch policies)
 Exec     queue, cancel, retry, deploy                       (the gate holds them like a write: the person approves each on the task page)
 There is no delete. `--json` (before or after the command) prints what Azure DevOps answered, whole (why and log: the same facts as JSON). `--conn NAME` picks a connection: the saved one, or, while the harness tests a connection not saved yet, the one in HARNESS_CONNECTION_<NAME>_* variables.
 The connection is only ever the saved one or the one the harness hands over while it tests (no environment variable can point this program elsewhere): a test or a lab uses a connection with a `url`.
@@ -991,13 +993,213 @@ def deploy(ado: Ado, args) -> str:
     return f"deployment of release {args.release} to {match.get('name')} started (it was {match.get('status')}): `ado release {args.release}` shows it"
 
 
+# --- pull requests -----------------------------------------------------------------------------------------------------------------------------------------
+
+MERGE_TYPES = {"squash": "squash", "merge": "noFastForward", "rebase": "rebase", "rebase-merge": "rebaseMerge"}
+VOTES = {10: "approved", 5: "approved with suggestions", 0: "no vote", -5: "waiting for the author", -10: "rejected"}
+
+
+def short_branch(ref: str) -> str:
+    return str(ref or "").replace("refs/heads/", "", 1)
+
+
+def repo_of(ado: Ado, name: str) -> str:
+    """The repository to use: the one named (a name or an id), else the only one of the project."""
+    if name:
+        return name
+    rows = ado.call("GET", ado.api + "git/repositories", {"api-version": API}).get("value") or []
+    if len(rows) == 1:
+        return str(rows[0]["id"])
+    raise Stop("say which repository with --repo <name>" + (f"; the repositories: {', '.join(str(row.get('name')) for row in rows)}" if rows else ""))
+
+
+def pr_head(ado: Ado, number: str) -> dict:
+    return ado.call("GET", ado.api + f"git/pullrequests/{number}", {"api-version": API})
+
+
+def pr_web(ado: Ado, found: dict) -> str:
+    repo = found.get("repository") or {}
+    return f"{ado.web}/_git/{urllib.parse.quote(str(repo.get('name') or repo.get('id') or ''))}/pullrequest/{found.get('pullRequestId')}"
+
+
+def pr_line(found: dict) -> str:
+    return f"{short_branch(found.get('sourceRefName'))} -> {short_branch(found.get('targetRefName'))}"
+
+
+def pr_list(ado: Ado, args) -> str:
+    params = {"searchCriteria.status": args.status, "searchCriteria.targetRefName": branch_ref(args.target), "$top": args.top, "api-version": API}
+    where = f"git/repositories/{urllib.parse.quote(args.repo, safe='')}/pullrequests" if args.repo else "git/pullrequests"
+    rows = ado.call("GET", ado.api + where, params).get("value") or []
+    if args.json:
+        return json.dumps(rows, indent=2)
+    if not rows:
+        return "no pull requests"
+    return table([[row.get("pullRequestId"), row.get("status") + (" (draft)" if row.get("isDraft") else ""), (row.get("repository") or {}).get("name", ""), pr_line(row), who(row.get("createdBy")), row.get("title", "")] for row in rows],
+                 ["pr", "status", "repo", "branches", "by", "title"])
+
+
+def pr_show(ado: Ado, args) -> str:
+    found = pr_head(ado, args.id)
+    repo = (found.get("repository") or {}).get("id", "")
+    work = ado.call("GET", ado.api + f"git/repositories/{repo}/pullrequests/{args.id}/workitems", {"api-version": API}).get("value") or []
+    threads = ado.call("GET", ado.api + f"git/repositories/{repo}/pullrequests/{args.id}/threads", {"api-version": API}).get("value") or []
+    if args.json:
+        return json.dumps({"pullRequest": found, "workItems": work, "threads": threads}, indent=2)
+    lines = [f"PR {found.get('pullRequestId')}  {found.get('title', '')}",
+             f"status     {found.get('status')}" + (" (draft)" if found.get("isDraft") else "") + (f", merge {found.get('mergeStatus')}" if found.get("mergeStatus") else ""),
+             f"repo       {(found.get('repository') or {}).get('name', '')}",
+             f"branches   {pr_line(found)}",
+             f"by         {who(found.get('createdBy'))}  {when(found.get('creationDate'))}",
+             "reviewers  " + ("; ".join(f"{who(one)} ({VOTES.get(one.get('vote'), one.get('vote'))})" for one in found.get("reviewers") or []) or "-"),
+             "work items " + (", ".join("#" + str(one.get("id")) for one in work) or "-"),
+             f"link       {pr_web(ado, found)}"]
+    if found.get("description"):
+        lines += ["", found["description"].strip()[:2000]]
+    shown = [(thread, [one for one in thread.get("comments") or [] if not one.get("isDeleted") and one.get("commentType") != "system"]) for thread in threads]
+    shown = [(thread, rows) for thread, rows in shown if rows]
+    if shown:
+        lines.append("")
+        lines.append(f"comments ({len(shown)} thread{'s' if len(shown) != 1 else ''}):")
+        for thread, rows in shown[-10:]:
+            first = rows[0]
+            lines.append(f"  [{thread.get('id')}] {who(first.get('author'))} {when(first.get('publishedDate'))} ({thread.get('status', 'active')}): {' '.join(str(first.get('content', '')).split())[:300]}")
+    return "\n".join(lines)
+
+
+def description_text(args) -> str:
+    if args.description_file and args.description:
+        raise Stop("give --description or --description-file, not both")
+    if not args.description_file:
+        return unescaped(args.description or "")
+    path = Path(args.description_file)
+    if not path.is_file():
+        raise Stop(f"no such file: {args.description_file}")
+    try:
+        return path.read_text(encoding="utf-8").replace("\r\n", "\n")
+    except UnicodeDecodeError:
+        raise Stop(f"{args.description_file} is not a UTF-8 text file") from None
+
+
+def check_description(text: str) -> None:
+    if len(text) > 4000:
+        raise Stop(f"a pull request description is at most 4000 characters (this one has {len(text)})")
+
+
+def pr_create(ado: Ado, args) -> str:
+    source, target = branch_ref(args.source), branch_ref(args.target)
+    if source == target:
+        raise Stop("the source and the target branch are the same")
+    if not args.title.strip():
+        raise Stop("a pull request needs --title")
+    text = description_text(args)
+    check_description(text)
+    repo = repo_of(ado, args.repo)
+    near = titles(ado, args.work_item or [])  # a clear error before the request when a work item is not there
+    missing = [number for number in args.work_item or [] if number not in near]
+    if missing:
+        raise Stop("no work item " + ", ".join(missing))
+    body = {"sourceRefName": source, "targetRefName": target, "title": args.title, "description": text, "isDraft": bool(args.draft)}
+    if args.work_item:
+        body["workItemRefs"] = [{"id": number} for number in dict.fromkeys(args.work_item)]
+    made = ado.call("POST", ado.api + f"git/repositories/{urllib.parse.quote(repo, safe='')}/pullrequests", {"api-version": API}, body)
+    return json.dumps(made, indent=2) if args.json else f"PR {made.get('pullRequestId')} created ({pr_line(made)}{', draft' if made.get('isDraft') else ''}): {pr_web(ado, made)}"
+
+
+def pr_update(ado: Ado, args) -> str:
+    if args.draft and args.ready:
+        raise Stop("give --draft or --ready, not both")
+    text = description_text(args)
+    body = {}
+    if args.title:
+        body["title"] = args.title
+    if text:
+        check_description(text)
+        body["description"] = text
+    if args.draft:
+        body["isDraft"] = True
+    if args.ready:
+        body["isDraft"] = False
+    if not body and not args.reviewer:
+        raise Stop("nothing to change: give --title, --description, --description-file, --draft, --ready or --reviewer <id>")
+    found = pr_head(ado, args.id)
+    if found.get("status") != "active":
+        raise Stop(f"PR {args.id} is {found.get('status')}; only an active pull request can be changed")
+    repo = (found.get("repository") or {}).get("id", "")
+    if body:
+        found = ado.call("PATCH", ado.api + f"git/repositories/{repo}/pullrequests/{args.id}", {"api-version": API}, body)
+    for reviewer in args.reviewer or []:
+        ado.call("PUT", ado.api + f"git/repositories/{repo}/pullrequests/{args.id}/reviewers/{urllib.parse.quote(reviewer, safe='')}", {"api-version": API}, {"vote": 0, "isRequired": False})
+    changed = list(body) + (["reviewers"] if args.reviewer else [])
+    return json.dumps(found, indent=2) if args.json else f"PR {args.id} updated ({', '.join(changed)}): {pr_web(ado, found)}"
+
+
+def pr_comment(ado: Ado, args) -> str:
+    text = read_text(args)
+    if not text.strip():
+        raise Stop("nothing to write: give --text \"…\" or --file <path>")
+    found = pr_head(ado, args.id)
+    repo = (found.get("repository") or {}).get("id", "")
+    base = ado.api + f"git/repositories/{repo}/pullrequests/{args.id}/threads"
+    text = text.replace("\r\n", "\n")
+    if args.thread:
+        made = ado.call("POST", base + f"/{args.thread}/comments", {"api-version": API}, {"content": text, "parentCommentId": 1, "commentType": 1})
+        return json.dumps(made, indent=2) if args.json else f"reply added to thread {args.thread} of PR {args.id}: {pr_web(ado, found)}"
+    made = ado.call("POST", base, {"api-version": API}, {"comments": [{"parentCommentId": 0, "content": text, "commentType": 1}], "status": "active"})
+    return json.dumps(made, indent=2) if args.json else f"comment added to PR {args.id} (thread {made.get('id', '')}): {pr_web(ado, found)}"
+
+
+def pr_link(ado: Ado, args) -> str:
+    found = pr_head(ado, args.id)
+    repo = found.get("repository") or {}
+    artifact = f"vstfs:///Git/PullRequestId/{(repo.get('project') or {}).get('id', '')}%2F{repo.get('id', '')}%2F{args.id}"
+    ado.call("GET", ado.api + f"wit/workitems/{args.work_item}", {"fields": "System.Id", "api-version": API})  # a clear error when it is not there
+    mine = ado.call("GET", ado.api + f"wit/workitems/{args.work_item}", {"$expand": "relations", "api-version": API})
+    if any(str(rel.get("url", "")).lower() == artifact.lower() for rel in mine.get("relations") or []):
+        return f"PR {args.id} is already linked to #{args.work_item}; nothing changed"
+    ops = [{"op": "add", "path": "/relations/-", "value": {"rel": "ArtifactLink", "url": artifact, "attributes": {"name": "Pull Request"}}}]
+    done = ado.call("PATCH", ado.api + f"wit/workitems/{args.work_item}", {"api-version": API}, ops, kind="application/json-patch+json")
+    return json.dumps(done, indent=2) if args.json else f"linked: PR {args.id} is on #{args.work_item}: {ado.web}/_workitems/edit/{args.work_item}"
+
+
+def pr_complete(ado: Ado, args) -> str:
+    """Merge a pull request. There is no option that skips the branch policies: the server's policies decide, and a refusal is shown as it is."""
+    found = pr_head(ado, args.id)
+    if found.get("status") != "active":
+        raise Stop(f"PR {args.id} is {found.get('status')}; only an active pull request can be completed")
+    if found.get("isDraft"):
+        raise Stop(f"PR {args.id} is a draft: publish it first (`ado pr update {args.id} --ready`)")
+    if branch_ref(args.target) != found.get("targetRefName"):
+        raise Stop(f"PR {args.id} merges into {short_branch(found.get('targetRefName'))}, not {short_branch(args.target)}: check which pull request you mean")
+    if found.get("mergeStatus") in ("conflicts", "failure", "rejectedByPolicy"):
+        raise Stop(f"PR {args.id} cannot be merged now (merge status {found.get('mergeStatus')}): fix that on its branch first")
+    commit = (found.get("lastMergeSourceCommit") or {}).get("commitId", "")
+    if not commit:
+        raise Stop(f"PR {args.id} has no source commit to merge yet (the server is still preparing it): try again in a moment")
+    options = {"deleteSourceBranch": bool(args.delete_source)}
+    if args.merge_type:
+        options["mergeStrategy"] = MERGE_TYPES[args.merge_type]
+    repo = (found.get("repository") or {}).get("id", "")
+    done = ado.call("PATCH", ado.api + f"git/repositories/{repo}/pullrequests/{args.id}", {"api-version": API}, {"status": "completed", "lastMergeSourceCommit": {"commitId": commit}, "completionOptions": options})
+    if args.json:
+        return json.dumps(done, indent=2)
+    target = short_branch(found.get("targetRefName"))
+    return f"PR {args.id} is {done.get('status')} (merging {pr_line(found)}); a merge into {target} starts the pipelines that build {target} (`ado runs <pipeline> --branch {target}` shows them): {pr_web(ado, found)}"
+
+
+PR_COMMANDS = {"list": pr_list, "show": pr_show, "create": pr_create, "update": pr_update, "comment": pr_comment, "link": pr_link, "complete": pr_complete}
+
+
+def pr(ado: Ado, args) -> str:
+    return PR_COMMANDS[args.pr_command](ado, args)
+
+
 # --- the command line ----------------------------------------------------------------------------------------------------------------------------------------
 
-PACK_VERSION = "0.4.15"  # the same as toolpack.json
+PACK_VERSION = "0.4.16"  # the same as toolpack.json
 
 
 def parser() -> argparse.ArgumentParser:
-    top = argparse.ArgumentParser(prog="ado", description="Azure DevOps for the agent. Reads run; comment, update, create, link, unlink, attach, and queue, cancel, retry, deploy wait for the person's approval on the task page.")
+    top = argparse.ArgumentParser(prog="ado", description="Azure DevOps for the agent. Reads run; comment, update, create, link, unlink, attach, pr create/update/comment/link/complete, and queue, cancel, retry, deploy wait for the person's approval on the task page.")
     top.add_argument("--conn", default="", help="the azure-devops connection, when there are several")
     top.add_argument("--org", default="", help="pick the connection by its organization")
     top.add_argument("--project", default="", help="pick the connection by its project")
@@ -1072,6 +1274,50 @@ def parser() -> argparse.ArgumentParser:
     one.add_argument("--file", required=True)
     one.add_argument("--name", default="", help="the name it shows (the file's own by default)")
     one.add_argument("--comment", default="")
+    one = add("pr", "pull requests: list, show (reads); create, update, comment, link, complete (held for the person's approval)")
+    prs = one.add_subparsers(dest="pr_command", required=True)
+
+    def padd(name, text, *positional):
+        sub_one = prs.add_parser(name, help=text)
+        sub_one.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="what Azure DevOps answered, whole (same as before the command)")
+        for option in ("conn", "org", "project"):
+            sub_one.add_argument("--" + option, default=argparse.SUPPRESS, help="as before the command")
+        for arg in positional:
+            sub_one.add_argument(arg, type=number)
+        return sub_one
+
+    one = padd("list", "pull requests (active by default)")
+    one.add_argument("--repo", default="", help="a repository name or id (all repositories of the project when left out)")
+    one.add_argument("--status", default="active", choices=["active", "abandoned", "completed", "all"])
+    one.add_argument("--target", default="", help="only those into this branch")
+    one.add_argument("--top", type=int, default=30)
+    padd("show", "one pull request: branches, reviewers and their votes, work items, the latest comments", "id")
+    one = padd("create", "open a pull request (a write)")
+    one.add_argument("--repo", default="", help="a repository name or id (the project's only repository when left out)")
+    one.add_argument("--source", required=True, help="the branch with the changes")
+    one.add_argument("--target", required=True, help="the branch to merge into")
+    one.add_argument("--title", required=True)
+    one.add_argument("--description", default="", help="Markdown; a literal \\n is a line break")
+    one.add_argument("--description-file", default="", help="or a file that holds it")
+    one.add_argument("--work-item", action="append", type=number, help="a work item to link, more than once")
+    one.add_argument("--draft", action="store_true", help="open it as a draft")
+    one = padd("update", "change the title, description, draft state or reviewers of an active pull request (a write)", "id")
+    one.add_argument("--title", default="")
+    one.add_argument("--description", default="")
+    one.add_argument("--description-file", default="")
+    one.add_argument("--draft", action="store_true", help="make it a draft")
+    one.add_argument("--ready", action="store_true", help="publish a draft")
+    one.add_argument("--reviewer", action="append", help="a reviewer's identity id, more than once")
+    one = padd("comment", "comment on a pull request (a write)", "id")
+    one.add_argument("--text", default="")
+    one.add_argument("--file", default="")
+    one.add_argument("--thread", type=number, default=None, help="reply in this thread (a new thread when left out)")
+    one = padd("link", "link a work item to a pull request (a write)", "id")
+    one.add_argument("--work-item", required=True, type=number)
+    one = padd("complete", "merge an active pull request (a write; the target branch's policies still decide)", "id")
+    one.add_argument("--target", required=True, help="the branch it merges into: checked against the pull request, and the approval card names it")
+    one.add_argument("--merge-type", default="", choices=["", *sorted(MERGE_TYPES)], help="squash, merge, rebase or rebase-merge (the repository's default when left out)")
+    one.add_argument("--delete-source", action="store_true", help="delete the source branch after the merge")
     add("types", "the work item types")
     kind = add("states", "the states a type allows")
     kind.add_argument("--type", required=True)
@@ -1118,7 +1364,7 @@ def parser() -> argparse.ArgumentParser:
 
 COMMANDS = {name: globals()[name] for name in ("me", "item", "items", "comments", "history", "links", "attachments", "queries", "query", "tags", "comment", "update", "create", "link", "unlink", "attach",
                                                 "types", "states", "fields", "areas", "iterations", "pipelines", "pipeline", "runs", "run", "why", "log", "artifacts", "tests", "changes",
-                                                "queue", "cancel", "retry", "releases", "release", "deploy")}
+                                                "queue", "cancel", "retry", "releases", "release", "deploy", "pr")}
 
 
 TOP_OPTIONS = ("--conn", "--org", "--project", "--json", "--version", "-h", "--help")
@@ -1146,6 +1392,9 @@ def main(argv=None) -> int:
     wrong = unknown_option(given)
     if wrong:
         print(f"ado: `{wrong}` is not an option of ado. Before the command it takes only --conn NAME, --org ORG, --project PROJECT and --json. The server address and the other fields of a connection are the connection's own: ado reads them from it, they are never options. Write: ado --conn NAME <command> ... ; `ado <command> --help` lists the options of a command.", file=sys.stderr)
+        return 2
+    if "pr" in given and any("bypass" in word.lower() for word in given):
+        print("ado: a pull request is completed under the branch policies: there is no option that skips them (the person does that in Azure DevOps, with their own rights).", file=sys.stderr)
         return 2
     args = parser().parse_args(argv)
     try:

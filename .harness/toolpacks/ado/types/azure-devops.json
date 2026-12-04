@@ -50,12 +50,28 @@
   "down": "Max retries exceeded|Failed to establish|timed out|CERTIFICATE_VERIFY_FAILED|cannot reach",
   "verbs": [
     {
-      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*(?:[a-z]+\\s+)?(?:--help|-h|--version)\\s*$",
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*(?:[a-z]+\\s+){0,2}(?:--help|-h|--version)\\s*$",
       "verb": "read"
     },
     {
       "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*$",
       "verb": "read"
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*[p]r\\b.*(?<![\\w-])-{2}bypass",
+      "verb": "destroy"
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*[p]r\\s+(?:delete|remove|abandon|purge)\\b",
+      "verb": "destroy"
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*pr\\s+(?:list|show)\\b",
+      "verb": "read"
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*pr\\b",
+      "verb": "write"
     },
     {
       "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*(?:comment|update|create|link|unlink|attach)\\b",
@@ -71,7 +87,7 @@
     }
   ],
   "show": {
-    "item": "\\b(?:item|comment|update|comments|history|links|attachments|link|unlink|attach)\\s+(\\d+)",
+    "item": "(?<![\\w-])(?<!pr )(?:item|comment|update|comments|history|links|attachments|link|unlink|attach)\\s+(\\d+)",
     "run": "\\b(?:run|why|log|artifacts|tests|changes|cancel|retry)\\s+(\\d+)",
     "pipeline": "\\b(?:pipeline|queue)\\s+(\\S+)",
     "release": "\\b(?:release|deploy)\\s+(\\d+)",
@@ -89,7 +105,13 @@
     "param": "\\bqueue\\b.*?(?<![\\w-])--param[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
     "var": "\\bqueue\\b.*?(?<![\\w-])--var[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
     "env": "\\bdeploy\\b.*?(?<![\\w-])--env[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
-    "stage": "\\bretry\\b.*?(?<![\\w-])--stage[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)"
+    "stage": "\\bretry\\b.*?(?<![\\w-])--stage[\\s=]+[\"']?((?<=\")[^\"]*|(?<=')[^']*|[^\\s\"']+)",
+    "pr": "\\bpr\\s+(?:show|update|comment|link|complete)\\s+(\\d+)",
+    "source": "\\bpr\\s+create\\b.*?(?<![\\w-])--source[\\s=]+[\\\"']?((?<=\\\")[^\\\"]*|(?<=')[^']*|[^\\s\\\"']+)",
+    "target": "\\bpr\\s+(?:create|complete)\\b.*?(?<![\\w-])--target[\\s=]+[\\\"']?((?<=\\\")[^\\\"]*|(?<=')[^']*|[^\\s\\\"']+)",
+    "repo": "\\bpr\\s+(?:create|list)\\b.*?(?<![\\w-])--repo[\\s=]+[\\\"']?((?<=\\\")[^\\\"]*|(?<=')[^']*|[^\\s\\\"']+)",
+    "work item": "\\bpr\\s+(?:create|link)\\b.*?(?<![\\w-])--work-item[\\s=]+[\\\"']?(\\d+)",
+    "merge": "\\bpr\\s+complete\\b.*?(?<![\\w-])--merge-type[\\s=]+[\\\"']?((?<=\\\")[^\\\"]*|(?<=')[^']*|[^\\s\\\"']+)"
   },
   "rules": {
     "none": {
@@ -102,10 +124,88 @@
   "open": "items",
   "item": [
     "\\bado(?:\\.cmd)?[\\\"\\']?\\s+(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*(?:comment|update|link|unlink|attach)\\s+(\\d+)",
-    "\\bado(?:\\.cmd)?[\\\"\\']?\\s+(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*(?:link|unlink)\\b.*?--to[\\s=]+[\\\"\\']?(\\d+)"
+    "\\bado(?:\\.cmd)?[\\\"\\']?\\s+(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*(?:link|unlink)\\b.*?--to[\\s=]+[\\\"\\']?(\\d+)",
+    "(?<![\\w-])--work-item[\\s=]+[\\\"']?(\\d+)"
   ],
   "link": "ado",
   "say": [
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*pr\\s+create\\b(?=.*?(?<![\\w-])--source[\\s=]+[\\\"']?([^\\s\\\"']+))(?=.*?(?<![\\w-])--target[\\s=]+[\\\"']?([^\\s\\\"']+))",
+      "text": {
+        "en": "Open a pull request: {1} -> {2}",
+        "zh": "新建 pull request：{1} -> {2}"
+      }
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*pr\\s+create\\b",
+      "text": {
+        "en": "Open a pull request",
+        "zh": "新建一个 pull request"
+      }
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*pr\\s+update\\s+(\\d+)",
+      "text": {
+        "en": "Update pull request {1}",
+        "zh": "修改 pull request {1}"
+      }
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*pr\\s+comment\\s+(\\d+)",
+      "text": {
+        "en": "Comment on pull request {1}",
+        "zh": "给 pull request {1} 加评论"
+      }
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*pr\\s+link\\s+(\\d+)(?=.*?(?<![\\w-])--work-item[\\s=]+[\\\"']?([^\\s\\\"']+))",
+      "text": {
+        "en": "Link pull request {1} to work item {2}",
+        "zh": "把 pull request {1} 关联到 work item {2}"
+      }
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*pr\\s+link\\s+(\\d+)",
+      "text": {
+        "en": "Link pull request {1} to a work item",
+        "zh": "把 pull request {1} 关联到一个 work item"
+      }
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*pr\\s+complete\\s+(\\d+)(?=.*?(?<![\\w-])--target[\\s=]+[\\\"']?([^\\s\\\"']+))",
+      "text": {
+        "en": "Merge pull request {1} into {2}. Merging into {2} runs {2}'s pipeline",
+        "zh": "合并 pull request {1} 到 {2}。合并到 {2} 会触发 {2} 的 pipeline"
+      }
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*pr\\s+complete\\s+(\\d+)",
+      "text": {
+        "en": "Merge pull request {1}. Merging runs the target branch's pipeline",
+        "zh": "合并 pull request {1}。合并会触发目标分支的 pipeline"
+      }
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*pr\\b",
+      "text": {
+        "en": "Change a pull request (open, update, comment, link or merge it)",
+        "zh": "修改 pull request（新建、修改、评论、关联或合并）"
+      }
+    },
+    {
+      "pattern": "bypass\\b",
+      "text": {
+        "en": "Complete a pull request without the branch policies (never)",
+        "zh": "不经分支策略完成 pull request（不允许）"
+      }
+    },
+    {
+      "pattern": "^(?:delete|remove|abandon|purge)\\b",
+      "text": {
+        "en": "Delete or abandon a pull request (never)",
+        "zh": "删除或放弃 pull request（不允许）"
+      }
+    },
     {
       "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*comment\\s+(\\d+)",
       "text": {
@@ -206,6 +306,38 @@
     }
   ],
   "body": [
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*pr\\s+comment\\b.*?--file(?:=|\\s+)[\\\"']?([^\\s\\\"']+)",
+      "from": "file"
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*pr\\s+(?:create|update)\\b.*?--description-file(?:=|\\s+)[\\\"']?([^\\s\\\"']+)",
+      "from": "file"
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*pr\\s+comment\\b.*?--text(?:=|\\s+)\\\"((?:[^\\\"\\\\]|\\\\.)*)\\\"",
+      "from": "text"
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*pr\\s+comment\\b.*?--text(?:=|\\s+)'([^']*)'",
+      "from": "text"
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*pr\\s+comment\\b.*?--text(?:=|\\s+)([^\\s\\\"'][^\\s]*)",
+      "from": "text"
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*pr\\s+(?:create|update)\\b.*?--description(?:=|\\s+)\\\"((?:[^\\\"\\\\]|\\\\.)*)\\\"",
+      "from": "text"
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*pr\\s+(?:create|update)\\b.*?--description(?:=|\\s+)'([^']*)'",
+      "from": "text"
+    },
+    {
+      "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*pr\\s+(?:create|update)\\b.*?--description(?:=|\\s+)([^\\s\\\"'][^\\s]*)",
+      "from": "text"
+    },
     {
       "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*comment\\b.*?--file(?:=|\\s+)[\\\"']?([^\\s\\\"']+)",
       "from": "file"

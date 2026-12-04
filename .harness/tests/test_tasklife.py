@@ -584,6 +584,44 @@ class ListTests(LifeCase):
             with mock.patch.object(commands.approval, "is_person", return_value=False):
                 self.assertEqual(commands.close_task(args)["status"], "closed")
 
+    def test_a_stopped_runs_wait_ends_with_the_first_turn_after_it_and_the_next_wait_starts_at_its_own_turn_end(self) -> None:
+        """1.9.3: autorun stopped, the person wrote again, the agent worked and stopped: the wait is a plain `stopped` from that turn end, not `autorun` from the stop (a work-PC task showed 33 min and 3 d 5 h)."""
+        from modules.task import autorun
+
+        self.new("job", "rca")
+        old = "2026-12-01T10:00:00+00:00"
+        with task_ops.locked(self.root, f"{BASE}/job") as data:
+            data["autorun"] = {"state": "on"}
+            with mock.patch.object(autorun, "utc_now", return_value=old):
+                autorun.stop_in(data, "agent", "the order did not start")
+        self.hook(payload("Stop", S1))  # the turn the run stopped in ends
+        first = self.data("job")
+        self.assertEqual((first["waiting"]["why"], first["autorun"]["stopped"]["at"]), ("stopped", old))
+        row = self.listed()["tasks"][0]
+        self.assertEqual((row["waiting_why"], row["waiting_since"]), ("autorun", old), "the first turn end after the stop is the run's wait, from the stop")
+        self.hook(payload("UserPromptSubmit", S1, prompt="continue from batch 8"))
+        self.assertIsNone(self.data("job")["waiting"])
+        self.assertTrue(self.data("job")["autorun"]["stopped"]["answered"])
+        self.hook(payload("Stop", S1))  # the agent worked and stopped again
+        again = self.data("job")
+        row = self.listed()["tasks"][0]
+        self.assertEqual((row["waiting_why"], row["waiting_since"]), ("stopped", again["waiting"]["since"]))
+        self.assertGreater(again["waiting"]["since"], old)
+        self.assertLess(row["waited_s"], 120, "the wait counts from the turn end, not from the stop of the run")
+        self.assertNotIn("autorun", row["waiting"].lower())
+
+    def test_a_stop_of_a_run_nobody_has_answered_keeps_its_wait_through_a_second_stop_mark(self) -> None:
+        """The mark of the same turn written twice (the second Stop of a block) is still the first turn end: the run's wait stays."""
+        from modules.task import autorun
+
+        self.new("job", "rca")
+        with task_ops.locked(self.root, f"{BASE}/job") as data:
+            data["autorun"] = {"state": "on"}
+            autorun.stop_in(data, "agent")
+        self.hook(payload("Stop", S1))
+        self.hook(payload("Stop", S1))
+        self.assertEqual(self.listed()["tasks"][0]["waiting_why"], "autorun")
+
     def test_a_handoff_of_tests_is_what_the_board_says_until_it_is_cleared(self) -> None:
         self.new("job", "test")
         found = self.cli_json("task", "handoff", "tests", "--env", "DEV", "--task", "job")

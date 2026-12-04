@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "version": "1.9.2-beta.1",
-  "released": "2026-11-30",
+  "version": "1.9.2",
+  "released": "2026-12-04",
   "copyright": "Smars Hu",
   "contributors": [
     "Claude Code"

@@ -8,7 +8,7 @@ What changed, one section per minor version, newest on top. The heading names th
 
 To see which version you have: `harness --version`.
 
-## 1.9.2-beta.1 (1.9.0 – 1.9.2-beta.1, 2026-11-30 – 2026-12-03; 1.9.2-beta.1 is a build to try out, 1.9.2 follows)
+## 1.9.2 (1.9.0 – 1.9.2, 2026-11-30 – 2026-12-04)
 
 ### Added
 
@@ -55,7 +55,9 @@ To see which version you have: `harness --version`.
 
 ### Fixed
 
-- **A PowerShell variable before a read was taken for an unknown write** (1.9.2-beta.1): in PowerShell, `$e = "..."; harness kb order ...` set a variable, but the gate read `$e` as a program it could not name and held the whole line for you; with autorun on, the read was refused. The gate now reads `$e = <value>` as an assignment when the terminal is PowerShell: a plain value is remembered, a value that is a command (`$e = sqlcmd ...`) is judged as that call, and what it cannot see through is still held. In bash nothing changed.
+- **Reopening a closed task no longer says "The extension did not start"** (1.9.2): the first message of a new chat is a skill call that Copilot makes itself, and the board took it for the agent's first tool call; while the agent host was still getting the chat ready (about 35 seconds on a slow computer), the board's 30-second wait ran out and it stopped the turn. That call no longer counts as a tool call.
+- **Idle chats are let go without false alarms** (1.9.2): besides the chats in use, the board keeps the 3 most recently used idle chats (`board.chat_spare`, 0–20; the ones waiting for you first), so going back to a recent task answers at once; the rest are let go, the least recently used first. Reading old chats for their ids no longer brings a let-go chat back (it started and ended an extension each time), and when a chat the board let go loses its extension, the task no longer says "The harness extension of this chat stopped" and `harness doctor` no longer warns.
+- **A PowerShell variable before a read was taken for an unknown write** (1.9.2): in PowerShell, `$e = "..."; harness kb order ...` set a variable, but the gate read `$e` as a program it could not name and held the whole line for you; with autorun on, the read was refused. The gate now reads `$e = <value>` as an assignment when the terminal is PowerShell: a plain value is remembered, a value that is a command (`$e = sqlcmd ...`) is judged as that call, and what it cannot see through is still held. In bash nothing changed.
 - **A held command could be judged twice two ways** (1.9.2): the same `sqlcmd` call was held, approved and then refused as unseen; output flags such as `-W -s"|"` made a read look like a write. One call is now judged one way, an approval covers the exact text with its line breaks, and the card shows the command as it will run.
 - **Your approval code never reaches the agent** (1.9.2): the agent waits on its own handle (`W-…`) and cannot read the file of pending codes; you type the code on the card or in your own terminal.
 - **"Do not approve" no longer starts a paid turn** (1.9.2): the refusal and its reason are kept and go with your next message to that chat.

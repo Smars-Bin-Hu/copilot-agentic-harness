@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from core import ahp, redact
 
-from . import mdtree
+from . import mdtree, promptsource
 
 LATEST = 8  # items of `latest`: the newest few steps of a chat (no longer used for a subagent: its row is `sub_summary`, its whole chat `build_all`)
 TEXT_CAP = 200000  # characters of agent text: a guard, not a design limit (a text longer than this is cut and says so)
@@ -655,7 +655,7 @@ def said_item(turn: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     text, was_cut = cut(message.get("text"), TEXT_CAP)
     if not text:
         return None
-    item: Dict[str, Any] = {"id": f"{turn.get('id')}.me", "k": "me", "text": text}
+    item: Dict[str, Any] = {"id": f"{turn.get('id')}.me", "k": "me", "text": text, "source": promptsource.of_turn(turn, message.get("text"))}  # 1.9.3: who said it (person, board, agent), from the one table
     files = [str(entry["label"]) for entry in message.get("attachments") or [] if isinstance(entry, dict) and entry.get("label")]
     if files:
         item["files"] = files

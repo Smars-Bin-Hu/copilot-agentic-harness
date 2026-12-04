@@ -6660,6 +6660,8 @@
   "desk.faces.kind.deliver": "The harness: a reminder to deliver again (the work was delivered before, and you went on talking).",
   "desk.faces.kind.compact": "The harness compacted the chat, because you asked.",
   "desk.faces.kind.relay": "The harness passed on something you asked for: a command to run and report.",
+  "desk.faces.kind.hook": "The harness: a reminder or a message it sent by itself, not you.",
+  "desk.faces.kind.agent": "The agent called a subagent: this is the call message, not you.",
   "desk.faces.open": "Click to read it all.",
   "desk.rounds.gap.wait": "The agent waited for you",
   "desk.rounds.gap.idle": "Nothing happened",

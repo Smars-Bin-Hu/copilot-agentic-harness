@@ -35,9 +35,9 @@ const ROUNDS = (function () {
   const box = h("section", {class: "rd", hidden: "", "aria-label": t("desk.rounds.title")}, h("h3", {class: "rd-title"}, t("desk.rounds.title")), more, rows);
 
   // 1.9.2 (U7; R1): the prompt of a round with its face: the person's on the right in a solid dark bubble, the harness's on the left in a dashed one; the words the board wrapped round the person's own are not shown.
-  function said(prompt) {
-    const found = FACES.speaker(prompt), hx = found.who === "hx";
-    return h("div", {class: "rd-line " + found.who}, hx ? FACES.boardFace("sm") : FACES.personFace("sm"), h("div", {class: "rd-prompt " + found.who}, found.text));
+  function said(prompt, source) {
+    const found = FACES.speaker(prompt, source), hx = found.who === "hx", ag = found.who === "ag";
+    return h("div", {class: "rd-line " + (ag ? "hx" : found.who)}, ag ? FACES.agentFace("sm") : hx ? FACES.boardFace("sm") : FACES.personFace("sm"), h("div", {class: "rd-prompt " + (ag ? "hx" : found.who)}, found.text));
   }
   async function fill(body, n) {
     body.replaceChildren(h("p", {class: "sub"}, spinner()));
@@ -46,11 +46,11 @@ const ROUNDS = (function () {
       const tools = Object.entries(found.tools).map(([name, count]) => (count > 1 ? name + " × " + count : name)).join(", ");
       if (found.compact) {  // a /compact (1.6.113): no message and no answer, only what Copilot did
         const removed = found.compact.removed;
-        body.replaceChildren(said(found.prompt), h("p", {class: "sub"}, removed ? t("desk.rounds.compact", {n: removed}) : t("desk.rounds.compact.some")));
+        body.replaceChildren(said(found.prompt, found.source), h("p", {class: "sub"}, removed ? t("desk.rounds.compact", {n: removed}) : t("desk.rounds.compact.some")));
         return;
       }
       const whole = Array.isArray(found.items) && found.items.some((item) => item.k !== "me") ? LIVE.draw(found.items, found.turn) : null;  // the whole round as the Live feed draws it: every text, thought and call, in order
-      body.replaceChildren(...[said(found.prompt),
+      body.replaceChildren(...[said(found.prompt, found.source),
         whole ? whole : h("div", {class: "rd-line"}, FACES.agentFace("sm"), found.texts.length ? h("div", {class: "rd-text"}, found.texts.map((blocks) => h("div", {class: "rd-part"}, st.draw ? st.draw(blocks) : null))) : h("p", {class: "sub"}, t("desk.rounds.none"))),
         tools && !whole ? h("p", {class: "sub rd-tools"}, t("desk.rounds.tools", {tools})) : null, found.cut ? h("p", {class: "sub"}, t("desk.rounds.cut")) : null].filter(Boolean));
     } catch (error) {
@@ -69,19 +69,19 @@ const ROUNDS = (function () {
       event.stopPropagation();
       if (!back.classList.contains("off")) rewindAsk(rec.item);
     });
-    const said = FACES.speaker(item.head || "");
-    const hx = said.who === "hx";
+    const said = FACES.speaker(item.head || "", item.source);  // 1.9.3: the server's `source` first, the old openings only when it is missing
+    const ag = said.who === "ag", hx = said.who === "hx" || ag;  // an agent's call is drawn on the board's side (dashed, left) with the robot
     const ms = Date.parse(item.at);
     const at = h("span", {class: "rd-at", title: finite(ms) ? FACES.stampFull(ms) : null}, finite(ms) ? clockOf(ms) : "\u2013");
     const dot = h("span", {class: "rd-rail"}, h("i", {class: "rd-dot"}));
-    const face = hx ? FACES.boardFace("sm") : FACES.personFace("sm");
+    const face = ag ? FACES.agentFace("sm") : hx ? FACES.boardFace("sm") : FACES.personFace("sm");
     face.removeAttribute("title");
-    tipped(face, "rd-" + item.n + "-face", () => (hx ? h("div", null, h("div", {class: "st-head"}, t("desk.faces.hx")), h("div", {class: "st-tx"}, t("desk.faces.kind." + said.kind))) : h("div", null, h("div", {class: "st-head"}, personNameOf() || t("menu.you")))));
+    tipped(face, "rd-" + item.n + "-face", () => (hx ? h("div", null, h("div", {class: "st-head"}, t(ag ? "desk.faces.agent" : "desk.faces.hx")), h("div", {class: "st-tx"}, t("desk.faces.kind." + said.kind))) : h("div", null, h("div", {class: "st-head"}, personNameOf() || t("menu.you")))));
     const kind = h("span", {class: "rd-kind"}, hx ? FACES.kindIcon(said.kind, 14) : null);
     const head = h("span", {class: "rd-head"}, said.text || t("desk.rounds.empty"));
     const node = h("details", {class: "rd-row" + (hx ? " hx" : ""), "data-n": String(item.n)}, h("summary", null, at, dot, face, kind, head, count, back), body);
     node.addEventListener("toggle", () => { if (node.open) fill(body, item.n); });
-    rec.node = node; rec.hx = hx; rec.ms = ms;
+    rec.node = node; rec.hx = hx; rec.ag = ag; rec.ms = ms;
     return rec;
   }
   const personNameOf = () => (typeof DATA !== "undefined" && DATA && DATA.serve && typeof DATA.serve.user === "string" ? DATA.serve.user.trim() : "");
@@ -93,7 +93,7 @@ const ROUNDS = (function () {
     if (!before || !after || !finite(before.ms) || !finite(after.ms) || !finite(before.item.seconds)) return null;
     const gap = (after.ms - before.ms) / 1000 - before.item.seconds;
     if (!(gap >= FACES.GAP_S)) return null;
-    const kind = !after.hx || ["go", "compact", "relay"].includes(FACES.speaker(after.item.head || "").kind) ? "wait" : "idle";
+    const kind = !after.hx || (!after.ag && ["go", "compact", "relay"].includes(FACES.speaker(after.item.head || "", after.item.source).kind)) ? "wait" : "idle";
     const node = h("div", {class: "rd-gap is-" + kind, "data-gap": String(after.item.n)}, h("span", {class: "rd-rail"}), h("span", {class: "rd-gw", title: t(kind === "wait" ? "desk.rounds.gap.wait" : "desk.rounds.gap.idle")}, kind === "wait" ? lineSvg(ICONS.hourglass) : null, clock(gap)));
     return node;
   }

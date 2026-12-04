@@ -231,6 +231,7 @@
         ".harness/tests/test_board_embed.py",
         ".harness/tests/test_board_task_shell.py",
         ".harness/tests/test_task_page_faces.py",
+        ".harness/tests/test_promptsource.py",
         ".harness/tests/test_time_words_192.py",
         ".harness/tests/test_board_reply.py",
         ".harness/tests/test_board_wall.py",

@@ -67,9 +67,15 @@ const FACES = (function () {
     ["compact", /^\/compact\s*$/],
     ["relay", /^Run this command and report the output:/],
   ];
-  function speaker(raw) {
+  // 1.9.3: the server says who said a prompt (`source`: person | board | agent, from the one table in promptsource.py: every hook block reason and every text the board sends, in both languages). The pattern list above is
+  // only the fallback for an answer that has no `source` (an older server) and the way to tell which kind of mark a board text gets (`hook` when no opening above knows it).
+  function speaker(raw, source) {
     const text = String(raw === undefined || raw === null ? "" : raw), bare = text.replace(/^\s*\[(ZH|EN)\]\s*/, "");
-    for (const [kind, pattern] of HARNESS) if (pattern.test(bare)) return {who: "hx", kind, text: bare.trim()};
+    const found = HARNESS.find(([, pattern]) => pattern.test(bare));
+    if (source === "person") return {who: "me", kind: "", text: bare};
+    if (source === "agent") return {who: "ag", kind: "agent", text: bare.trim()};
+    if (source === "board") return {who: "hx", kind: found ? found[0] : "hook", text: bare.trim()};
+    if (found) return {who: "hx", kind: found[0], text: bare.trim()};
     return {who: "me", kind: "", text: bare};
   }
   const KIND_PATHS = {
@@ -78,6 +84,8 @@ const FACES = (function () {
     deliver: ["M2.5 5L8 2.5 13.5 5v6L8 13.5 2.5 11z", "M2.5 5L8 7.5 13.5 5M8 7.5v6"],  // a parcel
     compact: ["M3 5h10M5 8h6M7 11h2"],
     relay: ["M2.5 8h9M8.5 4.5L12 8l-3.5 3.5"],
+    hook: ["M8 3v6", "M8 12v.5"],  // a reminder the harness gave the agent at the end of its turn
+    agent: ["M3 4h10v6H8l-3 2.5V10H3z"],  // a call: the agent's message to a subagent
   };
   const KINDS = Object.keys(KIND_PATHS);
   function svgOf(paths, size) {
@@ -274,16 +282,17 @@ const LIVE = (function () {
     if (item.k === "me") {
       // 1.9.2 (U7; R1): who said it is a face, never a word. The person: a round avatar on the right and a solid dark bubble. The harness (the board's own messages: the start, go on after an approval, a delivery reminder,
       // a compaction, a relay): its own mark on the left and a dashed bubble with no fill, one line until it is clicked, a small kind icon in front. The words the board wrapped round the person's own ([ZH]) are not shown.
-      const said = FACES.speaker(item.text);
-      rec.hx = said.who === "hx" ? said.kind : "";
+      const said = FACES.speaker(item.text, item.source);
+      rec.hx = said.who === "me" ? "" : said.kind;  // a text that is not the person's (the board's or the agent's call) is drawn as a dashed bubble on the left
+      rec.ag = said.who === "ag";
       li.classList.add(rec.hx ? "fi-hx" : "fi-you");
       rec.mtx = h("div", {class: "me-tx"});
       if (rec.hx) {
-        rec.face = FACES.boardFace();
-        Status.card(rec.face, () => ({sig: rec.hx, build: () => h("div", {class: "tk-said"}, h("div", {class: "st-head"}, t("desk.faces.hx")), h("div", {class: "sub"}, t("desk.faces.kind." + rec.hx)))}), t("desk.faces.hx"));
+        rec.face = rec.ag ? FACES.agentFace() : FACES.boardFace();
+        Status.card(rec.face, () => ({sig: rec.hx, build: () => h("div", {class: "tk-said"}, h("div", {class: "st-head"}, t(rec.ag ? "desk.faces.agent" : "desk.faces.hx")), h("div", {class: "sub"}, t("desk.faces.kind." + rec.hx)))}), t(rec.ag ? "desk.faces.agent" : "desk.faces.hx"));
         rec.face.removeAttribute("title");
         rec.bub = h("button", {type: "button", class: "hx-bub", "aria-expanded": "false"}, h("span", {class: "hx-k"}, FACES.kindIcon(rec.hx, 14)), h("span", {class: "hx-t"}, rec.mtx));
-        Status.card(rec.bub, () => ({sig: rec.hx, build: () => h("div", {class: "tk-said"}, h("div", {class: "st-head"}, t("desk.faces.hx")), h("div", {class: "sub"}, t("desk.faces.kind." + rec.hx)), h("div", {class: "sub"}, t("desk.faces.open")))}), "");
+        Status.card(rec.bub, () => ({sig: rec.hx, build: () => h("div", {class: "tk-said"}, h("div", {class: "st-head"}, t(rec.ag ? "desk.faces.agent" : "desk.faces.hx")), h("div", {class: "sub"}, t("desk.faces.kind." + rec.hx)), h("div", {class: "sub"}, t("desk.faces.open")))}), "");
         rec.bub.addEventListener("click", () => { rec.mopen = !rec.mopen; paintMe(rec); });
         rec.mfiles = h("div", {hidden: ""}); rec.mall = h("span", {hidden: ""});  // the person's bubble has these; here they stay empty
         body.append(rec.bub);
@@ -570,8 +579,8 @@ const LIVE = (function () {
     rec.sig = sig;
     rec.item = item;
     if (item.k === "me") {
-      const said = FACES.speaker(item.text);  // the words without the wrapper the board put round them
-      rec.face.setAttribute("aria-label", rec.hx ? t("desk.faces.hx") + ": " + said.text.slice(0, 200) : t("menu.you") + ": " + said.text.slice(0, 200));
+      const said = FACES.speaker(item.text, item.source);  // the words without the wrapper the board put round them
+      rec.face.setAttribute("aria-label", rec.hx ? t(rec.ag ? "desk.faces.agent" : "desk.faces.hx") + ": " + said.text.slice(0, 200) : t("menu.you") + ": " + said.text.slice(0, 200));
       setText(rec.mtx, said.text + (item.cut ? " \u2026" : ""));
       if (rec.hx) rec.bub.title = "";
       rec.mfiles.hidden = !item.files;

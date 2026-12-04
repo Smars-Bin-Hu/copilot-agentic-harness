@@ -20,7 +20,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from core import copilot_events, tasks
 
-from . import chatlive, chatstream, mdtree, streamindex
+from . import chatlive, chatstream, mdtree, promptsource, streamindex
 
 FILE_NAME = "transcript.jsonl"
 MAX_ROUNDS = 1000  # the newest
@@ -202,6 +202,12 @@ def head_of(prompt: str) -> str:
     return text if len(text) <= HEAD_CHARS else text[:HEAD_CHARS - 1].rstrip() + "…"
 
 
+def _source_of_head(head: Any) -> str:
+    """1.9.3: who said a round, from its head (the prompt on one line, cut at `HEAD_CHARS`): `person`, `board` or `agent`."""
+    text = str(head or "")
+    return promptsource.source_of(text, cut=text.endswith("\u2026"))
+
+
 def listing(root: Path, task: str) -> List[Dict[str, Any]]:
     """For the list: one short line each, oldest first. `n` is the place of the round: the page asks for the whole round by it. `seconds` and `aiu` (credits) are None when not known.
     A round of the board's own stream is listed from its position index (`streamindex`), without reading the stream's lines; when the index cannot be used, from the file as before."""
@@ -211,12 +217,14 @@ def listing(root: Path, task: str) -> List[Dict[str, Any]]:
             held = _indexed(root, task)
             if held is not None:
                 return [{"n": number, "at": entry["at"], "head": entry["s"]["head"], "tools": entry["s"]["tools"], "replies": entry["s"]["replies"],
-                         "seconds": took({"at": entry["at"], "end": entry["s"]["end"]}), "aiu": None, "compact": False} for number, entry in enumerate(held[1])]
+                         "seconds": took({"at": entry["at"], "end": entry["s"]["end"]}), "aiu": None, "compact": False,
+                         "source": _source_of_head(entry["s"]["head"])} for number, entry in enumerate(held[1])]
         except Exception:  # noqa: BLE001 - a cache: the file is read as before
             pass
         found = of_stream(root, task)
     return [{"n": number, "at": item["at"], "head": head_of(item["prompt"]), "tools": len(item["tools"]), "replies": len(item["texts"]),
-             "seconds": took(item), "aiu": round(item["aiu"], 1) if isinstance(item.get("aiu"), (int, float)) else None, "compact": bool(item.get("compact"))}
+             "seconds": took(item), "aiu": round(item["aiu"], 1) if isinstance(item.get("aiu"), (int, float)) else None, "compact": bool(item.get("compact")),
+             "source": promptsource.source_of(item["prompt"])}
             for number, item in enumerate(found)]
 
 
@@ -225,7 +233,7 @@ def _whole(number: int, item: Dict[str, Any]) -> Dict[str, Any]:
     for name in item["tools"]:
         tools[name] = tools.get(name, 0) + 1
     return {"n": number, "at": item["at"], "prompt": item["prompt"], "texts": [mdtree.parse(text)["blocks"] for text in item["texts"]], "tools": tools, "cut": bool(item.get("cut")),
-            "compact": item.get("compact")}  # {removed}: the messages Copilot summed up; None for a message
+            "compact": item.get("compact"), "source": promptsource.source_of(item["prompt"])}  # {removed}: the messages Copilot summed up; None for a message
 
 
 def one(root: Path, task: str, number: Any) -> Optional[Dict[str, Any]]:

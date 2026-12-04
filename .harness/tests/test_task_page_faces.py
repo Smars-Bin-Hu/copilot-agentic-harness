@@ -55,7 +55,7 @@ class WordsTests(unittest.TestCase):
     def test_the_kinds_the_page_builds_by_name_have_a_sentence_each(self) -> None:
         for language in ("en", "zh"):
             table = messages.table(language)
-            for kind in ("start", "go", "deliver", "compact", "relay"):
+            for kind in ("start", "go", "deliver", "compact", "relay", "hook", "agent"):
                 self.assertIn("desk.faces.kind." + kind, table)
 
     def test_the_foot_says_what_it_is(self) -> None:
@@ -137,7 +137,14 @@ assert.strictEqual(FACES.speaker("[ZH] Please also check order_lines.").text, "P
 assert.strictEqual(FACES.speaker("[EN] Keep it short").who, "me");
 assert.strictEqual(FACES.speaker("[ZH] Approved: x. Run the exact command now").who, "hx");  // wrapped, still the board's
 assert.strictEqual(FACES.speaker(undefined).who, "me");
-assert.deepStrictEqual(FACES.KINDS, ["start", "go", "deliver", "compact", "relay"]);
+assert.deepStrictEqual(FACES.KINDS, ["start", "go", "deliver", "compact", "relay", "hook", "agent"]);
+// 1.9.3: the server's source decides; the opening list is the fallback of an answer with no source
+assert.strictEqual(FACES.speaker("Independent checks are on for task x, and this version", "board").who, "hx");
+assert.strictEqual(FACES.speaker("Independent checks are on for task x, and this version", "board").kind, "hook");
+assert.strictEqual(FACES.speaker("Approved: 2D89DF. Run the exact command now", "board").kind, "go");  // a kind the list knows keeps its mark
+assert.strictEqual(FACES.speaker("Check the review package .workspace/a/REVIEW/round-1", "agent").who, "ag");
+assert.strictEqual(FACES.speaker("Plan approved (PLAN.md). Go on with TODO.md.", "person").who, "me");  // the server said so: the person's own words
+assert.strictEqual(FACES.speaker("Plan approved (PLAN.md). Go on with TODO.md.").who, "hx");  // no source: the old list
 """)
 
     def test_the_chinese_openings_of_the_board_are_known_too(self) -> None:

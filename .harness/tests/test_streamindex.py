@@ -14,7 +14,7 @@ from unittest import mock
 
 import support  # noqa: F401 - puts the engine on the path
 
-from modules.task import chatlive, chatrounds, chatstream, streamindex
+from modules.task import chatlive, chatrounds, chatstream, promptsource, streamindex
 
 TASK = "tasks/idx"
 MAIN = "ahp-chat:/main"
@@ -83,7 +83,8 @@ def stream_lines(seed: int, turns: int = 30, size: int = 200, junk: bool = True)
 def old_listing(root: Path, task: str) -> List[Dict[str, Any]]:
     """What the list was before the index: the rounds of the whole file."""
     return [{"n": number, "at": item["at"], "head": chatrounds.head_of(item["prompt"]), "tools": len(item["tools"]), "replies": len(item["texts"]),
-             "seconds": chatrounds.took(item), "aiu": None, "compact": False} for number, item in enumerate(chatrounds.of_stream(root, task))]
+             "seconds": chatrounds.took(item), "aiu": None, "compact": False,
+             "source": promptsource.source_of(item["prompt"])} for number, item in enumerate(chatrounds.of_stream(root, task))]  # 1.9.3: from the whole prompt; the index gives it from the head
 
 
 class CountingOpen:

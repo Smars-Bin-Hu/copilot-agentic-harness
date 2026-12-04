@@ -6660,6 +6660,8 @@
   "desk.faces.kind.deliver": "Harness：提醒再交付一次（这个任务之前交付过，你又继续聊了）。",
   "desk.faces.kind.compact": "Harness 按你的要求压缩了 chat。",
   "desk.faces.kind.relay": "Harness 转达了你要的一件事：运行一条命令并汇报。",
+  "desk.faces.kind.hook": "Harness：它自己发的提醒或消息，不是你写的。",
+  "desk.faces.kind.agent": "这个 agent 在调用 subagent：这是调用消息，不是你写的。",
   "desk.faces.open": "点击看全文。",
   "desk.rounds.gap.wait": "agent 在等你",
   "desk.rounds.gap.idle": "这段时间没有动静",

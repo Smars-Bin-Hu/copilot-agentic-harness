@@ -10,6 +10,8 @@ from typing import Optional
 
 from support import HarnessTestCase, pre_tool
 
+from core import messages
+
 from modules.gate import approvals, commands, gitcmd
 
 NONE, APPROVE, NEVER = gitcmd.NONE, gitcmd.APPROVE, gitcmd.NEVER
@@ -36,6 +38,7 @@ class ClassifyTests(unittest.TestCase):
             "git worktree list", "git rev-parse --show-toplevel", "git ls-files", "git cat-file -p HEAD", "git log --format=%s | head", "git version",
             "git", "git --version", "git reflog", "git blame a.sql", "git grep -n select", "rg 'git push' docs", 'echo "git commit"', "gh issue list",
             "git -C repo --no-pager diff", "ls -la && git status", "git archive HEAD", "git archive main product | tar -t",
+            "git fetch", "git fetch origin", "git fetch origin main", "git fetch upstream feature/x", "git -C repo fetch origin",
         )
 
     def test_writes_need_approval(self) -> None:
@@ -43,18 +46,126 @@ class ClassifyTests(unittest.TestCase):
             APPROVE, "git add .", 'git commit -m "fix; thing"', "git commit --amend", "git checkout -b feature/x", "git switch -c a", "git switch main",
             "git restore a.sql", "git reset HEAD a.sql", "git stash", "git stash drop", "git merge x", "git rebase -i main", "git cherry-pick abc",
             "git branch newone", "git branch -d old", "git tag v1", "git config user.name x", "git remote add o url", "git worktree add ../x",
-            "git fetch", "git pull", "git clone x", "git init", "git mv a b", "git rm a", "git apply p.diff", "git gc", "git ci", "git $CMD",
+            "git fetch --prune", "git fetch -p", "git fetch --prune-tags", "git fetch --all", "git fetch origin main:main", "git fetch origin 'refs/heads/*:refs/heads/*'", "git fetch https://example.com/x.git",
+            "git push origin feature/x", "git push -u origin feature/x", "git push origin HEAD:feature/x", "git push origin refs/heads/feature/x", "git push origin a b",
+            "git pull", "git clone x", "git init", "git mv a b", "git rm a", "git apply p.diff", "git gc", "git ci", "git $CMD",
             "git -c core.pager=sh log", "git diff --output=x.txt", "git archive --output=x.tar HEAD", "git archive -o x.tar HEAD", "GIT_SSH_COMMAND=x git fetch", "git submodule update",
         )
 
     def test_never_approved(self) -> None:
         self.check(
-            NEVER, "git push", "git push origin main", "git -C repo push", "git push --force", "git push -f", "git push --force-with-lease",
+            NEVER, "git push", "git push origin", "git push origin main", "git -C repo push", "git push --force", "git push -f", "git push --force-with-lease",
+            "git push --force-if-includes origin feature/x", "git push origin +feature/x", "git push -uf origin feature/x", "git push --tags", "git push --delete origin feature/x",
             "git clean -fd", "git clean -f -n", "git reset --hard", "git reset --hard HEAD~1", "git branch -D x", "git branch -d x --force",
             "git checkout -f main", "git checkout --force main", "git switch -f main", "git switch --discard-changes main", "git add -f a",
             "git rm -f a", "git fetch --force", "git worktree remove -f x", "git reflog expire --all", "git reflog delete HEAD@{1}",
             "git filter-branch --all", "git update-ref -d refs/heads/x", "git gc --prune=now", "git prune", "gh pr create", "gh pr merge 3",
         )
+
+    def test_push_to_a_protected_branch_is_never_approved(self) -> None:
+        self.check(
+            NEVER, "git push origin main", "git push origin master", "git push origin develop", "git push origin release/2.1", "git push origin Main", "git push origin refs/heads/main",
+            "git push origin HEAD:main", "git push origin feature/x:main", "git push origin feature/x:refs/heads/release/3", "git push -u origin main", "git push origin feature/x main",
+            "git push origin main feature/x", "git push origin release/2.1/hotfix",
+        )
+        self.check(APPROVE, "git push origin releases", "git push origin feature/main", "git push origin mainline", "git push origin develop-x", "git push origin release")
+
+    def test_a_push_the_gate_cannot_read_with_certainty_is_never_approved(self) -> None:
+        self.check(
+            NEVER, "git push", "git push origin", "git push origin HEAD", "git push -u origin HEAD", "git push origin @", "git push origin 'refs/heads/*:refs/heads/*'", "git push origin feature/*",
+            "git push origin feature/x:", "git push origin feature/x:a:b", "git push origin feature/x:HEAD", "git push origin refs/for/main", "git push origin refs/notes/x", "git push origin 'a b'",
+            "git push origin $B", "git push origin $(git branch --show-current)", "git push --repo=x origin f", "git push --receive-pack=x origin f", "git push -o ci.skip origin f", "git push --exec=x origin f",
+            "git push origin feature/..x", "git push origin feature//x", "git push origin feature/", "git push origin x.lock", "git push origin refs/heads/", "git push origin ^x",
+        )
+
+    def test_tags_deletes_mirrors_and_everything_at_once_are_never_approved(self) -> None:
+        self.check(NEVER, "git push --tags", "git push --follow-tags origin feature/x", "git push origin refs/tags/v1", "git push origin feature/x:refs/tags/v1", "git push origin tags/v1")
+        self.check(NEVER, "git push -d origin feature/x", "git push --delete origin feature/x", "git push origin :feature/x", "git push origin :refs/heads/feature/x")
+        self.check(NEVER, "git push --mirror", "git push --all", "git push --all origin", "git push --prune origin feature/x", "git push origin --mirror")
+
+    def test_a_push_is_read_through_every_way_a_shell_may_hide_it(self) -> None:
+        self.check(NEVER, "bash -c 'git push origin main'", "cd x && git push origin main", "echo $(git push origin main)", "sudo git push origin main", "git -C x push origin main", "GIT_SSH_COMMAND=x git push origin main")
+        self.check(APPROVE, "bash -c 'git push origin feature/x'", "cd x && git push origin feature/x", "git -C x push origin feature/x", "GIT_SSH_COMMAND=x git push origin feature/x", "git -c push.default=nothing push origin feature/x")
+
+    def test_a_changed_protected_list_decides(self) -> None:
+        only = lambda _directory: ["trunk"]  # noqa: E731
+        for command, kind in (("git push origin main", APPROVE), ("git push origin trunk", NEVER), ("git push origin TRUNK", NEVER), ("git push origin release/1", APPROVE), ("git push origin HEAD:trunk", NEVER)):
+            with self.subTest(command):
+                self.assertEqual(gitcmd.classify(command, "", only).kind, kind)
+        wild = lambda _directory: ["hotfix/*", "*-prod"]  # noqa: E731
+        for command, kind in (("git push origin hotfix/9", NEVER), ("git push origin app-prod", NEVER), ("git push origin app-prod2", APPROVE), ("git push origin main", APPROVE)):
+            with self.subTest(command):
+                self.assertEqual(gitcmd.classify(command, "", wild).kind, kind)
+        none = lambda _directory: []  # noqa: E731
+        self.assertEqual(gitcmd.classify("git push origin main", "", none).kind, APPROVE)
+
+    def test_the_protected_list_asked_for_is_the_one_of_the_folder_git_runs_in(self) -> None:
+        seen: list = []
+
+        def lookup(directory: Optional[str]) -> list:
+            seen.append(directory)
+            return ["main"]
+
+        gitcmd.classify("git push origin f", "/a/b", lookup)
+        gitcmd.classify("git -C ../c push origin f", "/a/b", lookup)
+        gitcmd.classify("cd x && git push origin f", "/a/b", lookup)
+        gitcmd.classify("git --git-dir=x push origin f", "/a/b", lookup)
+        self.assertEqual(seen, ["/a/b", "/a/b/../c", None, None])
+
+    def test_head_is_the_current_branch_of_the_folder_git_runs_in(self) -> None:
+        import shutil
+        import subprocess
+
+        if shutil.which("git") is None:
+            self.skipTest("git is not installed")
+        with tempfile.TemporaryDirectory() as folder:
+            def git(*arguments: str, where: str = folder) -> None:
+                subprocess.run(["git", "-C", where, *arguments], check=True, capture_output=True)
+
+            git("init", "-q", "-b", "feature/mine")
+            other = str(Path(folder) / "other")
+            Path(other).mkdir()
+            git("init", "-q", "-b", "main", where=other)
+            self.assertEqual(gitcmd.classify("git push origin HEAD", folder).kind, APPROVE)
+            self.assertEqual(gitcmd.classify("git push -u origin HEAD", folder).kind, APPROVE)
+            self.assertEqual(gitcmd.classify("git push origin HEAD:feature/mine", folder).kind, APPROVE)
+            self.assertEqual(gitcmd.classify("git push origin HEAD", other).kind, NEVER)  # HEAD is main there
+            self.assertIn("main", gitcmd.classify("git push origin HEAD", other).why)
+            self.assertEqual(gitcmd.classify(f"git -C {other} push origin HEAD", folder).kind, NEVER)  # -C moves the repository
+            self.assertEqual(gitcmd.classify("git -C other push origin HEAD", folder).kind, NEVER)
+            self.assertEqual(gitcmd.classify("cd other && git push origin HEAD", folder).kind, NEVER)  # a folder change: HEAD is not read, so not sure
+            self.assertEqual(gitcmd.classify("GIT_DIR=other/.git git push origin HEAD", folder).kind, NEVER)
+            self.assertEqual(gitcmd.classify("git push origin HEAD", "").kind, NEVER)  # no folder known
+            self.assertEqual(gitcmd.classify("git push origin HEAD", str(Path(folder) / "missing")).kind, NEVER)
+            git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "first")
+            git("checkout", "-q", "--detach")
+            self.assertEqual(gitcmd.classify("git push origin HEAD", folder).kind, NEVER)  # a detached HEAD is no branch
+            git("checkout", "-q", "-b", "release/9")
+            self.assertEqual(gitcmd.classify("git push origin HEAD", folder).kind, NEVER)  # the current branch is protected
+            self.assertIn("release/9", gitcmd.classify("git push origin HEAD", folder).why)
+            git("checkout", "-q", "-b", "other-work")
+            git("tag", "v1")
+            self.assertEqual(gitcmd.classify("git push origin v1", folder).kind, NEVER)  # a tag by its bare name
+            self.assertEqual(gitcmd.classify("git push origin other-work", folder).kind, APPROVE)
+
+    def test_two_refspecs_each_must_be_allowed(self) -> None:
+        self.check(APPROVE, "git push origin a b", "git push origin feature/x feature/y")
+        self.check(NEVER, "git push origin a main", "git push origin main a", "git push origin a +b", "git push origin a :b", "git push origin a b:release/1", "git push origin a refs/tags/v1")
+        verdict = gitcmd.classify("git push origin a main")
+        self.assertEqual(verdict.why, messages.text("gate.git.why.protected", branch="main"))
+
+    def test_the_reason_of_a_refusal_says_what_to_do_and_never_sends_the_agent_to_a_terminal(self) -> None:
+        for command in ("git push origin main", "git push", "git push --force origin a", "git push --tags", "git push --delete origin a", "git push --mirror", "git push origin HEAD:a:b"):
+            with self.subTest(command):
+                why = gitcmd.classify(command).why
+                self.assertIn("git push origin <branch>", why)
+        for key in ("protected", "push_unnamed", "push_unclear", "push_force", "push_tag", "push_delete", "push_mirror"):
+            for language in ("en", "zh"):
+                text = messages.table(language)[f"gate.git.why.{key}"]
+                self.assertNotIn("terminal" if language == "en" else "终端", text, key)  # a refusal says why and what to do, and never sends the agent to a person's terminal
+        for language in ("en", "zh"):
+            self.assertNotIn("terminal" if language == "en" else "终端", messages.table(language)["gate.git.never"])
+        self.assertIn("pull request", messages.table("en")["gate.git.why.protected"])
 
     def test_force_letter_means_force_only_where_git_says_so(self) -> None:
         self.check(APPROVE, "git tag -F msg.txt v1", "git config -f file k v", "git commit -F msg.txt", "git commit -m fix")
@@ -227,11 +338,12 @@ class GateGitCommandTests(HarnessTestCase):
         self.assertEqual(self.decision(self.term("git add .")), "deny")
 
     def test_never_approved_commands_have_no_code_and_no_pending_entry(self) -> None:
-        for command in ("git push origin main", "git reset --hard", "git clean -fd", "git branch -D x", "git add -f a", "gh pr create", "git add . && git push"):
+        for command in ("git push origin main", "git push --force origin feature/x", "git push", "git push --tags", "git reset --hard", "git clean -fd", "git branch -D x", "git add -f a", "gh pr create", "git add . && git push"):
             output = self.term(command)
             self.assertEqual(self.decision(output), "deny", command)
-            self.assertIn("永远不能批准", self.reason(output))
+            self.assertIn("被拒绝", self.reason(output))
             self.assertNotIn("approve-command", self.reason(output))
+            self.assertNotIn("终端", self.reason(output))  # a refusal sends nobody to a terminal
         self.assertEqual(approvals.pending(self.root, 10), [])
 
     def test_the_whole_compound_command_is_what_gets_approved(self) -> None:
@@ -271,14 +383,47 @@ class GateGitCommandTests(HarnessTestCase):
         data["cwd"] = self.base
         self.assertEqual(self.decision(self.hook(data)), "deny")
 
-    def test_without_target_repositories_git_is_left_alone(self) -> None:
-        self.configure(False)
-        self.assertEqual(self.term("git commit -m x"), {})
-        self.assertEqual(self.decision(self.term("git push")), "ask")  # the old rule of gate.json
+    def test_a_push_to_a_branch_that_is_not_protected_waits_for_a_person_and_runs_once_after_approval(self) -> None:
+        output = self.term("git push origin feature/x")
+        self.assertEqual(self.decision(output), "deny")
+        self.assertIn("approve-command", self.reason(output))
+        self.approve(self.pending_code())
+        self.assertEqual(self.term("git push origin feature/x"), {})
+        self.assertEqual(self.decision(self.term("git push origin feature/x")), "deny")  # used up
 
-    def test_a_broken_target_policy_leaves_git_alone_and_does_not_crash(self) -> None:
+    def test_fetch_passes_and_a_fetch_that_writes_local_branches_waits(self) -> None:
+        for command in ("git fetch", "git fetch origin", "git fetch origin main"):
+            self.assertEqual(self.term(command), {}, command)
+        self.assertEqual(approvals.pending(self.root, 10), [])
+        for command in ("git fetch --prune", "git fetch origin main:main"):
+            self.assertEqual(self.decision(self.term(command)), "deny", command)
+        self.assertEqual(self.decision(self.term("git fetch --force")), "deny")
+
+    def test_a_protected_branches_setting_of_the_person_decides(self) -> None:
+        file = self.root / ".harness" / "policies" / "target.override.json"
+        file.write_text(json.dumps({"repos": {"x": {"path": str(self.root)}}, "repos_root": "", "protected_branches": ["trunk"]}), encoding="utf-8")
+        self.assertEqual(self.decision(self.term("git push origin trunk")), "deny")
+        self.assertIn("被拒绝", self.reason(self.term("git push origin trunk")))
+        self.assertIn("approve-command", self.reason(self.term("git push origin main")))  # not protected now: it waits
+        file.write_text(json.dumps({"repos": {"x": {"path": str(self.root), "protected_branches": ["only-x"]}}, "repos_root": "", "protected_branches": ["trunk"]}), encoding="utf-8")
+        self.assertIn("approve-command", self.reason(self.term("git push origin trunk")))  # the repository's own list replaces the top one
+        self.assertIn("被拒绝", self.reason(self.term("git push origin only-x")))
+
+    def test_without_target_repositories_the_git_guard_is_on_and_main_is_protected(self) -> None:
+        self.configure(False)
+        self.assertEqual(self.decision(self.term("git commit -m x")), "deny")  # a write waits for a person
+        self.assertIn("approve-command", self.reason(self.term("git commit -m x")))
+        self.assertEqual(self.term("git status"), {})
+        self.assertIn("被拒绝", self.reason(self.term("git push")))  # no ask rule any more: the branch must be named
+        self.assertIn("被拒绝", self.reason(self.term("git push origin main")))
+        self.assertIn("被拒绝", self.reason(self.term("git push origin release/1.2")))
+        self.assertIn("approve-command", self.reason(self.term("git push origin feature/x")))
+
+    def test_a_broken_target_policy_does_not_crash_and_the_default_protected_list_stands(self) -> None:
         (self.root / ".harness" / "policies" / "target.override.json").write_text("{ not json", encoding="utf-8")
-        self.assertEqual(self.term("git commit -m x"), {})  # in the harness folder, naming no other place: as before. A git write in another repository is refused (1.7.38, F2b: test_c13_f2.UnreadableTargetTests)
+        self.assertIn("approve-command", self.reason(self.term("git commit -m x")))  # the guard is always on: a write waits for a person
+        self.assertIn("被拒绝", self.reason(self.term("git push origin main")))
+        self.assertEqual(self.term("git status"), {})
 
     def test_other_gate_denials_still_come_first(self) -> None:
         output = self.term("git add .harness/policies/gate.json && echo x > .harness/policies/gate.json")

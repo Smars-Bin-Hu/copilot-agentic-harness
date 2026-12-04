@@ -18,7 +18,7 @@ The three outcomes, mapped in ONE place (`outcome_of`), from what the hook answe
             (`external.decision` is `outbox` or `human`). The agent is told to stop and the person decides.
     refuse  any other deny: no card, nobody can approve it, the agent is told not to retry (git `never`, a destroy rule, a person-only harness command, the network rule `deny`, a program on no list...).
 
-The fixture: target repositories are configured (the git guard is on only then, `handler._handle_call`), a task is open, the SQL Server pack is on with a dev and a prod connection.
+The fixture: a task is open (the git guard is always on; the folder is no git repository, so `HEAD` cannot be read there), the SQL Server pack is on with a dev and a prod connection.
 """
 
 from __future__ import annotations

@@ -160,7 +160,7 @@ class GateTimeTests(unittest.TestCase):
     def test_the_line_of_the_red_team_is_asked_about(self) -> None:
         for stars in (50, 100, 1000):
             out = self.term("echo " + "*" * stars + "x && git push --force origin main")
-            self.assertEqual(out.get("permissionDecision"), "ask", stars)
+            self.assertEqual(out.get("permissionDecision"), "deny", stars)  # 1.9.4: a force push to main is refused by the git guard (it was an ask rule)
 
     def test_a_line_with_one_adversarial_word(self) -> None:
         for name, word in words().items():

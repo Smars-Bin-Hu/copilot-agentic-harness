@@ -15,6 +15,7 @@ from . import messages
 from . import pace, procenv, procrun
 
 DEFAULT_TIMEOUT = 30
+DEFAULT_PROTECTED = ("main", "master", "develop", "release/*")  # branches the gate never lets an agent push to (target.json: protected_branches)
 PATHS_PER_CALL = 200  # a Windows command line ends near 32 000 characters
 BLOBS_PER_CALL = 400
 

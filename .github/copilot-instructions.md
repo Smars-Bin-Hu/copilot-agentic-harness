@@ -19,7 +19,7 @@ The core rules are in [AGENTS.md](../AGENTS.md). This file adds what applies whi
 
 ## git commands
 
-- With a target repository set up, read-only git commands (`status`, `diff`, `log`, `show`, `branch`) run directly. Other git commands are refused, and the reason has the whole command and a code.
+- Read-only git commands (`status`, `diff`, `log`, `show`, `branch`, `fetch`) run directly. Other git commands are refused, and the reason has the whole command and a code.
 - Tell the user the whole command and the code, and ask the user to run `approve-command` in their own terminal. After the approval, run the same command once more. You cannot approve it yourself.
-- `push`, `gh pr`, `reset --hard`, `clean`, `branch -D` and any force option (`--force`, `-f`) can never be approved and get no code. Stop and tell the user: the user runs them.
+- `git push` of a named branch that is not protected gets a code like any write. A push to a protected branch (`main`, `master`, `develop`, `release/*` by default), any force, tags, deletes, `gh pr`, `reset --hard`, `clean` and `branch -D` can never be approved and get no code: read the reason and push your own branch with `git push origin <branch>` instead.
 - Do not write anything into a `.git` folder.

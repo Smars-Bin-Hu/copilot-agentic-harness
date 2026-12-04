@@ -298,6 +298,10 @@ class TerminalTests(unittest.TestCase):
             with self.subTest(command):
                 self.assertEqual(self.verdict(command), "deny")
 
+    def test_git_is_judged_by_the_git_guard_and_no_longer_by_an_ask_rule(self) -> None:
+        for command in ("git push origin main", "git push --force", "git reset --hard HEAD~1", "git clean -fd", "git branch -D old", "git restore src/a.py"):
+            self.assertEqual(self.verdict(command), "allow", command)  # the rule list does not look at git; `gitcmd` does (test_gate_approval)
+
     def test_ask_list(self) -> None:
         for command in (
             "rm notes.txt",
@@ -307,12 +311,6 @@ class TerminalTests(unittest.TestCase):
             "find . -name '*.pyc' -delete",
             "ls | xargs rm",
             "Remove-Item old.txt",
-            "git push origin main",
-            "git push --force",
-            "git reset --hard HEAD~1",
-            "git clean -fd",
-            "git branch -D old",
-            "git restore src/a.py",
             "curl https://x.example/data.json",
             "wget https://x.example/a.zip",
             "ssh host",
@@ -484,7 +482,7 @@ class GateHookTests(HarnessTestCase):
         self.assertEqual(self.pre("read_file", {"filePath": self.path("README.md")}), {})
         self.assertEqual(self.pre("read_file", {"filePath": self.path(GUARD)}), {})
         self.assertEqual(self.pre("run_in_terminal", {"command": "echo x > README.md"}), {})  # a limit the README admits
-        self.assertEqual(self.decision(self.pre("run_in_terminal", {"command": "git push"})), "ask")
+        self.assertEqual(self.decision(self.pre("run_in_terminal", {"command": "git push"})), "deny")  # 1.9.4: the git guard is always on; a push names its branch
 
     def test_the_scope_applies_to_a_nested_edit_list_and_a_patch(self) -> None:
         inside = self.enter_task()
@@ -601,7 +599,7 @@ class GateHookTests(HarnessTestCase):
         output = self.sdk("Bash", {"command": "rm .harness/registry.json", "description": "x"})
         self.assertEqual(output["permissionDecision"], "deny")
         output = self.sdk("Bash", {"command": "git push", "description": "x"})
-        self.assertEqual(output["permissionDecision"], "ask")
+        self.assertEqual(output["permissionDecision"], "deny")  # 1.9.4: the git guard refuses a push with no branch named
 
     def test_sdk_engine_reads_and_normal_writes_pass(self) -> None:
         self.assertEqual(self.sdk("Read", {"path": self.path(GUARD)}), {})

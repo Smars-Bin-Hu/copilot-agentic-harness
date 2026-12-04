@@ -183,13 +183,6 @@ _JSON = r'''
    },
    {
     "why": {
-     "en": "it rewrites or drops git history, branches or changes that are not committed",
-     "zh": "\u4f1a\u6539\u5199\u6216\u4e22\u5f03 git \u5386\u53f2\u3001\u5206\u652f\u6216\u672a\u63d0\u4ea4\u7684\u6539\u52a8"
-    },
-    "pattern": "\\bgit\\s+(?:push|reset\\s+--hard|clean(?!\\s+(?:-[a-zA-Z]*n[a-zA-Z]*|--dry-run)(?![\\w-]))|checkout\\s+(?:-f|--force)|branch\\s+-D|stash\\s+(?:drop|clear)|restore(?!\\s+--staged)|filter-branch|reflog\\s+expire)\\b"
-   },
-   {
-    "why": {
      "en": "it goes on the network",
      "zh": "\u4f1a\u8054\u7f51"
     },

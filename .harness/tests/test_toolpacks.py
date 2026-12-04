@@ -1873,7 +1873,7 @@ class AdoHostsOfConnections(HarnessTestCase):
         """`curl` is a program that only an address makes a call: a line that names it as a word, or a script that runs it elsewhere, is not held by the rule of listed programs."""
         self.connect()
         (self.root / "fetch.sh").write_text("#!/bin/sh\ncurl -s https://example.com/a\n", encoding="utf-8")
-        for line in ("echo curl", "grep curl notes.txt", "which curl", "python3 -c \"print('curl')\"", "git commit -m 'curl: retry'", "bash fetch.sh", "docker run --rm curlimages/curl --version"):
+        for line in ("echo curl", "grep curl notes.txt", "which curl", "python3 -c \"print('curl')\"", "git log --grep='curl: retry'", "bash fetch.sh", "docker run --rm curlimages/curl --version"):
             self.assertNotEqual(self.term(line), "deny", line)
 
     def test_the_rules_of_the_pack_name_curl_by_address_only(self) -> None:

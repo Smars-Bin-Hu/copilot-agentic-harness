@@ -1,9 +1,10 @@
 {
   "schema_version": 1,
-  "description": "Target repositories: git repositories outside this folder that a task reads from and promotes into. Put your own values in target.override.json. repos_root: a folder whose subfolders that are git repositories are the targets (named after the folder). repos: name -> {path, base_ref, refused_paths} for a repository elsewhere or settings for a found one. base_ref: the branch files are read from. refused_paths: paths promote never writes in a target (git-style globs).",
+  "description": "Target repositories: git repositories outside this folder that a task reads from and promotes into. Put your own values in target.override.json. repos_root: a folder whose subfolders that are git repositories are the targets (named after the folder). repos: name -> {path, base_ref, refused_paths} for a repository elsewhere or settings for a found one. base_ref: the branch files are read from. refused_paths: paths promote never writes in a target (git-style globs). protected_branches: git-style globs (case does not matter) of branches the gate never lets an agent push to; the default list is main, master, develop and release/*; repos.<name>.protected_branches replaces the list for one repository.",
   "repos_root": "",
   "repos": {},
   "base_ref": "main",
   "refused_paths": [".git/**"],
+  "protected_branches": ["main", "master", "develop", "release/*"],
   "git_timeout_seconds": 30
 }

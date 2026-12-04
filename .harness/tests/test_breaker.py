@@ -158,7 +158,7 @@ class BreakerHookTests(HarnessTestCase):
     def test_ask_is_not_counted(self) -> None:
         self.prompt()
         for _ in range(5):
-            output = self.tool("run_in_terminal", {"command": "git push"})
+            output = self.tool("run_in_terminal", {"command": "rm notes.txt"})
             self.assertEqual(output["permissionDecision"], "ask")
             self.assertNotIn("同一个拒绝", output["permissionDecisionReason"])
 

@@ -4,6 +4,8 @@ Policy `target.json` (override: `target.override.json`):
   repos_root  a folder; every subfolder that is a git repository is a target, named after the folder
   repos       name -> {path?, base_ref?, refused_paths?}: a repository elsewhere, or settings for a found one
   base_ref    the branch files are read from (default main)
+  protected_branches  git-style globs (case does not matter): branches the gate never lets an agent push to (default main, master, develop, release/*);
+              `repos.<name>.protected_branches` replaces the list for one repository
 
 A repository with `knowledge_base: true` is the team's knowledge base (M8-7): promote writes it straight onto its base
 branch and commits once, instead of making a branch and leaving the commit to the person. Reads of its files are
@@ -31,9 +33,11 @@ REPO_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 DEFAULT_GIT_TIMEOUT = 30
 BRANCH = re.compile(r"^feature/[A-Za-z0-9_]{1,60}$")
 REGULAR_FILE_MODES = ("100644", "100755")
+DEFAULT_PROTECTED = gitread.DEFAULT_PROTECTED
 LONG_PATH_WARNING = 90  # characters; a request folder and a repository path add about 150 more, Windows stops at 260
 
 _PATHS = {"type": "array", "items": {"type": "string", "minLength": 1}}
+_PATTERNS = {"type": "array", "items": {"type": "string", "minLength": 1}}
 POLICY_SCHEMA = {
     "type": "object",
     "required": ["schema_version", "repos_root", "repos", "base_ref", "refused_paths"],
@@ -44,13 +48,14 @@ POLICY_SCHEMA = {
             "type": "object",
             "additionalProperties": {
                 "type": "object",
-                "properties": {"path": {"type": "string"}, "base_ref": {"type": "string", "minLength": 1}, "refused_paths": _PATHS, "knowledge_base": {"type": "boolean"}},
+                "properties": {"path": {"type": "string"}, "base_ref": {"type": "string", "minLength": 1}, "refused_paths": _PATHS, "knowledge_base": {"type": "boolean"}, "protected_branches": _PATTERNS},
                 "additionalProperties": False,
             },
         },
         "base_ref": {"type": "string", "minLength": 1},
         "refused_paths": _PATHS,
         "git_timeout_seconds": {"type": "integer", "minimum": 1},
+        "protected_branches": _PATTERNS,
     },
 }
 
@@ -65,6 +70,7 @@ class Repo:
     base_ref: str
     refused_paths: List[str] = field(default_factory=list)
     knowledge_base: bool = False  # promote commits onto the base branch; reads are logged
+    protected_branches: List[str] = field(default_factory=lambda: list(DEFAULT_PROTECTED))  # the gate never lets an agent push to these
 
 
 @dataclass
@@ -73,6 +79,7 @@ class Targets:
     repos: Dict[str, Repo]
     problems: List[str]
     timeout: int = DEFAULT_GIT_TIMEOUT
+    protected_branches: List[str] = field(default_factory=lambda: list(DEFAULT_PROTECTED))
 
     def names(self) -> List[str]:
         return sorted(self.repos)
@@ -112,6 +119,7 @@ def load(root: Path) -> Targets:
     validate_policy(policy)
     timeout = policy.get("git_timeout_seconds", DEFAULT_GIT_TIMEOUT)
     base_ref, refused = policy["base_ref"], list(policy["refused_paths"])
+    protected = list(policy.get("protected_branches", DEFAULT_PROTECTED))
     problems: List[str] = []
     repos: Dict[str, Repo] = {}
     base = policy["repos_root"].strip()
@@ -122,14 +130,14 @@ def load(root: Path) -> Targets:
         else:
             for child in sorted(folder.iterdir(), key=lambda item: item.name.lower()):
                 if REPO_NAME.match(child.name) and is_repo(child):
-                    repos[child.name] = Repo(child.name, child, base_ref, list(refused))
+                    repos[child.name] = Repo(child.name, child, base_ref, list(refused), protected_branches=list(protected))
     for name, entry in policy["repos"].items():
         if entry.get("path", "").strip():
             location = expand(entry["path"], root)
             if not is_repo(location):
                 problems.append(messages.text("target.not_git", name=name, location=location))
                 continue
-            repos[name] = Repo(name, location, base_ref, list(refused))
+            repos[name] = Repo(name, location, base_ref, list(refused), protected_branches=list(protected))
         elif name not in repos:
             problems.append(messages.text("target.no_path", name=name))
             continue
@@ -137,7 +145,30 @@ def load(root: Path) -> Targets:
         repo.base_ref = entry.get("base_ref", repo.base_ref)
         repo.refused_paths = list(entry.get("refused_paths", repo.refused_paths))
         repo.knowledge_base = bool(entry.get("knowledge_base", False))
-    return Targets(configured=bool(base or policy["repos"]), repos=repos, problems=problems, timeout=timeout)
+        repo.protected_branches = list(entry.get("protected_branches", repo.protected_branches))
+    return Targets(configured=bool(base or policy["repos"]), repos=repos, problems=problems, timeout=timeout, protected_branches=protected)
+
+
+def protected_for(found: Optional[Targets], directory: Optional[str]) -> List[str]:
+    """The protected branch patterns for a push made in `directory` (the repository that holds it, else the top-level list). With no directory (the place is not known) every list there is counts: the strictest reading. Never raises."""
+    try:
+        if found is None:
+            return list(DEFAULT_PROTECTED)
+        if directory is None:
+            merged = list(found.protected_branches)
+            for repo in found.repos.values():
+                merged += [item for item in repo.protected_branches if item not in merged]
+            return merged
+        here = os.path.realpath(directory)
+        best: Optional[Repo] = None
+        for repo in found.repos.values():
+            base = os.path.realpath(str(repo.path))
+            if here == base or here.startswith(base.rstrip(os.sep) + os.sep):
+                if best is None or len(str(repo.path)) > len(str(best.path)):
+                    best = repo
+        return list(best.protected_branches if best else found.protected_branches)
+    except Exception:  # noqa: BLE001 - the strictest list that is always there
+        return list(DEFAULT_PROTECTED)
 
 
 def diagnose(root: Path, error: BaseException) -> Tuple[str, str]:

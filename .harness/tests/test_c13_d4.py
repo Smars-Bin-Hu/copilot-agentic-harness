@@ -255,7 +255,7 @@ class AdoWebCallTests(HarnessTestCase):
         self.assertEqual(self.term('irm https://dev.azure.com/x -Headers @{A="b"; C="d"}'), "ask")
 
     def test_the_word_alone_holds_nothing(self) -> None:
-        for line in ("echo wget", "grep irm notes.txt", "which wget", "git commit -m 'wget: retry'", "python3 -c \"print('iwr')\"", "docker run --rm busybox wget --help"):
+        for line in ("echo wget", "grep irm notes.txt", "which wget", "git log --grep='wget: retry'", "python3 -c \"print('iwr')\"", "docker run --rm busybox wget --help"):
             self.assertNotEqual(self.term(line), "deny", line)
 
     def test_the_rules_are_valid_and_name_the_programs_by_address_only(self) -> None:

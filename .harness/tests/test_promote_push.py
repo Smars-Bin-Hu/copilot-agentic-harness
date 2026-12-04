@@ -323,9 +323,9 @@ class StaysOpenTests(PushCase):
         self.assertNotIn("promoted", self.data(self.last)["deliver"])
 
     def test_the_words_when_nothing_was_pushed(self) -> None:
-        data = {"deliver": {"promoted": True}, "promote": {"state": "done", "pushed": False, "push_error": "x"}}
+        data = {"deliver": {"promoted": True}, "promote": {"state": "done", "branch": "feature/x", "pushed": False, "push_error": "x"}}
         self.assertEqual(tasklife.waiting_text(data, "accept"), messages.text("task.waiting.accept.failed"))
-        data["promote"] = {"state": "done", "pushed": False}
+        data["promote"] = {"state": "done", "branch": "feature/x", "pushed": False}
         self.assertEqual(tasklife.waiting_text(data, "accept"), messages.text("task.waiting.accept.committed"))
         self.assertEqual(tasklife.waiting_text({"deliver": {}}, "accept"), messages.text("task.waiting.accept"))
 

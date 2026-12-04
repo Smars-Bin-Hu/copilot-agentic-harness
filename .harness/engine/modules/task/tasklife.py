@@ -638,18 +638,20 @@ def set_waiting(root: Path, task: str, mark: Optional[Dict[str, Any]]) -> None:
 
 
 def promoted_wait(data: Dict[str, Any], why: str) -> str:
-    """1.9.4: `pushed`, `committed` or `failed` while the task waits for the Accept the promote left (not the agent's own delivery); else "". The pages draw it as the small second word of the wait."""
-    if why != "accept" or not isinstance(data.get("deliver"), dict) or not data["deliver"].get("promoted"):
-        return ""
-    record = data.get("promote") or {}
+    """1.9.4: `pushed`, `committed` or `failed` while a promoted task waits for the Accept; else "". The pages draw it as the small second word of the wait."""
+    record = data.get("promote") if isinstance(data.get("promote"), dict) else {}
+    if why != "accept" or record.get("state") != "done" or not record.get("branch"):
+        return ""  # the agent's own delivery after a promote (a pull request done) is still the Accept of work that is pushed
     return "pushed" if record.get("pushed") else "failed" if record.get("push_error") else "committed"
 
 
 def waiting_text(data: Dict[str, Any], why: str) -> str:
     if not why:
         return ""
-    if promoted_wait(data, why):  # the promote left it waiting: where the work is says it
-        return messages.text("task.waiting.accept." + promoted_wait(data, why))
+    after = promoted_wait(data, why)
+    if after:  # the promote left it waiting: where the work is says it
+        key = "task.waiting.accept." + after
+        return messages.text(key)
     text = messages.text(f"task.waiting.{why}")
     if why in HANDOFFS and (data.get("handoff") or {}).get("env"):
         text += say("note.brackets", text=data["handoff"]["env"])

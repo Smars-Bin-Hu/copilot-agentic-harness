@@ -84,9 +84,9 @@ class DeliverTests(AcceptCase):
         self.assertEqual(self.data(".workspace/sandbox/tasks/look")["status"], "open", "delivered, not closed: the person accepts it on the board")
         self.assertEqual(self.data(".workspace/sandbox/tasks/look")["deliver"]["summary"], "answered")
 
-    def test_a_promoted_development_task_is_accepted_by_its_promote_not_delivered(self) -> None:
-        self.promoted()
-        self.assertIn("promote", self.refused("task", "deliver", "--task", NAME, "--summary", "done"))
+    def test_a_promoted_development_task_may_be_delivered_again(self) -> None:
+        self.promoted()  # 1.9.4: the promote no longer closes the task: the agent may go on and deliver (a pull request, review comments)
+        self.assertTrue(self.deliver("--summary", "done")["delivered"])
 
     def test_steps_of_the_todo_not_ticked_stop_it_unless_it_says_why(self) -> None:
         self.new(kind="test")
@@ -358,11 +358,12 @@ class PromoteLeavesTheTaskOpenTests(AcceptCase):
         self.assertFalse(hasattr(accept, "sweep"))
         self.assertFalse(hasattr(self.board(), "close_promoted"))
         board = self.board()
-        board.rows()
-        self.assertEqual(self.data()["status"], "open")  # a board that looks at the rows closes nothing
+        calls = iter([False, True])
+        board.sweep_loop(wait=lambda _seconds: next(calls))  # a look of the board on its own clock closes nothing
+        self.assertEqual(self.data()["status"], "open")
         view = accept.view(self.data())
         self.assertEqual(view["promoted"]["branch"], self.data()["branch"])
-        row = taskboard.board_rows(self.root, False, 0, None, rewrite=False, hold=False)[0]["tasks"][0]
+        row = taskboard.board_rows(self.root, False, 0, ["accept", "close"], rewrite=False, hold=False)[0]["tasks"][0]
         self.assertEqual(row["waiting"], messages.text("task.waiting.accept.committed"))  # the test repositories have no remote
         self.assertIn("accept", [item["action"] for item in row["actions"]])
 

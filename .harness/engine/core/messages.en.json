@@ -853,7 +853,7 @@
   "promote.not_approved": "The user has not approved this promote plan yet. Tell the user to read the diff in the editor, press \"{@board.action.approve-promote}\" on the task page and type the code. You cannot run it yourself. Run task promote when the user says it is approved.",
   "promote.done.kb.local": "Knowledge base {name} was written straight into {base_ref} and committed ({commit}). It has no remote, so there is nothing to push. ",
   "promote.done.patch": "The patch is at {patch}.",
-  "promote.done.person": " The files are written back and committed. The task stays open until the user presses Accept on the board. Do not run `task close`, and do not ask whether to close it.",
+  "promote.done.person": " The files are promoted and committed. The task stays open until the user presses Accept on the board. Do not run `task close`, and do not ask whether to close it.",
   "promote.approve.none": "There is no --dry-run plan yet, or it was promoted already. Let the agent run task promote --dry-run first.",
   "promote.approve.changed": "DEV/ or the repository changed after the dry run. Let the agent run task promote --dry-run again, then come back to approve.",
   "promote.screen.head": "Task {task} (round {round}). These files will be promoted:",

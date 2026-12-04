@@ -360,7 +360,7 @@ class PromoteTests(TaskCase):
         self.assertIn("变了", self.run_cli("task", "promote", ok=False)["stderr"])
         self.assertEqual(porcelain(self.repo_b), [])
 
-    def test_promote_writes_a_new_branch_and_commits_nothing(self) -> None:
+    def test_promote_writes_a_new_branch_and_commits_it(self) -> None:
         self.ready()
         self.run_cli("task", "fetch", "repo_b/src")
         self.dev("repo_b/src/a.sql", "select 1, 2;\n")
@@ -373,8 +373,9 @@ class PromoteTests(TaskCase):
         result = self.run_cli("task", "promote")
         self.assertEqual(result["dry_run"], False)
         self.assertEqual(run_git(self.repo_b, "symbolic-ref", "--short", "HEAD"), self.branch())
-        self.assertEqual(porcelain(self.repo_b), [" D src/b.sql", " M src/a.sql", "?? src/new/"])
-        self.assertEqual(run_git(self.repo_b, "rev-parse", "HEAD"), self.main_commit(self.repo_b))  # no commit
+        self.assertEqual(porcelain(self.repo_b), [])  # 1.9.4: committed on the branch
+        self.assertEqual(run_git(self.repo_b, "rev-parse", "HEAD~1"), self.main_commit(self.repo_b))  # one commit on top of main
+        self.assertEqual(sorted(run_git(self.repo_b, "show", "--name-status", "--format=", "HEAD").splitlines()), ["A\tsrc/new/c.sql", "D\tsrc/b.sql", "M\tsrc/a.sql"])
         self.assertEqual((self.repo_b / "src" / "a.sql").read_text(encoding="utf-8"), "select 1, 2;\n")
         self.assertEqual(porcelain(self.repo_a), [])
         data = self.data()
@@ -400,7 +401,7 @@ class PromoteTests(TaskCase):
         self.run_cli("task", "promote", "--dry-run")
         self.approve_promote()
         self.run_cli("task", "promote")
-        self.assertEqual(porcelain(self.repo_b), [" M src/a.sql"])
+        self.assertEqual(porcelain(self.repo_b), [])  # committed (1.9.4)
         self.assertEqual((self.repo_b / "src" / "a.sql").read_bytes(), b"select 1, 2;\n")
         self.assertEqual((self.repo_b / "src" / "b.sql").read_bytes(), b"select 2;\r\n")
 
@@ -450,7 +451,7 @@ class PromoteTests(TaskCase):
         self.approve_promote(out=screen)
         self.assertIn("不 promote（直接放在 DEV/ 根目录，不属于任何仓库）：upsert.sql、verify.sql", screen.getvalue())
         self.run_cli("task", "promote")
-        self.assertEqual(sorted(porcelain(self.repo_b)), [" M src/a.sql", "?? src/new/"])
+        self.assertEqual(sorted(porcelain(self.repo_b)), [])  # committed (1.9.4)
         self.assertFalse((self.repo_b / "upsert.sql").exists())
         self.assertTrue(self.dev("upsert.sql").is_file())  # it stays where the agent put it
 
@@ -469,7 +470,7 @@ class PromoteTests(TaskCase):
                 raise OSError("disk full")
             return real(root, found, repo, branch, written)
 
-        with mock.patch.object(promote_target, "write_repo", failing):
+        with mock.patch.object(promote_target, "write_repo", failing), mock.patch.object(promote_target, "commit_direct", lambda *args, **keywords: None):  # files written, not committed: the recovery of a failed commit
             with self.assertRaises(CommandError) as caught:
                 task_ops.run_promote(self.root, TASK, False)
         self.assertIn("task recover --task", str(caught.exception))
@@ -560,7 +561,7 @@ class RoundAndReportTests(TaskCase):
     def test_after_a_promote_starting_again_opens_a_new_round_with_a_new_plan(self) -> None:
         self.promoted()
         self.run_cli("task", "close")
-        run_git(self.repo_b, "commit", "-qam", "the person commits")
+        pass  # the promote commits (1.9.4): nothing is left for the person to commit
         run_git(self.repo_b, "switch", "-q", "main")
         result = self.open()
         self.assertEqual((result["round"], result["new_round"], result["plan_approved"], result["branch"]), (2, True, False, self.branch() + "_r2"))
@@ -584,7 +585,7 @@ class RoundAndReportTests(TaskCase):
 
         self.promoted()
         self.run_cli("task", "close")
-        run_git(self.repo_b, "commit", "-qam", "the person commits")
+        pass  # the promote commits (1.9.4): nothing is left for the person to commit
         run_git(self.repo_b, "switch", "-q", "main")
         self.open()
         entry = self.data()["rounds"][0]
@@ -613,7 +614,7 @@ class RoundAndReportTests(TaskCase):
 
         self.promoted()
         self.run_cli("task", "close")
-        run_git(self.repo_b, "commit", "-qam", "the person commits")
+        pass  # the promote commits (1.9.4): nothing is left for the person to commit
         run_git(self.repo_b, "switch", "-q", "main")
         self.open()
         path = self.root / TASK / ".task" / "task.json"

@@ -15,7 +15,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Dict, List
 
-from core import config, messages, outbox, redact, tasks
+from core import config, gitcard, messages, outbox, redact, tasks
 
 from . import tasklife, taskdesk
 
@@ -40,7 +40,13 @@ def calls_of(root: Path, task: str) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
     for item in outbox.pending_for(root, task)[:CALLS_MAX]:
         try:
-            said = " · ".join(taskdesk.call_words(str(item["command"]), systems.get(item.get("system", "")) or {}, folder, root, systems)["says"])
+            if gitcard.is_git(item):
+                said = gitcard.line(item)  # 1.9.4 (G): what it does, the repository, the branch: the same title as the card, with where
+            else:
+                words = taskdesk.call_words(str(item["command"]), systems.get(item.get("system", "")) or {}, folder, root, systems)
+                said = " · ".join(words["says"])
+                repo = str((words.get("facts") or {}).get("repo") or "")
+                said = f"{said} · {repo}" if said and repo and repo not in said else said  # a type that shows a `repo` fact says where on the row too
         except Exception:  # noqa: BLE001 - the words are help
             said = ""
         draft = outbox.draft_of(item)

@@ -38,7 +38,38 @@ const CALLVIEW = (function () {
   const zoneFact = (zone, note, system, env, why) => (ZONE_WORDS[zone] ? h("span", {class: "tk-fact"}, h("span", {class: "k"}, t("desk.outbox.zone")), system ? [h("b", null, system), env && env !== "none" ? [" ", tag(env, "hot")] : null, " "] : null,
     h("span", {class: "unnamed", title: t(ZONE_WORDS[zone][1], {what: note || "-"}) + (why && zone === "ask" ? "\n" + t("desk.outbox.zone.why", {why}) : "")}, t(ZONE_WORDS[zone][0]), " ", h("span", {class: "why"}, "?"))) : null);  // the statement as it was written, and, when the type says it, what is wrong with it (F3 U2)
   const systemFact = (system, env) => h("span", {class: "tk-fact"}, h("span", {class: "k"}, t("desk.outbox.system")), h("b", null, system), env && env !== "none" ? [" ", tag(env, "hot")] : null);
+  // A git change (1.9.4): the facts of the repository, not of a connection: what (the subcommand), repo, branch (a push says it is not on the protected list, with the list on hover), where it comes from or goes to.
+  const cap = (text) => String(text || "").charAt(0).toUpperCase() + String(text || "").slice(1);
+  function gitFacts(item) {
+    const git = item.git;
+    const safe = git.push && git.protected ? h("span", {class: "tk-safe", title: t("desk.git.safe.tip", {list: (git.patterns || []).join(", ") || "-"})}, "\u2713 " + t("desk.git.safe")) : null;
+    return h("div", {class: "tk-call-facts tk-git-facts"},
+      factSpan(t("desk.outbox.what"), git.verb, false, git.verb),
+      factSpan(t("desk.git.fact.repo"), git.repo),
+      git.branch ? h("span", {class: "tk-fact"}, h("span", {class: "k"}, t("desk.git.fact.branch")), h("code", {title: git.branch}, git.branch), safe) : null,
+      git.push ? factSpan(t("desk.git.fact.to"), git.remote) : factSpan(t("desk.git.fact.from"), git.from));
+  }
+  // The line a type puts under the facts when something must be seen before the person approves (the `note` of its `say` rule: a merge runs the pipeline of its target): highlighted, not part of the title.
+  const noteLine = (item) => (item.note && !manyWrites(item) ? h("p", {class: "tk-call-note", role: "note"}, item.note) : null);
+  // What a git change shows beside its facts (1.9.4): why it waits, the commits a push sends (at most five; the rest folded), and that a push does not merge.
+  function gitBody(item) {
+    const git = item.git;
+    if (!git) return null;
+    const commit = (one) => h("li", null, h("code", {class: "sha"}, one.sha), " ", h("span", {class: "subject", title: one.subject}, one.subject));
+    const goes = git.push ? h("div", {class: "tk-call-body tk-goes"},
+      h("div", {class: "tk-body-h"}, h("b", null, t("desk.git.goes")), " ", h("span", {class: "sub"}, git.commits.length ? t(git.total === 1 ? "desk.git.goes.one" : "desk.git.goes.n", {n: git.total}) + (git.capped ? "+" : "") : "")),
+      git.commits.length ? h("ul", {class: "tk-commits"}, git.commits.map(commit)) : h("p", {class: "sub tk-goes-none"}, t("desk.git.goes.none")),
+      git.folded && git.folded.length ? h("details", {class: "tk-raw"}, h("summary", null, t("desk.git.goes.more", {n: git.more})), h("ul", {class: "tk-commits"}, git.folded.map(commit))) : null) : null;
+    return [
+      git.why ? h("p", {class: "tk-git-why"}, h("b", null, t("desk.git.why") + ": "), cap(git.why)) : null,
+      goes,
+      git.push ? h("p", {class: "sub tk-git-note"}, git.base ? t("desk.git.push.note", {base: git.base}) : t("desk.git.push.note.nobase")) : null];
+  }
+  // The command that will run: shown in a box for a change (it is short and the person reads it), folded under "Raw command" for a push, whose card is about the commits.
+  const gitCommand = (item) => (item.git.push ? h("details", {class: "tk-raw"}, h("summary", null, t("desk.outbox.raw")), h("pre", {class: "cmd-script one"}, item.command)) :
+    h("div", {class: "tk-call-body tk-git-cmd"}, h("div", {class: "tk-body-h"}, h("b", null, t("desk.git.cmd"))), h("pre", {class: "tk-body-text", tabindex: "0"}, item.command)));
   function callFacts(item) {
+    if (item.git) return gitFacts(item);
     const verb = known("desk.outbox.verb." + item.verb, item.verb);
     const many = manyWrites(item);
     const reaches = item.reaches && item.reaches.length > 1 ? item.reaches : null;  // a line on more than one system names each of them (1.7.38)
@@ -88,8 +119,9 @@ const CALLVIEW = (function () {
     // The code, as a chip: a click copies it, puts it in the card's box and closes the window, so Approve is the next press.
     const codeChip = h("button", {type: "button", class: "ev code-chip", title: t("desk.outbox.code_tip")}, item.code);
     const top = SERVE.head(t("desk.outbox.window"), {sub: t("desk.outbox.asked", {at: timeWords(item.created_at)}), x: false});  // (forms) the window's head and foot in the new look; what it shows is unchanged
-    const view = SERVE.dialog([top.node, sayLine(item), callFacts(item), h("p", {class: "sub"}, codeChip),
+    const view = SERVE.dialog([top.node, sayLine(item), callFacts(item), noteLine(item), h("p", {class: "sub"}, codeChip),
       h("div", {class: "win-body"},  // one scrolling body (both ways); the blocks in it scroll sideways only; the buttons stay in view
+        gitBody(item),
         manyWrites(item) ? null : bodyBlock(item),
         typeof STMTS !== "undefined" ? STMTS.block(item.stmts) : null,
         item.layout ? h("div", {class: "cmd-scroll flat"}, commandNodes(item.layout)) : null,
@@ -100,5 +132,5 @@ const CALLVIEW = (function () {
     close.addEventListener("click", () => { view.close(); if (onClose) onClose(item); });
     codeChip.addEventListener("click", () => { navigator.clipboard.writeText(item.code).then(() => {}, () => {}); view.close(); if (onCode) onCode(item.code); });
   }
-  return {open, callBody, commandNodes, sqlNodes, callFacts, sayLine, bodyBlock, rawFold, manyWrites, scriptsOf};
+  return {open, callBody, commandNodes, sqlNodes, callFacts, sayLine, bodyBlock, rawFold, manyWrites, scriptsOf, noteLine, gitBody, gitCommand};
 })();

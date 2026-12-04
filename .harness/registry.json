@@ -410,6 +410,7 @@
         ".harness/tests/test_gate_security.py",
         ".harness/tests/gate_security/",
         ".harness/tests/test_ado_pr.py",
+        ".harness/tests/test_git_card.py",
         ".harness/tests/test_connection_find.py",
         ".harness/tests/test_readyitems.py",
         ".harness/tests/test_c13_d5.py",

@@ -1,4 +1,4 @@
-"""ado 0.4.16: pull request commands. The gate judges each one (reads pass, writes are held on the board, a bypass of the branch policies is refused), the held card names what it needs,
+"""ado 0.4.17: pull request commands. The gate judges each one (reads pass, writes are held on the board, a bypass of the branch policies is refused), the held card names what it needs,
 and the program sends the right requests to a stand-in server."""
 
 from __future__ import annotations
@@ -104,17 +104,18 @@ class AdoPrGate(TaskCase):
         systems = config.policy_or_empty(self.root, "tools")["systems"]
         create = taskdesk.call_words('ado pr create --repo orders --source feature/late-files --target main --title "Handle late files" --description "Waits for the file.\\nChecked." --work-item 300105 --draft', systems["ado"], self.root, self.root)
         self.assertEqual(create["say"], "新建 pull request：feature/late-files -> main")
-        self.assertEqual(create["facts"], {"source": "feature/late-files", "target": "main", "title": "Handle late files", "repo": "orders", "work item": "300105"})
+        self.assertEqual(create["facts"], {"source": "feature/late-files", "target": "main", "title": "Handle late files", "repo": "orders", "workitem": "300105"})
         withwho = taskdesk.call_words("ado pr create --repo orders --source a --target main --title t --work-item 5 --required-reviewer ana.dev@acme.example --reviewer 'Ben Lee'", systems["ado"], self.root, self.root)
-        self.assertEqual((withwho["facts"]["reviewers"], withwho["facts"]["required reviewers"]), ("Ben Lee", "ana.dev@acme.example"), "the card says which are required")
+        self.assertEqual((withwho["facts"]["reviewers"], withwho["facts"]["required"]), ("Ben Lee", "ana.dev@acme.example"), "the card says which are required")
         named = taskdesk.call_words('ado pr create --repo orders --source a --target main --title t --work-item 5 --reviewer "Lee, Morgan"', systems["ado"], self.root, self.root)
         self.assertEqual(named["facts"]["reviewers"], "Lee, Morgan")
         self.assertEqual(create["body"]["text"], "Waits for the file.\nChecked.")
         done = taskdesk.call_words("ado pr complete 12 --target main --merge-type squash --delete-source", systems["ado"], self.root, self.root)
-        self.assertEqual(done["say"], "合并 pull request 12 到 main。合并到 main 会触发 main 的 pipeline")
+        self.assertEqual(done["say"], "合并 pull request 12 到 main")
+        self.assertEqual(done["note"], "合并到 main 会触发 main 的 pipeline")  # 1.9.4: the warning is a line of its own under the facts, not part of the title
         self.assertEqual(done["facts"], {"pr": "12", "target": "main", "merge": "squash"})
         link = taskdesk.call_words("ado pr link 12 --work-item 300105", systems["ado"], self.root, self.root)
-        self.assertEqual((link["say"], link["facts"]), ("把 pull request 12 关联到 work item 300105", {"pr": "12", "work item": "300105"}))
+        self.assertEqual((link["say"], link["facts"]), ("把 pull request 12 关联到 work item 300105", {"pr": "12", "workitem": "300105"}))
         text = taskdesk.call_words("ado pr comment 12 --text 'Checked on DEV'", systems["ado"], self.root, self.root)
         self.assertEqual((text["say"], text["body"]["text"], text["facts"]), ("给 pull request 12 加评论", "Checked on DEV", {"pr": "12"}))
         update = taskdesk.call_words("ado update 12 --state Active", systems["ado"], self.root, self.root)
@@ -130,7 +131,11 @@ class AdoPrGate(TaskCase):
         for one in rows:
             self.assertEqual(sorted(one["text"]), ["en", "zh"])
             self.assertEqual(sorted(set(__import__("re").findall(r"\{\d\}", one["text"]["en"]))), sorted(set(__import__("re").findall(r"\{\d\}", one["text"]["zh"]))), one["pattern"])
-        self.assertIn("Merging into {2} runs {2}'s pipeline", [one["text"]["en"] for one in rows if "complete" in one["pattern"]][0])
+        merge = [one for one in rows if "complete" in one["pattern"]]
+        self.assertIn("Merging into {2} runs {2}'s pipeline", merge[0]["note"]["en"])
+        for one in merge:
+            self.assertEqual(sorted(one["note"]), ["en", "zh"])
+            self.assertNotIn("pipeline", one["text"]["en"])
 
     def test_the_company_view_lists_the_pull_request_writes_and_the_refusals_in_words(self) -> None:
         from modules.task import companyview

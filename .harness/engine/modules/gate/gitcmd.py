@@ -17,7 +17,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from core import gitread, messages
 
@@ -461,3 +461,23 @@ def classify(command: str, cwd: str = "", protected: Optional[Callable[[Optional
     never = [item for item in found if item[0] == NEVER]
     pick = never or found
     return Verdict(NEVER if never else APPROVE, messages.text("list.semicolon").join(dict.fromkeys(item[1] for item in pick)), [item[2] for item in found])
+
+
+def parts(line: str) -> Optional[Dict[str, Any]]:
+    """What a person needs to read of one git command line the gate holds (1.9.4, the card of a git change): `{sub, words, flags, directory}`: the subcommand (lower case), the words after it that are no option (without `--`), the options, and the
+    folder `-C` names (None when it names none). None when the line has no git command. It reads, it does not judge: `classify` has judged the same line."""
+    tokens = line.split()
+    start = _git_start(tokens, "git")
+    if start is None:
+        return None
+    rest = tokens[start + 1:]
+    directory: Optional[str] = None
+    index = 0
+    while index < len(rest) and rest[index].startswith("-"):
+        if rest[index] == "-C" and index + 1 < len(rest):
+            directory = rest[index + 1] if directory is None or os.path.isabs(rest[index + 1]) else os.path.join(directory, rest[index + 1])
+        index += 2 if rest[index] in OPTIONS_WITH_VALUE else 1
+    if index >= len(rest):
+        return None
+    arguments = rest[index + 1:]
+    return {"sub": rest[index].lower(), "words": [item for item in arguments if not item.startswith("-") and item != "--"], "flags": _flags(arguments), "directory": directory}

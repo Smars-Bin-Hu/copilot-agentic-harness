@@ -144,6 +144,8 @@ def opened_words(name: str, offers: Any) -> str:
 
 def draft_of(entry: Dict[str, Any]) -> str:
     """The draft of an approval entry: only a call made in a session that held a task has one."""
+    if str(entry.get("system") or "") == "git":
+        return ""  # 1.9.4: a git change has no draft file: the card and the entry are all there is
     return draft_path(entry["task"], approvals.ref(entry), entry.get("system", "")) if entry.get("task") else ""
 
 
@@ -355,6 +357,8 @@ def batch_class(entry: Dict[str, Any]) -> str:
     once it was viewed. `other`: a call the person has to judge (a statement on no list, a write a pack names by its verbs, an exec): it can be ticked after View, never by itself. `never`: a call the gate could not judge
     (a faulty file of a pack, the connection list or the gate policy, a script it could not read, a verb no rule names) and every destroy: it is never in the box and the board refuses it there, whatever the page sends.
     It is approved alone, after View. An entry that says too little to tell is `never`: the stricter side."""
+    if str(entry.get("system") or "") == "git":
+        return BATCH_NEVER  # 1.9.4: a git change is read alone, after View: it changes a repository, and no list of a connection says which of them are alike
     zones = [str(entry.get("zone") or "")] + [str(one.get("zone") or "") for one in entry.get("holds") or [] if isinstance(one, dict)]
     verb = str(entry.get("verb") or "")
     if "broken" in zones or verb not in ("write", "exec", "read") or entry.get("named") is False or not str(entry.get("system") or "").strip():

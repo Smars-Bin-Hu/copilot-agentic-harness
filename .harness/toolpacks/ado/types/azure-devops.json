@@ -110,10 +110,10 @@
     "source": "\\bpr\\s+create\\b.*?(?<![\\w-])--source[\\s=]+[\\\"']?((?<=\\\")[^\\\"]*|(?<=')[^']*|[^\\s\\\"']+)",
     "target": "\\bpr\\s+(?:create|complete)\\b.*?(?<![\\w-])--target[\\s=]+[\\\"']?((?<=\\\")[^\\\"]*|(?<=')[^']*|[^\\s\\\"']+)",
     "repo": "\\bpr\\s+(?:create|list)\\b.*?(?<![\\w-])--repo[\\s=]+[\\\"']?((?<=\\\")[^\\\"]*|(?<=')[^']*|[^\\s\\\"']+)",
-    "work item": "(?<![\\w-])--work-item[\\s=]+[\\\"']?(\\d+)",
+    "workitem": "(?<![\\w-])--work-item[\\s=]+[\\\"']?(\\d+)",
     "merge": "\\bpr\\s+complete\\b.*?(?<![\\w-])--merge-type[\\s=]+[\\\"']?((?<=\\\")[^\\\"]*|(?<=')[^']*|[^\\s\\\"']+)",
     "reviewers": "(?<![\\w-])--reviewer[\\s=]+[\\\"']?((?<=\\\")[^\\\"]*|(?<=')[^']*|[^\\s\\\"']+)",
-    "required reviewers": "(?<![\\w-])--required-reviewer[\\s=]+[\\\"']?((?<=\\\")[^\\\"]*|(?<=')[^']*|[^\\s\\\"']+)"
+    "required": "(?<![\\w-])--required-reviewer[\\s=]+[\\\"']?((?<=\\\")[^\\\"]*|(?<=')[^']*|[^\\s\\\"']+)"
   },
   "rules": {
     "none": {
@@ -176,15 +176,23 @@
     {
       "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*pr\\s+complete\\s+(\\d+)(?=.*?(?<![\\w-])--target[\\s=]+[\\\"']?([^\\s\\\"']+))",
       "text": {
-        "en": "Merge pull request {1} into {2}. Merging into {2} runs {2}'s pipeline",
-        "zh": "合并 pull request {1} 到 {2}。合并到 {2} 会触发 {2} 的 pipeline"
+        "en": "Merge pull request {1} into {2}",
+        "zh": "合并 pull request {1} 到 {2}"
+      },
+      "note": {
+        "en": "Merging into {2} runs {2}'s pipeline",
+        "zh": "合并到 {2} 会触发 {2} 的 pipeline"
       }
     },
     {
       "pattern": "^(?:--json\\s+|--(?:conn|org|project)\\s+\\S+\\s+)*pr\\s+complete\\s+(\\d+)",
       "text": {
-        "en": "Merge pull request {1}. Merging runs the target branch's pipeline",
-        "zh": "合并 pull request {1}。合并会触发目标分支的 pipeline"
+        "en": "Merge pull request {1}",
+        "zh": "合并 pull request {1}"
+      },
+      "note": {
+        "en": "Merging runs the target branch's pipeline",
+        "zh": "合并会触发目标分支的 pipeline"
       }
     },
     {

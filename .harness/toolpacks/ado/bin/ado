@@ -1409,7 +1409,7 @@ def pr(ado: Ado, args) -> str:
 
 # --- the command line ----------------------------------------------------------------------------------------------------------------------------------------
 
-PACK_VERSION = "0.4.16"  # the same as toolpack.json
+PACK_VERSION = "0.4.17"  # the same as toolpack.json
 
 
 def parser() -> argparse.ArgumentParser:

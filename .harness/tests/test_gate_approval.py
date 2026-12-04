@@ -305,19 +305,22 @@ class GateGitCommandTests(HarnessTestCase):
         return commands.approve(self.root, reader=lambda _prompt: code, interactive=True, out=_Sink())
 
     def pending_code(self) -> str:
-        return approvals.pending(self.root, 10)[-1]["code"]
+        return approvals.pending(self.root, 10, file=approvals.ACTIONS)[-1]["code"]
 
     def test_reads_pass_and_nothing_is_recorded(self) -> None:
         for command in ("git status", "git log --oneline", "git -C /x diff", "git branch -a"):
             self.assertEqual(self.decision(self.term(command)), "", command)
-        self.assertEqual(approvals.pending(self.root, 10), [])
+        self.assertEqual(approvals.pending(self.root, 10, file=approvals.ACTIONS), [])
 
     def test_a_write_is_refused_with_the_command_and_a_code_then_runs_once_after_approval(self) -> None:
         output = self.term('git commit -m "add column"')
         self.assertEqual(self.decision(output), "deny")
         code = self.pending_code()
-        for text in (code, 'git commit -m "add column"', "approve-command", "10 分钟"):
+        entry = approvals.pending(self.root, 10, file=approvals.ACTIONS)[-1]
+        for text in (entry["handle"], 'git commit -m "add column"', "wait --approval", "10 分钟"):
             self.assertIn(text, self.reason(output))
+        for text in (code, "approve-command", "终端"):
+            self.assertNotIn(text, self.reason(output))  # 1.9.4 (D5): the agent is told the handle and to wait for the board; never the code, never a terminal
         self.assertEqual(self.approve(code)["approved"], True)
         self.assertEqual(self.term('git commit -m "add column"\r\n  '), {})  # CRLF and white space at the end may differ (1.9.2, F1b: white space inside the command may not)
         again = self.term('git commit -m "add column"')
@@ -344,7 +347,7 @@ class GateGitCommandTests(HarnessTestCase):
             self.assertIn("被拒绝", self.reason(output))
             self.assertNotIn("approve-command", self.reason(output))
             self.assertNotIn("终端", self.reason(output))  # a refusal sends nobody to a terminal
-        self.assertEqual(approvals.pending(self.root, 10), [])
+        self.assertEqual(approvals.pending(self.root, 10, file=approvals.ACTIONS), [])
 
     def test_the_whole_compound_command_is_what_gets_approved(self) -> None:
         self.term("git add . && git commit -m x")
@@ -355,7 +358,7 @@ class GateGitCommandTests(HarnessTestCase):
     def test_an_expired_approval_is_refused(self) -> None:
         self.term("git add .")
         code = self.pending_code()
-        approvals.approve(self.root, code, 10, now=1.0)  # approved long ago
+        approvals.approve(self.root, code, 10, now=1.0, file=approvals.ACTIONS)  # approved long ago
         self.assertEqual(self.decision(self.term("git add .")), "deny")
 
     def test_approve_command_is_for_a_person_at_a_terminal(self) -> None:
@@ -386,7 +389,7 @@ class GateGitCommandTests(HarnessTestCase):
     def test_a_push_to_a_branch_that_is_not_protected_waits_for_a_person_and_runs_once_after_approval(self) -> None:
         output = self.term("git push origin feature/x")
         self.assertEqual(self.decision(output), "deny")
-        self.assertIn("approve-command", self.reason(output))
+        self.assertIn("wait --approval", self.reason(output))
         self.approve(self.pending_code())
         self.assertEqual(self.term("git push origin feature/x"), {})
         self.assertEqual(self.decision(self.term("git push origin feature/x")), "deny")  # used up
@@ -394,7 +397,7 @@ class GateGitCommandTests(HarnessTestCase):
     def test_fetch_passes_and_a_fetch_that_writes_local_branches_waits(self) -> None:
         for command in ("git fetch", "git fetch origin", "git fetch origin main"):
             self.assertEqual(self.term(command), {}, command)
-        self.assertEqual(approvals.pending(self.root, 10), [])
+        self.assertEqual(approvals.pending(self.root, 10, file=approvals.ACTIONS), [])
         for command in ("git fetch --prune", "git fetch origin main:main"):
             self.assertEqual(self.decision(self.term(command)), "deny", command)
         self.assertEqual(self.decision(self.term("git fetch --force")), "deny")
@@ -404,31 +407,31 @@ class GateGitCommandTests(HarnessTestCase):
         file.write_text(json.dumps({"repos": {"x": {"path": str(self.root)}}, "repos_root": "", "protected_branches": ["trunk"]}), encoding="utf-8")
         self.assertEqual(self.decision(self.term("git push origin trunk")), "deny")
         self.assertIn("被拒绝", self.reason(self.term("git push origin trunk")))
-        self.assertIn("approve-command", self.reason(self.term("git push origin main")))  # not protected now: it waits
+        self.assertIn("wait --approval", self.reason(self.term("git push origin main")))  # not protected now: it waits
         file.write_text(json.dumps({"repos": {"x": {"path": str(self.root), "protected_branches": ["only-x"]}}, "repos_root": "", "protected_branches": ["trunk"]}), encoding="utf-8")
-        self.assertIn("approve-command", self.reason(self.term("git push origin trunk")))  # the repository's own list replaces the top one
+        self.assertIn("wait --approval", self.reason(self.term("git push origin trunk")))  # the repository's own list replaces the top one
         self.assertIn("被拒绝", self.reason(self.term("git push origin only-x")))
 
     def test_without_target_repositories_the_git_guard_is_on_and_main_is_protected(self) -> None:
         self.configure(False)
         self.assertEqual(self.decision(self.term("git commit -m x")), "deny")  # a write waits for a person
-        self.assertIn("approve-command", self.reason(self.term("git commit -m x")))
+        self.assertIn("wait --approval", self.reason(self.term("git commit -m x")))
         self.assertEqual(self.term("git status"), {})
         self.assertIn("被拒绝", self.reason(self.term("git push")))  # no ask rule any more: the branch must be named
         self.assertIn("被拒绝", self.reason(self.term("git push origin main")))
         self.assertIn("被拒绝", self.reason(self.term("git push origin release/1.2")))
-        self.assertIn("approve-command", self.reason(self.term("git push origin feature/x")))
+        self.assertIn("wait --approval", self.reason(self.term("git push origin feature/x")))
 
     def test_a_broken_target_policy_does_not_crash_and_the_default_protected_list_stands(self) -> None:
         (self.root / ".harness" / "policies" / "target.override.json").write_text("{ not json", encoding="utf-8")
-        self.assertIn("approve-command", self.reason(self.term("git commit -m x")))  # the guard is always on: a write waits for a person
+        self.assertIn("wait --approval", self.reason(self.term("git commit -m x")))  # the guard is always on: a write waits for a person
         self.assertIn("被拒绝", self.reason(self.term("git push origin main")))
         self.assertEqual(self.term("git status"), {})
 
     def test_other_gate_denials_still_come_first(self) -> None:
         output = self.term("git add .harness/policies/gate.json && echo x > .harness/policies/gate.json")
         self.assertIn("guardrail", self.reason(output))
-        self.assertEqual(approvals.pending(self.root, 10), [])
+        self.assertEqual(approvals.pending(self.root, 10, file=approvals.ACTIONS), [])
 
 
 class _Sink:

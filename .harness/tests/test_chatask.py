@@ -445,12 +445,12 @@ class RowTests(AskCase):
 
 
 class LetGoQuestionTests(AskCase):
-    """1.9.2 (P2): a chat that waits for the person is let go after the window like any other; its question is still shown (the session channel stays: the host cannot release a session with an open turn),
-    and the answer takes the chat back first."""
+    """1.9.2 (P2): a chat that waits for the person is let go after the window when it is not one of the spare chats the board keeps (`board.chat_spare`, the ones that wait for the person first); its question is
+    still shown (the session channel stays: the host cannot release a session with an open turn), and the answer takes the chat back first."""
 
     OLD = "2026-01-01T10:00:00.000Z"
 
-    def let_go(self) -> None:
+    def make_old(self) -> None:
         with self.vs.lock:
             for item in self.items:
                 item["modifiedAt"] = self.OLD
@@ -459,7 +459,20 @@ class LetGoQuestionTests(AskCase):
             self.vs.used_at.clear()
         self.vs.dirty = True
         self.vs.slow_kick.set()
+
+    def let_go(self) -> None:
+        self.vs.spare_count = lambda: 0  # no spare chats: every idle chat is let go
+        self.make_old()
         self.assertTrue(until(lambda: self.chat not in self.vs.chats), self.vs.chats.keys())
+
+    def test_a_chat_that_waits_for_the_person_is_kept_as_a_spare(self) -> None:
+        self.agent_at_work()
+        item = confirm_item()
+        self.wait_for(item)
+        self.make_old()
+        self.assertTrue(until(lambda: self.vs.spare_held >= 1), self.vs.spare_held)  # a look ran with the chat idle: it is kept among the spares
+        self.assertIn(self.chat, self.vs.chats)
+        self.assertEqual((self.vs.ask_of(TASK) or {}).get("id"), item["id"])
 
     def test_the_question_of_a_chat_that_was_let_go_is_shown_and_its_answer_takes_the_chat_back_first(self) -> None:
         self.agent_at_work()

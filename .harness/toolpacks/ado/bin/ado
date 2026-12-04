@@ -1137,16 +1137,20 @@ def kb_reviewers(ado: Ado, repo: dict) -> dict:
 
 
 def reviewers_of(ado: Ado, args, kb: list = None) -> list:
-    """The reviewers a command names, as `[{id, name, isRequired}]` (each person once). A name or an email that is one of the knowledge base file's takes that entry (its `uniqueName`, its `isRequired`)."""
-    out = {}
+    """The reviewers a command names, as `[{id, name, isRequired}]` (each person once): `--reviewer` ones are optional, `--required-reviewer` ones are required, exactly as written (the approval card shows the same
+    words). A name or an email that is one of the knowledge base file's is looked up by that entry's `uniqueName`; when the file says that person is required and the command does not, the command is refused."""
     known = {}
     for row in kb or []:
         known[row["displayName"].lower()] = row
         known[row["uniqueName"].lower()] = row
-    for text in args.reviewer or []:
-        entry = known.get(text.strip().lower())
-        one = identity_of(ado, entry["uniqueName"] if entry else text)
-        out[one["id"]] = {"id": one["id"], "name": entry["displayName"] if entry else one["name"], "isRequired": bool(args.required) or bool(entry and entry["isRequired"])}
+    out = {}
+    for texts, required in ((args.reviewer or [], False), (args.required_reviewer or [], True)):
+        for text in texts:
+            entry = known.get(text.strip().lower())
+            if entry and entry["isRequired"] and not required:
+                raise Stop(f"{entry['displayName']} is a required reviewer in the knowledge base file: pass --required-reviewer \"{entry['displayName']}\" instead of --reviewer")
+            one = identity_of(ado, entry["uniqueName"] if entry else text)
+            out[one["id"]] = {"id": one["id"], "name": entry["displayName"] if entry else one["name"], "isRequired": required or out.get(one["id"], {}).get("isRequired", False)}
     return list(out.values())
 
 
@@ -1190,6 +1194,7 @@ def pr_reviewers(ado: Ado, args) -> str:
     rows = [f"  {one['displayName']} <{one['uniqueName']}>" + (" (required)" if one["isRequired"] else "") for one in kb["reviewers"]]
     need = kb["work_item_required"]
     return "\n".join([f"repository  {repo.get('name')}", f"from        {kb['source']} ({kb['entry']})",
+                      "pass each on `pr create` as --reviewer \"<displayName>\", or --required-reviewer \"<displayName>\" for a required one",
                       "reviewers   " + ("" if rows else "none listed: ask the person who should approve (the ask_user tool)"), *rows,
                       "work item   " + ("not required by the file" if need is False else "required" + (" by the file" if need else " (the file says nothing: the default)"))])
 
@@ -1289,8 +1294,9 @@ def pr_create(ado: Ado, args) -> str:
     if missing:
         raise Stop("no work item " + ", ".join(missing))
     need = pr_defaults_of(ado, repo, args.target)
-    if not args.reviewer and need["reviewers"]:
-        args.reviewer = [one["uniqueName"] for one in need["reviewers"]]
+    named = bool(args.reviewer or args.required_reviewer)
+    if not named and need["reviewers"]:
+        raise Stop(f"{repo.get('name')} has approvers in the knowledge base file ({need['source']}, {need['entry']}) and none is on the command: the approval card must show every reviewer the pull request gets, so none is added for you. Run `ado pr reviewers --repo {repo.get('name')}` and pass each one with --reviewer \"<displayName>\" (--required-reviewer \"<displayName>\" for one the file marks required)")
     reviewers = reviewers_of(ado, args, need["reviewers"])
     where = "the branch policies" if need["from_policy"] else "the knowledge base file or the defaults"
     if need["needs_work_item"] and not args.work_item:
@@ -1309,7 +1315,7 @@ def pr_create(ado: Ado, args) -> str:
         raise Stop(str(error) + hint) from None
     if args.json:
         return json.dumps(made, indent=2)
-    return f"PR {made.get('pullRequestId')} created ({pr_line(made)}{', draft' if made.get('isDraft') else ''}" + (f", reviewers: {', '.join(one['name'] for one in reviewers)}" if reviewers else "") + f"): {pr_web(ado, made)}"
+    return f"PR {made.get('pullRequestId')} created ({pr_line(made)}{', draft' if made.get('isDraft') else ''}" + (f", reviewers: {', '.join(one['name'] + (' (required)' if one['isRequired'] else '') for one in reviewers)}" if reviewers else "") + f"): {pr_web(ado, made)}"
 
 
 def pr_update(ado: Ado, args) -> str:
@@ -1326,18 +1332,18 @@ def pr_update(ado: Ado, args) -> str:
         body["isDraft"] = True
     if args.ready:
         body["isDraft"] = False
-    if not body and not args.reviewer:
-        raise Stop("nothing to change: give --title, --description, --description-file, --draft, --ready or --reviewer <name, email or id>")
+    if not body and not (args.reviewer or args.required_reviewer):
+        raise Stop("nothing to change: give --title, --description, --description-file, --draft, --ready, --reviewer or --required-reviewer <name, email or id>")
     found = pr_head(ado, args.id)
     if found.get("status") != "active":
         raise Stop(f"PR {args.id} is {found.get('status')}; only an active pull request can be changed")
-    people = reviewers_of(ado, args, kb_reviewers(ado, found.get("repository") or {})["reviewers"] if args.reviewer else [])
+    people = reviewers_of(ado, args, kb_reviewers(ado, found.get("repository") or {})["reviewers"] if (args.reviewer or args.required_reviewer) else [])
     repo = (found.get("repository") or {}).get("id", "")
     if body:
         found = ado.call("PATCH", ado.api + f"git/repositories/{repo}/pullrequests/{args.id}", {"api-version": API}, body)
     for reviewer in people:
         ado.call("PUT", ado.api + f"git/repositories/{repo}/pullrequests/{args.id}/reviewers/{urllib.parse.quote(reviewer['id'], safe='')}", {"api-version": API}, {"vote": 0, "isRequired": reviewer["isRequired"]})
-    changed = list(body) + (["reviewers"] if args.reviewer else [])
+    changed = list(body) + (["reviewers"] if people else [])
     return json.dumps(found, indent=2) if args.json else f"PR {args.id} updated ({', '.join(changed)}): {pr_web(ado, found)}"
 
 
@@ -1513,8 +1519,8 @@ def parser() -> argparse.ArgumentParser:
     one.add_argument("--description", default="", help="Markdown; a literal \\n is a line break")
     one.add_argument("--description-file", default="", help="or a file that holds it")
     one.add_argument("--work-item", action="append", type=number, help="a work item to link, more than once (a repository may refuse a pull request without one)")
-    one.add_argument("--reviewer", action="append", help="an approver: a name, an email or an identity id, more than once (the knowledge base file's approvers when left out; a repository may refuse a pull request without one)")
-    one.add_argument("--required", action="store_true", help="make the reviewers required")
+    one.add_argument("--reviewer", action="append", help="an approver: a name, an email or an identity id, more than once (a repository may refuse a pull request without one; when the knowledge base file lists approvers for it, every one is passed here, so the approval card shows them)")
+    one.add_argument("--required-reviewer", action="append", help="a required approver (as --reviewer), more than once")
     one.add_argument("--draft", action="store_true", help="open it as a draft")
     one = padd("update", "change the title, description, draft state or reviewers of an active pull request (a write)", "id")
     one.add_argument("--title", default="")
@@ -1523,7 +1529,7 @@ def parser() -> argparse.ArgumentParser:
     one.add_argument("--draft", action="store_true", help="make it a draft")
     one.add_argument("--ready", action="store_true", help="publish a draft")
     one.add_argument("--reviewer", action="append", help="a reviewer: a name, an email or an identity id, more than once")
-    one.add_argument("--required", action="store_true", help="make the reviewers required")
+    one.add_argument("--required-reviewer", action="append", help="a required reviewer (as --reviewer), more than once")
     one = padd("comment", "comment on a pull request (a write)", "id")
     one.add_argument("--text", default="")
     one.add_argument("--file", default="")

@@ -44,7 +44,7 @@ class AdoPrGate(TaskCase):
         from modules.task import tasklife
 
         tasklife.link(self.root, NAME, "ado:123", True)
-        lines = ["ado pr create --repo orders --source feature/late-files --target main --title t --work-item 123 --reviewer ana.dev@acme.example --required", "ado pr update 12 --title t", "ado pr comment 12 --text hi",
+        lines = ["ado pr create --repo orders --source feature/late-files --target main --title t --work-item 123 --required-reviewer ana.dev@acme.example", "ado pr update 12 --title t", "ado pr comment 12 --text hi",
                  "ado pr link 12 --work-item 123", "ado pr complete 12 --target main", "ado pr complete 12 --target main --merge-type squash --delete-source"]
         for line in lines:
             before = len(self.held())
@@ -105,8 +105,8 @@ class AdoPrGate(TaskCase):
         create = taskdesk.call_words('ado pr create --repo orders --source feature/late-files --target main --title "Handle late files" --description "Waits for the file.\\nChecked." --work-item 300105 --draft', systems["ado"], self.root, self.root)
         self.assertEqual(create["say"], "新建 pull request：feature/late-files -> main")
         self.assertEqual(create["facts"], {"source": "feature/late-files", "target": "main", "title": "Handle late files", "repo": "orders", "work item": "300105"})
-        withwho = taskdesk.call_words("ado pr create --repo orders --source a --target main --title t --work-item 5 --reviewer ana.dev@acme.example --reviewer 'Ben Lee' --required", systems["ado"], self.root, self.root)
-        self.assertEqual(withwho["facts"]["reviewers"], "ana.dev@acme.example, Ben Lee")
+        withwho = taskdesk.call_words("ado pr create --repo orders --source a --target main --title t --work-item 5 --required-reviewer ana.dev@acme.example --reviewer 'Ben Lee'", systems["ado"], self.root, self.root)
+        self.assertEqual((withwho["facts"]["reviewers"], withwho["facts"]["required reviewers"]), ("Ben Lee", "ana.dev@acme.example"), "the card says which are required")
         named = taskdesk.call_words('ado pr create --repo orders --source a --target main --title t --work-item 5 --reviewer "Lee, Morgan"', systems["ado"], self.root, self.root)
         self.assertEqual(named["facts"]["reviewers"], "Lee, Morgan")
         self.assertEqual(create["body"]["text"], "Waits for the file.\nChecked.")
@@ -237,9 +237,9 @@ class AdoPrProgram(HarnessTestCase):
     def test_create_sends_branches_title_description_draft_and_work_item_refs(self) -> None:
         note = self.root / "d.md"
         note.write_text("line one\r\nline two\n", encoding="utf-8")
-        done = self.ado("pr", "create", "--repo", "orders", "--source", "feature/late-files", "--target", "main", "--title", "Handle late files", "--description-file", str(note), "--work-item", "123", "--draft", "--reviewer", "ana.dev@acme.example", "--required")
+        done = self.ado("pr", "create", "--repo", "orders", "--source", "feature/late-files", "--target", "main", "--title", "Handle late files", "--description-file", str(note), "--work-item", "123", "--draft", "--required-reviewer", "ana.dev@acme.example")
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertIn("PR 13 created (feature/late-files -> main, draft, reviewers: Ana Dev)", done.stdout)
+        self.assertIn("PR 13 created (feature/late-files -> main, draft, reviewers: Ana Dev (required))", done.stdout)
         path, body = self.sent("POST")[0]
         self.assertTrue(path.startswith("/acme/demo/_apis/git/repositories/r-1/pullrequests?"), path)
         self.assertEqual(body, {"sourceRefName": "refs/heads/feature/late-files", "targetRefName": "refs/heads/main", "title": "Handle late files", "description": "line one\nline two\n", "isDraft": True, "workItemRefs": [{"id": "123"}], "reviewers": [{"id": "aaaaaaaa-0000-4000-8000-000000000001", "isRequired": True}]})
@@ -290,20 +290,35 @@ class AdoPrProgram(HarnessTestCase):
     GOOD = {"schema_version": 1, "default": {"reviewers": [{"displayName": "Ana Dev", "uniqueName": "ana.dev@acme.example", "isRequired": False}], "workItemRequired": True},
             "repos": {"orders": {"reviewers": [{"displayName": "Lee, Morgan", "uniqueName": "morgan.lee@example.com", "isRequired": True}], "workItemRequired": False}}}
 
-    def test_the_knowledge_base_file_gives_the_reviewers_a_repository_entry_replaces_the_default(self) -> None:
+    def test_a_create_without_reviewers_is_refused_when_the_file_lists_some_and_none_is_added_for_you(self) -> None:
         self.kb(self.GOOD)
-        done = self.create()
+        done = self.create("--work-item", "123")
+        self.assertEqual(done.returncode, 1)
+        for word in ("ado pr reviewers --repo orders", '--reviewer "<displayName>"', "--required-reviewer", "none is added for you", "pr-reviewers.json"):
+            self.assertIn(word, done.stderr)
+        self.assertEqual(self.sent("POST"), [], "nothing was sent")
+        self.kb({"schema_version": 1, "default": {"reviewers": []}})
+        self.assertEqual(self.create("--work-item", "123").returncode, 0, "nothing lists or needs one: it goes as written")
+        self.assertNotIn("reviewers", self.sent("POST")[-1][1])
+
+    def test_the_knowledge_base_file_names_the_people_and_each_is_required_as_the_command_says(self) -> None:
+        self.kb(self.GOOD)
+        done = self.create("--required-reviewer", "Lee, Morgan", "--reviewer", "Ana Dev")
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(self.sent("POST")[-1][1]["reviewers"], [{"id": "aaaaaaaa-0000-4000-8000-000000000004", "isRequired": True}], "the entry of orders, not the default; isRequired from the file")
+        self.assertEqual(self.sent("POST")[-1][1]["reviewers"], [{"id": "aaaaaaaa-0000-4000-8000-000000000001", "isRequired": False}, {"id": "aaaaaaaa-0000-4000-8000-000000000004", "isRequired": True}],
+                         "a displayName of the file is looked up by its email; required per person")
+        self.assertIn("Lee, Morgan (required)", done.stdout)
         self.assertNotIn("workItemRefs", self.sent("POST")[-1][1], "workItemRequired false for orders")
-        self.assertIn("Lee, Morgan", done.stdout)
-        done = self.create("--work-item", "123", "--reviewer", "Cara Park")
-        self.assertEqual([one["id"] for one in self.sent("POST")[-1][1]["reviewers"]], ["aaaaaaaa-0000-4000-8000-000000000002"], "--reviewer wins over the file")
-        done = self.create("--reviewer", "Lee, Morgan")
-        self.assertEqual(self.sent("POST")[-1][1]["reviewers"], [{"id": "aaaaaaaa-0000-4000-8000-000000000004", "isRequired": True}], "a displayName of the file takes its entry")
+        before = len(self.sent("POST"))
+        wrong = self.create("--reviewer", "Lee, Morgan")
+        self.assertEqual(wrong.returncode, 1)
+        self.assertIn("is a required reviewer in the knowledge base file: pass --required-reviewer", wrong.stderr)
+        self.assertEqual(len(self.sent("POST")), before)
+        done = self.create("--reviewer", "Cara Park")
+        self.assertEqual([one["id"] for one in self.sent("POST")[-1][1]["reviewers"]], ["aaaaaaaa-0000-4000-8000-000000000002"], "the command may name another person")
         shown = self.ado("pr", "reviewers", "--repo", "orders")
         self.assertEqual(shown.returncode, 0, shown.stderr)
-        for word in ("pr-reviewers.json", "repos.orders", "Lee, Morgan <morgan.lee@example.com> (required)", "not required by the file"):
+        for word in ("pr-reviewers.json", "repos.orders", "Lee, Morgan <morgan.lee@example.com> (required)", "not required by the file", "--required-reviewer"):
             self.assertIn(word, shown.stdout)
         self.assertEqual(json.loads(self.ado("--json", "pr", "reviewers").stdout)["reviewers"][0]["uniqueName"], "morgan.lee@example.com")
 
@@ -348,7 +363,10 @@ class AdoPrProgram(HarnessTestCase):
             self.assertIn(word, need.stderr)
         self.assertEqual(self.sent("POST"), [])
         self.kb(self.GOOD)
-        self.assertEqual(self.create("--work-item", "123").returncode, 0, "the file gives one")
+        refused = self.create("--work-item", "123")
+        self.assertEqual(refused.returncode, 1, "the file lists one: it must be on the command")
+        self.assertIn("ado pr reviewers --repo orders", refused.stderr)
+        self.assertEqual(self.create("--work-item", "123", "--required-reviewer", "Lee, Morgan").returncode, 0)
 
     def test_the_branch_policies_decide_when_they_can_be_read(self) -> None:
         self.state["policy"] = self.POLICIES
@@ -358,7 +376,7 @@ class AdoPrProgram(HarnessTestCase):
         self.assertIn("the branch policies", need.stderr)
         self.assertEqual(self.sent("POST"), [])
         self.assertIn("needs a work item", self.create("--reviewer", "Ana Dev").stderr)
-        self.assertEqual(self.create("--work-item", "123", "--reviewer", "Ana Dev", "--required").returncode, 0)
+        self.assertEqual(self.create("--work-item", "123", "--required-reviewer", "Ana Dev").returncode, 0)
         self.assertEqual(self.sent("POST")[-1][1]["reviewers"][0]["isRequired"], True)
         other = self.create(target="develop")
         self.assertEqual(other.returncode, 0, "no policy applies to develop: the policies decide, not the setting")
@@ -376,7 +394,7 @@ class AdoPrProgram(HarnessTestCase):
         self.assertTrue(done.stderr.startswith("ado: Azure DevOps said 404"), done.stderr)
 
     def test_update_resolves_a_reviewer_by_name(self) -> None:
-        done = self.ado("pr", "update", "12", "--reviewer", "Ana Dev", "--required")
+        done = self.ado("pr", "update", "12", "--required-reviewer", "Ana Dev")
         self.assertEqual(done.returncode, 0, done.stderr)
         path, body = [(path, body) for verb, path, body in self.seen if verb == "PUT"][0]
         self.assertIn("/pullrequests/12/reviewers/aaaaaaaa-0000-4000-8000-000000000001", path)

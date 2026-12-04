@@ -166,7 +166,7 @@ def check_terminal(event: HookEvent, ctx: Context, compiled: Compiled, policy: d
             if found is not None and (verdict is None or (found[0] == "deny" and verdict[0] != "deny")):
                 verdict = found
     if verdict is not None and verdict[0] == "deny":
-        return Decision(permission="deny", reason=rules.terminal_denied(verdict[1]))
+        return Decision(permission="deny", reason=rules.terminal_denied(verdict[1], event.command))
     port = asks_board(ctx, event.command)
     if port:
         return Decision(permission="deny", reason=rules.board_request(port))
@@ -181,7 +181,7 @@ def check_terminal(event: HookEvent, ctx: Context, compiled: Compiled, policy: d
     if verdict is None:
         return None
     permission, why = verdict
-    reason = rules.terminal_denied(why) if permission == "deny" else rules.terminal_ask(why)
+    reason = rules.terminal_denied(why, event.command) if permission == "deny" else rules.terminal_ask(why)
     return Decision(permission=permission, reason=reason)
 
 

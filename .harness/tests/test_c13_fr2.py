@@ -906,14 +906,14 @@ class IntegrityWordsTests(unittest.TestCase):
         self.change_a_file()
         reason = self.bash()["permissionDecisionReason"]
         self.assertIn("core/paths.py (changed)", reason)
-        self.assertIn("harness doctor --accept", reason)
+        self.assertIn("Accept these files", reason)
         self.assertIn("zip", reason)
         self.assertNotIn("git", reason)
         self.assertEqual(self.integrity.status(self.root)[1], "changed")
         zh = self.bash(command="pwd", session="sess-int-zh")
         self.assertEqual(zh["permissionDecision"], "deny")
         text = self.hook({"hook_event_name": "PreToolUse", "session_id": "sess-int", "cwd": str(self.root), "tool_name": "Bash", "tool_input": {"command": "ls"}}, language="zh")["permissionDecisionReason"]
-        self.assertIn("harness doctor --accept", text)
+        self.assertIn("接受这些文件", text)
         self.assertNotIn("git", text)
 
     def test_the_engine_words_name_no_git_either(self) -> None:

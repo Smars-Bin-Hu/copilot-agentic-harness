@@ -199,7 +199,7 @@ class OutboxTests(OutboxCase):
         self.assertEqual(self.edit(str(draft))["permissionDecision"], "deny")
         refused = self.term("harness approve-action")
         self.assertEqual(refused["permissionDecision"], "deny")
-        self.assertIn("approve-action", refused["permissionDecisionReason"])
+        self.assertIn("批准一条调用", refused["permissionDecisionReason"])
 
     def test_under_autorun_it_stops_instead_of_waiting(self) -> None:
         self.new()
@@ -277,7 +277,7 @@ class HandleTests(OutboxCase):
         self.assertFalse(mentions(held["reason"], code), "the hook's reason")
         draft = self.drafts()[0]
         self.assertFalse(mentions(draft.read_text(encoding="utf-8") + draft.name, code), "the draft and its name")
-        self.assertIn("approve-action", draft.read_text(encoding="utf-8"), "the person with no board is told where the code is")
+        self.assertIn("任务页", draft.read_text(encoding="utf-8"), "the draft says where the person approves, and names no terminal command")
         answers: List[str] = [json.dumps(self.wait(handle, 5), ensure_ascii=False)]  # a lap with no answer, then the last laps
         for _lap in range(3):
             answers.append(json.dumps(self.wait(handle, 5), ensure_ascii=False))

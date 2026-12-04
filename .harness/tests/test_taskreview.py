@@ -335,8 +335,8 @@ class CountTests(ReviewCase):
             self.result(str(time.time()))
         text = self.refused("task", "review", "start")
         self.assertIn("已经查了 3 次，上限是 3 次", text)
-        self.assertIn("task review extend", text)
-        self.assertIn("你不能运行", text)
+        self.assertIn("增加检查次数", text)
+        self.assertIn("你都做不了", text)
         self.assertEqual(self.stop(), {})  # nothing more to ask of the agent: the person decides
         result = self.person(taskreview.extend, 2)
         self.assertEqual(result["checks_limit"], 5)
@@ -346,8 +346,8 @@ class CountTests(ReviewCase):
     def test_extend_and_waive_are_the_persons(self) -> None:
         self.job()
         self.check(FAIL)
-        self.assertIn("终端", self.refused("task", "review", "extend"))
-        self.assertIn("终端", self.refused("task", "review", "waive"))
+        self.assertIn("不由 agent 运行", self.refused("task", "review", "extend"))
+        self.assertIn("不由 agent 运行", self.refused("task", "review", "waive"))
         with self.assertRaises(CommandError):
             taskreview.waive(self.root, JOB, reader=lambda _prompt: "wrong", interactive=True, out=io.StringIO())
         self.assertFalse(self.status()["waived"])
@@ -620,7 +620,7 @@ class UndoneTests(ReviewCase):
         self.assertIn("第 3 轮", found["review"])
         self.assertIn("`RUNS/DEV/results.md`", found["review"])
         self.assertIn("检查次数用完了", found["review"])
-        self.assertIn("task review extend --checks 1", found["review"])
+        self.assertIn("增加检查次数", found["review"])
         self.assertTrue(found["next"].endswith(found["review"]))  # the step the agent follows ends with it: cite the run first, then the person decides
         self.assertIn("先把还要改的都改完", found["review"])
         self.assertIn("[E1]", found["next"])
@@ -633,7 +633,7 @@ class UndoneTests(ReviewCase):
         text = self.status()["next"]
         self.assertIn("最后一次检查（第 3 轮）通过了", text)
         self.assertNotIn("verdict.md", text)
-        self.assertIn("你不能运行", text)
+        self.assertIn("你都做不了", text)
         self.assertIn("RUNS/DEV/results.md", self.refused("task", "review", "start"))  # the refusal names it too
 
     def test_with_checks_left_it_says_to_check_again(self) -> None:

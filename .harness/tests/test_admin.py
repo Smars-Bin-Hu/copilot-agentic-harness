@@ -70,7 +70,7 @@ class SwitchTests(AdminTestCase):
             commands.admin_switch_on(self.root, self.session, reader=lambda _q: "x", interactive=False, out=_Sink())
         completed = self.cli("admin", "on", "--session-id", self.session)
         self.assertEqual(completed.returncode, 1)
-        self.assertIn("终端", completed.stderr)
+        self.assertIn("不由 agent 运行", completed.stderr)
         self.assertNotIn("admin", self.session_state(self.session))
 
     def test_a_wrong_code_switches_nothing_on(self) -> None:
@@ -101,7 +101,7 @@ class SwitchTests(AdminTestCase):
         ):
             output = self.term(command)
             self.assertEqual(self.decision(output), "deny", command)
-            self.assertIn("admin on", self.reason(output))
+            self.assertIn("agent 不运行", self.reason(output))
         self.switch_on()
         self.assertEqual(self.decision(self.term(f"python3 .harness/engine/cli.py admin on --session-id other")), "deny")
 

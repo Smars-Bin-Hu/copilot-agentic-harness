@@ -76,7 +76,7 @@ class SetStatusTests(SubCase):
 
     def test_the_agent_cannot_set_them(self) -> None:
         self.prepare()
-        self.assertIn("只能由用户", self.refused("task", "subagents", "set", "--workers", "2"))
+        self.assertIn("不由 agent 运行", self.refused("task", "subagents", "set", "--workers", "2"))
         self.assertNotIn("subagents", self.data())
         self.assertEqual(self.run_cli("task", "subagents", "status")["subagents"]["workers"], 1, "a task never set: off, no limit")
 

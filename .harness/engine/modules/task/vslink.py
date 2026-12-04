@@ -88,7 +88,7 @@ CHAT_IDLE_MINUTES = 30  # chat-reclaim: a bound chat not used for this long is l
 CHAT_SPARE = 3  # 1.9.2 (final): besides the chats in use, the board keeps this many idle chats subscribed, the most recently used (a chat that waits for the person first): policy task.json board.chat_spare, 0 to 20. The host's own residency limit stays 0, so what the board subscribes alone decides which extension processes stay up
 CHAT_SPARE_MAX = 20
 LETGO_KEEP = 100  # 1.9.2 (final): chats the board remembers it let go (`let_go_log`), newest; an extension that ends after its chat was let go is no error
-LETGO_SLACK = 5.0  # seconds: a "gone" this much before the let-go still belongs to it (clocks of two processes)
+LETGO_QUIET = 20.0  # seconds after a let-go in which the host's `modifiedAt` of the session is its own stamp (it writes the session when it evicts it), not a use of the chat: lab 2026-12-04, a let-go chat came back by itself when the next list showed that stamp, and was resumed
 RECLAIM_EVERY = 60.0  # 1.9.2 (P2): seconds between two looks at which extension processes the board holds for chats it does not want (`_reclaim_look`)
 RECLAIM_OVER = 600.0  # 1.9.2 (P2): an extension that stays up this long for a chat the board does not want is logged and counted by `harness doctor`
 RECLAIM_FILE = "chat-reclaim.json"  # 1.9.2 (P2): in the runtime folder: what the last look found (doctor reads it)
@@ -2985,7 +2985,7 @@ class VsLink:
 
     def _spare(self, live: Dict[str, Dict[str, Any]], waiting: Set[str], now: float, wall: float, keep: Set[str]) -> Dict[str, Dict[str, Any]]:
         """(under the lock) 1.9.2 (final): of the bound chats that are idle (not in `live`) and held here now, those the board keeps subscribed: `spare_count()` of them, the ones that wait for the person first (the host's list says
-        `input`, or the board's rows say the task waits: `waiting`, folders), then the most recently used. The rest is let go, the least recently used first. A chat that is not held is not taken for this: it is taken back when it is used, not
+        `input`: a question or a held call is open; then the tasks the board's rows say wait for the person: `waiting`, folders), the most recently used first within each. The rest is let go, the least recently used first. A chat that is not held is not taken for this: it is taken back when it is used, not
         for a place in the list (that would start its extension for nothing). `keep`: chats the board holds for another reason (a chat just made, the super chat): not counted."""
         room = self.spare_count()
         if not room:
@@ -2995,8 +2995,8 @@ class VsLink:
 
         def order(item: Tuple[str, Dict[str, Any]]) -> Tuple[int, float]:
             task, binding = item
-            waits = task in waiting or ahp.status_name((self.sessions.get(binding.get("session", "")) or {}).get("status")) == "input"
-            return (0 if waits else 1, -self._last_use(task, binding, now, wall))
+            asks = ahp.status_name((self.sessions.get(binding.get("session", "")) or {}).get("status")) == "input"  # a question or a held call is open: the turn is not over
+            return (0 if asks else 1 if task in waiting else 2, -self._last_use(task, binding, now, wall))
 
         idle.sort(key=order)
         return {task: binding for task, binding in idle[:room]}
@@ -3016,6 +3016,9 @@ class VsLink:
         if now - self.used_at.get(task, -1e18) < idle:
             return True
         changed = _wall_of(summary.get("modifiedAt"))
+        gone = self.let_go_log.get(str(binding.get("chat") or ""))
+        if gone is not None and changed is not None and changed <= gone["at"] + LETGO_QUIET:
+            return False  # 1.9.2 (final): the host stamped the session when it evicted it after our let-go: that is no use
         return changed is None or wall - changed < idle  # a session the host gives no time for is kept: its age is not known
 
     def _waiting_tasks(self) -> Set[str]:

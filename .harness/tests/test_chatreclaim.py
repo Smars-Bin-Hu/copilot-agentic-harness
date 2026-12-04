@@ -495,6 +495,12 @@ class SpareTests(SpareCase):
         self.age()
         self.settle({1, 5, 6})
 
+    def test_an_open_question_comes_before_a_task_the_rows_say_waits_and_both_before_the_rest(self) -> None:
+        self.start_all()
+        self.link.waits_of = lambda: {self.of[1]["folder"], self.of[3]["folder"]}
+        self.age(job2=24)
+        self.settle({2, 1, 3})  # job 2 asks, jobs 1 and 3 wait (the newest of them first), no room for 6
+
     def test_a_hub_that_cannot_say_which_tasks_wait_leaves_the_order_to_the_use(self) -> None:
         self.start_all()
         self.link.waits_of = lambda: (_ for _ in ()).throw(RuntimeError("hub"))
@@ -522,6 +528,26 @@ class SpareTests(SpareCase):
             time.sleep(0.4)
         self.assertEqual({number: self.subscribed(self.of[number]["chat"]) for number in (1, 2, 3)}, before)
         self.assertEqual(self.held(), {4, 5, 6})
+
+    def test_the_stamp_the_host_puts_on_a_session_it_evicts_is_no_use_but_a_later_turn_is(self) -> None:
+        """Lab 2026-12-04: the host stamps `modifiedAt` when it evicts a session; the next list showed it, the chat counted as used just now, was taken back and its session resumed (an extension started) for nothing."""
+        self.start_all()
+        self.age()
+        self.settle({4, 5, 6})
+        at = self.link.let_go_log[self.of[1]["chat"]]["at"]
+        stamp = lambda wall: datetime.datetime.fromtimestamp(wall, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")  # noqa: E731
+        def host_says(wall: float) -> None:
+            with self.link.lock:
+                for item in list(self.items) + list(self.link.sessions.values()):
+                    if item["resource"] == self.of[1]["session"]:
+                        item["modifiedAt"] = stamp(wall)
+            self.link.dirty = True
+            self.link.slow_kick.set()
+        host_says(at + 3)  # its own eviction
+        time.sleep(1.0)
+        self.assertEqual(self.held(), {4, 5, 6})
+        host_says(at + 120)  # a turn ended in it two minutes later
+        self.assertTrue(until(lambda: 1 in self.held(), 15), self.held())
 
     def test_a_let_go_is_noted_for_the_guard_and_the_doctor_and_a_send_takes_the_chat_back_first_try(self) -> None:
         self.start_all()

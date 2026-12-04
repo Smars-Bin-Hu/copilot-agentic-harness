@@ -82,7 +82,7 @@ class PullTests(GitCardCase):
         self.assertEqual(card["git"]["repo"], "repo_b")
         self.assertEqual(card["git"]["branch"], "main")
         self.assertEqual(card["say"], gitcard.title(self.entry()))
-        self.assertIn("1", card["say"])
+        self.assertEqual(card["say"], messages.text("desk.git.title.pull.one", branch="main"))
         self.assertEqual(card["batch"], "never", "a git change is never in a batch")
         self.assertEqual(card["draft"], "", "no draft file for a git change")
         self.assertTrue(card["git"]["why"])
@@ -97,7 +97,7 @@ class PullTests(GitCardCase):
         self.assertNotIn(code, json.dumps(answer))
         (green,) = taskdesk.approved_view(self.root, TASK)
         self.assertEqual(green["system"], "git")
-        self.assertIn("Pull", green["title"] if messages.language() == "en" else "Pull")
+        self.assertEqual(green["title"], messages.text("desk.git.title.pull.plain", branch="feature/late-files"))
         self.assertEqual(self.term("git pull origin main"), {})  # once
         row = [one for one in self.session_log(SESSION) if one.get("event") == "PreToolUse"][-1]
         self.assertEqual(row.get("kind"), "git-approved")
@@ -177,7 +177,7 @@ class PushTests(GitCardCase):
         (card,) = taskdesk.outbox_view(self.root, TASK)
         self.assertEqual(card["git"]["push"], True)
         self.assertEqual(card["git"]["protected"], True)
-        self.assertEqual(card["say"], "Push 2 commits to origin/feature/late-files" if messages.language() == "en" else card["say"])
+        self.assertEqual(card["say"], messages.text("desk.git.title.push", n=2, where="origin/feature/late-files"))
         self.assertEqual(card["git"]["more"], 0)
 
     def test_more_than_five_commits_fold_and_the_total_is_kept(self) -> None:

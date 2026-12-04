@@ -21,6 +21,7 @@ from test_vslink import until
 
 from core import ahp, messages
 from modules.task import boardserve, judgeguard, vslink
+from modules.task import task as task_ops
 
 
 class LookTests(unittest.TestCase):
@@ -58,6 +59,47 @@ class RejoinTests(GuardLinkTests):
         guard = self.link.chat_of(TASK)["guard"]
         self.assertEqual((guard["state"], guard["why"]), ("nostart", "absent"))
         self.assertIn("Copilot", guard["reason"])
+
+    def stopped(self) -> None:
+        """A bound chat whose first turn the board stopped as `nostart` (made by the guard itself, as above)."""
+        self.present = NEVER
+        self.states[self.chat] = chat([call("c1", command="harness task open x")], started=ahp.utc_stamp())
+        self.bound()
+        self.assertTrue(until(lambda: self.link.chat_of(TASK).get("guard")), self.told())
+        self.assertEqual(self.link.chat_of(TASK)["guard"]["state"], "nostart")
+
+    def test_the_stop_stays_while_nothing_newer_happened(self) -> None:
+        self.stopped()
+        time.sleep(0.3)
+        self.assertEqual(self.link.chat_of(TASK)["guard"]["state"], "nostart")
+        self.assertIn(":gnostart", self.link.pulses()[task_ops.name_of(TASK)])
+        self.assertEqual(self.row()["chat"]["guard"]["state"], "nostart")  # the row (board.js: Needs you) still has its reason
+
+    def test_a_turn_the_board_did_not_send_ends_the_stop_on_the_page_the_row_and_the_pulse(self) -> None:
+        """Work PC, 2026-12-04: the person went on in VS Code and the chat worked, 42 minutes after, the card still said the harness could not start."""
+        self.stopped()
+        self.states[ahp.ROOT_CHANNEL]["config"]["values"]["canvasesEnabled"] = False
+        with self.assertRaises(vslink.Refused):  # a real refused send: the board keeps its message for Turn on and send
+            self.link.dispatch("send", TASK, "old words")
+        self.assertIn(TASK, self.link.refused_send)
+        before = self.link.pulse()
+        time.sleep(0.05)
+        self.push_to(self.chat, {"type": "chat/turnStarted", "turnId": "t77", "startedAt": ahp.utc_stamp(), "message": {"text": "/harness-my-task Go on with the task"}})
+        self.assertTrue(until(lambda: "guard" not in self.link.chat_of(TASK)), self.link.chat_of(TASK))
+        self.assertNotIn("guard", self.row()["chat"])
+        self.assertNotIn(":g", self.link.pulses()[task_ops.name_of(TASK)])
+        self.assertNotEqual(self.link.pulse(), before)
+        self.assertEqual(self.link.guard_of(TASK), {})
+        self.assertNotIn(TASK, self.link.guards)
+        self.assertNotIn(TASK, self.link.refused_send)  # a stale Turn on and send or Check again has nothing old to send
+        self.assertIsNone(self.link.take_refused(TASK))
+
+    def test_a_new_chat_bound_to_the_task_ends_the_stop(self) -> None:
+        self.stopped()
+        with self.link.lock:
+            self.link.bound[TASK] = dict(self.link.bound[TASK], chat="ahp-chat:/other")
+        self.assertNotIn("guard", self.link.chat_of(TASK))
+        self.assertEqual(self.link.guard_of(TASK), {})
 
     def test_the_card_of_a_bound_chat_goes_on_in_a_new_chat(self) -> None:
         desk = (Path(__file__).resolve().parents[1] / "engine" / "modules" / "task" / "web" / "desk.js").read_text(encoding="utf-8")

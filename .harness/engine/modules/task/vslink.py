@@ -321,6 +321,7 @@ class VsLink:
         self.unwanted: Dict[str, Dict[str, Any]] = {}  # 1.9.2 (P2): extension pid (or session id) -> {since, task, chat, logged}: an extension connected for a bound chat the board does not hold (`_reclaim_look`)
         self.reclaim_at = -1e9
         self.let_go_log: Dict[str, Dict[str, Any]] = {}  # 1.9.2 (final): chat -> {ids, at, back}: a bound chat the board let go (the Copilot ids its extension is known by, epoch seconds of the let-go, of the take back or 0): the exit of its extension is no error (`_guard`, `harness doctor`)
+        self.host_born_seen = 0.0  # 1.9.3: the `started` of the host record when a load saw it young; a later load of the same record keeps `host_born` (a reconnect 10 to 30 minutes after the start)
         self.host_born = 0.0  # 1.9.3 (D2): epoch seconds the agent host started, when it started just before this link (its record says so; `_load_host_born`): the stamps it puts on the sessions it restores are no use of their chats
         self.reclaim_doc: Dict[str, Any] = {}  # the last thing `_reclaim_look` wrote (unwanted, over, spare), so a let-go can write the file again with its own part
         self.spare_held = 0  # idle chats the board kept subscribed at the last look (`_subscribe`)
@@ -3192,7 +3193,12 @@ class VsLink:
             born = _wall_of(record.get("started")) if isinstance(record, dict) else None
         except Exception:  # noqa: BLE001 - a help for the stamps; without it the stamps are taken as they were
             born = None
-        self.host_born = born if born is not None and 0 <= time.time() - born <= 600.0 else 0.0
+        if born is not None and 0 <= time.time() - born <= 600.0:
+            self.host_born = self.host_born_seen = born
+        elif born is not None and born == self.host_born_seen:
+            self.host_born = born  # the same host start as seen young at the first load: a reconnect later keeps it (its restore stamps stay no use)
+        else:
+            self.host_born = 0.0
 
     def _take_lock(self, chat: str) -> threading.Lock:
         with self.lock:

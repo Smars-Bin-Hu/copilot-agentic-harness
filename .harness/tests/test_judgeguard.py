@@ -34,6 +34,13 @@ def load_question(ident: str, extension: str = "harness", scope: str = "project"
     return part
 
 
+def skill_note(name: str = "harness-my-task", ident: str = "synth-skill-36c61343-e972-4678-8f28-d1a0bbfbf3e1") -> Dict[str, Any]:
+    """The host's synthetic call for a message that starts with `/skill`, as a real record shows it (a lab copy's stream.jsonl, host 1.147): completed at once, nothing run."""
+    markdown = "Read skill [%s](file:///x/.github/skills/%s/SKILL.md)" % (name, name)
+    return {"kind": "toolCall", "toolCall": {"status": "completed", "toolCallId": ident, "toolName": "skill", "displayName": "Read Skill", "invocationMessage": {"markdown": markdown},
+                                              "toolInput": '{"skill":"%s"}' % name, "confirmed": "not-needed", "success": True, "pastTenseMessage": {"markdown": markdown}}}
+
+
 def chat(parts: List[Dict[str, Any]], started: str = STARTED, approve: Any = None) -> Dict[str, Any]:
     state: Dict[str, Any] = chat_state(SESSION)  # one finished turn that names the Copilot session: it is what binds the chat to the task
     state["activeTurn"] = {"id": "t9", "startedAt": started, "responseParts": parts}
@@ -112,6 +119,37 @@ class LookTests(unittest.TestCase):
         acts = judgeguard.look(chat(running), NEVER, NOW, turn_started=NOW - judgeguard.ARM_S - 1)
         self.assertEqual([(act["do"], act["why"], act["reason"]) for act in acts], [("cancel", "nostart", "never")])
         self.assertEqual(judgeguard.look(chat([]), NEVER, NOW, turn_started=NOW - judgeguard.ARM_S - 600), [])  # a turn that only writes text ran nothing unjudged
+
+    def test_the_host_s_synthetic_skill_call_is_no_tool_call_so_a_slash_message_is_not_stopped_as_nostart(self) -> None:
+        """1.9.2 (hotfix), work PC 2026-12-03: `/harness-my-task ...` made the host note a "skill" call at once; ARM_S had run out while the host prepared the new session, and the turn was stopped
+        0.1 s after its extension connected. The note ran nothing, so it counts as nothing."""
+        late = NOW - judgeguard.ARM_S - 600
+        only = chat([skill_note()])
+        self.assertFalse(judgeguard.called(only))
+        self.assertEqual(judgeguard.look(only, NEVER, NOW, turn_started=late), [])
+        self.assertEqual(judgeguard.look(only, {"state": "unknown"}, NOW, turn_started=late), [])
+        gone = {"state": "gone", "since": NOW - 10, "why": "end"}  # it went 10 s ago, in this turn: a real call would stop the turn at once, the note leaves ARM_S for a new extension
+        self.assertEqual(judgeguard.look(chat([skill_note()]), gone, NOW, turn_started=NOW - 300), [])
+        self.assertEqual([act["why"] for act in judgeguard.look(chat([skill_note(), call("c1", status="running")]), gone, NOW, turn_started=NOW - 300)], ["lost"])
+
+    def test_a_real_call_after_the_synthetic_skill_call_stops_the_turn_as_before(self) -> None:
+        late = NOW - judgeguard.ARM_S - 600
+        both = chat([skill_note(), call("c1", status="running")])
+        self.assertTrue(judgeguard.called(both))
+        self.assertEqual([(act["do"], act["why"]) for act in judgeguard.look(both, NEVER, NOW, turn_started=late)], [("cancel", "nostart")])
+        # a skill call the model made itself (an id of its own, or a note under another tool name) is a call
+        own = chat([skill_note(ident="call_abc")])
+        self.assertTrue(judgeguard.called(own))
+        self.assertTrue(judgeguard.called(chat([call("synth-skill-1", status="running")])))
+        self.assertEqual([(act["do"], act["why"]) for act in judgeguard.look(own, NEVER, NOW, turn_started=late)], [("cancel", "nostart")])
+
+    def test_the_load_question_still_blocks_the_count_after_the_synthetic_skill_call(self) -> None:
+        late = NOW - judgeguard.ARM_S - 600
+        asking = chat([skill_note(), load_question("c1")])
+        self.assertEqual(kinds(judgeguard.look(asking, NEVER, NOW, turn_started=late)), ["consent"])
+        loading = chat([skill_note(), load_question("c1"), call("c2", status="running")])
+        loading["activeTurn"]["responseParts"][1]["toolCall"]["status"] = "running"
+        self.assertEqual(judgeguard.look(loading, NEVER, NOW, turn_started=late), [])
 
     def test_no_turn_is_stopped_while_the_extension_s_load_question_waits_or_the_extension_loads(self) -> None:
         late = NOW - judgeguard.ARM_S - 60  # the work PC, 2026-12-01: the question came 41 s after the message, and the board stopped the turn as it answered it

@@ -21,6 +21,8 @@ CONSENT_TOOL = "extension_permission_consent"  # the host's own question: may th
 ALLOW_ONCE = "allow-once"
 ALLOW_ALWAYS = "allow-extension-always"  # the host keeps this answer in its own settings (the board's agent host, under .harness/runtime): it does not ask again for this extension. The person chose it on 2026-12-01: a question the board answered late, or a turn stopped while it was open, left the chat without its extension
 NOT_NOW = "not-now"  # the host's "not this time" for an extension: no setting that stays
+SKILL_TOOL = "skill"  # 1.9.2 (hotfix): the host's own note for a message that starts with `/skill-name` (agentHostMain.js `fB`/`Sit`, host 1.147): a tool call of this name and a call id that starts with SYNTH_SKILL, completed at once, nothing run
+SYNTH_SKILL = "synth-skill-"
 HARNESS_EXT = "(project:harness)"  # how the host names the extension of `.github/extensions/harness/` in its load question ("Extension 'harness' (project:harness) wants to load ..."; test/consent-shape.md of the goal)
 DEFAULT = "default"  # the host's value of `autoApprove` that asks for what no one allowed (`ahp.PERMISSIONS`)
 REASONS = ("off", "policy", "missing", "changed", "noservice", "unread")  # why the board does not send (`preflight`; `noservice`: the board's judging service is not running; `unread`: the host's settings could not be read and the chat's extension is not connected)
@@ -79,10 +81,17 @@ def _calls(state: Any) -> List[Dict[str, Any]]:
     return [part["toolCall"] for part in (active.get("responseParts") if isinstance(active, dict) else None) or [] if isinstance(part, dict) and isinstance(part.get("toolCall"), dict)]
 
 
+def synthetic(call: Dict[str, Any]) -> bool:
+    """1.9.2 (hotfix): the host's synthetic "Skill invoked" call, made at once for a message that starts with `/skill` (the board's reopen, go-on and Super messages): it ran nothing, so
+    nothing was left unjudged. Both signs are needed (the tool name and the id the host gives it): a skill call the model makes itself has an id of its own and counts."""
+    return call.get("toolName") == SKILL_TOOL and str(call.get("toolCallId") or "").startswith(SYNTH_SKILL)
+
+
 def called(state: Any) -> bool:
-    """The running turn has a tool call (the extension's load question is not one). Before one, nothing ran unjudged: a turn that only writes text needs no judge, and a chat's Copilot
-    session id (and so its extension's presence) is known only from its first model call."""
-    return any(call.get("toolName") != CONSENT_TOOL for call in _calls(state))
+    """The running turn has a tool call (the extension's load question and the host's synthetic skill call are not ones). Before one, nothing ran unjudged: a turn that only writes text needs no judge, and a chat's Copilot
+    session id (and so its extension's presence) is known only from its first model call. 1.9.2 (hotfix): the work PC, 2026-12-03: a reopened task's `/harness-my-task` message made the synthetic call at once, ARM_S
+    counted while the host still prepared the new session, and the board stopped the turn "The extension did not start" 0.1 s after the extension connected."""
+    return any(call.get("toolName") != CONSENT_TOOL and not synthetic(call) for call in _calls(state))
 
 
 def loading(state: Any) -> bool:

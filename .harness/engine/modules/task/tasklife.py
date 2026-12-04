@@ -637,12 +637,19 @@ def set_waiting(root: Path, task: str, mark: Optional[Dict[str, Any]]) -> None:
             atomic_write(path, data)
 
 
+def promoted_wait(data: Dict[str, Any], why: str) -> str:
+    """1.9.4: `pushed`, `committed` or `failed` while the task waits for the Accept the promote left (not the agent's own delivery); else "". The pages draw it as the small second word of the wait."""
+    if why != "accept" or not isinstance(data.get("deliver"), dict) or not data["deliver"].get("promoted"):
+        return ""
+    record = data.get("promote") or {}
+    return "pushed" if record.get("pushed") else "failed" if record.get("push_error") else "committed"
+
+
 def waiting_text(data: Dict[str, Any], why: str) -> str:
     if not why:
         return ""
-    if why == "accept" and isinstance(data.get("deliver"), dict) and data["deliver"].get("promoted"):  # 1.9.4: the promote left it waiting: where the work is says it
-        record = data.get("promote") or {}
-        return messages.text("task.waiting.accept." + ("pushed" if record.get("pushed") else "failed" if record.get("push_error") else "committed"))
+    if promoted_wait(data, why):  # the promote left it waiting: where the work is says it
+        return messages.text("task.waiting.accept." + promoted_wait(data, why))
     text = messages.text(f"task.waiting.{why}")
     if why in HANDOFFS and (data.get("handoff") or {}).get("env"):
         text += say("note.brackets", text=data["handoff"]["env"])
@@ -1195,7 +1202,7 @@ def task_row(root: Path, task: str, data: Optional[Dict[str, Any]], everything: 
     row = {
         "task": task, "name": data.get("name") or task_ops.name_of(task), "title": str(data.get("title") or ""), "status": data.get("status", ""),
         "kind": data.get("kind", ""), "reviews": data.get("reviews", ""), "tier": data.get("tier", ""), "updated_at": data.get("updated_at", ""),
-        "waiting": waiting_text(data, found["why"]), "waiting_why": found["why"], "waiting_since": found["since"], "waiting_from": wait_clock(data, found["since"]) if found["why"] else "",
+        "waiting": waiting_text(data, found["why"]), "waiting_why": found["why"], "promoted_wait": promoted_wait(data, found["why"]), "waiting_since": found["since"], "waiting_from": wait_clock(data, found["since"]) if found["why"] else "",
         "waited_s": round(waited) if waited is not None else None, "session_id": data.get("session_id", ""),
         "paused_since": aside, "paused_by": str((data.get("paused") or {}).get("by") or "") if aside else "",
         "autorun": autorun.is_live(data),  # on, or waiting for answers: the super agent's `autorun off` works in both

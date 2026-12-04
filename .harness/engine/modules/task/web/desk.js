@@ -3376,7 +3376,7 @@
   draw(false);
   // 1.9.x views: begin
   // The state in the header, drawn from the store's row of this task in the frame the row changes, before /api/desk answers. The next drawing of the page puts the server's own state back.
-  const STATE_KEYS = ["state", "state_why", "state_v", "working_since", "idle_s", "waiting", "waiting_why", "waiting_from", "waiting_tip", "ask", "waited_s", "starting", "unheld_s", "paused_since"];  // 1.9.2 (U8): the server's one state travels with its version and its clock
+  const STATE_KEYS = ["state", "state_why", "state_v", "working_since", "idle_s", "waiting", "waiting_why", "waiting_from", "waiting_tip", "promoted_wait", "ask", "waited_s", "starting", "unheld_s", "paused_since"];  // 1.9.2 (U8): the server's one state travels with its version and its clock
   function paintStoreState(row) {
     if (desk.past || !ui.state) return;
     const over = {};

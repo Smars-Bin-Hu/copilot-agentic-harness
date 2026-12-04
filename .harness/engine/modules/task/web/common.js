@@ -151,7 +151,7 @@ function stateInfo(row, live) {
   const since = working && row.working_since ? Date.parse(row.working_since) : NaN;  // the one clock of the work: from the server, never from a redraw
   const starting = working && (why === "starting" || (!why && Boolean(row.starting && !row.starting.late)));
   const stuck = working && why === "stuck";
-  return {state, why, word: stateWord(state), working, starting, stuck, since, idle_s: Number(row && row.idle_s) || 0};
+  return {state, why, promoted: String((row && row.promoted_wait) || ""), word: stateWord(state), working, starting, stuck, since, idle_s: Number(row && row.idle_s) || 0};
 }
 // Stuck is a mark on Working: its hover says for how long the agent has been quiet.
 const stuckTip = (info) => t("board.state.stuck.tip", {n: Math.max(1, Math.floor(info.idle_s / 60))});
@@ -159,11 +159,11 @@ const stuckTip = (info) => t("board.state.stuck.tip", {n: Math.max(1, Math.floor
 const WHY_WORDS = {confirm: "super.why.confirm", question: "super.why.question", asking: "super.why.asking", outbox: "super.why.outbox", autorun: "super.why.autorun", req: "super.why.req", plan: "super.why.plan", promote: "super.why.promote",
   review: "super.why.review", recover: "super.why.recover", accept: "super.why.accept", commit: "super.why.commit", stopped: "", cancelled: "super.why.cancelled", error: "super.why.error",
   "go-req": "super.why.go", "go-plan": "super.why.go", "go-promote": "super.why.go", "go-recover": "super.why.go", "go-review": "super.why.go"};
-const whyWord = (why) => (WHY_WORDS[why] ? t(WHY_WORDS[why]) : "");
+const whyWord = (why, promoted) => (why === "accept" && promoted ? t("super.why.accept." + promoted) : WHY_WORDS[why] ? t(WHY_WORDS[why]) : "");  // 1.9.4: after a promote the wait for the Accept says where the work is
 // A page keeps the highest `state_v` it saw for a task and never paints a lower one (a head and a bottom line that arrive out of order). `take(row)` gives the row to draw: the row itself, or, when it came late, a copy of it that
 // carries the state fields of the newest row seen (one copy for one row, so a list that compares rows by identity still can). A row with no `state_v` (a saved page, an older board) is drawn as it is.
 const STATEV = (function () {
-  const FIELDS = ["state", "state_why", "state_v", "working_since", "idle_s", "idle_at", "waiting", "waiting_why", "waiting_from", "waiting_since", "waited_s", "waiting_tip", "ask", "starting", "unheld_s", "paused_since"];
+  const FIELDS = ["state", "state_why", "state_v", "working_since", "idle_s", "idle_at", "waiting", "waiting_why", "waiting_from", "waiting_since", "waited_s", "waiting_tip", "promoted_wait", "ask", "starting", "unheld_s", "paused_since"];
   const seen = new Map(), copies = new WeakMap();
   function take(row, name) {
     const key = name || (row && (row.name || row.task)), v = row ? Number(row.state_v) : NaN;

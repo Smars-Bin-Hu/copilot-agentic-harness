@@ -1439,7 +1439,7 @@ const LIVE = (function () {
       kind = info.working ? "run" : info.state === "waiting" ? "paused" : info.state === "error" ? "err" : "calm";
       label = info.word;
       when = info.working && !isNaN(info.since) ? info.since + st.skew : NaN;  // the one clock: `working_since`, not the turn that began last (running() takes the server's clock to this page's)
-      doing = info.working ? (info.starting ? t("waits.starting") : data.activity || doingNow()) : info.state === "waiting" ? whyWord(info.why) : "";
+      doing = info.working ? (info.starting ? t("waits.starting") : data.activity || doingNow()) : info.state === "waiting" ? whyWord(info.why, info.promoted) : "";
       root.classList.toggle("is-busy", info.working && !st.answer);
       lifeMark.hidden = !info.stuck;
       lifeLabel.title = info.stuck ? stuckTip(info) : "";

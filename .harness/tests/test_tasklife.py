@@ -792,6 +792,30 @@ class HeldCallStopTests(LifeCase):
         self.hold(ago=3600)
         self.assertEqual(self.stop(), {}, "the person has spoken since: they know it waits")
 
+    def cancel_at(self, seconds_ago: float) -> None:
+        """Copilot's record of a prompt the person cancelled (Stop in the chat): a cancel fires no Stop hook."""
+        def at(back: float) -> str:
+            return datetime.fromtimestamp(time.time() - back, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+        rows = [{"type": "user.message", "data": {}, "timestamp": at(seconds_ago + 2)}, {"type": "assistant.turn_start", "data": {}, "timestamp": at(seconds_ago + 1)},
+                {"type": "abort", "data": {"reason": "user_initiated"}, "timestamp": at(seconds_ago)}, {"type": "assistant.turn_end", "data": {}, "timestamp": at(seconds_ago - 0.1)}]
+        folder = Path(self.env["COPILOT_HOME"]) / "session-state" / S1
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "events.jsonl").write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
+
+    def test_stop_ends_the_wait_on_a_held_call_in_every_view_d12(self) -> None:
+        """B7: the agent sat in `harness wait --approval` on a held call, the person pressed Stop: the row said an outside call waits for approval while the page said stopped."""
+        code = self.hold(ago=240)
+        self.mark(code, "running")  # its beat is fresh: the wait runs (it dies with the cancelled turn, but the beat has not gone stale yet)
+        with mock.patch.dict(os.environ, {"COPILOT_HOME": self.env["COPILOT_HOME"]}):
+            row = tasklife.task_row(self.root, self.data()["task"], self.data())
+            self.assertEqual(row["waiting_why"], "outbox", "before the Stop it waits on the call")
+            time.sleep(0.05)
+            self.cancel_at(0)  # the cancel is after the last beat
+            row = tasklife.task_row(self.root, self.data()["task"], self.data())
+        self.assertEqual((row["waiting_why"], row["state"]), ("cancelled", "waiting"))
+        self.assertTrue(tasklife.outbox.pending_for(self.root, self.data()["task"]), "the call stays in the outbox for the person")
+
     def test_a_call_of_another_task_is_not_this_ones(self) -> None:
         self.approvals.request(self.root, "vscode", S2, self.COMMAND, 10, file=self.approvals.ACTIONS, extra={"task": "some/other"})
         self.assertEqual(self.stop(), {})

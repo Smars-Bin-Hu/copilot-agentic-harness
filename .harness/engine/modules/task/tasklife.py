@@ -427,6 +427,8 @@ def waiting(root: Path, task: str, data: Dict[str, Any]) -> Dict[str, str]:
         pass
     mark = data.get("waiting")
     held = waited_calls(root, task)
+    if held:
+        held = left_by_cancel(held, data, mark)
     if isinstance(mark, dict) and mark.get("why") == "accept" and mark.get("since") and isinstance(data.get("deliver"), dict) and data.get("status") == "open" and not held:
         return {"why": "accept", "since": str(mark["since"])}  # delivered: the person accepts the work. An unconfirmed requirement does not cover it (1.7.38, C12 TB-01); the page can show both. A call held for an answer still comes first
     if data.get("tier") == "full" and not tasks.plan_approved(root, task, data) and task_ops.req_state(root, task) in ("open", "changed"):
@@ -458,6 +460,27 @@ def waiting(root: Path, task: str, data: Dict[str, Any]) -> Dict[str, str]:
     if cancelled:
         return {"why": "cancelled", "since": cancelled}
     return {"why": "", "since": ""}
+
+
+def left_by_cancel(held: List[Dict[str, Any]], data: Dict[str, Any], mark: Any) -> List[Dict[str, Any]]:
+    """1.9.3 (D12): the person pressed Stop (Copilot's record has the cancel, or the board kept it as the mark `cancelled`): the agent's `harness wait` died with the turn, so a held call whose wait last
+    beat (or that was held) before the cancel is no longer waited for. It stays in the outbox for the person to approve or dismiss, but the task says what the page says: cancelled. A call held after the cancel stays."""
+    cut = stamp_seconds(cancelled_at(data))
+    if isinstance(mark, dict) and mark.get("why") == "cancelled":
+        kept = stamp_seconds(mark.get("since"))
+        cut = max(cut or 0.0, kept or 0.0) or None
+    if cut is None:
+        return held
+    out = []
+    for item in held:
+        wait = item.get("wait") if isinstance(item.get("wait"), dict) else {}
+        try:
+            seen = float(wait.get("beat") or item.get("at") or 0)
+        except (TypeError, ValueError):
+            seen = 0.0
+        if seen > cut:
+            out.append(item)
+    return out
 
 
 def waited_calls(root: Path, task: str) -> List[Dict[str, Any]]:

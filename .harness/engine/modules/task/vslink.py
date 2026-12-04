@@ -83,6 +83,7 @@ GUARD_ACTIONS = ("chat/turnStarted", "chat/toolCallReady", "chat/turnCancelled",
 RECENT_FOR = 120.0  # (1.9.x) seconds a channel with no new action keeps its recent actions
 EXT_SLOTS = 3  # ext-startup: at most this many new chats start their harness extension at once (policy task.json board.extension_slots; 0: no limit). Copilot gives an extension 30 s to start
 EXT_START_MAX = 35.0  # ext-startup: seconds a new chat counts as starting its extension, unless it connects sooner (Copilot gives up on it after 30 s)
+CREATING_MAX = 180.0  # 1.9.3: seconds the guard waits for a new session's `session/ready` (the host prepares one in 0.5 s, 45 s on a slow PC); a session still `creating` after that counts as ready, so a missed `ready` cannot turn `nostart` off for good
 EXT_QUEUE_MAX = 90.0  # ext-startup: at most this long a new chat waits for a slot; then it goes anyway
 CHAT_IDLE_MINUTES = 30  # chat-reclaim: a bound chat not used for this long is let go (policy task.json board.chat_idle_minutes; 0: never). 1.9.2 (P2): only a turn that runs, a send of the board and the host's own record of the last turn count as use: an open task page does not. A chat that is not in use is let go once more than `CHAT_SPARE` idle chats are held (`_spare`: the ones that wait for the person stay first, then the most recently used). The host releases a session nobody is subscribed to at once and its extension process ends (`agenthost.RESIDENCY_VAR`)
 CHAT_SPARE = 3  # 1.9.2 (final): besides the chats in use, the board keeps this many idle chats subscribed, the most recently used (a chat that waits for the person first): policy task.json board.chat_spare, 0 to 20. The host's own residency limit stays 0, so what the board subscribes alone decides which extension processes stay up
@@ -1786,7 +1787,16 @@ class VsLink:
                     back = (self.let_go_log.get(chat) or {}).get("back") or 0.0
                 if back and (began is None or back > began):
                     began = back  # 1.9.2 (final): a chat the board let go and took back (the person answers a question that waited an hour): its extension ended with the let-go, which is no loss; the turn counts from the take back, when the host starts the extension again and Copilot gives it its 30 s (`judgeguard.look`: `lost` only for an exit after `began`)
-                todo = [(chat, act) for act in judgeguard.look(state, presence, wall, turn_started=began, approve=approve, asked=self.asked_of)]
+                with self.lock:
+                    prepared = (self.sess.get(session) or {}).get("state") or {}
+                ready = prepared.get("ready_at") if isinstance(prepared.get("ready_at"), (int, float)) else 0.0
+                creating = prepared.get("lifecycle") == "creating"
+                since = prepared.get("creating_at") if isinstance(prepared.get("creating_at"), (int, float)) else 0.0
+                if creating and since and wall - since > pace.scaled(CREATING_MAX):
+                    creating, ready = False, since + pace.scaled(CREATING_MAX)  # never ready, as far as the board saw: ready from the limit on
+                if ready and (began is None or ready > began):
+                    began = ready  # 1.9.3: the host's session is prepared (`session/ready`): a new chat on a slow PC is prepared 35 to 45 s after its turn began, and no extension can start before; ARM_S counts from there
+                todo = [(chat, act) for act in judgeguard.look(state, presence, wall, turn_started=began, approve=approve, asked=self.asked_of, preparing=creating)]
                 for sub_chat, sub_state in subs:
                     todo = [(sub_chat, act) for act in judgeguard.look(sub_state, presence, wall, main=False, asked=self.asked_of)] + todo
                 if not any(act["do"] == "cancel" for _chat, act in todo):

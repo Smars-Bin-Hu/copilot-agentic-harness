@@ -164,6 +164,16 @@ class LookTests(unittest.TestCase):
         self.assertEqual([(act["do"], act["why"]) for act in judgeguard.look(loaded, NEVER, NOW, turn_started=late)], [("cancel", "nostart")])
         self.assertEqual(judgeguard.look(loaded, NEVER, NOW, turn_started=NOW - 5), [])  # the board answered 5 s ago: ARM_S counts from then
 
+    def test_a_session_still_being_prepared_is_never_stopped_as_nostart(self) -> None:
+        """1.9.3: a new chat on a slow PC is prepared 35 to 45 s after its turn began (spike a1: the snapshot says `lifecycle: creating` until `session/ready`): no extension can have started."""
+        running = chat([call("c1", status="running")])
+        late = NOW - 45
+        self.assertEqual(judgeguard.look(running, NEVER, NOW, turn_started=late, preparing=True), [])
+        self.assertEqual(judgeguard.look(running, {"state": "unknown"}, NOW, turn_started=late, preparing=True), [])
+        self.assertEqual([(act["do"], act["why"]) for act in judgeguard.look(running, NEVER, NOW, turn_started=late)], [("cancel", "nostart")])  # an old chat (no creating phase): as before
+        waiting = chat([call("c1")])
+        self.assertEqual(kinds(judgeguard.look(waiting, NEVER, NOW, turn_started=late, preparing=True)), ["deny", "cancel"])  # a call nobody judged is still not run (stopped as unjudged)
+
     def test_while_the_chat_s_copilot_session_id_is_unknown_the_turn_is_stopped_only_once_a_tool_call_came(self) -> None:
         unknown = {"state": "unknown"}
         late = NOW - judgeguard.ARM_S - 60
@@ -463,6 +473,64 @@ class GuardLinkTests(LinkCase):
         self.assertIn(SESSION, self.asked_ids)
         self.assertNotIn("guard", self.link.chat_of(TASK))
 
+    def prepared_session(self, lifecycle: str) -> str:
+        """A bound chat whose host session says `lifecycle` (the real snapshot of a new chat has `creating`, then the action `{"type": "session/ready"}`, test/spike/a1 of the 1.9.3 goal), a running turn that began `ARM_S + 15` s ago with a tool call, the extension never connected."""
+        self.states[ahp.ROOT_CHANNEL]["config"]["values"]["canvasesEnabled"] = True
+        self.present = NEVER
+        started = datetime.fromtimestamp(time.time() - 45, timezone.utc).isoformat().replace("+00:00", "Z")
+        self.states[self.chat] = chat([call("c1", status="running")], started=started)
+        self.states[self.resource] = {"provider": "copilotcli", "title": "", "status": 1, "lifecycle": lifecycle, "activeClients": [], "chats": [{"resource": self.chat}], "defaultChat": self.chat}
+        return self.resource
+
+    def cancelled(self) -> List[Dict[str, Any]]:
+        return [action for action in self.told() if action["type"] == "chat/turnCancelled"]
+
+    def test_a_new_chat_prepared_for_45_s_is_not_stopped_and_is_stopped_ARM_S_after_session_ready_if_no_extension_comes(self) -> None:
+        """1.9.3: the work PC prepares a new session 35 to 45 s; the tool call comes right after `session/ready`. No stop while `creating`; with no extension, ARM_S after ready (not after the turn began)."""
+        resource = self.prepared_session("creating")
+        with mock.patch.object(judgeguard, "ARM_S", 2.0):
+            self.bound()
+            self.link.guard_poke = True
+            time.sleep(1.0)
+            self.assertEqual(self.cancelled(), [])  # 45 s into the turn, a tool call, no extension: still preparing
+            self.host.push({"jsonrpc": "2.0", "method": "action", "params": {"channel": resource, "action": {"type": "session/ready"}, "serverSeq": 30}})
+            self.assertTrue(until(lambda: self.link.sess[resource]["state"].get("ready_at"), 5))
+            self.link.guard_poke = True
+            time.sleep(1.0)
+            self.assertEqual(self.cancelled(), [])  # ARM_S counts from the ready, not from the turn start
+            self.assertTrue(until(lambda: (setattr(self.link, "guard_poke", True), self.cancelled())[1], 6), self.told())
+        self.assertEqual(self.link.chat_of(TASK)["guard"]["state"], "nostart")
+
+    def test_a_session_stuck_in_creating_is_stopped_as_nostart_after_the_limit_and_ARM_S(self) -> None:
+        """1.9.3: a missed `session/ready` must not turn `nostart` off for good: after CREATING_MAX the session counts as ready, and ARM_S counts from there."""
+        self.prepared_session("creating")
+        with mock.patch.object(judgeguard, "ARM_S", 1.5), mock.patch.object(vslink, "CREATING_MAX", 2.0):
+            self.bound()
+            self.link.guard_poke = True
+            time.sleep(1.0)
+            self.assertEqual(self.cancelled(), [])  # inside the limit
+            self.assertTrue(until(lambda: (setattr(self.link, "guard_poke", True), self.cancelled())[1], 8), self.told())
+        self.assertEqual(self.link.chat_of(TASK)["guard"]["state"], "nostart")
+
+    def test_a_new_chat_that_connects_after_a_long_preparation_runs_on(self) -> None:
+        resource = self.prepared_session("creating")
+        self.present = dict(CONNECTED, since=time.time())
+        with mock.patch.object(judgeguard, "ARM_S", 2.0):
+            self.bound()
+            self.host.push({"jsonrpc": "2.0", "method": "action", "params": {"channel": resource, "action": {"type": "session/ready"}, "serverSeq": 30}})
+            self.assertTrue(until(lambda: self.link.sess[resource]["state"].get("ready_at"), 5))
+            time.sleep(3.0)
+            self.link.guard_poke = True
+            time.sleep(1.0)
+        self.assertEqual(self.cancelled(), [])
+
+    def test_an_old_chat_with_no_creating_phase_is_stopped_as_before(self) -> None:
+        self.prepared_session("")
+        with mock.patch.object(judgeguard, "ARM_S", 2.0):
+            self.bound()
+            self.link.guard_poke = True
+            self.assertTrue(until(lambda: (setattr(self.link, "guard_poke", True), self.cancelled())[1], 6), self.told())
+
     def test_a_chat_being_made_is_at_the_judge_step_until_its_extension_connects(self) -> None:
         resource, chat_id = "ahp-session:/zzz", "ahp-chat:/zzz"
         self.link.created.append({"name": "new", "kind": "task", "session": resource, "chat": chat_id, "stage": "sent", "made_at": "2026-11-29T10:00:00Z", "stage_at": "2026-11-29T10:00:01Z"})
@@ -586,3 +654,15 @@ class CatchUpTests(unittest.TestCase):
             plain = {"turns": [], "activeTurn": {"id": "t1", "responseParts": []}}
             link._caught_up(SimpleNamespace(), chat, plain)  # a connection that numbers nothing: as before, nothing applied
             self.assertEqual(plain["activeTurn"]["responseParts"], [])
+
+
+class SessionReadyTests(unittest.TestCase):
+    def test_the_snapshot_keeps_the_lifecycle_and_session_ready_ends_the_creating_phase(self) -> None:
+        """The shapes are the real ones of test/spike/a1-newchat-baseline.jsonl: a snapshot with `lifecycle: creating`, and the action `{"type": "session/ready"}`."""
+        state = ahp.trimmed_session({"provider": "copilotcli", "title": "", "status": 1, "lifecycle": "creating", "activeClients": [], "chats": [], "defaultChat": "ahp-chat:/x"})
+        self.assertEqual(state["lifecycle"], "creating")
+        self.assertEqual(ahp.trimmed_session({"title": "old"})["lifecycle"], "")  # an old session: no creating phase
+        before = time.time()
+        ahp.reduce_session(state, {"type": "session/ready"})
+        self.assertEqual(state["lifecycle"], "ready")
+        self.assertGreaterEqual(state["ready_at"], before)

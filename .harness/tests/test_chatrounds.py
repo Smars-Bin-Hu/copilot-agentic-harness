@@ -300,6 +300,107 @@ class StreamRoundTests(RoundCase):
         self.assertTrue(found.get("items"), found)
 
 
+def agent_event(kind: str, at: str, agent: str, **data: object) -> str:
+    """An event of a subagent as Copilot writes it: the envelope field `agentId` (real record: spike-n1, 2026-12-04, test/spike of the 1.9.3 goal)."""
+    return json.dumps({"type": kind, "timestamp": at, "agentId": agent, "data": data}, ensure_ascii=False) + "\n"
+
+
+WORKER = "3ba8eb66-aaaa-4bbb-8ccc-000000000001"
+MAPPER = "9c0de1f2-aaaa-4bbb-8ccc-000000000002"
+
+
+def worker_lines(start: str = "16:45:59", message: str = "16:46:30") -> list:
+    """The shape of the real record: a main prompt, a `task` call, the worker's start and its own prompt 30 s into the main turn, its calls and answer, its end, then the main agent goes on, and a person's next prompt."""
+    day = "2026-12-04T"
+    return [
+        event("user.message", day + "16:45:57.762Z", content="Call the worker subagent exactly once"),
+        event("assistant.turn_start", day + "16:45:57.765Z"),
+        event("tool.execution_start", day + start + ".889Z", toolCallId="toolu_task1", toolName="task", model="claude-haiku-5.5"),
+        agent_event("subagent.started", day + start + ".908Z", WORKER, toolCallId="toolu_task1", agentName="worker", agentDisplayName="worker", model="claude-sonnet-5.5"),
+        agent_event("subagent.configured", day + start + ".965Z", WORKER, model="claude-sonnet-5.5", reasoningEffort="medium"),
+        agent_event("user.message", day + message + ".026Z", WORKER, content="Task folder: .workspace/sandbox/tasks/x (session id 5bf3). Read TASK.md first. Step from TODO.md: - [ ] Learn package batch 8"),
+        agent_event("system.message", day + message + ".027Z", WORKER, content="# Worker"),
+        agent_event("assistant.turn_start", day + message + ".028Z", WORKER, parentToolCallId="toolu_task1"),
+        agent_event("session.usage_record", day + message + ".500Z", WORKER, usage={"model": "m", "copilotUsage": {"totalNanoAiu": 2e9}}),
+        agent_event("assistant.message", day + message + ".600Z", WORKER, model="claude-sonnet-5.5", content=""),
+        agent_event("tool.execution_start", day + message + ".601Z", WORKER, toolCallId="toolu_w1", toolName="bash", model="claude-sonnet-5.5"),
+        agent_event("assistant.message", day + "16:46:40.251Z", WORKER, model="claude-sonnet-5.5", content="DONE: batch 8 summarised"),
+        agent_event("subagent.completed", day + "16:46:40.267Z", WORKER, toolCallId="toolu_task1", agentName="worker", model="claude-sonnet-5.5", totalToolCalls=1, durationMs=40359),
+        event("assistant.message", day + "16:46:41.000Z", content="The worker is done."),
+        event("user.message", day + "17:30:00.000Z", content="thanks, go on"),
+    ]
+
+
+class SubagentRoundTests(RoundCase):
+    def set_record(self, lines: list) -> None:
+        record(Path(self.home.name), SESSION, lines)
+        chatrounds._cache.clear()
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        data["created_at"] = "2026-12-04T16:45:57.000Z"
+        self.path.write_text(json.dumps(data), encoding="utf-8")
+
+    def test_a_worker_message_30_s_into_the_main_turn_is_not_a_round_and_is_nested_in_it(self) -> None:
+        self.set_record(worker_lines())
+        listed = chatrounds.listing(self.root, self.task)
+        self.assertEqual([(item["head"], item.get("subs", 0), item["source"]) for item in listed], [("Call the worker subagent exactly once", 1, "person"), ("thanks, go on", 0, "person")])
+        self.assertFalse([item for item in listed if item["head"].startswith("Task folder")])
+        found = chatrounds.one(self.root, self.task, 0)
+        self.assertEqual(found["tools"], {"task": 1})  # the worker's bash call is its own, not the main round's
+        self.assertEqual(found["texts"], [chatrounds.mdtree.parse("The worker is done.")["blocks"]])
+        (sub,) = found["subs"]
+        self.assertEqual((sub["name"], sub["model"], sub["effort"], sub["calls"], sub["seconds"], sub["aiu"], sub["call"], sub["id"]),
+                         ("worker", "claude-sonnet-5.5", "medium", 1, 40, 2.0, "toolu_task1", WORKER))
+        self.assertTrue(sub["head"].startswith("Task folder: "))
+        self.assertEqual(len(sub["texts"]), 1)  # its last text, for when the stream has none of its steps
+        self.assertEqual(listed[0]["aiu"], 2.0)  # the credits stay in the round they ran in (copilot_events CREDITS)
+        self.assertEqual(listed[0]["seconds"], 43)  # the round ends with the main agent's last step, the worker's do not move it
+
+    def test_a_mapper_call_is_nested_too_and_a_second_call_keeps_its_order(self) -> None:
+        lines = worker_lines()
+        lines[13:13] = [
+            event("tool.execution_start", "2026-12-04T16:46:50.000Z", toolCallId="toolu_task2", toolName="task"),
+            agent_event("subagent.started", "2026-12-04T16:46:50.100Z", MAPPER, toolCallId="toolu_task2", agentName="mapper", agentDisplayName="mapper", model="claude-haiku-5.5"),
+            agent_event("user.message", "2026-12-04T16:46:50.200Z", MAPPER, content="Map the loader"),
+            agent_event("assistant.message", "2026-12-04T16:46:55.000Z", MAPPER, content="MAP: done"),
+            agent_event("subagent.completed", "2026-12-04T16:46:55.100Z", MAPPER, toolCallId="toolu_task2", agentName="mapper", totalToolCalls=0, durationMs=5000),
+        ]
+        self.set_record(lines)
+        found = chatrounds.one(self.root, self.task, 0)
+        self.assertEqual([(sub["name"], sub["model"], sub["head"], sub["seconds"]) for sub in found["subs"]],
+                         [("worker", "claude-sonnet-5.5", found["subs"][0]["head"], 40), ("mapper", "claude-haiku-5.5", "Map the loader", 5)])
+        self.assertEqual(len(chatrounds.listing(self.root, self.task)), 2)
+
+    def test_a_subagent_with_no_start_event_is_matched_by_its_agent_id_and_one_with_no_round_before_it_stays_a_round(self) -> None:
+        lines = [line for line in worker_lines() if '"subagent.' not in line]  # no start, no end: only the envelope agentId links it
+        self.set_record(lines)
+        (sub,) = chatrounds.one(self.root, self.task, 0)["subs"]
+        self.assertEqual((sub["id"], sub["call"], sub["model"]), (WORKER, "", ""))
+        self.set_record([line for line in worker_lines() if '"agentId"' in line and '"user.message"' in line])  # a record that begins inside the subagent
+        self.assertEqual([item["head"][:12] for item in chatrounds.listing(self.root, self.task)], ["Task folder:"])  # never drops a message
+
+    def test_a_person_round_is_as_before_and_the_saved_transcript_keeps_the_calls(self) -> None:
+        self.set_record(worker_lines())
+        self.assertEqual(chatrounds.save(self.root, self.task), 2)
+        saved = chatrounds.saved(self.root, self.task)
+        self.assertEqual([len(item.get("subs") or []) for item in saved], [1, 0])
+        found = chatrounds.one(self.root, self.task, 1)
+        self.assertEqual((found["prompt"], found["subs"]), ("thanks, go on", []))
+
+    def test_the_steps_of_a_call_come_from_the_stream_by_the_tool_call_id_and_the_copy_nearest_in_time(self) -> None:
+        self.set_record(worker_lines())
+        link = {"parent": CHAT, "call": "toolu_task1"}
+        records = (turn_records("m1", "2026-12-04T16:45:57.602Z", "Call the worker subagent exactly once", [called("task")], end=5000)
+                   + turn_records("w-late", "2026-12-04T16:46:30.026Z", "Task folder: x", [{"kind": "reasoning", "id": "r1", "content": "I read the loader first."}, called("bash"), said("DONE: batch 8 summarised")],
+                                  end=2000, chat="ahp-chat:/w", sub=link)
+                   + turn_records("w-copy", "2026-12-04T16:45:59.911Z", "Task folder: x", [said("an early copy")], end=1, chat="ahp-chat:/w", sub=link)
+                   + turn_records("m2", "2026-12-04T17:30:00.100Z", "thanks, go on", [], end=100))
+        self.assertEqual(chatstream.append(self.root, self.task, records), 0)
+        (sub,) = chatrounds.one(self.root, self.task, 0)["subs"]
+        self.assertEqual(sub["turn"], "w-late")
+        self.assertEqual([item["k"] for item in sub["items"]], ["think", "tool", "text"])
+        self.assertEqual(sub["items"][0]["text"], "I read the loader first.")
+
+
 class SaveTests(RoundCase):
     def test_a_closed_task_reads_its_saved_rounds_when_the_record_is_gone(self) -> None:
         self.assertEqual(chatrounds.save(self.root, self.task), 2)

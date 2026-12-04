@@ -30,6 +30,14 @@
 .rd-prompt.me{background:var(--btn);color:var(--btn-ink);border-radius:12px 12px 4px 12px}
 .rd-prompt.hx{border:1.5px dashed #b9c7ea;background:transparent;color:var(--soft);font-size:12.5px}html[data-theme="dark"] .rd-prompt.hx{border-color:#42507a}
 .rd-text{min-width:0;overflow-wrap:anywhere}.rd-part+.rd-part{margin-top:10px;padding-top:10px;border-top:1px dashed var(--line)}.rd-tools{margin-top:10px;overflow-wrap:anywhere}
+/* 1.9.3: a subagent's call inside its round: a card with its robot, the words it was given, its model, and its numbers; opened, its own steps */
+.rd-badge{display:inline-block;margin-left:8px;padding:0 8px;border:1px solid var(--line);border-radius:999px;font-size:11.5px;font-weight:400;color:var(--soft)}
+.rd-sub{margin:8px 0;border:1px solid var(--line);border-radius:10px;overflow:hidden;min-width:0}
+.rd-sub>summary{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:8px;padding:8px 10px;cursor:pointer;list-style:none;font-size:13px}
+.rd-sub>summary::-webkit-details-marker{display:none}.rd-sub>summary:hover{background:var(--hover,rgba(127,127,127,.08))}
+.rd-subtx{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rd-mod,.rd-subname{display:inline-block;margin-right:6px;padding:0 8px;border:1px solid var(--line);border-radius:999px;font-size:11.5px;color:var(--soft)}
+.rd-subin{border-top:1px solid var(--line);padding:8px 12px 10px;background:var(--hover,rgba(127,127,127,.04));min-width:0}
 .rd-rw{flex:none;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;margin:0;padding:0;border:1px solid transparent;border-radius:6px;background:none;color:var(--ink);cursor:pointer;align-self:center}.rd-rw svg{width:14px;height:14px}.rd-rw:hover:not(.off),.rd-rw:focus-visible{border-color:var(--line2)}.rd-rw.off{color:var(--soft);opacity:.45;cursor:default}  /* rewind (1.6.109): dark where it works, grey where not */
 /* a gap of 5 minutes or more: the rail goes dashed and says how long; amber with an hourglass when the agent waited for you, grey when nothing happened */
 .rd-gap{position:relative;display:grid;grid-template-columns:var(--rd-t) var(--rd-r) minmax(0,1fr);align-items:center;gap:0 8px;height:26px;font-size:11.5px;color:var(--soft)}

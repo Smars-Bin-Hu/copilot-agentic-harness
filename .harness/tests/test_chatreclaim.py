@@ -9,6 +9,7 @@ import json
 import threading
 import time
 import unittest
+from pathlib import Path
 from typing import Any, Dict, List
 from unittest import mock
 
@@ -748,10 +749,114 @@ class DoctorLetGoTests(LetGoCase):
         self.assertFalse(doctor.let_go_exit(rows, "a", "later"))
 
 
+class RestartLoopTests(unittest.TestCase):
+    """1.9.3 (D2): after a restart of the board and the host the board resumed and let go the same chats again and again (lab 2026-12-04: 47 resumes in 5 minutes, 0.5 minute idle window). The host puts its own stamp on a session at its start, when it resumes it and
+    when it evicts it; none of those is a use. The run here is the board's own looks, second by second, with a host that stamps like the real one (`stamp`); the take back and the let-go are the link's own (`_in_use`, `_note_let_go`)."""
+
+    CHAT, SESSION = "ahp-chat:/249a924f", "ahp-session:/118a3426"
+    IDLE = 30.0
+
+    @staticmethod
+    def stamp(wall: float) -> str:
+        return datetime.datetime.fromtimestamp(wall, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + "%03dZ" % int(wall % 1 * 1000)
+
+    def link(self, root: Any = None, persist: bool = False) -> vslink.VsLink:
+        link = vslink.VsLink(root or support.REPO, enabled=False, persist=persist)
+        link.bound = {"t": {"session": self.SESSION, "chat": self.CHAT}}
+        link.sessions[self.SESSION] = {"resource": self.SESSION, "status": 1}
+        return link
+
+    def run_looks(self, link: vslink.VsLink, start: float, seconds: int, held: bool = False) -> int:
+        """The looks of a link second by second from `start`: a chat in use is taken (the host stamps the session when it resumes it), one that is not is let go (it stamps it when it evicts it). The number of take backs."""
+        takes, now = 0, start
+        with mock.patch.object(vslink.time, "time", side_effect=lambda: now):
+            if held:
+                link.chats[self.CHAT] = {"state": {}}
+            for second in range(seconds):
+                now = start + second
+                with link.lock:
+                    use = link._in_use("t", link.bound["t"], time.monotonic(), now, self.IDLE)
+                    kept = link.chats.get(self.CHAT)
+                    if use and kept is None:
+                        takes += 1
+                        link.chats[self.CHAT] = {"state": {}}
+                        gone = link.let_go_log.get(self.CHAT)
+                        if gone is not None and not gone["back"]:
+                            gone["back"] = now  # what `_take_chat` does
+                        link.sessions[self.SESSION]["modifiedAt"] = self.stamp(now + 0.5)
+                    elif not use and kept is not None:
+                        link._note_let_go(self.CHAT, link.chats.pop(self.CHAT))
+                        link.sessions[self.SESSION]["modifiedAt"] = self.stamp(now + 0.5)
+        return takes
+
+    def test_a_let_go_whose_before_is_young_does_not_take_the_chat_back_again_and_again(self) -> None:
+        """The state the lab's file showed (`chat-reclaim-after-restart.json`: `at` 1796409885.347, `before` 1796409868.61, 17 s before): the take back's own stamp was written as the last use, the next let-go wrote the stamp of that take back, and so on."""
+        link = self.link()
+        start = 1796409885.4
+        link.let_go_log[self.CHAT] = {"ids": [], "at": 1796409885.347122, "back": 0.0, "before": 1796409868.61, "chat": self.CHAT}
+        link.sessions[self.SESSION]["modifiedAt"] = self.stamp(start - 0.05)  # the host's stamp of that eviction
+        self.assertLessEqual(self.run_looks(link, start, 300), 1)  # one take back at most: the young `before` is a use for the rest of its window
+        self.assertEqual(self.run_looks(link, start + 300, 300), 0)
+
+    def test_the_stamp_of_a_take_back_is_no_use_either(self) -> None:
+        link = self.link()
+        link.let_go_log[self.CHAT] = {"ids": [], "at": 1000.0, "back": 1100.0, "before": 100.0, "chat": self.CHAT}
+        link.sessions[self.SESSION]["modifiedAt"] = self.stamp(1100.6)
+        self.assertEqual(link._stamp_of(self.CHAT, link.sessions[self.SESSION]), 100.0)
+        link.sessions[self.SESSION]["modifiedAt"] = self.stamp(1100 + vslink.LETGO_QUIET + 5)  # a turn that ended later is one
+        self.assertEqual(link._stamp_of(self.CHAT, link.sessions[self.SESSION]), 1100 + vslink.LETGO_QUIET + 5)
+
+    def test_a_let_go_chat_stays_out_after_a_restart_of_the_board_and_the_host(self) -> None:
+        """The lab: two chats let go, the board and the host restarted. The host's start stamps their sessions (the list says `idle`), the board's log of the let-go comes back from its file."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / ".harness" / "runtime").mkdir(parents=True)
+            first = self.link(root, persist=True)
+            first.sdk[self.SESSION] = {"db90ec3a-c3bc-4add-a4d5-8c846da22cec"}  # the Copilot id the board knows the chat's extension by
+            start = 1796409000.0
+            first.sessions[self.SESSION]["modifiedAt"] = self.stamp(start - 100)
+            self.assertEqual(self.run_looks(first, start, 60, held=True), 0)  # idle for good: let go at once
+            first._reclaim_save()
+            self.assertEqual(json.loads((root / ".harness" / "runtime" / vslink.RECLAIM_FILE).read_text(encoding="utf-8"))["let_go"][0]["chat"], self.CHAT)
+            second = self.link(root, persist=True)  # the board starts again, with the host just restarted
+            second._load_let_go()
+            self.assertEqual(second.let_go_log[self.CHAT]["before"], first.let_go_log[self.CHAT]["before"])
+            self.assertEqual(second.sdk[self.SESSION], {"db90ec3a-c3bc-4add-a4d5-8c846da22cec"})  # no read of the chat for its id (that is a resume of its session)
+            self.assertEqual(second.let_go_log[self.CHAT]["session"], self.SESSION)
+            restart = start + 600
+            second.host_born = restart - 1.0
+            second.sessions[self.SESSION]["modifiedAt"] = self.stamp(restart - 1.5)  # the host's restore stamp
+            self.assertEqual(self.run_looks(second, restart, 300), 0)
+
+    def test_the_stamp_of_the_hosts_start_is_no_use_without_the_file_too_and_a_turn_after_it_is(self) -> None:
+        link = self.link()
+        link.host_born = 5000.0
+        link.sessions[self.SESSION]["modifiedAt"] = self.stamp(4990.0)
+        self.assertEqual(self.run_looks(link, 5002.0, 300), 0)  # no log of a let-go (an older board let it go): the restore stamp is not a use
+        link.sessions[self.SESSION]["modifiedAt"] = self.stamp(5000.0 + vslink.HOST_BORN_AFTER + 60)  # a turn ended after the start
+        with link.lock:
+            self.assertTrue(link._in_use("t", link.bound["t"], time.monotonic(), 5000.0 + vslink.HOST_BORN_AFTER + 70, self.IDLE))
+
+    def test_a_log_of_let_go_chats_with_wrong_rows_is_read_as_far_as_it_is_right(self) -> None:
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            target = root / ".harness" / "runtime" / vslink.RECLAIM_FILE
+            target.parent.mkdir(parents=True)
+            good = {"chat": "ahp-chat:/a", "ids": ["a"], "at": 5.0, "back": 0.0, "before": 1.0}
+            target.write_text(json.dumps({"let_go": [1, {"ids": ["x"], "at": 1.0}, dict(good, chat=7), dict(good, before="x"), dict(good, at=True), good]}), encoding="utf-8")
+            link = self.link(root, persist=True)
+            link._load_let_go()
+            self.assertEqual(link.let_go_log, {"ahp-chat:/a": good})
+            target.write_text("{no", encoding="utf-8")
+            self.link(root, persist=True)._load_let_go()  # says nothing
+
+
 def load_tests(loader: unittest.TestLoader, tests: Any, pattern: Any) -> unittest.TestSuite:
     """Only the tests written here: the classes reuse set-ups whose own tests run in their files."""
     suite = unittest.TestSuite()
-    for case in (CountTests, ReclaimTests, TakeBackTests, ReclaimLookTests, StartSlotTests, RefreshTests, WallTests, SpareSettingTests, SpareTests, ScanTests, StampTests, LetGoGuardTests, DoctorLetGoTests):
+    for case in (CountTests, ReclaimTests, TakeBackTests, ReclaimLookTests, StartSlotTests, RefreshTests, WallTests, SpareSettingTests, SpareTests, ScanTests, StampTests, RestartLoopTests, LetGoGuardTests, DoctorLetGoTests):
         for name in sorted(vars(case)):
             if name.startswith("test_"):
                 suite.addTest(case(name))

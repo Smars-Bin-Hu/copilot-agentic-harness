@@ -89,7 +89,9 @@ CHAT_IDLE_MINUTES = 30  # chat-reclaim: a bound chat not used for this long is l
 CHAT_SPARE = 3  # 1.9.2 (final): besides the chats in use, the board keeps this many idle chats subscribed, the most recently used (a chat that waits for the person first): policy task.json board.chat_spare, 0 to 20. The host's own residency limit stays 0, so what the board subscribes alone decides which extension processes stay up
 CHAT_SPARE_MAX = 20
 LETGO_KEEP = 100  # 1.9.2 (final): chats the board remembers it let go (`let_go_log`), newest; an extension that ends after its chat was let go is no error
-LETGO_QUIET = 20.0  # seconds after a let-go in which the host's `modifiedAt` of the session is its own stamp (it writes the session when it evicts it), not a use of the chat: lab 2026-12-04, a let-go chat came back by itself when the next list showed that stamp, and was resumed
+LETGO_QUIET = 20.0  # seconds after a let-go, after a take back, and after the host's start in which the host's `modifiedAt` of the session is its own stamp (it writes the session when it evicts or resumes it, and when it restores it at its start), not a use of the chat: lab 2026-12-04, a let-go chat came back by itself when the next list showed that stamp, and was resumed
+HOST_BORN_BEFORE = 15.0  # the host stamps the sessions it restores a little before it writes its record (`host.json` `started`): this many seconds before that time count as its start (1.9.3, D2)
+HOST_BORN_AFTER = 10.0  # and this many after it (the lab's restore stamp was 0.7 s before the record; a turn cannot end sooner than this after a start, and a chat made at once must not look unused for it)
 RECLAIM_EVERY = 60.0  # 1.9.2 (P2): seconds between two looks at which extension processes the board holds for chats it does not want (`_reclaim_look`)
 RECLAIM_OVER = 600.0  # 1.9.2 (P2): an extension that stays up this long for a chat the board does not want is logged and counted by `harness doctor`
 RECLAIM_FILE = "chat-reclaim.json"  # 1.9.2 (P2): in the runtime folder: what the last look found (doctor reads it)
@@ -319,6 +321,7 @@ class VsLink:
         self.unwanted: Dict[str, Dict[str, Any]] = {}  # 1.9.2 (P2): extension pid (or session id) -> {since, task, chat, logged}: an extension connected for a bound chat the board does not hold (`_reclaim_look`)
         self.reclaim_at = -1e9
         self.let_go_log: Dict[str, Dict[str, Any]] = {}  # 1.9.2 (final): chat -> {ids, at, back}: a bound chat the board let go (the Copilot ids its extension is known by, epoch seconds of the let-go, of the take back or 0): the exit of its extension is no error (`_guard`, `harness doctor`)
+        self.host_born = 0.0  # 1.9.3 (D2): epoch seconds the agent host started, when it started just before this link (its record says so; `_load_host_born`): the stamps it puts on the sessions it restores are no use of their chats
         self.reclaim_doc: Dict[str, Any] = {}  # the last thing `_reclaim_look` wrote (unwanted, over, spare), so a let-go can write the file again with its own part
         self.spare_held = 0  # idle chats the board kept subscribed at the last look (`_subscribe`)
         self.waits_of: Optional[Callable[[], Set[str]]] = None  # 1.9.2 (final): the board gives the folders of the tasks that wait for the person (the hub's rows, memory only): such a chat is kept first among the idle ones
@@ -1354,6 +1357,8 @@ class VsLink:
 
     def _serve(self, link: ahp.Connection) -> None:
         self._load_scanned()
+        self._load_let_go()
+        self._load_host_born()
         self._list(link)
         self._models(link)
         self._set(True, "ok")
@@ -2882,8 +2887,9 @@ class VsLink:
             with self.lock:
                 self.sdk[resource] = ids
                 self.scanned[resource] = str(item.get("modifiedAt") or "")
+                before = self._stamp_of(chat, item) or 0.0  # 1.9.3 (D2): the last use as `_in_use` sees it, not the raw stamp (a stamp of the host's own, taken as the last use, made the chat count as used just now: the loop)
                 self.let_go_log.pop(chat, None)  # the read resumed the session and its unsubscribe released it again: the exit of that extension is the board's doing, like a let-go (`_note_let_go`)
-                self.let_go_log[chat] = {"ids": sorted({self._tail(resource)} | ids), "at": time.time(), "back": 0.0, "before": _wall_of(item.get("modifiedAt")) or 0.0}
+                self.let_go_log[chat] = {"ids": sorted({self._tail(resource)} | ids), "at": time.time(), "back": 0.0, "before": before, "chat": chat, "session": resource}
                 while len(self.let_go_log) > LETGO_KEEP:
                     self.let_go_log.pop(next(iter(self.let_go_log)))
             self.dirty = True
@@ -2996,7 +3002,7 @@ class VsLink:
         seen = 0.0
         if task in self.used_at:
             seen = wall - (now - self.used_at[task])
-        changed = _wall_of((self.sessions.get(binding.get("session", "")) or {}).get("modifiedAt"))
+        changed = self._stamp_of(str(binding.get("chat") or ""), self.sessions.get(binding.get("session", "")) or {})
         return max(seen, changed or 0.0)
 
     def _spare(self, live: Dict[str, Dict[str, Any]], waiting: Set[str], now: float, wall: float, keep: Set[str]) -> Dict[str, Dict[str, Any]]:
@@ -3031,11 +3037,26 @@ class VsLink:
             return True
         if now - self.used_at.get(task, -1e18) < idle:
             return True
-        changed = _wall_of(summary.get("modifiedAt"))
-        gone = self.let_go_log.get(str(binding.get("chat") or ""))
-        if gone is not None and changed is not None and gone["at"] - 1.0 <= changed <= gone["at"] + LETGO_QUIET:
-            changed = gone.get("before") or 0.0  # 1.9.2 (final): the host stamped the session when it evicted it after our let-go or read: that is no use; the stamp it had before is the last use
+        changed = self._stamp_of(str(binding.get("chat") or ""), summary)
         return changed is None or wall - changed < idle  # a session the host gives no time for is kept: its age is not known
+
+    def _stamp_of(self, chat: str, summary: Dict[str, Any]) -> Optional[float]:
+        """(under the lock) the last use of a chat by the host's record: the session's `modifiedAt`, except a stamp the host put on it by itself, which is no use: right after our let-go or read (it stamps the session when it evicts it), right after our take back (it
+        stamps it when it resumes it), and at its own start (it stamps every session it restores): then the stamp the chat had before counts (`before` of its let-go, or 0 at the host's start). 1.9.3 (D2): the take back and the host's start are new, and
+        `before` is kept as what this gives, never the raw stamp: a raw stamp that was a take back's own made the next let-go write a young `before`, the chat counted as used just now, was taken back, and so on (lab 2026-12-04: 47 resumes in 5 minutes
+        after a restart of the board and the host). None: the host gives no time."""
+        changed = _wall_of(summary.get("modifiedAt"))
+        if changed is None:
+            return None
+        gone = self.let_go_log.get(chat)
+        if gone is not None:
+            for key in ("at", "back"):
+                start = gone.get(key) or 0.0
+                if start and start - 1.0 <= changed <= start + LETGO_QUIET:
+                    return gone.get("before") or 0.0
+        if self.host_born and self.host_born - HOST_BORN_BEFORE <= changed <= self.host_born + HOST_BORN_AFTER:
+            return 0.0
+        return changed
 
     def _waiting_tasks(self) -> Set[str]:
         """1.9.2 (final): the folders of the tasks the board's rows say wait for the person (the board gives `waits_of`); empty without it. Asked outside the lock: it reads the hub."""
@@ -3119,9 +3140,9 @@ class VsLink:
         found = ahp.sdk_ids(kept["state"]) if isinstance(kept.get("state"), dict) else set()
         if found:
             self.sdk.setdefault(binding["session"], set()).update(found)
+        before = self._stamp_of(chat, self.sessions.get(binding["session"]) or {}) or 0.0  # 1.9.3 (D2): the last use as `_in_use` sees it (see `_scan`)
         self.let_go_log.pop(chat, None)
-        self.let_go_log[chat] = {"ids": sorted(self._ids_of(binding["session"], chat)), "at": time.time(), "back": 0.0,
-                                 "before": _wall_of((self.sessions.get(binding["session"]) or {}).get("modifiedAt")) or 0.0}
+        self.let_go_log[chat] = {"ids": sorted(self._ids_of(binding["session"], chat)), "at": time.time(), "back": 0.0, "before": before, "chat": chat, "session": binding["session"]}
         while len(self.let_go_log) > LETGO_KEEP:
             self.let_go_log.pop(next(iter(self.let_go_log)))
 
@@ -3137,6 +3158,41 @@ class VsLink:
             atomic_write(runtime_dir(self.root) / RECLAIM_FILE, doc, compact=True)
         except Exception:  # noqa: BLE001 - a help for `harness doctor`; never in the way of the link
             pass
+
+    def _load_let_go(self) -> None:
+        """1.9.3 (D2): what the last run of the board let go (`let_go` of `RECLAIM_FILE`: chat, ids, when, when taken back, the last use before) is known again after a start: without it a restart forgot the `before` of every let-go chat, and the stamps the host puts on a
+        session (its start, a resume, an evict) counted as use. Only what this run does not know yet, and only rows of the right shape. Never raises."""
+        if not self.persist:
+            return
+        try:
+            from core.paths import runtime_dir
+            rows = json.loads((runtime_dir(self.root) / RECLAIM_FILE).read_text(encoding="utf-8")).get("let_go")
+        except (OSError, ValueError, AttributeError):
+            return
+        number = lambda value: isinstance(value, (int, float)) and not isinstance(value, bool)  # noqa: E731
+        with self.lock:
+            for row in rows if isinstance(rows, list) else []:
+                if isinstance(row, dict) and isinstance(row.get("chat"), str) and row["chat"] and isinstance(row.get("ids"), list) and all(number(row.get(key)) for key in ("at", "back", "before")) and row["chat"] not in self.let_go_log:
+                    ids = [str(one) for one in row["ids"] if isinstance(one, str)]
+                    self.let_go_log[row["chat"]] = {"ids": ids, "at": float(row["at"]), "back": float(row["back"]), "before": float(row["before"]), "chat": row["chat"]}
+                    session = row.get("session")
+                    if isinstance(session, str) and session:
+                        self.let_go_log[row["chat"]]["session"] = session
+                        copilot = {one for one in ids if one != self._tail(session)}
+                        if copilot:
+                            self.sdk.setdefault(session, set()).update(copilot)  # its Copilot ids are known again: `_scan` does not read the chat for them (a read resumes the session and starts its extension)
+            while len(self.let_go_log) > LETGO_KEEP:
+                self.let_go_log.pop(next(iter(self.let_go_log)))
+
+    def _load_host_born(self) -> None:
+        """1.9.3 (D2): when the agent host the board started began (its record, `started`), when that was not long before this link: it stamps the sessions it restores at its start, and `_stamp_of` does not take those stamps for a use. A host that started long ago (the board
+        only restarted) leaves it 0. Never raises."""
+        try:
+            record = json.loads(agenthost.record_file(self.root).read_text(encoding="utf-8"))
+            born = _wall_of(record.get("started")) if isinstance(record, dict) else None
+        except Exception:  # noqa: BLE001 - a help for the stamps; without it the stamps are taken as they were
+            born = None
+        self.host_born = born if born is not None and 0 <= time.time() - born <= 600.0 else 0.0
 
     def _take_lock(self, chat: str) -> threading.Lock:
         with self.lock:

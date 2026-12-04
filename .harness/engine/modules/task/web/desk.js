@@ -1675,12 +1675,15 @@
     // While Accept and close runs, "Not yet" is off too (a person who says "not yet" while the task closes would race it); it is on again when the call ends without closing (a refusal, a window that was cancelled).
     const guard = () => { const busy = SERVE.running(desk.name, "accept"); not.disabled = !notOpen() || busy; if (busy && not.isConnected) setTimeout(guard, 200); };
     if (yes) yes.addEventListener("click", () => setTimeout(guard, 0));
-    const [details, box] = detailsToggle("accept", [h("div", {class: "tk-need-h"}, tag(t("task.waiting.accept"), "hot"), waitedLine()),
-      h("p", {class: "hint"}, t("desk.accept.hint")),
+    const pushed = found.promoted;  // 1.9.4: after a promote the card says where the work is (the head word and its hover); the agent's own delivery says the old words
+    const word = tag(pushed ? desk.waiting : t("task.waiting.accept"), "hot");
+    if (pushed) word.title = t("desk.accept.pushed.tip." + pushed.state, {remote: pushed.remote, branch: pushed.branch, commit: pushed.commit, at: pushed.at ? new Date(pushed.at).toLocaleString() : "", error: pushed.error});
+    const [details, box] = detailsToggle("accept", [h("div", {class: "tk-need-h"}, word, waitedLine()),
+      h("p", {class: "hint"}, t(pushed ? "desk.accept.pushed.hint" : "desk.accept.hint")),
       found.skipped.length ? h("div", {class: "tk-accept-skip"}, h("b", null, t("desk.accept.skipped")), h("ul", null, found.skipped.map((line) => h("li", null, line)))) : null,
       found.todo_open ? h("p", {class: "sub"}, t("desk.accept.open", {why: found.todo_open})) : null]);
     return h("section", {class: "tk-need strong tk-accept tk-one", "data-action": "accept"},
-      h("div", {class: "tk-one-row"}, h("p", {class: "tk-one-s"}, t("desk.rw.need.accept"), " ", readLink("changes", t("desk.rw.read.changes"))), h("div", {class: "tk-one-go"}, details, not, yes)),
+      h("div", {class: "tk-one-row"}, h("p", {class: "tk-one-s"}, t(pushed ? "desk.rw.need.pushed." + pushed.state : "desk.rw.need.accept"), " ", readLink("changes", t("desk.rw.read.changes"))), h("div", {class: "tk-one-go"}, details, not, yes)),
       h("div", {class: "tk-accept-sum"}, h("b", null, t("desk.accept.summary")), h("div", {class: "tk-accept-text", tabindex: "0"}, found.summary)), box);
   }
 

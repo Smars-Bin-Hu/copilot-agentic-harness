@@ -84,6 +84,42 @@ def _short(value: str) -> str:
     return "".join(parts)
 
 
+_VALUE_RULES = (1, 2, 3)  # the rules that read `name = value`: they also match `token = fetch_token()` in code, so a value must look like a literal (below)
+_CALL = re.compile(r"^[^(]*\(|^\$")
+
+
+def _literal(value: str) -> bool:
+    """A value that can be a real secret: a quoted string of at least 6 characters, or an unquoted one that is not a call, a placeholder or a variable and has a digit in it."""
+    raw = value.strip()
+    bare = raw.strip("\"'")
+    if len(bare) < 6 or re.match(r"^(?:\$\{|%\(|\{\{|<)", bare):
+        return False
+    if raw[:1] in "\"'":
+        return True
+    return not _CALL.match(bare) and any(char.isdigit() for char in bare)
+
+
+def suspicious(line: str) -> bool:
+    """Does this one line look like it holds a secret (a key, a token, a password with its value, a private key, a user:password address)? The same rules as `text`, but a `name = value` needs a
+    value that can be a real secret, so `token = fetch_token()` is not one. Only reads: a caller that reports a hit says the file and the line, never the line."""
+    out = _short(str(line or ""))
+    if out != str(line or ""):
+        return True
+    for number, (pattern, _replacement) in enumerate(_RULES):
+        for found in pattern.finditer(out):
+            if number not in _VALUE_RULES:
+                if found.re.sub(_replacement_of(number), found.group(0)) != found.group(0):
+                    return True
+                continue
+            if _literal(found.group(2)):
+                return True
+    return False
+
+
+def _replacement_of(number: int) -> Any:
+    return _RULES[number][1]
+
+
 _HOME = re.compile(r"(?i)(?:/Users/|/home/|[A-Z]:[\\/]+Users[\\/]+)[^/\\\s\"']+")
 
 

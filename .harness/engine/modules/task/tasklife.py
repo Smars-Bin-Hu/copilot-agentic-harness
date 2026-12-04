@@ -640,6 +640,9 @@ def set_waiting(root: Path, task: str, mark: Optional[Dict[str, Any]]) -> None:
 def waiting_text(data: Dict[str, Any], why: str) -> str:
     if not why:
         return ""
+    if why == "accept" and isinstance(data.get("deliver"), dict) and data["deliver"].get("promoted"):  # 1.9.4: the promote left it waiting: where the work is says it
+        record = data.get("promote") or {}
+        return messages.text("task.waiting.accept." + ("pushed" if record.get("pushed") else "failed" if record.get("push_error") else "committed"))
     text = messages.text(f"task.waiting.{why}")
     if why in HANDOFFS and (data.get("handoff") or {}).get("env"):
         text += say("note.brackets", text=data["handoff"]["env"])

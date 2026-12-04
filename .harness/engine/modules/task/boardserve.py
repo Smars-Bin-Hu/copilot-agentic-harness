@@ -1297,7 +1297,6 @@ class Board:
     def _rows_first(self) -> Dict[str, Any]:
         """The first build in two steps (`Hub.first_build`): the open tasks only (what a person looks at first) and what the answer holds besides the rows. The closed ones, and what depends on them (the cost rule of the open ones, the
         line of the closed that are left out), come with the build of everything that follows at once. No `_aux`: a partial build has nothing to rest on until then."""
-        self.close_promoted()
         result, _problems = taskboard.board_rows(self.root, False, 0, self.served, rewrite=False, hold=False)
         rows = result["tasks"]
         self._stages(rows, True)
@@ -1307,7 +1306,6 @@ class Board:
 
     def _rows(self) -> Dict[str, Any]:
         began = time.time()
-        self.close_promoted()
         result, _problems = taskboard.board_rows(self.root, self.everything, 0, self.served, rewrite=False, hold=False)
         rows = result["tasks"]
         info = self._stages(rows, True)
@@ -1360,10 +1358,6 @@ class Board:
             return None
         now = time.time()
         with filecache.one_pass():
-            with meter.timed("hub.part.sweep"):
-                promoted = self.close_promoted()
-            if promoted:  # a task was closed here: its row and the line of the closed ones changed
-                return None
             chosen = set(names) | (set(self._clock_names(old)) if tick else set())
             chosen |= {name for name, row in old.items() if self._wait_start(row) is None and row.get("waited_s") is not None}  # a wait the row cannot count on by itself (an ask of the chat: its start is not in `waiting_from`) is worked out again
             fresh_names = chosen - set(old)  # names the hub does not hold: a task just made (step 52), built alone when its folder is found
@@ -1498,18 +1492,13 @@ class Board:
         done = outbox.void_elsewhere(self.root, codes, self.task_is_open)
         return {"voided": done, "count": len(done)}
 
-    SWEEP_EVERY = 5.0  # seconds between two looks for a promoted task that waits for nothing
+    SWEEP_EVERY = 5.0  # seconds between two looks at what the server does on its own clock
 
     def sweep_loop(self, wait: Optional[Callable[[float], bool]] = None) -> None:
-        """Close the promoted tasks that wait for nothing, on the server's own clock (1.7.38, C12 TB-12): it used to happen only when a page asked for the rows, so a promote made with no board page
-        open left the task open. `wait` gives the time between two looks (it returns True when the server stops); the tests pass their own."""
+        """What the server does on its own clock. (1.9.4: it no longer closes a promoted task: that waits for the person's Accept.) `wait` gives the time between two looks (it returns True when the server stops); the tests pass their own."""
         wait = wait or self.sweeping.wait
         while not wait(self.SWEEP_EVERY):
             with meter.timed("bg.sweep"):
-                try:
-                    self.close_promoted()
-                except Exception:  # noqa: BLE001 - a look at the tasks must not end the thread
-                    continue
                 try:
                     self.apply_local()  # H5: Local settings changed while a chat worked: the host is restarted once none works
                 except Exception:  # noqa: BLE001 - a helper: the next look tries again
@@ -1644,18 +1633,6 @@ class Board:
     def start_watcher(self) -> None:
         self.watch_nudge = threading.Event()  # set by `/api/notice` (`watch`: a command handed a job over) and by the stop
         threading.Thread(target=self.watch_loop, daemon=True, name="board-watch").start()
-
-    def close_promoted(self) -> List[str]:
-        """The promote is the acceptance of a development task: when it is done, the agent has stopped and nothing else waits, the board closes the task (1.7.38, C12 Q14). At most once in a few seconds."""
-        now = time.monotonic()
-        with self.lock:
-            if now - getattr(self, "swept", -self.SWEEP_EVERY) < self.SWEEP_EVERY:
-                return []
-            self.swept = now
-        closed = accept.sweep(self.root, self.hub_rows())
-        for name in closed:
-            print(say("serve.did", action="close (promoted)", task=name), flush=True)
-        return closed
 
     def gh(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """1.8.x, `/api/gh`: start gh's web sign-in (`login`; the page shows its code and address from `/api/ready`), stop it (`cancel`), or name the folder gh is in (`folder`)."""

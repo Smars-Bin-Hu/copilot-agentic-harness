@@ -16,6 +16,7 @@ Everything here reads. Nothing writes to a target repository. git is run with an
 
 from __future__ import annotations
 
+import fnmatch
 import os
 import re
 import subprocess
@@ -169,6 +170,12 @@ def protected_for(found: Optional[Targets], directory: Optional[str]) -> List[st
         return list(best.protected_branches if best else found.protected_branches)
     except Exception:  # noqa: BLE001 - the strictest list that is always there
         return list(DEFAULT_PROTECTED)
+
+
+def is_protected(branch: str, patterns: List[str]) -> bool:
+    """Whether `branch` matches one of the git-style globs of `protected_branches` (`*` also crosses `/`); case does not matter. The gate uses the same rule for a push."""
+    low = branch.lower()
+    return any(fnmatch.fnmatchcase(low, item.strip().lower()) for item in patterns if item.strip())
 
 
 def diagnose(root: Path, error: BaseException) -> Tuple[str, str]:

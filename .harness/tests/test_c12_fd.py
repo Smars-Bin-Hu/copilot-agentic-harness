@@ -323,7 +323,7 @@ class WordsTests(unittest.TestCase):
 
     def test_the_zh_pieces_that_are_put_after_a_sentence_start_with_no_space(self) -> None:
         zh = messages.table("zh")
-        for key in ("task.step.page", "promote.done.close", "promote.done.person", "domain.next.name", "promote.done.commit_message", "promote.nothing.manual", "task.step.allow_conn", "connections.named.opened", "connections.named.items"):
+        for key in ("task.step.page", "promote.done.accept", "promote.done.person", "domain.next.name", "promote.nothing.manual", "task.step.allow_conn", "connections.named.opened", "connections.named.items"):
             self.assertFalse(zh[key].startswith(" "), key)
             self.assertTrue(messages.table("en")[key].startswith(" "), key + ": English keeps its space")
 

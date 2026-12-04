@@ -235,6 +235,8 @@ def make_repo(path: Path, files: Optional[Dict[str, str]] = None, branch: str = 
     path.mkdir(parents=True)
     run_git(path, "init", "-q")
     run_git(path, "symbolic-ref", "HEAD", f"refs/heads/{branch}")
+    run_git(path, "config", "user.name", "t")  # the promote commits (1.9.4): its own git needs an identity of the repository
+    run_git(path, "config", "user.email", "t@example.com")
     for name, body in (files or {"README.md": "x\n"}).items():
         target = path / name
         target.parent.mkdir(parents=True, exist_ok=True)

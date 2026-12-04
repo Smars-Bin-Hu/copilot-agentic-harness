@@ -76,6 +76,13 @@ class PromoteCase(TaskCase):
     def end(self, task: str) -> None:
         self.run_cli("task", "close", "--task", task)
 
+    @contextlib.contextmanager
+    def uncommitted(self, inner: Any) -> Iterator[None]:
+        """These tests are about putting back files that were written and not committed (the state a failed commit leaves): the commit of the repository that went through is switched off.
+        A committed branch has its own recovery (test_promote_push)."""
+        with inner, mock.patch.object(promote_target, "commit_direct", lambda *args, **keywords: None):
+            yield
+
     def dry_run(self, task: str, ok: bool = True) -> Any:
         return self.run_cli("task", "promote", "--task", task, "--dry-run", ok=ok)
 
@@ -235,7 +242,7 @@ class CheckTests(PromoteCase):
         self.assertEqual(result["repos"][0]["base_commit"], self.main_commit(self.repo_b))
         self.approve(request_id)
         self.promote_now(request_id)
-        self.assertEqual(run_git(self.repo_b, "rev-parse", f"{BRANCH}~0"), self.main_commit(self.repo_b))
+        self.assertEqual(run_git(self.repo_b, "rev-parse", f"{BRANCH}~1"), self.main_commit(self.repo_b))
 
     def test_the_main_that_moved_after_the_dry_run_needs_a_new_dry_run(self) -> None:
         request_id = self.flow({"repo_b/src/a.sql": "select 1, 2;\n"})
@@ -285,7 +292,7 @@ class CheckTests(PromoteCase):
         self.assertIn("不是已配置的目标仓库", self.say(request_id))
 
 class RunTests(PromoteCase):
-    def test_the_result_lands_on_a_new_branch_and_is_not_committed(self) -> None:
+    def test_the_result_lands_on_a_new_branch_and_is_committed(self) -> None:
         request_id = self.flow({"repo_b/src/a.sql": "select 1, 2;\n", "repo_b/src/new.sql": "select 3;\n"}, fetched=["repo_b/src/a.sql"])
         main = self.main_commit(self.repo_b)
         self.dry_run(request_id)
@@ -293,9 +300,11 @@ class RunTests(PromoteCase):
         result = self.promote_now(request_id)
         self.assertIn(BRANCH, result["next"])
         self.assertEqual(run_git(self.repo_b, "symbolic-ref", "--short", "HEAD"), BRANCH)
-        self.assertEqual(run_git(self.repo_b, "rev-parse", "HEAD"), main)  # no commit
+        self.assertEqual(run_git(self.repo_b, "rev-parse", "HEAD~1"), main)  # one commit on top of main (1.9.4)
         self.assertEqual(self.main_commit(self.repo_b), main)
-        self.assertEqual(porcelain(self.repo_b), [" M src/a.sql", "?? src/new.sql"])
+        self.assertEqual(porcelain(self.repo_b), [])
+        self.assertEqual(sorted(run_git(self.repo_b, "show", "--name-only", "--format=", "HEAD").split()), ["src/a.sql", "src/new.sql"])
+        self.assertEqual(run_git(self.repo_b, "log", "-1", "--format=%s"), "Add a column to a.sql")
         self.assertEqual((self.repo_b / "src" / "a.sql").read_text(encoding="utf-8"), "select 1, 2;\n")
         self.assertEqual(run_git(self.repo_b, "show", "main:src/a.sql"), "select 1;")
         self.assert_untouched(self.repo_a)
@@ -311,7 +320,8 @@ class RunTests(PromoteCase):
         self.promote_now(request_id)
         for repo, name in ((self.repo_b, "src/a.sql"), (self.repo_a, "a.sql")):
             self.assertEqual(run_git(repo, "symbolic-ref", "--short", "HEAD"), BRANCH)
-            self.assertEqual(porcelain(repo), [f" M {name}"])
+            self.assertEqual(porcelain(repo), [])  # committed (1.9.4)
+            self.assertEqual(run_git(repo, "show", "--name-only", "--format=", "HEAD"), name)
 
     def test_the_bytes_are_written_as_they_are(self) -> None:
         request_id = self.flow({"repo_b/src/a.sql": "x\n"})
@@ -414,7 +424,7 @@ class FailureBase(PromoteCase):
                 raise OSError("disk full (test)")
             real(source, destination)
 
-        return mock.patch.object(promote_target.common, "copy_file", copy)
+        return self.uncommitted(mock.patch.object(promote_target.common, "copy_file", copy))
 
     def run_commands(self, commands: List[str]) -> None:
         for command in commands:
@@ -460,8 +470,9 @@ class FailureTests(FailureBase):
         self.approve(request_id)
         self.promote_now(request_id)
         self.assertEqual(self.request(request_id)["promote"]["state"], "done")
-        self.assertEqual(porcelain(self.repo_a), [" M a.sql"])
-        self.assertEqual(porcelain(self.repo_b), [" M src/a.sql"])
+        self.assertEqual(porcelain(self.repo_a), [])  # committed on the branch (1.9.4)
+        self.assertEqual(porcelain(self.repo_b), [])
+        self.assertEqual(run_git(self.repo_a, "rev-list", "--count", f"main..{BRANCH}"), "1")
 
     def test_a_failure_in_the_first_repository_leaves_the_second_untouched(self) -> None:
         request_id = self.two_repo_request()
@@ -691,9 +702,21 @@ class QueueTests(PromoteCase):
         self.assertEqual([item["name"] for item in listed], ["job3", "job2", "job1"])
         self.assertEqual(working, f"{tasks.TASKS_DIR}/job1")
 
-    def test_a_repository_held_by_a_promoted_task_names_that_task(self) -> None:
+    def test_a_committed_promote_holds_nothing_for_the_next_task(self) -> None:
         first = self.flow({"repo_b/src/a.sql": "select 1, 2;\n"}, branch="feature/one")
         self.promote_for_real(first)
+        second = self.flow({"repo_b/src/new.sql": "select 3;\n"}, branch="feature/two")
+        self.dry_run(second)  # 1.9.4: the first promote committed: the tree is clean, the second branches from main
+        repo = self.run_cli("task", "queue")["repos"][0]
+        self.assertEqual((repo["held_by"], repo["clean"]), ("", True))
+
+    def test_a_repository_held_by_a_promote_that_was_not_committed_names_that_task(self) -> None:
+        """A record from before 1.9.4 (files written, no commit): the task still holds the repository until the person commits."""
+        first = self.flow({"repo_b/src/a.sql": "select 1, 2;\n"}, branch="feature/one")
+        self.dry_run(first)
+        self.approve(first)
+        with self.uncommitted(contextlib.nullcontext()):
+            task_ops.run_promote(self.root, first, False)
         second = self.flow({"repo_b/src/new.sql": "select 3;\n"}, branch="feature/two")
         said = self.dry_run(second, ok=False)["stderr"]
         self.assertIn("工作区不干净", said)

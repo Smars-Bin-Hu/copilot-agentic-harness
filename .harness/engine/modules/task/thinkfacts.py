@@ -405,7 +405,9 @@ def place_of(root: Path, task: str, data: Dict[str, Any], facts: Dict[str, Any],
         reread = None
     route = {"bound": facts.get("bound"), "state": facts.get("state"), "cache": facts.get("cache"), "history": facts.get("history"), "fixed": fixed_of(held), "reread": reread,
              "handoff": handoff(root, task, facts.get("turn_started")), "autorun": autorun.is_on(data), "making": making}
-    return thinkroute.place(route, held)
+    found = thinkroute.place(route, held)
+    route.update(model=facts.get("current"), window=facts.get("window"), compactions=facts.get("compactions"), cache=facts.get("cache"))  # (Q12) the step guard looks at the chat's model, window and how often this stage was compacted
+    return thinkroute.step_guard(route, held, found)  # `place` is not changed: a warm chat of a model whose price steps up, on a larger window than it needs, is compacted before the step
 
 
 def message_model(found: Dict[str, Any], facts: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -454,13 +456,28 @@ def kind_default(root: Path, link: Any, data: Optional[Dict[str, Any]], held: Op
         return None
 
 
+def sized(root: Path, link: Any, model: Optional[Dict[str, Any]], held: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+    """1.9.6 (Q12): a message for a model whose price steps up that names no size would open it on the host's largest window (Haiku: 1M, five times the price over 100,000): it names the size under
+    the step (the largest the model offers that is not over it). Any other model, or a message that names a size, is returned as it is. Never raises."""
+    try:
+        if not model or (model.get("config") or {}).get("contextSize"):
+            return model
+        held = held if held is not None else rules(root)
+        step = thinklevel.price_step(str(model.get("id") or ""), held)
+        entry = next((item for item in link.model_list() if item.get("id") == model.get("id")), None)
+        size = thinklevel.context_for(entry, step["tokens"]) if step and entry else 0
+        return dict(model, config=dict(model.get("config") or {}, contextSize=size)) if size else model
+    except Exception:  # noqa: BLE001 - a helper: the message goes as it was
+        return model
+
+
 def new_chat_model(root: Path, link: Any, task: str, data: Optional[Dict[str, Any]], wanted: Optional[Dict[str, Any]] = None) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]], str]:
     """1.9.6 (D14): the model of a chat the board makes, `(message.model, the decision to record or None, where it came from)`. One function for every place that makes a chat (Super's reply to a task with
     no chat, the board's own new chat, Go on in a new chat, reopen, a one-click skill on a task, New task). In this order: what the person picked (`wanted`); mode `harness`: the level of the task
     on a fresh chat; the task's own model (`chat.model`); the default of this kind of task (`kind_default`). `source` is `picked`, `level`, `own`, `kind` or `none`: the host lists nothing to name,
     nothing is guessed, and the page says so (the host chooses). Never raises."""
     if wanted:
-        return wanted, None, "picked"
+        return sized(root, link, wanted), None, "picked"
     think: Optional[Dict[str, Any]] = None
     try:
         if mode(root) == "harness":
@@ -469,7 +486,7 @@ def new_chat_model(root: Path, link: Any, task: str, data: Optional[Dict[str, An
                 return model, think, "level"
         own = chatsend.model_of(data or {})
         if own:
-            return own, think, "own"
+            return sized(root, link, own), think, "own"
         default = kind_default(root, link, data)
         return default, think, "kind" if default else "none"
     except Exception:  # noqa: BLE001 - a helper: the chat is made with no model named, and the page says so

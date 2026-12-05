@@ -34,7 +34,7 @@ class ModelLink(DirectLink):
     def create(self, plan: Dict[str, Any], text: str, attachments: Any = None, cid: str = "") -> Dict[str, Any]:  # type: ignore[override]
         return super().create(plan, text, attachments)
 
-    def chat_of(self, task: str) -> Dict[str, Any]:
+    def chat_of(self, task: str, name: str = "") -> Dict[str, Any]:
         return {"bound": False}
 
 

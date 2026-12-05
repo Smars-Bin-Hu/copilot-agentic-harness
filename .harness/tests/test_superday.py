@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+import unittest
+from pathlib import Path
 from datetime import datetime, timedelta
 from typing import Any, Dict, List
 
@@ -237,6 +239,18 @@ class DayTests(DayCase):
         self.day()
         brain.talk()
         self.assertEqual(link.sent, [])
+
+
+class PageWayBackTests(unittest.TestCase):
+    def test_today_has_its_own_way_back(self) -> None:
+        """1.9.7 (the person, 2026-12-05): the header's Today button sits in the quick row, which Today hides: the page itself has Back, and Esc leaves it."""
+        web = Path(__file__).resolve().parents[1] / "engine" / "modules" / "task" / "web"
+        day = (web / "superday.js").read_text(encoding="utf-8")
+        self.assertIn('class: "sg-back"', day)
+        self.assertEqual(day.count("node.replaceChildren(top(), "), 3)  # loading and both errors
+        self.assertIn("top(),\n      h(\"div\", {class: \"sg-big\"}", day)
+        self.assertIn('event.key !== "Escape" || !on', day)
+        self.assertIn(".sa.sg-dayon>.sa-quick", (web / "supergrow.css").read_text(encoding="utf-8"))  # the reason: the quick row is hidden
 
 
 class RouteTests(ServeCase):

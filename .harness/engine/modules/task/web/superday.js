@@ -24,6 +24,10 @@ const SUPERDAY = (function () {
 
   const node = h("div", {class: "sg-day", hidden: ""});
   const button = h("button", {type: "button", class: "sg-today", title: t("super.day.btn.tip")}, t("super.day.btn"));
+  // 1.9.7: the way back is on the page itself. The header button above sits in the quick row while the view is narrow, and Today hides that row (supergrow.css `sg-dayon`): the person had no way back.
+  const back = h("button", {type: "button", class: "sg-back"}, "\u2190 " + t("super.day.back"));
+  back.addEventListener("click", () => close());
+  const top = () => h("div", {class: "sg-dback"}, back);
   const front = (task) => { if (ctx && typeof ctx.front === "function") ctx.front(task); };
   const link = (task) => {
     const a = h("a", {class: "sg-task", href: "#", title: task}, task);
@@ -79,6 +83,7 @@ const SUPERDAY = (function () {
     const full = list(answer.diary_full).filter((one) => typeof one === "string" && one);
     if (full.join(" ") === diary.join(" ")) full.length = 0;  // the sentences are not cut: nothing more to say on hover
     node.replaceChildren(...[
+      top(),
       h("div", {class: "sg-big"}, h("div", {class: "sg-bigc it"}, h("div", {class: "sg-num"}, Number(counts.super) || 0), h("div", {class: "sg-lb"}, t("super.day.n.super"))),
         h("div", {class: "sg-bigc me"}, h("div", {class: "sg-num"}, Number(counts.you) || 0), h("div", {class: "sg-lb"}, t("super.day.n.you")))),
       h("div", {class: "sg-dayl"}, h("b", null, tag[0]), tag[1] ? " \u00b7 " + tag[1] : ""),
@@ -88,15 +93,15 @@ const SUPERDAY = (function () {
   }
   function load() {
     const mine = ++token;
-    if (!last) node.replaceChildren(h("div", {class: "sg-none"}, t("super.day.loading")));
+    if (!last) node.replaceChildren(top(), h("div", {class: "sg-none"}, t("super.day.loading")));
     let call;
     try { call = SERVE.call("/api/super/day", day ? {day} : {}, 20); } catch (error) { call = Promise.reject(error); }
     call.then((answer) => {
       if (mine !== token) return;
-      if (!answer || answer.ok === false) { last = null; node.replaceChildren(h("div", {class: "sg-none"}, t("super.day.error"))); return; }
+      if (!answer || answer.ok === false) { last = null; node.replaceChildren(top(), h("div", {class: "sg-none"}, t("super.day.error"))); return; }
       if (!day) todayKey = str(answer.day);
       last = answer; draw();
-    }, () => { if (mine === token) { last = null; node.replaceChildren(h("div", {class: "sg-none"}, t("super.day.error"))); } });
+    }, () => { if (mine === token) { last = null; node.replaceChildren(top(), h("div", {class: "sg-none"}, t("super.day.error"))); } });
   }
   function open() {
     on = true; day = ""; last = null;
@@ -114,6 +119,10 @@ const SUPERDAY = (function () {
     if (ctx && typeof ctx.mode === "function") ctx.mode(false);
   }
   button.addEventListener("click", () => (on ? close() : open()));
+  document.addEventListener("keydown", (event) => {  // Esc leaves Today, unless a window or a menu of the page takes it first
+    if (event.key !== "Escape" || !on || event.defaultPrevented || document.querySelector(".shade,.act-menu,.tk-pop")) return;
+    close();
+  });
   // An Undo or Redo of a row went through: the day is read again (the press may end a little later: once more after a moment).
   const again = () => { if (on) { load(); setTimeout(() => { if (on) load(); }, 2500); } };
   return {bind, node, button, open, close, again, shown: () => on};

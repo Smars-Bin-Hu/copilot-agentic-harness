@@ -188,7 +188,7 @@ const TASKWIN = (function () {
     const counts = new Map();
     for (const node of hidden) counts.set(node.dataset.k, (counts.get(node.dataset.k) || 0) + 1);
     more.classList.toggle("is-open", !hidden.length);
-    more.replaceChildren(icon(hidden.length ? "more" : "fewer"), hidden.length ? h("span", {class: "tw-more-n"}, String(hidden.length)) : null, h("span", {class: "tw-more-t"}, hidden.length ? t("board.win.rail.more", {n: hidden.length}) : t("board.win.rail.fewer")),
+    more.replaceChildren(icon(hidden.length ? "more" : "fewer"), ...(hidden.length ? [h("span", {class: "tw-more-n"}, String(hidden.length))] : []), h("span", {class: "tw-more-t"}, hidden.length ? t("board.win.rail.more", {n: hidden.length}) : t("board.win.rail.fewer")),
       ...(hidden.length ? [h("span", {class: "tw-dd"}, ...[...counts.keys()].map((kind) => h("i", {class: "k-" + kind})))] : []));
     more.setAttribute("aria-label", hidden.length ? t("board.win.rail.more", {n: hidden.length}) : t("board.win.rail.fewer"));
     more.setAttribute("data-tip", "more");

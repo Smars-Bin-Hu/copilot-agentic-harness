@@ -344,7 +344,7 @@ delete rows.a; guardAll(); assert.strictEqual(box.dataset.moved, undefined);
 class OffWorkTests(unittest.TestCase):
     def test_the_counts_and_the_rows_stay_until_the_whole_action_is_done_then_change_once(self) -> None:
         board = source("board.js")
-        self.assertIn("if (openMenu || shifting) { later = data; return; }", board)
+        self.assertIn("if (openMenu || shifting || ringPop || renaming) { later = data; return; }", board)  # 1.9.5: the ring panel and a rename box hold the redraw too
         self.assertIn("shiftPressed = action;", board)                       # 1.9.2 (N5): the press is held first (its stamp is drawn meanwhile); the lock begins when the board starts to work it out
         self.assertIn("shifting = shiftPressed;", board)
         block = between(board, "  function releaseShift(action) {", "  const said = h(")

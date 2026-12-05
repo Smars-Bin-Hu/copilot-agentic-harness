@@ -227,7 +227,7 @@ const message = {id: "t1:agent", role: "agent", text: "ok", layer: "super", cred
 ]};
 const node = SF.under(message);
 const text = node.textContent;
-for (const part of ["✓", "✗", "–", "?", "Open task", "Failed: one held call waits for you", "report-2026-11-29.html", "Not pressed: an earlier step of this task did not end done", "12 more tasks were not in this report", "Not done: it would start a new chat.", "The full text that was sent"]) assert.ok(text.includes(part), part + " in " + text);
+for (const part of ["✓", "✗", "–", "?", "Failed: one held call waits for you", "report-2026-11-29.html", "Not pressed: an earlier step of this task did not end done", "12 more tasks were not in this report", "Not done: it would start a new chat.", "The full text that was sent"]) assert.ok(text.includes(part), part + " in " + text);
 assert.strictEqual(node.byClass("sf-full").length, 1);
 assert.ok(node.byClass("sf-full")[0].textContent.includes("Goal: fix the column names."));
 assert.ok(node.byClass("sf-out").some((n) => n.title.endsWith("report-2026-11-29.html")));  // the full path on hover
@@ -246,7 +246,9 @@ SF.under(bare);
 assert.strictEqual(SF.markOf(bare).textContent, "\u25c7");  // no Credits yet: the judgment mark only
 assert.strictEqual(SF.markOf(bare).title, "The super agent answered this.\n5 out");  // a part the host did not give is left out, never a 0
 assert.strictEqual(SF.markOf({id: "nobody"}), null);
-node.byClass("sf-open")[0].click();
+assert.strictEqual(node.byClass("sf-open").length, 0);   // 1.9.5: no "Open" button beside an unknown outcome: the task's link in the row does what it did
+const link = node.byClass("sf-link").find((one) => one.title === "Open report-columns-cleanup");
+link.listeners.click[0]({preventDefault() {}});
 assert.deepStrictEqual(env.fronted, ["report-columns-cleanup"]);
 """)
 

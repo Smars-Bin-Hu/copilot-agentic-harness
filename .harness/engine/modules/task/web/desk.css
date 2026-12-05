@@ -14,14 +14,6 @@
 .tk-sp{flex:1 1 0;min-width:0}
 .tk-ctx{flex:none;display:inline-flex;align-items:center;gap:8px;height:30px;padding:0 10px;border-radius:9px;font-size:12px;color:var(--soft);cursor:default;white-space:nowrap}
 .tk-ctx:hover,.tk-ctx:focus-visible{background:var(--hover)}
-.tk-cb{display:inline-block;flex:none;width:56px;height:4px;border-radius:2px;background:var(--track);overflow:hidden}
-.tk-cb i{display:block;height:100%;background:var(--soft);border-radius:2px}
-.tk-cb.hot i{background:var(--bad)}.tk-cb.warm i{background:var(--hot-dot)}
-.tk-cb.wide{display:flex;width:100%;height:6px;margin:8px 0}
-.tk-cr{display:block;height:100%;background:repeating-linear-gradient(135deg,var(--soft) 0 2px,transparent 2px 5px)}
-.tk-cr-l{display:flex;align-items:center;gap:6px}.tk-cr-l .tk-cr{width:14px;height:8px;border-radius:2px}
-.tk-cv{min-width:2.8em;text-align:right;color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
-.tk-cv.hot{color:var(--bad)}.tk-cv.warm{color:var(--hot)}
 .tk-tools{flex:none;display:inline-flex;align-items:center;gap:6px;padding-left:6px;border-left:1px solid var(--line)}
 .tk-more{position:relative;display:inline-flex}
 .tk-menu{position:absolute;right:0;top:calc(100% + 8px);z-index:60;display:flex;flex-direction:column;gap:2px;min-width:230px;max-width:min(340px,calc(100vw - 40px));padding:6px;border:1px solid var(--line2);border-radius:12px;background:var(--pop);box-shadow:var(--shadow)}
@@ -104,12 +96,6 @@
 .st-card .st-head{display:flex;align-items:center;gap:8px;margin-bottom:6px}
 .st-card .tk-cx-h{margin-top:12px}
 .st-card .sub{margin-top:6px;overflow-wrap:anywhere}
-.tk-cx-big{font-size:14px;font-weight:600;overflow-wrap:anywhere}.tk-cx-big.hot{color:var(--bad)}.tk-cx-big.warm{color:var(--hot)}
-.tk-part{display:grid;grid-template-columns:1fr auto;gap:2px 12px;align-items:center;margin:6px 0}
-.tk-pn{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tk-pv{font-variant-numeric:tabular-nums;color:var(--soft)}
-.tk-part .tk-cb{grid-column:1/-1;width:100%}
-.tk-cx-go{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 0}
 .st-wide .st-ln{gap:10px}
 .st-tm{flex:none;min-width:5.5em;text-align:right;color:var(--soft);font-variant-numeric:tabular-nums;white-space:nowrap}
 .st-run.st-tm{display:inline-block;color:var(--run)}
@@ -348,25 +334,13 @@ html.embed pre{overflow-x:auto}
 .tk-ctx .st-ring{width:18px;height:18px}
 .tk-cpct{font-weight:600}.tk-ctx.warm .tk-cpct{color:var(--hot)}.tk-ctx.hot .tk-cpct{color:var(--bad)}
 .tk-cnone{color:var(--soft)}
-.tk-conn{border-color:var(--hot-line);background:var(--hot-bg);color:var(--hot);cursor:pointer;gap:4px;padding:0 9px}.tk-conn b{font-weight:600}
-.tk-conn-l{margin:2px 0 0;padding-left:18px}
 @media (max-width:560px){.tk-mef,.tk-msep,.tk-mwin{display:none}.tk-mname{max-width:9em}}  /* narrow: the model's name only */
 .tk-right{flex-wrap:wrap;row-gap:6px}
 /* the panels of the marks (a click): in <body>, placed by the mark's box (desk.js togglePop) */
-.tk-pop{position:fixed;z-index:80;width:min(320px,calc(100vw - 16px));box-sizing:border-box;padding:12px 14px;border:1px solid var(--line2);border-radius:12px;background:var(--pop);box-shadow:var(--shadow);font-size:13px;display:grid;gap:8px;max-height:min(70vh,560px);overflow:auto}
-.tk-pop .tk-cx{display:grid;gap:8px}
-.tk-pop .tk-cx-big{font-size:18px}
-.tk-pop .tk-cb.wide{margin:0}
-.tk-pop .tk-cx-go{display:flex;gap:8px;margin:2px 0 0}.tk-pop .tk-cx-go .act{flex:1;justify-content:center;height:30px;margin:0}
-.act.is-off{opacity:.45;cursor:not-allowed}
-.tk-cx-more summary{cursor:pointer;color:var(--soft);font-size:12px}.tk-cx-more[open] summary{margin-bottom:6px}
 .tk-pop-set{display:grid;gap:8px}.tk-pop-set .st-head{font-weight:600}
 .tk-pop-set .fm-own,.tk-pop-set .chatbar{margin:0;border:0;padding:0;background:none}
 .tk-tools{border-left:0;padding-left:0;gap:8px}
 .tk-tools .tk-icon{width:32px;height:32px}
-.tk-setbtn{position:relative}
-.tk-setdot{position:absolute;top:-3px;right:-3px;width:8px;height:8px;border-radius:50%;background:var(--bad);border:2px solid var(--bg)}
-.tk-setdot[hidden]{display:none}
 .tk-line2{gap:6px 18px;padding:6px 0 4px}
 .tk-line2 .tk-info-l{gap:6px 18px}
 .tk-stagebar{display:inline-flex;align-items:center;gap:8px;cursor:default;border-radius:6px}
@@ -381,7 +355,7 @@ html.embed pre{overflow-x:auto}
 .tk-todo-t{display:inline-block;width:64px;height:5px;border-radius:3px;background:var(--track);overflow:hidden}.tk-todo-t i{display:block;height:100%;background:var(--good-dot);border-radius:3px}
 .tk-num{display:inline-flex;align-items:center;gap:5px;color:var(--ink);font-size:13px;white-space:nowrap;cursor:default}.tk-num b{font-weight:600;font-variant-numeric:tabular-nums}.tk-num svg{width:13px;height:13px;color:var(--soft)}
 .tk-line2 .tk-pill .vs-pill.on:not(.alone){display:none}  /* all well: a line of the This task card; a problem shows here */
-@media (max-width:900px){.tk-head{flex-wrap:nowrap;padding-right:20px}.tk-name{flex:0 1 auto;font-size:18px}.tk-head .tk-sp{display:block}}
+@media (max-width:900px){.tk-head{flex-wrap:wrap;padding-right:20px}.tk-name{flex:0 1 auto;font-size:18px}.tk-head .tk-sp{display:block}}
 @media (max-width:640px){.tk-head{flex-wrap:wrap;row-gap:6px;padding-right:20px}.tk-head>.tk-namebox{flex:1 1 0;min-width:0;margin-right:var(--pill-room,0px)}.tk-head>.tk-sp{display:none}.tk-right{flex:1 0 100%}.tk-right .tk-tools{margin-left:auto}.tk-segs i{width:14px}.tk-todo-t{width:40px}.tk-line2,.tk-line2 .tk-info-l{gap:6px 12px}}
 html.embed .tk-head .tk-reportbtn{display:inline-grid}
 
@@ -398,3 +372,56 @@ html.tk-page:not(.embed) main.wide{max-width:none;margin:0;padding-left:0;paddin
 html.tk-page:not(.embed) .tk>:not(.tk-head){margin-left:max(20px,calc(50% - 580px));margin-right:max(20px,calc(50% - 580px))}
 html.tk-page:not(.embed) .tk>.tk-head{margin:0;padding-left:max(20px,calc(50% - 580px));padding-right:max(20px,calc(50% - 580px),calc(var(--hd-right,16px) + 46px))}
 @media (max-width:640px){html.tk-page:not(.embed) .tk>:not(.tk-head){margin-left:12px;margin-right:12px}html.tk-page:not(.embed) .tk>.tk-head{padding-left:12px;padding-right:12px}}
+
+/* ---- 1.9.5 (task-head.html): the head in two layers, one sticky block. Layer one: back, name, copy icon, pencil, the red warning, then the state, model, ring, report, menu. Layer two: this task's
+   settings as chips on the left (green when on, a plain grey border when off), the facts (stages, TODO, time, credits) on the right. ---- */
+.tk-head{flex-wrap:wrap;row-gap:0}
+.tk-head>.tk-info{flex:1 0 100%;order:10;min-width:0;min-height:0;padding:8px 0 0;flex-wrap:wrap}
+.tk-line2 .tk-info-l{justify-content:flex-end;flex:1 1 260px}
+.tk-chips{flex:0 1 auto;display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0;max-width:100%}
+.tk-chips[hidden]{display:none}
+.tk-sc{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;box-sizing:border-box;border:1px solid var(--line);border-radius:999px;background:transparent;font-family:var(--ui);font-size:12.5px;color:var(--ink);cursor:pointer;white-space:nowrap;min-width:0;max-width:100%}
+.tk-sc:hover,.tk-sc:focus-visible{border-color:var(--line2);background:var(--hover)}
+.tk-sc svg{width:14px;height:14px;flex:none}
+.tk-sc .k{color:var(--soft)}
+.tk-sc .n{font-weight:600}
+.tk-sc .mode{display:inline-flex;align-items:center;gap:1px}.tk-sc .mode sub{font-size:10.5px;font-weight:600;vertical-align:baseline;margin-left:1px}
+.tk-sc.on{border-color:var(--good-line);background:var(--good-bg);color:var(--good)}  /* the one colour of "on": connections open, subagents on, a ticket linked (also the list row's mark and the switch of This task) */
+.tk-sc.on .k{color:inherit;opacity:.75}
+.tk-sc.ghost{border-style:dashed;color:var(--soft)}
+.tk-tkc{display:inline-flex;align-items:center;height:28px;box-sizing:border-box;border:1px solid var(--good-line);background:var(--good-bg);border-radius:999px;color:var(--good);min-width:0;max-width:100%}
+.tk-tkc .tk-sc{border:0;background:transparent;height:26px;padding:0 4px 0 10px;color:inherit;overflow:hidden;text-overflow:ellipsis}
+.tk-tkc .tk-sc:hover{background:transparent}
+.tk-sc-x{flex:none;width:20px;height:20px;margin:0 4px 0 0;border-radius:50%;border:0;background:transparent;color:inherit;font-size:15px;line-height:1;cursor:pointer;display:grid;place-items:center}
+.tk-sc-x:hover,.tk-sc-x:focus-visible{background:rgba(127,127,127,.2)}
+.tk-sc-x:disabled{opacity:.4;cursor:default}
+.tk-warn{flex:none;display:inline-grid;place-items:center;width:26px;height:26px;border-radius:8px;color:var(--bad);cursor:help}
+.tk-warn:hover,.tk-warn:focus-visible{background:var(--bad-bg)}
+.tk-warn[hidden]{display:none}
+.tk-warn-l{margin:0}
+.tk-copyt,.copy-ic{flex:none;display:inline-grid;place-items:center;width:22px;height:22px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--soft);opacity:.7;cursor:pointer}
+.tk-copyt:hover,.tk-copyt:focus-visible,.copy-ic:hover,.copy-ic:focus-visible{opacity:1;background:var(--hover)}
+.copy-ic.done{color:var(--good);opacity:1}
+.copy-ic svg{width:13px;height:13px}
+.tk-menu .tk-mi-hr{height:1px;margin:4px 6px;background:var(--line)}
+.tk-menu .act.danger{color:var(--bad)}
+.tk-menu .act{font-weight:400}
+.tk-menu .act svg{width:14px;height:14px;margin-right:6px;flex:none}
+/* Close from the head: a card at the end of Live, grey all over (its held stamp, seal and countdown edge are grey as every Close is: page.css .dz-no) */
+.tk-closecard{background:var(--track);border:1px solid var(--line2);border-left:3px solid var(--dz-no,var(--soft))}
+.tk-closecard h2{font-size:17px}
+.tk-close-todo{display:flex;align-items:center;gap:6px;margin:4px 0 8px;color:var(--hot)}.tk-close-todo svg{width:13px;height:13px;flex:none}
+.tk-menu .tk-mi-n{margin-left:auto;display:inline-flex;align-items:center;gap:4px;padding:0 8px;border-radius:999px;background:var(--hot-bg);color:var(--hot);font-size:11.5px;font-weight:500;line-height:1.7}.tk-menu .tk-mi-n svg{width:11px;height:11px;margin:0}
+.tk-closecard .tk-need-go{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+@media (max-width:620px){.tk-sc .k{display:none}.tk-line2 .tk-info-l{justify-content:flex-start}}
+@media (max-width:640px){.tk-head>.tk-namebox{flex:1 1 0;min-width:0}}  /* the warning stays clear of the fixed search and account on the right */
+
+/* 1.9.5: layer one never wraps above 640 px: the name takes what is left and is cut with an ellipsis (its hover has the whole name); the state, model, ring, report and menu keep their place on the right.
+   Below 640 px the fixed search and account sit over the head's right end, so the right group keeps its own line under the name (as before) and the name is cut, never the warning. */
+@media (min-width:641px){
+.tk-head>.tk-namebox{flex:1 1 0;min-width:0;max-width:100%}
+.tk-head>.tk-namebox .tk-name{flex:0 1 auto;min-width:0}
+.tk-head>.tk-sp{display:none}
+.tk-head>.tk-right{flex:none;flex-wrap:nowrap;margin-left:auto}
+}
+@media (max-width:640px){.tk-head>.tk-namebox .tk-name{min-width:0}.tk-head>.tk-namebox{min-width:0}}

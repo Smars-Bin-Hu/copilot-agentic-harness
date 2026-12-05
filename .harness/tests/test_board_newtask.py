@@ -247,8 +247,8 @@ class SettingsPanelTests(unittest.TestCase):
         shared = source("tasksettings.js")
         for part in ('t("ts.env.read.tip")', 't("ts.env.write.tip")', 't("ts.env.run.tip")', "P.ok", "P.ask", "P.risk", "P.no", 't("ts.env.strip", {names:', 't("ts.env.leg.free")', 'class: "tk-envstrip"', "toggle(item.open, t(\"ts.env.switch\""):
             self.assertIn(part, shared)
-        self.assertIn(".tk-switch.warm:checked{background:var(--hot-dot)", source("forms.css"))  # opening is giving power: the switch is orange, not green
-        self.assertIn(".tk-env .nm.on,.tk-env .c.on{background:var(--hot-bg)}", source("forms.css"))  # an open row is warm
+        self.assertIn(".tk-switch.warm:checked{background:var(--good-dot)", source("forms.css"))  # 1.9.5: "on" is one green everywhere (the head's chips, the list row's mark, this switch); it was orange
+        self.assertIn(".tk-env .nm.on,.tk-env .c.on{background:var(--good-bg)}", source("forms.css"))  # an open row is green (1.9.5: "on" is one colour; it was warm)
 
     def test_new_task_sends_the_choices_and_the_display_name_and_keeps_a_draft(self) -> None:
         create = source("chat.js").split("function create(preset)")[1].split("// \"Allow . deny\"")[0]

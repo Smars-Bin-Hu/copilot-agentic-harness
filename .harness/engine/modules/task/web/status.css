@@ -90,3 +90,26 @@
 .st-card{position:fixed;z-index:175;left:0;top:0;min-width:240px;max-width:min(340px,calc(100vw - 16px));box-sizing:border-box;padding:10px 12px;background:var(--pop);color:var(--ink);border:1px solid var(--line2);border-radius:12px;box-shadow:var(--shadow);font-size:12.5px;line-height:1.45;opacity:0;visibility:hidden;transition:opacity .12s}
 .st-card.on{opacity:1;visibility:visible}
 .st-card{max-height:calc(100vh - 24px);overflow:auto;overscroll-behavior:contain}
+/* 1.9.5: the panel a context ring opens (the task head's and every list row's: common.js `ctxPanelOf`): moved here from desk.css, the board has no desk.css */
+.tk-cb{display:inline-block;flex:none;width:56px;height:4px;border-radius:2px;background:var(--track);overflow:hidden}
+.tk-cb i{display:block;height:100%;background:var(--soft);border-radius:2px}
+.tk-cb.hot i{background:var(--bad)}.tk-cb.warm i{background:var(--hot-dot)}
+.tk-cb.wide{display:flex;width:100%;height:6px;margin:8px 0}
+.tk-cr{display:block;height:100%;background:repeating-linear-gradient(135deg,var(--soft) 0 2px,transparent 2px 5px)}
+.tk-cr-l{display:flex;align-items:center;gap:6px}.tk-cr-l .tk-cr{width:14px;height:8px;border-radius:2px}
+.tk-cv{min-width:2.8em;text-align:right;color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+.tk-cv.hot{color:var(--bad)}.tk-cv.warm{color:var(--hot)}
+.tk-cx-big{font-size:14px;font-weight:600;overflow-wrap:anywhere}.tk-cx-big.hot{color:var(--bad)}.tk-cx-big.warm{color:var(--hot)}
+.tk-part{display:grid;grid-template-columns:1fr auto;gap:2px 12px;align-items:center;margin:6px 0}
+.tk-pn{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tk-pv{font-variant-numeric:tabular-nums;color:var(--soft)}
+.tk-part .tk-cb{grid-column:1/-1;width:100%}
+.tk-cx-go{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 0}
+.tk-pop{position:fixed;z-index:80;width:min(320px,calc(100vw - 16px));box-sizing:border-box;padding:12px 14px;border:1px solid var(--line2);border-radius:12px;background:var(--pop);box-shadow:var(--shadow);font-size:13px;display:grid;gap:8px;max-height:min(70vh,560px);overflow:auto}
+.tk-pop .tk-cx{display:grid;gap:8px}
+.tk-pop .tk-cx-big{font-size:18px}
+.tk-pop .tk-cb.wide{margin:0}
+.tk-pop .tk-cx-go{display:flex;gap:8px;margin:2px 0 0}.tk-pop .tk-cx-go .act{flex:1;justify-content:center;height:30px;margin:0}
+.act.is-off{opacity:.45;cursor:not-allowed}
+.tk-cx-more summary{cursor:pointer;color:var(--soft);font-size:12px}.tk-cx-more[open] summary{margin-bottom:6px}
+.set-warn{margin:0;font-size:11.5px;line-height:1.45;color:var(--hot)}.set-warn[hidden]{display:none}

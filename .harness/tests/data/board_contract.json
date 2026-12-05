@@ -22,6 +22,7 @@
    "/api/act": 1,
    "/api/numbers": 2,
    "/api/retake": 1,
+   "/api/title": 1,
    "/api/void": 1
   },
   "bot3d.js": {},
@@ -41,13 +42,14 @@
    "/api/think": 3,
    "/api/undo": 1
   },
-  "common.js": {},
+  "common.js": {
+   "/api/compact": 1
+  },
   "companion.js": {},
   "companytab.js": {},
   "desk.js": {
-   "/api/act": 8,
+   "/api/act": 9,
    "/api/chatconfig": 1,
-   "/api/compact": 1,
    "/api/desk": 1,
    "/api/draft": 3,
    "/api/file": 1,
@@ -721,7 +723,7 @@
    },
    "/api/compact": {
     "callers": [
-     "desk.js",
+     "common.js",
      "super.js"
     ]
    },
@@ -1124,6 +1126,7 @@
    },
    "/api/title": {
     "callers": [
+     "board.js",
      "desk.js",
      "super.js"
     ]

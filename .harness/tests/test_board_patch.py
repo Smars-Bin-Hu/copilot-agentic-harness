@@ -258,7 +258,7 @@ setImmediate(() => {
     def test_copy_command_opens_beside_the_menu(self) -> None:
         # (front-end rework, RULES 10) the board shows no command text: the row menu has Copy task name instead of the Copy command submenu
         source = (WEB / "board.js").read_text(encoding="utf-8")
-        self.assertIn('menuItem(t("br.copyname")', source)
+        self.assertIn('copyIcon(() => row.name, t("br.copyname")', source)  # 1.9.5: the icon after the name; the menu holds Pause, Rename and Close only
         self.assertNotIn("board.menu.copy", source)
         self.assertNotIn("menu-copy", source)
 
@@ -648,7 +648,7 @@ class WalkThroughTests(unittest.TestCase):
         self.assertIn("opens.forEach((open) => { open.disabled = !ready_();", desk)  # armed by the same View + code as Approve
         self.assertNotIn('class: "chip env', desk)  # the environment chips are gone
         self.assertIn('section(DOOR, t("desk.rw.set.envs")', desk)  # front-end rework (F8): a section of the This task window, opened from the settings icon of the head
-        self.assertIn('ui.setBtn.addEventListener("click", () => openTaskSettings());', desk)
+        self.assertIn('const click = () => openTaskSettings();', desk)  # 1.9.5: the chips of the head's second layer open it (the sliders button is gone)
         status = (WEB / "status.js").read_text(encoding="utf-8")
         self.assertIn('open: (data, key, focus) => openMark(data.open_conns, key, focus)', status)
         self.assertIn(".st-s-open{flex:0 1 88px;width:88px", (WEB / "status.css").read_text(encoding="utf-8"))  # 1.8.51: the slot may shrink with the cell

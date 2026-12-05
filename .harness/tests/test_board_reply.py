@@ -775,18 +775,19 @@ class PageTests(unittest.TestCase):
 
     def test_the_context_warns_in_two_steps(self) -> None:
         desk = source("desk.js")
-        self.assertIn('(percentNow > 70 ? "hot" : percentNow >= 50 ? "warm" : "")', desk)  # 1.9.2 (U1): grey under 50 %, amber from 50 %, red over 70 %
-        self.assertIn('t("desk.ctx.level." + level)', desk)
+        self.assertIn('(percentNow > 70 ? "hot" : percentNow >= 50 ? "warm" : "")', (WEB / "common.js").read_text(encoding="utf-8"))  # 1.9.5: one ring for the head and the list rows (common.js)  # 1.9.2 (U1): grey under 50 %, amber from 50 %, red over 70 %
+        self.assertIn('t("desk.ctx.level." + level)', (WEB / "common.js").read_text(encoding="utf-8"))  # 1.9.5: the panel is common.js's
         self.assertIn('(over ? " bad" : finite(meter.notice) && meter.percent > meter.notice ? " warn" : "")', source("status.js"))
 
     def test_a_long_chat_can_go_on_in_a_new_chat_beside_compact(self) -> None:
         """1.6.109: the context card offers both ways out, and only while the chat is idle; the new chat is the one Go on makes, bound to the task at once."""
         desk = source("desk.js")
-        self.assertIn('box.append(h("div", {class: "tk-cx-go"}, first, second));', desk)  # 1.9.2 (N6): in the panel of the ring, always
-        start = desk.index("function newChatButton(chat, extra)")
-        button = desk[start:desk.index("\n  }\n", start)]
+        self.assertIn('box.append(h("div", {class: "tk-cx-go"}, first, second));', (WEB / "common.js").read_text(encoding="utf-8"))  # 1.9.5: the panel is common.js's (the list rows open it too)  # 1.9.2 (N6): in the panel of the ring, always
+        common = (WEB / "common.js").read_text(encoding="utf-8")
+        start = common.index("function newChatButtonFor(task, chat, extra)")
+        button = common[start:common.index("\n}\n", start)]
         self.assertIn('"aria-disabled": idle ? null : "true"', button)  # two agents must not work on one task at once (1.9.2: greyed, with its reason as a hover)
-        self.assertIn("chatGoOn(desk.name)", button)
+        self.assertIn("chatGoOn(task)", button)
         for language in ("en", "zh"):
             table = messages.table(language)
             for level in ("warm", "hot"):
@@ -806,7 +807,7 @@ class PageTests(unittest.TestCase):
         self.assertIn('can: live && Boolean(info) && SERVE.runs("review set") && (full.status === "open" || (closed && !desk.past))', button)  # the task's setting: an earlier round is no reason to hide it (1.8.18: a closed task sets its checks after the close, not in an earlier round)
         self.assertIn("const info = full.settings", button)  # an earlier round is drawn as closed; the task is not
         self.assertIn('desk.past ? t("desk.rv.current", {round: full.round})', desk)  # the section's hover says it sets the current round
-        self.assertIn('class: "tk-icon tk-setbtn"', desk)  # the window opens from the head, on an earlier round too
+        self.assertIn('ui.chips = slot("div", "tk-chips");', desk)  # the window opens from the head, on an earlier round too
         self.assertIn("{round: number, review: found.marks || null, steps:", desk)  # the pill beside the ribbon: the checks of that round, as it ended
         self.assertIn('review.stamp ? t("desk.checks.done", {passes, n: review.n})', source("status.js"))  # passed often enough: the hover says done
         for language in ("en", "zh"):

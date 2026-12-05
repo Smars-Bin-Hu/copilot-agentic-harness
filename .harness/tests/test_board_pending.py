@@ -89,7 +89,7 @@ const display = {value: " Shown name "}, settingsBody = () => ({writes: ["walk-d
 BOARD_FAKES = r"""
 let partial = false;
 let rows = [row("x", 1)], making = [], hidden = 0, asOf = "then", archiveTo = "", vscode = null, shown = "";
-let openMenu = null, later = null;
+let openMenu = null, later = null, ringPop = null, renaming = null;
 const drawn = [], created = [];
 const draw = () => drawn.push({rows: rows.map((r) => r.name), making: making.map((m) => ({name: m.name, stage: m.stage, pending: Boolean(m.pending), error: m.error, cid: m.cid}))});
 const paintStamp = () => {}, paintSpace = () => {}, paintFound = () => {}, paintElsewhere = () => {}, closeMenu = () => {};

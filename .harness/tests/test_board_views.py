@@ -74,7 +74,7 @@ class ViewTests(unittest.TestCase):
         tail = text[text.index("  function refresh(strict)"):text.rindex("})();")]
         code = (
             "let rows = [row('x', 1)], making = [], hidden = 0, asOf = 'then', archiveTo = '', vscode = null, shown = '';\n"
-            "let openMenu = null, later = null, partial = false;\n"
+            "let openMenu = null, later = null, ringPop = null, renaming = null, partial = false;\n"
             "const systemsPainted = []; const paintSystems = () => systemsPainted.push(1);\n"
             "const DATA = {serve: {refresh: 3, kb_found: null, space: null}};\n"
             "const drawn = [], applied = [], posts = [], polls = [], onChange = [];\n"

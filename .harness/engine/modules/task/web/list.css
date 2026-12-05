@@ -70,7 +70,7 @@ html.br-board main.br-main>:not(.br-top){margin-left:max(28px,calc(50% - 562px))
 .gh .chip{height:30px}
 .gh .chip .br-rot{transform:rotate(-90deg)}
 /* ---------- a row: robot | name over the details line | state | waited | the one button | ⋯ */
-.br-row{position:relative;display:grid;align-items:center;grid-template-columns:64px minmax(0,1fr) 92px 92px 172px 36px;column-gap:10px;padding:12px 8px 12px 4px;border-radius:18px;transition:background .3s ease;cursor:pointer}
+.br-row{position:relative;display:grid;align-items:center;grid-template-columns:64px minmax(0,1fr) 92px 92px 172px 98px;column-gap:10px;padding:12px 8px 12px 4px;border-radius:18px;transition:background .3s ease;cursor:pointer}
 .br-row::before{content:"";position:absolute;left:18px;right:18px;top:0;height:1px;background:var(--line)}
 .gh+.br-row::before,.br-row.hot::before,.br-row.hot+.br-row::before{display:none}
 .br-row:hover{background:var(--hover)}
@@ -98,7 +98,6 @@ html.br-board main.br-main>:not(.br-top){margin-left:max(28px,calc(50% - 562px))
 .br-row>.slot .act{margin:0}
 .br-row .act.br-main.hot.live,.br-row .act.br-main.live{height:34px;padding:0 16px;border-radius:12px;font-size:14px}
 .br-row .act.br-main:not(.hot){height:34px;padding:0 14px;border-radius:12px;font-size:13.5px}
-.br-row>.more{justify-self:center;opacity:.75}.br-row:hover>.more,.br-row>.more:focus-visible{opacity:1}
 .br-row .intent-state{display:inline-flex;align-items:center;gap:6px}
 /* the details line (F4): LEFT what every task has, in fixed slots so a column lines up from row to row; RIGHT what is turned on later, packed to the right in one order */
 .br-sub{display:flex;flex-wrap:wrap;align-items:center;gap:2px 14px;min-height:24px;color:var(--soft)}
@@ -133,9 +132,9 @@ html.br-board main.br-main>:not(.br-top){margin-left:max(28px,calc(50% - 562px))
    leave the name 124 px at 700 and the details line ran over the waited time, the Credits and the state. Two rows: the name and its details line on the first, the state and the waited time under it,
    the one button on the right across both rows. Every cell is as wide as its words and never wider than its column. */
 @container brl (max-width:1000px){
- .br-row{grid-template-columns:52px auto minmax(0,1fr) auto 34px;grid-template-areas:"av main main sl mo" "av st wt sl mo";column-gap:10px;row-gap:2px;padding:12px 4px 12px 2px}
+ .br-row{grid-template-columns:52px auto minmax(0,1fr) auto auto;grid-template-areas:"av main main sl mo" "av st wt sl mo";column-gap:10px;row-gap:2px;padding:12px 4px 12px 2px}
  .br-row>.avb{grid-area:av;align-self:start;margin-top:2px}.br-row>.main{grid-area:main}.br-row>.st,.br-row.hot>.st{grid-area:st;justify-self:start}.br-row>.wt{grid-area:wt;justify-self:start}
- .br-row>.slot{grid-area:sl;align-self:center}.br-row>.more{grid-area:mo;align-self:center}
+ .br-row>.slot{grid-area:sl;align-self:center}.br-row>.tl{grid-area:mo;align-self:center}
  .br-av,.br-av.big{width:44px}
  .br-row .br-sub,.br-row .br-sub .lft{flex-wrap:wrap;gap:2px 10px}.br-row .br-sub .lft{white-space:nowrap}
  .br-row .br-sub .c-stage,.br-row .br-sub .c-todo,.br-row .br-sub .c-clock,.br-row .br-sub .c-cred{width:auto}
@@ -143,9 +142,9 @@ html.br-board main.br-main>:not(.br-top){margin-left:max(28px,calc(50% - 562px))
 }
 /* ---------- narrow: the list's own width (the window, or the left part of the Super view) */
 @container brl (max-width:560px){
- .br-row{grid-template-columns:52px auto minmax(0,1fr) 34px;grid-template-areas:"av main main mo" "av st wt wt" "sl sl sl sl";column-gap:8px;row-gap:4px;padding:12px 4px 12px 2px}
+ .br-row{grid-template-columns:52px auto minmax(0,1fr) auto;grid-template-areas:"av main main mo" "av st wt wt" "sl sl sl sl";column-gap:8px;row-gap:4px;padding:12px 4px 12px 2px}
  .br-row>.avb{grid-area:av;align-self:start;margin-top:2px}.br-row>.main{grid-area:main}.br-row>.st,.br-row.hot>.st{grid-area:st;justify-self:start}.br-row>.wt{grid-area:wt;justify-self:start}
- .br-row>.slot{grid-area:sl;display:block;margin-top:6px;align-self:auto}.br-row>.slot:empty{display:none}.br-row>.more{grid-area:mo;align-self:start}
+ .br-row>.slot{grid-area:sl;display:block;margin-top:6px;align-self:auto}.br-row>.slot:empty{display:none}.br-row>.tl{grid-area:mo;align-self:start}
  .br-row>.slot .act{width:100%;justify-content:center;height:42px}
  .br-av,.br-av.big{width:44px}
  .br-row .nm{font-size:17px}
@@ -181,7 +180,7 @@ html.br-board main.br-main>:not(.br-top){margin-left:max(28px,calc(50% - 562px))
 .mk-st .mk-why{color:var(--soft)}.mk-guard:disabled{opacity:.6;cursor:default}  /* 1.9.2 (F2): the reason is one grey line (its whole text is the hover); the button is off while its call runs */
 /* 1.9.2 (U2, P3): two small marks after a task's name: the orange triangle (a connection is open to the agent: no asking), the grey moon (the board rests from looking at it). Neither covers the name: it is cut first. */
 .br-row .nmw .mk-open,.br-row .nmw .mk-rest{flex:none;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:5px;cursor:help}
-.br-row .nmw .mk-open{color:var(--hot-dot)}.br-row .nmw .mk-rest{color:var(--soft)}
+.br-row .nmw .mk-open{color:var(--good-dot)}.br-row .nmw .mk-rest{color:var(--soft)}
 .br-row .nmw .mk-open:hover,.br-row .nmw .mk-rest:hover,.br-row .nmw .mk-open:focus-visible,.br-row .nmw .mk-rest:focus-visible{background:var(--hover)}
 tr.making td.state{max-width:0;overflow:hidden}
 tr.making td.name{padding-left:8px}
@@ -244,13 +243,32 @@ a.nw-tn{text-decoration:underline}
 .br-list .gh+.br-row.hot::before{display:none}
 .br-list .br-row .nm{font:600 15px/1.3 var(--sans)}
 .br-list .br-row .br-av{width:30px;border-radius:8px}.br-list .br-row .br-av.big{width:30px}
-.br-list .br-row{grid-template-columns:44px minmax(0,1fr) 92px 92px 160px 34px}
+.br-list .br-row{grid-template-columns:44px minmax(0,1fr) 92px 92px 160px 96px}
 .br-list .br-row .act.br-main.hot.live,.br-list .br-row .act.br-main.live,.br-list .br-row .act.br-main:not(.hot){height:28px;padding:0 12px;border-radius:7px;font-size:13px}
 .gh{padding:16px 4px 6px}
 .gh .sdw{font:600 11.5px/1.2 var(--sans);text-transform:uppercase;letter-spacing:.06em;gap:8px;color:var(--soft)}
 .gh .sdw::before{width:8px;height:8px}
 .br-note{border-radius:8px;padding:5px 8px 5px 12px}
-@container brl (max-width:1000px){.br-list .br-row{grid-template-columns:40px auto minmax(0,1fr) auto 34px}}
-@container brl (max-width:560px){.br-list .br-row{grid-template-columns:40px auto minmax(0,1fr) 34px}.gh .sdw{font-size:11.5px}}
+@container brl (max-width:1000px){.br-list .br-row{grid-template-columns:40px auto minmax(0,1fr) auto auto}}
+@container brl (max-width:560px){.br-list .br-row{grid-template-columns:40px auto minmax(0,1fr) auto}.gh .sdw{font-size:11.5px}}
 .br-list .br-row .main{gap:0}
 .br-list .br-row .br-sub{min-height:18px}.br-list .br-row .br-sub .lft>*{height:18px;line-height:18px}
+
+/* ---- 1.9.5: the copy icon after the name, the context ring before ⋯, the name box of Rename, the amber count in the Close item ---- */
+.br-row>.tl{display:flex;align-items:center;justify-content:flex-end;gap:2px;min-width:0}
+.br-row .tl>.more{opacity:.75}.br-row:hover .tl>.more,.br-row .tl>.more:focus-visible{opacity:1}
+.br-row .nmw .br-copyi{opacity:.5}
+.br-row:hover .nmw .br-copyi,.br-row .nmw .br-copyi:hover,.br-row .nmw .br-copyi:focus-visible,.br-row .nmw .br-copyi.done{opacity:1}
+.br-ring{flex:none;display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 5px;border-radius:8px;cursor:pointer;font-size:12.5px;font-variant-numeric:tabular-nums;color:var(--soft)}
+.br-ring:hover,.br-ring:focus-visible,.br-ring[aria-expanded="true"]{background:var(--hover)}
+.br-ring .st-ring{width:18px;height:18px}
+.br-rpct{font-weight:600;color:var(--ink)}.br-ring.warm .br-rpct{color:var(--hot)}.br-ring.hot .br-rpct{color:var(--bad)}
+.br-ringv{display:inline-flex;align-items:center;gap:6px}.br-ringv b{font-weight:600}.br-ringv.warm b{color:var(--hot)}.br-ringv.hot b{color:var(--bad)}
+.br-row .nmw.editing>*:not(.br-name-in){display:none}
+.br-name-in:focus{outline:none}
+.br-name-in{flex:1 1 auto;min-width:0;width:100%;height:30px;padding:0 10px;border:1px solid var(--ink);border-radius:8px;background:var(--card);color:var(--ink);font:600 16px/1.3 var(--serif)}
+.br-name-hint,.br-name-err{margin:2px 0 0;font-size:12px}
+.br-mi-n{margin-left:auto;display:inline-flex;align-items:center;gap:4px;padding:0 8px;border-radius:999px;background:var(--hot-bg);color:var(--hot);font-size:11.5px;font-weight:500;line-height:1.7}.br-mi-n svg{width:11px;height:11px}
+.br-menu .act.item{display:flex;align-items:center}
+@container brl (max-width:560px){.br-rpct{display:none}}
+@media (max-width:560px){.br-rpct{display:none}}

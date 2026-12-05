@@ -136,7 +136,8 @@
   const PAST_TABS = ["req", "plan", "changes", "review", "history", "files"];  // an earlier round keeps these; the others (overview, TODO, log, intake) are the task's, not one round's
   const route = /^r(\d+)(?:\/(.*))?$/.exec(location.hash.slice(1));  // #r1/plan: a link to an earlier round
   const wanted = route ? route[2] || "" : location.hash.slice(1);
-  const asked = wanted === "commit" ? "changes" : wanted;  // a link to the old Commit tab
+  const atEnd = wanted === "live/end";  // 1.9.5: a main button of the list opens the task at the end of Live, at the card that needs the person
+  const asked = wanted === "commit" ? "changes" : atEnd ? "live" : wanted;  // a link to the old Commit tab
   let other = "";  // the document open in the "docs" tab
 
   const served = () => typeof SERVE !== "undefined" && Boolean(DATA.serve);
@@ -549,48 +550,9 @@
   // 128000 -> "128k", 1048576 -> "1M"
   const tokensShort = (value) => (value >= 1e6 ? (Math.round(value / 1e5) / 10).toString().replace(/\.0$/, "") + "M" : value >= 1000 ? Math.round(value / 1000) + "k" : String(value));
 
-  // Compact: one confirm, then the server sends /compact to an idle chat. The only place a control mark goes out, and only for this click.
-  function askCompact() {
-    const said = h("div", {class: "bad"});
-    const yes = h("button", {class: "act hot", type: "button"}, t("desk.compact.confirm"));
-    const no = h("button", {class: "act", type: "button"}, t("board.serve.cancel"));
-    const dialog = SERVE.dialog([h("h2", null, t("desk.compact.title", {name: desk.name})), h("p", null, t("desk.compact.warn")), h("div", {class: "row"}, yes, no), said]);
-    no.addEventListener("click", dialog.close);
-    yes.addEventListener("click", () => {
-      yes.disabled = true; yes.textContent = t("board.serve.working");  // 1.9.x: worked out behind (actions.js): the button says so until the outcome
-      ACTIONS.call("/api/compact", {task: desk.name}, {act: "compact"}).then(() => { dialog.close(); SERVE.done(); },
-        (error) => { said.replaceChildren(...SERVE.reasons(error.message)); yes.disabled = false; yes.textContent = t("desk.compact.confirm"); });
-    });
-  }
-
-  function compactButton(extra) {
-    const button = h("button", {type: "button", class: "act chat-act" + (extra ? " " + extra : "")}, t("desk.compact.go"));
-    button.addEventListener("click", () => { if (button.getAttribute("aria-disabled") !== "true") askCompact(); });
-    return button;
-  }
-  // Go on in a new chat (1.6.109): the other way out of a long chat. A new chat in VS Code picks the task up from its files (`harness-my-task`); the board binds it at once and the old chat
-  // stays in VS Code. Only while the chat is idle: two agents must not work on one task at once. What was said only in the old chat and is in no task file does not come along.
-  // 1.9.2 (N6): greyed while the chat runs, with its reason as a hover: `aria-disabled`, not `disabled` (a disabled button shows no hover and takes no focus); the click does nothing then.
-  function newChatButton(chat, extra) {
-    const idle = chat && chat.state === "idle";
-    const button = h("button", {type: "button", class: "act chat-act" + (extra ? " " + extra : "") + (idle ? "" : " is-off"), "aria-disabled": idle ? null : "true", title: t(idle ? "desk.newchat.tip" : "desk.newchat.busy")}, t("desk.newchat.go"));
-    button.addEventListener("click", () => { if (button.getAttribute("aria-disabled") !== "true") chatGoOn(desk.name); });
-    return button;
-  }
-  const canCompact = (chat) => Boolean(served() && chat && chat.bound && SERVE.runs("send"));
-  function tuneCompact(button, chat) {
-    const idle = chat && chat.state === "idle";
-    button.classList.toggle("is-off", !idle);
-    if (idle) button.removeAttribute("aria-disabled"); else button.setAttribute("aria-disabled", "true");
-    button.title = t(idle ? "desk.compact.tip" : "desk.compact.busy");
-  }
-
-  function copyTitleButton(chat) {
-    const button = h("button", {type: "button", class: "act", "data-label": t("desk.chat.copy"), title: t("desk.chat.copy.hint")}, t("desk.chat.copy"));
-    button.addEventListener("click", () => copyCommand(button, chat.title));
-    return button;
-  }
-
+  // Compact and Go on in a new chat (common.js `askCompactFor`, `compactButtonFor`, `newChatButtonFor`: the head's ring panel and the list rows' ring panel are one drawing).
+  const askCompact = () => askCompactFor(desk.name);
+  const canCompact = (chat) => Boolean(served() && canCompactChat(chat));
   // The row an action button is made for (what `actionButton` and the dialogs read of the task).
   function actionRow() {
     return {name: desk.name, waiting: desk.waiting, state: desk.state, chat: desk.chat, ask: desk.ask, todo_left: desk.todo_left, req_unconfirmed: desk.req_unconfirmed, req_sections: desk.req_sections,
@@ -606,21 +568,8 @@
   // --- the model mark, the context ring and the open-connections mark of the head (1.9.2: U1, N6, U2; R8) ----------------------------------------------------------------------
   // The three sit right of the state word and are always there while the task is open (before: the context only over 50 %, the model nowhere). Each is one persistent node of the head (a slot's node, with a
   // hover card and a click); what it holds is drawn again only when its data changed. A click opens a small panel (`togglePop`) that follows the data while it is open.
-  const bigK = (value) => (value >= 1e6 ? (Math.round(value / 1e5) / 10).toString().replace(/\.0$/, "") + "M" : value >= 1000 ? Math.round(value / 1000) + "K" : String(Math.round(value)));
   const optimizing = () => Boolean(desk.think && desk.think.mode === "harness");  // "Harness cost optimization" is on: the Brain picks the model; off: the person does
-  // The ring: grey under 50 %, amber from 50 % (the number shows), red over 70 %. An empty one (no figure yet) is the track only.
-  function ringOf(percentNow) {
-    const radius = 6.2, length = 2 * Math.PI * radius, shown = Math.max(0, Math.min(100, percentNow || 0));
-    const node = document.createElementNS(SVG, "svg");
-    for (const [name, value] of Object.entries({viewBox: "0 0 16 16", width: 18, height: 18, class: "st-ring" + (percentNow > 70 ? " bad" : percentNow >= 50 ? " warn" : ""), "aria-hidden": "true"})) node.setAttribute(name, String(value));
-    const arc = (cls, extra) => { const part = document.createElementNS(SVG, "circle"); for (const [name, value] of Object.entries({cx: 8, cy: 8, r: radius, class: cls, ...extra})) part.setAttribute(name, String(value)); node.append(part); };
-    arc("st-track", {});
-    if (shown > 0) arc("st-arc", {"stroke-dasharray": (length * shown / 100).toFixed(2) + " " + length.toFixed(2), transform: "rotate(-90 8 8)"});
-    return node;
-  }
-  const ctxClass = (percentNow) => (percentNow > 70 ? "hot" : percentNow >= 50 ? "warm" : "");
-  const meterOf = (chat) => (chat && chat.bound && chat.context && typeof chat.context.percent === "number" ? chat.context : null);
-  const keptTokens = (meter) => (meter && meter.reserved > 0 ? Math.round(meter.window * meter.reserved / 100) : 0);
+  const ringOf = (percentNow) => ctxRing(percentNow);  // common.js: the head's ring and the list rows' ring are one drawing
 
   // What the ring says on hover: used of the window, what is kept for the answer, and who moves the chat on (and at what point).
   function ctxHover() {
@@ -630,34 +579,9 @@
       meter ? [fact(t("desk.ctx.used"), t("desk.ctx.of", {used: bigK(meter.used), window: bigK(meter.window)})), keptTokens(meter) ? fact(t("desk.ctx.reserved"), bigK(keptTokens(meter))) : null] : h("p", {class: "set-tip"}, t("desk.ctx.none")),
       h("p", {class: "set-tip"}, t(on ? "desk.ctx.when.on" : "desk.ctx.when.off")), meter || chat && chat.bound ? h("p", {class: "set-tip"}, t("desk.ctx.click")) : null)};
   }
-  // N6: the panel the ring opens. Big percent, a bar, the tokens; Compact and New chat (primary when Harness cost optimization is off, secondary with one line when it is on; grey with a hover while the chat runs).
-  // What the old card held (the session's cost, the parts of the context) stays under "Details".
-  function ctxPanel() {
-    const chat = view.chat, meter = meterOf(chat), on = optimizing(), parts = chat && Array.isArray(chat.parts) && chat.parts.length ? chat.parts : null;
-    const level = meter ? ctxClass(meter.percent) : "";
-    const box = h("div", {class: "tk-cx tk-pop-ctx"},
-      h("div", {class: "tk-cx-big" + (level ? " " + level : "")}, meter ? t("desk.ctx.big", {percent: Math.round(meter.percent)}) : t("desk.ctx.label") + " —"),
-      meter ? h("span", {class: "tk-cb wide" + (level ? " " + level : "")}, h("i", {style: "width:" + Math.max(0, Math.min(100, meter.percent)) + "%"}), meter.reserved > 0 ? h("b", {class: "tk-cr", style: "width:" + Math.min(Math.max(0, 100 - meter.percent), meter.reserved) + "%"}) : null) : null,
-      h("div", {class: "sub"}, meter ? [t("desk.ctx.of", {used: bigK(meter.used), window: bigK(meter.window)}), keptTokens(meter) ? " · " + t("desk.ctx.kept", {n: bigK(keptTokens(meter))}) : ""].join("") : t("desk.ctx.none")));
-    if (level) box.append(h("div", {class: "set-warn"}, t("desk.ctx.level." + level)));
-    if (canCompact(chat)) {
-      const first = compactButton(on ? "" : "hot live"), second = newChatButton(chat, on ? "" : "hot live");
-      tuneCompact(first, chat);
-      box.append(h("div", {class: "tk-cx-go"}, first, second));
-      if (on) box.append(h("div", {class: "sub"}, t("desk.ctx.auto")));
-    }
-    const rows = ["system", "user", "other"].map((group) => [group, (parts || []).filter((row) => row.group === group)]).filter(([, list]) => list.length);
-    if (typeof chat.cost === "number" || rows.length) {
-      const more = h("details", {class: "tk-cx-more"}, h("summary", null, t("desk.ctx.details")));
-      if (typeof chat.cost === "number") more.append(h("div", {class: "tk-part"}, h("span", {class: "tk-pn"}, t("desk.ctx.cost")), h("b", null, t("desk.ctx.cost.v", {n: chat.cost}))));
-      for (const [group, list] of rows) {
-        more.append(h("div", {class: "st-head tk-cx-h"}, t("desk.ctx.group." + group)));
-        for (const row of list) more.append(h("div", {class: "tk-part"}, h("span", {class: "tk-pn"}, row.key ? t("desk.ctx.part." + row.key) : row.label), h("span", {class: "tk-pv"}, row.percent.toFixed(1) + "%")));
-      }
-      box.append(more);
-    }
-    return box;
-  }
+  // N6: the panel the ring opens (common.js `ctxPanelOf`, the same panel the ring of a list row opens): big percent, a bar, the tokens; Compact and New chat (primary when Harness cost optimization is off, secondary
+  // with one line when it is on; grey with a hover while the chat runs). What the old card held (the session's cost, the parts of the context) stays under "Details".
+  const ctxPanel = () => ctxPanelOf({task: desk.name, chat: view.chat, on: optimizing(), can: canCompact(view.chat)});
 
   // One panel at a time, under the mark that opened it (the node is in <body>, placed by the mark's box). A click outside, Esc or the same mark again closes it.
   const pop = {kind: "", anchor: null, node: null, build: null, sigOf: null, sig: ""};  // `sigOf`: what the panel shows, as a string: it is drawn again only when that changed (a slider made again at every poll would lose the hand on it)
@@ -757,16 +681,78 @@
     ui.ctx.node.setAttribute("aria-label", meter ? t("board.status.context", {percent: Math.round(meter.percent * 10) / 10, used: amount(meter.used), window: amount(meter.window)}) : t("desk.ctx.label") + ": " + t("desk.ctx.none"));
   }
   // U2: while any connection is open to the agent (writes and runs stop asking you), an orange mark with how many; its hover lists them, a click opens This task.
-  const openedNames = () => { const allow = desk.allow || {}; return [...(allow.open || []).map((item) => item.name), ...(allow.links && allow.links.open ? [t("desk.set.open.links")] : [])]; };
-  function connHover() {
-    const names = openedNames();
-    return {sig: JSON.stringify(names), build: () => h("div", {class: "tk-facts"}, h("div", {class: "st-head"}, t("desk.conn.head")), h("ul", {class: "tk-conn-l"}, names.map((name) => h("li", null, name))), h("p", {class: "set-tip"}, t("desk.conn.tip")), h("p", {class: "set-tip"}, t("desk.conn.click")))};
+  // --- the settings chips and the warning of the head (1.9.5, task-head.html) -------------------------------------------------------------------------------------
+  // The head's second layer, left: this task's settings as one chip each: connections (a database icon and open / all, or the one or two connections by name), Subagents (an icon for each mode that is on,
+  // "Subagents off" when none is), the linked tickets (a chip each, with a cross that unlinks it). A setting that is on is green, one that is off is a plain grey border: the one colour of "on" (the list row's
+  // mark and the switch of This task are the same green). A click opens the part of This task it is about; the old sliders button is gone.
+  const sc = (cls, tip, kids, click) => {
+    const node = h("button", {type: "button", class: "tk-sc" + (cls ? " " + cls : ""), title: tip || null, "aria-label": String(tip || "").split("\n")[0]}, ...kids);
+    node.addEventListener("click", click);
+    return node;
+  };
+  const connLine = (item, on) => t(on ? "desk.chip.conn.open" : "desk.chip.conn.closed", {name: item.name}) + (item.env && item.env !== "none" ? " (" + item.env.toUpperCase() + ")" : "") + (!on && item.why ? " · " + t("desk.set.open.why.short." + (["locked", "no", "read-only"].includes(item.why) ? item.why : "no"), {name: item.name}) : "");
+  function connChips() {
+    const allow = desk.allow || {}, every = Array.isArray(allow.all) ? allow.all : [], links = allow.links;
+    const items = [...every.map((item) => ({name: item.name, env: item.env || "", on: Boolean(item.open), why: item.why, item})), ...(links ? [{name: t("desk.set.open.links"), env: "", on: Boolean(links.open), why: ""}] : [])];
+    const click = () => openTaskSettings();
+    if (!items.length) return [sc("ghost", t("desk.chip.conn.none.tip"), [uiIcon("db", 14), h("span", {class: "k"}, t("desk.chip.conn.none"))], click)];
+    const open = items.filter((item) => item.on), lines = items.map((item) => connLine(item, item.on));
+    const tip = lines.concat("", t("desk.chip.conn.click")).join("\n");
+    if (items.length <= 2) return items.map((item) => sc(item.on ? "on" : "", [connLine(item, item.on), t("desk.chip.conn.click")].join("\n"), [uiIcon("db", 14), item.name, item.env && item.env !== "none" ? h("span", {class: "k"}, item.env.toUpperCase()) : null], click));
+    const whole = sc(open.length ? "on" : "", tip, [uiIcon("db", 14), open.length ? h("span", null, h("b", {class: "n"}, String(open.length)), "/" + items.length) : String(items.length)], click);
+    whole.setAttribute("aria-label", t("desk.chip.conn.aria", {open: open.length, total: items.length}));
+    return [whole];
   }
-  function paintConn() {
-    const names = served() && !desk.past && !saved && desk.status === "open" ? openedNames() : [];
-    ui.conn.set(JSON.stringify(names), () => (names.length ? [uiIcon("warn", 13), h("b", null, String(names.length))] : null));
-    ui.conn.node.hidden = !names.length;
-    ui.conn.node.setAttribute("aria-label", t("desk.conn.label", {n: names.length}));
+  function subChip() {
+    const info = full.settings, closed = full.status === "closed", sub = (info && info.sub) || {};
+    const review = info ? (closed ? info.after_n || 0 : info.n || 0) : 0, workers = Number(sub.workers) > 1 ? Number(sub.workers) : 1, run = Boolean(desk.autorun);
+    const modes = [];
+    const lines = [];
+    if (review > 0) { modes.push([uiIcon("shield", 14), review > 1 ? String(review) : ""]); lines.push(t("desk.sa.rv") + ": " + t(review > 1 ? "desk.sa.sum.rv" : "desk.chip.sub.rv1", {n: review})); }
+    if (workers > 1) { modes.push([uiIcon("columns", 14), String(workers)]); lines.push(t("desk.sa.wk") + ": " + t("desk.chip.sub.wk", {n: workers})); }
+    if (run) { modes.push([uiIcon("loop", 14), ""]); lines.push(t("desk.chip.sub.ar")); }
+    const limit = typeof sub.credits === "number" ? t("desk.chip.sub.limit", {n: amount(sub.credits)}) + (typeof sub.spent === "number" ? " · " + t("desk.chip.sub.spent", {n: amount(sub.spent)}) : "") : t("desk.sa.limit.short") + ": " + t("desk.sa.limit.none");
+    lines.push(limit);
+    const tip = (modes.length ? lines : [t("desk.chip.sub.off.tip"), limit]).concat("", t("desk.chip.sub.click")).join("\n");
+    const click = () => openSubagents();
+    if (!modes.length) return sc("", tip, [uiIcon("agent", 14), h("span", {class: "k"}, t("desk.sa.title")), t("desk.chip.sub.off")], click);
+    return sc("on", tip, [uiIcon("agent", 14), ...modes.map(([icon_, n]) => h("span", {class: "mode"}, icon_, n ? h("sub", null, n) : null))], click);
+  }
+  function ticketChips(canLink) {
+    const links = desk.links || [], click = () => openTaskSettings();
+    if (!links.length) return [sc("ghost", t("desk.chip.ticket.none.tip"), [uiIcon("link", 14), t("desk.chip.ticket.none")], click)];
+    return links.map((item) => {
+      const off = h("button", {type: "button", class: "tk-sc-x", title: t("desk.chip.ticket.unlink", {ref: item.ref}), "aria-label": t("desk.chip.ticket.unlink", {ref: item.ref}), disabled: canLink ? null : "disabled"}, "×");
+      off.addEventListener("click", (event) => {
+        event.stopPropagation();
+        off.disabled = true;
+        ACTIONS.call("/api/act", {action: "task link", task: desk.name, env: item.ref, runner: "off", step: "act"}, {act: "task link"}).then(() => SERVE.done(), (error) => { off.disabled = false; SERVE.failed(error); });
+      });
+      const body = sc("", [item.label ? item.label + " " + item.id : item.ref, item.url || "", t("desk.chip.ticket.click")].filter(Boolean).join("\n"), [uiIcon("link", 14), item.ref], click);
+      return h("span", {class: "tk-tkc on"}, body, off);
+    });
+  }
+  function paintChips() {
+    const show = served() && !saved;
+    const open = show && !desk.past && desk.status === "open";
+    const allow = desk.allow || {}, info = full.settings, sub = (info && info.sub) || {};
+    const sig = show ? JSON.stringify([allow.all, allow.links, allow.open, info && [info.n, info.after_n, sub], desk.autorun, (desk.links || []).map((item) => [item.ref, item.url, item.label, item.id]), full.status, open && SERVE.runs("task link")]) : "";
+    ui.chips.set(sig, () => (show ? [...connChips(), subChip(), ...ticketChips(open && SERVE.runs("task link"))] : null));
+  }
+  // The warning: one red triangle right of the title while the task is in an abnormal state; each thing that is wrong is a line of its hover (these were red sentences under the head).
+  function warnLines() {
+    if (desk.past || saved || desk.status !== "open") return [];
+    return [desk.req_changed ? t("desk.req.changed") : "", desk.req_unconfirmed && desk.req_sections.length ? t("desk.req.unfinished", {sections: desk.req_sections.join(", ")}) : "",
+      desk.test && desk.test.reopen ? t("desk.test.reopen", {dev: desk.test.reopen, envs: desk.test.failed.join(", ")}) : ""].filter(Boolean);
+  }
+  function warnHover() {
+    const lines = warnLines();
+    return {sig: JSON.stringify(lines), build: () => h("div", {class: "tk-facts"}, lines.map((line) => h("p", {class: "set-tip tk-warn-l"}, line)))};
+  }
+  function paintWarn() {
+    const lines = warnLines();
+    ui.warn.set(JSON.stringify(lines), () => (lines.length ? uiIcon("warn", 16) : null));
+    ui.warn.node.setAttribute("aria-label", lines.length ? t("desk.warn.label", {n: lines.length}) : "");
   }
 
   // The card over the stage strip.
@@ -778,27 +764,34 @@
     return {sig: JSON.stringify([found, Boolean(review), again]), build: () => Status.stageCard(found, review, again)};
   }
 
-  // The menu behind the three dots: what is not needed every minute (the report, a copy to save, the chat's title) and the actions a person may take any time.
-  let menuOpen = false, menuSig = "";
+  // The menu behind the three dots (1.9.5): Pause (Resume when paused), Rename, and Close under a line, in red. Everything else has a place of its own: the chat's title is the icon beside the name, Compact and New chat
+  // are in the ring's panel, Tell the agent is Say something, autorun is in the Subagents chip. Close opens a card at the end of Live, grey all over (`closeCard`).
+  let menuOpen = false, menuSig = "", closing = false;
+  const renameable = () => served() && !desk.past && !saved && Boolean(ui.nameEdit) && desk.status !== "new";
   function menuItems() {
     const items = [];
-    const chat = view.chat;
-    // the report is the icon of the head, and Save as HTML is on top of the report page (F10)
-    if (chat && chat.bound && chat.title) items.push(copyTitleButton(chat));
-    if (canCompact(chat)) {  // 1.9.2 (N6): compact the chat, or go on in a new one, are also here
-      const compact = compactButton();
-      tuneCompact(compact, chat);
-      items.push(compact, newChatButton(chat));
-    }
     if (canAct()) {
-      const row = actionRow();
-      for (const item of desk.actions.filter(isOptional)) items.push(h("div", {class: "tk-mi-act"}, actionButton(row, item), h("span", {class: "hint"}, hintOf(item))));
+      const row = actionRow(), find = (name) => desk.actions.find((item) => item.action === name);
+      const pause = find("pause") || find("resume");
+      if (pause) { const node = actionButton(row, pause, "item"); if (node.matches("button")) node.prepend(uiIcon(pause.action === "resume" ? "play" : "pause", 14)); items.push(node); }
+    }
+    if (renameable()) {
+      const go = h("button", {type: "button", class: "act item", role: "menuitem"}, uiIcon("pencil", 14), t("desk.menu.rename"));
+      go.addEventListener("click", () => setTimeout(editName, 0));
+      items.push(go);
+    }
+    if (canAct() && desk.actions.some((item) => item.action === "close")) {
+      const go = h("button", {type: "button", class: "act item danger", role: "menuitem", title: desk.todo_left ? t("desk.close.todo", {left: desk.todo_left, total: (desk.todo && desk.todo.total) || desk.todo_left}) : null}, t("board.action.close"));
+      go.prepend(uiIcon("ban", 14));
+      if (desk.todo_left) go.append(h("span", {class: "tk-mi-n"}, uiIcon("warn", 11), t("br.menu.todo", {n: desk.todo_left})));  // amber: the steps left in TODO
+      go.addEventListener("click", () => setTimeout(startClose, 0));
+      items.push(h("div", {class: "tk-mi-hr", role: "separator"}), go);
     }
     return items;
   }
   function paintMenu(force) {
     const chat = view.chat;
-    const sig = JSON.stringify([desk.report, served(), saved, desk.past && desk.past.round, desk.actions, desk.state, desk.waiting, desk.status, chat && [chat.bound, chat.title, chat.state]]);
+    const sig = JSON.stringify([served(), saved, desk.past && desk.past.round, desk.actions, desk.state, desk.waiting, desk.status, desk.todo_left, naming]);
     const items = menuItems();
     ui.more.hidden = items.length === 0;
     if (sig === menuSig && !force) return;
@@ -828,7 +821,12 @@
     ui.nameEdit = h("button", {type: "button", class: "tk-icon tk-pencil", title: t("desk.waits.name.edit"), "aria-label": t("desk.waits.name.edit"), hidden: ""}, icon(["M10.5 2.5l3 3L5 14H2v-3z"], 13));
     ui.nameEdit.addEventListener("click", editName);
     ui.name = h("h1", {class: "tk-name"}, ui.nameText);
-    ui.nameBox = h("span", {class: "tk-namebox"}, ui.name, ui.nameEdit);
+    ui.copyT = copyIcon(() => (view.chat && view.chat.title) || "", t("desk.chat.copy"), "tk-copyt");  // 1.9.5: the chat's title, copied by a small icon right of the name (it was an item of the ⋯ menu)
+    ui.copyT.hidden = true;
+    ui.warn = slot("span", "tk-warn");  // 1.9.5: one red triangle right of the title for a task in an abnormal state; what is wrong is its hover (it was a red sentence under the head)
+    ui.warn.node.setAttribute("tabindex", "0"); ui.warn.node.setAttribute("role", "img");
+    Status.card(ui.warn.node, warnHover);
+    ui.nameBox = h("span", {class: "tk-namebox"}, ui.name, ui.copyT, ui.nameEdit, ui.warn.node);  // the warning is part of the name's box: the name is cut, the triangle never wraps away from it
     ui.state = slot("span", "tk-state");
     ui.ctx = slot("span", "tk-ctx");
     Status.card(ui.ctx.node, ctxHover);  // 1.9.2 (U1, N6): the ring: a hover card; a click opens the panel (Compact, New chat)
@@ -852,23 +850,14 @@
     const openModel = () => { if (!ui.model.node.hidden && pickable()) togglePop("model", ui.model.node, modelPanel(), () => JSON.stringify([desk.think, desk.settings && [desk.settings.model, desk.settings.thinking, desk.settings.context, desk.settings.ready], optimizing(), view.chat && [view.chat.model, view.chat.effort]])); };
     ui.model.node.addEventListener("click", openModel);
     ui.model.node.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openModel(); } });
-    ui.conn = slot("span", "tk-mark tk-conn");  // 1.9.2 (U2): while a connection is open to the agent: orange, with how many; a click opens This task
-    Status.card(ui.conn.node, connHover);
-    ui.conn.node.setAttribute("role", "button");
-    ui.conn.node.addEventListener("click", () => openTaskSettings());
-    ui.conn.node.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openTaskSettings(); } });
+    ui.chips = slot("div", "tk-chips");  // 1.9.5 (task-head.html): this task's settings on the left of the head's second layer: connections, Subagents, linked tickets; each opens its own part
     ui.report = slot("span", "tk-report-slot");
-    ui.setBtn = h("button", {type: "button", class: "tk-icon tk-setbtn", "aria-haspopup": "dialog", "aria-label": t("desk.rw.set.title")}, icon(SLIDERS, 16));
-    ui.setBtn.addEventListener("click", () => openTaskSettings());
-    Status.card(ui.setBtn, settingsCard, t("desk.rw.set.title"));
-    ui.setDot = h("i", {class: "tk-setdot", hidden: ""});
-    ui.setBtn.append(ui.setDot);
-    ui.head = h("header", {class: "tk-head"}, ui.back, ui.nameBox, h("span", {class: "tk-sp"}), h("span", {class: "tk-right"}, ui.state.node, ui.conn.node, ui.model.node, ui.ctx.node, h("span", {class: "tk-tools"}, ui.report.node, ui.setBtn, ui.more)));
     ui.infoL = slot("div", "tk-info-l");
     ui.rounds = slot("span", "tk-rounds");
     ui.pill = slot("span", "tk-pill");
     ui.reopen = slot("span", "tk-rv");
-    ui.info = h("div", {class: "tk-info tk-line2"}, ui.infoL.node, ui.rounds.node, ui.reopen.node, ui.pill.node);
+    ui.info = h("div", {class: "tk-info tk-line2"}, ui.chips.node, ui.infoL.node, ui.rounds.node, ui.reopen.node, ui.pill.node);
+    ui.head = h("header", {class: "tk-head"}, ui.back, ui.nameBox, h("span", {class: "tk-sp"}), h("span", {class: "tk-right"}, ui.state.node, ui.model.node, ui.ctx.node, h("span", {class: "tk-tools"}, ui.report.node, ui.more)), ui.info);  // 1.9.5: two layers in one sticky head
     ui.forks = slot("div", "tk-forks sub");
     ui.wait = h("div", {class: "tk-wait"});
     ui.tabs = h("div", {class: "tk-tabs"});
@@ -878,7 +867,7 @@
     ui.surface = h("section", {class: "tk-surface"}, ui.run, ui.wait, ui.tabs, ui.live, ui.pane);
     ui.foot = h("div", {class: "tk-foot"});
     ui.err = h("div", {class: "tk-err", role: "alert", hidden: ""});  // 1.8.5: the red bar of an agent that stopped with an error
-    ui.root = h("div", {class: "tk"}, ui.head, ui.info, ui.forks.node, SHELL.banner(), ui.err, ui.surface, ui.foot);
+    ui.root = h("div", {class: "tk"}, ui.head, ui.forks.node, SHELL.banner(), ui.err, ui.surface, ui.foot);
     app.replaceChildren(ui.root);
   }
 
@@ -899,7 +888,6 @@
   }
 
   // --- the marks of the head (front-end rework, F2/F10) ----------------------------------------------------------------------------------
-  const SLIDERS = ["M2.5 4.5h6.5M12 4.5h1.5M2.5 11.5h1.5M7 11.5h6.5", "M10.5 3v3M5.5 10v3"];
   const REPORT = ["M4 2.5h5.5L12.5 5.5v8h-8.5z", "M9.5 2.5v3h3", "M6.5 11.5V9M8.5 11.5V7.5M10.5 11.5V9.5"];
   const COINS = ["M3 4.6c0 1.1 2.2 2 5 2s5-.9 5-2-2.2-2-5-2-5 .9-5 2z", "M3 4.6v6.8c0 1.1 2.2 2 5 2s5-.9 5-2V4.6M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"];
   const BRAIN = ["M6 2.8a2 2 0 0 0-2 2 2.2 2.2 0 0 0-1.4 3.4A2.2 2.2 0 0 0 4.4 12a2 2 0 0 0 3.1 1V3.6A2 2 0 0 0 6 2.8z", "M10 2.8a2 2 0 0 1 2 2 2.2 2.2 0 0 1 1.4 3.4 2.2 2.2 0 0 1-1.8 3.8 2 2 0 0 1-3.1 1V3.6A2 2 0 0 1 10 2.8z"];
@@ -968,20 +956,6 @@
     }});
     return Status.card(h("span", {class: "tk-num"}, icon(COINS, 13), h("b", null, known ? amount(brief.aiu) : "-")), card, t("desk.rw.credits.title"));
   }
-  // The card of This task: what the old pills of the head said (checks, what is open to the agent, the host, the pairing, the tickets, the context); a click opens the window.
-  function settingsCard() {
-    const info = full.settings, allow = desk.allow || {}, links = desk.links || [];
-    const chat = view.chat, meter = chat && chat.bound && chat.context && typeof chat.context.percent === "number" ? chat.context : null;
-    const opened = [...(allow.open || []).map((item) => item.name), ...(allow.links && allow.links.open ? [t("desk.set.open.links")] : [])];
-    return {sig: JSON.stringify([info && [info.n, info.after_n], opened, links.map((item) => item.ref), desk.vscode, chat && chat.bound, meter && meter.percent]), build: () => h("div", {class: "tk-facts"},
-      h("div", {class: "st-head"}, t("desk.rw.set.title")),
-      fact(t("desk.rw.set.envs"), opened.length ? opened.join(", ") : t("desk.set.open.off")),
-      info ? fact(t("desk.rw.set.checks"), String(full.status === "closed" ? info.after_n || 0 : info.n || 0)) : null,
-      fact(t("desk.rw.set.tickets"), links.length ? links.map((item) => item.ref).join(", ") : t("desk.set.open.off")),
-      served() && desk.vscode ? fact(t("desk.rw.set.host"), desk.vscode.ready ? t(chat && !chat.bound ? "board.vscode.nochat" : "board.vscode.ready") : t("board.vs.why." + (desk.vscode.why || "starting"))) : null,
-      meter ? fact(t("desk.ctx.label"), Math.round(meter.percent * 10) / 10 + "%") : null)};
-  }
-
   // The chat's model as one chip (1.6.109): a short name and a gauge of the thinking level, one bar for each level the model has. Its card says the full name, the level and the window.
   // The line under the task's name stays two short marks: this chip and the time of the last change.
   function modelChip(chat, room) {
@@ -1019,7 +993,7 @@
     });
     input.addEventListener("blur", () => { if (!busy && !said.textContent) end(); });
     ui.nameBox.classList.add("editing");
-    ui.name.hidden = true; ui.nameEdit.hidden = true;
+    ui.name.hidden = true; ui.nameEdit.hidden = true; ui.copyT.hidden = true;
     ui.nameBox.append(input, said);
     input.focus(); input.select();
   }
@@ -1033,6 +1007,7 @@
       if (ui.nameText.textContent !== shown) ui.nameText.textContent = shown;
       ui.name.title = nameTip(desk) || desk.name;
       ui.nameEdit.hidden = !(served() && !desk.past && !saved);
+      ui.copyT.hidden = !(chat && chat.bound && chat.title);
       document.title = t("desk.title", {name: shown});
     }
     const state = stateMark(STATEV.take(desk), live);  // 1.9.2 (U8): never an older state than the page saw (the store's row may have been newer)
@@ -1047,11 +1022,11 @@
     const room = bound && chat.window ? chat.window : meter ? meter.window : 0;
     paintCtx(chat);  // 1.9.2 (U1): the model mark and the context ring are always on the head of an open task, the open-connections mark only while one is open (U2)
     paintModel(chat, room);
-    paintConn();
+    paintChips();
+    paintWarn();
     paintMenu(false);
     redrawPop();
     ui.report.set(JSON.stringify([desk.report, saved]), () => reportIcon());
-    ui.setDot.hidden = !(live && desk.vscode && !desk.vscode.ready);  // the host is not linked: a red dot on This task (its card says why); the banner of the page says it too
 
     const brief = desk.brief || null;
     ui.infoL.set(JSON.stringify([desk.status, found, desk.todo, brief, desk.autorun, bound && [chat.model, chat.model_name, chat.effort, chat.fusion, room]]), () => {
@@ -1337,7 +1312,7 @@
     if (desk.state === "unheld") return {title: t("desk.actions.unheld"), hint: t("desk.actions.unheld.hint"), prompt: t("desk.unheld.prompt", {name: desk.name})};
     if (stateOf(desk, served()) === "quiet") return {title: t("desk.actions.quiet"), hint: t("desk.actions.quiet.hint")};
     if (desk.waiting) return {title: desk.waiting.charAt(0).toUpperCase() + desk.waiting.slice(1), hint: ""};  // a reason with no card of its own: never "nothing waits" (B62)
-    return {title: t("desk.actions.none"), hint: t("desk.actions.none.hint"), tip: desk.state === "working" && served() ? t("desk.actions.none.hint") + "\n" + t(desk.chat && desk.chat.bound ? "desk.busy.note" : "desk.busy.note.nochat") : ""};  // 1.9.2 (U9): a working task shows the heading only; the sentences are its hover
+    return {none: true};  // 1.9.5: a task with nothing waiting says nothing (it was "Nothing waits for you")
   }
 
   // Give the results of a run here (1.5.42): the output and the commands as text, screenshots as pictures. The server saves them under INBOX/ in the task; the person
@@ -1431,10 +1406,7 @@
   function waitNotes(without) {
     return [
       askNote(),
-      desk.req_changed ? h("p", {class: "hint bad"}, t("desk.req.changed")) : null,
-      desk.req_unconfirmed && desk.req_sections.length ? h("p", {class: "hint bad"}, t("desk.req.unfinished", {sections: desk.req_sections.join(", ")})) : null,
       desk.plan_after_req && desk.waiting_why === "req" ? h("p", {class: "hint"}, t("desk.plan.after_req")) : null,
-      desk.test && desk.test.reopen ? h("p", {class: "hint bad"}, t("desk.test.reopen", {dev: desk.test.reopen, envs: desk.test.failed.join(", ")})) : null,
       desk.state === "working" && served() && !without ? h("p", {class: "hint"}, t(desk.chat && desk.chat.bound ? "desk.busy.note" : "desk.busy.note.nochat")) : null,
       desk.state === "waiting" && !desk.held && !chatNew(actionRow()) ? h("p", {class: "hint"}, t("desk.unheld.note")) : null,
     ];
@@ -1524,7 +1496,8 @@
 
   function otherCard(items, notes) {
     const row = actionRow();
-    const idle = items.length ? null : quiet();
+    const quietly = items.length ? null : quiet();
+    const idle = quietly && quietly.none ? {title: t("desk.actions.title"), hint: ""} : quietly;  // 1.9.5: `none` has no words of its own
     const jump = served() && ["tests", "run"].includes(desk.waiting_why) ? jumpButton("live", t("desk.jump.live")) : null;  // the form for the results is on the Live tab
     return h("section", {class: "tk-need"},
       h("div", {class: "tk-need-h"}, h("div", {class: "tk-need-t"}, h("h2", {title: idle && idle.tip || null}, idle ? idle.title : t("desk.actions.title")), askBubble()), items.length || desk.waiting ? waitedLine() : null),
@@ -1632,7 +1605,37 @@
     let cards = bandCards();
     if (lateNow()) cards = [lateCard(), ...(cards || [])];
     if (errorNow() && cards) cards.forEach(cool);
-    return cards;
+    const close = closeCard();
+    return close ? [...(cards || []), close] : cards;
+  }
+
+  // 1.9.5: Close from the head is a card at the end of Live ("Close this task", the TODO steps not ticked), grey all over. Its Close is the held decision as everywhere (the stamp, 5 s to take it back are the shared
+  // hold); Cancel puts it away. It stays while the close is held, wherever the close was pressed (a row of the list too), and goes when the task closes or the person takes the Close back.
+  function closeCard() {
+    const item = canAct() ? desk.actions.find((one) => one.action === "close") : null;
+    if (!item) { closing = false; return null; }
+    const own = typeof INTENT !== "undefined" && INTENT.decision ? INTENT.decision(desk.name, "close") : null;
+    if (own) closing = false;
+    if (!closing && !own) return null;
+    const left = desk.todo_left || 0, total = (desk.todo && desk.todo.total) || left, row = actionRow();
+    const go = h("button", {type: "button", class: "act big tk-closego", "data-act": "close"}, t("board.action.close"));
+    go.addEventListener("click", () => { if (SERVE.running(desk.name, "close")) return; SERVE.act(go, Object.assign({}, row, {todo_left: 0}), item); });  // the card is where the steps left are said: no second window for them (calls still held do open the window that voids them)
+    const cancel = h("button", {type: "button", class: "act big"}, t("board.serve.cancel"));
+    cancel.addEventListener("click", () => { closing = false; paintLive(); });
+    const card = h("section", {class: "tk-need tk-closecard", "data-action": "close"},
+      h("div", {class: "tk-need-h"}, h("div", {class: "tk-need-t"}, h("h2", null, t("desk.close.title")))),
+      left ? h("p", {class: "hint tk-close-todo"}, uiIcon("warn", 13), t("desk.close.todo", {left, total})) : null,
+      h("div", {class: "tk-need-go dz-slot"}, go, cancel));
+    if (typeof INTENT !== "undefined" && INTENT.collapse) INTENT.collapse(card, desk.name, "close");
+    return card;
+  }
+  function startClose() {
+    if (current !== "live") goTab("live");
+    closing = true;
+    paintLive();
+    let tries = 0;
+    const show = () => { const card = document.querySelector(".tk-closecard"); if (card) card.scrollIntoView({block: "center", behavior: "smooth"}); else if (++tries < 12) setTimeout(show, 80); };
+    show();
   }
 
   function bandCards() {
@@ -1965,8 +1968,8 @@
     if (desk.status !== "open") return h("div", null, unsentNotes(), h("p", {class: "hint top"}, t(desk.status === "new" ? (desk.state === "broken" ? "desk.actions.broken" : "desk.actions.new") : "desk.actions.closed")), typeof ROUNDS !== "undefined" ? ROUNDS.node : null);  // the stream is hidden here; the rounds can still be read
     if (needsCard() || startingNow() || errorNow()) return null;  // the card of the start, or the red bar, says it
     const idle = quiet();
-    const bare = Boolean(idle.tip);  // 1.9.2 (U9): working: "Nothing waits for you" and nothing under it (the busy note is the heading's hover too)
-    return h("section", {class: "tk-quiet"}, h("h2", {title: idle.tip || null}, idle.title), bare ? null : h("p", {class: "hint"}, idle.hint), resumeButton(), idle.prompt ? promptLine(idle.prompt) : null, waitNotes(bare));
+    if (idle.none) return h("div", null, waitNotes(true));  // 1.9.5: nothing to say and nothing to decide: no "Nothing waits for you" heading (the list's state word says it); only the notes that may still stand
+    return h("section", {class: "tk-quiet"}, h("h2", null, idle.title), h("p", {class: "hint"}, idle.hint), resumeButton(), idle.prompt ? promptLine(idle.prompt) : null, waitNotes(false));
   }
 
   // --- the Live tab --------------------------------------------------------------------------------------------------------
@@ -3355,7 +3358,8 @@
     const at = /^r(\d+)(?:\/(.*))?$/.exec(location.hash.slice(1));
     const number = at && (full.rounds || []).some((item) => item.round === Number(at[1])) ? Number(at[1]) : full.round;
     const tab = at ? at[2] || "" : location.hash.slice(1);
-    showRound(number, tab === "commit" ? "changes" : tab);
+    showRound(number, tab === "commit" ? "changes" : tab === "live/end" ? "live" : tab);
+    if (tab === "live/end") scrollToNeed();
   });
 
   document.querySelector("main").classList.add("wide");
@@ -3366,6 +3370,18 @@
     try { history.replaceState({tb: "base"}, ""); history.pushState({tb: "task"}, ""); } catch (error) { /* a convenience only */ }
   }
   window.addEventListener("popstate", (event) => { if (event.state && event.state.tb === "base") location.replace("/"); });
+  // 1.9.5: the end of Live, at the card that needs the person (the last card of what waits; with none, the end of the page). The stream and the cards come a moment after the page: it looks for them for about 4 s.
+  function scrollToNeed() {
+    let tries = 0;
+    const look = () => {
+      const cards = [...document.querySelectorAll(".tk-need")].filter((node) => node.offsetParent !== null);
+      if (cards.length) { const last = cards[cards.length - 1]; last.scrollIntoView({block: "center"}); setTimeout(() => { if (last.isConnected) last.scrollIntoView({block: "center"}); }, 900); return; }  // once more: the stream above it may have grown meanwhile
+      if (++tries < 40) { setTimeout(look, 100); return; }
+      window.scrollTo(0, document.documentElement.scrollHeight);
+    };
+    look();
+  }
+  if (atEnd) scrollToNeed();
   SHELL.vs(desk.vscode);
   SHELL.visit(desk.name);
   // What Cmd+K can open on a task page: every tab this task has, and (shell.js) the other tasks, the board views and filters.

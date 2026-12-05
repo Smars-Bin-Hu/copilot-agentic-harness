@@ -490,6 +490,15 @@ const UI_ICONS = {
   filter: [16, ["M2 3h12L9.5 8.5V13l-3-1.5V8.5z"]],
   sort: [16, ["M5 3v10M2.5 10.5L5 13l2.5-2.5", "M11 13V3M8.5 5.5L11 3l2.5 2.5"]],
   eye: [16, ["M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z", "M8 6.2a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6z"]],
+  pencil: [16, ["M10.5 2.5l3 3L5 14H2v-3z"]],
+  pause: [16, ["M5.5 3.2v9.6M10.5 3.2v9.6"]],
+  play: [16, ["M5 3l8 5-8 5z"]],
+  ban: [16, ["M8 14a6 6 0 1 0 0-12 6 6 0 0 0 0 12z", "M3.8 3.8l8.4 8.4"]],
+  db: [16, ["M3 3.8c0 1 2.2 1.9 5 1.9s5-.9 5-1.9-2.2-1.9-5-1.9-5 .9-5 1.9z", "M3 3.8v8.4c0 1 2.2 1.9 5 1.9s5-.9 5-1.9V3.8M3 8c0 1 2.2 1.9 5 1.9S13 9 13 8"]],  // 1.9.5: the connections chip of the task head
+  shield: [16, ["M8 1.8l5.3 2v4.1c0 3-2.3 5.4-5.3 6.3-3-.9-5.3-3.3-5.3-6.3V3.8z"]],  // independent review
+  columns: [16, ["M2.5 2.8h4v10.4h-4z", "M9.5 2.8h4v10.4h-4z"]],  // parallel workers
+  loop: [16, ["M13 5.5A5.5 5.5 0 0 0 3.2 6.8", "M3 2.8v4h4", "M3 10.5a5.5 5.5 0 0 0 9.8 1.3", "M13 13.2v-4H9"]],  // autorun
+  ticket: [16, ["M6.6 9.4a3 3 0 0 0 4.2 0l2.2-2.2a3 3 0 0 0-4.2-4.2l-.9.9M9.4 6.6a3 3 0 0 0-4.2 0L3 8.8a3 3 0 0 0 4.2 4.2l.9-.9"]],
 };
 function uiIcon(name, size, extra) {
   const ns = "http://www.w3.org/2000/svg", def = UI_ICONS[name] || UI_ICONS.dots, px = String(size || 16);
@@ -497,6 +506,89 @@ function uiIcon(name, size, extra) {
   for (const [key, value] of Object.entries({viewBox: "0 0 " + def[0] + " " + def[0], width: px, height: px, style: "width:" + px + "px;height:" + px + "px", fill: "none", stroke: "currentColor", "stroke-width": def[0] === 24 ? "1.6" : "1.5", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true", focusable: "false", class: "ic" + (extra ? " " + extra : "")})) svg.setAttribute(key, value);
   for (const d of def[1]) { const path = document.createElementNS(ns, "path"); path.setAttribute("d", d); svg.append(path); }
   return svg;
+}
+// 1.9.5: a small copy icon beside a name: a click copies `text()` and shows a tick for 1.5 s (the icon of the head's chat title, and of every list row's task name). `tip`: its hover.
+function copyIcon(text, tip, cls) {
+  const button = h("button", {type: "button", class: "ibtn copy-ic" + (cls ? " " + cls : ""), title: tip, "aria-label": tip}, uiIcon("copy", 13));
+  let timer = 0;
+  button.addEventListener("click", (event) => {
+    event.stopPropagation(); event.preventDefault();
+    const value = String(typeof text === "function" ? text() : text);
+    const done = () => { clearTimeout(timer); button.classList.add("done"); button.replaceChildren(uiIcon("check", 13)); timer = setTimeout(() => { button.classList.remove("done"); button.replaceChildren(uiIcon("copy", 13)); }, 1500); };
+    const fallback = () => { const area = h("textarea", {style: "position:fixed;opacity:0"}); area.value = value; document.body.append(area); area.select(); try { document.execCommand("copy"); done(); } catch (error) { window.prompt(t("board.copy.manual"), value); } area.remove(); };
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(value).then(done, fallback); else fallback();
+  });
+  return button;
+}
+
+// --- the context ring and its panel (1.9.5: the task head's ring and the ring of every list row are one drawing and one panel) ------------------------------------------------------------
+const bigK = (value) => (value >= 1e6 ? (Math.round(value / 1e5) / 10).toString().replace(/\.0$/, "") + "M" : value >= 1000 ? Math.round(value / 1000) + "K" : String(Math.round(value)));
+const ctxClass = (percentNow) => (percentNow > 70 ? "hot" : percentNow >= 50 ? "warm" : "");
+const meterOf = (chat) => (chat && chat.bound && chat.context && typeof chat.context.percent === "number" ? chat.context : null);
+const keptTokens = (meter) => (meter && meter.reserved > 0 ? Math.round(meter.window * meter.reserved / 100) : 0);
+// The ring: grey under 50 %, amber from 50 % (the number shows), red over 70 %. An empty one (no figure yet) is the track only.
+function ctxRing(percentNow, size) {
+  const ns = "http://www.w3.org/2000/svg", radius = 6.2, length = 2 * Math.PI * radius, shown = Math.max(0, Math.min(100, percentNow || 0));
+  const node = document.createElementNS(ns, "svg");
+  for (const [name, value] of Object.entries({viewBox: "0 0 16 16", width: size || 18, height: size || 18, class: "st-ring" + (percentNow > 70 ? " bad" : percentNow >= 50 ? " warn" : ""), "aria-hidden": "true"})) node.setAttribute(name, String(value));
+  const arc = (cls, extra) => { const part = document.createElementNS(ns, "circle"); for (const [name, value] of Object.entries({cx: 8, cy: 8, r: radius, class: cls, ...extra})) part.setAttribute(name, String(value)); node.append(part); };
+  arc("st-track", {});
+  if (shown > 0) arc("st-arc", {"stroke-dasharray": (length * shown / 100).toFixed(2) + " " + length.toFixed(2), transform: "rotate(-90 8 8)"});
+  return node;
+}
+const canCompactChat = (chat) => Boolean(typeof SERVE !== "undefined" && chat && chat.bound && SERVE.runs("send"));
+// Compact: one confirm, then the server sends /compact to an idle chat. The only place a control mark goes out, and only for this click.
+function askCompactFor(task) {
+  const said = h("div", {class: "bad"});
+  const yes = h("button", {class: "act hot", type: "button"}, t("desk.compact.confirm"));
+  const no = h("button", {class: "act", type: "button"}, t("board.serve.cancel"));
+  const dialog = SERVE.dialog([h("h2", null, t("desk.compact.title", {name: task})), h("p", null, t("desk.compact.warn")), h("div", {class: "row"}, yes, no), said]);
+  no.addEventListener("click", dialog.close);
+  yes.addEventListener("click", () => {
+    yes.disabled = true; yes.textContent = t("board.serve.working");  // worked out behind (actions.js): the button says so until the outcome
+    ACTIONS.call("/api/compact", {task}, {act: "compact"}).then(() => { dialog.close(); SERVE.done(); },
+      (error) => { said.replaceChildren(...SERVE.reasons(error.message)); yes.disabled = false; yes.textContent = t("desk.compact.confirm"); });
+  });
+}
+function compactButtonFor(task, chat, extra) {
+  const idle = chat && chat.state === "idle";
+  const button = h("button", {type: "button", class: "act chat-act" + (extra ? " " + extra : "") + (idle ? "" : " is-off"), "aria-disabled": idle ? null : "true", title: t(idle ? "desk.compact.tip" : "desk.compact.busy")}, t("desk.compact.go"));
+  button.addEventListener("click", () => { if (button.getAttribute("aria-disabled") !== "true") askCompactFor(task); });
+  return button;
+}
+// Go on in a new chat (1.6.109): the other way out of a long chat. A new chat in VS Code picks the task up from its files (`harness-my-task`); the board binds it at once and the old chat stays in VS Code.
+// Only while the chat is idle: two agents must not work on one task at once. Greyed while the chat runs, with its reason as a hover: `aria-disabled`, not `disabled` (a disabled button shows no hover and takes no focus).
+function newChatButtonFor(task, chat, extra) {
+  const idle = chat && chat.state === "idle";
+  const button = h("button", {type: "button", class: "act chat-act" + (extra ? " " + extra : "") + (idle ? "" : " is-off"), "aria-disabled": idle ? null : "true", title: t(idle ? "desk.newchat.tip" : "desk.newchat.busy")}, t("desk.newchat.go"));
+  button.addEventListener("click", () => { if (button.getAttribute("aria-disabled") !== "true") chatGoOn(task); });
+  return button;
+}
+// The panel a ring opens. `opts`: {task, chat (the row's chat), on (Harness cost optimization is on), can (Compact and New chat may be pressed)}.
+function ctxPanelOf(opts) {
+  const chat = opts.chat, meter = meterOf(chat), on = Boolean(opts.on), parts = chat && Array.isArray(chat.parts) && chat.parts.length ? chat.parts : null;
+  const level = meter ? ctxClass(meter.percent) : "";
+  const box = h("div", {class: "tk-cx tk-pop-ctx"},
+    h("div", {class: "tk-cx-big" + (level ? " " + level : "")}, meter ? t("desk.ctx.big", {percent: Math.round(meter.percent)}) : t("desk.ctx.label") + " —"),
+    meter ? h("span", {class: "tk-cb wide" + (level ? " " + level : "")}, h("i", {style: "width:" + Math.max(0, Math.min(100, meter.percent)) + "%"}), meter.reserved > 0 ? h("b", {class: "tk-cr", style: "width:" + Math.min(Math.max(0, 100 - meter.percent), meter.reserved) + "%"}) : null) : null,
+    h("div", {class: "sub"}, meter ? [t("desk.ctx.of", {used: bigK(meter.used), window: bigK(meter.window)}), keptTokens(meter) ? " · " + t("desk.ctx.kept", {n: bigK(keptTokens(meter))}) : ""].join("") : t("desk.ctx.none")));
+  if (level) box.append(h("div", {class: "set-warn"}, t("desk.ctx.level." + level)));
+  if (opts.can) {
+    const first = compactButtonFor(opts.task, chat, on ? "" : "hot live"), second = newChatButtonFor(opts.task, chat, on ? "" : "hot live");
+    box.append(h("div", {class: "tk-cx-go"}, first, second));
+    if (on) box.append(h("div", {class: "sub"}, t("desk.ctx.auto")));
+  }
+  const rows = ["system", "user", "other"].map((group) => [group, (parts || []).filter((row) => row.group === group)]).filter(([, list]) => list.length);
+  if (chat && (typeof chat.cost === "number" || rows.length)) {
+    const more = h("details", {class: "tk-cx-more"}, h("summary", null, t("desk.ctx.details")));
+    if (typeof chat.cost === "number") more.append(h("div", {class: "tk-part"}, h("span", {class: "tk-pn"}, t("desk.ctx.cost")), h("b", null, t("desk.ctx.cost.v", {n: chat.cost}))));
+    for (const [group, list] of rows) {
+      more.append(h("div", {class: "st-head tk-cx-h"}, t("desk.ctx.group." + group)));
+      for (const row of list) more.append(h("div", {class: "tk-part"}, h("span", {class: "tk-pn"}, row.key ? t("desk.ctx.part." + row.key) : row.label), h("span", {class: "tk-pv"}, row.percent.toFixed(1) + "%")));
+    }
+    box.append(more);
+  }
+  return box;
 }
 // A state is one dot and one word (RULES §3): kind = waits | working | running | failed | quiet | paused | done. `tip`: the long sentence, in the hover card.
 function stateDot(kind, word, tip) {

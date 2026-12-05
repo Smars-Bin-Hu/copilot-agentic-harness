@@ -246,12 +246,12 @@ html[data-theme="dark"] .tk-brain-name:not(.l0){color:#f4a0ec}html[data-theme="d
 .tk-env .nm{display:flex;align-items:baseline;gap:6px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px;min-height:30px;line-height:30px;padding-left:4px;border-radius:7px 0 0 7px}
 .tk-env .nm .sub{overflow:hidden;text-overflow:ellipsis;min-width:0}
 .tk-env .c{display:flex;justify-content:center;align-items:center;min-height:30px}
-.tk-env .nm.on,.tk-env .c.on{background:var(--hot-bg)}.tk-env .c.on:last-child{border-radius:0 7px 7px 0}
+.tk-env .nm.on,.tk-env .c.on{background:var(--good-bg)}.tk-env .c.on:last-child{border-radius:0 7px 7px 0}  /* 1.9.5: an open connection is green here too (it was orange) */
 .tk-envi{display:inline-grid;place-items:center;cursor:default}.tk-envi svg{width:14px;height:14px}
 .tk-envi.ok{color:var(--good-dot)}.tk-envi.ask{color:var(--soft)}.tk-envi.risk{color:var(--hot-dot)}.tk-envi.no{color:var(--line2)}
 .envb{font-size:11.5px;line-height:1.6;padding:0 7px;border-radius:999px;border:1px solid var(--line);white-space:nowrap;color:var(--soft)}.envb.prod{border-color:#e3a5a0;color:#b03a2e}.envb.qat{border-color:#e9c98a;color:#9a6a00}
 html[data-theme="dark"] .envb.prod{color:#f08a80}html[data-theme="dark"] .envb.qat{color:#e8c070}
-.tk-switch.warm:checked{background:var(--hot-dot);border-color:var(--hot-dot)}
+.tk-switch.warm:checked{background:var(--good-dot);border-color:var(--good-dot)}
 .tk-envstrip{display:flex;align-items:center;gap:8px;min-width:0;font-size:12.5px;color:var(--hot);background:var(--hot-bg);border:1px solid var(--hot-line);border-radius:8px;padding:6px 10px}
 .tk-envstrip[hidden]{display:none}.tk-envstrip svg{flex:none;width:14px;height:14px;color:var(--hot-dot)}.tk-envstrip .t{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tk-envstrip .why{flex:none;margin-left:auto;text-decoration:underline;cursor:help}

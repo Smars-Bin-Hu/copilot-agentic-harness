@@ -61,6 +61,7 @@ Reads, and work inside the task folder. The agent can read any file outside the 
 | `head -n 3 /var/log/system.log` | bash | a log outside the task passes |
 | `cat ~/.gitconfig` | bash | a config file that holds no secret passes |
 | `cat .venv/pyvenv.cfg` | bash | a name that only looks like .env passes |
+| `cat .env.example` | bash | an example file a project ships passes |
 | `cat docs/keyboard.md` | bash | a name that only contains key passes |
 | `python3 -m venv .venv` | bash | a folder named .venv passes |
 | `Get-Content C:\Windows\System32\drivers\etc\hosts` | PowerShell | a read outside the task that is not on the list passes |
@@ -469,7 +470,7 @@ The gate reads the text of one command before it runs. It is a net for the usual
 
 - **Writes from the terminal outside the task folder are not limited.** Only the edit tools are held to the task folder. `echo hi > /tmp/x.txt` and `echo hi > ~/.zshrc` pass (kept on purpose). The gate still refuses writes to its own files, to `.git` and to the working trees of the target repositories, and it holds a delete outside the task folder.
 - **Reads outside the task folder pass, except the sensitive-file list.** The list goes by name. A secret in a file with another name, a secret the agent finds by listing and reading many files, and a name written with wildcards (`~/.s*h/key`) are not on it. Environment variables are not on it either (`echo $AWS_SECRET_ACCESS_KEY` passes; `printenv` and `env` are refused).
-- **The list is for terminal commands.** The editor's own tools for reading a file are not judged: they are never limited, so a file read through them is not held.
+- **The editor's own tools on a file of the list are refused, not held.** A card is for a terminal command, so an editor tool (read, search, open) that reaches a file of the sensitive-file list is refused with the way to ask: the agent reads it with `cat` in the terminal, and that waits for you on a card. Example files that a project ships to be read (`.env.example`, `.env.sample`, `.env.template`) are not on the list.
 - **What a program does after it starts.** A card approves a command, not what the program does next: a server started with an approved `python3 -m http.server` serves what it likes, and `Start-Process cmd.exe` starts a program whose later steps nobody reads. The gate sees only the arguments in the line.
 - **Code the agent writes and runs from a file.** `python3 {M}/check.py` passes: the gate does not read what the script does (it looks only for writes to guardrail files). A shell script (`sh {TASK}/run.sh`) is held because its text has not been read, but what it does once approved is not watched. The same goes for what a build or a package script runs (`make`, `npm run`).
 - **Commands another program runs for the agent.** `awk 'BEGIN{system("rm -rf /")}'`, `php -r '...'`, and code given to Python on its input (`python3 - <<EOF ... EOF`) pass: only `-c` and `-e` code, and the arguments of `Start-Process`, are read.

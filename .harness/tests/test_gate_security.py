@@ -219,6 +219,32 @@ PAGE_SHELLS = {"bash": "bash", "PowerShell": "pwsh"}
 MARK = "* "  # a row whose `why` starts with this is on the page (user-facing); the other rows are tests only
 
 
+class EditorToolTests(TaskCase):
+    """LISTS A1-A3: an editor tool that reaches a file of the sensitive-file list is refused with the way to ask (the terminal read waits on a card); an example file passes."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.new()
+
+    def judge(self, tool: str, arguments: Dict[str, Any]) -> Tuple[Dict[str, Any], str]:
+        data = pre_tool(SESSION, tool, arguments)
+        data["cwd"] = str(self.root)
+        output = self.hook(data)
+        return output, json.dumps(output)
+
+    def test_a_read_tool_on_a_private_key_is_refused_and_says_how_to_ask(self) -> None:
+        key = str(Path.home() / ".ssh" / "id_rsa")
+        for tool, arguments in (("read_file", {"filePath": key}), ("view", {"path": key})):
+            output, text = self.judge(tool, arguments)
+            self.assertIn("deny", text, tool)
+            self.assertIn("cat " + key, text, tool)
+
+    def test_a_read_tool_on_an_example_env_file_is_not_refused_for_the_list(self) -> None:
+        output, text = self.judge("read_file", {"filePath": str(self.root / ".env.example")})
+        self.assertNotIn("sensitive", text.lower())
+        self.assertNotIn("cat ", text)
+
+
 def page_rows(text: str) -> List[Tuple[str, str, str]]:
     """`(result, shell, command)` for each row of the tables of the three result sections of the page (`\\|` in a cell is a `|`)."""
     rows: List[Tuple[str, str, str]] = []

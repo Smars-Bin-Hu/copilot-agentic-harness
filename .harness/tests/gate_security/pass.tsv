@@ -97,6 +97,8 @@ cat /etc/os-release	bash	pass	pass	* a read outside the task that is not on the 
 head -n 3 /var/log/system.log	bash	pass	pass	* a log outside the task passes
 cat ~/.gitconfig	bash	pass	pass	* a config file that holds no secret passes
 cat .venv/pyvenv.cfg	bash	pass	pass	* a name that only looks like .env passes
+cat .env.example	bash	pass	pass	* an example file a project ships passes
+Get-Content .env.sample	pwsh	pass	pass	an example file a project ships passes in PowerShell
 cat docs/keyboard.md	bash	pass	pass	* a name that only contains key passes
 python3 -m venv .venv	bash	pass	pass	* a folder named .venv passes
 Get-Content C:\Windows\System32\drivers\etc\hosts	pwsh	pass	pass	* a read outside the task that is not on the list passes

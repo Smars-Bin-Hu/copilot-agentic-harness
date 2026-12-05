@@ -850,6 +850,11 @@ def check_secrets(event: HookEvent, ctx: Context) -> Optional[Decision]:
         kind = guarded(event, keyguard.path_kind(ctx.root, path))  # (1.8.58, red team F2) the same file in another case, another spelling or through a link, a Windows short name
         if kind:
             return secret_refusal(kind)
+    if event.tool_kind != "terminal":  # 1.9.4 (LISTS A1-A3): an editor tool that reaches a file of the sensitive-file list is refused with the way to ask: the same read in the terminal waits for the person on a card
+        for path in event.paths or []:
+            why = listrules.sensitive(str(path))
+            if why:
+                return Decision(permission="deny", reason=rules.say("gate.list.sensitive.tool", why=why, path=str(path)), facts={"kind": "sensitive"})
     if event.tool_kind != "terminal":  # (hook speed round 3, F2) a `file://` address in any tool's arguments (a `url`, a `uri`, a path written as an address) of one of the files
         kind = guarded(event, keyguard.url_kind(ctx.root, tool_arguments(event)))
         if kind:

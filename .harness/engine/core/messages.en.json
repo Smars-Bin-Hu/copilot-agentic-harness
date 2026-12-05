@@ -6798,6 +6798,7 @@
   "desk.term.title.plain": "A terminal command",
   "desk.term.fact.folder": "folder",
   "gate.list.sensitive": "it names a file on the sensitive-file list ({name}): a key, a credential or a password file",
+  "gate.list.sensitive.tool": "Not read with this tool: {why}. If the task needs it, read it in the terminal (`cat {path}`): the person approves it on a card on the board.",
   "gate.list.inline_unreadable": "code run with -c or -e starts another program in a way the gate cannot read to the end",
   "gate.list.start_unreadable": "Start-Process is given a program or arguments the gate cannot read to the end",
   "gate.list.reader_fed": "statements that write or destroy are sent into {program} in a here-string, which goes around the rules that read its statements. Write the statement in the command with -Q, or in a file inside the task folder and run it with -i",

@@ -6798,6 +6798,7 @@
   "desk.term.title.plain": "一条终端命令",
   "desk.term.fact.folder": "文件夹",
   "gate.list.sensitive": "它涉及敏感文件名单里的文件（{name}）：密钥、凭据或密码文件",
+  "gate.list.sensitive.tool": "不能用这个工具读：{why}。任务确实需要的话，在终端里读（`cat {path}`）：用户在看板的卡片上批准。",
   "gate.list.inline_unreadable": "用 -c 或 -e 运行的代码以 gate 读不到底的方式启动了另一个程序",
   "gate.list.start_unreadable": "Start-Process 的程序或参数 gate 读不到底",
   "gate.list.reader_fed": "会写入或破坏数据的语句用 here-string 送进 {program}，绕开了读取语句的规则。请用 -Q 把语句写在命令里，或写进任务文件夹里的文件再用 -i 运行",

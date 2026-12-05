@@ -55,6 +55,7 @@ def _regex(entry: str) -> "re.Pattern[str]":
 
 
 _SENSITIVE = [_regex(entry) for entry in SENSITIVE_FILES]
+_TEMPLATE = re.compile(r"\.(?:example|sample|template|dist|defaults?)$", re.IGNORECASE)  # `.env.example` and its kind hold no password: a project ships them to be read
 
 
 _DOTS = re.compile(r"(?:^|(?<=[\s\"'=(]))[^\s\"';|&<>()]*(?:/\.\./|/\./|//)[^\s\"';|&<>()]*")
@@ -76,7 +77,7 @@ def sensitive(command: str) -> Optional[str]:
     for text in _spellings(terminal.texts(command)):
         for regex in _SENSITIVE:
             found = regex.search(text)
-            if found and found.group(0).strip("/ \t"):
+            if found and found.group(0).strip("/ \t") and not _TEMPLATE.search(found.group(0).rstrip("/")):
                 return messages.text("gate.list.sensitive", name=found.group(0).strip().strip("/") or found.group(0))
     return None
 

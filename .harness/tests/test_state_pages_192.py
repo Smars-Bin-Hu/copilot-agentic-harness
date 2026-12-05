@@ -150,7 +150,7 @@ const live = true;
 const whenCalls = [];
 const clock = (s) => "clock" + Math.round(s), when = (x) => String(x), timeWords = (x) => String(x), timeSpan = (x) => String(x);
 const waitText = (row) => "wait:" + row.waiting_why, waitTip = () => "", errorWords = () => "error words";
-const heldCall = (row) => Boolean(row && row.status === "open" && row.state === "waiting" && row.waiting_why === "confirm" && !row.promoted_wait);  // common.js (1.9.5, step 12b)
+const heldCall = (row) => Boolean(row && row.status === "open" && row.state === "waiting" && (["confirm", "outbox"].includes(row.waiting_why) || row.held_calls > 0) && !row.promoted_wait);  // common.js (1.9.5, step 12b)
 """ + board + "\n" + body
         done = run_node(script)
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
@@ -404,7 +404,7 @@ class StaleAndRoundClockTests(unittest.TestCase):
         win = source("taskwin.js")
         look = between(win, "  function lookOf(row) {", "  // The hover card of a task's avatar")
         self.assertIn("stateInfo(STATEV.take(row), true)", look)
-        self.assertIn('row.waiting_why === "confirm" ? "held" : "wait"', look)  # 1.9.5: a call held for approval is the one thing the rail adds to the row's own state
+        self.assertIn('heldCall(row) ? "held" : "wait"', look)  # 1.9.5: a call held for approval is the one thing the rail adds to the row's own state
         self.assertNotIn("working_since", look)
 
 

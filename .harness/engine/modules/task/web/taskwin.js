@@ -118,7 +118,7 @@ const TASKWIN = (function () {
     if (info.state === "error" || info.state === "broken") return {kind: "stop", word: info.word, waits: null, why: ""};
     if (row.status === "open" && info.state === "waiting") {
       const why = info.promoted ? info.long : whyWord(row.waiting_why, row.promoted_wait);
-      return {kind: row.waiting_why === "confirm" ? "held" : "wait", word: info.word, waits: typeof row.waited_s === "number" ? row.waited_s : null, why};
+      return {kind: heldCall(row) ? "held" : "wait", word: info.word, waits: typeof row.waited_s === "number" ? row.waited_s : null, why};
     }
     if (row.status === "closed" || info.state === "closed") return {kind: "done", word: stateWord("closed"), waits: null, why: ""};
     if (info.state === "working") return {kind: info.starting ? "start" : "work", word: info.word, waits: null, why: info.starting ? t(KIND_WORD.start) : ""};

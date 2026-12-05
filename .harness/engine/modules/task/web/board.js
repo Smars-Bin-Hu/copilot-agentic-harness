@@ -185,7 +185,7 @@
   // same, the button only says what the person will find there.
   function needButton(row, item) {
     const label = t("board.action." + item.action.replace(" ", "-"));
-    const node = h("button", {type: "button", class: "act hot live br-main", "data-label": label, title: [waitText(row), waitTip(row)].filter(Boolean).join("\n")}, label);
+    const node = h("button", {type: "button", class: "act hot live br-main", "data-label": label, title: [item.action === "approve-action" && row.waiting_why !== "outbox" ? whyWord("outbox") : waitText(row), waitTip(row)].filter(Boolean).join("\n")}, label);
     node.addEventListener("click", (event) => { event.stopPropagation(); openTask(row, "end"); });
     return node;
   }

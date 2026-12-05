@@ -106,6 +106,9 @@ class PushTests(PushCase):
         self.assertIn(messages.text("promote.screen.step.commit", subject="Add a column to a.sql"), shown)
         self.assertIn(messages.text("promote.screen.step.push", remote="origin"), shown)
         self.assertIn(messages.text("promote.screen.nothing_merged", base_refs="main"), shown)
+        # the board draws the steps and the note above the plan text: the window gets them apart (prototype H)
+        self.assertEqual([line.strip()[:2] for line in out.steps], ["1.", "2.", "3."])
+        self.assertEqual(out.note, messages.text("promote.screen.nothing_merged", base_refs="main"))
 
     def test_a_missing_or_empty_message_stops_the_dry_run_before_anything_is_written(self) -> None:
         task = self.flow({"repo_b/src/a.sql": "select 1, 2;\n"})
@@ -184,6 +187,7 @@ class SecretTests(PushCase):
         out = io.StringIO()
         self.approve_promote(task=task, out=out)
         self.assertIn(messages.text("promote.screen.step.secret", places="repo_b/src/a.sql:2"), out.getvalue())
+        self.assertIn(messages.text("promote.screen.step.secret", places="repo_b/src/a.sql:2"), out.steps)
         self.assertNotIn("abcd1234efgh5678", out.getvalue())
 
     def test_a_line_that_was_there_before_is_not_a_hit_and_a_call_is_not_a_secret(self) -> None:

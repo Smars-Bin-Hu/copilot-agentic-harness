@@ -1147,9 +1147,9 @@ def approve_promote(
     lines.append(say("promote.screen.nothing_merged", base_refs=messages.joined(sorted({repo["base_ref"] for repo in result["repos"] if not repo.get("direct")}))) if any(not repo.get("direct") for repo in result["repos"]) else "")
     lines.append(say("promote.screen.file", review=review))
     steps = [line for line in lines if re.match(r"^\s+[1-3]\. ", line)]
-    note = next((line for line in lines if line and line == lines[-2] and result.get("repos") and any(not repo.get("direct") for repo in result["repos"])), "")
+    merged = lines[-2] if len(lines) > 1 and any(not repo.get("direct") for repo in result["repos"]) else ""
     try:  # the board's window draws the steps and the note above the plan text (prototype H); the terminal still shows all of it
-        out.steps, out.note = steps, note
+        out.steps, out.note = steps, merged
     except AttributeError:
         pass
     approval.say(out, *[line for line in lines if line])

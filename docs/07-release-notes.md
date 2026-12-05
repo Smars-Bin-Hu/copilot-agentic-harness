@@ -23,11 +23,15 @@ To see which version you have: `harness --version`.
 ### Changed
 
 - **No text sends you to a terminal to approve** (1.9.4): the agent is never told to have you run `approve-command`, `approve-action` or `task handoff run` for its call. A command only a person may run is refused with the name of the board button that does the same; one with no button (`admin on`) is refused and nothing is asked. The commands stay as your own optional way.
-- **A background `harness wait` is refused** (1.9.4): it would start a new turn that costs Credits when you decide; the agent waits in the foreground.
-- **The super agent shows no code or command before View** (1.9.4): its row says what the call does and where.
 - **Terminal writes are not limited to the task folder** (1.9.4, kept on purpose): only the edit tools are. The gate still refuses guardrail files and `.git`, and holds what an outside system or git would change.
-- **A wrong code is refused at once** (1.9.4): typing a wrong code on a card says so in red; nothing is approved, nothing is held and no stamp shows.
 - **The skills and instructions in `.github/`** (1.9.4) no longer say "in your own terminal" for what is a board button or a card now; `admin on` and `reinstall --apply` stay the person's own commands.
+
+### Fixed
+
+- **Do not approve no longer wakes the agent** (1.9.4): an agent that left `harness wait` running in the background was woken when you said no, and that turn cost Credits; a background wait is now refused and the agent waits in the foreground.
+- **A git approval no longer gives the agent the code** (1.9.4): the git hold told the agent the approval code and sent you to `harness approve-command` in a terminal; it is now a card with a `W-` handle, like an outside call.
+- **The super agent shows no code or command before View** (1.9.4): its row showed the approval code and the raw command at once, while the task page asked for View first; now both ask for View, and the row says what the call does and where.
+- **A wrong code no longer shows a green stamp first** (1.9.4): a wrong code on a card showed APPROVED for the hold's seconds before it said Wrong code; it is now refused at once in red, and nothing is held.
 
 ## 1.9.3 (1.9.0 – 1.9.3, 2026-11-30 – 2026-12-04)
 

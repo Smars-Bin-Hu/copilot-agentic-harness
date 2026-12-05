@@ -261,3 +261,26 @@ a.nw-tn{text-decoration:underline}
 .br-menu .act.item{display:flex;align-items:center}
 @container brl (max-width:560px){.br-rpct{display:none}}
 @media (max-width:560px){.br-rpct{display:none}}
+/* 1.9.5 (step 12b): the line beside ☀ / ☾ in the top bar: what Off work / On work did, with the 5 s Undo ring; it fades when the ring ends. Under 600 px it takes its own row under the bar, to the right. */
+.shift-line{display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 4px 0 12px;border-radius:999px;background:var(--track);color:var(--ink);font:500 13px var(--ui,var(--sans));white-space:nowrap;min-width:0;max-width:100%;overflow:hidden;opacity:1;transition:opacity .4s ease}
+.shift-line:empty{display:none}
+.shift-line.fade{opacity:0}
+.shift-line>span:not(.lft):not(.spin){overflow:hidden;text-overflow:ellipsis;min-width:0}
+.shift-line svg{flex:none}
+.shift-line .lft{color:var(--soft);font-weight:500}
+.shift-line.busy,.shift-line.done,.shift-line.quiet,.shift-line.bad{padding-right:12px}
+.shift-line.done svg{color:var(--good)}
+.shift-line.bad{background:var(--bad-bg);color:var(--bad)}
+.shift-line .btn.sm{height:26px;margin-left:2px}
+.shift-line .urng{position:relative;flex:none;width:26px;height:26px;border-radius:50%;border:0;background:transparent;cursor:pointer;display:inline-grid;place-items:center;color:var(--ink);padding:0}
+.shift-line .urng:hover,.shift-line .urng:focus-visible{background:var(--hover)}
+.shift-line .urng svg.ring{position:absolute;inset:0;transform:rotate(-90deg);color:var(--soft)}
+.shift-line .urng .ring-bg{opacity:.28}
+.shift-line .urng svg:not(.ring){position:relative;width:13px;height:13px}
+.br-list .br-row.taking{opacity:.55}
+@media (max-width:600px){
+  .br-top:has(.shift-line:not(:empty)){flex-wrap:wrap;row-gap:6px;padding-bottom:10px}
+  .br-top:has(.shift-line:not(:empty))::after{content:"";order:8;flex:0 0 100%;height:0}
+  .br-top .shift-line{order:9;flex:0 1 auto;margin-left:auto}
+}
+.br-archiving{display:inline-flex;align-items:center;gap:8px}

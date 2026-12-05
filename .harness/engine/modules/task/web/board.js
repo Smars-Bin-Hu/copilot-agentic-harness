@@ -78,7 +78,7 @@
     if (guard && ["off", "nostart"].includes(guard.state)) return ["waits", t("waits.notsent"), guard.reason || ""];
     if (guard && ["lost", "unjudged"].includes(guard.state)) return ["failed", stateWord("error"), guard.reason || ""];
     if (state === "error") return ["failed", info.word, errorWords(row)];
-    if (state === "waiting") return ["waits", info.word, [info.promoted ? info.long : whyWord(row.waiting_why, row.promoted_wait), info.promoted ? "" : waitText(row), waitTip(row)].filter(Boolean).join("\n")];
+    if (state === "waiting") { const held = heldCall(row); return ["waits", info.word, [held ? t("board.win.rail.s.held") : "", info.promoted ? info.long : whyWord(row.waiting_why, row.promoted_wait), info.promoted ? "" : waitText(row), waitTip(row)].filter(Boolean).join("\n"), held ? "held" : ""]; }  // 1.9.5 (step 12b): a held call is amber with a small shield, its legend word first in the hover
     if (row.status === "closed") return ["done", stateWord("closed"), t("board.state.closed")];
     if (state === "working") {  // the one clock of the work (`working_since`) is in this card; it does not start again with a new turn of the same task
       return ["working", info.word, (info.stuck ? stuckTip(info) : t("board.state.working")) + (isNaN(info.since) ? "" : "\n" + t("board.status.run", {time: clock(Math.max(0, (Date.now() - info.since) / 1000))})), info.stuck ? "stuck" : ""];
@@ -353,9 +353,9 @@
   function stateCell(row, inNeeds) {
     const word = wordOf(row);
     const stale = STALE.age();  // 1.9.2 (F7): the live link is down: the word is the last the board gave, with a small mark instead of a red line
-    const node = h("span", {class: "sdw " + word[0] + (word[3] === "spin" ? " starting" : "") + (stale ? " is-stale" : ""), tabindex: "0", title: [word[2] || word[1], stale ? t("board.state.stale", {n: stale}) : ""].filter(Boolean).join("\n")},
+    const node = h("span", {class: "sdw " + word[0] + (word[3] === "spin" ? " starting" : "") + (word[3] === "held" ? " held" : "") + (stale ? " is-stale" : ""), tabindex: "0", title: [word[2] || word[1], stale ? t("board.state.stale", {n: stale}) : ""].filter(Boolean).join("\n")},
       word[0] === "done" ? uiIcon("check", 13) : word[3] === "spin" ? spinner() : null, inNeeds && word[0] === "waits" && !row.promoted_wait ? h("span", {class: "sr-only"}, word[1]) : word[1],
-      word[3] === "stuck" ? h("span", {class: "sdw-mark", "aria-hidden": "true"}, uiIcon("warn", 12)) : null, stale ? h("span", {class: "sdw-stale", "aria-hidden": "true"}, uiIcon("clock", 11)) : null);
+      word[3] === "stuck" ? h("span", {class: "sdw-mark", "aria-hidden": "true"}, uiIcon("warn", 12)) : null, word[3] === "held" ? h("span", {class: "sdw-mark held-mark", "aria-hidden": "true"}, uiIcon("shield", 12)) : null, stale ? h("span", {class: "sdw-stale", "aria-hidden": "true"}, uiIcon("clock", 11)) : null);
     return typeof INTENT !== "undefined" && row.name ? INTENT.wrap(node, row.name) : node;
   }
   function waitCell(row) {
@@ -607,7 +607,7 @@
   // 1.9.x views: begin
   let raw = rows;  // 1.9.2 (U8): what the board sent last (the identity of its rows is what `apply` compares)
   let shiftPressed = "";  // 1.9.2 (N5): the Off work / Back to work this page pressed: it locks the list (`shifting`) when the board starts to work it out, not while it holds it
-  if (typeof STORE !== "undefined" && STORE.onActs) STORE.onActs((event) => { if (event && event.state === "accepted" && shiftPressed && event.action === shiftPressed) { shifting = shiftPressed; shiftPressed = ""; } });
+  if (typeof STORE !== "undefined" && STORE.onActs) STORE.onActs((event) => { if (event && event.state === "accepted" && shiftPressed && event.action === shiftPressed) { shifting = shiftPressed; shiftPressed = ""; if (shifting === "onwork" && !lineState) lineBusy(shiftCount); } });
   let shifting = "";  // 1.9.2 (U16): the name of the Off work / Back to work call that is on its way; the list is not drawn anew until it is done (releaseShift)
   // The rows come from STORE in the frame they change, and nothing asks /api/board. A page with no store (a saved copy) draws what it was saved with.
   const stored = () => typeof STORE !== "undefined" && STORE.on();
@@ -675,7 +675,98 @@
     };
     check();
   }
-  const said = h("div", {class: "sub shift-said"});
+  // --- the line beside ☀ / ☾ (1.9.5, step 12b): Off work acts at once and says so where its button is, with a 5 s Undo ring that fades when it ends; On work says "Taking back n tasks…" at once, and in one go
+  // "Took back n" (or "Took back x of n" and Try again). The line is a node of the top bar, not of the list: a redraw of the rows never touches it. It does not depend on a hold: a held press shows its
+  // stamp first, and the line comes with the answer.
+  const shiftLine = h("span", {class: "shift-line", role: "status", "aria-live": "polite"});
+  let lineState = null, ringTimer = 0, fadeTimer = 0, shiftCount = 0;
+  const RING_MS = 5000, DONE_MS = 8000;
+  const clearLineTimers = () => { clearTimeout(ringTimer); ringTimer = 0; clearTimeout(fadeTimer); fadeTimer = 0; };
+  function lineOff() { clearLineTimers(); lineState = null; shiftLine.className = "shift-line"; shiftLine.replaceChildren(); dimRows(null); }
+  function lineFade(wait) {
+    clearLineTimers();
+    fadeTimer = setTimeout(() => { shiftLine.classList.add("fade"); fadeTimer = setTimeout(lineOff, 450); }, wait || 0);
+  }
+  function lineShow(kind, tip, ...parts) { if (typeof HOVER !== "undefined" && HOVER.close) HOVER.close(); clearLineTimers();  // the hover card of the pressed button would cover a line that sits under the bar (narrow)
+    lineState = {kind}; shiftLine.className = "shift-line " + kind; shiftLine.title = tip || ""; shiftLine.replaceChildren(...parts.filter(Boolean)); }
+  // The rows that are being taken back stay where they are, a little dimmer, until the one drawing of the end.
+  function dimRows(only) {
+    for (const node of listBox.querySelectorAll(".br-row[data-name]")) {
+      const row = rows.find((one) => one.name === node.dataset.name);
+      node.classList.toggle("taking", Boolean(only && row && row.paused_by === "offwork" && (only === true || only.includes(row.name))));
+    }
+  }
+  function lineBusy(count, only) {
+    lineShow("busy", t("board.shift.busy.tip"), spinner(), h("span", null, t(count === 1 ? "board.shift.busy.one" : "board.shift.busy", {count})));
+    dimRows(only || true);
+  }
+  const ringSvg = () => {
+    const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg");
+    for (const [name, value] of Object.entries({class: "ring", width: 26, height: 26, viewBox: "0 0 34 34", "aria-hidden": "true"})) svg.setAttribute(name, String(value));
+    for (const cls of ["ring-bg", "arc"]) {
+      const circle = document.createElementNS(ns, "circle");
+      for (const [name, value] of Object.entries({cx: 17, cy: 17, r: 14, fill: "none", stroke: "currentColor", "stroke-width": 2.5, "stroke-linecap": "round", class: cls, "stroke-dasharray": (2 * Math.PI * 14).toFixed(1), "stroke-dashoffset": "0"})) circle.setAttribute(name, String(value));
+      svg.append(circle);
+    }
+    return svg;
+  };
+  // Off work is done. The ring counts 5 s down (the pointer or the keyboard on the line pauses it); a press on it takes back exactly the tasks this Off work put aside. When it ends the line fades.
+  function lineOffDone(result) {
+    const names = (result && result.paused) || [], left = ((result && result.left_work) || []).concat((result && result.left_autorun) || []);
+    if (!names.length) { lineShow("quiet", "", uiIcon("moon", 14), h("span", null, t("board.shift.off.none"))); lineFade(4000); return; }
+    const circle = 2 * Math.PI * 14, undoWords = t("board.shift.undo", {count: names.length});
+    const ring = ringSvg(), arc = ring.querySelector(".arc");
+    const undo = h("button", {type: "button", class: "urng", "aria-label": undoWords, title: undoWords + "\n" + t("board.shift.undo.tip")}, ring, lineSvg([["path", {d: "M5.5 3.5L2.5 6.5l3 3"}], ["path", {d: "M2.5 6.5h7a4 4 0 0 1 0 8H7"}]]));
+    const leftTip = [(result.left_work || []).length ? t("board.offwork.left.work", {names: result.left_work.join(", ")}) : "", (result.left_autorun || []).length ? t("board.offwork.left.autorun", {names: result.left_autorun.join(", ")}) : ""].filter(Boolean).join("\n");
+    lineShow("off", "", uiIcon("moon", 14), h("span", null, t("board.shift.off", {count: names.length})), left.length ? h("span", {class: "lft", tabindex: "0", title: leftTip}, t("board.shift.left", {count: left.length})) : null, undo);
+    undo.addEventListener("click", () => { lineOff(); runShift("onwork", {count: names.length, only: names}); });
+    let rest = RING_MS, at = Date.now();
+    const tick = () => {  // a chained timer (display only, it asks nothing)
+      const now = Date.now(), step = now - at;
+      at = now;
+      if (!(shiftLine.matches(":hover") || shiftLine.matches(":focus-within"))) {  // the pointer on the line holds the ring
+        rest -= step;
+        arc.setAttribute("stroke-dashoffset", (circle * (1 - Math.max(0, rest / RING_MS))).toFixed(1));
+        undo.title = undoWords + " \u00b7 " + Math.max(0, Math.ceil(rest / 1000)) + " s\n" + t("board.shift.undo.tip");
+        if (rest <= 0) { lineFade(); return; }
+      }
+      ringTimer = setTimeout(tick, 100);
+    };
+    ringTimer = setTimeout(tick, 100);
+  }
+  // On work is done (or its Undo): one line in place of "Taking back n tasks…".
+  function lineOnDone(result, opts) {
+    const resumed = (result && result.resumed) || [], failed = (result && result.failed) || [], kept = (result && result.still_paused) || [];
+    dimRows(null);
+    if (failed.length) {
+      const retry = h("button", {type: "button", class: "btn sm"}, t("board.shift.retry"));
+      lineShow("bad", failed.map((item) => t("board.shift.fail.tip", {name: item.name, why: item.why || ""})).join("\n"), uiIcon("warn", 14), h("span", null, t("board.shift.fail", {done: resumed.length, total: resumed.length + failed.length})), retry);
+      retry.addEventListener("click", () => { lineOff(); runShift("onwork", {count: failed.length, only: failed.map((item) => item.name)}); });
+      return;
+    }
+    if (!resumed.length) { lineOff(); return; }
+    lineShow("done", "", uiIcon("check", 14), h("span", null, t("board.shift.done", {count: resumed.length})), kept.length ? h("span", {class: "lft", tabindex: "0", title: t("board.onwork.kept", {names: kept.join(", ")})}, t("board.shift.stay", {count: kept.length})) : null);
+    lineFade(DONE_MS);
+  }
+  function lineError(error, action, opts) {
+    dimRows(null);
+    const retry = h("button", {type: "button", class: "btn sm"}, t("board.shift.retry"));
+    lineShow("bad", "", uiIcon("warn", 14), h("span", null, t("board.shift.error", {why: String((error && error.message) || error)})), retry);
+    retry.addEventListener("click", () => { lineOff(); runShift(action, opts); });
+  }
+  // One press of ☾ or ☀ (or the Undo ring, or Try again). `opts.only`: the names to take back (the Undo of Off work; the ones that failed); `opts.count`: how many.
+  function runShift(action, opts) {
+    const body = {action, task: "", step: "act"};
+    if (opts.only) body.only = opts.only;
+    shiftPressed = action; shiftCount = opts.count || 0;
+    if (action === "onwork" && !(typeof ACTIONS.holdable === "function" && ACTIONS.holdable(["", "api", "act"].join("/"), body))) lineBusy(shiftCount, opts.only);  // at once, unless the board holds the press first: then it is said when the hold ends
+    return ACTIONS.call("/api/act", body, {act: action}).then((data) => {  // it ends when the board has worked it out
+      const result = (data && data.result) || {};
+      if (action === "offwork") lineOffDone(result); else lineOnDone(result, opts);
+      releaseShift(action);
+      return refresh();
+    }, (error) => { lineError(error, action, opts); releaseShift(action); });  // a cancelled one never ends: nothing was locked
+  }
   const canShift = typeof SERVE !== "undefined" && SERVE.runs("pause");
   const realWait = (row) => !!row.waiting_why && !String(row.waiting_why).startsWith("go-") && !(row.starting && !row.starting.late);  // the rule of Python's `tasklife.waits_for_person`
   function drawShift() {
@@ -690,13 +781,8 @@
       node.addEventListener("click", () => {
         if (!canShift) { copyCommand(node, cli + " task " + action); return; }
         node.disabled = true;
-        shiftPressed = action;  // 1.9.2 (U16): the counts and the rows keep what they show until the whole action is done; they change once, then. 1.9.2 (N5): from the moment the board works it out, not while it holds it (the stamp is drawn meanwhile)
-        ACTIONS.call("/api/act", {action, task: "", step: "act"}, {act: action}).then((data) => {  // it ends when the board has worked it out (after the hold): the text of the answer is drawn then
-          const board = (data && data.result && data.result.board) || {};
-          said.textContent = board.text || (data && data.result && data.result.next) || ""; said.title = board.tip || "";
-          releaseShift(action);
-          return refresh();
-        }, (error) => { said.textContent = error.message || String(error); said.title = ""; node.disabled = false; releaseShift(action); });  // a cancelled one never ends: nothing was locked
+        lineOff();
+        runShift(action, {count});  // 1.9.2 (U16): the counts and the rows keep what they show until the whole action is done; they change once, then
       });
       return node;
     };
@@ -744,9 +830,11 @@
     for (const name of Array.from(selected)) { if (!rows.some((row) => row.name === name && row.status === "closed")) selected.delete(name); }
     pick.hidden = !view.select;
     if (!view.select) { pick.replaceChildren(); return; }
+    const busy = typeof ACTIONS !== "undefined" ? Array.from(selected).filter((name) => ACTIONS.marked(name, "archive")).length : 0;  // 1.9.5 (step 12b, U-g): archived together and on their way: the line says so at once, instead of "n ticked" until the rows go
+    if (busy) { pick.replaceChildren(h("span", {class: "sub br-archiving"}, spinner(), h("span", null, t(busy === 1 ? "board.select.archiving.one" : "board.select.archiving", {count: busy})))); return; }
     const go = h("button", {type: "button", class: "act hot live" + (selected.size ? "" : " locked"), title: selected.size ? null : t("board.select.all")}, t("board.select.archive", {count: selected.size || ""}));
     if (!selected.size) go.disabled = true;
-    go.addEventListener("click", () => SERVE.archive(Array.from(selected), archiveTo));
+    go.addEventListener("click", () => { SERVE.archive(Array.from(selected), archiveTo); drawSelection(); });
     const none = h("button", {type: "button", class: "act"}, t("board.select.clear"));
     none.addEventListener("click", () => { selected.clear(); drawSelection(); drawList(); });
     const done = h("button", {type: "button", class: "act"}, t("br.select.done"));
@@ -1069,10 +1157,10 @@
     if (superView) { const box = workbench || superView; if (mode === "super") box.show(); else box.hide(); }
   }
 
-  const top = h("div", {class: "lb-top br-top"}, home, sysMark, h("span", {class: "grow"}), superBtn, shift);
+  const top = h("div", {class: "lb-top br-top"}, home, sysMark, h("span", {class: "grow"}), superBtn, shiftLine, shift);
   const pairing = typeof SERVE !== "undefined" ? SERVE.banner(true) : null;  // "Not paired" and its button (serve.js), under the notices
   if (typeof SERVE !== "undefined") new MutationObserver(paintSystems).observe(pairNode, {attributes: true, attributeFilter: ["class", "hidden"]});  // the plug follows the pairing
-  app.replaceChildren(top, ...(typeof READYBAR !== "undefined" ? [READYBAR.node()] : []), SHELL.banner(), ...[pairing].filter(Boolean), said, elsewhereBox, spaceBar,
+  app.replaceChildren(top, ...(typeof READYBAR !== "undefined" ? [READYBAR.node()] : []), SHELL.banner(), ...[pairing].filter(Boolean), elsewhereBox, spaceBar,
     filterLine, pick, listBox, ...(superView && !workbench ? [superView.node] : []),  // 1.9.2 (P1): with a workbench the node lives in its pane (the window shows Super again after a reload and has already moved it in): placing it here put the chat back under the list
     h("footer", {class: "br-foot"}, copyright()));
   app.classList.add("br-main");

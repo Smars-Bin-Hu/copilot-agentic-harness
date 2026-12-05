@@ -152,6 +152,10 @@ const tag = (text, kind) => h("span", {class: "tag" + (kind ? " " + kind : "")},
 // The one state of a task is told by the server (tasklife.state_of): new, closed, paused, waiting, working, quiet, unheld.
 // A page that is not kept fresh cannot say "working" (the last five minutes it looked at are gone), so it says "quiet".
 function stateOf(row, live) { return row.state === "working" && !live ? "quiet" : row.state || "quiet"; }
+// 1.9.5 (step 12b): a call held for the person's approval: the task waits with the reason `confirm` (the rail's "held", taskwin.js `lookOf`). Everywhere a state dot of such a task shows, it is amber with a small shield, and the
+// hover starts with the legend word. A plain wait has no shield. A promoted task that waits for its Accept is not a held call.
+const heldCall = (row) => Boolean(row && row.status === "open" && row.state === "waiting" && row.waiting_why === "confirm" && !row.promoted_wait);
+const heldMark = (size) => h("span", {class: "held-mark", "aria-hidden": "true"}, uiIcon("shield", size || 12));
 // 1.9.2 (U8): ONE state per task. The server decides it once per row build (tasklife.Shown: `state`, `state_why`, `state_v`, `working_since`); every place of the board draws these and nothing else: the list, the filters and
 // their counts, the badges, the head of the task page, its bottom line, the "This round" bar, Super, the graph, the pop-out. A page never works a state out of the chat's status or the marks.
 const STATE_WORDS = {working: "board.state.word.working", waiting: "board.state.word.waiting", error: "board.state.word.error", paused: "board.state.word.paused", quiet: "board.state.word.quiet", unheld: "board.state.word.unheld", closed: "board.state.word.closed", new: "board.state.word.new", broken: "board.state.word.broken"};
@@ -299,7 +303,12 @@ function confirmedTag(row, live) {
   if (guard && ["off", "nostart"].includes(guard.state)) { const node = tag(t("waits.notsent"), "hot"); node.title = guard.reason || ""; return node; }  // B1, B2: the yellow card of the task page
   if (guard && ["lost", "unjudged"].includes(guard.state)) { const node = tag(t("waits.error"), "bad"); node.title = guard.reason || ""; return node; }
   if (info.state === "error") { const node = tag(info.word, "bad"); node.title = errorWords(row); return node; }
-  if (info.state === "waiting") { const node = tag(info.word, "hot"); node.title = [waitText(row), waitTip(row)].filter(Boolean).join("\n"); return node; }
+  if (info.state === "waiting") {
+    const held = heldCall(row), node = tag(info.word, "hot" + (held ? " held" : ""));
+    node.title = [held ? t("board.win.rail.s.held") : "", waitText(row), waitTip(row)].filter(Boolean).join("\n");
+    if (held) node.append(heldMark(11));  // 1.9.5: amber with a small shield; it is no text, so a reader of the tag's words (desk.js `stateMark`) is not changed
+    return node;
+  }
   if (info.state === "working") { const node = tag(info.word, "good run"); if (info.stuck) node.title = stuckTip(info); return node; }
   if (info.state === "quiet") return tag(info.word, "idle");
   if (info.state === "unheld") { const node = tag(info.word, "lost"); if (row.unheld_s !== null && row.unheld_s !== undefined) node.append(" \u00b7 ", liveClock(row.unheld_s)); return node; }

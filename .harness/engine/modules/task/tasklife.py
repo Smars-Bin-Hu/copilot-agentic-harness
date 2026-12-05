@@ -1041,20 +1041,27 @@ def board_said(action: str, result: Dict[str, Any]) -> Dict[str, str]:
     return {"text": " ".join(text), "tip": "\n".join(tip) if len(tip) and any(len(r) > NAMES_SHOWN for r in [result.get(k) or [] for k in ("left_work", "left_autorun", "still_paused")]) else ""}
 
 
-def onwork(root: Path, interactive: Optional[bool] = None) -> Dict[str, Any]:
-    """Back at work: the tasks `task offwork` put aside are taken back, each as it was. One the person paused by hand stays paused."""
+def onwork(root: Path, interactive: Optional[bool] = None, only: Optional[Any] = None) -> Dict[str, Any]:
+    """Back at work: the tasks `task offwork` put aside are taken back, each as it was. One the person paused by hand stays paused.
+    `only` (1.9.5, the Undo of Off work): names or folders; just those are taken back, so an earlier Off work's tasks stay aside. One task that cannot be taken back (its file is locked or broken) does not stop the others:
+    it is named in `failed` with its reason, and stays aside."""
     task_ops.person("task onwork", interactive, typed=False)
-    resumed, kept = [], []
+    wanted = {str(item) for item in (only or ())}
+    resumed, kept, failed = [], [], []
     for item in task_ops.open_tasks(root):
         task = item["task"]
-        with task_ops.locked(root, task) as data:
-            if not paused_since(data):
-                continue
-            if (data.get("paused") or {}).get("by") == OFFWORK and resume_in(data):
-                resumed.append(task_ops.name_of(task))
-            else:
-                kept.append(task_ops.name_of(task))
-    return {"resumed": resumed, "still_paused": kept, "next": messages.text("task.onwork.next", count=len(resumed))
+        name = task_ops.name_of(task)
+        try:
+            with task_ops.locked(root, task) as data:
+                if not paused_since(data):
+                    continue
+                if (data.get("paused") or {}).get("by") != OFFWORK:
+                    kept.append(name)
+                elif (not wanted or task in wanted or name in wanted) and resume_in(data):
+                    resumed.append(name)
+        except Exception as error:  # noqa: BLE001 - one task never stops the others; the person sees which one and why
+            failed.append({"name": name, "why": str(error)[:300]})
+    return {"resumed": resumed, "still_paused": kept, "failed": failed, "next": messages.text("task.onwork.next", count=len(resumed))
             + (" " + messages.text("task.onwork.kept", names=", ".join(kept)) if kept else "")}
 
 

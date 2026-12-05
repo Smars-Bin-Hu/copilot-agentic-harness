@@ -125,10 +125,10 @@ const BATCH = (function () {
 
     const dismissAll = (reason, note) => {  // each call is dismissed on its own, with the same reason: the agent of each is told as for one
       reasonBox.querySelectorAll("button").forEach((one) => { one.disabled = true; });
-      no.disabled = true;
+      no.disabled = true; no.textContent = t("board.serve.working");  // 1.9.5 (step 12b, U-g): says so at once: the old label stayed until the calls were done
       // 1.9.2 (N5): every call is held on its own (the board queues them in order and an Undo of the first takes the rest back): they are sent together, not one after the other's end
       const chain = Promise.all(items.map((item) => ACTIONS.call("/api/act", {action: "dismiss action", task: ctx.task, step: "act", code: item.code, reason, note: note || ""}, {act: "dismiss", key: item.code})));
-      chain.then(() => { st.asking = null; st.line = ""; st.checked.clear(); SERVE.done(); }, (error) => { st.said = error.message; said.replaceChildren(...SERVE.reasons(error.message)); no.disabled = false; reasonBox.querySelectorAll("button").forEach((one) => { one.disabled = false; }); SERVE.done(); });
+      chain.then(() => { st.asking = null; st.line = ""; st.checked.clear(); SERVE.done(); }, (error) => { st.said = error.message; said.replaceChildren(...SERVE.reasons(error.message)); no.disabled = false; no.textContent = t("desk.batch.dismiss"); reasonBox.querySelectorAll("button").forEach((one) => { one.disabled = false; }); SERVE.done(); });
     };
     const paintReasons = () => {
       reasonBox.hidden = !st.asking;

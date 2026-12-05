@@ -912,7 +912,7 @@
     const stale = STALE.age();
     const node = h("span", {class: "tk-st k-" + kind + (stale ? " is-stale" : ""), tabindex: "0", title: [word === long ? "" : long, why, info.stuck ? stuckTip(info) : "", stale ? t("board.state.stale", {n: stale}) : ""].filter(Boolean).join("\n") || word},
       kind === "done" ? icon(CHECK, 13) : kind === "starting" ? spinner() : h("i", {class: "tk-st-d"}), h("span", {class: "tk-st-w"}, word),
-      info.stuck ? h("span", {class: "tk-st-mark", "aria-hidden": "true"}, uiIcon("warn", 12)) : null, stale ? h("span", {class: "tk-st-stale", "aria-hidden": "true"}, uiIcon("clock", 11)) : null);
+      info.stuck ? h("span", {class: "tk-st-mark", "aria-hidden": "true"}, uiIcon("warn", 12)) : null, kind === "waits" && heldCall(row) ? h("span", {class: "tk-st-mark held-mark", "aria-hidden": "true"}, uiIcon("shield", 12)) : null, stale ? h("span", {class: "tk-st-stale", "aria-hidden": "true"}, uiIcon("clock", 11)) : null);
     return typeof INTENT !== "undefined" && row && row.name ? INTENT.wrap(node, row.name) : node;
   }
   // The brain level (brain-route API: row `think` {mode, level, max_level, max_reason, multiplier}): a magenta mark only when the board chooses the model and the level is on.

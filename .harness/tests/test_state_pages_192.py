@@ -150,6 +150,7 @@ const live = true;
 const whenCalls = [];
 const clock = (s) => "clock" + Math.round(s), when = (x) => String(x), timeWords = (x) => String(x), timeSpan = (x) => String(x);
 const waitText = (row) => "wait:" + row.waiting_why, waitTip = () => "", errorWords = () => "error words";
+const heldCall = (row) => Boolean(row && row.status === "open" && row.state === "waiting" && row.waiting_why === "confirm" && !row.promoted_wait);  // common.js (1.9.5, step 12b)
 """ + board + "\n" + body
         done = run_node(script)
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
@@ -347,7 +348,7 @@ class OffWorkTests(unittest.TestCase):
         self.assertIn("if (openMenu || shifting || ringPop || renaming) { later = data; return; }", board)  # 1.9.5: the ring panel and a rename box hold the redraw too
         self.assertIn("shiftPressed = action;", board)                       # 1.9.2 (N5): the press is held first (its stamp is drawn meanwhile); the lock begins when the board starts to work it out
         self.assertIn("shifting = shiftPressed;", board)
-        block = between(board, "  function releaseShift(action) {", "  const said = h(")
+        block = between(board, "  function releaseShift(action) {", "  // --- the line beside")
         script = r"""
 const assert = require("assert");
 let shifting = "x", keepOrder = false, orderKept = [], follows = 0, marks = [{state: "sent"}], timers = [];

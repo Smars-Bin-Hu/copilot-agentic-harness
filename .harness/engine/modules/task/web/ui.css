@@ -291,6 +291,7 @@ html[data-theme="dark"] .badge.brain{background:rgba(240,138,230,.14);color:#f4a
 .sdw-mark,.tk-st-mark,.lt-mark{display:inline-flex;align-items:center;color:var(--hot)}
 .sdw-stale,.tk-st-stale{display:inline-flex;align-items:center;color:var(--soft)}
 .sdw.is-stale,.tk-st.is-stale{opacity:.72}
+.held-mark{display:inline-flex;align-items:center;color:var(--hot);flex:none}.tag.held .held-mark{margin-left:-2px}.wbp-st .held-mark{margin-left:3px;vertical-align:-1px}  /* 1.9.5 (step 12b): the small shield of a call held for approval, after the state word */
 .sdw svg,.tk-st-mark svg,.tk-st-stale svg,.lt-mark svg{flex:none}
 
 /* 1.9.5 (start steps, variant B "Segments"): one look for the steps of a new chat (the Starting card, the Just made row) and, in desk.css, the requirement stage bar. Done grey, current ink and alive. lobby.js `stepsNode` */

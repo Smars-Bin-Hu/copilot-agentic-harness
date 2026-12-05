@@ -250,7 +250,8 @@ const WBPANELS = (function () {
     // ---- the tree of the agents that run ----
     function taskRow(info) {
       const tags = info.tags.map((key) => h("span", {class: "wbp-tg", title: t(TAGS[key])}, t(TAGS[key])));
-      const word = h("span", {class: "wbp-st " + KC(info.kind)}, wordOf(info));
+      const held = info.kind === "wait" && heldCall(info.row);  // 1.9.5 (step 12b): a held call: a small shield after the word, the legend word in the hover
+      const word = h("span", {class: "wbp-st " + KC(info.kind) + (held ? " held" : ""), title: held ? t("board.win.rail.s.held") : null}, wordOf(info), held ? h("span", {class: "held-mark", "aria-hidden": "true"}, uiIcon("shield", 11)) : null);
       const state = info.kind === "wait" ? [word, " ", runCell(h("span", {class: "wbp-tm"}), "wait", info.name)] : [word];
       const out = [h("div", {class: "wbp-tn " + KC(info.kind), "data-wbp-task": info.name},
         avatar(info, 20), h("a", {class: "wbp-nm", href: taskUrl(info.name), title: info.name}, info.shown), h("span", {class: "wbp-stw"}, state), tags)];

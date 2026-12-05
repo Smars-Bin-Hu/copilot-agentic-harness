@@ -147,6 +147,17 @@ class ItemTests(unittest.TestCase):
         self.assertNotIn("Hunter2xyz", json.dumps(found))
         self.assertLess(len(json.dumps(found)), 400)
 
+    def test_the_summary_carries_the_model_and_the_effort_of_the_subagent_when_its_chat_says_them(self) -> None:
+        """1.9.5: the card's chip ("Haiku 5.5 · medium"): the model of its newest turn, the effort a message of its chat asked for; neither is invented."""
+        running = state([tool("r1", "running")])
+        running["activeTurn"]["usage"] = {"model": "claude-haiku-5-5"}
+        running["turns"] = [{"id": "m1", "responseParts": [], "message": None}]
+        found = chatlive.sub_summary("rev", {"state": running}, "run")
+        self.assertEqual(found["model"], "claude-haiku-5-5")
+        self.assertNotIn("effort", found)  # no message said a level
+        self.assertNotIn("model", chatlive.sub_summary("rev", {"state": state([tool("r1")])}, "run"))  # a record with no model: the page says so itself
+        self.assertNotIn("model", chatlive.sub_summary("rev", None, "run"))
+
     def test_the_summary_says_wait_run_done_or_fail_and_what_a_running_subagent_does_now(self) -> None:
         pending = tool("r2", "pending-confirmation", toolInput=json.dumps({"command": "git push origin main"}))
         running = state([tool("r1", "completed"), tool("r2", "running", toolInput=json.dumps({"command": "pytest -q tests"}))])
@@ -909,9 +920,9 @@ class PageFilesTests(unittest.TestCase):
 
     def test_an_opened_round_draws_the_items_the_server_sent(self) -> None:
         rounds, live = source("rounds.js"), source("live.js")
-        self.assertIn("LIVE.draw(found.items, found.turn)", rounds)  # 1.8.x: the turn id (when the answer has it) lets an opened round open its calls
+        self.assertIn("LIVE.draw(found.items, found.turn, new Set(", rounds)  # 1.8.x: the turn id (when the answer has it) lets an opened round open its calls
         self.assertIn("tools && !whole ?", rounds)  # the tool names are not said again when the calls are drawn
-        self.assertIn("draw(items, turn) {", live)
+        self.assertIn("draw(items, turn, skip) {", live)
         self.assertIn("make(done, true, turn)", live)  # a fixed list: no entry animation, no take-back
         self.assertIn('const held = rec.fixed ? "" : isHeld(item);', live)
 
@@ -938,7 +949,7 @@ class PageFilesTests(unittest.TestCase):
         self.assertIn('SERVE.post("/api/live", {task, call: rec.subCall ? {turn, id, sub: rec.subCall} : {turn, id}})', live)  # a call in a subagent's panel names that subagent
         self.assertIn("make(item, false, st.turn)", live)  # the feed's items carry the turn the answer named
         self.assertIn("make(done, true, turn)", live)  # an opened round: only when the round's answer gave its turn
-        self.assertIn("LIVE.draw(found.items, found.turn)", source("rounds.js"))
+        self.assertIn("LIVE.draw(found.items, found.turn, new Set(", source("rounds.js"))
         self.assertIn("const canOpen = (rec) => Boolean(rec.turn && rec.item", live)
         self.assertIn("if (!rec.el.isConnected || task !== st.task) return;", live)  # the turn or the task changed while it was asked for
         self.assertIn("if (rec.open && can && rec.fetched !== JSON.stringify(item)) fetchCall(rec);", live)  # a call that changes while open is asked for again

@@ -39,21 +39,34 @@ const ROUNDS = (function () {
     const found = FACES.speaker(prompt, source), hx = found.who === "hx", ag = found.who === "ag";
     return h("div", {class: "rd-line " + (ag ? "hx" : found.who)}, ag ? FACES.agentFace("sm") : hx ? FACES.boardFace("sm") : FACES.personFace("sm"), h("div", {class: "rd-prompt " + (ag ? "hx" : found.who)}, found.text));
   }
-  // 1.9.3: a subagent's call (worker, reviewer, mapper) inside the round that called it: one card, closed. Its robot, the words it was given, its model and effort, then its time, credits and calls; opened, its own thoughts,
-  // calls and results in order (the stream's, drawn as the Live feed draws them), else the last thing it said, as Copilot's record kept it.
+  // 1.9.3, 1.9.5: a subagent's call (worker, reviewer, mapper) inside the round that called it: the one card the Live feed draws too (live.js `saCard`): its robot, its model and effort, its name, the words it was given,
+  // then its time, credits and calls; opened, where it stands: the words it was given, then its own thoughts, calls and results in order (the stream's, drawn as the Live feed draws them), else the last thing it
+  // said, as Copilot's record kept it.
   function subCard(sub, key) {
-    const inner = h("div", {class: "rd-subin"});
-    const model = sub.model ? modelLabel(sub.model, "", true) + (sub.effort ? " \u00b7 " + sub.effort : "") : "";
-    const head = h("span", {class: "rd-subtx"}, model ? h("span", {class: "rd-mod"}, model) : null, sub.name ? h("span", {class: "rd-subname"}, sub.name) : null, sub.head || t("desk.rounds.empty"));
-    const stat = h("span", {class: "sub rd-stats"}, ...stats({n: key, seconds: sub.seconds, aiu: sub.aiu, tools: sub.calls, at: sub.at}, false));
-    const node = h("details", {class: "rd-sub", "data-call": sub.call || ""}, h("summary", null, FACES.agentFace("sm"), head, stat), inner);
-    node.addEventListener("toggle", () => {
-      if (!node.open || inner.dataset.done) return;
-      inner.dataset.done = "1";
+    const open = (box) => {
+      const given = sub.prompt ? h("div", {class: "sc-given"}, FACES.agentFace("sm"), h("div", {class: "sc-gb", title: t("desk.live.sa.given")}, sub.prompt)) : null;
       const steps = Array.isArray(sub.items) && sub.items.length ? LIVE.draw(sub.items, sub.turn) : null;
-      inner.replaceChildren(steps || (sub.texts && sub.texts.length ? h("div", {class: "rd-text"}, sub.texts.map((blocks) => h("div", {class: "rd-part"}, st.draw ? st.draw(blocks) : null))) : h("p", {class: "sub"}, t("desk.rounds.sub.none"))));
+      box.replaceChildren(...[given, steps || (sub.texts && sub.texts.length ? h("div", {class: "rd-text"}, sub.texts.map((blocks) => h("div", {class: "rd-part"}, st.draw ? st.draw(blocks) : null))) : h("p", {class: "sub"}, t("desk.rounds.sub.none")))].filter(Boolean));
+    };
+    const card = LIVE.subCard({name: sub.name || sub.head || t("desk.rounds.empty"), model: sub.model, effort: sub.effort, st: "done", words: sub.name ? sub.head || "" : "", wordsTip: sub.prompt || "", res: t("desk.live.subagent.done"),
+      took: finite(sub.seconds) ? clock(sub.seconds) : "", aiu: finite(sub.aiu) ? sub.aiu : null, calls: sub.calls || null, open});
+    card.el.dataset.call = sub.call || "";
+    card.el.dataset.key = key;
+    return card.el;
+  }
+  // The cards of one round that ran at the same time (a start before the end of the one before) are one group: "2 at once". Cards with no known times stand alone.
+  function subGroups(subs, cards) {
+    const out = [];
+    let run = [], end = -Infinity;
+    const close = () => { if (run.length) out.push(run.length > 1 ? h("div", {class: "sc-grp sa-many"}, h("span", {class: "sc-once"}, t("desk.live.sa.once", {n: run.length})), ...run) : run[0]); run = []; end = -Infinity; };
+    subs.forEach((sub, at) => {
+      const from = Date.parse(sub.at), to = finite(from) && finite(sub.seconds) ? from + sub.seconds * 1000 : NaN;
+      if (!(finite(from) && finite(to) && from < end)) close();
+      run.push(cards[at]);
+      end = finite(to) ? Math.max(end, to) : -Infinity;
     });
-    return node;
+    close();
+    return out;
   }
   async function fill(body, n) {
     body.replaceChildren(h("p", {class: "sub"}, spinner()));
@@ -65,10 +78,11 @@ const ROUNDS = (function () {
         body.replaceChildren(said(found.prompt, found.source), h("p", {class: "sub"}, removed ? t("desk.rounds.compact", {n: removed}) : t("desk.rounds.compact.some")));
         return;
       }
-      const whole = Array.isArray(found.items) && found.items.some((item) => item.k !== "me") ? LIVE.draw(found.items, found.turn) : null;  // the whole round as the Live feed draws it: every text, thought and call, in order
+      const subs = Array.isArray(found.subs) ? found.subs : [];
+      const whole = Array.isArray(found.items) && found.items.some((item) => item.k !== "me") ? LIVE.draw(found.items, found.turn, new Set(subs.map((sub) => sub.call).filter(Boolean))) : null;  // the whole round as the Live feed draws it: every text, thought and call, in order
       body.replaceChildren(...[said(found.prompt, found.source),
         whole ? whole : h("div", {class: "rd-line"}, FACES.agentFace("sm"), found.texts.length ? h("div", {class: "rd-text"}, found.texts.map((blocks) => h("div", {class: "rd-part"}, st.draw ? st.draw(blocks) : null))) : h("p", {class: "sub"}, t("desk.rounds.none"))),
-        ...(Array.isArray(found.subs) ? found.subs.map((sub, i) => subCard(sub, n + "-s" + i)) : []),
+        ...subGroups(subs, subs.map((sub, i) => subCard(sub, n + "-s" + i))),
         tools && !whole ? h("p", {class: "sub rd-tools"}, t("desk.rounds.tools", {tools})) : null, found.cut ? h("p", {class: "sub"}, t("desk.rounds.cut")) : null].filter(Boolean));
     } catch (error) {
       body.replaceChildren(h("p", {class: "bad"}, (error && error.message) || String(error)));

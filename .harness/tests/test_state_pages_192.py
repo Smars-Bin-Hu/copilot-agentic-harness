@@ -403,7 +403,8 @@ class StaleAndRoundClockTests(unittest.TestCase):
         win = source("taskwin.js")
         look = between(win, "  function lookOf(row) {", "  // The hover card of a task's avatar")
         self.assertIn("stateInfo(STATEV.take(row), true)", look)
-        self.assertNotIn("waiting_why", look)
+        self.assertIn('row.waiting_why === "confirm" ? "held" : "wait"', look)  # 1.9.5: a call held for approval is the one thing the rail adds to the row's own state
+        self.assertNotIn("working_since", look)
 
 
 if __name__ == "__main__":

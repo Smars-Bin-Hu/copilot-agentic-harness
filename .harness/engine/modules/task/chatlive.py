@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from core import ahp, redact
 
-from . import mdtree, promptsource
+from . import chatctx, mdtree, promptsource
 
 LATEST = 8  # items of `latest`: the newest few steps of a chat (no longer used for a subagent: its row is `sub_summary`, its whole chat `build_all`)
 TEXT_CAP = 200000  # characters of agent text: a guard, not a design limit (a text longer than this is cut and says so)
@@ -1043,6 +1043,16 @@ def sub_status(state: Dict[str, Any], main_st: str) -> str:
     return "run" if active or main_st == "run" else "done"
 
 
+def _sub_model(turns: List[Dict[str, Any]], state: Dict[str, Any]) -> str:
+    """The model a subagent's chat ran on: the `usage.model` of its newest turn that has one (the running turn first); "" when the record has none."""
+    active = state.get("activeTurn") if isinstance(state.get("activeTurn"), dict) else None
+    for turn in ([active] if active else []) + list(reversed(turns)):
+        usage = turn.get("usage") if isinstance(turn, dict) and isinstance(turn.get("usage"), dict) else {}
+        if isinstance(usage.get("model"), str) and usage["model"].strip():
+            return usage["model"].strip()[:80]
+    return ""
+
+
 def sub_summary(title: str, held: Optional[Dict[str, Any]], main_st: str, root: Optional[Path] = None) -> Dict[str, Any]:
     """What the page shows of a subagent on one row (1.8.x): `{title, st, calls, now?, said?}`. `calls`: the tool calls of its chat that the memory holds (a lower bound when `dropped` parts fell out);
     `now`: while it runs or waits, its newest tool call (`SUB_NOW` of its item); `said`: when it ended, its last text as one line of `SUB_SAID` characters. `held`: its cached chat, None while it is being read."""
@@ -1051,6 +1061,12 @@ def sub_summary(title: str, held: Optional[Dict[str, Any]], main_st: str, root: 
     turns = all_turns(state)
     calls = [pair for turn in turns for pair in _calls_of(turn)]
     out: Dict[str, Any] = {"title": title, "st": st, "calls": len(calls)}
+    model = _sub_model(turns, state)
+    if model:  # 1.9.5: the card says which model the subagent ran on, and its thinking effort when a message of its chat said one
+        out["model"] = model
+        level = chatctx.effort(state, model)
+        if level:
+            out["effort"] = level[:20]
     if st in ("run", "wait"):
         if calls:
             item = tool_item(calls[-1][1], calls[-1][0], bool(state.get("activeTurn")), root)

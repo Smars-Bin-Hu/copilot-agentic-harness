@@ -42,6 +42,20 @@ class TaskWindowPageTests(unittest.TestCase):
             self.assertIn(key, zh, key)
             self.assertTrue(key.startswith(taskhtml.TEXT_PREFIXES), key)
 
+    def test_the_rail_draws_one_colour_for_each_state_and_a_legend_in_the_hover(self) -> None:
+        js, css = source("taskwin.js"), source("taskwin.css")
+        for part in ('const LEGEND = ["work", "wait", "held", "stop", "done", "paused"];', 'kind: row.waiting_why === "confirm" ? "held" : "wait"', "function fitRail()", 'class: "tw-more"', 'class: "tw-leg"', 'class: "tw-dd"', "const MARK = {held: \"shield\", stop: \"close\", done: \"check\"}"):
+            self.assertIn(part, js)
+        for kind in ("work", "wait", "held", "stop", "done", "paused", "idle", "start"):
+            self.assertIn(f'.tw-tab[data-k="{kind}"]', css)
+        for rule in (".tw-mk{", ".tw-more{", ".tw-lg.k-held", ".tw-tab[hidden]{"):
+            self.assertIn(rule, css)
+        self.assertNotIn("--c:var(--soft)}\n.tw-av{", css.replace(".tw-sav{--c:var(--soft)}", ""))  # the avatar takes its colour from the tab: its own --c would hide the state
+        en, zh = (json.loads((CORE / f"messages.{lang}.json").read_text(encoding="utf-8")) for lang in ("en", "zh"))
+        for key in ("board.win.rail.more", "board.win.rail.fewer", "board.win.rail.s.held", "board.win.rail.s.idle"):
+            self.assertIn(key, en)
+            self.assertIn(key, zh)
+
     def test_the_files_have_no_chinese(self) -> None:
         for name in ("taskwin.js", "taskwin.css", "taskframes.js"):
             self.assertIsNone(re.search("[一-鿿]", source(name)), name)

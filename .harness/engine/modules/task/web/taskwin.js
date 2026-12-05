@@ -17,7 +17,7 @@ const TASKWIN = (function () {
   const MIN_W = 420, MIN_H = 260;
   const WIDE_RAIL = 640;  // the window this wide or wider (a 50 % split of a 1400 px screen shows names): the rail shows avatar + name
   let ui = null, frames = null, pinned = null;
-  const state = {tabs: [], at: "", rect: null, max: false, min: false, sup: false, shown: false};
+  const state = {tabs: [], at: "", rect: null, max: false, min: false, sup: false, shown: false, more: false};  // `more`: the rail shows every task (a click on "n more"); not kept
   const load = () => { try { Object.assign(state, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch (error) { /* start empty */ } };
   const save = () => {
     if (frames) { state.tabs = frames.names(); state.at = frames.active(); }
@@ -89,6 +89,10 @@ const TASKWIN = (function () {
     max: [["rect", {x: 3, y: 3, width: 10, height: 10, rx: 1.5}]],
     restore: [["rect", {x: 2.5, y: 5, width: 8.5, height: 8.5, rx: 1.5}], ["path", {d: "M5 5V2.5h8.5V11H11"}]],
     close: [["path", {d: "M4 4l8 8M12 4l-8 8"}]],
+    shield: [["path", {d: "M8 1.8l5.3 2v4.1c0 3-2.3 5.4-5.3 6.3-3-.9-5.3-3.3-5.3-6.3V3.8z"}]],  // 1.9.5: a call held for the person's approval
+    check: [["path", {d: "M3.5 8.5l3 3 6-7"}]],
+    more: [["path", {d: "M4 6l4 4 4-4"}]],
+    fewer: [["path", {d: "M4 10l4-4 4 4"}]],
   };
   const icon = (name) => lineSvg(ICONS[name] || ICONS.close);
   const button = (cls, title, name) => h("button", {type: "button", class: "tw-b " + cls, title, "aria-label": title}, icon(name));
@@ -102,31 +106,52 @@ const TASKWIN = (function () {
     const rows = rowsOf ? rowsOf() || [] : [];
     return rows.find((row) => row && (row.name === name || row.task === name)) || null;
   }
-  function lookOf(row) {  // {kind: wait | work | err | idle, word, waits: seconds or null}; 1.9.2 (U8): the row's own state and its one word (common.js stateInfo), as the list says it
-    if (!row) return {kind: "idle", word: stateWord("quiet"), waits: null};
+  // 1.9.5: the state of a task as the rail draws it: one colour for each, the list row's (work green, wait amber, held amber with a small shield, stop red, done grey with a tick, paused grey dashed, start / idle grey dotted).
+  // `kind` is one of LEGEND, or start / idle. The legend is in the hover, not on the surface.
+  const LEGEND = ["work", "wait", "held", "stop", "done", "paused"];
+  const KIND_WORD = {work: "board.win.rail.s.work", wait: "board.win.rail.s.wait", held: "board.win.rail.s.held", stop: "board.win.rail.s.stop", done: "board.win.rail.s.done", paused: "board.win.rail.s.paused", start: "board.win.rail.s.start", idle: "board.win.rail.s.idle"};  // literal keys: the message tests find every key a page names
+  function lookOf(row) {  // {kind, word, waits: seconds or null, why}; 1.9.2 (U8): the row's own state and its one word (common.js stateInfo), as the list says it
+    if (!row) return {kind: "idle", word: stateWord("quiet"), waits: null, why: ""};
     const info = stateInfo(STATEV.take(row), true);
-    if (info.state === "error" || info.state === "broken") return {kind: "err", word: info.word, waits: null};
-    if (row.status === "open" && info.state === "waiting") return {kind: "wait", word: info.word, waits: typeof row.waited_s === "number" ? row.waited_s : null};
-    if (info.state === "working") return {kind: "work", word: info.word, waits: null};
-    return {kind: "idle", word: info.word, waits: null};
+    const guard = row.status === "open" && row.chat && row.chat.guard;
+    if (guard && ["lost", "unjudged"].includes(guard.state)) return {kind: "stop", word: stateWord("error"), waits: null, why: guard.reason || ""};
+    if (info.state === "error" || info.state === "broken") return {kind: "stop", word: info.word, waits: null, why: ""};
+    if (row.status === "open" && info.state === "waiting") {
+      const why = info.promoted ? info.long : whyWord(row.waiting_why, row.promoted_wait);
+      return {kind: row.waiting_why === "confirm" ? "held" : "wait", word: info.word, waits: typeof row.waited_s === "number" ? row.waited_s : null, why};
+    }
+    if (row.status === "closed" || info.state === "closed") return {kind: "done", word: stateWord("closed"), waits: null, why: ""};
+    if (info.state === "working") return {kind: info.starting ? "start" : "work", word: info.word, waits: null, why: info.starting ? t(KIND_WORD.start) : ""};
+    if (info.state === "paused") return {kind: "paused", word: info.word, waits: null, why: ""};
+    return {kind: "idle", word: info.word, waits: null, why: ""};
   }
-  // The hover card of a task's avatar (common.js reads the title): the full name, its state (how long it waits), how to close it.
+  const short = (seconds) => (seconds < 3600 ? t("board.win.rail.short.m", {n: Math.max(1, Math.floor(seconds / 60))}) : t("board.win.rail.short.h", {n: Math.floor(seconds / 3600)}));
+  // The hover card of a task's avatar: its full name, its state word (how long it waits, and why), then the legend of the colours, the one of this task in bold; how to close it last.
   function tipOf(name, look) {
     const row = rowOf(name), shown = row ? shownName(row) : name;
-    return [shown, shown !== name ? name : "", look.kind === "wait" && look.waits !== null ? t("board.win.rail.waits", {time: clock(look.waits)}) : look.word, t("board.win.rail.close")].filter(Boolean).join("\n");
+    const said = [look.word, look.waits !== null && (look.kind === "wait" || look.kind === "held") ? clock(look.waits) : "", look.why].filter(Boolean);
+    const legend = h("div", {class: "tw-leg"}, ...LEGEND.map((kind) => h("span", {class: "tw-lg k-" + kind + (kind === look.kind ? " cur" : "")}, h("i"), t(KIND_WORD[kind]))));
+    return h("div", {class: "tw-tip"}, h("b", null, shown), shown !== name ? h("div", {class: "tw-tip-sub"}, name) : null, h("div", null, said.join(" \u00b7 ")), look.kind === "idle" || look.kind === "start" ? null : legend, h("div", {class: "tw-tip-sub"}, t("board.win.rail.close")));
   }
   function decorate(tab) {  // taskframes.js made the tab: the avatar, the name, the small x on the avatar
-    const av = h("span", {class: "tw-av", "aria-hidden": "true"}, head(), h("i", {class: "tw-wd"}));
-    tab.label.replaceChildren(av, h("span", {class: "tw-tab-t"}, tab.name));
+    const av = h("span", {class: "tw-av", "aria-hidden": "true"}, head(), h("i", {class: "tw-wd"}), h("i", {class: "tw-mk"}));
+    tab.label.replaceChildren(av, h("span", {class: "tw-tab-t"}, tab.name), h("span", {class: "tw-tm"}));
     tab.label.setAttribute("aria-label", tab.name);
     tab.x.replaceChildren(icon("close"));
     tab.node.dataset.task = tab.name;
     paintTab(tab.node);
   }
+  const MARK = {held: "shield", stop: "close", done: "check"};
   function paintTab(node) {
     const name = node.dataset.task, look = lookOf(rowOf(name)), label = node.querySelector(".tw-tab-n");
     node.dataset.k = look.kind;
-    if (label) label.title = tipOf(name, look);
+    if (!label) return;
+    if (!label.hasAttribute("data-tip")) { label.setAttribute("data-tip", "rail"); label.removeAttribute("title"); }
+    label._tip = () => tipOf(name, lookOf(rowOf(name)));
+    const mark = label.querySelector(".tw-mk");
+    if (mark && mark.dataset.k !== (MARK[look.kind] || "")) { mark.dataset.k = MARK[look.kind] || ""; mark.replaceChildren(...(MARK[look.kind] ? [icon(MARK[look.kind])] : [])); }
+    const tm = label.querySelector(".tw-tm");
+    if (tm) tm.textContent = (look.kind === "wait" || look.kind === "held") && look.waits !== null && look.waits >= 60 ? short(look.waits) : "";
   }
   function paintRail() {
     if (!ui) return;
@@ -136,6 +161,40 @@ const TASKWIN = (function () {
       ui.sup.dataset.k = look.kind;
       ui.sup.title = look.tip || t("super.name");
     }
+    fitRail();
+  }
+  // 1.9.5: a rail with more tasks than fit shows the first ones and "n more" with one dot of each state that is hidden; a click shows them all (the rail scrolls), a second one folds it. The task in front is always shown.
+  const TAB_GAP = 2;
+  function fitRail() {
+    if (!ui) return;
+    const tabs = [...ui.tabs.children].filter((node) => node.dataset.task);
+    const more = ui.more;
+    const free = () => ui.list.clientHeight - ui.supSlot.offsetHeight - (ui.sep.hidden ? 0 : ui.sep.offsetHeight + 12) - 8;
+    let hidden = [];
+    if (!state.more && tabs.length > 4 && ui.list.clientHeight > 0) {
+      for (const node of tabs) node.hidden = false;
+      const one = tabs[0].offsetHeight + TAB_GAP;
+      const room = free() - 34;  // the more line
+      const fit = Math.max(3, Math.floor(room / Math.max(one, 24)));
+      if (tabs.length > fit) {
+        const front = frames ? frames.active() : "";
+        const show = new Set(tabs.slice(0, fit).map((node) => node.dataset.task));
+        if (front && !show.has(front)) { show.delete([...show].pop()); show.add(front); }
+        hidden = tabs.filter((node) => !show.has(node.dataset.task));
+      }
+    }
+    for (const node of tabs) node.hidden = hidden.includes(node);
+    const open = state.more && tabs.length > 4 && ui.list.scrollHeight > ui.list.clientHeight + 1;
+    more.hidden = !(hidden.length || open);
+    if (more.hidden) return;
+    const counts = new Map();
+    for (const node of hidden) counts.set(node.dataset.k, (counts.get(node.dataset.k) || 0) + 1);
+    more.classList.toggle("is-open", !hidden.length);
+    more.replaceChildren(icon(hidden.length ? "more" : "fewer"), hidden.length ? h("span", {class: "tw-more-n"}, String(hidden.length)) : null, h("span", {class: "tw-more-t"}, hidden.length ? t("board.win.rail.more", {n: hidden.length}) : t("board.win.rail.fewer")),
+      ...(hidden.length ? [h("span", {class: "tw-dd"}, ...[...counts.keys()].map((kind) => h("i", {class: "k-" + kind})))] : []));
+    more.setAttribute("aria-label", hidden.length ? t("board.win.rail.more", {n: hidden.length}) : t("board.win.rail.fewer"));
+    more.setAttribute("data-tip", "more");
+    more._tip = () => (hidden.length ? h("div", {class: "tw-tip"}, ...[...counts].map(([kind, n]) => h("div", {class: "tw-lg k-" + kind}, h("i"), n + " \u00b7 " + t(KIND_WORD[kind]))), h("div", {class: "tw-tip-sub"}, t("board.win.rail.more.tip"))) : t("board.win.rail.fewer.tip"));
   }
 
   function defaultRect() {
@@ -158,7 +217,9 @@ const TASKWIN = (function () {
     const back = button("tw-back", t("board.win.min"), "fold");
     const supSlot = h("div", {class: "tw-supslot"});
     const sep = h("i", {class: "tw-rsep", "aria-hidden": "true", hidden: ""});
-    const list = h("div", {class: "tw-rlist"}, supSlot, sep, tabs);
+    const more = h("button", {type: "button", class: "tw-more", hidden: ""});  // 1.9.5: "n more" under the first tasks of a long rail
+    more.addEventListener("click", () => { state.more = !state.more; fitRail(); });
+    const list = h("div", {class: "tw-rlist"}, supSlot, sep, tabs, more);
     const out = h("a", {class: "tw-b tw-out", href: "#", target: "_blank", rel: "noopener", title: t("board.win.out"), "aria-label": t("board.win.out")}, icon("out"));
     const max = button("tw-max-b", t("board.win.max"), "max");
     const mode = button("tw-mode", t("board.win.float"), "float");
@@ -178,7 +239,7 @@ const TASKWIN = (function () {
     const sup = h("button", {type: "button", class: "tw-sup", role: "tab", "aria-selected": "false", "aria-label": t("super.name"), hidden: ""},
       h("span", {class: "tw-sav", "aria-hidden": "true"}, head(), h("i", {class: "tw-wd"})), h("span", {class: "tw-tab-t"}, t("board.win.rail.super")));
     supSlot.append(sup);
-    ui = {win, rail, tabs, body, out, max, mode, back, divider, strip, chips, sup, sep};
+    ui = {win, rail, tabs, body, out, max, mode, back, divider, strip, chips, sup, sep, list, more, supSlot};
     frames = TASKFRAMES.create({tabs, frames: body, prefix: "tw", title: (name) => t("super.wb.task.frame", {name}), changed, decorate,
       closed: () => { if (!frames.count()) { if (pinned) selectSuper(); else closeAll(); } else save(); }});
     back.addEventListener("click", minimize);
@@ -203,7 +264,7 @@ const TASKWIN = (function () {
     });
     // The keys of the rail: up and down walk it (Super, then the tasks), Delete closes the task tab in focus.
     rail.addEventListener("keydown", (event) => {
-      const stops = [sup, ...tabs.querySelectorAll(".tw-tab-n")].filter((node) => !node.hidden);
+      const stops = [sup, ...tabs.querySelectorAll(".tw-tab-n")].filter((node) => !node.hidden && !node.closest(".tw-tab[hidden]"));
       const at = stops.indexOf(document.activeElement);
       if (at < 0) return;
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -214,7 +275,7 @@ const TASKWIN = (function () {
         event.preventDefault();
         const name = document.activeElement.closest(".tw-tab").dataset.task;
         frames.close(name);
-        const left = [sup, ...tabs.querySelectorAll(".tw-tab-n")].filter((node) => !node.hidden);
+        const left = [sup, ...tabs.querySelectorAll(".tw-tab-n")].filter((node) => !node.hidden && !node.closest(".tw-tab[hidden]"));
         (left[Math.min(at, left.length - 1)] || back).focus();
       }
     });
@@ -225,7 +286,7 @@ const TASKWIN = (function () {
       drag(event, (dx, dy) => { state.rect = {...r, w: Math.min(r.w + dx, innerWidth - r.x), h: Math.min(r.h + dy, innerHeight - r.y)}; place(); }, true);  // the corner grows to the edge, it does not push the window
     });
     addEventListener("resize", () => { if (!ui.win.hidden) place(); full(); });
-    if (typeof ResizeObserver === "function") new ResizeObserver(() => wide()).observe(win);
+    if (typeof ResizeObserver === "function") { new ResizeObserver(() => wide()).observe(win); new ResizeObserver(() => fitRail()).observe(list); }
     if (typeof STORE !== "undefined" && STORE.on()) STORE.watch(paintRail);
     document.body.append(win, divider, strip);
   }

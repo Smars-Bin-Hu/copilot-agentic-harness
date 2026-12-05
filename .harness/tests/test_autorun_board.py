@@ -210,7 +210,7 @@ class StartTests(BoardCase):
         status, again, _headers = self.request("GET", "/api/subagents?task=" + TASK, cookie=self.cookie)
         self.assertEqual((status, again["status"]["picked"]), (200, shown), "GET /api/subagents: the same")
         self.assertEqual(taskagents.of(self.root, TASK, self.data())["subagents"]["picked"], shown, "the task row: the same")  # made from the host's list and the chat, as the board saw them
-        self.assertEqual({name: found[name]["model"] for name in ("worker", "reader", "reviewer")}, {"worker": "claude-sonnet-5.5", "reader": "claude-haiku-5.5", "reviewer": "claude-sonnet-5.5"})
+        self.assertEqual({name: found[name]["model"] for name in ("worker", "reader", "reviewer")}, {"worker": "claude-sonnet-5.5", "reader": "claude-haiku-5.5", "reviewer": "claude-opus-5.5"})
         self.assertEqual(autorun.status(self.root, TASK)["picked"]["worker"]["reason"], "level")
         self.assertTrue(until(lambda: [item for item in self.sends() if item["message"]["text"] == "/compact"]))
         self.idle()

@@ -766,11 +766,11 @@ class WalkThroughTests(unittest.TestCase):
 class GuardrailWordsTests(unittest.TestCase):
     def test_the_gate_why_names_review_set_in_both_languages_and_the_pattern_already_had_it(self) -> None:
         gate = json.loads((ENGINE.parent / "policies" / "gate.json").read_text(encoding="utf-8"))
-        found = [item for item in json.dumps(gate, ensure_ascii=False).split("}") if "task review set" in item]
-        self.assertTrue(found)
         text = json.dumps(gate, ensure_ascii=False)
-        self.assertIn("task review set", text)
-        self.assertIn("(?:set|extend|waive|dismiss)", text)
+        self.assertIn("(?:set|extend|waive|dismiss)", text)  # the pattern covers review set
+        # 1.9.4 (step 5): the why names no command; the person-only map gives each command its board button
+        personcmds = (ENGINE / "core" / "personcmds.py").read_text(encoding="utf-8")
+        self.assertIn("review set", personcmds)
         task = json.loads((ENGINE.parent / "policies" / "task.json").read_text(encoding="utf-8"))
         self.assertEqual(task["board"]["refresh_seconds"], 3)
 

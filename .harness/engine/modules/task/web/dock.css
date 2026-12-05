@@ -1,8 +1,8 @@
 /* The buttons at the bottom right (dock.js): ? at 20px, the knowledge base one step up (1.8.39: Settings, Appearance and the house moved to the account menu and the logo). */
 .dock-btn{position:fixed;right:20px;bottom:20px;z-index:150;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;padding:0;border:1px solid var(--line2);background:var(--card);color:var(--soft);font:600 17px var(--sans);cursor:pointer}.dock-btn:hover{color:var(--ink)}
-.dock-panel{position:fixed;right:76px;bottom:20px;z-index:161;box-sizing:border-box;width:min(380px,calc(100vw - 92px));padding:14px;border:1px solid var(--line2);border-radius:14px;background:var(--card);box-shadow:var(--shadow)}.dock-panel[hidden]{display:none}.dock-panel h3{margin:0 0 10px;font-size:14px}
-.dock-line{display:flex;gap:8px;margin-top:8px;min-width:0}.dock-panel .su-in{flex:1;box-sizing:border-box;min-width:0;padding:6px 9px;border:1px solid var(--line2);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
-@media (max-width:480px){.dock-panel{right:8px;left:8px;width:auto;bottom:min(280px,calc(100vh - 240px))}}
+.dock-panel{position:fixed;right:76px;bottom:20px;z-index:161}.dock-panel[hidden]{display:none}  /* 1.9.8: the mark of a window beside the board that other rules (the Enter screen, the split view, the wizard) look for; the Help window is one (help.css gives it its look) */
+.dock-line{display:flex;gap:8px;margin-top:8px;min-width:0}
+
 .dialog:focus{outline:none}.dialog.dock-window{max-width:760px}.dock-list{flex:0 1 auto;min-height:120px;max-height:60vh;overflow:auto;margin:8px 0}.dock-list h3{margin:12px 0 4px;font-size:13px;color:var(--soft)}
 .dock-skill{display:flex;gap:12px;align-items:flex-start;padding:8px 0;border-top:1px solid var(--line)}.dock-about{flex:1;min-width:0}.dock-about p{margin:2px 0 0;overflow-wrap:anywhere}.dock-about .code{margin:6px 0 0}.dock-about b{margin-right:8px;overflow-wrap:anywhere}
 .dock-book{bottom:72px}.dock-icon svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}.dialog.kb-window{max-width:min(1200px,calc(100vw - 32px));height:min(760px,calc(100vh - 32px))}.kb-window>.kb-body{flex:1 1 auto;max-height:none;min-height:0}.dock-tabs{display:flex;gap:6px;flex-wrap:wrap}

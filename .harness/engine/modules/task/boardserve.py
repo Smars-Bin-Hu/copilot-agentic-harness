@@ -77,6 +77,7 @@ from . import thinkfacts, thinklevel, modelwords
 from . import bundlejob, setupjob
 from . import taskfileedit
 from . import skillsend
+from . import helpchat
 from . import taskrun
 from . import rewind
 from . import tasksize
@@ -508,6 +509,7 @@ class Board:
         self.language_stamp: List[int] = []
         self.version = disk_version(root)  # the release this process loaded: code changed on disk is not used until the board starts again (B63)
         self.checker = reachcheck.Checker(root)  # the board looks at the outside connections itself, in the background (1.7.19)
+        self.help = helpchat.Help(root, self.link)  # 1.9.8: the Help window's chat (`/api/skill` step `help`); it reads and starts nothing until a question is asked
         self.brain = superbrain.Brain(root, self.link, self.rows, served=lambda: self.served)  # 1.8.1: the super agent chat (`/api/super/ask`, `/api/super/talk`)
         self.loops = superloops.Loops(root)  # step 21: what the person waits for (`loops.json`); the topic's work checks it, the runner opens it
         self.away = superday.Away(root)  # step 21: the last time the Super page was seen, and the block "while you were away"
@@ -2995,6 +2997,17 @@ class Board:
         step = str(data.get("step", ""))
         if step == "list":
             return {"skills": skillboard.skills(self.root)}
+        if step == "help":  # 1.9.8: the Help window: ask, view (the page asks while an answer runs), stop, reset; the one door of its chat (`helpchat.py`)
+            op = str(data.get("op", ""))
+            if op == "view":
+                return self.help.view()
+            if op == "ask":
+                return self.help.ask(data)
+            if op == "stop":
+                return self.help.stop()
+            if op == "reset":
+                return self.help.reset()
+            raise CommandError(say("serve.refused.request"))
         if step == "menu":  # the `/ Skill` menu of Say something on a task page: every skill, and which only a person starts
             return {"skills": skillsend.menu(self.root)}
         if step == "options":  # the model picker of a dialog that sends to an agent (1.6.101): the models, the task's own model, and the default of a short one-off chat
@@ -4046,7 +4059,7 @@ def handler_for(board: Board) -> type:
 
         def route(self, path: str, data: Dict[str, Any]) -> None:
             """What the POST of `path` does, once its body is read and the front checks passed (split from `do_POST` in 1.9.x so that a call with a `cid` can be worked out on another thread by `Echo`)."""
-            self.quiet = path in READ_ONLY or (path in PREVIEWS and data.get("step") in ("preview", "steps", "check"))  # 1.9.x: no touch of the hub after this request (see `touching`)
+            self.quiet = path in READ_ONLY or (path in PREVIEWS and data.get("step") in ("preview", "steps", "check")) or (path == "/api/skill" and data.get("step") == "help")  # 1.9.x: no touch of the hub after this request (see `touching`)
             if path in ("/api/stream", "/api/state", "/api/part", "/api/look") and not board.paired(self.token()):  # 1.9.x: like /api/board
                 return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
             self.handled = True  # 1.9.x: past the front checks, a handler has it; what it may have changed is what the body names
@@ -4238,6 +4251,8 @@ def handler_for(board: Board) -> type:
                     result = board.skill(data)
                     if str(data.get("step", "")) == "act":
                         print(say("serve.did", action="skill " + str(data.get("skill")), task="-"), flush=True)
+                    elif str(data.get("step", "")) == "help" and data.get("op") == "ask":
+                        print(say("serve.did", action="skill " + helpchat.SKILL, task="-"), flush=True)
                     return self.answer(200, {"result": result})
                 except Exception as error:  # noqa: BLE001 - a refusal is shown in the dialog
                     return self.answer(409, {"error": str(error)})

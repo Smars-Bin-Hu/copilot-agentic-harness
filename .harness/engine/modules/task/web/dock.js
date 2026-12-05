@@ -1,4 +1,4 @@
-// The buttons at the bottom right (1.6.61): the question mark and the one-click chats, and the book that opens the knowledge base window. Settings, Appearance and Stop are in the account menu (topmenu.js), the way home is the logo (1.8.39); setupWindow and enterScreen stay here for them.
+// The buttons at the bottom right (1.6.61): the question mark (1.9.8: it opens the Help window, help.js) and the one-click chats, and the book that opens the knowledge base window. Settings, Appearance and Stop are in the account menu (topmenu.js), the way home is the logo (1.8.39); setupWindow and enterScreen stay here for them.
 // DOCK.start asks with the whole message in view and the model it goes with (CHAT.modelPick, 1.6.101), sends, and brings VS Code forward. Needs common.js (h, t), serve.js (SERVE), chat.js (CHAT).
 const DOCK = (function () {
   const BOOK = "https://smarshu.com/book/";
@@ -76,6 +76,7 @@ const DOCK = (function () {
       view.close();
       const again = () => allSkills(only, back, memory);
       if (item.opens === "task") CHAT.create({kind: item.kind, skill: item.name, text: words || "", note: t("dock.task.note"), back: again});
+      else if (item.name === "harness-help" && typeof HELP !== "undefined") HELP.ask(words || item.words);  // 1.9.8: the answer is drawn in the Help window, not in a chat of VS Code
       else DOCK.start(item.name, words || item.words, again);
     };
     const row = (item) => {
@@ -497,29 +498,16 @@ const DOCK = (function () {
   };
 
   function build() {
-    const panel = h("section", {class: "dock-panel", hidden: ""});
-    const box = h("input", {type: "text", class: "su-in", maxlength: 2000, placeholder: t("dock.ask.ph"), "aria-label": t("dock.ask")});
-    const send = h("button", {type: "button", class: "act hot"}, t("dock.ask"));
-    const showPanel = () => { panel.hidden = false; box.focus(); };
-    const askIt = () => { if (!box.value.trim()) return; panel.hidden = true; start("harness-help", box.value, showPanel); };
-    const fit = () => { send.disabled = !box.value.trim(); };
-    fit();
-    box.addEventListener("input", fit);
-    send.addEventListener("click", askIt);
-    box.addEventListener("keydown", (event) => { if (isEnter(event)) askIt(); });
-    panel.append(h("h3", null, t("dock.help")), h("div", {class: "dock-line"}, box, send));  // 1.9.7 (the person): no list of every skill; the person asks in their own words
     const button = h("button", {type: "button", class: "dock-btn dock-ask", "aria-label": t("dock.help"), title: t("dock.help")}, "?");
-    button.addEventListener("click", () => { if (panel.hidden) showPanel(); else panel.hidden = true; });
-    document.addEventListener("keydown", (event) => { if (event.key === "Escape") panel.hidden = true; });
-    document.addEventListener("click", (event) => { if (!panel.contains(event.target) && !button.contains(event.target)) panel.hidden = true; });
+    HELP.attach(button);  // 1.9.8: the question mark opens the Help window (help.js); until it is opened nothing runs: no timer, no request
     const icon = (name, label, paths, run) => {
       const node = h("button", {type: "button", class: "dock-btn dock-icon " + name, "aria-label": label, title: label}, drawn(paths));
-      node.addEventListener("click", () => { panel.hidden = true; run(); });
+      node.addEventListener("click", run);
       return node;
     };
     const kb = icon("dock-book", t("dock.kb"), ["M12 6.5C10.2 5 7.5 4.5 3.5 4.5v14c4 0 6.7.5 8.5 2 1.8-1.5 4.5-2 8.5-2v-14c-4 0-6.7.5-8.5 2z", "M12 6.5v14"], kbWindow);
     kb.append(h("span", {class: "dock-count", title: t("dock.kb.badge"), hidden: ""}));
-    document.body.append(panel, button, kb);  // (1.8.39) Settings, its dot and the house moved: the account menu at the top right (topmenu.js), the logo at the top left
+    document.body.append(button, kb);  // (1.8.39) Settings, its dot and the house moved: the account menu at the top right (topmenu.js), the logo at the top left
     watchStale();
     watchCompany();
   }

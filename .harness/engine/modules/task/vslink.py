@@ -102,6 +102,8 @@ RECLAIM_FILE = "chat-reclaim.json"  # 1.9.2 (P2): in the runtime folder: what th
 RECLAIM_LOG = "chat-reclaim.jsonl"  # 1.9.2 (P2): in the logs folder: one line each time an extension stays up for an unwanted chat past RECLAIM_OVER
 TAKE_TRIES = 2  # 1.9.2 (P2b): a subscribe the host cancels because another one for the same chat came in meanwhile is made once more
 SUPER_KEY = "(super)"  # the key of the super agent chat in `guards` (it has no task)
+HELP_KEY = "(help)"  # 1.9.8: the key of the Help chat in `guards`: one chat, made on the first question, subscribed only while an answer runs
+HELP_KEEP = 90.0  # seconds the page may stay silent while an answer runs before the board lets the Help chat go (a closed tab never leaves it subscribed)
 KEEP_SHOWN = 120.0  # 1.7.45: seconds the rows keep the chat they showed after the connection went away, while it comes back and the chats are found again, so a task does not flash idle
 
 
@@ -276,7 +278,7 @@ class Job:
 
 
 # "": any state: a setting of the chat holds from its next turn; a Withdraw stops a running turn first (1.6.99); Try again and taking back a queued message are checked by the thread
-NEEDS = {"send": "idle", "steer": "busy", "queue": "busy", "stop": "busy", "confirm": "input", "answer": "input", "say": "input", "retake": "input", "config": "", "undo": "", "resume": "", "unqueue": "", "rewind": "idle", "relay": "", "super": "", "bgstop": "", "guard-on": ""}  # bgstop (B16): stop a shell that runs in the background; relay (1.8, autorun): the board wakes the agent or sends `/compact`; the chat must be idle or in error, which `_do` checks
+NEEDS = {"send": "idle", "steer": "busy", "queue": "busy", "stop": "busy", "confirm": "input", "answer": "input", "say": "input", "retake": "input", "config": "", "undo": "", "resume": "", "unqueue": "", "rewind": "idle", "relay": "", "super": "", "help": "", "helpstop": "", "bgstop": "", "guard-on": ""}  # bgstop (B16): stop a shell that runs in the background; relay (1.8, autorun): the board wakes the agent or sends `/compact`; the chat must be idle or in error, which `_do` checks
 
 
 class VsLink:
@@ -338,6 +340,10 @@ class VsLink:
         self.unpark_at = 0.0  # monotonic time of the last look for a queue the host left parked after a `/compact` that did not finish (1.9.6)
         self.unparked: Dict[str, Tuple[str, Optional[float]]] = {}  # chat -> (the id of the `/compact` turn whose parked queue the board started, when): once; a send that was refused is tried again after UNPARK_RETRY
         self.super_chat: Optional[Dict[str, str]] = None  # 1.8.1: the super agent chat the board owns ({session, chat}); it is kept subscribed while set; memory only (`superbrain` keeps it in a file)
+        self.help_chat: Optional[Dict[str, str]] = None  # 1.9.8: the Help chat ({session, chat}); subscribed only while `help_wanted` (an answer runs and the page still asks); memory only
+        self.help_making = False
+        self.help_seen = 0.0  # monotonic time of the page's last look at the Help chat
+        self.help_done = False  # the last turn of the Help chat ended: nothing is kept subscribed any more
         self.follow: Dict[str, Dict[str, Any]] = {}  # 1.8.2: task -> the second message of a chat made for a skill only a person starts (`chatnew.follow_up`), sent when the first turn is over; memory only
         self.follow_at = 0.0
         self.own: Optional[agenthost.Host] = None  # 1.8.x: the board's own agent host (made at the first open)
@@ -985,6 +991,67 @@ class VsLink:
             raise _reraise(job.error)
         return job.result
 
+    def _help_wanted(self) -> bool:
+        """1.9.8: the Help chat is kept subscribed only while an answer may be running: it is set, no look has seen its last turn end (`help_done`), and either its turn runs now or the page looked lately. A turn that ended and
+        that nobody looks at for HELP_KEEP seconds (a closed tab) is let go too. Nothing else holds it, so an idle board does no Help work. (Under the lock, or from a test.)"""
+        if not self.help_chat or self.help_done:
+            return False
+        held = self.chats.get(self.help_chat["chat"])
+        running = bool(held and isinstance(held.get("state"), dict) and held["state"].get("activeTurn"))
+        return running or time.monotonic() - self.help_seen < pace.scaled(HELP_KEEP)
+
+    def help_view(self) -> Optional[Dict[str, Any]]:
+        """1.9.8, from the cache: `{state, status, watched}` of the Help chat, or None when the link is not ready or no Help chat was made. Each look keeps the chat subscribed for HELP_KEEP seconds more; the look that sees the turn
+        ended lets it go (`help_done`), so the page stops asking and the board stops reading. `state` is None while the chat is not held (the page keeps what it has drawn)."""
+        with self.lock:
+            if not self.enabled or not self.ready or not self.help_chat:
+                return None
+            held = self.chats.get(self.help_chat["chat"])
+            state = copy.deepcopy(held["state"]) if held else None
+            status = ahp.status_name((self.sessions.get(self.help_chat["session"]) or {}).get("status"))
+            if state is not None and not state.get("activeTurn") and state.get("turns"):
+                self.help_done = True
+            elif not self.help_done:
+                self.help_seen = time.monotonic()
+            return {"state": state, "status": status, "watched": not self.help_done}
+
+    def help_forget(self) -> None:
+        """1.9.8: Start over: the next question makes a new chat. The old one is let go at the next look (it is no longer wanted)."""
+        with self.lock:
+            self.help_chat = None
+            self.help_done = False
+            self.dirty = True
+        self.wake.set()
+
+    def help_send(self, plan: Dict[str, Any], text: str) -> Dict[str, Any]:
+        """1.9.8: one turn for the Help chat, made on the first question (`plan`: {session, chat (both empty: make one), model, approve}); later questions go to the same chat. Raises Refused (`off`, `not-ready`, `not-idle`,
+        `unguarded`, `timeout`) or the host's error. The answer: {session, chat, turn}."""
+        why = self.create_blocked()
+        if why:
+            raise Refused(why)
+        job = Job("help", "", text, plan.get("model"), plan)
+        self.jobs.put(job)
+        self.wake.set()
+        job.done.wait()  # making the chat is never given up (an empty chat would be left); the page shows the stage meanwhile
+        if job.error is not None:
+            raise _reraise(job.error)
+        return job.result
+
+    def help_stop(self) -> Dict[str, Any]:
+        """1.9.8: stop the turn of the Help chat that runs. Refused `no-turn` when none does."""
+        why = self.create_blocked()
+        if why:
+            raise Refused(why)
+        job = Job("helpstop", "", "", None, {})
+        self.jobs.put(job)
+        self.wake.set()
+        if not job.done.wait(pace.scaled(JOB_WAIT)):
+            job.cancelled = True
+            raise Refused("timeout")
+        if job.error is not None:
+            raise _reraise(job.error)
+        return job.result
+
     def check(self, task: str, kind: str) -> str:
         """From the cache, so a page can say at once: why `kind` (send, steer, stop) cannot be done to the chat of this task now. Empty: it can. The thread looks again before it acts."""
         with self.lock:
@@ -1472,7 +1539,7 @@ class VsLink:
                     job = self.jobs.get(timeout=PERSON_POLL)
                 except queue.Empty:
                     continue
-                if isinstance(job, Job) and job.kind in ("create", "super"):
+                if isinstance(job, Job) and job.kind in ("create", "super", "help"):
                     threading.Thread(target=self._do_alone, args=(link, job), name="board-create", daemon=True).start()
                 elif isinstance(job, Job):
                     queues[self.lane_of(job.task)].put(job)
@@ -1610,6 +1677,8 @@ class VsLink:
             pairs += [(resource, None) for resource in self.expect]
             if self.super_chat:
                 pairs.append((self.super_chat.get("session"), self.super_chat.get("chat")))
+            if self.help_chat:
+                pairs.append((self.help_chat.get("session"), self.help_chat.get("chat")))
             return any(isinstance(resource, str) and session_id in self._ids_of(resource, chat) for resource, chat in pairs)
 
     def _sdk_of(self, session: str, chat: Any) -> Set[str]:
@@ -1661,6 +1730,8 @@ class VsLink:
         """(under the lock) the chat the task (or SUPER_KEY, or a task being made) is bound to now, or ''."""
         if key == SUPER_KEY:
             return str((self.super_chat or {}).get("chat") or "")
+        if key == HELP_KEY:
+            return str((self.help_chat or {}).get("chat") or "")
         binding = self.bound.get(key)
         if binding:
             return str(binding.get("chat") or "")
@@ -1759,7 +1830,7 @@ class VsLink:
     def _judged_here(self, key: str) -> bool:
         """The harness extension of the chat of `key` (a bound task, or the super agent) is connected now: its calls are judged whatever the host's settings say."""
         with self.lock:
-            binding = dict(self.super_chat) if key == SUPER_KEY and self.super_chat else dict(self.bound.get(key) or {})
+            binding = dict(self.super_chat) if key == SUPER_KEY and self.super_chat else dict(self.help_chat) if key == HELP_KEY and self.help_chat else dict(self.bound.get(key) or {})
         if not binding.get("session"):
             return False
         try:
@@ -1857,6 +1928,8 @@ class VsLink:
             items += [(str(item.get("name") or item["session"]), {"session": item["session"], "chat": item["chat"]}) for item in self.created if item.get("chat") and item.get("session")]
             if self.super_chat:
                 items.append((SUPER_KEY, dict(self.super_chat)))
+            if self._help_wanted():
+                items.append((HELP_KEY, dict(self.help_chat)))  # 1.9.8: judged like the super agent's chat, while it runs
             for key, binding in items:
                 held = self.chats.get(binding["chat"])
                 if not held or not isinstance(held.get("state"), dict):
@@ -1944,7 +2017,7 @@ class VsLink:
 
     def _guard_note(self, key: str, action: str, line: str, **facts: Any) -> None:
         """One line on the task's record (the super agent chat has no task). A record that cannot be written is not the guard's trouble."""
-        if key == SUPER_KEY:
+        if key in (SUPER_KEY, HELP_KEY):
             return
         try:
             with task_ops.locked(self.root, key) as data:
@@ -2497,26 +2570,31 @@ class VsLink:
                 made["initiator"] = initiator
         job.result = {"session": resource, "chat": chat, "initiator": initiator, "turn": str(action["turnId"])}
 
-    def _super(self, link: ahp.Connection, job: Job) -> None:
-        """1.8.1: one turn for the super agent chat. The chat is made with the custom agent (`agent.uri` in `createSession` and in the message), Allow all, no worktree; the model goes on the message.
+    def _super(self, link: ahp.Connection, job: Job, help_chat: bool = False) -> None:
+        """1.9.8: `help_chat`: the same for the Help chat (no custom agent, its own key and its own slot): made on the first question, the same chat for the next ones; a chat that was let go is taken back first.
+        1.8.1: one turn for the super agent chat. The chat is made with the custom agent (`agent.uri` in `createSession` and in the message), Allow all, no worktree; the model goes on the message.
         A chat that exists must have no running turn (`not-idle`). The chat is kept subscribed (`super_chat`), so the board reads the reply from the cache."""
         plan = job.plan or {}
         if job.cancelled:
             raise Refused("timeout")
-        if self._unguarded(link, SUPER_KEY):  # (hook extension) the super agent's chat is judged like any other
+        key = HELP_KEY if help_chat else SUPER_KEY
+        if self._unguarded(link, key):  # (hook extension) the super agent's chat is judged like any other
             raise Refused("unguarded")
-        agent = {"uri": str(plan["agent"])}
+        agent = None if help_chat else {"uri": str(plan["agent"])}
         resource, chat = str(plan.get("session") or ""), str(plan.get("chat") or "")
         stub: Optional[Dict[str, Any]] = None
         wait = None if getattr(link, "reading", lambda: False)() else ahp.create_timeout()  # 1.8.7: making the chat waits for VS Code with no limit
         if not resource or not chat:
             with self.lock:
-                if self.super_making:
+                if (self.help_making if help_chat else self.super_making):
                     raise Refused("not-idle")  # one super agent chat is being made already: a second would be made beside it
-                self.super_making = True
+                if help_chat:
+                    self.help_making = True
+                else:
+                    self.super_making = True
             try:
                 resource = "ahp-session:/" + str(uuid.uuid4())
-                link.call("createSession", {"channel": resource, "provider": ahp.LOCAL_PROVIDER, "workingDirectories": [ahp.folder_uri(self.root)], "agent": agent,
+                link.call("createSession", {"channel": resource, "provider": ahp.LOCAL_PROVIDER, "workingDirectories": [ahp.folder_uri(self.root)], **({"agent": agent} if agent else {}),
                                             "config": {"isolation": "folder", "mode": "interactive", "autoApprove": str(plan.get("approve") or judgeguard.DEFAULT)}}, timeout=wait)
                 state = link.subscribe(resource, timeout=wait)
                 chat = str(state.get("defaultChat") or "")
@@ -2525,7 +2603,10 @@ class VsLink:
                 held = {"state": ahp.trimmed(link.subscribe(chat, timeout=wait)), "tool_at": ""}
             finally:
                 with self.lock:
-                    self.super_making = False
+                    if help_chat:
+                        self.help_making = False
+                    else:
+                        self.super_making = False
             stub = {"resource": resource, "provider": ahp.LOCAL_PROVIDER, "title": "", "status": ahp.IN_PROGRESS, "defaultChat": chat, "chats": [{"resource": chat}],
                     "workingDirectories": [ahp.folder_uri(self.root)], "modifiedAt": ahp.utc_stamp()}
             with self.lock:
@@ -2538,21 +2619,30 @@ class VsLink:
             with self.lock:
                 held = self.chats.get(chat)
                 known = self.sessions.get(resource)
-            if held is None:
+            if held is None and help_chat:
+                held, _full = self._take_chat(link, chat)  # the Help chat is let go when its answer ended: taken back for the next question, with its session
+                with self.lock:
+                    sessions = set(self.sess)
+                self._subscribe_sessions(link, sessions | {resource})
+            elif held is None:
                 held = {"state": ahp.trimmed(link.subscribe(chat)), "tool_at": ""}
                 with self.lock:
                     self.chats[chat] = held
                     self._caught_up(link, chat, held["state"])
             with self.lock:
-                busy = bool(held["state"].get("activeTurn")) or ahp.status_name((known or {}).get("status")) in ("busy", "input")
+                busy = bool(held["state"].get("activeTurn")) or (not help_chat and ahp.status_name((known or {}).get("status")) in ("busy", "input"))  # the Help chat is judged by its own turn: the host's list may say busy a while after it ended
             if busy:
                 raise Refused("not-idle")
-        message: Dict[str, Any] = {"text": job.text, "origin": {"kind": "user"}, "agent": agent}
+        message: Dict[str, Any] = {"text": job.text, "origin": {"kind": "user"}, **({"agent": agent} if agent else {})}
         if job.model:
             message["model"] = job.model
         action = {"type": "chat/turnStarted", "turnId": str(uuid.uuid4()), "startedAt": ahp.utc_stamp(), "message": message}
         with self.lock:
-            self.super_chat = {"session": resource, "chat": chat}
+            if help_chat:
+                self.help_chat = {"session": resource, "chat": chat}
+                self.help_done, self.help_seen = False, time.monotonic()
+            else:
+                self.super_chat = {"session": resource, "chat": chat}
         if job.cancelled:  # the page was told it timed out while the chat was being made: keep the chat, send nothing (no spend nobody waits for)
             raise Refused("timeout")
         link.dispatch(chat, action)
@@ -2566,8 +2656,19 @@ class VsLink:
             chatlive.stamp(held, action, int(time.time() * 1000))
             held["rev"] = held.get("rev", 0) + 1
             self.dirty = True
-        self._guard_clear(SUPER_KEY)
+        self._guard_clear(key)
         job.result = {"session": resource, "chat": chat, "turn": str(action["turnId"])}
+
+    def _help_stop(self, link: ahp.Connection, job: Job) -> None:
+        """1.9.8: cancel the turn of the Help chat that runs (the chat is held while it runs, so the active turn is read from the cache)."""
+        with self.lock:
+            binding = dict(self.help_chat or {})
+            held = self.chats.get(binding.get("chat", ""))
+            active = held["state"].get("activeTurn") if held and isinstance(held["state"].get("activeTurn"), dict) else None
+        if not active or not active.get("id"):
+            raise Refused("no-turn")
+        link.dispatch(binding["chat"], {"type": "chat/turnCancelled", "turnId": active["id"], "duration": elapsed_ms(active.get("startedAt"))})
+        job.result = {"stopped": True}
 
     def _gate(self, task: str) -> threading.RLock:
         with self.lock:
@@ -2580,6 +2681,10 @@ class VsLink:
                 return self._create(link, job)
             if job.kind == "super":
                 return self._super(link, job)
+            if job.kind == "help":
+                return self._super(link, job, help_chat=True)
+            if job.kind == "helpstop":
+                return self._help_stop(link, job)
             if job.kind == "guard-on":
                 return self._guard_turn_on(link, job)
             if job.cancelled:
@@ -3298,6 +3403,8 @@ class VsLink:
             wanted.update({item["chat"]: item["session"] for item in self.created if item.get("chat")})  # a chat the board just made stays subscribed until its task is bound
             if self.super_chat:
                 wanted[self.super_chat["chat"]] = self.super_chat["session"]  # 1.8.1: the super agent chat, so its replies are read from the cache
+            if self._help_wanted():
+                wanted[self.help_chat["chat"]] = self.help_chat["session"]  # 1.9.8: the Help chat, only while an answer runs and the page asks
             kept_for_other = set(wanted)
             spare = self._spare(live, waits, now, wall, kept_for_other) if idle else {}  # 1.9.2 (final): the idle chats held now that stay: the newest few, the ones that wait for the person first
             wanted.update({binding["chat"]: binding["session"] for binding in spare.values()})

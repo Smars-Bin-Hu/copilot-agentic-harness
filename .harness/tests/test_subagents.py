@@ -453,6 +453,19 @@ class AutorunTests(SubCase):
         self.refusal_of(self.call(model="m"))
         self.assertEqual((self.run_state()["state"], self.run_state()["stopped"]["why"]), ("off", "budget"))
 
+    def test_a_limit_changed_while_the_run_is_on_counts_at_the_next_call(self) -> None:
+        """1.9.7 (the person asked): raised while the run is on, the next worker call goes through; lowered under what was spent, the next call ends the run with `budget`."""
+        self.prepare()
+        self.on()
+        self.set(credits=4)
+        self.spend(main=2.0, sub=1.0)
+        self.set(credits=10)
+        self.assertEqual(self.call(model="m"), {}, "raised: the run goes on, nothing is refused")
+        self.assertEqual(self.run_state()["state"], "on")
+        self.set(credits=2)
+        self.refusal_of(self.call(model="m"))
+        self.assertEqual((self.run_state()["state"], self.run_state()["stopped"]["why"]), ("off", "budget"))
+
     def test_a_run_that_began_with_its_own_limit_is_still_read(self) -> None:
         self.prepare()
         self.on()

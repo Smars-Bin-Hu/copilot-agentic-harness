@@ -143,7 +143,7 @@ These numbers come from Copilot's own session records on one development compute
 | Claude Sonnet 5.5 | 200 | 10 | 250 | 1,000 |
 | Claude Haiku 5.5 | 10 | 1 | 12.5 | 50 |
 
-**A price step.** Claude Haiku 5.5 charges five times as much for the whole call when its input is over 100,000 tokens (24 such calls in the records; none in a chat whose window was 100,000, where Copilot compacts by itself at 82,000 to 96,000). Claude Sonnet 5.5 has no step up to 200,000 tokens; there is no record over 200,000. The rules keep the step in `price_steps` (Haiku: 100,000 tokens, five times) and the margin in `price_step_margin` (20,000). Since 1.9.6 the rules hold the Sonnet output price at 1,000 (they said 500; the session records bill 1,000).
+**A price step.** Claude Haiku 5.5 charges five times as much for the whole call when its input is over 100,000 tokens (24 such calls in the records; none in a chat whose window was 100,000, where Copilot compacts by itself at 82,000 to 96,000). Claude Sonnet 5.5 has no step up to 200,000 tokens; there is no record over 200,000. The rules keep the step in `price_steps` (Haiku: 100,000 tokens, five times) and the margin in `price_step_margin` (20,000). Since 1.9.6 the rules hold the Sonnet output price at 1,000 (they said 500; the session records bill 1,000, checked on 332 calls) and the Opus output price at 2,000, twice Sonnet as its read and write prices are (the records have no Opus call to check it). The price on the slider and in the report moves with it; no choice of model changes.
 
 **How large a prompt was** (main agent, Claude Sonnet 5.5): the first call of a chat about 55,000 tokens; half of all calls under 64,000; nine in ten under 94,000.
 
@@ -198,12 +198,14 @@ From Copilot's session records on one development computer (2026-11-26: 608 sess
 | The first call of a chat with the default agent | about 52,000 tokens, of which about 30,000 are the definitions of 54 tools |
 | The same with a short list of tools (16 tools; measured with real Copilot through the board's own agent host) | about 31,000 tokens: 21,000 fewer on every call |
 | The same for the super agent's chat (5 tools) | about 19,000 tokens |
+| The first call of a worker (1.9.6) | 40,311 tokens with the full list of 51 tools, 8,023 with the short list of 9 (read, search, edit, execute) |
+| The first call of a reviewer | about 7,500 tokens |
 | Tools the main agent ever called in the records | 29; 12 of them made 99% of 7,613 tool calls |
 | Text the harness itself adds (`AGENTS.md`, the instruction file, the names and descriptions of 35 skills) | about 6,600 tokens (worked out from the file sizes) |
 | The first call of a subagent (9 tools) | about 7,700 tokens |
 | One run of a subagent | 3 model calls and about 3 credits at the median; one run in ten took 10 calls or more and 11 to 12 credits |
 
-The fixed start moves with the Copilot version: about 38,000, 55,000 and 51,000 tokens on three versions seen.
+The fixed start moves with the Copilot version: about 38,000, 55,000 and 51,000 tokens on three versions seen. Main chats measured 52,000 to 61,000 in the 1.9.6 lab. Since 1.9.6 the board measures the fixed start of each chat at its first call and uses 58,000 for a main chat that has none measured (taskmain 31,000, worker 40,000, reviewer 7,500).
 
 **The five minutes**
 
@@ -247,16 +249,22 @@ The harness decides these things itself and logs what it did. It does not ask yo
 | 3. Model, thinking effort and window | Built: you set a level ([the brain slider](02-features.md#how-hard-the-agent-thinks-the-brain-slider)); the harness picks the model, the effort and the window. A default by the kind of task (below), medium effort, no Opus below Smart. A stronger model is taken when a change costs nothing more: a new chat or a cold cache, usually where one stage ends and the next begins | not measured |
 | 4. Inside a turn | Rules for the agent: large output to a file, one command for a batch of queries, a subagent for a lookup that explores | one such lookup: about 3 credits in a subagent, several times that in a large main chat |
 
+**Workers already have the short list** (1.9.6): a worker starts with read, search, edit and execute and the tool packs the task has open, so its fixed start is about 8,000 tokens, not 40,000. The main chat's short list is not built.
+
 The shares cannot be added. Together they come to about 71% on that task (56% to 74% when the two guesses of the estimate move). **All of this assumes that nothing is lost when a chat is replaced, which is not measured.** The design is in [05](05-design.md#the-cost-of-a-long-task-four-layers-planned).
 
-**The two lines.** Both are counted in tokens of history (the context above the fixed start), never as a share of the window. Both rest on R, what a new chat must read again before it can work.
+**The two lines.** Both are counted in tokens of the **message part**: what the chat holds beyond its own fixed start, never as a share of the window. The fixed start cannot be compacted away, and both a compaction and a new chat pay it again, so what the lines compare is the message part. Both rest on R, what a new chat must read again before it can work, and on F, the fixed start of this chat (measured at its first call; 58,000 for a main chat that has none measured).
 
-| Line | Value | With the default R of 18,000 |
+| Line | Value | With the default R of 18,000 and F of 58,000 |
 | --- | --- | --- |
-| Re-open (cold chat) | the larger of 2 × R and 60,000 | 60,000 |
-| Compaction (warm chat) | 2.5 × R + 55,000 | 100,000 |
+| Re-open (cold chat) | the larger of 2 × R and F | 58,000 |
+| Compaction (warm chat) | 2.5 × R + F | 103,000 |
 
-R cannot be known in advance. The harness takes what the newest chat of the task held at its first call, less the fixed start; with no chat yet, 18,000; never less than the size of the task's own files. The lines are set high so that a wrong R does not turn the decision on a small chat, where little can be saved anyway. A new chat also needs a good handover: `TASK.md` written since the last turn began. Without it the cold chat is kept. That mark says the state was written, not that it is complete. The board never moves a chat while autorun runs or while the agent works, and messages you type in the VS Code editor do not go through it.
+Before 1.9.6 the two numbers were fixed (60,000 and 55,000), about the size of F at the time. A `compact_plus` or `new_floor` you write in the policy still wins over F.
+
+R cannot be known in advance. The harness takes what the newest chat of the task held at its first call, less the fixed start; with no chat yet, 18,000; never less than the size of the task's own files. The lines are set high so that a wrong R does not turn the decision on a small chat, where little can be saved anyway. A new chat also needs a good handover: `TASK.md` written since the last turn began. Without it the cold chat is kept. That mark says the state was written, not that it is complete. The board never moves a chat while the agent works, and messages you type in the VS Code editor do not go through it. Under autorun it moves a chat in two cases only: autorun's own wake of a chat that has gone cold (below) and a chat whose gate does not start; a message of yours into an autorun chat is never moved.
+
+**Autorun and the lines** (1.9.6). Start compacts the chat only when it is warm and over the compaction line; a chat that is only its fixed start, or a cold one, is not compacted (a compaction there removes nothing and costs a turn). A wake of autorun on a chat that has gone cold (after waiting for your answers, or a long idle) goes to a new chat with the hand-over when the message part is over the re-open line and `TASK.md` is up to date; the new chat writes F + R, the old one would be written again whole. A cold chat is never compacted. During the run, the pit stop compacts at the percent of the Subagents window, which is a percent of the message part.
 
 **Defaults by the kind of task**
 
@@ -264,11 +272,13 @@ R cannot be known in advance. The harness takes what the newest chat of the task
 | --- | --- | --- |
 | Development, knowledge base, design | Claude Sonnet | 200,000 |
 | Root cause analysis | Claude Sonnet; reading logs goes to a subagent on Claude Haiku | 200,000 |
-| Questions and answers | Claude Haiku | 200,000 |
+| Questions and answers | Claude Haiku | 100,000 (its price steps up over 100,000 tokens; 1.9.6) |
 
-This is the level **Off**. **Deep** keeps the model and raises the effort to high. **Smart** takes Claude Opus at the next cheap moment. **Max** takes Claude Opus with high effort at once. The level stays until you change it.
+This is the level **Off**, and since 1.9.6 also what New task starts on when no model was picked before: the model you last picked, else the default of the kind (Copilot Fusion is never the default). **Deep** keeps the model and raises the effort to high. **Smart** takes Claude Opus at the next cheap moment. **Max** takes Claude Opus with high effort at once. The level stays until you change it.
 
-**The window.** The price follows the tokens, not the window. The window sets how far a chat can grow and when Copilot compacts by itself; inside a turn that is the only brake there is. So the default is the smaller window. A new chat, or a chat that changes model, gets the window of 1,000,000 tokens when what it holds once it can work (the fixed start and R, as the task's newest chat measured it) is over 100,000, or after Copilot had to compact the task's chats twice in one stage because the window was full; the count starts again after the next approval. A chat that goes on on its model keeps its window. A new chat does not carry the old history, so the size of the old chat does not matter for this. When a model has no 1,000,000 window, it gets its largest. **A model with a price step (Claude Haiku) opens on its small window, 100,000, whatever the start reads back, and on the large one only when the stage was compacted twice**: a message that names no size is given the size under the step, because the host would open Haiku on 1,000,000 and charge five times over 100,000. A warm Haiku chat that is on a larger window with no such reason is compacted when it holds 80,000 tokens (the step less 20,000), before the next call crosses the step. The window in the task head is the prompt limit Copilot itself works with (`maxPromptTokens`: 200,000 for a 200K chat, 100,000 for a 100K one), and it does not change at `/compact`.
+**The window.** The price follows the tokens, not the window. The window sets how far a chat can grow and when Copilot compacts by itself; inside a turn that is the only brake there is. So the default is the smaller window. A new chat, or a chat that changes model, gets the window of 1,000,000 tokens when what it holds once it can work (the fixed start and R, as the task's newest chat measured it) is over 100,000, or after Copilot had to compact the task's chats twice in one stage because the window was full; the count starts again after the next approval. A chat that goes on on its model keeps its window. A new chat does not carry the old history, so the size of the old chat does not matter for this. When a model has no 1,000,000 window, it gets its largest. **A model with a price step (Claude Haiku) opens on its small window, 100,000, whatever the start reads back, and on the large one only when the stage was compacted twice**: a message that names no size is given the size under the step, because the host would open Haiku on 1,000,000 and charge five times over 100,000. A warm Haiku chat that is on a larger window with no such reason is compacted when it holds 80,000 tokens (the step less 20,000), before the next call crosses the step. The window in the task head is the prompt limit Copilot itself works with (`maxPromptTokens`: 200,000 for a 200K chat, 100,000 for a 100K one; the output limit is not part of it), and it does not change at `/compact`.
+
+**A new chat always names a model** (1.9.6). Every place that makes a chat takes its model from one rule: your pick, else the level of the task on a fresh chat, else the task's own model, else the default of its kind. A chat made with no model named runs on whatever the host chooses, so the cost of its first call is not yours to set; with a model named, the first call of a Claude Haiku chat for a question-and-answer task cost 0.688 credits in the lab, on a 100,000-token window. When a task head shows a model different from the one asked for, it shows a red ⚠ with both names.
 
 ### Which model and effort each level uses, and why
 
@@ -345,7 +355,8 @@ The three subagent switches are in [02 Features](02-features.md#the-three-switch
 | A reviewer | always the strong tier (Opus), whatever the level and with autorun on or off; the routing never lowers it. With no strong model listed: the flow model, raised to the strongest model a worker of this run ran on | The checker is the one place to spend; its start is small (about 7,500 tokens) |
 
 - **How it is held.** The agent names a model when it calls a worker or a reviewer (since 1.9.6 also with autorun off, from the model list the board saved in `.harness/runtime/host-models.json`; in mode `me` nothing is checked). A call that names none, or another one, is refused with the model to use, and the agent calls again. Only the model is checked: a worker's thinking level is not something the call can set.
-- **When the main chat is compacted**: at the point where the board would compact a warm chat before a message (the fixed start, plus 2.5 times what a new chat of the task reads back, plus 55,000 tokens), as a percent of the chat's window, 1 to 95. On a 200,000-token window with the defaults that is 78%; on 1,000,000 it is 16%. With the window not known, the policy's `compact_percent` holds.
+- **When the main chat is compacted**: at the point where the board would compact a warm chat before a message (2.5 times what a new chat of the task reads back, plus the fixed start), as a percent of the message part of the window (the window less the fixed start), 1 to 95. On a 200,000-token window with the defaults that is 73%; on 1,000,000 it is 11%. The number you set in the Subagents window is a cap on the message part too. With the window not known, the policy's `compact_percent` holds. A compaction that did not work is tried again at the next idle moment, once; then the run card says so and the board asks no more in that run. A message queued behind a compaction runs before the next try.
+- **A worker's tools** (1.9.6): `read`, `search`, `edit` and `execute`, plus the tool packs the task has open (a pack's program runs from the terminal; a pack that brings an MCP server adds it to the worker's agent file). This takes a worker's first call from about 40,000 tokens to about 8,000.
 - **When the model changes**: at the start of the run. The chat is handed over at that moment anyway, so the change costs no extra cold read. While the run goes on, every relay keeps the chat's model. When it has ended, the board's own routing takes the chat to the model of its level at the next cheap moment, as for any message.
 
 Not known yet: whether the questions a lighter main agent collects for the end are as good as those of the stronger model.

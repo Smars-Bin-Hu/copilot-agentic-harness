@@ -118,6 +118,33 @@ class ItemTests(unittest.TestCase):
         self.assertTrue(reviewcheck.check(self.root, self.task, "VERDICT: FAIL\nit is all wrong")["invalid"])
 
 
+class LaterTests(ItemTests):
+    """1.9.6 (Q17): the `Later:` block of a middle checkpoint's answer."""
+
+    def test_the_block_is_cut_from_the_answer_and_its_bullets_are_the_items(self) -> None:
+        main, items = reviewcheck.split_later("VERDICT: PASS\n- a.md:1 ok\n\nLater:\n- one | step 4\n  runs on\n- T2 not met\n")
+        self.assertEqual(main, "VERDICT: PASS\n- a.md:1 ok\n")
+        self.assertEqual(items, ["one | step 4 runs on", "T2 not met"])
+        self.assertEqual(reviewcheck.split_later("VERDICT: PASS\n- a:1 x"), ("VERDICT: PASS\n- a:1 x", []))
+        self.assertEqual(reviewcheck.split_later("VERDICT: PASS\n**Later:** step 5 is missing")[1], ["step 5 is missing"])
+
+    def test_the_findings_of_a_fail_do_not_include_the_later_block_when_asked(self) -> None:
+        self.write("REQ.md", REQ)
+        self.write("a.md", "1\n")
+        answer = "VERDICT: FAIL\n- a.md:1 wrong | basis: T1\n\nLater:\n- nowhere.md:9 whole | basis: T1"
+        self.assertEqual(reviewcheck.check(self.root, self.task, answer, later=True)["kept"], 1)
+        self.assertEqual(len(reviewcheck.check(self.root, self.task, answer, later=True)["dropped"]), 0)
+        self.assertEqual(len(reviewcheck.check(self.root, self.task, answer)["dropped"]), 1)
+
+    def test_an_item_must_name_a_step_after_the_checkpoint_or_a_requirement_item_the_steps_do_not_name(self) -> None:
+        self.write("REQ.md", REQ)
+        segment = [{"n": 1, "text": "patch the ledger [T1]", "files": ["a.md"]}]
+        kept, rejected = reviewcheck.later_check(self.root, self.task, ["x | step 3", "y | 步骤 2", "z | R1 not run", "w | T1 again", "v | 第 4 步", "nothing named", "step 1 is odd"], 1, segment)
+        self.assertEqual(kept, ["x | step 3", "y | 步骤 2", "z | R1 not run", "v | 第 4 步"])
+        self.assertEqual(rejected, ["w | T1 again", "nothing named", "step 1 is odd"])
+        self.assertEqual(reviewcheck.later_check(self.root, self.task, ["T9 is made up"], 1, segment), ([], ["T9 is made up"]), "an item REQ.md does not have is no anchor")
+
+
 class GateTests(ReviewCase):
     def job_with_runs(self) -> None:
         self.job()

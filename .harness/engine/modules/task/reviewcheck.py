@@ -7,13 +7,17 @@
                 dropped; a FAIL with no finding left is invalid (the check is given back, up to a limit)
 
 A REQ.md without numbered items is checked as before: only `file:line` is looked at.
+
+1.9.6 (Q17): the reviewer of a middle checkpoint judges only its own steps. What belongs to the whole task or to a later step goes in a closing block `Later:` (bullets). It is not a FAIL:
+  split_later   the answer without that block, and the bullets of the block
+  later_check   each bullet must name a requirement item (`T2`) or a step (`step 4`) outside the steps of the checkpoint, else the script reads it as a finding
 """
 
 from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from core import tasks
 
@@ -59,6 +63,60 @@ def done_items(root: Path, task: str) -> Dict[str, Any]:
         for number, env in _RUN_ENV.findall(line):
             found["envs"][f"R{int(number)}"] = env.upper()
     return found
+
+
+_LATER = re.compile(r"^[\s#>*_-]*Later\s*[:：][\s*_]*(.*?)[\s*_]*$", re.IGNORECASE)
+_STEP_CITE = re.compile(r"(?:\bsteps?\s*#?\s*(\d{1,3})|步骤\s*(\d{1,3})|第\s*(\d{1,3})\s*步)", re.IGNORECASE)
+LATER_ITEMS = 12
+LATER_SHOWN = 300
+
+
+def split_later(answer: str) -> Tuple[str, List[str]]:
+    """`(answer without the Later block, the items of the block)`. The block starts at a line `Later:` and runs to the end; its items are the bullets (a line that runs on belongs to the bullet before),
+    else the lines after it, else what stands on the `Later:` line itself. No such line: `(answer, [])`."""
+    lines = answer.splitlines()
+    for number, line in enumerate(lines):
+        found = _LATER.match(line)
+        if not found:
+            continue
+        rest = lines[number + 1:]
+        items: List[str] = []
+        going = False
+        for text in rest:
+            bullet = _BULLET.match(text)
+            if bullet:
+                items.append(bullet.group(1).strip())
+                going = True
+            elif going and text.strip():
+                items[-1] += " " + text.strip()
+            else:
+                going = False
+        if not items:
+            items = [text.strip() for text in rest if text.strip()]
+        if not items and found.group(1):
+            items = [found.group(1).strip()]
+        return "\n".join(lines[:number]), [item[:LATER_SHOWN] for item in items if item][:LATER_ITEMS]
+    return answer, []
+
+
+def later_check(root: Path, task: str, items: List[str], after: int, segment: List[Dict[str, Any]]) -> Tuple[List[str], List[str]]:
+    """`(kept, rejected)` of the `Later:` items of a middle checkpoint after step `after`, whose own steps are `segment`. An item is kept when it names a step later than `after`
+    (`step 4`, `步骤 4`, `第 4 步`) or a requirement item of REQ.md that no step of the segment names (`T2`). One that names neither is a finding in disguise: rejected."""
+    known = done_items(root, task)
+    exists = set(known["T"]) | set(known["R"]) | set(known["A"])
+    own: set = set()
+    for step in segment:
+        own |= {f"{group}{int(number)}" for group, number in _CITED.findall(f"{step.get('text', '')} {' '.join(step.get('files') or [])}")}
+    kept: List[str] = []
+    rejected: List[str] = []
+    for item in items:
+        steps = [int(number) for found in _STEP_CITE.findall(item) for number in found if number]
+        named = {f"{group}{int(number)}" for group, number in _CITED.findall(item)}
+        if any(number > after for number in steps) or (named & exists) - own:
+            kept.append(item)
+        else:
+            rejected.append(item)
+    return kept, rejected
 
 
 def has_run(root: Path, task: str, env: str) -> bool:
@@ -161,8 +219,10 @@ def place_lines(root: Path, task: str, name: str) -> int:
     return best
 
 
-def check(root: Path, task: str, answer: str, items: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """The findings of a FAIL as a script sees them. `dropped`: each with its text and why. `invalid`: no finding is left."""
+def check(root: Path, task: str, answer: str, items: Optional[Dict[str, Any]] = None, later: bool = False) -> Dict[str, Any]:
+    """The findings of a FAIL as a script sees them. `dropped`: each with its text and why. `invalid`: no finding is left. `later`: the answer is of a middle checkpoint, whose `Later:` block is not a finding."""
+    if later:
+        answer = split_later(answer)[0]
     items = items if items is not None else done_items(root, task)
     after = set(items["A"])
     dropped, kept = [], 0

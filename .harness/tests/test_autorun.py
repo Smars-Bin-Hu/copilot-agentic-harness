@@ -63,11 +63,18 @@ class AutorunCase(TaskCase):
                 done += 1
         (self.task / "TODO.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
+    def start_args(self) -> list:
+        """1.9.6: with steps open a check names its checkpoint: the one that is checked now."""
+        from modules.task import taskreview
+
+        found = taskreview.current(taskreview.checkpoints(self.root, TASK, tasks.read(self.root, TASK), walk=False))
+        return ["--checkpoint", str(found["after"])] if found else []
+
     def pass_review(self) -> None:
         """One check that passed on the result as it is now."""
         from modules.task import taskreview
 
-        self.run_cli("task", "review", "start")
+        self.run_cli("task", "review", "start", *self.start_args())
         taskreview.record(self.root, TASK, "VERDICT: PASS\n")
 
 
@@ -362,7 +369,7 @@ class StopTests(AutorunCase):
         self.on()
         (self.task / "TODO.md").write_text("# TODO\n\n- [x] first [check]\n- [ ] second\n", encoding="utf-8")
         for _ in range(3):  # n + 2
-            self.run_cli("task", "review", "start")
+            self.run_cli("task", "review", "start", *self.start_args())
             taskreview.record(self.root, TASK, "VERDICT: FAIL\n- DEV/notes.md:1 the rows are wrong | basis: REQ.md\n")
         output = self.stop()
         self.assertEqual(output.get("decision"), "block", output)
@@ -384,7 +391,7 @@ class StopTests(AutorunCase):
         self.on()
         (self.task / "TODO.md").write_text("# TODO\n\n- [x] first [check]\n- [ ] second\n", encoding="utf-8")
         for _ in range(3):  # n + 2
-            self.run_cli("task", "review", "start")
+            self.run_cli("task", "review", "start", *self.start_args())
             taskreview.record(self.root, TASK, "VERDICT: FAIL\n- DEV/notes.md:1 the rows are wrong | basis: REQ.md\n")
         self.stop()
         self.assertEqual(self.data()["review"]["parked_at"], [1])
@@ -464,12 +471,12 @@ class StopTests(AutorunCase):
         self.dev("notes.md", "v1\n")
         self.tick(2)
         for _ in range(3):  # n + 2
-            self.run_cli("task", "review", "start")
+            self.run_cli("task", "review", "start", *self.start_args())
             taskreview.record(self.root, TASK, "VERDICT: FAIL\n- DEV/notes.md:1 x | basis: REQ.md\n")
         self.assertEqual(autorun.on_stop(self.root, TASK), None)  # not in autorun: nothing is written
         self.assertNotIn("parked_at", self.data()["review"])
         self.assertEqual(self.questions(), [])
-        self.assertTrue(self.refused("task", "review", "start"), "the limit refuses a new check: the person decides (More checks / Waive checks)")
+        self.assertTrue(self.refused("task", "review", "start", *self.start_args()), "the limit refuses a new check: the person decides (More checks / Waive checks)")
 
     def test_a_handoff_parks_the_step_it_belongs_to_and_asks_what_to_run(self) -> None:
         self.prepare()
@@ -837,7 +844,7 @@ class CheckpointBarrierTests(AutorunCase):
         self.todo("x", " ", " ")
         self.dev("notes.md", "v1\n")
         for _ in range(3):
-            self.run_cli("task", "review", "start")
+            self.run_cli("task", "review", "start", *self.start_args())
             autorun.taskreview.record(self.root, TASK, "VERDICT: FAIL\n- REQ.md:1 the rows are wrong | 依据：REQ.md:1")
         data = self.data()
         info = autorun.taskreview.summary(self.root, TASK, data)

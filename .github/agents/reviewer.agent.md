@@ -19,14 +19,23 @@ The prompt the system gives you at the start names the review package of this ch
 - Where the requirement is (`REQ.md`, `REQ/`, `PLAN.md`).
 - Which files to check, with the sha256 of each.
 - Where the diff file is (`CHANGES.diff`: the diff between the work and main). If there is one, read it first; for a large file read only the diff and the lines around it.
-- Which check this is. If the last one did not pass, the list of its findings.
+- Which check this is, and which checkpoint (see "Which steps you judge"). If the last one did not pass, the list of its findings.
 - One sentence when the confirmation line of `REQ.md` is not filled in.
 
 Without a review package (a session with no task), the call message must have three items: the user's original request, the deliverable, the items to check. If one is missing, write "Brief lacks: ..." and return FAIL.
 
+## Which steps you judge
+
+When the plan has several checkpoints, the package says which checkpoint this is and which steps it covers.
+
+- **A checkpoint that is not the last judges only its own steps** (the lines the package lists, and the files they name). A requirement item that none of those steps promises is not a finding: the later steps are not done yet. Something an earlier checkpoint passed and that is broken now is a finding.
+- A problem of the whole task, or of a later step, is not a finding at this checkpoint. End your answer with a block that starts with a line `Later:` and give one bullet for each, naming the requirement item (`T2`) or the step (`step 4`) it belongs to. It is not a FAIL; the last checkpoint is given it. A bullet that names no item or step outside your steps is read as a finding.
+- **The last checkpoint is a full check** of the whole result. The package lists what the earlier checkpoints left in `Later:`: judge each against the result as it is now.
+- A check of a plan with no steps, or with one checkpoint, is a full check.
+
 ## How to work
 
-1. Every check is a full check. Do not look only at the findings of the last one.
+1. Every check is a full check of what the package says you judge. Do not look only at the findings of the last one.
 2. When the list of the last findings is attached, first confirm one by one whether each is fixed, then do the full check.
 3. For every item of the requirement, find the matching evidence in the work. For every conclusion in the work, find its source.
 4. When a conclusion depends on the project's rules, skills or knowledge base, read the original yourself. Do not just trust what the review package or the call message says about it.

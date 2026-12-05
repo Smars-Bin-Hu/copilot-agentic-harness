@@ -51,7 +51,7 @@ class ModelCase(DirectCase):
 class CallerWalk(ModelCase):
     """Every call of `link.create` in the engine is a place that makes a chat for a task. A new one must be added here, and to the tests below."""
 
-    EXPECTED = {("boardserve.py", "skill"), ("boardserve.py", "placed"), ("boardserve.py", "create"), ("superdirect.py", "send")}
+    EXPECTED = {("boardserve.py", "skill"), ("boardserve.py", "placed"), ("boardserve.py", "create"), ("superdirect.py", "send"), ("vslink.py", "_move_chat")}
 
     def test_every_caller_of_link_create_is_known(self) -> None:
         found = set()
@@ -59,9 +59,18 @@ class CallerWalk(ModelCase):
             tree = ast.parse(path.read_text(encoding="utf-8"))
             for func in [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]:
                 for call in [node for node in ast.walk(func) if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "create"]:
-                    if "link" in ast.unparse(call.func.value):
+                    owner = ast.unparse(call.func.value)
+                    if "link" in owner or (path.name == "vslink.py" and owner == "self"):  # the link's own new chat (review round 1: the walk missed `self.create` in vslink.py)
                         found.add((path.name, func.name))
         self.assertEqual(found, self.EXPECTED)
+
+    def test_the_move_to_a_new_chat_takes_its_model_from_the_one_function(self) -> None:
+        """Review round 1 (1.9.6): `_move_chat` (the gate move, Q4, and the cold move, Q7) used `thinkfacts.pick`, which gives None in mode `me` for a task with no model of its own."""
+        tree = ast.parse((ENGINE / "modules" / "task" / "vslink.py").read_text(encoding="utf-8"))
+        move = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "_move_chat")
+        called = {ast.unparse(node.func) for node in ast.walk(move) if isinstance(node, ast.Call)}
+        self.assertIn("thinkfacts.new_chat_model", called)
+        self.assertNotIn("thinkfacts.pick", called)
 
     def test_super_reply_to_a_task_with_no_chat_has_a_model_the_kind_default(self) -> None:
         self.vs.bound_ok = False

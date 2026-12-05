@@ -290,6 +290,18 @@ class PitTests(RelayCase):
         self.assertEqual((run["state"], run["compact_try"], "compact-failed" in run["warnings"], run["pit"]), ("on", {"failed": 2}, True, None))
         self.assertEqual([text for text, _ in self.sent].count("/compact"), 2)
 
+    def test_a_compaction_that_was_cancelled_or_ended_in_an_error_does_not_end_the_run(self) -> None:
+        """Review round 1 (1.9.6): the last turn is the `/compact` itself; its `cancelled` or `error` is not the person's Stop and not an error of the run."""
+        for number, result in enumerate(("cancelled", "error")):
+            self.set_run(state="on", pit=None, compact_try={})
+            at = number * 1000
+            self.look(chat(percent=75, running=True), "busy", after=at)
+            self.look(chat(percent=75), "idle", after=at + 5)
+            self.assertNotEqual(self.look(squeezed(result=result, after=75), "idle", after=at + 20), "person")
+            run = self.run_state()
+            self.assertEqual((run["state"], run["compact_try"], run["pit"]), ("on", {"failed": 1}, None), result)
+            self.assertEqual(int(run["relay"].get("errors", 0) or 0), 0, result)
+
     def test_what_was_queued_goes_before_the_second_try(self) -> None:
         self.look(chat(percent=75, running=True), "busy")
         self.look(chat(percent=75), "idle", after=5)

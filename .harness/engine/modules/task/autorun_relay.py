@@ -124,6 +124,18 @@ def gate_down(guard: Any) -> bool:
     return isinstance(guard, dict) and str(guard.get("state") or "") in GATE_STOPS
 
 
+def gate_noted(data: Dict[str, Any], turn: str) -> str:
+    """1.9.6 (review round 1): why the guard stopped `turn`, from the line it wrote on the task (`vslink._guard_note`, facts `guard` and `turn`), or "". The guard's own record is in the board's memory only: after a
+    board restart this line is what tells a gate stop from a person's Stop."""
+    if not turn:
+        return ""
+    for event in reversed(data.get("events") or []):
+        facts = event.get("facts") if isinstance(event, dict) and isinstance(event.get("facts"), dict) else {}
+        if str(facts.get("turn") or "") == turn and str(facts.get("guard") or "") in GATE_STOPS:
+            return str(facts["guard"])
+    return ""
+
+
 def error_text(turn: Optional[Dict[str, Any]]) -> str:
     """The words of the host for the error that ended the turn: the message of its last `error` part."""
     for part in reversed((turn or {}).get("responseParts") or []):
@@ -269,6 +281,8 @@ def decide(root: Path, task: str, data: Dict[str, Any], state: Dict[str, Any], s
     if result == "complete" and run.get("gate"):  # a turn ended well after a gate was down: the chat has its gate again
         run["gate"] = None
         warn_set(run, "waiting-gate", False)
+    if result == "cancelled" and not gate_down(guard) and gate_noted(data, found["turn"]):
+        guard = {"state": gate_noted(data, found["turn"])}  # the board restarted after the guard stopped this turn
     if result == "cancelled" and gate_down(guard):
         # 1.9.6 (Q4): the board stopped this turn, not a person: the chat has no gate. The run stays on. First a new chat that has one, with the hand-over (once); when that is not possible or did not help, wait and try again on a timer
         gate = dict(run["gate"]) if isinstance(run.get("gate"), dict) else {}
@@ -292,6 +306,8 @@ def decide(root: Path, task: str, data: Dict[str, Any], state: Dict[str, Any], s
             run["gate"] = gate
             warn_set(run, "waiting-gate", True)
             return {"did": "gate-wait"}
+    if result in ("cancelled", "error") and chatctx.is_compact(last_turn(state)):
+        result = "complete"  # 1.9.6 (Q3, review round 1): a `/compact` that was cancelled or failed is neither a person's Stop nor an error of the run; a failed one is asked again (`compact_note`) and the run goes on
     if result == "cancelled":
         run["pit"] = None
         autorun.stop_in(data, "person")

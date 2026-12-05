@@ -1939,15 +1939,15 @@ class VsLink:
                     making = None if key in self.bound else next((made for made in self.created if made.get("name") == key and made.get("stage") != "refused"), None)
                 if making is not None:  # ext-startup: the first turn of a new task: its row says why and offers Try again (a new chat, so a new session that starts the extension)
                     self._stage(making, "refused", "nostart")
-            self._guard_note(key, "send", line)
+            self._guard_note(key, "send", line, guard=why, turn=str(act["turn"]))  # 1.9.6 (review round 1): the stop is on the task too, so the autorun relay knows it after a board restart (`autorun_relay.gate_noted`)
 
-    def _guard_note(self, key: str, action: str, line: str) -> None:
+    def _guard_note(self, key: str, action: str, line: str, **facts: Any) -> None:
         """One line on the task's record (the super agent chat has no task). A record that cannot be written is not the guard's trouble."""
         if key == SUPER_KEY:
             return
         try:
             with task_ops.locked(self.root, key) as data:
-                task_ops.note(data, action, line)
+                task_ops.note(data, action, line, **facts)
         except Exception:  # noqa: BLE001
             pass
 
@@ -2171,7 +2171,7 @@ class VsLink:
                 return blocked
             if self._unguarded(link, task):
                 return "unguarded"
-            model, _think = thinkfacts.pick(self.root, self, task, data, fresh=True)
+            model = thinkfacts.new_chat_model(self.root, self, task, data)[0]  # 1.9.6 (D14, review round 1): the one function for a new chat's model; `pick` gives None in mode `me` for a task with no model of its own
             lang = messages.language(self.root)
             lang = lang if lang in chatsend.LANGS else "en"
             first = superdirect.first_message(self.root, task_ops.name_of(task), lang, "", brief=True)

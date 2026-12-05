@@ -53,6 +53,16 @@ class GateTests(GateRelayCase):
         self.assertEqual(self.look(chat("cancelled"), after=1, guard={"state": "off", "why": "policy"}), "off")
         self.assertEqual((self.moves, self.run_state()["stopped"]["why"]), ([], "person"))
 
+    def test_a_gate_stop_is_known_from_the_line_on_the_task_after_a_board_restart(self) -> None:
+        """Review round 1 (1.9.6): the guard's record is in the board's memory; after a restart the line the guard wrote on the task (made here by the guard's own writer) tells the stop apart."""
+        import types
+        vslink.VsLink._guard_note(types.SimpleNamespace(root=self.root), TASK, "send", "stopped", guard="nostart", turn="t9")  # another turn: no help for t1
+        self.assertEqual(self.look(chat("cancelled"), guard={}), "person")
+        self.setUp()
+        vslink.VsLink._guard_note(types.SimpleNamespace(root=self.root), TASK, "send", "stopped", guard="lost", turn="t1")
+        self.assertEqual(self.look(chat("cancelled"), guard={}), "moved")
+        self.assertEqual((self.moves, self.run_state()["state"]), (["lost"], "on"))
+
     def test_a_move_that_cannot_be_made_waits_for_the_gate_and_is_tried_again_on_a_timer(self) -> None:
         self.moved = "unguarded"
         self.assertEqual(self.look(chat("cancelled"), guard=NOSTART), "gate-wait")

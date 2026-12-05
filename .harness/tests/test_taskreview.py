@@ -68,8 +68,8 @@ class ReviewCase(LifeCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text + "\n", encoding="utf-8")
 
-    def start(self) -> Dict[str, Any]:
-        return self.cli_json("task", "review", "start")
+    def start(self, checkpoint: Optional[int] = None) -> Dict[str, Any]:
+        return self.cli_json("task", "review", "start", *(["--checkpoint", str(checkpoint)] if checkpoint is not None else []))
 
     def call(self, session: str = S1, agent: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         return self.hook(pre_tool(session, "Agent", agent or AGENT))
@@ -77,9 +77,9 @@ class ReviewCase(LifeCase):
     def answer(self, text: str, session: str = S1) -> None:
         self.hook(post_tool(session, "Agent", AGENT, text))
 
-    def check(self, text: str = PASS) -> Dict[str, Any]:
-        """One whole check: start, call, answer."""
-        started = self.start()
+    def check(self, text: str = PASS, checkpoint: Optional[int] = None) -> Dict[str, Any]:
+        """One whole check: start, call, answer. `checkpoint`: a plan with steps still open (1.9.6) is checked at a checkpoint."""
+        started = self.start(checkpoint)
         self.assertEqual(self.call(), {})
         self.answer(text)
         return started
@@ -377,6 +377,33 @@ class StopTests(ReviewCase):
         self.check(PASS)
         self.hook(post_tool(S1, "Write", {"path": f"{self.base}/{JOB}/TASK.md", "file_text": "x"}))
         self.assertEqual(self.stop(), {})
+
+    def deliver(self) -> None:
+        self.cli_json("task", "deliver", "--summary", "done: the note is in RCA.md")
+
+    def test_before_the_delivery_the_check_is_asked_for_and_after_a_question_it_is_not(self) -> None:
+        """1.9.6 (Q18): a task that was delivered and then asked about is question and answer: the agent may touch a result file and no paid check round follows."""
+        self.job()
+        self.deliver()
+        self.assertEqual(self.stop()["decision"], "block", "the delivery itself is no pass: the check is still asked for")
+        self.say("one question about the second finding")
+        self.result("v2 with one more sentence")
+        self.hook(post_tool(S1, "Write", {"path": f"{self.base}/{JOB}/RCA.md", "file_text": "x"}))
+        self.assertNotIn("开启了独立检查", self.stop().get("reason", ""), "after a delivery and a question the Stop does not ask for a check")
+
+    def test_the_agent_that_delivers_again_is_asked_for_the_check_again(self) -> None:
+        self.job()
+        self.deliver()
+        self.say("another question")
+        self.result("v2")
+        self.assertNotIn("开启了独立检查", self.stop().get("reason", ""))
+        self.deliver()
+        self.assertIn("开启了独立检查", self.stop().get("reason", ""), "delivered again with changed work and no pass: the first Stop says so, as before")
+
+    def test_a_task_never_delivered_is_stopped_as_before(self) -> None:
+        self.job()
+        self.say("a question, no delivery yet")
+        self.assertIn("开启了独立检查", self.stop().get("reason", ""))
 
     def test_the_task_file_reminder_and_the_check_are_said_together(self) -> None:
         self.job()
@@ -825,24 +852,24 @@ class CheckpointTests(ReviewCase):
     def test_each_checkpoint_counts_its_own_passes_and_checks(self) -> None:
         self.job(2)
         self.plan()
-        self.check(PASS)
+        self.check(PASS, 1)
         self.assertEqual(self.rows(), [(1, "review", 2, 1, 4, 1, "open"), (3, "review", 2, 0, 4, 0, "todo")])
-        self.check(FAIL)
-        self.check(PASS)
-        self.check(PASS)
+        self.check(FAIL, 1)
+        self.check(PASS, 1)
+        self.check(PASS, 1)
         self.assertEqual(self.rows()[0], (1, "review", 2, 4, 4, 2, "pass"), "n + 2 = 4 checks, 2 passes in a row at the end")
         self.assertEqual(self.rows()[1][3:], (0, 4, 0, "todo"), "the other checkpoint has used nothing (its last step is not done yet)")
         self.assertEqual(self.marks(), [1, 1, 1, 1])
-        started = self.start()
+        started = self.start(3)
         self.assertEqual((started["checkpoint"], started["passes"], started["checks_used"], started["checks_limit"]), (3, 0, 0, 4), "the next check is the current one: the last checkpoint, counted from zero")
         self.assertEqual(self.marks()[-1], 3)
 
     def test_a_checkpoint_stays_passed_when_the_work_changes_after_it_and_the_last_one_does_not(self) -> None:
         self.job(1)
         self.plan()
-        self.check(PASS)
+        self.check(PASS, 1)
         self.result("v2")
-        self.check(PASS)
+        self.check(PASS, 3)
         self.assertEqual([item[6] for item in self.rows()], ["pass", "pass"])
         self.result("v3")
         self.assertEqual([item[6] for item in self.rows()], ["pass", "open"], "the first stays passed; the last is counted on the result as it is now")
@@ -852,9 +879,9 @@ class CheckpointTests(ReviewCase):
         self.job(1)
         self.plan()
         for _ in range(3):
-            self.check(FAIL)
+            self.check(FAIL, 1)
         self.assertEqual(self.rows()[0], (1, "review", 1, 3, 3, 0, "open"))
-        refused = self.refused("task", "review", "start")
+        refused = self.refused("task", "review", "start", "--checkpoint", "1")
         self.assertIn("第 1 步后的检查点", refused)
         started = self.cli_json("task", "review", "start", "--checkpoint", "3")
         self.assertEqual((started["checkpoint"], started["checks_used"], started["checks_limit"]), (3, 0, 3), "a check opened is not used until it is finished")
@@ -864,11 +891,11 @@ class CheckpointTests(ReviewCase):
         self.job(1)
         self.plan()
         for _ in range(3):
-            self.check(FAIL)
+            self.check(FAIL, 1)
         self.person(taskreview.extend, 2)
         self.assertEqual(self.review_state()["extras"], {"1": 2})
         self.assertEqual([(item[0], item[4]) for item in self.rows()], [(1, 5), (3, 3)])
-        self.check(PASS)
+        self.check(PASS, 1)
         self.assertEqual(self.rows()[0][6], "pass")
         self.person(taskreview.extend, 1)
         self.assertEqual([(item[0], item[4]) for item in self.rows()], [(1, 5), (3, 4)])
@@ -885,7 +912,7 @@ class CheckpointTests(ReviewCase):
     def test_a_round_with_no_checkpoint_field_belongs_to_the_last_checkpoint(self) -> None:
         self.job(1)
         self.plan()
-        self.check(PASS)
+        self.check(PASS, 1)
         with task_ops.locked(self.root, JOB) as data:  # an old record: the round was written before rounds carried a checkpoint
             data["review"]["rounds"][0].pop("checkpoint")
         rows = self.rows()
@@ -906,9 +933,9 @@ class CheckpointTests(ReviewCase):
     def test_the_promote_gate_reads_the_last_checkpoint_alone(self) -> None:
         self.job(1)
         self.plan()
-        self.check(PASS)  # the first checkpoint
+        self.check(PASS, 1)  # the first checkpoint
         self.assertFalse(taskreview.satisfied(self.root, JOB, task_ops.read(self.root, JOB)))
-        self.check(PASS)
+        self.check(PASS, 3)
         self.assertTrue(taskreview.satisfied(self.root, JOB, task_ops.read(self.root, JOB)))
 
     def test_parked_checkpoints_are_read_from_parked_at(self) -> None:
@@ -918,6 +945,131 @@ class CheckpointTests(ReviewCase):
             data["review"]["parked_at"] = [1]
         self.assertEqual([item[6] for item in self.rows()], ["parked", "todo"])
         self.assertEqual(taskreview.current(taskreview.checkpoints(self.root, JOB, task_ops.read(self.root, JOB)))["after"], 3)
+
+
+class ScopeTests(ReviewCase):
+    """1.9.6 (Q17): the package of a middle checkpoint says which steps it judges; problems of the whole task go in `Later:` (not a FAIL) and reach the last checkpoint's package;
+    with steps open, a check with no `--checkpoint` is refused."""
+
+    PLAN3 = (
+        "# TODO\n\n- [x] load the rows (files: RCA.md) [check]\n- [x] clean them (files: CLEAN.md) [check]\n- [ ] write the note (files: NOTE.md)\n- [ ] sum it up (files: SUM.md)\n"
+    )  # checkpoints after step 1, step 2 and step 4 (the last)
+
+    def plan(self, text: Optional[str] = None) -> None:
+        (self.folder() / "TODO.md").write_text(self.PLAN3 if text is None else text, encoding="utf-8")
+
+    def package(self, started: Dict[str, Any]) -> str:
+        return (self.root / started["package"]).read_text(encoding="utf-8")
+
+    def tick_all(self) -> None:
+        self.plan(self.PLAN3.replace("[ ]", "[x]"))
+
+    def test_the_package_of_a_middle_checkpoint_names_its_steps(self) -> None:
+        self.job(1)
+        self.plan()
+        started = self.start(1)
+        text = self.package(started)
+        self.assertIn("第 1 个检查点（共 3 个）", text)
+        self.assertIn("只评第 1–1 步", text)
+        self.assertIn("step 1: load the rows", text)
+        self.assertNotIn("write the note", text, "a step of a later segment is not listed")
+        self.assertIn("`RCA.md`", text)
+        self.assertIn("`Later:`", text)
+
+    def test_the_second_checkpoint_lists_the_steps_after_the_first(self) -> None:
+        self.job(1)
+        self.plan()
+        self.check(PASS, 1)
+        self.result("v2")
+        started = self.start(2)
+        text = self.package(started)
+        self.assertIn("第 2 个检查点（共 3 个）", text)
+        self.assertIn("只评第 2–2 步", text)
+        self.assertNotIn("step 1: load the rows", text)
+        self.assertIn("自第 1 步后面的检查点通过以来改动的文件：`RCA.md`", text)
+
+    def test_the_last_checkpoint_is_a_full_check_and_carries_the_later_items(self) -> None:
+        self.job(1)
+        self.plan()
+        answer = PASS + "\n\nLater:\n- the note does not say where the rows came from | basis: REQ.md T1, step 4\n- the sum is not there yet | step 4"
+        self.check(answer, 1)
+        self.assertEqual(self.review_state()["rounds"][0]["verdict"], "PASS", "Later is not a FAIL")
+        self.assertEqual(len(self.review_state()["rounds"][0]["later"]), 2)
+        self.check(PASS, 2)
+        self.tick_all()
+        started = self.start(4)
+        text = self.package(started)
+        self.assertIn("这是最后一个检查点（第 3 个，共 3 个，第 4 步后面）", text)
+        self.assertIn("前面检查点留下的", text)
+        self.assertIn("the note does not say where the rows came from", text)
+        self.assertIn("the sum is not there yet", text)
+
+    def test_a_later_item_that_names_nothing_outside_the_steps_is_a_finding(self) -> None:
+        self.job(1)
+        self.plan()
+        self.check(PASS + "\n\nLater:\n- the rows are loaded twice | step 1", 1)
+        row = self.review_state()["rounds"][0]
+        self.assertEqual(row["verdict"], "FAIL", "a pass is strict: the item is a finding in disguise")
+        self.assertEqual(row["later_rejected"], ["the rows are loaded twice | step 1"])
+        self.assertNotIn("later", row)
+        self.assertFalse(row.get("refunded"), "it is a check used, not one given back")
+        self.assertIn("[脚本]", (self.folder() / "REVIEW" / "round-001" / "verdict.md").read_text(encoding="utf-8"))
+        text = self.package(self.start(1))
+        self.assertIn("脚本没有接受那次检查的这几条 `Later:`", text)
+        self.assertIn("the rows are loaded twice", text)
+
+    def test_a_later_item_that_names_a_requirement_item_the_steps_do_not_name_is_kept(self) -> None:
+        self.job(1)
+        self.plan()
+        (self.folder() / "REQ.md").write_text("# REQ\n\n## Done when\n\n- [T1] the rows are loaded\n- [T2] the note is written\n", encoding="utf-8")
+        self.check(PASS + "\n\nLater:\n- nothing writes the note | T2", 1)
+        self.assertEqual(self.review_state()["rounds"][0]["later"], ["nothing writes the note | T2"])
+        self.assertEqual(self.review_state()["rounds"][0]["verdict"], "PASS")
+
+    def test_the_later_block_is_not_read_as_findings_of_a_fail(self) -> None:
+        self.job(1)
+        self.plan()
+        self.check("VERDICT: FAIL\n- RCA.md:1 the rows are cut | basis: REQ.md T1\n\nLater:\n- nothing.md:9 whole task | basis: REQ.md, step 4", 1)
+        row = self.review_state()["rounds"][0]
+        self.assertEqual(len(row["dropped"]), 0, "the Later bullet with a missing file is not looked at as a finding")
+        self.assertFalse(row.get("invalid"))
+
+    def test_a_later_block_of_the_last_checkpoint_is_not_a_free_pass(self) -> None:
+        self.job(1)
+        self.plan()
+        self.tick_all()
+        self.check("VERDICT: FAIL\n\nLater:\n- the whole thing is wrong | basis: REQ.md T1", 4)
+        row = self.review_state()["rounds"][0]
+        self.assertTrue(row["invalid"], "at the last checkpoint nothing goes to Later: the answer has no finding")
+        self.assertNotIn("later", row)
+
+    def test_with_steps_open_a_check_with_no_checkpoint_is_refused_and_says_why(self) -> None:
+        self.job(1)
+        self.plan()
+        refused = self.refused("task", "review", "start")
+        self.assertIn("没做完的步骤（3, 4）", refused)
+        self.assertIn("--checkpoint N", refused)
+        self.assertEqual(self.review_state()["rounds"], [], "no round was opened: no check is used")
+
+    def test_the_refusal_is_in_chinese_too(self) -> None:
+        self.job(1)
+        self.plan()
+        from core import messages as words
+
+        self.assertIn("没做完", words.table("zh")["review.open_steps"])
+        for key in ("review.package.scope.middle", "review.package.scope.last", "review.package.carried", "review.package.output.later", "review.later.converted", "review.package.later_rejected", "review.package.scope.since"):
+            self.assertIn(key, words.table("zh"))
+            self.assertNotEqual(words.table("zh")[key], words.table("en")[key])
+
+    def test_parked_steps_do_not_stop_the_whole_check_and_neither_does_a_plan_without_steps(self) -> None:
+        self.job(1)
+        self.plan(self.PLAN3.replace("[ ]", "[?]"))
+        self.assertTrue(self.start()["round"])
+
+    def test_a_plan_with_no_steps_checks_as_before(self) -> None:
+        self.job(1)
+        started = self.start()
+        self.assertNotIn("这次检查管什么", self.package(started))
 
 
 class SelfCheckTests(ReviewCase):

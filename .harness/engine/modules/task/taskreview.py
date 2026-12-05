@@ -562,7 +562,53 @@ def round_dir(task: str, number: int) -> str:
     return f"{task}/{tasksnap.REVIEW_DIR}/round-{number:03d}"
 
 
-def package_text(root: Path, task: str, data: Dict[str, Any], entry: Dict[str, Any], files: List[Dict[str, Any]], diff_file: str, previous: Optional[Dict[str, Any]]) -> str:
+def segment_of(root: Path, task: str, scope: Scope) -> Tuple[int, List[Dict[str, Any]]]:
+    """`(the step before the segment, its steps)`: the steps after the previous checkpoint, up to the checkpoint of `scope`."""
+    marks = list(scope[1])
+    index = marks.index(scope[0]) if scope[0] in marks else len(marks) - 1
+    before = marks[index - 1] if index else 0
+    return before, [step for step in steps_of(root, task) if before < step["n"] <= scope[0]]
+
+
+def carried_later(data: Dict[str, Any], scope: Optional[Scope]) -> List[str]:
+    """The `Later:` items the reviewers of the earlier checkpoints left (this round of the task), each once: what the last checkpoint is given."""
+    found: List[str] = []
+    if scope is None:
+        return found
+    for item in rounds_now(data):
+        if counted(item) and not belongs(item, scope):
+            found += [text for text in item.get("later") or [] if text not in found]
+    return found
+
+
+def scope_lines(root: Path, task: str, data: Dict[str, Any], scope: Optional[Scope], files: List[Dict[str, Any]]) -> List[str]:
+    """What the package says of the checkpoint (1.9.6, Q17): which one it is and which steps it judges; for the last, what the earlier ones left in `Later:`. Nothing for a plan with one checkpoint."""
+    if scope is None or len(scope[1]) < 2:
+        return []
+    marks = list(scope[1])
+    index, count = marks.index(scope[0]) + 1, len(marks)
+    if is_last(scope):
+        lines = ["", say("review.package.scope.last", index=index, count=count, after=scope[0])]
+        carried = carried_later(data, scope)
+        if carried:
+            lines += ["", say("review.package.carried"), ""] + [f"- {text}" for text in carried]
+        return lines
+    before, steps = segment_of(root, task, scope)
+    named: List[str] = []
+    for step in steps:
+        named += [path for path in step.get("files") or [] if path not in named]
+    since = ""
+    if index > 1:  # the work after the previous checkpoint passed: what changed in it
+        earlier = scope_of(root, task, marks[index - 2])
+        passed = [item for item in done_now(data, scope=earlier) if item.get("verdict") == "PASS"]
+        changed = changed_since(root, task, passed[-1], files) if passed else []
+        if changed:
+            since = say("review.package.scope.since", step=marks[index - 2], files=", ".join(f"`{path}`" for path in changed[:20]) + (" …" if len(changed) > 20 else ""))
+    listing = "\n".join(f"- step {step['n']}: {step['text']}" + (" (done)" if step["done"] else " (parked)" if step["parked"] else "") for step in steps)
+    return ["", say("review.package.scope.middle", index=index, count=count, after=scope[0], first=before + 1, steps=listing or "-", files=", ".join(f"`{path}`" for path in named) or "-", since=since)]
+
+
+def package_text(root: Path, task: str, data: Dict[str, Any], entry: Dict[str, Any], files: List[Dict[str, Any]], diff_file: str, previous: Optional[Dict[str, Any]], scope: Optional[Scope] = None) -> str:
     lines = [say("review.package.title", name=task_ops.name_of(task), number=entry["number"]), ""]
     lines.append(say("review.package.first") if entry["ordinal"] == 1 else say("review.package.later", ordinal=entry["ordinal"]))
     if entry.get("after"):
@@ -580,6 +626,7 @@ def package_text(root: Path, task: str, data: Dict[str, Any], entry: Dict[str, A
     if items["T"] or items["R"] or items["A"]:
         lines += ["", say("review.package.items", req=f"{task}/{tasks.REQ_FILE}", runs=f"{task}/{reviewcheck.RUNS_DIR}/",
                           after=", ".join(items["A"]) or "-")]
+    lines += scope_lines(root, task, data, scope, files)
     if diff_file:
         lines += ["", say("review.package.diff", path=diff_file)]
     lines += ["", say("review.package.files"), "", say("review.package.table"), "| --- | --- | --- |"]
@@ -594,10 +641,14 @@ def package_text(root: Path, task: str, data: Dict[str, Any], entry: Dict[str, A
     elif previous is not None:
         lines += ["", say("review.package.previous", path=f"{round_dir(task, previous['number'])}/{VERDICT_FILE}"), ""]
         lines += ["> " + line for line in previous.get("answer", "").splitlines()[:40]]
+        if previous.get("later_rejected") and scope is not None:
+            lines += ["", say("review.package.later_rejected", first=segment_of(root, task, scope)[0] + 1, after=scope[0]), ""] + [f"- {text[:200]}" for text in previous["later_rejected"]]
         if previous.get("dropped"):
             lines += ["", say("review.package.dropped"), ""]
             lines += [f"- {why_text(item)}: {item.get('text', '')[:200]}" for item in previous["dropped"]]
     lines += ["", say("review.package.output"), ""]
+    if scope is not None and len(scope[1]) > 1 and not is_last(scope):
+        lines += ["", say("review.package.output.later", first=segment_of(root, task, scope)[0] + 1, after=scope[0], first_later=scope[0] + 1)]
     return "\n".join(lines)
 
 
@@ -685,6 +736,10 @@ def start(root: Path, raw_task: str = "", checkpoint: Optional[int] = None) -> D
             marks = marks_of(root, task)
             if checkpoint is not None and marks and checkpoint not in marks:
                 raise CommandError(say("review.checkpoint.unknown", after=checkpoint, marks=", ".join(str(item) for item in marks)))
+            if checkpoint is None and waiting is None and marks:  # 1.9.6 (Q17): with steps still open only a checkpoint can be checked; the whole result is checked when the steps are done
+                left = [str(step["n"]) for step in steps_of(root, task) if not step["done"] and not step["parked"]]
+                if left:
+                    raise CommandError(say("review.open_steps", steps=", ".join(left[:8]) + (" …" if len(left) > 8 else ""), marks=", ".join(str(item) for item in marks)))
             if waiting is not None:
                 scope = scope_of(root, task, waiting.get("checkpoint"))  # an open round keeps its checkpoint
             elif checkpoint is not None:
@@ -720,7 +775,7 @@ def start(root: Path, raw_task: str = "", checkpoint: Optional[int] = None) -> D
             previous = given_back[-1]
         folder = root / round_dir(task, number)
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / PACKAGE).write_text(package_text(root, task, data, entry, snapshot["files"], diff_file, previous), encoding="utf-8")
+        (folder / PACKAGE).write_text(package_text(root, task, data, entry, snapshot["files"], diff_file, previous, scope), encoding="utf-8")
         task_ops.note(data, "review-start", f"round-{number:03d}" + (" after" if after else ""))
         package = f"{round_dir(task, number)}/{PACKAGE}"
         info = {"n": wanted, "passes": count_in(data, scope, snapshot["digest"], after), "checks_used": used(data, after, scope), "checks_limit": limit(root, data, after, scope), "after": after, "checkpoint": scope[0] if scope is not None else None}
@@ -736,10 +791,25 @@ def record(root: Path, task: str, answer: str) -> Optional[Dict[str, Any]]:
         if entry is None:
             return None
         verdict = parse_verdict(answer)
+        scope = None if after else scope_of(root, task, entry.get("checkpoint"))
+        middle = scope is not None and len(scope[1]) > 1 and not is_last(scope)  # 1.9.6 (Q17): a checkpoint that is not the last judges its own steps; the rest is in `Later:`
+        converted = False
+        if middle:
+            later = reviewcheck.split_later(answer)[1]
+            if later:
+                before, own = segment_of(root, task, scope)
+                kept, rejected = reviewcheck.later_check(root, task, later, scope[0], own)
+                if kept:
+                    entry["later"] = kept
+                if rejected:
+                    entry["later_rejected"] = rejected
+                    if verdict == "PASS":  # a pass is strict: an item that names nothing outside the steps is a finding, and a finding is a FAIL
+                        verdict, converted = "FAIL", True
+                        answer = answer.rstrip() + "\n\n" + say("review.later.converted", first=before + 1, after=scope[0], items="; ".join(item[:120] for item in rejected))
         entry.update(verdict=verdict, finished_at=utc_now(), answer=answer[:6000])
-        if verdict == "FAIL":
+        if verdict == "FAIL" and not converted:
             try:
-                found = reviewcheck.check(root, task, answer)
+                found = reviewcheck.check(root, task, answer, later=middle)
             except Exception:  # noqa: BLE001 - the check of the form must never lose the reviewer's answer
                 found = {"dropped": [], "invalid": False}
             entry["dropped"] = found["dropped"]
@@ -752,7 +822,6 @@ def record(root: Path, task: str, answer: str) -> Optional[Dict[str, Any]]:
         (folder / VERDICT_FILE).write_text(answer.rstrip() + "\n", encoding="utf-8")
         task_ops.note(data, "review", f"round-{entry['number']:03d} {verdict}" + (" invalid" if entry.get("invalid") else "") + (" after" if after else ""))
         digest = tasksnap.results_digest(root, task)
-        scope = None if after else scope_of(root, task, entry.get("checkpoint"))
         info = {"verdict": verdict, "invalid": bool(entry.get("invalid")), "refunded": bool(entry.get("refunded")), "dropped": len(entry.get("dropped") or []), "round": entry["number"], "n": after_n(data) if after else state_of(data)["n"], "passes": count_in(data, scope, digest, after), "checks_used": used(data, after, scope), "checks_limit": limit(root, data, after, scope), "after": after, "checkpoint": scope[0] if scope is not None else None}
     return info
 

@@ -716,7 +716,17 @@ def offered(root: Path, row: Dict[str, Any], task: str, served: Tuple[str, ...],
         found = [item for item in found if item["action"] != "autorun on"]
     if unfilled:
         found = [item for item in found if item["action"] != "confirm-req"]
+    held = dict(row, actions=found)  # 1.9.5: a held call comes first, whatever else the task waits for (the list row says the same)
+    taskboard.with_held_call(root, held, served)
+    found = held["actions"]
     return found
+
+
+def held_calls(root: Path, row: Dict[str, Any], served: Tuple[str, ...]) -> int:
+    """1.9.5: how many calls wait for approval while the task waits for something that comes before them (the page's head draws the shield: common.js `heldCall`)."""
+    probe = dict(row, actions=[])
+    taskboard.with_held_call(root, probe, served)
+    return int(probe.get("held_calls") or 0)
 
 
 def desk(root: Path, name: str, served: Any = (), trace_tree: bool = True) -> Dict[str, Any]:
@@ -751,7 +761,7 @@ def desk(root: Path, name: str, served: Any = (), trace_tree: bool = True) -> Di
         "plan_approval": plan_approval(root, task, data), "req_approval": req_approval(root, task, data), "promote_stamp": promote_stamp(data), "review": review, "test": testing(root, task, data), "commit": commitmsg.view(root, task, data), "todo_left": len(task_ops.todo_left(root, task)), "req_placeholders": task_ops.req_placeholders(root, task) if row.get("status") == "open" else 0, "req_sections": task_ops.req_unfilled(root, task) if row.get("status") == "open" else [], "req_unconfirmed": needs_req(data) and row.get("status") == "open" and task_ops.req_state(root, task) in ("open", "changed"),
         "plan_after_req": row.get("waiting_why") == "req" and bool(tasks.plan_digest(root, task)) and not tasks.plan_approved(root, task, data), "stages": taskstages.of(root, task, data, timing=True), "active": bool(row.get("active")),  # plan_after_req (1.8.49): the plan is written and comes after the requirement
         "state": row.get("state") or "", "held": bool(row.get("held")), "unheld_s": row.get("unheld_s"),
-        "actions": offered(root, row, task, tuple(served), data),
+        "actions": offered(root, row, task, tuple(served), data), "held_calls": held_calls(root, row, tuple(served)),
         "req_changed": needs_req(data) and row.get("status") == "open" and (taskreview.req_changed(root, task) or tasks.plan_req_changed(root, task, data)),
         "trace": tasktrace.of_task(root, data, task if trace_tree else ""), "warn": health.check(root, row, data) if row.get("status") == "open" else [],
         "report": "/" + report.relative_to(root / common.REPORTS_DIR).as_posix() if report.is_file() else "",

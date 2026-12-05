@@ -1502,6 +1502,11 @@
   function otherCard(items, notes) {
     const row = actionRow();
     const quietly = items.length ? null : quiet();
+  // 1.9.5: the requirement waits and has no Confirm (REQ.md still has the template's text): one short line says why, the head's red triangle has the whole sentence
+  function unfinishedLine() {
+    if (desk.waiting_why !== "req" || desk.status !== "open" || !desk.req_sections || !desk.req_sections.length || (desk.actions || []).some((item) => item.action === "confirm-req")) return null;
+    return h("p", {class: "hint bad", title: t("desk.req.unfinished", {sections: desk.req_sections.join(", ")})}, t("desk.req.unfinished.line", {sections: desk.req_sections.join(", ")}));
+  }
     const idle = quietly && quietly.none ? {title: t("desk.actions.title"), hint: ""} : quietly;  // 1.9.5: `none` has no words of its own
     const jump = served() && ["tests", "run"].includes(desk.waiting_why) ? jumpButton("live", t("desk.jump.live")) : null;  // the form for the results is on the Live tab
     return h("section", {class: "tk-need"},
@@ -1651,7 +1656,7 @@
     const items = needItems().filter((item) => item.action !== "approve-action" && item.action !== "accept" && !(asked && ["confirm", "question"].includes(item.action)));  // the held calls and the delivered work have cards of their own
     const strong = items.filter((item) => JUMPS[item.action]);
     const other = items.filter((item) => !JUMPS[item.action]);
-    const notes = waitNotes().filter(Boolean);
+    const notes = [...waitNotes(), unfinishedLine()].filter(Boolean);  // 1.9.5: with a held call first, the line that says why the requirement has no Confirm goes on the first card
     const cards = [...told];
     if (asked) cards.push(...[].concat(asked));
     if (box) cards.push(box);

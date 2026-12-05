@@ -20,6 +20,7 @@ To see which version you have: `harness --version`.
 - **A call held for your approval is amber with a shield** (1.9.5) in the list, the lobby, the task head, Super and the task window's rail.
 - **One subagent card** (1.9.5) in Live and in earlier rounds: model and thinking effort, a red edge when it failed, its own steps in place on a click.
 - **Start steps as segments** (1.9.5): the Starting card of a new chat, the Just made row and the requirement's stage bar share one look; the long text and the time are in the hover.
+- **A frame check for a slow page** (1.9.5): open the board or a task page with `?perf=1` and press Start; it scrolls and moves the pointer for 10 s and shows the frame time (p50, p95) and how many frames took more than 50 ms. Nothing is sent anywhere.
 
 ### Changed
 
@@ -31,6 +32,10 @@ To see which version you have: `harness --version`.
 
 ### Fixed
 
+- **Smoother pages on a slow computer** (1.9.5): the task page no longer repaints its whole stack of layers (layer work 1,995 → 84 ms in a 10 s scroll at a 4× slowed CPU); fewer long frames in the list and Super.
+- **A task whose requirement is not confirmed yet and that has a call waiting shows "Approve a call"** (1.9.5) as its main button; the requirement card says why it cannot be confirmed yet.
+- **A reopening task says "Working"** (1.9.5) in its head, not "Closed".
+- **The Subagents window looks the same on the board as on the task page** (1.9.5); the Super view's styles no longer reach it.
 - **The countdown of a held decision no longer jumps back up** (1.9.5) when the pointer rests on the card.
 - **The reply bar no longer hides the last card's buttons** (1.9.5); the page ends with room for it.
 - **Esc and a click beside the window close New task** (1.9.5); the draft is kept.

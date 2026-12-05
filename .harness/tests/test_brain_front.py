@@ -65,10 +65,14 @@ const out = {};
 """
 
 
+COMMON = (WEB / "common.js").read_text(encoding="utf-8")
+
+
 def cut() -> str:
     start = CHAT.index("  const BRAIN_KEYS = ")
     end = CHAT.index("  function ownPick(task, opts) {")
-    return CHAT[start:end]
+    label = COMMON[COMMON.index("function modelLabel("):COMMON.index("const plainWords")]  # 1.9.5 (U-f): models are named by common.js
+    return label + "\n" + CHAT[start:end]
 
 
 def run(body: str) -> dict:

@@ -73,6 +73,17 @@ class CssCollisionTests(unittest.TestCase):
         self.assertIn("tk-chips", bare_classes("forms.css"))
         self.assert_only_in(files, "desk.css", {"tk-hchips"})
 
+    def test_the_frame_check_panel_styles_only_its_own_classes(self) -> None:
+        # 1.9.5 step 8 shipped `.fm{position:fixed;left:16px;bottom:16px;max-width:300px}` for the panel: every `.dialog.fm` window (New task, Subagents, the autorun answers) went to the bottom left
+        mine = bare_classes("framemeter.css")
+        self.assertTrue(mine and all(cls.startswith("pfm") for cls in mine), mine)
+        for make in (lambda: taskhtml.board_page([ROW], "2026-10-31T00:00:00+00:00", serve={"actions": [], "refresh": 3}),
+                     lambda: taskhtml.desk_page({"name": "a"}, {"actions": [], "refresh": 10})):
+            files = css_files(make)
+            self.assertIn("framemeter.css", files)
+            used = {name: set(re.findall(r"\.([A-Za-z_][\w-]*)", re.sub(r"\{[^{}]*\}", "{}", re.sub(r"/\*.*?\*/", "", (taskhtml.WEB / name).read_text(encoding="utf-8"), flags=re.S)))) for name in files if name != "framemeter.css"}
+            self.assertEqual({name: sorted(found & mine) for name, found in used.items() if found & mine}, {})
+
     def test_the_performance_page_summary_is_not_the_report_summary(self) -> None:
         files = css_files(lambda: taskhtml.perf_page({"name": "a"}))
         self.assertIn("pfp-summary", bare_classes("perfpage.css"))

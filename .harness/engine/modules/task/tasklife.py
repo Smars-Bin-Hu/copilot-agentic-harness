@@ -652,8 +652,9 @@ def promoted_tip(data: Dict[str, Any]) -> str:
     after = promoted_wait(data, "accept")
     if not after:
         return ""
-    error = str(record.get("push_error") or "") or "; ".join(str(one) for one in (record.get("secret") or [])[:5])
-    key = "desk.accept.pushed.tip." + ("pushed" if after == "pushed" else "committed" if after == "committed" else "failed" if record.get("push_error") else "secret")
+    secret = after == "failed" and bool(record.get("secret"))  # a secret also sets push_error: its own words, with the places
+    error = "; ".join(str(one) for one in (record.get("secret") or [])[:5]) if secret else str(record.get("push_error") or "")
+    key = "desk.accept.pushed.tip." + ("pushed" if after == "pushed" else "committed" if after == "committed" else "secret" if secret else "failed")
     return messages.text(key, remote=str(record.get("remote") or ""), branch=str(record.get("branch") or ""), commit=commit[:12], at=str(record.get("pushed_at") or record.get("at") or "")[:16].replace("T", " "), error=error)
 
 

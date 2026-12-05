@@ -176,6 +176,10 @@ class SecretTests(PushCase):
         text = json.dumps(self.data(self.last)) + json.dumps(accept.view(self.data(self.last)) or {})
         self.assertNotIn("hunter22xyz", text)
         self.assertEqual(accept.pushed_view(self.data(self.last))["state"], "secret")
+        tip = tasklife.promoted_tip(self.data(self.last))  # a secret also sets push_error: the hover still uses the secret words, with the places
+        self.assertTrue(tip.startswith(messages.text("desk.accept.pushed.tip.secret", branch=BRANCH, commit=record["commit"][:12], error="repo_b/src/a.sql:2").split("\n")[0]), tip)
+        self.assertIn("repo_b/src/a.sql:2", tip)
+        self.assertNotIn(messages.text("desk.accept.pushed.tip.failed", branch="", commit="", error="").split("\n")[-1].split("{")[0], tip)
 
     def test_the_dry_run_already_sees_it_and_the_window_says_the_push_will_not_happen(self) -> None:
         import io

@@ -909,7 +909,7 @@ def deny_off(data: Optional[Dict[str, Any]]) -> str:
     return say("subagents.deny.off")
 
 
-PICK_WHY = {"level": "workers.pick.why.level", "step": "workers.pick.why.step"}  # the reasons of `subpick.for_step` that have words
+PICK_WHY = {"level": "workers.pick.why.level", "step": "workers.pick.why.step", "worker_floor": "workers.pick.why.worker_floor"}  # the reasons of `subpick.for_step` that have words
 
 
 def live_refusal(root: Path, task: str, data: Dict[str, Any], tool_input: Dict[str, Any]) -> Optional[str]:

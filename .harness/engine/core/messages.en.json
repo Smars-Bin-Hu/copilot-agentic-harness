@@ -222,6 +222,7 @@
   "autorun.deny.model_default": "Pass the model \"{default}\" (or another allowed one) when you call the worker.",
   "workers.pick.why.level": "the brain level for this kind of task",
   "workers.pick.why.step": "the step names it",
+  "workers.pick.why.worker_floor": "at least the flow model at medium thinking",
   "workers.deny.model_default": "Pass the model \"{model}\" as the `model` of the worker call ({why}). The board picks the worker's model from the brain level of the task; the main chat's own model does not limit it.",
   "workers.deny.model": "The worker runs on \"{wanted}\" ({why}), not on \"{model}\". Call it again with the model \"{wanted}\".",
   "autorun.deny.reviewer_model": "A reviewer of this run checks work done on {wanted}: call it with that model or a stronger one (it named {model}).",

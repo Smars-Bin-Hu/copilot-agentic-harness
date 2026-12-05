@@ -55,7 +55,18 @@ class WorkerTests(unittest.TestCase):
         self.assertNotIn("reader", picked(0))
         for level in range(4):
             self.assertEqual(subpick.for_step(picked(level), {"files": [], "model": ""}, RULES), picked(level)["worker"])
-        self.assertEqual(subpick.for_step(picked(0), {"files": [], "model": HAIKU["id"]}, RULES)["model"], HAIKU["id"], "a step that says it is cheap keeps it")
+        self.assertEqual(subpick.for_step(picked(0), {"files": [], "model": HAIKU["id"]}, RULES)["model"], SONNET["id"], "1.9.7: no worker below the flow tier, also when the step names one")
+
+    def test_no_worker_runs_below_sonnet_medium(self) -> None:
+        """1.9.7 (the person): Haiku is for the super agent, the Help desk and QA chats; a worker of a QA task, or of a step that names Haiku, runs on the flow model at medium thinking at least."""
+        qa = picked(0, base=HAIKU, current=HAIKU["id"])  # a QA task: the brain level gives Haiku
+        self.assertEqual(role(qa, "worker"), "claude-sonnet-5.5 medium worker_floor")
+        self.assertEqual(subpick.for_step(qa, {"files": [], "model": HAIKU["id"]}, RULES)["model"], SONNET["id"])
+        self.assertEqual(subpick.for_step(qa, {"files": [], "model": OPUS["id"]}, RULES)["model"], OPUS["id"])  # a step that names a stronger model keeps it
+        self.assertEqual(role(picked(0), "worker"), "claude-sonnet-5.5 medium level")  # already at the floor: unchanged
+        lone = picked(0, base=HAIKU, strong=None, current="", models={HAIKU["id"]: HAIKU})  # no flow model listed: nothing to raise to
+        self.assertEqual(lone["worker"]["model"], HAIKU["id"])
+        self.assertEqual(subpick.for_step(lone, {"files": [], "model": HAIKU["id"]}, RULES)["model"], HAIKU["id"])
 
     def test_each_step_gets_its_model(self) -> None:
         found = picked(0)

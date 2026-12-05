@@ -222,6 +222,7 @@
   "autorun.deny.model_default": "调 worker 时要传模型 \"{default}\"（或另一个允许的模型）。",
   "workers.pick.why.level": "这类任务在当前 Brain 档位的默认 model",
   "workers.pick.why.step": "步骤里写了 model",
+  "workers.pick.why.worker_floor": "worker 最低用 flow model（medium 思考）",
   "workers.deny.model_default": "调用 worker 时把 `model` 设成 \"{model}\"（{why}）。worker 的 model 由任务的 Brain 档位挑，不受主 chat 自己的 model 限制。",
   "workers.deny.model": "worker 要用 \"{wanted}\"（{why}），不是 \"{model}\"。请用 \"{wanted}\" 再调用一次。",
   "autorun.deny.reviewer_model": "这次 autorun 的工作是在 {wanted} 上做的，审查要用这个模型或更强的模型（这次用的是 {model}）。",

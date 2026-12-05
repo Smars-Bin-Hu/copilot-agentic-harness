@@ -85,11 +85,12 @@ class WorkerCallTests(PickCase):
         self.assertEqual(self.reason(out), autorun.say("workers.deny.model", model="claude-haiku-5.5", wanted="claude-sonnet-5.5", why=autorun.say("workers.pick.why.level")))
         self.assertEqual(self.call_tool(1, model="claude-sonnet-5.5"), {})
 
-    def test_the_model_a_step_names_wins(self) -> None:
+    def test_a_step_that_names_a_lighter_model_gets_the_worker_floor(self) -> None:
+        """1.9.7 (the person): no worker below Sonnet medium, also when the plan's step says `(model: claude-haiku-5.5)`."""
         self.start()
-        out = self.call_tool(2)
-        self.assertEqual(self.reason(out), autorun.say("workers.deny.model_default", model="claude-haiku-5.5", why=autorun.say("workers.pick.why.step")))
-        self.assertEqual(self.call_tool(2, model="claude-haiku-5.5"), {})
+        out = self.call_tool(2, model="claude-haiku-5.5")
+        self.assertEqual(self.reason(out), autorun.say("workers.deny.model", model="claude-haiku-5.5", wanted="claude-sonnet-5.5", why=autorun.say("workers.pick.why.level")))
+        self.assertEqual(self.call_tool(2, model="claude-sonnet-5.5"), {})
 
     def test_the_model_of_the_main_chat_does_not_cap_the_worker(self) -> None:
         self.start()

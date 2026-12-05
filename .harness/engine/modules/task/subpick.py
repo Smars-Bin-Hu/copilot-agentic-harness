@@ -6,8 +6,8 @@ A reviewer never below the model of the worker whose step it checks. The change 
 board's own routing (`thinklevel.decide`) takes the chat back to the model of its level at the next cheap moment, as for any message.
 
   picks       `picks(level, facts, rules, review_n, window, reread)`: everything at once, when the board starts a run. Pure: no file, no clock, no host.
-  for_step    the model of one worker call: a step that names `(model: x)` keeps it when it is not above the strongest model the level allows; otherwise the level's worker pick (1.9.7: a step with no `(files: ...)` is no longer read as a step that only reads)
-              (`reader`); any other step is a `worker`.
+  for_step    the model of one worker call: a step that names `(model: x)` keeps it when it is not above the strongest model the level allows and not below the flow tier; otherwise the level's worker pick (1.9.7: a step with no `(files: ...)` is no longer read
+              as a step that only reads, and no worker runs below the flow tier at medium thinking).
   reviewer    the model a reviewer call must run on at least: the pick, raised to the strongest model a worker of this run ran on.
   percent     when the main chat is compacted: the point where layer 2 would compact a warm chat (`thinkroute`: H > compact_times x R + F), as a percent of the MESSAGE part of the chat's window
               (the window less the fixed start F; 1.9.6).
@@ -31,10 +31,12 @@ REASONS = (
     "level",       # worker: what the brain level gives a new chat of this kind of task
     "step",        # the step names its own model, and it is within the level
     "floor",       # reviewer: raised to the model of the worker it checks
+    "worker_floor",  # worker: raised to the flow model at medium thinking at least (1.9.7: no worker below Sonnet medium)
     "review",      # reviewer: the flow model, at least (no strong model listed)
     "strong",      # reviewer: the strong tier, always
     "none",        # the host's model list is not known: nothing is picked
 )
+WORKER_TIER, WORKER_EFFORT = "normal", "medium"  # 1.9.7 (the person): a worker runs on the flow tier at medium thinking at least, also for QA tasks and for a step that names a lighter model
 REVIEWER_TIER = "strong"  # 1.9.6 (Q10): the reviewer always runs on the strong tier (the smart model), whatever the brain level; the one place that says so
 PERCENT_REASONS = ("route", "window_unknown")
 PERCENT_LOW, PERCENT_HIGH = 1, 95  # autorun.COMPACT_LOW / COMPACT_HIGH
@@ -72,6 +74,7 @@ def picks(level: Any, facts: Dict[str, Any], rules: Dict[str, Any], review_n: An
     found = thinklevel.decide(level, fresh, rules)
     used = found["level"]
     worker = {"model": (found.get("model") or {}).get("id", ""), "effort": (found.get("effort") or {}).get("id", ""), "reason": "level" if found.get("model") else "none"}
+    worker = _floor(worker, found.get("model"), thinklevel.tier_model(listed, tiers.get(WORKER_TIER)), rules)
     current = str(facts.get("current") or "")
     on_review = isinstance(review_n, int) and not isinstance(review_n, bool) and review_n > 0
     flow = normal or facts.get("base")
@@ -90,6 +93,18 @@ def picks(level: Any, facts: Dict[str, Any], rules: Dict[str, Any], review_n: An
     top = (facts.get("strong") if thinklevel.top(facts)[0] >= thinklevel.SMART else facts.get("base")) or {}
     percent, why = percent_of(window, reread, rules, fixed)
     return {"level": used, "chat": current, "main": main, "worker": worker, "reviewer": reviewer, "top": str(top.get("id") or ""), "compact_percent": percent, "compact_reason": why}
+
+
+def _floor(worker: Dict[str, Any], model: Optional[Dict[str, Any]], least: Optional[Dict[str, Any]], rules: Dict[str, Any]) -> Dict[str, Any]:
+    """The worker pick raised to the flow tier (`least`) at medium thinking at least (1.9.7). Haiku saves about 1 AIU a step; one more review round costs more than that. No flow model listed: as picked."""
+    if not worker.get("model") or not least:
+        return worker
+    if rank(worker["model"], rules) < rank(least.get("id"), rules):
+        return _one(least, thinklevel.effort_for(least, WORKER_EFFORT, True), "worker_floor")
+    effort = worker.get("effort") or ""
+    if effort in thinklevel.EFFORTS and thinklevel.EFFORTS.index(effort) < thinklevel.EFFORTS.index(WORKER_EFFORT):
+        return dict(worker, effort=thinklevel.effort_for(model, WORKER_EFFORT, True) or effort, reason="worker_floor")
+    return worker
 
 
 def percent_of(window: Any, reread: Any, rules: Dict[str, Any], fixed: Any = None) -> Any:
@@ -111,10 +126,11 @@ def step_model(step: Optional[Dict[str, Any]]) -> str:
 def for_step(picked: Dict[str, Any], step: Optional[Dict[str, Any]], rules: Dict[str, Any]) -> Dict[str, Any]:
     """The model a worker call of this step must name: `{model, effort, reason}`. A step of the plan that names a model keeps it when its tier is not above the strongest the level allows."""
     named = step_model(step)
-    if named and 0 <= rank(named, rules) <= rank(picked.get("top"), rules):
+    floor = min(TIERS.index(WORKER_TIER), max(0, rank((picked.get("worker") or {}).get("model"), rules)))  # below the flow tier only when the pick itself is (no flow model listed)
+    if named and floor <= rank(named, rules) <= rank(picked.get("top"), rules):
         return {"model": named, "effort": "", "reason": "step"}
     # 1.9.7 (the person): a step with no `(files: ...)` is not taken for one that only reads. The note is the agent's to write and may be left out (a plan of an older version has
-    # none), and a step that writes on the light model does poor work nobody sees. Every step gets the level's worker pick; a step the plan wants cheaper says `(model: x)`.
+    # none), and a step that writes on the light model does poor work nobody sees. Every step gets the level's worker pick; a step that names a model below the flow tier gets the pick too.
     return dict(picked.get("worker") or {"model": "", "effort": "", "reason": "none"})
 
 

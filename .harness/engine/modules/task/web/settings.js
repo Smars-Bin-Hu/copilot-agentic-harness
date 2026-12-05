@@ -190,7 +190,7 @@ const SETTINGS = (function () {
         subBar.hidden = !list;
         if (!list) { subBar.replaceChildren(); return; }
         subBar.replaceChildren(...list.map((name) => {
-          const tab = h("button", {type: "button", class: "st-sub" + (name === sub ? " on" : ""), role: "tab", "aria-selected": String(name === sub), "data-sub": name}, t(SUB_LABELS[name] || LABELS[name]));
+          const tab = h("button", {type: "button", class: "st-sub" + (name === sub ? " on" : ""), role: "tab", "aria-selected": String(name === sub), "data-sub": name, title: name === "repos" ? t("settings.repos.sub") : null}, t(SUB_LABELS[name] || LABELS[name]));
           tab.addEventListener("click", () => { if (name !== currentSub[id]) show(id, name); });
           return tab;
         }));
@@ -279,7 +279,7 @@ const SETTINGS = (function () {
           hold = true;
           if (!env.live()) return null;
           const stops = [];
-          const nodes = [id === "repos" ? h("p", {class: "st-sub"}, t("settings.repos.sub")) : null, ...wizardMount(id, env, stops)];
+          const nodes = [...wizardMount(id, env, stops)];  // 1.9.5 (U-h): "The repositories the agent may work in." said what the tab says: it is the tab's hover
           return Promise.resolve(extra ? extra(env) : []).then((more) => {
             env.inside([...nodes, ...(more || [])], () => stops.forEach((fn) => fn()));
             env.refresh();

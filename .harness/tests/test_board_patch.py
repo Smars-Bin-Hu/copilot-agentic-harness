@@ -564,13 +564,14 @@ class WalkThroughTests(unittest.TestCase):
 
     def test_an_empty_file_says_so_and_a_paused_task_has_its_way_back_on_the_card(self) -> None:
         desk = (WEB / "desk.js").read_text(encoding="utf-8")
-        self.assertIn('if (!found.blocks.length) return h("div", {class: "empty-state"}, h("b", null, t("desk.doc.empty"))', desk)
+        self.assertIn('if (!found.blocks.length) return h("div", {class: "empty-state"}, h("b", {title: empty || null}, t("desk.doc.empty"))', desk)  # 1.9.5 (U-h): what the agent will write there is the hover of the line
         self.assertEqual(desk.count("resumeButton()"), 3)  # the function and the two cards
         self.assertIn('desk.waiting_why === "commit" ? "close"', desk)  # promoted and committed: closing is the next step
 
     def test_the_review_tab_has_its_own_line_and_the_review_button_its_own(self) -> None:
         desk = (WEB / "desk.js").read_text(encoding="utf-8")
-        self.assertIn('const parts = [h("p", {class: "hint top"}, t("desk.review.hint"))];', desk[desk.index("function review()"):][:200])  # 1.6.35 renamed the button's words and took this line with them
+        self.assertNotIn('t("desk.review.hint")', desk[desk.index("function review()"):][:300])  # 1.9.5 (U-h): the line is the hover of the Checks tab (tabTip), not the first line of the pane
+        self.assertIn('review: "desk.review.hint"', desk)
         self.assertIn('t(closed ? "desk.rv.after.hint" : "desk.rv.hint")', desk)  # the hint of the Checks section of This task (1.8.18: the closed task's own)
 
     def test_a_new_task_has_no_choice_of_permissions(self) -> None:

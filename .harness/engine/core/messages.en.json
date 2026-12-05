@@ -6887,5 +6887,10 @@
   "desk.close.title": "Close this task",
   "desk.close.todo": "{left} of {total} TODO steps not ticked",
   "br.menu.todo": "{n} open",
-  "br.rename.hint": "Enter saves · Esc cancels · empty: the task name"
+  "br.rename.hint": "Enter saves · Esc cancels · empty: the task name",
+  "desk.missing.plan.line": "A task that changes no repository needs none.",
+  "desk.actions.quiet.line": "A long step may be running, or the agent host restarted. If so, open a session and say the task name.",
+  "desk.wait.asking.line": "Its question waits in its own chat: answer it there.",
+  "desk.busy.line": "The agent is at work: nothing here can be pressed until it stops.",
+  "desk.req.unfinished.line": "Not finished: REQ.md still has template text in {sections}."
 }

@@ -522,7 +522,7 @@ const SERVERS = (function () {
         const first = h("button", {type: "button", class: "act hot live sv-add"}, icon("plus", 14), t("connections.own.add.go"));
         first.addEventListener("click", () => connForm(found, env, null));
         const bot = typeof ROBOT !== "undefined" ? h("span", {class: "sv-bot", "aria-hidden": "true"}, ROBOT.svg()) : null;
-        list.replaceChildren(h("div", {class: "sv-empty"}, bot, h("p", {class: "sv-empty-t"}, t("connections.none.yet")), h("span", {class: "sub", tabindex: "0", title: t("connections.empty")}, t("connections.none.lead")), first));
+        list.replaceChildren(h("div", {class: "sv-empty"}, bot, h("p", {class: "sv-empty-t", tabindex: "0", title: t("connections.none.lead") + "\n" + t("connections.empty")}, t("connections.none.yet")), first));  // 1.9.5 (U-h): the line under "No connections yet" is its hover
       } else {
         list.replaceChildren(...[group("yours", "person", t("connections.group.yours.tip"), mine.map((row) => connRow(row, data, env))),
           group("company", "shield", t("connections.group.company.tip"), theirs.map((row) => connRow(row, data, env))),

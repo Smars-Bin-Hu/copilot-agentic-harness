@@ -359,8 +359,8 @@ const WIZARD = (function () {
     name.addEventListener("input", () => { M.name = name.value; opts.changed(); });
     const prefilled = Boolean(M.st && (M.st.name || M.st.name_git));  // "both are filled in" only when a name came with the page (saved, or from Git); the language always has one
     put(box, ...head(opts, "wizard.s.you", t("wizard.y.title"), t(prefilled ? "wizard.y.sub" : "wizard.y.sub.noname")),
-      el("div", "wz-field", el("span", "cap", t("wizard.y.name")), name, M.st && M.st.name_git && M.name ? el("div", "hint", t("wizard.y.hint")) : null),  // "Taken from your Git settings" only when Git gave the name
-      el("div", "wz-field", el("span", "cap", t("wizard.y.lang")), tiles, el("div", "hint", t(opts.bare ? "wizard.y.lang.hint.save" : "wizard.y.lang.hint")), savedNote), said);  // the pick waits for Save (Settings) or Continue (the wizard) (1.8.32)
+      el("div", "wz-field", h("span", {class: "cap", title: M.st && M.st.name_git && M.name ? t("wizard.y.hint") : null}, t("wizard.y.name")), name),  // 1.9.5 (U-h): "Taken from your Git settings" (only when Git gave the name) is the hover of the label
+      el("div", "wz-field", h("span", {class: "cap", title: t(opts.bare ? "wizard.y.lang.hint.save" : "wizard.y.lang.hint")}, t("wizard.y.lang")), tiles, savedNote), said);  // the pick waits for Save (Settings) or Continue (the wizard) (1.8.32)
     const commit = () => {
       said.hidden = true;
       holding = !FAKE && M.lang !== document.documentElement.lang;  // (1.8.34) serve.js would load the page again the moment the save answers; this page does it itself, after the veil (E6)
@@ -400,7 +400,7 @@ const WIZARD = (function () {
       });
       field.addEventListener("keydown", (event) => { if (isEnter(event)) use.click(); });
       const download = row.download ? h("a", {class: "wz-btn sm primary", href: row.download, target: "_blank", rel: "noopener noreferrer"}, t("wizard.p.dl").replace("cli.github.com", new URL(row.download).host) , " \u2197") : null;
-      return el("div", "wz-fix", download ? el("div", "line", download) : null, el("div", "line", t("wizard.p.or"), field, use), say, el("div", "watch", spin(), t("wizard.p.watch")));
+      return el("div", "wz-fix", download ? el("div", "line", download) : null, el("div", "line", t("wizard.p.or"), field, use), say, h("div", {class: "watch", title: t("wizard.p.watch")}, spin()));
     }
     function paintRow(row) {
       const ok = row.found && !row.blocked && !row.trouble;
@@ -557,9 +557,10 @@ const WIZARD = (function () {
       } else {
         const start = btn("", "primary gh-btn", () => { starting = true; start.disabled = true; said.hidden = true; api.gh({do: "login"}).then(tick, (error) => { starting = false; said.textContent = errorText(error); said.hidden = false; start.disabled = false; }); });
         start.append(ghIcon(), t("wizard.c.btn"));
+        start.title = t("wizard.c.how");  // 1.9.5 (U-h): how the sign-in goes is the hover of its button
         start.disabled = starting;
         const why = line.last && line.last !== "cancelled" ? t("wizard.c.trouble", {why: line.detail || line.last}) : "";
-        put(body, el("div", "wz-cp", start, el("div", "wz-under", t("wizard.c.how"))), why ? el("p", "wz-err", why) : null);
+        put(body, el("div", "wz-cp", start), why ? el("p", "wz-err", why) : null);
       }
       opts.changed();
     }
@@ -627,8 +628,8 @@ const WIZARD = (function () {
         return api.cap({cap: value}).then((found) => { b.cap = found && Number.isInteger(found.cap) ? found.cap : null; M.brain = {...b}; saved(); }, (error) => { b.cap = was; refuse(error); });
       });
       put(holder,
-        el("div", "wz-field", h("span", {class: "cap", tabindex: "0", title: optCard()}, t("ui.brain.opt.h")), optSeg, el("div", "hint", t(on ? "ui.brain.opt.hint.on" : "ui.brain.opt.hint.off"))),
-        on ? el("div", "wz-field", h("span", {class: "cap", tabindex: "0", title: t("ui.brain.cap.tip")}, t("ui.brain.cap.h")), capSeg, el("div", "hint", t("ui.brain.cap.hint"))) : null);
+        el("div", "wz-field", h("span", {class: "cap", tabindex: "0", title: optCard() + "\n" + t(on ? "ui.brain.opt.hint.on" : "ui.brain.opt.hint.off")}, t("ui.brain.opt.h")), optSeg),  // 1.9.5 (U-h): the line under the switch is in the hover of its label
+        on ? el("div", "wz-field", h("span", {class: "cap", tabindex: "0", title: t("ui.brain.cap.tip") + "\n" + t("ui.brain.cap.hint")}, t("ui.brain.cap.h")), capSeg) : null);
     }
     put(box, ...head(opts, "wizard.s.brain", t("wizard.b.title"), t("wizard.b.sub")), holder, said, note);
     brainNow().then((found) => { pick = {...found}; paint(); opts.changed(); });
@@ -725,7 +726,8 @@ const WIZARD = (function () {
         dropBox.addEventListener("dragover", (event) => { event.preventDefault(); dropBox.classList.add("over"); });
         dropBox.addEventListener("dragleave", () => dropBox.classList.remove("over"));
         dropBox.addEventListener("drop", (event) => { event.preventDefault(); dropBox.classList.remove("over"); k.err = t("wizard.k.nodrop"); paint(); });  // a browser gives no path of a dropped file
-        put(zone, dropBox, el("div", "wz-under", t("wizard.k.skipnote")), k.sent ? el("p", "wz-sub wz-sent", "\u2713 " + t("settings.kb.send.done")) : null, k.send ? sendBlock() : k.err ? el("p", "wz-err", k.err) : null);
+        dropBox.title = t("wizard.k.skipnote");  // 1.9.5 (U-h): what skipping means is a hover (the wizard's Skip says it as well)
+        put(zone, dropBox, k.sent ? el("p", "wz-sub wz-sent", "\u2713 " + t("settings.kb.send.done")) : null, k.send ? sendBlock() : k.err ? el("p", "wz-err", k.err) : null);
       } else if (k.step === "replace") {
         const kb = (M.st && M.st.kb) || {}, ask = k.pending || {};
         const update = Boolean(ask.update && ask.update.state === "behind");  // a folder that is ahead of this copy updates it (what was changed here stays); any other replaces it (the old one is moved to a backup)
@@ -774,7 +776,7 @@ const WIZARD = (function () {
         api.machine("folder-add", {program: row.program, path: value}).then(() => { wait.values.delete(row.program); return refresh(); }, (error) => { wait.said.set(row.program, errorText(error)); say.textContent = errorText(error); say.hidden = false; }).then(() => { use.disabled = false; });
       });
       field.addEventListener("keydown", (event) => { if (isEnter(event)) use.click(); });
-      return el("div", "wz-fix", el("div", "line", t("wizard.p.or"), field, use), say, el("div", "watch", spin(), t("wizard.p.watch")));
+      return el("div", "wz-fix", el("div", "line", t("wizard.p.or"), field, use), say, h("div", {class: "watch", title: t("wizard.p.watch")}, spin()));
     }
     function paint() {
       const rows = packPrograms();

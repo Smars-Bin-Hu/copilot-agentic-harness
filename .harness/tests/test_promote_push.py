@@ -202,6 +202,18 @@ class SecretTests(PushCase):
         self.assertEqual(promote_target.secret_lines(b"a\npassword = 'hunter22xyz'\n", b"a\n"), [2])
         self.assertEqual(promote_target.secret_lines(b"\xff\xfe", None), [])
 
+    def test_a_file_that_is_not_utf8_is_read_in_its_own_encoding_and_one_nobody_reads_is_a_hit(self) -> None:
+        """1.9.4 review (blocker 6): a password in a Windows-1252 file with one accented letter, or in UTF-16, is found; text no encoding reads is held as a hit (`[0]`); a binary file (a zero byte, no UTF-16) has no lines."""
+        secret = "password = 'hunter22xyz'\n"
+        self.assertEqual(promote_target.secret_lines(("# caf\xe9\n" + secret).encode("cp1252"), None), [2])
+        self.assertEqual(promote_target.secret_lines(secret.encode("utf-16"), None), [1])
+        self.assertEqual(promote_target.secret_lines(secret.encode("utf-16-le"), None), [1])
+        self.assertEqual(promote_target.secret_lines(secret.encode("utf-16-be"), None), [1])
+        self.assertEqual(promote_target.secret_lines(("\ufeff" + secret).encode("utf-8"), None), [1])
+        self.assertEqual(promote_target.secret_lines(("a\n" + secret).encode("cp1252"), ("a\n" + secret).encode("cp1252")), [])  # a line that was there before
+        self.assertEqual(promote_target.secret_lines(b"\x81\x8d plain text no encoding reads\n", None), [0])
+        self.assertEqual(promote_target.secret_lines(b"\x89PNG\x00\x01\x02\x03", None), [])
+
 
 class PushFailureTests(PushCase):
     def test_a_remote_that_refuses_leaves_the_commit_and_says_why(self) -> None:

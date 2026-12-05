@@ -131,13 +131,39 @@ def remote_of(repo: targets.Repo, timeout: int) -> str:
         return ""
 
 
+def _text_lines(data: bytes) -> Tuple[Optional[List[str]], str]:
+    """`(lines, state)` of a file for the secret scan (1.9.4 review, blocker 6): `state` is `ok` (read as UTF-8, UTF-16 with a byte order mark or without one, or Windows-1252), `binary` (it holds a zero byte and is no UTF-16: it has no lines
+    to read) or `unreadable` (text that none of them reads: the scan cannot see into it, so the caller holds it)."""
+    tries: List[str] = []
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        tries.append("utf-16")
+    elif b"\x00" in data:
+        half = max(len(data) // 4, 1)
+        tries += (["utf-16-le"] if data[1::2].count(0) > half else []) + (["utf-16-be"] if data[0::2].count(0) > half else [])
+        if not tries:
+            return None, "binary"
+    else:
+        tries += ["utf-8-sig", "cp1252"]
+    for name in tries:
+        try:
+            return data.decode(name).splitlines(), "ok"
+        except UnicodeDecodeError:
+            continue
+    return None, "unreadable"
+
+
 def secret_lines(new: bytes, old: Optional[bytes]) -> List[int]:
-    """The numbers of the lines of `new` that are not in `old` and look like a secret (redact.suspicious). Only numbers: the line is never kept or shown."""
-    try:
-        after = new.decode("utf-8").splitlines()
-        before = set(old.decode("utf-8").splitlines()) if old else set()
-    except UnicodeDecodeError:
-        return []  # a binary file has no lines to read
+    """The numbers of the lines of `new` that are not in `old` and look like a secret (redact.suspicious). Only numbers: the line is never kept or shown. `[0]` means the file could not be read (text no encoding reads): it counts as a hit,
+    pass is strict. A file with a zero byte that is no UTF-16 is binary: no lines to read."""
+    after, state = _text_lines(new)
+    if state == "unreadable":
+        return [0]
+    if after is None:
+        return []
+    before = set()
+    if old:
+        lines, _state = _text_lines(old)
+        before = set(lines or [])
     return [number for number, line in enumerate(after, 1) if line not in before and redact.suspicious(line)]
 
 
@@ -279,7 +305,7 @@ def plan_files(
             repos.append({
                 "name": name, "path": str(repo.path), "base_ref": repo.base_ref, "base_commit": commit,
                 "current_branch": seen["branch"], "files": entries, "remote": remote,
-                "secret": [f"{entry['path']}:{number}" for entry in entries for number in entry.get("secret", [])], **({"direct": True} if direct else {}),
+                "secret": [f"{entry['path']}:{number or '?'}" for entry in entries for number in entry.get("secret", [])], **({"direct": True} if direct else {}),
             })
     repos.sort(key=lambda item: bool(item.get("direct")))  # a knowledge base is committed: it goes last, when the others are through
     for item in repos:

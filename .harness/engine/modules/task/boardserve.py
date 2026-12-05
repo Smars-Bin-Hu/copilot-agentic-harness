@@ -409,7 +409,7 @@ def servers_view(root: Path, vscode_open: bool) -> Dict[str, Any]:
     except Exception:  # noqa: BLE001 - a note must not break the window
         broken = []
     fault = {"file": broken[0]["file"], "problem": str(broken[0]["problem"])[:240], "text": say("connections.list_fault", file=broken[0]["file"], problem=str(broken[0]["problem"])[:240])} if broken else None  # 1.7.38 (C13 FR 3): the list cannot be read: the window says so, and does not call a saved sign-in left over
-    return {"connections": rows, "list_fault": fault, "signins": conn_core.signins(root), "types": kinds_out, "state": conn_core.state(root), "vscode_open": bool(vscode_open), "windows": os.name == "nt"}
+    return {"connections": rows, "list_fault": fault, "signins": conn_core.signins(root), "types": kinds_out, "kb": {key: targets.kb_status(root)[key] for key in ("has", "company")}, "state": conn_core.state(root), "vscode_open": bool(vscode_open), "windows": os.name == "nt"}
 
 
 EMBEDDED = re.compile(r"\bElectron/\d")  # the user agent of VS Code's own browser (an Electron app); Chrome, Edge and Firefox never send it

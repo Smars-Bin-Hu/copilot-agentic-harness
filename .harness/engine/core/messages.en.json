@@ -6827,5 +6827,10 @@
   "ts.new.name.err.form": "Use lowercase letters, digits and single - only, starting with a letter.",
   "ts.new.name.err.long": "{limit} characters at most.",
   "ts.new.name.err.short": "{low} characters at least.",
-  "ts.new.name.err.reserved": "{name} is a reserved name on Windows."
+  "ts.new.name.err.reserved": "{name} is a reserved name on Windows.",
+  "machine.pack.nokb.company": "Turn on writes the pack's name into the knowledge base's company folder, so colleagues get it too. The knowledge base has none yet.",
+  "machine.pack.company.nofolder": "The knowledge base has no company folder yet.",
+  "connections.form.nokinds.nokb": "No connection kinds to choose: there is no knowledge base yet. Import one (the Knowledge base row of the setup), then turn on a pack in Tools > Tool packs.",
+  "connections.form.nokinds.nocompany": "No connection kinds to choose: the knowledge base has no company folder yet, where the packs are switched on. Add it, then turn on a pack in Tools > Tool packs.",
+  "connections.form.nokinds": "No connection kinds to choose: no tool pack with a connection kind is on. Turn one on in Tools > Tool packs."
 }

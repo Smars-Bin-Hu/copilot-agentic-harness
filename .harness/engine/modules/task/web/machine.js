@@ -185,8 +185,9 @@ const MACHINE = (function () {
       heads.shipped.textContent = " · " + t("machine.pack.shipped.n", {n: fact.length, used: fact.filter((row) => row.used).length});
       heads.company.textContent = own.length ? " · " + own.length : "";
       nokb.hidden = Boolean(found.company);
+      nokb.textContent = t(found.kb ? "machine.pack.nokb.company" : "machine.pack.nokb");  // 1.9.5 (U-m): a knowledge base with no company folder says so, it is not "no knowledge base"
       shipped.replaceChildren(...(fact.length ? fact.map((row) => packRow(row, ctx, change)) : [none("machine.conn.none")]));
-      company.replaceChildren(...(own.length ? own.map((row) => packRow(row, ctx, change)) : [none(found.company ? "machine.pack.company.none" : "machine.pack.company.nokb")]));
+      company.replaceChildren(...(own.length ? own.map((row) => packRow(row, ctx, change)) : [none(found.company ? "machine.pack.company.none" : found.kb ? "machine.pack.company.nofolder" : "machine.pack.company.nokb")]));
       list.paint(rows.filter((row) => row.removable));
       if (ctx.arrived) ctx.arrived();
     }, (error) => { shipped.replaceChildren(h("p", {class: "bad"}, error.message)); });

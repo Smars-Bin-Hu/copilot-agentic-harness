@@ -73,10 +73,8 @@ def item(key: str, state: str, detail: str, fix: Optional[Dict[str, Any]] = None
 
 def knowledge_base(root: Path) -> Tuple[Optional[str], Optional[Path]]:
     """(name, folder) of the first knowledge base that has content, else (None, None)."""
-    for name, path in targets.knowledge_bases(root):
-        if targets.knowledge_base_content(path):
-            return name, path
-    return None, None
+    found = targets.kb_status(root)  # 1.9.5 (U-m): the one answer
+    return (found["name"], Path(found["path"])) if found["path"] else (None, None)
 
 
 def sync_item(root: Path) -> Optional[Dict[str, Any]]:

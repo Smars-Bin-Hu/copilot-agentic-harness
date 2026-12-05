@@ -1253,4 +1253,5 @@ def check(root: Path, only: str = "") -> Dict[str, Any]:
         rows.append(row)
     if only and not rows:
         raise ToolpackError(say("toolpack.none", name=only))
-    return {"toolpacks": rows, "company": targets.company_folder(root) is not None, "unknown_use": unknown_use(root), "clashes": clash_lines(root), "exit_code": 0 if all(row["ok"] for row in rows) and not clash_lines(root) else 1}
+    kb = targets.kb_status(root)  # 1.9.5 (U-m): the same answer the Knowledge base page reads
+    return {"toolpacks": rows, "company": kb["company"], "kb": kb["has"], "unknown_use": unknown_use(root), "clashes": clash_lines(root), "exit_code": 0 if all(row["ok"] for row in rows) and not clash_lines(root) else 1}

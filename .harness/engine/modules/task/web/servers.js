@@ -292,6 +292,8 @@ const SERVERS = (function () {
     const own = new Set(found.connections.filter((one) => one.own).map((one) => one.alias));
     const orig = edit ? {type: row.type, env: row.env || "", auth: row.auth || "", about: row.about || "", fields: Object.assign({}, row.fields || {}), account: row.account || ""} : null;
     const kind = h("select", {class: "su-in", disabled: edit ? "" : null}, h("option", {value: ""}, t("connections.own.env.pick")), names.map((name) => h("option", {value: name}, kinds[name].label)));  // no kind chosen for you (1.7.38)
+    // 1.9.5 (U-m): no kind to choose from: the list says what is missing and where to turn it on (a kind comes with a tool pack, and the packs the company uses are kept in its knowledge base)
+    const noKinds = edit || names.length ? null : h("p", {class: "su-note bad"}, t(!(found.kb && found.kb.has) ? "connections.form.nokinds.nokb" : !found.kb.company ? "connections.form.nokinds.nocompany" : "connections.form.nokinds"));
     const alias = h("input", {class: "su-in su-mono", autocomplete: "off", spellcheck: "false", maxlength: "41", placeholder: t("connections.own.alias"), disabled: edit ? "" : null});
     const aliasErr = h("span", {class: "sv-err"});
     const envSel = h("select", {class: "su-in"}, h("option", {value: ""}, t("connections.own.env.pick")), ENV_ORDER.map((name) => h("option", {value: name}, name.toUpperCase())), h("option", {value: "none"}, t("connections.env.none")));
@@ -310,7 +312,7 @@ const SERVERS = (function () {
     const saveBtn = h("button", {type: "button", class: "act"}, t("connections.save"));
     const title = h("h2", {class: "sv-ftitle"}, edit ? t("connections.edit.title", {name: row.alias}) : t("connections.own.add"));
     const view = SERVE.dialog([h("div", {class: "sv-fhead"}, title),
-      h("div", {class: "sv-form"}, field(t("connections.own.kind"), kind, edit ? t("connections.edit.kind.tip") : t("connections.own.kind.tip")),
+      h("div", {class: "sv-form"}, field(t("connections.own.kind"), kind, edit ? t("connections.edit.kind.tip") : t("connections.own.kind.tip")), noKinds,
         h("div", {class: "sv-two"}, h("div", null, field(t("connections.own.name"), alias, edit ? t("connections.edit.name.tip") : t("connections.own.name.tip")), aliasErr), envField), prodNote, fields, authField, signPart, moreBox, diff, outcome),
       h("div", {class: "row sv-ffoot"}, cancel, h("span", {class: "sv-grow"}), testBtn, saveBtn)]);
     view.box.classList.add("sv-formwin");

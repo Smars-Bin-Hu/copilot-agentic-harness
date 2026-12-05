@@ -107,5 +107,63 @@ class EscKeepsTheDraftTests(unittest.TestCase):
         self.assertIn("view.holds = () => false;", source("autorun.js"))
 
 
+class OneAnswerForTheKnowledgeBaseTests(unittest.TestCase):
+    def make(self, content: bool, company: bool):
+        import tempfile
+
+        from core import config, targets
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(root, ignore_errors=True))
+        base = root / "knowledge-base"
+        base.mkdir()
+        if content:
+            (base / "domains").mkdir()
+            (base / "domains" / "one.md").write_text("x", encoding="utf-8")
+        if company:
+            (base / "company").mkdir()
+            (base / "company" / "company.json").write_text("{}", encoding="utf-8")
+        return root, targets
+
+    def test_the_two_questions_are_one(self) -> None:
+        root, targets = self.make(content=True, company=False)
+        found = targets.kb_status(root)
+        self.assertTrue(found["has"])
+        self.assertFalse(found["company"])  # content, no company folder: the Knowledge base page has domains, the packs have no place to be switched on
+        root, targets = self.make(content=True, company=True)
+        self.assertEqual((targets.kb_status(root)["has"], targets.kb_status(root)["company"]), (True, True))
+        root, targets = self.make(content=False, company=False)
+        self.assertEqual((targets.kb_status(root)["has"], targets.kb_status(root)["company"]), (False, False))
+
+    def test_the_ready_screen_and_the_packs_read_it(self) -> None:
+        from core import readyitems, toolpacks
+        root, targets = self.make(content=True, company=False)
+        name, path = readyitems.knowledge_base(root)
+        self.assertEqual(str(path), targets.kb_status(root)["path"])
+        status = toolpacks.check(root)
+        self.assertEqual((status["kb"], status["company"]), (True, False))
+
+    def test_the_pages_say_which_part_is_missing(self) -> None:
+        self.assertIn("found.kb ? \"machine.pack.company.nofolder\"", source("machine.js"))
+        self.assertIn("connections.form.nokinds.nokb", source("servers.js"))
+        for lang in ("en", "zh"):
+            table = messages.table(lang)
+            for key in ("machine.pack.nokb.company", "machine.pack.company.nofolder", "connections.form.nokinds.nokb", "connections.form.nokinds.nocompany", "connections.form.nokinds"):
+                self.assertIn(key, table, key)
+
+
+class TwoWaySwitchTests(unittest.TestCase):
+    def test_one_selected_look_that_differs_in_both_themes(self) -> None:
+        import re
+        tokens = source("tokens.css")
+        found = re.findall(r"--seg-on:([^;]+);--seg-ring:([^;]+);", tokens)
+        self.assertEqual(len(found), 2)
+        self.assertNotEqual(found[0], found[1])
+        for name, rule in (("ui.css", ".lb-seg button.on{"), ("shell.css", ".seg2 button.on{"), ("wizard.css", ".wz-seg button.on{")):
+            line = next(part for part in source(name).split("\n") if rule in part)
+            self.assertIn("background:var(--seg-on)", line, name)
+            self.assertIn("var(--seg-ring)", line, name)
+        self.assertNotIn(".lb-seg button.on{box-shadow:none}", source("ui.css"))  # the newer look no longer drops the ring: dark needs it
+
+
 if __name__ == "__main__":
     unittest.main()

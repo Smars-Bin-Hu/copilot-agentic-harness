@@ -218,6 +218,19 @@ def knowledge_base_content(folder: Path) -> List[Path]:
     return [item for item in sorted(folder.iterdir()) if item.name not in KB_IGNORED and not item.name.startswith(".")]
 
 
+def kb_status(root: Path) -> Dict[str, Any]:
+    """The one answer to "is there a knowledge base" (1.9.5, U-m). `has`: a knowledge base with content (the first one that has some; what the Knowledge base page and the Enter screen read);
+    `company`: it has a `company/` folder, where the packs, the standards and the skills of the company live (what the Tool packs page and Add connection read); `name`, `path` of the first. Both
+    pages said different things for a base with content and no company folder: now each asks this and says which of the two is missing."""
+    name, path = "", None
+    for found_name, found_path in knowledge_bases(root):
+        if knowledge_base_content(found_path):
+            name, path = found_name, found_path
+            break
+    folder = company_folder(root)
+    return {"has": path is not None or folder is not None, "company": folder is not None, "name": name, "path": str(path) if path is not None else ""}
+
+
 def kb_registered(root: Path) -> bool:
     """Is `knowledge-base/` registered as a target repository (an entry with `knowledge_base: true` that points at it)?"""
     try:

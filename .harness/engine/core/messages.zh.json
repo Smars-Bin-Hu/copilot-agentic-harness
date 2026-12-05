@@ -6827,5 +6827,10 @@
   "ts.new.name.err.form": "只能用小写字母、数字和单个 -，并以字母开头。",
   "ts.new.name.err.long": "最多 {limit} 个字符。",
   "ts.new.name.err.short": "至少 {low} 个字符。",
-  "ts.new.name.err.reserved": "{name} 是 Windows 保留名。"
+  "ts.new.name.err.reserved": "{name} 是 Windows 保留名。",
+  "machine.pack.nokb.company": "打开会把这个 pack 的名字写进知识库的 company 文件夹，同事也能用上。这个知识库还没有 company 文件夹。",
+  "machine.pack.company.nofolder": "知识库里还没有 company 文件夹。",
+  "connections.form.nokinds.nokb": "没有可选的连接类型：还没有知识库。先导入一个（设置里的“知识库”一行），再到 工具 > Tool packs 打开一个 pack。",
+  "connections.form.nokinds.nocompany": "没有可选的连接类型：知识库里还没有 company 文件夹，pack 在那里开关。先加上它，再到 工具 > Tool packs 打开一个 pack。",
+  "connections.form.nokinds": "没有可选的连接类型：没有打开带连接类型的 tool pack。到 工具 > Tool packs 打开一个。"
 }

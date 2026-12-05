@@ -39,7 +39,7 @@ The harness wraps Copilot so that every piece of work is a **task**: one folder 
 | No record | Logs, a history per task, a report per task |
 | No domain knowledge | Your knowledge base and domain skills plug in; the harness carries none |
 
-The agent's rights are kept to the task folder. A target repository is changed only by a **write-back** (promote) you approve: it goes to a new branch, uncommitted, and you commit it.
+The agent's rights are kept to the task folder. A target repository is changed only by a **write-back** (promote) you approve: it goes to a new branch, is committed with the agent's message and pushed (never to a protected branch), and the task waits for your Accept.
 
 ## 3. Kinds of task, and the life of one
 
@@ -67,8 +67,8 @@ flowchart LR
     F --> G[Independent checks<br/>when you asked for them]
     G --> H[Dry-run write-back<br/>PROMOTE-PLAN.diff]
     H --> I{You approve<br/>the write-back}
-    I --> J[New branch in the repository<br/>not committed]
-    J --> K([The promote was your yes: the board closes the task,<br/>the report is written. You commit])
+    I --> J[New branch in the repository<br/>committed and pushed]
+    J --> K([Committed and pushed to a branch; nothing merged.<br/>You press Accept: the board closes the task, the report is written])
 ```
 
 A task of another kind has fewer steps: a root cause analysis or a design ends in a document (`RCA.md`, `DESIGN.md`), with no plan and no write-back. A test task has a guide and a step for each environment: you run it, bring the results back, and the agent judges them. These tasks end when the agent hands in a short summary and the task shows **to accept**: you press **Accept and close**, or **Not yet** and say what is missing. The agent never asks "close the task?": closing is your acceptance. A question or a chore on a ticket ends the same way.
@@ -146,7 +146,7 @@ flowchart TB
     CP -- reads and writes --> TF[(Task folder<br/>TASK, REQ, PLAN, TODO, LOG, DEV)]
     CLI --> TF
     KB[(Knowledge base<br/>and domain skills)] -- read --> CP
-    TF -- write-back you approve --> REPO[(Target repositories<br/>new branch, not committed)]
+    TF -- write-back you approve --> REPO[(Target repositories<br/>new branch, committed and pushed)]
     HK --> LOG[(Logs)]
     LOG --> CLI
 ```

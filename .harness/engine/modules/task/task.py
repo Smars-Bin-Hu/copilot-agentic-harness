@@ -376,7 +376,7 @@ def _next_step(root: Path, task: str, data: Dict[str, Any]) -> str:
     from . import commitmsg  # it needs this module's neighbours
 
     if (data.get("promote") or {}).get("state") == "done" and commitmsg.to_commit(data):
-        return say("promote.done.person").strip()  # written back and not committed: closing now would take the wait off the board
+        return say("promote.done.person").strip()  # a promote from before 1.9.4 (written, not committed): the person commits; closing now would take the wait off the board
     return text + say("task.step.close", finish=finish)
 
 
@@ -985,6 +985,7 @@ def make_plan(root: Path, task: str, data: Dict[str, Any], sync: bool = False) -
     branch = data.get("branch", "")
     notes: Optional[List[str]] = [] if sync else None
     repos, files = promote_target.plan_files(root, items, data["target_files"], branch, hints(), notes)
+    promote_target.commit_messages(root, task, repos)  # 1.9.4: the promote commits: a missing COMMIT-MESSAGE.md stops it here, at the dry run
     result: Dict[str, Any] = {
         "task": task, "round": data["round"], "branch": branch, "repos": repos, "files": files,
         "plan_sha256": promote_target.plan_digest(branch, repos, files),
@@ -1051,35 +1052,58 @@ def run_promote(root: Path, raw_task: str, dry_run: bool) -> Dict[str, Any]:
         if not failed:
             from . import tasklife  # it imports this module
 
-            hint = tasklife.links_hint(root, data)  # the board closes the task: a ticket it names is asked about now, and written after the task is opened again
+            hint = tasklife.links_hint(root, data, still_open=True)  # the task stays open for the person's Accept: a ticket it names is asked about now
             result["next"] = promoted_text(result, new) + (" " + hint if hint else "")
-            return {"dry_run": False, **common.shown(result)}
-        failure = promote_target.partial_message(new)
-    raise CommandError(failure)
+            data["deliver"] = {"at": utc_now(), "summary": promoted_summary(result, new), "skipped": [], "promoted": True}  # 1.9.4: not closed: the task waits for the person's Accept, as a delivered one does
+            result["push"] = {name: {key: item[key] for key in ("remote", "pushed", "pushed_at", "push_error") if key in item} for name, item in new["repos"].items()}
+            result["commit"] = new.get("commit", "")
+        failure = promote_target.partial_message(new) if failed else ""
+    if failure:
+        raise CommandError(failure)
+    from . import accept  # it imports this module
+
+    accept.mark_done(root, task, "accept.status.pushed" if new.get("pushed") else "accept.status.committed")
+    return {"dry_run": False, **common.shown(result)}
 
 
 def promoted_text(result: Dict[str, Any], record: Dict[str, Any]) -> str:
-    """What to tell the person after a promote: which repositories wait for a commit, which knowledge base was committed."""
-    direct = [repo for repo in result["repos"] if repo.get("direct")]
-    others = [repo for repo in result["repos"] if not repo.get("direct")]
+    """What to tell the agent after a promote (1.9.4): where the work is (a branch, committed; pushed, or why not), and that the task stays open for the person's Accept."""
     parts: List[str] = []
-    if others:
-        parts.append(say("promote.done.branch", repos=messages.joined(repo["name"] for repo in others), branch=result["branch"]))
-    for repo in direct:
-        key = "promote.done.kb" if has_remote(repo["path"]) else "promote.done.kb.local"  # nothing to push to: say nothing of a push
-        parts.append(say(key, name=repo["name"], base_ref=repo["base_ref"], commit=str(repo.get("commit", ""))[:12]))
-    if others:
-        parts.append(say("promote.done.commit_message", file="COMMIT-MESSAGE.md"))
+    for repo in result["repos"]:
+        item = (record.get("repos") or {}).get(repo["name"]) or {}
+        commit = str(repo.get("commit", ""))[:12]
+        if repo.get("direct"):
+            parts.append(say("promote.done.kb.local", name=repo["name"], base_ref=repo["base_ref"], commit=commit))
+        elif item.get("pushed"):
+            parts.append(say("promote.done.pushed", name=repo["name"], branch=result["branch"], remote=item.get("remote", ""), commit=commit))
+        elif item.get("secret"):
+            parts.append(say("promote.done.secret", name=repo["name"], branch=result["branch"], commit=commit, places=messages.joined(item["secret"][:5])))
+        elif item.get("push_error"):
+            parts.append(say("promote.done.push_failed", name=repo["name"], branch=result["branch"], commit=commit, remote=item.get("remote", ""), error=item["push_error"]))
+        else:
+            parts.append(say("promote.done.committed", name=repo["name"], branch=result["branch"], commit=commit))
+    if record.get("pushed"):
+        parts.append(say("promote.done.pr"))
+    if any(not repo.get("direct") for repo in result["repos"]):
         parts.append(say("promote.done.test_offer"))
-    return "".join(parts) + say("promote.done.patch", patch=record["patch"]) + say("promote.done.person" if others else "promote.done.close")  # files to commit: the wait for the person stays on the board until they closed it
+    return "".join(parts) + say("promote.done.patch", patch=record["patch"]) + say("promote.done.accept")
 
 
-def has_remote(path: str) -> bool:
-    try:
-        code, out = targets.run_step(Path(path), ["remote"])
-    except Exception:  # noqa: BLE001 - when git cannot say, tell the person to push, as before
-        return True
-    return code != 0 or bool(out.strip())
+def promoted_summary(result: Dict[str, Any], record: Dict[str, Any]) -> str:
+    """The summary the Accept card shows after a promote: one line for each repository, where its work is."""
+    lines: List[str] = []
+    for repo in result["repos"]:
+        item = (record.get("repos") or {}).get(repo["name"]) or {}
+        commit = str(repo.get("commit", ""))[:12]
+        if repo.get("direct"):
+            lines.append(say("promote.summary.local", name=repo["name"], base_ref=repo["base_ref"], commit=commit))
+        elif item.get("pushed"):
+            lines.append(say("promote.summary.pushed", name=repo["name"], branch=result["branch"], remote=item.get("remote", ""), commit=commit))
+        elif item.get("push_error"):
+            lines.append(say("promote.summary.failed", name=repo["name"], branch=result["branch"], commit=commit, error=item["push_error"]))
+        else:
+            lines.append(say("promote.summary.committed", name=repo["name"], branch=result["branch"], commit=commit))
+    return "\n".join(lines)
 
 
 def approve_promote(
@@ -1102,7 +1126,17 @@ def approve_promote(
         if repo.get("direct"):
             lines.append(say("promote.screen.kb", name=repo["name"], path=repo["path"], base_ref=repo["base_ref"], commit=repo["base_commit"][:12]))
             continue
+        count = promote_target.written_count(repo)
+        subject = str(repo.get("message") or "").strip().splitlines()[0] if repo.get("message") else ""
         lines.append(say("promote.screen.repo", name=repo["name"], path=repo["path"], base_ref=repo["base_ref"], commit=repo["base_commit"][:12], branch=result["branch"]))
+        lines.append(say("promote.screen.step.write", count=count, branch=result["branch"], base_ref=repo["base_ref"]))
+        lines.append(say("promote.screen.step.commit", subject=subject[:90]))
+        if repo.get("secret"):
+            lines.append(say("promote.screen.step.secret", places=messages.joined(repo["secret"][:5])))
+        elif repo.get("remote"):
+            lines.append(say("promote.screen.step.push", remote=repo["remote"]))
+        else:
+            lines.append(say("promote.screen.step.nopush"))
     if any(item["action"] == "delete" for item in result["files"]):
         lines.append(say("promote.screen.delete"))
     lines += [f"  {item['action']:9} {item['path']}  (+{item['added']} -{item['removed']})" for item in result["files"]]
@@ -1110,8 +1144,15 @@ def approve_promote(
         lines.append(say("promote.screen.loose", loose=messages.joined(result["not_promoted"])))
     if result.get("by_hand"):
         lines.append(say("promote.screen.manual", count=len(result["by_hand"])))
+    lines.append(say("promote.screen.nothing_merged", base_refs=messages.joined(sorted({repo["base_ref"] for repo in result["repos"] if not repo.get("direct")}))) if any(not repo.get("direct") for repo in result["repos"]) else "")
     lines.append(say("promote.screen.file", review=review))
-    approval.say(out, *lines)
+    steps = [line for line in lines if re.match(r"^\s+[1-3]\. ", line)]
+    merged = lines[-2] if len(lines) > 1 and any(not repo.get("direct") for repo in result["repos"]) else ""
+    try:  # the board's window draws the steps and the note above the plan text (prototype H); the terminal still shows all of it
+        out.steps, out.note = steps, merged
+    except AttributeError:
+        pass
+    approval.say(out, *[line for line in lines if line])
     typed(say("promote.question"), result["plan_sha256"], say("promote.refused"), reader)
     with locked(root, task) as again:
         require_open(again)

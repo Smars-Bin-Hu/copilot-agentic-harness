@@ -147,6 +147,13 @@ class TaskCase(TargetCase):
             self.new(name=name)
         self.write_plan(task=task)
         self.approve_plan(task=task)
+        self.commit_message(task)
+
+    def commit_message(self, task: str = TASK, text: str = "Add a column to a.sql\n\nThe test change.\n") -> None:
+        """The promote commits with COMMIT-MESSAGE.md (1.9.4): a task of these tests has one unless it says otherwise."""
+        path = self.root / task / "COMMIT-MESSAGE.md"
+        if not path.exists():
+            path.write_text(text, encoding="utf-8")
 
     def dev(self, key: str, text: Optional[str] = None, task: str = TASK) -> Path:
         path = self.root / task / "DEV" / key

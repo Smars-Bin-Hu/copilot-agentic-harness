@@ -224,20 +224,16 @@ class StatusTests(TaskCase):
 
 
 class PushHintTests(TaskCase):
-    def test_a_knowledge_base_with_no_remote_is_not_told_to_push(self) -> None:
-        import subprocess
-
-        from support import make_repo
-
+    def test_a_knowledge_base_with_no_remote_is_committed_and_has_nothing_to_push(self) -> None:
+        from core import messages
         from modules.task import task as task_ops
 
-        path = make_repo(self.repos / "kb", {"README.md": "kb\n"})
-        result = {"repos": [{"name": "kb", "path": str(path), "base_ref": "main", "commit": "abc", "direct": True}], "branch": "b"}
-        from core import messages
-
+        result = {"repos": [{"name": "kb", "path": "/nowhere", "base_ref": "main", "commit": "abc", "direct": True}], "branch": "b"}
         local = messages.text("promote.done.kb.local", name="kb", base_ref="main", commit="abc")
         self.assertIn(local, task_ops.promoted_text(result, {"patch": "p"}))
-        subprocess.run(["git", "-C", str(path), "remote", "add", "origin", "https://example.invalid/kb.git"], check=True)
-        self.assertNotIn(local, task_ops.promoted_text(result, {"patch": "p"}))
-        self.assertIn(messages.text("promote.done.kb", name="kb", base_ref="main", commit="abc"), task_ops.promoted_text(result, {"patch": "p"}))
+        branch = {"repos": [{"name": "kb", "path": "/nowhere", "base_ref": "main", "commit": "abc"}], "branch": "b"}  # 1.9.4: a knowledge base with a remote is promoted like any repository
+        pushed = {"patch": "p", "pushed": True, "repos": {"kb": {"remote": "origin", "pushed": True}}}
+        text = task_ops.promoted_text(branch, pushed)
+        self.assertNotIn(local, text)
+        self.assertIn(messages.text("promote.done.pushed", name="kb", branch="b", remote="origin", commit="abc"), text)
 

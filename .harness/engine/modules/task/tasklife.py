@@ -637,9 +637,33 @@ def set_waiting(root: Path, task: str, mark: Optional[Dict[str, Any]]) -> None:
             atomic_write(path, data)
 
 
+def promoted_wait(data: Dict[str, Any], why: str) -> str:
+    """1.9.4: `pushed`, `committed` or `failed` while a promoted task waits for the Accept; else "". The pages draw it as the small second word of the wait."""
+    record = data.get("promote") if isinstance(data.get("promote"), dict) else {}
+    if why != "accept" or record.get("state") != "done" or not record.get("branch"):
+        return ""  # the agent's own delivery after a promote (a pull request done) is still the Accept of work that is pushed
+    return "pushed" if record.get("pushed") else "failed" if record.get("push_error") or record.get("secret") else "committed"
+
+
+def promoted_tip(data: Dict[str, Any]) -> str:
+    """The hover of the wait after a promote (prototype H): where the work is (remote, branch, commit, time), or why it was not pushed. The list row, the head and Super say it the same."""
+    record = data.get("promote") if isinstance(data.get("promote"), dict) else {}
+    commit = str(record.get("commit") or next((item.get("commit") for item in (record.get("repos") or {}).values() if isinstance(item, dict) and item.get("commit")), ""))
+    after = promoted_wait(data, "accept")
+    if not after:
+        return ""
+    error = str(record.get("push_error") or "") or "; ".join(str(one) for one in (record.get("secret") or [])[:5])
+    key = "desk.accept.pushed.tip." + ("pushed" if after == "pushed" else "committed" if after == "committed" else "failed" if record.get("push_error") else "secret")
+    return messages.text(key, remote=str(record.get("remote") or ""), branch=str(record.get("branch") or ""), commit=commit[:12], at=str(record.get("pushed_at") or record.get("at") or "")[:16].replace("T", " "), error=error)
+
+
 def waiting_text(data: Dict[str, Any], why: str) -> str:
     if not why:
         return ""
+    after = promoted_wait(data, why)
+    if after:  # the promote left it waiting: where the work is says it
+        key = "task.waiting.accept." + after
+        return messages.text(key)
     text = messages.text(f"task.waiting.{why}")
     if why in HANDOFFS and (data.get("handoff") or {}).get("env"):
         text += say("note.brackets", text=data["handoff"]["env"])
@@ -1192,7 +1216,7 @@ def task_row(root: Path, task: str, data: Optional[Dict[str, Any]], everything: 
     row = {
         "task": task, "name": data.get("name") or task_ops.name_of(task), "title": str(data.get("title") or ""), "status": data.get("status", ""),
         "kind": data.get("kind", ""), "reviews": data.get("reviews", ""), "tier": data.get("tier", ""), "updated_at": data.get("updated_at", ""),
-        "waiting": waiting_text(data, found["why"]), "waiting_why": found["why"], "waiting_since": found["since"], "waiting_from": wait_clock(data, found["since"]) if found["why"] else "",
+        "waiting": waiting_text(data, found["why"]), "waiting_why": found["why"], "promoted_wait": promoted_wait(data, found["why"]), "waiting_tip": promoted_tip(data) if found["why"] == "accept" else "", "waiting_since": found["since"], "waiting_from": wait_clock(data, found["since"]) if found["why"] else "",
         "waited_s": round(waited) if waited is not None else None, "session_id": data.get("session_id", ""),
         "paused_since": aside, "paused_by": str((data.get("paused") or {}).get("by") or "") if aside else "",
         "autorun": autorun.is_live(data),  # on, or waiting for answers: the super agent's `autorun off` works in both

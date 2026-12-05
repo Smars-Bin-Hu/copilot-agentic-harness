@@ -1,8 +1,8 @@
 """Closing is the person's acceptance (1.7.38, C12 Q14; C13: the agent closes nothing). The agent never asks "close the task?", and never runs `task close` (the gate refuses it).
 
-  a development task                      the promote is the acceptance; the board closes the task after it when nothing else waits (`sweep`)
-  every other task, a look (Q&A) and a chore on a ticket included
-                                          the agent writes a short summary and stops: `task deliver --summary "<text>"`. The task then shows "to accept"
+  every task, a development task and a look (Q&A) and a chore on a ticket included
+                                          the agent writes a short summary and stops: `task deliver --summary "<text>"`. A development task whose promote is done (1.9.4: the work is committed and pushed
+                                          to a branch) waits the same way, with no summary of the agent needed: the promote wrote one, and the agent may go on (a pull request, review comments) and deliver later. The task then shows "to accept"
                                           with **Accept and close** (the board closes it: no chat, no tokens) and **Not yet** (the reply box opens). Until then the person may go on
                                           talking in the same task; after it is closed, a new question opens a new task
 
@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional
 from core import messages, outbox, tasks
 from core.paths import cli_command, utc_now
 
-from . import autorun, task as task_ops, tasklife
+from . import task as task_ops, tasklife
 from .common import CommandError, StateRefused
 
 DELIVER_KINDS = ("qa", "rca", "design", "test", "other", "dev", "kb")  # every kind (C13: a look is delivered too)
@@ -43,7 +43,7 @@ def paragraphs(text: str, limit: int) -> str:
 
 
 def deliver(root: Path, raw_task: str = "", summary: str = "", skipped: Optional[List[str]] = None, todo_open: str = "") -> Dict[str, Any]:
-    """The agent says the work is done and stops for the person to accept it. Refused for a development task whose promote is the acceptance."""
+    """The agent says the work is done and stops for the person to accept it. Allowed after a promote too (1.9.4): the promote no longer closes the task."""
     task = task_ops.resolve(root, raw_task)
     text = paragraphs(summary, SUMMARY_CHARS)
     if not text:
@@ -54,9 +54,6 @@ def deliver(root: Path, raw_task: str = "", summary: str = "", skipped: Optional
         raise CommandError(say("accept.todo", count=len(left), steps=shown, task=task))
     with task_ops.locked(root, task) as data:
         task_ops.require_open(data)
-        kind = data.get("kind")
-        if kind in ("dev", "kb") and (data.get("promote") or {}).get("state") == "done":
-            raise CommandError(say("accept.promoted"))
         data["deliver"] = {
             "at": utc_now(), "summary": text, "skipped": [one_line(line, SKIPPED_CHARS) for line in (skipped or []) if one_line(line, SKIPPED_CHARS)][:SKIPPED_MAX],
             **({"todo_open": one_line(todo_open, 300)} if left else {}),
@@ -74,7 +71,17 @@ def view(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     found = data.get("deliver") if isinstance(data.get("deliver"), dict) else None
     if data.get("status") != "open" or mark.get("why") != "accept" or not found:
         return None
-    return {"summary": str(found.get("summary") or ""), "skipped": [str(line) for line in found.get("skipped") or []], "at": str(found.get("at") or ""), "todo_open": str(found.get("todo_open") or "")}
+    return {"summary": str(found.get("summary") or ""), "skipped": [str(line) for line in found.get("skipped") or []], "at": str(found.get("at") or ""), "todo_open": str(found.get("todo_open") or ""), "promoted": pushed_view(data)}
+
+
+def pushed_view(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """After a promote (1.9.4): where the work is, for the card and the hover: `{state: pushed|committed|failed|secret, remote, branch, commit, at, error}`. None when the task was not promoted."""
+    record = data.get("promote") if isinstance(data.get("promote"), dict) else {}
+    if record.get("state") != "done" or not record.get("branch"):
+        return None
+    commit = str(record.get("commit") or next((item.get("commit") for item in (record.get("repos") or {}).values() if isinstance(item, dict) and item.get("commit")), ""))
+    state = "pushed" if record.get("pushed") else "secret" if record.get("secret") else "failed" if record.get("push_error") else "committed"
+    return {"state": state, "remote": str(record.get("remote") or ""), "branch": str(record.get("branch") or ""), "commit": commit[:12], "at": str(record.get("pushed_at") or record.get("at") or ""), "error": str(record.get("push_error") or "")}
 
 
 # The labels of the template in both languages, written as escapes (the engine has no Chinese text outside the tables): Status = \u72b6\u6001, Updated = \u66f4\u65b0, the full-width colon = \uff1a
@@ -83,10 +90,10 @@ _UPDATED_LINE = re.compile(r"^(\s*- \*\*(?:Updated|\u66f4\u65b0)\*\*\s*[:\uff1a]
 
 
 def mark_done(root: Path, task: str, key: str) -> bool:
-    """The Status line of `TASK.md` says where the task stands, when the board or `task deliver` moves it (1.7.38, C12 TB-12, RB-N4): the person accepted, the promote closed it, or the agent delivered.
+    """The Status line of `TASK.md` says where the task stands, when the board or `task deliver` moves it (1.7.38, C12 TB-12, RB-N4): the person accepted, the promote waits for the person's Accept, or the agent delivered.
     The agent wrote the line before it stopped and it said "waiting for the user to check and promote"; nobody was left to change it, and the closed task's Overview showed the old state.
     Only the Status and the Updated line, and only when they are there as the template makes them.
-    `key`: `accept.status.accepted`, `accept.status.promoted` or `accept.status.delivered`. True when the file changed. Never raises: the task is closed whatever happens here."""
+    `key`: `accept.status.accepted`, `accept.status.pushed`, `accept.status.committed` or `accept.status.delivered`. True when the file changed. Never raises: the task is closed whatever happens here."""
     try:
         path = tasks.task_dir(root, task) / tasks.TASK_FILE
         text = path.read_text(encoding="utf-8")
@@ -179,52 +186,3 @@ def accept(root: Path, raw_task: str, void: bool = False, seen: Any = None) -> D
     result = task_ops.close(root, task, say("accept.reason"), check_todo=False, todo_note=left or say("accept.reason"), void_note=say("accept.void"))
     mark_done(root, task, "accept.status.accepted")
     return result
-
-
-# --- a development task: the promote is the acceptance ---------------------------------------------------------------
-
-QUIET_WAITS = ("", "stopped", "commit")  # what may still be on the board when the board closes a promoted task: the agent ended its turn, and the person has nothing more to decide
-
-
-def promoted_and_quiet(root: Path, task: str, data: Dict[str, Any]) -> bool:
-    """Is this development task promoted, with nothing else waiting? The agent has ended its turn (the Stop mark), no check, question, held call, hand-over or recovery is open, and the task is not
-    under autorun or put aside. The files to commit are not a wait here: the commit message and the commands stay on the Changes tab of the closed task."""
-    if data.get("status") != "open" or data.get("kind") not in ("dev", "kb") or (data.get("promote") or {}).get("state") != "done":
-        return False
-    if autorun.is_live(data) or tasklife.paused_since(data) or data.get("handoff"):
-        return False
-    mark = data.get("waiting") if isinstance(data.get("waiting"), dict) else {}
-    if mark.get("why") != "stopped" or tasklife.at_work(root, data):
-        return False
-    return tasklife.waiting(root, task, data)["why"] in QUIET_WAITS
-
-
-def could_be_promoted(row: Dict[str, Any]) -> bool:
-    """1.9.x: can the task of this board row be one `promoted_and_quiet` closes? Only the facts a row carries (`tasklife.task_row`): open, a development or knowledge-base task, no autorun, not put aside, and
-    nothing to wait on the person for but what `QUIET_WAITS` allows. The row is no more than a way to leave out the tasks that cannot be one: the file of each task that can is read and judged as before."""
-    return (row.get("status") == "open" and row.get("kind") in ("dev", "kb") and not row.get("autorun") and not row.get("paused_since")
-            and str(row.get("waiting_why") or "") in QUIET_WAITS and bool(row.get("task")))
-
-
-def sweep(root: Path, rows: Optional[List[Dict[str, Any]]] = None) -> List[str]:
-    """Close the promoted tasks that wait for nothing (the board runs this every few seconds). The names of the tasks closed. A task that cannot be closed stays open; nothing here raises.
-    1.9.x: `rows` (the rows of the state hub's last snapshot, which the board gives while it has one): only the files of the tasks that `could_be_promoted` are read, not every task's. None: every task is read."""
-    done: List[str] = []
-    try:
-        if rows is None:
-            opened = task_ops.open_tasks(root)
-        else:
-            opened = [data for data in (tasks.read(root, str(row["task"])) for row in rows if could_be_promoted(row)) if data and data.get("status") == "open"]
-        candidates = [item for item in opened if (item.get("promote") or {}).get("state") == "done" and item.get("kind") in ("dev", "kb")]
-    except Exception:  # noqa: BLE001 - a look at the tasks must not stop the board
-        return done
-    for data in candidates:
-        task = data["task"]
-        try:
-            if promoted_and_quiet(root, task, data):
-                task_ops.close(root, task, say("accept.promote.reason"), check_todo=False, todo_note=say("accept.promote.reason"))
-                mark_done(root, task, "accept.status.promoted")
-                done.append(task_ops.name_of(task))
-        except Exception:  # noqa: BLE001 - see above
-            continue
-    return done

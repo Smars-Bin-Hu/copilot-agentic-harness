@@ -524,18 +524,17 @@ class BoardClosesByItselfTests(AcceptCase):
         text = (self.task / "TASK.md").read_text(encoding="utf-8")
         return next(line for line in text.splitlines() if line.startswith(("- **Status", "- **状态")))
 
-    def test_the_server_closes_a_promoted_task_on_its_own_clock_with_no_page(self) -> None:
+    def test_the_server_does_not_close_a_promoted_task_on_its_own_clock(self) -> None:
         self.promoted()
         self.stop()
         board = self.board()
         calls = iter([False, False, True])  # two looks, then the server stops
         board.sweep_loop(wait=lambda _seconds: next(calls))
-        self.assertEqual(self.data()["status"], "closed")
-        self.assertIn("promote", [event for event in self.data()["events"] if event["what"] == "close"][-1]["detail"])
+        self.assertEqual(self.data()["status"], "open")  # 1.9.4: it waits for the person's Accept
 
     def test_the_loop_ends_with_the_server_and_a_look_that_fails_does_not_end_it(self) -> None:
         board = self.board()
-        board.close_promoted = lambda: (_ for _ in ()).throw(RuntimeError("boom"))  # type: ignore[assignment]
+        board.apply_local = lambda: (_ for _ in ()).throw(RuntimeError("boom"))  # type: ignore[assignment]
         calls = iter([False, False, False, True])
         board.sweep_loop(wait=lambda _seconds: next(calls))
         board.sweeping.set()
@@ -546,11 +545,9 @@ class BoardClosesByItselfTests(AcceptCase):
 
         return datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
-    def test_the_status_of_task_md_says_it_was_promoted_and_closed_by_the_board(self) -> None:
+    def test_the_status_of_task_md_says_it_was_promoted_and_waits_for_the_accept(self) -> None:
         self.promoted()
-        self.stop()
-        self.assertEqual(accept.sweep(self.root), [NAME])
-        self.assertIn(messages.text("accept.status.promoted", date=self.today()), self.status())
+        self.assertIn(messages.text("accept.status.committed", date=self.today()), self.status())
         updated = next(line for line in (self.task / "TASK.md").read_text(encoding="utf-8").splitlines() if line.startswith(("- **Updated", "- **更新")))
         self.assertIn(self.today(), updated)
 

@@ -16,7 +16,7 @@ from core import kbreads, targets, tasks
 from core.events import HookEvent
 from modules.observe import kbstats
 from support import post_tool
-from taskcase import SESSION, TaskCase
+from taskcase import SESSION, TASK, TaskCase
 from support import GIT, make_repo, run_git
 
 KB = "knowledge-base"
@@ -94,17 +94,20 @@ class PromoteTests(KbCase):
 
     def test_with_another_repository_the_other_gets_its_branch_and_the_knowledge_base_its_commit(self) -> None:
         self.kb_task({"kb/orders/delay.md": "new\n", "repo_b/src/a.sql": "select 1, 2;\n"}, ["kb/orders/delay.md", "repo_b/src/a.sql"])
+        (self.root / TASK / "COMMIT-MESSAGE.md").write_text("Two repositories\n\n## repo_b\n\nA column.\n\n## kb\n\nThe note.\n", encoding="utf-8")
         main = self.main_commit(self.repo_b)
         plan = self.run_cli("task", "promote", "--dry-run")
         self.assertEqual([repo["name"] for repo in plan["repos"]], ["repo_b", "kb"])  # the knowledge base last
         self.assertTrue(self.data()["promote"]["direct"])  # the card on the task page says what really happens: not "on a new branch" alone
         self.approve_promote()
         result = self.run_cli("task", "promote")
-        self.assertEqual(run_git(self.repo_b, "rev-parse", "HEAD"), main)
+        self.assertEqual(self.main_commit(self.repo_b), main)  # main is untouched; the work is committed on the branch
         self.assertEqual(run_git(self.repo_b, "symbolic-ref", "--short", "HEAD"), self.branch())
+        self.assertEqual(run_git(self.repo_b, "show", "HEAD:src/a.sql"), "select 1, 2;")
         self.assertEqual(run_git(self.kb, "symbolic-ref", "--short", "HEAD"), "main")
         self.assertEqual(run_git(self.kb, "show", "HEAD:orders/delay.md"), "new")
-        self.assertIn("新分支", result["next"])
+        self.assertIn("已提交到分支", result["next"])
+        self.assertIn("已直接写进 main 并提交", result["next"])
 
     def test_a_delete_is_committed_too(self) -> None:
         self.kb_task({}, ["kb/orders/unused.md"])

@@ -16,7 +16,7 @@ class ReopenTests(TaskCase):
     def closed_promoted(self) -> None:
         self.promoted()
         self.run_cli("task", "close")
-        run_git(self.repo_b, "commit", "-qam", "the person commits")
+        pass  # the promote commits (1.9.4): nothing is left for the person to commit
         run_git(self.repo_b, "switch", "-q", "main")
 
     def req_text(self) -> str:

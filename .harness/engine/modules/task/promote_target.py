@@ -2,13 +2,18 @@
 
 The plan is checked for every repository before anything is written: a clean working tree, a branch name that is free,
 and files whose version on the base branch is still the one the task fetched (new files must not exist there yet).
-Only when all repositories pass does the real run start. Per repository it makes the branch from the base branch and
-writes the files. It never commits, never resets, never switches back: the person reviews the files and commits them.
+Only when all repositories pass does the real run start. Per repository it makes the branch from the base branch, writes
+the files and commits them with the message of COMMIT-MESSAGE.md (1.9.4). It never resets and never switches back. When the
+repository has a remote, the branch is then pushed (`git push -u <remote> <branch>`: never forced, only that branch), unless
+the added lines look like they hold a secret or the branch name is protected (a protected name is refused at the dry run).
+The push comes after every repository was written, so a repository that fails halfway leaves nothing on a remote. A push
+that fails leaves the commit: the record says `pushed: false` and why. Nothing is merged and the base branch stays as it is.
 
 Before the first repository is touched, a patch of the whole result is saved next to it (`<task>/DEV/<name>.patch`).
-A knowledge base (target.json: `knowledge_base: true`) is the one exception (M8-7): it has one keeper, so its files are
-written straight onto the base branch and committed once, with nothing but those files in the commit. It must be on its
-base branch with a clean working tree. Knowledge bases are written last, after every other repository went through.
+A knowledge base (target.json: `knowledge_base: true`) with no remote is the one exception (M8-7): it has one keeper, so its
+files are written straight onto the base branch and committed once, with nothing but those files in the commit. It must be on
+its base branch with a clean working tree. Knowledge bases are written last, after every other repository went through. A
+knowledge base that has a remote is written like any other repository (a branch, a commit, a push): the agent opens a pull request.
 
 When a step fails halfway there is no automatic undo across repositories: the run stops, the task is marked `partial`,
 and the message says what is done, what is not, and the commands that put each touched repository back.
@@ -21,7 +26,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from core import messages, repo_paths, targets
+from core import messages, redact, repo_paths, targets, tasks
 from core.paths import cli_command, utc_now
 
 from . import basesync, common, taskqueue
@@ -34,6 +39,9 @@ from .common import CommandError
 DIFF_PREVIEW_LINES = 40
 ALWAYS_REFUSED = (".git/**",)
 PROBLEMS_SHOWN = 6
+PUSH_TIMEOUT = 120  # a push goes over the network
+PUSH_ERROR_LINES = 3
+SECRET_SHOWN = 5
 def _lines(blob: bytes) -> int:
     try:
         return len(blob.decode("utf-8").splitlines())
@@ -98,6 +106,12 @@ def direct_problems(repo: targets.Repo, timeout: int, current: Optional[str] = N
     current = current if current is not None else targets.current_branch(repo, timeout)
     if current != repo.base_ref:
         found.append(say("promote.kb.branch", current=current, base_ref=repo.base_ref))
+    return found + identity_problems(repo, timeout)
+
+
+def identity_problems(repo: targets.Repo, timeout: int) -> List[str]:
+    """A commit needs `user.name` and `user.email`: the promote commits, so a repository without them is found at the dry run."""
+    found: List[str] = []
     said = targets.git(repo, "config", "--get-regexp", r"^user\.(name|email)$", timeout=timeout, allow_failure=True).decode("utf-8", errors="replace")  # one process for both (1.7.43)
     have: Dict[str, str] = {}
     for line in said.splitlines():  # global first, then this repository: the last one counts, as for `git config --get` (an empty name here wins over a global one)
@@ -109,10 +123,55 @@ def direct_problems(repo: targets.Repo, timeout: int, current: Optional[str] = N
     return found
 
 
+def remote_of(repo: targets.Repo, timeout: int) -> str:
+    """The remote a branch of this repository is pushed to: the base branch's upstream, else `origin`, else the only one. "" when there is none or git cannot say."""
+    try:
+        return basesync.remote_of(repo, timeout)
+    except Exception:  # noqa: BLE001 - when git cannot say, the repository is taken as having none: a commit and no push
+        return ""
+
+
+def secret_lines(new: bytes, old: Optional[bytes]) -> List[int]:
+    """The numbers of the lines of `new` that are not in `old` and look like a secret (redact.suspicious). Only numbers: the line is never kept or shown."""
+    try:
+        after = new.decode("utf-8").splitlines()
+        before = set(old.decode("utf-8").splitlines()) if old else set()
+    except UnicodeDecodeError:
+        return []  # a binary file has no lines to read
+    return [number for number, line in enumerate(after, 1) if line not in before and redact.suspicious(line)]
+
+
+def commit_messages(root: Path, task: str, repos: List[Dict[str, Any]]) -> None:
+    """Put the commit message of COMMIT-MESSAGE.md (with the contributor line) on each repository that is committed on a branch: `repo["message"]`. Raises CommandError when it is missing or empty,
+    at the dry run already: nothing is written without it. A task folder with one `## <repository>` section for each repository gives each its own text."""
+    from . import commitmsg  # it needs the task modules' neighbours
+
+    names = [repo["name"] for repo in repos if not repo.get("direct")]
+    if not names:
+        return
+    path = tasks.task_dir(root, task) / commitmsg.FILE
+    raw = path.read_text(encoding="utf-8-sig", errors="replace") if path.is_file() else ""
+    if not raw.strip():
+        raise CommandError(say("promote.message.none", file=commitmsg.FILE, path=f"{task}/{commitmsg.FILE}"))
+    parts = commitmsg.sections(raw, names)
+    author = commitmsg.coauthor(root)
+    missing = []
+    for repo in repos:
+        if repo.get("direct"):
+            continue
+        text = parts.get(repo["name"], "") if parts else raw.strip()
+        if not text.strip():
+            missing.append(repo["name"])
+            continue
+        repo["message"] = commitmsg.compose(text, author)
+    if missing:
+        raise CommandError(say("promote.message.section", file=commitmsg.FILE, names=messages.joined(missing)))
+
+
 def plan_digest(branch: str, repos: List[Dict[str, Any]], files: List[Dict[str, Any]]) -> str:
-    # `direct` is in the code only for a knowledge base, so the code of every other plan stays what it was
+    # `direct` is in the code only for a knowledge base, and `message` only for a repository that gets a commit message of the agent (1.9.4): what is approved is what is committed
     return common.sha256_text(json.dumps([
-        branch, [[r["name"], r["base_commit"]] + (["direct"] if r.get("direct") else []) for r in repos], [[f["path"], f["action"], f["sha256"]] for f in files],
+        branch, [[r["name"], r["base_commit"]] + (["direct"] if r.get("direct") else []) + ([r["message"]] if r.get("message") else []) for r in repos], [[f["path"], f["action"], f["sha256"]] for f in files],
     ]))
 
 
@@ -144,6 +203,8 @@ def plan_files(
         repo = found.repos[name]
         timeout = found.timeout
         mine: List[str] = []
+        remote = remote_of(repo, timeout)
+        direct = repo.knowledge_base and not remote  # a knowledge base with a remote is promoted like any repository: a branch, a commit, a push
         if notes is not None:
             try:
                 basesync.sync_all([repo], timeout, notes)
@@ -161,10 +222,14 @@ def plan_files(
                     shown = messages.joined(dirty[:PROBLEMS_SHOWN]) + (say("promote.repo.dirty.more", count=len(dirty)) if len(dirty) > PROBLEMS_SHOWN else "")
                     whose = taskqueue.holder_text(root, repo, seen["branch"])
                     mine.append(say("promote.repo.dirty", shown=shown) + (whose or say("promote.repo.dirty.fix")))
-                if repo.knowledge_base:
+                if direct:
                     mine += direct_problems(repo, timeout, seen["branch"])
-                elif branch and targets.valid_branch(branch) and branch in seen["heads"]:
-                    mine.append(say("promote.repo.branch_exists", branch=branch) + hints["rename_branch"])
+                else:
+                    mine += identity_problems(repo, timeout)
+                    if branch and targets.valid_branch(branch) and branch in seen["heads"]:
+                        mine.append(say("promote.repo.branch_exists", branch=branch) + hints["rename_branch"])
+                    if branch and targets.is_protected(branch, targets.protected_for(found, str(repo.path))):
+                        mine.append(say("promote.branch.protected", branch=branch) + hints["set_branch"])
                 held = targets.tree(repo, commit, timeout).entries  # 1.7.42: the base versions of the files that are there, read with one git process, not one each
                 targets.read_blobs(repo, [found[2] for found in (held.get(item["relative"]) for item in by_repo[name]) if found and found[1] == "blob"], timeout)
         except targets.TargetError as error:
@@ -203,6 +268,8 @@ def plan_files(
                 entry.update(action="unchanged", added=0, removed=0, diff=[])
             else:
                 entry.update(action="modify", base_blob=blob, **_diff(old_bytes, new_bytes, key))
+            if entry["action"] != "unchanged":
+                entry["secret"] = secret_lines(new_bytes, old_bytes)  # line numbers only: what the line says is never kept
             entries.append(entry)
         if entries and all(item["action"] == "unchanged" for item in entries):
             same.append(messages.text("note.detail", what=name, detail=say("promote.repo.same", base_ref=repo.base_ref)))
@@ -211,7 +278,8 @@ def plan_files(
         if not mine:
             repos.append({
                 "name": name, "path": str(repo.path), "base_ref": repo.base_ref, "base_commit": commit,
-                "current_branch": seen["branch"], "files": entries, **({"direct": True} if repo.knowledge_base else {}),
+                "current_branch": seen["branch"], "files": entries, "remote": remote,
+                "secret": [f"{entry['path']}:{number}" for entry in entries for number in entry.get("secret", [])], **({"direct": True} if direct else {}),
             })
     repos.sort(key=lambda item: bool(item.get("direct")))  # a knowledge base is committed: it goes last, when the others are through
     for item in repos:
@@ -303,6 +371,9 @@ def recovery_steps(repo: Dict[str, Any], branch: str, switched: bool, written: L
         if repo.get("commit"):
             return [{"repo": path, "git": ["revert", "--no-edit", repo["commit"]], "on": repo["base_ref"]}]
         switched = False
+    if repo.get("commit"):  # 1.9.4: the files are committed on the branch: go back to the branch the person was on and drop it (`-D`: its only commit is this one)
+        original = repo["current_branch"] if repo["current_branch"] != "(detached)" else repo["base_ref"]
+        return [{"repo": path, "git": ["switch", original]}, {"repo": path, "git": ["branch", "-D", branch]}]
     modified = [item["relative"] for item in written if item["action"] in ("modify", "delete")]  # a deleted file comes back with `restore`
     created = [item["relative"] for item in written if item["action"] == "create"]
     digests = {item["relative"]: item["sha256"] for item in written if item["action"] != "delete" and item.get("sha256")}  # `edits_at_risk` tells an edit from what promote wrote
@@ -397,9 +468,9 @@ def prune_empty_folders(top: Path, folder: Path) -> None:
 
 
 def write_repo(root: Path, found: targets.Targets, repo: Dict[str, Any], branch: str, written: List[Dict[str, Any]]) -> bool:
-    """Make the branch and write the files of one repository. Returns whether the branch was made; fills `written`.
+    """Make the branch, write the files and commit them, for one repository. Returns whether the branch was made; fills `written`.
 
-    A knowledge base gets no branch: the files go onto its base branch and are committed with `repo["message"]`."""
+    A knowledge base without a remote gets no branch: the files go onto its base branch and are committed with `repo["message"]`."""
     handle = found.repos[repo["name"]]
     direct = bool(repo.get("direct"))
     if direct:  # the plan was checked a moment ago; look again right before writing on the base branch
@@ -426,13 +497,12 @@ def write_repo(root: Path, found: targets.Targets, repo: Dict[str, Any], branch:
         common.copy_file(Path(item["source"]), destination)
         if common.sha256_file(destination) != item["sha256"]:
             raise OSError(say("promote.write.mismatch", relative=item["relative"]))
-    if direct:
-        commit_direct(handle, repo, written, repo.get("message") or f"harness task: {len(written)} file(s)", found.timeout)
+    commit_direct(handle, repo, written, repo.get("message") or f"harness task: {len(written)} file(s)", found.timeout)  # 1.9.4: a branch is committed too, with the agent's message
     return not direct
 
 
 def commit_direct(handle: targets.Repo, repo: Dict[str, Any], written: List[Dict[str, Any]], message: str, timeout: int) -> None:
-    """One commit on the base branch with the written files and nothing else. A failure leaves nothing staged."""
+    """One commit with the written files and nothing else (on the base branch of a knowledge base, else on the promote branch). A failure leaves nothing staged."""
     names = [item["relative"] for item in written]
     try:
         targets.git(handle, "add", "-A", "--", *names, timeout=timeout)
@@ -476,6 +546,7 @@ def run_result(
                 switched = False
             return partial_record(result, saved, done, repo, written, switched, error, result["repos"][index + 1:], recover), "partial"
         done.append(repo["name"])
+    pushes = {repo["name"]: push_repo(repo, branch, found.timeout) for repo in result["repos"] if not repo.get("direct")}  # after every repository was written: a failure above leaves nothing on a remote
     record = {
         "state": "done",
         "plan_sha256": result["plan_sha256"],
@@ -484,13 +555,50 @@ def run_result(
         "at": utc_now(),
         "branch": branch,
         "repos": {
-            repo["name"]: {"path": repo["path"], "base_commit": repo["base_commit"], "current_branch": repo["current_branch"], **({"commit": repo["commit"]} if repo.get("commit") else {})}
+            repo["name"]: {"path": repo["path"], "base_commit": repo["base_commit"], "current_branch": repo["current_branch"], **({"commit": repo["commit"]} if repo.get("commit") else {}), **pushes.get(repo["name"], {})}
             for repo in result["repos"]
         },
+        **summary_of(result["repos"], pushes),
         "files": [{"path": f["path"], "action": f["action"], "sha256": f["sha256"]} for f in result["files"]],
         **saved,
     }
     return record, ""
+
+
+def push_repo(repo: Dict[str, Any], branch: str, timeout: int) -> Dict[str, Any]:
+    """Push the committed branch of one repository: `git push -u <remote> <branch>`, never forced, only that branch. Returns what the record keeps: `remote`, `pushed`, and `pushed_at` or `push_error`
+    (git's first lines, secret-looking values masked) or `secret` (where the lines are: never what they say). No remote: only `pushed: False` and `remote: ""`. A line that looks like a secret holds the push."""
+    remote = str(repo.get("remote") or "")
+    if not remote:
+        return {"remote": "", "pushed": False}
+    if repo.get("secret"):
+        return {"remote": remote, "pushed": False, "secret": list(repo["secret"][:SECRET_SHOWN * 4]), "push_error": say("promote.push.secret", places=messages.joined(repo["secret"][:SECRET_SHOWN]), remote=remote)}
+    code, said = targets.run_step(Path(repo["path"]), ["push", "-u", remote, branch], max(timeout, PUSH_TIMEOUT))
+    if code == 0:
+        return {"remote": remote, "pushed": True, "pushed_at": utc_now()}
+    lines = [line.strip() for line in redact.text(said).splitlines() if line.strip()][:PUSH_ERROR_LINES]
+    return {"remote": remote, "pushed": False, "push_error": " | ".join(lines)[:600] or say("promote.push.failed")}
+
+
+def summary_of(repos: List[Dict[str, Any]], pushes: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+    """The promote record's own `commit`, `branch`-side facts: from the first committed repository (a task of several keeps each one's in `repos`). `pushed` is True when every repository that has a remote
+    was pushed (and one at least); `push_error` is the first failure, with the repository's name."""
+    first = next((repo for repo in repos if repo.get("commit")), None)
+    if not first:
+        return {}
+    mine = pushes.get(first["name"], {})
+    with_remote = {name: item for name, item in pushes.items() if item.get("remote")}
+    failed = next(((name, item) for name, item in with_remote.items() if not item.get("pushed")), None)
+    out: Dict[str, Any] = {"commit": first["commit"], "remote": mine.get("remote") or next(iter(with_remote.values()), {}).get("remote", ""),
+                           "pushed": bool(with_remote) and failed is None}
+    stamps = [item["pushed_at"] for item in with_remote.values() if item.get("pushed_at")]
+    if out["pushed"] and stamps:
+        out["pushed_at"] = max(stamps)
+    if failed:
+        out["push_error"] = (f"{failed[0]}: " if len(with_remote) > 1 else "") + str(failed[1].get("push_error") or "")
+        if failed[1].get("secret"):
+            out["secret"] = failed[1]["secret"]
+    return out
 
 
 def partial_record(

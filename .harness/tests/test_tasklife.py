@@ -1360,6 +1360,7 @@ class MessageTests(unittest.TestCase):
             "waits.decide.word.",  # 1.9.2 (N5): intent.js builds the key from the page's name of a held act (`accept`, `approve`, `close`, `review-extend` ...) or the variant a mark says (`deny`)
             "desk.set.open.why.",  # 1.8.51: desk.js builds the key from `systems.may_open`'s word (read-only, locked, no)
             "desk.outbox.told.", "desk.outbox.tell.why.",  # 1.8.55: desk.js builds the key from how the agent heard an approval (wait, steer, message); boardserve.tell_refusal from why the board could not tell it
+            "desk.accept.pushed.tip.", "super.why.accept.",  # 1.9.4: desk.js and common.js build the key from where a promoted task's work is (pushed, committed, failed, secret)
             "br.group.", "br.sort.", "br.needs.", "br.all.",
             "ui.form.kind.",  # front-end rework (forms): chat.js builds the short word of a kind chip from the kind  # front-end rework: board.js builds the group tip, the sort word and the Needs you / All tips from a key
             "report.perf.owner.","report.perf.confidence.", "report.perf.metric.", "report.perf.origin.", "report.perf.why.", "report.perf.chain.", "report.perf.priority.", "report.perf.outcome.", "report.perf.fact.",  # 1.7.41: the review page builds the key from an owner, an origin, a fact and so on (perfpage.js)

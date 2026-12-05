@@ -91,7 +91,7 @@ function homeMark() {
     if (guard && ["off", "nostart"].includes(guard.state)) return ["waits", t("waits.notsent"), guard.reason || ""];
     if (guard && ["lost", "unjudged"].includes(guard.state)) return ["failed", stateWord("error"), guard.reason || ""];
     if (state === "error") return ["failed", info.word, errorWords(row)];
-    if (state === "waiting") return ["waits", info.word, [whyWord(row.waiting_why), waitText(row), waitTip(row)].filter(Boolean).join("\n")];
+    if (state === "waiting") return ["waits", info.word, [info.promoted ? info.long : whyWord(row.waiting_why, row.promoted_wait), info.promoted ? "" : waitText(row), waitTip(row)].filter(Boolean).join("\n")];
     if (row.status === "closed") return ["done", stateWord("closed"), t("board.state.closed")];
     if (state === "working") {  // the one clock of the work (`working_since`) is in this card; it does not start again with a new turn of the same task
       return ["working", info.word, (info.stuck ? stuckTip(info) : t("board.state.working")) + (isNaN(info.since) ? "" : "\n" + t("board.status.run", {time: clock(Math.max(0, (Date.now() - info.since) / 1000))})), info.stuck ? "stuck" : ""];
@@ -359,7 +359,7 @@ function homeMark() {
     const word = wordOf(row);
     const stale = STALE.age();  // 1.9.2 (F7): the live link is down: the word is the last the board gave, with a small mark instead of a red line
     const node = h("span", {class: "sdw " + word[0] + (word[3] === "spin" ? " starting" : "") + (stale ? " is-stale" : ""), tabindex: "0", title: [word[2] || word[1], stale ? t("board.state.stale", {n: stale}) : ""].filter(Boolean).join("\n")},
-      word[0] === "done" ? uiIcon("check", 13) : word[3] === "spin" ? spinner() : null, inNeeds && word[0] === "waits" ? h("span", {class: "sr-only"}, word[1]) : word[1],
+      word[0] === "done" ? uiIcon("check", 13) : word[3] === "spin" ? spinner() : null, inNeeds && word[0] === "waits" && !row.promoted_wait ? h("span", {class: "sr-only"}, word[1]) : word[1],
       word[3] === "stuck" ? h("span", {class: "sdw-mark", "aria-hidden": "true"}, uiIcon("warn", 12)) : null, stale ? h("span", {class: "sdw-stale", "aria-hidden": "true"}, uiIcon("clock", 11)) : null);
     return typeof INTENT !== "undefined" && row.name ? INTENT.wrap(node, row.name) : node;
   }

@@ -84,9 +84,9 @@ class DeliverTests(AcceptCase):
         self.assertEqual(self.data(".workspace/sandbox/tasks/look")["status"], "open", "delivered, not closed: the person accepts it on the board")
         self.assertEqual(self.data(".workspace/sandbox/tasks/look")["deliver"]["summary"], "answered")
 
-    def test_a_promoted_development_task_is_accepted_by_its_promote_not_delivered(self) -> None:
-        self.promoted()
-        self.assertIn("promote", self.refused("task", "deliver", "--task", NAME, "--summary", "done"))
+    def test_a_promoted_development_task_may_be_delivered_again(self) -> None:
+        self.promoted()  # 1.9.4: the promote no longer closes the task: the agent may go on and deliver (a pull request, review comments)
+        self.assertTrue(self.deliver("--summary", "done")["delivered"])
 
     def test_steps_of_the_todo_not_ticked_stop_it_unless_it_says_why(self) -> None:
         self.new(kind="test")
@@ -338,130 +338,53 @@ class AcceptOnTheBoardTests(AcceptCase):
         self.assertIn("UAT is skipped", (self.task / "TODO.md").read_text(encoding="utf-8"))
 
 
-class PromoteIsTheAcceptanceTests(AcceptCase):
-    def swept(self) -> List[str]:
-        return accept.sweep(self.root)
+class PromoteLeavesTheTaskOpenTests(AcceptCase):
+    """1.9.4: the promote commits and pushes, and the task stays open for the person's Accept: nothing closes it on a clock."""
 
-    def test_a_promoted_task_whose_agent_stopped_is_closed_by_the_board(self) -> None:
-        self.promoted()
-        self.assertEqual(self.swept(), [], "the agent has not stopped: it may still be saying what it did")
-        self.stop()
-        self.assertEqual(self.swept(), [NAME])
-        self.assertEqual(self.data()["status"], "closed")
-        close = [event for event in self.data()["events"] if event["what"] == "close"][-1]
-        self.assertIn("promote", close["detail"])
+    def status(self) -> str:
+        text = (self.task / "TASK.md").read_text(encoding="utf-8")
+        return next(line for line in text.splitlines() if line.startswith(("- **Status", "- **状态")))
 
-    def test_the_files_to_commit_do_not_hold_it_open(self) -> None:
-        self.promoted()
-        self.assertTrue(commitmsg.to_commit(self.data()), "the person still commits")
-        self.stop()
-        self.assertEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "commit")
-        self.assertEqual(self.swept(), [NAME])
+    def today(self) -> str:
+        from datetime import datetime, timezone
 
-    def test_anything_else_that_waits_keeps_it_open(self) -> None:
+        return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+    def test_a_promoted_task_whose_agent_stopped_waits_for_the_accept(self) -> None:
         self.promoted()
         self.stop()
-        from core import approvals
-
-        approvals.request(self.root, "vscode", SESSION, "tk comment T-1 x", 10, file=approvals.ACTIONS, extra={"system": "tk", "env": "none", "verb": "write", "task": TASK})
-        self.assertEqual(self.swept(), [], "a held call waits for the person")
-        approvals.dismiss(self.root, next(item["code"] for item in approvals.pending(self.root, 10, file=approvals.ACTIONS)), 10, file=approvals.ACTIONS)
-        with task_ops.locked(self.root, TASK) as data:
-            data["handoff"] = {"what": "tests", "env": "DEV", "since": "2026-11-01T00:00:00+00:00"}
-        self.assertEqual(self.swept(), [], "a hand-over waits for the person")
-        with task_ops.locked(self.root, TASK) as data:
-            data.pop("handoff")
-            data["waiting"] = {"since": "2026-11-01T00:00:00+00:00", "why": "asking"}
-        self.assertEqual(self.swept(), [], "the agent asks a question")
-
-    def test_a_task_not_promoted_or_not_a_development_task_is_left_alone(self) -> None:
-        self.new(kind="rca")
-        self.stop()
-        self.assertEqual(self.swept(), [])
-        self.prompt("start", session="sess-two")
-        self.new(name="dev2", kind="dev", session="sess-two")
-        self.hook(payload("Stop", "sess-two"))
-        self.assertEqual(self.swept(), [], "not promoted")
-
-    def test_a_paused_task_and_a_task_in_autorun_stay_open(self) -> None:
-        self.promoted()
-        self.stop()
-        with task_ops.locked(self.root, TASK) as data:
-            data["paused"] = {"since": "2026-11-01T00:00:00+00:00", "by": "person"}
-        self.assertEqual(self.swept(), [])
-        with task_ops.locked(self.root, TASK) as data:
-            data.pop("paused")
-            data["autorun"] = {"state": "on"}
-        self.assertEqual(self.swept(), [])
-
-    def test_a_run_that_waits_for_answers_stays_open_too(self) -> None:
-        """Row 4: `questions` is a live run: a promoted task is not closed under it (the person's answers are still to come)."""
-        self.promoted()
-        self.stop()
-        with task_ops.locked(self.root, TASK) as data:
-            data["autorun"] = {"state": "questions"}
-        self.assertEqual(self.swept(), [])
         self.assertEqual(self.data()["status"], "open")
-        with task_ops.locked(self.root, TASK) as data:
-            data["autorun"] = {"state": "off"}
-        self.assertEqual(self.swept(), [NAME])
-
-    def test_the_served_board_looks_every_few_seconds(self) -> None:
-        self.promoted()
-        self.stop()
+        self.assertEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "accept")
+        self.assertFalse(hasattr(accept, "sweep"))
+        self.assertFalse(hasattr(self.board(), "close_promoted"))
         board = self.board()
-        board.rows()
-        self.assertEqual(self.data()["status"], "closed")
-        self.promoted_again = None  # a second look within the pause does nothing and costs nothing
-        self.assertEqual(board.close_promoted(), [])
-
-
-class SweepFromTheHubTests(AcceptCase):
-    """1.9.x (step 36): with the state hub the sweep reads the files of the tasks its rows say could be promoted, not every task's."""
-
-    def rows(self) -> List[Dict[str, Any]]:
-        return tasklife.list_tasks(self.root)["tasks"]
-
-    def test_no_row_that_could_be_promoted_means_no_file_is_looked_at(self) -> None:
-        self.new(kind="rca")
-        rows = self.rows()
-        with counting_stats() as seen:
-            self.assertEqual(accept.sweep(self.root, rows), [])
-        self.assertEqual(seen, [])
-        with counting_stats() as classic:
-            self.assertEqual(accept.sweep(self.root), [])
-        self.assertTrue(classic, "without the hub every task is read")
-
-    def test_a_promoted_task_is_closed_from_its_row_and_a_change_is_seen_at_the_next_sweep(self) -> None:
-        self.promoted()
-        self.assertEqual(accept.sweep(self.root, self.rows()), [], "the agent has not stopped")
-        self.stop()
-        self.assertEqual(accept.sweep(self.root, self.rows()), [NAME])
-        self.assertEqual(self.data()["status"], "closed")
-
-    def test_a_row_that_cannot_be_one_is_not_read(self) -> None:
-        self.promoted()
-        self.stop()
-        row = self.rows()[0]
-        self.assertTrue(accept.could_be_promoted(row))
-        for change in ({"status": "closed"}, {"kind": "rca"}, {"autorun": True}, {"paused_since": "2026-11-01T00:00:00+00:00"}, {"waiting_why": "plan"}, {"task": ""}):
-            self.assertFalse(accept.could_be_promoted(dict(row, **change)), change)
-        self.assertEqual(accept.sweep(self.root, [dict(row, kind="rca")]), [], "the row says it is no development task: the file is not asked")
+        calls = iter([False, True])
+        board.sweep_loop(wait=lambda _seconds: next(calls))  # a look of the board on its own clock closes nothing
         self.assertEqual(self.data()["status"], "open")
+        view = accept.view(self.data())
+        self.assertEqual(view["promoted"]["branch"], self.data()["branch"])
+        row = taskboard.board_rows(self.root, False, 0, ["accept", "close"], rewrite=False, hold=False)[0]["tasks"][0]
+        self.assertEqual(row["waiting"], messages.text("task.waiting.accept.committed"))  # the test repositories have no remote
+        self.assertIn("accept", [item["action"] for item in row["actions"]])
 
-    def test_the_board_gives_the_rows_of_the_hub_and_reads_every_task_without_one(self) -> None:
+    def test_the_person_accepts_on_the_board_and_the_task_closes(self) -> None:
         self.promoted()
         self.stop()
-        board = self.board()
-        self.assertIsNone(board.hub_rows())
-        self.assertIsNone(board.open_folders())
-        board.hub = type("H", (), {"peek": lambda hub: {"rows": {NAME: self.rows()[0]}}})()
-        self.assertEqual(board.open_folders(), [TASK])
-        with mock.patch.object(accept, "sweep", wraps=accept.sweep) as sweep:
-            self.assertEqual(board.close_promoted(), [NAME])
-        self.assertEqual(sweep.call_args[0][1][0]["task"], TASK)
-        board.hub = type("H", (), {"peek": lambda hub: None})()  # before its first build
-        self.assertIsNone(board.hub_rows())
+        done = self.board().act("accept", NAME, "act")
+        self.assertEqual(done["status"], "closed")
+        self.assertIn(messages.text("accept.status.accepted", date=self.today()), self.status())
+
+    def test_the_agent_may_deliver_after_the_promote(self) -> None:
+        self.promoted()
+        out = self.deliver("--summary", "The pull request is open.")
+        self.assertTrue(out["delivered"])
+        self.assertNotIn("promoted", self.data()["deliver"])
+        self.stop()
+        self.assertEqual(tasklife.waiting(self.root, TASK, self.data())["why"], "accept")
+
+    def test_the_status_line_says_it_waits_for_the_accept(self) -> None:
+        self.promoted()
+        self.assertIn(messages.text("accept.status.committed", date=self.today()), self.status())
 
 
 class RulesForTheAgentTests(AcceptCase):
@@ -498,5 +421,5 @@ class RulesForTheAgentTests(AcceptCase):
 
     def test_after_the_promote_the_agent_stops_and_does_not_close(self) -> None:
         done = self.promoted()
-        self.assertIn(messages.text("promote.done.person"), done["next"])
-        self.assertNotIn(messages.text("promote.done.close") + "x", done["next"])
+        self.assertIn(messages.text("promote.done.accept"), done["next"])
+        self.assertIn("task close", done["next"])  # the sentence says not to run it

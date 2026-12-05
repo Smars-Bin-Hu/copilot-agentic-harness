@@ -47,15 +47,16 @@ class PlanAndRunTests(DeleteCase):
         self.assertIn("-select 2;", review)
         self.assertIn("PROMOTE-PLAN.diff", text)
 
-    def test_the_file_is_deleted_on_the_new_branch_and_nothing_is_committed(self) -> None:
+    def test_the_file_is_deleted_on_the_new_branch_and_committed(self) -> None:
         request_id = self.delete_flow(["repo_b/src/b.sql"])
         main = self.main_commit(self.repo_b)
         self.dry_run(request_id)
         self.approve(request_id)
         self.promote_now(request_id)
         self.assertEqual(run_git(self.repo_b, "symbolic-ref", "--short", "HEAD"), BRANCH)
-        self.assertEqual(run_git(self.repo_b, "rev-parse", "HEAD"), main)
-        self.assertEqual(porcelain(self.repo_b), [" D src/b.sql"])
+        self.assertEqual(run_git(self.repo_b, "rev-parse", "HEAD~1"), main)  # committed (1.9.4)
+        self.assertEqual(porcelain(self.repo_b), [])
+        self.assertEqual(run_git(self.repo_b, "show", "--name-status", "--format=", "HEAD"), "D\tsrc/b.sql")
         self.assertFalse((self.repo_b / "src" / "b.sql").exists())
         self.assertEqual(run_git(self.repo_b, "show", "main:src/b.sql"), "select 2;")
         self.assertEqual(self.request(request_id)["promote"]["files"][0]["action"], "delete")
@@ -74,7 +75,8 @@ class PlanAndRunTests(DeleteCase):
         self.assertEqual(sorted((f["path"], f["action"]) for f in result["files"]), [("repo_b/src/b.sql", "delete"), ("repo_b/src/c.sql", "create")])
         self.approve(request_id)
         self.promote_now(request_id)
-        self.assertEqual(porcelain(self.repo_b), [" D src/b.sql", "?? src/c.sql"])
+        self.assertEqual(porcelain(self.repo_b), [])  # committed (1.9.4)
+        self.assertEqual(run_git(self.repo_b, "show", "--name-status", "--format=", "HEAD"), "R100\tsrc/b.sql\tsrc/c.sql")  # git sees the rename
         self.assertEqual((self.repo_b / "src" / "c.sql").read_text(encoding="utf-8"), "select 2;\n")
 
     def test_the_deleted_file_and_the_patch_are_saved_in_dev(self) -> None:

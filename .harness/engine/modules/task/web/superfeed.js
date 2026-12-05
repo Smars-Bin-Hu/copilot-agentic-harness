@@ -460,7 +460,7 @@ const SUPERFEED = (function () {
   // ---------- the quick button "who waits for me" ----------
   const WHY = {confirm: "super.why.confirm", question: "super.why.question", asking: "super.why.asking", outbox: "super.why.outbox", autorun: "super.why.autorun", req: "super.why.req", plan: "super.why.plan",
     promote: "super.why.promote", review: "super.why.review", recover: "super.why.recover", accept: "super.why.accept", commit: "super.why.commit", stopped: "super.why.stopped", cancelled: "super.why.cancelled", error: "super.why.error"};
-  const whyText = (item) => (item.why === "stuck" ? t("super.why.stuck", {n: Math.max(1, Math.floor((Number(item.idle_s) || 0) / 60))}) : t(WHY[item.why] || "super.why.other"));
+  const whyText = (item) => (item.why === "stuck" ? t("super.why.stuck", {n: Math.max(1, Math.floor((Number(item.idle_s) || 0) / 60))}) : item.why === "accept" && item.promoted ? t("super.why.accept." + item.promoted) : t(WHY[item.why] || "super.why.other"));
   const waitedOf = (item) => {
     if (typeof item.waited_s === "number" && isFinite(item.waited_s)) return Math.max(0, item.waited_s);
     const since = Date.parse(str(item.since));

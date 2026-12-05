@@ -741,13 +741,13 @@ class WalkThroughTests(unittest.TestCase):
         desk = (WEB / "desk.js").read_text(encoding="utf-8")
         self.assertIn('"confirm-req": "task.waiting.req", "approve-plan": "task.waiting.plan"', desk)
 
-    def test_a_promote_with_files_to_commit_is_not_closed_by_the_agent(self) -> None:
-        other = {"repos": [{"name": "sales", "direct": False}], "branch": "feature/x"}
+    def test_a_promote_leaves_the_task_open_and_the_agent_does_not_close_it(self) -> None:
+        other = {"repos": [{"name": "sales", "direct": False, "commit": "abc"}], "branch": "feature/x"}
         kb = {"repos": [{"name": "kb", "direct": True, "path": "/nowhere", "base_ref": "main", "commit": "abc"}], "branch": ""}
-        text = task_ops.promoted_text(other, {"patch": "x.patch"})
-        self.assertIn(messages.text("promote.done.person"), text)
-        self.assertNotIn(messages.text("promote.done.close"), text)
-        self.assertIn(messages.text("promote.done.close"), task_ops.promoted_text(kb, {"patch": "x.patch"}))  # a knowledge base is committed by the write-back: nothing waits
+        for result in (other, kb):
+            text = task_ops.promoted_text(result, {"patch": "x.patch"})
+            self.assertIn(messages.text("promote.done.accept"), text)
+        self.assertIn("task close", messages.text("promote.done.accept"))  # the sentence says not to run it
 
     def test_a_long_path_in_what_the_agent_says_stays_and_a_key_with_slashes_goes(self) -> None:
         for path in (".workspace/sandbox/tasks/t-e2e-real-agent", "DEV/sales-repo/src/orders_load_daily_final_version_two"):

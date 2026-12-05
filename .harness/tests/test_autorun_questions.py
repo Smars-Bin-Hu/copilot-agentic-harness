@@ -88,6 +88,17 @@ check("Prev / Next walk the list as it is shown and stop at the ends", () => {
   assert.strictEqual(state.cur, "Q4", "with the filter on, Next skips what is filled in");
 });
 
+check("1.9.7 (B3): with the list grouped by step, Prev / Next follow the list, not the question numbers", () => {
+  const items = [Q(1, {step: 1}), Q(2, {step: 2}), Q(3, {step: 3}), Q(4, {step: 1}), Q(5, {step: 2})];
+  const state = AUTOQ.create(items, {});
+  assert.deepStrictEqual(AUTOQ.ordered(state).map((i) => i.id), ["Q1", "Q4", "Q2", "Q5", "Q3"]);
+  state.cur = "Q1";
+  const seen = [];
+  while (AUTOQ.move(state, 1)) seen.push(state.cur);
+  assert.deepStrictEqual(seen, ["Q4", "Q2", "Q5", "Q3"]);
+  assert.strictEqual(AUTOQ.move(state, -1), true); assert.strictEqual(state.cur, "Q5");
+});
+
 check("a send carries only what is filled in: an option, a note, or both", () => {
   const state = AUTOQ.create(list, {});
   AUTOQ.setOption(state, "Q3", 1);

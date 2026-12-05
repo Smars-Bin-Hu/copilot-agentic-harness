@@ -3,6 +3,25 @@
 // (`autorun_board.py`, `subagents.py`); this file draws it with DOM nodes and textContent, and talks to `/api/autorun`, `/api/subagents` (a read), `/api/autorun/stop` and `/api/autorun/answers`.
 "use strict";
 
+// The paged window (1.9.5 Answers, 1.9.7 held calls): one window with a head, a body (a list on the left when there is one, a pane), and a foot with Prev and Next. The Answers window (below) and the window of the
+// held calls (desk.js) are drawn with it, so the frame, the two buttons and the way a window like this closes are one piece of code. The caller keeps what it shows and calls `nav(at, n)` when the place changed.
+const PAGEWIN = (function () {
+  function open(o) {
+    const sub = h("span", {class: "sub qa-sub"}), said = h("span", {class: "bad qa-said", role: "alert"}), later = h("span", {class: "sub qa-later"});
+    const x = h("button", {type: "button", class: "ibtn fm-x", "aria-label": t("board.serve.cancel"), title: t("ui.form.close")}, typeof uiIcon === "function" ? uiIcon("x", 16) : "\u00d7");
+    const pane = h("section", {class: "qa-main"});
+    const prev = h("button", {type: "button", class: "act qa-prev"}, "\u2190 " + t("desk.aq.prev")), next = h("button", {type: "button", class: "act qa-next"}, t("desk.aq.next") + " \u2192");
+    const body = h("div", {class: "qa-body" + (o.rail ? "" : " qa-solo")}, ...(o.rail ? [o.rail] : []), pane);
+    const box = [h("header", {class: "qa-head"}, h("h2", null, o.title), sub, o.pick || null, h("span", {class: "qa-grow"}), x), body, h("footer", {class: "qa-foot"}, prev, next, h("span", {class: "qa-grow"}), later, said, o.send || null)];
+    const view = SERVE.dialog(box.filter(Boolean), false, {cls: "fm big qa " + (o.cls || ""), focus: null});
+    view.holds = () => false;  // what is typed is kept as a draft: Esc and a click beside the window always close it
+    x.addEventListener("click", view.close);
+    const nav = (at, n) => { prev.disabled = at <= 0; next.disabled = at < 0 || at >= n - 1; };
+    return {view, pane, prev, next, sub, later, said, nav};
+  }
+  return {open};
+})();
+
 const AUTORUN = (function () {
   const node = h("section", {class: "ar-card", hidden: ""});
   const watching = {task: "", run: false, on: null, onTrace: null, timer: false, shown: "", card: null, steps: false, asking: false};
@@ -47,13 +66,15 @@ const AUTORUN = (function () {
     // The list on the left: all, or only those not filled in. The one shown stays in it while it is typed in (it would leave the list at its first letter).
     visible: (state) => state.items.filter((item) => state.filter === "all" || item.id === state.cur || !AUTOQ.has(state.drafts[item.id])),
     groupKey: (item) => (item.checkpoint ? "check:" + item.checkpoint : item.step ? "step:" + item.step : "task"),
-    groups(state) {
+    groups(state, every) {
       const order = [], by = {};
-      for (const item of AUTOQ.visible(state)) { const key = AUTOQ.groupKey(item); if (!by[key]) { by[key] = []; order.push(key); } by[key].push(item); }
+      for (const item of (every ? state.items : AUTOQ.visible(state))) { const key = AUTOQ.groupKey(item); if (!by[key]) { by[key] = []; order.push(key); } by[key].push(item); }
       return order.map((key) => ({key, items: by[key]}));
     },
-    move(state, delta) {  // Prev / Next: through the list as it is shown; false at an end
-      const list = AUTOQ.visible(state), at = list.findIndex((item) => item.id === state.cur), to = at + delta;
+    // The questions in the order the list on the left shows them (grouped by step: Q1, Q9, Q17 under Step 1); `every`: the filter left out (1.9.7, B3)
+    ordered: (state, every) => [].concat(...AUTOQ.groups(state, every).map((group) => group.items)),
+    move(state, delta) {  // Prev / Next: through the list as it is shown, the groups in a row; false at an end
+      const list = AUTOQ.ordered(state), at = list.findIndex((item) => item.id === state.cur), to = at + delta;
       if (at < 0 || to < 0 || to >= list.length) return false;
       state.cur = list[to].id;
       return true;
@@ -216,19 +237,11 @@ const AUTORUN = (function () {
   function openAnswers(task) {
     const card = watching.card || {};
     let state = AUTOQ.create(AUTOQ.without(openOnes(card), heldIds(task)), draftsOf(task));
-    const said = h("span", {class: "bad qa-said", role: "alert"});
-    const sub = h("span", {class: "sub qa-sub"});
     const pick = h("select", {class: "qa-pick", "aria-label": t("desk.aq.pick")});
-    const x = h("button", {type: "button", class: "ibtn fm-x", "aria-label": t("board.serve.cancel"), title: t("ui.form.close")}, typeof uiIcon === "function" ? uiIcon("x", 16) : "×");
-    const rail = h("nav", {class: "qa-rail", "aria-label": t("desk.aq.title")}), pane = h("section", {class: "qa-main"});
-    const prev = h("button", {type: "button", class: "act qa-prev"}, "← " + t("desk.aq.prev")), next = h("button", {type: "button", class: "act qa-next"}, t("desk.aq.next") + " →");
-    const later = h("span", {class: "sub qa-later"});
+    const rail = h("nav", {class: "qa-rail", "aria-label": t("desk.aq.title")});
     const send = h("button", {type: "button", class: "act primary qa-send"});
-    const body = h("div", {class: "qa-body"}, rail, pane);
-    const box = [h("header", {class: "qa-head"}, h("h2", null, t("desk.aq.title")), sub, pick, h("span", {class: "qa-grow"}), x), body, h("footer", {class: "qa-foot"}, prev, next, h("span", {class: "qa-grow"}), later, said, send)];
-    const view = SERVE.dialog(box, false, {cls: "fm big qa", focus: null});
-    view.holds = () => false;  // what is typed is kept as a draft: Esc and a click beside the window always close it
-    x.addEventListener("click", view.close);
+    const win = PAGEWIN.open({title: t("desk.aq.title"), rail, pick, send});
+    const {view, pane, prev, next, sub, later, said} = win;
     const save = () => keepDrafts(task, AUTOQ.export(state));
     const current = () => state.items.find((item) => item.id === state.cur);
 
@@ -240,8 +253,8 @@ const AUTORUN = (function () {
       send.setAttribute("aria-disabled", String(!c.filled));
       send.classList.toggle("is-off", !c.filled);
       send.title = c.filled ? t("desk.sa.run.send.tip") : t("desk.aq.send.none");
-      const list = AUTOQ.visible(state), at = list.findIndex((item) => item.id === state.cur);
-      prev.disabled = at <= 0; next.disabled = at < 0 || at >= list.length - 1;
+      const list = AUTOQ.ordered(state), at = list.findIndex((item) => item.id === state.cur);
+      win.nav(at, list.length);
       for (const row of rail.querySelectorAll(".qa-i")) { const item = state.items.find((one) => one.id === row.dataset.id); row.classList.toggle("done", Boolean(item) && AUTOQ.has(state.drafts[item.id])); }
       for (const option of pick.options) { const item = state.items.find((one) => one.id === option.value); if (item) option.textContent = item.id + (AUTOQ.has(state.drafts[item.id]) ? " ✓" : "") + " · " + oneLine(item.text, 36); }
     }
@@ -274,7 +287,7 @@ const AUTORUN = (function () {
     function paintPane(focus) {
       const item = current();
       if (!item) { pane.replaceChildren(h("p", {class: "sub qa-empty"}, t("desk.aq.empty"))); return; }
-      const draft = AUTOQ.draft(state, item.id), list = state.items, at = list.findIndex((one) => one.id === item.id);
+      const draft = AUTOQ.draft(state, item.id), list = AUTOQ.ordered(state, true), at = list.findIndex((one) => one.id === item.id);
       const where = h("div", {class: "qa-where"}, h("span", {class: "tag hot", tabindex: "0", title: [whereOf(item), item.leaning && item.leaning.length ? t("desk.sa.run.leaning", {n: item.leaning.join(", ")}) : ""].filter(Boolean).join("\n")}, whereOf(item)), h("span", null, t("desk.aq.of", {id: item.id, i: at + 1, n: list.length})));
       const options = (item.options || []).map((option, index) => {
         const chip = h("button", {type: "button", class: "chip" + (draft.option === index ? " on" : ""), role: "radio", "aria-checked": String(draft.option === index), title: option.tip || null}, option.label || String(option));

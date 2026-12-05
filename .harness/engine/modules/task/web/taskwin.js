@@ -135,8 +135,8 @@ const TASKWIN = (function () {
   }
   function decorate(tab) {  // taskframes.js made the tab: the avatar, the name, the small x on the avatar
     const av = h("span", {class: "tw-av", "aria-hidden": "true"}, head(), h("i", {class: "tw-wd"}), h("i", {class: "tw-mk"}));
-    tab.label.replaceChildren(av, h("span", {class: "tw-tab-t"}, tab.name), h("span", {class: "tw-tm"}));
-    tab.label.setAttribute("aria-label", tab.name);
+    tab.label.replaceChildren(av, h("span", {class: "tw-tab-t"}, (rowOf(tab.name) ? shownName(rowOf(tab.name)) : tab.name)), h("span", {class: "tw-tm"}));
+    tab.label.setAttribute("aria-label", rowOf(tab.name) ? shownName(rowOf(tab.name)) : tab.name);
     tab.x.replaceChildren(icon("close"));
     tab.node.dataset.task = tab.name;
     paintTab(tab.node);
@@ -146,6 +146,9 @@ const TASKWIN = (function () {
     const name = node.dataset.task, look = lookOf(rowOf(name)), label = node.querySelector(".tw-tab-n");
     node.dataset.k = look.kind;
     if (!label) return;
+    const row = rowOf(name), shown = row ? shownName(row) : name, text = label.querySelector(".tw-tab-t");  // 1.9.7 (A6): the name on the rail is the display name, and follows a Rename without a reload
+    if (text && text.textContent !== shown) text.textContent = shown;
+    if (label.getAttribute("aria-label") !== shown) label.setAttribute("aria-label", shown);
     if (!label.hasAttribute("data-tip")) { label.setAttribute("data-tip", "rail"); label.removeAttribute("title"); }
     label._tip = () => tipOf(name, lookOf(rowOf(name)));
     const mark = label.querySelector(".tw-mk");
@@ -156,6 +159,7 @@ const TASKWIN = (function () {
   function paintRail() {
     if (!ui) return;
     for (const node of ui.tabs.children) if (node.dataset.task) paintTab(node);
+    for (const chip of ui.chips.children) { const row = chip.title && rowOf(chip.title), span = chip.firstChild; if (row && span && span.textContent !== shownName(row)) span.textContent = shownName(row); }  // the narrow chips too (1.9.7, A6)
     if (pinned) {
       const look = pinned.look ? pinned.look() : {kind: "work", tip: ""};
       ui.sup.dataset.k = look.kind;
@@ -346,7 +350,7 @@ const TASKWIN = (function () {
       ui.chips.append(chip);
     }
     for (const name of frames.names()) {
-      const chip = h("button", {type: "button", class: "tw-chip" + (name === at ? " on" : ""), title: name}, h("span", null, name));
+      const chip = h("button", {type: "button", class: "tw-chip" + (name === at ? " on" : ""), title: name}, h("span", null, rowOf(name) ? shownName(rowOf(name)) : name));
       chip.addEventListener("click", () => { frames.select(name); show(); });
       ui.chips.append(chip);
     }

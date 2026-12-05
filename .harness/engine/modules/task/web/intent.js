@@ -170,7 +170,11 @@ const INTENT = (function () {
   const NO = ["dismiss", "close", "stop", "archive", "pause", "offwork", "review dismiss", "review waive", "deny"];  // a no, a close, a stop: grey; every other decision is green
   const wordKeyOf = (item) => (item.say && known("waits.decide.word." + item.say) ? item.say : String(item.act || item.action || "").replace(/ /g, "-"));
   const noOf = (item) => NO.includes(String(item.say || (ALIAS[item.act || item.action] || item.act || item.action || "")));
-  const decideWord = (item) => { const key = "waits.decide.word." + wordKeyOf(item); return known(key) ? t(key) : t("waits.decide.word.sent"); };
+  const decideWord = (item) => {  // 1.9.7 (B12): while the Undo ring runs, a send says "Sending…" where a plain word would say it is done: `<word>.held` (only the answers of the run have one)
+    const key = "waits.decide.word." + wordKeyOf(item), live = Boolean(item.hold && !item.hold.ended && item.state === "sending");
+    if (live && known(key + ".held")) return t(key + ".held");
+    return known(key) ? t(key) : t("waits.decide.word.sent");
+  };
   const mono = () => (typeof STORE !== "undefined" && STORE.clock ? STORE.clock() : Date.now());
   const remaining = (item) => (item.hold ? Math.max(0, item.hold.due - (item.hold.pausedAt || mono())) : 0);
   const svgNode = (size, kids, attrs) => {

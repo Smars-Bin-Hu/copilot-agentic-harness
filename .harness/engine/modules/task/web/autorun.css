@@ -114,3 +114,11 @@
   .qa-foot{padding:10px 12px}
 }
 @media (max-width:560px){.ar-head{gap:6px 10px}.ar-segs:not(.many) i{width:14px}.ar-answer{flex:1}}
+/* 1.9.7 (B11): the card under the sticky head had no gap above it (the other blocks of the page have 14 to 18 px): its top edge was cut by the head's line */
+.tk-surface>.ar-card{margin-top:14px}
+/* 1.9.7 (A1): the window of the held calls: the same frame, no list on the left, the card of one call on the page */
+.qa-body.qa-solo{grid-template-columns:minmax(0,1fr)}
+.dialog.fm.big.qa.qa-calls{max-width:760px;height:auto;max-height:min(640px,calc(100vh - 32px))}
+.qa-calls .qa-main{padding:14px 18px}
+.qa-calls .qa-main>.tk-need{margin:0}
+.qa-calls .qa-foot .qa-later{white-space:nowrap;font-variant-numeric:tabular-nums}

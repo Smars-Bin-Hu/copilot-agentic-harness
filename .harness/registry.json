@@ -236,6 +236,7 @@
         ".harness/tests/test_pricestep.py",
         ".harness/tests/test_record_words.py",
         ".harness/tests/test_small_fixes_195.py",
+        ".harness/tests/test_page_fixes_197.py",
         ".harness/tests/test_v195_area_fixes.py",
         ".harness/tests/test_v197_be.py",
         ".harness/tests/test_v195_head_rows.py",

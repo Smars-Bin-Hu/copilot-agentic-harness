@@ -1659,18 +1659,20 @@
   function bandCards() {
     if (desk.past) return pastNote();
     const told = [...greenCards("approved"), ...greenCards("opened")];  // the approved calls, and the calls whose connection was opened (1.8.55: the board tells the agent; the card counts down, or asks when it could not)
-    const left = (desk.outbox || []).filter((item) => item.moved_on).map((item) => outboxCard(item, []));  // calls the agent went on without: not a wait, but still here to dismiss (or approve), whatever else the task waits for (1.7.38)
-    const box = batchBox();  // two held calls or more, the ones the agent went on without too: one box over their cards (F3 AP)
-    if (!needsCard()) return told.length || left.length ? [...told, ...(box ? [box] : []), ...left] : null;
+    // 1.9.7 (A1): the cards of the held calls are in Live only. Every other tab shows one line, "n calls wait for your approval", with a button that opens the window of the calls (one call a page); Live shows the same line from 2 calls on
+    const lined = current === "live" ? heldCalls().length > 1 : heldCalls().length > 0, noCards = current !== "live", line = lined ? callsLine() : null;
+    const left = noCards ? [] : (desk.outbox || []).filter((item) => item.moved_on).map((item) => outboxCard(item, []));  // calls the agent went on without: not a wait, but still here to dismiss (or approve), whatever else the task waits for (1.7.38)
+    const box = noCards ? null : batchBox();  // two held calls or more, the ones the agent went on without too: one box over their cards (F3 AP)
+    if (!needsCard()) return told.length || left.length || line || box ? [...(line ? [line] : []), ...told, ...(box ? [box] : []), ...left] : null;
     const asked = chatCard();  // B5: what the chat waits for has a card of its own, with its buttons
     const items = needItems().filter((item) => item.action !== "approve-action" && item.action !== "accept" && !(asked && ["confirm", "question"].includes(item.action)));  // the held calls and the delivered work have cards of their own
     const strong = items.filter((item) => JUMPS[item.action]);
     const other = items.filter((item) => !JUMPS[item.action]);
     const notes = [...waitNotes(), unfinishedLine()].filter(Boolean);  // 1.9.5: with a held call first, the line that says why the requirement has no Confirm goes on the first card
-    const cards = [...told];
+    const cards = [...(line ? [line] : []), ...told];
     if (asked) cards.push(...[].concat(asked));
     if (box) cards.push(box);
-    cards.push(...(desk.outbox || []).filter((item) => !item.moved_on).map((item, index) => outboxCard(item, index || told.length ? [askNote()].filter(Boolean) : notes)));  // the other notes once; the question note on each held card
+    if (!noCards) cards.push(...(desk.outbox || []).filter((item) => !item.moved_on).map((item, index) => outboxCard(item, index || told.length ? [askNote()].filter(Boolean) : notes)));  // the other notes once; the question note on each held card
     const finish = acceptCard();
     if (finish) cards.push(finish);
     cards.push(...strong.map((item, index) => strongCard(item, index || cards.length ? [] : notes)));
@@ -1848,6 +1850,46 @@
     });
   }
 
+  // --- the held calls in a window (1.9.7, A1) -------------------------------------------------------------------------------------------------------------
+  // The paged window of the Answers (PAGEWIN, autorun.js): one held call a page, drawn by the card's own code (`outboxCard`), "2 of 5", Prev and Next. A call that is approved, refused (a held decision: its Undo is on the card
+  // and in Today) or has expired leaves it at once; the last one closes it.
+  const heldCalls = () => (desk.outbox || []).filter((item) => !(typeof INTENT !== "undefined" && INTENT.decision && (INTENT.decision(desk.name, "approve", item.code) || INTENT.decision(desk.name, "dismiss", item.code))));
+  let callsWin = null;
+  function callsLine() {
+    const n = heldCalls().length;
+    if (!n) return null;
+    const go = h("button", {type: "button", class: "act hot", "data-act": "handle-calls"}, t("desk.calls.held.handle") + " \u2192");
+    go.addEventListener("click", () => openCalls(""));
+    return h("section", {class: "tk-need tk-callsline"}, h("span", {class: "tk-callsline-t"}, t(n === 1 ? "desk.calls.held.line.one" : "desk.calls.held.line", {n})), go);
+  }
+  function openCalls(code) {
+    if (callsWin) { callsWin.go(code); return callsWin; }
+    const win = PAGEWIN.open({title: t("desk.calls.held.title"), cls: "qa-calls"});
+    let cur = code, at = 0, sig = "";
+    const state = callsWin = {win, go(to) { if (to) cur = to; paint(true); }, sync() { paint(false); }};
+    function paint(force) {
+      const list = heldCalls();
+      if (!list.length) { win.view.close(); return; }
+      let i = list.findIndex((item) => item.code === cur);
+      if (i < 0) i = Math.min(Math.max(at, 0), list.length - 1);  // the call on this page left: the next one takes its place (the last one: the one before)
+      at = i; cur = list[i].code;
+      const item = list[i], now = JSON.stringify(item) + list.length + ":" + i + (typeof INTENT !== "undefined" && INTENT.sigOf ? INTENT.sigOf(desk.name) : "");
+      win.nav(i, list.length);
+      win.later.textContent = t("desk.calls.held.of", {i: i + 1, n: list.length});
+      if (now === sig && !force) return;
+      sig = now;
+      win.pane.replaceChildren(outboxCard(item, []));
+      win.pane.scrollTop = 0;
+    }
+    const move = (delta) => { const list = heldCalls(), i = list.findIndex((item) => item.code === cur), to = i + delta; if (i < 0 || to < 0 || to >= list.length) return; cur = list[to].code; paint(true); };
+    win.prev.addEventListener("click", () => move(-1));
+    win.next.addEventListener("click", () => move(1));
+    win.view.onclose = () => { if (callsWin === state) callsWin = null; };
+    if (!cur) cur = (heldCalls()[0] || {}).code || "";
+    paint(true);
+    return state;
+  }
+
   function outboxCard(item, notes) {
     const can = served() && canAct() && SERVE.runs("approve-action");
     const input = h("input", {class: "code", autocomplete: "off", spellcheck: "false", placeholder: t("desk.outbox.code"), "aria-label": t("board.serve.code")});
@@ -1855,7 +1897,7 @@
     const ready_ = () => can && !working() && viewedCalls.has(item.code) && input.value.trim().length > 0;  // the window was opened and a code was typed (the one the agent gave, in the draft's name)
     const yes = h("button", {type: "button", class: "act hot big", disabled: "disabled", title: t("desk.outbox.view_first")}, t("desk.outbox.approve"));
     // Why Approve is grey is shown by motion, not words: View pulses until it was opened, then the code box until a code is typed (hand test: the tip alone was not seen).
-    const gone = Boolean(item.moved_on);  // the agent ran other commands after this call: it does not wait for it, so nothing pulses and Dismiss is the main button
+    const gone = Boolean(item.moved_on);  // the agent ran other commands after this call: it does not wait for it, so nothing pulses and Approve keeps its look in every state and Dismiss is never the solid button (1.9.7, A2)
     const opens = gone ? [] : (item.offers || []).map((offer) => {  // 1.7.38: one button for each connection of the line that the card may open for the task; it needs the same code as Approve
       const tip = t(offer.scope === "items" ? "desk.outbox.open.tip.items" : "desk.outbox.open.tip.all", {name: offer.system, refs: (offer.refs || []).join(", ")});
       const open = h("button", {type: "button", class: "act tk-open", "data-conn": offer.system, disabled: "disabled", title: tip}, t(offer.scope === "items" ? "desk.outbox.open.items" : "desk.outbox.open", {name: offer.system}));  // ado opens only the items the task is linked to: the button says so
@@ -1872,7 +1914,7 @@
       input.classList.toggle("pulse", can && !gone && viewedCalls.has(item.code) && !input.value.trim());
     };
     input.addEventListener("input", () => { input.classList.remove("wrong"); input.removeAttribute("aria-invalid"); arm(); });
-    const no = h("button", {type: "button", class: "act" + (gone ? " hot big" : ""), disabled: can && !ACTIONS.marked(desk.name, "dismiss", item.code) ? null : "disabled", "aria-expanded": reasonRows.has(item.code) ? "true" : "false"}, t("desk.outbox.dismiss"));
+    const no = h("button", {type: "button", class: "act", disabled: can && !ACTIONS.marked(desk.name, "dismiss", item.code) ? null : "disabled", "aria-expanded": reasonRows.has(item.code) ? "true" : "false"}, t("desk.outbox.dismiss"));
     const view = h("button", {type: "button", class: "act big tk-view"}, t("desk.outbox.view"));
     const said = h("div", {class: "bad"}, !viewedCalls.has(item.code) && changedCalls.has(item.code) ? changedCalls.get(item.code) : null);
     view.addEventListener("click", () => { callWindow(item, (code) => { input.value = code; enteredCodes.set(item.code, code); arm(); yes.focus(); }); arm(); });  // the code is not filled in by opening View: the person types it, or clicks it in View (1.7.29)
@@ -2016,6 +2058,7 @@
     const bound = Boolean(chat && chat.bound);
     const into = onLive && bound;  // the cards of a wait go into the stream where the agent stopped; with no chat to show they stay above the tabs
     const cards = waitBand();
+    if (callsWin) callsWin.sync();
     fill(ui.wait, into ? null : cards);
     ui.wait.hidden = !ui.wait.firstChild;
     if (typeof LIVE !== "undefined" && served()) LIVE.needs(into ? cards : null);

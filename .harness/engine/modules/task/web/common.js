@@ -728,6 +728,7 @@ const HOVER = (function hoverCard() {
     const order = menu ? ["right", "left", "down", "up"] : ["down", "up", "right", "left"];
     const pick = order.find((name) => spots[name].ok) || "down";
     card.classList.toggle("up", pick === "up");
+    card.classList.toggle("hv-through", Boolean(target.closest(".tk-tabs")));  // 1.9.7 (B2): the card of a tab lies over the row under it (the sub-tabs): it takes no pointer
     card.style.left = Math.round(clampX(spots[pick].x)) + "px"; card.style.top = Math.round(clampY(spots[pick].y)) + "px"; card.style.visibility = "";
   }
 
@@ -825,7 +826,7 @@ const HOVER = (function hoverCard() {
   document.addEventListener("pointerdown", (event) => {
     lastType = event.pointerType || "mouse";
     const inCard = event.target.closest && event.target.closest(".hover-card");
-    if (event.pointerType !== "touch") { if (!inCard) close(); return; }
+    if (event.pointerType !== "touch") { if (!inCard) { close(); pos = {x: event.clientX, y: event.clientY}; hush(); } return; }  // 1.9.7 (B2): a click closes the card, and it does not come back while the pointer rests where it clicked (the page may draw the element again)
     clearTimeout(pressTimer);
     const target = sourceOf(event.target);
     if (!inCard && (!target || !isInfo(target)) && !(cur && cur.target === target)) close();

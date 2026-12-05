@@ -86,7 +86,7 @@ DEFAULTS: Dict[str, Any] = {
     "prices": {
         "claude-haiku-*": {"read": 1, "write": 12.5, "output": 50},
         "claude-sonnet-*": {"read": 10, "write": 250, "output": 1000},  # 1.9.6: the session records bill 1,000 per million output tokens (it said 500)
-        "claude-opus-*": {"read": 20, "write": 500, "output": 1000},
+        "claude-opus-*": {"read": 20, "write": 500, "output": 2000},  # not in the records: twice Sonnet, like its read and write prices
     },
 }
 

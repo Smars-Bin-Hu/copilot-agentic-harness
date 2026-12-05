@@ -30,7 +30,7 @@ class RequirementAfterANewRound(TaskCase):
         self.assertFalse(taskdesk.req_approval(self.root, TASK, first)["again"])
         self.promoted()
         self.run_cli("task", "close")
-        run_git(self.repo_b, "commit", "-qam", "the person commits")
+        run_git(self.repo_b, "commit", "-q", "--allow-empty", "-am", "the person commits")  # 1.9.4: promote already committed the work
         run_git(self.repo_b, "switch", "-q", "main")
         taskreopen.reopen(self.root, TASK)  # the person's click on the board: a new round, no chat
         data = self.data()

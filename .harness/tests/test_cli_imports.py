@@ -34,8 +34,10 @@ print("LOADED " + json.dumps(sorted(m for m in sys.modules if m.split(".")[0] in
 
 # Engine modules loaded to dispatch `task list`: 97 when this was written (1.9.x), 77 after `import cli`. A bound a little above, so that one new import
 # is a decision, not an accident; raise it with a reason when a command really needs more.
-LIST_BOUND = 105
-PARSER_BOUND = 85
+# 1.9.4: +6 for the gate's git, terminal and list cards (core.gitcard, core.termcard, core.personcmds, gate.gitcard,
+# gate.listrules, gate.readings), loaded through the gate handler the parser already loads.
+LIST_BOUND = 115
+PARSER_BOUND = 90
 
 
 class CliImportTests(HarnessTestCase):

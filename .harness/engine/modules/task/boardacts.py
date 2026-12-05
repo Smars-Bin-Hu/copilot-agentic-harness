@@ -70,7 +70,7 @@ def describe(path: str, data: Dict[str, Any]) -> Tuple[str, int]:
 # 1.9.2 (N5): the decisions that are held before they are worked out (the table of N5-ARCH, "Which actions hold"). Reply, steer and queue have their own way back (Withdraw, Take back); a rename or a setting comes back with the control; Withdraw and
 # "Void them and close" keep their confirm dialogs and are never held. `task allow` is "Open to the agent"; `send` of kind `go` is "Send to agent / Go on"; `tell` is "Tell the agent".
 HOLD_ACTS = ("accept", "reopen", "pause", "resume", "confirm-req", "approve-plan", "approve-promote", "recover", "review extend", "review waive", "review dismiss", "approve-action", "dismiss action", "task allow", "offwork", "onwork")  # the `action` of `/api/act`
-HOLD_PATHS = ("/api/batch", "/api/confirm", "/api/answer", "/api/stop", "/api/close", "/api/archive", "/api/tell")
+HOLD_PATHS = ("/api/batch", "/api/confirm", "/api/answer", "/api/stop", "/api/close", "/api/archive", "/api/tell", "/api/autorun/answers")
 HOLD_SEND_KINDS = ("go",)  # the `kind` of `/api/send` that is held: the others are messages (Withdraw)
 HOLD_KEY = "decision_hold_seconds"  # `board.decision_hold_seconds` in task.json
 HOLD_DEFAULT = 10

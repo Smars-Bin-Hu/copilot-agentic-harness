@@ -98,7 +98,7 @@
     const thought = [...info.prompts].reverse().find((entry) => entry.think);
     const brain = Boolean(thought && thought.think.level > 0);
     const level = brain ? t("desk.rw.brain." + (["off", "deep", "smart", "max"][thought.think.level] || "off")) : "";
-    const parts = [main ? modelLabel(main, true) : "", ran.latest && ran.latest.effort ? ran.latest.effort : "", ran.window ? bigK(ran.window) : ""].filter(Boolean);
+    const parts = [main ? modelLabel(main, "", true) : "", ran.latest && ran.latest.effort ? ran.latest.effort : "", ran.window ? bigK(ran.window) : ""].filter(Boolean);
     const nodes = [h("span", {class: "k"}, t("report.ran"))];
     if (parts.length) {
       const tip = [modelLabel(main), ran.latest && ran.latest.effort ? t("desk.set.thinking") + ": " + ran.latest.effort : "", ran.window ? t("desk.fact.window") + ": " + bigK(ran.window) : "",
@@ -112,7 +112,7 @@
       nodes.push(h("span", {class: "ran-peak" + (line && peak.percent > 70 ? " bad" : line && peak.percent >= 50 ? " warn" : ""), title: tip}, ringIcon(line ? peak.percent : 0), h("b", null, line ? t("report.ran.peak", {percent: Math.round(peak.percent)}) : t("report.ran.peak.tokens", {tokens: bigK(peak.tokens)}))));
     }
     if (models.length > 1) {
-      const lines = models.map((entry) => modelLabel(entry.model, true) + " \u00b7 " + t(entry.prompts === 1 ? "desk.mark.prompt" : "desk.mark.prompts", {n: entry.prompts}) + (typeof entry.aiu === "number" ? " \u00b7 " + t("desk.mark.credits", {n: amount(entry.aiu)}) : ""));
+      const lines = models.map((entry) => modelLabel(entry.model, "", true) + " \u00b7 " + t(entry.prompts === 1 ? "desk.mark.prompt" : "desk.mark.prompts", {n: entry.prompts}) + (typeof entry.aiu === "number" ? " \u00b7 " + t("desk.mark.credits", {n: amount(entry.aiu)}) : ""));
       nodes.push(h("span", {class: "ran-n tag", title: lines.join("\n")}, t("report.ran.models", {n: models.length})));
     }
     return h("div", {class: "ran"}, nodes);

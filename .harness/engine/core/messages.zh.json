@@ -4796,8 +4796,6 @@
   "dock.title.task": "要继续这个任务吗？",
   "dock.hint.task": "看板会新建一个 chat，接着做任务 {task}，不会新开任务。",
   "dock.more.ph": "还有要告诉 agent 的话？会放进同一条消息里。",
-  "report.why": "问问为什么",
-  "report.why.hint": "打开一个 chat：agent 解释这个任务的时间和用量花在哪里。",
   "fetch.manual.one": "给一个 `_server/<路径>`，和它的底稿文件：`{command} task fetch _server/<路径> --from <文件>`，例如 `--from <task>/REF/load.sql`。目标仓库里的文件用 `<仓库名>/<路径>` 取，不加 --from。",
   "fetch.manual.missing": "`{source}` 不是文件。请用户把它运行处的当前版本放进任务的 REF/（任务页：Files），再从那里取。",
   "fetch.manual.dev": "`{source}` 在任务的 DEV/ 或它的底稿目录里。从用户放文件的地方取：REF/，或共享目录。",

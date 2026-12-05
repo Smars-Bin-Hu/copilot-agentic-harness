@@ -51,20 +51,16 @@ The agent loads these from what you say. You rarely type them.
 | `generic-test-guide` | After write-back and a PR: opens a test task, writes `TEST-GUIDE.md` for DEV, IST and UAT, then judges the results you bring back | "Make the test guide", "here are the IST results" |
 | `harness-task-fork` | Starts the next task from a finished one (RCA to development, development to test, defects to development). The old conclusions are copied, the old state is not | "The RCA is done, now develop it" |
 | `generic-capture-knowledge` | After a task: drafts what a future agent would get wrong as knowledge base entries or skill gotchas. It only drafts; you approve | "Write down what we learned" |
-| `harness-task-archive` | Moves closed tasks out of the sandbox into an archive folder you pick. Nothing moves before you say yes | "Clean up old tasks" |
 
 ## 3. You type these (start only on your word)
 
 | Skill | What it is for | Why only you |
 |---|---|---|
-| `/harness-task-report` | Shows the task board and where the time and usage of one task went | The report reads logs and costs tokens |
 | `/harness-agent-performance-review` | Says why the agent of one task spent its time and Credits where it did, how much was waste and whose (your words, the harness, the model, the environment, Copilot, the knowledge), critiques the prompts that caused waste and suggests changes. Also the button on a task's report page | It reads only the prompts the code picked; the dialog says about how much. Pick the model; high thinking is set |
 | `/harness-autorun` | Autorun (beta): a scheduler and a worker do `TODO.md` step by step without you watching, checked at checkpoints; questions are asked once, at the end | It changes how a task runs; only you may switch it on |
-| `/generic-goal-driven` | Long work that spans sessions: central idea, step list, progress pointer and change log kept as files; waits for your "passed" after each step | It is a whole way of working, not an everyday tool |
 | `/generic-mapreduce` | Splits a big reading job into parts for read-only mappers, then puts the answers together | Expensive: several subagents run at once |
 | `/generic-workflow-build` | Builds the skills of an approved workflow design | It writes many files; you approve the design first |
 | `/generic-kb-toolkit-build` | Builds the approved toolkit that lets `kb map` read your code | Same: only after you approve the design |
-| `/harness-vscode-updates` | Reads the newest VS Code release notes and advises what the harness should change | For the harness owner, not for daily work |
 
 ## 4. The knowledge base: build it, keep it true
 
@@ -125,7 +121,7 @@ With a knowledge base that has a `company/` folder, write these skills in `compa
 | Set up for the first time | Double-click `Start Harness`, follow the setup wizard |
 | Learn the harness | `/harness-rookie-quick-start`, then `/harness-rookie-wondering` |
 | Get a piece of work done | Just say it. `harness-my-task` opens the task |
-| See the board or the cost of a task | `/harness-task-report`, or the board in the browser |
+| See the board or the cost of a task | the board in the browser: the task's report page and its Agent Performance Review |
 | Work through a long checklist unattended | `/harness-autorun` |
 | Turn the harness into a knowledge-aware one | `harness-rookie-new-knowledgebase` |
 | Standardise a routine your team repeats | `generic-workflow-design` |

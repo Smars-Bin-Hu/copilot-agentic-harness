@@ -125,7 +125,7 @@ class FileTests(unittest.TestCase):
 
     def test_the_marks_are_the_recorded_ones(self) -> None:
         self.assertTrue(mapreduce.asked(TYPED))
-        self.assertFalse(mapreduce.asked('The user explicitly invoked the "/harness-task-report" skill.'))
+        self.assertFalse(mapreduce.asked('The user explicitly invoked the "/harness-agent-performance-review" skill.'))
         self.assertFalse(mapreduce.asked("说一下 generic-mapreduce 是什么"))
 
 

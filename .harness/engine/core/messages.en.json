@@ -4796,8 +4796,6 @@
   "dock.title.task": "Go on with this task?",
   "dock.hint.task": "The board makes a new chat that picks up the task {task}. No new task is made.",
   "dock.more.ph": "Anything else for the agent? It goes in the same message.",
-  "report.why": "Ask why",
-  "report.why.hint": "Opens a chat: the agent explains where the time and the usage of this task went.",
   "fetch.manual.one": "Give one `_server/<path>` and the file it starts from: `{command} task fetch _server/<path> --from <file>`, for example `--from <task>/REF/load.sql`. A file of a target repository is fetched as `<repository>/<path>`, without --from.",
   "fetch.manual.missing": "`{source}` is not a file. Ask the user to put the file as it is now where it runs into the task's REF/ (on the task page: Files), then fetch from there.",
   "fetch.manual.dev": "`{source}` is inside the task's DEV/ or its base. Take the file from where the user put it: REF/, or a share.",

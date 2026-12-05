@@ -327,4 +327,4 @@ All in `.harness/runtime/`, not in git, and not writable by an agent (not in adm
 | --- | --- |
 | `.workspace/sandbox/tasks/<task>/` | A task folder, made by `task new`. What each file in it is, see [.workspace/README.md](../.workspace/README.md) |
 | `.workspace/reports/` | The board `board.html`, and the reports of every task, `tasks/<task name>/report.md` and `report.html`. Written by the CLI |
-| `.workspace/goals/<goal name>/` | `GOAL.md`, `TODO.md`, `NOW.md`, `LOG.md` and `accept/` of a long task; made only with `/generic-goal-driven`; not writable while a task is open |
+| `.workspace/goals/<goal name>/` | `GOAL.md`, `TODO.md`, `NOW.md`, `LOG.md` and `accept/` of a long task; left by `/generic-goal-driven` (retired in 1.9.7); carried by `harness reinstall` |

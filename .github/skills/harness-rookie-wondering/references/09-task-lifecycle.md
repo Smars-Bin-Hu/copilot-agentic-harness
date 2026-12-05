@@ -109,7 +109,7 @@ When the plan is approved, before every check and before the dry run of a write-
 
 ### 9.8 Something too big: a goal
 
-When a job is so big that it takes many deliveries and the plan keeps changing, use `/generic-goal-driven`: the central idea, the list of steps and the progress pointer are kept as files, it goes step by step, and a step passes only when the user says so. Every step can be a task.
+When a job is so big that it takes many deliveries, it is still one task: the agent writes a plan with steps, the person approves it, and autorun runs it step by step, checked at checkpoints. A new session goes on from the task's files.
 
 ## Hands on
 

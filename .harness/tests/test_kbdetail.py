@@ -90,9 +90,10 @@ class PageTests(unittest.TestCase):
         dock = (taskhtml.WEB / "dock.js").read_text(encoding="utf-8")
         self.assertNotIn("found.next", dock.split("function near(")[0].split("function nextCard(")[1])
 
-    def test_ask_why_is_on_a_served_report_and_not_on_a_saved_one(self) -> None:
+    def test_the_report_has_no_ask_why_link_and_keeps_its_save_links(self) -> None:
+        """1.9.7: harness-task-report is retired; the report page's Agent Performance Review says why."""
         served = taskhtml.build("task.html", ["common.js", "serve.js", "chat.js", "dock.js", "kbatlas.js", "task.js"], "t", {"info": {}, "serve": {}})
-        self.assertIn('DOCK.start("harness-task-report", info.name)', served)
+        self.assertNotIn("harness-task-report", served)
         self.assertIn('served() ? [" \\u00b7 ", h("a", {href: "/report-save/"', (taskhtml.WEB / "task.js").read_text(encoding="utf-8"))
 
     def test_the_badge_has_a_place_and_goes_when_it_is_empty(self) -> None:

@@ -176,7 +176,7 @@ Material such as requirement documents and logs goes into `REQ/` and `REF/` of t
 | Changing the requirement | "The requirement changed: <the new condition>". It changes `REQ.md` first, then the work |
 | An analysis turns into a repository change | "This task has to change <repository> now" |
 | Only checking existing work | "`[review]=1` check the work of <task name>; do not change files" |
-| Something big over many days | `/generic-goal-driven`, and after that `/generic-goal-driven continue` in every new session |
+| Something big over many days | One task with a plan, run by autorun; in a new session "go on with <task name>" |
 | Building the knowledge base from your code | `/harness-rookie-new-knowledgebase`; later "continue the knowledge base" |
 
 A mark can stand anywhere in a prompt, and once per task is enough:
@@ -206,7 +206,7 @@ The harness speaks English by default, and can speak Chinese. The setting covers
 - **The agent wants to change a file of a target repository directly**: refused. Only promote writes a target repository.
 - **An independent check keeps failing**: there are at most n + 2 checks; when they are used up, the agent stops. On the task's page you press **More checks** for more, or **Waive checks** to let this version through (each with a code); in a terminal they are `harness task review extend` and `harness task review waive`.
 - **A promote fails partway**: it goes to `partial`, and the message lists the repositories that are written, failed and untouched. On the task's page you press **Recover the repository** (with a code; in a terminal, `harness task recover`), then let the agent run `--dry-run` again.
-- **A task is very big and takes many days**: type `/generic-goal-driven` to set up a goal, and after that `/generic-goal-driven continue` in every new session. Do not use it for everyday tasks.
+- **A task is very big and takes many days**: let the agent write a plan with steps, approve it, and switch on autorun; in a new session say "go on with <task name>".
 - **Seeing usage and the number of refusals**: `harness stats`.
 - **The agents feel slow**: run `harness speed` once when the computer is quiet and once while several agents work. It says where the time goes (the model on the server, the network or proxy, starting processes, the tools), what the CPU, the memory and the network do now, and how long VS Code took to connect; the second run shows the first one's numbers next to its own.
 - **Changing the harness itself, or finding out why the harness went wrong**: ask the default agent (or type `/harness-admin`) and run `harness admin on` in the terminal as it tells you. When done, run `harness admin off`. See the admin part of [02-features.md](02-features.md).

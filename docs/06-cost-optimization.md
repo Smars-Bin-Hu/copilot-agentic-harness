@@ -49,7 +49,7 @@ One thing first: the harness's own log records no token counts, only the numbers
 - **All repositories are checked before a write-back**: whether the working tree is clean, whether the branch name is taken, whether the files on main have changed. Nothing is written unless all pass, so a problem is not found halfway through the write.
 - **Snapshots at the gates**: a copy of the work is saved when the plan is approved, before every check and before a write-back. When something is broken, it need not be redone: get it back.
 - **The state is kept in files.** After the context is compressed or a session breaks off, a new session goes on with `task open`. A failure partway is recovered with `task recover`.
-- **A long task goes on from the goal files**: `/generic-goal-driven`. Only a really long task is worth it.
+- **A long task goes on from its own files**: the plan in `TODO.md`, run by autorun; `harness task open` picks it up in a new session.
 
 ## 6. Saving people's time
 

@@ -78,7 +78,7 @@ Last, use this table to tell them which other features start only when they type
 | Type | What it does |
 | --- | --- |
 | `[review]=n` | An independent check; you just used it |
-| `/harness-task-report` | Explains where the time and usage of a task went |
+| The task's report page, **Agent Performance Review** | Explains where the time and usage of a task went, and whose waste it was |
 | `/generic-mapreduce` | When there is a lot to read: splits it into parts and reads them in parallel. Expensive; it asks you first |
 | `/harness-autorun` | After the plan is approved, lets the agent work down the list without stopping (beta). The real switch is in the Subagents window of the task's page (main model, worker model, compact percent; no code) |
 

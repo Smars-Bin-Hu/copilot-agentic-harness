@@ -7,7 +7,7 @@ The work area of agents and people. What runs here stays out of git; only this f
 | Path | What it is for | Who writes |
 | --- | --- | --- |
 | `sandbox/tasks/<task>/` | A task folder. One per task; `harness task new` makes it | See the table below |
-| `goals/<id>/` | The goal files of a long task: `GOAL.md`, `TODO.md`, `NOW.md`, `LOG.md`, and `accept/` for complex steps. Made only when the user types `/generic-goal-driven` | People and agents; not writable while a task is open |
+| `goals/<id>/` | The goal files of a long task: `GOAL.md`, `TODO.md`, `NOW.md`, `LOG.md`, and `accept/` for complex steps. Left by `/generic-goal-driven`, retired in 1.9.7 (a long job is now one task with autorun); kept and carried by `harness reinstall` | People and agents; not writable while a task is open |
 | `super/` | The home of the super agent: its rules, memory, skills, notes and journal. Made file by file as it is used; carried by `harness reinstall`. `README.md` in it says which files you may edit | The board's code only |
 | `reports/` | A folder per task, `tasks/<task>/`, with the task report (`report.md`) and the analysis page (`report.html`): written by itself at `task close`, or again with `harness task report`. The board `board.html`: written by `harness task board` | The CLI |
 

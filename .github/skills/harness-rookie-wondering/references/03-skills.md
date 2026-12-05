@@ -36,7 +36,7 @@ Suggested body: when to use it, prerequisites, steps, **Gotchas** (warnings ahea
 | Prefix | Who maintains it | Examples |
 | --- | --- | --- |
 | `harness-*` | Upstream | `harness-my-task`, `harness-rookie-quick-start`, `harness-rookie-wondering` |
-| `generic-*` | Upstream, general for any domain | `generic-goal-driven`, `generic-build-new-skill` |
+| `generic-*` | Upstream, general for any domain | `generic-mapreduce`, `generic-build-new-skill` |
 | `domain-*` | The company; upstream makes none | Your own business skills. They live in the knowledge base (`<knowledge base>/domains/<domain>/skills/`), not in `.github/skills/`: see below |
 
 Why they are maintained apart: when a company runs `git pull` for upstream updates on a company computer, nothing conflicts.
@@ -76,4 +76,4 @@ A skill is text, and the agent may not use it. So a key rule cannot rest on a sk
 ## Common questions
 
 - **"What is the difference between a skill and instructions?"** Instructions are always on or triggered by a file, and suit short rules; a skill is triggered by a request and suits a long flow.
-- **"How does the user force a certain skill?"** By typing `/skill-name`. Skills that cost money, such as `generic-goal-driven`, can only be started by the user this way.
+- **"How does the user force a certain skill?"** By typing `/skill-name`. Skills that cost money, such as `generic-mapreduce`, can only be started by the user this way.

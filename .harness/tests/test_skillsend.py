@@ -42,7 +42,7 @@ class MenuTests(unittest.TestCase):
         found = {item["name"]: item for item in skillsend.menu(support.REPO)}
         on_disk = sorted(path.parent.name for path in (support.REPO / ".github" / "skills").glob("*/SKILL.md"))
         self.assertEqual(sorted(found), on_disk)
-        self.assertTrue(found["harness-task-report"]["person"])  # disable-model-invocation: true
+        self.assertTrue(found["harness-agent-performance-review"]["person"])  # disable-model-invocation: true
         self.assertFalse(found["harness-my-task"]["person"])
         for item in found.values():
             self.assertLessEqual(len(item["about"]), skillsend.MENU_ABOUT + 3, item["name"])

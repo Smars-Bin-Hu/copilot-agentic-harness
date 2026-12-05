@@ -20,7 +20,7 @@ class BoardTests(unittest.TestCase):
         self.assertTrue(names["generic-mapreduce"]["costly"])
         self.assertTrue(names["generic-kb-learn-batch"]["costly"])
         self.assertFalse(names["generic-kb-refresh"]["costly"])
-        for name in ("harness-admin", "harness-vscode-updates"):
+        for name in ("harness-admin",):
             self.assertNotIn(name, names)
 
     def test_the_knowledge_base_part_goes_in_the_order_of_the_road(self) -> None:

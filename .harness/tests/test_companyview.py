@@ -42,7 +42,7 @@ class ViewCase(HarnessTestCase):
 class Rule(unittest.TestCase):
     def test_the_name_alone_tells_the_group(self) -> None:
         packs = {"ado": {}, "sql": {}}
-        cases = {"harness-my-task": ("harness", ""), "generic-goal-driven": ("harness", ""), "acme-ado-workitem": ("pack", "ado"), "ado-workitem": ("pack", "ado"),
+        cases = {"harness-my-task": ("harness", ""), "generic-mapreduce": ("harness", ""), "acme-ado-workitem": ("pack", "ado"), "ado-workitem": ("pack", "ado"),
                  "acme-release-notes": ("company", ""), "acme-adobe-x": ("company", ""), "acme-sql-x": ("pack", "sql")}
         for name, want in cases.items():
             self.assertEqual(skillgroups.group(name, "acme", packs), want, name)

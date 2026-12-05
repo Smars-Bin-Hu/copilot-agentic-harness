@@ -267,7 +267,7 @@ A Word or Excel file is mostly layout: styles, hidden sheets, merged cells, numb
 
 ### Long tasks: a group of tasks
 
-A task is one delivery. When a job is so big that it takes many deliveries and the plan keeps changing, `/generic-goal-driven` keeps three things as files: the central idea (`GOAL.md`), the list of steps (`TODO.md`) and the progress pointer (`NOW.md`). This is also how this repository is developed: the central idea first, then the steps, then one step at a time: do, check, let a person accept.
+A task is one delivery. (Until 1.9.7 the skill `/generic-goal-driven` kept a job of many deliveries as files; a long job is now one task with a plan run by autorun.) The idea it carried still holds, three things as files: the central idea (`GOAL.md`), the list of steps (`TODO.md`) and the progress pointer (`NOW.md`). This is also how this repository is developed: the central idea first, then the steps, then one step at a time: do, check, let a person accept.
 
 - **Files only, no commands and no state machine**: the agent reads and writes them directly, and a person can change them directly too. When the record and the disk disagree, the disk wins.
 - **A person holds the gate**: only the user starts it, and a step passes only when the user says "passed". The cost is that no code stops an agent that declares a pass itself; text has to hold it.

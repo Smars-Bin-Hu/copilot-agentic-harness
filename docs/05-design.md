@@ -71,8 +71,8 @@ So 1.1 dropped the Levels. Different tasks are still guarded differently, but no
 | --- | --- | --- |
 | Read only | Q&A, looking things up in the knowledge base | Not stopped |
 | Changes the task folder | Writing an RCA, a design, a plan | Not stopped |
-| Changes a target repository | Code, the knowledge base | Can be written only in the task's `DEV/`. The plan and the write-back both need your approval in the terminal |
-| Touches git or production | Committing, pushing, changing branches | The gate stops it, and you approve in the terminal; `push` and the like are always refused |
+| Changes a target repository | Code, the knowledge base | Can be written only in the task's `DEV/`. The plan and the write-back both need your approval on the task page |
+| Touches git or production | Committing, pushing, changing branches | Reads pass. A change (a commit, a push to a branch that is not protected) is a card you approve on the task page. A push to a protected branch, a force push and the like are always refused |
 
 ### The task folder is the sandbox
 
@@ -83,20 +83,20 @@ You: say what to do (write [review]=n for independent checks)
    │
 The agent: asks until things are clear with harness-my-task ─ task new ─ writes the requirement as it understands it into REQ.md and asks you to look
    │
-(a target repository is to change) writes PLAN.md and stops -> you read it in the editor -> you approve in the terminal
+(a target repository is to change) writes PLAN.md and stops -> you read it in the editor -> you approve on the task page
    │
 The agent: fetches files into DEV/ with task fetch ─ makes the changes in DEV/
    │
 (with checks on) task review start -> the reviewer checks -> if it does not pass, fix and check again, until n passes
    │
-task promote --dry-run -> you read the diff in the editor and approve in the terminal -> written to a new branch of the target repository, committed and pushed (a protected branch name is refused at the dry run; a secret-looking line holds the push; the task stays open for your Accept)
+task promote --dry-run -> you read the diff in the editor and approve on the task page -> written to a new branch of the target repository, committed and pushed (a protected branch name is refused at the dry run; a secret-looking line holds the push; the task stays open for your Accept)
    │
 task close -> the report is written by itself
 ```
 
-- **This "sandbox" is held by the rules of the gate**, not by isolation at the level of the operating system. Indirect spellings of terminal commands are not all stopped. Why that is the choice, and what comes next: [Guardrails and the gate](12-guardrails-and-gate.md).
-- **Why both approvals happen in the terminal**: a confirmation box in the conversation can be switched off with "allow for this session"; a code in the terminal cannot.
-- **Why the content is read in the editor**: plans and diffs are hard to read in a terminal, so the terminal shows only the file path and the code.
+- **This "sandbox" is held by the rules of the gate**, not by isolation at the level of the operating system. It limits the edit tools to the task folder. **A terminal command is not limited to the task folder** (1.9.4, kept on purpose): the gate refuses a write to a guardrail file and holds what an outside system or git would change, but a command may write other files. Indirect spellings of terminal commands are not all stopped. Why that is the choice, and what comes next: [Guardrails and the gate](12-guardrails-and-gate.md).
+- **Why the approvals have a code**: a confirmation box in the conversation can be switched off with "allow for this session"; a code typed on the task page cannot, and the agent never sees it.
+- **Why the content is read in the editor**: plans and diffs are hard to read in a small box, so the card shows the file path and the code, and **View** opens the whole text.
 
 ### Handover by files, not by the conversation
 
@@ -199,9 +199,10 @@ So `doctor` tries to run Python once and reads Copilot's own record for hooks it
 
 ### A person approves the key actions, and the agent cannot do it for them
 
-Approving a plan, writing back to a repository (promote), recovering a repository, waiving independent checks and approving a git write command all need you to type a confirmation in your own terminal:
+Approving a plan, writing back to a repository (promote), recovering a repository, waiving independent checks and approving a held call (an outside call, a git change, a terminal command a rule holds) all need you to type a code on the task page:
 
-- A real terminal is needed (a pipe or a script will not do), and when an agent runs these commands the gate refuses.
+- A held call is a card on the task page and in the super agent: **View** shows the command and its code, then **Approve** or **Do not approve**. The agent gets only a handle (`W-...`). It runs `harness wait --approval <handle>` in the foreground (a wait in the background is refused), and after your yes it runs the same command once more. The call is recorded in `.task/calls.jsonl` with how it was approved. The super agent shows no code and no command before you press **View**.
+- A command only a person may run is refused when an agent runs it, and the refusal names the board button that does the same.
 - A pop-up confirmation is not enough: "Allow in this Session" of VS Code switches it off, so the key approvals do not use pop-ups.
 - The code comes from the plan or the command itself; when the plan changes after the approval, it no longer holds.
 

@@ -16,7 +16,7 @@ board-order: 7
 
 Autorun is a mode of a task. The default agent does not do the steps itself: it calls the `worker` once per step of `TODO.md`, ticks the step, and goes on. A step that cannot be settled is parked (`[?]`) with its question in `QUESTIONS.md`, and the run goes on with the next one. The work is checked at the checkpoints of the plan. When no step can move, all open questions are asked at once.
 
-It hands over control, so only the user can switch it on: the Subagents window of the task page, or `harness task autorun on --main-model M --worker-model W --compact N` in their own terminal. No code is typed. The three picks are the model of the chat that schedules, the model of the worker, and the percent of the chat window at which the board compacts the chat. With Harness cost optimization on, a pick left out is `auto`: the model routing picks it ([which model runs what](../../../docs/06-cost-optimization.md#subagents-which-model-runs-what)). With it off, all three are needed. You cannot switch autorun on.
+It hands over control, so only the user can switch it on: the Subagents window of the task page (`harness task autorun on --main-model M --worker-model W --compact N` is the same thing in a terminal, for the person only). No code is typed. The three picks are the model of the chat that schedules, the model of the worker, and the percent of the chat window at which the board compacts the chat. With Harness cost optimization on, a pick left out is `auto`: the model routing picks it ([which model runs what](../../../docs/06-cost-optimization.md#subagents-which-model-runs-what)). With it off, all three are needed. You cannot switch autorun on.
 
 How many workers run at once is the task's workers switch, set only by the person: `harness task subagents set --workers 2` (1 is off; with autorun on it means one at a time). The spend limit is the task's Credits limit (`harness task subagents set --credits N`). When Copilot's record of the spend cannot be read, the limit does not stop calls.
 
@@ -48,7 +48,7 @@ All are needed before switching on. `cannot_turn_on` of `harness task autorun st
 1. Run `harness task autorun status` and look at `cannot_turn_on`.
 2. **Ask the questions first, with the skill `generic-grill-me`, before you plan.** Ask until no doubt is left: nobody can be asked while it runs, and every open point costs a parked step later.
 3. Write `REQ.md`, `PLAN.md` and `TODO.md` as in [prepare.md](references/prepare.md). Give the hard steps a `(model: x)`.
-4. Show the user `TODO.md`. Tell them to approve `PLAN.md` on the task page, then switch autorun on: the Subagents window of the task page, or `harness task autorun on` in the terminal (three picks, no code).
+4. Show the user `TODO.md`. Tell them to approve `PLAN.md` on the task page, then switch autorun on: the Subagents window of the task page (three picks, no code).
 5. Tell them what they come back to: one list of questions (asked once, answered all at once), then the whole diff to approve. Then stop and wait.
 
 ### B. The scheduling loop

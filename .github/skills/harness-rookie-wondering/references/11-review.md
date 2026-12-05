@@ -31,10 +31,10 @@ Someone who checks their own work has the same blind spots. A target repository 
 
 ### 11.4 The limit on checks
 
-At most `n + 2` checks (`review.extra_checks` in `task.json`), plus the extra ones you give. n is 5 at most. When they are used up without enough passes, the agent stops and tells you where the last findings are. You choose in the terminal:
+At most `n + 2` checks (`review.extra_checks` in `task.json`), plus the extra ones you give. n is 5 at most. When they are used up without enough passes, the agent stops and tells you where the last findings are. You choose on the task page:
 
-- `harness task review extend --checks 2`: 2 more checks;
-- `harness task review waive`: no more checks; **this version** is let through (if the work changes again, the waiver ends).
+- **More checks** (in a terminal, `harness task review extend --checks 2`): 2 more checks;
+- **Waive checks** (`harness task review waive`): no more checks; **this version** is let through (if the work changes again, the waiver ends).
 
 Why there is a limit: a reviewer may keep finding fault.
 

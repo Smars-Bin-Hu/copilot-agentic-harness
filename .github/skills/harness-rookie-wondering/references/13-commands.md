@@ -33,7 +33,7 @@ The plan, the requirement and the promote you approve with the **Approve plan**,
 | `task queue` | When several tasks write to the same repository: who holds it, who waits, what you do next |
 | `task autorun on` / `off` / `status` / `answer` | autorun (beta): a scheduler and a worker for each step of `TODO.md`. Only you can run `on` (terminal with three picks and no code, or the Subagents window of the task page) and `answer` (the questions of a run that waits at the end) |
 | `task pause` / `resume` | A task you do not want to deal with for now: put it aside, and the board stops pushing and the time does not count as "waiting for you". Take it up again when you are ready |
-| `approve-command` | A git write command of the agent was refused, and you decide to approve it |
+| `approve-command` | You approve a held git command with a typed code. Optional: the held command is a card on the task page, and that is where you approve it |
 | `admin on` / `off` / `status` | Switching admin mode when extending the harness |
 
 When an agent runs these, the gate refuses; a pipe or a script does not work either.

@@ -28,7 +28,7 @@ Turn the approved design into `<knowledge base>/toolkit/`: `toolkit.json`, the e
 ## Prerequisites
 
 - The task (kind `kb`) holds `TOOLKIT-DESIGN.md`, approved by the user.
-- `PLAN.md` says: the toolkit files written under `DEV/<kb repo>/toolkit/`, and the write-back. The user approves it in their terminal before you write `DEV/`.
+- `PLAN.md` says: the toolkit files written under `DEV/<kb repo>/toolkit/`, and the write-back. The user approves it on the task page before you write `DEV/`.
 
 ## Step-by-Step Workflows
 

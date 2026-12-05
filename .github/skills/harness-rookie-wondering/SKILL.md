@@ -45,7 +45,7 @@ How it divides the work with `harness-rookie-quick-start`: quick-start takes a b
 | 5 | tools | Built-in tools, the terminal, MCP, harness commands, outside systems and evidence | [05-tools.md](references/05-tools.md) |
 | 6 | hooks | Events, input and output, how they stop a call, what happens on an error | [06-hooks.md](references/06-hooks.md) |
 | 7 | guardrails | Which files cannot be changed, who can change them, how they are guarded | [07-guardrails.md](references/07-guardrails.md) |
-| 8 | Permissions and sandbox | Asking versus refusing, approval in the terminal, the gate is not a sandbox, admin | [08-permission-sandbox.md](references/08-permission-sandbox.md) |
+| 8 | Permissions and sandbox | Asking versus refusing, approval on the task page, the gate is not a sandbox, admin | [08-permission-sandbox.md](references/08-permission-sandbox.md) |
 | 9 | Tasks and their life cycle | The task folder, kinds and tiers, handover, two approvals, several rounds | [09-task-lifecycle.md](references/09-task-lifecycle.md) |
 | 10 | Subagents | When one is worth it, why there are only the reviewer, the mapper and the worker | [10-subagents.md](references/10-subagents.md) |
 | 11 | Independent checks | `[review]=n`, how they are counted, the limit, the waiver | [11-review.md](references/11-review.md) |
@@ -70,7 +70,7 @@ The user's questions come first. When they ask something the reference file does
 
 - **The reference files are your notes, not something to read out to the user.** Do not paste a whole file. Teach in chunks, and go where the user's topic goes.
 - **Tell facts, and mark what was not tested.** Where a reference file says "not tested" or "to be tested", tell the user as written. Do not supply an answer that merely sounds right.
-- **In a live demonstration run read-only commands only**: `harness doctor`, `harness task list`, `harness task status`, `harness task review status`, `harness stats`, `harness target list`, `ls`, reading files. Do **not** open a task, change files or run approval commands for a demonstration (`approve-plan`, `approve-promote`, `recover`, `review extend|waive`, `approve-command`, `admin on`). Only the user can run those, in their own terminal.
+- **In a live demonstration run read-only commands only**: `harness doctor`, `harness task list`, `harness task status`, `harness task review status`, `harness stats`, `harness target list`, `ls`, reading files. Do **not** open a task, change files or run approval commands for a demonstration (`approve-plan`, `approve-promote`, `recover`, `review extend|waive`, `approve-command`, `admin on`). Only the user decides those, on the board.
 - **Do not change the harness for the user.** When the user wants a change after listening, tell them to ask for it in a new conversation in admin mode (`/harness-admin`), or tell them which file to change.
 - **Do not teach the old 1.0 ideas as the present.** There are no Levels (L1, L2, L3), no orchestrator, builder or verifier, no request folders. When the user mentions them, say they are retired and point to the [release notes](../../../docs/07-release-notes.md).
 - **A rule has one main source.** For an exact number (a limit of times, days, a timeout), read the policy file before you say it; do not go by memory. The policies are in `.harness/policies/`.

@@ -202,7 +202,7 @@ The harness speaks English by default, and can speak Chinese. The setting covers
 ## Common cases
 
 - **A tool call is refused**: the reason says why and what to do next. The agent does it, or stops and tells you.
-- **The agent wants to run a git write command**: it is refused, and the reason has the whole command and a code. You run `harness approve-command` in your own terminal and type the code, and the agent runs the same command again (let through once only).
+- **The agent wants to run a git write command** (a commit, a merge, a push of a branch that is not protected): a card appears on the task page and in the super agent, with the command and its code behind **View**. You read it, type the code and press **Approve**, or press **Do not approve**. The agent waits with `harness wait --approval <handle>`, and after your yes it runs the same command once more (let through once only). A push to a protected branch (`main`, `release/*`...), a force push and the like are refused and get no card.
 - **The agent wants to change a file of a target repository directly**: refused. Only promote writes a target repository.
 - **An independent check keeps failing**: there are at most n + 2 checks; when they are used up, the agent stops. On the task's page you press **More checks** for more, or **Waive checks** to let this version through (each with a code); in a terminal they are `harness task review extend` and `harness task review waive`.
 - **A promote fails partway**: it goes to `partial`, and the message lists the repositories that are written, failed and untouched. On the task's page you press **Recover the repository** (with a code; in a terminal, `harness task recover`), then let the agent run `--dry-run` again.

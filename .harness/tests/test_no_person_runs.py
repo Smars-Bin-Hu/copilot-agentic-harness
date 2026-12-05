@@ -20,9 +20,24 @@ from modules.gate import builtin, harnesscmd, rules
 ENGINE = Path(support.__file__).resolve().parents[1] / "engine"
 GATE_JSON = Path(support.__file__).resolve().parents[1] / "policies" / "gate.json"
 
-PHRASES_EN = ("own terminal", "the user run", "user runs", "ask the user to run", "approve-command", "approve-action", "handoff run", "in a terminal", "doctor --accept", "admin on")
-PHRASES_ZH = ("自己的终端", "请用户运行", "由用户运行", "approve-command", "approve-action", "handoff run", "doctor --accept", "admin on")
+PHRASES_EN = (
+    "own terminal", "the user run", "user runs", "ask the user to run", "ask the person to run", "tell the person to run", "approve-command", "approve-action", "handoff run", "in a terminal", "doctor --accept", "admin on",
+    "person must run", "the person runs", "run this yourself", "only the user can run", "colleagues to run"
+)
+PHRASES_ZH = (
+    "自己的终端", "请用户运行", "由用户运行", "让用户运行", "告诉用户运行", "请你自己运行", "需要你运行", "只有用户能运行", "只有用户能加", "通知同事运行", "approve-command", "approve-action", "handoff run", "doctor --accept", "admin on",
+)
+# The same idea as patterns (1.9.4 review, blocker 5): a request to a person to run something, however it is put. `not` and `不要` in front (`Do not tell the user to run a command`) is the opposite and is no hit.
+PATTERNS_EN = (
+    re.compile(r"(?<!not )\b(?:tell|ask|have|let|get) (?:the )?(?:user|person) to [^.;]{0,60}\b(?:run|execute|open a terminal|switch|commit|pull)\b", re.IGNORECASE),
+    re.compile(r"\b(?:the )?(?:user|person) (?:must|should|needs to|has to|can) (?:run|execute)\b", re.IGNORECASE),
+)
+PATTERNS_ZH = (
+    re.compile(r"(?<!不要)(?:请|让|告诉)用户[^。；，（）\n]{0,30}(?:运行(?!处)|执行|git pull|切回|提交)"),
+    re.compile(r"用户(?:必须|需要|得)(?:运行|执行)"),
+)
 
+MAINTAINER = "output of `harness company pack` for the person who made the package: they tell their colleagues"
 PERSON_RAN = "a person reads it for a command they ran themselves, or on a page they use"
 HANDOFF = "the agent runs `task handoff run` itself: it marks the task as waiting for the person's run in their environment, no terminal of the person is involved"
 DOCTOR = "output of `harness doctor` for the person who ran it"
@@ -34,6 +49,7 @@ EXCEPTIONS = {
     "serve.action.off": PERSON_RAN,
     "doctor.hook.timeouts_ack": DOCTOR, "doctor.hook.cannot_write": DOCTOR, "doctor.extension.missing": DOCTOR, "doctor.extension.changed": DOCTOR,
     "doctor.integrity.none": DOCTOR, "doctor.integrity.broken": DOCTOR, "doctor.integrity.changed": DOCTOR, "doctor.integrity.cannot_write": DOCTOR,
+    "company.pack.done": MAINTAINER,
     "review.runs_missing": HANDOFF, "review.runs_marked": HANDOFF, "task.handoff.cleared.run": HANDOFF, "fetch.manual.next": HANDOFF, "promote.nothing.manual": HANDOFF,
 }
 # key -> step that owns it (listed, not failed)
@@ -63,9 +79,9 @@ class MessagesTests(unittest.TestCase):
     def test_no_message_sends_the_person_to_a_terminal(self) -> None:
         bad = []
         left = []
-        for lang, phrases in (("en", PHRASES_EN), ("zh", PHRASES_ZH)):
+        for lang, phrases, patterns in (("en", PHRASES_EN, PATTERNS_EN), ("zh", PHRASES_ZH, PATTERNS_ZH)):
             for key, text in load(lang).items():
-                hits = [p for p in phrases if p in str(text).lower()]
+                hits = [p for p in phrases if p in str(text).lower()] + [found.group(0) for regex in patterns for found in [regex.search(str(text))] if found]
                 if not hits:
                     continue
                 if key in OTHER_STEPS:
@@ -83,7 +99,7 @@ class MessagesTests(unittest.TestCase):
             for key, text in load(lang).items():
                 texts[key] = texts.get(key, "") + " " + str(text).lower()
         every = PHRASES_EN + PHRASES_ZH
-        stale = [key for key in list(EXCEPTIONS) + list(OTHER_STEPS) if not any(p in texts.get(key, "") for p in every)]
+        stale = [key for key in list(EXCEPTIONS) + list(OTHER_STEPS) if not any(p in texts.get(key, "") for p in every) and not any(regex.search(texts.get(key, "")) for regex in PATTERNS_EN + PATTERNS_ZH)]
         # a step's key may be done by then: it only has to exist
         self.assertEqual([key for key in stale if key in EXCEPTIONS], [])
         self.assertTrue(all(key in texts for key in OTHER_STEPS))

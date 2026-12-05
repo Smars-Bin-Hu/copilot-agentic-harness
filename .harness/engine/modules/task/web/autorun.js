@@ -3,6 +3,25 @@
 // (`autorun_board.py`, `subagents.py`); this file draws it with DOM nodes and textContent, and talks to `/api/autorun`, `/api/subagents` (a read), `/api/autorun/stop` and `/api/autorun/answers`.
 "use strict";
 
+// The paged window (1.9.5 Answers, 1.9.7 held calls): one window with a head, a body (a list on the left when there is one, a pane), and a foot with Prev and Next. The Answers window (below) and the window of the
+// held calls (desk.js) are drawn with it, so the frame, the two buttons and the way a window like this closes are one piece of code. The caller keeps what it shows and calls `nav(at, n)` when the place changed.
+const PAGEWIN = (function () {
+  function open(o) {
+    const sub = h("span", {class: "sub qa-sub"}), said = h("span", {class: "bad qa-said", role: "alert"}), later = h("span", {class: "sub qa-later"});
+    const x = h("button", {type: "button", class: "ibtn fm-x", "aria-label": t("board.serve.cancel"), title: t("ui.form.close")}, typeof uiIcon === "function" ? uiIcon("x", 16) : "\u00d7");
+    const pane = h("section", {class: "qa-main"});
+    const prev = h("button", {type: "button", class: "act qa-prev"}, "\u2190 " + t("desk.aq.prev")), next = h("button", {type: "button", class: "act qa-next"}, t("desk.aq.next") + " \u2192");
+    const body = h("div", {class: "qa-body" + (o.rail ? "" : " qa-solo")}, ...(o.rail ? [o.rail] : []), pane);
+    const box = [h("header", {class: "qa-head"}, h("h2", null, o.title), sub, o.pick || null, h("span", {class: "qa-grow"}), x), body, h("footer", {class: "qa-foot"}, prev, next, h("span", {class: "qa-grow"}), later, said, o.send || null)];
+    const view = SERVE.dialog(box.filter(Boolean), false, {cls: "fm big qa " + (o.cls || ""), focus: null});
+    view.holds = () => false;  // what is typed is kept as a draft: Esc and a click beside the window always close it
+    x.addEventListener("click", view.close);
+    const nav = (at, n) => { prev.disabled = at <= 0; next.disabled = at < 0 || at >= n - 1; };
+    return {view, pane, prev, next, sub, later, said, nav};
+  }
+  return {open};
+})();
+
 const AUTORUN = (function () {
   const node = h("section", {class: "ar-card", hidden: ""});
   const watching = {task: "", run: false, on: null, onTrace: null, timer: false, shown: "", card: null, steps: false, asking: false};
@@ -218,19 +237,11 @@ const AUTORUN = (function () {
   function openAnswers(task) {
     const card = watching.card || {};
     let state = AUTOQ.create(AUTOQ.without(openOnes(card), heldIds(task)), draftsOf(task));
-    const said = h("span", {class: "bad qa-said", role: "alert"});
-    const sub = h("span", {class: "sub qa-sub"});
     const pick = h("select", {class: "qa-pick", "aria-label": t("desk.aq.pick")});
-    const x = h("button", {type: "button", class: "ibtn fm-x", "aria-label": t("board.serve.cancel"), title: t("ui.form.close")}, typeof uiIcon === "function" ? uiIcon("x", 16) : "×");
-    const rail = h("nav", {class: "qa-rail", "aria-label": t("desk.aq.title")}), pane = h("section", {class: "qa-main"});
-    const prev = h("button", {type: "button", class: "act qa-prev"}, "← " + t("desk.aq.prev")), next = h("button", {type: "button", class: "act qa-next"}, t("desk.aq.next") + " →");
-    const later = h("span", {class: "sub qa-later"});
+    const rail = h("nav", {class: "qa-rail", "aria-label": t("desk.aq.title")});
     const send = h("button", {type: "button", class: "act primary qa-send"});
-    const body = h("div", {class: "qa-body"}, rail, pane);
-    const box = [h("header", {class: "qa-head"}, h("h2", null, t("desk.aq.title")), sub, pick, h("span", {class: "qa-grow"}), x), body, h("footer", {class: "qa-foot"}, prev, next, h("span", {class: "qa-grow"}), later, said, send)];
-    const view = SERVE.dialog(box, false, {cls: "fm big qa", focus: null});
-    view.holds = () => false;  // what is typed is kept as a draft: Esc and a click beside the window always close it
-    x.addEventListener("click", view.close);
+    const win = PAGEWIN.open({title: t("desk.aq.title"), rail, pick, send});
+    const {view, pane, prev, next, sub, later, said} = win;
     const save = () => keepDrafts(task, AUTOQ.export(state));
     const current = () => state.items.find((item) => item.id === state.cur);
 
@@ -243,7 +254,7 @@ const AUTORUN = (function () {
       send.classList.toggle("is-off", !c.filled);
       send.title = c.filled ? t("desk.sa.run.send.tip") : t("desk.aq.send.none");
       const list = AUTOQ.ordered(state), at = list.findIndex((item) => item.id === state.cur);
-      prev.disabled = at <= 0; next.disabled = at < 0 || at >= list.length - 1;
+      win.nav(at, list.length);
       for (const row of rail.querySelectorAll(".qa-i")) { const item = state.items.find((one) => one.id === row.dataset.id); row.classList.toggle("done", Boolean(item) && AUTOQ.has(state.drafts[item.id])); }
       for (const option of pick.options) { const item = state.items.find((one) => one.id === option.value); if (item) option.textContent = item.id + (AUTOQ.has(state.drafts[item.id]) ? " ✓" : "") + " · " + oneLine(item.text, 36); }
     }

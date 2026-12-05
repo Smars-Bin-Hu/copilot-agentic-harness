@@ -660,7 +660,7 @@ const HOVER = (function hoverCard() {
   const SEL = "[title],[data-tip],[data-tip-kept]";  // data-tip-kept: the element whose card is up (its title is kept aside meanwhile)
   const ACTION = "button,a[href],input,select,textarea,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=switch],[role=checkbox]";
   let cur = null;  // {target, card, text}
-  let showTimer = 0, hideTimer = 0, pressTimer = 0, liveTimer = 0, suppress = null, lastType = "mouse", quiet = 0, focusAt = 0, watch = null, gone = null;
+  let hush = null, showTimer = 0, hideTimer = 0, pressTimer = 0, liveTimer = 0, suppress = null, lastType = "mouse", quiet = 0, focusAt = 0, watch = null, gone = null;
 
   const sourceOf = (node) => {
     const target = node && node.closest ? node.closest(SEL) : null;
@@ -728,6 +728,7 @@ const HOVER = (function hoverCard() {
     const order = menu ? ["right", "left", "down", "up"] : ["down", "up", "right", "left"];
     const pick = order.find((name) => spots[name].ok) || "down";
     card.classList.toggle("up", pick === "up");
+    card.classList.toggle("hv-through", Boolean(target.closest(".tk-tabs")));  // 1.9.7 (B2): the card of a tab lies over the row under it (the sub-tabs): it takes no pointer
     card.style.left = Math.round(clampX(spots[pick].x)) + "px"; card.style.top = Math.round(clampY(spots[pick].y)) + "px"; card.style.visibility = "";
   }
 
@@ -782,6 +783,7 @@ const HOVER = (function hoverCard() {
     if (event.pointerType === "touch") return;
     lastType = event.pointerType || "mouse";
     if (event.target.closest && event.target.closest(".hover-card")) { clearTimeout(hideTimer); return; }
+    if (hush) { if (Math.hypot(event.clientX - hush.x, event.clientY - hush.y) < 6) return; hush = null; }
     const target = sourceOf(event.target);
     if (!target) return;
     if (cur && cur.target === target) { clearTimeout(hideTimer); return; }
@@ -816,7 +818,7 @@ const HOVER = (function hoverCard() {
   document.addEventListener("pointerdown", (event) => {
     lastType = event.pointerType || "mouse";
     const inCard = event.target.closest && event.target.closest(".hover-card");
-    if (event.pointerType !== "touch") { if (!inCard) close(); return; }
+    if (event.pointerType !== "touch") { if (!inCard) { close(); hush = {x: event.clientX, y: event.clientY}; } return; }  // 1.9.7 (B2): a click closes the card, and it does not come back while the pointer rests where it clicked (the page may draw the element again)
     clearTimeout(pressTimer);
     const target = sourceOf(event.target);
     if (!inCard && (!target || !isInfo(target)) && !(cur && cur.target === target)) close();

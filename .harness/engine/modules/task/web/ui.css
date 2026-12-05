@@ -311,3 +311,5 @@ html[data-theme="dark"] .stp li.cur .m::after{background:linear-gradient(90deg,t
 .stp.sm{gap:3px;flex:none}.stp.sm li{flex:none;width:16px;display:block}.stp.sm .m{height:4px}
 @keyframes stp-sweep{0%{transform:translateX(-100%)}100%{transform:translateX(220%)}}
 html.lite .stp li.cur .m::after{animation:none}@media (prefers-reduced-motion:reduce){.stp li.cur .m::after{animation:none}}
+.hover-card.hv-through{pointer-events:none}  /* 1.9.7 (B2) */
+html.embed .copyright{display:none}  /* 1.9.7: the board draws its own line beside the frame */

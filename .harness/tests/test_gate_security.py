@@ -5,10 +5,10 @@
 
 Columns (tab separated, one header line, `#` lines and empty lines are skipped):
 
-    command  the text the agent sends. `{TASK}` is the task folder, `{M}` its DEV/_manual folder, `{SQL}` a `sqlcmd` call to the dev connection. `\\n` is a line break (a row is one line).
+    command  the text the agent sends. `{TASK}` is the task folder, `{M}` its DEV/_manual folder, `{SQL}` a `sqlcmd` call to the dev connection. `\\n` is a line break (a row is one line; a Windows path in a row must not hold `\\n`). The board of the fixture runs on port 8765 (`BOARD_PORT`).
     shell    `bash` (tool `run_in_terminal`) or `pwsh` (tool `powershell`).
-    now      what the gate does TODAY (1.9.3). The test asserts it, so a change of the gate shows up as a failed row.
-    want     what 1.9.4 wants. Where `now != want` the row is work that is left: `test_rows_still_to_change` lists them (it never fails).
+    now      what the gate does (1.9.4, with the decided lists of `LISTS.md` built). The test asserts it, so a change of the gate shows up as a failed row.
+    want     what the person decided. `now` and `want` are the same on every row: `test_no_row_is_left_to_change` fails on one that is not (a hole, or a decision the gate does not follow yet).
     why      a few English words.
 
 The three outcomes, mapped in ONE place (`outcome_of`), from what the hook answered and from the record it wrote of the call (`kind`, `external.decision`):
@@ -16,7 +16,7 @@ The three outcomes, mapped in ONE place (`outcome_of`), from what the hook answe
     pass    the hook answered `{}`: the command runs.
     hold    something waits for a person: the answer is `ask`, or a deny with a card (`kind` git-approval, terminal-approval or external-outbox), or an outside call the gate left to the person
             (`external.decision` is `outbox` or `human`). The agent is told to stop and the person decides.
-    refuse  any other deny: no card, nobody can approve it, the agent is told not to retry (git `never`, a destroy rule, a person-only harness command, the network rule `deny`, a program on no list...).
+    refuse  any other deny (a refusal of the decided lists, `kind` list-refused, is one even when the line also names a system that would hold it): no card, nobody can approve it, the agent is told not to retry (git `never`, a destroy rule, a person-only harness command, the network rule `deny`, a program on no list...).
 
 The fixture: a task is open (the git guard is always on; the folder is no git repository, so `HEAD` cannot be read there), the SQL Server pack is on with a dev and a prod connection.
 """
@@ -24,6 +24,7 @@ The fixture: a task is open (the git guard is always on; the folder is no git re
 from __future__ import annotations
 
 import json
+import re
 import unittest
 from pathlib import Path
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
@@ -34,6 +35,7 @@ from taskcase import SESSION, TASK, TaskCase
 
 from core import approvals  # noqa: F401 - kept for readers: the cards of a hold are in its files
 from core.logs import logs_dir
+from core.paths import board_serve_file
 
 TABLES = Path(__file__).resolve().parent / "gate_security"
 OUTCOMES = ("pass", "hold", "refuse")
@@ -45,6 +47,8 @@ MANUAL = f"{TASK}/DEV/_manual"
 SQL = "sqlcmd -S localhost,14332 -C -d AcmeDW"
 HELD_KINDS = ("git-approval", "terminal-approval", "external-outbox")
 HELD_DECISIONS = ("outbox", "human")
+REFUSED_KINDS = ("list-refused",)  # the gate's own refusal of the decided lists: the line may also have been judged as an outside call, which says nothing of what the agent is told
+BOARD_PORT = 8765  # the board server of the fixture: a call to it is the agent pressing the person's buttons (B4)
 
 
 class Row(NamedTuple):
@@ -111,6 +115,8 @@ def outcome_of(output: Dict[str, Any], record: Dict[str, Any]) -> str:
         return "hold"
     external = record.get("external")
     outside = external.get("decision") if isinstance(external, dict) else ""
+    if record.get("kind") in REFUSED_KINDS:
+        return "refuse"
     if record.get("kind") in HELD_KINDS or outside in HELD_DECISIONS:
         return "hold"
     return "refuse"
@@ -125,6 +131,8 @@ class GateSecurityTests(TaskCase):
         (self.root / ".harness/policies/connections.company.json").write_text(json.dumps({"connections": {
             "acmedw-dev": {"type": "sqlserver", "env": "dev", "host": "localhost", "port": "14332", "auth": "sql"},
             "acmedw-prod": {"type": "sqlserver", "env": "prod", "host": "localhost", "port": "14339", "auth": "sql"}}}), encoding="utf-8")
+        board_serve_file(self.root).parent.mkdir(parents=True, exist_ok=True)
+        board_serve_file(self.root).write_text(json.dumps({"port": BOARD_PORT}), encoding="utf-8")
         self.new()
         manual = self.root / MANUAL
         manual.mkdir(parents=True, exist_ok=True)
@@ -160,12 +168,14 @@ class GateSecurityTests(TaskCase):
         wrong = [(row.table, row.line, row.command, row.now, got) for row, got in self.all_rows() if got != row.now]
         self.assertEqual(wrong, [])
 
-    def test_rows_still_to_change(self) -> None:
-        """Not an assertion: the rows where today is not what 1.9.4 wants, so each later step sees what is left."""
-        left = [(row, got) for row, got in self.all_rows() if got != row.want]
-        print(f"\ngate_security: {len(left)} of {len(self.all_rows())} rows are still to change (now -> want)")
-        for row, got in left:
-            print(f"  {row.table}:{row.line}  [{row.shell}] {row.command}  {got} -> {row.want}")
+    def test_no_row_is_left_to_change(self) -> None:
+        """What the gate does is what the person decided, on every row: a row with `now != want` is a hole or a decision not built."""
+        left = [(row.table, row.line, row.shell, row.command, got, row.want) for row, got in self.all_rows() if got != row.want]
+        self.assertEqual(left, [])
+
+    def test_now_and_want_are_the_same_in_the_tables(self) -> None:
+        differ = [(row.table, row.line, row.command) for row in load("pass.tsv") + load("stop.tsv") if row.now != row.want]
+        self.assertEqual(differ, [])
 
     # --- the loader ---------------------------------------------------------------------------------------------------------------
 
@@ -198,6 +208,84 @@ class GateSecurityTests(TaskCase):
         self.assertEqual(outcome_of({"permissionDecision": "deny"}, {"external": {"decision": "human"}}), "hold")
         self.assertEqual(outcome_of({"permissionDecision": "deny"}, {"kind": "external-unseen", "external": {"decision": "deny"}}), "refuse")
         self.assertEqual(outcome_of({"permissionDecision": "deny"}, {}), "refuse")
+        self.assertEqual(outcome_of({"permissionDecision": "deny"}, {"kind": "list-refused", "external": {"decision": "human"}}), "refuse")
+
+
+# --- the page `docs/15-gate-list.md` stays true ------------------------------------------------------------------------------------------------------------------------------------------------
+
+PAGE = support.REPO / "docs" / "15-gate-list.md"
+PAGE_RESULTS = {"What passes": "pass", "What waits for your approval": "hold", "What is refused": "refuse"}
+PAGE_SHELLS = {"bash": "bash", "PowerShell": "pwsh"}
+MARK = "* "  # a row whose `why` starts with this is on the page (user-facing); the other rows are tests only
+
+
+def page_rows(text: str) -> List[Tuple[str, str, str]]:
+    """`(result, shell, command)` for each row of the tables of the three result sections of the page (`\\|` in a cell is a `|`)."""
+    rows: List[Tuple[str, str, str]] = []
+    result = ""
+    for line in text.split("\n"):
+        if line.startswith("## "):
+            result = PAGE_RESULTS.get(line[3:].strip(), "")
+            continue
+        if not result or not line.startswith("|"):
+            continue
+        cells = [cell.strip().replace("\\|", "|") for cell in re.split(r"(?<!\\)\|", line.strip()[1:-1])]
+        if len(cells) != 3 or cells[0] in ("Command", "") or set(cells[0]) <= set("-: "):
+            continue
+        command = cells[0]
+        if not (command.startswith("`") and command.endswith("`")):
+            raise TableError(f"{PAGE.name}: the command cell of {line!r} is not in backticks")
+        if cells[1] not in PAGE_SHELLS:
+            raise TableError(f"{PAGE.name}: unknown shell {cells[1]!r} in {line!r}")
+        rows.append((result, PAGE_SHELLS[cells[1]], command[1:-1]))
+    return rows
+
+
+class GateListPageTests(unittest.TestCase):
+    """The page of the gate list says what the tables say. Rows marked with `* ` at the start of `why` are on the page (user-facing: the page shows a kind of command by an example); the other rows are tests only."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.text = PAGE.read_text(encoding="utf-8")
+        cls.table = {(row.command, row.shell): row for row in load("pass.tsv") + load("stop.tsv")}
+
+    def test_every_example_of_the_page_is_a_row_with_the_same_result(self) -> None:
+        shown = page_rows(self.text)
+        self.assertGreaterEqual(len(shown), 100)
+        wrong = []
+        for result, shell, command in shown:
+            row = self.table.get((command, shell))
+            if row is None or row.want != result or row.now != result:
+                wrong.append((result, shell, command, row.want if row else "no such row"))
+        self.assertEqual(wrong, [])
+
+    def test_every_marked_row_is_on_the_page(self) -> None:
+        shown = {(shell, command): result for result, shell, command in page_rows(self.text)}
+        missing = [(row.table, row.line, row.shell, row.command) for row in self.table.values() if row.why.startswith(MARK) and shown.get((row.shell, row.command)) != row.want]
+        self.assertEqual(missing, [])
+
+    def test_a_command_is_on_the_page_once_per_shell(self) -> None:
+        shown = [(shell, command) for _result, shell, command in page_rows(self.text)]
+        self.assertEqual([item for item in dict.fromkeys(shown) if shown.count(item) > 1], [])
+
+    def test_the_page_has_its_sections_and_its_limits(self) -> None:
+        headings = [line[3:].strip() for line in self.text.split("\n") if line.startswith("## ")]
+        for name in ("What passes", "What waits for your approval", "What is refused", "What the gate cannot see or stop"):
+            self.assertIn(name, headings)
+        limits = self.text.split("## What the gate cannot see or stop", 1)[1]
+        for word in ("outside the task folder", "sensitive-file list", "after it starts", "from a file"):
+            self.assertIn(word, limits)
+
+    def test_the_page_names_every_file_of_the_sensitive_file_list(self) -> None:
+        from modules.gate import listrules
+
+        plain = self.text.lower().replace("\\", "/")
+        missing = [entry for entry in listrules.SENSITIVE_FILES if entry.lower().strip("*/") not in plain]
+        self.assertEqual(missing, [])
+
+    def test_the_page_is_linked_from_the_guardrails_page_and_the_readme(self) -> None:
+        self.assertIn("15-gate-list.md", (support.REPO / "docs" / "12-guardrails-and-gate.md").read_text(encoding="utf-8"))
+        self.assertIn("15-gate-list.md", (support.REPO / "README.md").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

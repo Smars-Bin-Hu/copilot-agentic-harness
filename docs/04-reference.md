@@ -81,7 +81,7 @@ A command only a person may run needs a terminal with a keyboard and a screen, o
 | `stats` | A summary of the logs: the numbers of prompts, tool calls and refusals, the refusals of each module, the verdicts of independent checks, failed tool calls, which skills were used |
 | `speed` | Where the time of the Copilot agents goes on this computer. History of the last 7 days (`--days`) from Copilot's own records, grouped by how many agents ran at once: the middle time of a model call, its first word, a hook and a tool call, and the share of each; what starting a hook's process costs. Now: starting a process, CPU, memory, the busiest programs. The network: DNS, the proxy, the connection and the TLS handshake to the Copilot server (nothing is sent). VS Code start to connected, as the board recorded it. A verdict from fixed rules. Each run is kept in `.harness/runtime/speed/` and the run before is shown next to it |
 | `kb reads` | How often each file of the knowledge base was read and by which tasks, and which files nobody read. `--days N` for the last N days only, `--task <name>` for one task only |
-| `logs prune` | Deletes the session logs not written for N days (look first with `--dry-run`) |
+| `logs prune` | Deletes the session logs not written for N days (look first with `--dry-run`). For a person only: the gate refuses it when the agent runs it, because the logs are its record |
 | `eval list`, `eval show`, `eval check` | Fixed scenarios: lists them, gives the prompt, judges one run |
 
 ### What an agent uses while doing a task

@@ -357,7 +357,7 @@ The templates of the task files are in `.harness/contracts/templates/task/`, one
 
 ## Logs and cleaning up
 
-- The logs are in `.harness/runtime/` and are not in git. `logs prune --days <N>` deletes the session logs not written for N days; look first with `--dry-run`.
+- The logs are in `.harness/runtime/` and are not in git. `logs prune --days <N>` deletes the session logs not written for N days; look first with `--dry-run`. Run it yourself: the gate refuses it when the agent does, because the logs are the record of what the gate decided.
 - To find out what the hook of some runtime really receives: set `capture.enabled` to `true` in `observe.override.json`, and the raw input and output are saved to `.harness/runtime/capture/`. Switch it off when done.
 
 ## Encoding and long paths (Windows)

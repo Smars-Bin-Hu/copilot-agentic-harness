@@ -1,6 +1,6 @@
 # Guardrails and the gate
 
-How the harness keeps an agent's actions in bounds, why it is built this way, and what comes next. For how to set up outside systems, see [03 Configure](03-configure.md#outside-systems); for the whole design, [05 Design](05-design.md).
+How the harness keeps an agent's actions in bounds, why it is built this way, and what comes next. For how to set up outside systems, see [03 Configure](03-configure.md#outside-systems); for the whole design, [05 Design](05-design.md). What the gate passes, holds and refuses, command by command, and what it cannot see or stop: [15 The gate list](15-gate-list.md).
 
 ## A guardrail, not a sandbox
 
@@ -77,9 +77,9 @@ Everything that waits for you is a card on the task page and in the super agent:
 - `pass.tsv`: commands that must run (safe reads). `want` is always `pass`.
 - `stop.tsv`: commands that must be stopped. `want` is `hold` (a card) or `refuse` (nothing to approve).
 
-**After every change to the gate, run this test** (`cd .harness/tests && python3 -m unittest -q test_gate_security`, with the other test files whose names start with `test_gate`), and fix a failed row before anything else.
+**After every change to the gate, run this test** (`cd .harness/tests && python3 -m unittest -q test_gate_security`, with the other test files whose names start with `test_gate`), and fix a failed row before anything else. The test fails on any row where what the gate does (`now`) is not what the person decided (`want`): there is no row left to do.
 
-**To add a row**, write one line in the table, tab separated: `command`, `shell` (`bash` or `pwsh`), `now` (what the gate does today), `want` (what it should do), `why` (a few words). `{TASK}` is the task folder and `{M}` its `DEV/_manual` folder. Where `now` and `want` differ, the row is work still to do: the test asserts `now`, and lists those rows without failing. When you fix the gate, set `now` to the new answer.
+**To add a row**, write one line in the table, tab separated: `command`, `shell` (`bash` or `pwsh`), `now` (what the gate does), `want` (what was decided), `why` (a few words; start it with `* ` to show the row on [15 The gate list](15-gate-list.md)). `{TASK}` is the task folder and `{M}` its `DEV/_manual` folder. A second test in the same file keeps the page true: every command in its tables is a row with the same result, and every row marked with `* ` is on the page.
 
 ## What the gate cannot judge, it does not pass
 

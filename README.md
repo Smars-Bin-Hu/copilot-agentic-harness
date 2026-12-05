@@ -184,6 +184,7 @@ If you'd rather not read docs, the board and the lessons above are enough.
 | [12 Guardrails and the gate](docs/12-guardrails-and-gate.md) | [**What the agent may do outside, and why.**](docs/12-guardrails-and-gate.md) A guardrail, not a sandbox: what passes, what waits for you, who answers (code, not the model), the two checkpoints and what comes next |
 | [13 Tool packs and MCP servers](docs/13-tool-packs-and-mcp.md) | [**Why a tool pack and not only an MCP server.**](docs/13-tool-packs-and-mcp.md) Whether the company can use it, who holds "a write waits for the person", the skills, and the cost |
 | [14 What is not supported](docs/14-not-supported.md) | [**Before you rely on it.**](docs/14-not-supported.md) What the harness does not cover or no longer does, since which version, and what to do instead |
+| [15 The gate list](docs/15-gate-list.md) | [**What the gate passes, holds and refuses.**](docs/15-gate-list.md) Every kind of terminal command with examples, the sensitive-file list, and what the gate cannot see or stop |
 
 ## Directory layout
 

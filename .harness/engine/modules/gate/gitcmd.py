@@ -1,7 +1,7 @@
 """git commands in a terminal call: what only reads, what needs a person's approval, what is never approved (A5).
 
 An agent may read with git (and `git fetch`, which only updates the remote-tracking refs). Anything else changes a repository, so a person
-approves that exact command (`approve-command`). That includes `git push` to a branch that is not protected.
+approves that exact command on a card on the board (1.9.4: the agent gets a `W-` handle, never the code). That includes `git push` to a branch that is not protected.
 Some commands are never approved: they throw away history and work (`clean`, `reset --hard`, `branch -D`, any force), and a push that is
 forced, goes to a protected branch (`protected_branches` in target.json), sends tags, deletes, mirrors, or goes to a branch the gate cannot
 read with certainty. A command that is not clearly a read is treated as a write; the person sees the whole command before approving.

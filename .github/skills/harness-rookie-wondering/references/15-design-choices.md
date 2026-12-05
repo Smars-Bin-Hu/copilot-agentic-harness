@@ -24,9 +24,9 @@ A conversation gets compressed, and sessions change. Files can be read by people
 
 A prompt may leave things out or be unclear, and the requirement changes over several turns. Keeping all of it wastes context. Instead the agent writes `REQ.md`, the user confirms, and when the requirement changes that file changes first.
 
-### 15.4 Why approvals happen in the terminal
+### 15.4 Why approvals need a typed code
 
-A pop-up can be switched off with "allow for this session"; a code in the terminal cannot. And the agent cannot type for a person.
+A pop-up can be switched off with "allow for this session"; a code typed on the task page cannot. And the agent cannot type for a person: it gets a handle for a held call, never the code.
 
 ### 15.5 Why local work passes when the hook fails, and a call to an outside system does not
 
@@ -76,7 +76,7 @@ A knowledge base is worth having only if reading it costs less than reading the 
 | The handover reminder | The platform may offer memory of its own | Switch off the Stop reminder |
 | The models of the roles | New models come out | Only `model` in the `.agent.md` changes |
 | The adapter | The platform's payload changes | Only `adapters/` changes |
-| The safety floor (guardrails, promote only, a person approving in the terminal) | — | Does not retire |
+| The safety floor (guardrails, promote only, a person typing the code) | — | Does not retire |
 
 The layers change at different speeds: text (the L1 ability) changes first; rules (L2) change numbers, not code; enforcement (L3) adds and removes modules by the registry; adaptation (L4) follows the platform.
 

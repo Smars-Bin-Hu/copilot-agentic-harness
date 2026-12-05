@@ -33,7 +33,7 @@ board-step: keep
 
 1. **List**: `harness kb stale --domain <d> --diff --json`. Nothing in `changed` or `gone`: tell the user and stop.
 2. **Fetch** into the task: `objects/index.jsonl`, the card files that hold the stale cards, and `architecture.md` of the domain (`harness task fetch --task <task> <kb repo>/domains/<d>/...`).
-3. **Plan** (`PLAN.md`): one line per card: its id, what changed in the source in a few words (from the diff), and what you expect to change in the card. The user approves it in their terminal.
+3. **Plan** (`PLAN.md`): one line per card: its id, what changed in the source in a few words (from the diff), and what you expect to change in the card. The user approves it on the task page.
 4. **For each `changed` card**, read its diff and its card section only:
    - The change does not touch what the card says (formatting, a comment, a part the card does not cover): leave the text.
    - It does: change only the lines it touches. A fact you read in the current code is `verified`.

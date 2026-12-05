@@ -31,7 +31,7 @@ What a task folder holds:
 | `SKILLS/<name>/` | Skills being built by `generic-workflow-build`; you or an admin session install them | The agent |
 | `REVIEW/round-NNN/` | Only with independent checks on: the review package and the reviewer's verdict | The CLI and the hook |
 | `SNAPSHOT/<gate>-<time>/` | At plan approval, before every check and before a write-back: the list of the result files with their sha256 (`manifest.json`), and a copy of `REQ.md` and `PLAN.md`. The code itself is not copied | The CLI |
-| `OUTBOX/<code>-<system>.md` | A call to an outside system waiting for the user's approval (`approve-action`): the action, the exact command, its state | The hook |
+| `OUTBOX/<code>-<system>.md` | A call to an outside system waiting for the user's approval (a card on the task page): the action, the exact command, its state | The hook |
 | `.task/`, `CHANGES.diff`, `PROMOTE-PLAN.diff` | State; the diffs for people to read | The CLI |
 
 No other top-level folder: everything has one of the places above, files a skill writes too.

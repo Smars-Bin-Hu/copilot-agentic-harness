@@ -101,11 +101,11 @@ A click on a task opens its page. A slim bar at the top holds the task name, its
 
 ![The plan of a task, drawn as a page](images/task-plan.png)
 
-An approval works as in the terminal: the page shows what you approve and asks you to type its code. The agent cannot do this for you.
+An approval works the same for every kind: the page shows what you approve and asks you to type its code. The agent cannot do this for you.
 
 ![Approving a plan from the page](images/approve-dialog.png)
 
-**Progress and changes.** The TODO shows its progress, and the Changes tab shows the files the task changes, the diff (old and new code side by side, as in VS Code, or in one column), and the write-back the last dry run prepared, compared the same way. Click a file in the list to see it. The write-back goes to a new branch, uncommitted.
+**Progress and changes.** The TODO shows its progress, and the Changes tab shows the files the task changes, the diff (old and new code side by side, as in VS Code, or in one column), and the write-back the last dry run prepared, compared the same way. Click a file in the list to see it. The write-back goes to a new branch, committed and pushed.
 
 ![The TODO of a task with its progress](images/task-todo.png)
 
@@ -163,7 +163,7 @@ The harness is plain files and Python with no required dependency (two optional 
 ## 7. The ideas behind it
 
 - **Rules are enforced by code, not asked for in a prompt.** A model can ignore a sentence. It cannot get past a hook that refuses the call. Only the rules that must hold are code; the rest stays in instructions.
-- **A person approves what cannot be taken back.** The plan, the write-back and git writes each need a code typed in your terminal or on the board page; switching autorun on needs you, in your terminal or the board, but no code. The agent cannot approve for you.
+- **A person approves what cannot be taken back.** The plan, the write-back and every held call (an outside call, a git change) each need a code you type on the task page: the call is a card, and the agent waits for your answer. Switching autorun on needs you, on the board, but no code. The agent cannot approve for you.
 - **The checker is not the author.** Independent checks run in a separate reviewer that sees the work and the requirement, not the author's reasoning.
 - **Scripts do what has one right answer.** Fetching files, diffs, write-backs, the repository map of the knowledge base, checking its form: code, not the model. That is faster, repeatable, and costs no tokens. See [Cost](06-cost-optimization.md).
 - **Reading the knowledge base must cost less than reading the code.** Hence a fixed form for it, one line per object with the version of the source it was learned from, and scripts that find what went stale.

@@ -43,9 +43,9 @@ It changes no task file. Neither of the two needs a task picked up first.
    - One sentence of summary: how many are open, how many wait for them.
    - Which to look at first, and why (the longest wait).
    - What they have to do next for that task. Say it as the table in [What it waits for](references/waiting.md) has it, and give the command as written.
-4. The user wants a page: run `harness task board --once` and give the link to the file under `board`. On the page, a click on a task name shows the analysis of that task. Run by you, the command writes the page once and returns. For a page that keeps itself up to date, the user runs `harness task board --open` in their own terminal.
+4. The user wants a page: run `harness task board --once` and give the link to the file under `board`. On the page, a click on a task name shows the analysis of that task. Run by you, the command writes the page once and returns. The board the user started with `Start Harness` already keeps its pages up to date; point to it instead of asking for a command.
 
-The user wants to keep watching: tell them to run `harness task list --watch` in the terminal; it refreshes every 5 seconds, and Ctrl+C quits. Do not run `--watch` yourself: it never ends by itself.
+The user wants to keep watching: point to the board (Needs you and the task list refresh by themselves). `harness task list --watch` is the same in a terminal, if the user likes that; do not run `--watch` yourself: it never ends by itself.
 
 ### B. The analysis: the time and usage of one task
 

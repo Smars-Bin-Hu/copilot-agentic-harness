@@ -32,7 +32,7 @@ board-step: learn
 
 1. **Fetch** the knowledge base's `README.md` into the task. In a learn task the domain folder is in `DEV/` already; otherwise fetch it too.
 2. **Paths**: `harness kb flows --entry <id> ... --json` with the entry points of `discovery/learn-plan.md`.
-3. **Plan**: in a learn task the approved plan covers this step; say in two lines which flows you will write. Otherwise write `PLAN.md` (the flows, one per entry point or per group of entry points that do one thing, and the files you change) for the user to approve in their terminal.
+3. **Plan**: in a learn task the approved plan covers this step; say in two lines which flows you will write. Otherwise write `PLAN.md` (the flows, one per entry point or per group of entry points that do one thing, and the files you change) for the user to approve on the task page.
 4. **Write `architecture.md`**, the fixed sections of the standard, at most 300 lines; see [architecture.md](./references/architecture.md).
 5. **`README.md`**: in its table of domains, set the domain's `Status` to `learned <date>`.
 6. **`domain.yaml`**: `entry_points` (now that they have cards), `description`, `sources` with the base commits the cards were read at, `updated`, `generated_by`, the `boundaries` and `open_questions` that came up in the batches.

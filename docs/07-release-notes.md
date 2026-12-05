@@ -3,10 +3,35 @@
 What changed, one section per minor version, newest on top. The heading names the latest version of the minor and the range it covers.
 
 - **Added**: new features.
+- **Changed**: what works differently now (a rule, a flow, a wording).
 - **Fixed**: notable bugs that were fixed.
 - **Retired**: what was removed or works differently now, what replaces it, and what to do after upgrading.
 
 To see which version you have: `harness --version`.
+
+## 1.9.4 (2026-12-04)
+
+### Added
+
+- **A held call is a card, for every kind** (1.9.4): an outside call, a git change and a terminal command that an `ask` rule holds all wait as a card on the task page and in the super agent. **View** shows the command and its code; you type the code and press **Approve**, or **Do not approve**. The agent gets a handle (`W-...`), runs `harness wait --approval <handle>` in the foreground and, after your yes, the same command once. The run is recorded in `.task/calls.jsonl` with how it was approved.
+- **Git in three tiers** (1.9.4): reads and `git fetch` pass; `pull`, `merge`, `rebase`, `checkout`, `commit` and a push of a named branch that is not protected are a card (a push card lists the commits); a force push, a push to a protected branch, tags, deletes, `--mirror`, `--all`, a push with no branch named, `clean` and `reset --hard` are refused. The git guard is always on.
+- **`protected_branches`** (1.9.4): a setting in `target.json`, git-style globs, case does not matter; default `main`, `master`, `develop`, `release/*`; `repos.<name>.protected_branches` replaces it for one repository.
+- **A promote commits and pushes** (1.9.4): it commits with `COMMIT-MESSAGE.md` and pushes the task's branch to its remote (never a protected branch, never forced, not when the secret scan finds something; push errors are shown). A knowledge base with a remote does the same; without a remote it commits locally. The task is not closed by it: it shows **Pushed**, **Committed** or **Not pushed** and waits for your **Accept**.
+- **Pull requests in `ado`** (pack 0.4.17): `ado pr list`, `show`, `reviewers` and `defaults` read; `create`, `update`, `comment`, `link` and `complete` are cards, with no way to skip a branch policy. Approvers are in the knowledge base file `company/tools/ado/pr-reviewers.json` (Azure DevOps field names `displayName`, `uniqueName`, `isRequired`; a default and one list per repository); every reviewer must be on the command (`--reviewer`, `--required-reviewer`) and the card shows them. The merge card says that merging runs the target branch's pipeline.
+- **The gate security test** (1.9.4): `.harness/tests/test_gate_security.py` sends the rows of `gate_security/pass.tsv` (must run) and `stop.tsv` (must be held or refused) through the real hook. Run it after every change to the gate.
+
+### Changed
+
+- **No text sends you to a terminal to approve** (1.9.4): the agent is never told to have you run `approve-command`, `approve-action` or `task handoff run` for its call. A command only a person may run is refused with the name of the board button that does the same; one with no button (`admin on`) is refused and nothing is asked. The commands stay as your own optional way.
+- **Terminal writes are not limited to the task folder** (1.9.4, kept on purpose): only the edit tools are. The gate still refuses guardrail files and `.git`, and holds what an outside system or git would change.
+- **The skills and instructions in `.github/`** (1.9.4) no longer say "in your own terminal" for what is a board button or a card now; `admin on` and `reinstall --apply` stay the person's own commands.
+
+### Fixed
+
+- **Do not approve no longer wakes the agent** (1.9.4): an agent that left `harness wait` running in the background was woken when you said no, and that turn cost Credits; a background wait is now refused and the agent waits in the foreground.
+- **A git approval no longer gives the agent the code** (1.9.4): the git hold told the agent the approval code and sent you to `harness approve-command` in a terminal; it is now a card with a `W-` handle, like an outside call.
+- **The super agent shows no code or command before View** (1.9.4): its row showed the approval code and the raw command at once, while the task page asked for View first; now both ask for View, and the row says what the call does and where.
+- **A wrong code no longer shows a green stamp first** (1.9.4): a wrong code on a card showed APPROVED for the hold's seconds before it said Wrong code; it is now refused at once in red, and nothing is held.
 
 ## 1.9.3 (1.9.0 – 1.9.3, 2026-11-30 – 2026-12-04)
 

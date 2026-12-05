@@ -2,7 +2,7 @@
 
 ## In one sentence
 
-Permissions in this repository rest on two things: the **deny** of a hook (hard), and a person typing a confirmation code, on the task page or in the **terminal** (the agent cannot get around it). The platform's own "ask first" does not count as a limit.
+Permissions in this repository rest on two things: the **deny** of a hook (hard), and a person typing a confirmation code on the task page (the agent cannot get around it). The platform's own "ask first" does not count as a limit.
 
 ## Chunks
 
@@ -20,13 +20,13 @@ Only **deny works in every mode** (default, Allow all, Autopilot; measured). So 
 
 A pop-up can be switched off with "allow for this session". A code a person types cannot:
 
-- It is typed on the task page of the board, in a browser that was paired with the board program, or in a real terminal (a pipe or a script will not do). When an agent runs these commands or sends a request to the board, the gate refuses.
+- It is typed on the task page of the board, in a browser that was paired with the board program. (A person may also type it in a real terminal; a pipe or a script will not do.) A held call is a card there: the agent gets a handle (`W-...`), never the code, and waits with `harness wait --approval <handle>` in the foreground. When an agent runs a command only a person may run, or sends a request to the board, the gate refuses; the refusal names the board button.
 - The code is bound to the sha256 of the plan (or the command): if the plan changes after the approval, the approval ends.
-- The content is read in the editor (plans and diffs are hard to read in a terminal); the page and the terminal show only the path and the code.
+- The content is read in the editor (plans and diffs are hard to read in a small box); the card shows the path and the code, and **View** opens the whole text.
 
 When two held calls or more wait, the board gives one box with a tick for each and one code made from exactly the ticked calls; a script you did not view cannot be ticked, and the board checks it again (1.7.38). Every decision lands in the **Agent actions** tab at its time.
 
-What only a person approves: on the task page, **Approve plan**, **Confirm requirement** and **Approve promote** (each asks for a code; the agent never asks you to run a command for them); and in a terminal, `task recover`, `task review extend`, `task review waive`, `task pause`, `task resume` (putting a task aside; no code to type), `approve-command` (git write commands), `admin on`. The three buttons have a command too (`task approve-plan`, `task confirm-req`, `task approve-promote`), which only a person at a terminal can run.
+What only a person approves, on the task page: **Approve plan**, **Confirm requirement**, **Approve promote** and the card of a held call (each asks for a code; the agent never asks you to run a command for them); and **Recover the repository**, **More checks**, **Waive checks**, **Pause** and **Resume** (the last two need no code). `admin on` has no button: the person decides it in their own terminal, and the agent is told only that the person decides. The buttons have commands too (`task approve-plan`, `task confirm-req`, `task approve-promote`, `approve-action`, `approve-command`), which only a person at a terminal can run.
 
 ### 8.3 Grading by consequence
 
@@ -37,11 +37,11 @@ The harness does not guard by "how hard the task is". It guards by "how much a m
 | Read only | Q&A, looking things up in the knowledge base | Not stopped |
 | Changes the task folder | Writing an RCA, a design, a plan | Not stopped |
 | Changes a target repository | Code, the knowledge base | Only the task's `DEV/` can be written; the plan and the write-back need a person's approval |
-| Touches git or production | Committing, pushing, changing branches | The gate stops it, a person approves; `push` and the like are always refused |
+| Touches git or production | Committing, pushing, changing branches | Reads pass; a change is a card a person approves; a push to a protected branch, a force push and the like are always refused |
 
 ### 8.4 git commands
 
-With a target repository set up: reads (`status`, `diff`, `log` ...) pass; writes (`add`, `commit`, `switch` ...) are refused, the reason has the whole command and a code, and the user approves by running `approve-command`, within a time limit; `push`, `gh pr`, `reset --hard`, `clean`, force options and the like can **never be approved**: the user runs them.
+The git guard is always on, in three tiers (1.9.4). **Pass**: reads (`status`, `diff`, `log` ...) and `git fetch`. **Card**: `pull`, `merge`, `rebase`, `checkout`, `commit`, and `push` of a named branch that is not protected: the command waits as a card on the task page, and the user approves it within a time limit. **Refused**, with no card: a push to a protected branch (`protected_branches` in `target.json`: `main`, `master`, `develop`, `release/*` by default), a force push, tags, a delete or mirror push, a push with no branch named, `gh pr`, `reset --hard`, `clean`, `branch -D`. The agent pushes its own branch and opens a pull request instead.
 
 ### 8.5 The gate is not a sandbox
 
@@ -49,6 +49,7 @@ The honest limits:
 
 - The stop on the edit tools is hard.
 - The gate guards against an agent's mistakes, not against an agent set on getting around it. The agent and the user are the same system user.
+- **A terminal command is not limited to the task folder** (the person decided to keep it so in 1.9.4). The gate refuses a write to a guardrail file or `.git`, and holds what an outside system or git would change; other files a command may write.
 - Terminal commands are judged by reading the text of the command. It can see: a write that spells out the path, and a write by a relative path after a `cd`. It cannot see: a path built from variables, or a script written first and then run.
 - The approval records are kept in the task's `.task/`, so in theory a spelling it cannot see could forge an approval.
 - The reviewer has no edit tools but has a terminal.
@@ -89,5 +90,5 @@ The served board wakes the agent with a "go on" message when you confirm the req
 
 ## Common questions
 
-- **"Can the agent approve itself?"** No. The approval is a code a person types, on the paired task page or in a real terminal. The gate also refuses when an agent runs the commands or sends a request to the board.
+- **"Can the agent approve itself?"** No. The approval is a code a person types, on the paired task page (or in a real terminal). The gate also refuses when an agent runs the commands or sends a request to the board.
 - **"Does Autopilot get around it?"** A deny is not got around. Only the "needs confirmation" kind is.

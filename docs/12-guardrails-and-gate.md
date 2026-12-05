@@ -42,8 +42,8 @@ The two lists are honest about what they are. The pass list is a guarantee becau
 | What the call does | What happens |
 |---|---|
 | read | runs |
-| write | waits for you: you approve that exact command once on the task page |
-| run a job (exec) | waits for you: you run it yourself, or, when its tool pack says so, approve it on the task page |
+| write | waits for you: a card on the task page, and you approve that exact command once |
+| run a job (exec) | waits for you: a card on the task page (1.9.4: the agent is never told to hand it to you to run; when only you may run it, such as on QAT or prod, the agent hands it over with `task handoff run`) |
 | delete | refused |
 | anything on `prod` | read only |
 
@@ -57,6 +57,29 @@ A company can set these per system. What passes without asking you:
 You decide when a call is held, not before: **Approve** is for that one command and for the files it names (1.7.38: a script in the task folder, as you read it on the card; if the file changes after you pressed **View** and before you approve, nothing is approved and you press **View** again; if it changes after you approve, the approval is not used and the call is held again, with a new code), **Open** is for the connection. Both need the code the board shows, so the agent cannot open a connection for itself. **Do not approve** asks why with one click (the command is wrong, wrong connection or environment, not now, do it another way): the agent changes the call and it is held again, or it stops that path. With *not now* or no reason it does not retry and does not reach the same result another way. A company can close a connection for good with `"open": "no"` on it.
 
 **Reading a card that holds many statements, and approving several at once** (1.7.38). A held call that carries many statements (a script, a text with several, two scripts) lists them one by one: a number, the system, and how its type judges it: *read* (passes with no approval), *write* (passes once the connection is open for the task) or *asks you* (on no list, and the reason when the type gives one, such as no WHERE). The ones that wait for you are drawn first, the reads are folded into one line, and a script of hundreds is drawn in pieces. When two held calls or more of a task wait, one box over their cards lists each with a tick, and the board makes **one code** for exactly the calls you tick: a changed command, a call left out or added, or a restarted board gives another code. A call that names a script file cannot be ticked before you pressed **View** on it, and the board checks that again, with the fingerprint of the file: if any check fails, nothing in the batch is approved. Each call is then approved alone, so each agent's `harness wait --approval` returns approved. **Do not approve any** asks for the reason once and tells every agent. Every decision you make (approved alone or in a batch, with the command and the files it was approved with; a connection opened and how far; not approved, with the reason and your line; calls a close voided) is a line in the **Agent actions** tab at its time, with what became of it: it ran, the approval ran out, or the agent came back with another command.
+
+### What a held call looks like, for you and for the agent (1.9.4)
+
+Everything that waits for you is a card on the task page and in the super agent: an outside call, a git change, and a terminal command that an `ask` rule holds. No text sends you to a terminal to approve it.
+
+- **You** press **View**, read the command and its code, type the code and press **Approve**, or press **Do not approve**. A wrong code is refused at once: nothing is approved and nothing is held. The super agent shows only what the call does and where; the code and the command show after **View**.
+- **The agent** gets a handle (`W-...`), never the code. It runs `harness wait --approval <handle>` in the foreground (a wait in the background is refused, because its end would start a turn that costs Credits). After your yes it runs the same command once more.
+- **The record**: the call is written to `.task/calls.jsonl` with how it was approved.
+
+### Git in three tiers (1.9.4)
+
+`git` in a terminal call is **pass** (reads, `git fetch`), **card** (`pull`, `merge`, `rebase`, `checkout`, `commit`, a push of a named branch that is not protected...) or **refused** (a force push, a push to a protected branch, tags, a delete, `--mirror` or `--all`, a push with no branch named, `clean`, `reset --hard`...). The protected branches are `protected_branches` in `target.json`: `main`, `master`, `develop` and `release/*` by default, one list for all repositories or one for a repository, case does not matter. The git guard is always on. The card of a push lists the commits that go. `promote` commits and pushes the task's branch itself, by the same rules: never to a protected branch, never forced, and not when a secret scan finds something.
+
+### The gate security test (1.9.4)
+
+`.harness/tests/test_gate_security.py` sends commands through the real hook, as the agent would. Two tables are in `.harness/tests/gate_security/`:
+
+- `pass.tsv`: commands that must run (safe reads). `want` is always `pass`.
+- `stop.tsv`: commands that must be stopped. `want` is `hold` (a card) or `refuse` (nothing to approve).
+
+**After every change to the gate, run this test** (`cd .harness/tests && python3 -m unittest -q test_gate_security`, with the other test files whose names start with `test_gate`), and fix a failed row before anything else.
+
+**To add a row**, write one line in the table, tab separated: `command`, `shell` (`bash` or `pwsh`), `now` (what the gate does today), `want` (what it should do), `why` (a few words). `{TASK}` is the task folder and `{M}` its `DEV/_manual` folder. Where `now` and `want` differ, the row is work still to do: the test asserts `now`, and lists those rows without failing. When you fix the gate, set `now` to the new answer.
 
 ## What the gate cannot judge, it does not pass
 
@@ -108,7 +131,7 @@ A call that only asks for help or the version (`sqlcmd -?`, `--help`, `--version
 
 **Local work stays free.** Reading, writing in the task folder, running tests and every line that names no governed program pass as before while the gate works. When the gate cannot decide (it failed, or a guardrail file changed), a command and a write do not pass either: reads do, and the line says what to repair. A line that only talks about a program (`which sqlcmd`, `grep -rn sqlcmd .`, `echo sqlcmd`) names none.
 
-**The harness commands only a person may run** (`task close`, `approve-plan`, `approve-action`, `admin on`...) are read as the shell reads them: `harness task 'close'`, `cl''ose`, `C=close; harness task $C`, `python3 -m cli task close` are `harness task close`. A harness command whose words the gate cannot read (a variable it did not see set, `xargs`, `python3 -c` that starts it) is refused: write it out.
+**The harness commands only a person may run** (`task close`, `approve-plan`, `approve-action`, `admin on`...) are refused when an agent runs them. The refusal names the board button that does the same, or says that you decide and nothing is asked (a command with no button, such as `admin on`; the table is `core/personcmds.py`). They are read as the shell reads them: `harness task 'close'`, `cl''ose`, `C=close; harness task $C`, `python3 -m cli task close` are `harness task close`. A harness command whose words the gate cannot read (a variable it did not see set, `xargs`, `python3 -c` that starts it) is refused: write it out.
 
 **The list of knowledge bases.** A company's tool packs sit in its knowledge base, and a knowledge base registered in the target policy can be anywhere. When the target policy cannot be read the gate sees only `knowledge-base/` of this folder, and the packs elsewhere were judged by no one. Now the gate reads the text of the policy files (`path` and `repos_root` strings, valid JSON or not), finds the `company/` folders they name, and holds every program of the packs in them: the card and `harness doctor` name the file and the fault. While the list can be read, the gate also keeps the programs of such packs in a note (`.harness/runtime/kb-programs.json`, written only when they change, dropped when no knowledge base is registered elsewhere), so a file that was emptied or names no folder any more still leaves their programs held. What it never saw cannot be held: on a computer where the list was broken before the gate ever read the pack, and no file names the folder, nothing is known; that is a blind spot, and `harness doctor` still says ERROR for the target policy.
 

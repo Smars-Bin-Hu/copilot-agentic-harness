@@ -83,7 +83,7 @@ So in such a repository, **ability comes mainly from understanding the code, not
 - **The knowledge base is not optional.** Use the knowledge base your team put together after studying this code: how the domains are divided, the conventions for naming and folders, which files change together, the steps of the deployment flow, the compliance requirements, examples of earlier changes. Without it the agent can only guess and cannot do this kind of task. The more concrete the knowledge base, the more accurate the plans and the reviews. How to plug it in is under "Knowledge base" below.
 - **Checking is reading, not running.** The reviewer reads the work and the diff (`CHANGES.diff`), and its standards come from the requirement and the knowledge base. It cannot run code, so how far its verdict can be trusted depends on whether the knowledge base states the rules.
 - **The repository is not copied as a whole.** Only the files to change are fetched, by path (see [Core features](02-features.md)).
-- **A write-back only changes files; it does not commit or push.** Deployment is the job of your release pipeline.
+- **A write-back commits and pushes a feature branch (1.9.4); it never merges.** The branch is never a protected one and the push is never forced. Merging and deployment are your pull request and your release pipeline.
 - **Paths the agent should not touch, such as deployment settings and pipeline definitions,** go into `refused_paths`.
 
 ### Settings
@@ -94,7 +94,7 @@ Create `.harness/policies/target.override.json`:
 {
   "repos_root": "/Users/you/repos",
   "repos": {
-    "repo_b": { "refused_paths": [".git/**", ".github/workflows/**"] },
+    "repo_b": { "refused_paths": [".git/**", ".github/workflows/**"], "protected_branches": ["main", "release/*"] },
     "other_repo": { "path": "/elsewhere/other_repo", "base_ref": "develop" }
   }
 }
@@ -106,6 +106,7 @@ Create `.harness/policies/target.override.json`:
 | `repos` | Settings by name: `path` points at a repository elsewhere (when it is not absolute, it starts from the harness folder); `base_ref` changes the branch files are fetched from for this repository; `refused_paths` changes the paths that cannot be written back for this repository; `knowledge_base: true` says it is a knowledge base: see "Letting a task update the knowledge base" below |
 | `base_ref` | The branch files are fetched from, `main` by default. It has to exist locally |
 | `refused_paths` | Paths promote does not write and the agent cannot write directly either (git-style glob). `.git/**` is always protected |
+| `protected_branches` | (1.9.4) Branches the agent never pushes to and promote never writes to (git-style globs, case does not matter). Default: `main`, `master`, `develop`, `release/*`. A push to one is refused, with no card, and a promote whose branch name matches is refused at the dry run. `repos.<name>.protected_branches` replaces the list for one repository (for example `["main", "feature/late-files"]`). The git guard that reads this list is always on |
 
 - `~`, `%USERPROFILE%` and `$HOME` in a path are expanded.
 - A repository name takes only letters, digits, `_`, `.` and `-`.
@@ -145,14 +146,14 @@ It differs from an ordinary target repository in three points:
 
 | | Ordinary target repository | Knowledge base |
 | --- | --- | --- |
-| Where it is written | A new branch `feature/...` | Straight into `base_ref` (`main` by default) |
-| Commit | Not committed; you read it and commit yourself | The harness commits once, with only the files of this write-back |
+| Where it is written | A new branch `feature/...` | With a remote: the same, a new branch. Without a remote: straight into `base_ref` (`main` by default) |
+| Commit and push | Committed with the agent's message and pushed to the remote (never a protected branch, never forced) | With a remote: the same. Without one: the harness commits once, with only the files of this write-back, and nothing is pushed |
 | Required before the write-back | A clean working tree, and a free branch name | A clean working tree, the current branch is `base_ref`, and git has `user.name` and `user.email` set |
 
-- The harness does not push. After the commit you push yourself.
+- A knowledge base with no remote is never pushed. For one with a remote, the push goes to the feature branch only; you merge it.
 - When the working tree is not clean, the write-back is refused and the uncommitted files are listed. Commit or discard them yourself first.
 - When one task changes a code repository and the knowledge base, the knowledge base is written last.
-- A failure partway through a write-back: `task recover` puts the uncommitted files back as they were.
+- A failure partway through a write-back: `task recover` puts the files back as they were.
 
 ### Which knowledge base files are read
 
@@ -240,6 +241,8 @@ Its rules come after the company's and before your `tools.override.json`, so you
 Only the skills are copied, because Copilot finds skills in `.github/skills/` only. `company sync` (it runs when the board starts, when the wizard is confirmed, and after `company update`) puts the skills of the packs that are on there, takes back those of a pack that is no longer on, and puts them again when a pack's version changed (`ado 0.4.5 → 0.5.0 updated`). The prefix is the `skill_prefix` of your `user.override.json`; when that has none, the `skill_prefix` of `company/company.json` in the knowledge base. With one, they are renamed `<prefix>-<pack>-<skill>` (`acme-ado-workitem`), and the references between a pack's skills follow. Without one the name stays `<pack>-<skill>`. When the two files name different words, yours wins and `harness doctor` says so. (The company's own SOP skills in `company/skills/` are copied only when your `user.override.json` has the word.)
 
 **To update, unzip the new harness over the old one** (close the board first, start it again after; the steps are in the [quickstart](01-quickstart.md)). If `.harness/examples/toolpacks/` is left over from an older copy, `harness doctor` says to delete it.
+
+**Pull requests with `ado` (pack 0.4.17, 1.9.4).** `ado pr list`, `show`, `reviewers` and `defaults` only read and run. `ado pr create`, `update`, `comment`, `link` and `complete` are cards you approve; no command skips a branch policy. Who must approve a pull request is a file in the knowledge base, `company/tools/ado/pr-reviewers.json`, with Azure DevOps' own field names (`displayName`, `uniqueName`, `isRequired`): one `default` list and, if you like, one list per repository (for example `orders-etl`). A `pr create` must name every reviewer on its command (`--reviewer`, and `--required-reviewer` for a required one), so the card shows every person that will be asked. The card of `pr complete` says that merging into the target branch runs that branch's pipeline. The details are in the pack's README.
 
 The **Tool packs** page has three groups. **Shipped with the harness** lists the factory packs, each with its version, whether the company uses it (`used by the company` or `not used`), one line of what it is, and what it brings as chips: its connection types, its skills (`skills: 3 · acme-ado-*`, the prefixed names, once the pack is on) and the programs it needs. For a pack that is on, each program shows found or not found, with a link to **Programs** for one that is missing; for a pack that is off the programs are only named. A factory pack has **Turn on** or **Turn off**: it writes the name into (or takes it out of) the `use` list of `company/tools/packs.json` in the knowledge base (made when missing) and puts or takes back the skills at once. That list is the only record of the choice; it travels with *Pack for colleagues*. Without a knowledge base (a company folder) the button is disabled and a yellow note says why. You can still edit `packs.json` by hand. **From the company's knowledge base** lists the packs the company wrote in `company/tools/packs/`: always on, no button. **Added on this computer** is **Add**: type or paste the path of a tool pack folder (the quotes Windows adds to "Copy as path" are removed) and press it. If a folder of that pack name was added before, the button says what it would replace (`Replace 1.0.0 → 1.1.0`) and needs a second click. A pack added here is only on this computer; **Remove** forgets it and moves its skills to `.harness/runtime/toolpack-backup/` (the folder itself is not touched), **Update** puts its skills again. A pack's dot is green when it is on and ready, yellow when something is missing here (a program), red when its files are wrong, and a ring when it is off. A pack whose version changed in the last 7 days has a mark `updated 0.4.5 → 0.4.6`. A factory pack is turned off with its button (or by taking it out of `use`); the company's own, by deleting its folder in the knowledge base. `harness toolpack list` and `check` say the same in a terminal, with where each pack lies and whether it is on.
 

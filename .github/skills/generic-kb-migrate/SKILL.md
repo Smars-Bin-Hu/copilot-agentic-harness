@@ -32,7 +32,7 @@ board-step: keep
 ## Step-by-Step Workflows
 
 1. **Fetch the whole domain folder**: `harness task fetch --task <task> <kb repo>/domains/<domain>`. Check `domain.yaml` and `objects/indexes.json` are there.
-2. **Plan** (`PLAN.md`): the domain, that `domain.yaml` and the index are rewritten by the script, which card headings you will add, and that the old `indexes.json` goes. The user approves it in their terminal.
+2. **Plan** (`PLAN.md`): the domain, that `domain.yaml` and the index are rewritten by the script, which card headings you will add, and that the old `indexes.json` goes. The user approves it on the task page.
 3. **Run the migration in place**: `harness kb migrate --from <task>/DEV/<kb repo>/domains/<domain> --to <same folder> --json`. Read the result:
    - `report.unanchored`: objects whose card has no heading naming them. Add a heading `## <id>` above the part of the card that is about the object (keep the text as it is), then set the object's `card` to `<file>#<id>` in `index.jsonl`. When no part of any card is about it, leave the file without an anchor.
    - `report.unstamped`: sources without a sha. Usually the repository is not set up here, or the commit was unknown. Tell the user; do not invent a sha.

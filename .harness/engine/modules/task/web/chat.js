@@ -803,7 +803,11 @@ const CHAT = (function () {
         });
       }, 250);
     }
-    const close = () => { if (state.runTimer) moveRun(); saveNow(); clearTimeout(state.timer); clearTimeout(state.retry); clearTimeout(state.draftTimer); state.closed = true; state.seq++; waiting = null; view.close(); };
+    // 1.9.5 (U-l): every way out (the ✕, Esc, a click beside the window) ends here first: the draft is written and the timers stop. Esc and the click are not stopped by the typing (`holds`): it is kept as the draft.
+    const winding = () => { if (state.closed) return; if (state.runTimer) moveRun(); saveNow(); clearTimeout(state.timer); clearTimeout(state.retry); clearTimeout(state.draftTimer); state.closed = true; state.seq++; waiting = null; };
+    const close = () => { winding(); view.close(); };
+    view.onclose = winding;
+    view.holds = () => (state.plain && state.options ? false : [...view.box.querySelectorAll("textarea, input:not([type=file]):not([type=checkbox]):not([type=radio])")].some((node) => node.value.trim()));  // a plain New task keeps what is typed as a draft: nothing is lost by Esc
     top.x.addEventListener("click", close);
     if (back) back.addEventListener("click", () => { close(); preset.back(); });
     // 1.9.2 (U3 fix): another script cannot be a folder name, so what was typed goes to the display name. That happens once per typed run, not per key: while an input method is

@@ -87,5 +87,25 @@ class FooterTimeTests(unittest.TestCase):
         self.assertRegex(vslink._clock_of(now.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")), r"^\d\d:\d\d:\d\d$")
 
 
+class EscKeepsTheDraftTests(unittest.TestCase):
+    def test_new_task_closes_on_esc_with_its_draft_kept(self) -> None:
+        chat, serve = source("chat.js"), source("serve.js")
+        self.assertIn("view.holds = () => (state.plain && state.options ? false :", chat)
+        self.assertIn("view.onclose = winding;", chat)
+        self.assertIn("const close = () => { winding(); view.close(); };", chat)
+        self.assertIn("if (view.onclose) view.onclose();", serve)
+        self.assertIn("onclose: null,", serve)
+
+    def test_every_way_out_runs_the_hook_before_the_window_goes(self) -> None:
+        serve = source("serve.js")
+        body = serve[serve.index("const close = () => {\n      if (!stack.includes(box)) return;"):serve.index("const onKey = (event) =>")]
+        self.assertLess(body.index("view.onclose()"), body.index("shade.remove()"))
+
+    def test_a_window_with_no_draft_still_keeps_its_typing(self) -> None:
+        chat = source("chat.js")  # the reply panel (a note, saved as a draft only by its own button) and the other forms keep the default rule
+        self.assertEqual(chat.count("view.holds ="), 1)
+        self.assertIn("view.holds = () => false;", source("autorun.js"))
+
+
 if __name__ == "__main__":
     unittest.main()

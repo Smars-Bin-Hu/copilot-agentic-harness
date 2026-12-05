@@ -69,7 +69,7 @@
   "review.next.done": "已经连续通过 {n} 次。可以往下走。",
   "review.next.more": "还差 {left} 次通过（要连续通过 {n} 次，每次换一个新的 reviewer）。运行 `{command} task review start`。",
   "review.next.fix": "上一次没有通过。读 {verdict}，按里面的问题改成果；改完运行 `{command} task review start` 再查。还差 {left} 次通过。",
-  "review.package.title": "# 评审包：{name}，第 {number} 次检查",
+  "review.package.title": "# 评审包：{name}，第 {number} 轮",
   "review.package.first": "这是第 1 次检查。做完整的检查。",
   "review.package.later": "这是第 {ordinal} 次检查（第 2 次及以后）。仍然做完整的检查，但**只报影响正确性的问题**：措辞、格式、命名、可以更好的写法都不报。",
   "review.package.requirement": "## 需求在哪",

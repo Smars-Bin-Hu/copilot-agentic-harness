@@ -69,7 +69,7 @@
   "review.next.done": "The passes needed in a row ({n}) are reached. You may go on.",
   "review.next.more": "Passes still needed: {left} (needed in a row: {n}, each with a new reviewer). Run `{command} task review start`.",
   "review.next.fix": "The last check did not pass. Read {verdict} and fix the work as it says; then run `{command} task review start` to check again. Passes still needed: {left}.",
-  "review.package.title": "# Review package: {name}, check {number}",
+  "review.package.title": "# Review package: {name}, round {number}",
   "review.package.first": "This is check 1. Do a full check.",
   "review.package.later": "This is check {ordinal} (the 2nd or later). Still do a full check, but **report only what affects correctness**: wording, format, naming and nicer ways to write something are not reported.",
   "review.package.requirement": "## Where the requirement is",

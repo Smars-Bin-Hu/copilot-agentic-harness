@@ -90,3 +90,19 @@ class SpendByModelTests(unittest.TestCase):
         ran = taskinsight.ran_of([dict(prompt, n=index + 1) for index, prompt in enumerate(found["prompts"])])
         spend = {item["model"]: item["aiu"] for item in ran["models"]}
         self.assertEqual(spend, {"main-small": 2.0, "review-big": 3.0})
+
+
+from test_taskreview import ReviewCase, FAIL, JOB  # noqa: E402
+from modules.task import taskreview  # noqa: E402
+
+
+class PackageHeaderTests(ReviewCase):
+    def test_the_header_counts_rounds_and_does_not_use_the_word_the_body_counts_checks_with(self) -> None:
+        self.job()
+        self.check(FAIL)
+        self.result("v2")
+        started = self.start()
+        number = self.review_state()["rounds"][-1]["number"]
+        text = (self.root / taskreview.round_dir(JOB, number) / taskreview.PACKAGE).read_text(encoding="utf-8")
+        title = text.splitlines()[0]
+        self.assertEqual((started is not None, "check" in title.lower() or "次检查" in title, str(number) in title), (True, False, True), title)

@@ -14,7 +14,7 @@ Columns (tab separated, one header line, `#` lines and empty lines are skipped):
 The three outcomes, mapped in ONE place (`outcome_of`), from what the hook answered and from the record it wrote of the call (`kind`, `external.decision`):
 
     pass    the hook answered `{}`: the command runs.
-    hold    something waits for a person: the answer is `ask`, or a deny with a card (`kind` git-approval or external-outbox), or an outside call the gate left to the person
+    hold    something waits for a person: the answer is `ask`, or a deny with a card (`kind` git-approval, terminal-approval or external-outbox), or an outside call the gate left to the person
             (`external.decision` is `outbox` or `human`). The agent is told to stop and the person decides.
     refuse  any other deny: no card, nobody can approve it, the agent is told not to retry (git `never`, a destroy rule, a person-only harness command, the network rule `deny`, a program on no list...).
 
@@ -43,7 +43,7 @@ TOOL = {"bash": "run_in_terminal", "pwsh": "powershell"}
 COLUMNS = ("command", "shell", "now", "want", "why")
 MANUAL = f"{TASK}/DEV/_manual"
 SQL = "sqlcmd -S localhost,14332 -C -d AcmeDW"
-HELD_KINDS = ("git-approval", "external-outbox")
+HELD_KINDS = ("git-approval", "terminal-approval", "external-outbox")
 HELD_DECISIONS = ("outbox", "human")
 
 
@@ -193,6 +193,7 @@ class GateSecurityTests(TaskCase):
         self.assertEqual(outcome_of({}, {}), "pass")
         self.assertEqual(outcome_of({"permissionDecision": "ask"}, {}), "hold")
         self.assertEqual(outcome_of({"permissionDecision": "deny"}, {"kind": "git-approval"}), "hold")
+        self.assertEqual(outcome_of({"permissionDecision": "deny"}, {"kind": "terminal-approval"}), "hold")
         self.assertEqual(outcome_of({"permissionDecision": "deny"}, {"kind": "external-outbox"}), "hold")
         self.assertEqual(outcome_of({"permissionDecision": "deny"}, {"external": {"decision": "human"}}), "hold")
         self.assertEqual(outcome_of({"permissionDecision": "deny"}, {"kind": "external-unseen", "external": {"decision": "deny"}}), "refuse")

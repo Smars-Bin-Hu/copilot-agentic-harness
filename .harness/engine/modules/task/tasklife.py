@@ -931,7 +931,7 @@ def waits_for_person(why: str) -> bool:
 
 
 BLOCKING_WAITS = ("confirm", "question", "auth", "asking", "outbox")  # waits that hold the agent itself: they show while it works
-WAIT_FIELDS = ("waiting", "waiting_why", "waiting_kind", "waiting_tip", "waiting_since", "waiting_from")
+WAIT_FIELDS = ("waiting", "waiting_why", "waiting_tip", "waiting_since", "waiting_from")
 DECISION_ACTIONS = ("confirm-req", "approve-plan", "approve-promote", "recover", "review extend", "review waive", "accept")
 
 

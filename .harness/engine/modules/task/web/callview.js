@@ -59,7 +59,7 @@ const CALLVIEW = (function () {
   // What a git change shows beside its facts (1.9.4): why it waits, the commits a push sends (at most five; the rest folded), and that a push does not merge.
   function gitBody(item) {
     const git = item.git;
-    if (!git) return item.term && item.term.why ? h("p", {class: "tk-git-why"}, h("b", null, t("desk.git.why") + ": "), cap(item.term.why)) : null;
+    if (!git) return null;  // a terminal command's title is its reason: nothing to add
     const commit = (one) => h("li", null, h("code", {class: "sha"}, one.sha), " ", h("span", {class: "subject", title: one.subject}, one.subject));
     const goes = git.push ? h("div", {class: "tk-call-body tk-goes"},
       h("div", {class: "tk-body-h"}, h("b", null, t("desk.git.goes")), " ", h("span", {class: "sub"}, git.commits.length ? t(git.total === 1 ? "desk.git.goes.one" : "desk.git.goes.n", {n: git.total}) + (git.capped ? "+" : "") : "")),

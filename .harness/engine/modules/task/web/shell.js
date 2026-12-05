@@ -128,7 +128,6 @@ const SHELL = (function () {
     if (typeof DOCK !== "undefined") out.push({g: "settings", key: "setup", label: t("dock.setup"), icon: "gear", kw: "setup get ready repositories prefix", run: () => setTimeout(DOCK.setupWindow, 30)});
     if (typeof DOCK !== "undefined") out.push({g: "settings", key: "home", label: t("dock.home"), icon: "lobby", kw: "enter home start screen", run: DOCK.enterScreen});
     if (typeof DOCK !== "undefined") out.push({g: "settings", key: "kb", label: t("dock.kb"), icon: "task", kw: "knowledge base domains cards", run: () => setTimeout(DOCK.kbWindow, 30)});
-    if (typeof DOCK !== "undefined") out.push({g: "settings", key: "skills", label: t("dock.skills"), icon: "task", kw: "skills ask can do", run: () => setTimeout(() => DOCK.allSkills(""), 30)});
     out.push({g: "settings", key: "settings", label: t("board.shell.open"), icon: "sliders", kw: "appearance theme lite motion", run: () => setTimeout(openSettings, 30)});
     return out;
   }

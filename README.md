@@ -80,7 +80,7 @@ More pictures, in the order of a task's life, are in the [overview](docs/00-over
 ## What you get
 
 - **Set up in the browser.** Double-click **Start Harness** and a wizard leads you through one thing on each page: you, the programs, Copilot, your knowledge base, your code repositories. No agent runs and you edit no file. What you skip shows as a dot on the gear; **Settings** has it all later.
-- **Led step by step.** **How can I help?** on the board starts the lesson you need, and **Everything you can ask for** lists every skill by what you want to do.
+- **Ask, don't learn.** **How can I help?** on the board answers any question about using the harness; the agent picks the skills a task needs.
 - **A task, not a chat.** Every piece of work is a folder: the requirement, the plan, the steps, the log and the changes are files. A new chat reads `TASK.md` and goes on. Kinds: question, root cause analysis, design, development, testing, knowledge base update.
 - **A board you follow in the browser.** Every open task, what it waits for you for, and since when. The lobby shows each one as a small agent: at work, waiting for you, resting. A click opens the task as pages: stages, requirement, plan, TODO, changes, checks, test results, history.
 - **A knowledge base you can see.** Lessons lead you through building it from your code. The **Knowledge base** window shows the steps, the domains, how they hang together, and what a change can reach.
@@ -122,7 +122,7 @@ Clone this repository, or download the zip from GitHub and extract it (git is op
 
 1. **Start.** Double-click `Start Harness.command` (macOS) or `Start Harness.cmd` (Windows) and keep the window open. If the double-click is blocked, run `sh .harness/bin/harness task board` (Windows: `.harness\bin\harness.cmd task board`) in a terminal.
 2. **Set up.** A new copy opens the **setup wizard**. It looks for the programs, sets up the short command `harness`, signs in to Copilot, and takes your knowledge base and your code repositories, one page each, with a bar on top. Most of it is filled in already. No agent runs. A copy that is set up opens the **Enter** screen: one button, which turns into the fix when something blocks the work. To change anything later, press the **gear** at the bottom right of the board: **Settings**.
-3. **Ask.** Press the question mark at the bottom right of the board, **How can I help?**, and ask anything about using the harness: an agent answers from its docs and source. **Everything you can ask for** lists every skill, with the knowledge base ones in the order you build it.
+3. **Ask.** Press the question mark at the bottom right of the board, **How can I help?**, and ask anything about using the harness: an agent answers from its docs and source.
 4. **Build your knowledge base.** Press the book button to see the steps and the next one. The agent leads you, you give a few facts only you know and approve each step.
 
 | Start from the board, or type it in Copilot Chat | What it walks you through |

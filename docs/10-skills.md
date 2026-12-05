@@ -11,7 +11,7 @@ Skills of your own business domains are not in this list. They sit in the knowle
 
 ## Showing a skill on the board
 
-A skill appears in **Everything you can ask for** when its frontmatter says so. No change to the board is needed, so a company skill works the same way.
+A skill appears on the board (the knowledge base window, the task page) when its frontmatter says so. No change to the board is needed, so a company skill works the same way. Since 1.9.7 there is no list of every skill: people ask Help in their own words, and the agent picks the skill.
 
 ```yaml
 board-opens: chat          # chat, task or reply. Without it the skill is not on the board

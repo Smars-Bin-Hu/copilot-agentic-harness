@@ -507,9 +507,7 @@ const DOCK = (function () {
     box.addEventListener("input", fit);
     send.addEventListener("click", askIt);
     box.addEventListener("keydown", (event) => { if (isEnter(event)) askIt(); });
-    const every = h("button", {type: "button", class: "first-link"}, t("dock.skills"));
-    every.addEventListener("click", () => { panel.hidden = true; allSkills("", showPanel); });
-    panel.append(h("h3", null, t("dock.help")), h("div", {class: "dock-line"}, box, send), every);
+    panel.append(h("h3", null, t("dock.help")), h("div", {class: "dock-line"}, box, send));  // 1.9.7 (the person): no list of every skill; the person asks in their own words
     const button = h("button", {type: "button", class: "dock-btn dock-ask", "aria-label": t("dock.help"), title: t("dock.help")}, "?");
     button.addEventListener("click", () => { if (panel.hidden) showPanel(); else panel.hidden = true; });
     document.addEventListener("keydown", (event) => { if (event.key === "Escape") panel.hidden = true; });

@@ -517,10 +517,15 @@ class ServeTests(ServeCase):
         os.environ["HARNESS_ROOT"] = str(self.root)
         self.addCleanup(patch.stop)
         self.addCleanup(messages.reset)
+        self.assertEqual(boardserve.Board.USER_EVERY, 2.0)  # 1.9.6 (D11): the files are looked at once in two seconds, so a switch is served at most that late
+        patch_every = mock.patch.object(boardserve.Board, "USER_EVERY", 0.3)
+        patch_every.start()
+        self.addCleanup(patch_every.stop)
         for step, wanted in enumerate(("zh", "en"), 1):
             policy.write_text(json.dumps({**written, "language": wanted}), encoding="utf-8")
             stamp = time.time_ns() + step * 10**9  # a different time even when two writes fall in one tick
             os.utime(policy, ns=(stamp, stamp))
+            time.sleep(0.35)  # the window of the look at the files
             self.assertEqual(self.request("POST", "/api/status", {})[1]["language"], wanted)
             self.assertIn(f'<html lang="{wanted}">', self.request("GET", "/")[1]["text"])
 

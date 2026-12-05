@@ -60,11 +60,11 @@ class HoldTests(TerminalCardCase):
         self.assertEqual(found["handle"], handle)
 
     def test_every_rule_that_asked_is_a_card(self) -> None:
-        for command, why in (("curl https://example.com/x", "it goes on the network"), ("pip install requests", "it installs packages"), ("harness logs prune", "it deletes session logs"), ("Remove-Item x.txt", "it deletes files")):
+        for command, why in (("curl https://example.com/x", "it goes on the network"), ("pip install requests", "it installs packages"), ("pkill node", "it stops a process"), ("Remove-Item x.txt", "it deletes files")):
             refused = self.term(command)
             self.assertEqual(refused["permissionDecision"], "deny", command)
             handle_of(refused["permissionDecisionReason"])
-        self.assertEqual(sorted(one["why"] for one in self.entries()), sorted(["会联网", "会安装软件包", "会删除会话日志", "删除文件"]))
+        self.assertEqual(sorted(one["why"] for one in self.entries()), sorted(["会联网", "会安装软件包", "会结束进程，可能是看板、agent host 或扩展进程", "删除文件"]))
 
     def test_the_card_says_what_it_does_and_where(self) -> None:
         self.term("rm -r build")

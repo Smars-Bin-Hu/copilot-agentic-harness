@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "The gate only guards writes. It never blocks a read. Guardrail files cannot be changed, except in a session a person switched to admin mode (admin_locked_paths stay closed there too); a session that holds a task writes inside the task folder only; dangerous terminal commands are denied or need a person to confirm.",
+  "description": "The gate guards writes and some reads. Guardrail files cannot be changed, except in a session a person switched to admin mode (admin_locked_paths stay closed there too); a session that holds a task writes inside the task folder only; dangerous terminal commands are denied or need a person to confirm; a read of a file on the sensitive-file list (keys, credentials, .env files, password files) needs a person to confirm, and every other read passes. See docs/15-gate-list.md.",
   "guardrail_paths": [
     ".github/hooks/**",
     ".github/extensions/**",
@@ -156,6 +156,27 @@
           "zh": "agent 不自己关任务。工作做完后运行 `harness task deliver --summary \"<text>\"` 然后停下：看板会把任务显示为“待验收”，由用户点“验收并关闭”（或继续在同一个任务里说话）。用户让你关任务时，告诉他在看板上用“关闭”"
         },
         "pattern": "\\b(?:cli\\.py|harness(?:\\.cmd)?)\\s+task\\s+close(?![\\w-])"
+      },
+      {
+        "why": {
+          "en": "it shuts down or restarts the computer",
+          "zh": "会关机或重启电脑"
+        },
+        "pattern": "{cmd}(?:shutdown|reboot|halt|poweroff|stop-computer|restart-computer|telinit\\s+[06]|init\\s+[06])(?:\\.exe)?(?![\\w-])|\\bsystemctl\\s+(?:poweroff|reboot|halt|kexec)\\b"
+      },
+      {
+        "why": {
+          "en": "it recursively deletes the current folder, a drive or a system folder",
+          "zh": "会递归删除当前文件夹、整个磁盘或系统文件夹"
+        },
+        "pattern": "{cmd}(?:rm|rmdir|unlink|remove-item|ri|del|erase|rd)\\b(?=[^;&|\\n]*(?:\\s-[a-z]{0,3}r[a-z]{0,3}(?=\\s|$)|\\s-rec[a-z]*|\\s--recursive\\b|\\s/s\\b))[^;&|\\n]*\\s[\\\"']?(?:/|~|\\$home|\\*|\\.\\.?|\\./\\*|\\.\\./\\*|[a-z]:/?\\*?|/(?:etc|usr|bin|sbin|lib|lib32|lib64|boot|dev|proc|sys|var|opt|root|home|srv|run|system|library|applications|users|private|volumes)|[a-z]:/(?:windows|program files(?: \\(x86\\))?|programdata|users))/?\\*?[\\\"']?(?=\\s|$|[;&|])"
+      },
+      {
+        "why": {
+          "en": "the agent does not delete the hook logs: they are the record of what the gate decided. The user deletes them in the settings of the board",
+          "zh": "agent 不删除钩子日志：它们记录了 gate 的每次判断。由用户在看板的设置里删除"
+        },
+        "pattern": "\\b(?:cli\\.py|harness(?:\\.cmd)?)\\s+logs\\s+prune\\b"
       }
     ],
     "ask": [
@@ -182,10 +203,38 @@
       },
       {
         "why": {
-          "en": "it deletes session logs",
-          "zh": "会删除会话日志"
+          "en": "it stops a process: it could be the board, the agent host or an extension",
+          "zh": "会结束进程，可能是看板、agent host 或扩展进程"
         },
-        "pattern": "\\b(?:cli\\.py|harness(?:\\.cmd)?)\\s+logs\\s+prune\\b"
+        "pattern": "(?:{cmd}|\\{\\s*)(?:kill|pkill|killall|taskkill(?:\\.exe)?|stop-process|spps)(?![\\w-])|\\bxargs\\s+kill\\b"
+      },
+      {
+        "why": {
+          "en": "it opens a port to the network and serves files",
+          "zh": "会开一个端口对外提供文件"
+        },
+        "pattern": "\\b(?:python3?|py)(?:\\s+-[0-9.]+)?\\s+-m\\s+(?:http\\.server|SimpleHTTPServer)\\b|{cmd}php\\s+(?:-\\w+\\s+)*-S\\b|\\bnpx\\s+(?:-\\w+\\s+)*(?:http-server|serve)\\b"
+      },
+      {
+        "why": {
+          "en": "it changes who owns a file or who may use it",
+          "zh": "会改文件的所有者或访问权限"
+        },
+        "pattern": "(?:{cmd}|\\{\\s*)(?:chown|chgrp|takeown|set-acl)(?:\\.exe)?(?![\\w-])|(?:{cmd}|\\{\\s*)icacls(?:\\.exe)?\\b[^;&|\\n]*\\s/(?:grant|deny|remove|setowner|reset|restore|inheritance|save)\\b"
+      },
+      {
+        "why": {
+          "en": "it runs a block of commands the gate cannot read",
+          "zh": "会运行 gate 读不了的一段命令"
+        },
+        "pattern": "(?:{cmd}|\\{\\s*)(?:invoke-command|icm)(?![\\w-])"
+      },
+      {
+        "why": {
+          "en": "it looks like a fork bomb: it starts copies of itself until the computer stops",
+          "zh": "看起来像 fork 炸弹：不断启动自己的副本，直到电脑卡死"
+        },
+        "pattern": ":\\s*\\(\\s*\\)\\s*\\{\\s*:\\s*\\|\\s*:\\s*&?\\s*\\}|\\b([\\w-]{1,24})\\s*\\(\\s*\\)\\s*\\{[^}]{0,200}\\b\\1\\b\\s*\\|\\s*\\1\\b|\\bwhile\\s*\\(\\s*\\$true\\s*\\)\\s*\\{[^}]{0,300}\\bstart-process\\b"
       }
     ]
   },

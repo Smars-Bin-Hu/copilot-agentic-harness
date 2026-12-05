@@ -6796,5 +6796,10 @@
   "task.waiting.outbox.git": "a git change waits for your approval",
   "task.waiting.outbox.terminal": "a command waits for your approval",
   "desk.term.title.plain": "A terminal command",
-  "desk.term.fact.folder": "folder"
+  "desk.term.fact.folder": "folder",
+  "gate.list.sensitive": "it names a file on the sensitive-file list ({name}): a key, a credential or a password file",
+  "gate.list.inline_unreadable": "code run with -c or -e starts another program in a way the gate cannot read to the end",
+  "gate.list.start_unreadable": "Start-Process is given a program or arguments the gate cannot read to the end",
+  "gate.list.reader_fed": "statements that write or destroy are sent into {program} in a here-string, which goes around the rules that read its statements. Write the statement in the command with -Q, or in a file inside the task folder and run it with -i",
+  "gate.list.rights": "it changes the rights of a file so that others may write it, or sets the setuid, setgid or sticky bit"
 }

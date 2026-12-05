@@ -1245,7 +1245,8 @@ class BrokenGatePolicyTests(TaskCase):
                      "ls", "ls -la docs", "cat README.md", "grep -rn x .", "git status", "git log --oneline", "git diff", "python3 -m unittest", "python3 -c \"print(1)\"", "harness task list", "harness doctor", "which sqlcmd", "echo hello", "pwd",
                      "head -5 README.md", "find . -name x", "git -C . rev-parse HEAD", "npm run build", "make test"):
             self.assertEqual(self.term(line), {}, line)
-        held = self.term(f"rm {TASK}/old.txt")  # the shipped rule holds a delete for a person (a card of the board, 1.9.4), as it does when the policy is fine
+        self.assertEqual(self.term(f"rm {TASK}/old.txt"), {})  # 1.9.4 (C1): deleting one file inside the task folder passes, as it does when the policy is fine
+        held = self.term("rm README.md")  # the shipped rule holds a delete outside the task folder for a person (a card of the board)
         self.assertEqual(held.get("permissionDecision"), "deny")
         self.assertIn("wait --approval W-", held["permissionDecisionReason"])
 

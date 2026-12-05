@@ -21,7 +21,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from core import gitread, messages
 
-from . import shellwords
+from . import readings, shellwords
 from .shellwords import name as _name  # noqa: F401 - one place for the name of a program (`/usr/bin/git`, `git.exe`): the other gate files import it from here
 
 NONE, APPROVE, NEVER = "none", "approve", "never"
@@ -452,7 +452,8 @@ def classify(command: str, cwd: str = "", protected: Optional[Callable[[Optional
     `cwd`: the folder the command runs in (a push of `HEAD` is read there). `protected`: directory (None when not known) -> the protected branch globs; without it the default list."""
     found: List[Tuple[str, str, str]] = []
     env = _Env(cwd=cwd or "", protected=protected, moved=bool(_MOVES.search(command)))
-    _scan(command, 0, found, env)
+    for text in readings.all_of(command):  # 1.9.4 (A14): a program named by a variable, an alias or a function the line itself defines is judged as that program (`e=git; $e push origin main`)
+        _scan(text, 0, found, env)
     plain = shellwords.dialect(command, "power")  # a PowerShell escape (`` git pu`sh ``) hides the word from the reading above: read the line with the escape taken away too (1.7.38, C13 FR3)
     if plain:
         _scan(plain, 0, found, env)

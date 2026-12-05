@@ -1,0 +1,364 @@
+"""The decided lists of 1.9.4 that a pattern of `gate.json` cannot say (the person's decisions of 2026-12-04, written down in `docs/15-gate-list.md`). Standard library only.
+
+Five things live here, each a function the handler calls:
+
+    `sensitive(command)`       A1, A2, A3: a command that names a file of the sensitive-file list waits for a person. The list is `SENSITIVE_FILES` below, in one place: add a line to extend it. Every other read passes (D8).
+    `hidden_lines(command)`    A5, A12: the command lines hidden in code the line runs (`python -c`, `node -e`, `ruby -e`, `perl -e`) and in the arguments of `Start-Process`; the handler judges each as if it were written directly. Code or
+                               arguments the gate cannot read to the end are returned as a reason: they are held, never passed.
+    `reader_fed(command)`      B3: a statement that writes or destroys, sent into a program that reads statements (`sqlcmd`) through a here-string, a pipe or a here-document: refused, it goes around the rules that read statements.
+    `task_file_delete(...)`    C1: a delete of explicit files inside the task folder (no folder, no pattern) does not wait.
+    (A14 is `readings.py`, B4 is `handler.asks_board`, the rest are rules of `gate.json`.)
+
+Pass is strict: every function errs towards holding. A line it cannot read is held by the caller, never passed.
+"""
+
+from __future__ import annotations
+
+import functools
+import os
+import posixpath
+import re
+from pathlib import Path
+from typing import Callable, List, Optional, Tuple
+
+from core import messages, tasks
+
+from . import external, readings, shellwords, terminal
+from .gitcmd import head_index, split_segments
+
+# --- A1, A2, A3: the sensitive-file list ---------------------------------------------------------------------------------------------------------------------------------------------------------
+# One entry is one file, folder or pattern. `/` also matches `\` (a command is read with `\` turned into `/`). `*` is any run of characters of a name. A trailing `/` is a folder: everything inside it. The match is
+# on any word of the command, in any case, so `cat`, `Get-Content`, `type`, `cp`, `scp`, `python -c "open(...)"` and `grep` on such a file all wait for a person. Anything else outside the task folder is read freely (D8).
+SENSITIVE_FILES: Tuple[str, ...] = (
+    # private keys and certificates
+    ".ssh/", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "*.pem", "*.pfx", "*.p12", "*.key", "*.ppk", "*.jks", "*.keystore", "*.kdbx",
+    # cloud and tool credentials
+    ".aws/", ".azure/", ".config/gcloud/", ".gnupg/", ".kube/config", ".docker/config.json", ".config/gh/hosts.yml", ".netrc", "_netrc", ".npmrc", ".pypirc", ".git-credentials", ".pgpass",
+    # files that hold passwords of a project
+    ".env", ".env.*",
+    # the passwords of a computer
+    "/etc/passwd", "/etc/shadow", "/etc/gshadow", "/etc/master.passwd", "/etc/sudoers", "/etc/sudoers.d/",
+    "Library/Keychains/", "*.keychain", "*.keychain-db",
+    "system32/config/sam", "system32/config/security", "system32/config/system", "ntds.dit", "Microsoft/Credentials/", "Microsoft/Protect/", "Microsoft/Vault/",
+)
+_NAME = r"[^\s\"';|&<>()/=,]"
+
+
+def _regex(entry: str) -> "re.Pattern[str]":
+    folder = entry.endswith("/")
+    body = entry.rstrip("/")
+    escaped = re.escape(body).replace(r"\*", _NAME + "*")
+    # a `~` or `:` is not a start for an entry that opens with `*`: it is a name character, so a long run of them would be tried from every one (quadratic)
+    lead = r"(?:^|(?<=[\s\"'=:(~,]))" if body.startswith("/") else (r"(?:^|(?<=[\s\"'=(,/]))" if body.startswith("*") else r"(?:^|(?<=[\s\"'=:(~,/]))")
+    tail = r"(?:/|(?=[\s\"';|&)<>*?]|$))" if folder else r"(?=[\s\"';|&)<>/]|$)"
+    return re.compile(lead + escaped + tail, re.IGNORECASE)
+
+
+_SENSITIVE = [_regex(entry) for entry in SENSITIVE_FILES]
+
+
+_DOTS = re.compile(r"(?:^|(?<=[\s\"'=(]))[^\s\"';|&<>()]*(?:/\.\./|/\./|//)[^\s\"';|&<>()]*")
+
+
+def _spellings(texts: List[str]) -> List[str]:
+    """The texts, and each with the paths in it written plainly (`/etc/../etc/shadow` is `/etc/shadow`, `a//b` and `a/./b` are `a/b`)."""
+    out = list(texts)
+    for text in texts:
+        if "/." in text or "//" in text:
+            plain = _DOTS.sub(lambda found: posixpath.normpath(found.group(0)) if found.group(0).strip() else found.group(0), text)
+            if plain != text:
+                out.append(plain)
+    return out
+
+
+def sensitive(command: str) -> Optional[str]:
+    """The reason (a message) when a word of this command is on the sensitive-file list, or None. The command is read as the write rules read it: `\\` as `/`, the quotes taken away, the variables the line sets put in."""
+    for text in _spellings(terminal.texts(command)):
+        for regex in _SENSITIVE:
+            found = regex.search(text)
+            if found and found.group(0).strip("/ \t"):
+                return messages.text("gate.list.sensitive", name=found.group(0).strip().strip("/") or found.group(0))
+    return None
+
+
+# --- A5, A12: code and arguments that hide a command ---------------------------------------------------------------------------------------------------------------------------------------------
+_LITERAL = re.compile(r"""[rRbBuUfF]{0,2}(\"\"\"|'''|"|'|`)((?:\\.|(?!\1).)*?)\1""", re.DOTALL)
+_LIST = re.compile(r"""[\[(]\s*((?:[rRbBuUfF]{0,2}(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')\s*,\s*)+[rRbBuUfF]{0,2}(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))\s*,?\s*[\])]""", re.DOTALL)
+# A call that starts another program, and what follows its `(`. A string written out in the call can be read; anything else (a variable, a join, a call of another function) cannot.
+_LAUNCH = re.compile(
+    r"\b(?:os\.(?:system|popen|exec[lv]p?e?|spawn[lv]p?e?|startfile)|subprocess\.\w+|pty\.spawn|commands\.getoutput|(?:Popen|check_output|check_call|getoutput|execSync|execFileSync|spawnSync|execFile|exec|spawn|fork|system|popen)(?=\s*\())\s*\(\s*"
+    r"|\b(?:system|exec)\s+(?=[^\s(\"'`\[])",
+)
+_STRING_START = re.compile(r"""[\[(]?\s*[rRbBuUfF]{0,2}["'`]""")
+_DECODERS = re.compile(r"\b(?:b64decode|decodebytes|unhexlify|fromCharCode|fromhex|atob|from_base64|unpack)\b|Buffer\.from\(", re.IGNORECASE)
+_CODE_FAMILIES = ("python", "node", "ruby")
+MAX_LINES = 40
+MAX_DEPTH = 2
+
+
+def _unescape(text: str) -> str:
+    return text.replace("\\n", "\n").replace("\\'", "'").replace('\\"', '"').replace("\\\\", "\\")
+
+
+def _literals(code: str, depth: int = 0) -> List[str]:
+    found: List[str] = []
+    for item in _LITERAL.finditer(code):
+        inner = _unescape(item.group(2))
+        if inner.strip():
+            found.append(inner)
+            if depth + 1 < MAX_DEPTH and re.search(r"[\"'`]", inner):
+                found.extend(_literals(inner, depth + 1))
+    return found
+
+
+def _code_lines(code: str) -> Tuple[List[str], str]:
+    """`(lines, why)`: the command lines the code writes out as text (`why` is a message when the code starts a program in a way it does not write out)."""
+    lines: List[str] = []
+    every = _literals(code)
+    lines.extend(every)
+    for item in _LIST.finditer(code):
+        words = [_unescape(match.group(2)) for match in _LITERAL.finditer(item.group(1))]
+        lines.append(" ".join(words))
+    if len(every) > 1:
+        lines.append(" ".join(every))
+        lines.append("".join(every))
+    why = ""
+    for item in _LAUNCH.finditer(code):
+        if not _STRING_START.match(code, item.end()):
+            why = messages.text("gate.list.inline_unreadable")
+            break
+    if not why and _DECODERS.search(code) and _LAUNCH.search(code):
+        why = messages.text("gate.list.inline_unreadable")
+    return [line for line in dict.fromkeys(lines) if line.strip()][:MAX_LINES], why
+
+
+_START_FLAGS_WITH_VALUE = ("verb", "workingdirectory", "windowstyle", "redirectstandardinput", "redirectstandardoutput", "redirectstandarderror", "credential", "environment", "inputobject")
+_START_SWITCHES = ("wait", "passthru", "nonewwindow", "usenewenvironment", "loaduserprofile", "whatif", "confirm")
+_START_NAMES = ("start-process", "saps")
+
+
+def _flag_is(flag: str, name: str, least: int = 1) -> bool:
+    flag = flag.lstrip("-").lower()
+    return len(flag) >= least and name.startswith(flag)
+
+
+def _started(tokens: List[str]) -> Tuple[List[str], str]:
+    """The line a `Start-Process` starts, and a reason when it names the program or the arguments in a way that cannot be read."""
+    at = head_index(tokens)
+    if at is None or shellwords.name(tokens[at]) not in _START_NAMES:
+        return [], ""
+    program, arguments, index = "", [], at + 1
+    positional = 0
+    unread = False
+    while index < len(tokens):
+        word = tokens[index]
+        if word.startswith("-") and len(word) > 1 and not word[1].isdigit():
+            flag = word.split(":", 1)[0]
+            if _flag_is(flag, "filepath", 2):
+                program = tokens[index + 1] if index + 1 < len(tokens) else ""
+                index += 2
+                continue
+            if _flag_is(flag, "argumentlist", 1) or flag.lower() == "-args":
+                index += 1
+                while index < len(tokens):
+                    arguments.extend(piece for piece in tokens[index].split(",") if piece)
+                    more = tokens[index].endswith(",")
+                    index += 1
+                    if not more:
+                        break
+                continue
+            if any(_flag_is(flag, name, 2) for name in _START_FLAGS_WITH_VALUE):
+                index += 2
+                continue
+            if any(_flag_is(flag, name, 2) for name in _START_SWITCHES):
+                index += 1
+                continue
+            unread = True  # a parameter this reading does not know: what it does to the call is not known
+            index += 1
+            continue
+        if positional == 0 and not program:
+            program = word
+        else:
+            arguments.extend(piece for piece in word.split(",") if piece)
+        positional += 1
+        index += 1
+    if not program:
+        return [], messages.text("gate.list.start_unreadable")
+    words = [program] + arguments
+    if unread or any(_dynamic(word) for word in words):
+        return [" ".join(words)], messages.text("gate.list.start_unreadable")
+    return [" ".join(words)], ""
+
+
+def _dynamic(word: str) -> bool:
+    """A word that is built at run time: `$x`, `$(...)`, `%X%`. A `$` in it is enough: the gate does not tell a quoted `'$'` from a variable here."""
+    return "$" in word or bool(re.search(r"%\w+%", word))
+
+
+def hidden_lines(command: str) -> Tuple[List[str], str]:
+    """`(lines, why)`: every command line hidden in code (`python -c`, `node -e`, `ruby -e`, `perl -e`) or in the arguments of `Start-Process` that the line runs, in the line itself, in the readings of it (`readings.of`) and in the
+    command strings of the shells it starts; `why` is a message when something of the kind cannot be read to the end (the caller holds the line)."""
+    lines: List[str] = []
+    reasons: List[str] = []
+    seen = set()
+    texts = list(readings.of(command))
+    for text in list(texts):
+        try:
+            texts.extend(external.nested(text))
+        except Exception:  # noqa: BLE001 - the line is still read as written
+            pass
+    for text in dict.fromkeys(texts):
+        if text in seen:
+            continue
+        seen.add(text)
+        try:
+            segments = split_segments(text)
+        except Exception:  # noqa: BLE001
+            continue
+        for tokens in segments:
+            at = head_index(tokens)
+            if at is None:
+                continue
+            if shellwords.is_interpreter(tokens[at]) and shellwords.family(tokens[at]) in _CODE_FAMILIES:
+                kind, index = shellwords.interp(tokens, at)
+                if kind == "code" and index is not None and index + 1 < len(tokens):
+                    code_lines, why = _code_lines(tokens[index + 1])
+                    lines.extend(code_lines)
+                    if why:
+                        reasons.append(why)
+            else:
+                started, why = _started(tokens)
+                lines.extend(started)
+                if why:
+                    reasons.append(why)
+    return [line for line in dict.fromkeys(lines) if line.strip()][:MAX_LINES], (reasons[0] if reasons else "")
+
+
+# --- B3: a here-string sent into a program that reads statements ------------------------------------------------------------------------------------------------------------------------------------
+READERS = ("sqlcmd", "osql", "psql", "mysql", "sqlite3", "sqlplus")  # programs that read statements from their input
+_WRITES = re.compile(r"\b(?:drop|truncate|delete|update|insert|alter|create|merge|exec|execute|grant|revoke|shutdown)\b", re.IGNORECASE)
+MAX_READERS = 20  # a line names a reader of statements this many times at most before the rest is not read: the line is held by the rules that read it
+_HERE_STRING = re.compile(r"@['\"]")
+_READER = re.compile(r"(?<![\w.-])(?:" + "|".join(READERS) + r")(?:\.exe)?(?![\w-])", re.IGNORECASE)
+
+
+def reader_fed(command: str) -> Optional[str]:
+    """The reason (a message) when a statement that writes or destroys is sent into a program that reads statements in a here-string (PowerShell `@'...'@ | sqlcmd`, bash `sqlcmd <<< "..."`), or None. A statement that only reads, a
+    text that is piped (`echo '...' | sqlcmd`) or a here-document, or a text the line does not show, is not decided here (the rules of the tool packs hold it)."""
+    for text in readings.of(command):
+        for count, reader in enumerate(_READER.finditer(text)):
+            if count >= MAX_READERS:
+                break
+            before = text[:reader.start()]
+            rest = text[reader.end():]
+            piped = before.rstrip().endswith("|") and bool(_HERE_STRING.search(before))  # a PowerShell here-string (`@'...'@`, `@"..."@`) piped in
+            word = "<<<" in rest  # a bash here-string
+            if not (piped or word):
+                continue
+            if _WRITES.search(before if piped else rest):
+                return messages.text("gate.list.reader_fed", program=reader.group(0).lower())
+    return None
+
+
+# --- A11: a change of rights that opens a file to others ---------------------------------------------------------------------------------------------------------------------------------------
+_MODE = re.compile(r"[0-7]{1,4}")
+_CHMOD_FLAGS = frozenset(["-R", "-v", "-f", "-c", "-h", "-H", "-L", "-P", "--recursive", "--verbose", "--changes", "--silent", "--quiet", "--no-dereference", "--preserve-root"])
+_CLAUSE = re.compile(r"([ugoa]*)([-+=])([rwxXstugo]*)")
+
+
+def _opens(mode: str) -> bool:
+    """Does this `chmod` mode give write to the group or to others, or set the setuid, setgid or sticky bit? A mode the gate cannot read is taken as one that does."""
+    if _MODE.fullmatch(mode):
+        value = int(mode, 8)
+        return bool(value & 0o7000 or (value >> 3) & 2 or value & 2)
+    for clause in mode.split(","):
+        found = _CLAUSE.fullmatch(clause)
+        if not found:
+            return True
+        who, operator, perms = found.groups()
+        if operator != "-" and set(perms) & set("st"):
+            return True  # setuid, setgid, sticky
+        if operator != "-" and (not who or set(who) & set("goa")) and "w" in perms:
+            return True
+        if operator == "=" and (not who or set(who) & set("goa")) and set(perms) & set("ugo"):
+            return True  # `g=u` copies the owner's rights, write included
+    return False
+
+
+def rights_change(command: str) -> Optional[str]:
+    """The reason (a message) when a `chmod` of the line opens a file to others (A11: `chmod 777`, `chmod o+w`, `chmod u+s`), or None. `chmod +x` and `chmod 644` pass."""
+    try:
+        segments = split_segments(command)
+    except Exception:  # noqa: BLE001
+        return None
+    for tokens in segments:
+        at = head_index(tokens)
+        if at is None or shellwords.name(tokens[at]) != "chmod":
+            continue
+        modes = [word for word in tokens[at + 1:] if word != "--" and word not in _CHMOD_FLAGS and not word.startswith("--reference")]
+        if not modes or _opens(modes[0]):
+            return messages.text("gate.list.rights")
+    return None
+
+
+# --- C1: deleting a file inside the task folder -------------------------------------------------------------------------------------------------------------------------------------------------
+_DELETERS = frozenset(["rm", "unlink", "del", "erase", "remove-item", "ri"])
+_PLAIN_FLAGS = frozenset(["-f", "-v", "-i", "--force", "--verbose", "-force", "-verbose", "-whatif", "-confirm:$false", "-confirm:false", "--"])
+_PATH_FLAGS = frozenset(["-path", "-literalpath", "-lp"])
+_GLOB = re.compile(r"[*?\[\]${}`~%<>]")
+PERSON_FOLDERS = tuple(tasks.PERSON_DIRS) + (".task",)  # the person's folders of a task and the CLI's own: the agent deletes nothing there by this rule
+
+
+def task_file_delete(segment: str, task_dir: Optional[Path], cwd: str) -> bool:
+    """Is this one command (the text between two separators of a line) a delete of explicit files that all lie inside the task folder? Not a folder (`-r`), not a pattern, not the person's folders, and nothing the gate cannot place."""
+    if task_dir is None:
+        return False
+    try:
+        tokens = split_segments(segment)
+    except Exception:  # noqa: BLE001
+        return False
+    if len(tokens) != 1:
+        return False
+    tokens = tokens[0]
+    if not tokens or shellwords.name(tokens[0]) not in _DELETERS:
+        return False
+    base = Path(cwd) if cwd else task_dir
+    root = os.path.realpath(str(task_dir))
+    paths: List[str] = []
+    index = 1
+    while index < len(tokens):
+        word = tokens[index]
+        low = word.lower()
+        if low in _PATH_FLAGS:
+            index += 1
+            if index >= len(tokens):
+                return False
+            paths.append(tokens[index])
+        elif low in _PLAIN_FLAGS:
+            pass
+        elif word.startswith("-") and len(word) > 1:
+            return False  # `-r`, `-Recurse`, `-Include`, an option this reading does not know
+        else:
+            paths.append(word)
+        index += 1
+    if not paths:
+        return False
+    for path in paths:
+        if _GLOB.search(path):
+            return False
+        absolute = os.path.realpath(os.path.join(str(base), path))
+        if absolute == root or not absolute.startswith(root + os.sep):
+            return False
+        below = absolute[len(root) + 1:].replace(os.sep, "/").split("/", 1)[0].lower()
+        if below in PERSON_FOLDERS or os.path.isdir(absolute):
+            return False
+    return True
+
+
+def exempt_for(task_dir: Optional[Path], cwd: str) -> Callable[[str], bool]:
+    """The function `terminal.check` is given: says of one command whether the rule that asks about a delete lets it pass (C1)."""
+    return functools.partial(_exempt, task_dir, cwd)
+
+
+def _exempt(task_dir: Optional[Path], cwd: str, segment: str) -> bool:
+    return task_file_delete(segment, task_dir, cwd)

@@ -153,6 +153,11 @@ def _texts_of(command: str) -> Tuple[str, ...]:
     return tuple(dict.fromkeys(out))
 
 
+def texts(command: str) -> List[str]:
+    """The texts the rules read a command line as (`_texts`), for a rule of another file that reads a line the same way."""
+    return _texts(command)
+
+
 def _first(command: str, rules: List[Tuple[Pattern[str], str]]) -> Optional[str]:
     for text in _texts(command):
         for regex, why in rules:
@@ -202,18 +207,18 @@ def cut_short(segment: str) -> bool:
     return segment.rstrip().endswith("`") or segment.count("{") > segment.count("}")
 
 
-def check(command: str, compiled: Compiled, judged: Optional[Callable[[str], bool]] = None) -> Optional[Verdict]:
+def check(command: str, compiled: Compiled, judged: Optional[Callable[[str], bool]] = None, exempt: Optional[Callable[[str], bool]] = None) -> Optional[Verdict]:
     """`("deny", why)`, `("ask", why)` or None; the line, and the line read as PowerShell reads it when it has a backtick in it (1.7.38, C13 FR3): a deny of either stands."""
-    verdict = _check(command, compiled, judged)
+    verdict = _check(command, compiled, judged, exempt)
     plain = shellwords.dialect(command, "power")
     if plain:
-        other = _check(plain, compiled, judged)
+        other = _check(plain, compiled, judged, exempt)
         if other is not None and (verdict is None or (other[0] == "deny" and verdict[0] != "deny")):
             return other
     return verdict
 
 
-def _check(command: str, compiled: Compiled, judged: Optional[Callable[[str], bool]] = None) -> Optional[Verdict]:
+def _check(command: str, compiled: Compiled, judged: Optional[Callable[[str], bool]] = None, exempt: Optional[Callable[[str], bool]] = None) -> Optional[Verdict]:
     """`("deny", why)`, `("ask", why)` or None. Deny rules come first.
 
     `judged` (1.7.38): says of one command of the line whether a system the gate knows has judged it. The `ask` rule of the network does not ask again for a web call that was judged (`curl`, `wget`,
@@ -229,6 +234,8 @@ def _check(command: str, compiled: Compiled, judged: Optional[Callable[[str], bo
             program = _NET_PROGRAM.search(found.group(0).strip())
             left, right = _span(text, found.start())
             if judged is not None and program and program.group(0).lower() in JUDGEABLE and not cut_short(text[left:right]) and judged(command[left:right]):  # 1.7.38 (C13 F2): the system judges the line as it was written, not with the separators inside quotes blanked: a `pwsh -Command '...'` is read like a bare line
+                continue
+            if exempt is not None and exempt(text[left:right]):  # 1.9.4 (C1): a delete of explicit files inside the task folder does not wait (`listrules.task_file_delete`)
                 continue
             return "ask", why
     return None

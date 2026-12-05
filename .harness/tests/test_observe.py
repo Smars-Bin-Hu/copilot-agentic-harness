@@ -327,10 +327,11 @@ class PruneTests(ObserveCase):
         self.assertEqual(completed.returncode, 1)
         self.assertIn("--days", completed.stderr)
 
-    def test_an_agent_running_prune_is_sent_to_the_person(self) -> None:
-        self.assertEqual(self.hook(pre_tool("agent", "run_in_terminal", {"command": "harness logs prune --days 1"}))["permissionDecision"], "ask")  # the short command too
+    def test_an_agent_running_prune_is_refused(self) -> None:
+        """1.9.4 (the decided gate lists, B5): the logs are the gate's record, so the agent never deletes them; the person runs `logs prune` or deletes in the settings. It was a hold before."""
+        self.assertEqual(self.hook(pre_tool("agent", "run_in_terminal", {"command": "harness logs prune --days 1"}))["permissionDecision"], "deny")  # the short command too
         output = self.hook(pre_tool("agent", "run_in_terminal", {"command": "python3 .harness/engine/cli.py logs prune --days 1"}))
-        self.assertEqual(output["permissionDecision"], "ask")
+        self.assertEqual(output["permissionDecision"], "deny")
 
 
 if __name__ == "__main__":

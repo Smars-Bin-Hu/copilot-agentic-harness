@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
 
+import functools
 import json
 import os
 import re
@@ -29,7 +30,7 @@ from core.paths import board_serve_port, hook_serve_file, hook_serve_port
 from core.context import Context
 from core.events import Decision, HookEvent, merge
 
-from . import approvals, askturn, builtin, external, failclosed, fallback, gitcard, gitcmd, harnesscmd, keyguard, outbox, rules, scriptcheck, shellwords, superagent, targetfault, terminal
+from . import approvals, askturn, builtin, external, failclosed, fallback, gitcard, gitcmd, harnesscmd, keyguard, listrules, outbox, readings, rules, scriptcheck, shellwords, superagent, targetfault, terminal
 from . import policy as gate_policy
 from .policy import POLICY_NAME, Compiled, validate_policy
 
@@ -142,7 +143,8 @@ def check_terminal(event: HookEvent, ctx: Context, compiled: Compiled, policy: d
     why = terminal.tree_write(event.command, compiled)
     if why:
         return Decision(permission="deny", reason=rules.target_tree_terminal(why))
-    git = gitcmd.classify(event.command, event.cwd or "", lambda directory: targets.protected_for(found, directory))
+    protect = functools.partial(_protected, found)  # the protected branches of the repository a command runs in (`found` is the target policy: bound now, the name is used again below)
+    git = gitcmd.classify(event.command, event.cwd or "", protect)
     if git.kind == gitcmd.NEVER:
         return Decision(permission="deny", reason=rules.git_never(git.why, gitcmd.collapse(event.command)))
     said = harnesscmd.check(event.command, compiled)  # 1.7.38 (C13 F2): the harness commands only a person may run, read as the shell reads them (a quote, a variable, `xargs`, `python -m cli` hide nothing)
@@ -160,14 +162,20 @@ def check_terminal(event: HookEvent, ctx: Context, compiled: Compiled, policy: d
     said = scriptcheck.refusal(event.command, ctx.root, event.cwd or "", (ctx.root / str(task)) if task else None, policy, admin=bool(ctx.admin))
     if said:
         return Decision(permission="deny", reason=said, facts={"kind": "script-guardrail"})
-    verdict = terminal.check(event.command, compiled, network_judged(ctx))
+    exempt = listrules.exempt_for(_open_task_dir(ctx), event.cwd or str(ctx.root))  # 1.9.4 (C1): a delete of explicit files inside the task folder does not wait
+    verdict = terminal.check(event.command, compiled, network_judged(ctx), exempt)
     if verdict is None or verdict[0] != "deny":  # 1.7.38 (C13 F2): a command string a shell is given (`pwsh -Command '...'`, `bash -c '...'`) goes through the same rules as a bare line; the strictest answer stands
         for inner in external.nested(event.command):
-            found = terminal.check(inner, compiled, network_judged(ctx))
+            found = terminal.check(inner, compiled, network_judged(ctx), exempt)
             if found is not None and (verdict is None or (found[0] == "deny" and verdict[0] != "deny")):
                 verdict = found
     if verdict is not None and verdict[0] == "deny":
         return Decision(permission="deny", reason=rules.terminal_denied(verdict[1], event.command))
+    listed = lists_verdict(event, ctx, compiled, protect, exempt, network_judged(ctx))  # 1.9.4 (the decided lists): the readings of the line, the code and the arguments that hide a command, the sensitive-file list
+    if listed is not None and listed[0] == "deny":
+        return Decision(permission="deny", reason=listed[2], facts={"kind": "list-refused"})
+    if listed is not None and verdict is None:
+        verdict = (listed[0], listed[1])
     port = asks_board(ctx, event.command)
     if port:
         return Decision(permission="deny", reason=rules.board_request(port))
@@ -186,6 +194,83 @@ def check_terminal(event: HookEvent, ctx: Context, compiled: Compiled, policy: d
         return check_terminal_ask(event, ctx, policy, why)  # 1.9.4 (step 4): a command a rule holds is a card of the board; with no task open there is no page to draw it on, and the host asks as before
     reason = rules.terminal_denied(why, event.command) if permission == "deny" else rules.terminal_ask(why)
     return Decision(permission=permission, reason=reason)
+
+
+def _protected(found: Optional[targets.Targets], directory: Optional[str]) -> List[str]:
+    return targets.protected_for(found, directory)
+
+
+def _open_task_dir(ctx: Context) -> Optional[Any]:
+    data = _open_task(ctx)
+    return (ctx.root / str(data["task"])) if data else None
+
+
+def _judge_line(line: str, event: HookEvent, compiled: Compiled, protect: Any, exempt: Any, judged: Any = None, deny_only: bool = False) -> Optional[Tuple[str, str, str]]:
+    """`(permission, why, reason)` of one command line as if it were written directly: the rules of the terminal (and of the shells in it), a git command that is never approved, a command only a person runs, the sensitive-file list."""
+    verdict = terminal.check(line, compiled, judged, exempt)
+    for inner in external.nested(line):
+        other = terminal.check(inner, compiled, judged, exempt)
+        if other is not None and (verdict is None or (other[0] == "deny" and verdict[0] != "deny")):
+            verdict = other
+    if verdict is not None and verdict[0] == "deny":
+        return "deny", verdict[1], rules.terminal_denied(verdict[1], line)
+    git = gitcmd.classify(line, event.cwd or "", protect)
+    if git.kind == gitcmd.NEVER:
+        return "deny", git.why, rules.git_never(git.why, gitcmd.collapse(line))
+    said = harnesscmd.check(line, compiled)
+    if said:
+        return "deny", said, said
+    if deny_only:  # a reading to look for a refusal in (a script block): a hold of it is for the line as written to say
+        return None
+    if git.kind == gitcmd.APPROVE:
+        return "ask", git.why, ""
+    if verdict is not None:
+        return verdict[0], verdict[1], ""
+    sensitive = listrules.sensitive(line)
+    return ("ask", sensitive, "") if sensitive else None
+
+
+def lists_verdict(event: HookEvent, ctx: Context, compiled: Compiled, protect: Any, exempt: Any, judged: Any) -> Optional[Tuple[str, str, str]]:
+    """The decided lists (1.9.4, `listrules.py`, `readings.py`) that a pattern of `gate.json` cannot say, as `(permission, why, reason)` or None: a refusal first, else the strictest hold.
+    A: the line read as its variables, aliases and functions say (A14); code and arguments that hide a command, judged as if written directly (A5, A12); a file of the sensitive-file list (A1-A3).
+    B3: statements that write sent into a program that reads statements."""
+    command = event.command or ""
+    held: Optional[Tuple[str, str, str]] = None
+
+    def keep(got: Optional[Tuple[str, str, str]]) -> bool:
+        nonlocal held
+        if got is None:
+            return False
+        if got[0] == "deny":
+            held = got
+            return True
+        if held is None:
+            held = got
+        return False
+
+    for text in [command] + external.nested(command):
+        why = listrules.reader_fed(text)
+        if why:
+            return "deny", why, rules.terminal_denied(why, command)
+        rights = listrules.rights_change(text)
+        if rights:
+            keep(("ask", rights, ""))
+    for text in readings.of(command)[1:]:  # a program named by a variable or an alias is judged as that program (A14)
+        if keep(_judge_line(text, event, compiled, protect, exempt, judged)):
+            return held
+    for text in readings.blocks(command):  # a script block is read as the commands in it, for a refusal
+        if keep(_judge_line(text, event, compiled, protect, exempt, judged, deny_only=True)):
+            return held
+    sensitive = listrules.sensitive(command)
+    if sensitive:
+        keep(("ask", sensitive, ""))
+    lines, unreadable = listrules.hidden_lines(command)
+    for line in lines:
+        if keep(_judge_line(line, event, compiled, protect, exempt, judged)):
+            return held
+    if unreadable:
+        keep(("ask", unreadable, ""))
+    return held
 
 
 def check_terminal_ask(event: HookEvent, ctx: Context, policy: dict, why: str) -> Decision:

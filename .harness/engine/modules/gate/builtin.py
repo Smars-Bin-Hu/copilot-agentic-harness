@@ -171,6 +171,27 @@ _JSON = r'''
      "zh": "agent \u4e0d\u81ea\u5df1\u5173\u4efb\u52a1\u3002\u5de5\u4f5c\u505a\u5b8c\u540e\u8fd0\u884c `harness task deliver --summary \"<text>\"` \u7136\u540e\u505c\u4e0b\uff1a\u770b\u677f\u4f1a\u628a\u4efb\u52a1\u663e\u793a\u4e3a\u201c\u5f85\u9a8c\u6536\u201d\uff0c\u7531\u7528\u6237\u70b9\u201c\u9a8c\u6536\u5e76\u5173\u95ed\u201d\uff08\u6216\u7ee7\u7eed\u5728\u540c\u4e00\u4e2a\u4efb\u52a1\u91cc\u8bf4\u8bdd\uff09\u3002\u7528\u6237\u8ba9\u4f60\u5173\u4efb\u52a1\u65f6\uff0c\u544a\u8bc9\u4ed6\u5728\u770b\u677f\u4e0a\u7528\u201c\u5173\u95ed\u201d"
     },
     "pattern": "\\b(?:cli\\.py|harness(?:\\.cmd)?)\\s+task\\s+close(?![\\w-])"
+   },
+   {
+    "why": {
+     "en": "it shuts down or restarts the computer",
+     "zh": "\u4f1a\u5173\u673a\u6216\u91cd\u542f\u7535\u8111"
+    },
+    "pattern": "{cmd}(?:shutdown|reboot|halt|poweroff|stop-computer|restart-computer|telinit\\s+[06]|init\\s+[06])(?:\\.exe)?(?![\\w-])|\\bsystemctl\\s+(?:poweroff|reboot|halt|kexec)\\b"
+   },
+   {
+    "why": {
+     "en": "it recursively deletes the current folder, a drive or a system folder",
+     "zh": "\u4f1a\u9012\u5f52\u5220\u9664\u5f53\u524d\u6587\u4ef6\u5939\u3001\u6574\u4e2a\u78c1\u76d8\u6216\u7cfb\u7edf\u6587\u4ef6\u5939"
+    },
+    "pattern": "{cmd}(?:rm|rmdir|unlink|remove-item|ri|del|erase|rd)\\b(?=[^;&|\\n]*(?:\\s-[a-z]{0,3}r[a-z]{0,3}(?=\\s|$)|\\s-rec[a-z]*|\\s--recursive\\b|\\s/s\\b))[^;&|\\n]*\\s[\\\"']?(?:/|~|\\$home|\\*|\\.\\.?|\\./\\*|\\.\\./\\*|[a-z]:/?\\*?|/(?:etc|usr|bin|sbin|lib|lib32|lib64|boot|dev|proc|sys|var|opt|root|home|srv|run|system|library|applications|users|private|volumes)|[a-z]:/(?:windows|program files(?: \\(x86\\))?|programdata|users))/?\\*?[\\\"']?(?=\\s|$|[;&|])"
+   },
+   {
+    "why": {
+     "en": "the agent does not delete the hook logs: they are the record of what the gate decided. The user deletes them in the settings of the board",
+     "zh": "agent \u4e0d\u5220\u9664\u94a9\u5b50\u65e5\u5fd7\uff1a\u5b83\u4eec\u8bb0\u5f55\u4e86 gate \u7684\u6bcf\u6b21\u5224\u65ad\u3002\u7531\u7528\u6237\u5728\u770b\u677f\u7684\u8bbe\u7f6e\u91cc\u5220\u9664"
+    },
+    "pattern": "\\b(?:cli\\.py|harness(?:\\.cmd)?)\\s+logs\\s+prune\\b"
    }
   ],
   "ask": [
@@ -197,10 +218,38 @@ _JSON = r'''
    },
    {
     "why": {
-     "en": "it deletes session logs",
-     "zh": "\u4f1a\u5220\u9664\u4f1a\u8bdd\u65e5\u5fd7"
+     "en": "it stops a process: it could be the board, the agent host or an extension",
+     "zh": "\u4f1a\u7ed3\u675f\u8fdb\u7a0b\uff0c\u53ef\u80fd\u662f\u770b\u677f\u3001agent host \u6216\u6269\u5c55\u8fdb\u7a0b"
     },
-    "pattern": "\\b(?:cli\\.py|harness(?:\\.cmd)?)\\s+logs\\s+prune\\b"
+    "pattern": "(?:{cmd}|\\{\\s*)(?:kill|pkill|killall|taskkill(?:\\.exe)?|stop-process|spps)(?![\\w-])|\\bxargs\\s+kill\\b"
+   },
+   {
+    "why": {
+     "en": "it opens a port to the network and serves files",
+     "zh": "\u4f1a\u5f00\u4e00\u4e2a\u7aef\u53e3\u5bf9\u5916\u63d0\u4f9b\u6587\u4ef6"
+    },
+    "pattern": "\\b(?:python3?|py)(?:\\s+-[0-9.]+)?\\s+-m\\s+(?:http\\.server|SimpleHTTPServer)\\b|{cmd}php\\s+(?:-\\w+\\s+)*-S\\b|\\bnpx\\s+(?:-\\w+\\s+)*(?:http-server|serve)\\b"
+   },
+   {
+    "why": {
+     "en": "it changes who owns a file or who may use it",
+     "zh": "\u4f1a\u6539\u6587\u4ef6\u7684\u6240\u6709\u8005\u6216\u8bbf\u95ee\u6743\u9650"
+    },
+    "pattern": "(?:{cmd}|\\{\\s*)(?:chown|chgrp|takeown|set-acl)(?:\\.exe)?(?![\\w-])|(?:{cmd}|\\{\\s*)icacls(?:\\.exe)?\\b[^;&|\\n]*\\s/(?:grant|deny|remove|setowner|reset|restore|inheritance|save)\\b"
+   },
+   {
+    "why": {
+     "en": "it runs a block of commands the gate cannot read",
+     "zh": "\u4f1a\u8fd0\u884c gate \u8bfb\u4e0d\u4e86\u7684\u4e00\u6bb5\u547d\u4ee4"
+    },
+    "pattern": "(?:{cmd}|\\{\\s*)(?:invoke-command|icm)(?![\\w-])"
+   },
+   {
+    "why": {
+     "en": "it looks like a fork bomb: it starts copies of itself until the computer stops",
+     "zh": "\u770b\u8d77\u6765\u50cf fork \u70b8\u5f39\uff1a\u4e0d\u65ad\u542f\u52a8\u81ea\u5df1\u7684\u526f\u672c\uff0c\u76f4\u5230\u7535\u8111\u5361\u6b7b"
+    },
+    "pattern": ":\\s*\\(\\s*\\)\\s*\\{\\s*:\\s*\\|\\s*:\\s*&?\\s*\\}|\\b([\\w-]{1,24})\\s*\\(\\s*\\)\\s*\\{[^}]{0,200}\\b\\1\\b\\s*\\|\\s*\\1\\b|\\bwhile\\s*\\(\\s*\\$true\\s*\\)\\s*\\{[^}]{0,300}\\bstart-process\\b"
    }
   ]
  },

@@ -24,7 +24,7 @@ class FrameMeterTests(unittest.TestCase):
         pages = (taskhtml.board_page([ROW], "2026-10-31T00:00:00+00:00", serve={"actions": [], "refresh": 3}), taskhtml.desk_page({"name": "a"}, {"actions": [], "refresh": 10}))
         for page in pages:
             self.assertIn("const FRAMES = (function", page)
-            self.assertIn(".fm{position:fixed", page)
+            self.assertIn(".pfm{position:fixed", page)
 
     def test_a_page_on_disk_has_no_meter(self) -> None:
         page = taskhtml.board_page([ROW], "2026-10-31T00:00:00+00:00")

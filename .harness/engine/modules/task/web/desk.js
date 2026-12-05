@@ -1554,12 +1554,10 @@
   }
   // 1.8.50: the steps of a new chat (`starting.stage`: asking, sent, opening), the one it is at in bold; none while it is not known.
   const STAGES = {reopen: ["asking", "sent", "judge", "opening"], newchat: ["asking", "sent", "judge"], after: ["asking", "sent", "judge"]};
-  function stageLine(starting) {
+  function stageLine(starting) {  // 1.9.5: the segments of lobby.js `stepsNode` (short labels; the long sentence of each step in its hover)
     const steps = STAGES[starting.what] || [], at = steps.indexOf(starting.stage);
     if (at < 0) return null;
-    const parts = [];
-    steps.forEach((step, index) => { if (index) parts.push(" \u2192 "); parts.push(h("span", {class: index < at ? "done" : index === at ? "on" : null}, t("waits.stage." + step))); });
-    return h("p", {class: "tk-start-steps", "data-stage": starting.stage}, parts);
+    return h("div", {class: "tk-start-steps", "data-stage": starting.stage}, stepsNode(steps, at, {}));
   }
   function startingCard() {
     return h("section", {class: "tk-need tk-starting", title: desk.starting.stage === "judge" ? t("waits.stage.judge.tip") : startingTip(desk.starting)},

@@ -90,46 +90,17 @@ assert.deepStrictEqual([mark.hidden, mark.title, book.title], [true, "", "Knowle
         done = run_node(script)
         self.assertEqual(done.returncode, 0, done.stderr)
 
-    def test_the_reply_bar_steps_aside_while_a_button_of_the_page_lies_under_it(self) -> None:
-        """Retest N11: the Say something pill sat on Approve and Dismiss. The check is by geometry: a button, link or field of the page under any part of the bar."""
-        source = between((WEB / "reply.js").read_text(encoding="utf-8"), "  const under = () => {", "  const soon = ")
-        script = r"""
-const assert = require("assert");
-const rect = (left, top, right, bottom) => ({left, top, right, bottom, width: right - left, height: bottom - top});
-const part = (box, extra) => Object.assign({hidden: false, getBoundingClientRect: () => rect(...box)}, extra);
-const bar = {children: [part([400, 700, 560, 744]), part([100, 100, 120, 120], {hidden: true})], classList: {toggle(name, on) { bar.on = on; }}};
-const mine = {open: false};
-let buttons = [];
-global.document = {querySelectorAll: () => buttons};
-global.requestAnimationFrame = (fn) => { fn(); return 1; };
-""" + source + r"""
-const button = (box, extra) => Object.assign({disabled: false, closest: () => null, getBoundingClientRect: () => rect(...box)}, extra);
-assert.strictEqual(under(), false, "nothing on the page: the bar stays");
-buttons = [button([100, 300, 200, 330])];
-assert.strictEqual(under(), false, "a button far from the bar");
-buttons = [button([480, 690, 560, 720])];  // Approve, half under the bar
-assert.strictEqual(under(), true);
-buttons = [button([480, 690, 560, 720], {disabled: true})];
-assert.strictEqual(under(), true, "a grey button is covered too: Approve and Open are grey until the code is typed (C12 TB-14)");
-buttons = [button([480, 690, 560, 720], {closest: () => ({})})];
-assert.strictEqual(under(), false, "a hidden part of the page");
-buttons = [button([480, 690, 560, 720])];
-mine.open = true;
-assert.strictEqual(under(), false, "with the panel open the bar is the panel's own");
-mine.open = false;
-dodge();
-assert.strictEqual(bar.on, true);
-buttons = [];
-dodge();
-assert.strictEqual(bar.on, false, "scrolled free: the bar is back");
-"""
-        done = run_node(script)
-        self.assertEqual(done.returncode, 0, done.stderr)
-
-
-@unittest.skipUnless(NODE, "node is not installed")
-class OffWorkPillTests(unittest.TestCase):
-    """1.8.25: Off work and Back to work are one small pill of two icon buttons; the words are in the hover and the aria label; a count of 0 is off; the count is the rule of the server."""
+    def test_the_reply_bar_never_steps_aside_and_the_page_ends_above_it(self) -> None:
+        """1.9.5 (U-d): the Say something bar stays; the page ends with room for it (and scroll-padding) so the last card's buttons end above it."""
+        reply = (WEB / "reply.js").read_text(encoding="utf-8")
+        css = (WEB / "live.css").read_text(encoding="utf-8")
+        for gone in ("const under = ", "const dodge = ", '"aside"', "MutationObserver"):
+            self.assertNotIn(gone, reply)
+        self.assertNotIn(".rp-bar.aside", css)
+        self.assertIn("html{scroll-padding-bottom:96px}", css)
+        self.assertIn("section.lv:not(.sa-panel):not(.tr-lv){padding-bottom:96px}", css)
+        self.assertIn('h("div", {class: "rp-fade", "aria-hidden": "true"})', reply)
+        self.assertIn(".rp-fade{position:fixed", css)
 
     def test_the_header_has_the_pill_with_the_words_in_the_hover(self) -> None:
         source = between((WEB / "board.js").read_text(encoding="utf-8"), "const realWait = ", "newSlot.replaceChildren")

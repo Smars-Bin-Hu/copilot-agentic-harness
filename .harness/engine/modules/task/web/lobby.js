@@ -22,7 +22,7 @@ function makingInfo(item) {
   if (item.warn) tips.push(item.warn);
   const queued = stage === "asking" && item.queued > 0;  // ext-startup: it waits until fewer new chats are starting their harness extension
   if (queued) tips.unshift(t("waits.stage.queued.tip", {n: item.queued}));
-  return {stage, tone, tips, text: queued ? t("waits.stage.queued", {n: item.queued}) : stage === "asking" ? t("waits.stage.asking") : stage === "sent" ? t("waits.stage.sent") : stage === "judge" ? t("waits.stage.judge") : stage === "opening" ? t("waits.stage.opening") : stage === "refused" ? t(item.pending ? "waits.stage.notmade" : "waits.stage.refused") : t("waits.stage.lost"), timed: secs !== null && ["asking", "sent", "judge", "opening"].includes(stage), stamp: item.stage_since};
+  return {stage, tone, tips, queued, text: queued ? t("waits.stage.queued", {n: item.queued}) : stage === "asking" ? t("waits.stage.asking") : stage === "sent" ? t("waits.stage.sent") : stage === "judge" ? t("waits.stage.judge") : stage === "opening" ? t("waits.stage.opening") : stage === "refused" ? t(item.pending ? "waits.stage.notmade" : "waits.stage.refused") : t("waits.stage.lost"), timed: secs !== null && ["asking", "sent", "judge", "opening"].includes(stage), stamp: item.stage_since};
 }
 function makingTip(item) { return makingInfo(item).tips.join("\n"); }
 function makingDismiss(item) {
@@ -71,9 +71,9 @@ function makingMarks(item, short, ownSlots) {
   const info = makingInfo(item);
   const node = h("span", {class: "mk-st " + info.tone + (short ? " short" : ""), "data-stage": info.stage, title: info.tips.join("\n")});
   if (info.stage === "refused" || info.stage === "lost") node.append(h("span", {class: "mk-dot", "aria-hidden": "true"}));
-  else node.append(spinner());
+  else node.append(stepsNode(["asking", "sent", "judge", "opening"], ["asking", "sent", "judge", "opening"].indexOf(info.stage), {small: true, mode: item.slow ? "slow" : "run", secs: makingSecs(item.stage_since)}));  // 1.9.5: the segments, not a spinner
   const withReason = Boolean(item.pending) && info.stage === "refused" && !short && Boolean(item.error);
-  if (!short) node.append(h("span", {class: "mk-text"}, info.text + (withReason ? (typeof document !== "undefined" && document.documentElement.lang === "zh" ? "\uff1a" : ":") : "")));  // "Not created: the disk is full"
+  if (!short || (ownSlots && info.stage !== "refused" && info.stage !== "lost")) node.append(h("span", {class: "mk-text"}, (info.stage === "refused" || info.stage === "lost" || info.queued ? info.text : t("waits.step." + info.stage)) + (withReason ? (typeof document !== "undefined" && document.documentElement.lang === "zh" ? "\uff1a" : ":") : "")));  // "Not created: the disk is full"
   if (info.timed) Status.clock();
   if (info.timed) node.append(h("span", {class: "mk-time", "data-since": info.stamp}, makingClock(makingSecs(info.stamp))));
   if (item.slow) node.append(h("span", {class: "mk-slow", "aria-hidden": "true"}));

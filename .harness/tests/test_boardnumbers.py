@@ -280,6 +280,8 @@ const FOUND = {ok: true, period: "today", credits: 12.4, agent_s: 4320, waited_s
     def run_js(self, body: str) -> None:
         page = source("board.js")
         code = page[page.index("  let todayKept = null;"):page.index("  function filterItems() {")]
+        common = source("common.js")
+        code = common[common.index("function modelLabel("):common.index("const plainWords")] + "\n" + code  # 1.9.5 (U-f): models are named by common.js
         with tempfile.TemporaryDirectory() as folder:
             words, snippet, file = Path(folder) / "words.json", Path(folder) / "code.js", Path(folder) / "check.js"
             words.write_text(json.dumps(messages.table("en")), encoding="utf-8")

@@ -73,6 +73,7 @@
 .tw-sheet{position:fixed;inset:0;z-index:1199;cursor:grabbing}
 /* The minimized strip: bottom centre, clear of the dock at the bottom right. */
 .tw-strip{position:fixed;left:50%;transform:translateX(-50%);bottom:14px;z-index:164;display:flex;align-items:center;gap:4px;max-width:calc(100vw - 340px);padding:4px;background:var(--pop);border:1px solid var(--line2);border-radius:999px;box-shadow:var(--glass-shadow)}  /* not see-through: the board's text must not show between the chips */
+html.has-reply .tw-strip{bottom:76px}  /* 1.9.5 (U-d): the Say something bar is in the same place and never steps aside: the strip stands above it */
 .tw-chips{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;min-width:0}
 .tw-chips::-webkit-scrollbar{display:none}
 .tw-chip{flex:none;display:flex;align-items:center;max-width:180px;border:0;border-radius:999px;background:none;padding:5px 10px;font:12px var(--mono);color:var(--soft);cursor:pointer}
@@ -104,4 +105,5 @@ html.tw-split.tw-tall:not(.en-open) :is(.dock-btn,.dock-panel,.run-panel,.rp,.rp
   .tw-grip,.tw-max-b{display:none}
   .tw-rail{cursor:default}
   .tw-strip{max-width:calc(100vw - 24px);bottom:66px}
+  html.has-reply .tw-strip{bottom:76px}
 }

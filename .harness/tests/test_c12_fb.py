@@ -634,11 +634,11 @@ assert.strictEqual(lifeMark.hidden, false);
         for language in ("en", "zh"):
             self.assertIn("desk.live.approval", messages.table(language))
 
-    def test_a_bar_that_would_cover_a_button_is_gone_not_faded(self) -> None:
-        """C12 TB-14: the Say something bar sat, faded, over Approve and Open."""
+    def test_the_bar_never_steps_aside_it_has_room_instead(self) -> None:
+        """C12 TB-14 was fixed by fading the bar; 1.9.5 (U-d) keeps it always and ends the page above it."""
         css = (WEB / "live.css").read_text(encoding="utf-8")
-        self.assertIn(".rp-bar.aside{opacity:0;pointer-events:none}", css)
-        self.assertNotIn("translateY", css[css.index(".rp-bar.aside"):css.index(".rp-bar.aside") + 120], "it stays where it is: moving it would change what lies under it")
+        self.assertNotIn(".rp-bar.aside", css)
+        self.assertIn("scroll-padding-bottom:96px", css)
 
 
 class TheHooksProbeDoesNotOverwriteTheBoardsAnswerTests(ConnectionsCase):

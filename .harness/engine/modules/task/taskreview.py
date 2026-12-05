@@ -641,8 +641,6 @@ def package_text(root: Path, task: str, data: Dict[str, Any], entry: Dict[str, A
     elif previous is not None:
         lines += ["", say("review.package.previous", path=f"{round_dir(task, previous['number'])}/{VERDICT_FILE}"), ""]
         lines += ["> " + line for line in previous.get("answer", "").splitlines()[:40]]
-        if previous.get("later_rejected") and scope is not None:
-            lines += ["", say("review.package.later_rejected", first=segment_of(root, task, scope)[0] + 1, after=scope[0]), ""] + [f"- {text[:200]}" for text in previous["later_rejected"]]
         if previous.get("dropped"):
             lines += ["", say("review.package.dropped"), ""]
             lines += [f"- {why_text(item)}: {item.get('text', '')[:200]}" for item in previous["dropped"]]
@@ -793,21 +791,14 @@ def record(root: Path, task: str, answer: str) -> Optional[Dict[str, Any]]:
         verdict = parse_verdict(answer)
         scope = None if after else scope_of(root, task, entry.get("checkpoint"))
         middle = scope is not None and len(scope[1]) > 1 and not is_last(scope)  # 1.9.6 (Q17): a checkpoint that is not the last judges its own steps; the rest is in `Later:`
-        converted = False
         if middle:
+            # 1.9.7 (the person, C2): every `Later:` item is carried to the last checkpoint, as written. No item turns a PASS into a FAIL: the last checkpoint judges the whole result
+            # and is given them, so one that was a problem of these steps after all is still found there, without a check round of its own here.
             later = reviewcheck.split_later(answer)[1]
             if later:
-                before, own = segment_of(root, task, scope)
-                kept, rejected = reviewcheck.later_check(root, task, later, scope[0], own)
-                if kept:
-                    entry["later"] = kept
-                if rejected:
-                    entry["later_rejected"] = rejected
-                    if verdict == "PASS":  # a pass is strict: an item that names nothing outside the steps is a finding, and a finding is a FAIL
-                        verdict, converted = "FAIL", True
-                        answer = answer.rstrip() + "\n\n" + say("review.later.converted", first=before + 1, after=scope[0], items="; ".join(item[:120] for item in rejected))
+                entry["later"] = later
         entry.update(verdict=verdict, finished_at=utc_now(), answer=answer[:6000])
-        if verdict == "FAIL" and not converted:
+        if verdict == "FAIL":
             try:
                 found = reviewcheck.check(root, task, answer, later=middle)
             except Exception:  # noqa: BLE001 - the check of the form must never lose the reviewer's answer

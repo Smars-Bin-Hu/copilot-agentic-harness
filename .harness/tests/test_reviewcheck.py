@@ -136,13 +136,6 @@ class LaterTests(ItemTests):
         self.assertEqual(len(reviewcheck.check(self.root, self.task, answer, later=True)["dropped"]), 0)
         self.assertEqual(len(reviewcheck.check(self.root, self.task, answer)["dropped"]), 1)
 
-    def test_an_item_must_name_a_step_after_the_checkpoint_or_a_requirement_item_the_steps_do_not_name(self) -> None:
-        self.write("REQ.md", REQ)
-        segment = [{"n": 1, "text": "patch the ledger [T1]", "files": ["a.md"]}]
-        kept, rejected = reviewcheck.later_check(self.root, self.task, ["x | step 3", "y | 步骤 2", "z | R1 not run", "w | T1 again", "v | 第 4 步", "nothing named", "step 1 is odd"], 1, segment)
-        self.assertEqual(kept, ["x | step 3", "y | 步骤 2", "z | R1 not run", "v | 第 4 步"])
-        self.assertEqual(rejected, ["w | T1 again", "nothing named", "step 1 is odd"])
-        self.assertEqual(reviewcheck.later_check(self.root, self.task, ["T9 is made up"], 1, segment), ([], ["T9 is made up"]), "an item REQ.md does not have is no anchor")
 
 
 class GateTests(ReviewCase):

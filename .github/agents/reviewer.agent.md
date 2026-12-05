@@ -29,7 +29,7 @@ Without a review package (a session with no task), the call message must have th
 When the plan has several checkpoints, the package says which checkpoint this is and which steps it covers.
 
 - **A checkpoint that is not the last judges only its own steps** (the lines the package lists, and the files they name). A requirement item that none of those steps promises is not a finding: the later steps are not done yet. Something an earlier checkpoint passed and that is broken now is a finding.
-- A problem of the whole task, or of a later step, is not a finding at this checkpoint. End your answer with a block that starts with a line `Later:` and give one bullet for each, naming the requirement item (`T2`) or the step (`step 4`) it belongs to. It is not a FAIL; the last checkpoint is given it. A bullet that names no item or step outside your steps is read as a finding.
+- A problem of the whole task, or of a later step, is not a finding at this checkpoint. End your answer with a block that starts with a line `Later:` and give one bullet for each, best naming the requirement item (`T2`) or the step (`step 4`) it belongs to. It is not a FAIL; the last checkpoint is given every bullet.
 - **The last checkpoint is a full check** of the whole result. The package lists what the earlier checkpoints left in `Later:`: judge each against the result as it is now.
 - A check of a plan with no steps, or with one checkpoint, is a full check.
 

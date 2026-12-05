@@ -37,7 +37,7 @@ CHINESE_ALLOWED = {
     "modules/task/taskreview.py": ("_CONFIRM_LABEL = ", "_CONFIRMED = ", "_NOT_CONFIRMED = ", "_VERDICT = "),
     "modules/task/superbrief.py": ("LOG_MARKERS = ", "TASK_FIELDS = "),  # the labels and the log marker of TASK.md and LOG.md, found in the language the file has
     "modules/task/superexec.py": ("ALL_WORDS = ",),  # the words of "all", for the candidate list
-    "modules/task/reviewcheck.py": ("_DONE_HEADINGS = ", "_BASIS = ", "_STEP_CITE = "),  # the heading of REQ.md, the word of a finding and the way a Later: item names a step, in either language
+    "modules/task/reviewcheck.py": ("_DONE_HEADINGS = ", "_BASIS = "),  # the heading of REQ.md, the word of a finding, in either language
 }
 
 

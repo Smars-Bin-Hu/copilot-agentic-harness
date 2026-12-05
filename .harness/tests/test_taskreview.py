@@ -1004,19 +1004,22 @@ class ScopeTests(ReviewCase):
         self.assertIn("the note does not say where the rows came from", text)
         self.assertIn("the sum is not there yet", text)
 
-    def test_a_later_item_that_names_nothing_outside_the_steps_is_a_finding(self) -> None:
+    def test_a_later_item_that_names_no_item_or_step_keeps_the_pass_and_is_carried(self) -> None:
+        """1.9.7 (the person, walk C2): "REQ.md still holds template placeholders" or "… for the last checkpoint" turned a PASS into a FAIL and cost a check round; now every item is carried."""
         self.job(1)
         self.plan()
-        self.check(PASS + "\n\nLater:\n- the rows are loaded twice | step 1", 1)
+        items = ["REQ.md still holds template placeholders", "a stray trailing '.' for the last checkpoint", "the rows are loaded twice | step 1"]
+        self.check(PASS + "\n\nLater:\n" + "\n".join("- " + item for item in items), 1)
         row = self.review_state()["rounds"][0]
-        self.assertEqual(row["verdict"], "FAIL", "a pass is strict: the item is a finding in disguise")
-        self.assertEqual(row["later_rejected"], ["the rows are loaded twice | step 1"])
-        self.assertNotIn("later", row)
-        self.assertFalse(row.get("refunded"), "it is a check used, not one given back")
-        self.assertIn("[脚本]", (self.folder() / "REVIEW" / "round-001" / "verdict.md").read_text(encoding="utf-8"))
-        text = self.package(self.start(1))
-        self.assertIn("脚本没有接受那次检查的这几条 `Later:`", text)
-        self.assertIn("the rows are loaded twice", text)
+        self.assertEqual(row["verdict"], "PASS")
+        self.assertEqual(row["later"], items)
+        self.assertNotIn("later_rejected", row)
+        self.assertNotIn("[脚本]", (self.folder() / "REVIEW" / "round-001" / "verdict.md").read_text(encoding="utf-8"))
+        self.check(PASS, 2)
+        self.tick_all()
+        text = self.package(self.start(4))
+        for item in items:
+            self.assertIn(item, text, "the last checkpoint is given every item")
 
     def test_a_later_item_that_names_a_requirement_item_the_steps_do_not_name_is_kept(self) -> None:
         self.job(1)
@@ -1057,7 +1060,7 @@ class ScopeTests(ReviewCase):
         from core import messages as words
 
         self.assertIn("没做完", words.table("zh")["review.open_steps"])
-        for key in ("review.package.scope.middle", "review.package.scope.last", "review.package.carried", "review.package.output.later", "review.later.converted", "review.package.later_rejected", "review.package.scope.since"):
+        for key in ("review.package.scope.middle", "review.package.scope.last", "review.package.carried", "review.package.output.later", "review.package.scope.since"):
             self.assertIn(key, words.table("zh"))
             self.assertNotEqual(words.table("zh")[key], words.table("en")[key])
 

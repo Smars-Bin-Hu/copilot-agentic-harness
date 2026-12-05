@@ -53,9 +53,10 @@ class PiecesTests(unittest.TestCase):
 
     def test_the_logo_goes_to_the_enter_screen_on_a_served_board_only(self) -> None:
         code = source("board.js")
-        self.assertIn("function homeMark()", code)
-        self.assertIn('if (!DATA.serve || typeof DOCK === "undefined") return mark;', code)
-        self.assertIn("DOCK.enterScreen()", code)
+        common = source("common.js")  # 1.9.5: homeMark is common.js's (the task page has the same top bar)
+        self.assertIn("function homeMark()", common)
+        self.assertIn('if (!DATA.serve || typeof DOCK === "undefined") return mark;', common)
+        self.assertIn("DOCK.enterScreen()", common)
         self.assertIn("const home = homeMark();", code)
         self.assertIn('h("div", {class: "lb-top br-top"}, home,', code)
 

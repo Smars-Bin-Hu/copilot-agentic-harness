@@ -57,6 +57,8 @@ const TASKWIN = (function () {
     const room = tall ? innerHeight : innerWidth;
     const on = shown && state.mode !== "float" && !state.max && !narrow() && room >= BOARD_MIN + SPLIT_MIN;  // too little room for both: it floats this time (the choice stays split)
     const ratio = typeof state.ratio === "number" && state.ratio > 0 && state.ratio < 1 ? state.ratio : 0.5;
+    const bar = document.querySelector(".br-top");
+    root.style.setProperty("--bar-h", (on && bar ? Math.round(bar.getBoundingClientRect().height) : 0) + "px");  // 1.9.5 (layout B): the split window starts under the top bar
     root.style.setProperty("--tw-sp", Math.round(Math.max(SPLIT_MIN, Math.min(room - BOARD_MIN, room * ratio))) + "px");
     root.classList.toggle("tw-split", on);
     root.classList.toggle("tw-tall", tall);

@@ -77,7 +77,7 @@ class TaskFramesTests(unittest.TestCase):
 class TaskWindowTests(unittest.TestCase):
     def test_lobby_and_list_open_the_window_and_a_modifier_keeps_a_browser_tab(self) -> None:
         board = source("board.js")
-        self.assertIn("if (inWindow(row)) { win.open(row.name); return; }", board)  # (front-end rework) one list: a row, its robot or its menu's Open task opens the window
+        self.assertIn('if (inWindow(row)) { win.open(row.name, at === "end" ? "live/end" : undefined); return; }', board)  # (front-end rework) one list: a row, its robot or its menu's Open task opens the window
         self.assertIn("event.metaKey || event.ctrlKey || event.shiftKey || event.altKey", board)
         self.assertIn('link.closest(".wb-root,.sa,.tw,.tw-strip,.shade")', board)  # the workbench keeps its own pane
         lobby = source("lobby.js")
@@ -110,8 +110,11 @@ class TaskWindowTests(unittest.TestCase):
         style = source("taskwin.css")
         self.assertIn("html.tw-split:not(.tw-tall):not(.en-open) body{margin-right:var(--tw-sp)}", style)
         moved = re.search(r"html\.tw-split:not\(\.tw-tall\):not\(\.en-open\) :is\(([^)]*)\)\{margin-right:var\(--tw-sp\)\}", style).group(1)
-        for name in (".sh-pill", ".hd-acct", ".hd-menu", ".dock-btn"):
-            self.assertIn(name, moved)  # the fixed controls stay on the board's side
+        for name in (".dock-btn", ".term"):
+            self.assertIn(name, moved)  # the dock and the Terminal panel stay on the board's side
+        for name in (".sh-pill", ".hd-acct"):
+            self.assertNotIn(name, moved)  # 1.9.5 (layout B): the search and the account stay in the top bar, which runs the whole width
+        self.assertIn(".br-top{width:calc(100% + var(--tw-sp))}", style)
         self.assertNotIn(",.term-toggle", moved)  # the board's Terminal button sits in the account pill: a margin on it would stretch the pill
 
     def test_the_two_places_of_settings_read_copilot_the_same_way(self) -> None:

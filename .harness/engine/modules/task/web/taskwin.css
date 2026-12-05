@@ -85,10 +85,10 @@ html.wb-lock .tw,html.wb-lock .tw-strip,html.en-open .tw,html.en-open .tw-strip,
 html.tw-full :is(.sh-pill,.hd-menu,.hm-coach,.dock-btn,.dock-panel,.hd-acct,.term-toggle){display:none!important}  /* the window fills the screen: the fixed controls would cover its bar (taskwin.js `full`) */
 /* Split (taskwin.js `layout`): the window takes the right side (a tall screen: the bottom) at --tw-sp; the board keeps the rest. The board's fixed controls move with it:
    a margin on a fixed box that has right (or bottom) set moves it by that much, so one rule moves them all without knowing their places. */
-.tw.split{left:auto!important;top:0!important;right:0!important;bottom:0!important;width:var(--tw-sp)!important;height:auto!important;border-radius:0;border:0;border-left:1px solid var(--line2);box-shadow:none}
+.tw.split{left:auto!important;top:var(--bar-h,0px)!important;right:0!important;bottom:0!important;width:var(--tw-sp)!important;height:auto!important;border-radius:0;border:0;border-left:1px solid var(--line2);box-shadow:none}
 html.tw-tall .tw.split{left:0!important;top:auto!important;width:auto!important;height:var(--tw-sp)!important;border-left:0;border-top:1px solid var(--line2)}
 .tw.split .tw-grip{display:none}
-.tw-div{position:fixed;z-index:165;top:0;bottom:0;right:calc(var(--tw-sp) - 5px);width:10px;cursor:col-resize;touch-action:none}
+.tw-div{position:fixed;z-index:165;top:var(--bar-h,0px);bottom:0;right:calc(var(--tw-sp) - 5px);width:10px;cursor:col-resize;touch-action:none}
 .tw-div::after{content:"";position:absolute;left:4px;top:50%;width:2px;height:44px;margin-top:-22px;border-radius:2px;background:var(--line2);transition:background .12s}
 .tw-div:hover::after{background:var(--soft)}
 html.tw-tall .tw-div{top:auto;left:0;right:0;bottom:calc(var(--tw-sp) - 5px);width:auto;height:10px;cursor:row-resize}
@@ -96,7 +96,9 @@ html.tw-tall .tw-div::after{left:50%;top:4px;width:44px;height:2px;margin:0 0 0 
 .tw-div[hidden]{display:none}
 html.tw-split:not(.tw-tall):not(.en-open) body{margin-right:var(--tw-sp)}
 html.tw-split.tw-tall:not(.en-open) body::after{content:"";display:block;height:var(--tw-sp)}
-html.tw-split:not(.tw-tall):not(.en-open) :is(.sh-pill,.hd-acct,body>.term-toggle,.term,.hd-menu,.hm-coach,.dock-btn,.dock-panel,.run-panel,.stopped-note,.unpaired-note){margin-right:var(--tw-sp)}
+/* 1.9.5 (layout B): the top bar runs the whole width of the window and the pane starts under it; the search, Terminal and account stay at the window's right edge, inside the bar */
+html.tw-split:not(.tw-tall):not(.en-open) .br-top{width:calc(100% + var(--tw-sp))}
+html.tw-split:not(.tw-tall):not(.en-open) :is(.term,.dock-btn,.dock-panel,.run-panel,.stopped-note,.unpaired-note){margin-right:var(--tw-sp)}
 html.tw-split:not(.tw-tall):not(.en-open) :is(.rp,.rp-bar){margin-left:calc(var(--tw-sp) / -2)}
 html.tw-split.tw-tall:not(.en-open) :is(.dock-btn,.dock-panel,.run-panel,.rp,.rp-bar,.sp-slow){margin-bottom:var(--tw-sp)}
 @media (max-width:699px){

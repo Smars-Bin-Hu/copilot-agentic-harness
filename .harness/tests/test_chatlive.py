@@ -984,7 +984,7 @@ class PageFilesTests(unittest.TestCase):
     def test_the_stream_lives_outside_the_part_that_is_drawn_again(self) -> None:
         desk = source("desk.js")
         self.assertIn("ui.live = typeof LIVE", desk)
-        self.assertIn("ui.tabs, ui.live, ui.pane", desk)
+        self.assertIn("ui.run, ui.wait, ui.live, ui.pane", desk)  # 1.9.5: the tabs are the third layer of the head
         self.assertIn("LIVE.needs(into ? cards : null)", desk)  # the cards of a wait are the same ones, moved into the stream
         self.assertIn("fill(ui.wait, into ? null : cards);", desk)
         self.assertIn("SERVE.onChange(() => pull());", desk)  # a change made from the panel redraws in place: a reload would close it

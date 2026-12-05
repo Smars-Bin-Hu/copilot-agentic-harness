@@ -6872,5 +6872,10 @@
   "desk.close.title": "关闭这个任务",
   "desk.close.todo": "TODO 的 {total} 步里有 {left} 步没勾",
   "br.menu.todo": "{n} 步没勾",
-  "br.rename.hint": "Enter 保存 · Esc 取消 · 留空：用任务名"
+  "br.rename.hint": "Enter 保存 · Esc 取消 · 留空：用任务名",
+  "desk.missing.plan.line": "不改仓库的任务不需要。",
+  "desk.actions.quiet.line": "可能在运行一个很长的步骤，或 agent host 重启过。如果是这样，请新开会话并说出任务名。",
+  "desk.wait.asking.line": "它的问题在它自己的 chat 里等：请在那里回答。",
+  "desk.busy.line": "agent 正在处理：它停下之前，这里的按钮不可用。",
+  "desk.req.unfinished.line": "还没写完：REQ.md 里 {sections} 还是模板原文。"
 }

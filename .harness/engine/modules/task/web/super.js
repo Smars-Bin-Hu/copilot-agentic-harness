@@ -895,7 +895,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const summaryOf = (item) => (item.why === "accept" && item.deliver && item.deliver.summary ? String(item.deliver.summary) : "");
     const callsOf = (item) => (item.why === "outbox" && Array.isArray(item.calls) ? item.calls.filter((one) => one && one.code) : []);  // a held call with its command: the card draws it (callRow), not the one line of the board
     const prose = (item) => Boolean(questionOf(item) || summaryOf(item) || item.why === "error");  // words, not a command: the card's text is not in the code font
-    const mainOf = (item) => (questionOf(item) ? questionOf(item).message : summaryOf(item) || (item.why === "error" ? item.detail || item.title : asksPerson(item) ? item.detail : said(item) || item.title));
+    const mainOf = (item) => (questionOf(item) ? questionOf(item).message : summaryOf(item) || (item.why === "error" ? item.detail || item.title : item.why === "stuck" && item.detail ? item.detail : asksPerson(item) ? item.detail : said(item) || item.title));
     const fullOf = (item) => (questionOf(item) ? questionOf(item).message : asksPerson(item) ? item.detail : "");
     const clampable = (item) => asksPerson(item) || prose(item);
     // 1.8.43: the card shows two lines of the task's last words, as plain text; the whole words are the task's line in the chat (`says`, drawn by sayBuild). `sumOf`: the words without Markdown marks, on one line.
@@ -1534,7 +1534,11 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       // In the centre a task's last words have no row of their own (`.sayrow` is hidden there): the card carries them, two lines, a click opens all of it.
       const say = SAYS_SHOWN.get(entry.item.id), full = say ? String(say.say.text || "") : String((one.note && one.note.said) || "");
       const said_ = firstLine(full), shownNow = String(entry.what.textContent || "");
-      const words = full.length > shownNow.length + 40 ? full : said_ && !shownNow.includes(said_) && !said_.includes(shownNow.trim()) ? said_ : "";
+      const picked = full.length > shownNow.length + 40 ? full : said_ && !shownNow.includes(said_) && !said_.includes(shownNow.trim()) ? said_ : "";
+      // 1.9.5 (U-h): words that only say again what the card shows are left out: the word of the head ("to accept" under "Accept") or the line "the agent asks to run: <command>" under that command
+      const plain = (text) => String(text || "").trim().toLowerCase().replace(/^to /, "").replace(/\u2026$/, "").trim();
+      const echoes = (text) => { const at = text.indexOf(": "), tail = plain(at > 0 && at < 40 ? text.slice(at + 2) : text); return plain(text) === plain(whyText(entry.item)) || (tail.length > 8 && shownNow.toLowerCase().includes(tail)); };
+      const words = picked.split("\n").filter((line) => line.trim() && !echoes(line.trim())).join("\n");  // line by line: a note of two lines may say the command twice
       if (words && !entry.nwords) {
         entry.nwords = h("div", {class: "sa-nwords", title: t("super.center.words.tip")});
         entry.nwords.addEventListener("click", () => entry.nwords.classList.toggle("sa-open"));

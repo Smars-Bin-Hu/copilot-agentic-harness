@@ -160,7 +160,7 @@ const LIVE = (function () {
   };
 
   // --- the nodes made once ----------------------------------------------------------------------------------------------
-  const head = h("div", {class: "lv-h"}, h("span", {class: "lv-t"}, t("desk.live.title")), h("span", {class: "sub lv-sub"}, t("desk.live.sub")));
+  const head = h("div", {class: "lv-h"}, h("span", {class: "lv-t", title: t("desk.live.sub")}, t("desk.live.title")));  // 1.9.5 (U-h): "this round of the agent's chat" is the hover of the heading
   const earlier = h("button", {type: "button", class: "lv-earlier-btn"}, t("desk.live.earlier"));
   const earlierBad = h("span", {class: "bad lv-earlier-bad", role: "alert", hidden: ""});
   const earlierLi = h("li", {class: "lv-earlier", "data-id": "~earlier", hidden: ""}, earlier, earlierBad);  // right under the person's message: the older steps appear exactly there
@@ -1521,7 +1521,8 @@ const LIVE = (function () {
     calm.dataset.sig = sig;
     const open = fresh ? h("button", {type: "button", class: "act hot live big"}, t("board.go.new")) : null;
     if (open) open.addEventListener("click", () => chatGoOn(st.task.split("/").pop()));
-    calm.replaceChildren(...[robot(), h("h3", null, title), why ? h("p", null, why) : null, open].filter(Boolean));
+    const plainWhy = Boolean(data && !data.bound && ["", "no-chat"].includes(data.why || ""));  // 1.9.5 (U-h): "No chat is linked to this task yet..." under "No chat is linked to this task" says it twice: the rest is the hover of the heading
+    calm.replaceChildren(...[robot(), h("h3", {title: plainWhy ? why : null}, title), why && !plainWhy ? h("p", null, why) : null, open].filter(Boolean));
   }
 
   function onData(data) {

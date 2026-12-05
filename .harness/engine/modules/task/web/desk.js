@@ -463,10 +463,11 @@
         h("div", {class: "md-tl-b"}, h("div", {class: "md-tl-label", "data-md-id": entry.head.id || null}, inline(entry.head.spans)), blocks(entry.body)))))];
   }
 
-  function markdown(name, empty) {
+  // 1.9.5 (U-h): an empty file says its name; what the agent will write there is the hover of that line, and only a rule the person needs stays as one short line (`line`)
+  function markdown(name, empty, line) {
     const found = doc(name);
-    if (!found) return h("div", {class: "empty-state"}, h("b", null, t("desk.missing", {file: name})), h("p", null, empty));
-    if (!found.blocks.length) return h("div", {class: "empty-state"}, h("b", null, t("desk.doc.empty")), h("p", null, empty));
+    if (!found) return h("div", {class: "empty-state"}, h("b", {title: empty || null}, t("desk.missing", {file: name})), line ? h("p", null, line) : null);
+    if (!found.blocks.length) return h("div", {class: "empty-state"}, h("b", {title: empty || null}, t("desk.doc.empty")), line ? h("p", null, line) : null);
     // The template's own words under the title ("> The handover file. A new session reads this file first...") are for the agent: folded, so the page starts with the task. Every file (front-end rework), not only TASK and REQ.
     const note = found.blocks.length > 1 && found.blocks[0].t === "h" && found.blocks[1].t === "quote";
     const rest = note ? found.blocks.slice(2) : found.blocks;
@@ -563,6 +564,9 @@
   const offersChat = (item) => ["send", "answer"].includes(item.action) && chatNew(actionRow());
   const talkButtons = (row, item) => [actionButton(row, item, "big"), offersChat(item) ? goOnButton(row.name, "big") : null];
   const hintOf = (item) => (offersChat(item) ? t("desk.hint.newchat") : item.action === "approve-promote" && desk.promote_direct ? t("desk.hint.approve-promote.kb") : t("desk.hint." + item.action.replace(" ", "-")));
+  // 1.9.5 (U-h, R2): the sentence that said beside a button what it does is the button's hover (after a reason the button is grey for, when it has one)
+  const tipped = (button, text) => { if (text) button.title = [button.title, text].filter(Boolean).join("\n"); return button; };
+  const talkTips = (row, item) => { const [main, more] = talkButtons(row, item); tipped(main, offersChat(item) ? "" : hintOf(item)); if (more) tipped(more, hintOf(item)); return [main, more]; };
   const canAct = () => desk.status === "open" && !desk.past && !saved;
 
   // --- the model mark, the context ring and the open-connections mark of the head (1.9.2: U1, N6, U2; R8) ----------------------------------------------------------------------
@@ -1050,7 +1054,7 @@
   // A light or medium task has no wait card for the requirement, so the button is here, on the tab where it is read (1.7.20).
   function reqOffer() {
     const item = desk.tier === "full" ? null : desk.actions.find((one) => one.action === "confirm-req");
-    return item && canAct() ? h("div", {class: "tk-act"}, actionButton(actionRow(), item), h("p", {class: "hint"}, hintOf(item))) : null;
+    return item && canAct() ? h("div", {class: "tk-act"}, tipped(actionButton(actionRow(), item), hintOf(item))) : null;
   }
 
   const defectSync = () => { const go = h("button", {type: "button", class: "act kb-mini"}, t("desk.test.defects.sync")); go.addEventListener("click", () => TERM.run("harness task defects sync --task " + desk.name)); return go; };
@@ -1301,16 +1305,17 @@
 
   // What the card says when no button is the point: put aside, waiting for a word in VS Code, nobody on it, or really nothing.
   function quiet() {
-    if (desk.paused_since) return {title: t("desk.actions.paused"), hint: t("desk.actions.paused.hint")};
+    if (desk.paused_since) return {title: t("desk.actions.paused"), hint: "", tip: t("desk.actions.paused.hint")};  // 1.9.5 (U-h): the heading says it; the rest is its hover
     const why = desk.waiting_why;
     if (desk.waiting && (["stopped", "cancelled", "autorun", "tests", "run", "commit", "asking"].includes(why) || why.startsWith("go-"))) {
       const handed = desk.handoff || {};
       const form = served() && (why === "tests" || why === "run");  // the page has the form for the results: no message to teach (the form says it)
-      return {title: desk.waiting.charAt(0).toUpperCase() + desk.waiting.slice(1), hint: t("desk.wait." + why + (form ? ".form" : ""), {env: handed.env || "", what: handed.detail || "", branch: desk.branch || ""}),
+      const words = t("desk.wait." + why + (form ? ".form" : ""), {env: handed.env || "", what: handed.detail || "", branch: desk.branch || ""});
+      return {title: desk.waiting.charAt(0).toUpperCase() + desk.waiting.slice(1), hint: why === "stopped" ? "" : words, tip: why === "stopped" ? words : "",  // 1.9.5 (U-h): "Read what the agent wrote and answer it" is what the Answer button already says; the others are what to do and stay
         prompt: why.startsWith("go-") ? t("desk.go." + why.slice(3) + (why === "go-req" ? REQ_NEXT(desk.kind) : "")) : form ? "" : why === "tests" ? t("desk.tests.prompt") : why === "run" ? t("desk.run.prompt", {env: handed.env || ""}) : ""};
     }
     if (desk.state === "unheld") return {title: t("desk.actions.unheld"), hint: t("desk.actions.unheld.hint"), prompt: t("desk.unheld.prompt", {name: desk.name})};
-    if (stateOf(desk, served()) === "quiet") return {title: t("desk.actions.quiet"), hint: t("desk.actions.quiet.hint")};
+    if (stateOf(desk, served()) === "quiet") return {title: t("desk.actions.quiet"), hint: t("desk.actions.quiet.line"), tip: t("desk.actions.quiet.hint")};  // 1.9.5 (U-h): one line (what to do); the whole reading is the hover
     if (desk.waiting) return {title: desk.waiting.charAt(0).toUpperCase() + desk.waiting.slice(1), hint: ""};  // a reason with no card of its own: never "nothing waits" (B62)
     return {none: true};  // 1.9.5: a task with nothing waiting says nothing (it was "Nothing waits for you")
   }
@@ -1401,13 +1406,13 @@
   const needItems = () => desk.actions.filter((item) => !isOptional(item) && !TALK.includes(item.action));  // steer and stop are not a wait: they are on the Live tab
   const needsCard = () => canAct() && Boolean(needItems().length || desk.waiting || desk.paused_since || desk.state === "unheld");
 
-  const askNote = () => (desk.waiting_why === "asking" && (desk.outbox || []).length ? h("p", {class: "hint"}, t("desk.wait.asking")) : null);  // a held call's card is up; the question is the other thing the person owes. Every held card says it (1.7.24)
+  const askNote = () => (desk.waiting_why === "asking" && (desk.outbox || []).length ? h("p", {class: "hint", title: t("desk.wait.asking")}, t("desk.wait.asking.line")) : null);  // a held call's card is up; the question is the other thing the person owes. Every held card says it (1.7.24)
 
   function waitNotes(without) {
     return [
       askNote(),
       desk.plan_after_req && desk.waiting_why === "req" ? h("p", {class: "hint"}, t("desk.plan.after_req")) : null,
-      desk.state === "working" && served() && !without ? h("p", {class: "hint"}, t(desk.chat && desk.chat.bound ? "desk.busy.note" : "desk.busy.note.nochat")) : null,
+      desk.state === "working" && served() && !without ? h("p", {class: "hint", title: t(desk.chat && desk.chat.bound ? "desk.busy.note" : "desk.busy.note.nochat")}, t("desk.busy.line")) : null,
       desk.state === "waiting" && !desk.held && !chatNew(actionRow()) ? h("p", {class: "hint"}, t("desk.unheld.note")) : null,
     ];
   }
@@ -1502,8 +1507,8 @@
     return h("section", {class: "tk-need"},
       h("div", {class: "tk-need-h"}, h("div", {class: "tk-need-t"}, h("h2", {title: idle && idle.tip || null}, idle ? idle.title : t("desk.actions.title")), askBubble()), items.length || desk.waiting ? waitedLine() : null),
       notes,
-      idle ? [idle.tip ? null : h("p", {class: "hint"}, idle.hint), resumeButton(), idle.prompt ? promptLine(idle.prompt) : null, jump]
-        : h("div", {class: "tk-acts"}, items.map((item) => h("div", {class: "tk-act"}, talkButtons(row, item), h("p", {class: "hint"}, hintOf(item)), ["question", "confirm"].includes(item.action) && desk.ask && served() ? h("div", {class: "tk-asked"}, askCard().build()) : null))));  // what the chat asks is on the card, not only behind the bubble (1.7.38, C11 T2-13)
+      idle ? [idle.hint ? h("p", {class: "hint"}, idle.hint) : null, resumeButton(), idle.prompt ? promptLine(idle.prompt) : null, jump]
+        : h("div", {class: "tk-acts"}, items.map((item) => h("div", {class: "tk-act"}, talkTips(row, item), ["question", "confirm"].includes(item.action) && desk.ask && served() ? h("div", {class: "tk-asked"}, askCard().build()) : null))));  // what the chat asks is on the card, not only behind the bubble (1.7.38, C11 T2-13)
   }
 
   // --- starting, late, error (1.8.5) -----------------------------------------------------------------------------------------------
@@ -1842,10 +1847,11 @@
       open.dataset.tip = tip;
       return open;
     });
+    const scopeNote = item.git || item.term ? t("desk.git.once", {minutes: TELL_MINUTES}) : t("desk.outbox.same_as");
     const arm = () => {
       yes.disabled = !ready_();
       yes.textContent = working() ? t("board.serve.working") : t("desk.outbox.approve");
-      yes.title = ready_() || !can ? "" : viewedCalls.has(item.code) ? t("desk.outbox.type_code") : t("desk.outbox.view_first");
+      yes.title = [ready_() || !can ? "" : viewedCalls.has(item.code) ? t("desk.outbox.type_code") : t("desk.outbox.view_first"), scopeNote].filter(Boolean).join("\n");  // 1.9.5 (U-h): "the approval is for this exact command only" is the hover of Approve, not a line beside the buttons
       opens.forEach((open) => { open.disabled = !ready_(); open.title = ready_() || !can ? open.dataset.tip : yes.title; });
       view.classList.toggle("pulse", can && !gone && !viewedCalls.has(item.code));
       input.classList.toggle("pulse", can && !gone && viewedCalls.has(item.code) && !input.value.trim());
@@ -1926,7 +1932,7 @@
     const peek = item.command.length > 110 ? item.command.slice(0, 110) + "…" : item.command;
     const words = Boolean(item.say || item.body);  // the type says it in words: the card shows that and folds the command
     const card = h("section", {class: "tk-need tk-call" + (gone ? " moved" : " strong"), "data-action": "approve-action", "data-code": item.code},
-      h("div", {class: "tk-need-h"}, tag(t(gone ? "desk.outbox.moved" : item.git ? (item.git.push ? "desk.git.tag.push" : "desk.git.tag") : item.term ? "task.waiting.outbox.terminal" : "task.waiting.outbox"), gone ? "" : "hot"), h("span", {class: "sub", title: [item.draft ? t("desk.outbox.draft.tip", {file: item.draft}) : "", timeFull(item.created_at)].filter(Boolean).join("\n") || null}, t("desk.outbox.since", {at: timeWords(item.created_at)}))),  // the draft's file name is on hover, not on the card (1.7.26)
+      h("div", {class: "tk-need-h"}, tipped(tag(t(gone ? "desk.outbox.moved" : item.git ? (item.git.push ? "desk.git.tag.push" : "desk.git.tag") : item.term ? "task.waiting.outbox.terminal" : "task.waiting.outbox"), gone ? "" : "hot"), gone ? t("desk.outbox.moved.note") : ""), h("span", {class: "sub", title: [item.draft ? t("desk.outbox.draft.tip", {file: item.draft}) : "", timeFull(item.created_at)].filter(Boolean).join("\n") || null}, t("desk.outbox.since", {at: timeWords(item.created_at)}))),  // the draft's file name is on hover, not on the card (1.7.26)
       sayLine(item),
       callFacts(item),
       noteLine(item),  // 1.9.4: the warning a type puts under the facts (a merge runs its target's pipeline)
@@ -1934,10 +1940,10 @@
       manyWrites(item) ? null : bodyBlock(item),
       typeof STMTS !== "undefined" ? STMTS.block(item.stmts) : null,  // F3 AP: the statements of a call that carries many, each judged by its type's lists
       item.git || item.term ? gitCommand(item) : words ? rawFold(item) : item.command.includes("\n") ? h("div", {class: "tk-cmd-peek multi"}, h("pre", {class: "tk-cmd-lines", tabindex: "0"}, item.command)) : h("div", {class: "tk-cmd-peek"}, h("code", null, peek)),  // 1.9.2 (F1b): a command of several lines is shown with its line breaks, scrolling, never cut: a line break is not a space in a shell, and what the person reads is what runs
-      gone ? h("p", {class: "hint"}, t("desk.outbox.moved.note")) : item.agent === "wait" || item.agent === "ended" ? h("p", {class: "sub tk-agent", "data-agent": item.agent}, t("desk.outbox.agent." + item.agent)) : null,  // 1.7.38: where the agent stands: it waits here, or it stopped on this call
+      item.agent === "wait" || item.agent === "ended" ? h("p", {class: "sub tk-agent", "data-agent": item.agent}, t("desk.outbox.agent." + item.agent)) : null,  // 1.7.38: where the agent stands: it waits here, or it stopped on this call
       stuckNote(item),
       notes,
-      h("div", {class: "tk-need-go tk-call-go dz-slot"}, view, h("span", {class: "tk-code-in"}, h("span", {class: "sub"}, t("board.serve.code")), input, yes), ...opens, no, h("span", {class: "sub"}, item.git || item.term ? t("desk.git.once", {minutes: TELL_MINUTES}) : t("desk.outbox.same_as")), reasonBox, said));  // View first in the row: the eye goes View, code, Approve
+      h("div", {class: "tk-need-go tk-call-go dz-slot"}, view, h("span", {class: "tk-code-in"}, h("span", {class: "sub"}, t("board.serve.code")), input, yes), ...opens, no, reasonBox, said));  // View first in the row: the eye goes View, code, Approve
     if (can) {  // a saved copy has no store and no intent.js
       INTENT.collapse(card, desk.name, "approve", item.code);  // a decision on its way (this page's press, or a drawing made meanwhile): the card is one line, "Sent: Approve" (intent.js)
       INTENT.collapse(card, desk.name, "dismiss", item.code);
@@ -1963,11 +1969,11 @@
   }
   function livePlain() {
     if (desk.past || saved) return null;
-    if (desk.status !== "open") return h("div", null, unsentNotes(), h("p", {class: "hint top"}, t(desk.status === "new" ? (desk.state === "broken" ? "desk.actions.broken" : "desk.actions.new") : "desk.actions.closed")), typeof ROUNDS !== "undefined" ? ROUNDS.node : null);  // the stream is hidden here; the rounds can still be read
+    if (desk.status !== "open") return h("div", null, unsentNotes(), desk.status === "new" ? h("p", {class: "hint top"}, t(desk.state === "broken" ? "desk.actions.broken" : "desk.actions.new")) : null, typeof ROUNDS !== "undefined" ? ROUNDS.node : null);  // the stream is hidden here; the rounds can still be read
     if (needsCard() || startingNow() || errorNow()) return null;  // the card of the start, or the red bar, says it
     const idle = quiet();
     if (idle.none) return h("div", null, waitNotes(true));  // 1.9.5: nothing to say and nothing to decide: no "Nothing waits for you" heading (the list's state word says it); only the notes that may still stand
-    return h("section", {class: "tk-quiet"}, h("h2", null, idle.title), h("p", {class: "hint"}, idle.hint), resumeButton(), idle.prompt ? promptLine(idle.prompt) : null, waitNotes(false));
+    return h("section", {class: "tk-quiet"}, h("h2", {title: idle.tip || null}, idle.title), idle.hint ? h("p", {class: "hint"}, idle.hint) : null, resumeButton(), idle.prompt ? promptLine(idle.prompt) : null, waitNotes(false));
   }
 
   // --- the Live tab --------------------------------------------------------------------------------------------------------
@@ -1977,7 +1983,6 @@
   const hasStream = () => typeof LIVE !== "undefined" && served() && !desk.past && desk.status === "open";
   function livePane() {
     const parts = [];
-    parts.push(hasStream() ? null : h("p", {class: "hint top"}, t("desk.live.hint")));
     parts.push(livePlain());
     if (served() && canAct() && ["tests", "run"].includes(desk.waiting_why)) parts.push(resultForm());
     return parts;
@@ -2054,6 +2059,16 @@
     return {name};
   }
   const tabText = (info) => info.name + (info.count ? " " + info.count : "") + (info.loading ? " " + t("desk.loading") : "") + (info.bang ? " !" : "");
+  // 1.9.5 (U-h, R2): what a tab is for is its hover, not a line at the top of its pane. The pane starts with what is in it.
+  function tabTip(tab) {
+    if (tab === "live") return [t("desk.live.hint"), t("desk.live.sub"), desk.status === "closed" ? t("desk.actions.closed") : ""].filter(Boolean).join("\n");
+    if (tab === "overview") return t("desk.overview.hint") + (doc("REQ.md") ? " " + t("desk.overview.req") : "");
+    const keys = {req: "desk.req.hint", design: "desk.design.hint", rca: "desk.rca.hint", plan: "desk.plan.hint", log: "desk.log.hint", history: "desk.history.hint", review: "desk.review.hint", test: "desk.test.hint", intake: "desk.intake.hint"};
+    if (keys[tab]) return t(keys[tab]);
+    if (tab === "trace") return t("desk.trace.hint") + "\n" + t("desk.trace.hint.tree");
+    if (tab === "files") return t(changeable() ? "desk.files.hint.edit" : "desk.files.hint");
+    return "";
+  }
   const countMark = (info) => (info.loading ? h("span", {class: "tk-n tk-keep tk-n-wait"}, spinner()) : info.count ? h("span", {class: "tk-n" + (loader ? " tk-keep" : "")}, info.count) : null);  // 1.9.x parts: the width of a count is kept while a spinner stands in its place
 
   // The groups that have a tab to show: {id, tabs (the visible ones), single (a group of one goes straight to its tab)}.
@@ -2071,8 +2086,8 @@
       const info = single ? infos[0] : {name: groupName(group.id), bang: infos.some((item) => item.bang), bangTip: (infos.find((item) => item.bang) || {}).bangTip};
       const on = group.id === open.id;
       const target = single ? group.tabs[0] : (group.tabs.includes(lastTab[group.id]) ? lastTab[group.id] : group.tabs[0]);
-      const summary = single ? tabText(infos[0]) : t("desk.tab.group", {group: info.name, tabs: infos.map(tabText).join(", ")});
-      const button = h("button", {type: "button", role: "tab", class: "tk-tab" + (on ? " on" : "") + (single ? "" : " has-sub"), "aria-selected": on ? "true" : "false", tabindex: on ? "0" : "-1", "data-key": "g:" + group.id, title: summary, "aria-label": summary},
+      const summary = single ? [tabText(infos[0]), tabTip(group.tabs[0])].filter(Boolean).join("\n") : t("desk.tab.group", {group: info.name, tabs: infos.map(tabText).join(", ")});
+      const button = h("button", {type: "button", role: "tab", class: "tk-tab" + (on ? " on" : "") + (single ? "" : " has-sub"), "aria-selected": on ? "true" : "false", tabindex: on ? "0" : "-1", "data-key": "g:" + group.id, title: summary, "aria-label": single ? tabText(infos[0]) : summary},
         info.name, countMark(info), info.bang ? h("i", {class: "tk-bang", title: info.bangTip || t("desk.tab.bang")}) : null);
       button.addEventListener("click", () => goTab(on && !single ? current : target));
       return button;
@@ -2083,7 +2098,7 @@
       rows.push(h("div", {class: "tk-sub", role: "tablist", "aria-label": groupName(here.id)}, here.tabs.map((tab) => {
         const info = tabInfo(tab);
         const on = tab === current;
-        const button = h("button", {type: "button", role: "tab", class: "tk-tab" + (on ? " on" : ""), "aria-selected": on ? "true" : "false", tabindex: on ? "0" : "-1", "data-key": "t:" + tab, "aria-label": tabText(info)},
+        const button = h("button", {type: "button", role: "tab", class: "tk-tab" + (on ? " on" : ""), "aria-selected": on ? "true" : "false", tabindex: on ? "0" : "-1", "data-key": "t:" + tab, "aria-label": tabText(info), title: tabTip(tab) || null},
           info.name, countMark(info), info.bang ? h("i", {class: "tk-bang", title: info.bangTip || t("desk.tab.bang")}) : null);
         button.addEventListener("click", () => goTab(tab));
         return button;
@@ -2117,7 +2132,7 @@
   function review() {
     const r = desk.review;
     const later = !desk.past && r.after;
-    const parts = [h("p", {class: "hint top"}, t("desk.review.hint"))];
+    const parts = [];
     if (later && !r.n && !r.rounds.length) parts.push(h("p", {class: "sub"}, t("desk.review.task.none")));  // only checks after the close: the task itself ran none
     else {
       parts.push(h("div", {class: "review-sum"},
@@ -2225,7 +2240,7 @@
 
   function testing() {
     const x = desk.test;
-    const parts = [h("p", {class: "hint top"}, t("desk.test.hint"))];
+    const parts = [];
     const split = x.guide ? guideParts(x.guide, x.envs) : null;
     const cut = x.guide && x.guide.cut ? h("p", {class: "sub"}, t("desk.cut")) : null;
     const mark = (env) => env.state === "done" ? "✓" : env.state === "failed" ? "✗" : env.waits ? "●" : "○";
@@ -2608,7 +2623,7 @@
     const head = open ? h("div", {class: "round-head files-head"}, h("strong", null, open.path), " ", h("span", {class: "sub"}, size(open.size)),
       may && !editing && !roundDir(open.path) ? h("span", {class: "files-tools on"}, textual ? smallButton(t("desk.files.edit"), () => editFile(open)) : null,
         fixed(open.path, false) ? null : [smallButton(t("desk.files.rename"), () => renameFile(open.path)), smallButton(t("desk.files.delete"), () => deleteFile(open.path), "", "danger")]) : null) : null;
-    return [h("p", {class: "hint top"}, t(may ? "desk.files.hint.edit" : "desk.files.hint")), may && working ? h("p", {class: "hint"}, t("desk.files.busy")) : null,
+    return [may && working ? h("p", {class: "hint"}, t("desk.files.busy")) : null,
       h("div", {class: "files"}, h("nav", {class: "files-list", "data-keep": "files-list"}, tools, list),
         h("div", {class: "files-view"}, head, !editing && fileEdit.error && fileEdit.path === "" ? h("div", {class: "bad"}, SERVE.reasons(fileEdit.error)) : null,
           open ? (editing ? fileEditor(open) : fileView(open)) : h("p", {class: "sub"}, t("desk.files.none"))))];
@@ -2848,7 +2863,7 @@
 
   function intakeTab() {
     const x = desk.intake;
-    const parts = [h("p", {class: "hint top"}, t("desk.intake.hint"))];
+    const parts = [];
     const pick = h("input", {type: "file", accept: UPLOAD_TYPES, multiple: "", style: "display:none"});
     pick.addEventListener("change", () => intakeAdd(pick.files));
     const chooser = h("button", {type: "button", class: "act", disabled: intake.busy ? "" : null}, intake.busy ? t("desk.intake.working") : t("desk.intake.add"));
@@ -3229,10 +3244,10 @@
       const only = h("button", {type: "button", class: "act tr-only" + (onlyOutside ? " on" : ""), title: t(onlyOutside ? "desk.trace.only.off" : "desk.trace.only.tip"), "aria-pressed": onlyOutside ? "true" : "false"}, "\u21c4");
       only.addEventListener("click", () => { onlyOutside = !onlyOutside; draw(true); });
       const shown = onlyOutside ? tree.prompts.map((node) => ({...node, rows: node.rows.filter(outsideRow), cut: 0})).filter((node) => node.rows.length) : tree.prompts;
-      return [h("div", {class: "tr-bar"}, h("p", {class: "hint top"}, t("desk.trace.hint.tree")), only), notes, traceStats(tree.stats), traceProblems(tree),
+      return [h("div", {class: "tr-bar"}, only), notes, traceStats(tree.stats), traceProblems(tree),
         shown.length ? h("div", {class: "tr-tree"}, shown.map((node, index) => promptNode(node, index === 0))) : h("p", {class: "sub"}, t("desk.trace.only.none"))];
     }
-    return [h("p", {class: "hint top"}, t("desk.trace.hint")), notes, h("ol", {class: "timeline trace"}, found.entries.slice().reverse().map(traceRow)), found.cut ? h("p", {class: "sub"}, t("desk.trace.cut", {count: found.cut})) : null];
+    return [notes, h("ol", {class: "timeline trace"}, found.entries.slice().reverse().map(traceRow)), found.cut ? h("p", {class: "sub"}, t("desk.trace.cut", {count: found.cut})) : null];
   }
 
   function openDoc(name) {
@@ -3283,14 +3298,14 @@
     if (loader && !desk.past && (routeWait || loader.loading(current))) return loadingBody();  // 1.9.x parts: not "nothing here" but "not here yet"
     if (current === "live") return livePane();
     if (current === "overview") {
-      return [h("p", {class: "hint top"}, t("desk.overview.hint") + (doc("REQ.md") ? " " + t("desk.overview.req") : "")), markdown("TASK.md", t("desk.missing.task"))];
+      return [markdown("TASK.md", t("desk.missing.task"))];
     }
-    if (current === "req") return [reqOffer(), reqApproval(), desk.req_sections.length ? h("p", {class: "hint bad"}, t("desk.req.unfinished", {sections: desk.req_sections.join(", ")})) : null, h("p", {class: "hint top"}, t("desk.req.hint")), markdown("REQ.md", t("desk.missing.req"))];
-    if (current === "design") return [h("p", {class: "hint top"}, t("desk.design.hint")), markdown(FILES.design, t("desk.missing.design"))];
-    if (current === "rca") return [h("p", {class: "hint top"}, t("desk.rca.hint")), markdown(FILES.rca, t("desk.missing.rca"))];
-    if (current === "plan") return [h("p", {class: "hint top"}, t("desk.plan.hint")), planApproval(), markdown("PLAN.md", t("desk.missing.plan"))];
+    if (current === "req") return [reqOffer(), reqApproval(), desk.req_sections.length ? h("p", {class: "hint bad", title: t("desk.req.unfinished", {sections: desk.req_sections.join(", ")})}, t("desk.req.unfinished.line", {sections: desk.req_sections.join(", ")})) : null, markdown("REQ.md", t("desk.missing.req"))];
+    if (current === "design") return [markdown(FILES.design, t("desk.missing.design"))];
+    if (current === "rca") return [markdown(FILES.rca, t("desk.missing.rca"))];
+    if (current === "plan") return [planApproval(), markdown("PLAN.md", t("desk.missing.plan"), t("desk.missing.plan.line"))];
     if (current === "todo") return [progress(), markdown("TODO.md", t("desk.missing.todo"))];
-    if (current === "log") return [h("p", {class: "hint top"}, t("desk.log.hint")), markdown("LOG.md", t("desk.missing.log"))];
+    if (current === "log") return [markdown("LOG.md", t("desk.missing.log"))];
     if (current === "changes") return changes();
     if (current === "review") return review();
     if (current === "test" && desk.test) return testing();
@@ -3299,7 +3314,7 @@
     if (current === "files") return filesTab();
     if (current === "intake") return intakeTab();
     if (current === "trace") return trace();
-    if (current === "history") return [h("p", {class: "hint top"}, t("desk.history.hint")), timeline()];
+    if (current === "history") return timeline();
     const docs = extra();
     const name = docs.some((item) => item.name === other) ? other : (docs[0] || {}).name;
     return [h("div", {class: "doc-list"}, docs.map((item) => {

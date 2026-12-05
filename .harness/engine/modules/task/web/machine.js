@@ -91,10 +91,11 @@ const MACHINE = (function () {
     const hostMark = h("span", {class: "sv-own", hidden: ""}, t("machine.recipe.mark"));
     const proxyMark = h("span", {class: "sv-own", hidden: ""}, t("machine.recipe.mark"));
     const part = (key, title, ...nodes) => h("section", {class: "tl-part", "data-part": key}, h("h3", {class: "mc-h"}, title), ...nodes);
+    const hover = (section, text) => { section.querySelector(".mc-h").title = text; return section; };  // 1.9.5 (U-h): the line under a heading that explains it is the heading's hover
     const body = [part("programs", [t("machine.prog.title"), " ", info("machine.prog.tip")], progs, said),
-      stacked ? part("network", opts.title || t("machine.net.title"), h("div", {class: "st-bundle"}, caState), h("div", {class: "sv-fields"}, field(t("machine.ca.host"), host, hostMark), field(t("machine.ca.proxy"), proxy, proxyMark)), h("p", {class: "tl-gsub"}, t("machine.net.lead")), h("div", {class: "st-bacts"}, make, drop), h("div", {class: "sv-acts"}, caSaid))
-      : part("network", [(opts && opts.bare) ? null : [t("machine.net.title"), " "], info("machine.ca.lead.short"), " ", caState], h("p", {class: "tl-gsub"}, t("machine.net.lead")), h("div", {class: "sv-fields"}, field(t("machine.ca.host"), host, hostMark), field(t("machine.ca.proxy"), proxy, proxyMark)), h("div", {class: "sv-acts"}, make, drop, caSaid)),
-      part("mcp", ["MCP ", info("machine.mcp.tip")], mcp, h("p", {class: "tl-gsub"}, t("machine.mcp.when")))];
+      stacked ? hover(part("network", opts.title || t("machine.net.title"), h("div", {class: "st-bundle"}, caState), h("div", {class: "sv-fields"}, field(t("machine.ca.host"), host, hostMark), field(t("machine.ca.proxy"), proxy, proxyMark)), h("div", {class: "st-bacts"}, make, drop), h("div", {class: "sv-acts"}, caSaid)), t("machine.net.lead"))
+      : hover(part("network", [(opts && opts.bare) ? null : [t("machine.net.title"), " "], info("machine.ca.lead.short"), " ", caState], h("div", {class: "sv-fields"}, field(t("machine.ca.host"), host, hostMark), field(t("machine.ca.proxy"), proxy, proxyMark)), h("div", {class: "sv-acts"}, make, drop, caSaid)), t("machine.net.lead")),
+      hover(part("mcp", ["MCP ", info("machine.mcp.tip")], mcp), t("machine.mcp.when"))];
     const paint = (state) => {
       progs.replaceChildren(...programsBlock(state, (next) => { paint(next); }, said));
       const note = hostNote(state);

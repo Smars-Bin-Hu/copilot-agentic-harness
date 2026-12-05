@@ -246,6 +246,21 @@ function waitTip(row) {
   return row.waiting_why === "asking" && Object.prototype.hasOwnProperty.call(TEXT, "desk.wait.asking") ? t("desk.wait.asking") : "";
 }
 // 1.8.5: a small turning circle (CSS, still under reduced motion), for "starting", "being created" and a button whose request has not come back.
+const stepClock = (secs) => Math.floor(secs / 60) + ":" + String(secs % 60).padStart(2, "0");
+// 1.9.5 (start steps, variant B "Segments"): the one look of the start steps of a new chat, in the Starting card (desk.js), the Just made row and the lobby (lobby.js `makingMarks`). A short bar per step, done grey, the
+// current one white (ink) and alive (a quiet sweep, off with `html.lite` and reduced motion), the short label under it (the card) or beside it (the row); the long sentence and the step's place are the step's hover.
+// `at`: the index of the current step; `mode`: run, or slow (amber); `o.small`: bars only, for a row; `o.secs`: how long the current step has run (when it is known).
+function stepsNode(names, at, o) {
+  o = o || {};
+  const list = h("ol", {class: "stp" + (o.small ? " sm" : ""), "aria-label": t("waits.step.label")});
+  names.forEach((name, index) => {
+    const state = index < at ? "done" : index === at ? "cur" : "todo";
+    const note = state === "done" ? t("waits.step.done") : state === "todo" ? t("waits.step.todo") : (o.secs !== null && o.secs !== undefined ? t("waits.stage.since", {time: stepClock(o.secs)}) : "");
+    const tip = [t("waits.stage." + name), t("waits.step.n", {n: index + 1, total: names.length}) + (note ? ". " + note : ""), state === "cur" && o.mode === "slow" ? t("waits.stage.slow", {min: Math.max(3, Math.floor((o.secs || 0) / 60))}) : ""].filter(Boolean).join("\n");
+    list.append(h("li", {class: "s " + state + (state === "cur" && o.mode === "slow" ? " slow" : ""), title: tip, "data-step": name}, h("span", {class: "m"}), o.small ? null : h("span", {class: "t"}, state === "done" && typeof uiIcon === "function" ? h("span", {class: "stp-tick", "aria-hidden": "true"}, uiIcon("check", 12)) : null, t("waits.step." + name))));
+  });
+  return list;
+}
 function spinner(extra) { return h("span", {class: "spin" + (extra ? " " + extra : ""), "aria-hidden": "true"}); }
 // 1.8.5: a task's display name (`title`, set on its page) or its name; the hover of a display name says the task's name, which the agent and the commands use.
 function shownName(row) { return String((row && (row.title || row.label)) || (row && (row.name || row.task)) || ""); }

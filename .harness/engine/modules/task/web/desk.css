@@ -239,7 +239,7 @@ html.lite .tk-call .pulse{animation:none}@media (prefers-reduced-motion:reduce){
 .tk-name-err{flex:1 1 100%;font-size:12.5px;overflow-wrap:anywhere}
 .tk-starting{background:var(--card)}
 .tk-starting .tk-need-t{gap:8px}
-.tk-start-steps{margin:2px 0 0;font-size:12.5px;line-height:1.5;color:var(--soft);overflow-wrap:anywhere}.tk-start-steps .on{color:var(--ink);font-weight:600}.tk-start-steps span{white-space:nowrap}  /* 1.8.50: the steps of a new chat */
+.tk-start-steps{margin:6px 0 0}  /* 1.8.50: the steps of a new chat; 1.9.5: the segments (ui.css `.stp`) */
 .tk-late{border-color:var(--hot-line);border-left:3px solid var(--hot-dot);background:var(--hot-bg)}
 .tk-late .tk-need-h b{color:var(--hot)}
 .tk-err{margin:0;padding:10px 16px;border-bottom:1px solid var(--bad-line);border-left:3px solid var(--bad);background:var(--bad-bg);color:var(--bad)}
@@ -372,7 +372,10 @@ html.embed pre{overflow-x:auto}
 .tk-stagebar{display:inline-flex;align-items:center;gap:8px;cursor:default;border-radius:6px}
 .tk-stagebar:focus-visible{outline:2px solid var(--line2);outline-offset:3px}
 .tk-segs{display:inline-flex;gap:3px}
-.tk-segs i{display:block;width:22px;height:5px;border-radius:3px;background:var(--track)}
+.tk-segs i{display:block;position:relative;overflow:hidden;width:22px;height:5px;border-radius:3px;background:var(--track)}
+.tk-segs i.k-run::after,.tk-segs i.k-wait::after,.tk-segs i.k-now::after{content:"";position:absolute;inset:0;width:40%;background:linear-gradient(90deg,transparent,rgba(255,255,255,.7),transparent);animation:stp-sweep 1.5s ease-in-out infinite}  /* 1.9.5: the current stage is alive, as the current start step (ui.css `.stp`) */
+html[data-theme="dark"] .tk-segs i.k-run::after,html[data-theme="dark"] .tk-segs i.k-wait::after,html[data-theme="dark"] .tk-segs i.k-now::after{background:linear-gradient(90deg,transparent,rgba(0,0,0,.35),transparent)}
+html.lite .tk-segs i::after{animation:none}@media (prefers-reduced-motion:reduce){.tk-segs i::after{animation:none}}
 .tk-segs i.k-done{background:var(--good-dot)}.tk-segs i.k-run{background:var(--good-dot);opacity:.55}.tk-segs i.k-wait{background:var(--hot-dot)}.tk-segs i.k-bad{background:var(--bad)}.tk-segs i.k-now{background:var(--soft);opacity:.6}
 .tk-stage-n{color:var(--soft);font-size:12.5px;white-space:nowrap}
 .tk-revmark{display:inline-flex;gap:2px}.tk-revmark i{width:6px;height:6px;border-radius:50%;background:var(--track)}.tk-revmark i.k-done{background:var(--good-dot)}.tk-revmark i.k-fail{background:var(--bad)}.tk-revmark i.k-run{background:var(--run)}

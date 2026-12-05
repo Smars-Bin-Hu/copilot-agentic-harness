@@ -376,6 +376,7 @@ body.st-open .sh-pill,body.st-open .hd-menu,body.st-open .dock-btn{opacity:0;poi
 .act.hot.live.sv-red:hover{filter:brightness(.95)}
 /* the Undo line: bottom centre, one at a time, 10 s (RULES 10, 14) */
 .sv-undo{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:400;display:flex;align-items:center;gap:12px;max-width:calc(100vw - 24px);padding:8px 8px 8px 16px;border-radius:12px;background:var(--btn);color:var(--btn-ink);box-shadow:var(--shadow);font-size:13px}
+html.has-reply .sv-undo{bottom:76px}  /* 1.9.5 (U-d): above the Say something bar, which never steps aside */
 .sv-undo-t{min-width:0;overflow-wrap:anywhere}
 .sv-undo-t.bad{color:#ffd2cc}
 .sv-undo .act{gap:6px;margin:0;border-color:transparent;color:var(--btn-ink);background:rgba(255,255,255,.12)}

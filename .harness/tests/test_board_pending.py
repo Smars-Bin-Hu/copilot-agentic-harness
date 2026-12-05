@@ -95,7 +95,7 @@ const draw = () => drawn.push({rows: rows.map((r) => r.name), making: making.map
 const paintStamp = () => {}, paintSpace = () => {}, paintFound = () => {}, paintElsewhere = () => {}, closeMenu = () => {};
 const SHELL = {vs() {}}, CHAT = {seen() {}, create(preset) { created.push(preset); }}, superView = null, workbench = null, app = {};
 const pollEvery = () => {};
-const when = (x) => String(x), timeWords = (x) => String(x), timeSpan = (x) => String(x), spinner = () => h("i", {class: "spin"}), Status = {clock() {}};
+const when = (x) => String(x), timeWords = (x) => String(x), timeSpan = (x) => String(x), spinner = () => h("i", {class: "spin"}), stepsNode = () => h("ol", {class: "stp"}), Status = {clock() {}};
 """
 
 

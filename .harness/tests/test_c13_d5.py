@@ -40,7 +40,7 @@ class VerbInChineseOnlyTests(HarnessTestCase):
         class Action:
             system, env, verb, file = "finance", "IST", "write", "x.sql"
 
-        for text in (rules.external_denied(Action, "sqlcmd -Q x"), rules.external_task(Action, "sqlcmd -Q x"), rules.external_human(Action, "sqlcmd -Q x")):
+        for text in (rules.external_denied(Action, "sqlcmd -Q x"), rules.external_task(Action, "sqlcmd -Q x")):
             self.assertIn("「写」", text)
             self.assertNotIn("write", text)
 

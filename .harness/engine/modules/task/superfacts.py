@@ -15,7 +15,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Dict, List
 
-from core import config, gitcard, messages, outbox, redact, tasks
+from core import config, gitcard, messages, outbox, redact, tasks, termcard
 
 from . import tasklife, taskdesk
 
@@ -42,6 +42,8 @@ def calls_of(root: Path, task: str) -> List[Dict[str, Any]]:
         try:
             if gitcard.is_git(item):
                 said = gitcard.line(item)  # 1.9.4 (G): what it does, the repository, the branch: the same title as the card, with where
+            elif termcard.is_terminal(item):
+                said = termcard.line(item)  # 1.9.4 (step 4): what the command does, then the folder
             else:
                 words = taskdesk.call_words(str(item["command"]), systems.get(item.get("system", "")) or {}, folder, root, systems)
                 said = " · ".join(words["says"])

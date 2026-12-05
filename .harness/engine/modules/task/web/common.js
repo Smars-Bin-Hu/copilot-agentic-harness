@@ -163,7 +163,7 @@ const whyWord = (why) => (WHY_WORDS[why] ? t(WHY_WORDS[why]) : "");
 // A page keeps the highest `state_v` it saw for a task and never paints a lower one (a head and a bottom line that arrive out of order). `take(row)` gives the row to draw: the row itself, or, when it came late, a copy of it that
 // carries the state fields of the newest row seen (one copy for one row, so a list that compares rows by identity still can). A row with no `state_v` (a saved page, an older board) is drawn as it is.
 const STATEV = (function () {
-  const FIELDS = ["state", "state_why", "state_v", "working_since", "idle_s", "idle_at", "waiting", "waiting_why", "waiting_from", "waiting_since", "waited_s", "waiting_tip", "ask", "starting", "unheld_s", "paused_since"];
+  const FIELDS = ["state", "state_why", "state_v", "working_since", "idle_s", "idle_at", "waiting", "waiting_why", "waiting_kind", "waiting_from", "waiting_since", "waited_s", "waiting_tip", "ask", "starting", "unheld_s", "paused_since"];
   const seen = new Map(), copies = new WeakMap();
   function take(row, name) {
     const key = name || (row && (row.name || row.task)), v = row ? Number(row.state_v) : NaN;
@@ -232,7 +232,8 @@ function liveClock(seconds, short) {  // short: the row's form (shortClock)
   return node;
 }
 function waitText(row) {
-  return PLAIN_WAITS.includes(row.waiting_why) && Object.prototype.hasOwnProperty.call(TEXT, "task.waiting." + row.waiting_why) ? t("task.waiting." + row.waiting_why) : row.waiting;
+  const key = "task.waiting." + row.waiting_why + (row.waiting_why === "outbox" && (row.waiting_kind === "git" || row.waiting_kind === "terminal") ? "." + row.waiting_kind : "");  // 1.9.4 (step 4): a held git change or command says so
+  return PLAIN_WAITS.includes(row.waiting_why) && Object.prototype.hasOwnProperty.call(TEXT, key) ? t(key) : row.waiting;
 }
 // The whole question or command a waiting task is held on, for the pointer (1.7.24): the chat's own words when the host told them, else what the wait means.
 function waitTip(row) {

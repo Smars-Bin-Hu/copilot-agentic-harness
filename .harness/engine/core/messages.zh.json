@@ -560,7 +560,6 @@
   "gate.external.denied_file": "这个对 {place} 的调用被拒绝：它读取的文件 `{file}` 里有「{verb}」类语句，那里不允许。命令：{call}\n在这里停下。告诉用户什么被拒绝了、你为什么需要它，然后等用户：由用户决定。不要重试，也不要换个办法达到同样的结果（换个文件、拆成小语句、换个程序）。",
   "gate.external.input_unread": "gate 读不了 `{file}`（文件不存在、超过 200 KB，或不是文本）。这条命令把它交给程序去执行，所以按“写”来判。",
   "gate.external.input_twice": "这一行在不止一处写了 `{file}`，它可能在执行前被改掉，所以 gate 按“写”来判。",
-  "gate.external.human": "agent 不能直接运行这个对 {place} 的调用：它是「{verb}」操作，规则要求由人来做。命令：{call}\n把整条命令和用途告诉用户。在任务里，用 `{command} task handoff run{handoff_env} --what \"<要运行的内容>\"` 交给用户，结果会留下来。不要用别的办法运行。",
   "gate.external.task": "这个对 {place} 的调用是「{verb}」操作，只有在用户已批准计划的任务里才允许。命令：{call}\n用技能 `harness-my-task` 打开或继续一个任务，让 `PLAN.md` 获得批准，再运行。",
   "gate.external.outbox": "{what}命令：{call}\n{where}用一两句话告诉用户这条命令做什么、为什么。然后运行 `{command} wait --approval {code}`：它在这里等，不调用模型，一次等几分钟（在前台运行，不要放到后台）；用户在任务页决定后（这个调用的卡片上有命令，用户看清后输入卡片上显示的确认码，再按“{@desk.outbox.approve}”），它立刻返回。返回「已批准」，就在 {minutes} 分钟内把完全相同的命令再运行一次。返回「没批准」，就读里面的原因，照它说的做。如果等到最后没有答复，就照它说的做：把同一个 wait 再运行一次；最后一次之后，把做到哪写进 TASK.md 再结束这一轮（用户决定时看板会叫醒你）。命令改了就要重新批准。不要自己运行 approve-action，也不要换别的路达到同样的结果（别的程序、脚本、服务的网址）。",
   "gate.external.outbox_draft": "草稿在 {draft}。",
@@ -6760,5 +6759,10 @@
   "gate.person.where.list": "看板的任务列表",
   "gate.person.where.setup": "看板的设置部分",
   "gate.person.button.offwork": "下班",
-  "gate.person.button.onwork": "上班"
+  "gate.person.button.onwork": "上班",
+  "gate.terminal.needs_approval": "这条命令要等用户批准（{why}）。\n命令：{command_line}\n这个调用在任务页上等待，编号 {code}。用一两句话告诉用户这条命令做什么、为什么。然后运行 `{command} wait --approval {code}`：它在这里等，不调用模型，一次等几分钟（在前台运行，不要放到后台）；用户一决定它就立刻返回。返回「已批准」，就在 {minutes} 分钟内把完全相同的命令再运行一次（只放行一次，写法要完全一样）。返回「没批准」，就读里面的原因，照它说的做。如果等到最后没有答复，就照它说的做：把同一个 wait 再运行一次；最后一次之后，把做到哪写进 TASK.md 再结束这一轮（用户决定时看板会叫醒你）。不要换个写法，也不要换别的路达到同样的结果（别的程序、脚本、另一条命令）。",
+  "task.waiting.outbox.git": "一条 git 改动等你批准",
+  "task.waiting.outbox.terminal": "一条命令等你批准",
+  "desk.term.title.plain": "一条终端命令",
+  "desk.term.fact.folder": "文件夹"
 }

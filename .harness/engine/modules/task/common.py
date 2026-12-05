@@ -400,8 +400,8 @@ HELD_DECISIONS = ("outbox", "human")  # what the gate decides for a call that wa
 
 def is_held(row: Dict[str, Any]) -> bool:
     """A hook-log line of a call that waits for the person (the gate said no for now), not one that was refused (C12 RB-N6, RC-4). The report, the Gate blocks and the Agent actions tab count the two apart."""
-    if row.get("decision") == "deny" and row.get("kind") == "git-approval":
-        return True  # 1.9.4: a git change that waits for the person is a held call, as an outside call is
+    if row.get("decision") == "deny" and row.get("kind") in ("git-approval", "terminal-approval"):
+        return True  # 1.9.4: a git change or a command a rule holds that waits for the person is a held call, as an outside call is
     return row.get("decision") == "deny" and isinstance(row.get("external"), dict) and row["external"].get("decision") in HELD_DECISIONS
 
 

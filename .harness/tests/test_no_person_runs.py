@@ -37,7 +37,7 @@ EXCEPTIONS = {
     "review.runs_missing": HANDOFF, "review.runs_marked": HANDOFF, "task.handoff.cleared.run": HANDOFF, "fetch.manual.next": HANDOFF, "promote.nothing.manual": HANDOFF,
 }
 # key -> step that owns it (listed, not failed)
-OTHER_STEPS = {"gate.git.never": 2, "gate.git.needs_approval": 3, "gate.external.human": 4, "gate.external.outbox": 6}
+OTHER_STEPS = {"gate.git.never": 2, "gate.git.needs_approval": 3, "gate.external.outbox": 6}
 
 # every command the person-only rule names, as the words after `harness`
 PERSON_COMMANDS = (

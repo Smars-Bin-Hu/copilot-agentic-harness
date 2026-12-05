@@ -107,6 +107,11 @@ def git_needs_approval(why: str, command: str, handle: str, minutes: int) -> str
     return say("gate.git.needs_approval", why=why, git_command=command, code=handle, minutes=minutes)
 
 
+def terminal_needs_approval(why: str, command: str, handle: str, minutes: int) -> str:
+    """1.9.4 (step 4): a terminal command a rule of the gate holds waits for a person on the task page; the agent is told the handle, never the code, and no terminal."""
+    return say("gate.terminal.needs_approval", why=why, command_line=command, code=handle, minutes=minutes)
+
+
 def word(verb: str) -> str:
     """The kind of a call as a person reads it: the protocol word in English (`write`); in Chinese the word of the board only (`写`)."""
     return verb_word(verb)
@@ -153,11 +158,6 @@ def external_unpinned(action: Any, command: str) -> str:
 def external_blocked(action: Any, command: str) -> str:
     """1.7.38 (C13 F2): a program, or code, that the gate cannot judge and a tool pack lists so that it is not taken for a free one: the line gives the pack's own words on what to do instead."""
     return say("gate.external.blocked", reason=action.reason, call=command)
-
-
-def external_human(action: Any, command: str) -> str:
-    """`command` is the whole line as the agent wrote it: the person copies it, so its quotes must stay."""
-    return say("gate.external.human", place=place(action.system, action.env), verb=word(action.verb), call=command, handoff_env="" if action.env in ("", "none") else f" --env {action.env.upper()}")
 
 
 def external_task(action: Any, command: str) -> str:

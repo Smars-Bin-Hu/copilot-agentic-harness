@@ -82,3 +82,17 @@ html.lite .pal,html.lite .setp{background:var(--card)}
 .space-bar>i{flex:none;width:7px;height:7px;margin-top:6px;border-radius:50%;background:var(--hot-dot)}.space-words{flex:1 1 220px;min-width:0;display:flex;flex-direction:column;gap:3px;overflow-wrap:anywhere}
 .space-list{color:var(--soft);font-size:12.5px}.space-task{margin-right:10px}.space-task code{font-size:12px;overflow-wrap:anywhere}.space-mb{white-space:nowrap}.space-acts{display:flex;gap:8px;flex-wrap:wrap;align-self:center}
 @media (max-width:900px){main,main.wide{padding-bottom:92px}}
+/* 1.9.5 (layout B): the board's top bar is on every page, the task page included: moved here from list.css (shell.css is in both) */
+/* ---------- the top bar: system-level only. The search, Terminal and account pill are fixed to the window (shell.js, stop.js): the bar keeps their room on its right */
+.br-top{container:brt/inline-size;position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:8px;flex-wrap:nowrap;box-sizing:border-box;width:100%;margin:0;padding:14px calc(var(--hd-right,16px) + 46px) 14px 20px;background:var(--bg);border-bottom:1px solid var(--line);min-height:62px}
+.br-top>*{flex:none;min-width:0}.br-top .grow{flex:1 1 0}
+.br-top>h1{flex:0 1 auto}  /* the logo and the name stay at the left edge at every width: the name is cut with an ellipsis before anything else gives (and goes when the bar has under 440 px of room, `brt`) */
+.br-top h1{font:600 19px/1 var(--serif);display:flex;align-items:center;gap:12px;white-space:nowrap;margin:0;padding:2px 8px 2px 2px;overflow:hidden}
+.br-top h1::before{width:34px;height:34px;border-radius:50%;background:var(--logo) center/22px no-repeat,var(--card)}
+.br-top h1.lb-home{margin-left:0}
+.br-top .br-bn{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.br-top h1::before{flex:none}
+@container brt (max-width:440px){.br-top .br-bn{display:none}.br-top h1{padding:0}}
+.br-super{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 12px;border-color:transparent;background:var(--track);margin:0}
+.br-super:hover{background:var(--hover);border-color:var(--line2)}
+@media (max-width:560px){.br-super .sw{display:none}.br-super{padding:0 10px}}

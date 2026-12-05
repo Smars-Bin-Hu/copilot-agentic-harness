@@ -12,19 +12,6 @@
 // fixed search, Terminal and account pill. Every fact the old views had is still on this page: on the surface, in a hover card, or behind a menu (proto/board.md, the tables).
 "use strict";
 
-// (1.8.39) The robot and the name at the top left: on a served board they go back to the Enter screen. A saved page keeps a plain title.
-function homeMark() {
-  const mark = h("h1", null, h("span", {class: "br-bn"}, t("board.brand")));
-  if (!DATA.serve || typeof DOCK === "undefined") return mark;
-  mark.classList.add("lb-home");
-  mark.setAttribute("role", "link");
-  mark.setAttribute("tabindex", "0");
-  mark.setAttribute("aria-label", t("board.brand") + ": " + t("dock.home"));
-  mark.addEventListener("click", () => DOCK.enterScreen());
-  mark.addEventListener("keydown", (event) => { if (isEnter(event) || event.key === " ") { event.preventDefault(); DOCK.enterScreen(); } });
-  return mark;
-}
-
 (function () {
   let rows = DATA.rows.map((row) => STATEV.take(row));  // what is drawn: the rows the board sent, but a row that came with an older state than the page saw carries the newer one (STATEV)
   let making = DATA.making || [];  // 1.8.5: tasks whose chat the board made and whose agent has not made the task yet: [{name, kind, since}]

@@ -857,17 +857,22 @@
     ui.pill = slot("span", "tk-pill");
     ui.reopen = slot("span", "tk-rv");
     ui.info = h("div", {class: "tk-info tk-line2"}, ui.chips.node, ui.infoL.node, ui.rounds.node, ui.reopen.node, ui.pill.node);
-    ui.head = h("header", {class: "tk-head"}, ui.back, ui.nameBox, h("span", {class: "tk-sp"}), h("span", {class: "tk-right"}, ui.state.node, ui.model.node, ui.ctx.node, h("span", {class: "tk-tools"}, ui.report.node, ui.more)), ui.info);  // 1.9.5: two layers in one sticky head
+    ui.tabs = h("div", {class: "tk-tabs"});  // 1.9.5: the tabs are the third layer of the head (task-head.html), sticky with it
+    ui.head = h("header", {class: "tk-head"}, ui.back, ui.nameBox, h("span", {class: "tk-sp"}), h("span", {class: "tk-right"}, ui.state.node, ui.model.node, ui.ctx.node, h("span", {class: "tk-tools"}, ui.report.node, ui.more)), ui.info, ui.tabs);  // 1.9.5: three layers in one sticky head
     ui.forks = slot("div", "tk-forks sub");
     ui.wait = h("div", {class: "tk-wait"});
-    ui.tabs = h("div", {class: "tk-tabs"});
     ui.pane = h("div", {class: "pane tk-pane"});
     ui.live = typeof LIVE !== "undefined" ? LIVE.node : h("div", {hidden: ""});  // the stream of the Live tab: made once, outside the part that is drawn again, so its animations go on
     ui.run = typeof AUTORUN !== "undefined" ? AUTORUN.node : h("div", {hidden: ""});  // the run card of autorun (autorun.js): made once, it keeps its own list open and scrolled
-    ui.surface = h("section", {class: "tk-surface"}, ui.run, ui.wait, ui.tabs, ui.live, ui.pane);
+    ui.surface = h("section", {class: "tk-surface"}, ui.run, ui.wait, ui.live, ui.pane);
     ui.foot = h("div", {class: "tk-foot"});
     ui.err = h("div", {class: "tk-err", role: "alert", hidden: ""});  // 1.8.5: the red bar of an agent that stopped with an error
-    ui.root = h("div", {class: "tk"}, ui.head, ui.forks.node, SHELL.banner(), ui.err, ui.surface, ui.foot);
+    // 1.9.5 (layout B, layout-169.html): the board's top bar (logo and name, Super; the search, Terminal and account stand over its right end, as on the list) is on the task page too; it and the head are one sticky block
+    const embedded = document.documentElement.classList.contains("embed");
+    const superLink = h("a", {class: "act br-super", href: "/", title: t("board.mode.super.tip"), "aria-label": t("board.mode.super")}, uiIcon("agent", 15), h("span", {class: "sw"}, t("br.super")));
+    ui.bar = embedded ? null : h("div", {class: "lb-top br-top tk-bar"}, homeMark(), h("span", {class: "grow"}), served() ? superLink : null);
+    ui.hdr = h("div", {class: "tk-hdr"}, ui.bar, ui.head);
+    ui.root = h("div", {class: "tk"}, ui.hdr, ui.forks.node, SHELL.banner(), ui.err, ui.surface, ui.foot);
     app.replaceChildren(ui.root);
   }
 
@@ -1038,11 +1043,6 @@
     ui.reopen.set(canReopen ? JSON.stringify(desk.reopen) : "", () => (canReopen ? REOPEN.pill(desk.name, desk.reopen) : null));
     ui.pill.set(live ? JSON.stringify([desk.vscode, chat && chat.bound]) : "", () => (live ? [SHELL.vsPill(desk.vscode, chat), SERVE.pairMark(true)] : null));  // shown only when something is wrong (desk.css): all well, they are lines of the This task card
     ui.forks.set("", () => null);  // 1.9.x rework: the forks are in the card of the name, the linked tickets in This task
-    document.documentElement.style.setProperty("--tkh", ui.head.offsetHeight + "px");  // the tab bar sticks under the header
-    if (!ui.headWatch && typeof ResizeObserver === "function") {  // and again when the header changes height without a drawing (the window made narrow and wide again)
-      ui.headWatch = new ResizeObserver(() => document.documentElement.style.setProperty("--tkh", ui.head.offsetHeight + "px"));
-      ui.headWatch.observe(ui.head);
-    }
     Status.refresh();
   }
 

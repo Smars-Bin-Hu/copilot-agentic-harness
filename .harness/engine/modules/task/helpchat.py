@@ -24,6 +24,10 @@ WHY_OFF = ("off", "not-ready")  # the refusals worded with the words of a chat t
 
 
 def refusal(why: str) -> str:
+    if why == "unguarded":
+        return say("dock.help.unguarded")  # the words of a task's send point to the task page: Help has none
+    if why == "not-idle":
+        return say("dock.help.busy")
     return say(f"create.refused.{why}" if why in WHY_OFF else f"send.refused.{why}")
 
 
@@ -69,16 +73,26 @@ class Help:
         if data.get("fresh") is True:
             self.link.help_forget()
         plan = {"session": "", "chat": "", "model": model_plan(self.root, self.link) or None, "approve": judgeguard.DEFAULT}
-        known = getattr(self.link, "help_chat", None) or {}
-        if known.get("session") and known.get("chat"):
-            plan.update(session=known["session"], chat=known["chat"])
+        asked = data.get("chat") if isinstance(data.get("chat"), dict) else {}  # a conversation the page kept: its chat, when the host still has it
+        resume = data.get("fresh") is not True and bool(asked)
+        if resume:
+            session, chat = str(asked.get("session") or ""), str(asked.get("chat") or "")
+            if not (session.startswith("ahp-session:/") and chat.startswith("ahp-chat:/") and len(session) < 200 and len(chat) < 200):
+                raise CommandError(say("serve.refused.request"))
+            plan.update(session=session, chat=chat)
+        else:
+            known = getattr(self.link, "help_chat", None) or {}
+            if data.get("fresh") is not True and known.get("session") and known.get("chat"):
+                plan.update(session=known["session"], chat=known["chat"])
         try:
             try:
-                self.link.help_send(plan, text)
+                done = self.link.help_send(plan, text)
             except ahp.AhpError:
+                if resume:
+                    return {"gone": True}  # the host no longer has that chat: the page says so and offers a new one
                 if not (plan["session"] or plan["chat"]):
                     raise
-                self.link.help_send(dict(plan, session="", chat=""), text)  # VS Code lost the chat: a new one, once
+                done = self.link.help_send(dict(plan, session="", chat=""), text)  # VS Code lost the chat: a new one, once
         except vslink.Refused as error:
             raise CommandError(refusal(error.why)) from None
         except CommandError:
@@ -86,7 +100,7 @@ class Help:
         except Exception as error:  # noqa: BLE001 - the host's own words, never a path
             from .boardserve import host_words  # late: boardserve imports this module
             raise CommandError(say("create.refused.host", why=host_words(error))) from None
-        return {"sent": True}
+        return {"sent": True, "session": str(done.get("session") or ""), "chat": str(done.get("chat") or "")}
 
     def stop(self) -> Dict[str, Any]:
         try:
@@ -110,7 +124,7 @@ class Help:
         built = chatlive.build(state, {}, self.root)
         items: List[Dict[str, Any]] = [shown for shown in (item_of(item) for item in built["items"] if item.get("k") != "tool" or item.get("kind") in SHOWN_TOOLS) if shown]
         turn, running = chatlive.last_turn(state)
-        stage = "" if not running else "writing" if any(item["k"] == "text" for item in items) else "reading"
+        stage = "" if not running else "writing" if any(item["k"] == "text" for item in items) else "reading" if any(item["k"] == "tool" for item in items) else "waking"
         out: Dict[str, Any] = {"held": True, "running": bool(running), "items": items, "turn": built.get("turn") or "", "stage": stage, "status": seen.get("status") or "",
                                "error": next((item["text"] for item in items if item["k"] == "err"), "")}
         if turn and not running:

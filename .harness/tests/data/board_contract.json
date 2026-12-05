@@ -78,6 +78,9 @@
    "/api/reopen": 1
   },
   "framemeter.js": {},
+  "help.js": {
+   "/api/skill": 1
+  },
   "highlight.js": {},
   "intent.js": {},
   "kbatlas.js": {},
@@ -331,6 +334,12 @@
    "/api/host": {
     "count": 1,
     "reason": "the person waits for the answer before anything moves (rows: enter.go.restarthost)"
+   }
+  },
+  "help.js": {
+   "/api/skill": {
+    "count": 1,
+    "reason": "ask, view, stop and reset of the Help window are reads of one chat or its start; the answer is drawn at once and the person waits for it (rows: dock.help.send, dock.help.stop, dock.help.new)"
    }
   },
   "readyui.js": {
@@ -983,6 +992,7 @@
     "callers": [
      "chat.js",
      "dock.js",
+     "help.js",
      "reply.js",
      "superdirect.js"
     ]
@@ -1214,6 +1224,12 @@
    }
   },
   "framemeter.js": {},
+  "help.js": {
+   "inFront": {
+    "count": 2,
+    "reason": "inFront(look, POLL): the next look at an answer that runs; the loop ends with the turn and a hidden page waits (rows: dock.help.working)"
+   }
+  },
   "highlight.js": {},
   "intent.js": {
    "setInterval": {

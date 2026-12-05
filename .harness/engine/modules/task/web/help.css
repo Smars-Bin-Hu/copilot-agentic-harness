@@ -24,7 +24,7 @@
 .hp-ex{display:flex;flex-direction:column;gap:10px}
 .hp-q{align-self:flex-end;max-width:88%;padding:7px 11px;border-radius:13px 13px 3px 13px;background:var(--track);overflow-wrap:anywhere;white-space:pre-wrap;max-height:9.5em;overflow-y:auto}
 .hp-start{padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}
-.hp-stage{display:flex;align-items:center;gap:10px;font-weight:600}
+.hp-stage{display:flex;align-items:flex-start;gap:10px;font-weight:600}
 .hp-stage .hp-bot{width:24px}
 .hp-spin{flex:none;width:12px;height:12px;border-radius:50%;border:2px solid var(--line2);border-top-color:var(--ink);animation:hp-spin .8s linear infinite}@keyframes hp-spin{to{transform:rotate(360deg)}}
 .hp-reads{display:flex;flex-direction:column;gap:3px;margin:8px 0 0}
@@ -52,8 +52,8 @@
 .hp-mark{display:flex;align-items:center;gap:2px;margin-left:33px;font-size:12px;color:var(--soft)}
 .hp-mark .w{cursor:default}.hp-mark .hp-ib{width:24px;height:24px}
 .hp-err{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:10px 12px;border:1px solid var(--bad-line);border-radius:12px;background:var(--bad-bg);color:var(--bad);overflow-wrap:anywhere}.hp-err span{flex:1 1 12em;min-width:0}
-.hp-bot.work .r-bulb{animation:hp-blink 1s ease-in-out infinite}
-.hp-head.work .hp-bot .r-bulb{animation:hp-blink 1s ease-in-out infinite}
+.hp-bot.busy .r-bulb{animation:hp-blink 1s ease-in-out infinite}
+.hp-head.busy .hp-bot .r-bulb{animation:hp-blink 1s ease-in-out infinite}
 /* the edges and corners the window is resized from */
 .hp-g{position:absolute;z-index:2;touch-action:none}
 .hp-g-n,.hp-g-s{left:12px;right:12px;height:6px;cursor:ns-resize}.hp-g-n{top:0}.hp-g-s{bottom:0}
@@ -63,5 +63,12 @@
 .dock-btn.on{color:var(--ink);border-color:var(--ink)}
 /* a narrow window: the buttons lie in a row along the bottom (dock.css), the window sits above them across the page, no resizing */
 @media (max-width:600px){.hp{left:8px!important;right:8px!important;top:auto!important;bottom:76px!important;width:auto!important;max-width:none;height:min(70vh,560px)!important}.hp-g{display:none}}
-@media (prefers-reduced-motion:reduce){.hp-spin,.hp-caret,.hp-bot.work .r-bulb,.hp-head.work .hp-bot .r-bulb,.dock-btn.busy{animation:none}}
+@media (prefers-reduced-motion:reduce){.hp-spin,.hp-caret,.hp-bot.busy .r-bulb,.hp-head.busy .hp-bot .r-bulb,.dock-btn.busy{animation:none}}
 .help-count{position:absolute;top:-4px;right:-4px;min-width:16px;height:16px;padding:0 4px;box-sizing:border-box;border-radius:8px;background:var(--hot-dot);color:#000;font:600 10px/16px var(--sans);text-align:center}.help-count[hidden]{display:none}
+.hp-steps{margin:0;padding:0;list-style:none;flex:1;min-width:0;font-size:12.5px;font-weight:400}
+.hp-steps li{display:flex;align-items:center;gap:8px;padding:2px 0;color:var(--soft)}.hp-steps li.at{color:var(--ink);font-weight:600}.hp-steps li.ok{color:var(--ink)}
+.hp-steps .s{flex:none;display:grid;place-items:center;width:15px;height:15px}.hp-steps .o{width:9px;height:9px;border:1.5px solid var(--line2);border-radius:50%}
+.hp-steps .ok .s{color:var(--good-dot)}.hp-steps .sec{margin-left:auto;font:11.5px var(--mono);color:var(--soft);font-weight:400}
+.hp-h{margin:14px 0 4px;font:600 11.5px var(--sans);text-transform:none;color:var(--soft)}
+.hp-row .m{flex:none;margin-left:8px;font:11.5px var(--mono);color:var(--soft);white-space:nowrap}.hp-row.here{box-shadow:inset 0 0 0 1px var(--line2)}.hp-ib.on{background:var(--hover);color:var(--ink)}
+.hp-ib[hidden]{display:none}

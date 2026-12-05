@@ -115,7 +115,7 @@ class AskTests(HostCase):
         cookie = self.pair()
         self.wait(lambda: self.vs.status()["ready"], "the link is not ready")
         status, data, _ = self.help({"op": "ask", "words": "why was this call held?", "lang": "en", "fresh": True}, cookie)
-        self.assertEqual((status, data["result"]), (200, {"sent": True}))
+        self.assertEqual((status, data["result"]["sent"]), (200, True))
         made = self.methods("createSession")[0]["params"]
         self.assertNotIn("agent", made)
         self.assertEqual((made["config"]["isolation"], made["config"]["autoApprove"]), ("folder", "default"))
@@ -124,7 +124,7 @@ class AskTests(HostCase):
         self.assertNotIn("agent", message)
         turn = self.started()[0]["turnId"]
         running = self.help({"op": "view"}, cookie)[1]["result"]
-        self.assertEqual((running["held"], running["running"], running["stage"]), (True, True, "reading"))
+        self.assertEqual((running["held"], running["running"], running["stage"]), (True, True, "waking"))
         self.push({"type": "chat/responsePart", "turnId": turn, "part": {"kind": "toolCall", "toolCall": {"toolCallId": "c1", "toolName": "view", "status": "completed", "toolInput": "{\"path\": \"docs/12-guardrails-and-gate.md\"}"}}})
         self.push({"type": "chat/responsePart", "turnId": turn, "part": {"kind": "markdown", "id": "m", "content": "A call is held when **the gate** says so."}})
         shown = self.wait(lambda: (lambda one: one if one["stage"] == "writing" else None)(self.help({"op": "view"}, cookie)[1]["result"]), "the answer did not arrive")
@@ -149,7 +149,7 @@ class AskTests(HostCase):
         self.assertTrue(self.methods("unsubscribe"))
         again = self.help({"op": "view"}, cookie)[1]["result"]
         self.assertEqual((again["held"], again["items"]), (False, []))  # the page keeps what it drew
-        self.assertEqual(self.help({"op": "ask", "words": "second", "lang": "en"}, cookie)[1]["result"], {"sent": True})
+        self.assertTrue(self.help({"op": "ask", "words": "second", "lang": "en"}, cookie)[1]["result"]["sent"])
         self.assertEqual((self.made, [item["message"]["text"] for item in self.started()]), (1, ["/harness-help first", "/harness-help second"]))
         self.assertEqual(self.methods("createSession")[0]["params"]["channel"], self.vs.help_chat["session"])
         self.assertTrue(self.vs._help_wanted())
@@ -193,8 +193,28 @@ class AskTests(HostCase):
         self.help({"op": "ask", "words": "one", "lang": "en", "fresh": True}, cookie)
         status, data, _ = self.help({"op": "ask", "words": "two", "lang": "en"}, cookie)
         self.assertEqual(status, 409)
-        self.assertEqual(data["error"], say("send.refused.not-idle"))
+        self.assertEqual(data["error"], say("dock.help.busy"))
         self.assertEqual(len(self.started()), 1)
+
+    def test_the_answer_carries_the_chat_and_a_kept_conversation_resumes_it_or_is_told_it_is_gone(self) -> None:
+        cookie = self.pair()
+        self.wait(lambda: self.vs.status()["ready"], "the link is not ready")
+        first = self.help({"op": "ask", "words": "one", "lang": "en", "fresh": True}, cookie)[1]["result"]
+        self.assertEqual((first["session"].startswith("ahp-session:/"), first["chat"]), (True, self.chat))
+        self.push({"type": "chat/turnComplete", "turnId": self.started()[0]["turnId"], "duration": 1})
+        self.wait(lambda: not self.help({"op": "view"}, cookie)[1]["result"]["running"], "the turn did not end")
+        self.vs.help_forget()  # a board restart: the page still holds the ids
+        again = self.help({"op": "ask", "words": "two", "lang": "en", "chat": {"session": first["session"], "chat": first["chat"]}}, cookie)[1]["result"]
+        self.assertEqual((again["chat"], self.made, len(self.started())), (self.chat, 1, 2))
+        self.assertEqual(self.help({"op": "ask", "words": "bad", "lang": "en", "chat": {"session": "x", "chat": "y"}}, cookie)[0], 409)
+
+    def test_a_chat_the_host_no_longer_has_is_reported_gone_not_made_again(self) -> None:
+        cookie = self.pair()
+        self.wait(lambda: self.vs.status()["ready"], "the link is not ready")
+        self.host.answers["subscribe"] = lambda params: (_ for _ in ()).throw(ahp.AhpError("unknown channel"))
+        got = self.help({"op": "ask", "words": "two", "lang": "en", "chat": {"session": "ahp-session:/gone", "chat": "ahp-chat:/gone"}}, cookie)[1]["result"]
+        self.assertEqual(got, {"gone": True})
+        self.assertEqual((self.made, self.started()), (0, []))
 
     def test_the_words_are_checked_as_for_every_one_click_skill(self) -> None:
         cookie = self.pair()

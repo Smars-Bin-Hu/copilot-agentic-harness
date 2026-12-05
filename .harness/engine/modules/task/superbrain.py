@@ -322,7 +322,7 @@ class Brain:
 
     def load(self) -> Dict[str, Any]:
         """The record of today. A file of another day, or one that cannot be read, gives a new one (no chat: the next turn makes it)."""
-        meter.look("super")
+        meter.look("super", force=True)
         try:
             found = json.loads(file_of(self.root).read_text(encoding="utf-8-sig"))
         except (OSError, ValueError):
@@ -1176,7 +1176,8 @@ class Brain:
         while not self.stopped.is_set():
             self.wake.clear()  # before the round, so a wake during it is not lost
             try:
-                busy = self.tick()
+                with meter.looking("super"):  # 1.9.6 (D11): the file looks of a round are Super's
+                    busy = self.tick()
             except Exception:  # noqa: BLE001 - the thread must outlive one bad round
                 busy = True
                 self.round = None

@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from core import config, copilot_events, domainskills, filecache, messages, outbox, tasks
+from core import config, copilot_events, domainskills, filecache, messages, meter, outbox, tasks
 from core.logs import session_log_path
 from core.paths import cli_command, repo_root, utc_now
 from core.state import SUBAGENT_ACTIVE_TTL_SECONDS, admin_on, atomic_write, session, state_lock, state_path
@@ -1101,6 +1101,7 @@ def active_now(root: Path, data: Dict[str, Any]) -> bool:
     try:
         limit = config.whole((config.policy_or_empty(root, "task").get("board") or {}).get("active_seconds"), ACTIVE_SECONDS)
         path = session_log_path(root, str(data.get("surface") or "vscode"), str(data.get("session_id") or ""))
+        meter.look("tasks")  # 1.9.6 (D11): one look
         return time.time() - path.stat().st_mtime <= limit
     except (OSError, ValueError, TypeError):
         return False

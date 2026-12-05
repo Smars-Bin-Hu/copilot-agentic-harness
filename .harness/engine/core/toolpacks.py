@@ -39,7 +39,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import filecache, messages, procenv, skillcheck, targets, treewatch
+from . import filecache, messages, meter, procenv, skillcheck, targets, treewatch
 from .paths import runtime_dir, utc_now
 from .registry import harness_version
 
@@ -258,6 +258,7 @@ def clashes(root: Path) -> List[str]:
     company = targets.company_folder(root)
     base = company / COMPANY_PACKS if company else None
     factory = root / FOLDER
+    meter.look("rest", 2)  # 1.9.6 (D11): the two folders are looked at
     if base is None or not base.is_dir() or not factory.is_dir():
         return []
     have = {item.name for item in sub_folders(factory)}

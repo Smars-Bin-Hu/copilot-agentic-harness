@@ -358,7 +358,7 @@ class ApplyLocalTest(unittest.TestCase):
 
         restarted: List[bool] = []
         link = type("L", (), {"host_stale": lambda self: stale, "restart_host": lambda self: restarted.append(True) or {}})()
-        fake = type("B", (), {"link": link, "working_tasks": lambda self, bucket="tasks": list(working), "other_chats": lambda self, names: list(chats)})()
+        fake = type("B", (), {"link": link, "working_tasks": lambda self: list(working), "other_chats": lambda self, names: list(chats)})()
         return boardserve.Board.apply_local(fake), restarted
 
     def test_same_settings_do_nothing(self) -> None:
@@ -376,7 +376,7 @@ class ApplyLocalTest(unittest.TestCase):
 
         looked: List[str] = []
         link = type("L", (), {"host_stale": lambda self: True, "restart_host": lambda self: {}})()
-        fake = type("B", (), {"link": link, "working_tasks": lambda self, bucket="tasks": looked.append("files") or [], "other_chats": lambda self, names: ["a chat"]})()
+        fake = type("B", (), {"link": link, "working_tasks": lambda self: looked.append("files") or [], "other_chats": lambda self, names: ["a chat"]})()
         self.assertEqual(boardserve.Board.apply_local(fake)["state"], "waiting")
         self.assertEqual(looked, [])
 

@@ -265,7 +265,7 @@ def code_stamp(root: Path) -> str:
                     newest = max(newest, os.stat(os.path.join(current, name)).st_mtime)
     except OSError:
         pass
-    meter.look("version", looks)
+    meter.look("version", looks, force=True)
     _STAMP = (now, time.strftime("%m-%d %H:%M", time.localtime(newest)) if newest else "")
     return _STAMP[1]
 
@@ -558,7 +558,7 @@ class Board:
             return list(kept[1])
         stamp = []
         for path in (config.policies_dir(self.root) / "user.json", config.override_path(self.root, "user")):
-            meter.look("request")
+            meter.look("request", force=True)
             try:
                 stamp.append(path.stat().st_mtime_ns)
             except OSError:
@@ -1518,13 +1518,14 @@ class Board:
     def apply_local(self) -> Dict[str, Any]:
         """H5: the board's agent host gets Local's tool folders, CA bundle and proxy only when it starts. After a change, restart it, but only while no chat works (a restart stops a running
         turn and a question that waits for the person): else say which work, and the sweep restarts it once they are done. `{state: same | restarted | waiting, busy}`."""
-        if not self.link.host_stale():
-            return {"state": "same"}
-        busy = self.other_chats([])  # 1.9.6 (D11): what the agent host says runs, from memory: no file of any task is read while a chat works
-        if busy:
-            return {"state": "waiting", "busy": busy}
-        names = self.working_tasks("hoststale")
-        busy = names + self.other_chats(names)
+        with meter.looking("hoststale"):  # 1.9.6 (D11): the file looks of this check are counted as the host's
+            if not self.link.host_stale():
+                return {"state": "same"}
+            busy = self.other_chats([])  # what the agent host says runs, from memory: no file of any task is read while a chat works
+            if busy:
+                return {"state": "waiting", "busy": busy}
+            names = self.working_tasks()
+            busy = names + self.other_chats(names)
         if busy:
             return {"state": "waiting", "busy": busy}
         self.link.restart_host()
@@ -1733,11 +1734,10 @@ class Board:
         except Exception as error:  # noqa: BLE001
             print(say("serve.host.left", names=type(error).__name__, minutes=agenthost.IDLE_TIMEOUT // 60), file=out, flush=True)
 
-    def working_tasks(self, bucket: str = "tasks") -> List[str]:
+    def working_tasks(self) -> List[str]:
         """The names of the open tasks whose agent is at work now: the hook log says so and VS Code does not say its chat runs no turn (`idle`), or VS Code says the chat is busy. A restart of the agent host would stop them."""
         found: List[str] = []
         for task in tasks.folders(self.root):
-            meter.look(bucket)
             data = tasks.read(self.root, task)
             if not data or data.get("status") != "open":
                 continue

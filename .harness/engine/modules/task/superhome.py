@@ -130,13 +130,13 @@ def path(root: Path, rel: Any) -> Optional[Path]:
     if name is None:
         return None
     base = home_dir(root)
-    meter.look("super")  # 1.9.6 (D11): one look for each link check below
+    meter.look("super", force=True)  # 1.9.6 (D11): one look for each link check below
     if base.is_symlink():
         return None
     found = base
     for part in name.split("/"):
         found = found / part
-        meter.look("super")
+        meter.look("super", force=True)
         if found.is_symlink():
             return None
     return found
@@ -174,7 +174,7 @@ def lock(root: Path) -> Iterator[None]:
 # --- home.json and the format ---------------------------------------------------------------------
 
 def _read_bytes(target: Path, limit: int) -> Tuple[Optional[bytes], str]:
-    meter.look("super")
+    meter.look("super", force=True)
     try:
         with open(str(target), "rb") as handle:
             data = handle.read(limit + 1)

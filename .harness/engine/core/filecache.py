@@ -29,6 +29,8 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Callable, Iterator, List, Tuple, Union
 
+from . import meter
+
 
 def watching() -> Any:
     """1.9.2 (P3): `core.treewatch` when this process has loaded it, else None. Only the board's process (and a test) turns the rest on, and it imports the module to do so: a process that has not loaded it rests
@@ -67,6 +69,12 @@ PRIME_S = FRESH_NS / 1e9  # a primed text is used for no longer than a read woul
 _primed: "OrderedDict[str, Tuple[Tuple[int, int, int, int], str, float]]" = OrderedDict()
 _rested: "OrderedDict[str, int]" = OrderedDict()  # 1.9.2 (P3): (kind, path) -> the generation of `treewatch.rest_gen` in which the file was last checked: a policy, a tool pack file or a knowledge base file is not stat-ed again in the same generation
 _missing: "OrderedDict[str, int]" = OrderedDict()  # 1.9.2 (P3): (kind, path) of a file that rests and was not there when it was checked, with the generation: a file that is not there (most policy layers are not) is not asked for again in the same generation
+def _stat(path: Any, **kwargs: Any) -> Any:
+    """`os.stat`, counted for the meter (1.9.6, D11: `fs.cache`, or the bucket of the block that asked)."""
+    meter.look("cache")
+    return os.stat(path, **kwargs)
+
+
 counts = {"stat": 0, "hit": 0, "miss": 0, "pass_hit": 0}  # stat: an os.stat made by the cache; hit: served from the kept store after a stat; miss: read from disk; pass_hit: served from the pass with no stat. Plain `+=`: a lost count under threads is fine
 
 
@@ -308,7 +316,7 @@ def dir_held(folder: Union[str, Path], make: Callable[[], Any]) -> Any:
     if marked in store:
         return store[marked][1]
     try:
-        info = os.stat(key)
+        info = _stat(key)
     except OSError:
         return in_pass("dir\0" + key, make)
     counts["stat"] += 1
@@ -421,7 +429,7 @@ def _kept_or(target: Path, kind: str, make: Callable[[Path], Any], size_limit: i
                 return found[1]
     if info is None:
         try:
-            info = os.stat(target)
+            info = _stat(target)
         except FileNotFoundError:
             if gen is not None:
                 with _lock:
@@ -452,6 +460,7 @@ def _kept_or(target: Path, kind: str, make: Callable[[Path], Any], size_limit: i
     global _size
     value = make(target)
     counts["miss"] += 1
+    meter.look("cache")  # 1.9.6 (D11): the file was read
     if in_pass is not None and info.st_size <= size_limit:
         in_pass[key] = (stamp, value)
     if info.st_size <= size_limit and time.time_ns() - info.st_mtime_ns > FRESH_NS:
@@ -483,7 +492,7 @@ def prime(path: Union[str, Path], text: str) -> None:
         return
     try:
         target = Path(path)
-        info = os.stat(target)
+        info = _stat(target)
         key = f"text:utf-8:strict\0{os.path.abspath(target)}"
         with _lock:
             _primed[key] = ((info.st_mtime_ns, info.st_size, info.st_ino, info.st_ctime_ns), text, time.monotonic())
@@ -541,6 +550,7 @@ def walk_files(folder: Union[str, Path]) -> List[Tuple[str, Path, int, int, Any]
     while stack:
         where, parts = stack.pop()
         try:
+            meter.look("cache")
             with os.scandir(where) as scanned:
                 entries = list(scanned)
         except OSError:
@@ -585,7 +595,7 @@ def names(path: Union[str, Path]) -> List[Tuple[str, bool]]:
     if in_pass is not None and key in in_pass:  # 1.9.x: a folder is looked at once in a pass
         counts["pass_hit"] += 1
         return list(in_pass[key][1])
-    info = os.stat(target)
+    info = _stat(target)
     counts["stat"] += 1
     stamp = (info.st_mtime_ns, info.st_ino, info.st_ctime_ns)
     with _lock:
@@ -598,6 +608,7 @@ def names(path: Union[str, Path]) -> List[Tuple[str, bool]]:
             return list(found_before[1])
     found = listing()
     counts["miss"] += 1
+    meter.look("cache")  # the folder was listed
     if in_pass is not None:
         in_pass[key] = (stamp, tuple(found))
     if time.time_ns() - info.st_mtime_ns > FRESH_NS:

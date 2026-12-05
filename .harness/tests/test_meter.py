@@ -58,6 +58,35 @@ class CountTests(MeterCase):
         self.assertNotIn("fs.request", self.names())
         self.assertEqual(self.row("fs.super")["wall_ms"], 0.0)  # a count, not a time
 
+    def test_a_block_takes_the_looks_of_the_helpers_but_not_of_a_part_that_counts_for_itself(self) -> None:
+        meter.look("cache")
+        with meter.looking("hoststale"):
+            meter.look("cache", 3)  # a helper everyone uses: counted as the block's
+            meter.look("super", force=True)  # a part that counts for itself
+            with meter.looking("version"):
+                meter.look("rest")
+            meter.look("rest")  # the outer block again
+        meter.look("rest")
+        got = {row["name"]: row["n"] for row in meter.snapshot()["rows"] if row["name"].startswith("fs.")}
+        self.assertEqual(got, {"fs.cache": 1, "fs.hoststale": 4, "fs.super": 1, "fs.version": 1, "fs.rest": 1})
+
+    def test_the_file_cache_and_the_tree_watch_count_their_stats(self) -> None:
+        import tempfile
+
+        from core import filecache, treewatch
+
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "a.txt"
+            target.write_text("x", encoding="utf-8")
+            filecache.enable(True)
+            self.addCleanup(filecache.enable, False)
+            with filecache.one_pass():
+                filecache.read_text(target)
+            treewatch.signature(str(target))
+        got = {row["name"]: row["n"] for row in meter.snapshot()["rows"] if row["name"].startswith("fs.")}
+        self.assertEqual(got.get("fs.rest"), 1)
+        self.assertGreaterEqual(got.get("fs.cache", 0), 1)  # one stat, and a read when the file cache is on
+
     def test_a_peak_is_the_longest_of_many_and_not_their_sum(self) -> None:
         meter.add("page.x", 0.5, n=5, peak=0.3)
         meter.add("page.x", 0.2, n=2, peak=0.1)

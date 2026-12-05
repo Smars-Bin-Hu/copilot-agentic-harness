@@ -233,7 +233,7 @@ assert.strictEqual(windows().length, 1); assert.ok(windows()[0].textContent.incl
             self.assertIn('t("waits.intent.saving")' if text == "settings.js" else 't("board.serve.working")', page(text), text)  # step 51: a save of Settings says "Saving…" (the class-2 look)
         # what must be answered before the page can go on stays as it was: the answer's content is drawn, or the pairing, the restart or a picker is the point
         for name, path in (("reply.js", "/api/unqueue"), ("chat.js", "/api/undo"), ("rounds.js", "/api/rewind"), ("task.js", "/api/verdict"), ("task.js", "/api/export"), ("desk.js", "/api/inbox"), ("desk.js", "/api/intake"),
-                           ("servers.js", "/api/connections"), ("machine.js", "/api/machine"), ("wizard.js", "/api/language"), ("shell.js", "/api/reboard"), ("stop.js", "/api/shutdown"), ("wall.js", "/api/wallpick"), ("wall.js", "/api/wallfolder"),
+                           ("servers.js", "/api/connections"), ("machine.js", "/api/machine"), ("wizard.js", "/api/language"), ("shell.js", "/api/reboard"), ("stop.js", "/api/shutdown"),
                            ("term.js", "/api/term"), ("settings.js", "/api/gh"), ("workbench.js", "/api/super/recharge")):
             self.assertNotRegex(page(name), r'ACTIONS\.(call|raw|run)\([^)]{0,40}"' + path + '"', (name, path))
         self.assertIn('"actions.js"', (WEB.parent / "taskhtml.py").read_text(encoding="utf-8").split('build("setup.html"')[1].split("\n")[0])  # the setup page uses readyui.js and dock.js, which now call it

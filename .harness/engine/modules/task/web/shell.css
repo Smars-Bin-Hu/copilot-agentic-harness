@@ -1,6 +1,6 @@
 /* The controls fixed to the browser window: the search pill (top right) and the gear (bottom right), the Cmd+K palette, the settings panel, the VS Code banner.
    shell.js builds them; they sit outside the page (<body>), so a redraw of the page never touches them. Colours are tokens (tokens.css).
-   `html.lite` is the one switch for "no blur, no motion" (theme.js sets it): every rule that blurs or moves is undone here. */
+   `html.lite` is the one switch for "no motion" (theme.js sets it): every rule that moves is undone here. */
 
 /* ---------- the two fixed controls ---------- */
 .sh-pill{position:fixed;top:14px;right:16px;z-index:160;display:inline-grid;place-items:center;width:34px;height:34px;padding:0;border-radius:12px;border:0;background:transparent;
@@ -16,7 +16,7 @@
 @media (max-width:900px){main,main.wide{margin-right:20px}.sh-pill span{display:none}}
 @media (max-width:900px){.lb-top{padding-right:106px}}  /* the fixed search pill is over the top right corner: the buttons stop before it (1.7.29) */
 
-/* An overlay (the palette, the settings, the reply panel) is nearly solid and does not blur: a page has at most three blurred layers (wall.css), whatever is open. */
+/* An overlay (the palette, the settings, the reply panel) is a solid colour of the tokens: nothing on the board blurs (1.9.5). */
 
 /* ---------- the palette (Cmd+K) ---------- */
 .pal-shade{position:fixed;inset:0;z-index:200;background:var(--scrim);display:flex;justify-content:center;align-items:flex-start;padding-top:13vh}
@@ -50,6 +50,11 @@
 .sp-row>span{min-width:0;overflow-wrap:anywhere}.sp-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 0;font-size:13px}
 .sp-note{margin:2px 0 6px;font-size:11.5px;line-height:1.45;color:var(--soft)}
 .sp-bad{margin:2px 0 6px;font-size:12px;line-height:1.45;color:var(--bad)}
+.sp-bg{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
+.sp-check{display:flex;align-items:flex-start;gap:8px;padding:6px 0 0;font-size:13px;cursor:pointer}
+.sp-check input{flex:none;margin:2px 0 0;accent-color:var(--ink)}
+.sp-check span{min-width:0;overflow-wrap:anywhere}
+.sp-check input:disabled+span{color:var(--soft)}
 .seg2{display:inline-flex;padding:2px;border-radius:9px;background:var(--track)}
 .seg2 button{height:26px;padding:0 12px;border:0;border-radius:7px;background:transparent;color:var(--soft);font:inherit;font-size:12.5px;font-weight:500;cursor:pointer}
 .seg2 button.on{background:var(--raise);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.18),0 0 0 1px var(--line)}
@@ -65,8 +70,8 @@
 .vs-pill:not(.on){color:var(--hot)}.vs-pill:not(.on) i{background:var(--hot-dot)}
 html.vs-down .act.chat-act{opacity:.55}
 
-/* ---------- Lite: no blur, no motion. Later blocks hang their own blur and motion on this class, not on another switch. ---------- */
-html.lite *,html.lite *::before,html.lite *::after{animation:none!important;transition:none!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;scroll-behavior:auto!important}
+/* ---------- Lite: no motion. Later blocks hang their own motion on this class, not on another switch. ---------- */
+html.lite *,html.lite *::before,html.lite *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
 html.lite .pal,html.lite .setp{background:var(--card)}
 .kb-mark{position:relative;display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--ink);cursor:default;outline:0}.kb-mark[hidden]{display:none}.kb-mark>i{width:6px;height:6px;border-radius:50%;background:var(--good-dot)}.kb-mark:focus-visible{text-decoration:underline}
 .link-mark>i{background:var(--hot-dot)}.link-mark.down>i{background:var(--bad)}

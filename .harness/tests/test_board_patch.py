@@ -18,7 +18,7 @@ import support  # noqa: F401 - the engine on sys.path, HARNESS_VSCODE_CLI=off
 from support import HarnessTestCase
 
 from core import config, copilot_events, logs, messages, redact
-from modules.task import boardserve, chatlive, chatsend, setupjob, taskhtml, tasktrace, wallpaper
+from modules.task import boardserve, chatlive, chatsend, setupjob, taskhtml, tasktrace, pickwindow
 from modules.task import task as task_ops
 
 ENGINE = Path(__file__).resolve().parents[1] / "engine"
@@ -713,7 +713,7 @@ class WalkThroughTests(unittest.TestCase):
                 self.assertTrue(setupjob.browse(name)["cut"])
 
     def test_the_system_window_has_a_shown_owner_on_top_of_the_browser(self) -> None:
-        for script in (wallpaper.WINDOWS_PICK, wallpaper.WINDOWS_FILE):
+        for script in (pickwindow.WINDOWS_PICK, pickwindow.WINDOWS_FILE):
             self.assertLess(script.index("TopMost = $true"), script.index("$owner.Show();"))
             self.assertLess(script.index("$owner.Show();"), script.index("$box.ShowDialog($owner)"))
 
@@ -728,7 +728,7 @@ class WalkThroughTests(unittest.TestCase):
         ui = (WEB / "ui.css").read_text(encoding="utf-8")
         self.assertIn("grid-template-columns:1.25fr 1fr 1fr 1fr 1fr", ui)  # five to a row, so the sixth number starts the next one
         self.assertIn(".kpi:nth-child(5n+1){border-left:0;padding-left:0}", ui)
-        self.assertNotIn(".kpi:first-child", ui + (WEB / "wall.css").read_text(encoding="utf-8"))
+        self.assertNotIn(".kpi:first-child", ui)
 
     def test_the_review_prompt_is_not_what_a_person_is_told_to_write(self) -> None:
         en = messages.table("en")

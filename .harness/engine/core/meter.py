@@ -174,7 +174,7 @@ def request_name(method: str, path: str, known_post: Optional[frozenset] = None)
         return f"http POST {path}" if known_post is not None and path in known_post else "http POST other"
     if path in ("/", "/board.html"):
         return "http GET /"
-    for prefix in ("/task/", "/asset/", "/wall/", "/file/", "/download/", "/snapshot/", "/report-save/"):
+    for prefix in ("/task/", "/asset/", "/file/", "/download/", "/snapshot/", "/report-save/"):
         if path.startswith(prefix):
             return f"http GET {prefix}*"
     if path in ("/setup", "/api/autorun"):

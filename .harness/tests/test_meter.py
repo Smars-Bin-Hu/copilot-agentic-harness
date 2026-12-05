@@ -206,15 +206,15 @@ class RequestTests(ServeCase):
 
     def test_a_request_is_counted_under_its_name_and_meter_answers_the_snapshot(self) -> None:
         self.assertEqual(self.request("GET", "/nope/never")[0], 404)
-        self.assertEqual(self.request("POST", "/api/wall")[0], 200)
-        self.assertEqual(self.request("POST", "/api/wall")[0], 200)
+        self.assertEqual(self.request("POST", "/api/status")[0], 200)
+        self.assertEqual(self.request("POST", "/api/status")[0], 200)
         self.assertEqual(self.request("POST", "/api/not-there")[0], 404)
         status, data, _headers = self.request("POST", "/api/meter")
         self.assertEqual(status, 200)
         result = data["result"]
         self.assertTrue(result["on"])
         rows = {row["name"]: row for row in result["rows"]}
-        self.assertEqual(rows["http POST /api/wall"]["n"], 2)
+        self.assertEqual(rows["http POST /api/status"]["n"], 2)
         self.assertEqual(rows["http GET other"]["n"], 1)
         self.assertEqual(rows["http POST other"]["n"], 1)
         self.assertNotIn("/nope/never", str(result))

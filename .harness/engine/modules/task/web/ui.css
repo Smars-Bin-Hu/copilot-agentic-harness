@@ -55,7 +55,7 @@ noscript{color:var(--bad)}
 .pairing{display:flex;align-items:center;gap:8px;margin:12px 0 0;width:fit-content;font-size:12px;color:var(--soft)}
 .pairing::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--good-dot)}
 .pairing.good{color:var(--soft)}.pairing:not(.good)::before{background:var(--wait,var(--bad))}
-.stopped-note,.unpaired-note{z-index:120;background:var(--pop);color:var(--hot);border-bottom:1px solid var(--hot-line);backdrop-filter:none}  /* over the sticky header, and not see-through: it is why nothing moves any more */
+.stopped-note,.unpaired-note{z-index:120;background:var(--pop);color:var(--hot);border-bottom:1px solid var(--hot-line)}  /* over the sticky header, and not see-through: it is why nothing moves any more */
 .stopped-note{color:var(--bad);border-bottom-color:var(--bad-line)}
 
 /* ---------- filters and the list ---------- */
@@ -236,7 +236,7 @@ button.is-waiting::before{content:"";display:inline-block;width:.85em;height:.85
 
 /* ===== the new look (front-end rework 2026-12, F2): Paper's layout and type on the board's own colours =====
    Serif for names, headings and sentences; a quiet sans for controls, numbers and marks; more air, thin dividers, few boxes, no shadows on cards, slow fades.
-   Not taken: Paper's warm colours. Every colour here is a token of tokens.css (light and dark), so the wallpaper, the light/dark switch and the scrim under dialogs stay as they were. */
+   Not taken: Paper's warm colours. Every colour here is a token of tokens.css (light and dark), so the light/dark switch and the scrim under dialogs stay as they were. */
 :root{--serif:ui-serif,"New York","Iowan Old Style","Palatino Linotype",Palatino,Georgia,"Songti SC","Noto Serif CJK SC","SimSun",serif;--ui:var(--sans)}
 body{font:15px/1.6 var(--serif);font-feature-settings:"tnum" 1}
 h1{font:600 19px/1.25 var(--serif);letter-spacing:-.01em}

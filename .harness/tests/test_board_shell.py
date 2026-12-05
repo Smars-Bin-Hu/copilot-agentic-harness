@@ -47,11 +47,11 @@ class PageTests(unittest.TestCase):
             if "served" in name:
                 self.assertLess(page.index("const SERVE = (function"), page.index("const SHELL = (function"), name)
 
-    def test_lite_is_one_class_that_removes_blur_and_motion(self) -> None:
+    def test_lite_is_one_class_that_removes_motion(self) -> None:
         theme, css = source("theme.js"), source("shell.css")
         self.assertIn("setLite", theme)
         self.assertIn('"harness.lite"', theme)
-        self.assertRegex(css, r"html\.lite \*[^{]*\{[^}]*animation:none!important[^}]*backdrop-filter:none!important")
+        self.assertRegex(css, r"html\.lite \*[^{]*\{[^}]*animation:none!important")
         # the settings panel and the palette set it only through theme.js
         self.assertIn("harnessTheme.setLite(", source("shell.js"))
         self.assertNotIn("classList.add(\"lite\")", source("shell.js"))
@@ -126,11 +126,12 @@ class PageTests(unittest.TestCase):
                 self.assertIn(key, table, f"{language}: {key}")
         self.assertIn("board.", taskhtml.TEXT_PREFIXES)  # the page gets them
 
-    def test_the_gear_hands_the_background_part_to_wall_js(self) -> None:
-        """The Background part (picture, folder, rotation, motion) is wall.js (B89); the shell only puts it in the panel and tells it the panel opened."""
+    def test_the_gear_hands_the_motion_part_to_space_js(self) -> None:
+        """The motion switch of the Enter screen is space.js (1.9.5; there is no Background part any more); the shell only puts it in the panel and tells it the panel opened."""
         shell = source("shell.js")
-        self.assertIn("WALL.section()", shell)
-        self.assertIn("WALL.opened()", shell)
+        self.assertIn("SPACE.section()", shell)
+        self.assertIn("SPACE.mark()", shell)
+        self.assertNotIn("WALL", shell)
         self.assertNotIn("board.shell.bg", shell)
 
 

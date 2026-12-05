@@ -613,7 +613,7 @@ class BoundsTests(unittest.TestCase):
                            ("/api/making", {"op": "other"}), ("/api/draft", {"op": "list"}),
                            ("/api/unqueue", {}), ("/api/undo", {}), ("/api/rewind", {"step": "act"}), ("/api/verdict", {}), ("/api/export", {}), ("/api/inbox", {}), ("/api/intake", {"action": "upload"}),
                            ("/api/language", {}), ("/api/connections", {"step": "save"}), ("/api/machine", {"step": "update"}), ("/api/company", {"op": "sync"}), ("/api/gh", {"do": "logout"}), ("/api/host", {"do": "restart"}),
-                           ("/api/reboard", {}), ("/api/shutdown", {}), ("/api/pair", {}), ("/api/wallfolder", {}), ("/api/wallpick", {}), ("/api/term", {}), ("/api/kb", {"op": "forget"}), ("/api/super/recharge", {})):
+                           ("/api/reboard", {}), ("/api/shutdown", {}), ("/api/pair", {}), ("/api/term", {}), ("/api/kb", {"op": "forget"}), ("/api/super/recharge", {})):
             self.assertEqual(acts.cid_for(path, dict(body, cid=CID)), "", (path, body))  # a read, a preview, or an answer the page cannot go on without
 
     def test_calls_that_name_no_task_do_not_wait_for_a_task_or_for_each_other(self) -> None:

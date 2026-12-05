@@ -1,7 +1,7 @@
 // Sets data-theme on <html> before the page is drawn: the person's choice (localStorage "harness.theme": light or dark), else the system's, and follows the
 // system while no choice is made. Where the browser keeps nothing (a file page in a private window), the system's theme is used. The settings panel (shell.js) calls
 // harnessTheme.set("light" | "dark" | "") ("" = follow the system).
-// Lite is the one switch for "no blur and no motion": the class `lite` on <html> (harness.lite = "1"). Every style that blurs or moves hangs on it; harnessTheme.setLite(true | false).
+// Lite is the one switch for "no motion": the class `lite` on <html> (harness.lite = "1"). Every style that moves hangs on it; harnessTheme.setLite(true | false).
 (function () {
   "use strict";
   const root = document.documentElement;

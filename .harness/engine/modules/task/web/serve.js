@@ -104,14 +104,6 @@ const SERVE = (function () {
       }), failed);
   }
 
-  // One file of this server as a blob (the pictures of wall.js). The network stays in this script, which a page on disk does not have.
-  function file(path) {
-    return fetch(path, {credentials: "same-origin"}).then((response) => {
-      if (!response.ok) throw new Error("HTTP " + response.status);
-      return response.blob();
-    });
-  }
-
   // The person's own words have one place: the reply panel of the task page. From the board the task page opens with it.
   function speak(row) {
     if (typeof REPLY !== "undefined" && REPLY.shown()) return REPLY.open();
@@ -668,5 +660,5 @@ const SERVE = (function () {
     if (kpis) kpis.after(banner(true));
   }
 
-  return {call, wire, read, file, stay, pairMark, pairControl, runs: (action) => serve.actions.includes(action), running, act, archive, start, banner, post, ready, dialog, head, foot, waiting, readLink, disclose, reasons, failed, done, busy: () => busy, open: () => stack.length > 0, onChange: (call) => { after = call; }};
+  return {call, wire, read, stay, pairMark, pairControl, runs: (action) => serve.actions.includes(action), running, act, archive, start, banner, post, ready, dialog, head, foot, waiting, readLink, disclose, reasons, failed, done, busy: () => busy, open: () => stack.length > 0, onChange: (call) => { after = call; }};
 })();

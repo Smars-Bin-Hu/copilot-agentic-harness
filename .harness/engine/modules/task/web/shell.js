@@ -124,12 +124,12 @@ const SHELL = (function () {
     const dark = root.getAttribute("data-theme") === "dark";
     const lite = root.classList.contains("lite");
     out.push({g: "settings", key: "theme", label: t(dark ? "board.shell.theme.light" : "board.shell.theme.dark"), icon: "sun", kw: "theme dark light mode", run: () => harnessTheme.set(dark ? "light" : "dark")});
-    out.push({g: "settings", key: "lite", label: t(lite ? "board.shell.lite.off" : "board.shell.lite.on"), icon: "bolt", kw: "lite glass fast blur motion slow", run: () => harnessTheme.setLite(!lite)});
+    out.push({g: "settings", key: "lite", label: t(lite ? "board.shell.lite.off" : "board.shell.lite.on"), icon: "bolt", kw: "lite fast motion slow", run: () => harnessTheme.setLite(!lite)});
     if (typeof DOCK !== "undefined") out.push({g: "settings", key: "setup", label: t("dock.setup"), icon: "gear", kw: "setup get ready repositories prefix", run: () => setTimeout(DOCK.setupWindow, 30)});
     if (typeof DOCK !== "undefined") out.push({g: "settings", key: "home", label: t("dock.home"), icon: "lobby", kw: "enter home start screen", run: DOCK.enterScreen});
     if (typeof DOCK !== "undefined") out.push({g: "settings", key: "kb", label: t("dock.kb"), icon: "task", kw: "knowledge base domains cards", run: () => setTimeout(DOCK.kbWindow, 30)});
     if (typeof DOCK !== "undefined") out.push({g: "settings", key: "skills", label: t("dock.skills"), icon: "task", kw: "skills ask can do", run: () => setTimeout(() => DOCK.allSkills(""), 30)});
-    out.push({g: "settings", key: "settings", label: t("board.shell.open"), icon: "sliders", kw: "appearance theme background wallpaper lite glass", run: () => setTimeout(openSettings, 30)});
+    out.push({g: "settings", key: "settings", label: t("board.shell.open"), icon: "sliders", kw: "appearance theme lite motion", run: () => setTimeout(openSettings, 30)});
     return out;
   }
 
@@ -228,9 +228,9 @@ const SHELL = (function () {
     panel = h("div", {class: "setp", role: "dialog", "aria-label": t("board.shell.look"), hidden: "hidden"},  // Appearance (1.8.32): not the gear's Settings
       h("h4", null, t("board.shell.look")),
       h("div", {class: "sp-row"}, h("span", null, t("board.shell.theme")), segment("theme", [["light", t("board.shell.light")], ["dark", t("board.shell.dark")]])),
-      h("div", {class: "sp-row"}, h("span", null, t("board.shell.render")), segment("lite", [["false", t("board.shell.glass")], ["true", t("board.shell.lite")]])),
+      h("div", {class: "sp-row"}, h("span", null, t("board.shell.render")), segment("lite", [["false", t("board.shell.full")], ["true", t("board.shell.lite")]])),
       h("p", {class: "sp-note"}, t("board.shell.lite.hint")),
-      typeof WALL !== "undefined" ? WALL.section() : null,  // the Background part (wall.js): the picture, its folder, rotation, motion
+      typeof SPACE !== "undefined" ? SPACE.section() : null,  // the motion switch of the Enter screen (space.js)
     );
     document.body.append(panel);
     panel.addEventListener("click", (event) => {
@@ -238,7 +238,7 @@ const SHELL = (function () {
       if (!button) return;
       const key = button.parentNode.dataset.key, value = button.dataset.v;
       if (key === "theme") harnessTheme.set(value);
-      else if (key === "lite") { harnessTheme.setLite(value === "true"); if (typeof WALL !== "undefined") WALL.mark(); }
+      else if (key === "lite") { harnessTheme.setLite(value === "true"); if (typeof SPACE !== "undefined") SPACE.mark(); }
       syncSettings();
     });
   }
@@ -265,7 +265,7 @@ const SHELL = (function () {
     panel.hidden = false;
     if (typeof MOTION !== "undefined") MOTION.play(panel, [{opacity: 0, transform: PANEL_SHRINK}, {opacity: 1, transform: "none"}], {ms: MOTION.MS.show});
     if (opener) opener.setAttribute("aria-expanded", "true");
-    if (typeof WALL !== "undefined") WALL.opened();
+    if (typeof SPACE !== "undefined") SPACE.mark();
     const first = panel.querySelector("button.on") || panel.querySelector("button");
     if (first) first.focus({preventScroll: true});
   }

@@ -1,7 +1,8 @@
-// The 3D space behind the page (1.6.19, B89): the stage (#sp) with the picture far back, two layers of dust nearer, and a floor grid with a horizon when there is no picture. The look is in space.css.
-// The world turns with the pointer: +-4 deg on the board and the task page, +-8 deg on the Enter screen. Two smoothing steps make it glide, never overshoot, never jitter (about 1.4 s to follow, about 4 s
+// The Enter screen's 3D space (1.6.19, B89; since 1.9.5 on the Enter screen only): the stage (#sp) with a floor grid, a horizon and two layers of dust. The look is in space.css.
+// The board, the task page and Super have no stage (1.9.5): the stage is shown, and moves, only while the Enter screen is open (`html.en-open`).
+// The world turns with the pointer: +-8 deg. Two smoothing steps make it glide, never overshoot, never jitter (about 1.4 s to follow, about 4 s
 // to come back to the centre once the pointer has left). One requestAnimationFrame, and only the transform of #sp-world changes. The loop stops when the angles have settled, when the page is hidden, in Lite,
-// under reduced motion and when the "Background motion" switch is off. Panels, rows and text are not in the stage: they never move.
+// under reduced motion, when the motion switch of the settings is off and when the Enter screen is not open. Panels, rows and text are not in the stage: they never move.
 // While it moves the frame time is measured. When it stays poor for a few seconds, a small note offers Lite once per page (not while the wizard or Settings is open; "Not now" keeps it away 30 days). It never switches by itself.
 // The Enter screen (enter.js) has its own loop while it is open: it calls SPACE.step() each frame instead, so there is still one frame callback, and tilts its wordmark with SPACE.ax / SPACE.ay.
 "use strict";
@@ -22,12 +23,8 @@ const SPACE = (function () {
   const div = (id, cls) => { const node = document.createElement("div"); if (id) node.id = id; if (cls) node.className = cls; return node; };
   const stage = div("sp"), world = div("sp-world");
   stage.setAttribute("aria-hidden", "true");
-  const layers = [document.createElement("i"), document.createElement("i")];
-  layers.forEach((node) => { node.className = "wl"; });
-  const wp = div("wp");
-  wp.append(...layers);
   const dust = [div("sp-d1", "sp-dust"), div("sp-d2", "sp-dust")];
-  world.append(div("sp-studio"), div("sp-grid"), div("sp-horizon"), wp, ...dust);
+  world.append(div("sp-studio"), div("sp-grid"), div("sp-horizon"), ...dust);
   stage.append(world);
   document.body.prepend(stage);
 
@@ -48,12 +45,13 @@ const SPACE = (function () {
   })();
 
   // ---------- the angles ----------
-  const S = {ax: 0, ay: 0, sx: 0, sy: 0, tx: 0, ty: 0, raf: 0, leaving: false, hosted: null, onTilt: null, layers, frame: 0};
+  const S = {ax: 0, ay: 0, sx: 0, sy: 0, tx: 0, ty: 0, raf: 0, leaving: false, hosted: null, onTilt: null, frame: 0};
   const reduced = () => Boolean(reduceQuery && reduceQuery.matches);
   const motionChosen = () => keep.get(MOTION) !== "0";
   const lite = () => root.classList.contains("lite");
-  const on = () => motionChosen() && !lite() && !reduced();
-  const max = () => (root.classList.contains("en-open") ? 8 : 4);
+  const entered = () => root.classList.contains("en-open");
+  const on = () => motionChosen() && !lite() && !reduced() && entered();  // the stage turns on the Enter screen only
+  const max = () => (entered() ? 8 : 4);
   function sync() { root.classList.toggle("sp-still", !on()); }
 
   function apply() {
@@ -143,13 +141,24 @@ const SPACE = (function () {
   }
 
   // ---------- the switch ----------
+  // The motion switch of the settings panel (shell.js puts it in): the Enter screen's background moves with the pointer, or stays still. Disabled in Lite and under reduced motion.
+  let motionBox = null, motionNode = null;
+  function section() {
+    if (motionBox) return motionBox;
+    motionNode = h("input", {type: "checkbox"});
+    motionBox = h("div", {class: "sp-bg"}, h("label", {class: "sp-check"}, motionNode, h("span", null, t("board.space.motion"))), h("p", {class: "sp-note"}, t("board.space.motion.hint")));
+    motionNode.addEventListener("change", () => setMotion(motionNode.checked));
+    mark();
+    return motionBox;
+  }
+  function mark() { if (motionNode) { motionNode.checked = motionChosen(); motionNode.disabled = lite() || reduced(); } }
   function setMotion(value) {
     keep.set(MOTION, value ? "1" : "0");
-    sync();
+    sync(); mark();
     if (!on()) reset(); else kick();
   }
   // Lite is the class `lite` on <html> (theme.js): the stage follows it, whoever switched it.
-  if (window.MutationObserver) new MutationObserver(() => { sync(); if (!on()) reset(); }).observe(root, {attributes: true, attributeFilter: ["class"]});
+  if (window.MutationObserver) new MutationObserver(() => { sync(); mark(); if (!on()) reset(); else kick(); }).observe(root, {attributes: true, attributeFilter: ["class"]});
   if (reduceQuery && reduceQuery.addEventListener) reduceQuery.addEventListener("change", () => { sync(); if (!on()) reset(); });
   sync();
 
@@ -159,6 +168,6 @@ const SPACE = (function () {
     if (found) set(parseFloat(found[1]) || 0, parseFloat(found[2]) || 0, true);
   })();
 
-  Object.assign(S, {step, kick, stop, reset, set, setMotion, on, motion: motionChosen, still: () => !on(), reduced, offer, frames: F});
+  Object.assign(S, {step, kick, stop, reset, set, setMotion, section, mark, on, motion: motionChosen, still: () => !on(), reduced, offer, frames: F});
   return S;
 })();

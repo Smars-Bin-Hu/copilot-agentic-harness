@@ -284,7 +284,7 @@ li .tr-call>summary:hover .tr-cmdline{color:var(--ink)}li .tr-call[open] .tr-cmd
 .wc-dt .wc-chev{display:inline-block;transition:transform .15s}.wc-dt[aria-expanded="true"] .wc-chev{transform:rotate(90deg)}
 .wc-dt-b{padding:8px 10px;border-radius:7px;background:var(--bg);font-size:12.5px;line-height:1.5;color:var(--soft);overflow-wrap:anywhere}.wc-dt-b p{margin:0 0 4px}
 .wc-other{display:grid;gap:4px;margin-top:4px}.wc-raw{margin:0;padding:6px 8px;border-radius:6px;background:var(--bg);font:11.5px/16px var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:14em;overflow:auto}
-/* Embed mode (`?embed=1`, class `embed` on <html> from theme.js): the task page inside the board's workbench frame. The frame has its own tabs with the name; the fixed buttons, the wallpaper and the banner are the board's, not the frame's. */
+/* Embed mode (`?embed=1`, class `embed` on <html> from theme.js): the task page inside the board's workbench frame. The frame has its own tabs with the name; the fixed buttons and the banner are the board's, not the frame's. */
 html.embed .sh-pill,html.embed .hd-menu,html.embed .setp,html.embed .dock-btn,html.embed .term-toggle,html.embed .hd-acct,html.embed #sp,html.embed .vs-banner,html.embed .tk-back,html.embed .tk-stage,html.embed .tk-checks,html.embed .tk-ctx,html.embed .tk-tools .vs-pill{display:none!important}
 html.embed body{background:var(--bg)}
 html.embed main{max-width:none;padding:0 12px 28px}
@@ -392,3 +392,9 @@ html.embed .tk-head .tk-reportbtn{display:inline-grid}
 .tk-read{font:inherit;font-size:13.5px;white-space:nowrap}
 .tk-det{margin-top:10px;padding-top:10px;border-top:1px solid var(--hot-line)}.tk-det[hidden]{display:none}
 .tk-one .tk-accept-sum{margin-top:10px}
+/* 1.9.5 (layout B, full window): the task page is the whole window (the body, less a docked pane): the head is a bar the width of the page with a hairline, the rest keeps its reading column
+   (1160 wide, centred), and nothing is as wide as the window by a 100vw trick. The head keeps clear of the fixed search, Terminal and account on its right. Not in the board's frames (embed). */
+html.tk-page:not(.embed) main.wide{max-width:none;margin:0;padding-left:0;padding-right:0}
+html.tk-page:not(.embed) .tk>:not(.tk-head){margin-left:max(20px,calc(50% - 580px));margin-right:max(20px,calc(50% - 580px))}
+html.tk-page:not(.embed) .tk>.tk-head{margin:0;padding-left:max(20px,calc(50% - 580px));padding-right:max(20px,calc(50% - 580px),calc(var(--hd-right,16px) + 46px))}
+@media (max-width:640px){html.tk-page:not(.embed) .tk>:not(.tk-head){margin-left:12px;margin-right:12px}html.tk-page:not(.embed) .tk>.tk-head{padding-left:12px;padding-right:12px}}

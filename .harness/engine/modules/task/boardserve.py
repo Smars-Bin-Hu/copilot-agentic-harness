@@ -19,8 +19,6 @@ Who may do what:
 - Talking to the chat (1.6, B72): `/api/send`, `/api/steer`, `/api/stop` (paired POST only; B78: `/api/compact`, which sends `/compact` to an idle chat) act through the link's thread, after it looked at the binding and the chat again. The confirmation code typed at an
   approval is not kept: no message to the agent holds it.
   `/api/language` (B85, paired POST only) sets the `language` setting: it writes `user.override.json`, the person's own file, and the board reads it again at once.
-  Wallpaper (B89): `/api/wall` (a read, like `/api/board`) lists the pictures of the one folder the person chose; `/wall/<name>` hands out one of them (GET; see `wallpaper.py` for what is let through);
-  `/api/wallfolder` (paired POST only) sets that folder in `user.override.json`, the person's own file; `/api/wallpick` (paired POST only) does so from the system's folder window. The server never resizes a picture: the page does.
   `/api/draft` lists, adds, edits, deletes and switches the notes of `.task/drafts.json`; `/api/setting` sets the task's model and thinking level (`chat.model`); `review set` runs through `/api/act`.
 - New task (1.6, B73): `/api/create` (paired POST only; `step` options, preview or act) makes a chat in VS Code for a task the agent opens (`chatnew` checks every field again, `vslink.create` does it). It fails
   with a clear reason when VS Code is not ready; nothing is made then.
@@ -82,7 +80,7 @@ from . import skillsend
 from . import taskrun
 from . import rewind
 from . import tasksize
-from . import wallpaper
+from . import pickwindow
 from . import superact, superbrain, supercontext, superdirect, superfacts, superhome, superpreview, superroute, superview, taskreopen
 from . import superday, superjournal, superlearn, superloops, superrun
 from . import subagents as subagents_state
@@ -101,13 +99,13 @@ KNOWN_POST = frozenset((
     "/api/reach", "/api/ready", "/api/reboard", "/api/reopen", "/api/report/save", "/api/resume", "/api/retake", "/api/rewind", "/api/rounds", "/api/run", "/api/send", "/api/setting",
     "/api/setup", "/api/shutdown", "/api/skill", "/api/status", "/api/steer", "/api/stop", "/api/subagents", "/api/super", "/api/super/ask", "/api/super/history",
     "/api/super/history/act", "/api/think", "/api/super/learned", "/api/super/loops", "/api/super/preview", "/api/super/pulse", "/api/super/recharge", "/api/super/route", "/api/super/seen", "/api/super/send",
-    "/api/super/settings", "/api/super/day", "/api/super/talk", "/api/super/undo", "/api/super/unqueue", "/api/tell", "/api/term", "/api/title", "/api/undo", "/api/unqueue", "/api/verdict", "/api/void", "/api/wall",
-    "/api/wallfolder", "/api/wallpick", "/api/stream", "/api/state", "/api/notice", "/api/numbers", "/api/part", "/api/look",
+    "/api/super/settings", "/api/super/day", "/api/super/talk", "/api/super/undo", "/api/super/unqueue", "/api/tell", "/api/term", "/api/title", "/api/undo", "/api/unqueue", "/api/verdict", "/api/void",
+    "/api/stream", "/api/state", "/api/notice", "/api/numbers", "/api/part", "/api/look",
 ))  # 1.9.x: the POST paths the handler answers; the meter names any other path `http POST other` (test_meter checks this list against the handler)
 READ_ONLY = frozenset((
     "/api/board", "/api/callrecord", "/api/cancel", "/api/company", "/api/connections", "/api/copilot-account", "/api/desk", "/api/doctor-again", "/api/extend", "/api/file", "/api/gh", "/api/held", "/api/kb", "/api/live", "/api/machine", "/api/meter",
     "/api/look", "/api/notice", "/api/numbers", "/api/pair", "/api/part", "/api/reach", "/api/ready", "/api/reopen", "/api/rounds", "/api/shutdown", "/api/state", "/api/status", "/api/stream", "/api/super", "/api/super/history", "/api/super/preview",
-    "/api/super/pulse", "/api/super/talk", "/api/super/seen", "/api/super/day", "/api/term", "/api/wall", "/api/wallfolder", "/api/wallpick",
+    "/api/super/pulse", "/api/super/talk", "/api/super/seen", "/api/super/day", "/api/term",
 ))  # 1.9.x: the POST paths that change no task file, approval, queue or chat (they read, or change a setting of the person): the board calls `hub.touch()` after every other POST.
 # A path missing here costs a rebuild of every task each time it is called, so a path the pages poll (/api/desk, /api/super, /api/super/talk, /api/super/pulse) must never be missing.
 PREVIEWS = ("/api/act", "/api/batch", "/api/close")  # these read when the body says `step`: preview (or steps): the call changes nothing
@@ -502,7 +500,6 @@ class Board:
         self.spent: Dict[str, str] = {}  # a code that is gone -> `used` or `old`, to tell the person why (bounded)
         self.pairs = boardpairs.Pairs(root)  # the pairings of the browsers: their fingerprints survive a restart (1.8.11)
         self.new_code(os.environ.pop(RESTART_CODE, ""))  # after Restart board the page brings this code back
-        self.wall_window = threading.Lock()  # one folder window at a time
         self.language_stamp: List[int] = []
         self.version = disk_version(root)  # the release this process loaded: code changed on disk is not used until the board starts again (B63)
         self.checker = reachcheck.Checker(root)  # the board looks at the outside connections itself, in the background (1.7.19)
@@ -1969,31 +1966,6 @@ class Board:
         self.language_stamp = []  # the file is new: read it at once
         return {"language": self.sync_language(), "models": thinkfacts.mode(self.root)}
 
-    def set_wall_folder(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        """The folder the wallpaper is read from (a paired browser only). Empty: no wallpaper folder. A path that is not a folder on this computer is refused and nothing is written.
-        The answer is the listing of the folder, as `/api/wall` gives it."""
-        text = wallpaper.clean(data.get("folder", ""))
-        if not text:
-            self.keep_override(wallpaper.KEY, None)
-        else:
-            found = wallpaper.directory(text)
-            if found is None:
-                raise CommandError(say("serve.wall.missing", folder=text[:200]))
-            self.keep_override(wallpaper.KEY, str(found))
-        return wallpaper.listing(self.root)
-
-    def pick_wall_folder(self) -> Dict[str, Any]:
-        """The folder chosen in the system's window, which waits for the person on this request's own thread (a paired browser only). Cancelled: nothing changes."""
-        if not self.wall_window.acquire(blocking=False):
-            raise CommandError(say("serve.wall.picking"))
-        try:
-            text = wallpaper.pick(say("serve.wall.prompt"))
-        except OSError as error:
-            raise CommandError(say("serve.wall.nopicker")) from error
-        finally:
-            self.wall_window.release()
-        return {"wall": self.set_wall_folder({"folder": text}), "cancelled": False} if text else {"wall": wallpaper.listing(self.root), "cancelled": True}
-
     def desk_page(self, name: str, took: Optional[Dict[str, float]] = None) -> str:
         """The page of a task. `took`, when given, gets the seconds of each part (F8: the log line for a page slower than SLOW_CALL)."""
         marks = took if took is not None else {}
@@ -2912,7 +2884,7 @@ class Board:
         if step == "folders":
             return setupjob.browse(data.get("path"), str(data.get("kind")) == "file")
         if step == "pick":
-            return {"path": wallpaper.pick(say("setup.pick.prompt"), file=str(data.get("kind")) == "file").rstrip("/\\") or ""}
+            return {"path": pickwindow.pick(say("setup.pick.prompt"), file=str(data.get("kind")) == "file").rstrip("/\\") or ""}
         if step == "refuse":
             return core_setup.refused(data.get("repos_root"), data.get("path"), core_setup.single_list(data))
         if step == "repo":
@@ -3963,7 +3935,7 @@ def handler_for(board: Board) -> type:
                     return self.send(404, str(error).encode("utf-8"), "text/plain; charset=utf-8")
                 except Exception as error:  # noqa: BLE001 - show it instead of a dead page
                     return self.send(500, f"{type(error).__name__}: {error}".encode("utf-8"), "text/plain; charset=utf-8")
-            if path.startswith("/asset/"):  # the style, the scripts and the texts of a served page (`taskhtml.asset_of`): shipped code and the UI's own words, nothing secret, so no pairing. The same Origin and Sec-Fetch-Site checks as /wall/
+            if path.startswith("/asset/"):  # the style, the scripts and the texts of a served page (`taskhtml.asset_of`): shipped code and the UI's own words, nothing secret, so no pairing. The same Origin and Sec-Fetch-Site checks as /file/
                 origin = self.headers.get("Origin", "")
                 if (origin and origin not in allowed_origins) or self.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"):
                     return self.send(403, b"", "text/plain")
@@ -3977,22 +3949,6 @@ def handler_for(board: Board) -> type:
                 if self.headers.get("If-None-Match", "") == tag:
                     return self.send(304, b"", kind, headers)
                 return self.send(200, body, kind, headers)
-            if path.startswith("/wall/"):  # one picture of the wallpaper folder: read only, by its bare name. Another site's page may not use it (Origin, Sec-Fetch-Site)
-                origin = self.headers.get("Origin", "")
-                if (origin and origin not in allowed_origins) or self.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"):
-                    return self.send(403, b"", "text/plain")
-                found = wallpaper.file_for(board.root, path[len("/wall/"):])
-                if found is None:
-                    return self.send(404, b"", "text/plain")
-                target, kind, info = found
-                tag = f'"{info.st_mtime_ns:x}-{info.st_size:x}"'
-                headers = {"ETag": tag, "Cache-Control": "private, max-age=86400"}
-                if self.headers.get("If-None-Match", "") == tag:
-                    return self.send(304, b"", kind, headers)
-                try:
-                    return self.send(200, target.read_bytes(), kind, headers)
-                except OSError:
-                    return self.send(404, b"", "text/plain")
             if path.startswith("/file/"):  # a picture of a task page (evidence a person gave): read only, by the task's name and a path inside its folder
                 name, _, relative = path[len("/file/"):].partition("/")
                 found = taskdesk.image_file(board.root, name, relative)
@@ -4365,27 +4321,6 @@ def handler_for(board: Board) -> type:
                     except Exception:  # noqa: BLE001 - a note about the hub must not break the meter
                         pass
                 return self.answer(200, {"result": meter.snapshot(), **extra})
-            if path == "/api/wall":  # the pictures of the wallpaper folder: a read, as /api/board is
-                try:
-                    return self.answer(200, {"wall": wallpaper.listing(board.root)})
-                except Exception as error:  # noqa: BLE001 - the page then has no wallpaper and says why
-                    return self.answer(500, {"error": f"{type(error).__name__}: {error}"[:300]})
-            if path == "/api/wallfolder":  # the folder the wallpaper is read from: the paired browser only; it writes the person's own `user.override.json`
-                if not board.paired(self.token()):
-                    return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
-                try:
-                    result = board.set_wall_folder(data)
-                    print(say("serve.did", action="wallpaper folder", task="-"), flush=True)
-                    return self.answer(200, {"wall": result})
-                except Exception as error:  # noqa: BLE001 - a refusal is shown in the settings panel
-                    return self.answer(409, {"error": str(error)})
-            if path == "/api/wallpick":  # the same folder, chosen in the system's window: the paired browser only
-                if not board.paired(self.token()):
-                    return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})
-                try:
-                    return self.answer(200, board.pick_wall_folder())
-                except Exception as error:  # noqa: BLE001 - a refusal is shown in the settings panel
-                    return self.answer(409, {"error": str(error)})
             if path == "/api/super/ask":  # the super agent chat (1.8.1): the person's words, or a request for the summary; {ok: true} or {ok: false, why: asleep | limit | busy | empty | long | timeout | error}. It spends Credits and sends to a chat: the paired browser only
                 if not board.paired(self.token()):
                     return self.answer(403, {"error": say("serve.pair.needed"), "unpaired": True})

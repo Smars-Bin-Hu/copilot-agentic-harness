@@ -132,33 +132,39 @@ const Lobby = (function () {
   // Every robot is an SVG whose parts are animated by transform on the main thread (lobby.css): 50 of them cost most of a slow computer's page. One IntersectionObserver marks a robot
   // that is out of the window with data-lb-off (lobby.css pauses its animations; a pause keeps the pose, so it goes on from where it stopped). The window is taller by 240 px above and
   // below, so a robot moves again before it comes into sight. An attribute, not a class: update() writes the class of a robot again when its pose changes.
-  // A robot is watched from its drawing (`robot`); it is let go when it has left the page (the observer says so when it goes), and nothing is changed where there is no IntersectionObserver.
+  // A robot is watched once it is in the page: `robot` hands it over, and when the drawing code that made it has finished (a microtask) the ones in the page are observed. A drawing that is not
+  // in the page then is looked at once more 1.5 s later and forgotten if it still is not (the super view draws many that it throws away). A robot that left the page is let go (the observer
+  // says so when one goes out of view; also on each look). Where there is no IntersectionObserver nothing is changed: every robot moves.
   const OFFSCREEN_MARGIN = "240px 0px";
-  const watched = new Set();
-  let watcher = null;
-  // let go of a drawing that was in the page and is not now, or one that was never put in the page within 5 s (the observer says nothing when a robot that was already out of view is removed, so this also runs when one is added)
-  function letGo() {
-    const now = Date.now();
-    for (const node of Array.from(watched)) {
-      if (!node.isConnected && (node.__lbSeen || now - node.__lbBorn > 5000)) { watcher.unobserve(node); watched.delete(node); }
-    }
-  }
+  const watched = new Set();  // the robots in the page that are observed
+  let watcher = null, fresh = new Set(), second = new Set(), looking = false, retry = 0;
+  function letGo() { for (const node of Array.from(watched)) if (!node.isConnected) { watcher.unobserve(node); watched.delete(node); } }
+  function adopt(node) { if (!watched.has(node)) { watched.add(node); watcher.observe(node); } }
   function watchChange(entries) {
     for (const entry of entries) {
       const node = entry.target;
       if (!node.isConnected) continue;
-      node.__lbSeen = true;
       if (entry.isIntersecting) node.removeAttribute("data-lb-off"); else node.setAttribute("data-lb-off", "");
     }
     letGo();
   }
+  function lookAtFresh() {
+    looking = false;
+    for (const node of fresh) { if (node.isConnected) adopt(node); else second.add(node); }
+    fresh = new Set();
+    letGo();
+    if (second.size && !retry) retry = setTimeout(lookAtSecond, 1500);
+  }
+  function lookAtSecond() {
+    retry = 0;
+    for (const node of second) if (node.isConnected) adopt(node);
+    second = new Set();
+  }
   function watch(node) {
     if (typeof IntersectionObserver === "undefined") return;
     if (!watcher) watcher = new IntersectionObserver(watchChange, {rootMargin: OFFSCREEN_MARGIN});
-    if (watched.size >= 64) letGo();
-    node.__lbBorn = Date.now();
-    watched.add(node);
-    watcher.observe(node);
+    fresh.add(node);
+    if (!looking) { looking = true; Promise.resolve().then(lookAtFresh); }
   }
   // --- end of: robots out of view -----------------------------------------------------------------------------------------------------
 

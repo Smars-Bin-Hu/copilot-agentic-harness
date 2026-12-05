@@ -193,9 +193,10 @@ class GateDynamicTests(unittest.TestCase):
         out = self.term("printf x > $BASE/runtime/x.json")
         reason = out.get("permissionDecisionReason", "")
         self.assertIn("runtime", reason)
-        self.assertIn("harness admin on", reason)
+        self.assertNotIn("harness admin on", reason, "1.9.4: a refusal names no command for the person to run")
         out = self.term("cd $UNKNOWN/.harness && echo x > runtime/x.json")
-        self.assertIn("harness admin on", out.get("permissionDecisionReason", ""))
+        self.assertEqual(out.get("permissionDecision"), "deny")
+        self.assertNotIn("harness admin on", out.get("permissionDecisionReason", ""))
 
     def test_hookserve_json_written_through_a_variable_is_refused_in_every_spelling(self) -> None:
         """The key and port of the hook service: a session that writes its own file and runs a service that answers "allow" turns the gate off. The client refuses a file whose process is dead or was born again, and the service

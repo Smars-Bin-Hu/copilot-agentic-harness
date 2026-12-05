@@ -6,23 +6,11 @@
 html.br-board main.br-main{max-width:none;margin:0;padding:0 0 56px}
 html.br-board main.br-main>:not(.br-top){margin-left:max(28px,calc(50% - 562px));margin-right:max(28px,calc(50% - 562px))}
 @media (max-width:560px){html.br-board main.br-main{padding:0 0 48px}html.br-board main.br-main>:not(.br-top){margin-left:14px;margin-right:14px}}
-/* ---------- the top bar: system-level only. The search, Terminal and account pill are fixed to the window (shell.js, stop.js): the bar keeps their room on its right */
-.br-top{container:brt/inline-size;position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:8px;flex-wrap:nowrap;box-sizing:border-box;width:100%;margin:0;padding:14px calc(var(--hd-right,16px) + 46px) 14px 20px;background:var(--bg);border-bottom:1px solid var(--line);min-height:62px}
-.br-top>*{flex:none;min-width:0}.br-top .grow{flex:1 1 0}
-.br-top>h1{flex:0 1 auto}  /* the logo and the name stay at the left edge at every width: the name is cut with an ellipsis before anything else gives (and goes when the bar has under 440 px of room, `brt`) */
-.br-top h1{font:600 19px/1 var(--serif);display:flex;align-items:center;gap:12px;white-space:nowrap;margin:0;padding:2px 8px 2px 2px;overflow:hidden}
-.br-top h1::before{width:34px;height:34px;border-radius:50%;background:var(--logo) center/22px no-repeat,var(--card)}
-.br-top h1.lb-home{margin-left:0}
-.br-top .br-bn{min-width:0;overflow:hidden;text-overflow:ellipsis}
-.br-top h1::before{flex:none}
-@container brt (max-width:440px){.br-top .br-bn{display:none}.br-top h1{padding:0}}
 .sysi{position:relative;display:inline-grid;place-items:center;width:34px;height:34px;border-radius:12px;color:var(--soft);cursor:default;transition:color .25s ease,background .25s ease}
 .sysi:hover,.sysi:focus-visible{color:var(--ink);background:var(--hover)}
 .sysi.hot{color:var(--hot)}.sysi.bad{color:var(--bad)}
 .sysi .sdot{position:absolute;top:3px;right:3px;width:10px;height:10px;border-radius:50%;background:var(--hot-dot);box-shadow:0 0 0 2px var(--bg)}.sysi.bad .sdot{background:var(--bad)}
 .sysd{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--good-dot);vertical-align:0}.sysd.hot{background:var(--hot-dot)}.sysd.bad{background:var(--bad)}
-.br-super{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 12px;border-color:transparent;background:var(--track);margin:0}
-.br-super:hover{background:var(--hover);border-color:var(--line2)}
 .cnt{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--hot-dot);color:#1a1202;font:700 11px/1 var(--ui)}
 .cnt[hidden]{display:none}
 .ibtn{position:relative;display:inline-grid;place-items:center;width:34px;height:34px;padding:0;border:1px solid transparent;border-radius:12px;background:transparent;color:var(--soft);cursor:pointer;flex:none;transition:background .25s ease,color .25s ease}

@@ -428,3 +428,31 @@ html.tk-page:not(.embed) .tk>.tk-head{margin:0;padding-left:max(20px,calc(50% - 
 .tk-head>.tk-right{flex:none;flex-wrap:nowrap;margin-left:auto}
 }
 @media (max-width:640px){.tk-head>.tk-namebox .tk-name{min-width:0}.tk-head>.tk-namebox{min-width:0}}
+
+/* ---- 1.9.5 (layout B, layout-169.html and task-head.html): the board's top bar on the task page, then the head: three layers (name row, chips row, tabs) in one sticky block. No card: the page colour, hairlines,
+   the Live column centred at its width. The search, Terminal and account stand over the bar's right end, as on the list, so the head keeps no room for them and the right group stays in layer one at every width. ---- */
+.tk-hdr{position:sticky;top:0;z-index:40;background:var(--bg)}
+.tk-hdr .tk-head{position:static}
+html.tk-page:not(.embed) .tk>.tk-hdr{margin-left:0;margin-right:0}
+html.tk-page:not(.embed) .tk-hdr>.tk-head{margin:0;padding:10px max(20px,calc(50% - 580px)) 0;border-bottom:1px solid var(--line)}
+html.tk-page:not(.embed) .tk-hdr>.tk-bar{margin:0}
+.tk-head>.tk-right,.tk-head>.tk-namebox{margin-right:0}
+.tk-head>.tk-right{flex:none;flex-wrap:nowrap;margin-left:auto}
+.tk-head>.tk-sp{display:none}
+.tk-head>.tk-tabs{flex:1 0 100%;order:11;position:static;background:transparent;border-radius:0;min-width:0}
+.tk-head .tk-top{padding:2px 0 0;border-bottom:0}
+.tk-head .tk-sub{padding:0;background:transparent;border-bottom:0}
+.tk-head>.tk-info{padding-bottom:4px}
+.tk-surface{margin-top:0;background:none;border:0;border-radius:0}
+.tk-wait{padding:14px 0;border-bottom:0}
+.tk-pane{padding:18px 0 24px}
+@media (max-width:640px){
+ html.tk-page:not(.embed) .tk-hdr>.tk-head{padding-left:12px;padding-right:12px}
+ .tk-head>.tk-right{flex:none;gap:6px;margin-left:auto}.tk-head>.tk-right .tk-tools{margin-left:0}
+ .tk-head>.tk-namebox{flex:1 1 0;min-width:0;margin-right:0}
+ .tk-pane{padding:14px 0}
+}
+html.embed .tk-hdr{position:sticky;top:0}
+
+/* the head is drawn in the UI face as the prototype draws it (the page body is serif) */
+.tk-head .tk-st,.tk-head .tk-mark,.tk-head .tk-tab,.tk-head .tk-info,.tk-head .tk-ctx{font-family:var(--ui)}

@@ -24,9 +24,10 @@ def source(name: str) -> str:
 class HeadTests(unittest.TestCase):
     def test_the_head_is_two_layers_in_one_sticky_block(self) -> None:
         desk = source("desk.js")
-        self.assertIn('ui.head = h("header", {class: "tk-head"}, ui.back, ui.nameBox, h("span", {class: "tk-sp"}), h("span", {class: "tk-right"}, ui.state.node, ui.model.node, ui.ctx.node, h("span", {class: "tk-tools"}, ui.report.node, ui.more)), ui.info);', desk)
+        self.assertIn('ui.head = h("header", {class: "tk-head"}, ui.back, ui.nameBox, h("span", {class: "tk-sp"}), h("span", {class: "tk-right"}, ui.state.node, ui.model.node, ui.ctx.node, h("span", {class: "tk-tools"}, ui.report.node, ui.more)), ui.info, ui.tabs);', desk)  # 1.9.5 (layout B): the tabs are the third layer
+        self.assertIn('ui.hdr = h("div", {class: "tk-hdr"}, ui.bar, ui.head);', desk)  # the board's top bar and the head are one sticky block
         self.assertIn('ui.info = h("div", {class: "tk-info tk-line2"}, ui.chips.node, ui.infoL.node,', desk)
-        self.assertIn('ui.root = h("div", {class: "tk"}, ui.head, ui.forks.node,', desk)  # the second layer is no longer a sibling of the head
+        self.assertIn('ui.root = h("div", {class: "tk"}, ui.hdr, ui.forks.node,', desk)  # the second layer is no longer a sibling of the head
         css = source("desk.css")
         self.assertIn(".tk-head>.tk-info{flex:1 0 100%", css)
         self.assertNotIn("tk-setbtn", desk + css)  # the sliders button went: the chips open the parts of This task

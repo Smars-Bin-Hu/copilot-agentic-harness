@@ -846,3 +846,16 @@ const HOVER = (function hoverCard() {
   window.HOVER = api;
   return api;
 })();
+
+// (1.8.39) The robot and the name at the top left: on a served board they go back to the Enter screen. A saved page keeps a plain title.
+function homeMark() {
+  const mark = h("h1", null, h("span", {class: "br-bn"}, t("board.brand")));
+  if (!DATA.serve || typeof DOCK === "undefined") return mark;
+  mark.classList.add("lb-home");
+  mark.setAttribute("role", "link");
+  mark.setAttribute("tabindex", "0");
+  mark.setAttribute("aria-label", t("board.brand") + ": " + t("dock.home"));
+  mark.addEventListener("click", () => DOCK.enterScreen());
+  mark.addEventListener("keydown", (event) => { if (isEnter(event) || event.key === " ") { event.preventDefault(); DOCK.enterScreen(); } });
+  return mark;
+}

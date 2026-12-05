@@ -39,6 +39,15 @@ class WindowTests(ModelCase):
         named = thinkfacts.sized(self.root, self.vs, {"id": "claude-haiku-5.5"})
         self.assertEqual(named["config"]["contextSize"], 200000)  # this fixture lists 200K and 1M: the largest not over the step is its smallest, 200K (below); the real host test is the next class
 
+    def test_a_new_task_that_names_haiku_with_no_size_does_not_open_it_large(self) -> None:
+        """Walk C1 (1.9.6): `/api/create` with a model and no context, mode `me`, opened Haiku on the host's largest window while the head said 100K."""
+        from unittest import mock
+        for mode in ("me", "harness"):
+            plan = {"kind": "dev", "model": {"id": "claude-haiku-5.5"}}
+            with mock.patch.object(thinkfacts, "mode", return_value=mode), mock.patch.object(thinkfacts, "collect_live", side_effect=RuntimeError("no facts")):
+                thinkfacts.plan_new(self.root, self.vs, plan, None)
+            self.assertEqual(plan["model"]["config"]["contextSize"], 200000, mode)
+
     def test_sized_leaves_other_models_and_named_sizes_alone(self) -> None:
         self.assertEqual(thinkfacts.sized(self.root, self.vs, {"id": "claude-sonnet-5.5"}), {"id": "claude-sonnet-5.5"})
         self.assertEqual(thinkfacts.sized(self.root, self.vs, {"id": "claude-haiku-5.5", "config": {"contextSize": 936000}}), {"id": "claude-haiku-5.5", "config": {"contextSize": 936000}})

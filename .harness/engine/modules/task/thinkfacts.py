@@ -521,6 +521,7 @@ def plan_new(root: Path, link: Any, plan: Dict[str, Any], wanted: Any) -> None:
     if mode(root) == "me":
         if not plan.get("model"):  # 1.9.6 (D14): a new chat always has a model: the default of the kind when the form named none
             plan["model"] = kind_default(root, link, {"kind": plan.get("kind")})
+        plan["model"] = sized(root, link, plan.get("model"))  # 1.9.6 (Q12, walk C1): a model named with no size (an `/api/create` that sends no context) does not open on the host's largest window
         return
     try:
         held = rules(root)
@@ -533,6 +534,7 @@ def plan_new(root: Path, link: Any, plan: Dict[str, Any], wanted: Any) -> None:
         plan["think"] = thinklevel.level_of(wanted)
         if not plan.get("model"):
             plan["model"] = kind_default(root, link, {"kind": plan.get("kind")})
+        plan["model"] = sized(root, link, plan.get("model"))
 
 
 def view(root: Path, link: Any, task: str, data: Optional[Dict[str, Any]], fresh: bool = False) -> Dict[str, Any]:

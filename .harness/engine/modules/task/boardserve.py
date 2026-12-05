@@ -1824,7 +1824,7 @@ class Board:
             return {"rev": rev, "same": True}
         out = dict(answer)
         out["rev"] = f"{answer.get('rev', '')}|{version}"
-        out["row"] = {"state": row["state"], "why": row["state_why"], "v": version, "since": str(row.get("working_since") or ""), "promoted": str(row.get("promoted_wait") or "")}
+        out["row"] = {"state": row["state"], "why": row["state_why"], "v": version, "since": str(row.get("working_since") or ""), **({"promoted": str(row["promoted_wait"])} if row.get("promoted_wait") else {})}
         return out
 
     def peek_row(self, name: str) -> Optional[Dict[str, Any]]:

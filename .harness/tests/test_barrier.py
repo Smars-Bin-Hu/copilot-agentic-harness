@@ -83,6 +83,7 @@ class LinkBarrierTests(LinkCase):
         self.assertTrue(until(lambda: self.link.status()["bound"] == 1), self.link.status())
         self.assertTrue(until(lambda: self.link.chats.get(self.chat)))
         self.link.dispatch("steer", TASK, "and this too")
+        self.assertTrue(until(lambda: [item for item in self.actions() if item["type"] == "chat/pendingMessageSet"]), self.actions())  # the fake host records it a moment after the call returns
         sent = [item for item in self.actions() if item["type"] == "chat/pendingMessageSet"]
         self.assertEqual([(item["kind"], item["message"]["text"]) for item in sent], [("queued", "and this too")])
         with self.link.lock:
@@ -99,6 +100,7 @@ class LinkBarrierTests(LinkCase):
         self.assertTrue(until(lambda: self.link.status()["bound"] == 1), self.link.status())
         self.assertTrue(until(lambda: self.link.chats.get(self.chat)))
         self.link.dispatch("steer", TASK, "turn left")
+        self.assertTrue(until(lambda: [item for item in self.actions() if item["type"] == "chat/pendingMessageSet"]), self.actions())
         self.assertEqual([item["kind"] for item in self.actions() if item["type"] == "chat/pendingMessageSet"], ["steering"])
 
     def test_the_board_starts_the_queue_a_cancelled_compaction_left_parked_once(self) -> None:

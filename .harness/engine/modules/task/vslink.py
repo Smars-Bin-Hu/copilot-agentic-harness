@@ -62,6 +62,7 @@ SUB_FOLLOW = 16  # chats of subagents followed for each bound chat, the newest: 
 SLOW_LIMIT = 3  # 1.7.45: calls in a row the host did not answer in time before the connection is given up; one slow answer of a busy computer is not a lost VS Code
 SLOW_RETRY = 30.0  # seconds before a list the host did not answer in time is asked again
 RELAY_EVERY = 1.0  # 1.8: seconds between two looks at the bound chats of tasks in autorun (relay and pit stop)
+MAKING = ("asking", "sent", "judge", "opening", "lost")  # the stages of a chat the board is making for a task, until it is the task's chat (`made_stage`)
 UNPARK_RETRY = 30.0  # 1.9.6: seconds before a parked message whose send was refused is tried again
 RELAY_HOLD = 10.0  # 1.8: seconds a relay that was refused (the chat changed, was not idle) waits before it is tried again
 BACKGROUND_TIMEOUT = 120.0  # 1.8.7: seconds a read of the background lane waits (a busy computer); a read that runs out is made again on the next look, and its late answer is only noted
@@ -1558,11 +1559,12 @@ class VsLink:
             if not lanes:
                 self._guard(link)
 
-    def start_order(self, task: str, model: Dict[str, Any]) -> None:
+    def start_order(self, task: str, model: Dict[str, Any], leave: str = "") -> None:
         """1.8, step 9: the board switched autorun on. The thread does the Start order (`/compact` when the chat has history, `/harness-autorun` with `model`) on the bound chat as it is, and nothing else
-        sends to that chat until the order has reached its last stage (the relay waits). The chat is not set to Allow all (hook extension): its sends are checked by `_do` like any other."""
+        sends to that chat until the order has reached its last stage (the relay waits). The chat is not set to Allow all (hook extension): its sends are checked by `_do` like any other.
+        `leave` (1.9.6): the chat the task is moved from: the order does nothing until the task is bound to another chat (the new one), and is dropped when that chat could not be made."""
         with self.lock:
-            self.starts[task] = autorun_start.new_order(model, datetime.datetime.now(datetime.timezone.utc))
+            self.starts[task] = dict(autorun_start.new_order(model, datetime.datetime.now(datetime.timezone.utc)), **({"leave": leave} if leave else {}))
         self.backoff.reset()
         self.wake.set()
 
@@ -1988,6 +1990,12 @@ class VsLink:
                     held = self.chats.get(binding["chat"]) if binding else None
                     state = copy.deepcopy(held["state"]) if held else None
                     status = ahp.status_name((self.sessions.get(binding["session"]) or {}).get("status")) if binding else ""
+                if order.get("leave") and binding and binding.get("chat") == order["leave"]:  # moved to a new chat (1.9.6): nothing is sent to the old one; and the order goes if the new chat could not be made
+                    if self.made_stage(str((tasks.read(self.root, task) or {}).get("name") or task_ops.name_of(task))) not in MAKING:
+                        with self.lock:
+                            if self.starts.get(task) is order:
+                                del self.starts[task]
+                    continue
                 if state is None:
                     continue
 
@@ -2087,13 +2095,53 @@ class VsLink:
                         self._relay_sent(task, text, model, think)
                     return job.error
 
-                autorun_relay.step(self.root, task, state, status, windows, send)
+                def move(why: str, task: str = task, data: Dict[str, Any] = data) -> Optional[str]:
+                    return self._move_chat(link, task, why)
+
+                autorun_relay.step(self.root, task, state, status, windows, send, guard=self.guard_of(task), move=move)
                 if sent and sent[0] is not None:
                     self.relay_hold[task] = time.monotonic() + RELAY_HOLD
             except ahp.ConnectionClosed:
                 raise
             except Exception:  # noqa: BLE001 - a helper: the run waits for the next look
                 self.relay_hold[task] = time.monotonic() + RELAY_HOLD
+
+    def _move_chat(self, link: ahp.Connection, task: str, why: str) -> Optional[str]:
+        """1.9.6 (Q4, Q7): the task goes on in a NEW chat of the board, with the hand-over, and its run goes on there: the same path as "Go on in a new chat" (`skillsend.plan` with the task's name: the board binds the
+        chat to the task at once; first message: the `harness-my-task` skill, the go-on words, a head start of the task's files). When the new chat is bound and idle the Start order sends `/harness-autorun` to it, as for any
+        start. Not a call on a chat with no gate: the new chat is made only when the board may send at all now (`_unguarded`), and its own guard looks at it like any chat. Done on the thread. Returns None when the chat
+        is being made, else why not (a chat is being made already, the host or the guard does not allow it, the host refused): the caller waits and tries again. A helper: it never raises (except a closed connection)."""
+        try:
+            from . import skillsend, superdirect, thinkfacts  # they read this link and the task: loaded when a chat is moved
+
+            data = tasks.read(self.root, task) or {}
+            name = str(data.get("name") or task_ops.name_of(task))
+            if self.made_stage(name) in MAKING:
+                return "making"
+            blocked = self.create_blocked()
+            if blocked:
+                return blocked
+            if self._unguarded(link, task):
+                return "unguarded"
+            model, _think = thinkfacts.pick(self.root, self, task, data, fresh=True)
+            lang = messages.language(self.root)
+            lang = lang if lang in chatsend.LANGS else "en"
+            first = superdirect.first_message(self.root, task_ops.name_of(task), lang, "", brief=True)
+            made = autorun.config_of(self.root, task)
+            main = made.get("manager_model") if isinstance(made.get("manager_model"), dict) else {}
+            if main.get("id") == autorun.AUTO:
+                main = (made.get("picked") or {}).get("main_message") or {} if isinstance(made.get("picked"), dict) else {}
+            with self.lock:
+                old = (self.bound.get(task) or {}).get("chat", "")
+            self.create(dict(skillsend.plan(lang, name), model=model), first, None)
+            self.start_order(task, main, leave=old)
+            return None
+        except ahp.ConnectionClosed:
+            raise
+        except Refused as error:
+            return error.why
+        except Exception as error:  # noqa: BLE001 - a helper: the run waits and tries again
+            return str(error)[:120] or "error"
 
     def _relay_model(self, task: str, data: Dict[str, Any], model: Optional[Dict[str, Any]]) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
         """(1.9) The model of a relay: what the task's brain level gives (`thinkfacts.pick`), and the decision to record. No decision (mode `me`, the host lists no model of the task's

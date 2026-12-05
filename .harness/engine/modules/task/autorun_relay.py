@@ -23,12 +23,15 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from core import ahp, config, tasks
+from core import ahp, config, messages, tasks
 from core.paths import utc_now
 
 from . import autorun, chatctx, task as task_ops, taskreview, tasksub
 
 PIT_MAX = 600  # seconds a pit may stay set before its `/compact` was sent
+GATE_STOPS = ("nostart", "lost", "unjudged")  # the guard (`vslink._guard_act`) stopped the turn because the harness extension of the chat does not judge its calls: the gate of this chat is down
+GATE_MOVES = 1  # times the board moves the task to a new chat for a gate that is down; then it waits
+GATE_BACKOFF = (60, 120, 240, 600)  # seconds between two tries while no chat has a gate
 COMPACT_TRIES = 2  # 1.9.6: a compaction that did not work is tried again once, then the run card says so and the run goes on
 COMPACT_SETTLE = 10  # seconds after `/compact` was sent in which an idle chat is not yet taken for "compacted" unless it was seen busy
 COMPACT_TEXT = chatctx.COMPACT_TEXT  # as chatsend.COMPACT_TEXT: the one control mark the board sends
@@ -109,6 +112,16 @@ def compact_open(run: Dict[str, Any]) -> bool:
     """May the board still ask for a compaction in this run? (Not after `COMPACT_TRIES` that did not work.)"""
     tries = run.get("compact_try") if isinstance(run.get("compact_try"), dict) else {}
     return int(tries.get("failed", 0)) < COMPACT_TRIES
+
+
+def warn_set(run: Dict[str, Any], code: str, on: bool) -> None:
+    """The run card's lines (`warnings`, drawn as `desk.autorun.warn.<code>`): add or take away one."""
+    found = [str(item) for item in run.get("warnings") or [] if str(item) != code]
+    run["warnings"] = found + [code] if on else found
+
+
+def gate_down(guard: Any) -> bool:
+    return isinstance(guard, dict) and str(guard.get("state") or "") in GATE_STOPS
 
 
 def error_text(turn: Optional[Dict[str, Any]]) -> str:
@@ -205,9 +218,10 @@ def count_idle_round(root: Path, task: str, data: Dict[str, Any], info: Dict[str
     autorun.count_round(root, task, data, info, park=not dry)
 
 
-def decide(root: Path, task: str, data: Dict[str, Any], state: Dict[str, Any], status: str, windows: Dict[str, Dict[str, int]], now: datetime, dry: bool = False) -> Dict[str, Any]:
+def decide(root: Path, task: str, data: Dict[str, Any], state: Dict[str, Any], status: str, windows: Dict[str, Dict[str, int]], now: datetime, dry: bool = False,
+           guard: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Look at the chat and change the run state in `data` (the caller saves it). Returns `{"did": <what happened>}`, plus `send` (`{kind: relay | compact, text, model, turn}`) when the thread is to send a message.
-    `dry`: `data` is a copy that is only compared (`step`): nothing is written to a file."""
+    `dry`: `data` is a copy that is only compared (`step`): nothing is written to a file. `guard`: what the board's guard says of this chat (`vslink.guard_of`): a turn it stopped because no extension judged the chat is not a person's stop (1.9.6)."""
     run = autorun.state_of(data)
     if run.get("state") != "on":
         return {"did": "off"}
@@ -247,6 +261,32 @@ def decide(root: Path, task: str, data: Dict[str, Any], state: Dict[str, Any], s
     started, began = parse(found["started"]), parse(run.get("started_at"))
     if result in ("cancelled", "error") and started and began and started < began:
         result = "complete"  # ended before this run began: not the run's to judge
+    if result == "complete" and run.get("gate"):  # a turn ended well after a gate was down: the chat has its gate again
+        run["gate"] = None
+        warn_set(run, "waiting-gate", False)
+    if result == "cancelled" and gate_down(guard):
+        # 1.9.6 (Q4): the board stopped this turn, not a person: the chat has no gate. The run stays on. First a new chat that has one, with the hand-over (once); when that is not possible or did not help, wait and try again on a timer
+        gate = dict(run["gate"]) if isinstance(run.get("gate"), dict) else {}
+        due = bool(gate.get("next_at")) and age(gate["next_at"], now) >= 0
+        run["pit"] = None
+        if gate.get("next_at") and not due:
+            return {"did": "gate-wait"}
+        if int(gate.get("moves", 0)) < GATE_MOVES:
+            gate["moves"] = int(gate.get("moves", 0)) + 1
+            run["gate"] = gate
+            return {"did": "move", "move": {"why": str(guard.get("state"))}}
+        if gate.get("state") == "probed" and gate.get("probed") == found["turn"]:
+            result = "complete"  # the wake of this wait goes out (after the usual grace)
+        elif gate.get("state") == "waiting" and due:
+            gate.update(state="probed", probed=found["turn"])  # the wait is over: one wake on the chat as it is; a turn the guard stops again starts a longer wait
+            run["gate"] = gate
+            result = "complete"
+        else:
+            tries = int(gate.get("tries", 0))
+            gate.update(state="waiting", tries=tries + 1, next_at=iso(now + timedelta(seconds=GATE_BACKOFF[min(tries, len(GATE_BACKOFF) - 1)])))
+            run["gate"] = gate
+            warn_set(run, "waiting-gate", True)
+            return {"did": "gate-wait"}
     if result == "cancelled":
         run["pit"] = None
         autorun.stop_in(data, "person")
@@ -293,6 +333,8 @@ def record(root: Path, task: str, action: Dict[str, Any], error: Optional[BaseEx
             return "off"
         relay = fresh_relay(run)
         if error is None:
+            if not run.get("gate"):
+                warn_set(run, "waiting-gate", False)  # a send went: the board is not waiting for a gate any more (after a probe it waits for the turn's end)
             if action["kind"] == "relay":
                 run["steps"] = int(run.get("steps", 0)) + 1
                 relay["count"] = int(relay.get("count", 0)) + 1
@@ -305,24 +347,57 @@ def record(root: Path, task: str, action: Dict[str, Any], error: Optional[BaseEx
             run["pit"] = pit
             return "compacting"
         if hasattr(error, "why"):
+            if getattr(error, "why", "") == "unguarded":  # 1.9.6: the board may not send to any chat now (the host's setting or the extension's files): the run stays on and the card says it waits for the gate; the thread tries again after RELAY_HOLD
+                warn_set(run, "waiting-gate", True)
             return "refused"
         return count_error(root, task, data, now, str(error))
 
 
+def record_move(root: Path, task: str, error: Any, now: datetime) -> str:
+    """The thread tried to move the task to a new chat because the gate of its chat is down (`move`): `error` None: done (one line on the card: `moved-chat`; the new chat gets the Start order). Else the run waits for the gate
+    and the move is tried again at the next time of `GATE_BACKOFF`."""
+    with task_ops.locked(root, task) as data:
+        run = autorun.state_of(data)
+        if run.get("state") != "on":
+            return "off"
+        gate = dict(run["gate"]) if isinstance(run.get("gate"), dict) else {}
+        relay = fresh_relay(run)
+        if error is None:
+            run["gate"] = {"moves": int(gate.get("moves", 1))}
+            warn_set(run, "moved-chat", True)
+            warn_set(run, "waiting-gate", False)
+            relay["next_at"] = ""
+            task_ops.note(data, "autorun-moved", say_moved())
+            return "moved"
+        tries = int(gate.get("tries", 0))
+        gate.update(moves=max(0, int(gate.get("moves", 1)) - 1), state="waiting", tries=tries + 1, next_at=iso(now + timedelta(seconds=GATE_BACKOFF[min(tries, len(GATE_BACKOFF) - 1)])), why=autorun.one_line(str(error), 120))
+        run["gate"] = gate
+        warn_set(run, "waiting-gate", True)
+        return "gate-wait"
+
+
+def say_moved() -> str:
+    return messages.text("autorun.note.moved")
+
+
 def step(root: Path, task: str, state: Dict[str, Any], status: str, windows: Dict[str, Dict[str, int]], send: Callable[[str, Optional[Dict[str, Any]]], Optional[BaseException]],
-         now: Optional[datetime] = None) -> str:
+         now: Optional[datetime] = None, guard: Optional[Dict[str, Any]] = None, move: Optional[Callable[[str], Any]] = None) -> str:
     """One look at a bound chat of a task. `state` is a copy of the chat as the board holds it, `status` its status name, `windows` the context windows of the models (`vslink.limits`), `send(text, model)` sends a message to the chat and returns None, or the error.
-    The run state is read fresh; the lock is held to change it, never while the message is sent. Returns what was done (for the tests and the log)."""
+    The run state is read fresh; the lock is held to change it, never while the message is sent. Returns what was done (for the tests and the log).
+    `guard`: what the board's guard says of this chat (`vslink.guard_of`); `move(why)`: moves the task to a new chat that has a gate (returns None when it is being made, else the reason it cannot): 1.9.6, Q4."""
     now = now or datetime.now(timezone.utc)
     seen = tasks.read(root, task)
     if seen is None or not autorun.is_on(seen):
         return "off"
     probe = copy.deepcopy(seen)
-    outcome = decide(root, task, probe, state, status, windows, now, dry=True)
-    if probe == seen and "send" not in outcome:
+    outcome = decide(root, task, probe, state, status, windows, now, dry=True, guard=guard)
+    if probe == seen and "send" not in outcome and "move" not in outcome:
         return outcome["did"]  # nothing to write: no lock, no churn
     with task_ops.locked(root, task) as data:
-        outcome = decide(root, task, data, state, status, windows, now)
+        outcome = decide(root, task, data, state, status, windows, now, guard=guard)
+    if "move" in outcome:
+        reason = move(outcome["move"]["why"]) if move is not None else "no-move"
+        return record_move(root, task, reason, now)
     action = outcome.get("send")
     if action is None:
         return outcome["did"]

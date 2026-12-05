@@ -28,7 +28,7 @@ COMPACT_SETTLE = autorun_relay.COMPACT_SETTLE
 WAITING = "waiting-chat"  # the run card's line while the order waits for a busy chat
 VERIFY_WAIT = 3600  # seconds the first turn may take to show which model ran it
 BEFORE_VERIFY = ("config", "compact", "send")
-UNGUARDED = "the harness extension cannot judge the tool calls of this chat (the board refused to send); see the task page"  # (hook extension) a Start order waits for nothing it cannot get: the run ends
+GATE_RETRY = 20  # seconds the order waits before it tries to send again after the board refused (no gate: the host's setting or the extension's files)
 
 Do = Callable[[str, str, Optional[Dict[str, Any]], Optional[Dict[str, Any]]], Optional[BaseException]]
 
@@ -66,9 +66,9 @@ def warn(root: Path, task: str, code: str, **fields: Any) -> None:
         data["autorun"] = run
 
 
-def waiting(root: Path, task: str, order: Dict[str, Any], on: bool) -> None:
+def waiting(root: Path, task: str, order: Dict[str, Any], on: bool, force: bool = False) -> None:
     """The run card says the order waits for the chat while `on` (one line, `waiting-chat`), and does not when it does not. Written when it changes."""
-    if bool(order.get("waiting")) == on:
+    if bool(order.get("waiting")) == on and not force:
         return
     order["waiting"] = on
     with task_ops.locked(root, task) as data:
@@ -77,6 +77,21 @@ def waiting(root: Path, task: str, order: Dict[str, Any], on: bool) -> None:
             return
         found: List[str] = [str(item) for item in run.get("warnings") or [] if str(item) != WAITING]
         run["warnings"] = found + [WAITING] if on else found
+        data["autorun"] = run
+
+
+def gate_wait(root: Path, task: str, order: Dict[str, Any], now: datetime, on: bool) -> None:
+    """1.9.6 (Q4): the board refused to send because no chat can be guarded now (the host's setting or the extension's files): the run is not ended and nothing is sent; the card says it waits for the gate and the order tries
+    again after `GATE_RETRY` seconds. `on` false: a send went, the line goes."""
+    order["gate_next"] = (now + timedelta(seconds=GATE_RETRY)).isoformat() if on else ""
+    if bool(order.get("gating")) == on:
+        return
+    order["gating"] = on
+    with task_ops.locked(root, task) as data:
+        run = autorun.state_of(data)
+        if run.get("state") != "on":
+            return
+        autorun_relay.warn_set(run, "waiting-gate", on)
         data["autorun"] = run
 
 
@@ -112,6 +127,8 @@ def step(root: Path, task: str, order: Dict[str, Any], state: Dict[str, Any], st
         order["stage"] = "over"
         return "off"
     stage = order["stage"]
+    if order.get("gate_next") and seconds_since(order["gate_next"], now) < 0:
+        return "wait-gate"
     waited = seconds_since(order["stage_at"], now)
     if stage == "config":
         order.update(stage="compact" if state.get("turns") else "send", stage_at=now.isoformat())
@@ -125,9 +142,10 @@ def step(root: Path, task: str, order: Dict[str, Any], state: Dict[str, Any], st
             before, size = autorun_relay.turn_ids(state), chatctx.size_of(state)
             error = do("relay", COMPACT_TEXT, None, None)
             if getattr(error, "why", "") == "unguarded":
-                order["stage"] = "over"
-                return fail(root, task, UNGUARDED)
+                gate_wait(root, task, order, now, True)
+                return "wait-gate"
             if error is None:
+                gate_wait(root, task, order, now, False)
                 order.update(sent=now.isoformat(), busy=False, stage_at=now.isoformat(), compact_before=before, compact_size=size)
             elif not hasattr(error, "why"):
                 order["stage"] = "over"
@@ -155,9 +173,11 @@ def step(root: Path, task: str, order: Dict[str, Any], state: Dict[str, Any], st
         before = [str(turn.get("id") or "") for turn in state.get("turns") or [] if isinstance(turn, dict)]
         error = do("relay", START_TEXT, order["model"], None)
         if getattr(error, "why", "") == "unguarded":
-            order["stage"] = "over"
-            return fail(root, task, UNGUARDED)
+            gate_wait(root, task, order, now, True)
+            return "wait-gate"
         if error is None:
+            gate_wait(root, task, order, now, False)
+            waiting(root, task, order, False, force=True)  # the order leaves the stages that wait for the chat: the line goes whatever the order remembers (lab, 2026-12-05: it stayed once)
             order.update(stage="verify", stage_at=now.isoformat(), sent=now.isoformat(), before=before)
             return "sent"
         if not hasattr(error, "why"):

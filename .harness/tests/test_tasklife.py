@@ -1356,6 +1356,7 @@ class MessageTests(unittest.TestCase):
             "super.day.act.",  # 1.9.2 (U15): superday.js builds the key from the action's name (spaces as hyphens); an unknown name is `super.day.act.other`
             "br.num.p.", "br.num.top.",  # 1.9.2 (U6): board.js builds the key of the window from the period (today, week, month, open)
             "waits.what.",  # 1.8.5: common.js startingTip builds the key from what the board sent (`starting.what`)
+            "waits.step.",  # 1.9.5 (start steps B): common.js stepsNode builds the short label from the step's name
             "waits.intent.",  # 1.9.x step 51: intent.js builds the key from the in-progress word of the action table (actions.js `TABLE`: pausing, resuming ...)
             "waits.decide.word.",  # 1.9.2 (N5): intent.js builds the key from the page's name of a held act (`accept`, `approve`, `close`, `review-extend` ...) or the variant a mark says (`deny`)
             "desk.set.open.why.",  # 1.8.51: desk.js builds the key from `systems.may_open`'s word (read-only, locked, no)

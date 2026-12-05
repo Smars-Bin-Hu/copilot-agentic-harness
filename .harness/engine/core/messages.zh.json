@@ -4315,7 +4315,6 @@
   "desk.set.context.tip": "这个 chat 能用多大的上下文。越大可能越贵。从下一条消息起生效。",
   "desk.set.context": "上下文",
   "desk.set.open.cannot": "只有你能打开，要在已配对的浏览器里、任务开着的时候。",
-  "desk.set.open.off": "无",
   "connections.env.head": "# 这个副本里各连接的身份（由“设置”写入）。不要提交、不要分享、不要贴出来；agent 读不到这个文件。",
   "connections.launch": "在 {@tools.conn.title} 里保存 {alias} 的身份：agent host 下次启动就会带上。",
   "connections.unknown": "没有叫 {alias} 的连接：见“{@tools.conn.title}”。",

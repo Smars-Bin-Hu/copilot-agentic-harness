@@ -4315,7 +4315,6 @@
   "desk.set.context.tip": "How much context the chat may use. A larger size can cost more. It holds from the next message.",
   "desk.set.context": "Context",
   "desk.set.open.cannot": "Only you can open one, from a paired browser while the task is open.",
-  "desk.set.open.off": "none",
   "connections.env.head": "# Your identities for the connections of this copy (written by Settings). Never commit, share or paste this file; the agent cannot read it.",
   "connections.launch": "Save your identity for {alias} in {@tools.conn.title}: the agent host holds it from its next start.",
   "connections.unknown": "No connection is called {alias}: see {@tools.conn.title}.",

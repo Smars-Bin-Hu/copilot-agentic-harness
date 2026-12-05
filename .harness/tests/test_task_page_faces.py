@@ -234,7 +234,7 @@ class PageTests(unittest.TestCase):
 
     def test_the_settings_chips_open_this_task_and_on_is_green(self) -> None:
         desk = source("desk.js")  # 1.9.5: the orange open-connections mark and the sliders button became the chips of the head's second layer
-        self.assertIn('ui.chips = slot("div", "tk-chips");', desk)
+        self.assertIn('ui.chips = slot("div", "tk-hchips");', desk)
         self.assertIn('const click = () => openTaskSettings();', desk)
         self.assertIn("const click = () => openSubagents();", desk)
         self.assertIn('{action: "task link", task: desk.name, env: item.ref, runner: "off", step: "act"}', desk)  # the cross of a ticket chip: the route of This task's unlink

@@ -854,7 +854,7 @@
     const openModel = () => { if (!ui.model.node.hidden && pickable()) togglePop("model", ui.model.node, modelPanel(), () => JSON.stringify([desk.think, desk.settings && [desk.settings.model, desk.settings.thinking, desk.settings.context, desk.settings.ready], optimizing(), view.chat && [view.chat.model, view.chat.effort]])); };
     ui.model.node.addEventListener("click", openModel);
     ui.model.node.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openModel(); } });
-    ui.chips = slot("div", "tk-chips");  // 1.9.5 (task-head.html): this task's settings on the left of the head's second layer: connections, Subagents, linked tickets; each opens its own part
+    ui.chips = slot("div", "tk-hchips");  // 1.9.5 (task-head.html): this task's settings on the left of the head's second layer: connections, Subagents, linked tickets; each opens its own part
     ui.report = slot("span", "tk-report-slot");
     ui.infoL = slot("div", "tk-info-l");
     ui.rounds = slot("span", "tk-rounds");

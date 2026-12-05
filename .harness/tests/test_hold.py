@@ -240,6 +240,14 @@ class ExtendTests(HoldCase):
         self.after(18)
         self.assertEqual(self.runner.release(self.clock), 1)
 
+    def test_extend_exact_brings_the_due_time_back_to_what_the_page_counted(self) -> None:
+        """1.9.5 (U-b): while the pointer rests the board keeps 2 s of margin; when it leaves, the page asks for exactly what is left and the board's due time comes back (it is never before the call it waits for)."""
+        self.hold(1)
+        self.runner.extend_held(cid_of(1), 12)  # resting: what is left and a margin
+        found = self.runner.extend_held(cid_of(1), 4.3, True)
+        self.assertEqual((found["ok"], found["left"]), (True, 4.3))
+        self.assertEqual(self.runner.extend_held(cid_of(1), 1)["left"], 4.3)  # not exact: still never earlier
+
     def test_extend_is_capped_by_the_most_one_call_adds_and_by_the_life_of_the_hold(self) -> None:
         self.hold(1)
         self.assertEqual(self.runner.extend_held(cid_of(1), 500)["left"], superrun.EXTEND_MAX)
@@ -343,40 +351,53 @@ class HoldSecondsTests(HarnessTestCase):
         path.write_text(json.dumps({"board": {"decision_hold_seconds": seconds}}), encoding="utf-8")
 
     def test_the_page_asks_with_hold_and_the_policy_is_the_default_and_the_cap(self) -> None:
-        body = dict(PAUSE)
+        body = dict(PAUSE, action="accept")
         self.assertEqual(boardacts.hold_seconds(self.root, "/api/act", dict(body)), 0.0)  # no `hold`: today's behaviour
-        self.assertEqual(boardacts.hold_seconds(self.root, "/api/act", dict(body, hold=True)), 10.0)
+        self.assertEqual(boardacts.hold_seconds(self.root, "/api/act", dict(body, hold=True)), 5.0)
         self.assertEqual(boardacts.hold_seconds(self.root, "/api/act", dict(body, hold=3)), 3.0)
-        self.assertEqual(boardacts.hold_seconds(self.root, "/api/act", dict(body, hold=99)), 10.0)
+        self.assertEqual(boardacts.hold_seconds(self.root, "/api/act", dict(body, hold=99)), 5.0)
         for odd in (0, False, None, -1, "5", float("nan"), [1]):
             self.assertEqual(boardacts.hold_seconds(self.root, "/api/act", dict(body, hold=odd)), 0.0, odd)
 
     def test_the_policy_key_zero_switches_it_off_and_a_longer_one_is_the_cap(self) -> None:
         self.policy(0)
-        self.assertEqual(boardacts.hold_seconds(self.root, "/api/act", dict(PAUSE, hold=True)), 0.0)
+        self.assertEqual(boardacts.hold_seconds(self.root, "/api/act", dict(PAUSE, action="accept", hold=True)), 0.0)
         self.policy(25)
-        self.assertEqual(boardacts.hold_seconds(self.root, "/api/act", dict(PAUSE, hold=True)), 25.0)
-        self.assertEqual(boardacts.hold_seconds(self.root, "/api/act", dict(PAUSE, hold=40)), 25.0)
+        self.assertEqual(boardacts.hold_seconds(self.root, "/api/act", dict(PAUSE, action="accept", hold=True)), 25.0)
+        self.assertEqual(boardacts.hold_seconds(self.root, "/api/act", dict(PAUSE, action="accept", hold=40)), 25.0)
         self.policy(-3)  # nonsense is the default, as every board setting
-        self.assertEqual(boardacts.hold_seconds(self.root, "/api/act", dict(PAUSE, hold=True)), 10.0)
+        self.assertEqual(boardacts.hold_seconds(self.root, "/api/act", dict(PAUSE, action="accept", hold=True)), 5.0)
 
     def test_only_the_decisions_of_the_table_are_held(self) -> None:
         held = [("/api/act", {"action": name}) for name in boardacts.HOLD_ACTS] + [(path, {}) for path in boardacts.HOLD_PATHS] + [("/api/send", {"kind": "go"})]
         for path, data in held:
             self.assertGreater(boardacts.hold_seconds(self.root, path, dict(data, hold=True)), 0, (path, data))
         not_held = [("/api/steer", {}), ("/api/queue", {}), ("/api/send", {"kind": "answer"}), ("/api/void", {}), ("/api/title", {}), ("/api/setting", {}), ("/api/draft", {}), ("/api/act", {"action": "review set"}),
-                    ("/api/act", {"action": "test runner"}), ("/api/act", {"action": "task link"}), ("/api/unqueue", {}), ("/api/undo", {}), ("/api/autorun/stop", {}), ("/api/close", {"step": "preview"})]
+                    ("/api/act", {"action": "test runner"}), ("/api/act", {"action": "task link"}), ("/api/unqueue", {}),
+                    # 1.9.5: what the person can take back with the opposite button, or what must not run on for the hold, is done at once
+                    ("/api/stop", {}), ("/api/act", {"action": "pause"}), ("/api/act", {"action": "resume"}), ("/api/act", {"action": "offwork"}), ("/api/act", {"action": "onwork"}), ("/api/act", {"action": "reopen"}),
+                    ("/api/act", {"action": "review extend"}), ("/api/act", {"action": "review dismiss"}), ("/api/act", {"action": "task allow"}), ("/api/undo", {}), ("/api/autorun/stop", {}), ("/api/close", {"step": "preview"})]
         for path, data in not_held:
             self.assertEqual(boardacts.hold_seconds(self.root, path, dict(data, hold=True)), 0.0, (path, data))
 
     def test_the_policy_file_and_its_schema_know_the_key(self) -> None:
         from modules.task import policy
         shipped = json.loads((support.REPO / ".harness" / "policies" / "task.json").read_text(encoding="utf-8"))
-        self.assertEqual(shipped["board"]["decision_hold_seconds"], 10)
+        self.assertEqual(shipped["board"]["decision_hold_seconds"], 5)
         policy.validate_policy(shipped)
         for bad in (-1, 61, "10"):
             with self.assertRaises(Exception):
                 policy.validate_policy({"board": {"decision_hold_seconds": bad}})
+
+
+class HeldPause:
+    """1.9.5: Pause and Resume are no longer held, but the served hold tests need a held act whose reverse is known: the board's list gets them for the test."""
+
+    def setUp(self) -> None:  # type: ignore[override]
+        patcher = mock.patch.object(boardacts, "HOLD_ACTS", boardacts.HOLD_ACTS + ("pause", "resume"))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        super().setUp()  # type: ignore[misc]
 
 
 class Ended(ActsCase):
@@ -390,7 +411,7 @@ class Ended(ActsCase):
         return self.boards[0].acts
 
 
-class ServedHoldTests(Ended):
+class ServedHoldTests(HeldPause, Ended):
     """The real server: the post is answered `held`, the events come, and the call is worked out at its due time."""
 
     def setUp(self) -> None:
@@ -561,7 +582,7 @@ class ServedHoldTests(Ended):
             self.assertIn(path, boardserve.READ_ONLY)
 
 
-class TodayTests(Ended):
+class TodayTests(HeldPause, Ended):
     """F10: Today offers the Undo of what the person pressed."""
 
     def test_the_persons_held_press_is_a_row_with_a_cancel_then_a_done_row_with_an_undo_then_an_undone_one_with_a_redo(self) -> None:

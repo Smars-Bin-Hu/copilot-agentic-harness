@@ -45,7 +45,7 @@ class HeldDecisionTests(unittest.TestCase):
             file = Path(folder) / "check.js"
             file.write_text(PRELUDE + "\nconst api = boot(\"return {STORE, ACTIONS, INTENT};\");\n" + TEXT_KEYS + "\n(async () => {\nconst {STORE, ACTIONS, INTENT} = api;\n"
                             + "const s = stream(calls[0]); s.feed({t: \"hello\", epoch: \"e1\", seq: 7}); await settle();\n"
-                            + "const answerHold = (cid, left) => ({accepted: true, cid, hold: 10, due: \"2026-12-02T12:41:25Z\", left});\n" + body
+                            + "const answerHold = (cid, left) => ({accepted: true, cid, hold: 5, due: \"2026-12-02T12:41:25Z\", left});\n" + body
                             + "\n})().then(() => console.log('ok'), (e) => { console.error(e); process.exit(1); });\n", encoding="utf-8")
             done = subprocess.run([NODE, str(file), str(WEB), str(data)], capture_output=True, text=True, check=False)
         if done.returncode:
@@ -79,12 +79,12 @@ const done = ACTIONS.call("/api/act", {action: "accept", task: "a", step: "act"}
 const cid = posts[0].body.cid;
 assert.strictEqual(posts[0].body.hold, true);                                    // the page does not need to know the seconds
 let mine = STORE.read().of("a");
-assert.strictEqual(mine.length, 1); assert.strictEqual(mine[0].state, "sending"); assert.ok(mine[0].hold && mine[0].hold.total === 10000 && !mine[0].hold.ended);   // held from the press, counted from the board's default
+assert.strictEqual(mine.length, 1); assert.strictEqual(mine[0].state, "sending"); assert.ok(mine[0].hold && mine[0].hold.total === 5000 && !mine[0].hold.ended);   // held from the press, counted from the board's default
 let placedSeen = null; done.held.then((answer) => { placedSeen = answer; });
-posts[0].ok(answerHold(cid, 9.5)); await settle();
+posts[0].ok(answerHold(cid, 4.5)); await settle();
 assert.ok(placedSeen && placedSeen.due);                                        // the window may close now
 mine = STORE.read().of("a");
-const left = mine[0].hold.due - STORE.clock(); assert.ok(left > 9000 && left <= 9500, left);
+const left = mine[0].hold.due - STORE.clock(); assert.ok(left > 4000 && left <= 4500, left);
 let ended = false; done.then(() => { ended = true; }, () => { ended = true; }); await settle(); assert.strictEqual(ended, false);   // the call ends when the board has worked it out
 s.feed({t: "ev", seq: 8, topic: "acts", state: "held", cid, task: "a", action: "accept", class: 3, by: "page", due: "x", left: 4}); await settle();
 assert.ok(mine[0].hold.due - STORE.clock() <= 4000);                              // `held` again: the due time moved
@@ -102,13 +102,13 @@ assert.strictEqual(STORE.read().of("a").length, 1);                             
 
     def test_an_answer_with_no_due_is_the_old_look_and_the_next_press_is_drawn_the_old_way_from_the_start(self) -> None:
         self.run_js(r"""
-const done = ACTIONS.call("/api/act", {action: "pause", task: "a", step: "act"}, {act: "pause"});
+const done = ACTIONS.call("/api/act", {action: "accept", task: "a", step: "act"}, {act: "accept"});
 const cid = posts[0].body.cid;
 posts[0].ok({accepted: true, cid}); await settle();                              // hold 0 in the policy: worked out at once
 assert.strictEqual(STORE.read().of("a")[0].hold, null);
-assert.strictEqual(INTENT.decision("a", "pause"), null);                         // no stamp: the old "Pausing…" beside the state
-ACTIONS.call("/api/act", {action: "resume", task: "a", step: "act"}, {act: "resume"});
-assert.strictEqual(STORE.read().of("a").filter((i) => i.act === "resume")[0].hold, null);
+assert.strictEqual(INTENT.decision("a", "accept"), null);                         // no stamp: the old "Pausing…" beside the state
+ACTIONS.call("/api/act", {action: "approve-plan", task: "a", step: "act"}, {act: "approve-plan"});
+assert.strictEqual(STORE.read().of("a").filter((i) => i.act === "approve-plan")[0].hold, null);
 assert.strictEqual(posts[1].body.hold, true);                                    // still asked: the policy may change
 """)
 
@@ -145,7 +145,7 @@ assert.strictEqual(STORE.read().of("a").length, 0);
     def test_undo_takes_the_record_away_at_once_the_post_never_ends_and_the_boards_answers_are_given_back(self) -> None:
         self.run_js(r"""
 const done = ACTIONS.call("/api/close", {task: "a"}, {act: "close"});
-const cid = posts[0].body.cid; posts[0].ok(answerHold(cid, 9)); await settle();
+const cid = posts[0].body.cid; posts[0].ok(answerHold(cid, 4)); await settle();
 let ended = false; done.then(() => { ended = true; }, () => { ended = true; });
 const cancelled = ACTIONS.cancel(cid);
 assert.strictEqual(STORE.read().of("a").length, 0);                                // the card is as it was, before the board has answered
@@ -155,18 +155,18 @@ assert.strictEqual(answer.ok, true); assert.strictEqual(answer.task, "a");
 s.feed({t: "ev", seq: 8, topic: "acts", state: "cancelled", cid, task: "a", action: "close", class: 3, by: "page"}); await advance(200000);
 assert.strictEqual(ended, false);                                                  // nothing happened: nobody waits, no "lost" window 150 s later
 // too late: it ran meanwhile
-const again = ACTIONS.call("/api/act", {action: "pause", task: "a", step: "act"}, {act: "pause"}); const c2 = posts[2].body.cid; posts[2].ok(answerHold(c2, 9)); await settle();
-const late = ACTIONS.cancel(c2); posts[3].ok({ok: false, why: "too-late", cid: c2, state: "done", reverse: true, via: "resume", text: "It had already run. Take it back in Today."});
+const again = ACTIONS.call("/api/act", {action: "accept", task: "a", step: "act"}, {act: "accept"}); const c2 = posts[2].body.cid; posts[2].ok(answerHold(c2, 4)); await settle();
+const late = ACTIONS.cancel(c2); posts[3].ok({ok: false, why: "too-late", cid: c2, state: "done", reverse: true, via: "reopen", text: "It had already run. Take it back in Today."});
 const got = await late; assert.deepStrictEqual([got.ok, got.why, got.reverse, got.text], [false, "too-late", true, "It had already run. Take it back in Today."]);
 // the board started again meanwhile
-ACTIONS.call("/api/act", {action: "resume", task: "a", step: "act"}, {act: "resume"}); const c3 = posts[4].body.cid; posts[4].ok(answerHold(c3, 9)); await settle();
+ACTIONS.call("/api/act", {action: "approve-plan", task: "a", step: "act"}, {act: "approve-plan"}); const c3 = posts[4].body.cid; posts[4].ok(answerHold(c3, 4)); await settle();
 const gone = ACTIONS.cancel(c3); posts[5].ok({ok: false, why: "expired", cid: c3, text: "Not sent: the board restarted."});
 assert.strictEqual((await gone).why, "expired");
 """)
 
     def test_a_cancel_that_could_not_be_sent_puts_the_record_back_and_a_cancel_before_the_answer_ends_the_post_quietly(self) -> None:
         self.run_js(r"""
-ACTIONS.call("/api/close", {task: "a"}, {act: "close"}); const cid = posts[0].body.cid; posts[0].ok(answerHold(cid, 9)); await settle();
+ACTIONS.call("/api/close", {task: "a"}, {act: "close"}); const cid = posts[0].body.cid; posts[0].ok(answerHold(cid, 4)); await settle();
 const cancelled = ACTIONS.cancel(cid); posts[1].no("offline", {});
 await assert.rejects(cancelled, /offline/);
 assert.strictEqual(STORE.read().of("a").length, 1);                                // the board still holds it: the card says so again
@@ -178,8 +178,8 @@ let ended = false; quick.then(() => { ended = true; }, () => { ended = true; });
 
     def test_the_pointer_resting_on_a_card_asks_the_board_to_wait_and_ctrl_z_is_the_latest_hold_of_this_page(self) -> None:
         self.run_js(r"""
-ACTIONS.call("/api/close", {task: "a"}, {act: "close"}); const c1 = posts[0].body.cid; posts[0].ok(answerHold(c1, 9)); await settle();
-await new Promise((r) => setTimeout(r, 5)); ACTIONS.call("/api/act", {action: "pause", task: "b", step: "act"}, {act: "pause"}); const c2 = posts[1].body.cid; posts[1].ok(answerHold(c2, 9)); await settle();
+ACTIONS.call("/api/close", {task: "a"}, {act: "close"}); const c1 = posts[0].body.cid; posts[0].ok(answerHold(c1, 4)); await settle();
+await new Promise((r) => setTimeout(r, 5)); ACTIONS.call("/api/act", {action: "accept", task: "b", step: "act"}, {act: "accept"}); const c2 = posts[1].body.cid; posts[1].ok(answerHold(c2, 4)); await settle();
 ACTIONS.extend(c1, 12); assert.strictEqual(posts[2].path, "/api/extend"); assert.deepStrictEqual(posts[2].body, {cid: c1, seconds: 12});
 ACTIONS.extend(c1); assert.deepStrictEqual(posts[3].body, {cid: c1});
 assert.strictEqual(STORE.heldNow().length, 2);
@@ -188,13 +188,46 @@ assert.strictEqual(posts[4].path, "/api/cancel"); assert.strictEqual(posts[4].bo
 assert.deepStrictEqual(STORE.read().of("b"), []); assert.strictEqual(STORE.read().of("a").length, 1);
 """)
 
+    def test_a_pointer_that_rests_on_the_card_pauses_the_ring_and_it_never_goes_back_up_when_the_pointer_leaves(self) -> None:
+        """1.9.5 (U-b): the person rested the pointer right after the press for about six seconds and the count started over (the board's `held` line had the rest and 2 s of margin, and the page took it as its own time and raised
+        the total). The page's own due time is the truth: a word of the board only brings it closer; the ring (rest / total) is never higher than the one before."""
+        self.run_js(r"""
+let T = 1000; Object.defineProperty(globalThis, "performance", {value: {now: () => T}, configurable: true}); Date.now = () => 1.7e12 + T;
+const label = {textContent: "", parentNode: {setAttribute() {}}}, arc = {v: "", setAttribute(k, v) { this.v = v; }};
+const node = {attrs: {"data-cid": "", "data-rank": "1", "data-yes": "1", "data-word": "Accepted"}, cls: new Set(), isConnected: true, hover: false, clientWidth: 0,
+  get classList() { const c = this.cls; return {add: (x) => c.add(x), remove: (...xs) => xs.forEach((x) => c.delete(x)), contains: (x) => c.has(x), toggle: (x, on) => { if (on) c.add(x); else c.delete(x); }}; },
+  getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }, setAttribute(k, v) { this.attrs[k] = v; }, getClientRects() { return [1]; }, closest() { return this; },
+  querySelector(sel) { return sel === ".arc" ? arc : sel === ".s" ? label : null; }, matches(sel) { return sel === ":hover" ? this.hover : false; }, append() {}};
+ACTIONS.call("/api/act", {action: "accept", task: "a", step: "act"}, {act: "accept"}); const cid = posts[0].body.cid; node.attrs["data-cid"] = cid;
+posts[0].ok(answerHold(cid, 4.8)); await settle();
+const item = STORE.intent(cid);
+INTENT.watch({querySelectorAll: (sel) => (sel === ".dz[data-cid]" ? [node] : []), defaultView: {}});
+let seen = 0, seq = 20, boardDue = T + 4800;
+const ring = [], labels = [];
+for (let step = 0; step < 40; step++) {
+  T += 250; node.hover = T >= 1500 && T <= 7500;                                  // the pointer comes on the card right after the press and rests six seconds
+  INTENT.sync();
+  for (; seen < posts.length; seen++) {                                           // the board's side: `extend` keeps the call (a margin kept while it rests); `exact` brings it back
+    const post = posts[seen]; if (post.path !== "/api/extend") continue;
+    boardDue = post.body.exact ? T + post.body.seconds * 1000 : Math.max(boardDue, T + post.body.seconds * 1000);
+    s.feed({t: "ev", seq: seq++, topic: "acts", state: "held", cid, task: "a", action: "accept", class: 3, by: "page", due: "x", left: (boardDue - T) / 1000}); await settle();
+  }
+  ring.push(INTENT.remaining(item) / item.hold.total); labels.push(label.textContent);
+  assert.strictEqual(item.hold.total, 5000, "total " + step);                     // never raised
+  if (item.hold.ended || INTENT.remaining(item) === 0) break;
+}
+for (let i = 1; i < ring.length; i++) assert.ok(ring[i] <= ring[i - 1] + 1e-9, "the ring went back up at " + i + ": " + ring.slice(0, i + 1).join(" "));
+assert.ok(ring.length > 20 && ring[ring.length - 1] < ring[0]);                   // it did run: the rest after the pointer left counted on
+assert.ok(posts.some((post) => post.path === "/api/extend" && post.body.exact === true));   // and the board was told exactly what is left when it left
+""")
+
     # ---- the window of a decision ----
     def test_the_window_closes_when_the_call_is_placed_and_a_failure_after_that_is_told_to_late(self) -> None:
         self.run_js(r"""
 let told = []; let closed = 0;
 const call = ACTIONS.call("/api/close", {task: "a"}, {act: "close"}); const cid = posts[0].body.cid;
 ACTIONS.placed(call, (error) => told.push(error.message)).then(() => { closed++; });
-posts[0].ok(answerHold(cid, 9)); await settle(); assert.strictEqual(closed, 1); assert.deepStrictEqual(told, []);
+posts[0].ok(answerHold(cid, 4)); await settle(); assert.strictEqual(closed, 1); assert.deepStrictEqual(told, []);
 s.feed({t: "ev", seq: 8, topic: "acts", state: "failed", cid, why: "the board refused"}); await settle();
 assert.deepStrictEqual(told, ["the board refused"]);                              // no window is left: `late` says it
 // a refusal before it was placed goes the old way, to the window

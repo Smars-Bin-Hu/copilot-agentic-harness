@@ -257,7 +257,7 @@ const INTENT = (function () {
       const live = item.hold && !item.hold.ended && item.state === "sending";
       if (live) {
         if (hovered && !item.hold.pausedAt) { item.hold.pausedAt = mono(); pointer.set(cid, {at: Date.now(), sent: 0}); }
-        if (item.hold.pausedAt && !hovered) { item.hold.due += mono() - item.hold.pausedAt; item.hold.pausedAt = 0; pointer.delete(cid); asked(cid, remaining(item)); }
+        if (item.hold.pausedAt && !hovered) { item.hold.due += mono() - item.hold.pausedAt; item.hold.pausedAt = 0; pointer.delete(cid); asked(cid, remaining(item), true); }
         const mine = pointer.get(cid);
         if (mine && Date.now() - mine.sent >= 2000) { mine.sent = Date.now(); asked(cid, rest); }
       }
@@ -276,7 +276,9 @@ const INTENT = (function () {
     if (!nodes.length && !boxes.length && !extra.size) { clearInterval(dzTimer); dzTimer = 0; }
   }
   // the board waits as long as the pointer rests: at least what is left and a little more, never a shorter time than the board already holds (it never moves a due time earlier)
-  function asked(cid, restMs) { try { ACTIONS.extend(cid, Math.max(2, Math.ceil(restMs / 1000) + 2)).catch(() => {}); } catch (error) { /* the page's own count is only cosmetic: the board decides */ } }
+  // 1.9.5 (U-b): while the pointer rests the board gets what is left and 2 s of margin (the next ask is 2 s away); when it leaves, the board gets exactly what is left (and a blink for the way there) and takes the margin back, so its due time and the
+  // page's are the same again and the page never has a longer time to show than it counted.
+  function asked(cid, restMs, exact) { try { ACTIONS.extend(cid, exact ? Math.max(0.3, Math.round(restMs / 100) / 10 + 0.3) : Math.max(2, Math.ceil(restMs / 1000) + 2), exact).catch(() => {}); } catch (error) { /* the page's own count is only cosmetic: the board decides */ } }
   // The card around a stamp: green (grey for a no), the seal with the action's word, the countdown as the bottom edge.
   function paint(box, node, item, share) {
     const yes = node.getAttribute("data-yes") === "1", word = node.getAttribute("data-word") || "";

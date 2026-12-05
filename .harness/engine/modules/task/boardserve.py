@@ -760,7 +760,7 @@ class Board:
 
     def hold_extend(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """`/api/extend {cid, seconds?}`: the pointer rests on the card, so its due time moves (see `superrun.Runner.extend_held`)."""
-        return self.super_run.extend_held(data.get("cid"), data.get("seconds"))
+        return self.super_run.extend_held(data.get("cid"), data.get("seconds"), data.get("exact") is True)
 
     def hold_held(self) -> Dict[str, Any]:
         """`/api/held`: what the person has held now (`held`), and what the board's last start expired (`expired`, each with the words a page shows): a page that was reloaded, or that sees the board start again, reconciles from it."""

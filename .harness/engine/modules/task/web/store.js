@@ -199,23 +199,30 @@ const STORE = (function () {
   // The board holds the person's decision for its Undo time and works it out at `due`. The page draws the press as held at once (`pend` with `hold`), takes `due`/`left` from the answer, follows the board's `held`
   // events for the calls of other tabs, the Super view and the pop-out, and asks `/api/held` whenever it has a whole picture (first load, reload, a new epoch) for what is held now and what the last start expired.
   // The record keeps its state ("sending" until the board works it out: `accepted`); `item.hold = {due, total, pausedAt, ended}` says it is held: `due` is on this page's own monotonic clock (`clock()`), so a clock that jumps cannot move a countdown; `pausedAt` is set while the pointer rests on the card (intent.js).
-  const HOLD_GUESS = 10000;  // until the answer says `left`: the board's default
+  const HOLD_GUESS = 5000;  // until the answer says `left`: the board's default (5 s)
   const holdOf = (seconds, left) => {
     const total = Math.max(1000, Math.round((Number(seconds) || HOLD_GUESS / 1000) * 1000));
-    return {due: clock() + Math.max(0, left === undefined ? total : Number(left) * 1000), total, pausedAt: 0, ended: false};
+    return {due: clock() + Math.max(0, left === undefined ? total : Number(left) * 1000), total, pausedAt: 0, ended: false, told: left !== undefined};
   };
-  // The board's word on when it works the call out. A card the pointer rests on keeps its own frozen time (it asks the board to wait: `extend`), so a `held` line that comes meanwhile does not move it.
+  // The board's word on when it works the call out. 1.9.5 (U-b): the page's own due time is the truth once the board has answered the post (`told`): a later word of the board (the `held` line that follows an `extend`, which
+  // carries its small margin, or another tab's) can only bring the due time closer, never move it out, and never raises `total`: the ring and the label only ever go down. A card the pointer rests on keeps its frozen
+  // time (`pausedAt`: the rest is `due - pausedAt`, so a word that comes meanwhile may only shorten it).
   function setDue(item, left) {
-    if (!item.hold) { item.hold = holdOf(Math.max(HOLD_GUESS / 1000, Math.ceil(left)), left); return; }
-    if (item.hold.pausedAt) return;
-    item.hold.due = clock() + Math.max(0, left) * 1000;
-    if (item.hold.due - clock() > item.hold.total) item.hold.total = Math.ceil(item.hold.due - clock());
+    if (!item.hold) { item.hold = holdOf(Math.max(HOLD_GUESS / 1000, Math.ceil(left)), left); item.hold.told = true; return; }
+    const hold = item.hold, wanted = clock() + Math.max(0, left) * 1000;
+    if (!hold.told) {  // the first word (the answer of the post): it replaces the page's guess, either way
+      hold.told = true;
+      hold.due = wanted;
+      if (wanted - (hold.pausedAt || clock()) > hold.total) hold.total = Math.ceil(wanted - (hold.pausedAt || clock()));
+      return;
+    }
+    if (wanted < hold.due) hold.due = wanted;
   }
   // The answer of the post of a held call: `{accepted, cid, hold, due, left}`.
   function holdAnswer(cid, answer) {
     const item = intents.find((one) => one.cid === cid);
     if (!item || !answer || !(Number(answer.left) >= 0)) return;
-    if (item.hold && !item.hold.pausedAt && Number(answer.hold) > 0) item.hold.total = Math.round(Number(answer.hold) * 1000);
+    if (item.hold && !item.hold.told && Number(answer.hold) > 0) item.hold.total = Math.round(Number(answer.hold) * 1000);
     setDue(item, Number(answer.left));
     changed();
   }

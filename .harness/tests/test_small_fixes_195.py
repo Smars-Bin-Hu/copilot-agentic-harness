@@ -167,13 +167,15 @@ class TwoWaySwitchTests(unittest.TestCase):
 @unittest.skipUnless(NODE, "node is not installed")
 class ThisTaskApplyIsNotHeldTests(unittest.TestCase):
     def test_the_window_is_the_decision_so_apply_is_not_held(self) -> None:
+        """1.9.5 (step 5): Open to the agent is not held at the source (HOLD_ACTS), so the two calls of the window no longer carry `hold: false`."""
         desk = source("desk.js")
-        self.assertEqual(desk.count('runner: "set", step: "act", hold: false}'), 1)
-        self.assertEqual(desk.count('runner: linkBox.checked ? "on" : "off", step: "act", hold: false}'), 1)
+        self.assertEqual(desk.count('runner: "set", step: "act"}'), 1)
+        self.assertEqual(desk.count('runner: linkBox.checked ? "on" : "off", step: "act"}'), 1)
+        self.assertNotIn('action: "task allow", task: desk.name, env: wanted.join(","), runner: "set", step: "act", hold: false', desk)
         actions = source("actions.js")
         piece = actions[actions.index("  const HOLD_ACTS"):actions.index("  let holdOn = true;")]
-        script = piece + "\nconst API2 = API; console.log(JSON.stringify([holdable(API + 'act', {action: 'task allow', step: 'act'}), holdable(API + 'act', {action: 'task allow', step: 'act', hold: false})]));"
-        self.assertEqual(json.loads(node(script)), [True, False])
+        script = piece + "\nconsole.log(JSON.stringify([holdable(API + 'act', {action: 'task allow', step: 'act'}), holdable(API + 'act', {action: 'accept', step: 'act'})]));"
+        self.assertEqual(json.loads(node(script)), [False, True])
 
 
 if __name__ == "__main__":

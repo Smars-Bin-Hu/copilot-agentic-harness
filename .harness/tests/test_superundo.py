@@ -66,19 +66,19 @@ class HoldCase(HarnessTestCase):
 
 
 class HeldTests(HoldCase):
-    def test_a_send_is_held_ten_seconds_and_nothing_is_pressed_until_it_is_due(self) -> None:
+    def test_a_send_is_held_five_seconds_and_nothing_is_pressed_until_it_is_due(self) -> None:
         cid = self.send()
         held = self.lines()
         self.assertEqual([(one["state"], one["act"], one["by"], one["cid"]) for one in held], [("held", "send", "super", cid)])
-        self.assertEqual(held[0]["due"], "2026-11-29T14:02:19Z")  # now + HOLD (10 s), UTC
+        self.assertEqual(held[0]["due"], "2026-11-29T14:02:14Z")  # now + HOLD (5 s), UTC
         self.assertEqual(held[0]["text"], "please rerun the load")
         self.assertEqual(superundo.unpack(held[0]), [{"path": "/api/super/send", "body": {"task": A, "text": "please rerun the load"}}])  # the calls are in the line; never the token
         self.assertNotIn(TOKEN, json.dumps(held))
         self.assertEqual(self.board.calls, [])
-        self.after(9)
+        self.after(4)
         self.assertEqual((self.run_.release(self.clock), self.board.calls), (0, []))
         self.assertTrue(self.run_.waiting())
-        self.assertEqual(self.state_of(cid), {"can": "cancel", "due": "2026-11-29T14:02:19Z", "via": ""})
+        self.assertEqual(self.state_of(cid), {"can": "cancel", "due": "2026-11-29T14:02:14Z", "via": ""})
 
     def test_at_due_the_same_cid_is_pressed_by_super_with_the_token_kept_in_memory_and_the_usual_lines(self) -> None:
         cid = self.send()
@@ -144,20 +144,20 @@ class CancelTests(HoldCase):
         self.assertEqual(self.run_.undo(TOKEN, cid, "undo"), {"ok": False, "why": "already pressed"})
         self.assertEqual(len(self.board.calls), 1)
 
-    def test_redo_of_a_cancelled_send_holds_it_again_ten_seconds_with_a_new_cid_and_presses_it_at_due(self) -> None:
+    def test_redo_of_a_cancelled_send_holds_it_again_five_seconds_with_a_new_cid_and_presses_it_at_due(self) -> None:
         cid = self.send()
         self.run_.undo(TOKEN, cid, "undo")
         self.after(20)
         again = self.run_.undo("other-token", cid, "redo")
         self.assertEqual(again["state"], "held")
-        self.assertEqual(again["due"], "2026-11-29T14:02:39Z")
+        self.assertEqual(again["due"], "2026-11-29T14:02:34Z")
         held = [one for one in self.lines() if one["state"] == "held"][-1]
         self.assertNotEqual(held["cid"], cid)
         self.assertEqual((held["redo_of"], held["by"], held["text"]), (cid, "person", "please rerun the load"))
-        self.assertEqual(self.state_of(cid), {"can": "cancel", "due": "2026-11-29T14:02:39Z", "via": ""})  # the page shows the original result, now held again
-        self.after(29)
+        self.assertEqual(self.state_of(cid), {"can": "cancel", "due": "2026-11-29T14:02:34Z", "via": ""})  # the page shows the original result, now held again
+        self.after(24)
         self.assertEqual(self.run_.release(self.clock), 0)
-        self.after(30)
+        self.after(25)
         self.assertEqual(self.run_.release(self.clock), 1)
         self.assertEqual([(call["cid"], call["token"], call["by"], call["body"]["text"]) for call in self.board.calls], [(held["cid"], "other-token", "page", "please rerun the load")])
         self.assertEqual(self.state_of(cid), {"can": "none", "due": "", "via": ""})
@@ -319,7 +319,7 @@ class BrainTests(HoldCase):
         did = {"turn-1": [{"cid": cid, "status": "held", "n": 0}, {"cid": "c-1111111111111111", "status": "", "n": 1}]}
         brain = superbrain.Brain(self.root, FakeLink(), self.board.rows, now=lambda: MOMENT, threaded=False)
         shown = brain.undoable(did)["turn-1"]
-        self.assertEqual((shown[0]["status"], shown[0]["undo"]), ("held", {"can": "cancel", "due": "2026-11-29T14:02:19Z", "via": ""}))
+        self.assertEqual((shown[0]["status"], shown[0]["undo"]), ("held", {"can": "cancel", "due": "2026-11-29T14:02:14Z", "via": ""}))
         self.assertEqual((shown[1]["status"], shown[1]["undo"]["can"]), ("", "none"))
         self.run_.undo(TOKEN, cid, "undo")
         self.assertEqual(brain.undoable(did)["turn-1"][0]["undo"]["can"], "redo")
@@ -360,7 +360,7 @@ class EndpointTests(ActsCase):
 
     def test_a_board_starting_with_a_held_line_of_today_expires_it(self) -> None:
         name = boardserve.Board.row_name(TASK)
-        superjournal.append(self.root, "did", moment=superhome.now(), state="held", by="super", task=name, act="send", cid="c-00000000000000aa", due="2026-11-29T14:02:19Z")
+        superjournal.append(self.root, "did", moment=superhome.now(), state="held", by="super", task=name, act="send", cid="c-00000000000000aa", due="2026-11-29T14:02:14Z")
         self.assertEqual(self.board.super_run.expire(), 1)
         self.assertEqual([line["state"] for line in superjournal.read(self.root, superhome.local_day(superhome.now()))["lines"]][-1], "expired")
 

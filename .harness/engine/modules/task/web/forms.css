@@ -1,5 +1,5 @@
 /* forms.css (front-end rework, forms): the windows of a served page in the new look. serve.js draws their parts (SERVE.head, SERVE.foot), chat.js New task, the code window,
-   Send to the agent, Stop, Close, Archive, Answer, Allow; topmenu.js the account menu's Board page. Layout and type only: every colour is a token of tokens.css, so light, dark, the wallpaper
+   Send to the agent, Stop, Close, Archive, Answer, Allow; topmenu.js the account menu's Board page. Layout and type only: every colour is a token of tokens.css, so light, dark
    and the scrim stay as they are. Loaded after ui.css on the pages that have serve.js. Narrow rules are on the window (@media), as the board's. */
 
 /* ---------- every window */

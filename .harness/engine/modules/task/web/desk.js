@@ -3364,6 +3364,7 @@
   });
 
   document.querySelector("main").classList.add("wide");
+  document.documentElement.classList.add("tk-page");  // 1.9.5 (layout B): the task page fills the window (desk.css, the end)
   // 1.9.2 (U17): a full task page that is the first page of its tab (nothing came from a page of ours, only the empty page before it in the history, not inside the board's frames): Back would leave it for a blank
   // page. It keeps one entry under itself instead, and when Back reaches that entry the board list opens. A page reached from another page (a referrer) or deeper in a history is left alone; a reload keeps the state.
   if (served() && !saved && window.top === window && typeof history !== "undefined" && history.pushState && !document.referrer && history.length === 2 && !(history.state && (history.state.tb || history.state.hb || history.state.tw))) {

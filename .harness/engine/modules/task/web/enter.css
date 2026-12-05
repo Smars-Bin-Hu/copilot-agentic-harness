@@ -9,10 +9,6 @@
 html.en-open{overflow:hidden}
 html.en-open main{visibility:hidden}
 html.en-open body{height:100vh;overflow:hidden}  /* the page under the screen is not a page to scroll: no scroll height of its own (1.7.28) */
-/* over a picture in the dark theme: light letters, warm light (the light theme keeps its own tokens, over a white veil) */
-html[data-theme="dark"].has-wall #enter{--en-ink:var(--enw-ink);--en-cap:rgba(245,246,247,.78);--en-m0:rgba(255,255,255,.97);--en-m1:rgba(255,255,255,.55);--en-rim:rgba(255,255,255,.35);--en-spot:rgba(255,255,255,.96);--en-sheen:rgba(255,255,255,.03);--en-floor:rgba(0,0,0,.35);
- --en-fx:255,214,150;--en-hot:255,170,70;--en-flash:255,255,255;--soft:var(--enw-soft);--good:var(--enw-good);--good-dot:var(--enw-good-dot);--hot:var(--enw-hot);--hot-dot:var(--enw-hot-dot);--bad:var(--enw-bad);--ink:var(--enw-ink);--line:rgba(255,255,255,.14);--line2:rgba(255,255,255,.24);
- --robot-body:var(--enw-body);--robot-head:var(--enw-head);--robot-line:var(--enw-line);--robot-visor:var(--enw-visor)}
 .en-ground{position:absolute;inset:0}  /* the studio itself is in the 3D stage (space.css), so it can turn */
 .en-ground::after{content:"";position:absolute;left:0;right:0;top:60%;bottom:0;background:linear-gradient(to bottom,transparent,var(--en-sheen) 14%,transparent 50%,var(--en-floor))}
 #enter .en-sp{stop-color:var(--en-spot)}#enter .en-m0{stop-color:var(--en-m0)}#enter .en-m1{stop-color:var(--en-m1)}
@@ -138,4 +134,3 @@ html[lang="zh"] .en-card-t{letter-spacing:.04em;text-transform:none;font-size:12
 @media (max-width:900px){.en-legal{max-width:calc(100vw - 350px)}}
 /* a phone-wide window: the wordmark sits at the top, the card and the button below it */
 @media (max-width:640px){.en-stage{justify-content:flex-start;padding-top:min(15vh,110px);padding-bottom:0}.en-go{min-width:min(280px,100%)}.en-foot{padding:0 16px 84px}}
-html[data-theme="dark"].has-wall .en-go:disabled{background:rgba(8,9,10,.58);color:var(--en-ink);border-color:rgba(255,255,255,.3)}

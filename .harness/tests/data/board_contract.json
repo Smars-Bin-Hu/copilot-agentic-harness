@@ -224,11 +224,6 @@
   "topmenu.js": {
    "/api/ready": 1
   },
-  "wall.js": {
-   "/api/wall": 1,
-   "/api/wallfolder": 1,
-   "/api/wallpick": 1
-  },
   "wbpanels.js": {},
   "wizard.js": {
    "/api/copilot-account": 1,
@@ -648,11 +643,6 @@
    "/tasks/*/report.html": {
     "callers": [
      "perfpage.js"
-    ]
-   },
-   "/wall/": {
-    "callers": [
-     "wall.js"
     ]
    }
   },
@@ -1157,21 +1147,6 @@
     "callers": [
      "board.js"
     ]
-   },
-   "/api/wall": {
-    "callers": [
-     "wall.js"
-    ]
-   },
-   "/api/wallfolder": {
-    "callers": [
-     "wall.js"
-    ]
-   },
-   "/api/wallpick": {
-    "callers": [
-     "wall.js"
-    ]
    }
   }
  },
@@ -1348,7 +1323,6 @@
     "reason": "setInterval 2 s / setTimeout 800 ms that only decide whether to draw the one-time hint (no server) (rows: plumbing, topmenu.read.copilot)"
    }
   },
-  "wall.js": {},
   "wbpanels.js": {
    "setInterval": {
     "count": 1,

@@ -951,7 +951,7 @@ class PaceInCallTests(unittest.TestCase):
     def test_serve_call_scales_its_seconds_by_the_pace_in_one_place(self) -> None:
         serve = (WEB / "serve.js").read_text(encoding="utf-8")
         body = serve[serve.index("function callNow("):]
-        body = body[: body.index("function file(")]
+        body = body[: body.index("function speak(")]  # the next function after the call (1.9.5: `file`, the wallpaper's, is gone)
         self.assertIn("DATA.pace", serve)
         self.assertIn("(base || 8) * PACE", body)
         self.assertIn("seconds * 1000", body)

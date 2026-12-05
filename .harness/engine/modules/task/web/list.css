@@ -1,15 +1,21 @@
 /* The board (front-end rework 2026-12, board B): one list of tasks, the robot is the face of each row. board.js draws it; colours are tokens (tokens.css), the look of buttons,
-   chips, states and the hover card is ui.css. A list is not a box: the page (and a wallpaper) shows between the rows. Narrow rules answer to the list's own width (a container),
+   chips, states and the hover card is ui.css. A list is not a box: the page shows between the rows. Narrow rules answer to the list's own width (a container),
    so the list reads the same in the window and in the left part of the Super view. */
-html.br-board main.br-main{max-width:1180px;margin:0 auto;padding:0 28px 56px}
-@media (max-width:560px){html.br-board main.br-main{padding:0 14px 48px}}
+/* 1.9.5 (layout B, full window): the page is the whole window (the body, less a docked pane). Nothing here is as wide as the window except the top bar; the list keeps its reading width (1180 with its
+   28 px sides), centred in what is left, and the top bar needs no 100vw bleed (which slid off the window as soon as the list was not centred: a docked Super pane or task window). */
+html.br-board main.br-main{max-width:none;margin:0;padding:0 0 56px}
+html.br-board main.br-main>:not(.br-top){margin-left:max(28px,calc(50% - 562px));margin-right:max(28px,calc(50% - 562px))}
+@media (max-width:560px){html.br-board main.br-main{padding:0 0 48px}html.br-board main.br-main>:not(.br-top){margin-left:14px;margin-right:14px}}
 /* ---------- the top bar: system-level only. The search, Terminal and account pill are fixed to the window (shell.js, stop.js): the bar keeps their room on its right */
-.br-top{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:8px;flex-wrap:nowrap;width:100vw;margin:0 0 0 calc(50% - 50vw);padding:14px calc(var(--hd-right,16px) + 46px) 14px max(20px,calc(50vw - 576px));background:var(--bg);border-bottom:0;min-height:62px}
+.br-top{container:brt/inline-size;position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:8px;flex-wrap:nowrap;box-sizing:border-box;width:100%;margin:0;padding:14px calc(var(--hd-right,16px) + 46px) 14px 20px;background:var(--bg);border-bottom:1px solid var(--line);min-height:62px}
 .br-top>*{flex:none;min-width:0}.br-top .grow{flex:1 1 0}
-.br-top h1{font:600 19px/1 var(--serif);display:flex;align-items:center;gap:12px;white-space:nowrap;margin:0;padding:2px 8px 2px 2px}
+.br-top>h1{flex:0 1 auto}  /* the logo and the name stay at the left edge at every width: the name is cut with an ellipsis before anything else gives (and goes when the bar has under 440 px of room, `brt`) */
+.br-top h1{font:600 19px/1 var(--serif);display:flex;align-items:center;gap:12px;white-space:nowrap;margin:0;padding:2px 8px 2px 2px;overflow:hidden}
 .br-top h1::before{width:34px;height:34px;border-radius:50%;background:var(--logo) center/22px no-repeat,var(--card)}
 .br-top h1.lb-home{margin-left:0}
-.br-top .br-bn{overflow:hidden;text-overflow:ellipsis}
+.br-top .br-bn{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.br-top h1::before{flex:none}
+@container brt (max-width:440px){.br-top .br-bn{display:none}.br-top h1{padding:0}}
 .sysi{position:relative;display:inline-grid;place-items:center;width:34px;height:34px;border-radius:12px;color:var(--soft);cursor:default;transition:color .25s ease,background .25s ease}
 .sysi:hover,.sysi:focus-visible{color:var(--ink);background:var(--hover)}
 .sysi.hot{color:var(--hot)}.sysi.bad{color:var(--bad)}
@@ -123,17 +129,29 @@ html.br-board main.br-main{max-width:1180px;margin:0 auto;padding:0 28px 56px}
 .br-empty .br-av.big{width:96px}
 .br-empty .act{margin:0}
 .br-foot{margin-top:24px}
+/* ---------- middle widths (1.9.5): the list's own width up to 1000 px (a window of 560-1060 px, or the list beside a docked Super pane or task window). The six fixed columns (64/1fr/92/92/172/36 px)
+   leave the name 124 px at 700 and the details line ran over the waited time, the Credits and the state. Two rows: the name and its details line on the first, the state and the waited time under it,
+   the one button on the right across both rows. Every cell is as wide as its words and never wider than its column. */
+@container brl (max-width:1000px){
+ .br-row{grid-template-columns:52px auto minmax(0,1fr) auto 34px;grid-template-areas:"av main main sl mo" "av st wt sl mo";column-gap:10px;row-gap:2px;padding:12px 4px 12px 2px}
+ .br-row>.avb{grid-area:av;align-self:start;margin-top:2px}.br-row>.main{grid-area:main}.br-row>.st,.br-row.hot>.st{grid-area:st;justify-self:start}.br-row>.wt{grid-area:wt;justify-self:start}
+ .br-row>.slot{grid-area:sl;align-self:center}.br-row>.more{grid-area:mo;align-self:center}
+ .br-av,.br-av.big{width:44px}
+ .br-row .br-sub,.br-row .br-sub .lft{flex-wrap:wrap;gap:2px 10px}.br-row .br-sub .lft{white-space:nowrap}
+ .br-row .br-sub .c-stage,.br-row .br-sub .c-todo,.br-row .br-sub .c-clock,.br-row .br-sub .c-cred{width:auto}
+ .br-row .br-sub .rgt{flex-basis:100%;margin-left:0;justify-content:flex-start}
+}
 /* ---------- narrow: the list's own width (the window, or the left part of the Super view) */
 @container brl (max-width:560px){
  .br-row{grid-template-columns:52px auto minmax(0,1fr) 34px;grid-template-areas:"av main main mo" "av st wt wt" "sl sl sl sl";column-gap:8px;row-gap:4px;padding:12px 4px 12px 2px}
- .br-row>.avb{grid-area:av;align-self:start;margin-top:2px}.br-row>.main{grid-area:main}.br-row>.st{grid-area:st}.br-row>.wt{grid-area:wt;justify-self:start}
- .br-row.hot>.st{justify-self:start}.br-row>.slot{grid-area:sl;display:block;margin-top:6px}.br-row>.slot:empty{display:none}.br-row>.more{grid-area:mo;align-self:start}
+ .br-row>.avb{grid-area:av;align-self:start;margin-top:2px}.br-row>.main{grid-area:main}.br-row>.st,.br-row.hot>.st{grid-area:st;justify-self:start}.br-row>.wt{grid-area:wt;justify-self:start}
+ .br-row>.slot{grid-area:sl;display:block;margin-top:6px;align-self:auto}.br-row>.slot:empty{display:none}.br-row>.more{grid-area:mo;align-self:start}
  .br-row>.slot .act{width:100%;justify-content:center;height:42px}
  .br-av,.br-av.big{width:44px}
  .br-row .nm{font-size:17px}
- .br-sub,.br-sub .lft{gap:2px 10px}.br-sub .lft{flex-wrap:nowrap;white-space:nowrap}
- .br-sub .c-stage,.br-sub .c-todo,.br-sub .c-clock,.br-sub .c-cred{width:auto}
- .br-sub .rgt{flex-basis:100%;margin-left:0;justify-content:flex-start}
+ .br-row .br-sub,.br-row .br-sub .lft{gap:2px 10px}.br-row .br-sub .lft{flex-wrap:nowrap;white-space:nowrap}
+ .br-row .br-sub .c-stage,.br-row .br-sub .c-todo,.br-row .br-sub .c-clock,.br-row .br-sub .c-cred{width:auto}
+ .br-row .br-sub .rgt{flex-basis:100%;margin-left:0;justify-content:flex-start}
  .tbar{width:26px}
  .gh .sdw{font-size:19px}
 }
@@ -141,8 +159,6 @@ html.br-board main.br-main{max-width:1180px;margin:0 auto;padding:0 28px 56px}
 /* the window is narrow: the top bar stays one line (the name gives way to the logo), New task keeps only its + */
 @media (max-width:560px){
  .br-top{gap:4px;padding-left:12px}
- .br-top .br-bn{display:none}
- .br-top h1{padding:0}
  .br-super .sw{display:none}.br-super{padding:0 10px}
  .lt{gap:8px}
  .lt .new-task{padding:0 12px}.lt .new-task .nw{display:none}
@@ -171,12 +187,6 @@ tr.making td.state{max-width:0;overflow:hidden}
 tr.making td.name{padding-left:8px}
 @container (max-width:600px){.board-list tr.making td.state{grid-area:auto;grid-column:2 / 4;max-width:none}.board-list tr.making td.name{padding-left:8px}}
 tr.making.mk-bad td.name{box-shadow:inset 2px 0 0 var(--bad)}
-/* over a wallpaper (wall.css): the top bar floats as glass in the column, and the list and the filter line are glass panels, so the words stay readable on any picture */
-html.has-wall .br-top{width:calc(100vw - 24px);margin:4px 0 0 calc(50% - 50vw + 12px);padding:8px calc(var(--hd-right,16px) + 34px) 8px max(14px,calc(50vw - 590px));border-radius:18px}  /* the glass bar runs the width of the window, so the fixed search, Terminal and account sit inside it */
-html.has-wall .br-list,html.has-wall .lt{background:var(--glass);border:1px solid var(--glass-line);border-radius:18px;box-shadow:var(--glass-hi);-webkit-backdrop-filter:blur(26px) saturate(1.35);backdrop-filter:blur(26px) saturate(1.35)}
-html.has-wall .lt{padding:8px 10px;margin-top:12px}
-html.has-wall .br-list{padding:4px 10px 10px;margin-top:10px}
-html.lite.has-wall .br-list,html.lite.has-wall .lt{-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--flat)}
 .br-menu .act,.br-menu .act.live{font-weight:400}
 /* the one main button of a row is filled (RULES 2), on a served board and on a page on disk alike */
 .br-row .act.br-main.hot,.br-row .act.br-main.hot:not(.live){background:var(--btn);border-color:var(--btn);color:var(--btn-ink);font-weight:600}

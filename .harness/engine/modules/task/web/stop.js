@@ -136,7 +136,7 @@ const STOP = (function () {
     root.classList.add("has-hd");
     if (name) root.classList.add("hd-named");  // the Enter screen's own greeting steps back: it is in the pill
     // 1.8.25: the gutter of shell.css is wide enough for the search pill alone; with this pill beside it the right end of the page header (the mode tabs, + New task, the task page's
-    // tools) ran under both. A header whose top is under the pills gets right padding up to the left edge of the leftmost pill, plus a gap; its own padding (the wall, a narrow
+    // tools) ran under both. A header whose top is under the pills gets right padding up to the left edge of the leftmost pill, plus a gap; its own padding (a narrow
     // window) is read with the inline one taken off, and wins when it is larger. Padding changes the height of a header, never its top: no loop.
     const clear = () => {
       const pills = [document.querySelector(".sh-pill"), pill].filter((node) => node && !node.hidden && node.offsetWidth).map((node) => node.getBoundingClientRect());

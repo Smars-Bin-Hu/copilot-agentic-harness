@@ -654,7 +654,7 @@ const DETAILS = (function () {
 // While the card is up the element's `title` is kept aside (the browser's own slow tooltip stays away) and put back when it hides; a page that sets the title meanwhile
 // gets its new words shown.
 const HOVER = (function hoverCard() {
-  if (typeof document === "undefined") return {quietly: (fn) => fn(), close() {}, open() {}, isOpen: () => false};
+  if (typeof document === "undefined") return {quietly: (fn) => fn(), hush() {}, close() {}, open() {}, isOpen: () => false};
   if (window.HOVER) return window.HOVER;
   const WAIT = 220, LEAVE = 300, PRESS = 500, GAP = 7, EDGE = 8, GRACE = 200;
   const SEL = "[title],[data-tip],[data-tip-kept]";  // data-tip-kept: the element whose card is up (its title is kept aside meanwhile)
@@ -778,8 +778,17 @@ const HOVER = (function hoverCard() {
   const wantShow = (target) => { clearTimeout(showTimer); showTimer = setTimeout(() => open(target), WAIT); };
 
   // --- mouse and pen
+  // 1.9.7 (B5): a card does not open for a pointer that has not moved. Where the page changes under a resting pointer (a window opens under the click, the card that Esc closed leaves
+  // the element under it) the browser says "pointer over" again with no movement: that is not the person pointing at it. `hush()` waits for a real move (4 px) before any card may open.
+  let pos = null, hushed = null;
+  const movedFrom = (from, event) => from.x === null || Math.hypot(event.clientX - from.x, event.clientY - from.y) >= 4;
+  function hush() { hushed = {x: pos ? pos.x : null, y: pos ? pos.y : null}; clearTimeout(showTimer); }
+  document.addEventListener("pointermove", (event) => { if (event.pointerType !== "touch" && hushed && movedFrom(hushed, event)) hushed = null; if (!hushed) pos = {x: event.clientX, y: event.clientY}; }, true);
+  document.addEventListener("pointerdown", (event) => { if (event.pointerType !== "touch") pos = {x: event.clientX, y: event.clientY}; }, true);
   document.addEventListener("pointerover", (event) => {
     if (event.pointerType === "touch") return;
+    if (hushed) { if (movedFrom(hushed, event)) hushed = null; else return; }
+    pos = {x: event.clientX, y: event.clientY};
     lastType = event.pointerType || "mouse";
     if (event.target.closest && event.target.closest(".hover-card")) { clearTimeout(hideTimer); return; }
     const target = sourceOf(event.target);
@@ -807,7 +816,7 @@ const HOVER = (function hoverCard() {
   }, true);
   document.addEventListener("keydown", (event) => {
     if (/^(Arrow(Up|Down)|Home|End)$/.test(event.key)) { const menu = event.target.closest && event.target.closest("[role=menu][data-fresh]"); if (menu) delete menu.dataset.fresh; }
-    if (event.key === "Escape" && cur) close();
+    if (event.key === "Escape" && cur) { hush(); close(); }  // 1.9.7 (B5): the card that Esc closed does not come back under a pointer that rests
   }, true);
   document.addEventListener("focusout", (event) => {
     if (cur && cur.target === sourceOf(event.target) && !(event.relatedTarget && cur.card.contains(event.relatedTarget))) close();
@@ -853,7 +862,7 @@ const HOVER = (function hoverCard() {
 
   // run fn (a page's own focus() call) without a card opening for it
   function quietly(fn) { quiet++; try { return fn(); } finally { quiet--; } }
-  const api = {quietly, close, open, isOpen: () => Boolean(cur), current: () => (cur ? cur.card : null)};
+  const api = {quietly, hush, close, open, isOpen: () => Boolean(cur), current: () => (cur ? cur.card : null)};
   window.HOVER = api;
   return api;
 })();

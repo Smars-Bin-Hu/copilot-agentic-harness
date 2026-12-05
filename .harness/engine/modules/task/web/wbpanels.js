@@ -422,9 +422,10 @@ const WBPANELS = (function () {
         const item = Array.isArray(row.actions) ? row.actions.find((one) => one && one.action === "pause") : null;
         if (item && typeof actionButton === "function") { act = actionButton(row, item); act.classList.add("wbp-ract"); }
       }
+      const lab = (node, key) => { node.setAttribute("data-l", t(key)); return node; };  // 1.9.7 (B8): narrow, the column heads are gone: each value carries its own label (CSS)
       return h("div", {class: "wbp-rrow " + KC(info.kind) + (marks.length ? " look" : ""), role: "row", "data-wbp-task": info.name, "data-wbp-hv": ""},
         h("span", {class: "wbp-rn"}, avatar(info, 20), h("a", {class: "wbp-nm", href: taskUrl(info.name), title: info.name}, info.shown)),
-        waited, h("span", {class: "wbp-rw"}, worked === null ? NONE : "◷ " + durOf(worked)), h("span", {class: "wbp-rw"}, info.aiu === null ? NONE : "◎ " + info.aiu.toFixed(1)), ctx, icons, h("span", {class: "wbp-ra"}, act));
+        lab(waited, "super.rt.col.waited"), lab(h("span", {class: "wbp-rw"}, worked === null ? NONE : "◷ " + durOf(worked)), "super.rt.col.worked"), lab(h("span", {class: "wbp-rw"}, info.aiu === null ? NONE : "◎ " + info.aiu.toFixed(1)), "super.rt.col.credits"), lab(ctx, "super.rt.col.ctx"), icons, h("span", {class: "wbp-ra"}, act));
     }
     function runtimeNode(list) {
       const sum = totalsOf(list);

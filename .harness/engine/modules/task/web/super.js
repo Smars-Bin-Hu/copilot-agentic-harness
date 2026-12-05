@@ -327,6 +327,22 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     const modeKey = (info) => (!info ? "" : info.mode === "refused" ? (info.why === "checks" ? "checks" : "partial") : info.mode === "new" || info.mode === "same" ? info.mode : "");
     const modeLine = (info) => { const key = modeKey(info); return key === "new" ? t("super.reopen.line.new", {n: Number(info.next_round) || (Number(info.round) || 1) + 1}) : key === "same" ? t("super.reopen.line.same") : MODE_WHY[key] ? t(MODE_WHY[key]) : ""; };
     const modeTag = (info) => { const key = modeKey(info); return key ? h("span", {class: "sa-mtag " + MODES[key][0], title: modeLine(info)}, t(MODES[key][1])) : null; };
+    // 1.9.7: a robot is built once for what it shows (its pose and the kind of its task) and moved from one drawing to the next. Every poll drew the avatars and the backlog again with new robots for all
+    // of them (about 25 a second with 60 tasks, most thrown away at once); a robot is the heaviest thing in the page to make (lobby.js `robot`).
+    const faces = new Map();  // id -> {key, node}
+    function faceFor(id, pose, kind) {
+      const key = pose + "|" + (kind || "");
+      const have = faces.get(id);
+      if (have && have.key === key) return have.node;
+      let sum = 0;
+      for (let at = 0; at < id.length; at++) sum += id.charCodeAt(at);
+      const node = PET.face(pose, kind, ((sum * 0.37) % 3).toFixed(2));  // the idle motion of each robot starts at its own moment, the same one at every drawing
+      faces.set(id, {key, node});
+      return node;
+    }
+    function faceKeep(prefix, ids) { for (const id of [...faces.keys()]) if (id.startsWith(prefix) && !ids.has(id)) faces.delete(id); }
+    // what a drawing of the avatars shows of a mate: the page's own newest-state guard (STATEV) is read at drawing time, so its version stamp and the time it began working are no change of the picture
+    const MATE_QUIET = new Set(["state_v", "working_since"]);
     function drawTeam(list, creating, shut, more) {
       // 1.9.x, step 51: the avatars are drawn from the server's queue AND the intents of the store (one reader, STORE.read): a task this page just asked for, or another tab did, has its avatar in the frame the press was made, not
       // after the server's `making` list says so. `served` is what the server said; `making` is that and the intents.
@@ -334,14 +350,14 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       making = typeof STORE !== "undefined" && STORE.on() ? STORE.read().making(served) : served;
       if (shut) closedList = shut;
       closedMore = Number(more) > 0 ? Number(more) : 0;
-      const sig = JSON.stringify([list, making, closedList, closedMore, list.map((mate) => INTENT.sigOf(mate.task))]) + "|" + filter;
+      const sig = JSON.stringify([list, making, closedList, closedMore, list.map((mate) => INTENT.sigOf(mate.task))], (key, value) => (MATE_QUIET.has(key) ? undefined : value)) + "|" + filter;
       if (sig === teamSig) return;
       teamSig = sig;
       if (filter && !list.some((mate) => mate.task === filter) && !isClosed(filter)) filter = "";
       const all = h("button", {type: "button", class: "sa-mate all" + (filter ? "" : " on"), "data-task": "", title: t("super.team.all.tip")}, h("span", {class: "sa-ring"}, t("super.team.all")), h("span", {class: "sa-nm"}, t("super.team.all")));
       const nodes = list.map((mate, at) => {
         const state = MATE[mate.state] ? mate.state : "idle";
-        const ring = h("span", {class: "sa-ring"}, state === "start" ? spinner("sa-spin") : PET.face(state === "you" || state === "error" ? "you" : state === "work" || state === "stuck" ? "work" : "idle", mate.kind, ((at * .37) % 3).toFixed(2)));
+        const ring = h("span", {class: "sa-ring"}, state === "start" ? spinner("sa-spin") : faceFor("t:" + mate.task, state === "you" || state === "error" ? "you" : state === "work" || state === "stuck" ? "work" : "idle", mate.kind));
         const late = Boolean(mate.starting && mate.starting.late);  // 1.8.5: the board sent something and has not seen the agent start
         const tip = t("super.mate.tip", {task: mate.task, state: mateWords(mate, state)}) + (nameTip(mate) ? "\n" + nameTip(mate) : "") + (mate.starting ? "\n" + startingTip(mate.starting) : "");
         const avatar = h("button", {type: "button", class: "sa-mate " + state + (late ? " late" : "") + (filter === mate.task ? " on" : ""), "data-task": mate.task, "data-state": state, title: tip},
@@ -357,6 +373,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       const closedBtn = shutList.length ? h("button", {type: "button", class: "sa-closed" + (isClosed(filter) ? " on" : ""), "aria-haspopup": "true", "aria-expanded": closedMenuNode ? "true" : "false", title: t("super.closed.tip", {n: shutN}), "aria-label": t("super.closed.tip", {n: shutN})},
         h("span", {class: "sa-ring", "aria-hidden": "true"}, h("span", {class: "sa-clico"}, "\u25A4")), h("span", {class: "sa-nm"}, t("super.closed", {n: shutN}))) : null;
       team.replaceChildren(all, ...nodes, ...makes, ...(closedBtn ? [closedBtn] : []));
+      faceKeep("t:", new Set(list.map((mate) => "t:" + mate.task)));
       actModes();
     }
     team.addEventListener("click", (event) => {
@@ -1160,8 +1177,24 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       entry.acts.hidden = !entry.acts.children.length;
       entry.sig = sigOf(entry);
     }
+    // 1.9.7 (B7): the age counts on between the polls (the page's one clock, Status.every), from the server's number at the moment it arrived; it said "2 s" a minute after the hold.
+    const ageNow = (entry) => entry.item.waited_s + (Date.now() - (entry.waitedAt || Date.now())) / 1000;
+    let waitedClock = false;
+    function tickWaited() {
+      let any = false;
+      for (const entry of known.values()) {
+        if (entry.done || !entry.waited.isConnected || entry.item.waited_s === null || entry.item.waited_s === undefined) continue;
+        any = true;
+        const text = shortWait(ageNow(entry));
+        if (entry.waited.textContent !== text) entry.waited.textContent = text;
+      }
+      return any;
+    }
     function drawWaited(entry) {
       const seconds = entry.item.waited_s;
+      entry.waitedAt = Date.now();
+      if (!waitedClock && typeof Status !== "undefined" && Status.every) { waitedClock = true; Status.every(tickWaited); }
+      if (typeof Status !== "undefined" && Status.clock) Status.clock();  // the timer sleeps when nothing ran; a new card wakes it
       entry.waited.textContent = seconds === null || seconds === undefined ? "" : shortWait(seconds);
       entry.waited.title = seconds === null || seconds === undefined ? "" : t("super.waited", {time: clock(seconds)}) + (entry.item.since ? " \u00b7 " + (timeFull(entry.item.since) || timeWords(entry.item.since, true)) : "");
     }
@@ -1288,9 +1321,11 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       entry.xtra.replaceChildren(...extraNodes(entry.item));
       entry.xtra.hidden = !entry.xtra.children.length;
     }
+    // The dot, the word, and for a held call the small shield (1.9.7, B7: the list, the lobby, the task head and the rail have it; the card had lost it, and the dot with it on the first poll)
+    const whyNodes = (item) => [h("i", {class: "sa-wdot", "aria-hidden": "true"}), whyText(item), HELD_WHYS.includes(item.why) ? heldMark(11) : null].filter(Boolean);
     function build(item) {
       // 1.9 front-end rework (lead review): the head is the task's name, one dot and one word, the wait as a short time (the exact one in the hover) and Open task as an icon.
-      const why = h("span", {class: "sa-why " + (item.why === "error" ? "err" : item.why === "stuck" ? "stuck" : "")}, h("i", {class: "sa-wdot", "aria-hidden": "true"}), whyText(item));
+      const why = h("span", {class: "sa-why " + (item.why === "error" ? "err" : item.why === "stuck" ? "stuck" : "")}, ...whyNodes(item));
       const waited = h("span", {class: "sa-when"});
       const openIcon = taskLink(item.task, "\u2197", "sa-openic");
       openIcon.title = t("super.open.tip");
@@ -1365,7 +1400,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
       oneBack.setAttribute("aria-label", oneBack.title);
       oneName.textContent = shownName(row) || task;
       oneName.title = t("super.one.name.tip", {task});
-      const question = h("div", {class: "sa-oneq"}, h("div", {class: "sa-oneqh"}, h("i", {class: "sa-wdot", "aria-hidden": "true"}), whyText(item), item.waited_s ? h("span", {class: "sa-when", title: t("super.waited", {time: clock(item.waited_s)})}, shortWait(item.waited_s)) : null), h("div", {class: "sa-text"}, rich(String(fullOf(item) || mainOf(item) || ""))));
+      const question = h("div", {class: "sa-oneq"}, h("div", {class: "sa-oneqh"}, ...whyNodes(item), item.waited_s ? h("span", {class: "sa-when", title: t("super.waited", {time: clock(item.waited_s)})}, shortWait(item.waited_s)) : null), h("div", {class: "sa-text"}, rich(String(fullOf(item) || mainOf(item) || ""))));
       oneBody.replaceChildren(h("div", {class: "sa-onewait"}, spinner()), question);
       onePane.hidden = false;
       sv.classList.add("sa-one-on");
@@ -1422,7 +1457,7 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
         const entry = known.get(item.id);
         if (!entry || entry.done) continue;
         entry.item = item;
-        entry.why.textContent = whyText(item);
+        entry.why.replaceChildren(...whyNodes(item));  // 1.9.7 (B7): textContent wiped the dot and would wipe the shield
         drawExtra(entry);
         const text = said(item) ? sumOf(said(item)) : mainOf(item);
         if (entry.what.textContent !== text) { entry.what.textContent = text; if (!said(item)) entry.what.title = fullOf(item); }
@@ -1591,20 +1626,27 @@ const taskLink = (task, text, cls, row) => h("a", {class: cls || "sa-task", href
     }
     // ---------- the backlog (top left): one short line for each task that waits for the person or has an error ----------
     function drawBacklog() {
-      const lines = [];
-      for (const item of inCentre && data ? waitLines(data.items) : []) {
+      const found = inCentre && data ? waitLines(data.items) : [];
+      const waitedOf = (item) => (item.waited_s === null || item.waited_s === undefined ? "" : clock(item.waited_s));
+      // 1.9.7: the lines (and a robot in each) are made only when the list of them changed; the time of a wait moves in the lines that stand (it was in the sign, so every poll made every line again)
+      const sig = found.map((item) => item.task + "|" + noteKindOf(item) + "|" + whyText(item) + "|" + ((mates.find((one) => one.task === item.task) || {}).kind || "") + "|" + shownName(mates.find((one) => one.task === item.task) || {task: item.task})).join("\n") + "|" + (inCentre && heard);
+      if (sig === backlog.dataset.sig) {
+        const stand = backlog.querySelectorAll(".sa-bl .sa-blw");
+        found.forEach((item, at) => { if (stand[at] && stand[at].textContent !== waitedOf(item)) stand[at].textContent = waitedOf(item); });
+        return;
+      }
+      const lines = found.map((item) => {
         const kind = noteKindOf(item), mate = mates.find((one) => one.task === item.task);
         const line = h("button", {type: "button", class: "sa-bl nk-" + kind, role: "listitem", "data-task": item.task, title: item.task + "\n" + whyText(item)},
-          h("span", {class: "sa-blr", "aria-hidden": "true"}, PET.face("you", (mate || {}).kind, 0)), h("span", {class: "sa-bln"}, shownName(mate || {task: item.task})),
-          h("span", {class: "sa-blk"}, whyText(item)), h("span", {class: "sa-blw"}, item.waited_s === null || item.waited_s === undefined ? "" : clock(item.waited_s)));
+          h("span", {class: "sa-blr", "aria-hidden": "true"}, faceFor("b:" + item.task, "you", (mate || {}).kind)), h("span", {class: "sa-bln"}, shownName(mate || {task: item.task})),
+          h("span", {class: "sa-blk"}, whyText(item)), h("span", {class: "sa-blw"}, waitedOf(item)));
         line.addEventListener("click", () => jumpTo(item.task));
-        lines.push(line);
-      }
-      const sig = lines.map((line) => line.dataset.task + line.className + line.lastChild.textContent).join("|") + "|" + (inCentre && heard);
-      if (sig === backlog.dataset.sig) return;
+        return line;
+      });
       backlog.dataset.sig = sig;
       blEmpty.hidden = !(inCentre && heard && !lines.length);
       backlog.replaceChildren(...lines, blEmpty);
+      faceKeep("b:", new Set(found.map((item) => "b:" + item.task)));
       applyFilter();
     }
     // A click on a backlog line: the centre scrolls to that task's row and the row flashes.

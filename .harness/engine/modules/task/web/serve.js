@@ -152,6 +152,7 @@ const SERVE = (function () {
     if (named && named.textContent) box.setAttribute("aria-label", named.textContent);
     const before = document.activeElement;
     const quietly = (fn) => (typeof HOVER !== "undefined" && HOVER.quietly ? HOVER.quietly(fn) : fn());
+    if (typeof HOVER !== "undefined" && HOVER.hush) HOVER.hush();  // 1.9.7 (B5): the window opens under the pointer: no hover card for what the pointer happens to rest on until it moves
     document.body.append(shade);
     document.body.classList.add("has-dialog");  // the fixed buttons of the page (the terminal toggle) step back while a window is open
     stack.push(box);

@@ -90,7 +90,7 @@ def core(root: Path, name: str, served: Any = ()) -> Dict[str, Any]:
         "req_unconfirmed": taskdesk.needs_req(data) and is_open and task_ops.req_state(root, task) in ("open", "changed"),
         "plan_after_req": row.get("waiting_why") == "req" and bool(tasks.plan_digest(root, task)) and not tasks.plan_approved(root, task, data), "stages": taskstages.of(root, task, data, timing=True), "active": bool(row.get("active")),
         "held": bool(row.get("held")), "unheld_s": row.get("unheld_s"),
-        "actions": taskdesk.offered(root, row, task, tuple(served), data),
+        "actions": taskdesk.offered(root, row, task, tuple(served), data), "held_calls": taskdesk.held_calls(root, row, tuple(served)),
         "req_changed": taskdesk.needs_req(data) and is_open and (taskreview.req_changed(root, task) or tasks.plan_req_changed(root, task, data)),
         "warn": health.check(root, row, data) if is_open else [],
         "report": "/" + report.relative_to(root / common.REPORTS_DIR).as_posix() if report.is_file() else "",

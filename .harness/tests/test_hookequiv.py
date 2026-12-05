@@ -56,6 +56,7 @@ HOOK_TESTS = (
 # Not run by default, and why. `HOOKEQUIV_FILES=all` runs the routed ones of these too (about two hours with 5 at once).
 EXCLUDED: Dict[str, str] = {
     "test_gate_security": "1.9.4: 400+ calls (both security tables); run it with HOOKEQUIV_FILES=test_gate_security when the gate changes",
+    "test_offwork_line": "1.9.5 (step 12b): it opens tasks only to pause and take them back (tasklife.offwork / onwork); the agent hooks it sends are the task-creation prompt, nothing it tests is a judgement",
     "test_boardnumbers": "1.9.2 (U6): it writes Copilot session records and hook logs as fixtures for the numbers window; no call is judged, so there is nothing to compare",
     # time: minutes alone, with the service and the hook process both judging every call
     "test_c13_fr2": "30 minutes (850 calls); some of its tests send the call by a `hook` method of their own, with a language",

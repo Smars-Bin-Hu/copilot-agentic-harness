@@ -144,6 +144,24 @@ def actions(row: Dict[str, Any], served: Tuple[str, ...] = ()) -> List[Dict[str,
     return [{"action": action, "command": "" if action in ("send", "answer", "accept") else f"{cli_command()} approve-action" if action == "approve-action" else f"{cli_command()} task {action} --task {row['name']}"} for action in found]
 
 
+BEFORE_OUTBOX = ("req", "plan", "promote", "recover", "review")  # waits that come before a held call in `tasklife.waiting`: the row says one reason, and a call held for approval would not show
+
+
+def with_held_call(root: Path, row: Dict[str, Any], served: Tuple[str, ...]) -> None:
+    """1.9.5: a call held for the person's approval is the first thing to answer, whatever else the task waits for (an unfinished requirement, a plan): the row's main button is "Approve a call" and `held_calls`
+    counts them (common.js `heldCall` draws the shield). A call the agent went on without is no wait (tasklife.waited_calls). Rows whose reason is the outbox already have the action."""
+    if row.get("status") != "open" or row.get("paused_since") or row.get("waiting_why") not in BEFORE_OUTBOX or "approve-action" not in served:
+        return
+    try:
+        count = len(tasklife.waited_calls(root, row["task"]))
+    except Exception:  # noqa: BLE001 - a list must not fail over the outbox of one task
+        count = 0
+    if count:
+        row["held_calls"] = count
+        if not any(item["action"] == "approve-action" for item in row.get("actions") or []):
+            row["actions"] = [{"action": "approve-action", "command": f"{cli_command()} approve-action"}] + list(row.get("actions") or [])
+
+
 def with_ask(row: Dict[str, Any], ask: Optional[Dict[str, Any]], served: Tuple[str, ...] = (), root: Optional[Path] = None) -> bool:
     """A row (or a task page) whose chat waits for a person to allow a command or answer a question (1.6, B75): the wait is that (`tasklife.apply_ask`), `ask` carries what to show, and the one orange
     button is "allow · deny" or "answer..." in place of the buttons of the wait that was. A question the board cannot take from a form has no button: it is answered in VS Code."""
@@ -277,6 +295,7 @@ def board_row(root: Path, row: Dict[str, Any], served: Tuple[str, ...], refresh:
         row["actions"] = [item for item in row["actions"] if item["action"] != "autorun on"]
     if task_ops.req_placeholders(root, row["task"]):  # REQ.md still holds the template's text (1.7.22): nothing to confirm yet, in any tier
         row["actions"] = [item for item in row["actions"] if item["action"] != "confirm-req"]
+    with_held_call(root, row, served)
     row["req_unconfirmed"] = row["status"] == "open" and task_ops.req_state(root, row["task"]) in ("open", "changed")
     data = tasks.read(root, row["task"]) or {}
     if row["status"] == "closed":

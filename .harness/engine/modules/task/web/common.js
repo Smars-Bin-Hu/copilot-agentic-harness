@@ -152,9 +152,10 @@ const tag = (text, kind) => h("span", {class: "tag" + (kind ? " " + kind : "")},
 // The one state of a task is told by the server (tasklife.state_of): new, closed, paused, waiting, working, quiet, unheld.
 // A page that is not kept fresh cannot say "working" (the last five minutes it looked at are gone), so it says "quiet".
 function stateOf(row, live) { return row.state === "working" && !live ? "quiet" : row.state || "quiet"; }
-// 1.9.5 (step 12b): a call held for the person's approval: the task waits with the reason `confirm` (the rail's "held", taskwin.js `lookOf`). Everywhere a state dot of such a task shows, it is amber with a small shield, and the
+// 1.9.5 (step 12b): a call held for the person's approval: the task waits with the reason `confirm` (a tool confirmation) or `outbox` (an outside call, a git change, a command a rule holds) (the rail's "held", taskwin.js `lookOf`). Everywhere a state dot of such a task shows, it is amber with a small shield, and the
 // hover starts with the legend word. A plain wait has no shield. A promoted task that waits for its Accept is not a held call.
-const heldCall = (row) => Boolean(row && row.status === "open" && row.state === "waiting" && row.waiting_why === "confirm" && !row.promoted_wait);
+const HELD_WHYS = ["confirm", "outbox"];  // a tool confirmation of the chat, a call (outside system, git, terminal) in the outbox; `auth`, `question`, `asking` are the person's answers, not a held call
+const heldCall = (row) => Boolean(row && row.status === "open" && row.state === "waiting" && (HELD_WHYS.includes(row.waiting_why) || row.held_calls > 0) && !row.promoted_wait);  // `held_calls`: a call is held while the task waits for something that comes before it (the requirement, the plan)
 const heldMark = (size) => h("span", {class: "held-mark", "aria-hidden": "true"}, uiIcon("shield", size || 12));
 // 1.9.2 (U8): ONE state per task. The server decides it once per row build (tasklife.Shown: `state`, `state_why`, `state_v`, `working_since`); every place of the board draws these and nothing else: the list, the filters and
 // their counts, the badges, the head of the task page, its bottom line, the "This round" bar, Super, the graph, the pop-out. A page never works a state out of the chat's status or the marks.

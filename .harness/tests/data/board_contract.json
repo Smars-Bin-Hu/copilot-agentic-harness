@@ -77,6 +77,7 @@
    "/api/host": 1,
    "/api/reopen": 1
   },
+  "framemeter.js": {},
   "highlight.js": {},
   "intent.js": {},
   "kbatlas.js": {},
@@ -1212,6 +1213,7 @@
     "reason": "READY.fetch answers from the stream's `ready:live` topic (rows: enter.poll, plumbing)"
    }
   },
+  "framemeter.js": {},
   "highlight.js": {},
   "intent.js": {
    "setInterval": {
@@ -1247,12 +1249,7 @@
    }
   },
   "reopen.js": {},
-  "reply.js": {
-   "setInterval": {
-    "count": 1,
-    "reason": "the pill bar fades when a button of the page lies under it (scroll, resize, 800 ms interval skipped while h... (rows: plumbing)"
-   }
-  },
+  "reply.js": {},
   "robot.js": {},
   "rounds.js": {},
   "run.js": {

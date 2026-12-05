@@ -44,7 +44,7 @@ class TaskWindowPageTests(unittest.TestCase):
 
     def test_the_rail_draws_one_colour_for_each_state_and_a_legend_in_the_hover(self) -> None:
         js, css = source("taskwin.js"), source("taskwin.css")
-        for part in ('const LEGEND = ["work", "wait", "held", "stop", "done", "paused"];', 'kind: row.waiting_why === "confirm" ? "held" : "wait"', "function fitRail()", 'class: "tw-more"', 'class: "tw-leg"', 'class: "tw-dd"', "const MARK = {held: \"shield\", stop: \"close\", done: \"check\"}"):
+        for part in ('const LEGEND = ["work", "wait", "held", "stop", "done", "paused"];', 'kind: heldCall(row) ? "held" : "wait"', "function fitRail()", 'class: "tw-more"', 'class: "tw-leg"', 'class: "tw-dd"', "const MARK = {held: \"shield\", stop: \"close\", done: \"check\"}"):
             self.assertIn(part, js)
         for kind in ("work", "wait", "held", "stop", "done", "paused", "idle", "start"):
             self.assertIn(f'.tw-tab[data-k="{kind}"]', css)

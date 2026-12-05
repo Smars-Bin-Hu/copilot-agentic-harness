@@ -42,7 +42,7 @@
     const total = ev.totals;
     const facts = total.facts || {};
     const nodes = [];
-    if (found && found.summary) nodes.push(h("p", {class: "pf-summary"}, found.summary));
+    if (found && found.summary) nodes.push(h("p", {class: "pfp-summary"}, found.summary));
     else if (review && !found) nodes.push(h("p", {class: "sub"}, t("report.perf.waiting")));
     else if (!review) nodes.push(h("p", {class: "sub"}, t("report.perf.live")));
     if (!found && total.quiet) nodes.push(h("p", {class: "sub"}, t("report.perf.quiet")));

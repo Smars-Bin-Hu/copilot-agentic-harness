@@ -40,7 +40,7 @@ const CHAT = (function () {
   const BRAIN_KEYS = ["off", "deep", "smart", "max"];
   const brainName = (level) => t("desk.rw.brain." + (BRAIN_KEYS[level] || "off"));
   const times = (value) => (typeof value === "number" && isFinite(value) ? "×" + (Math.round(value * 10) / 10) : "");
-  const named = (one) => (one && (one.name || one.id)) || "";
+  const named = (one) => (one && (one.id || one.name) ? modelLabel(one.id, one.name, true) : "");  // 1.9.5 (U-f): the one model name, as the head and Super say it
   const tokens = (n) => (typeof n !== "number" ? String(n) : n >= 1e6 ? Math.round(n / 1e5) / 10 + "M" : n >= 1e3 ? Math.round(n / 1e3) + "K" : String(n));  // 200K, 1M: as the host writes a window
   const BRAIN_ICON = ["M6 2.8a2 2 0 0 0-2 2 2.2 2.2 0 0 0-1.4 3.4A2.2 2.2 0 0 0 4.4 12a2 2 0 0 0 3.1 1V3.6A2 2 0 0 0 6 2.8z", "M10 2.8a2 2 0 0 1 2 2 2.2 2.2 0 0 1 1.4 3.4 2.2 2.2 0 0 1-1.8 3.8 2 2 0 0 1-3.1 1V3.6A2 2 0 0 1 10 2.8z"];
   function brainIcon() {
@@ -230,14 +230,14 @@ const CHAT = (function () {
       if (!sum) return;
       const found = of(model.value);
       const roomText = room.selectedOptions && room.selectedOptions[0] ? room.selectedOptions[0].textContent : "";
-      sum.textContent = found ? [found.name, level.value ? thinkingLabel(level.value, found) : t("board.new.thinking.default"), roomText].filter(Boolean).join(" \u00b7 ") : t("board.new.model.chat");
+      sum.textContent = found ? [modelLabel(found.id, found.name, true), level.value ? thinkingLabel(level.value, found) : t("board.new.thinking.default"), roomText].filter(Boolean).join(" \u00b7 ") : t("board.new.model.chat");
     };
     const loaded = SERVE.post("/api/skill", {step: "options", ...(task ? {task} : {})}).then((data) => {
       const found = data.result;
       state.models = found.models || [];
       state.current = found.task || {};
       const pick = (task ? (state.current.id ? state.current : remembered()) : found.small) || {};
-      model.replaceChildren(h("option", {value: ""}, t("board.new.model.chat")), ...state.models.map((item) => h("option", {value: item.id}, item.name)));
+      model.replaceChildren(h("option", {value: ""}, t("board.new.model.chat")), ...state.models.map((item) => h("option", {value: item.id}, modelLabel(item.id, item.name, true))));
       model.value = state.models.some((item) => item.id === pick.id) ? pick.id : "";
       levels(pick.thinking || "");
       fillRoom(of(model.value), pick.context);
@@ -623,7 +623,7 @@ const CHAT = (function () {
         return {words: found && found.model ? [named(found.model), found.effort ? named(found.effort) : "", found.context ? tokens(found.context) : ""].filter(Boolean).join(" \u00b7 ") : "", tip: t("ts.new.model.tip.brain", {kind: t("ui.form.kind." + kind.value), level: brainName(slider.level())})};
       }
       const found = state.models.find((item) => item.id === model.value);
-      return {words: found ? [found.name, thinking.value ? thinkingLabel(thinking.value, found) : "", room.disabled || !room.selectedOptions[0] ? "" : room.selectedOptions[0].textContent].filter(Boolean).join(" \u00b7 ") : "", tip: t("ts.new.model.tip.own")};
+      return {words: found ? [modelLabel(found.id, found.name, true), thinking.value ? thinkingLabel(thinking.value, found) : "", room.disabled || !room.selectedOptions[0] ? "" : room.selectedOptions[0].textContent].filter(Boolean).join(" \u00b7 ") : "", tip: t("ts.new.model.tip.own")};
     }
     const top = head(t("board.new.title"), {tip: t("board.new.fixed"), mark: filledMark});
     const modelRow = h("div", {class: "fm-grid3", hidden: ""},  // shown once the read says "Harness cost optimization" is off (or the board has no brain back end); on: the brain slider takes its place
@@ -919,7 +919,7 @@ const CHAT = (function () {
       source.replaceChildren(h("option", {value: ""}, t("board.new.source.none")), ...found.sources.map((item) => h("option", {value: item.name}, item.name + (item.kind ? " · " + t("task.kind." + item.kind) : "") + (item.status === "closed" ? " · " + t("board.filter.closed") : ""))));
       if (had.source && [...source.options].some((option) => option.value === had.source)) source.value = had.source;
       // 1.9.2 (U1): the model is never empty once the host lists some: the entry "the agent host's own choice" is gone and the field starts on the model last picked for a task, else Copilot Fusion, else the first listed.
-      model.replaceChildren(...(state.models.length ? [] : [h("option", {value: ""}, t("board.new.model.chat"))]), ...state.models.map((item) => h("option", {value: item.id}, item.name)));
+      model.replaceChildren(...(state.models.length ? [] : [h("option", {value: ""}, t("board.new.model.chat"))]), ...state.models.map((item) => h("option", {value: item.id}, modelLabel(item.id, item.name, true))));
       const last = remembered();  // a task's chat starts on the model last picked for a task, not on Copilot Fusion (1.6.101)
       const listed = (id) => state.models.some((item) => item.id === id);
       if (state.touched.model && listed(had.model)) model.value = had.model;

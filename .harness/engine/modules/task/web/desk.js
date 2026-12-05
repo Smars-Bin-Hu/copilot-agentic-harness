@@ -832,7 +832,7 @@
     ui.nameEdit = h("button", {type: "button", class: "tk-icon tk-pencil", title: t("desk.waits.name.edit"), "aria-label": t("desk.waits.name.edit"), hidden: ""}, icon(["M10.5 2.5l3 3L5 14H2v-3z"], 13));
     ui.nameEdit.addEventListener("click", editName);
     ui.name = h("h1", {class: "tk-name"}, ui.nameText);
-    ui.copyT = copyIcon(() => (view.chat && view.chat.title) || "", t("desk.chat.copy"), "tk-copyt");  // 1.9.5: the chat's title, copied by a small icon right of the name (it was an item of the ⋯ menu)
+    ui.copyT = copyIcon(() => (view.chat && view.chat.title) || desk.name, t("desk.chat.copy"), "tk-copyt");  // a task with no chat (closed, or not yet opened) copies its name  // 1.9.5: the chat's title, copied by a small icon right of the name (it was an item of the ⋯ menu)
     ui.copyT.hidden = true;
     ui.warn = slot("span", "tk-warn");  // 1.9.5: one red triangle right of the title for a task in an abnormal state; what is wrong is its hover (it was a red sentence under the head)
     ui.warn.node.setAttribute("tabindex", "0"); ui.warn.node.setAttribute("role", "img");
@@ -861,7 +861,7 @@
     const openModel = () => { if (!ui.model.node.hidden && pickable()) togglePop("model", ui.model.node, modelPanel(), () => JSON.stringify([desk.think, desk.settings && [desk.settings.model, desk.settings.thinking, desk.settings.context, desk.settings.ready], optimizing(), view.chat && [view.chat.model, view.chat.effort]])); };
     ui.model.node.addEventListener("click", openModel);
     ui.model.node.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openModel(); } });
-    ui.chips = slot("div", "tk-chips");  // 1.9.5 (task-head.html): this task's settings on the left of the head's second layer: connections, Subagents, linked tickets; each opens its own part
+    ui.chips = slot("div", "tk-hchips");  // 1.9.5 (task-head.html): this task's settings on the left of the head's second layer: connections, Subagents, linked tickets; each opens its own part
     ui.report = slot("span", "tk-report-slot");
     ui.infoL = slot("div", "tk-info-l");
     ui.rounds = slot("span", "tk-rounds");
@@ -915,8 +915,9 @@
   const KIND_STATE = {done: "closed", new: "new", paused: "paused", starting: "working", failed: "error", waits: "waiting", working: "working", quiet: "quiet", nosession: "unheld"};
   function stateMark(row, live) {
     const plain = confirmedTag(row, live), info = stateInfo(row, live);
-    const long = plain.textContent.trim(), why = plain.title && plain.title !== long ? plain.title : "";
-    let kind = row.status === "closed" ? "done" : row.status === "new" ? "new" : row.paused_since || info.state === "paused" ? "paused" : "";
+    const handed = handedOff(row);  // 1.9.5: a closed task just handed to an agent (Reopen and hand to the agent): the head says it starts, as the list does, not "Closed"
+    const long = handed ? "" : plain.textContent.trim(), why = handed ? startingTip(row.starting) : plain.title && plain.title !== long ? plain.title : "";
+    let kind = handed ? "starting" : row.status === "closed" ? "done" : row.status === "new" ? "new" : row.paused_since || info.state === "paused" ? "paused" : "";
     if (!kind) { const hit = STATE_KINDS.find(([cls]) => plain.classList.contains(cls)); kind = hit ? hit[1] : "quiet"; }
     if (info.state === "broken" && kind === "quiet") kind = "failed";
     const word = info.promoted && kind === "waits" ? info.long : info.state === "broken" && kind === "failed" ? info.word : stateWord(KIND_STATE[kind]);  // 1.9.4: "Pushed · waits for your Accept"
@@ -1023,7 +1024,9 @@
       if (ui.nameText.textContent !== shown) ui.nameText.textContent = shown;
       ui.name.title = nameTip(desk) || desk.name;
       ui.nameEdit.hidden = !(served() && !desk.past && !saved);
-      ui.copyT.hidden = !(chat && chat.bound && chat.title);
+      const titled = Boolean(chat && chat.bound && chat.title), copyTip = t(titled ? "desk.chat.copy" : "desk.chat.copy.name");
+      ui.copyT.hidden = Boolean(desk.past || saved);
+      if (ui.copyT.title !== copyTip) { ui.copyT.title = copyTip; ui.copyT.setAttribute("aria-label", copyTip); }  // 1.9.5: every task has the icon; with no chat title it copies the task's name
       document.title = t("desk.title", {name: shown});
     }
     const state = stateMark(STATEV.take(desk), live);  // 1.9.2 (U8): never an older state than the page saw (the store's row may have been newer)
@@ -1506,6 +1509,11 @@
     return rest.length ? [first, ...rest].filter(Boolean) : first;
   }
 
+  // 1.9.5: the requirement waits and has no Confirm (REQ.md still has the template's text): one short line says why, the head's red triangle has the whole sentence
+  function unfinishedLine() {
+    if (desk.waiting_why !== "req" || desk.status !== "open" || !desk.req_sections || !desk.req_sections.length || (desk.actions || []).some((item) => item.action === "confirm-req")) return null;
+    return h("p", {class: "hint bad", title: t("desk.req.unfinished", {sections: desk.req_sections.join(", ")})}, t("desk.req.unfinished.line", {sections: desk.req_sections.join(", ")}));
+  }
   function otherCard(items, notes) {
     const row = actionRow();
     const quietly = items.length ? null : quiet();
@@ -1658,7 +1666,7 @@
     const items = needItems().filter((item) => item.action !== "approve-action" && item.action !== "accept" && !(asked && ["confirm", "question"].includes(item.action)));  // the held calls and the delivered work have cards of their own
     const strong = items.filter((item) => JUMPS[item.action]);
     const other = items.filter((item) => !JUMPS[item.action]);
-    const notes = waitNotes().filter(Boolean);
+    const notes = [...waitNotes(), unfinishedLine()].filter(Boolean);  // 1.9.5: with a held call first, the line that says why the requirement has no Confirm goes on the first card
     const cards = [...told];
     if (asked) cards.push(...[].concat(asked));
     if (box) cards.push(box);

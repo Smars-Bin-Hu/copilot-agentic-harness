@@ -14,6 +14,7 @@ Pass is strict: every function errs towards holding. A line it cannot read is he
 
 from __future__ import annotations
 
+import fnmatch
 import functools
 import os
 import posixpath
@@ -72,6 +73,51 @@ def _spellings(texts: List[str]) -> List[str]:
     return out
 
 
+_GLOB_CHARS = re.compile(r"[*?\[]")
+_WORDS = re.compile(r"[^\s\"';|&<>()=,]+")
+_MAX_GLOBS = 40  # a line with more glob words than this is not read word by word: the first ones decide
+
+
+def _comp_could_match(word: str, entry: str) -> bool:
+    """Could the glob `word` (one component of a path) name `entry` (one component of an entry of the list; it may hold `*`)? An entry with a `*` is tried with the star as nothing and as one letter."""
+    low, name = word.lower(), entry.lower()
+    if "*" not in name:
+        return fnmatch.fnmatchcase(name, low)
+    return any(fnmatch.fnmatchcase(name.replace("*", fill), low) for fill in ("", "x"))
+
+
+def _wildcard_hit(word: str) -> Optional[str]:
+    """The entry of the sensitive-file list that a glob word could name (`/etc/sha*` -> `/etc/shadow`, `.e*` -> `.env`, `~/.a*/credentials` -> `.aws/`), or None. A component that is only wildcards (`*`) never counts alone."""
+    parts = [item for item in word.replace("\\", "/").split("/") if item]
+    if not parts or not _GLOB_CHARS.search(word):
+        return None
+    for entry in SENSITIVE_FILES:
+        pieces = [item for item in entry.rstrip("/").split("/") if item]
+        for start in range(0, len(parts) - len(pieces) + 1):
+            run = parts[start:start + len(pieces)]
+            if all(_comp_could_match(one, two) for one, two in zip(run, pieces)) and any(re.search(r"[^*?\[\]]", one) for one in run):
+                if entry.startswith("/") and start != 0 and not word.startswith("/"):
+                    continue
+                return entry
+    return None
+
+
+def sensitive_glob(command: str) -> Optional[str]:
+    """The reason (a message) when a glob word of this command could name a file of the sensitive-file list (`cat /etc/sha*`, `cat .e*`): held, as the file written out is (1.9.4 review, 10)."""
+    seen = 0
+    for text in terminal.texts(command):
+        for word in _WORDS.findall(text):
+            if not _GLOB_CHARS.search(word):
+                continue
+            seen += 1
+            if seen > _MAX_GLOBS:
+                return None
+            entry = _wildcard_hit(word)
+            if entry and not _TEMPLATE.search(word.rstrip("/")):
+                return messages.text("gate.list.sensitive", name=f"{word} -> {entry.strip('/')}")
+    return None
+
+
 def sensitive(command: str) -> Optional[str]:
     """The reason (a message) when a word of this command is on the sensitive-file list, or None. The command is read as the write rules read it: `\\` as `/`, the quotes taken away, the variables the line sets put in."""
     for text in _spellings(terminal.texts(command)):
@@ -123,6 +169,9 @@ def _code_lines(code: str) -> Tuple[List[str], str]:
     if len(every) > 1:
         lines.append(" ".join(every))
         lines.append("".join(every))
+        for start in range(len(every) - 1):  # neighbours joined: `'/etc/' + 'shadow'`, `'http://localhost:' + '8765/api/x'` (1.9.4 review, 9 and 10)
+            lines.append("".join(every[start:start + 2]))
+            lines.append("".join(every[start:start + 3]))
     why = ""
     for item in _LAUNCH.finditer(code):
         if not _STRING_START.match(code, item.end()):
@@ -186,6 +235,10 @@ def _started(tokens: List[str]) -> Tuple[List[str], str]:
     if not program:
         return [], messages.text("gate.list.start_unreadable")
     words = [program] + arguments
+    flat = [program] + [part for item in arguments for part in item.split()]
+    if shellwords.is_interpreter(program) and shellwords.family(program) in ("shell", "power", "cmd"):  # 1.9.4 review (7): a shell given an encoded command or a script file by `Start-Process` is read nowhere else: held, as `powershell -EncodedCommand` is
+        if shellwords.encoded(flat, 0) or shellwords.interp(flat, 0)[0] == "script":
+            return [" ".join(words)], messages.text("gate.list.start_unreadable")
     if unread or any(_dynamic(word) for word in words):
         return [" ".join(words)], messages.text("gate.list.start_unreadable")
     return [" ".join(words)], ""
@@ -206,8 +259,8 @@ def hidden_lines(command: str) -> Tuple[List[str], str]:
     for text in list(texts):
         try:
             texts.extend(external.nested(text))
-        except Exception:  # noqa: BLE001 - the line is still read as written
-            pass
+        except Exception:  # noqa: BLE001 - the line is still read as written, and held: what could not be read is not passed (1.9.4 review, 10)
+            reasons.append(messages.text("gate.list.unreadable"))
     for text in dict.fromkeys(texts):
         if text in seen:
             continue
@@ -215,6 +268,7 @@ def hidden_lines(command: str) -> Tuple[List[str], str]:
         try:
             segments = split_segments(text)
         except Exception:  # noqa: BLE001
+            reasons.append(messages.text("gate.list.unreadable"))
             continue
         for tokens in segments:
             at = head_index(tokens)
@@ -233,6 +287,42 @@ def hidden_lines(command: str) -> Tuple[List[str], str]:
                 if why:
                     reasons.append(why)
     return [line for line in dict.fromkeys(lines) if line.strip()][:MAX_LINES], (reasons[0] if reasons else "")
+
+
+# --- 1.9.4 review (8): a delete through the API of a language -----------------------------------------------------------------------------------------------------------------------------------
+_DELETE_CALL = re.compile(
+    r"\b(?:shutil\.rmtree|rmtree|os\.(?:rmdir|removedirs|remove|unlink)|pathlib\.Path|(?:fs|fsp|fs\.promises)\.(?:rmSync|rmdirSync|unlinkSync|rm|rmdir|unlink)|rmSync|rmdirSync|unlinkSync|FileUtils\.(?:rm_rf|rm_r|rm_f|rm|remove_dir|remove_entry)|File\.delete|Dir\.(?:rmdir|delete|unlink)|\.unlink|\.rmdir|os\.RemoveAll)\s*\(\s*(?P<arg>[^)]*)",
+    re.IGNORECASE,
+)
+_SYSTEM_LITERAL = re.compile(
+    r"^(?:/|~|\$home|[a-z]:[/\\]?|/(?:etc|usr|bin|sbin|lib|lib32|lib64|boot|dev|proc|sys|var|opt|root|home|srv|run|system|library|applications|users|private(?:/(?:etc|var|tmp))?|volumes)|[a-z]:[/\\](?:windows|program files(?: \(x86\))?|programdata|users))[/\\]?\*?$",
+    re.IGNORECASE,
+)
+_ARG_LITERAL = re.compile(r"""^[rRbBuU]?(["'])((?:\\.|(?!\1).)*)\1""")
+
+
+def api_deletes(command: str) -> Optional[Tuple[str, str]]:
+    """`("deny", why)` or `("ask", why)` when code the line runs with `-c` or `-e` deletes files through the API of its language (`shutil.rmtree`, `os.rmdir`, `os.remove`, `fs.rmSync`...), else None. The root, the home folder, a drive and a system folder
+    written out as the path are refused, like `rm -rf /`; any other delete waits for a person, like `rm` (a path built at run time is not read: it waits too)."""
+    verdict: Optional[Tuple[str, str]] = None
+    for text in dict.fromkeys(readings.of(command)):
+        try:
+            segments = split_segments(text)
+        except Exception:  # noqa: BLE001 - `hidden_lines` holds a line that cannot be split
+            continue
+        for tokens in segments:
+            at = head_index(tokens)
+            if at is None or not shellwords.is_interpreter(tokens[at]) or shellwords.family(tokens[at]) not in _CODE_FAMILIES:
+                continue
+            kind, index = shellwords.interp(tokens, at)
+            if kind != "code" or index is None or index + 1 >= len(tokens):
+                continue
+            for call in _DELETE_CALL.finditer(tokens[index + 1]):
+                literal = _ARG_LITERAL.match(call.group("arg").strip())
+                if literal and _SYSTEM_LITERAL.match(_unescape(literal.group(2)).strip()):
+                    return "deny", messages.text("gate.list.api_delete_system")
+                verdict = verdict or ("ask", messages.text("gate.list.api_delete"))
+    return verdict
 
 
 # --- B3: a here-string sent into a program that reads statements ------------------------------------------------------------------------------------------------------------------------------------
@@ -258,6 +348,35 @@ def reader_fed(command: str) -> Optional[str]:
                 continue
             if _WRITES.search(before if piped else rest):
                 return messages.text("gate.list.reader_fed", program=reader.group(0).lower())
+    return None
+
+
+# --- A14: a program named by an expression ----------------------------------------------------------------------------------------------------------------------------------------------------
+_CALL = re.compile(r"(?:^|(?<=[;|\n({]))[ \t]*(?:&|\.(?=[ \t]))[ \t]*", re.MULTILINE)
+_PLAIN_TARGET = re.compile(r"""(?:"[^"$`(]*"|'[^']*'|[^\s"'$`(){}@+%;|&<>,]+)(?=\s|$|[;|)])""")
+
+
+def _plain_word(value: str) -> bool:
+    return bool(_PLAIN_TARGET.match(value.strip()))
+
+
+def call_expression(command: str) -> Optional[str]:
+    """The reason (a message) when the program of a command is named by an expression the gate cannot read to a name (1.9.4 review, blocker 2, A14): the call operator `&` (or `.`) followed by a `(...)`, a `$x`, a string that is joined (`& ("g"+"it") push`), or an
+    alias whose value is such an expression. `(Get-Command git)` with a literal name is first written as `git` (`readings.of`), so it is judged as that program and is no reason to hold. A script block (`& { ... }`) is read as the commands in it (`readings.blocks`)."""
+    for text in readings.of(command):
+        if readings.resolve_commands(text) != text:
+            continue  # a `(Get-Command git)` in it is read in the reading with the name written out
+        for found in _CALL.finditer(text):
+            rest = text[found.end():]
+            if not rest.strip() or rest.startswith("{"):
+                continue
+            if not _plain_word(rest):
+                return messages.text("gate.list.call_expression")
+        if not re.search(r"alias|\bsal\b|\bnal\b", text, re.IGNORECASE):  # the patterns that find a definition are slow on a long run of white space: a line with no such word has none
+            continue
+        for _name, value in readings.definitions(text):
+            if not _plain_word(value) and not re.match(r"[\w.-]+(?:\s|$)", value):
+                return messages.text("gate.list.call_expression")
     return None
 
 
@@ -294,6 +413,12 @@ def rights_change(command: str) -> Optional[str]:
         return None
     for tokens in segments:
         at = head_index(tokens)
+        if at is not None and shellwords.name(tokens[at]) in ("install", "mkdir"):  # `install -m 777 a /usr/local/bin/a`, `mkdir -m 777 d` (1.9.4 review, 10)
+            for position, word in enumerate(tokens[at + 1:], at + 1):
+                mode = word[2:] if re.fullmatch(r"-m.+", word) else word[7:] if word.startswith("--mode=") else (tokens[position + 1] if word in ("-m", "--mode") and position + 1 < len(tokens) else "")
+                if mode and _opens(mode):
+                    return messages.text("gate.list.rights")
+            continue
         if at is None or shellwords.name(tokens[at]) != "chmod":
             continue
         modes = [word for word in tokens[at + 1:] if word != "--" and word not in _CHMOD_FLAGS and not word.startswith("--reference")]

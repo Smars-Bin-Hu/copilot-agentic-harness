@@ -226,8 +226,9 @@ def _check(command: str, compiled: Compiled, judged: Optional[Callable[[str], bo
     if not command.strip():
         return None
     text = normalize(command)
+    plain = _SLASHES.sub("/", _DOT_SLASH.sub("", text))  # `rm -rf //etc` and `rm -rf /./etc` are `rm -rf /etc` (1.9.4 review, blocker 4)
     for regex, why in compiled.deny:
-        if regex.search(text):
+        if regex.search(text) or (plain != text and regex.search(plain)):
             return "deny", why
     for regex, why in compiled.ask:
         for found in regex.finditer(text):

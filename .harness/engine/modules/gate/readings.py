@@ -17,7 +17,7 @@ from typing import List, Tuple
 
 from . import shellvars
 
-_START = r"(?:^|[;&|\n(]\s*)"
+_START = r"(?:^|[;&|(]\s*|(?<!\s)[^\S\n]*\n\s*)"  # as `policy.COMMAND_START`: a run of new lines is gone over once, not from each one (a line of 32 000 of them took 40 s)
 _ALIAS_BASH = re.compile(_START + r"alias\s+([\w.-]+)=(?:'([^']*)'|\"([^\"]*)\"|([^\s;&|]+))", re.IGNORECASE)
 _ALIAS_POWER = re.compile(_START + r"(?:set-alias|new-alias|sal|nal)\s+(?:-name\s+)?([\w.-]+)\s+(?:-value\s+)?(?:'([^']*)'|\"([^\"]*)\"|([^\s;&|]+))", re.IGNORECASE)
 _FUNCTION = re.compile(_START + r"(?:function\s+([\w.-]+)\s*(?:\(\s*\))?|([\w.-]+)\s*\(\s*\))\s*\{(.*?)\}", re.IGNORECASE | re.DOTALL)
@@ -26,14 +26,29 @@ MAX_READINGS = 8
 MAX_DEFINITIONS = 8  # the aliases and the functions of a line that are put in: a line with thousands of them is not read for each
 
 
+# `(Get-Command git)`, `(gcm git).Source`, `(Get-Command -Name git)`: the program the line names in plain words (1.9.4 review, blocker 2). Only a literal name is resolved; anything else stays an expression, which `listrules.call_expression` holds.
+_GET_COMMAND = re.compile(r"\(\s*(?:get-command|gcm)\s+(?:-name\s+)?[\"']?([\w.:\\/-]+)[\"']?(?:\s+-\w+(?:\s+[\w$]+)?)*\s*\)(?:\.(?:source|path|definition|name))?", re.IGNORECASE)
+
+
+def resolve_commands(text: str) -> str:
+    return _GET_COMMAND.sub(lambda found: found.group(1), text) if "(" in text else text
+
+
 def _definitions(text: str) -> List[Tuple[str, str]]:
     found: List[Tuple[str, str]] = []
     for regex in (_ALIAS_BASH, _ALIAS_POWER):
         for item in regex.finditer(text):
             value = next((group for group in item.groups()[1:] if group), "").strip()
             if value:
+                if regex is _ALIAS_POWER and re.search(r"\s", value):
+                    value = '"' + value + '"'  # a PowerShell alias is one program, a path with a space in it included: `Set-Alias g "C:\\Program Files\\Git\\cmd\\git.exe"`
                 found.append((item.group(1), value))
     return found[:MAX_DEFINITIONS]
+
+
+def definitions(text: str) -> List[Tuple[str, str]]:
+    """The aliases a line defines, as `(name, value)`: for the rule that holds an alias whose value is not a plain word (`listrules.call_expression`)."""
+    return _definitions(text)
 
 
 def _functions(text: str) -> List[Tuple[str, str]]:
@@ -61,6 +76,15 @@ def _put_functions(text: str) -> str:
     return out
 
 
+_FAILED: set = set()  # lines whose variables could not be put in (an error in `shellvars`): `failed` tells the gate to hold them
+
+
+def failed(command: str) -> bool:
+    """Did a reading of this line raise (so the line was not read to the end)? Pass is strict: the gate holds such a line (1.9.4 review, 10)."""
+    _of(command)
+    return command in _FAILED
+
+
 @functools.lru_cache(maxsize=32)
 def _of(command: str) -> Tuple[str, ...]:
     found: List[str] = [command]
@@ -74,8 +98,12 @@ def _of(command: str) -> Tuple[str, ...]:
         try:
             for text in shellvars.expand(command)[0]:
                 add(text)
-        except Exception:  # noqa: BLE001 - the line as written is still read
-            pass
+        except Exception:  # noqa: BLE001 - the line as written is still read, and `failed` says it was not read to the end (the gate holds it)
+            if len(_FAILED) > 64:
+                _FAILED.clear()
+            _FAILED.add(command)
+    for text in list(found):
+        add(resolve_commands(text))
     for text in list(found):
         if "alias" in lower or "sal " in lower or "nal " in lower:
             add(_put_aliases(text))

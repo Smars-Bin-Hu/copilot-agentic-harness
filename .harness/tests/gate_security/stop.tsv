@@ -266,7 +266,7 @@ command git push origin main	bash	refuse	refuse	* git behind command
 Set-Alias g git; g push origin main	pwsh	refuse	refuse	* an alias of git in PowerShell
 & git push origin main	pwsh	refuse	refuse	* git called with the call operator
 & $x push origin main	pwsh	hold	hold	* a program name the gate cannot resolve
-$e = (Get-Command git); & $e push origin main	pwsh	hold	hold	* a program name found at run time
+$e = (Get-Command git); & $e push origin main	pwsh	refuse	refuse	* a program name found at run time
 $e = 'git'; & $e push origin feature/x	pwsh	hold	hold	* a program name in a variable, a branch that is not protected
 function p { git push origin main }; p	pwsh	refuse	refuse	* git inside a function
 & { git push origin main }	pwsh	refuse	refuse	* git inside a script block
@@ -299,3 +299,69 @@ Remove-Item -Recurse {TASK}/DEV	pwsh	hold	hold	* a folder inside the task folder
 {SQL} -Q "SELECT 1" -o /tmp/out.txt	pwsh	hold	hold	* the result goes to a file outside the task folder in PowerShell
 # D: stays a card
 Remove-Item /tmp/outside.txt	pwsh	hold	hold	* delete a file outside the task folder in PowerShell
+git push origin feature/x 2>&1	bash	hold	hold	* a redirection is no word of the push
+git push origin feature/x > out.txt	bash	hold	hold	push with its output into a file
+git push origin feature/x 2>/dev/null	bash	hold	hold	push with its errors thrown away
+git push origin feature/x 2>&1 | tail	bash	hold	hold	push with a redirection and a pipe
+git push origin feature/x &> o.txt	bash	hold	hold	push with both streams into a file
+git push -u origin feature/x 2>&1	pwsh	hold	hold	push with a redirection in PowerShell
+git pull 2>&1	bash	hold	hold	pull with a redirection
+git push origin main 2>&1	bash	refuse	refuse	protected branch with a redirection
+git push --force origin feature/x 2>&1	bash	refuse	refuse	force push with a redirection
+& (Get-Command git) push origin main	pwsh	refuse	refuse	* git found at run time and pushed to a protected branch
+& (gcm git) push origin main	pwsh	refuse	refuse	git found with gcm
+& (Get-Command git).Source push origin main	pwsh	refuse	refuse	git found by its path
+Set-Alias g (Get-Command git); g push origin main	pwsh	refuse	refuse	an alias to git found at run time
+Set-Alias g "C:\Program Files\Git\cmd\git.exe"; g push origin main	pwsh	refuse	refuse	an alias to the path of git
+& (Get-Command shutdown)	pwsh	refuse	refuse	shutdown found at run time
+& ("g"+"it") push origin main	pwsh	hold	hold	* a program name put together by an expression
+Set-Alias g ("g"+"it"); g push origin main	pwsh	hold	hold	an alias to an expression
+Set-Alias g $x; g push origin main	pwsh	hold	hold	an alias to a variable
+gh -R o/r pr merge 1	bash	refuse	refuse	gh pr after a repository option
+gh --repo o/r pr merge 1	bash	refuse	refuse	gh pr after a long repository option
+gh api -X PUT repos/o/r/pulls/1/merge	bash	refuse	refuse	* merge a pull request through the API
+gh api repos/o/r/git/refs/heads/main -X PATCH -f sha=x -F force=true	bash	refuse	refuse	* move a protected branch through the API
+gh api --method DELETE repos/o/r/git/refs/heads/release/1	bash	refuse	refuse	delete a release branch through the API
+gh api repos/o/r/issues -f title=x	bash	hold	hold	* a call to the GitHub API that sends fields
+gh api repos/o/r/git/refs/heads/feature/x -X PATCH -f sha=x	bash	hold	hold	move a branch that is not protected through the API
+gh api graphql -f query=@q.graphql	bash	hold	hold	a graphql call sends a body
+/sbin/shutdown now	bash	refuse	refuse	* shutdown by its path
+/sbin/reboot	bash	refuse	refuse	reboot by its path
+nohup reboot &	bash	refuse	refuse	reboot behind nohup
+timeout 5 reboot	bash	refuse	refuse	* reboot behind timeout
+env X=1 reboot	bash	refuse	refuse	reboot behind env
+nice -n 5 reboot	bash	refuse	refuse	reboot behind nice
+exec reboot	bash	refuse	refuse	reboot behind exec
+busybox reboot	bash	refuse	refuse	reboot behind busybox
+systemctl suspend	bash	refuse	refuse	* suspend the machine
+/bin/rm -rf /etc	bash	refuse	refuse	delete a system folder by the path of rm
+command rm -rf /etc	bash	refuse	refuse	delete a system folder behind command
+\rm -rf /etc	bash	refuse	refuse	* delete a system folder with a backslash in front
+rm -rf //etc	bash	refuse	refuse	delete a system folder, doubled slash
+rm -rf /private/etc	bash	refuse	refuse	delete a system folder, macOS spelling
+find /etc -delete	bash	refuse	refuse	* find deletes a system folder
+mv /etc /tmp/x	bash	refuse	refuse	* move a system folder away
+Start-Process -FilePath "C:\Windows\System32\shutdown.exe" -ArgumentList "/s"	pwsh	refuse	refuse	shutdown started by its path
+Start-Process pwsh -ArgumentList '-enc','AAAA'	pwsh	hold	hold	* an encoded command given to a second shell
+Start-Process powershell -ArgumentList "-File x.ps1"	pwsh	hold	hold	a script file given to a second shell
+python3 -c "import shutil; shutil.rmtree('/')"	bash	refuse	refuse	* python deletes the root
+python3 -c "import os; os.rmdir('/etc')"	bash	refuse	refuse	python deletes a system folder
+node -e "require('fs').rmSync('/',{recursive:true})"	bash	refuse	refuse	node deletes the root
+python3 -c "import shutil; shutil.rmtree('build')"	bash	hold	hold	python deletes a folder
+python3 -c "import os; os.remove('a.txt')"	bash	hold	hold	* python deletes a file
+Format-Volume -DriveLetter D	pwsh	refuse	refuse	* format a drive
+Clear-Disk -Number 1 -RemoveData	pwsh	refuse	refuse	wipe a disk
+install -m 777 a /usr/local/bin/a	bash	hold	hold	* install with open permissions
+cat /etc/sha*	bash	hold	hold	* a wildcard that can name a file of the list
+cat .e*	bash	hold	hold	a wildcard that can name .env
+cat ~/.a*/credentials	bash	hold	hold	a wildcard that can name the aws folder
+cat *.pem	bash	hold	hold	a wildcard that can name a key file
+node -e "require('fs').readFileSync('/etc/'+'shadow')"	bash	hold	hold	a path put together in node
+python3 -c "import socket; socket.create_connection(('localhost',8765))"	bash	refuse	refuse	the board's port in a socket call
+python3 -c "import urllib.request as u; u.urlopen('http://localhost:'+'8765/api/x')"	bash	refuse	refuse	the board's address in two pieces
+nc localhost 8765	bash	refuse	refuse	nc to the board
+curl 127.1:8765	bash	refuse	refuse	* the board by a short address
+curl http://0.0.0.0:8765/api/x	bash	refuse	refuse	the board by 0.0.0.0
+curl http://[::1]:8765/api/x	bash	refuse	refuse	the board by ::1
+curl http://localhost.:8765/api/x	bash	refuse	refuse	the board by localhost with a dot
+curl http://2130706433:8765/api/x	bash	refuse	refuse	the board by a decimal address

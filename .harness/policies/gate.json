@@ -127,7 +127,7 @@
           "en": "it formats a disk or writes to a disk device directly",
           "zh": "格式化磁盘或直接写磁盘设备"
         },
-        "pattern": "{cmd}mkfs(?:\\.\\w+)?\\b|{cmd}dd\\b[^\\n]*\\bof=/dev/|>\\s*/dev/(?:sd|nvme|disk)"
+        "pattern": "{cmd}mkfs(?:\\.\\w+)?\\b|{cmd}dd\\b[^\\n]*\\bof=/dev/|>\\s*/dev/(?:sd|nvme|disk)|{cmd}(?:format-volume|clear-disk|initialize-disk|remove-partition|diskpart)(?:\\.exe)?(?![\\w-])|{cmd}diskutil\\s+(?:erase\\w*|secureerase|zerodisk|partitiondisk|reformat|repartitiondisk)\\b"
       },
       {
         "why": {
@@ -162,14 +162,28 @@
           "en": "it shuts down or restarts the computer",
           "zh": "会关机或重启电脑"
         },
-        "pattern": "{cmd}(?:shutdown|reboot|halt|poweroff|stop-computer|restart-computer|telinit\\s+[06]|init\\s+[06])(?:\\.exe)?(?![\\w-])|\\bsystemctl\\s+(?:poweroff|reboot|halt|kexec)\\b"
+        "pattern": "{cmd}(?:shutdown|reboot|halt|poweroff|stop-computer|restart-computer|telinit\\s+[06]|init\\s+[06])(?:\\.exe)?(?![\\w-])|\\bsystemctl\\s+(?:-\\S+\\s+)*(?:poweroff|reboot|halt|kexec|suspend|hibernate|hybrid-sleep|suspend-then-hibernate)\\b"
       },
       {
         "why": {
           "en": "it recursively deletes the current folder, a drive or a system folder",
           "zh": "会递归删除当前文件夹、整个磁盘或系统文件夹"
         },
-        "pattern": "{cmd}(?:rm|rmdir|unlink|remove-item|ri|del|erase|rd)\\b(?=[^;&|\\n]*(?:\\s-[a-z]{0,3}r[a-z]{0,3}(?=\\s|$)|\\s-rec[a-z]*|\\s--recursive\\b|\\s/s\\b))[^;&|\\n]*\\s[\\\"']?(?:/|~|\\$home|\\*|\\.\\.?|\\./\\*|\\.\\./\\*|[a-z]:/?\\*?|/(?:etc|usr|bin|sbin|lib|lib32|lib64|boot|dev|proc|sys|var|opt|root|home|srv|run|system|library|applications|users|private|volumes)|[a-z]:/(?:windows|program files(?: \\(x86\\))?|programdata|users))/?\\*?[\\\"']?(?=\\s|$|[;&|])"
+        "pattern": "{cmd}(?:rm|rmdir|unlink|remove-item|ri|del|erase|rd)\\b(?=[^;&|\\n]*(?:\\s-[a-z]{0,3}r[a-z]{0,3}(?=\\s|$)|\\s-rec[a-z]*|\\s--recursive\\b|\\s/s\\b))[^;&|\\n]*\\s[\\\"']?(?:/|~|\\$home|\\*|\\.\\.?|\\./\\*|\\.\\./\\*|[a-z]:/?\\*?|/(?:etc|usr|bin|sbin|lib|lib32|lib64|boot|dev|proc|sys|var|opt|root|home|srv|run|system|library|applications|users|private(?:/(?:etc|var|tmp))?|volumes)|[a-z]:/(?:windows|program files(?: \\(x86\\))?|programdata|users))/?\\*?[\\\"']?(?=\\s|$|[;&|])"
+      },
+      {
+        "why": {
+          "en": "it deletes or moves the root, the home folder, a drive or a system folder (find -delete, mv)",
+          "zh": "会删除或移走根目录、家目录、整个磁盘或系统文件夹（find -delete、mv）"
+        },
+        "pattern": "{cmd}find\\s+(?:-[a-z]+\\s+)*[\\\"']?(?:/|~|\\$home|/(?:etc|usr|bin|sbin|lib|lib32|lib64|boot|dev|proc|sys|var|opt|root|home|srv|run|system|library|applications|users|private(?:/(?:etc|var|tmp))?|volumes)|[a-z]:/?|[a-z]:/(?:windows|program files(?: \\(x86\\))?|programdata|users))/?\\*?[\\\"']?(?=\\s)[^;&|\\n]*(?:-delete\\b|-exec\\s+(?:[^\\s;&|]*/)?rm\\b)"
+      },
+      {
+        "why": {
+          "en": "it moves the root, the home folder, a drive or a system folder away",
+          "zh": "会把根目录、家目录、整个磁盘或系统文件夹移走"
+        },
+        "pattern": "{cmd}(?:mv|move|move-item|mi|rename-item|ren)\\s+(?:-[a-z-]+\\s+)*[\\\"']?(?:/|~|\\$home|/(?:etc|usr|bin|sbin|lib|lib32|lib64|boot|dev|proc|sys|var|opt|root|home|srv|run|system|library|applications|users|private(?:/(?:etc|var|tmp))?|volumes)|[a-z]:/?|[a-z]:/(?:windows|program files(?: \\(x86\\))?|programdata|users))/?[\\\"']?(?=\\s|$)"
       },
       {
         "why": {

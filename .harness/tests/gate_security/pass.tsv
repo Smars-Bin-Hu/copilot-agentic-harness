@@ -127,3 +127,13 @@ Remove-Item {TASK}/DEV/_manual/ok.sql	pwsh	pass	pass	* delete a file inside the 
 chmod +x run.sh	bash	pass	pass	* making a file runnable opens it to nobody
 chmod 644 a.txt	bash	pass	pass	* a mode that gives write to nobody else
 icacls C:\repos\x	pwsh	pass	pass	* icacls without a change only shows the rights
+& (Get-Command git) status	pwsh	pass	pass	* git found at run time and used to read
+Set-Alias ll Get-ChildItem; ll	pwsh	pass	pass	an alias to a plain name
+env X=1 ls	bash	pass	pass	a wrapper in front of a read
+timeout 5 ls	bash	pass	pass	timeout in front of a read
+/bin/ls /etc	bash	pass	pass	a path in front of a read
+echo /sbin/shutdown	bash	pass	pass	a program name as an argument
+gh api repos/o/r/pulls	bash	pass	pass	* a read of the GitHub API
+gh api user	bash	pass	pass	gh api reads by default
+gh api -X GET search/issues -f q=x	bash	pass	pass	a GET with query fields
+cat src/*.sql	bash	pass	pass	a wildcard that names no file of the list

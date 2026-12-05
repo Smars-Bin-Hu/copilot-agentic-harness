@@ -19,7 +19,11 @@ GUARD_PLACEHOLDER = "{guard}"
 COMMAND_PLACEHOLDER = "{cmd}"
 # The `\n` branch starts only at the beginning of a run of white space (`(?<!\s)`, the spaces and tabs before the `\n` are part of the match): started at each `\n` of a run, the old branch `[;&|(\n]\s*` went over the run again from each one
 # (8 runs of 1 900 newlines took 40 s in the whole gate). Every rule that follows starts with a letter, so the place where it can go on is the end of the run, the same for both; a test compares the two over the rules of the policy.
-COMMAND_START = r"(?:^|[;&|(]\s*|(?<!\s)[^\S\n]*\n\s*)(?:sudo\s+)?"
+# 1.9.4 review (blocker 4): a program is the program when a path stands before its name (`/sbin/shutdown`, `"/bin/rm"`) and when a wrapper stands before it (`sudo`, `env X=1`, `nohup`, `timeout 5`, `nice -n 5`, `exec`, `command`,
+# `busybox`...: at most three, each with at most six options, numbers or settings). `\rm` (a command read with `\` as `/`) is a path prefix of nothing.
+_WRAPPER_PATH = r"[\"']?(?:[^\s;&|()\"'<>]*/)?"
+_WRAPPERS = r"(?:sudo|doas|env|nohup|time|command|exec|nice|ionice|timeout|stdbuf|setsid|busybox|builtin|call|start|xargs|chroot)(?:\.exe)?\s+(?:(?:-\S*|\d\S*|[A-Za-z_]\w*=\S*)\s+){0,6}"
+COMMAND_START = r"(?:^|[;&|(]\s*|(?<!\s)[^\S\n]*\n\s*)(?:" + _WRAPPER_PATH + _WRAPPERS + r"){0,3}" + _WRAPPER_PATH
 
 _RULE_SCHEMA = {
     "type": "object",

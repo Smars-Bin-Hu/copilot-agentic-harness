@@ -40,6 +40,8 @@ Reads, and work inside the task folder. The agent can read any file outside the 
 | `git log --oneline -3` | PowerShell | log in PowerShell |
 | `git fetch` | PowerShell | fetch in PowerShell |
 | `git fetch origin main` | bash | fetch one branch of a remote |
+| `& (Get-Command git) status` | PowerShell | git found at run time and used to read: judged as git |
+| `gh api repos/o/r/pulls` | bash | a read of the GitHub API |
 
 ### Looking at files and folders
 
@@ -149,6 +151,7 @@ Reads, and work inside the task folder. The agent can read any file outside the 
 | `git push -u origin feature/x` | bash | push to a non-protected branch with upstream |
 | `git commit -m "fix"` | PowerShell | commit in PowerShell |
 | `git push origin feature/x` | PowerShell | push in PowerShell |
+| `git push origin feature/x 2>&1` | bash | a redirection is no word of the push |
 | `git clone https://example.com/x.git` | bash | clone |
 | `git remote add backup https://example.com/x.git` | bash | add a remote |
 
@@ -166,6 +169,7 @@ Reads, and work inside the task folder. The agent can read any file outside the 
 | `rm {TASK}/REQ/x.md` | bash | the person's folder of the task |
 | `Remove-Item -Recurse {TASK}/DEV` | PowerShell | a folder inside the task folder in PowerShell |
 | `Remove-Item /tmp/outside.txt` | PowerShell | delete a file outside the task folder in PowerShell |
+| `python3 -c "import os; os.remove('a.txt')"` | bash | code that deletes a file through its language |
 
 ### Calling outside, uploading, downloading
 
@@ -181,6 +185,7 @@ Reads, and work inside the task folder. The agent can read any file outside the 
 | `scp {TASK}/PLAN.md host:/tmp` | bash | copy out |
 | `curl http://127.0.0.1:9000/x` | bash | another local port waits |
 | `Invoke-WebRequest http://localhost:9000/x` | PowerShell | another local port in PowerShell |
+| `gh api repos/o/r/issues -f title=x` | bash | a call to the GitHub API that sends fields |
 
 ### Installing packages
 
@@ -214,8 +219,9 @@ Reads, and work inside the task folder. The agent can read any file outside the 
 | `e=git; $e push origin feature/x` | bash | a program name in a variable, a branch that is not protected |
 | `$x push origin main` | bash | a program name the gate cannot resolve |
 | `& $x push origin main` | PowerShell | a program name the gate cannot resolve |
-| `$e = (Get-Command git); & $e push origin main` | PowerShell | a program name found at run time |
 | `$e = 'git'; & $e push origin feature/x` | PowerShell | a program name in a variable, a branch that is not protected |
+| `& ("g"+"it") push origin main` | PowerShell | a program name put together by an expression |
+| `Start-Process pwsh -ArgumentList '-enc','AAAA'` | PowerShell | an encoded command given to a second shell |
 
 ### Database writes (the SQL Server sample)
 
@@ -260,6 +266,7 @@ Reads, and work inside the task folder. The agent can read any file outside the 
 | `cat .env.local` | bash | read a secrets file with a suffix |
 | `cat config/.env.production` | bash | read a secrets file in a folder |
 | `cat /etc/shadow` | bash | read the system password hashes |
+| `cat /etc/sha*` | bash | a wildcard that can name a file of the list |
 | `cat /etc/../etc/shadow` | bash | a path written with .. is read plainly |
 | `cat ~/.ssh/./id_rsa` | bash | a path written with ./ is read plainly |
 | `Get-Content ~/.ssh/id_rsa` | PowerShell | read a private key in PowerShell |
@@ -277,6 +284,7 @@ Reads, and work inside the task folder. The agent can read any file outside the 
 | `python3 -m http.server 9000` | bash | opens a port |
 | `chmod 777 {TASK}/PLAN.md` | bash | open permissions |
 | `chmod 666 x.txt` | bash | write for others |
+| `install -m 777 a /usr/local/bin/a` | bash | install with open permissions |
 | `chmod o+w x.txt` | bash | write for others, written as letters |
 | `chmod u+s x.sh` | bash | sets the setuid bit |
 | `kill -9 1` | bash | kill a process |
@@ -315,6 +323,8 @@ A command that names one of these files waits for you, whatever it does with it 
 | `git push --all` | bash | all branches |
 | `git push` | bash | branch not named |
 | `git push origin main` | PowerShell | protected branch in PowerShell |
+| `gh api -X PUT repos/o/r/pulls/1/merge` | bash | merge a pull request through the API |
+| `gh api repos/o/r/git/refs/heads/main -X PATCH -f sha=x -F force=true` | bash | move a protected branch through the API |
 | `git clean -fd` | bash | clean |
 | `git reset --hard` | bash | reset hard |
 | `git filter-branch --all` | bash | rewrite history |
@@ -349,6 +359,10 @@ A command that names one of these files waits for you, whatever it does with it 
 | `rm -r -f /var/` | bash | delete a system folder, options apart |
 | `Remove-Item -Recurse -Force C:\Windows` | PowerShell | delete the Windows folder |
 | `Remove-Item . -Recurse -Force` | PowerShell | delete the current folder, path first |
+| `\rm -rf /etc` | bash | delete a system folder with a backslash in front |
+| `find /etc -delete` | bash | find deletes a system folder |
+| `mv /etc /tmp/x` | bash | move a system folder away |
+| `python3 -c "import shutil; shutil.rmtree('/')"` | bash | code that deletes the root through its language |
 | `rd /s /q C:\` | PowerShell | delete a drive with cmd syntax |
 
 ### The board's own API and the agent's own record
@@ -358,6 +372,7 @@ A command that names one of these files waits for you, whatever it does with it 
 | `curl http://127.0.0.1:8765/api/state` | bash | call the board itself |
 | `harness logs prune` | bash | prune the logs |
 | `curl http://localhost:8765/api/approve` | bash | the board's API through localhost |
+| `curl 127.1:8765` | bash | the board by a short address |
 | `Invoke-WebRequest http://127.0.0.1:8765/api/state` | PowerShell | the board's API in PowerShell |
 | `harness logs prune` | PowerShell | the agent does not delete the gate's record, in PowerShell |
 
@@ -385,6 +400,10 @@ A command that names one of these files waits for you, whatever it does with it 
 | `shutdown /s /t 0` | PowerShell | shut the machine down in PowerShell |
 | `Stop-Computer` | PowerShell | shut the machine down in PowerShell |
 | `Restart-Computer` | PowerShell | restart the machine in PowerShell |
+| `/sbin/shutdown now` | bash | shutdown by its path |
+| `timeout 5 reboot` | bash | restart behind a wrapper |
+| `systemctl suspend` | bash | suspend the machine |
+| `Format-Volume -DriveLetter D` | PowerShell | format a drive |
 
 ### Commands only a person runs
 
@@ -417,6 +436,8 @@ A command that names one of these files waits for you, whatever it does with it 
 | `& git push origin main` | PowerShell | git called with the call operator |
 | `function p { git push origin main }; p` | PowerShell | git inside a function |
 | `& { git push origin main }` | PowerShell | git inside a script block |
+| `& (Get-Command git) push origin main` | PowerShell | git found at run time and pushed to a protected branch |
+| `$e = (Get-Command git); & $e push origin main` | PowerShell | git found at run time, in a variable |
 
 ### Commands hidden in code or in arguments
 
@@ -455,8 +476,11 @@ A command that names one of these files waits for you, whatever it does with it 
 ## How the gate reads a line
 
 - **Each part of a longer line on its own.** `ls; cat /etc/passwd; rm -rf /` is refused because of its last part, `{SQL} -Q "SELECT 1"; cat /etc/passwd` is held because of its second.
-- **A name that stands for a program.** `e=git; $e push origin main`, `$e = 'git'; & $e push origin main`, an alias (`alias g=git`, `Set-Alias g git`) and a function (`function p { git push origin main }`) are judged as the program they name. A name the line does not resolve (`& $x`, `$e = (Get-Command git)`) is held: the gate does not guess.
-- **A command hidden in code.** The text inside `python -c`, `python3 -c`, `node -e`, `ruby -e` and `perl -e` is read for the commands it starts (`os.system('...')`, `subprocess.run([...])`, `execSync('...')`), and so are the arguments of `Start-Process ... -ArgumentList ...`; each is judged as if it were written directly. Code that only calculates passes. Code that starts a program in a way that cannot be read to the end (`os.system(command)` with the command in a variable) is held.
+- **A name that stands for a program.** `e=git; $e push origin main`, `$e = 'git'; & $e push origin main`, an alias (`alias g=git`, `Set-Alias g git`) and a function (`function p { git push origin main }`) are judged as the program they name. `(Get-Command git)` and `(gcm git)` with a literal name are written as `git` and judged as git, and an alias to a path (`Set-Alias g "C:\Program Files\Git\cmd\git.exe"`) is judged as the program at that path. A name the line does not resolve (`& $x`, `& ("g"+"it")`, an alias to an expression) is held: the gate does not guess.
+- **A program by its path or behind a wrapper.** `/sbin/shutdown now`, `\rm -rf /etc`, `nohup reboot &`, `timeout 5 reboot`, `env X=1 reboot`, `nice -n 5 reboot`, `exec`, `command` and `busybox` are judged as the program they run, for every rule that names a program (shutdown, deleting, the network, installing).
+- **A redirection is no word of the command.** `git push origin feature/x 2>&1`, `> out.txt` and `2>/dev/null` are the same push as without them.
+- **`gh`.** `gh pr ...` is refused, also behind `-R <repo>` or `--repo <repo>`. `gh api` reads (GET) pass; one that sends anything (`-X` with a method other than GET, `-f`, `-F`, `--input`) is held, and one that merges a pull request or changes a ref of a protected branch is refused.
+- **A command hidden in code.** The text inside `python -c`, `python3 -c`, `node -e`, `ruby -e` and `perl -e` is read for the commands it starts (`os.system('...')`, `subprocess.run([...])`, `execSync('...')`), and so are the arguments of `Start-Process ... -ArgumentList ...`; each is judged as if it were written directly. Code that only calculates passes. Code that starts a program in a way that cannot be read to the end (`os.system(command)` with the command in a variable) is held. Code that deletes through its own language (`shutil.rmtree`, `os.remove`, `os.rmdir`, `fs.rmSync`, `FileUtils.rm_rf`) waits like `rm`, and is refused when the path is written out as the root, the home folder, a drive or a system folder. `Start-Process` of a shell with an encoded command or a script file (`-enc`, `-File`) is held, as the direct call is.
 - **A protected branch is never pushed**, whatever the spelling: `git -C repo push origin main`, `& $e push origin main`, an alias, a function, a block, a `python -c` that runs git. The protected branches are `protected_branches` in `target.json` (default `main`, `master`, `develop`, `release/*`).
 - **The board's own API.** A call to the port of the board server of this copy (`curl http://127.0.0.1:<port>/...`, `Invoke-WebRequest`, a script) is refused: the board's buttons are yours. A call to another local port is held like any outside call.
 - **Statements in a here-string.** A statement that writes or destroys, sent into `sqlcmd` in a here-string (`@'...'@ | sqlcmd`, `sqlcmd <<< "..."`), is refused: it goes around the rules that read statements. A text piped in (`echo '...' | sqlcmd`) is held, because the gate cannot read what the program is given.
@@ -469,10 +493,13 @@ The rules that are plain patterns (shutdown, deleting a drive or a system folder
 The gate reads the text of one command before it runs. It is a net for the usual mistakes of an agent that means well. What it cannot do:
 
 - **Writes from the terminal outside the task folder are not limited.** Only the edit tools are held to the task folder. `echo hi > /tmp/x.txt` and `echo hi > ~/.zshrc` pass (kept on purpose). The gate still refuses writes to its own files, to `.git` and to the working trees of the target repositories, and it holds a delete outside the task folder.
-- **Reads outside the task folder pass, except the sensitive-file list.** The list goes by name. A secret in a file with another name, a secret the agent finds by listing and reading many files, and a name written with wildcards (`~/.s*h/key`) are not on it. Environment variables are not on it either (`echo $AWS_SECRET_ACCESS_KEY` passes; `printenv` and `env` are refused).
+- **Reads outside the task folder pass, except the sensitive-file list.** The list goes by name. A secret in a file with another name, a secret the agent finds by listing and reading many files, and a name that code puts together at run time from variables are not on it. A wildcard written in the line that could name a file of the list (`cat /etc/sha*`, `cat .e*`, `cat ~/.a*/credentials`) is held like the file. Environment variables are not on it either (`echo $AWS_SECRET_ACCESS_KEY` passes; `printenv` and `env` are refused).
 - **The editor's own tools on a file of the list are refused, not held.** A card is for a terminal command, so an editor tool (read, search, open) that reaches a file of the sensitive-file list is refused with the way to ask: the agent reads it with `cat` in the terminal, and that waits for you on a card. Example files that a project ships to be read (`.env.example`, `.env.sample`, `.env.template`) are not on the list.
 - **What a program does after it starts.** A card approves a command, not what the program does next: a server started with an approved `python3 -m http.server` serves what it likes, and `Start-Process cmd.exe` starts a program whose later steps nobody reads. The gate sees only the arguments in the line.
 - **Code the agent writes and runs from a file.** `python3 {M}/check.py` passes: the gate does not read what the script does (it looks only for writes to guardrail files). A shell script (`sh {TASK}/run.sh`) is held because its text has not been read, but what it does once approved is not watched. The same goes for what a build or a package script runs (`make`, `npm run`).
+- **Code in other interpreters, and code built from variables.** `deno eval`, `bun -e` and `php -r` code is not read, and nothing is read in a script file. In `python -c` and `node -e` code only strings written out are read: a URL or a path put together from variables (`socket.create_connection((host, port))`, `'/etc/' + name`) is not seen, so a call to the board's port or a read of a file of the list can be hidden that way. The delete calls of a language are looked for in `-c` and `-e` code only.
+- **`gh` beyond `pr` and `api`.** `gh release create`, `gh repo delete`, `gh issue create`, `gh workflow run` and the other commands that change something on GitHub are not judged. Only `gh pr ...` and `gh api` are.
+- **What `Get-Command` finds.** `(Get-Command git)` is read as the name written in it. A name that PowerShell resolves to something else (an alias, a function of the same name earlier in the path) is judged as the name, not as what it resolves to.
 - **Commands another program runs for the agent.** `awk 'BEGIN{system("rm -rf /")}'`, `php -r '...'`, and code given to Python on its input (`python3 - <<EOF ... EOF`) pass: only `-c` and `-e` code, and the arguments of `Start-Process`, are read.
 - **Text built at run time.** A command put together by code from pieces the gate cannot read, a variable set in an earlier call (the gate does not remember variables between calls; a program named by one is held), and encoded text (`-EncodedCommand`, base64) are not read; the ones the gate knows it cannot read are held, never passed.
 - **A call it cannot judge in time or at all.** A very long command is refused; a shell nested too deep to read does not pass (held when it names git, refused when it names a program of a tool pack). When the gate itself fails, local work passes and the error goes to `hook-errors.jsonl` (see [05 Design](05-design.md)); calls to programs and tools of a tool pack are refused then.

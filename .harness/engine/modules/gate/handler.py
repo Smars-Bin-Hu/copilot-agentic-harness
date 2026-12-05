@@ -146,10 +146,10 @@ def check_terminal(event: HookEvent, ctx: Context, compiled: Compiled, policy: d
     protect = functools.partial(_protected, found)  # the protected branches of the repository a command runs in (`found` is the target policy: bound now, the name is used again below)
     git = gitcmd.classify(event.command, event.cwd or "", protect)
     if git.kind == gitcmd.NEVER:
-        return Decision(permission="deny", reason=rules.git_never(git.why, gitcmd.collapse(event.command)))
+        return Decision(permission="deny", reason=rules.git_never(git.why, gitcmd.collapse(event.command)), facts={"kind": "list-refused"})
     said = harnesscmd.check(event.command, compiled)  # 1.7.38 (C13 F2): the harness commands only a person may run, read as the shell reads them (a quote, a variable, `xargs`, `python -m cli` hide nothing)
     if said:
-        return Decision(permission="deny", reason=said)
+        return Decision(permission="deny", reason=said, facts={"kind": "list-refused"})
     if harnesscmd.runs_wait(event.command) and str(tool_arguments(event).get("mode") or "sync").strip().lower() != "sync":  # 1.9.4 (D4): a `harness wait` in the background ends the turn's sleep with a new turn when the person answers; only the foreground lap is allowed (`async`, or a mode this gate does not know, is refused)
         return Decision(permission="deny", reason=rules.say("gate.wait.background"), facts={"kind": "wait-background"})
     other = harnesscmd.job_task_refusal(event.command, str(ctx.state.get("active_task") or ""), ctx.root)  # 1.9 (LJ-3): a job is watched for this chat's own task only
@@ -170,7 +170,7 @@ def check_terminal(event: HookEvent, ctx: Context, compiled: Compiled, policy: d
             if found is not None and (verdict is None or (found[0] == "deny" and verdict[0] != "deny")):
                 verdict = found
     if verdict is not None and verdict[0] == "deny":
-        return Decision(permission="deny", reason=rules.terminal_denied(verdict[1], event.command))
+        return Decision(permission="deny", reason=rules.terminal_denied(verdict[1], event.command), facts={"kind": "list-refused"})
     listed = lists_verdict(event, ctx, compiled, protect, exempt, network_judged(ctx))  # 1.9.4 (the decided lists): the readings of the line, the code and the arguments that hide a command, the sensitive-file list
     if listed is not None and listed[0] == "deny":
         return Decision(permission="deny", reason=listed[2], facts={"kind": "list-refused"})
@@ -255,17 +255,30 @@ def lists_verdict(event: HookEvent, ctx: Context, compiled: Compiled, protect: A
         rights = listrules.rights_change(text)
         if rights:
             keep(("ask", rights, ""))
+    expression = listrules.call_expression(command)  # 1.9.4 review (blocker 2): `& (Get-Command git) push`, `& ("g"+"it") push`, an alias to such an expression: the program is not known, so the line is held (a refusal of a reading below still stands)
+    if expression:
+        keep(("ask", expression, ""))
     for text in readings.of(command)[1:]:  # a program named by a variable or an alias is judged as that program (A14)
         if keep(_judge_line(text, event, compiled, protect, exempt, judged)):
             return held
     for text in readings.blocks(command):  # a script block is read as the commands in it, for a refusal
         if keep(_judge_line(text, event, compiled, protect, exempt, judged, deny_only=True)):
             return held
-    sensitive = listrules.sensitive(command)
+    sensitive = listrules.sensitive(command) or listrules.sensitive_glob(command)  # 1.9.4 review (10): a glob that could name a file of the list is held like the file
     if sensitive:
         keep(("ask", sensitive, ""))
+    deleted = listrules.api_deletes(command)  # 1.9.4 review (8): `python -c "shutil.rmtree('/')"`, `node -e "fs.rmSync(...)"`
+    if deleted:
+        if deleted[0] == "deny":
+            return "deny", deleted[1], rules.terminal_denied(deleted[1], command)
+        keep(("ask", deleted[1], ""))
+    if readings.failed(command):  # 1.9.4 review (10): a reading that raised is not skipped: pass is strict
+        keep(("ask", messages.text("gate.list.unreadable"), ""))
     lines, unreadable = listrules.hidden_lines(command)
     for line in lines:
+        port = asks_board(ctx, line)  # 1.9.4 review (9): a request to the board written in code, in pieces
+        if port:
+            return "deny", rules.board_request(port), rules.board_request(port)
         if keep(_judge_line(line, event, compiled, protect, exempt, judged)):
             return held
     if unreadable:
@@ -778,7 +791,13 @@ def asks_hook_service(ctx: Context, text: str) -> int:
 def asks_board(ctx: Context, text: str) -> int:
     """The port, when `text` sends a request to the board server that runs from this copy: its buttons are the person's."""
     port = board_serve_port(ctx.root)
-    if port and re.search(rf"(?:127\.0\.0\.1|localhost|\[::1\]|0\.0\.0\.0)\s*:\s*{port}\b", text, re.IGNORECASE):
+    if not port:
+        return 0
+    host = r"(?:127(?:\.\d{1,3}){1,3}|localhost\.?|0\.0\.0\.0|0|\[(?:::1?|(?:0{1,4}:){7}0{0,3}1|::ffff:127(?:\.\d{1,3}){3})\]|2130706433|0x7f[0-9a-f]{6}|0?17700000001)"  # the spellings of this computer (1.9.4 review, 9)
+    lead = r"(?<![\w.\[:-])"
+    if re.search(rf"{lead}{host}(?:\s*:\s*|[\"']?\s*,\s*){port}\b", text, re.IGNORECASE):  # `host:port`, and a tuple `('localhost', 8765)`
+        return port
+    if re.search(rf"\b(?:nc|ncat|netcat|telnet|socat)(?:\.exe)?\b[^;&|\n]*?{lead}{host}\s+{port}\b", text, re.IGNORECASE):  # `nc localhost 8765`
         return port
     return 0
 

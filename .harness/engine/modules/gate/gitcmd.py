@@ -135,24 +135,37 @@ def join_lines(text: str) -> str:
     return "".join(out)
 
 
-def split_segments(text: str) -> List[List[str]]:
+def split_segments(text: str, plain: bool = False) -> List[List[str]]:
     """The commands of a command line, each as tokens with their quotes removed. Quote-aware: `;` inside quotes splits nothing.
     A quote escaped with a backslash (`\"`, inside double quotes or outside any) is a quote character of the token, not an end of the quoting: the
-    command a tool is given in quotes (`sqlcmd -Q \"SELECT ...\"` inside `harness wait --run "..."`) keeps its own quotes (1.7.5)."""
+    command a tool is given in quotes (`sqlcmd -Q \"SELECT ...\"` inside `harness wait --run "..."`) keeps its own quotes (1.7.5).
+    `plain`: the redirections (`> out.txt`, `2>&1`, `&> f`, `< in`) are no words of the command and are left out (the git reading, 1.9.4 review blocker 1); the other readers need them (`external._redirect_targets`)."""
     text = join_lines(text)
     segments: List[List[str]] = [[]]
     token: Optional[str] = None
     quote = ""
     index = 0
+    skip = False  # the next word is the target of a redirection (`> out.txt`, `2>&1`): it is no word of the command (1.9.4 review, blocker 1)
 
     def end_token() -> None:
-        nonlocal token
+        nonlocal token, skip
         if token is not None:
-            segments[-1].append(token)
+            if skip:
+                skip = False
+            else:
+                segments[-1].append(token)
             token = None
 
     while index < len(text):
         char = text[index]
+        if plain and not quote and (char in "<>" or (char == "&" and text[index + 1:index + 2] == ">")):
+            if token is not None and (token.isdigit() or token == "*"):
+                token = None  # the number of the stream: `2>`, `*>`
+            end_token()
+            while index < len(text) and text[index] in "<>&|":
+                index += 1
+            skip = True
+            continue
         if char == "\\" and quote != "'" and index + 1 < len(text) and text[index + 1] == '"':
             token = (token or "") + '"'
             index += 2
@@ -167,6 +180,7 @@ def split_segments(text: str) -> List[List[str]]:
             token = token or ""
         elif char in SEPARATORS:
             end_token()
+            skip = False
             if segments[-1]:
                 segments.append([])
         elif char.isspace():
@@ -409,15 +423,77 @@ def _git(tokens: List[str], start: int, env: Optional[_Env] = None) -> Tuple[str
     return APPROVE, _why("writes", subcommand=subcommand)
 
 
-def _gh(tokens: List[str], start: int) -> Tuple[str, str]:
-    words = _positional(tokens[start + 1:])
+GH_OPTIONS_WITH_VALUE = frozenset(["-R", "--repo", "--hostname"])
+GH_API_VALUE_FLAGS = frozenset(["-X", "--method", "-f", "--raw-field", "-F", "--field", "-H", "--header", "--input", "-q", "--jq", "-t", "--template", "--cache", "--hostname", "-p", "--preview"])
+GH_API_BODY_FLAGS = frozenset(["-f", "--raw-field", "-F", "--field", "--input"])  # a request with a body is a POST unless a method is named
+_GH_REFS = re.compile(r"(?:^|/)git/refs/(?:heads/)?(.+)$", re.IGNORECASE)
+_GH_MERGE = re.compile(r"/pulls/[^/]+/(?:merge|update-branch)$|/merges$|/merge-upstream$", re.IGNORECASE)
+
+
+def _gh_api(arguments: List[str], env: _Env) -> Tuple[str, str]:
+    """`gh api`: a read passes; a call that sends anything (a method other than GET, a field or a body, which make a POST) waits for a person; one that moves a ref of a protected branch or merges a pull request is never approved (1.9.4 review, blocker 3)."""
+    method = ""
+    body = False
+    endpoint = ""
+    index = 0
+    while index < len(arguments):
+        item = arguments[index]
+        if item.startswith("--") and "=" in item:
+            flag, _eq, value = item.partition("=")
+        else:
+            flag, value = item, ""
+        if re.fullmatch(r"-X[A-Za-z]+", item):  # `-XPUT`
+            method = item[2:].upper()
+        elif flag in ("-X", "--method"):
+            method = (value or (arguments[index + 1] if index + 1 < len(arguments) else "")).upper()
+            index += 0 if value else 1
+        elif flag in GH_API_BODY_FLAGS or re.match(r"^-[fF].", item) and not item.startswith("--"):
+            body = True
+            index += 0 if value or (len(item) > 2 and not item.startswith("--")) else 1
+        elif flag in GH_API_VALUE_FLAGS:
+            index += 0 if value else 1
+        elif item.startswith("-"):
+            pass
+        elif not endpoint:
+            endpoint = item
+        index += 1
+    writes = (method not in ("", "GET")) or (body and method != "GET")
+    if not writes:
+        return NONE, ""
+    path = endpoint.split("?", 1)[0].strip("/")
+    if _GH_MERGE.search("/" + path):
+        return NEVER, _named("gh api (merge)", "gh_pr")
+    found = _GH_REFS.search(path)
+    if found:
+        branch = found.group(1)
+        if is_protected(branch, env.patterns(None)):
+            return NEVER, _why("protected", branch=branch)
+    return APPROVE, _why("gh_api")
+
+
+def _gh(tokens: List[str], start: int, env: Optional[_Env] = None) -> Tuple[str, str]:
+    rest = tokens[start + 1:]
+    words: List[str] = []
+    index = 0
+    while index < len(rest):
+        item = rest[index]
+        if item in GH_OPTIONS_WITH_VALUE:
+            index += 2
+            continue
+        if not item.startswith("-"):
+            words.append(item)
+            if len(words) == 1 and item.lower() == "api":
+                return _gh_api(rest[index + 1:], env or _Env())
+            if len(words) >= 1 and item.lower() != "api" and words[0].lower() == "pr":
+                break
+        index += 1
     if words and words[0].lower() == "pr":
         return NEVER, _named("gh pr", "gh_pr")
     return NONE, ""
 
 
 def _scan(text: str, depth: int, found: List[Tuple[str, str, str]], env: Optional[_Env] = None) -> None:
-    for tokens in split_segments(text):
+    for tokens in split_segments(text, plain=True):
         line = " ".join(tokens)
         start = _git_start(tokens, "git")
         if start is not None:
@@ -427,7 +503,7 @@ def _scan(text: str, depth: int, found: List[Tuple[str, str, str]], env: Optiona
             continue
         start = _git_start(tokens, "gh")
         if start is not None:
-            kind, why = _gh(tokens, start)
+            kind, why = _gh(tokens, start, env)
             if kind != NONE:
                 found.append((kind, why, line))
             continue

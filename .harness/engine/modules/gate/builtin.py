@@ -142,7 +142,7 @@ _JSON = r'''
      "en": "it formats a disk or writes to a disk device directly",
      "zh": "\u683c\u5f0f\u5316\u78c1\u76d8\u6216\u76f4\u63a5\u5199\u78c1\u76d8\u8bbe\u5907"
     },
-    "pattern": "{cmd}mkfs(?:\\.\\w+)?\\b|{cmd}dd\\b[^\\n]*\\bof=/dev/|>\\s*/dev/(?:sd|nvme|disk)"
+    "pattern": "{cmd}mkfs(?:\\.\\w+)?\\b|{cmd}dd\\b[^\\n]*\\bof=/dev/|>\\s*/dev/(?:sd|nvme|disk)|{cmd}(?:format-volume|clear-disk|initialize-disk|remove-partition|diskpart)(?:\\.exe)?(?![\\w-])|{cmd}diskutil\\s+(?:erase\\w*|secureerase|zerodisk|partitiondisk|reformat|repartitiondisk)\\b"
    },
    {
     "why": {
@@ -177,14 +177,28 @@ _JSON = r'''
      "en": "it shuts down or restarts the computer",
      "zh": "\u4f1a\u5173\u673a\u6216\u91cd\u542f\u7535\u8111"
     },
-    "pattern": "{cmd}(?:shutdown|reboot|halt|poweroff|stop-computer|restart-computer|telinit\\s+[06]|init\\s+[06])(?:\\.exe)?(?![\\w-])|\\bsystemctl\\s+(?:poweroff|reboot|halt|kexec)\\b"
+    "pattern": "{cmd}(?:shutdown|reboot|halt|poweroff|stop-computer|restart-computer|telinit\\s+[06]|init\\s+[06])(?:\\.exe)?(?![\\w-])|\\bsystemctl\\s+(?:-\\S+\\s+)*(?:poweroff|reboot|halt|kexec|suspend|hibernate|hybrid-sleep|suspend-then-hibernate)\\b"
    },
    {
     "why": {
      "en": "it recursively deletes the current folder, a drive or a system folder",
      "zh": "\u4f1a\u9012\u5f52\u5220\u9664\u5f53\u524d\u6587\u4ef6\u5939\u3001\u6574\u4e2a\u78c1\u76d8\u6216\u7cfb\u7edf\u6587\u4ef6\u5939"
     },
-    "pattern": "{cmd}(?:rm|rmdir|unlink|remove-item|ri|del|erase|rd)\\b(?=[^;&|\\n]*(?:\\s-[a-z]{0,3}r[a-z]{0,3}(?=\\s|$)|\\s-rec[a-z]*|\\s--recursive\\b|\\s/s\\b))[^;&|\\n]*\\s[\\\"']?(?:/|~|\\$home|\\*|\\.\\.?|\\./\\*|\\.\\./\\*|[a-z]:/?\\*?|/(?:etc|usr|bin|sbin|lib|lib32|lib64|boot|dev|proc|sys|var|opt|root|home|srv|run|system|library|applications|users|private|volumes)|[a-z]:/(?:windows|program files(?: \\(x86\\))?|programdata|users))/?\\*?[\\\"']?(?=\\s|$|[;&|])"
+    "pattern": "{cmd}(?:rm|rmdir|unlink|remove-item|ri|del|erase|rd)\\b(?=[^;&|\\n]*(?:\\s-[a-z]{0,3}r[a-z]{0,3}(?=\\s|$)|\\s-rec[a-z]*|\\s--recursive\\b|\\s/s\\b))[^;&|\\n]*\\s[\\\"']?(?:/|~|\\$home|\\*|\\.\\.?|\\./\\*|\\.\\./\\*|[a-z]:/?\\*?|/(?:etc|usr|bin|sbin|lib|lib32|lib64|boot|dev|proc|sys|var|opt|root|home|srv|run|system|library|applications|users|private(?:/(?:etc|var|tmp))?|volumes)|[a-z]:/(?:windows|program files(?: \\(x86\\))?|programdata|users))/?\\*?[\\\"']?(?=\\s|$|[;&|])"
+   },
+   {
+    "why": {
+     "en": "it deletes or moves the root, the home folder, a drive or a system folder (find -delete, mv)",
+     "zh": "\u4f1a\u5220\u9664\u6216\u79fb\u8d70\u6839\u76ee\u5f55\u3001\u5bb6\u76ee\u5f55\u3001\u6574\u4e2a\u78c1\u76d8\u6216\u7cfb\u7edf\u6587\u4ef6\u5939\uff08find -delete\u3001mv\uff09"
+    },
+    "pattern": "{cmd}find\\s+(?:-[a-z]+\\s+)*[\\\"']?(?:/|~|\\$home|/(?:etc|usr|bin|sbin|lib|lib32|lib64|boot|dev|proc|sys|var|opt|root|home|srv|run|system|library|applications|users|private(?:/(?:etc|var|tmp))?|volumes)|[a-z]:/?|[a-z]:/(?:windows|program files(?: \\(x86\\))?|programdata|users))/?\\*?[\\\"']?(?=\\s)[^;&|\\n]*(?:-delete\\b|-exec\\s+(?:[^\\s;&|]*/)?rm\\b)"
+   },
+   {
+    "why": {
+     "en": "it moves the root, the home folder, a drive or a system folder away",
+     "zh": "\u4f1a\u628a\u6839\u76ee\u5f55\u3001\u5bb6\u76ee\u5f55\u3001\u6574\u4e2a\u78c1\u76d8\u6216\u7cfb\u7edf\u6587\u4ef6\u5939\u79fb\u8d70"
+    },
+    "pattern": "{cmd}(?:mv|move|move-item|mi|rename-item|ren)\\s+(?:-[a-z-]+\\s+)*[\\\"']?(?:/|~|\\$home|/(?:etc|usr|bin|sbin|lib|lib32|lib64|boot|dev|proc|sys|var|opt|root|home|srv|run|system|library|applications|users|private(?:/(?:etc|var|tmp))?|volumes)|[a-z]:/?|[a-z]:/(?:windows|program files(?: \\(x86\\))?|programdata|users))/?[\\\"']?(?=\\s|$)"
    },
    {
     "why": {

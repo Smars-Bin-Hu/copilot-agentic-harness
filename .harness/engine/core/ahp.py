@@ -1191,6 +1191,9 @@ def reduce_chat(state: Dict[str, Any], action: Dict[str, Any], keep: int = 2) ->
         return
     if kind == "chat/turnStarted":
         _drop_steering(state)
+        started = action.get("queuedMessageId")
+        if started:  # 1.9.6: the host ran a queued message as this turn and says so here (it sends no `pendingMessageRemoved`): it is not waiting any more
+            state["queuedMessages"] = [item for item in state.get("queuedMessages") or [] if not (isinstance(item, dict) and item.get("id") == started)]
         state["activeTurn"] = {"id": action.get("turnId"), "startedAt": action.get("startedAt"), "message": action.get("message"), "responseParts": [], "usage": None}
         state["modifiedAt"] = action.get("startedAt") or state.get("modifiedAt")
         return

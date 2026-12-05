@@ -70,8 +70,7 @@ class LimitsGrowTests(unittest.TestCase):
         self.assertEqual(seen, [boardbg.WAIT_LIMIT * 5, 7.0])
 
     def test_autorun_waits_are_scaled(self) -> None:
-        with with_factor(5.0):
-            self.assertEqual(pace.scaled(autorun_start.IDLE_WAIT), 1500.0)
+        self.assertFalse(hasattr(autorun_start, "IDLE_WAIT") or hasattr(autorun_start, "COMPACT_WAIT"), "1.9.6: the Start order has no clock that ends the run")
         self.assertEqual(autorun_start.VERIFY_WAIT, 3600)
 
 

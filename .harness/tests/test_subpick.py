@@ -89,11 +89,16 @@ class ReviewerTests(unittest.TestCase):
 
 class PercentTests(unittest.TestCase):
     def test_the_run_compacts_where_layer_2_would(self) -> None:
-        line = RULES["fresh_tokens"] + RULES["compact_times"] * 18000 + RULES["compact_plus"]
-        self.assertEqual(subpick.percent_of(200000, 18000, RULES), (round(100 * line / 200000), "route"))
-        self.assertEqual(subpick.percent_of(1000000, 18000, RULES), (round(100 * line / 1000000), "route"))
-        self.assertEqual(subpick.percent_of(1000000, 60000, RULES)[0], round(100 * (RULES["fresh_tokens"] + 2.5 * 60000 + RULES["compact_plus"]) / 1000000))  # a task that reads more back
-        self.assertEqual(subpick.percent_of(100000, 18000, RULES), (95, "route"))  # never past 95
+        """1.9.6 (Q13): the line on the message part is compact_times x R + F, and the percent is of the message part: the window less F."""
+        head = 58000
+        line = RULES["compact_times"] * 18000 + head
+        self.assertEqual(subpick.percent_of(200000, 18000, RULES, head), (round(100 * line / (200000 - head)), "route"))
+        self.assertEqual(subpick.percent_of(1000000, 18000, RULES, head), (round(100 * line / (1000000 - head)), "route"))
+        self.assertEqual(subpick.percent_of(1000000, 60000, RULES, head)[0], round(100 * (2.5 * 60000 + head) / (1000000 - head)))  # a task that reads more back
+        self.assertEqual(subpick.percent_of(100000, 18000, RULES, head), (95, "route"))  # never past 95
+        self.assertEqual(subpick.percent_of(200000, 18000, RULES), subpick.percent_of(200000, 18000, RULES, 58000), "no start measured: the default of a main chat")
+        self.assertEqual(subpick.percent_of(200000, 18000, RULES, 8000)[0], round(100 * (45000 + 8000) / (200000 - 8000)), "a chat with a short start: its own F")
+        self.assertEqual(subpick.percent_of(50000, 18000, RULES, 58000), (None, "window_unknown"), "a window no larger than the start has no message part")
         self.assertEqual(subpick.percent_of(200000, None, RULES)[0], subpick.percent_of(200000, RULES["reread_tokens"], RULES)[0])
         for nothing in (None, 0, "x", True):
             self.assertEqual(subpick.percent_of(nothing, 18000, RULES), (None, "window_unknown"))

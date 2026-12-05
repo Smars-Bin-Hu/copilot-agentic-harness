@@ -62,6 +62,9 @@ SUB_FOLLOW = 16  # chats of subagents followed for each bound chat, the newest: 
 SLOW_LIMIT = 3  # 1.7.45: calls in a row the host did not answer in time before the connection is given up; one slow answer of a busy computer is not a lost VS Code
 SLOW_RETRY = 30.0  # seconds before a list the host did not answer in time is asked again
 RELAY_EVERY = 1.0  # 1.8: seconds between two looks at the bound chats of tasks in autorun (relay and pit stop)
+MAKING = ("asking", "sent", "judge", "opening", "lost")  # the stages of a chat the board is making for a task, until it is the task's chat (`made_stage`)
+HEAD_EVERY = 60.0  # seconds a worked-out fixed start is kept
+UNPARK_RETRY = 30.0  # 1.9.6: seconds before a parked message whose send was refused is tried again
 RELAY_HOLD = 10.0  # 1.8: seconds a relay that was refused (the chat changed, was not idle) waits before it is tried again
 BACKGROUND_TIMEOUT = 120.0  # 1.8.7: seconds a read of the background lane waits (a busy computer); a read that runs out is made again on the next look, and its late answer is only noted
 PERSON_LANES = 3  # 1.8.7: threads of the person's lane: a job that waits on one task does not hold up the others
@@ -329,6 +332,9 @@ class VsLink:
         self.relay_hold: Dict[str, float] = {}  # task -> monotonic time before which its relay is not tried again
         self.starts: Dict[str, Dict[str, Any]] = {}  # 1.8 step 9: task -> the Start order of the board (`autorun_start`), done here on the thread; memory only
         self.start_at = 0.0  # monotonic time of the last look at the Start orders
+        self.heads: Dict[str, Tuple[float, int]] = {}  # task -> (when, the fixed start of its main chat) for the pit's percent (`_head`)
+        self.unpark_at = 0.0  # monotonic time of the last look for a queue the host left parked after a `/compact` that did not finish (1.9.6)
+        self.unparked: Dict[str, Tuple[str, Optional[float]]] = {}  # chat -> (the id of the `/compact` turn whose parked queue the board started, when): once; a send that was refused is tried again after UNPARK_RETRY
         self.super_chat: Optional[Dict[str, str]] = None  # 1.8.1: the super agent chat the board owns ({session, chat}); it is kept subscribed while set; memory only (`superbrain` keeps it in a file)
         self.follow: Dict[str, Dict[str, Any]] = {}  # 1.8.2: task -> the second message of a chat made for a skill only a person starts (`chatnew.follow_up`), sent when the first turn is over; memory only
         self.follow_at = 0.0
@@ -428,6 +434,8 @@ class VsLink:
                 out["context"] = chatctx.meter(cached["state"], self.limits)  # None: unknown, shown empty
                 out["effort"] = chatctx.effort(cached["state"], found["model"])  # only what a message said; None: not known
                 out["fusion"] = chatctx.fusion(cached["state"])
+                if chatctx.compact_failed(cached["state"]):
+                    out["compact_failed"] = True  # 1.9.6: the newest turn is a `/compact` that did not compact: the context ring says so (a person's Compact is not tried again)
                 out["window"] = chatctx.capacity(found["model"], self.limits, chatctx.chosen_size(cached["state"], found["model"]))  # None: not listed
                 sub = tasksub.sub_of(found, cached.get("tool_at", "") if found["busy"] else "")
                 if sub:
@@ -1548,15 +1556,17 @@ class VsLink:
                     self._look(link)
                 self._autorun(link)
             self._starts(link)  # its own pace (RELAY_EVERY): a Start order does not wait for the next look at the tasks
+            self._unpark(link)
             self._follow(link)
             if not lanes:
                 self._guard(link)
 
-    def start_order(self, task: str, model: Dict[str, Any]) -> None:
+    def start_order(self, task: str, model: Dict[str, Any], leave: str = "") -> None:
         """1.8, step 9: the board switched autorun on. The thread does the Start order (`/compact` when the chat has history, `/harness-autorun` with `model`) on the bound chat as it is, and nothing else
-        sends to that chat until the order has reached its last stage (the relay waits). The chat is not set to Allow all (hook extension): its sends are checked by `_do` like any other."""
+        sends to that chat until the order has reached its last stage (the relay waits). The chat is not set to Allow all (hook extension): its sends are checked by `_do` like any other.
+        `leave` (1.9.6): the chat the task is moved from: the order does nothing until the task is bound to another chat (the new one), and is dropped when that chat could not be made."""
         with self.lock:
-            self.starts[task] = autorun_start.new_order(model, datetime.datetime.now(datetime.timezone.utc))
+            self.starts[task] = dict(autorun_start.new_order(model, datetime.datetime.now(datetime.timezone.utc)), **({"leave": leave} if leave else {}))
         self.backoff.reset()
         self.wake.set()
 
@@ -1982,6 +1992,12 @@ class VsLink:
                     held = self.chats.get(binding["chat"]) if binding else None
                     state = copy.deepcopy(held["state"]) if held else None
                     status = ahp.status_name((self.sessions.get(binding["session"]) or {}).get("status")) if binding else ""
+                if order.get("leave") and binding and binding.get("chat") == order["leave"]:  # moved to a new chat (1.9.6): nothing is sent to the old one; and the order goes if the new chat could not be made
+                    if self.made_stage(str((tasks.read(self.root, task) or {}).get("name") or task_ops.name_of(task))) not in MAKING:
+                        with self.lock:
+                            if self.starts.get(task) is order:
+                                del self.starts[task]
+                    continue
                 if state is None:
                     continue
 
@@ -1990,7 +2006,13 @@ class VsLink:
                     self._do(link, job)  # on this thread: it looks at the binding and the chat again, and refuses rather than guess
                     return job.error
 
-                autorun_start.step(self.root, task, order, state, status, do)
+                def place(task: str = task) -> Dict[str, Any]:
+                    return self._place_wake(task)
+
+                def move(why: str, task: str = task) -> Optional[str]:
+                    return self._move_chat(link, task, why)
+
+                autorun_start.step(self.root, task, order, state, status, do, place=place, move=move)
             except ahp.ConnectionClosed:
                 raise
             except Exception:  # noqa: BLE001 - a helper: the order is tried again at the next look
@@ -1998,6 +2020,51 @@ class VsLink:
             with self.lock:
                 if order.get("stage") == "over" and self.starts.get(task) is order:
                     del self.starts[task]
+
+    def _unpark(self, link: ahp.Connection) -> None:
+        """1.9.6 (step 0): a `/compact` that ends `cancelled` or in `error` leaves the host's queue parked: the messages behind it wait for some other turn. The board starts the first of them itself, once for each such turn
+        (the host then runs the rest as it always does). Only after a `/compact`: a person who pressed Stop on any other turn is left as the host leaves them. A text cut short on its way here (`QUEUED_CHARS`) is not sent. A helper: it never raises."""
+        now = time.monotonic()
+        if now - self.unpark_at < RELAY_EVERY:
+            return
+        self.unpark_at = now
+        with self.lock:
+            bound = [(task, dict(binding)) for task, binding in self.bound.items() if binding.get("chat")]
+        for task, binding in bound:
+            try:
+                chat = binding["chat"]
+                with self.lock:
+                    held = self.chats.get(chat)
+                    state = copy.deepcopy(held["state"]) if held else None
+                    status = ahp.status_name((self.sessions.get(binding["session"]) or {}).get("status"))
+                if state is None or status not in ("idle", "error") or state.get("activeTurn"):
+                    continue
+                turns = [turn for turn in state.get("turns") or [] if isinstance(turn, dict)]
+                waiting = ahp.queued(state)
+                if not turns or not waiting or not chatctx.is_compact(turns[-1]) or turns[-1].get("state") not in ("cancelled", "error"):
+                    continue
+                tried = self.unparked.get(chat)
+                if tried and tried[0] == str(turns[-1].get("id") or "") and (tried[1] is None or now - tried[1] < UNPARK_RETRY):
+                    continue
+                self.unparked[chat] = (str(turns[-1].get("id") or ""), None)
+                first = waiting[0]
+                if len(first["text"]) >= ahp.QUEUED_CHARS:
+                    continue
+                taken = Job("unqueue", task, plan={"id": first["id"]})
+                self._do(link, taken)
+                if taken.error is not None:
+                    continue
+                sent = Job("relay", task, first["text"])
+                self._do(link, sent)
+                if sent.error is not None:  # not sent (unguarded, the chat changed): it goes back to the queue as it was, and nothing is lost
+                    link.dispatch(chat, {"type": "chat/pendingMessageSet", "kind": "queued", "id": first["id"], "message": {"text": first["text"], "origin": {"kind": "user"}}})
+                    with self.lock:
+                        ahp.reduce_chat(held["state"], {"type": "chat/pendingMessageSet", "kind": "queued", "id": first["id"], "message": {"text": first["text"]}})
+                    self.unparked[chat] = (str(turns[-1].get("id") or ""), now)  # tried again after UNPARK_RETRY
+            except ahp.ConnectionClosed:
+                raise
+            except Exception:  # noqa: BLE001 - a helper: tried again at the next look
+                continue
 
     def _autorun(self, link: ahp.Connection) -> None:
         """1.8, steps 7 and 8 of autorun: for each bound task whose autorun is on, look at its chat and, when the run needs it, wake the agent (relay) or end a turn to compact (pit stop). `autorun_relay.step` decides;
@@ -2036,13 +2103,81 @@ class VsLink:
                         self._relay_sent(task, text, model, think)
                     return job.error
 
-                autorun_relay.step(self.root, task, state, status, windows, send)
+                def move(why: str, task: str = task, data: Dict[str, Any] = data) -> Optional[str]:
+                    return self._move_chat(link, task, why)
+
+                def place(task: str = task) -> Dict[str, Any]:
+                    return self._place_wake(task)
+
+                autorun_relay.step(self.root, task, state, status, windows, send, guard=self.guard_of(task), move=move, head=self._head(task, data), place=place)
                 if sent and sent[0] is not None:
                     self.relay_hold[task] = time.monotonic() + RELAY_HOLD
             except ahp.ConnectionClosed:
                 raise
             except Exception:  # noqa: BLE001 - a helper: the run waits for the next look
                 self.relay_hold[task] = time.monotonic() + RELAY_HOLD
+
+    def _head(self, task: str, data: Dict[str, Any]) -> int:
+        """The fixed start of the task's main chat (`thinkfacts.head_of`: its own first call, else the default); 0 when it cannot be worked out (the pit's percent is then of the whole window, as before). A helper."""
+        kept = self.heads.get(task)
+        if kept and time.monotonic() - kept[0] < HEAD_EVERY:
+            return kept[1]  # looked at once a second for every run: a file is not read for it that often
+        try:
+            from . import thinkfacts
+
+            found = thinkfacts.head_of(self.root, dict(data, task=task), thinkfacts.rules(self.root))
+        except Exception:  # noqa: BLE001
+            found = 0
+        self.heads[task] = (time.monotonic(), found)
+        return found
+
+    def _place_wake(self, task: str) -> Dict[str, Any]:
+        """1.9.6 (Q1, Q7): where autorun's own wake of this task should go now (`thinkroute.place` with `wake`): `chat` keep, compact or new. Done on the thread from the board's cache and the task's files. Raises on a failure:
+        the callers treat it as not known."""
+        from . import thinkfacts
+
+        data = tasks.read(self.root, task) or {}
+        held = thinkfacts.rules(self.root)
+        facts = thinkfacts.collect_live(self.root, self, task, data, False, held)
+        name = str(data.get("name") or task_ops.name_of(task))
+        return thinkfacts.place_of(self.root, task, data, facts, held, self.made_stage(name) in MAKING, wake=True)
+
+    def _move_chat(self, link: ahp.Connection, task: str, why: str) -> Optional[str]:
+        """1.9.6 (Q4, Q7): the task goes on in a NEW chat of the board, with the hand-over, and its run goes on there: the same path as "Go on in a new chat" (`skillsend.plan` with the task's name: the board binds the
+        chat to the task at once; first message: the `harness-my-task` skill, the go-on words, a head start of the task's files). When the new chat is bound and idle the Start order sends `/harness-autorun` to it, as for any
+        start. Not a call on a chat with no gate: the new chat is made only when the board may send at all now (`_unguarded`), and its own guard looks at it like any chat. Done on the thread. Returns None when the chat
+        is being made, else why not (a chat is being made already, the host or the guard does not allow it, the host refused): the caller waits and tries again. A helper: it never raises (except a closed connection)."""
+        try:
+            from . import skillsend, superdirect, thinkfacts  # they read this link and the task: loaded when a chat is moved
+
+            data = tasks.read(self.root, task) or {}
+            name = str(data.get("name") or task_ops.name_of(task))
+            if self.made_stage(name) in MAKING:
+                return "making"
+            blocked = self.create_blocked()
+            if blocked:
+                return blocked
+            if self._unguarded(link, task):
+                return "unguarded"
+            model, _think = thinkfacts.pick(self.root, self, task, data, fresh=True)
+            lang = messages.language(self.root)
+            lang = lang if lang in chatsend.LANGS else "en"
+            first = superdirect.first_message(self.root, task_ops.name_of(task), lang, "", brief=True)
+            made = autorun.config_of(self.root, task)
+            main = made.get("manager_model") if isinstance(made.get("manager_model"), dict) else {}
+            if main.get("id") == autorun.AUTO:
+                main = (made.get("picked") or {}).get("main_message") or {} if isinstance(made.get("picked"), dict) else {}
+            with self.lock:
+                old = (self.bound.get(task) or {}).get("chat", "")
+            self.create(dict(skillsend.plan(lang, name), model=model), first, None)
+            self.start_order(task, main, leave=old)
+            return None
+        except ahp.ConnectionClosed:
+            raise
+        except Refused as error:
+            return error.why
+        except Exception as error:  # noqa: BLE001 - a helper: the run waits and tries again
+            return str(error)[:120] or "error"
 
     def _relay_model(self, task: str, data: Dict[str, Any], model: Optional[Dict[str, Any]]) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
         """(1.9) The model of a relay: what the task's brain level gives (`thinkfacts.pick`), and the decision to record. No decision (mode `me`, the host lists no model of the task's
@@ -2508,6 +2643,11 @@ class VsLink:
                         raise Refused("not-idle")  # the board started a turn here a moment ago; a slow list still says idle
                     action = {"type": "chat/turnStarted", "turnId": str(uuid.uuid4()), "startedAt": ahp.utc_stamp(), "message": message}
                 else:  # steer goes into the turn that runs; queue (1.6.99) waits for its end, and Copilot sends it then as the next turn
+                    with self.lock:
+                        compacting = chatctx.compact_turn(held["state"]) is not None
+                    if job.kind == "steer" and compacting:
+                        job.kind = "queue"  # 1.9.6 (Q5): the one barrier: nothing goes into a compaction; a steer is a queued message, run by the host as the next turn when the `/compact` turn ends (step 0)
+                        job.parts["barrier"] = 1.0
                     action = {"type": "chat/pendingMessageSet", "kind": "queued" if job.kind == "queue" else "steering", "id": str(uuid.uuid4()), "message": message}
             began = time.monotonic()
             link.dispatch(chat, action)

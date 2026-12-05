@@ -597,6 +597,7 @@ function ctxPanelOf(opts) {
     meter ? h("span", {class: "tk-cb wide" + (level ? " " + level : "")}, h("i", {style: "width:" + Math.max(0, Math.min(100, meter.percent)) + "%"}), meter.reserved > 0 ? h("b", {class: "tk-cr", style: "width:" + Math.min(Math.max(0, 100 - meter.percent), meter.reserved) + "%"}) : null) : null,
     h("div", {class: "sub"}, meter ? [t("desk.ctx.of", {used: bigK(meter.used), window: bigK(meter.window)}), keptTokens(meter) ? " · " + t("desk.ctx.kept", {n: bigK(keptTokens(meter))}) : ""].join("") : t("desk.ctx.none")));
   if (level) box.append(h("div", {class: "set-warn"}, t("desk.ctx.level." + level)));
+  if (chat && chat.compact_failed) box.append(h("div", {class: "set-warn"}, t("desk.ctx.compact.failed")));  // 1.9.6: the newest turn is a /compact that left the chat as it was; no retry for a person's Compact
   if (opts.can) {
     const first = compactButtonFor(opts.task, chat, on ? "" : "hot live"), second = newChatButtonFor(opts.task, chat, on ? "" : "hot live");
     box.append(h("div", {class: "tk-cx-go"}, first, second));

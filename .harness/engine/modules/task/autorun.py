@@ -881,16 +881,26 @@ def hold(run: Dict[str, Any], number: Any, paths: List[str]) -> None:
         claims[path.lower()] = number
 
 
+def deny_off(data: Optional[Dict[str, Any]]) -> str:
+    """The refusal of a worker call when workers is 1 and autorun is not on. A run that STOPPED says why (1.9.6: the card of the run says the same words, `autorun.why.<why>` and its detail), so the agent and the person
+    read one reason; a task that never ran autorun has the plain words."""
+    stopped = (data or {}).get("autorun", {}).get("stopped") if isinstance((data or {}).get("autorun"), dict) else None
+    if isinstance(stopped, dict) and stopped.get("why") in STOPS:
+        words = say(f"autorun.why.{stopped['why']}")
+        return say("subagents.deny.stopped", why=say("note.detail", what=words, detail=str(stopped.get("detail"))) if stopped.get("detail") else words)
+    return say("subagents.deny.off")
+
+
 def admit(root: Path, task: str, tool_input: Dict[str, Any], tool_use_id: str, placed: Optional[Dict[str, Any]], lost: List[Dict[str, Any]]) -> Optional[str]:
     seen = tasks.read(root, task)
     if seen is None or not (is_on(seen) or workers_for(seen) >= 2):
-        return say("subagents.deny.off")  # the workers switch is off and so is autorun: nobody may call a worker (the text says how to switch it on)
+        return deny_off(seen)  # the workers switch is off and so is autorun: nobody may call a worker (the text says how to switch it on, and why the run stopped when it did)
     limits = settings(root)
     with task_ops.locked(root, task) as data:
         on = is_on(data)
         cap = cap_of(data)
         if not on and cap < 2:
-            return say("subagents.deny.off")
+            return deny_off(data)
         run = data.get("autorun") if isinstance(data.get("autorun"), dict) else {}  # a task that never ran autorun has none: the calls live in it all the same
         calls = calls_of(run)
         gone = subcalls.expire(calls, limits["stale_minutes"])

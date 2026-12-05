@@ -60,7 +60,9 @@ class HeadTests(unittest.TestCase):
 
     def test_the_chat_title_is_a_copy_icon_by_the_name(self) -> None:
         desk, common = source("desk.js"), source("common.js")
-        self.assertIn('ui.copyT = copyIcon(() => (view.chat && view.chat.title) || "", t("desk.chat.copy"), "tk-copyt");', desk)
+        self.assertIn('ui.copyT = copyIcon(() => (view.chat && view.chat.title) || desk.name, t("desk.chat.copy"), "tk-copyt");', desk)
+        self.assertIn('t(titled ? "desk.chat.copy" : "desk.chat.copy.name")', desk)  # 1.9.5: a task with no chat (a closed one) has the icon too: it copies the task's name
+        self.assertIn("ui.copyT.hidden = Boolean(desk.past || saved);", desk)
         self.assertIn("button.replaceChildren(uiIcon(\"check\", 13)); timer = setTimeout(() => { button.classList.remove(\"done\"); button.replaceChildren(uiIcon(\"copy\", 13)); }, 1500);", common)  # a tick for 1.5 s
         self.assertNotIn("function copyTitleButton(", desk)
 

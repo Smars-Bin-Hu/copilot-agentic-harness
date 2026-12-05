@@ -3471,6 +3471,7 @@
   "desk.newchat.tip": "Start a new chat that picks this task up from its files. The board follows the new chat; the old one stays as it is. What was said only in the old chat, and is in no task file, does not come along.",
   "desk.newchat.busy": "The chat is not idle. A new chat is possible when the agent has finished.",
   "desk.chat.copy": "Copy chat title",
+  "desk.chat.copy.name": "Copy task name",
   "desk.chat.copy.hint": "No link opens one chat. Open the window, then pick the chat with this title.",
   "compact.refused.not-idle": "The chat is not idle, so /compact was not sent. Wait until the agent has finished.",
   "compact.refused.off": "The agent host is switched off, so /compact was not sent.",

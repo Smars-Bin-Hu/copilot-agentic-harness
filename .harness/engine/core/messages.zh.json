@@ -3471,6 +3471,7 @@
   "desk.newchat.tip": "新开一个 chat，从任务文件接着做这个任务。看板改跟新 chat，旧的保持原样。只在旧 chat 里说过、没写进任务文件的内容不会带过去。",
   "desk.newchat.busy": "chat 还没空闲。等 agent 做完，才能开新 chat。",
   "desk.chat.copy": "复制 chat 标题",
+  "desk.chat.copy.name": "复制任务名",
   "desk.chat.copy.hint": "没有能直接打开某个 chat 的链接。先打开窗口，再选择这个标题的 chat。",
   "compact.refused.not-idle": "chat 不空闲，/compact 未发出。等 agent 完成后再试。",
   "compact.refused.off": "agent host 已关闭，/compact 没有发出。",

@@ -160,7 +160,7 @@ const SERVE = (function () {
     settle();
     const close = () => {
       if (!stack.includes(box)) return;  // a late answer may close a window the person closed already
-      if (view.onclose) view.onclose();  // 1.9.5 (U-l): a window that keeps its typing as a draft writes it on every way out, Esc and the click beside it included
+      if (view.onclose) { view.onclose(); if (!stack.includes(box)) return; }  // 1.9.5 (U-l): a window that keeps its typing as a draft writes it on every way out, Esc and the click beside it included
       document.removeEventListener("keydown", onKey);
       shade.remove();
       stack.splice(stack.indexOf(box), 1);

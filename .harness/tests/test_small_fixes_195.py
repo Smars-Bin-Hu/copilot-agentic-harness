@@ -91,9 +91,8 @@ class EscKeepsTheDraftTests(unittest.TestCase):
     def test_new_task_closes_on_esc_with_its_draft_kept(self) -> None:
         chat, serve = source("chat.js"), source("serve.js")
         self.assertIn("view.holds = () => (state.plain && state.options ? false :", chat)
-        self.assertIn("view.onclose = winding;", chat)
-        self.assertIn("const close = () => { winding(); view.close(); };", chat)
-        self.assertIn("if (view.onclose) view.onclose();", serve)
+        self.assertIn("view.onclose = () => { if (!state.closed) close(); };", chat)
+        self.assertIn("if (view.onclose) { view.onclose(); if (!stack.includes(box)) return; }", serve)
         self.assertIn("onclose: null,", serve)
 
     def test_every_way_out_runs_the_hook_before_the_window_goes(self) -> None:

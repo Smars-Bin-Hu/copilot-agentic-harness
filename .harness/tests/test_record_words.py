@@ -30,7 +30,7 @@ class RecordWordsTests(unittest.TestCase):
         self.assertEqual(row["detail"], "")
 
     def test_a_go_on_is_not_the_command_that_made_it(self) -> None:
-        for what, words in (("new-chat", "went on in a new chat"), ("send", "went on in the chat")):
+        for what, words in (("new-chat", messages.text("event.detail.newchat")), ("send", messages.text("event.detail.goon"))):
             row = self.rows([{"at": "2026-12-04T10:00:00Z", "what": what, "detail": "Chat 1: /harness-my-task Go on with the task alpha. Read its files first."}])[0]
             self.assertNotIn("harness-my-task", row["detail"])
             self.assertIn(words, row["detail"])

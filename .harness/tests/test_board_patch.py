@@ -643,7 +643,7 @@ class WalkThroughTests(unittest.TestCase):
     def test_the_task_settings_bar_lists_what_is_open_and_the_card_opens_a_connection_with_the_code(self) -> None:
         """1.7.38: the pop lists the connections opened in this task, each with a Close that posts `task allow` with no code; the card of a held call opens one with the code; the row marks it."""
         desk = (WEB / "desk.js").read_text(encoding="utf-8")
-        self.assertIn('ACTIONS.call("/api/act", {action: "task allow", task: desk.name, env: wanted.join(","), runner: "set", step: "act"}, {act: "allow"})', desk)  # 1.8.51: Apply, the switched-on set, no code (This task window since the front-end rework)
+        self.assertIn('ACTIONS.call("/api/act", {action: "task allow", task: desk.name, env: wanted.join(","), runner: "set", step: "act", hold: false}, {act: "allow"})', desk)  # 1.8.51: Apply, the switched-on set, no code (This task window since the front-end rework)
         self.assertIn('ACTIONS.call("/api/act", {action: "task allow", task: desk.name, step: "act", env: open.dataset.conn, runner: "on", code: input.value.trim()}, {act: "approve", key: item.code})', desk)  # open: the code of the call
         self.assertIn("opens.forEach((open) => { open.disabled = !ready_();", desk)  # armed by the same View + code as Approve
         self.assertNotIn('class: "chip env', desk)  # the environment chips are gone

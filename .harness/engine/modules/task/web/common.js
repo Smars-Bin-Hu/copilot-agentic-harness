@@ -144,6 +144,8 @@ function stateOf(row, live) { return row.state === "working" && !live ? "quiet" 
 const STATE_WORDS = {working: "board.state.word.working", waiting: "board.state.word.waiting", error: "board.state.word.error", paused: "board.state.word.paused", quiet: "board.state.word.quiet", unheld: "board.state.word.unheld", closed: "board.state.word.closed", new: "board.state.word.new", broken: "board.state.word.broken"};
 // The one word of a state (R5). The reason is the hover or a small second word, never another word for the state.
 const stateWord = (state) => (STATE_WORDS[state] ? t(STATE_WORDS[state]) : t("board.state.word.quiet"));
+const PROMOTED_WORDS = {pushed: "super.why.accept.pushed", committed: "super.why.accept.committed", failed: "super.why.accept.failed"};  // literal keys: the message tests find every key a page names
+const PROMOTED_LONG = {pushed: "task.waiting.accept.pushed", committed: "task.waiting.accept.committed", failed: "task.waiting.accept.failed"};
 // What a row says of its state: `{state, why, word, working, starting, stuck, since, idle_s}`. A page that is not kept fresh cannot say "working" (stateOf).
 function stateInfo(row, live) {
   const state = stateOf(row, live), why = String((row && row.state_why) || "");
@@ -152,7 +154,7 @@ function stateInfo(row, live) {
   const starting = working && (why === "starting" || (!why && Boolean(row.starting && !row.starting.late)));
   const stuck = working && why === "stuck";
   const promoted = state === "waiting" ? String((row && row.promoted_wait) || "") : "";  // 1.9.4 (prototype H): a promoted task that waits for the Accept: its word says where the work is
-  return {state, why, promoted, word: promoted ? t("super.why.accept." + promoted) : stateWord(state), long: promoted ? t("task.waiting.accept." + promoted) : "", working, starting, stuck, since, idle_s: Number(row && row.idle_s) || 0};
+  return {state, why, promoted, word: promoted ? t(PROMOTED_WORDS[promoted] || "super.why.accept") : stateWord(state), long: promoted ? t(PROMOTED_LONG[promoted] || "task.waiting.accept") : "", working, starting, stuck, since, idle_s: Number(row && row.idle_s) || 0};
 }
 // Stuck is a mark on Working: its hover says for how long the agent has been quiet.
 const stuckTip = (info) => t("board.state.stuck.tip", {n: Math.max(1, Math.floor(info.idle_s / 60))});
@@ -160,7 +162,7 @@ const stuckTip = (info) => t("board.state.stuck.tip", {n: Math.max(1, Math.floor
 const WHY_WORDS = {confirm: "super.why.confirm", question: "super.why.question", asking: "super.why.asking", outbox: "super.why.outbox", autorun: "super.why.autorun", req: "super.why.req", plan: "super.why.plan", promote: "super.why.promote",
   review: "super.why.review", recover: "super.why.recover", accept: "super.why.accept", commit: "super.why.commit", stopped: "", cancelled: "super.why.cancelled", error: "super.why.error",
   "go-req": "super.why.go", "go-plan": "super.why.go", "go-promote": "super.why.go", "go-recover": "super.why.go", "go-review": "super.why.go"};
-const whyWord = (why, promoted) => (why === "accept" && promoted ? t("super.why.accept." + promoted) : WHY_WORDS[why] ? t(WHY_WORDS[why]) : "");  // 1.9.4: after a promote the wait for the Accept says where the work is
+const whyWord = (why, promoted) => (why === "accept" && promoted ? t(PROMOTED_WORDS[promoted] || "super.why.accept") : WHY_WORDS[why] ? t(WHY_WORDS[why]) : "");  // 1.9.4: after a promote the wait for the Accept says where the work is
 // A page keeps the highest `state_v` it saw for a task and never paints a lower one (a head and a bottom line that arrive out of order). `take(row)` gives the row to draw: the row itself, or, when it came late, a copy of it that
 // carries the state fields of the newest row seen (one copy for one row, so a list that compares rows by identity still can). A row with no `state_v` (a saved page, an older board) is drawn as it is.
 const STATEV = (function () {

@@ -27,7 +27,7 @@ const SUPER = (function () {
     recover: "super.done.recovered", "review extend": "super.done.extended", "review waive": "super.done.waived", "review dismiss": "super.done.dismissed", "autorun on": "super.done.autorun", steer: "super.done.steered", stop: "super.done.stopped"};
   const receiptFor = (action) => (RECEIPT[action] ? t(RECEIPT[action]) : plain(t("board.action." + String(action).replace(" ", "-"))));
   const idleMin = (item) => Math.max(1, Math.floor((Number(item.idle_s) || 0) / 60));
-  const whyText = (item) => (item.why === "stuck" ? t("super.why.stuck", {n: idleMin(item)}) : item.why === "accept" && item.promoted ? t("super.why.accept." + item.promoted) : t(WHY[item.why] || "super.why.other"));  // "Stuck · N min" says how long
+  const whyText = (item) => (item.why === "stuck" ? t("super.why.stuck", {n: idleMin(item)}) : item.why === "accept" && item.promoted ? t(({pushed: "super.why.accept.pushed", committed: "super.why.accept.committed", failed: "super.why.accept.failed"})[item.promoted] || "super.why.accept") : t(WHY[item.why] || "super.why.other"));  // "Stuck · N min" says how long
   const MATE = {you: "super.mate.you", work: "super.mate.work", idle: "super.mate.idle", stuck: "super.mate.stuck", error: "super.mate.error", start: "super.waits.start"};  // the kinds of an avatar (its look); the WORDS are the row's state (`mateWords`)
   // 1.9.2 (U8): the kind of an avatar comes from the row's own state (`row_state`, `state_why`), as the list says it: waiting = you, error, working (starting and stuck are marks on it), everything else rests.
   // A page that holds a newer state of the task (STATEV) never draws an older one. A server with no `row_state` (an older board) keeps its own `state`.

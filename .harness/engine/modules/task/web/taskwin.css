@@ -20,22 +20,59 @@
 .tw-tab-n:hover,.tw-sup:hover,.tw-tab-n:focus-visible,.tw-sup:focus-visible{background:var(--hover);color:var(--ink)}
 .tw-tab.on .tw-tab-n,.tw-sup.on{background:var(--hover);color:var(--ink);font-weight:600;box-shadow:inset 3px 0 0 var(--ink)}
 .tw-sup[hidden]{display:none}
-.tw-tab.cold:not(.on) .tw-av{opacity:.55}
+.tw-tab.cold:not(.on) .tw-av .robot{opacity:.55}  /* a page not loaded fades its robot, never the ring: the ring is the state */
 .tw-tab-t{display:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1 1 auto}
 .tw-wide .tw-rail{width:200px}
 .tw-wide .tw-tab-t{display:block}
-/* a task: a round robot head; the ring is its state, the eyes follow; an amber dot: it waits for you */
-.tw-av,.tw-sav{position:relative;flex:none;display:grid;place-items:center;--c:var(--soft)}
-.tw-av{width:30px;height:30px;border-radius:50%;box-sizing:border-box;border:2px solid var(--c);background:var(--bg)}
-.tw-av .robot{width:20px}
-.tw-tab[data-k="wait"]{--c:var(--hot-dot)}
+/* a task: a round robot head; the ring is its state, the list row's colours (1.9.5): working green, waits for you amber (and a small amber dot), a call held for your approval amber with a small shield, stopped red with a cross,
+   done grey with a tick, paused grey dashed, starting or quiet grey dotted. The legend is in the hover card, not on the surface. */
+.tw-av,.tw-sav{position:relative;flex:none;display:grid;place-items:center}
+.tw-tab{--c:var(--soft)}
+.tw-sav{--c:var(--soft)}
+.tw-av{width:32px;height:32px;border-radius:50%;box-sizing:border-box;border:2.5px solid var(--c);background:var(--bg)}
+.tw-av .robot{width:22px}
+.tw-tab-n:not(.tw-sup){font:500 13px var(--sans,inherit)}
 .tw-tab[data-k="work"]{--c:var(--good-dot)}
-.tw-tab[data-k="err"]{--c:var(--bad)}
-.tw-tab[data-k="idle"]{--c:var(--soft)}
-.tw-tab[data-k="work"] .tw-av{border-style:dashed}
-.tw-tab[data-k="idle"] .tw-av{border-style:dotted}
+.tw-tab[data-k="wait"],.tw-tab[data-k="held"]{--c:var(--hot-dot)}
+.tw-tab[data-k="stop"]{--c:var(--bad)}
+.tw-tab[data-k="done"],.tw-tab[data-k="paused"]{--c:var(--tool)}
+.tw-tab[data-k="idle"],.tw-tab[data-k="start"]{--c:var(--soft)}
+.tw-tab[data-k="paused"] .tw-av{border-style:dashed}
+.tw-tab[data-k="idle"] .tw-av,.tw-tab[data-k="start"] .tw-av{border-style:dotted}
+.tw-tab[data-k="paused"] .tw-av .robot,.tw-tab[data-k="done"] .tw-av .robot{opacity:.55}
 .tw-wd{display:none;position:absolute;top:-2px;right:-3px;width:9px;height:9px;border-radius:50%;background:var(--hot-dot);box-shadow:0 0 0 2px var(--card)}
 .tw-tab[data-k="wait"] .tw-wd,.tw-sup[data-k="wait"] .tw-wd{display:block}
+.tw-mk{position:absolute;right:-5px;bottom:-4px;width:15px;height:15px;border-radius:50%;display:grid;place-items:center;background:var(--card);box-shadow:0 0 0 1.5px var(--card);color:var(--c)}
+.tw-mk:empty{display:none}
+.tw-mk svg{display:block;width:11px;height:11px;stroke-width:2}
+.tw-tm{display:none;flex:none;margin-left:auto;padding-right:20px;font:500 11.5px var(--sans);color:var(--hot)}
+.tw-wide .tw-tm{display:block}
+.tw-tm:empty{display:none!important}
+.tw-tab[hidden]{display:none}
+/* "n more": the rail holds the first tasks; one dot for each state that is hidden */
+.tw-more{display:flex;align-items:center;justify-content:center;gap:5px;flex:none;margin:2px 4px 0;padding:6px 2px;border:0;border-radius:10px;background:none;color:var(--soft);font:600 11.5px var(--sans);cursor:pointer;min-width:0}
+.tw-more:hover,.tw-more:focus-visible{background:var(--hover);color:var(--ink)}
+.tw-more[hidden]{display:none}
+.tw-more svg{display:block;width:12px;height:12px;flex:none}
+.tw-more-t{display:none}
+.tw-wide .tw-more-t{display:inline}
+.tw-wide .tw-more-n{display:none}
+.tw:not(.tw-wide) .tw-more{flex-direction:column;gap:2px}
+.tw-dd{display:inline-flex;gap:2px;flex-wrap:wrap;justify-content:center}
+.tw-lg,.tw-dd i{--c:var(--soft)}
+.tw-lg.k-work,.tw-dd i.k-work{--c:var(--good-dot)}
+.tw-lg.k-wait,.tw-lg.k-held,.tw-dd i.k-wait,.tw-dd i.k-held{--c:var(--hot-dot)}
+.tw-lg.k-stop,.tw-dd i.k-stop{--c:var(--bad)}
+.tw-lg.k-done,.tw-lg.k-paused,.tw-dd i.k-done,.tw-dd i.k-paused{--c:var(--tool)}
+.tw-dd i{display:block;width:7px;height:7px;border-radius:50%;background:var(--c)}
+.tw-dd i.k-paused,.tw-dd i.k-idle,.tw-dd i.k-start{background:none;border:1.5px solid var(--c)}
+.tw-lg{display:flex;align-items:center;gap:7px}
+.tw-lg i{display:block;flex:none;width:9px;height:9px;border-radius:50%;background:var(--c)}
+.tw-lg.k-paused i{background:none;border:2px solid var(--c)}
+.tw-lg.cur{font-weight:600}
+.tw-leg{display:grid;gap:3px;margin-top:6px;padding-top:6px;border-top:1px solid var(--line)}
+.tw-tip{display:grid;gap:2px;min-width:0}
+.tw-tip-sub{color:var(--soft);font-size:12px}
 /* Super (F20): a square dark head like the logo, a bit bigger, a line under it */
 .tw-sup{padding-top:6px;padding-bottom:8px;margin-bottom:2px}
 .tw-sav{width:36px;height:36px;margin-left:-3px;border-radius:10px;background:#16181c;box-shadow:0 0 0 1px var(--line2);--c:var(--good-dot)}
@@ -49,7 +86,7 @@
 .tw-sup .tw-tab-t{font:600 13px var(--sans,inherit)}
 .tw-dot{display:block;width:10px;height:10px;border-radius:50%;background:var(--c)}
 /* the x of a task: on the avatar, on a hover or a focus; in the wide rail at the end of the row */
-.tw-tab-x{position:absolute;left:28px;top:1px;width:16px;height:16px;border-radius:50%;border:1px solid var(--line2);background:var(--card);color:var(--soft);cursor:pointer;display:none;place-items:center;padding:0}
+.tw-tab-x{position:absolute;left:30px;top:1px;width:16px;height:16px;border-radius:50%;border:1px solid var(--line2);background:var(--card);color:var(--soft);cursor:pointer;display:none;place-items:center;padding:0}
 .tw-tab-x svg{width:9px;height:9px}
 .tw-tab:hover .tw-tab-x,.tw-tab:focus-within .tw-tab-x{display:grid}
 .tw-tab-x:hover{color:var(--ink);border-color:var(--ink)}

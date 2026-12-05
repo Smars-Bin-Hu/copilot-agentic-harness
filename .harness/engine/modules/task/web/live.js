@@ -267,7 +267,10 @@ const LIVE = (function () {
     if (ro) { if (!st.folds.has(rec.tx)) { st.folds.set(rec.tx, rec); ro.observe(rec.tx); } measure(rec); }
     else requestAnimationFrame(() => measure(rec));
   }
-  function unwatch(rec) { if (ro && rec.tx) { ro.unobserve(rec.tx); st.folds.delete(rec.tx); } }
+  function unwatch(rec) {
+    if (ro && rec.tx) { ro.unobserve(rec.tx); st.folds.delete(rec.tx); }
+    if (rec.card && rec.card.stop) { rec.card.stop(); rec.card.stop = null; }  // a subagent's open card asks no more once its row is gone
+  }
   function keepPill(rec) {  // folded again from far below: the pill is where the reader was, do not leave it above the window
     const box = rec.pill.getBoundingClientRect();
     if (!rec.pill.hidden && (box.bottom < 0 || box.top > window.innerHeight)) rec.pill.scrollIntoView({block: "center"});
@@ -391,107 +394,120 @@ const LIVE = (function () {
     }};
   }
 
-  // --- a subagent (1.8.x board chat, B4) ------------------------------------------------------------------------------------
-  // The call that started a subagent is drawn as its row: a status dot, its name, what it does now (the icon, word and target of its newest call) or how it ended (a line of its last
-  // reply), its tool calls and its time. Rows of subagents side by side join into one card. The row opens the side panel: the subagent's whole chat, drawn as the main chat is.
-  const SA_WAIT = 1000;  // ms between two questions of the panel while the subagent works
+  // --- a subagent: ONE card, in Live and in Earlier rounds (1.9.5) -------------------------------------------------------------
+  // The call that started a subagent is a card, never a row: its robot, its model with its thinking effort ("Haiku 5.5 · medium"; no mark of cost), its name, one grey line (what it does now while it runs, else what it
+  // was given), its time, credits and calls, and how it went: a green pulse while it runs, a grey tick, a red cross with a red edge. A click opens its own steps where the card stands; nothing opens over the page.
+  // Cards that follow each other are one group ("2 at once"). Needs: `saCard` (the shape), `paintSub` (a Live row), `LIVE.subCard` (the rounds use the same card).
+  const SA_WAIT = 1000;  // ms between two questions of an open card while the subagent works
+  const SA_ICONS = {coin: ["M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2z", "M9.8 6.1c-.4-.6-1-.9-1.8-.9-1 0-1.8.6-1.8 1.4 0 1.9 3.6.9 3.6 2.8 0 .8-.8 1.4-1.8 1.4-.8 0-1.5-.3-1.9-1M8 4v1.2M8 10.8V12"], check: ["M3.5 8.5l3 3 6-7"], x: ["M4 4l8 8M12 4l-8 8"],
+    chev: ["M6 4l4 4-4 4"], bulb: ["M6 12.5h4M6.5 14.5h3M8 1.8a4.2 4.2 0 0 0-2.5 7.6c.4.3.6.8.6 1.3v.3h3.8v-.3c0-.5.2-1 .6-1.3A4.2 4.2 0 0 0 8 1.8z"]};
+  function saModel(model, effort) {  // the one chip: the model's words (modelLabel) and its effort; a subagent whose model was not recorded says so, dashed
+    if (!model) return h("span", {class: "sc-mod unk", title: t("desk.live.sa.model.none.tip")}, svg(SA_ICONS.bulb, 12), t("desk.live.sa.model.none"));
+    return h("span", {class: "sc-mod", title: [modelLabel(model, ""), effort ? t("desk.live.sa.effort", {effort}) : ""].filter(Boolean).join(" · ")}, modelLabel(model, "", true), effort ? h("span", {class: "ef"}, " · " + effort) : null);
+  }
+  // The card. `opts.click(card)`: what a click on the head does (the default opens it); `opts.open(box, card)`: draws the steps into `box` when it opens, and may return a function that stops what it started (a poll) when it folds.
+  function saCard(opts) {
+    const c = {open: false, stop: null, sig: "", opts: opts || {}};
+    c.face = FACES.agentFace();
+    c.face.title = t("desk.live.sa.agent");
+    c.mod = h("span", {class: "sc-mod"});
+    c.nm = h("span", {class: "sc-nm"});
+    c.w = h("span", {class: "sc-w"});
+    c.time = h("span", {class: "sc-fact sc-time", hidden: ""}, svg(ICONS.clock, 13), h("b", {class: "st-time"}));
+    c.cr = h("span", {class: "sc-fact sc-cr", hidden: ""}, svg(SA_ICONS.coin, 13), h("b"));
+    c.calls = h("span", {class: "sc-fact sc-calls", hidden: ""}, svg(ICONS.tool, 13), h("b"));
+    c.res = h("span", {class: "sc-res"});
+    c.chev = h("span", {class: "sc-chev", "aria-hidden": "true"}, svg(SA_ICONS.chev, 14));
+    c.head = h("button", {type: "button", class: "sc-h", "aria-expanded": "false"}, c.face, c.mod, h("span", {class: "sc-id"}, c.nm, c.w), h("span", {class: "sc-f"}, c.time, c.cr, c.calls, c.res), c.chev);
+    c.body = h("div", {class: "sc-body"});
+    c.tail = h("div", {class: "sc-tail", hidden: ""});
+    c.inner = h("div", {class: "sc-in", hidden: ""}, c.body, c.tail);
+    c.el = h("div", {class: "sc-card"}, c.head, c.inner);
+    c.head.addEventListener("click", () => { if (c.opts.click) c.opts.click(c); else c.toggle(); });
+    c.toggle = function (want) {
+      const on = want === undefined ? !c.open : Boolean(want);
+      if (on === c.open) return;
+      c.open = on;
+      c.head.setAttribute("aria-expanded", String(on));
+      c.el.classList.toggle("open", on);
+      c.inner.hidden = !on;
+      if (on) { if (c.opts.open) c.stop = c.opts.open(c.body, c) || null; }
+      else if (c.stop) { c.stop(); c.stop = null; }
+    };
+    // spec: {name, model, effort, st: run | wait | fail | done, words: nodes | text, wordsTip, now: bool (the words are what it does now), res: tip of the result mark, since: ms (running) | took: text, aiu, calls, tail: text}
+    c.paint = function (spec) {
+      const sig = JSON.stringify([spec.name, spec.model, spec.effort, spec.st, spec.now, spec.wordsTip, spec.res, spec.took, spec.aiu, spec.calls, spec.tail, typeof spec.words === "string" ? spec.words : ""]);
+      if (spec.since) running(c.time, spec.since); else stopped(c.time);
+      c.time.hidden = !spec.since && !spec.took;
+      if (!spec.since && spec.took) setText(c.time.lastChild, spec.took);
+      if (Array.isArray(spec.words)) c.w.replaceChildren(...spec.words.filter(Boolean));  // nodes: drawn again each time (their parts may be running clocks)
+      if (sig === c.sig) return;
+      c.sig = sig;
+      c.mod.replaceWith(c.mod = saModel(spec.model, spec.effort));
+      setText(c.nm, spec.name);
+      c.nm.title = spec.name;
+      for (const name of ["run", "wait", "fail", "done"]) c.el.classList.toggle("sc-" + name, spec.st === name);
+      c.w.classList.toggle("now", Boolean(spec.now));
+      if (typeof spec.words === "string") setText(c.w, spec.words);
+      c.w.title = spec.wordsTip || "";
+      c.aiuNow = spec.aiu;
+      const credits = typeof spec.aiu === "number" ? amount(spec.aiu) : "";
+      c.cr.hidden = !credits;
+      c.cr.title = credits ? t("desk.rounds.credits", {n: credits}) : "";
+      if (credits) setText(c.cr.lastChild, credits);
+      const calls = typeof spec.calls === "number";
+      c.calls.hidden = !calls;
+      c.calls.title = calls ? t("desk.live.sa.calls", {n: spec.calls}) : "";
+      if (calls) setText(c.calls.lastChild, String(spec.calls));
+      c.res.replaceChildren(spec.st === "run" ? h("i", {class: "sc-pulse"}) : spec.st === "fail" ? svg(SA_ICONS.x, 15) : spec.st === "wait" ? svg(ICONS.clock, 14) : svg(SA_ICONS.check, 15));
+      c.res.title = spec.res || "";
+      c.tail.hidden = !spec.tail;
+      if (spec.tail) c.tail.replaceChildren(svg(SA_ICONS.x, 14), h("span", null, spec.tail));
+    };
+    return c;
+  }
+  // A group of cards that follow each other: the first says how many, a line runs down the left of all of them.
+  function groupSubs(nodes) {
+    let run = [];
+    const close = () => { run.forEach((li, at) => { li.classList.toggle("sa-many", run.length > 1); li.classList.toggle("sa-first", run.length > 1 && at === 0); if (run.length > 1 && at === 0) li.dataset.once = t("desk.live.sa.once", {n: run.length}); else delete li.dataset.once; }); run = []; };
+    for (const node of nodes) { if (node.classList && node.classList.contains("fi-sa") && !node.hidden) run.push(node); else close(); }
+    close();
+  }
+  // A Live row (or a row of an opened round) whose call started a subagent. The card is made once and painted with each new word of the item.
   function paintSub(rec, item) {
     const sub = item.sub;
     rec.el.classList.toggle("fi-sa", Boolean(sub));
-    if (!sub) { if (rec.saNow) { rec.saNow.remove(); rec.saNow = null; } return; }
-    if (!rec.saNow) { rec.saNow = h("span", {class: "sa-now"}); rec.tg.after(rec.saNow); }
-    setText(rec.say, sub.title || t("desk.live.subagent.untitled"));
-    rec.say.classList.add("sa-name");
-    rec.say.title = item.say || sub.title || "";
-    rec.tg.hidden = true;
+    if (!sub) { if (rec.card) { if (rec.card.stop) rec.card.stop(); rec.card.el.remove(); rec.card = null; rec.reader = null; } return; }
+    if (!rec.card) { rec.card = saCard({click: () => toggle(rec), open: (box) => { rec.reader = subReader(box, rec); return () => { rec.reader.stop(); rec.reader = null; }; }}); rec.body.append(rec.card.el); }
     const now = sub.now || {};
-    const parts = [];
-    if (sub.st === "wait") parts.push(h("span", {class: "sa-wait"}, t("desk.live.sa.wait")), now.word || now.target ? h("span", {class: "sa-wait"}, "\u00b7 " + [now.word, now.target].filter(Boolean).join(" ")) : null);
-    else if (sub.st === "run" && (now.kind || now.word || now.name)) parts.push(svg(ICONS[now.kind] || ICONS.other, 13, "sa-ico"), h("span", {class: "sa-word"}, now.kind && now.kind !== "run" && KIND_WORD[now.kind] ? t(KIND_WORD[now.kind]) : now.word || now.name || ""), now.target ? h("code", {class: "tg"}, now.target) : null);
-    else if (sub.st === "fail") parts.push(h("span", {class: "sa-fail"}, t("desk.live.sa.fail") + (sub.said ? " \u00b7 " + sub.said : "")));
-    else if (sub.st === "done") parts.push(h("span", {class: "sa-ok", "aria-hidden": "true"}, "\u2713"), h("span", {class: "sa-said"}, sub.said || t("desk.live.subagent.done")));
-    rec.saNow.replaceChildren(...parts.filter(Boolean));
-    rec.saNow.title = sub.said || "";
-    const calls = typeof sub.calls === "number" ? h("span", {class: "fx-n sa-calls", title: t("desk.live.sa.calls", {n: sub.calls})}, svg(ICONS.tool, 12), String(sub.calls)) : null;
-    rec.fx.replaceChildren(...[calls].filter(Boolean));
-    rec.fxSig = "sa";
+    let words = null, wordsNow = false;
+    if (sub.st === "wait") words = [h("span", {class: "sc-hot"}, t("desk.live.sa.wait")), now.word || now.target ? h("span", {class: "sc-hot"}, "· " + [now.word, now.target].filter(Boolean).join(" ")) : null];
+    else if (sub.st === "run" && (now.kind || now.word || now.name)) { wordsNow = true; words = [svg(ICONS[now.kind] || ICONS.other, 13, "sc-ico"), h("span", null, now.kind && now.kind !== "run" && KIND_WORD[now.kind] ? t(KIND_WORD[now.kind]) : now.word || now.name || ""), now.target ? h("code", {class: "tg"}, now.target) : null]; }
+    else words = item.say && item.say !== sub.title ? item.say : sub.said || (sub.st === "done" ? t("desk.live.subagent.done") : "");
+    const took = item.t0 && item.t1 ? seconds(item.t1 - item.t0) : "";
+    rec.card.paint({name: sub.title || t("desk.live.subagent.untitled"), model: sub.model, effort: sub.effort, st: sub.st || "done", words, now: wordsNow, wordsTip: item.say || sub.title || "",
+      res: sub.st === "fail" ? [t("desk.live.sa.fail"), sub.said].filter(Boolean).join(" · ") : sub.st === "done" ? [t("desk.live.subagent.done"), sub.said].filter(Boolean).join(" · ") : sub.st === "wait" ? t("desk.live.sa.wait") : "",
+      since: sub.st === "run" || sub.st === "wait" ? item.t0 : 0, took, calls: typeof sub.calls === "number" ? sub.calls : null, tail: sub.st === "fail" ? sub.said || t("desk.live.sa.fail") : ""});
     for (const name of ["run", "wait", "fail", "done"]) rec.el.classList.toggle("sa-" + name, sub.st === name);
     if (sub.st === "wait") { for (const name of ["run", "fail", "done", "held", "refused"]) rec.el.classList.remove("is-" + name); rec.el.classList.add("is-wait"); }
-    rec.line.setAttribute("aria-haspopup", "dialog");
-    if (PANEL.call === item.id) PANEL.tab(rec);  // the open panel follows the row
+    if (rec.reader) rec.reader.poke(item);  // an open card follows the row
   }
 
-  // The side panel. One for the page; it shows one subagent at a time, with a tab for each subagent of the list it was opened from.
-  const PANEL = (function () {
-    const p = {call: "", task: "", turn: "", list: [], nodes: new Map(), full: new Map(), have: -1, timer: 0, busy: false, epoch: 0, st: "", data: null, back: null};
-    const title = h("b", {class: "sa-title"});
-    const what = h("span", {class: "sa-what"});
-    const dot = h("i", {class: "sa-dot"});
-    const close = h("button", {type: "button", class: "sa-close", "aria-label": t("desk.live.sa.close"), title: t("desk.live.sa.close")}, "\u00d7");
-    const tabs = h("div", {class: "sa-tabs", role: "tablist"});
-    const feed = h("ol", {class: "lv-feed sa-feed"});
-    const empty = h("p", {class: "sa-empty", hidden: ""});
-    const foot = h("div", {class: "sa-foot"});
-    const box = h("aside", {class: "sa-panel lv", role: "dialog", "aria-modal": "false", hidden: ""}, h("div", {class: "sa-head"}, dot, title, what, close), tabs, h("div", {class: "sa-scroll"}, feed, empty), foot);
-    close.addEventListener("click", () => p.shut());
-    document.addEventListener("keydown", (event) => { if (event.key === "Escape" && !box.hidden) p.shut(); });
-    p.open = function (item, list, turn) {
-      if (!box.isConnected) document.body.append(box);
-      READER.reset();
-      p.list = (list || []).filter((one) => one && one.sub);
-      if (!p.list.some((one) => one.id === item.id)) p.list.unshift(item);
-      p.mainTurn = turn || "";
-      p.back = document.activeElement;
-      p.show(item.id);
-      box.hidden = false;
-      document.body.classList.add("sa-on");
-      close.focus({preventScroll: true});
-    };
-    p.show = function (call) {
-      p.epoch += 1;
-      clearTimeout(p.timer); p.timer = 0; p.busy = false;
-      p.call = call; p.task = st.task; p.have = -1; p.data = null; p.st = "";
-      for (const rec of p.nodes.values()) unwatch(rec);
-      p.nodes.clear(); p.full.clear(); feed.replaceChildren();
-      empty.hidden = false; setText(empty, t("desk.live.reading"));
-      p.head(); p.drawTabs(); p.ask();
-    };
-    p.head = function () {
-      const item = p.list.find((one) => one.id === p.call) || {};
-      const sub = item.sub || {};
-      setText(title, sub.title || t("desk.live.subagent.untitled"));
-      setText(what, item.say && item.say !== sub.title ? item.say : "");
-      what.title = what.textContent;
-      dot.className = "sa-dot sa-" + (sub.st || "done");
-      const calls = typeof sub.calls === "number" ? sub.calls : p.data && p.data.usage && typeof p.data.usage.calls === "number" ? p.data.usage.calls : null;
-      const time = h("span", {class: "sa-f"}, svg(ICONS.clock, 13), h("span", {class: "st-time"}));
-      const parts = [time, calls === null ? null : h("span", {class: "sa-f", title: t("desk.live.sa.calls", {n: calls})}, svg(ICONS.tool, 13), String(calls))];
-      foot.replaceChildren(...parts.filter(Boolean));
-      if (sub.st === "run" || sub.st === "wait") { if (item.t0) running(time, item.t0); }
-      else setText(time.lastChild, item.t0 && item.t1 ? seconds(item.t1 - item.t0) : p.data && p.data.usage && p.data.usage.ms ? seconds(p.data.usage.ms) : "\u2013");
-      if (feed.querySelector(".st-run[data-since]") || foot.querySelector(".st-run[data-since]")) { Status.clock(); Status.tick(); }
-    };
-    p.drawTabs = function () {
-      tabs.hidden = p.list.length < 2;
-      tabs.replaceChildren(...p.list.map((one) => {
-        const sub = one.sub || {};
-        const tab = h("button", {type: "button", role: "tab", class: "sa-tab" + (one.id === p.call ? " is-on" : ""), "aria-selected": String(one.id === p.call)}, h("i", {class: "sa-dot sa-" + (sub.st || "done")}), h("span", null, sub.title || t("desk.live.subagent.untitled")));
-        tab.addEventListener("click", () => { if (one.id !== p.call) p.show(one.id); });
-        return tab;
-      }));
-    };
-    p.tab = function (rec) {  // a row of the main feed changed: its item is the newest word on the subagent's state
-      const at = p.list.findIndex((one) => one.id === rec.item.id);
-      if (at >= 0) p.list[at] = rec.item; else p.list.push(rec.item);
-      if (!box.hidden) { p.head(); p.drawTabs(); if ((rec.item.sub || {}).st !== p.st && !p.timer && !p.busy) p.ask(); }
+  // The steps of one subagent, drawn into the box of its opened card: its own chat as the main chat is drawn. One reader for each open card; it asks while the subagent works and stops when the card folds.
+  function subReader(box, rec) {
+    const p = {call: rec.item.id, task: st.task, turn: "", nodes: new Map(), full: new Map(), have: -1, timer: 0, busy: false, epoch: 0, st: "", data: null};
+    const feed = h("ol", {class: "lv-feed sc-feed"});
+    const empty = h("p", {class: "sc-empty"}, t("desk.live.reading"));
+    box.replaceChildren(feed, empty);
+    p.poke = function (item) {  // the row of the main feed changed: its item is the newest word on the subagent's state
+      if (((item.sub || {}).st || "") !== p.st && !p.timer && !p.busy) p.ask();
     };
     p.ask = function () {
-      if (box.hidden && p.data) return;
       if (document.hidden) { if (!p.timer) p.timer = inFront(() => { p.timer = 0; p.ask(); }, 0); return; }  // 1.9.x: a hidden page asks nothing; it asks when it shows again
       if (p.busy) return;
       p.busy = true;
-      const epoch = p.epoch, call = p.call;
-      SERVE.post("/api/live", {task: p.task, sub: {call, have: p.have}}).then((answer) => {
+      const epoch = p.epoch;
+      SERVE.post("/api/live", {task: p.task, sub: {call: p.call, have: p.have}}).then((answer) => {
         if (epoch !== p.epoch) return;
         p.take(answer && answer.sub);
       }, (error) => {
@@ -500,9 +516,8 @@ const LIVE = (function () {
       }).then(() => {
         if (epoch !== p.epoch) return;
         p.busy = false;
-        const item = p.list.find((one) => one.id === p.call) || {};
-        const going = ["run", "wait"].includes((item.sub || {}).st) || ["run", "wait"].includes(p.st);
-        if (!box.hidden && going) p.timer = inFront(() => { p.timer = 0; p.ask(); }, SA_WAIT);
+        const going = ["run", "wait"].includes(((rec.item || {}).sub || {}).st) || ["run", "wait"].includes(p.st);
+        if (going) p.timer = inFront(() => { p.timer = 0; p.ask(); }, SA_WAIT);
       });
     };
     p.take = function (data) {
@@ -512,39 +527,37 @@ const LIVE = (function () {
       }
       p.data = data; p.st = data.st || "";
       p.turn = data.turn || "";
-      if (data.items.some((item) => item.same && !p.full.has(item.id))) { p.have = -1; return; }  // a stub of an item the panel does not have: ask for all next time
+      if (data.items.some((item) => item.same && !p.full.has(item.id))) { p.have = -1; return; }  // a stub of an item the card does not have: ask for all next time
       for (const item of data.items) if (!item.same) p.full.set(item.id, item);
       p.have = typeof data.n === "number" ? data.n : -1;
       const ids = data.items.map((item) => item.id).filter((id) => p.full.has(id));
       const keep = new Set(ids);
-      for (const [id, rec] of p.nodes) if (!keep.has(id)) { unwatch(rec); rec.el.remove(); p.nodes.delete(id); }
+      for (const [id, one] of p.nodes) if (!keep.has(id)) { unwatch(one); one.el.remove(); p.nodes.delete(id); }
       let expected = feed.firstChild;
       for (const id of ids) {
         const item = p.full.get(id);
-        if (item.k === "me") { if (!p.nodes.has(id)) { const rec = {el: h("li", {class: "fi fi-text sa-task", "data-id": id}, h("i", {class: "dot"}), h("div", {class: "fb"}, h("div", {class: "tx"}, item.text || ""))), item}; p.nodes.set(id, rec); } }
-        let rec = p.nodes.get(id);
-        if (!rec || rec.kind !== item.k && item.k !== "me") {
-          if (rec) { unwatch(rec); rec.el.remove(); }
-          rec = make(item, true, p.turn, p.call);
-          p.nodes.set(id, rec);
-          paint(rec, item);
-        } else if (item.k !== "me" && rec.item !== item) { rec.turn = p.turn; paint(rec, item); }
-        if (rec.el !== expected) feed.insertBefore(rec.el, expected); else expected = expected.nextSibling;
+        if (item.k === "me") { if (!p.nodes.has(id)) { const one = {el: h("li", {class: "fi sc-given", "data-id": id}, FACES.agentFace("sm"), h("div", {class: "sc-gb", title: t("desk.live.sa.given")}, item.text || "")), item}; p.nodes.set(id, one); } }
+        let one = p.nodes.get(id);
+        if (!one || one.kind !== item.k && item.k !== "me") {
+          if (one) { unwatch(one); one.el.remove(); }
+          one = make(item, true, p.turn, p.call);
+          p.nodes.set(id, one);
+          paint(one, item);
+        } else if (item.k !== "me" && one.item !== item) { one.turn = p.turn; paint(one, item); }
+        if (one.el !== expected) feed.insertBefore(one.el, expected); else expected = expected.nextSibling;
       }
+      groupSubs(feed.children);
       empty.hidden = ids.length > 0;
       if (!ids.length) setText(empty, t("desk.live.sa.none"));
-      p.head();
     };
-    p.shut = function () {
+    p.stop = function () {
       p.epoch += 1;
-      clearTimeout(p.timer); p.timer = 0; p.busy = false; p.call = "";
-      box.hidden = true;
-      document.body.classList.remove("sa-on");
-      if (p.back && p.back.isConnected) p.back.focus({preventScroll: true});
+      clearTimeout(p.timer); p.timer = 0; p.busy = false;
+      for (const one of p.nodes.values()) unwatch(one);
     };
-    p.reset = function () { if (!box.hidden) p.shut(); };
+    p.ask();
     return p;
-  })();
+  }
 
   // A call the gate stopped fails in the chat ("Run Shell Command failed"), and none of the three things it can be is a failure of the call itself (1.7.22, 1.7.24; F3 U7):
   // held, and its card waits in the outbox ("held": amber); approved, and the agent has not run it again ("approved"); or stopped by the gate before: held and not approved (`past`), or refused (`refused`: a call the gate never lets through).
@@ -756,7 +769,7 @@ const LIVE = (function () {
       if (first) setTimeout(() => first.focus({preventScroll: true}), 350);
       return;
     }
-    if (rec.item && rec.item.sub && rec.item.id) { PANEL.open(rec.item, rec.list ? rec.list() : [...st.nodes.values()].map((one) => one.item), rec.turn); return; }  // a subagent opens its panel
+    if (rec.item && rec.item.sub && rec.item.id && rec.card) { rec.card.toggle(); return; }  // a subagent's card opens its own steps where it stands
     if (!canOpen(rec)) return;
     rec.open = !rec.open;
     syncOpen(rec);
@@ -1059,6 +1072,7 @@ const LIVE = (function () {
     for (const node of nodes) {
       if (node !== expected) feed.insertBefore(node, expected); else expected = expected.nextSibling;
     }
+    groupSubs(feed.children);
     paintPending(data);
     paintSends(true);
     earlierLi.hidden = !(data && data.bound && ids.length && st.reach > 0) || Boolean(st.filter && st.filter !== "all");
@@ -1089,7 +1103,6 @@ const LIVE = (function () {
     return {
       open(item, from) {
         if (!box.isConnected) document.body.append(box);
-        PANEL.reset();
         body.replaceChildren(...[st.draw && item.blocks ? st.draw(item.blocks) : item.text, item.cut ? h("p", {class: "thk-cut"}, t("desk.live.cut")) : null].flat(Infinity).filter(Boolean));
         back = from || document.activeElement;
         box.hidden = false;
@@ -2014,7 +2027,6 @@ const LIVE = (function () {
         st.task = info.task; st.atEnd = undefined; st.rev = ""; st.data = null; st.fails = 0; st.turn = "";
         forget();
         st.arriveDue = true; shutFind();
-        PANEL.reset();
         show(null);
       }
       if (typeof ROUNDS !== "undefined") { if (!info.off) roundsHere(ROUNDS.node); ROUNDS.follow(info.task); }
@@ -2058,16 +2070,15 @@ const LIVE = (function () {
     },
     drawing(draw) { st.draw = draw; },
     // A static list of finished items (an opened round, rounds.js): drawn as the feed is, and nothing in it acts on the running chat. The person's own message is not in it (the round has its own prompt line).
-    draw(items, turn) {
+    draw(items, turn, skip) {  // `skip`: the call ids whose subagent is drawn as a card of its own by the caller (the rounds, from Copilot's events): their rows are not drawn twice
       const list = h("ol", {class: "lv-feed lv-static"});
-      const shown = [], recs = [];
+      const recs = [];
       for (const item of items || []) {
         if (!item || item.k === "me" || !item.id) continue;
+        if (item.sub && skip && skip.has(item.id)) continue;
         const done = Object.assign({}, item, {live: false, run: false, st: item.st === "run" ? "done" : item.st});
         if (done.sub) done.sub = Object.assign({}, done.sub, {st: done.sub.st === "run" || done.sub.st === "wait" ? "done" : done.sub.st});
-        shown.push(done);
         const rec = make(done, true, turn);
-        rec.list = () => shown;  // the panel's tabs: the subagents of this round
         paint(rec, done);
         recs.push(rec);
       }
@@ -2076,7 +2087,7 @@ const LIVE = (function () {
       for (const rec of recs) { if (!isStep(rec)) continue; counts.all += 1; for (const name of facetsOf(rec)) counts[name] += 1; }
       let on = "all";
       const show = () => {
-        if (on === "all") { for (const rec of recs) if (rec.el) rec.el.hidden = false; list.replaceChildren(...fold(recs, false, new Map())); return; }
+        if (on === "all") { for (const rec of recs) if (rec.el) rec.el.hidden = false; list.replaceChildren(...fold(recs, false, new Map())); groupSubs(list.children); return; }
         const out = [];
         let hidden = 0;
         const flush = () => { if (hidden) out.push(h("li", {class: "fi lv-hid"}, hidden === 1 ? t("desk.live.filter.hidden.one") : t("desk.live.filter.hidden", {n: hidden}))); hidden = 0; };
@@ -2086,6 +2097,7 @@ const LIVE = (function () {
         }
         flush();
         list.replaceChildren(...out);
+        groupSubs(list.children);
       };
       show();
       if (counts.all < 2) return list;
@@ -2097,6 +2109,9 @@ const LIVE = (function () {
       });
       return h("div", {class: "lv-round"}, h("div", {class: "lv-tools lv-tools-static", role: "toolbar", "aria-label": t("desk.live.filter.label")}, chips), list);
     },
+    // 1.9.5: the card of a subagent for a caller that has the steps itself (the rounds): `spec` is `saCard`'s paint spec, `open(box)` draws the steps into the box of the opened card.
+    subCard(spec) { const card = saCard({open: spec.open}); card.paint(spec); return card; },
+    groupSubs,
     sent(uid) { sentOk.add(uid); paintSends(false); },  // 1.9.x: the server said ok to a message of the reply box (see paintSends)
     visible(on) { const was = root.hidden; root.hidden = !on; if (on && was) st.arriveDue = true; if (on) kick(); },
   };

@@ -267,14 +267,20 @@ class PageTests(unittest.TestCase):
         self.assertIn("finite(Date.parse(item.at))", js)  # a running time needs a start: no "NaN d NaN h"
 
     def test_a_subagent_call_is_a_card_inside_the_round_that_called_it(self) -> None:
-        js, css = source("rounds.js"), source("rounds.css")
-        for part in ("function subCard(sub, key)", "FACES.agentFace(\"sm\")", "found.subs.map((sub, i) => subCard(sub, n + \"-s\" + i))", "LIVE.draw(sub.items, sub.turn)",
-                     'item.subs ? h("span", {class: "rd-badge"}', "sub.effort", "desk.rounds.sub.none"):
+        js, css, live, livecss = source("rounds.js"), source("rounds.css"), source("live.js"), source("live.css")
+        for part in ("function subCard(sub, key)", "FACES.agentFace(\"sm\")", "subGroups(subs, subs.map((sub, i) => subCard(sub, n + \"-s\" + i)))", "LIVE.draw(sub.items, sub.turn)",
+                     'item.subs ? h("span", {class: "rd-badge"}', "effort: sub.effort", "desk.rounds.sub.none", "LIVE.subCard({"):
             self.assertIn(part, js)
-        for rule in (".rd-sub{", ".rd-sub>summary{", ".rd-mod,.rd-subname{", ".rd-subin{", ".rd-badge{"):
+        for rule in (".rd-badge{",):
             self.assertIn(rule, css)
-        for language in ("en", "zh"):  # the three short labels are in both languages
-            for key in ("desk.rounds.sub.one", "desk.rounds.sub.many", "desk.rounds.sub.none"):
+        for part in ("function saCard(opts)", "function saModel(model, effort)", "modelLabel(model, \"\", true)", "function groupSubs(nodes)", "function subReader(box, rec)", "subCard(spec)"):  # 1.9.5: ONE card in Live and in Earlier rounds
+            self.assertIn(part, live)
+        for rule in (".sc-card{", ".sc-card.sc-fail{", ".sc-mod{", ".sc-in{", ".sa-first::before{"):
+            self.assertIn(rule, livecss)
+        self.assertNotIn("const PANEL = (function", live)  # no side panel over the page: the card opens where it stands
+        self.assertNotIn(".rd-sub{", css)
+        for language in ("en", "zh"):  # the short labels are in both languages
+            for key in ("desk.rounds.sub.one", "desk.rounds.sub.many", "desk.rounds.sub.none", "desk.live.sa.once", "desk.live.sa.model.none", "desk.live.sa.effort"):
                 self.assertIn(key, messages.table(language))
         self.assertNotIn("Task folder", js)  # no row of the list is made for a worker's message: the server nests it
 

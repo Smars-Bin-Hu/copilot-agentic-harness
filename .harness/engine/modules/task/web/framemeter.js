@@ -80,12 +80,12 @@ const FRAMES = (function () {
       lines.push(h("span", {}, t("ui.frames.running", {left: state.left})));
     } else {
       if (state.done) {
-        lines.push(h("span", {class: "fm-n"}, t("ui.frames.p50", {ms: ms(state.done.p50)})), h("span", {class: "fm-n"}, t("ui.frames.p95", {ms: ms(state.done.p95)})), h("span", {class: "fm-n"}, t("ui.frames.slow", {slow: state.done.slow, frames: state.done.frames, limit: SLOW_MS})));
-        if (!state.scrolled) lines.push(h("span", {class: "fm-note"}, t("ui.frames.noscroll")));
+        lines.push(h("span", {class: "pfm-n"}, t("ui.frames.p50", {ms: ms(state.done.p50)})), h("span", {class: "pfm-n"}, t("ui.frames.p95", {ms: ms(state.done.p95)})), h("span", {class: "pfm-n"}, t("ui.frames.slow", {slow: state.done.slow, frames: state.done.frames, limit: SLOW_MS})));
+        if (!state.scrolled) lines.push(h("span", {class: "pfm-note"}, t("ui.frames.noscroll")));
       } else {
-        lines.push(h("span", {class: "fm-note"}, t("ui.frames.hint", {seconds: SECONDS})));
+        lines.push(h("span", {class: "pfm-note"}, t("ui.frames.hint", {seconds: SECONDS})));
       }
-      const start = h("button", {type: "button", class: "fm-go"}, state.done ? t("ui.frames.again") : t("ui.frames.start"));
+      const start = h("button", {type: "button", class: "pfm-go"}, state.done ? t("ui.frames.again") : t("ui.frames.start"));
       start.addEventListener("click", () => run(draw));
       lines.push(start);
     }
@@ -93,7 +93,7 @@ const FRAMES = (function () {
   }
 
   function open() {
-    panel = h("div", {class: "fm", role: "status"});
+    panel = h("div", {class: "pfm", role: "status"});
     document.body.append(panel);
     draw({});
   }

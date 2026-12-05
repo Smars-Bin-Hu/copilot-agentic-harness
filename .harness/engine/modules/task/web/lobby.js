@@ -128,6 +128,40 @@ const Lobby = (function () {
     return group;
   }
 
+  // --- robots out of view do not move (1.9.7) ------------------------------------------------------------------------------------------
+  // Every robot is an SVG whose parts are animated by transform on the main thread (lobby.css): 50 of them cost most of a slow computer's page. One IntersectionObserver marks a robot
+  // that is out of the window with data-lb-off (lobby.css pauses its animations; a pause keeps the pose, so it goes on from where it stopped). The window is taller by 240 px above and
+  // below, so a robot moves again before it comes into sight. An attribute, not a class: update() writes the class of a robot again when its pose changes.
+  // A robot is watched from its drawing (`robot`); it is let go when it has left the page (the observer says so when it goes), and nothing is changed where there is no IntersectionObserver.
+  const OFFSCREEN_MARGIN = "240px 0px";
+  const watched = new Set();
+  let watcher = null;
+  // let go of a drawing that was in the page and is not now, or one that was never put in the page within 5 s (the observer says nothing when a robot that was already out of view is removed, so this also runs when one is added)
+  function letGo() {
+    const now = Date.now();
+    for (const node of Array.from(watched)) {
+      if (!node.isConnected && (node.__lbSeen || now - node.__lbBorn > 5000)) { watcher.unobserve(node); watched.delete(node); }
+    }
+  }
+  function watchChange(entries) {
+    for (const entry of entries) {
+      const node = entry.target;
+      if (!node.isConnected) continue;
+      node.__lbSeen = true;
+      if (entry.isIntersecting) node.removeAttribute("data-lb-off"); else node.setAttribute("data-lb-off", "");
+    }
+    letGo();
+  }
+  function watch(node) {
+    if (typeof IntersectionObserver === "undefined") return;
+    if (!watcher) watcher = new IntersectionObserver(watchChange, {rootMargin: OFFSCREEN_MARGIN});
+    if (watched.size >= 64) letGo();
+    node.__lbBorn = Date.now();
+    watched.add(node);
+    watcher.observe(node);
+  }
+  // --- end of: robots out of view -----------------------------------------------------------------------------------------------------
+
   function robot(pose, kind, delay) {
     const root = svg("svg", {viewBox: "0 0 100 130", class: "lb-bot lb-pose-" + pose, style: "--d:" + delay + "s", "aria-hidden": "true"});
     root.append(svg("g", {class: "lb-shadow"}, svg("ellipse", {cx: 50, cy: 123, rx: 22, ry: 4})));
@@ -150,6 +184,7 @@ const Lobby = (function () {
     body.append(svg("g", {class: "lb-spin"}, svg("circle", {cx: 80, cy: 14, r: 9})));  // 1.8.5: shown while the agent is starting (lobby.css)
     root.append(body);
     root._mark = mark;
+    watch(root);
     return root;
   }
 
@@ -533,5 +568,5 @@ const Lobby = (function () {
     return {node: scene, update, hide};
   }
 
-  return {create, robot};  // `robot`: the flat robot, for the pet of the super agent view (pet.js) and its avatars (super.js)
+  return {create, robot, watching: () => watched.size};  // `watching`: how many drawings are watched for being out of view (the lab and the tests read it); `robot`: the flat robot, for the pet of the super agent view (pet.js) and its avatars (super.js)
 })();

@@ -147,6 +147,9 @@ a.lb-name:hover{text-decoration:underline;text-underline-offset:3px}
 .lb-pose-closed .lb-shadow{opacity:0}
 @keyframes lbcharge{0%,100%{opacity:.25}50%{opacity:1}}
 @keyframes lbswing{0%,100%{transform:rotate(-12deg)}50%{transform:rotate(14deg)}}
+/* 1.9.7: a robot out of the window does not move (lobby.js `watch` sets data-lb-off, 240 px before it is in sight). A pause keeps the pose and the place in a one-time pop, so it goes on from there.
+   It is an attribute: update() writes the class of a robot again when its pose changes. !important: a pose's `animation:` shorthand sets the play state, and some are written with more weight. */
+.lb-bot[data-lb-off],.lb-bot[data-lb-off] *{animation-play-state:paused!important}
 @media (prefers-reduced-motion:reduce){.lb-scene *{animation:none!important;transition:none!important}.lb-docked:hover,.lb-docked:focus{transform:none}}
 
 .lb-elsewhere{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0}.lb-elsewhere[hidden]{display:none}

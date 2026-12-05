@@ -881,6 +881,7 @@
   "promote.summary.pushed": "{name}：已提交（{commit}），并推到 {remote} 上的 {branch}。",
   "promote.summary.committed": "{name}：已提交到 {branch}（{commit}）；没有远端，没有推送。",
   "promote.summary.failed": "{name}：已提交到 {branch}（{commit}）；推送失败：{error}",
+  "promote.summary.secret": "{name}：已提交到 {branch}（{commit}）；没有推送：{places} 里有像密钥的东西",
   "promote.summary.local": "{name}：已提交到 {base_ref}（{commit}）；没有远端。",
   "task.waiting.accept.pushed": "Pushed · 等你 Accept",
   "task.waiting.accept.committed": "Committed · 等你 Accept",

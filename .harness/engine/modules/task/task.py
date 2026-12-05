@@ -1099,6 +1099,8 @@ def promoted_summary(result: Dict[str, Any], record: Dict[str, Any]) -> str:
             lines.append(say("promote.summary.local", name=repo["name"], base_ref=repo["base_ref"], commit=commit))
         elif item.get("pushed"):
             lines.append(say("promote.summary.pushed", name=repo["name"], branch=result["branch"], remote=item.get("remote", ""), commit=commit))
+        elif item.get("secret"):
+            lines.append(say("promote.summary.secret", name=repo["name"], branch=result["branch"], commit=commit, places=messages.joined(item["secret"][:5])))
         elif item.get("push_error"):
             lines.append(say("promote.summary.failed", name=repo["name"], branch=result["branch"], commit=commit, error=item["push_error"]))
         else:

@@ -881,6 +881,7 @@
   "promote.summary.pushed": "{name}: committed ({commit}) and pushed to {branch} on {remote}.",
   "promote.summary.committed": "{name}: committed ({commit}) on {branch}; no remote, not pushed.",
   "promote.summary.failed": "{name}: committed ({commit}) on {branch}; the push failed: {error}",
+  "promote.summary.secret": "{name}: committed ({commit}) on {branch}; not pushed: something that looks like a secret is in {places}",
   "promote.summary.local": "{name}: committed ({commit}) onto {base_ref}; no remote.",
   "task.waiting.accept.pushed": "Pushed · waits for your Accept",
   "task.waiting.accept.committed": "Committed · waits for your Accept",

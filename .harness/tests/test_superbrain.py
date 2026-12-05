@@ -738,8 +738,8 @@ class TopAndUseTests(BrainCase):
         self.brain.ask("one")
         self.finish_with({"inputTokens": 127000, "outputTokens": 1000})
         top = self.brain.talk()["top"]
-        self.assertEqual((top["model"], top["name"], top["window"], top["turns"]), (superbrain.MODEL_ID, "Claude Haiku 5.5", 200000, 1))
-        self.assertEqual(top["context"], {"used": 128000, "window": 200000, "percent": 64.0})
+        self.assertEqual((top["model"], top["name"], top["window"], top["turns"]), (superbrain.MODEL_ID, "Claude Haiku 5.5", 192000, 1))  # 1.9.6 D14: no size named, the output limit (8000) is kept out of the window
+        self.assertEqual({k: top["context"][k] for k in ("used", "window", "percent")}, {"used": 128000, "window": 192000, "percent": 66.7})
         self.link.state["turns"][-1]["usage"]["contextUsage"] = {"tokenLimit": 1000000}  # the host's own window wins
         self.assertEqual(self.brain.talk()["top"]["context"]["window"], 1000000)
 

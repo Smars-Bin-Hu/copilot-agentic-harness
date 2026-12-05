@@ -4652,7 +4652,7 @@
   "desk.live.sa.once": "{n} 个同时在跑",
   "desk.live.sa.model.none": "模型未知",
   "desk.live.sa.model.none.tip": "Copilot 没有记下这个 subagent 用的模型。",
-  "desk.live.sa.effort": "thinking effort {effort}",
+  "desk.live.sa.effort": "思考强度 {effort}",
   "desk.live.sa.agent": "Subagent",
   "desk.live.sa.given": "交给它的话",
   "board.win.rail.more": "还有 {n} 个",

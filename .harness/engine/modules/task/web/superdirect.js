@@ -39,7 +39,7 @@ const SUPERDIRECT = (function () {
   // The checks the server set: "Checks: 2." now, or "Checks: 2, on once the task is open." when the board holds them until then. `found`: the answer of `send`.
   const checksWord = (found) => (found && Number.isInteger(found.checks) ? " " + t("super.direct.checks", {n: found.checks}) : found && Number.isInteger(found.checks_pending) ? " " + t("super.direct.checks.pending", {n: found.checks_pending}) : "");
   const receipt = (how, task, found) => t(howOf(how)[0], {task}) + checksWord(found);  // "Sent to X." a line of the thread
-  const howWord = (how, found) => t(howOf(how)[1]) + (found && Number.isInteger(found.checks) ? " \u00b7 " + t("super.direct.short.checks", {n: found.checks}) : found && Number.isInteger(found.checks_pending) ? " \u00b7 " + t("super.direct.short.checks", {n: found.checks_pending}) : "");  // "Sent": the end of a card's receipt
+  const howWord = (how, found) => t(howOf(how)[1]) + (found && Number.isInteger(found.checks) ? " \u00b7 " + t("super.direct.short.checks", {n: found.checks}) : found && Number.isInteger(found.checks_pending) ? " \u00b7 " + t("super.direct.short.checks", {n: found.checks_pending}) : "") + (found && found.model === "host" ? " \u00b7 " + t("super.direct.short.host") : "");  // "Sent": the end of a card's receipt; 1.9.6 (D14): a new chat the host lists no model for says the host chose
   const refusal = (task, why, error) => t("super.direct.refused", {task, why: whyText(why, error)});
 
   // ---------- the options (shared by every menu on the page) ----------

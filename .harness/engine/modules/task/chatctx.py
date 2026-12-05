@@ -1,10 +1,10 @@
 """How full the context of a chat is (1.6, B78). The same figures VS Code draws for these chats, read from its source and checked against a real chat on 2026-11-01.
 
 Used: `usage.inputTokens + usage.outputTokens` of the turn that runs (`chat/usage` keeps the newest there), else of the last turn that ended. Both numbers must be there.
-Window: `usage.contextUsage.tokenLimit` when the turn carries one. Else what VS Code works out for the model: `min(maxContextWindow, contextSize + maxOutputTokens)`, or `maxContextWindow` for a
-model with no `contextSize`. The size is the one the newest message named, else the model's default. VS Code's own bar reads the size chosen in its model picker, which is not in the protocol:
-for a chat whose messages named no size the two differ, and the board's figure is the one the chat runs with (Copilot's record of such a chat says `contextTier: long_context`).
-Reserved: `maxOutputTokens` less what the call wrote, over the window: the part VS Code draws striped.
+Window: `usage.contextUsage.tokenLimit` when the turn carries one. Else the prompt limit Copilot itself works with (`maxPromptTokens` of its record, 1.9.6 D14): `min(contextSize, maxContextWindow - maxOutputTokens)`
+for the size the newest message that named one asked for, or `maxContextWindow - maxOutputTokens` for a model with no size named (a 200K chat is 200,000; a 1M model with no size 872,000). The output limit is
+not part of it (VS Code's bar adds it: 328K for a 200K chat, which the board showed as "328K" and, after `/compact`, as "1M"). A message that names no model (`/compact`, a plain send) changes no window.
+Reserved: `maxOutputTokens` less what the call wrote, in tokens (`reserved_tokens`), for the hover: it is not inside the window.
 No window or no usage: `None`, which the page shows as empty, never as 0.
 
 What the context holds (`parts`) is `usage._meta.contextAttribution` of the newest model call, drawn as VS Code does: each entry's share of `totalTokens` (a rounded percent), scaled to how full the
@@ -37,8 +37,8 @@ def chosen_size(state: Dict[str, Any], model: str) -> Optional[int]:
     """The `contextSize` the newest message that names `model` asked for; None: it asked for none."""
     for message in messages(state):
         chosen = message.get("model") if isinstance(message.get("model"), dict) else {}
-        if str(chosen.get("id") or "") not in ("", model):
-            continue
+        if str(chosen.get("id") or "") != model:
+            continue  # 1.9.6 (D14): another model, or none named (`/compact`, a plain send): the size of the message before counts
         size = number((chosen.get("config") if isinstance(chosen.get("config"), dict) else {}).get("contextSize"))
         return int(size) if size else None
     return None
@@ -50,7 +50,7 @@ def window_of(usage: Dict[str, Any], limits: Dict[str, Dict[str, int]], size: Op
 
 
 def meter(state: Dict[str, Any], limits: Dict[str, Dict[str, int]]) -> Optional[Dict[str, Any]]:
-    """`{used, window, percent}` (percent with one decimal, not capped), and `reserved` (percent) when the output limit is known; or None when the chat has no usage yet or the window is not known."""
+    """`{used, window, percent}` (percent with one decimal, not capped), and `reserved_tokens` when the output limit is known; or None when the chat has no usage yet or the window is not known."""
     usage = newest_usage(state or {})
     if usage is None:
         return None
@@ -62,17 +62,18 @@ def meter(state: Dict[str, Any], limits: Dict[str, Dict[str, int]]) -> Optional[
     out: Dict[str, Any] = {"used": used, "window": window, "percent": round(used * 100.0 / window, 1)}
     output = (limits.get(model) or {}).get("output")
     if output:
-        out["reserved"] = round(max(0.0, output - number(usage["outputTokens"])) * 100.0 / window, 1)
+        out["reserved_tokens"] = int(max(0.0, output - number(usage["outputTokens"])))  # not inside the window since 1.9.6 (D14): the hover says how much the model keeps for its answer
     return out
 
 
 def capacity(model: str, limits: Dict[str, Dict[str, int]], size: Optional[int] = None) -> Optional[int]:
-    """The context window of `model` with the context size `size` (None: the model's default): as VS Code works it out. None when the model is not known."""
+    """The prompt limit of `model` with the context size `size` (None: the model's default): `maxPromptTokens` as Copilot's record says it (1.9.6, D14). None when the model is not known."""
     found = limits.get(str(model or ""))
     if not found:
         return None
+    room = max(0, found["window"] - found.get("output", 0)) or found["window"]  # the output limit is kept out of the window; a model that lists none: its window
     size = size or found.get("size")
-    return min(found["window"], size + found.get("output", 0)) if size else found["window"]
+    return min(room, size) if size else room
 
 
 def messages(state: Dict[str, Any]) -> List[Dict[str, Any]]:

@@ -131,7 +131,7 @@ class BranchTests(DirectCase):
         self.assertEqual(len(self.vs.made), 1)
         made = self.vs.made[0]
         self.assertEqual(made["plan"]["name"], task_ops.name_of(TASK))  # bound to the task at once
-        self.assertEqual(made["text"], "/harness-my-task Go on with the task " + task_ops.name_of(TASK) + ".\n\ndo the thing")
+        self.assertTrue(made["text"].startswith("/harness-my-task Go on with the task " + task_ops.name_of(TASK) + ".\n\ndo the thing\n\nWhere the task stands now"))  # 1.9.6 (D14): the board's own way (`placed`), with the head start of the files
         self.assertEqual(self.vs.sent, [])  # the person stays in the super view
 
     def test_a_new_chat_is_wanted_while_the_old_one_is_idle_or_in_error(self) -> None:
@@ -192,7 +192,7 @@ class TextTests(DirectCase):
         self.assertEqual(self.vs.sent[1]["text"], big.strip())
         self.vs.bound_ok = False
         self.post({"text": words})
-        self.assertTrue(self.vs.made[0]["text"].endswith("\n\n" + words))
+        self.assertIn("\n\n" + words + "\n\nWhere the task stands now", self.vs.made[0]["text"])
 
     def test_zh_puts_the_mark_first_en_does_not(self) -> None:
         self.post({"text": "hello", "lang": "zh"})
@@ -270,11 +270,11 @@ class FilesAndRecordTests(DirectCase):
         self.vs.bound_ok = False
         self.post({"text": "three"})
         lines = self.sent_lines()
-        self.assertEqual([(line["kind"], line["by"], line["text"][-5:]) for line in lines], [("send", "super", "one"[-5:]), ("queue", "super", "two"[-5:]), ("new-chat", "super", "three")])
+        self.assertEqual([(line["kind"], line["by"], line["text"][-5:] if line["kind"] != "new-chat" else "three" in line["text"]) for line in lines], [("send", "super", "one"[-5:]), ("queue", "super", "two"[-5:]), ("new-chat", "super", True)])
         self.assertEqual(lines[0]["model"]["id"], "m1")
         self.assertEqual(lines[2]["chat"], "c2")
         found = task_ops.read(self.root, TASK)
-        self.assertEqual([event["what"] for event in found["events"][-3:]], ["send", "queue", "new-chat"])
+        self.assertEqual([event["what"] for event in found["events"][-4:] if event["what"] != "board-new"], ["send", "queue", "new-chat"])  # `placed` notes the new chat it made
 
     def test_a_message_that_went_is_not_an_error_when_the_record_cannot_be_written(self) -> None:
         path = chatsend.sent_file(self.root, TASK)

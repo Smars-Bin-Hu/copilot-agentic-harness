@@ -424,9 +424,45 @@ def pick(root: Path, link: Any, task: str, data: Optional[Dict[str, Any]], fresh
                                                 "switch_credits": None, "later": "", "cache": None, "history": None}  # the message goes as before, and the record says the choice was not made
 
 
+def kind_default(root: Path, link: Any, data: Optional[Dict[str, Any]], held: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+    """1.9.6 (D14, Q8): the default of this kind of task as a message names it: level 0 on the host's list (dev: Sonnet, medium thinking, 200K window; qa: Haiku). None when the host lists no model of
+    the kind's tier (or no list yet): nothing is guessed. Never raises."""
+    try:
+        held = held if held is not None else rules(root)
+        facts = collect_live(root, link, "", {"kind": (data or {}).get("kind")}, True, held)
+        found = thinklevel.decide(0, facts, held)
+        return None if found["reason"] == "no_models" else message_model(found, facts)
+    except Exception:  # noqa: BLE001 - a helper: no default is named
+        return None
+
+
+def new_chat_model(root: Path, link: Any, task: str, data: Optional[Dict[str, Any]], wanted: Optional[Dict[str, Any]] = None) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]], str]:
+    """1.9.6 (D14): the model of a chat the board makes, `(message.model, the decision to record or None, where it came from)`. One function for every place that makes a chat (Super's reply to a task with
+    no chat, the board's own new chat, Go on in a new chat, reopen, a one-click skill on a task, New task). In this order: what the person picked (`wanted`); mode `harness`: the level of the task
+    on a fresh chat; the task's own model (`chat.model`); the default of this kind of task (`kind_default`). `source` is `picked`, `level`, `own`, `kind` or `none`: the host lists nothing to name,
+    nothing is guessed, and the page says so (the host chooses). Never raises."""
+    if wanted:
+        return wanted, None, "picked"
+    think: Optional[Dict[str, Any]] = None
+    try:
+        if mode(root) == "harness":
+            model, think = pick(root, link, task, data, fresh=True)
+            if model and think and think.get("reason") not in ("no_models", "failed"):
+                return model, think, "level"
+        own = chatsend.model_of(data or {})
+        if own:
+            return own, think, "own"
+        default = kind_default(root, link, data)
+        return default, think, "kind" if default else "none"
+    except Exception:  # noqa: BLE001 - a helper: the chat is made with no model named, and the page says so
+        return None, None, "none"
+
+
 def plan_new(root: Path, link: Any, plan: Dict[str, Any], wanted: Any) -> None:
     """The New task form: the model of the first message from the level the person set there (`plan["think"]`, kept on the task once it exists). Mode `me`: the plan keeps the model the form named."""
     if mode(root) == "me":
+        if not plan.get("model"):  # 1.9.6 (D14): a new chat always has a model: the default of the kind when the form named none
+            plan["model"] = kind_default(root, link, {"kind": plan.get("kind")})
         return
     try:
         held = rules(root)
@@ -437,6 +473,8 @@ def plan_new(root: Path, link: Any, plan: Dict[str, Any], wanted: Any) -> None:
             plan.update(model=message_model(found, facts), keep_model=False)  # not kept as the task's own model: the level decides each message
     except Exception:  # noqa: BLE001 - the task is still made, on the model the plan had
         plan["think"] = thinklevel.level_of(wanted)
+        if not plan.get("model"):
+            plan["model"] = kind_default(root, link, {"kind": plan.get("kind")})
 
 
 def view(root: Path, link: Any, task: str, data: Optional[Dict[str, Any]], fresh: bool = False) -> Dict[str, Any]:

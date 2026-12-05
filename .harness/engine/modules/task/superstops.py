@@ -160,7 +160,7 @@ def _step(brain: Any) -> None:
     now = brain.now().timestamp()
     stops: Stops = brain.stops
     with brain.lock:
-        rec = brain.load()
+        rec = brain.load_round()  # 1.9.6 (D11): the record the round already read, when it is inside one
         moved = brain.sync(rec)
         if read(brain, rec) or moved:
             brain.save(rec)

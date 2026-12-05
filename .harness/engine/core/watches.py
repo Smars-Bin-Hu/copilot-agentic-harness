@@ -29,7 +29,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from . import config, redact, tasks
+from . import config, meter, redact, tasks
 from .state import atomic_write, state_lock
 
 FILE = Path(".task") / "watches.json"
@@ -320,6 +320,7 @@ def all_tasks(root: Path) -> List[str]:
     out = []
     for folder in tasks.folders(root):
         name = Path(str(folder)).name
+        meter.look("tasks")  # 1.9.6 (D11): one look for each task
         if (folder_of(root, name) / FILE).exists():
             out.append(name)
     return out

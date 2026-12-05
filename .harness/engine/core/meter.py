@@ -84,6 +84,42 @@ def add(name: str, seconds: float = 0.0, cpu: float = 0.0, n: int = 1, peak: Opt
         pass
 
 
+FS_PREFIX = "fs."  # 1.9.6 (D11): the rows `fs.<bucket>`: how many file looks (a read, a stat, a folder listing) a part of the board made, by who made them
+_where = threading.local()  # the bucket a block of this thread asked for (`looking`)
+
+
+class _Looking:
+    __slots__ = ("bucket", "before")
+
+    def __init__(self, bucket: str) -> None:
+        self.bucket = bucket
+        self.before: Optional[str] = None
+
+    def __enter__(self) -> "_Looking":
+        self.before = getattr(_where, "bucket", None)
+        _where.bucket = self.bucket
+        return self
+
+    def __exit__(self, *_exc: Any) -> None:
+        _where.bucket = self.before
+
+
+def looking(bucket: str) -> Any:
+    """`with meter.looking("hoststale"):` every file look the low-level helpers (`look` without `force`) count in this thread, inside the block, goes to `fs.<bucket>`. Off: nothing is made."""
+    return _Looking(bucket) if _on else _NOTHING
+
+
+def look(bucket: str, n: int = 1, force: bool = False) -> None:
+    """Count `n` file looks (a read, a stat, a listing). A helper that every part uses (the file cache, the tree watch) passes its own name (`cache`, `rest`), which a surrounding `looking` block replaces;
+    a part that counts for itself (`super`, `version`, `request`) passes `force`. Only a count: no time, no path. Off: returns at once. Never raises."""
+    if not _on or n <= 0:
+        return
+    try:
+        add(FS_PREFIX + ((None if force else getattr(_where, "bucket", None)) or bucket), 0.0, 0.0, n)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 class _Timed:
     __slots__ = ("name", "wall", "cpu")
 

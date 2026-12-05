@@ -728,6 +728,7 @@ class Hub:
                 continue
             looked += 1
             try:
+                meter.look("tasks")  # 1.9.6 (D11): one look
                 info = os.stat(path)
                 sigs[key] = (owner, (info.st_mtime_ns, info.st_size), slow or sweep)
             except OSError:

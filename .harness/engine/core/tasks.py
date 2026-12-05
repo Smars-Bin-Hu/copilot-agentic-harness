@@ -16,7 +16,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from . import filecache
+from . import filecache, meter
 
 TASKS_DIR = ".workspace/sandbox/tasks"
 # What kind of work a task is (it decides what "done" means) and how many files it gets.
@@ -52,6 +52,7 @@ def folders(root: Path) -> list:
 
 def _folders(root: Path) -> list:
     directory = root / TASKS_DIR
+    meter.look("tasks", 2)  # 1.9.6 (D11): the folder is looked at and listed
     if not directory.is_dir():
         return []
     with os.scandir(directory) as scanned:  # 1.9.x: the entries' own type (no stat of each folder); the same names as `sorted(iterdir())` with `is_dir()` gave, and a listing that fails raises as it did

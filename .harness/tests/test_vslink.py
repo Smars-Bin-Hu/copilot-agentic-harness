@@ -1186,6 +1186,33 @@ class QuietLookTests(LinkCase):
         with mock.patch.object(host, "stale", side_effect=[True, False]):
             self.assertFalse(self.link.host_stale(), "the kept mark said stale, the files as they are say the host is current")
 
+    def test_the_full_check_of_a_stale_host_is_made_once_a_minute(self) -> None:
+        """1.9.6 (D11): the first check says stale at every look of the sweep; the one that reads the files of Local's settings is kept for STALE_RECHECK seconds."""
+        host = self.ready_host()
+        host.given = "an older mark"  # stale for the kept mark, and for the files
+        calls: List[int] = []
+        real = host.stale
+
+        def counted(kept: Any = None) -> bool:
+            if kept is None:
+                calls.append(1)
+            return real(kept)
+
+        clock = [1000.0]
+        with mock.patch.object(host, "stale", side_effect=counted), mock.patch.object(vslink.time, "monotonic", side_effect=lambda: clock[0]):
+            self.assertTrue(self.link.host_stale())
+            for _ in range(10):
+                clock[0] += 5.0
+                self.assertTrue(self.link.host_stale())
+            self.assertEqual(len(calls), 1, "ten looks in 50 seconds: one full check")
+            clock[0] += 20.0
+            self.assertTrue(self.link.host_stale())
+            self.assertEqual(len(calls), 2, "a minute later: again")
+            self.link.host_outdate()
+            self.assertIsNone(self.link.stale_checked, "a host that was told it is out of date is checked at once")
+            self.link.restart_host()
+            self.assertIsNone(self.link.stale_checked)
+
     def test_the_look_at_the_tasks_reads_only_the_open_ones_the_board_names(self) -> None:
         self.link.open_hint = lambda: []
         with counting_stats() as seen:

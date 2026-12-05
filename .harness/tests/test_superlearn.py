@@ -338,12 +338,31 @@ class LearnTurnTests(LearnCase):
         self.brain.learn_at = 0
         self.learn()
         self.assertEqual(self.sent(), 1)  # the chat ended a moment ago: not idle for 2 minutes
+        self.assertGreater(self.brain.learn_at, time.time() + 200)  # 1.9.6 (D11): an early return rests 5 minutes, it is not looked at again at every round
         rec = self.brain.load()
         for one in rec["exchanges"]:
             one["end_ts"] -= 600
         self.brain.save(rec)
+        self.brain.learn_at = 0
         self.learn()
         self.assertEqual(self.sent(), 2)
+
+    def test_a_page_that_is_not_open_reads_no_file_and_a_chat_that_is_not_ready_rests_five_minutes(self) -> None:
+        """1.9.6 (D11): the early returns do not make the thread read `learn.json` at every round."""
+        self.candidate()
+        self.brain.away.last = datetime.now(timezone.utc) - timedelta(minutes=10)
+        with mock.patch.object(superlearn, "load", side_effect=AssertionError("read")):
+            self.learn()  # the page was seen ten minutes ago: from memory, nothing read
+        self.assertEqual(self.brain.learn_at, 0.0)
+        self.brain.away.seen()
+        self.link.ready = False
+        before = time.time()
+        self.learn()
+        self.assertEqual(self.sent(), 0)
+        self.assertGreaterEqual(self.brain.learn_at, before + superlearn.RETRY_AFTER - 1)
+        with mock.patch.object(superlearn, "load", side_effect=AssertionError("read")):
+            self.learn()  # rests: no file at the next round
+        self.assertFalse(superlearn.wants(self.brain))
 
     def test_the_persons_queued_words_go_first(self) -> None:
         self.candidate()

@@ -368,7 +368,17 @@ class ApplyLocalTest(unittest.TestCase):
         self.assertEqual(self.board(True, [], []), ({"state": "restarted"}, [True]))
 
     def test_a_working_chat_waits(self) -> None:
-        self.assertEqual(self.board(True, ["task-a"], ["a chat"]), ({"state": "waiting", "busy": ["task-a", "a chat"]}, []))
+        self.assertEqual(self.board(True, ["task-a"], ["a chat"]), ({"state": "waiting", "busy": ["a chat"]}, []))  # 1.9.6: what the host says runs is asked first, from memory
+        self.assertEqual(self.board(True, ["task-a"], []), ({"state": "waiting", "busy": ["task-a"]}, []))  # a task the hook log says works, the host does not: its files are read, as before
+
+    def test_a_chat_the_host_says_runs_reads_no_task_file(self) -> None:
+        from modules.task import boardserve
+
+        looked: List[str] = []
+        link = type("L", (), {"host_stale": lambda self: True, "restart_host": lambda self: {}})()
+        fake = type("B", (), {"link": link, "working_tasks": lambda self: looked.append("files") or [], "other_chats": lambda self, names: ["a chat"]})()
+        self.assertEqual(boardserve.Board.apply_local(fake)["state"], "waiting")
+        self.assertEqual(looked, [])
 
 
 class EndHostTest(unittest.TestCase):

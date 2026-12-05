@@ -209,6 +209,80 @@ class CodeStampTests(unittest.TestCase):
         boardserve._STAMP = (0.0, "")
 
 
+class SparingLookTests(unittest.TestCase):
+    """1.9.6 (D11): the engine folder is walked once a minute, the user files are looked at once in two seconds."""
+
+    def test_the_engine_folder_is_walked_at_most_once_in_STAMP_EVERY_seconds(self) -> None:
+        import os
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as folder:
+            engine = Path(folder) / ".harness" / "engine"
+            engine.mkdir(parents=True)
+            code = engine / "a.py"
+            code.write_text("x = 1\n", encoding="utf-8")
+            os.utime(code, (1_800_000_000, 1_800_000_000))
+            boardserve._STAMP = (0.0, "")
+            self.addCleanup(setattr, boardserve, "_STAMP", (0.0, ""))
+            start = 5_000_000_000.0
+            with mock.patch.object(boardserve.time, "time", return_value=start):
+                first = boardserve.code_stamp(Path(folder))
+            os.utime(code, (1_800_100_000, 1_800_100_000))
+            with mock.patch.object(boardserve.time, "time", return_value=start + boardserve.STAMP_EVERY - 1):
+                self.assertEqual(boardserve.code_stamp(Path(folder)), first, "inside the minute: the one kept")
+            with mock.patch.object(boardserve.time, "time", return_value=start + boardserve.STAMP_EVERY + 1):
+                self.assertNotEqual(boardserve.code_stamp(Path(folder)), first, "after the minute: walked again")
+
+    def test_the_walk_counts_its_looks_as_version(self) -> None:
+        import tempfile
+        from pathlib import Path
+
+        from core import meter
+
+        with tempfile.TemporaryDirectory() as folder:
+            engine = Path(folder) / ".harness" / "engine"
+            (engine / "sub").mkdir(parents=True)
+            for name in ("a.py", "b.js", "sub/c.json", "skip.txt"):
+                (engine / name).write_text("x", encoding="utf-8")
+            boardserve._STAMP = (0.0, "")
+            self.addCleanup(setattr, boardserve, "_STAMP", (0.0, ""))
+            meter.enable(True)
+            self.addCleanup(meter.enable, False)
+            boardserve.code_stamp(Path(folder))
+            self.assertEqual(next(row["n"] for row in meter.snapshot()["rows"] if row["name"] == "fs.version"), 2 + 3)  # two folders, three files that count
+
+    def test_the_user_files_are_looked_at_once_in_two_seconds(self) -> None:
+        import shutil
+        from typing import List
+        from unittest import mock
+
+        board = boardserve.Board.__new__(boardserve.Board)
+        board.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, str(board.root), True)
+        board.user_seen = None
+        clock = [100.0]
+        stats: List[Any] = []
+        real = Path.stat
+
+        def counted(self: Path, *args: Any, **kwargs: Any) -> Any:
+            if self.name.startswith("user"):
+                stats.append(self.name)
+            return real(self, *args, **kwargs)
+
+        with mock.patch.object(boardserve.time, "monotonic", side_effect=lambda: clock[0]), mock.patch.object(Path, "stat", counted):
+            first = board.user_stamp()
+            looked = len(stats)
+            self.assertEqual(looked, 2)  # user.json and its override
+            clock[0] += 1.9
+            self.assertEqual(board.user_stamp(), first)
+            self.assertEqual(len(stats), looked, "inside two seconds: nothing asked of the disk")
+            clock[0] += 0.2
+            board.user_stamp()
+            self.assertEqual(len(stats), 2 * looked, "after two seconds: asked again")
+
+
 class ServeTests(ServeCase):
     def test_pack_for_colleagues_checks_first_lists_what_is_not_committed_and_commits_on_a_click(self) -> None:
         """1.7.38: the board checks the knowledge base before it asks for a folder, lists the changed files, and commits them for the person."""
@@ -443,10 +517,15 @@ class ServeTests(ServeCase):
         os.environ["HARNESS_ROOT"] = str(self.root)
         self.addCleanup(patch.stop)
         self.addCleanup(messages.reset)
+        self.assertEqual(boardserve.Board.USER_EVERY, 2.0)  # 1.9.6 (D11): the files are looked at once in two seconds, so a switch is served at most that late
+        patch_every = mock.patch.object(boardserve.Board, "USER_EVERY", 0.3)
+        patch_every.start()
+        self.addCleanup(patch_every.stop)
         for step, wanted in enumerate(("zh", "en"), 1):
             policy.write_text(json.dumps({**written, "language": wanted}), encoding="utf-8")
             stamp = time.time_ns() + step * 10**9  # a different time even when two writes fall in one tick
             os.utime(policy, ns=(stamp, stamp))
+            time.sleep(0.35)  # the window of the look at the files
             self.assertEqual(self.request("POST", "/api/status", {})[1]["language"], wanted)
             self.assertIn(f'<html lang="{wanted}">', self.request("GET", "/")[1]["text"])
 

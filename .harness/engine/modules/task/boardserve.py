@@ -243,24 +243,29 @@ def runner(root: Path, action: str, task: str) -> Callable[..., Dict[str, Any]]:
 
 
 _STAMP: Tuple[float, str] = (0.0, "")
+STAMP_EVERY = 60.0  # 1.9.6 (D11): seconds between two walks of the engine folder (some 380 files); the banner "this board runs older code" may be this late (the person accepted it, Q16)
 
 
 def code_stamp(root: Path) -> str:
     """When the newest file of the engine (code, pages, messages) was written, as `MM-DD HH:MM`. A release that is changed again without a new number (a block in
-    progress) is still told apart from what a running board loaded. Looked at at most once in 3 seconds."""
+    progress) is still told apart from what a running board loaded. Walked at the start of the board and then at most once in STAMP_EVERY seconds."""
     global _STAMP
     now = time.time()
-    if now - _STAMP[0] < 3 and _STAMP[1]:
+    if 0 <= now - _STAMP[0] < STAMP_EVERY and _STAMP[1]:
         return _STAMP[1]
     newest = 0.0
+    looks = 0
     try:
         for current, folders, files in os.walk(str(root / ".harness" / "engine")):
             folders[:] = [name for name in folders if name != "__pycache__"]
+            looks += 1
             for name in files:
                 if name.endswith((".py", ".js", ".css", ".html", ".json")):
+                    looks += 1
                     newest = max(newest, os.stat(os.path.join(current, name)).st_mtime)
     except OSError:
         pass
+    meter.look("version", looks, force=True)
     _STAMP = (now, time.strftime("%m-%d %H:%M", time.localtime(newest)) if newest else "")
     return _STAMP[1]
 
@@ -524,6 +529,7 @@ class Board:
         self.ready.bundle = self.bundle_job
         self.ready.started = self.version.split(" ")[0]  # 1.8.23: the release number only (the stamp moves with any edit)
         self.space = tasksize.Watch(root)  # how much room the task folders take, measured once an hour (1.6.109)
+        self.user_seen: Optional[Tuple[float, List[int]]] = None  # (when, the stamp) `user_stamp` found last
         self.who: Tuple[Any, str] = (None, "")  # (the stamp of the user files, the name) for `user_name`
         self.sweeping = threading.Event()  # set when the server stops: the thread that closes promoted tasks ends
 
@@ -542,14 +548,22 @@ class Board:
             self.who = (stamp, name)
         return name
 
+    USER_EVERY = 2.0  # seconds
+
     def user_stamp(self) -> List[int]:
-        """The times of `user.json` and its override: what the person may change while the board runs."""
+        """The times of `user.json` and its override: what the person may change while the board runs. Looked at at most once in USER_EVERY seconds (1.9.6, D11: a language switch is seen at most that late)."""
+        now = time.monotonic()
+        kept = self.user_seen
+        if kept is not None and 0 <= now - kept[0] < self.USER_EVERY:
+            return list(kept[1])
         stamp = []
         for path in (config.policies_dir(self.root) / "user.json", config.override_path(self.root, "user")):
+            meter.look("request", force=True)
             try:
                 stamp.append(path.stat().st_mtime_ns)
             except OSError:
                 stamp.append(0)
+        self.user_seen = (now, list(stamp))
         return stamp
 
     def serve_info(self, found: Dict[str, Any], refresh: int) -> Dict[str, Any]:
@@ -1504,10 +1518,14 @@ class Board:
     def apply_local(self) -> Dict[str, Any]:
         """H5: the board's agent host gets Local's tool folders, CA bundle and proxy only when it starts. After a change, restart it, but only while no chat works (a restart stops a running
         turn and a question that waits for the person): else say which work, and the sweep restarts it once they are done. `{state: same | restarted | waiting, busy}`."""
-        if not self.link.host_stale():
-            return {"state": "same"}
-        names = self.working_tasks()
-        busy = names + self.other_chats(names)
+        with meter.looking("hoststale"):  # 1.9.6 (D11): the file looks of this check are counted as the host's
+            if not self.link.host_stale():
+                return {"state": "same"}
+            busy = self.other_chats([])  # what the agent host says runs, from memory: no file of any task is read while a chat works
+            if busy:
+                return {"state": "waiting", "busy": busy}
+            names = self.working_tasks()
+            busy = names + self.other_chats(names)
         if busy:
             return {"state": "waiting", "busy": busy}
         self.link.restart_host()

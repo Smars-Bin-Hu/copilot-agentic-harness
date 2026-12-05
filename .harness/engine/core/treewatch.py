@@ -26,6 +26,8 @@ import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from . import meter
+
 RACY = 2.0  # seconds: a folder or a file changed this close before a walk began is not trusted to show its next change
 Found = Dict[str, Tuple[int, int]]
 Sig = Tuple[int, int, int, int, int]  # size, mtime ns, ctime ns, inode, device: what is compared for every path that is watched
@@ -46,6 +48,7 @@ def enabled() -> bool:
 def signature(path: str) -> Optional[Sig]:
     """The stat of `path`, or None when it is not there. Raises `OSError` for any other fault: the caller does the full walk."""
     try:
+        meter.look("rest")  # 1.9.6 (D11): one look
         info = os.stat(path)
     except (FileNotFoundError, NotADirectoryError):
         return None
@@ -134,6 +137,7 @@ class Tree:
             if mark(folder) is None:
                 return None
             try:
+                meter.look("rest")
                 with os.scandir(folder) as handle:
                     return list(handle)
             except OSError:

@@ -580,7 +580,7 @@
     const chat = view.chat, meter = meterOf(chat), on = optimizing();
     return {sig: JSON.stringify([meter, on, Boolean(chat && chat.bound)]), build: () => h("div", {class: "tk-facts"},
       h("div", {class: "st-head"}, meter ? t("desk.ctx.big", {percent: Math.round(meter.percent)}) : t("desk.ctx.label")),
-      meter ? [fact(t("desk.ctx.used"), t("desk.ctx.of", {used: bigK(meter.used), window: bigK(meter.window)})), keptTokens(meter) ? fact(t("desk.ctx.reserved"), bigK(keptTokens(meter))) : null] : h("p", {class: "set-tip"}, t("desk.ctx.none")),
+      meter ? [fact(t("desk.ctx.used"), t("desk.ctx.of", {used: bigK(meter.used), window: bigK(meter.window)})), keptTokens(meter) ? fact(t("desk.ctx.reserved"), bigK(keptTokens(meter))) : null] : h("p", {class: "set-tip"}, ctxNone(chat)),
       h("p", {class: "set-tip"}, t(on ? "desk.ctx.when.on" : "desk.ctx.when.off")), meter || chat && chat.bound ? h("p", {class: "set-tip"}, t("desk.ctx.click")) : null)};
   }
   // N6: the panel the ring opens (common.js `ctxPanelOf`, the same panel the ring of a list row opens): big percent, a bar, the tokens; Compact and New chat (primary when Harness cost optimization is off, secondary
@@ -682,7 +682,7 @@
     ui.ctx.set(open ? JSON.stringify([meter && [meter.percent, meter.used, meter.window], Boolean(chat && chat.bound)]) : "", () => (open ? [ringOf(Math.max(0, percentNow)), meter && percentNow >= 50 ? h("b", {class: "tk-cpct"}, Math.round(percentNow) + "%") : meter ? null : h("span", {class: "tk-cnone"}, "—")] : null));
     ui.ctx.node.hidden = !open;
     ui.ctx.node.className = "tk-ctx" + (meter ? " " + ctxClass(percentNow) : " none");
-    ui.ctx.node.setAttribute("aria-label", meter ? t("board.status.context", {percent: Math.round(meter.percent * 10) / 10, used: amount(meter.used), window: amount(meter.window)}) : t("desk.ctx.label") + ": " + t("desk.ctx.none"));
+    ui.ctx.node.setAttribute("aria-label", meter ? t("board.status.context", {percent: Math.round(meter.percent * 10) / 10, used: amount(meter.used), window: amount(meter.window)}) : t("desk.ctx.label") + ": " + ctxNone(chat));
   }
   // U2: while any connection is open to the agent (writes and runs stop asking you), an orange mark with how many; its hover lists them, a click opens This task.
   // --- the settings chips and the warning of the head (1.9.5, task-head.html) -------------------------------------------------------------------------------------

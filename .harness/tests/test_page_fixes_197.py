@@ -84,3 +84,20 @@ class PageFixes197(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SmallFixes197(unittest.TestCase):
+    """1.9.7, the last small items of the walk."""
+
+    def test_a5_the_seal_takes_the_place_of_the_state_word(self) -> None:
+        self.assertIn(".br-row.dz-box:not(.dz-narrow)>.st{visibility:hidden}", source("page.css"))
+
+    def test_the_ring_says_no_chat_only_when_there_is_none(self) -> None:
+        self.assertIn('const ctxNone = (chat) => t(chat && chat.bound ? "desk.ctx.unused" : "desk.ctx.none");', source("common.js"))
+        for name in ("board.js", "desk.js"):
+            self.assertNotIn('t("desk.ctx.none")', source(name), name)
+
+    def test_today_in_the_frame_opens_the_board_super(self) -> None:
+        self.assertIn("window.parent.TASKWIN ? window.parent : null", source("intent.js"))
+        self.assertIn("window.TASKWIN = TASKWIN;", source("taskwin.js"))
+        self.assertIn("window.SUPERDAY = SUPERDAY;", source("superday.js"))

@@ -356,6 +356,7 @@ html[data-theme="dark"],:where(.wb-root){--dz-yes:#3ecf8e;--dz-yes-ink:#06210f;-
 .dz-no>.seal{border-color:var(--dz-no);color:var(--dz-no)}
 .dz-narrow>.seal{display:none}
 .br-row.dz-box>.seal{--sy:-50%;right:442px;left:auto;top:50%;bottom:auto;font-size:12px;max-width:30%}
+.br-row.dz-box:not(.dz-narrow)>.st{visibility:hidden}  /* 1.9.7 (walk A5): the seal stands where the state word is and says the new state: the old word steps aside while it is up (it covered "Paused") */
 .dz-edge{position:absolute;left:0;right:0;bottom:0;height:4px;background:var(--good-line);overflow:hidden;border-radius:0 0 var(--dz-r,10px) var(--dz-r,10px);pointer-events:none}
 .dz-no>.dz-edge{background:var(--line2)}
 .dz-edge i{display:block;height:100%;background:var(--dz-yes);transform-origin:left center;transition:transform .25s linear}  /* the look of desk.css's former `.tk-count` bar (3 px, the good track, a fill that shrinks), now on every card */

@@ -541,6 +541,15 @@ def integrity_problem(root: Path) -> str:
         return say("autorun.integrity.cannot", error=type(error).__name__)
 
 
+def own_budget(root: Path, task: str, data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The limit a run switched on before 1.9.2 keeps in `.task/autorun.json`, or None. 1.9.7: once the task has a Credits limit of its own (the person set one in Subagents),
+    that one counts and the old one is no longer read: raising the task's limit used to leave the old run stopped at its old number."""
+    if subagents.credits_of(data) is not None:
+        return None
+    budget = config_of(root, task).get("budget")
+    return budget if isinstance(budget, dict) else None
+
+
 def facts(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any]) -> Tuple[str, str]:
     """`(why, detail)` of the facts that end a run at any call: a plan that is not the approved one or a guardrail file that changed (`integrity`), the Credits limit (`budget`). `("", "")` when none holds."""
     if not tasks.plan_approved(root, task, data):
@@ -551,8 +560,8 @@ def facts(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any]) -> 
     problem = integrity_problem(root)
     if problem:
         return "integrity", say("autorun.integrity.files", files=problem)
-    budget = config_of(root, task).get("budget")  # a run that was switched on before the task had one limit still has its own
-    add = budget.get("add_credits") if isinstance(budget, dict) else None
+    budget = own_budget(root, task, data)
+    add = budget.get("add_credits") if budget else None
     if isinstance(add, (int, float)) and not isinstance(add, bool):
         spent = credits_spent(root, task, data)
         if spent is not None and spent >= add:

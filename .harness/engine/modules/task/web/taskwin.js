@@ -456,3 +456,4 @@ const TASKWIN = (function () {
   return {open, warm: (name) => { if (name) { build(); frames.warm(name); } }, restore, minimize, host, isOpen: () => Boolean(ui && !ui.win.hidden),
     pin, showSuper: selectSuper, toggleSuper, superShown: () => supShown, paint: paintRail, rows: (fn) => { rowsOf = fn; }, close: closeAll};
 })();
+if (typeof window !== "undefined") window.TASKWIN = TASKWIN;  // 1.9.7: a task page in the board's frame reaches it (intent.js, the Today tray)

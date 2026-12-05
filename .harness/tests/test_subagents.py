@@ -466,6 +466,16 @@ class AutorunTests(SubCase):
         self.refusal_of(self.call(model="m"))
         self.assertEqual((self.run_state()["state"], self.run_state()["stopped"]["why"]), ("off", "budget"))
 
+    def test_a_task_limit_set_later_takes_over_from_the_old_run_limit(self) -> None:
+        """1.9.7: a run switched on before 1.9.2 kept its own limit; once the person sets the task's limit, raising it lets the run go on."""
+        self.prepare()
+        self.on()
+        self.own_budget(1.0)
+        self.spend(main=2.0)
+        self.set(credits=10)
+        self.assertEqual(self.call(model="m"), {}, "the task's limit counts, not the old one")
+        self.assertEqual(self.run_state()["state"], "on")
+
     def test_a_run_that_began_with_its_own_limit_is_still_read(self) -> None:
         self.prepare()
         self.on()

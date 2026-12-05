@@ -127,3 +127,4 @@ const SUPERDAY = (function () {
   const again = () => { if (on) { load(); setTimeout(() => { if (on) load(); }, 2500); } };
   return {bind, node, button, open, close, again, shown: () => on};
 })();
+if (typeof window !== "undefined") window.SUPERDAY = SUPERDAY;  // 1.9.7: the same, for Today

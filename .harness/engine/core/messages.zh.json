@@ -6784,6 +6784,7 @@
   "desk.ctx.kept": "{n} 留给回答",
   "desk.ctx.used": "已用",
   "desk.ctx.none": "还没有 chat：尚未使用。",
+  "desk.ctx.unused": "这个 chat 还没用掉上下文窗口。",
   "desk.ctx.compact.failed": "没压成：上一次 /compact 没有让 chat 变小。",
   "desk.ctx.when.on": "Harness cost optimization 会挑时机压缩 chat，或换到新的 chat 继续。",
   "desk.ctx.when.off": "Copilot 会在大约 80% 时自己压缩，时机由它定。你也可以在这里压缩，或换到新的 chat 继续。",

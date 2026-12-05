@@ -6784,6 +6784,7 @@
   "desk.ctx.kept": "{n} kept for the answer",
   "desk.ctx.used": "Used",
   "desk.ctx.none": "No chat yet: nothing is used.",
+  "desk.ctx.unused": "The chat has used nothing of its window yet.",
   "desk.ctx.compact.failed": "Did not compact: the last /compact left the chat as it was.",
   "desk.ctx.when.on": "Harness cost optimization picks the moment to compact the chat, or to go on in a new one.",
   "desk.ctx.when.off": "Copilot compacts by itself at about 80%, at a moment it picks. You can compact, or go on in a new chat, here.",

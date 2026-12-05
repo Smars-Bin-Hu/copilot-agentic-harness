@@ -308,7 +308,9 @@ const INTENT = (function () {
   let tray = null, trayN = 0, trayTimer = 0, sayTimer = 0;
   const openToday = () => {
     try {
-      if (typeof TASKWIN !== "undefined" && TASKWIN.showSuper) { TASKWIN.showSuper(); if (typeof SUPERDAY !== "undefined" && SUPERDAY.open && !SUPERDAY.shown()) setTimeout(() => SUPERDAY.open(), 60); return true; }
+      // 1.9.7: a task page inside the board's frame has no Super view of its own: Today opens in the board that holds the frame (same origin)
+      const home = typeof TASKWIN !== "undefined" ? window : (window.frameElement && window.parent && window.parent.TASKWIN ? window.parent : null);
+      if (home && home.TASKWIN.showSuper) { home.TASKWIN.showSuper(); const day = home.SUPERDAY; if (day && day.open && !day.shown()) setTimeout(() => day.open(), 60); return true; }
     } catch (error) { /* no Super view here */ }
     return false;
   };

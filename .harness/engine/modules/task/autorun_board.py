@@ -200,7 +200,8 @@ def card(root: Path, task: str) -> Dict[str, Any]:
         "done": found["steps_done"], "parked": found["parked"], "left": len(open_left), "total": found["steps_total"],
         "current": {"n": pick["n"], "text": pick["text"][:TEXT_SHOWN], "model": pick["model"]} if pick and on else None,
         "parallel": found["parallel"], "running": [{"n": row["step"], "text": row["text"], "model": row["model"], "call": row["call"]} for row in running] if on else [],
-        "spent": spent_of(root, task, data, run, found["spent_credits"]), "budget_add": budget.get("add_credits") if budget else None, "task_credits": found["task_credits"], "cost_readable": found["cost_readable"],
+        # 1.9.7: budget_add, an old run's own limit, stops counting once the task has a limit of its own (autorun.own_budget)
+        "spent": spent_of(root, task, data, run, found["spent_credits"]), "budget_add": budget.get("add_credits") if budget and found["task_credits"] is None else None, "task_credits": found["task_credits"], "cost_readable": found["cost_readable"],
         "pushed": found["pushed"], "relay": (found["relay"] or {}).get("count", 0), "pits": found["pits"],
         "warnings": [str(item) for item in found["warnings"]], "start": run.get("start") if isinstance(run.get("start"), dict) else None, "notes": found["notes"],
         "steps": [dict(step_row(step, calls.get(step["n"]) if on else None), text=step["text"][:TEXT_SHOWN]) for step in steps], "questions": [question_row(item) for item in questions],

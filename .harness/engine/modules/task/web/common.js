@@ -589,6 +589,9 @@ function newChatButtonFor(task, chat, extra) {
   button.addEventListener("click", () => { if (button.getAttribute("aria-disabled") !== "true") chatGoOn(task); });
   return button;
 }
+// 1.9.7 (walk): what a ring says with no measure yet: "No chat yet" only when there is none; a chat that is bound has just used nothing so far.
+const ctxNone = (chat) => t(chat && chat.bound ? "desk.ctx.unused" : "desk.ctx.none");
+
 // The panel a ring opens. `opts`: {task, chat (the row's chat), on (Harness cost optimization is on), can (Compact and New chat may be pressed)}.
 function ctxPanelOf(opts) {
   const chat = opts.chat, meter = meterOf(chat), on = Boolean(opts.on), parts = chat && Array.isArray(chat.parts) && chat.parts.length ? chat.parts : null;
@@ -596,7 +599,7 @@ function ctxPanelOf(opts) {
   const box = h("div", {class: "tk-cx tk-pop-ctx"},
     h("div", {class: "tk-cx-big" + (level ? " " + level : "")}, meter ? t("desk.ctx.big", {percent: Math.round(meter.percent)}) : t("desk.ctx.label") + " —"),
     meter ? h("span", {class: "tk-cb wide" + (level ? " " + level : "")}, h("i", {style: "width:" + Math.max(0, Math.min(100, meter.percent)) + "%"})) : null,
-    h("div", {class: "sub"}, meter ? [t("desk.ctx.of", {used: bigK(meter.used), window: bigK(meter.window)}), keptTokens(meter) ? " · " + t("desk.ctx.kept", {n: bigK(keptTokens(meter))}) : ""].join("") : t("desk.ctx.none")));
+    h("div", {class: "sub"}, meter ? [t("desk.ctx.of", {used: bigK(meter.used), window: bigK(meter.window)}), keptTokens(meter) ? " · " + t("desk.ctx.kept", {n: bigK(keptTokens(meter))}) : ""].join("") : ctxNone(chat)));
   if (level) box.append(h("div", {class: "set-warn"}, t("desk.ctx.level." + level)));
   if (chat && chat.compact_failed) box.append(h("div", {class: "set-warn"}, t("desk.ctx.compact.failed")));  // 1.9.6: the newest turn is a /compact that left the chat as it was; no retry for a person's Compact
   if (opts.can) {

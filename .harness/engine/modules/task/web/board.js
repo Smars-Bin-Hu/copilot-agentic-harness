@@ -415,10 +415,10 @@
     if (row.status !== "open" || !chat || !chat.bound) return null;
     const meter = meterOf(chat), percent = meter ? meter.percent : -1;
     const node = h("span", {class: "br-ring " + (meter ? ctxClass(percent) : "none"), tabindex: "0", role: "button", "aria-haspopup": "dialog", "aria-expanded": "false",
-      "aria-label": meter ? t("board.status.context", {percent: Math.round(meter.percent * 10) / 10, used: amount(meter.used), window: amount(meter.window)}) : t("desk.ctx.label") + ": " + t("desk.ctx.none")},
+      "aria-label": meter ? t("board.status.context", {percent: Math.round(meter.percent * 10) / 10, used: amount(meter.used), window: amount(meter.window)}) : t("desk.ctx.label") + ": " + ctxNone(chat)},
       ctxRing(Math.max(0, percent)), meter && percent >= 50 ? h("b", {class: "br-rpct"}, Math.round(percent) + "%") : null);
     tipped(node, () => h("div", null, cardHead(meter ? t("desk.ctx.big", {percent: Math.round(meter.percent)}) : t("desk.ctx.label")),
-      meter ? tableOf([[t("desk.ctx.used"), t("desk.ctx.of", {used: bigK(meter.used), window: bigK(meter.window)})], [t("br.card.model"), chat.model ? modelWords(chat, chat.model_name || Status.shortModel(chat.model)) : ""]]) : mute(t("desk.ctx.none")),
+      meter ? tableOf([[t("desk.ctx.used"), t("desk.ctx.of", {used: bigK(meter.used), window: bigK(meter.window)})], [t("br.card.model"), chat.model ? modelWords(chat, chat.model_name || Status.shortModel(chat.model)) : ""]]) : mute(ctxNone(chat)),
       mute(t("desk.ctx.click"))));
     const open = (event) => {
       event.stopPropagation();

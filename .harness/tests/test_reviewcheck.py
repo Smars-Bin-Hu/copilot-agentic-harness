@@ -268,7 +268,9 @@ class DismissTests(ReviewCase):
     def test_it_is_the_persons(self) -> None:
         self.job()
         self.check(FAIL)
-        self.assertIn("终端", self.refused("task", "review", "dismiss"))
+        refused = self.refused("task", "review", "dismiss")
+        self.assertIn("看板", refused)  # 1.9.4: the person decides on the board, never in a terminal
+        self.assertNotIn("终端", refused)
         with self.assertRaises(CommandError):
             taskreview.dismiss(self.root, JOB, reader=lambda _prompt: "wrong", interactive=True, out=io.StringIO())
         self.assertEqual(self.status()["checks_used"], 1)

@@ -39,7 +39,7 @@ from core import agenthost, ahp, config, ghauth, launchenv, messages, meter, pac
 from core.paths import utc_now
 from core import connections as conn_core
 
-from . import autorun, autorun_relay, autorun_start, chatask, chatctx, chatlink, chatlive, chatnew, chatsend, chatstream, common, hostmemo, judgeguard, rewind, task as task_ops, tasklife, tasksub
+from . import autorun, autorun_relay, autorun_start, chatask, chatctx, chatlink, chatlive, chatnew, chatsend, chatstream, common, hostmemo, judgeguard, modelcheck, rewind, task as task_ops, tasklife, tasksub
 
 TASKS_EVERY = 3.0  # seconds between two looks at the tasks and their chats
 RELIST_EVERY = 180.0  # a whole new list of chats, in case a notification was missed
@@ -428,6 +428,7 @@ class VsLink:
                 out["context"] = chatctx.meter(cached["state"], self.limits)  # None: unknown, shown empty
                 out["effort"] = chatctx.effort(cached["state"], found["model"])  # only what a message said; None: not known
                 out["fusion"] = chatctx.fusion(cached["state"])
+                out["model_ask"] = modelcheck.asked(cached["state"])  # 1.9.6 (D15): the model a message asked for and another one ran it: `{wanted, ran}`, else None (the head shows a warning with both names)
                 out["window"] = chatctx.capacity(found["model"], self.limits, chatctx.chosen_size(cached["state"], found["model"]))  # None: not listed
                 sub = tasksub.sub_of(found, cached.get("tool_at", "") if found["busy"] else "")
                 if sub:

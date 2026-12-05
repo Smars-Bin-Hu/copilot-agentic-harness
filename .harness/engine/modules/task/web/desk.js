@@ -739,11 +739,18 @@
     const sig = show ? JSON.stringify([allow.all, allow.links, allow.open, info && [info.n, info.after_n, sub], desk.autorun, (desk.links || []).map((item) => [item.ref, item.url, item.label, item.id]), full.status, open && SERVE.runs("task link")]) : "";
     ui.chips.set(sig, () => (show ? [...connChips(), subChip(), ...ticketChips(open && SERVE.runs("task link"))] : null));
   }
+  // 1.9.6 (D15): a message asked for one model and the host ran another (the first turn's check, `modelcheck.asked`): both names, as the pickers call them.
+  function askedLine() {
+    const ask = desk.chat && desk.chat.model_ask, listed = (desk.settings && desk.settings.models) || [];
+    if (!ask) return "";
+    const name = (id) => { const found = listed.find((item) => item.id === id); return modelLabel(id, found && found.name); };
+    return t("desk.warn.model", {wanted: name(ask.wanted), ran: name(ask.ran)});
+  }
   // The warning: one red triangle right of the title while the task is in an abnormal state; each thing that is wrong is a line of its hover (these were red sentences under the head).
   function warnLines() {
     if (desk.past || saved || desk.status !== "open") return [];
     return [desk.req_changed ? t("desk.req.changed") : "", desk.req_unconfirmed && desk.req_sections.length ? t("desk.req.unfinished", {sections: desk.req_sections.join(", ")}) : "",
-      desk.test && desk.test.reopen ? t("desk.test.reopen", {dev: desk.test.reopen, envs: desk.test.failed.join(", ")}) : ""].filter(Boolean);
+      desk.test && desk.test.reopen ? t("desk.test.reopen", {dev: desk.test.reopen, envs: desk.test.failed.join(", ")}) : "", askedLine()].filter(Boolean);
   }
   function warnHover() {
     const lines = warnLines();

@@ -11,7 +11,7 @@
  --run:#1f5fd0;--run-bg:rgba(31,95,208,.11);--run-line:rgba(31,95,208,.34);--st-todo:#0d0e10;--st-todo-ring:transparent;
  --btn:#0d0e10;--btn-ink:#ffffff;--btn-hover:#2a2c31;
  --code-ink:#6f2dbd;--code-bg:rgba(111,45,189,.08);--code-line:rgba(111,45,189,.24);
- --hover:rgba(13,14,16,.045);--track:rgba(13,14,16,.07);--raise:#ffffff;--kbd:rgba(13,14,16,.06);--pop:#ffffff;--shade:rgba(13,14,16,.42);
+ --hover:rgba(13,14,16,.045);--track:rgba(13,14,16,.07);--raise:#ffffff;--seg-on:#ffffff;--seg-ring:rgba(13,14,16,.10);--kbd:rgba(13,14,16,.06);--pop:#ffffff;--shade:rgba(13,14,16,.42);
  --model:#0d0e10;--tool:#6a6e77;--subagent:#6a6e77;--approval:#e08a00;--other:#c6c8cd;--wait:#e08a00;--usage:#555a63;
  --robot-body:#f2f2f4;--robot-head:#ffffff;--robot-line:#16171a;--robot-visor:#16171a;--robot-feet:#d9dadd;--robot-shadow:rgba(0,0,0,.16);
  --shadow:0 1px 2px rgba(13,14,16,.06),0 8px 24px rgba(13,14,16,.06);
@@ -32,7 +32,7 @@ html[data-theme="dark"],:where(.wb-root){
  --run:#6ea8ff;--run-bg:rgba(110,168,255,.13);--run-line:rgba(110,168,255,.38);--st-todo:#1d1e22;--st-todo-ring:rgba(255,255,255,.36);
  --btn:#f5f6f7;--btn-ink:#08090a;--btn-hover:#ffffff;
  --code-ink:#cfa8ff;--code-bg:rgba(190,150,255,.13);--code-line:rgba(190,150,255,.30);
- --hover:rgba(255,255,255,.045);--track:rgba(255,255,255,.09);--raise:#1d1e22;--kbd:rgba(255,255,255,.08);--pop:#17181b;--shade:rgba(0,0,0,.55);
+ --hover:rgba(255,255,255,.045);--track:rgba(255,255,255,.09);--raise:#1d1e22;--seg-on:rgba(255,255,255,.18);--seg-ring:rgba(255,255,255,.30);--kbd:rgba(255,255,255,.08);--pop:#17181b;--shade:rgba(0,0,0,.55);
  --model:#f5f6f7;--tool:#9a9ea7;--subagent:#9a9ea7;--approval:#f5a623;--other:#4a4d55;--wait:#f5a623;--usage:#d7d9de;
  --robot-body:#1b1c20;--robot-head:#25272c;--robot-line:#5b5f68;--robot-visor:#050506;--robot-feet:#15161a;--robot-shadow:rgba(0,0,0,.5);
  --shadow:0 1px 0 rgba(255,255,255,.03) inset,0 10px 30px rgba(0,0,0,.35);

@@ -57,7 +57,7 @@
 .sp-check input:disabled+span{color:var(--soft)}
 .seg2{display:inline-flex;padding:2px;border-radius:9px;background:var(--track)}
 .seg2 button{height:26px;padding:0 12px;border:0;border-radius:7px;background:transparent;color:var(--soft);font:inherit;font-size:12.5px;font-weight:500;cursor:pointer}
-.seg2 button.on{background:var(--raise);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.18),0 0 0 1px var(--line)}
+.seg2 button.on{background:var(--seg-on);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.18),0 0 0 1px var(--seg-ring)}
 .seg2 button:disabled{opacity:.5;cursor:default}
 
 /* ---------- the VS Code banner: in the page, under the header, covers nothing ---------- */

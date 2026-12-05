@@ -49,5 +49,31 @@ class EmbedTests(ServeCase):
             self.assertIn(needle, css)
 
 
+    def test_a_page_the_frame_went_on_to_is_still_framed(self) -> None:
+        """1.9.7 (the person's screenshot, 2026-12-05): a task page in the board's task window showed its own top bar after the frame went to `/task/<name>` without `?embed=1`."""
+        import json, shutil, subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        theme = (WEB / "theme.js").read_text(encoding="utf-8")
+        script = """
+const classes = new Set();
+globalThis.document = {documentElement: {classList: {add: (c) => classes.add(c), remove: (c) => classes.delete(c), toggle() {}, contains: (c) => classes.has(c)}, setAttribute() {}, getAttribute: () => null, removeAttribute() {}, style: {setProperty() {}}, dataset: {}}};
+globalThis.localStorage = {getItem: () => null, setItem() {}};
+globalThis.location = {search: %s};
+globalThis.window = globalThis;
+window.matchMedia = () => ({matches: false, addEventListener() {}, addListener() {}});
+window.frameElement = %s;
+window.addEventListener = () => {};
+document.addEventListener = () => {};
+%s
+console.log(JSON.stringify(classes.has("embed")));
+"""
+        cases = [('""', '{getAttribute: () => "/task/a?embed=1"}', True), ('"?embed=1"', "null", True), ('""', "null", False), ('""', '{getAttribute: () => "/task/a"}', False)]
+        for search, frame, want in cases:
+            done = subprocess.run([node, "-e", script % (search, frame, theme)], capture_output=True, text=True, timeout=30)
+            self.assertEqual((done.stderr.strip(), json.loads(done.stdout.strip().splitlines()[-1])), ("", want), (search, frame))
+        self.assertIn('"?embed=1" : ""', (WEB / "serve.js").read_text(encoding="utf-8"))
+
 if __name__ == "__main__":
     unittest.main()

@@ -108,7 +108,7 @@ const SERVE = (function () {
   function speak(row) {
     if (typeof REPLY !== "undefined" && REPLY.shown()) return REPLY.open();
     try { sessionStorage.setItem("harness.reply", row.name); } catch (error) { /* the page opens, the panel does not */ }
-    location.href = "/task/" + encodeURIComponent(row.name);
+    location.href = "/task/" + encodeURIComponent(row.name) + (document.documentElement.classList.contains("embed") ? "?embed=1" : "");  // 1.9.7: in the board's frame the page stays a framed page
   }
 
   // Whether a hover card was up when Esc was pressed: read before common.js closes it (the window is before the document in the capture path).

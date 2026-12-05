@@ -6823,5 +6823,9 @@
   "event.review-after-set": "你把检查挪到了另一步",
   "event.review-self": "agent 自己检查了这一步",
   "event.subagents-set": "子 agent 设置改了",
-  "event.think-level": "思考级别改了"
+  "event.think-level": "思考级别改了",
+  "ts.new.name.err.form": "只能用小写字母、数字和单个 -，并以字母开头。",
+  "ts.new.name.err.long": "最多 {limit} 个字符。",
+  "ts.new.name.err.short": "至少 {low} 个字符。",
+  "ts.new.name.err.reserved": "{name} 是 Windows 保留名。"
 }

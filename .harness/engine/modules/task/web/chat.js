@@ -463,6 +463,16 @@ const CHAT = (function () {
   // What can be fixed of a typed name, while typing (tasklife.fixed_name is its twin): lowercase; a space, `_` or `.` becomes `-`; a run of `-` becomes one. `used` is what Create takes: no `-` at either end.
   const fixName = (raw) => String(raw || "").toLowerCase().replace(/[\s_.]+/g, "-").replace(/-{2,}/g, "-");
   const usedName = (raw) => fixName(raw).replace(/^-+|-+$/g, "");
+  // 1.9.5 (U-i): why a typed name cannot be used, said at once under the box (the rule of tasklife.clean_name: NAME_FORM, NAME_MIN, NAME_LIMIT, RESERVED_NAMES). "" when it can.
+  const RESERVED_NAMES = ["con", "prn", "aux", "nul", ...Array.from({length: 9}, (x, n) => "com" + (n + 1)), ...Array.from({length: 9}, (x, n) => "lpt" + (n + 1))];
+  function nameWhy(used) {
+    if (!used) return "";
+    if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(used)) return t("ts.new.name.err.form");
+    if (used.length > NAME_MAX) return t("ts.new.name.err.long", {limit: NAME_MAX});
+    if (used.length < NAME_MIN) return t("ts.new.name.err.short", {low: NAME_MIN});
+    if (RESERVED_NAMES.includes(used)) return t("ts.new.name.err.reserved", {name: used});
+    return "";
+  }
   // R4 (the times of the board): today 14:32, yesterday, a weekday within the week, then the date, with the year when it is not this one.
   function stampWords(ms) {
     const at = new Date(ms), now = new Date(), two = (n) => String(n).padStart(2, "0"), clock = two(at.getHours()) + ":" + two(at.getMinutes());
@@ -728,7 +738,10 @@ const CHAT = (function () {
       nameCount.classList.toggle("over", count > NAME_MAX);
       nameCount.title = count > NAME_MAX ? t("ts.new.name.over", {n: NAME_MAX}) : "";
       nameUsed.hidden = !used;
+      const why = nameWhy(used);
+      nameUsed.classList.toggle("err", Boolean(why));
       if (!used) { nameUsed.replaceChildren(); return; }
+      if (why) { nameUsed.replaceChildren(why); return; }  // 1.9.5 (U-i): the reason, in red, where "will be used" would stand
       const parts = [t("ts.new.name.used", {name: used})];
       if (taken().has(used.toLowerCase())) {
         let free = used, n = 1;

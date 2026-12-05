@@ -269,7 +269,7 @@ html[data-theme="dark"] .envb.prod{color:#f08a80}html[data-theme="dark"] .envb.q
 @media (max-width:560px){.tk-env{grid-template-columns:minmax(0,1fr) 26px 26px 26px 44px}.tk-env>.c:nth-child(6n+2),.tk-env>.hd:nth-child(2){display:none}.tk-row .tk-picks.tk-limit{grid-column:1/-1;justify-content:flex-start}}
 /* 1.9.2 (U3, N3): the name's counter and "will be used" line, the draft line at the top, and the left end of the foot (the eye, the sliders icon and its short summary) */
 .fm-hl .fm-count{margin-left:auto;font:12px var(--ui);color:var(--soft);font-variant-numeric:tabular-nums}.fm-hl .fm-count.over{color:var(--hot)}
-.fm-used{margin:0;overflow-wrap:anywhere}.fm-used .fm-link{margin-left:2px}
+.fm-used{margin:0;overflow-wrap:anywhere}.fm-used.err{color:var(--bad)}.fm-used .fm-link{margin-left:2px}
 .fm-draft{margin:-4px 0 0;font:12.5px/1.4 var(--ui);color:var(--soft)}.fm-draft .fm-link{font-size:12.5px}
 .fm-lead{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 auto;max-width:100%}
 .fm-lead .ibtn{flex:none}

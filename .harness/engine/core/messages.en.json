@@ -6823,5 +6823,9 @@
   "event.review-after-set": "the person moved the check to another step",
   "event.review-self": "the agent checked its own step",
   "event.subagents-set": "the subagents were set",
-  "event.think-level": "the thinking level changed"
+  "event.think-level": "the thinking level changed",
+  "ts.new.name.err.form": "Use lowercase letters, digits and single - only, starting with a letter.",
+  "ts.new.name.err.long": "{limit} characters at most.",
+  "ts.new.name.err.short": "{low} characters at least.",
+  "ts.new.name.err.reserved": "{name} is a reserved name on Windows."
 }

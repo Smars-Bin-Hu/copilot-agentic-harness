@@ -6,12 +6,13 @@ The board's link thread (`vslink`) calls `step` for every bound task whose autor
   chat busy                     nothing; but past `compact_percent` the pit stop starts: `run.pit = {why: "compact", at}` (the next worker call is refused, the Stop hook lets the turn end)
   chat waits for the person     nothing
   idle, last turn cancelled     a person pressed stop: the run ends (`person`); no relay
-  idle, pit set                 send `/compact`, wait for it to end (5 minutes at most), then `pits + 1` and relay as below
+  idle, pit set                 send `/compact` (when no message is queued: those go first), follow its turn (no clock: 1.9.6), then `pits + 1` and relay as below. A compaction that did not work (`chatctx.compaction_ok`) is
+                                tried again at the next idle moment, twice in all (`COMPACT_TRIES`); then one line on the run card and no more tries, the run goes on
   idle, nothing can move, a question open   the run goes to `questions` (`autorun.to_questions`): no relay, the board does not wake the agent until the answers are in (`autorun.answer`)
   idle, last turn complete      after `relay.grace_seconds`, send the fixed relay text with the model of the chat (`message.model`); it counts in `steps` and `relay.count`
   idle, last turn in error      wait `relay.backoff[n]` seconds, send again; `relay.max_errors` errors in a row end the run (`error`, with the host's words). Progress or a complete turn resets the count
 
-A `pit` older than 10 minutes is cleared. Before anything is sent, the stop facts are checked again (`autorun.stop_reason`, and "nothing left to do"): a run that should end is ended instead.
+A `pit` not yet sent that is older than 10 minutes is cleared. Before anything is sent, the stop facts are checked again (`autorun.stop_reason`, and "nothing left to do"): a run that should end is ended instead.
 The text sent is fixed (`autorun.relay.text`), never read from a file.
 """
 
@@ -20,17 +21,17 @@ from __future__ import annotations
 import copy
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
-from core import config, pace, tasks
+from core import ahp, config, tasks
 from core.paths import utc_now
 
 from . import autorun, chatctx, task as task_ops, taskreview, tasksub
 
-PIT_MAX = 600  # seconds a pit may stay set
-COMPACT_WAIT = 300  # seconds `/compact` may take
+PIT_MAX = 600  # seconds a pit may stay set before its `/compact` was sent
+COMPACT_TRIES = 2  # 1.9.6: a compaction that did not work is tried again once, then the run card says so and the run goes on
 COMPACT_SETTLE = 10  # seconds after `/compact` was sent in which an idle chat is not yet taken for "compacted" unless it was seen busy
-COMPACT_TEXT = "/compact"  # as chatsend.COMPACT_TEXT: the one control mark the board sends
+COMPACT_TEXT = chatctx.COMPACT_TEXT  # as chatsend.COMPACT_TEXT: the one control mark the board sends
 RESULTS = {"complete": "complete", "cancelled": "cancelled", "error": "error"}
 
 
@@ -48,9 +49,66 @@ def age(text: Any, now: datetime) -> float:
     return (now - found).total_seconds() if found else float("inf")
 
 
+def found_turn(state: Dict[str, Any]) -> str:
+    turn = last_turn(state)
+    return str((turn or {}).get("id") or "")
+
+
 def last_turn(state: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     turns = [turn for turn in state.get("turns") or [] if isinstance(turn, dict)]
     return turns[-1] if turns else None
+
+
+def turn_of(state: Dict[str, Any], text: str, skip: Any = ()) -> Optional[Dict[str, Any]]:
+    """The newest turn (running or ended) whose message is `text`, and whose id is not in `skip` (the turns the chat had before the message was sent)."""
+    turns = [turn for turn in state.get("turns") or [] if isinstance(turn, dict)]
+    active = state.get("activeTurn")
+    if isinstance(active, dict):
+        turns.append(active)
+    for turn in reversed(turns):
+        message = turn.get("message") if isinstance(turn.get("message"), dict) else {}
+        if str(message.get("text") or "").strip() == text and str(turn.get("id") or "") not in skip:
+            return turn
+    return None
+
+
+def turn_ids(state: Dict[str, Any]) -> List[str]:
+    """The ids of the turns the chat holds (the ended ones and the one that runs): what a message sent now is told apart from."""
+    turns = [turn for turn in state.get("turns") or [] if isinstance(turn, dict)]
+    if isinstance(state.get("activeTurn"), dict):
+        turns.append(state["activeTurn"])
+    return [str(turn.get("id") or "") for turn in turns]
+
+
+def compaction_seen(state: Dict[str, Any], before: Any, size: Any) -> str:
+    """Where the `/compact` the board sent stands, from the chat's turns (never a clock): `running`, `ok`, `failed`, or `unseen` (no turn of it is held, not yet or not any more)."""
+    turn = turn_of(state, COMPACT_TEXT, before or ())
+    if turn is None:
+        return "unseen"
+    active = state.get("activeTurn")
+    if isinstance(active, dict) and active.get("id") == turn.get("id"):
+        return "running"
+    return "ok" if chatctx.compaction_ok(turn, size) else "failed"
+
+
+def compact_note(run: Dict[str, Any], worked: bool) -> bool:
+    """1.9.6: write the outcome of one compaction in the run. Worked: the count of failures starts again. Did not: one more failure; at `COMPACT_TRIES` the run card says so (`compact-failed`) and the board tries no more
+    (`compact_given_up`). Returns whether the board may still try."""
+    tries = run.get("compact_try") if isinstance(run.get("compact_try"), dict) else {}
+    failed = 0 if worked else int(tries.get("failed", 0)) + 1
+    run["compact_try"] = {"failed": failed}
+    if failed >= COMPACT_TRIES:
+        found = [str(item) for item in run.get("warnings") or []]
+        if "compact-failed" not in found:
+            found.append("compact-failed")
+        run["warnings"] = found
+    return failed < COMPACT_TRIES
+
+
+def compact_open(run: Dict[str, Any]) -> bool:
+    """May the board still ask for a compaction in this run? (Not after `COMPACT_TRIES` that did not work.)"""
+    tries = run.get("compact_try") if isinstance(run.get("compact_try"), dict) else {}
+    return int(tries.get("failed", 0)) < COMPACT_TRIES
 
 
 def error_text(turn: Optional[Dict[str, Any]]) -> str:
@@ -155,19 +213,29 @@ def decide(root: Path, task: str, data: Dict[str, Any], state: Dict[str, Any], s
         return {"did": "off"}
     relay = fresh_relay(run)
     pit = run.get("pit") if isinstance(run.get("pit"), dict) else None
-    if pit and age(pit.get("at"), now) > PIT_MAX:
+    if pit and not pit.get("sent") and age(pit.get("at"), now) > PIT_MAX:
         run["pit"] = pit = None
+    if pit and pit.get("sent"):  # 1.9.6: the compaction is followed by its turn, not by a clock: a message queued behind it makes the chat busy the moment it ends
+        seen = compaction_seen(state, pit.get("before"), pit.get("size"))
+        if seen == "running" or (seen == "unseen" and not (status in ("idle", "error") and age(pit["sent"], now) >= COMPACT_SETTLE)):
+            pit["busy"] = True if seen == "running" else pit.get("busy", False)
+            return {"did": "compacting"}
+        done_turn = turn_of(state, COMPACT_TEXT, pit.get("before") or ()) or {}
+        run["pit"], pit = None, None
+        relay["counted_turn"] = str(done_turn.get("id") or found_turn(state))  # the compaction is no round of work: the round before it was counted when it was asked for
+        if seen == "ok":
+            run["pits"] = int(run.get("pits", 0)) + 1
+            relay["pit_turn"] = str(done_turn.get("id") or "")  # its usage is from before the compaction
+            compact_note(run, True)
+        elif seen == "failed":
+            compact_note(run, False)  # asked again at the next idle moment (the queue first), twice in all
+        # unseen: the turn is not held any more (it came and went between two looks): the chat is given back, nothing is counted
     found = facts_of(state, status, windows, str(relay.get("pit_turn") or ""))
     percent_limit = percent_of_run(root, task)
     if status == "busy":
         if relay.get("next_at"):
             relay["next_at"] = ""  # something is running: a wait for a relay is void
-        if pit and pit.get("sent"):
-            pit["busy"] = True
-            if age(pit["sent"], now) > pace.scaled(COMPACT_WAIT):  # 1.8.15
-                run["pit"] = None  # the compaction does not end: give the chat back
-            return {"did": "compacting"}
-        if not pit and percent_limit > 0 and found["percent"] is not None and found["percent"] >= percent_limit:
+        if not pit and percent_limit > 0 and compact_open(run) and found["percent"] is not None and found["percent"] >= percent_limit:
             run["pit"] = {"why": "compact", "at": iso(now)}
             return {"did": "pit"}
         return {"did": "busy"}
@@ -183,14 +251,6 @@ def decide(root: Path, task: str, data: Dict[str, Any], state: Dict[str, Any], s
         run["pit"] = None
         autorun.stop_in(data, "person")
         return {"did": "person"}
-    if pit and pit.get("sent"):
-        if not (pit.get("busy") or age(pit["sent"], now) >= COMPACT_SETTLE):
-            return {"did": "compacting"}
-        run["pit"], run["pits"] = None, int(run.get("pits", 0)) + 1
-        relay["pit_turn"] = found["turn"]  # its usage is from before the compaction
-        relay["counted_turn"] = found["turn"]  # the compaction is no round of work: the round before it was counted when it was asked for
-        pit = None
-        found["percent"] = None
     if result == "error":
         if relay.get("err_turn") != found["turn"] or not found["turn"]:
             return {"did": count_error(root, task, data, now, found["error"], found["turn"])}
@@ -216,10 +276,12 @@ def decide(root: Path, task: str, data: Dict[str, Any], state: Dict[str, Any], s
         run["pit"] = None
         autorun.stop_in(data, why)
         return {"did": why}
-    if not pit and percent_limit > 0 and found["percent"] is not None and found["percent"] >= percent_limit:
+    if not pit and percent_limit > 0 and compact_open(run) and found["percent"] is not None and found["percent"] >= percent_limit:
         run["pit"] = pit = {"why": "compact", "at": iso(now)}  # compact first, then relay
     if pit:
-        return {"did": "compact", "send": {"kind": "compact", "text": COMPACT_TEXT, "model": None, "turn": found["turn"]}}
+        if ahp.queued(state):
+            return {"did": "queued"}  # 1.9.6: what the person queued goes first; the host starts it, and the compaction is asked for at the next idle moment
+        return {"did": "compact", "send": {"kind": "compact", "text": COMPACT_TEXT, "model": None, "turn": found["turn"], "before": turn_ids(state), "size": chatctx.size_of(state)}}
     return {"did": "relay", "send": {"kind": "relay", "text": autorun.relay_text(root, task), "model": found["model"], "turn": found["turn"]}}
 
 
@@ -239,7 +301,7 @@ def record(root: Path, task: str, action: Dict[str, Any], error: Optional[BaseEx
                 run["in_row"] = 0
                 return "relayed"
             pit = run.get("pit") if isinstance(run.get("pit"), dict) else {"why": "compact", "at": iso(now)}
-            pit.update(sent=iso(now), busy=False, turn=action.get("turn", ""))
+            pit.update(sent=iso(now), busy=False, turn=action.get("turn", ""), before=action.get("before") or [], size=action.get("size"))
             run["pit"] = pit
             return "compacting"
         if hasattr(error, "why"):

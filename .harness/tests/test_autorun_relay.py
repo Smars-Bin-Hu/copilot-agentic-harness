@@ -37,6 +37,18 @@ def chat(result: str = "complete", turn: str = "t1", percent: Optional[float] = 
     return state
 
 
+def squeezed(before: float = 75, after: float = 20, result: str = "complete", turn: str = "c1", prior: str = "t1", running: bool = False, out: int = 0, usage: bool = True) -> Dict[str, Any]:
+    """1.9.6: a chat whose last turn is a `/compact` (message `/compact`; the host's usage of that turn is the size AFTER it, with no output), after a turn of `prior` that left `before` percent in use."""
+    state = chat(percent=before, turn=prior)
+    done = {"id": turn, "state": result, "message": {"text": "/compact"}, "responseParts": [],
+            "usage": {"model": "gpt-6-luna", "inputTokens": after, "outputTokens": out, "contextUsage": {"tokenLimit": 100}} if usage else None}
+    if running:
+        state["activeTurn"] = {key: value for key, value in done.items() if key not in ("state", "usage")}
+    else:
+        state["turns"].append(done)
+    return state
+
+
 class RelayCase(AutorunCase):
     def setUp(self) -> None:
         super().setUp()
@@ -212,25 +224,36 @@ class PitTests(RelayCase):
         self.assertEqual(self.sent, [("/compact", None)])
         pit = self.run_state()["pit"]
         self.assertTrue(pit["sent"])
+        self.assertEqual((pit["before"], pit["size"]), (["t1"], 75))  # the turns the chat had and its size: the compaction is told apart by its own turn
         self.assertEqual(self.look(chat(percent=75), "idle", after=6), "compacting")  # not seen working yet, not 10 seconds yet
-        self.assertEqual(self.look(chat(percent=75, running=True), "busy", after=8), "compacting")  # it works: no second pit, the turn is not touched
-        self.assertEqual(self.look(chat(percent=20, turn="t2"), "idle", after=20), "wait")  # compacted: the pit is counted and cleared, the relay waits its grace
+        self.assertEqual(self.look(squeezed(running=True), "busy", after=8), "compacting")  # it works: no second pit, the turn is not touched
+        self.assertEqual(self.look(squeezed(), "idle", after=20), "wait")  # compacted: the pit is counted and cleared, the relay waits its grace
         run = self.run_state()
         self.assertEqual((run["pit"], run["pits"], run["steps"]), (None, 1, 0))
-        self.assertEqual(self.look(chat(percent=20, turn="t2"), "idle", after=60), "relayed")
+        self.assertEqual(self.look(squeezed(), "idle", after=60), "relayed")
         self.assertEqual([text for text, _ in self.sent], ["/compact", autorun.relay_text(self.root, TASK)])
         self.assertEqual((self.run_state()["steps"], self.run_state()["relay"]["count"], self.sent[1][1]), (1, 1, MODEL))
 
     def test_the_usage_from_before_the_compaction_does_not_start_a_new_pit(self) -> None:
         self.look(chat(percent=75, running=True), "busy")
         self.look(chat(percent=75), "idle", after=5)
-        self.look(chat(percent=75), "idle", after=20)  # compacted; the chat still shows the old usage
+        self.look(squeezed(after=74), "idle", after=20)  # compacted (a little); the chat's size is not read from a turn up to the compaction
         self.assertEqual(self.run_state()["pits"], 1)
-        self.assertEqual(self.look(chat(percent=75), "idle", after=60), "relayed")
-        working = chat(percent=75)  # the relay turn runs; it has no usage of its own yet, and the old turn is still in the chat
+        self.assertEqual(self.look(squeezed(after=74), "idle", after=60), "relayed")
+        working = squeezed(after=74)  # the relay turn runs; it has no usage of its own yet, and the old turns are still in the chat
         working["activeTurn"] = {"id": "t2", "responseParts": []}
         self.assertEqual(self.look(working, "busy", after=70), "busy")
         self.assertIsNone(self.run_state()["pit"])
+
+    def test_a_message_queued_behind_the_compaction_does_not_hide_its_end(self) -> None:
+        """D2 (1.9.6): the host runs the queued message the moment `/compact` ends, so the chat is never seen idle in between: the pit follows the turn, not the status."""
+        self.look(chat(percent=75, running=True), "busy")
+        self.look(chat(percent=75), "idle", after=5)
+        queued = squeezed()
+        queued["activeTurn"] = {"id": "q1", "message": {"text": "do it"}, "responseParts": [], "usage": None}
+        self.assertEqual(self.look(queued, "busy", after=400), "busy")  # the compaction is over (a turn after it runs): counted, and the run is not touched whatever the clock says
+        run = self.run_state()
+        self.assertEqual((run["pit"], run["pits"], run["state"]), (None, 1, "on"))
 
     def test_the_relay_finds_the_percent_over_the_limit_and_compacts_first(self) -> None:
         self.look(chat(percent=72))
@@ -238,15 +261,54 @@ class PitTests(RelayCase):
         self.assertEqual(self.sent, [("/compact", None)])
         self.assertEqual(self.run_state()["pit"]["why"], "compact")
 
-    def test_a_pit_older_than_10_minutes_is_cleared_and_so_is_a_compaction_that_never_ends(self) -> None:
+    def test_a_pit_not_sent_for_10_minutes_is_cleared_and_a_compaction_that_runs_long_is_never_given_back(self) -> None:
         self.set_run(pit={"why": "compact", "at": (self.t0 - timedelta(minutes=11)).isoformat()})
         self.assertEqual(self.look(chat(percent=10, running=True), "busy"), "busy")
         self.assertIsNone(self.run_state()["pit"])
         self.look(chat(percent=75, running=True), "busy", after=1)
         self.look(chat(percent=75), "idle", after=2)
         self.assertTrue(self.run_state()["pit"]["sent"])
-        self.assertEqual(self.look(chat(percent=75, running=True), "busy", after=2 + 301), "compacting")
-        self.assertIsNone(self.run_state()["pit"])
+        for later in (2 + 301, 2 + 3600, 2 + 86400):  # no clock ends a compaction (1.9.6)
+            self.assertEqual(self.look(squeezed(running=True), "busy", after=later), "compacting")
+            self.assertTrue(self.run_state()["pit"]["sent"])
+
+    def test_a_compaction_that_did_not_work_is_asked_again_at_the_next_idle_moment_twice_in_all_then_one_line_and_the_run_goes_on(self) -> None:
+        self.look(chat(percent=75, running=True), "busy")
+        self.look(chat(percent=75), "idle", after=5)
+        for failed in (squeezed(after=75), squeezed(after=70, out=40), squeezed(result="error", after=20)):  # no drop; it wrote; not complete
+            self.assertFalse(autorun_relay.chatctx.compaction_ok(failed["turns"][-1], 75), failed["turns"][-1])
+        grace = autorun.settings(self.root)["relay"]["grace_seconds"]
+        self.assertEqual(self.look(squeezed(after=75), "idle", after=20), "wait")  # failed: not counted as a pit; the next idle moment (after the grace) asks again
+        run = self.run_state()
+        self.assertEqual((run["pits"], run["compact_try"], run["warnings"], run["pit"]), (0, {"failed": 1}, [], None))
+        self.assertEqual(self.look(squeezed(after=75), "idle", after=20 + grace + 1), "compacting")
+        self.assertEqual([text for text, _ in self.sent], ["/compact", "/compact"])
+        second = squeezed(after=75, turn="c2", prior="c1")
+        second["turns"] = second["turns"][-2:]
+        self.assertEqual(self.look(second, "idle", after=60 + grace), "relayed")  # the second did not work either: no third; the run card has its line, the run is on and goes on in the chat as it is, over the line
+        run = self.run_state()
+        self.assertEqual((run["state"], run["compact_try"], "compact-failed" in run["warnings"], run["pit"]), ("on", {"failed": 2}, True, None))
+        self.assertEqual([text for text, _ in self.sent].count("/compact"), 2)
+
+    def test_what_was_queued_goes_before_the_second_try(self) -> None:
+        self.look(chat(percent=75, running=True), "busy")
+        self.look(chat(percent=75), "idle", after=5)
+        failed = squeezed(after=75)
+        failed["queuedMessages"] = [{"id": "m1", "kind": "queued", "text": "my words"}]
+        grace = autorun.settings(self.root)["relay"]["grace_seconds"]
+        self.look(failed, "idle", after=20)
+        self.assertEqual(self.look(failed, "idle", after=20 + grace + 1), "queued")
+        self.assertEqual([text for text, _ in self.sent], ["/compact"])
+        failed["queuedMessages"] = []
+        self.assertEqual(self.look(failed, "idle", after=30 + grace), "compacting")
+        self.assertEqual([text for text, _ in self.sent], ["/compact", "/compact"])
+
+    def test_a_compaction_that_worked_starts_the_count_of_failures_again(self) -> None:
+        self.set_run(compact_try={"failed": 1})
+        self.look(chat(percent=75, running=True), "busy")
+        self.look(chat(percent=75), "idle", after=5)
+        self.look(squeezed(), "idle", after=20)
+        self.assertEqual(self.run_state()["compact_try"], {"failed": 0})
 
     def test_a_cancelled_turn_with_a_pit_is_still_the_persons_stop(self) -> None:
         self.look(chat(percent=75, running=True), "busy")
@@ -324,9 +386,9 @@ class StallTests(RelayCase):
         self.assertEqual(self.run_state()["pit"]["why"], "compact")
         self.assertEqual(self.look(chat(percent=75, turn="t2"), "idle", after=155), "compacting")  # the round before the compaction: nothing moved
         self.assertEqual(self.run_state()["stalls"], 1)
-        self.look(chat(percent=75, turn="t3"), "idle", after=170)  # the compaction ended: its own turn is no round
+        self.look(squeezed(prior="t2", turn="t3"), "idle", after=170)  # the compaction ended: its own turn is no round
         self.assertEqual((self.run_state()["pits"], self.run_state()["stalls"]), (1, 1))
-        self.assertEqual(self.look(chat(percent=20, turn="t3"), "idle", after=220), "relayed")
+        self.assertEqual(self.look(squeezed(prior="t2", turn="t3"), "idle", after=220), "relayed")
         self.assertEqual(self.run_state()["stalls"], 1)
 
     def test_a_pit_stop_loop_that_moves_nothing_ends_in_a_park_too(self) -> None:
@@ -334,8 +396,8 @@ class StallTests(RelayCase):
             at = number * 100
             self.look(chat(percent=75, running=True, turn=f"b{number}"), "busy", after=at)
             self.assertEqual(self.look(chat(percent=75, turn=f"i{number}"), "idle", after=at + 5), "compacting")
-            self.look(chat(percent=75, turn=f"c{number}"), "idle", after=at + 20)
-            self.assertEqual(self.look(chat(percent=75, turn=f"c{number}"), "idle", after=at + 60), "relayed")
+            self.look(squeezed(prior=f"i{number}", turn=f"c{number}", after=74), "idle", after=at + 20)
+            self.assertEqual(self.look(squeezed(prior=f"i{number}", turn=f"c{number}", after=74), "idle", after=at + 60), "relayed")
             self.assertEqual("- [?] 改 a.sql" in self.todo_text(), number == 4, number)
         self.assertEqual((self.run_state()["pits"], len(self.questions())), (4, 1))
         self.assertEqual(self.run_state()["state"], "on")
@@ -425,9 +487,9 @@ class LinkRelayTests(RelayCase):
         first = self.sends()[0]["message"]
         self.assertEqual((first["text"], first.get("model")), ("/compact", None))
         self.assertEqual(self.run_state()["steps"], 0)
-        # the host ends the compaction: the chat is idle again; the usage shown now is the new one
-        self.state = self.chat_state(percent=20)
-        self.state["turns"][0]["id"] = "t2"
+        # the host ends the compaction: the chat is idle again; the compaction's own turn says it worked (the size after it, no output)
+        self.state = self.chat_state(percent=80)
+        self.state["turns"].append({"id": "c1", "state": "complete", "message": {"text": "/compact"}, "responseParts": [], "usage": dict(self.state["turns"][0]["usage"], inputTokens=20, outputTokens=0)})
         with self.link.lock:
             self.link.chats["ahp-chat:/abc"]["state"] = copy.deepcopy(self.state)
             self.link.sessions["ahp-session:/abc"]["status"] = 33

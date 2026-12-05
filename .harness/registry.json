@@ -154,6 +154,7 @@
         ".harness/tests/test_autorun_spend.py",
         ".harness/tests/test_autorun_relay.py",
         ".harness/tests/test_autorun_board.py",
+        ".harness/tests/test_barrier.py",
         ".harness/tests/test_gate_super.py",
         ".harness/tests/test_superfacts.py",
         ".harness/tests/test_boardwaits.py",

@@ -33,6 +33,49 @@ def newest_usage(state: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return None
 
 
+COMPACT_TEXT = "/compact"  # the one control mark the board sends (`chatsend.COMPACT_TEXT`); a person may type it in the editor too
+
+
+def is_compact(turn: Any) -> bool:
+    """Is this turn a `/compact`? (Whoever sent it: the board, the relay, the person in the editor.)"""
+    message = turn.get("message") if isinstance(turn, dict) and isinstance(turn.get("message"), dict) else {}
+    return str(message.get("text") or "").strip() == COMPACT_TEXT
+
+
+def compact_turn(state: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """1.9.6: the turn that runs, when it is a `/compact`. What comes after it (a steer, a queued message) waits for its end: the one barrier."""
+    active = (state or {}).get("activeTurn")
+    return active if isinstance(active, dict) and is_compact(active) else None
+
+
+def size_of(state: Dict[str, Any]) -> Optional[int]:
+    """How many tokens the chat holds now (the newest usage: input and output), or None."""
+    usage = newest_usage(state or {})
+    return int(number(usage["inputTokens"]) + number(usage["outputTokens"])) if usage else None
+
+
+def compaction_ok(turn: Optional[Dict[str, Any]], before: Any = None) -> bool:
+    """1.9.6 (step 0, measured on a real host): a compaction worked when its turn is `complete`, its usage says `outputTokens` 0, and the size dropped: `inputTokens` of that turn is the size AFTER it, and `before` is the
+    size the chat had when `/compact` was sent. `before` unknown: the first two only. A turn that was cancelled can compact all the same, but then its end tells nothing: it counts as not done. A usage that is not there: not done."""
+    if not isinstance(turn, dict) or turn.get("state") != "complete":
+        return False
+    usage = turn.get("usage") if isinstance(turn.get("usage"), dict) else {}
+    after, wrote = number(usage.get("inputTokens")), number(usage.get("outputTokens"))
+    if after is None or wrote is None or wrote != 0:
+        return False
+    return before is None or not isinstance(before, (int, float)) or isinstance(before, bool) or after < before
+
+
+def compact_failed(state: Dict[str, Any]) -> bool:
+    """1.9.6: the newest ended turn of the chat is a `/compact` that did not compact (the context ring says "did not compact"). The turn before it gives the size before; with none, only the first two tests of `compaction_ok`."""
+    turns = [turn for turn in (state or {}).get("turns") or [] if isinstance(turn, dict)]
+    if not turns or (state or {}).get("activeTurn") or not is_compact(turns[-1]):
+        return False
+    usage = turns[-2].get("usage") if len(turns) > 1 and isinstance(turns[-2].get("usage"), dict) else None
+    before = (number(usage.get("inputTokens")) or 0) + (number(usage.get("outputTokens")) or 0) if usage else None
+    return not compaction_ok(turns[-1], before)
+
+
 def chosen_size(state: Dict[str, Any], model: str) -> Optional[int]:
     """The `contextSize` the newest message that names `model` asked for; None: it asked for none."""
     for message in messages(state):

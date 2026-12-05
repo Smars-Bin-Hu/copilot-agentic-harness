@@ -61,6 +61,12 @@ class BoardCase(SendCase):
         return [item["action"] for item in self.dispatched() if item["action"].get("type") == "chat/configChanged"]
 
     def idle(self) -> None:
+        """The turn the board started ends (1.9.6: the Start order follows the turn of its `/compact`, as the host reports it: the size after it, no output), and the chat is idle."""
+        started = self.sends()
+        if started:
+            turn = started[-1]["turnId"]
+            self.host.push({"jsonrpc": "2.0", "method": "action", "params": {"channel": "ahp-chat:/abc", "action": {"type": "chat/usage", "turnId": turn, "usage": {"model": "gpt-6-luna", "inputTokens": 5, "outputTokens": 0}}}})
+            self.host.push({"jsonrpc": "2.0", "method": "action", "params": {"channel": "ahp-chat:/abc", "action": {"type": "chat/turnComplete", "turnId": turn, "duration": 5}}})
         self.items[0]["status"] = 1
         self.host.push({"jsonrpc": "2.0", "method": "root/sessionSummaryChanged", "params": {"session": "ahp-session:/abc", "changes": {"status": 1}}})
 
@@ -368,7 +374,7 @@ class OrderFlowTests(BoardCase):
         card = self.request("GET", "/api/autorun?task=" + TASK, cookie=self.cookie)[1]["card"]
         self.assertEqual(card["warnings"], ["model-not-switched"])
 
-    def test_a_chat_with_no_history_is_not_compacted_and_a_compact_that_never_ends_ends_the_run(self) -> None:
+    def test_a_chat_with_no_history_is_not_compacted_and_a_compact_that_never_ends_never_ends_the_run(self) -> None:
         self.assertEqual(self.start()[0], 200)
         self.vs.cancel_start(TASK)
         sent: List[Any] = []
@@ -380,11 +386,12 @@ class OrderFlowTests(BoardCase):
         autorun_start.step(self.root, TASK, order, {"turns": []}, "idle", do, now)
         self.assertEqual((order["stage"], sent[-1]), ("verify", ("relay", "/harness-autorun")))
         stuck = autorun_start.new_order({"id": "claude-haiku-5.5"}, now)
-        stuck["stage"], stuck["sent"], stuck["stage_at"] = "compact", now.isoformat(), now.isoformat()
-        later = now + timedelta(seconds=autorun_start.COMPACT_WAIT + 5)
-        self.assertEqual(autorun_start.step(self.root, TASK, stuck, {"turns": [{"id": "t"}]}, "busy", do, later), "failed")
+        stuck["stage"], stuck["sent"], stuck["stage_at"], stuck["compact_before"] = "compact", now.isoformat(), now.isoformat(), []
+        running = {"turns": [{"id": "t"}], "activeTurn": {"id": "c", "message": {"text": "/compact"}}}
+        for hours in (1, 24):  # 1.9.6: the order follows the turn of the `/compact`; no clock ends it
+            self.assertEqual(autorun_start.step(self.root, TASK, stuck, running, "busy", do, now + timedelta(hours=hours)), "compacting")
         run = self.data()["autorun"]
-        self.assertEqual((run["state"], run["stopped"]["why"]), ("off", "error"))
+        self.assertEqual((run["state"], run["stopped"]), ("on", None))
 
 
 class TraceTests(HarnessTestCase):

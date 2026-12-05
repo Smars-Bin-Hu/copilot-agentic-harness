@@ -27,3 +27,29 @@ class HeldCallAfterStopTests(AcceptCase):
         code = self.held()
         item = approvals.find(self.root, code, 10, file=approvals.ACTIONS)
         self.assertEqual(outbox.agent_place(item, float(item["at"]) + outbox.START_GRACE_S + 5), "away")
+
+
+class StopNamesTheFileTests(AcceptCase):
+    def test_a_changed_requirement_is_named_not_the_plan(self) -> None:
+        from modules.task import autorun
+
+        self.new(kind="rca")
+        (self.root / TASK / "PLAN.md").write_text("# Plan\n\n1. edit a.sql\n", encoding="utf-8")
+        self.approve_plan()
+        self.assertNotEqual(autorun.facts(self.root, TASK, self.data(), {})[0], "integrity") if not autorun.integrity_problem(self.root) else None
+        path = self.root / TASK / "REQ.md"
+        path.write_text(path.read_text(encoding="utf-8").replace("给 a.sql 加一列。", "Add two columns to b.sql."), encoding="utf-8")
+        why, detail = autorun.facts(self.root, TASK, self.data(), {})
+        self.assertEqual(why, "integrity")
+        self.assertIn("REQ.md", detail)
+        self.assertNotIn("PLAN.md", detail)
+
+    def test_a_changed_plan_is_still_named_as_the_plan(self) -> None:
+        from modules.task import autorun
+
+        self.new(kind="rca")
+        (self.root / TASK / "PLAN.md").write_text("# Plan\n\n1. edit a.sql\n", encoding="utf-8")
+        self.approve_plan()
+        (self.root / TASK / "PLAN.md").write_text((self.root / TASK / "PLAN.md").read_text(encoding="utf-8") + "\nA new step.\n", encoding="utf-8")
+        why, detail = autorun.facts(self.root, TASK, self.data(), {})
+        self.assertEqual((why, "PLAN.md" in detail), ("integrity", True))

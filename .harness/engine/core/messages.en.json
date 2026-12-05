@@ -185,6 +185,7 @@
   "autorun.why.error": "the board could not wake the agent several times in a row",
   "autorun.why.integrity": "a guardrail file is not what the user accepted, or the plan is no longer the approved version",
   "autorun.integrity.plan": "PLAN.md of {task} is no longer the version the user approved.",
+  "autorun.integrity.req": "REQ.md of {task} changed after the user approved the plan, so the approval no longer holds.",
   "autorun.integrity.files": "These guardrail files are not what the user accepted: {files}",
   "autorun.integrity.cannot": "The integrity check could not run ({error}). That counts as a problem.",
   "autorun.question.stalled": "No progress after {rounds} rounds: {what}",

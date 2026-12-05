@@ -543,6 +543,9 @@ def integrity_problem(root: Path) -> str:
 def facts(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any]) -> Tuple[str, str]:
     """`(why, detail)` of the facts that end a run at any call: a plan that is not the approved one or a guardrail file that changed (`integrity`), the Credits limit (`budget`). `("", "")` when none holds."""
     if not tasks.plan_approved(root, task, data):
+        approved = (data.get("plan") or {}).get("approved_sha256")
+        if approved and approved == tasks.plan_digest(root, task) and tasks.plan_req_changed(root, task, data):
+            return "integrity", say("autorun.integrity.req", task=task)  # 1.9.7 (walk C6): PLAN.md is as approved; the requirement changed (it was confirmed again)
         return "integrity", say("autorun.integrity.plan", task=task)
     problem = integrity_problem(root)
     if problem:

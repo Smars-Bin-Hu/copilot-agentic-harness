@@ -185,6 +185,7 @@
   "autorun.why.error": "看板连续几次叫不醒 agent",
   "autorun.why.integrity": "护栏文件和用户接受的不一样，或计划不再是批准的那一版",
   "autorun.integrity.plan": "{task} 的 PLAN.md 不再是用户批准的那一版。",
+  "autorun.integrity.req": "{task} 的 REQ.md 在用户批准计划之后改了，所以那次批准不再有效。",
   "autorun.integrity.files": "这些护栏文件和用户接受的不一样：{files}",
   "autorun.integrity.cannot": "完整性检查没能运行（{error}）。这算作有问题。",
   "autorun.question.stalled": "连续 {rounds} 次没有进展：{what}",

@@ -4,6 +4,7 @@ description: The step doer. The default agent calls it once per TODO step, in a 
 user-invocable: false
 agents: []
 model: ['Claude Sonnet 5.5 (copilot)', 'Claude Sonnet 5.5']
+tools: ['read', 'search', 'edit', 'execute']
 ---
 
 # Worker
@@ -26,6 +27,10 @@ Read `TASK.md`, the named section of `PLAN.md`, and the files the step names. No
 4. You cannot ask the user. When you cannot settle something, pick the safe way and go on, or stop if there is none: say which in the output.
 5. When a tool call is refused, do not try it again and do not go round it. Report it with a `REFUSED:` line in the output.
 6. You may run with or without autorun, and other workers may run at the same time, each on its own step. If a write is refused because another worker holds the file, do not go round it (no other path, no terminal): report it with a `REFUSED:` line.
+
+## Tools
+
+You have the file tools (`read`, `search`, `edit`) and the terminal (`execute`), and nothing else, so the first call is small. A tool pack's program runs from the terminal. A pack that brings an MCP server adds `<server>/*` to this list, in this file.
 
 ## Do not
 

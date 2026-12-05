@@ -455,7 +455,7 @@ const CHAT = (function () {
   // The name a task gets from the first words of what to do (forms d2), until the person types one: four words of plain letters and digits, joined by dashes. Words in other scripts give none.
   // 1.9.2 (U3): a task name is lowercase a-z, 0-9 and single `-`, starts with a letter, 3 to 48 characters (tasklife.clean_name says the same): the auto name follows it, and gives none when the words do not.
   const NAME_MIN = 3, NAME_MAX = 48, TITLE_MAX = 80;
-  const FUSION = "auto";  // Copilot Fusion (core/ahp.py FUSION_ID): the model a New task starts on when none was picked before
+  const FUSION = "auto";  // Copilot Fusion (core/ahp.py FUSION_ID): never the model a New task starts on (1.9.6, D15): the model last picked, else the default of the kind
   function autoName(text) {
     const found = String(text || "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).slice(0, 4).join("-").slice(0, NAME_MAX).replace(/-+$/, "").replace(/^[^a-z]+/, "");
     return found.length >= NAME_MIN ? found : "";
@@ -534,7 +534,7 @@ const CHAT = (function () {
     const kind = {value: "dev"};
     const kindChips = KINDS.map((item) => {
       const chip = h("button", {type: "button", class: "chip fm-kind", "data-kind": item, "aria-pressed": "false", title: t("task.kind." + item)}, t("ui.form.kind." + item));
-      chip.addEventListener("click", () => { kind.value = item; paintKinds(); slider.kind(item); refresh(); });
+      chip.addEventListener("click", () => { kind.value = item; paintKinds(); slider.kind(item); if (!state.touched.model && !remembered()) { model.value = defaultModel(); levels(); rooms(""); } refresh(); });  // 1.9.6 (D15): the default follows the kind until a model was picked
       return chip;
     });
     const paintKinds = () => kindChips.forEach((chip) => { const on = chip.dataset.kind === kind.value; chip.classList.toggle("on", on); chip.setAttribute("aria-pressed", on ? "true" : "false"); });
@@ -752,6 +752,12 @@ const CHAT = (function () {
         nameUsed.replaceChildren(parts[0] + " \u00b7 " + t("ts.new.name.taken") + " ", use);
       } else nameUsed.replaceChildren(parts[0]);
     }
+    // 1.9.6 (D15): what a New task starts on when no model was picked before: the default of its kind (the server's `defaults`: dev Sonnet, qa Haiku), else the first model that is not Copilot Fusion, else the first.
+    function defaultModel() {
+      const named = ((state.options && state.options.defaults) || {})[kind.value];
+      const found = state.models.find((item) => item.id === named) || state.models.find((item) => item.id !== FUSION) || state.models[0];
+      return found ? found.id : "";
+    }
     // 1.9.2 (U1): Thinking effort is never empty while the model has levels: no "default" entry, the model's own default level is chosen (else its first). A model with no levels has nothing to pick: one dimmed "default".
     function levels() {
       const found = state.models.find((item) => item.id === model.value);
@@ -918,7 +924,7 @@ const CHAT = (function () {
       const listed = (id) => state.models.some((item) => item.id === id);
       if (state.touched.model && listed(had.model)) model.value = had.model;
       else if (last && listed(last.id)) model.value = last.id;
-      else if (state.models.length) model.value = listed(FUSION) ? FUSION : state.models[0].id;
+      else if (state.models.length) model.value = defaultModel();  // 1.9.6 (D15): the default of the kind (the server's `defaults`), never Fusion on its own
       const mine = state.touched.model && model.value === had.model;  // the person's own model: its thinking and room stay theirs too
       levels();
       if (state.touched.thinking && mine && [...thinking.options].some((option) => option.value === had.thinking)) thinking.value = had.thinking;

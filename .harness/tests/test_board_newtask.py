@@ -346,12 +346,15 @@ class RequiredModelFieldsTests(unittest.TestCase):
         self.assertIn("if (empty().length) { empties(); return; }", create)  # and a press that gets through is stopped
         self.assertIn('showErr(key, words)', create.split("function empties() {", 1)[1])
 
-    def test_the_fields_start_filled_the_last_pick_else_fusion_else_the_first_model(self) -> None:
+    def test_the_fields_start_filled_the_last_pick_else_the_default_of_the_kind_never_fusion(self) -> None:
         create = create_part()
         fill = create.split("function fill(found)", 1)[1].split("function again()", 1)[0]
         self.assertIn("...(state.models.length ? [] : [h(\"option\", {value: \"\"}, t(\"board.new.model.chat\"))])", fill)  # no "host's own choice" entry once the host lists models
         self.assertIn("else if (last && listed(last.id)) model.value = last.id;", fill)
-        self.assertIn("listed(FUSION) ? FUSION : state.models[0].id", fill)
+        self.assertIn("else if (state.models.length) model.value = defaultModel();", fill)  # 1.9.6 (D15): the default of the kind, not Fusion
+        default = create.split("function defaultModel() {", 1)[1].split("function levels()", 1)[0]
+        self.assertIn("state.options.defaults", default)
+        self.assertIn("item.id !== FUSION", default)  # Fusion is the last choice, never the default on its own
         self.assertIn('const FUSION = "auto";', source("chat.js"))
         levels = create.split("function levels() {", 1)[1].split("function rooms(", 1)[0]
         self.assertNotIn('h("option", {value: ""}, t("board.new.thinking.default")), ...list', levels)  # no empty "default" entry beside real levels

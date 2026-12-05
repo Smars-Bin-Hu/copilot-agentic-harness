@@ -73,18 +73,29 @@ class MeterTests(unittest.TestCase):
         self.assertEqual(ahp.limits_of(root), {"claude-haiku-5.5": {"window": 200000}, "off": {"window": 64000}})
         self.assertEqual(ahp.limits_of({}), {})
 
-    def test_the_window_is_worked_out_as_vs_code_does(self) -> None:
-        self.assertEqual(chatctx.capacity("m", SONNET), 1000000)  # 936000 + 128000 is more than the model's window
-        self.assertEqual(chatctx.capacity("m", SONNET, 200000), 328000)  # what VS Code showed for a picker on 200K
-        self.assertEqual(chatctx.capacity("h", {"h": {"window": 1000000, "output": 128000, "size": 100000}}), 228000)
-        self.assertEqual(chatctx.capacity("k", {"k": {"window": 200000, "output": 32000}}), 200000)  # no sizes: its window
+    def test_the_window_is_the_prompt_limit_copilot_works_with(self) -> None:
+        self.assertEqual(chatctx.capacity("m", SONNET), 872000)  # 1.9.6 (D14): no size named: the window less the output limit, `maxPromptTokens` of a 1M model (not "1M")
+        self.assertEqual(chatctx.capacity("m", SONNET, 200000), 200000)  # a picker on 200K: 200,000 (VS Code's bar says 328K: the output limit added)
+        self.assertEqual(chatctx.capacity("m", SONNET, 936000), 872000)  # a size above what the prompt may hold is cut to it
+        self.assertEqual(chatctx.capacity("h", {"h": {"window": 1000000, "output": 128000, "size": 100000}}), 100000)
+        self.assertEqual(chatctx.capacity("k", {"k": {"window": 200000, "output": 32000}}), 168000)  # no sizes: the window less the output limit
+        self.assertEqual(chatctx.capacity("n", {"n": {"window": 200000}}), 200000)  # no output limit listed: its window
         self.assertIsNone(chatctx.capacity("other", SONNET))
 
     def test_the_size_a_message_named_counts_and_a_message_for_another_model_does_not(self) -> None:
         named = {"turns": [{"id": "1", "message": {"model": {"id": "m", "config": {"contextSize": 200000}}}, "usage": usage("m", 63301, 6)}]}
-        self.assertEqual(chatctx.meter(named, SONNET), {"used": 63307, "window": 328000, "percent": 19.3, "reserved": 39.0})
+        self.assertEqual(chatctx.meter(named, SONNET), {"used": 63307, "window": 200000, "percent": 31.7, "reserved_tokens": 127994})
         named["turns"][0]["message"]["model"]["id"] = "other"
-        self.assertEqual(chatctx.meter(named, SONNET)["window"], 1000000)
+        self.assertEqual(chatctx.meter(named, SONNET)["window"], 872000)
+
+    def test_a_message_that_names_no_model_changes_no_window(self) -> None:
+        """1.9.6 (D14): `/compact` and a plain send name no model; the window of a 200K chat is the same after them (it was 328K, then 1M)."""
+        before = {"id": "1", "message": {"model": {"id": "m", "config": {"contextSize": 200000}}}, "usage": usage("m", 63301, 6)}
+        after = {"id": "2", "message": {"text": "/compact"}, "usage": usage("m", 59650, 0)}
+        chat = {"turns": [before, after]}
+        self.assertEqual(chatctx.meter(chat, SONNET)["window"], 200000)
+        self.assertEqual(chatctx.meter({"turns": [before]}, SONNET)["window"], 200000)
+        self.assertEqual(chatctx.chosen_size({"turns": [before, {"id": "3", "message": {"model": {"id": "m"}}}]}, "m"), None)  # a message that names the model and no size is the default again
 
     def test_what_the_context_holds_is_what_vs_code_lists(self) -> None:
         chat = {"turns": [{"id": "1", "usage": usage("m", 63301, 6, _meta={"contextAttribution": ATTRIBUTION})}]}

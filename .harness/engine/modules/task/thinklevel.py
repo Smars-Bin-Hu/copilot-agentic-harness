@@ -81,12 +81,21 @@ DEFAULTS: Dict[str, Any] = {
     "cache_seconds": {"claude-*": 300, "gpt-*": 1800, "*": 300},
     "cache_margin_seconds": 30,
     "output_tokens": {"medium": 338, "high": 990, "*": 338},
+    "price_steps": {"claude-haiku-*": {"tokens": 100000, "times": 5}},  # 1.9.6 (Q12): a call whose input is over `tokens` costs `times` as much, the whole call (Haiku 5.5, measured: 24 calls over 100k in the records)
+    "price_step_margin": 20000,
     "prices": {
         "claude-haiku-*": {"read": 1, "write": 12.5, "output": 50},
-        "claude-sonnet-*": {"read": 10, "write": 250, "output": 500},
-        "claude-opus-*": {"read": 20, "write": 500, "output": 1000},
+        "claude-sonnet-*": {"read": 10, "write": 250, "output": 1000},  # 1.9.6: the session records bill 1,000 per million output tokens (it said 500)
+        "claude-opus-*": {"read": 20, "write": 500, "output": 2000},
     },
 }
+
+
+def price_step(model: str, rules: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """`{tokens, times}` when the price of `model` steps up over `tokens` of input (`price_steps` of the rules), else None."""
+    found = matched(str(model or ""), rules.get("price_steps"))
+    tokens = found.get("tokens") if isinstance(found, dict) else None
+    return found if isinstance(tokens, (int, float)) and not isinstance(tokens, bool) and tokens > 0 else None
 
 
 def level_of(value: Any) -> int:
@@ -288,7 +297,8 @@ def window(model: Optional[Dict[str, Any]], fresh: bool, current: str, facts: Di
         return facts.get("context_now") or 0, "kept"
     big, why = False, "default"
     reread, start = number(facts.get("reread")), number(rules.get("big_start_tokens"))
-    if fresh and reread is not None and start is not None and reread > start:
+    stepped = price_step(str(model.get("id") or ""), rules) is not None  # 1.9.6 (Q12): a model whose price steps up opens large only when this stage was compacted twice, not for a big start
+    if fresh and reread is not None and start is not None and reread > start and not stepped:
         big, why = True, "big_start"
     times, limit = number(facts.get("compactions")), number(rules.get("big_after_compactions"))
     if times is not None and limit is not None and limit > 0 and times >= limit:

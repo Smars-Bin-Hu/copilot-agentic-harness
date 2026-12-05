@@ -3018,13 +3018,16 @@ class Board:
         """The model of a chat a click starts. What the person picked in the dialog comes first (`model`, 1.6.101; empty: VS Code's own choice), then the model of its task. A chat that works on
         a task gets no other default: it may have much to read, and a cheap model picked for a short first message would read it all again after a switch (1.6.101). A short one-off chat runs on
         Copilot Fusion unless `board.one_click_fusion` in the policy `task` is false."""
-        if "model" in data:
-            return chatnew.model_of(data, self.link.model_list())
         if data.get("task"):
             task = task_ops.resolve(self.root, str(data["task"]))
-            return thinkfacts.pick(self.root, self.link, task, tasks.read(self.root, task) or {}, fresh=True)[0]  # (1.9) the thinking level of the task decides, or the task's own model when the person picks
-        wanted = (config.policy_or_empty(self.root, "task").get("board") or {}).get("one_click_fusion", True)
-        return chatnew.one_click_model(self.link.model_list()) if wanted is not False else None
+            picked = chatnew.model_of(data, self.link.model_list()) if "model" in data else None
+            return thinkfacts.new_chat_model(self.root, self.link, task, tasks.read(self.root, task) or {}, picked)[0]  # (1.9.6, D14) the person's pick, the level of the task, its own model, the default of its kind: never none while the host lists one
+        if "model" in data:
+            picked = chatnew.model_of(data, self.link.model_list())
+        else:
+            wanted = (config.policy_or_empty(self.root, "task").get("board") or {}).get("one_click_fusion", True)
+            picked = chatnew.one_click_model(self.link.model_list()) if wanted is not False else None
+        return picked or thinkfacts.new_chat_model(self.root, self.link, "", {})[0]  # 1.9.6 (D14): a short one-off chat has a model too
 
     def model_words(self, model: Optional[Dict[str, Any]]) -> str:
         """The model of `click_model` as the page shows it. Empty: VS Code chooses."""
@@ -3091,7 +3094,7 @@ class Board:
                     raise vslink.Refused("not-idle")  # the chat made for an earlier message is not there yet: neither a second one nor the old chat gets this one
                 name = str(found.get("name") or task_ops.name_of(task))
                 first = superdirect.first_message(self.root, task_ops.name_of(task), made["lang"] if made.get("lang") in chatsend.LANGS else "en", made["text"], brief=True)
-                model, think = thinkfacts.pick(self.root, self.link, task, found, fresh=True)
+                model, think, _how = thinkfacts.new_chat_model(self.root, self.link, task, found)  # 1.9.6 (D14): one function for a new chat's model
                 done = self.link.create(dict(skillsend.plan(made["lang"] if made.get("lang") in chatsend.LANGS else "en", name), model=model), first, files)
                 skillsend.record(self.root, superdirect.SKILL, "chat", done)
             self.place_note(task, place)
@@ -3615,7 +3618,17 @@ class Board:
         return {"ready": bool(status["ready"]), "why": status["why"], "models": self.link.model_list(), "kinds": list(tasks.KINDS), "sources": sources,
                 "limit": chatnew.MAX_TEXT, "link_types": toolpacks.link_types(self.root),
                 "connections": self.start_connections(), "review_max": taskreview.settings(self.root)["max_n"], "workers_max": subagents_state.settings(self.root)["max_workers"],  # 1.9.2 (N2): what the settings panel of the form offers
+                "defaults": self.kind_defaults(),  # 1.9.6 (D15): the model a new task of each kind starts on when none was picked before
                 "domains": intake.kb_domains(self.root)}  # the knowledge base domains a task may be about (none is a choice); empty: no knowledge base has one
+
+    def kind_defaults(self) -> Dict[str, str]:
+        """1.9.6 (D15, Q8): `{kind: model id}`, what thinkfacts takes for a chat of that kind when nobody picked (dev Sonnet, qa Haiku); a kind the host lists no model for is left out."""
+        out: Dict[str, str] = {}
+        for kind in tasks.KINDS:
+            found = thinkfacts.kind_default(self.root, self.link, {"kind": kind})
+            if found:
+                out[kind] = str(found["id"])
+        return out
 
     def start_connections(self) -> List[Dict[str, Any]]:
         """1.9.2 (N2): the connections the settings panel of New task lists, the same rows as the task page's Environments (`taskdesk.allow_view`: name, group, env, why it cannot be opened, access). A helper: a list that cannot be read gives none."""

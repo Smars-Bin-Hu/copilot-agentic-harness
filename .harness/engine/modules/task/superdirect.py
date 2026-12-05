@@ -100,8 +100,9 @@ def send(board: Any, data: Dict[str, Any]) -> Dict[str, Any]:
     except ValueError as error:
         return refusal(str(error))
     try:
+        picked = chatnew.model_of(data, link.model_list()) if "model" in data else None
         if "model" in data:
-            model = chatnew.model_of(data, link.model_list())
+            model = picked
         else:
             model = thinkfacts.pick(root, link, task, found)[0]  # (1.9) the thinking level of the task, or its own model when the person picks
     except CommandError as error:
@@ -131,20 +132,28 @@ def send(board: Any, data: Dict[str, Any]) -> Dict[str, Any]:
         job = "send"
     else:
         return refusal(why)  # an error or an unknown state of the chat: it takes no message now
+    fresh, how, first = model, "", ""
     pre = board.before(task)  # 1.8.50: how the chat stood, so the page says "starting" until the agent is seen to start
     try:
         if job == "new-chat":
             if after:  # set before the chat starts: `task review after` reads it
                 taskreview.set_by_person(root, task, checks, interactive=True)
-            done = link.create(dict(skillsend.plan(lang or "en", name), model=model), first_message(root, name, lang or "en", text, reopen, after), files)
-            skillsend.record(root, SKILL, "chat", done)
+            if not (bound or reopen or after or picked is not None or "model" in data):  # 1.9.6 (D14, B): a plain reply to a task with no chat takes the board's own way (`placed`): the brief, the fresh model, the record
+                went = board.placed(task, found, {"text": text, "lang": made["lang"]}, files, "send")
+                done, fresh, first = went["done"], went["model"], went["text"]
+                how = "" if fresh else "none"
+            else:
+                fresh, _think, how = thinkfacts.new_chat_model(root, link, task, found, picked)  # 1.9.6 (D14): a new chat always has a model, from the one function the board's own new chats use
+                first = first_message(root, name, lang or "en", text, reopen, after)
+                done = link.create(dict(skillsend.plan(lang or "en", name), model=fresh), first, files)
+                skillsend.record(root, SKILL, "chat", done)
         else:
             done = link.dispatch(job, task, text, model, files)
     except vslink.Refused as error:
         return refusal(error.why)
     except Exception as error:  # noqa: BLE001 - the host said no: the name of the error only, never its text
         return refusal("host", error=type(error).__name__)
-    extra: Dict[str, Any] = {"by": "super", "lang": made["lang"], "model": model or {}, "files": chatsend.listed(files)}
+    extra: Dict[str, Any] = {"by": "super", "lang": made["lang"], "model": (fresh if job == "new-chat" else model) or {}, "files": chatsend.listed(files)}
     if reopen:
         extra["reopen"] = True
     if after:
@@ -157,8 +166,10 @@ def send(board: Any, data: Dict[str, Any]) -> Dict[str, Any]:
             pass
     if job in ("send", "say", "new-chat"):  # a queued or steered message goes to an agent that works already
         board.begin(task, "after" if after else "reopen" if reopen else {"send": "answer", "say": "say", "new-chat": "newchat"}[job], pre)
-    kept = board.sent(task, found, job, first_message(root, name, lang or "en", text, reopen, after) if job == "new-chat" else text, done, extra)
+    kept = board.sent(task, found, job, first if job == "new-chat" else text, done, extra)
     answer: Dict[str, Any] = {"ok": True, "how": "after" if after else "reopened" if reopen else {"send": "sent", "queue": "queued", "steer": "steered", "say": "said", "new-chat": "new-chat"}[job], "task": name, "chat": kept["chat"], "recorded": kept["recorded"]}
+    if job == "new-chat" and how == "none":
+        answer["model"] = "host"  # 1.9.6 (D14): the host lists no model to name: it chooses; the card says so
     if after:
         answer["checks"] = checks
     elif checks is not None:

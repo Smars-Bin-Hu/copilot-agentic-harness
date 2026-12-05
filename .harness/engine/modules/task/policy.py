@@ -47,7 +47,7 @@ POLICY_SCHEMA = {
                 "context_tokens": {"type": "integer", "minimum": 0}, "big_context_tokens": {"type": "integer", "minimum": 0}, "big_start_tokens": {"type": "integer", "minimum": 0},
                 "big_after_compactions": {"type": "integer", "minimum": 0}, "reread_tokens": {"type": "integer", "minimum": 0}, "compact_times": {"type": "number", "minimum": 0},
                 "compact_plus": {"type": "integer", "minimum": 0}, "new_times": {"type": "number", "minimum": 0}, "new_floor": {"type": "integer", "minimum": 0}, "switch_tokens": {"type": "integer", "minimum": 0}, "down_payback_calls": {"type": "integer", "minimum": 0}, "fresh_tokens": {"type": "integer", "minimum": 0},
-                "cache_seconds": {"type": "object"}, "cache_margin_seconds": {"type": "number", "minimum": 0}, "output_tokens": {"type": "object"}, "prices": {"type": "object"},
+                "cache_seconds": {"type": "object"}, "cache_margin_seconds": {"type": "number", "minimum": 0}, "output_tokens": {"type": "object"}, "prices": {"type": "object"}, "price_steps": {"type": "object"}, "price_step_margin": {"type": "integer", "minimum": 0},
             },
         },
         "mapreduce": {

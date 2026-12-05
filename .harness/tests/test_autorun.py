@@ -1056,8 +1056,9 @@ class WorkerCallTests(AutorunCase):
     def test_a_reviewer_of_a_picked_run_is_never_below_its_workers(self) -> None:
         self.picked_run()
         data = task_ops.read(self.root, TASK)
-        self.assertEqual(autorun.reviewer_refusal(self.root, TASK, data, {}), autorun.say("autorun.deny.model_default", default="claude-sonnet-5.5"))
-        self.assertIsNone(autorun.reviewer_refusal(self.root, TASK, data, {"model": "claude-sonnet-5.5"}))
+        self.assertEqual(autorun.reviewer_refusal(self.root, TASK, data, {}), autorun.say("autorun.deny.model_default", default="claude-opus-5.5"))  # 1.9.6 (Q10): the reviewer is the strong model, whatever the workers ran on
+        self.assertEqual(autorun.reviewer_refusal(self.root, TASK, data, {"model": "claude-sonnet-5.5"}), autorun.say("autorun.deny.reviewer_model", model="claude-sonnet-5.5", wanted="claude-opus-5.5"))
+        self.assertIsNone(autorun.reviewer_refusal(self.root, TASK, data, {"model": "claude-opus-5.5"}))
         self.assertIsNone(self.call(prompt="难的一步", model="claude-opus-5.5"))
         autorun.ledger_start(self.root, TASK, {"prompt": "难的一步", "model": "claude-opus-5.5"})  # what the hook writes when it lets the call through
         data = task_ops.read(self.root, TASK)

@@ -70,11 +70,14 @@ class WorkerTests(unittest.TestCase):
 
 
 class ReviewerTests(unittest.TestCase):
-    def test_a_reviewer_is_never_below_the_worker(self) -> None:
-        self.assertEqual(role(picked(0), "reviewer"), "claude-sonnet-5.5 medium review")
-        self.assertEqual(role(picked(2), "reviewer"), "claude-opus-5.5 medium floor")
-        self.assertEqual(subpick.reviewer(picked(0), ["claude-haiku-5.5", "Claude Opus 5.5"], RULES)["model"], OPUS["id"])  # a hard step ran on Opus in this run
-        self.assertEqual(subpick.reviewer(picked(0), ["claude-haiku-5.5"], RULES)["model"], SONNET["id"])
+    def test_a_reviewer_is_always_the_strong_model(self) -> None:
+        """1.9.6 (Q10): fixed on the strong tier, not lowered by the routing at any level; never below the worker as before."""
+        self.assertEqual(role(picked(0), "reviewer"), "claude-opus-5.5 medium strong")
+        self.assertEqual(role(picked(2), "reviewer"), "claude-opus-5.5 medium strong")
+        self.assertEqual(subpick.reviewer(picked(0), ["claude-haiku-5.5", "Claude Opus 5.5"], RULES)["model"], OPUS["id"])
+        self.assertEqual(subpick.reviewer(picked(0), ["claude-haiku-5.5"], RULES)["model"], OPUS["id"])
+        no_strong = subpick.picks(0, facts(strong=None, models={SONNET["id"]: SONNET}), RULES, 1, 200000, 18000)  # no strong model listed: the flow model, as before
+        self.assertEqual(role(no_strong, "reviewer"), "claude-sonnet-5.5 medium review")
 
     def test_a_call_fits_the_pick(self) -> None:
         wanted = {"model": SONNET["id"]}

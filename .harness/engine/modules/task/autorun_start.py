@@ -21,6 +21,7 @@ from core import tasks
 from core.paths import utc_now
 
 from . import autorun, autorun_relay, chatctx, task as task_ops
+from .modelcheck import differs, same_model, usage_model  # noqa: F401  # 1.9.6 (D15): the check of the first turn is every chat's now
 
 START_TEXT = "/harness-autorun"
 COMPACT_TEXT = autorun_relay.COMPACT_TEXT
@@ -39,17 +40,6 @@ def new_order(model: Dict[str, Any], now: datetime) -> Dict[str, Any]:
 
 
 turn_of = autorun_relay.turn_of
-
-
-def usage_model(turn: Optional[Dict[str, Any]]) -> str:
-    usage = (turn or {}).get("usage")
-    return str(usage.get("model") or "") if isinstance(usage, dict) else ""
-
-
-def same_model(wanted: str, seen: str) -> bool:
-    """The host names a model by its id; a version tag may follow it (`claude-haiku-5.5-20261101`)."""
-    one, two = wanted.lower().strip(), seen.lower().strip()
-    return bool(one) and bool(two) and (one == two or two.startswith(one) or one.startswith(two))
 
 
 def warn(root: Path, task: str, code: str, **fields: Any) -> None:
@@ -200,7 +190,7 @@ def step(root: Path, task: str, order: Dict[str, Any], state: Dict[str, Any], st
     seen_model = usage_model(turn)
     if seen_model:
         wanted = str((order["model"] or {}).get("id") or "")
-        if wanted and wanted != "auto" and not same_model(wanted, seen_model):  # no model asked (the routing picks): nothing to compare
+        if differs(wanted, seen_model):  # no model asked (the routing picks): nothing to compare
             warn(root, task, "model-not-switched", model_wanted=wanted, model_seen=seen_model)
         order["stage"] = "over"
         return "done"

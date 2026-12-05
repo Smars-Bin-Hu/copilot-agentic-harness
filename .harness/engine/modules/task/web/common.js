@@ -549,7 +549,7 @@ function copyIcon(text, tip, cls) {
 const bigK = (value) => (value >= 1e6 ? (Math.round(value / 1e5) / 10).toString().replace(/\.0$/, "") + "M" : value >= 1000 ? Math.round(value / 1000) + "K" : String(Math.round(value)));
 const ctxClass = (percentNow) => (percentNow > 70 ? "hot" : percentNow >= 50 ? "warm" : "");
 const meterOf = (chat) => (chat && chat.bound && chat.context && typeof chat.context.percent === "number" ? chat.context : null);
-const keptTokens = (meter) => (meter && meter.reserved > 0 ? Math.round(meter.window * meter.reserved / 100) : 0);
+const keptTokens = (meter) => (meter && meter.reserved_tokens > 0 ? Math.round(meter.reserved_tokens) : 0);  // 1.9.6 (D14): the output the model keeps is outside the window now
 // The ring: grey under 50 %, amber from 50 % (the number shows), red over 70 %. An empty one (no figure yet) is the track only.
 function ctxRing(percentNow, size) {
   const ns = "http://www.w3.org/2000/svg", radius = 6.2, length = 2 * Math.PI * radius, shown = Math.max(0, Math.min(100, percentNow || 0));
@@ -594,7 +594,7 @@ function ctxPanelOf(opts) {
   const level = meter ? ctxClass(meter.percent) : "";
   const box = h("div", {class: "tk-cx tk-pop-ctx"},
     h("div", {class: "tk-cx-big" + (level ? " " + level : "")}, meter ? t("desk.ctx.big", {percent: Math.round(meter.percent)}) : t("desk.ctx.label") + " —"),
-    meter ? h("span", {class: "tk-cb wide" + (level ? " " + level : "")}, h("i", {style: "width:" + Math.max(0, Math.min(100, meter.percent)) + "%"}), meter.reserved > 0 ? h("b", {class: "tk-cr", style: "width:" + Math.min(Math.max(0, 100 - meter.percent), meter.reserved) + "%"}) : null) : null,
+    meter ? h("span", {class: "tk-cb wide" + (level ? " " + level : "")}, h("i", {style: "width:" + Math.max(0, Math.min(100, meter.percent)) + "%"})) : null,
     h("div", {class: "sub"}, meter ? [t("desk.ctx.of", {used: bigK(meter.used), window: bigK(meter.window)}), keptTokens(meter) ? " · " + t("desk.ctx.kept", {n: bigK(keptTokens(meter))}) : ""].join("") : t("desk.ctx.none")));
   if (level) box.append(h("div", {class: "set-warn"}, t("desk.ctx.level." + level)));
   if (chat && chat.compact_failed) box.append(h("div", {class: "set-warn"}, t("desk.ctx.compact.failed")));  // 1.9.6: the newest turn is a /compact that left the chat as it was; no retry for a person's Compact

@@ -749,6 +749,15 @@ def utc_stamp() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+def fusion_usable(model: Dict[str, Any]) -> bool:
+    """1.9.6 (D15, step 0 item 6): the host says which Fusion tiers the plan can use, in the model's `_meta["vscode.chat.autoTiers"].tiers[].enabled`. False only when that list is there and no tier is
+    enabled: a plan with no Fusion. A host that does not say (no list) keeps Fusion usable, as before."""
+    tiers = (((model.get("_meta") or {}).get("vscode.chat.autoTiers") or {}).get("tiers")) if isinstance(model.get("_meta"), dict) and isinstance((model.get("_meta") or {}).get("vscode.chat.autoTiers"), dict) else None
+    if not isinstance(tiers, list) or not tiers:
+        return True
+    return any(isinstance(item, dict) and item.get("enabled") is True for item in tiers)
+
+
 def models_of(root_state: Dict[str, Any]) -> List[Dict[str, Any]]:
     """The models a person may pick, from the root state of the host (`agents[].models` of Copilot, checked on a real VS Code): only those the policy enables (`policyState == "enabled"`;
     a model with no policyState is not offered: nothing says it is allowed). Copilot Fusion is the one exception: the host lists it with no policyState, and any other state keeps it out.
@@ -760,7 +769,7 @@ def models_of(root_state: Dict[str, Any]) -> List[Dict[str, Any]]:
         for model in agent.get("models") or []:
             if not isinstance(model, dict) or not model.get("id"):
                 continue
-            fusion = model["id"] == FUSION_ID and "policyState" not in model
+            fusion = model["id"] == FUSION_ID and "policyState" not in model and fusion_usable(model)  # 1.9.6 (D15): a plan with no Fusion tier does not list it
             if model.get("policyState") != "enabled" and not fusion:
                 continue
             properties = (model.get("configSchema") or {}).get("properties") or {}

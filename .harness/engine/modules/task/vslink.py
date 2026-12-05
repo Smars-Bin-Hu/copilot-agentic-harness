@@ -39,7 +39,7 @@ from core import agenthost, ahp, config, ghauth, launchenv, messages, meter, pac
 from core.paths import utc_now
 from core import connections as conn_core
 
-from . import autorun, autorun_relay, autorun_start, chatask, chatctx, chatlink, chatlive, chatnew, chatsend, chatstream, common, hostmemo, judgeguard, rewind, task as task_ops, tasklife, tasksub
+from . import autorun, autorun_relay, autorun_start, chatask, chatctx, chatlink, chatlive, chatnew, chatsend, chatstream, common, hostmemo, judgeguard, modelcheck, modellist, rewind, task as task_ops, tasklife, tasksub
 
 TASKS_EVERY = 3.0  # seconds between two looks at the tasks and their chats
 RELIST_EVERY = 180.0  # a whole new list of chats, in case a notification was missed
@@ -436,6 +436,7 @@ class VsLink:
                 out["fusion"] = chatctx.fusion(cached["state"])
                 if chatctx.compact_failed(cached["state"]):
                     out["compact_failed"] = True  # 1.9.6: the newest turn is a `/compact` that did not compact: the context ring says so (a person's Compact is not tried again)
+                out["model_ask"] = modelcheck.asked(cached["state"])  # 1.9.6 (D15): the model a message asked for and another one ran it: `{wanted, ran}`, else None (the head shows a warning with both names)
                 out["window"] = chatctx.capacity(found["model"], self.limits, chatctx.chosen_size(cached["state"], found["model"]))  # None: not listed
                 sub = tasksub.sub_of(found, cached.get("tool_at", "") if found["busy"] else "")
                 if sub:
@@ -1374,6 +1375,7 @@ class VsLink:
         with self.lock:
             self.models, self.limits, self.models_off = found, limits, off
             self.models_read = True
+        modellist.save(self.root, found)  # 1.9.6 (step 6): a hook with no link to the host reads the list from this file to work out the pick of a worker call
         return True
 
     def _list(self, link: ahp.Connection) -> None:

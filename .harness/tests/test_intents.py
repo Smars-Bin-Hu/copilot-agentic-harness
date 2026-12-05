@@ -397,13 +397,21 @@ Date.now = realNow;
 const {STORE, ACTIONS, INTENT} = api;
 const card = h("section", {class: "tk-call"}, h("div", null, "the call"), h("button", null, "Approve"));
 INTENT.collapse(card, "a", "approve", "X1"); assert.strictEqual(card.classList.contains("is-sent"), false);
+// 1.9.4 (D7): the board looks at the typed code first (step "check", nothing used up); while it does, the card does not move
+const wrong = ACTIONS.call("/api/act", {action: "approve-action", task: "a", code: "X1"}, {act: "approve", key: "X1"});
+assert.strictEqual(posts[0].body.step, "check");
+INTENT.collapse(card, "a", "approve", "X1"); assert.strictEqual(card.classList.contains("is-sent"), false);
+posts[0].no("wrong code", {wrong: true}); await assert.rejects(wrong, /wrong code/);
+INTENT.collapse(card, "a", "approve", "X1"); assert.strictEqual(card.classList.contains("is-sent"), false); assert.strictEqual(posts.length, 1);  // a wrong code: no stamp, no second call
+// the right code: once the check passed, the decision is on its way and the card (drawn again by its view, as desk.js does) is one line
 const done = ACTIONS.call("/api/act", {action: "approve-action", task: "a", code: "X1"}, {act: "approve", key: "X1"});
+assert.strictEqual(posts[1].body.step, "check"); posts[1].ok({}); await settle(); await settle();
 INTENT.collapse(card, "a", "approve", "X1");
 assert.ok(card.classList.contains("is-sent")); assert.strictEqual(card.firstChild.querySelector("intent-word").textContent, "Sent: Approve");
 INTENT.collapse(card, "a", "approve", "X1"); assert.strictEqual(card.all((e) => e.classList.contains("sent")).length, 1);   // not twice
 INTENT.collapse(card, "a", "approve", "OTHER"); assert.strictEqual(card.classList.contains("is-sent"), false);               // another call's card is not this one
 INTENT.collapse(card, "a", "approve", "X1");
-posts[0].no("not the code", {}); await assert.rejects(done, /not the code/);
+posts[2].no("not the code", {}); await assert.rejects(done, /not the code/);
 INTENT.collapse(card, "a", "approve", "X1"); assert.strictEqual(card.classList.contains("is-sent"), false); assert.strictEqual(card.firstChild.textContent, "the call");
 """)
 

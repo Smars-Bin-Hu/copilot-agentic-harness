@@ -69,14 +69,14 @@ class PageFixes197(unittest.TestCase):
         autorun, desk = source("autorun.js"), source("desk.js")
         self.assertIn("const PAGEWIN = (function", autorun)
         self.assertIn("PAGEWIN.open({title: t(\"desk.aq.title\")", autorun)  # the Answers window is drawn with it
-        self.assertIn('PAGEWIN.open({title: t("desk.calls.title")', desk)  # and so is the window of the calls
+        self.assertIn('PAGEWIN.open({title: t("desk.calls.held.title")', desk)  # and so is the window of the calls
         self.assertIn("const noCards = current !== \"live\"" if "const noCards = current !== \"live\"" in desk else "noCards = current !== \"live\"", desk)
         for language in ("en", "zh"):
             table = messages.table(language)
-            for key in ("desk.calls.title", "desk.calls.line", "desk.calls.line.one", "desk.calls.handle", "desk.calls.of"):
+            for key in ("desk.calls.held.title", "desk.calls.held.line", "desk.calls.held.line.one", "desk.calls.held.handle", "desk.calls.held.of"):
                 self.assertIn(key, table)
-            self.assertEqual(set(re.findall(r"\{(\w+)\}", table["desk.calls.line"])), {"n"})
-            self.assertEqual(set(re.findall(r"\{(\w+)\}", table["desk.calls.of"])), {"i", "n"})
+            self.assertEqual(set(re.findall(r"\{(\w+)\}", table["desk.calls.held.line"])), {"n"})
+            self.assertEqual(set(re.findall(r"\{(\w+)\}", table["desk.calls.held.of"])), {"i", "n"})
 
     def test_the_board_frame_does_not_show_the_copyright_line_twice(self) -> None:
         self.assertIn("html.embed .copyright{display:none}", source("ui.css"))

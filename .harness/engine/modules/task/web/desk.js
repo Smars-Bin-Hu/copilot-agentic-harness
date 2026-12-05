@@ -1858,13 +1858,13 @@
   function callsLine() {
     const n = heldCalls().length;
     if (!n) return null;
-    const go = h("button", {type: "button", class: "act hot", "data-act": "handle-calls"}, t("desk.calls.handle") + " \u2192");
+    const go = h("button", {type: "button", class: "act hot", "data-act": "handle-calls"}, t("desk.calls.held.handle") + " \u2192");
     go.addEventListener("click", () => openCalls(""));
-    return h("section", {class: "tk-need tk-callsline"}, h("span", {class: "tk-callsline-t"}, t(n === 1 ? "desk.calls.line.one" : "desk.calls.line", {n})), go);
+    return h("section", {class: "tk-need tk-callsline"}, h("span", {class: "tk-callsline-t"}, t(n === 1 ? "desk.calls.held.line.one" : "desk.calls.held.line", {n})), go);
   }
   function openCalls(code) {
     if (callsWin) { callsWin.go(code); return callsWin; }
-    const win = PAGEWIN.open({title: t("desk.calls.title"), cls: "qa-calls"});
+    const win = PAGEWIN.open({title: t("desk.calls.held.title"), cls: "qa-calls"});
     let cur = code, at = 0, sig = "";
     const state = callsWin = {win, go(to) { if (to) cur = to; paint(true); }, sync() { paint(false); }};
     function paint(force) {
@@ -1875,7 +1875,7 @@
       at = i; cur = list[i].code;
       const item = list[i], now = JSON.stringify(item) + list.length + ":" + i + (typeof INTENT !== "undefined" && INTENT.sigOf ? INTENT.sigOf(desk.name) : "");
       win.nav(i, list.length);
-      win.later.textContent = t("desk.calls.of", {i: i + 1, n: list.length});
+      win.later.textContent = t("desk.calls.held.of", {i: i + 1, n: list.length});
       if (now === sig && !force) return;
       sig = now;
       win.pane.replaceChildren(outboxCard(item, []));

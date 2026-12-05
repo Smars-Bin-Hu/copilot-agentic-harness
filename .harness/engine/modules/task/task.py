@@ -1146,6 +1146,12 @@ def approve_promote(
         lines.append(say("promote.screen.manual", count=len(result["by_hand"])))
     lines.append(say("promote.screen.nothing_merged", base_refs=messages.joined(sorted({repo["base_ref"] for repo in result["repos"] if not repo.get("direct")}))) if any(not repo.get("direct") for repo in result["repos"]) else "")
     lines.append(say("promote.screen.file", review=review))
+    steps = [line for line in lines if re.match(r"^\s+[1-3]\. ", line)]
+    note = next((line for line in lines if line and line == lines[-2] and result.get("repos") and any(not repo.get("direct") for repo in result["repos"])), "")
+    try:  # the board's window draws the steps and the note above the plan text (prototype H); the terminal still shows all of it
+        out.steps, out.note = steps, note
+    except AttributeError:
+        pass
     approval.say(out, *[line for line in lines if line])
     typed(say("promote.question"), result["plan_sha256"], say("promote.refused"), reader)
     with locked(root, task) as again:

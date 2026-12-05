@@ -2320,7 +2320,9 @@ class Board:
             try:
                 call(reader=stop, interactive=True, out=out)
             except Preview as asked:
-                return {"screen": [line for line in out.getvalue().splitlines() if line.strip()], "ask": asked.asked}
+                steps, note = list(getattr(out, "steps", []) or []), str(getattr(out, "note", "") or "")  # a promote: the three steps and the note are drawn above the plan (prototype H)
+                apart = {line.strip() for line in steps + [note] if line}
+                return {"screen": [line for line in out.getvalue().splitlines() if line.strip() and line.strip() not in apart], "ask": asked.asked, **({"steps": steps, "note": note.strip()} if steps else {})}
             except ValueError as error:
                 raise CommandError(str(error)) from None
             raise CommandError(say("serve.preview.none"))

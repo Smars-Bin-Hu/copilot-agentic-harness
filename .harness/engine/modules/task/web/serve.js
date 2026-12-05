@@ -557,7 +557,11 @@ const SERVE = (function () {
     // What the terminal would show can be long (a promote lists every file): it scrolls in its own box, behind "What will happen".
     const list = read ? null : h("div", {class: "screen fm-screen"}, screen.map((line) => h("p", {class: "sub"}, line)));
     const top = head(CODE_TITLES[item.action] ? t(CODE_TITLES[item.action]) : label, {sub: nameOf(row), subTip: row.name, x: false});
+    const steps = Array.isArray(data.result.steps) ? data.result.steps : [];  // a promote (prototype H): what will happen in three short numbered lines, above the plan text
+    const stepList = steps.length ? h("div", {class: "fm-steps"}, steps.map((line) => { const hit = String(line).match(/^\s*(\d+)\.\s*(.*)$/); return h("div", {class: "fm-step"}, h("span", {class: "fm-n"}, hit ? hit[1] : ""), h("span", null, hit ? hit[2] : String(line).trim())); }),
+      data.result.note ? h("p", {class: "sub fm-stepnote"}, data.result.note) : null) : null;
     view = dialog([top.node,
+      stepList,
       read ? h("p", {class: "fm-readline"}, readLink(t(read[1]), row.name, read[0], screen.join("\n"), () => view)) : screen.length ? [disclose(t("ui.form.code.what"), list), list] : null,
       h("label", {class: "fm-field"}, h("span", {class: "fm-label"}, asked ? t("ui.form.code.type", {code: asked}) : data.result.ask || t("board.serve.code")), input, wrong),
       pick ? pick.node : null, quietRow, foot(said, [no, yes])], false, {cls: "fm mid", focus: input, guard: WAIT_OF[item.action] ? {task: row.name, why: (now) => (now.waiting_why === WAIT_OF[item.action] ? "" : t("board.dialog.moved.approve"))} : undefined});  // 1.9.2 (U17): decided in another tab, or the state moved on: the window says so

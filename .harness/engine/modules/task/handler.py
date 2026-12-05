@@ -719,6 +719,8 @@ def mark_waiting(ctx: Context, data: Dict[str, Any], stopped: bool) -> None:
         tasklife.set_waiting(ctx.root, data["task"], {"since": utc_now(), "why": "accept" if data.get("deliver") else "stopped"} if stopped else None)  # delivered, then stopped: the person accepts (1.7.38)
         if stopped and data.get("deliver"):
             outbox.agent_left(ctx.root, data["task"])  # a call held between the delivery and the stop that the agent never waited on: left behind now (F3 U4)
+        elif stopped:
+            outbox.agent_ended(ctx.root, data["task"])  # 1.9.7 (B1): it stopped on a held call with no wait: the call still waits for the person, it is not "went on" two minutes later
     except Exception:  # noqa: BLE001 - the mark is for a list; losing it must not turn a Stop into an error
         pass
 

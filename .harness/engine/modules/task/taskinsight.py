@@ -801,7 +801,19 @@ def ran_of(prompts: List[Dict[str, Any]]) -> Dict[str, Any]:
                 seen[model] = {"model": model, "prompts": 0, "aiu": None}
             seen[model]["prompts"] += 1
             if entry.get("aiu") is not None:
-                seen[model]["aiu"] = round((seen[model]["aiu"] or 0.0) + float(entry["aiu"]), 2)
+                # 1.9.7 (C7): the credits go to the model of each call (a subagent's calls name theirs); what no call names (a checkpoint's rest, an old record) stays with the prompt's own model
+                by_call: Dict[str, float] = {}
+                for spend in entry.get("spends") or []:
+                    if spend.get("model") and spend.get("aiu") is not None and not spend.get("rest"):
+                        by_call[spend["model"]] = by_call.get(spend["model"], 0.0) + float(spend["aiu"])
+                rest = float(entry["aiu"]) - sum(by_call.values())
+                shares = dict(by_call)
+                shares[model] = shares.get(model, 0.0) + rest
+                for name, value in shares.items():
+                    if name not in seen:
+                        order.append(name)
+                        seen[name] = {"model": name, "prompts": 0, "aiu": None}
+                    seen[name]["aiu"] = round((seen[name]["aiu"] or 0.0) + max(0.0, value), 2)
         think = entry.get("think") or {}
         for found in [think.get("window")] + [item.get("limit") for item in entry.get("compactions") or []]:
             if isinstance(found, int) and not isinstance(found, bool) and found > 0:

@@ -440,7 +440,8 @@ def answer(root: Path, raw_task: str = "", answers: Any = None, interactive: Opt
     with task_ops.locked(root, task) as data:
         task_ops.require_open(data)
         run = state_of(data)
-        if run.get("state") not in LIVE:
+        live = run.get("state") in LIVE
+        if not live and not run.get("started_at"):  # 1.9.7 (walk C9): a run that is off after it ran (a Credits-limit stop, a person's stop) still takes the answers: they are kept for when it goes on
             raise CommandError(say("autorun.answer.not_run", name=task_ops.name_of(task)))
         picked = checked_answers(questions_of(root, task, data), answers)
         states = set_answers(root, task, picked, data)
@@ -458,14 +459,14 @@ def answer(root: Path, raw_task: str = "", answers: Any = None, interactive: Opt
         reopened: List[int] = []
         if not left:
             reopened = reopen_answered(root, task, data)
-            if run.get("state") == "questions" or reopened or unparked:
+            if live and (run.get("state") == "questions" or reopened or unparked):  # a run that is off stays off: the person starts it
                 run.update(state="on", relay_wanted=utc_now(), stalls=0, progress=None, in_row=0, errors=0, pit=None)
                 if isinstance(run.get("relay"), dict):
                     run["relay"].update(next_at="", last="")  # the grace of the relay starts again
                 data["autorun"] = run
         task_ops.note(data, "autorun-answers", say("autorun.note.answers", ids=", ".join(name for name, _text in picked), left=len(left)))
         word = run_word(data)
-    return {"task": task, "autorun": word, "answered": [name for name, _text in picked], "open": left, "reopened": reopened, "next": say("autorun.answer.next.on" if not left else "autorun.answer.next.left", count=len(left), steps=", ".join(str(number) for number in reopened))}
+    return {"task": task, "autorun": word, "answered": [name for name, _text in picked], "open": left, "reopened": reopened, "next": say("autorun.answer.next.off" if not live else "autorun.answer.next.on" if not left else "autorun.answer.next.left", count=len(left), steps=", ".join(str(number) for number in reopened))}
 
 
 def run_word(data: Dict[str, Any]) -> str:
@@ -543,6 +544,9 @@ def integrity_problem(root: Path) -> str:
 def facts(root: Path, task: str, data: Dict[str, Any], info: Dict[str, Any]) -> Tuple[str, str]:
     """`(why, detail)` of the facts that end a run at any call: a plan that is not the approved one or a guardrail file that changed (`integrity`), the Credits limit (`budget`). `("", "")` when none holds."""
     if not tasks.plan_approved(root, task, data):
+        approved = (data.get("plan") or {}).get("approved_sha256")
+        if approved and approved == tasks.plan_digest(root, task) and tasks.plan_req_changed(root, task, data):
+            return "integrity", say("autorun.integrity.req", task=task)  # 1.9.7 (walk C6): PLAN.md is as approved; the requirement changed (it was confirmed again)
         return "integrity", say("autorun.integrity.plan", task=task)
     problem = integrity_problem(root)
     if problem:

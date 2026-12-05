@@ -1596,11 +1596,21 @@ class AnswerTests(QuestionsStateTests):
         with self.assertRaises(CommandError):
             self.answer([{"id": "Q1", "option": 0}], interactive=False)
         self.assertEqual(self.lines(), before)
-        autorun.turn_off(self.root, NAME, interactive=True)
+        with task_ops.locked(self.root, TASK) as data:
+            data.pop("autorun", None)  # 1.9.7 (C9): only a task that never ran is refused; a run that is off takes the answers (test_the_answers_of_a_run_that_is_off_are_kept)
         with self.assertRaises(CommandError) as caught:
             self.answer([{"id": "Q1", "option": 0}])
         self.assertEqual(str(caught.exception), autorun.say("autorun.answer.not_run", name=NAME))
         self.assertEqual(self.lines(), before)
+
+    def test_the_answers_of_a_run_that_is_off_are_kept_and_the_run_stays_off(self) -> None:
+        self.wait()
+        autorun.turn_off(self.root, NAME, interactive=True)
+        result = self.answer([{"id": "Q1", "option": 0}])
+        self.assertEqual((result["autorun"], result["answered"], result["open"]), ("off", ["Q1"], ["Q2"]))
+        self.assertEqual(self.run_state()["state"], "off")
+        self.assertTrue(autorun.questions_of(self.root, TASK)[0]["answered"])
+        self.assertEqual(result["next"], autorun.say("autorun.answer.next.off", count=1, steps=""))
 
     def test_the_person_can_turn_a_run_that_waits_off(self) -> None:
         self.wait()

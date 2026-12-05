@@ -494,7 +494,7 @@ class AutorunAnswersTests(ActsCase):
         self.assertEqual(self.request("POST", "/api/autorun/answers", {"task": TASK, "answers": [{"id": "Q1", "option": 0}]})[0], 403, "an unpaired browser")
         self.assertEqual((self.root / TASK / "QUESTIONS.md").read_text(encoding="utf-8"), before)
         with task_ops.locked(self.root, TASK) as data:
-            data["autorun"]["state"] = "off"
+            data.pop("autorun", None)  # 1.9.7 (C9): a run that is off takes answers; a task that never ran does not
         status, data, _ = self.post("/api/autorun/answers", {"task": TASK, "answers": [{"id": "Q1", "option": 0}]})
         self.assertEqual((status, data["error"]), (409, autorun.say("autorun.answer.not_run", name=task_ops.name_of(TASK))))
 
